@@ -22,7 +22,7 @@ use crate::node::bus::{InBus, InEvents, OutBus, OutEvents, PortSpan};
 use crate::node::param::ParamInput;
 use crate::node::shape::MainPorts;
 use crate::node::time::Offset;
-use crate::node::{ConstantMask, InPlaceMask, SilenceMask, Wired, WiredMask};
+use crate::node::{ConstantTag, InPlaceTag, Mask, SilenceTag, Wired, WiredTag};
 use crate::rtlog::{LogSlots, RtLevel, RtRecord, RtTarget, RtValue};
 use tutti_buffers::MaxBlock;
 
@@ -72,9 +72,9 @@ pub struct Io<'a, F: Float = f32> {
     outputs: &'a mut [&'a mut [F]],
     /// The ports the main views cover.
     main: MainPorts,
-    silent: SilenceMask,
-    constant: ConstantMask,
-    in_place: InPlaceMask,
+    silent: Mask<SilenceTag>,
+    constant: Mask<ConstantTag>,
+    in_place: Mask<InPlaceTag>,
     /// Which audio ports have a source or a consumer.
     wired: Wired,
     events_in: &'a [SortedEvents<'a>],
@@ -114,14 +114,14 @@ impl<F: Float> std::fmt::Debug for Io<'_, F> {
 pub struct Inputs<'s, F: Float = f32> {
     slices: &'s [&'s [F]],
     main: PortSpan,
-    in_place: InPlaceMask,
+    in_place: Mask<InPlaceTag>,
 }
 
 /// One input bus, read by channel: channel `c` of the bus, bounded to it.
 pub struct BusInput<'s, F: Float = f32> {
     slices: &'s [&'s [F]],
     first: usize,
-    in_place: InPlaceMask,
+    in_place: Mask<InPlaceTag>,
 }
 
 /// One output bus, written by channel: channel `c` of the bus, bounded to it.
@@ -241,9 +241,9 @@ impl<'a, F: Float> Io<'a, F> {
         frames: usize,
         inputs: &'a [&'a [F]],
         outputs: &'a mut [&'a mut [F]],
-        silent: SilenceMask,
-        constant: ConstantMask,
-        in_place: InPlaceMask,
+        silent: Mask<SilenceTag>,
+        constant: Mask<ConstantTag>,
+        in_place: Mask<InPlaceTag>,
         events_in: &'a [SortedEvents<'a>],
         events_out: &'a mut [EventWriter<'a>],
     ) -> Self {
@@ -590,13 +590,13 @@ impl<'a, F: Float> Io<'a, F> {
     }
 
     /// Main input channels that are exact silence this block.
-    pub fn silent(&self) -> SilenceMask {
-        SilenceMask(shift(self.silent.0, self.main.inputs))
+    pub fn silent(&self) -> Mask<SilenceTag> {
+        Mask::from_bits(shift(self.silent.bits(), self.main.inputs))
     }
 
     /// Main input channels that hold one value throughout this block.
-    pub fn constant(&self) -> ConstantMask {
-        ConstantMask(shift(self.constant.0, self.main.inputs))
+    pub fn constant(&self) -> Mask<ConstantTag> {
+        Mask::from_bits(shift(self.constant.bits(), self.main.inputs))
     }
 
     /// Main input channels with at least one source in the graph. An unset
@@ -605,15 +605,15 @@ impl<'a, F: Float> Io<'a, F> {
     ///
     /// Fixed between commits: a plan's answer, read as a mask like
     /// [`silent`](Self::silent). A hand-built `Io` reads every port wired.
-    pub fn wired_inputs(&self) -> WiredMask {
-        WiredMask(shift(self.wired.inputs.0, self.main.inputs))
+    pub fn wired_inputs(&self) -> Mask<WiredTag> {
+        Mask::from_bits(shift(self.wired.inputs.bits(), self.main.inputs))
     }
 
     /// Main output channels with at least one consumer: an edge, a main
     /// output, a tap or a meter. An unset channel is written for nobody. A
     /// hand-built `Io` reads every port wired.
-    pub fn wired_outputs(&self) -> WiredMask {
-        WiredMask(shift(self.wired.outputs.0, self.main.outputs))
+    pub fn wired_outputs(&self) -> Mask<WiredTag> {
+        Mask::from_bits(shift(self.wired.outputs.bits(), self.main.outputs))
     }
 
     /// Which channels of input bus `bus` have a source, from bit 0. A
@@ -622,12 +622,12 @@ impl<'a, F: Float> Io<'a, F> {
     /// # Panics
     ///
     /// If the handle reaches past this node's input ports.
-    pub fn wired_bus_in(&self, bus: InBus) -> WiredMask {
+    pub fn wired_bus_in(&self, bus: InBus) -> Mask<WiredTag> {
         assert!(
             bus.0.range().end <= self.inputs.len(),
             "an input bus past the node's ports"
         );
-        WiredMask(shift(self.wired.inputs.0, bus.0))
+        Mask::from_bits(shift(self.wired.inputs.bits(), bus.0))
     }
 
     /// Which channels of output bus `bus` have a consumer, from bit 0. A
@@ -636,19 +636,19 @@ impl<'a, F: Float> Io<'a, F> {
     /// # Panics
     ///
     /// If the handle reaches past this node's output ports.
-    pub fn wired_bus_out(&self, bus: OutBus) -> WiredMask {
+    pub fn wired_bus_out(&self, bus: OutBus) -> Mask<WiredTag> {
         assert!(
             bus.0.range().end <= self.outputs.len(),
             "an output bus past the node's ports"
         );
-        WiredMask(shift(self.wired.outputs.0, bus.0))
+        Mask::from_bits(shift(self.wired.outputs.bits(), bus.0))
     }
 
     /// Main channels aliased in place: for each set `c`, output `c` **already
     /// holds input `c`**. Never set unless the node's
     /// [`Shape::in_place`](crate::Shape::in_place) is `true`.
-    pub fn in_place(&self) -> InPlaceMask {
-        InPlaceMask(shift(self.in_place.0, self.main.inputs))
+    pub fn in_place(&self) -> Mask<InPlaceTag> {
+        Mask::from_bits(shift(self.in_place.bits(), self.main.inputs))
     }
 
     /// Number of event input ports.
@@ -926,7 +926,7 @@ impl<'s, 'a, F: Float> BusOutput<'s, 'a, F> {
 fn bus_input<'s, F: Float>(
     slices: &'s [&'s [F]],
     bus: InBus,
-    in_place: InPlaceMask,
+    in_place: Mask<InPlaceTag>,
 ) -> BusInput<'s, F> {
     BusInput {
         slices: &slices[bus.0.range()],
@@ -983,9 +983,9 @@ mod tests {
                 FRAMES,
                 &in_refs,
                 &mut out_refs,
-                SilenceMask::NONE,
-                ConstantMask::NONE,
-                InPlaceMask::NONE,
+                Mask::<SilenceTag>::NONE,
+                Mask::<ConstantTag>::NONE,
+                Mask::<InPlaceTag>::NONE,
                 &[],
                 &mut [],
             )

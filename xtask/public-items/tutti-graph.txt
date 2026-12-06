@@ -2,8 +2,8 @@
 # sorted (`cargo xtask write-public-items` rewrites this file from the tree).
 # A new public item needs its row in the change that adds it, argued in the pull request;
 # a row with no item is deleted, so the list only shrinks on its own.
-const compile::ids::AudioSlotId::ZERO
-const compile::ids::EventSlotId::EMPTY
+const compile::ids::Id::EMPTY
+const compile::ids::Id::ZERO
 const compile::main_output::MainOutputId::GENESIS
 const compile::plan::EventSlotCapacity::NONE
 const compile::plan::ParamPortOp::MIX_PORT
@@ -25,6 +25,18 @@ const testing::REPORT_UNKNOWN
 const testing::WORKERS
 enum compile::CompileError
 enum compile::CycleEdge
+enum compile::ids::AudioDelayTag
+enum compile::ids::AudioFeedbackTag
+enum compile::ids::AudioSlotTag
+enum compile::ids::EventDelayTag
+enum compile::ids::EventFeedbackTag
+enum compile::ids::EventSlotTag
+enum compile::ids::OpTag
+enum compile::ids::PlanEventTapTag
+enum compile::ids::PlanMeterTag
+enum compile::ids::PlanTapTag
+enum compile::ids::PlanUnitTag
+enum compile::ids::TaskTag
 enum compile::latency::Feed
 enum compile::main_output::MainOutputError
 enum compile::plan::AudioDelayKey
@@ -68,6 +80,8 @@ enum model::spec::GraphInvalid
 enum testing::Kind
 enum testing::SpecBehaviour
 fn compile::compile
+fn compile::ids::Id::get
+fn compile::ids::Id::index
 fn compile::latency::Compensation::channels
 fn compile::latency::Compensation::for_channel
 fn compile::latency::Compensation::is_empty
@@ -513,18 +527,7 @@ fn testing::units_costed
 fn testing::wire_like
 fn testing::with_buses
 mod testing
-struct compile::ids::AudioDelayId
-struct compile::ids::AudioFeedbackId
-struct compile::ids::AudioSlotId
-struct compile::ids::EventDelayId
-struct compile::ids::EventFeedbackId
-struct compile::ids::EventSlotId
-struct compile::ids::OpId
-struct compile::ids::PlanEventTapId
-struct compile::ids::PlanMeterId
-struct compile::ids::PlanTapId
-struct compile::ids::PlanUnitId
-struct compile::ids::TaskId
+struct compile::ids::Id
 struct compile::latency::ChannelFeed
 struct compile::latency::Compensation
 struct compile::latency::Delays

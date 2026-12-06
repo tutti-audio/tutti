@@ -9,7 +9,7 @@ use tutti_units::{Losses, Samples, Tail};
 use super::commit::{Crossfade, NodeBox};
 use super::node_op::Flags;
 use super::tail_elapsed;
-use crate::compile::ids::{Generation, PlanUnitId, Table};
+use crate::compile::ids::{Generation, Id, PlanUnitTag, Table};
 use crate::compile::plan::{NodePorts, UnitIdx};
 use crate::compile::tail::Owed;
 use crate::edges::event_tap::EventTapWriter;
@@ -154,12 +154,12 @@ pub(super) struct Gone {
     /// What each replaced node wrote for its successor (`Node::chase`):
     /// the successor's row, its span of `chase_events` and what its buffer
     /// refused.
-    pub(super) chased: CappedVec<(PlanUnitId, std::ops::Range<usize>, Losses)>,
+    pub(super) chased: CappedVec<(Id<PlanUnitTag>, std::ops::Range<usize>, Losses)>,
     /// The executor's chase buffer, lent for the commit.
     pub(super) chase_events: CappedVec<Event>,
     /// What a chase held for a successor behind a running fade refused,
     /// counted once the new plan is in place.
-    pub(super) held_refused: CappedVec<(PlanUnitId, Losses)>,
+    pub(super) held_refused: CappedVec<(Id<PlanUnitTag>, Losses)>,
 }
 
 impl Gone {
@@ -181,7 +181,7 @@ impl Gone {
 /// Built on the control side with room for everything that can flow in
 /// (`stage.rs`); `live` is whether anything was flushed into it.
 pub(crate) struct Inject {
-    pub(crate) unit: PlanUnitId,
+    pub(crate) unit: Id<PlanUnitTag>,
     pub(super) port: u16,
     pub(super) events: CappedVec<Event>,
     pub(super) live: bool,
@@ -277,9 +277,9 @@ pub(super) struct State<F: Float = f32> {
     /// Per audio slot, what is known about its block: [`Flags`]. The parallel executor runs on a shared atomic copy (`par.rs`).
     pub(super) flags: Vec<Flags>,
     pub(super) events: Vec<EventSlot>,
-    /// The PDC rings, by [`AudioDelayId`](crate::compile::ids::AudioDelayId).
+    /// The PDC rings, by `Id<AudioDelayTag>`.
     pub(super) audio_delays: Vec<Option<AudioRing<F>>>,
-    /// The PDC FIFOs, by [`EventDelayId`](crate::compile::ids::EventDelayId).
+    /// The PDC FIFOs, by `Id<EventDelayTag>`.
     pub(super) event_delays: Vec<Option<EventFifo>>,
     pub(super) audio_fb: Vec<Option<AudioRing<F>>>,
     pub(super) event_fb: Vec<Option<EventFifo>>,
@@ -293,9 +293,9 @@ pub(super) struct State<F: Float = f32> {
     /// across blocks, or a plain addend's none.
     pub(super) lanes: Vec<SumLane<F>>,
     pub(super) inject: Vec<Inject>,
-    pub(super) has_inject: Table<PlanUnitId, bool>,
+    pub(super) has_inject: Table<PlanUnitTag, bool>,
     /// Plan units with a scheduled command landing this block.
-    pub(super) has_due: Table<PlanUnitId, bool>,
+    pub(super) has_due: Table<PlanUnitTag, bool>,
     /// The executor's per-plan state for running a block's tasks on its
     /// participants (`par.rs`); `None` while there is no plan.
     pub(super) par: Option<Par>,

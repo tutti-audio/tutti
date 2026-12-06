@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::compile::carry::Carry;
-use crate::compile::ids::{PlanUnitId, Table};
+use crate::compile::ids::{PlanUnitTag, Table};
 use crate::compile::plan::{Delta, Placement, Plan, PlanUnit, Rewired, UnitIdx};
 use crate::compile::program::{BySlot, Program};
 use crate::compile::shapes::Units;
@@ -18,12 +18,12 @@ use tutti_graph_node::{NodeKey, Prepare, Shape, Wired};
 ///
 /// Every unit has a distinct store index below `delta.store_len()`; a key the
 /// previous plan had keeps its index. After this pass nothing is keyed:
-/// the units are a table by [`PlanUnitId`].
+/// the units are a table by `Id<PlanUnitTag>`.
 pub(super) struct Placed {
     /// What the executor changes to go from the previous plan to this one.
     pub(super) delta: Delta,
     /// The units of the plan, in key order.
-    pub(super) units: Table<PlanUnitId, PlanUnit>,
+    pub(super) units: Table<PlanUnitTag, PlanUnit>,
 }
 
 /// Places every unit of `units` in the store, diffed against `prev`.
@@ -53,7 +53,7 @@ pub(super) fn place(
     let mut replace = Vec::new();
     let mut insert = Vec::new();
     let mut retire = Vec::new();
-    let mut idx: Table<PlanUnitId, Option<UnitIdx>> = Table::filled(units.keys.len(), None);
+    let mut idx: Table<PlanUnitTag, Option<UnitIdx>> = Table::filled(units.keys.len(), None);
     let mut taken: BTreeSet<UnitIdx> = BTreeSet::new();
     for (n, &key) in units.keys.iter_enumerated() {
         let generation = graph.generation(key);

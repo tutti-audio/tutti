@@ -15,7 +15,7 @@ use tutti_units::{Blocks, Samples};
 
 use super::stage::Staged;
 use super::state::{Gone, State, Unit};
-use crate::compile::ids::PlanUnitId;
+use crate::compile::ids::{Id, PlanUnitTag};
 use crate::compile::plan::{Delta, Placement, Plan, UnitIdx};
 use crate::edges::event_tap::EventTapWriter;
 use crate::edges::meter::MeterWriter;
@@ -145,7 +145,7 @@ pub(super) struct Install<F: Float = f32> {
     /// The unit it replaces, at the same index.
     pub(super) was: Option<Placement>,
     /// The unit's row in the plan.
-    pub(super) unit: PlanUnitId,
+    pub(super) unit: Id<PlanUnitTag>,
     /// The most the unit it replaces hands its successor (`Node::chase`),
     /// set when the commit is staged.
     pub(super) chase: Option<NonZeroU32>,

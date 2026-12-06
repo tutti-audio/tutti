@@ -513,13 +513,13 @@ pub mod graph {
         declare_params, param_parts,
     };
     pub use tutti_graph_node::{
-        BusInput, BusOutput, Channel, Chase, ConstantMask, Continuity, Due, Event, EventKind,
+        BusInput, BusOutput, Channel, Chase, ConstantTag, Continuity, Due, Event, EventKind,
         EventOrderError, EventRejected, EventWriter, ForkBuild, ForkCause, ForkFaultKind,
-        ForkHealth, ForkSource, Forked, Harmony, HarmonyKind, InPlaceMask, NodeParts, Offset,
+        ForkHealth, ForkSource, Forked, Harmony, HarmonyKind, InPlaceTag, Mask, NodeParts, Offset,
         ParamEvent, ParamInput, ParamKind, ParamPorts, ParamPortsError, ParamRamp, ParamRangeCell,
-        ParamRangeReader, ParamSegment, PlayClock, RenderMode, Resolution, SilenceMask,
+        ParamRangeReader, ParamSegment, PlayClock, RenderMode, Resolution, SilenceTag,
         SortedEvents, SubBlocks, TransportChange, TransportChangeRejected, TransportChanges,
-        TransportHistory, TransportPosition, UmpAt, Wake, WiredMask,
+        TransportHistory, TransportPosition, UmpAt, Wake, WiredTag,
     };
     pub use tutti_graph_node::{
         MAX_BUSES, MAX_EVENT_PORT_CAPACITY, MAX_NODE_LATENCY, MAX_NODE_TAIL, MAX_PORTS,

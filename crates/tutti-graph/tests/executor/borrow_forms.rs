@@ -338,7 +338,7 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
             let events = event_in.len() + event_out.len() > 0;
             let wide = audio_in.len().max(audio_out.len());
             let ewide = event_in.len().max(event_out.len());
-            if events && in_place.0 != 0 {
+            if events && in_place.bits() != 0 {
                 forms.insert("general, in place");
             }
             forms.insert(match (audio_in.len(), audio_out.len(), events) {
@@ -351,7 +351,7 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
                 (0, 2, false) => "direct 0-2",
                 (1, 2, false) => "direct 1-2",
                 (2, 1, false) => "direct 2-1",
-                (2, 2, false) => match in_place.0 {
+                (2, 2, false) => match in_place.bits() {
                     0 => "direct 2-2 split",
                     0b11 => "direct 2-2 in place",
                     _ => "direct 2-2 half in place",
@@ -397,7 +397,7 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
                     in_place,
                     ..
                 } if plan.units()[unit.index()].key == k => {
-                    Some((audio_in.len(), event_in.len(), in_place.0))
+                    Some((audio_in.len(), event_in.len(), in_place.bits()))
                 }
                 _ => None,
             })

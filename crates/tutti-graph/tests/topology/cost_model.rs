@@ -185,7 +185,7 @@ fn packed_siblings_render_bit_identically() {
                 plan.verify().expect("sound");
                 // The input, the three heavy gains, the packed light ones
                 // (twelve gains in fewer tasks), the sum and its output.
-                let heavy = |op: tutti_graph::OpId| {
+                let heavy = |op: tutti_graph::Id<tutti_graph::OpTag>| {
                     matches!(plan.ops()[op.index()], tutti_graph::Op::Node { unit, .. }
                         if plan.units()[unit.index()].shape.cost == Cost::Heavy
                             && plan.units()[unit.index()].shape.audio_in().count() == 1)

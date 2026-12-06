@@ -7,7 +7,7 @@
 
 use super::node_op::steps_params;
 use super::*;
-use crate::compile::ids::AudioSlotId;
+use crate::compile::ids::{AudioSlotTag, Id};
 use crate::compile::plan::PortSlots;
 use crate::model::mode::{MixState, NodeMode};
 
@@ -191,8 +191,8 @@ fn park_by_index<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized, E: EventSlo
     u: &mut Unit<F>,
     head: &Head<'_, '_>,
     st: &mut OpState<'_, A, Fl, E>,
-    ain: &[AudioSlotId],
-    aout: &[AudioSlotId],
+    ain: &[Id<AudioSlotTag>],
+    aout: &[Id<AudioSlotTag>],
 ) {
     let frames = head.frames;
     let main = u.mode.aligned.inputs();
@@ -231,8 +231,8 @@ fn park_folded<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized, E: EventSlots
     u: &mut Unit<F>,
     head: &Head<'_, '_>,
     st: &mut OpState<'_, A, Fl, E>,
-    ain: &[AudioSlotId],
-    aout: &[AudioSlotId],
+    ain: &[Id<AudioSlotTag>],
+    aout: &[Id<AudioSlotTag>],
 ) {
     let frames = head.frames;
     let mut silent_in = 0u64;

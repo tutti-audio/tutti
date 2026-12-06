@@ -26,13 +26,13 @@
 //! priced, and records which node channels came out in place.
 
 use super::ids::{
-    AudioFeedbackId, AudioSlotId, AudioValueId, EventFeedbackId, EventSlotId, Id, OpId, Table,
-    TableSlice,
+    AudioFeedbackTag, AudioSlotTag, AudioValueTag, EventFeedbackTag, EventSlotTag, Id, OpTag,
+    Table, TableSlice,
 };
 use super::plan::{Csr, EventSlotCapacity, FeedbackSpec, GainPortOp, Op, ParamPortOp, Value};
 use super::program::{ARef, BySlot, ByValue, ERef, Program, Sizes};
 use super::shapes::Units;
-use tutti_graph_node::InPlaceMask;
+use tutti_graph_node::{InPlaceTag, Mask};
 
 /// Strict reachability over the op DAG.
 pub(crate) struct Reach {
@@ -44,7 +44,7 @@ pub(crate) struct Reach {
 impl Reach {
     /// `deps` row `b` names the ops `b` waits for; every edge must point
     /// backward.
-    pub(crate) fn new(deps: &Csr<OpId>) -> Self {
+    pub(crate) fn new(deps: &Csr<Id<OpTag>>) -> Self {
         let n = deps.rows();
         let words = n.div_ceil(64);
         let mut bits = vec![0u64; n * words];
@@ -62,7 +62,7 @@ impl Reach {
     }
 
     /// Whether `a` happens-before `b` (strictly: `a != b` and a path exists).
-    pub(crate) fn before(&self, a: OpId, b: OpId) -> bool {
+    pub(crate) fn before(&self, a: Id<OpTag>, b: Id<OpTag>) -> bool {
         let (a, b) = (a.index(), b.index());
         (self.bits[b * self.words + a / 64] >> (a % 64)) & 1 == 1
     }
@@ -77,28 +77,28 @@ pub(crate) struct Colouring<V> {
 /// The ops that touch one value: the one that writes it, and the ones that
 /// read it.
 pub(crate) struct Life<'a> {
-    pub(crate) writer: OpId,
-    pub(crate) readers: &'a [OpId],
+    pub(crate) writer: Id<OpTag>,
+    pub(crate) readers: &'a [Id<OpTag>],
 }
 
 /// Whether every op touching `u` happens-before `w`.
-fn finished_before(u: &Life, w: OpId, reach: &Reach) -> bool {
+fn finished_before(u: &Life, w: Id<OpTag>, reach: &Reach) -> bool {
     reach.before(u.writer, w) && u.readers.iter().all(|&r| reach.before(r, w))
 }
 
 /// Greedy colouring in writer order ([`colour`] lowers a whole program).
 /// `in_place[v] = Some(u)` offers `v` the slot of `u`, taken when legal.
-pub(crate) fn assign<V: Id>(
+pub(crate) fn assign<V>(
     lives: &TableSlice<V, Life>,
     reach: &Reach,
-    in_place: &TableSlice<V, Option<V>>,
+    in_place: &TableSlice<V, Option<Id<V>>>,
 ) -> Colouring<V> {
     let mut slot: Table<V, usize> = Table::filled(lives.len(), usize::MAX);
     // Last occupant of each slot. Values are visited in writer order, and a
     // value can only follow an occupant whose every op happens-before its
     // writer — so the occupants of one slot form a chain, and checking the
     // last one checks them all.
-    let mut last: Vec<V> = Vec::new();
+    let mut last: Vec<Id<V>> = Vec::new();
 
     for (v, life) in lives.iter_enumerated() {
         debug_assert!(
@@ -141,9 +141,9 @@ pub(crate) fn assign<V: Id>(
 }
 
 /// The lives of `values`, readers named by their spans of `readers`.
-fn lives_of<'a, V: Id, S>(
+fn lives_of<'a, V, S>(
     values: &TableSlice<V, Value<S>>,
-    readers: &'a [OpId],
+    readers: &'a [Id<OpTag>],
 ) -> Table<V, Life<'a>> {
     values
         .iter()
@@ -156,12 +156,12 @@ fn lives_of<'a, V: Id, S>(
 
 /// `values` with the slot each was given: the coloured value's slot is the
 /// `fixed` slots in front of the arena, then its colour.
-fn slotted<V: Id, S: Id, R>(
+fn slotted<V, S, R>(
     values: Table<V, Value<()>>,
     colouring: &Colouring<V>,
     fixed: usize,
     arena: &TableSlice<S, R>,
-) -> Table<V, Value<S>> {
+) -> Table<V, Value<Id<S>>> {
     values
         .into_iter()
         .zip(&colouring.slot)
@@ -206,7 +206,7 @@ pub(super) fn colour(program: Program<ByValue>, units: &Units) -> Program<BySlot
     let reach = Reach::new(&deps);
 
     // In-place candidates: (value written, value it may overwrite).
-    let mut in_place: Table<AudioValueId, Option<AudioValueId>> =
+    let mut in_place: Table<AudioValueTag, Option<Id<AudioValueTag>>> =
         Table::filled(audio_values.len(), None);
     for op in &ops {
         match *op {
@@ -258,15 +258,15 @@ pub(super) fn colour(program: Program<ByValue>, units: &Units) -> Program<BySlot
     // Slot 0 of each arena is the null slot, then one slot per feedback.
     let audio_fixed = 1 + audio_feedback.len();
     let event_fixed = 1 + event_feedback.len();
-    let audio_arena: Table<AudioSlotId, ()> = Table::filled(audio_fixed + audio_colour.count, ());
-    let mut event_arena: Table<EventSlotId, EventSlotCapacity> =
+    let audio_arena: Table<AudioSlotTag, ()> = Table::filled(audio_fixed + audio_colour.count, ());
+    let mut event_arena: Table<EventSlotTag, EventSlotCapacity> =
         Table::filled(event_fixed + event_colour.count, EventSlotCapacity::NONE);
-    let audio_feedback_at: Table<AudioFeedbackId, AudioSlotId> = audio_feedback
+    let audio_feedback_at: Table<AudioFeedbackTag, Id<AudioSlotTag>> = audio_feedback
         .iter()
         .zip(audio_arena.ids().skip(1))
         .map(|(_, slot)| slot)
         .collect();
-    let event_feedback_at: Table<EventFeedbackId, EventSlotId> = event_feedback
+    let event_feedback_at: Table<EventFeedbackTag, Id<EventSlotTag>> = event_feedback
         .iter()
         .zip(event_arena.ids().skip(1))
         .map(|(_, slot)| slot)
@@ -286,18 +286,18 @@ pub(super) fn colour(program: Program<ByValue>, units: &Units) -> Program<BySlot
 
     let aref_slot = |r: ARef| match r {
         ARef::Val(v) => audio_values[v].slot,
-        ARef::Zero => AudioSlotId::ZERO,
+        ARef::Zero => Id::<AudioSlotTag>::ZERO,
         ARef::Fb(f) => audio_feedback_at[f],
     };
     let eref_slot = |r: ERef| match r {
         ERef::Val(v) => event_values[v].slot,
-        ERef::Empty => EventSlotId::EMPTY,
+        ERef::Empty => Id::<EventSlotTag>::EMPTY,
         ERef::Fb(f) => event_feedback_at[f],
     };
-    let audio_list: Vec<AudioSlotId> = audio_list.iter().map(|&r| aref_slot(r)).collect();
-    let event_list: Vec<EventSlotId> = event_list.iter().map(|&r| eref_slot(r)).collect();
+    let audio_list: Vec<Id<AudioSlotTag>> = audio_list.iter().map(|&r| aref_slot(r)).collect();
+    let event_list: Vec<Id<EventSlotTag>> = event_list.iter().map(|&r| eref_slot(r)).collect();
 
-    let ops: Table<OpId, Op<AudioSlotId, EventSlotId>> = ops
+    let ops: Table<OpTag, Op<Id<AudioSlotTag>, Id<EventSlotTag>>> = ops
         .into_iter()
         .map(|op| match op.map(aref_slot, eref_slot) {
             // A channel is in place when its output came out in its input's
@@ -317,10 +317,10 @@ pub(super) fn colour(program: Program<ByValue>, units: &Units) -> Program<BySlot
                     .zip(&audio_list[audio_out.range()])
                     .enumerate()
                     .filter(|&(_, (input, output))| input == output)
-                    .fold(InPlaceMask::NONE, |mask, (c, _)| mask.with(c));
+                    .fold(Mask::<InPlaceTag>::NONE, |mask, (c, _)| mask.with(c));
                 // Only a node that accepts in-place aliasing was offered it.
                 debug_assert!(
-                    in_place == InPlaceMask::NONE || units.shapes[unit].in_place,
+                    in_place == Mask::<InPlaceTag>::NONE || units.shapes[unit].in_place,
                     "a node that does not alias in place shares an input and an output slot"
                 );
                 Op::Node {
@@ -396,20 +396,21 @@ mod tests {
     /// One op per value: op `i` writes value `i` and reads the values in
     /// `reads[i]` (all earlier).
     struct Dag {
-        ops: Vec<OpId>,
-        values: Vec<AudioValueId>,
-        readers: Vec<Vec<OpId>>,
+        ops: Vec<Id<OpTag>>,
+        values: Vec<Id<AudioValueTag>>,
+        readers: Vec<Vec<Id<OpTag>>>,
         reach: Reach,
     }
 
     impl Dag {
         fn new(reads: &[Vec<u32>]) -> Self {
-            let ops: Vec<OpId> = Table::<OpId, ()>::filled(reads.len(), ()).ids().collect();
-            let values: Vec<AudioValueId> = Table::<AudioValueId, ()>::filled(reads.len(), ())
-                .ids()
-                .collect();
+            let ops: Vec<Id<OpTag>> = Table::<OpTag, ()>::filled(reads.len(), ()).ids().collect();
+            let values: Vec<Id<AudioValueTag>> =
+                Table::<AudioValueTag, ()>::filled(reads.len(), ())
+                    .ids()
+                    .collect();
             let mut readers = vec![Vec::new(); reads.len()];
-            let mut deps: Table<OpId, Vec<OpId>> = Table::filled(reads.len(), Vec::new());
+            let mut deps: Table<OpTag, Vec<Id<OpTag>>> = Table::filled(reads.len(), Vec::new());
             for (op, rs) in reads.iter().enumerate() {
                 let mut seen = BTreeSet::new();
                 for &u in rs {
@@ -428,7 +429,7 @@ mod tests {
             }
         }
 
-        fn lives(&self) -> Table<AudioValueId, Life<'_>> {
+        fn lives(&self) -> Table<AudioValueTag, Life<'_>> {
             self.ops
                 .iter()
                 .zip(&self.readers)
@@ -441,7 +442,7 @@ mod tests {
     /// `v` the slot of value `u` (both by position).
     fn slots(reads: &[Vec<u32>], in_place: &[Option<usize>]) -> usize {
         let dag = Dag::new(reads);
-        let offers: Table<AudioValueId, Option<AudioValueId>> =
+        let offers: Table<AudioValueTag, Option<Id<AudioValueTag>>> =
             in_place.iter().map(|u| u.map(|u| dag.values[u])).collect();
         assign(&dag.lives(), &dag.reach, &offers).count
     }
@@ -536,7 +537,7 @@ mod tests {
             let dag = Dag::new(&reads);
             let lives = dag.lives();
             let before = closure(&reads);
-            let in_place: Table<AudioValueId, Option<AudioValueId>> = reads
+            let in_place: Table<AudioValueTag, Option<Id<AudioValueTag>>> = reads
                 .iter()
                 .enumerate()
                 .map(|(v, rs)| rs.first().filter(|_| offer[v]).map(|&u| dag.values[u as usize]))
@@ -553,7 +554,7 @@ mod tests {
                     }
                     let w = lives[v].writer;
                     let src = &lives[u];
-                    let precedes = |op: OpId| before[op.index()][w.index()];
+                    let precedes = |op: Id<OpTag>| before[op.index()][w.index()];
                     let clear = precedes(src.writer) && src.readers.iter().all(|&r| precedes(r));
                     let hand_over = in_place[v] == Some(u)
                         && src.readers.contains(&w)

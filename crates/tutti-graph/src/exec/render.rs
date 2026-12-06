@@ -10,7 +10,7 @@ use super::commit::{Crossfade, retire_fade};
 use super::node_op::Flags;
 use super::state::{Inject, State, Unit};
 use super::{Clock, Executor, Inbox, Suspension};
-use crate::compile::ids::{PlanUnitId, TableSlice};
+use crate::compile::ids::{PlanUnitTag, TableSlice};
 use crate::compile::plan::Plan;
 use crate::exec::loss::Dropped;
 use crate::exec::par::{Block, BlockInputs};
@@ -29,7 +29,7 @@ pub(super) fn end_fades<F: Float>(
     store: &mut [Option<Unit<F>>],
     fade_back: &mut RingWriter<Box<Crossfade<F>>>,
     inject: &mut [Inject],
-    has_inject: &mut TableSlice<PlanUnitId, bool>,
+    has_inject: &mut TableSlice<PlanUnitTag, bool>,
     dropped: &mut Dropped,
 ) {
     for (unit, pu) in plan.units.iter_enumerated() {

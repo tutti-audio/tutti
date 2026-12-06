@@ -33,7 +33,7 @@ use std::mem::size_of;
 
 use tutti_buffers::Float;
 
-use crate::compile::ids::{AudioSlotId, Id, Table};
+use crate::compile::ids::{AudioSlotTag, Id, Table};
 
 /// `f32` samples a line holds: 16, filling its 64 bytes.
 pub(crate) const LANES: usize = 16;
@@ -68,10 +68,10 @@ pub(crate) enum Role {
 /// (a debug build names the order earlier, in a `debug_assert!`). Never a
 /// wrong or aliased buffer.
 #[inline]
-pub(crate) fn borrow_sorted<'a, T, S: Id>(
+pub(crate) fn borrow_sorted<'a, T, S>(
     items: &'a mut [T],
     stride: usize,
-    reqs: &[(S, Role)],
+    reqs: &[(Id<S>, Role)],
     mut read: impl FnMut(u8, &'a [T]),
     mut write: impl FnMut(u8, &'a mut [T]),
 ) {
@@ -121,7 +121,7 @@ pub(crate) fn borrow_sorted<'a, T, S: Id>(
 pub(crate) struct Arena<F: Float> {
     lines: Vec<Line>,
     /// One row per slot: the ids this arena mints.
-    slots: Table<AudioSlotId, ()>,
+    slots: Table<AudioSlotTag, ()>,
     /// Lines per slot.
     stride: usize,
     format: PhantomData<fn() -> F>,
@@ -158,7 +158,7 @@ impl<F: Float> Arena<F> {
 
     /// Slot `s`'s first `frames` samples.
     #[inline]
-    pub(crate) fn slot(&self, s: AudioSlotId, frames: usize) -> &[F] {
+    pub(crate) fn slot(&self, s: Id<AudioSlotTag>, frames: usize) -> &[F] {
         // `[start..][..stride]` rather than `[start..end]`: two length checks
         // and no `start <= end` one, on the hottest indexing in the executor.
         let lines = &self.lines[s.index() * self.stride..][..self.stride];
@@ -167,7 +167,7 @@ impl<F: Float> Arena<F> {
 
     /// Slot `s`'s first `frames` samples, mutably.
     #[inline]
-    pub(crate) fn slot_mut(&mut self, s: AudioSlotId, frames: usize) -> &mut [F] {
+    pub(crate) fn slot_mut(&mut self, s: Id<AudioSlotTag>, frames: usize) -> &mut [F] {
         let lines = &mut self.lines[s.index() * self.stride..][..self.stride];
         &mut bytemuck::cast_slice_mut::<Line, F>(lines)[..frames]
     }
@@ -229,8 +229,8 @@ impl<F: Float> Arena<F> {
     #[inline]
     pub(crate) fn pair(
         &mut self,
-        src: AudioSlotId,
-        dst: AudioSlotId,
+        src: Id<AudioSlotTag>,
+        dst: Id<AudioSlotTag>,
         frames: usize,
     ) -> (&[F], &mut [F]) {
         assert_ne!(src, dst, "pair() of one slot");
@@ -269,7 +269,7 @@ impl<F: Float> Arena<F> {
     }
 
     /// Copy slot `src` over slot `dst` (whole stride). Never allocates.
-    pub(crate) fn copy_slot(&mut self, src: AudioSlotId, dst: AudioSlotId) {
+    pub(crate) fn copy_slot(&mut self, src: Id<AudioSlotTag>, dst: Id<AudioSlotTag>) {
         let st = self.stride;
         self.lines
             .copy_within(src.index() * st..(src.index() + 1) * st, dst.index() * st);
@@ -281,7 +281,7 @@ impl<F: Float> Arena<F> {
     pub(crate) fn borrow<'a>(
         &'a mut self,
         frames: usize,
-        reqs: &[(AudioSlotId, Role)],
+        reqs: &[(Id<AudioSlotTag>, Role)],
         ins: &mut [&'a [F]],
         outs: &mut [&'a mut [F]],
     ) {
@@ -311,7 +311,7 @@ impl<F: Float> Arena<F> {
 mod tests {
     use super::*;
     use crate::compile::ids::id_at;
-    fn slot(s: u32) -> AudioSlotId {
+    fn slot(s: u32) -> Id<AudioSlotTag> {
         id_at(s as usize)
     }
     use tutti_graph_node::MAX_PORTS;

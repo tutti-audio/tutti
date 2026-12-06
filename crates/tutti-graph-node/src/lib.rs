@@ -517,8 +517,8 @@ pub use node::time::{
 };
 pub use node::wake::Wake;
 pub use node::{
-    Chase, ConstantMask, Cx, InPlaceMask, IntoNode, MAX_PORTS, Node, NodeParts, Prepare,
-    Resolution, Scratch, SilenceMask, Status, Wired, WiredMask, narrow_tail,
+    Chase, ConstantTag, Cx, InPlaceTag, IntoNode, MAX_PORTS, Mask, Node, NodeParts, Prepare,
+    Resolution, Scratch, SilenceTag, Status, Wired, WiredTag, narrow_tail,
 };
 pub use published::{ErasedPublished, HasPublished, Published, PublishedCell, PublishedKind};
 pub use rtlog::{

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use tutti_buffers::Float;
 use tutti_rt::{CappedVec, RwView};
 
-use crate::compile::ids::{AudioSlotId, EventSlotId};
+use crate::compile::ids::{AudioSlotTag, EventSlotTag, Id};
 use crate::compile::plan::{Direct, DirectRole, ZERO_SLOT};
 use crate::exec::arena::{Arena, Line, Role, borrow_sorted};
 use crate::exec::node_op::Flags;
@@ -28,18 +28,18 @@ use tutti_graph_node::{Event, ParamEvent};
 /// measured about 2.5 ns a node.
 pub(crate) trait SlotFlags {
     /// Slot `s`'s flags.
-    fn get(&self, s: AudioSlotId) -> Flags;
+    fn get(&self, s: Id<AudioSlotTag>) -> Flags;
     /// Set slot `s`'s flags.
-    fn set(&mut self, s: AudioSlotId, v: Flags);
+    fn set(&mut self, s: Id<AudioSlotTag>, v: Flags);
 }
 
 impl SlotFlags for [Flags] {
     #[inline(always)]
-    fn get(&self, s: AudioSlotId) -> Flags {
+    fn get(&self, s: Id<AudioSlotTag>) -> Flags {
         self[s.index()]
     }
     #[inline(always)]
-    fn set(&mut self, s: AudioSlotId, v: Flags) {
+    fn set(&mut self, s: Id<AudioSlotTag>, v: Flags) {
         self[s.index()] = v;
     }
 }
@@ -51,11 +51,11 @@ pub(crate) struct SharedFlags<'a>(pub(crate) &'a [AtomicU8]);
 
 impl SlotFlags for SharedFlags<'_> {
     #[inline]
-    fn get(&self, s: AudioSlotId) -> Flags {
+    fn get(&self, s: Id<AudioSlotTag>) -> Flags {
         Flags::from_byte(self.0[s.index()].load(Ordering::Relaxed))
     }
     #[inline]
-    fn set(&mut self, s: AudioSlotId, v: Flags) {
+    fn set(&mut self, s: Id<AudioSlotTag>, v: Flags) {
         self.0[s.index()].store(v.to_byte(), Ordering::Relaxed);
     }
 }
@@ -63,11 +63,16 @@ impl SlotFlags for SharedFlags<'_> {
 /// The audio slots an op borrows: [`Arena`]'s own methods, by name.
 pub(crate) trait AudioSlots<F: Float> {
     /// Slot `s`'s first `frames` samples.
-    fn slot(&self, s: AudioSlotId, frames: usize) -> &[F];
+    fn slot(&self, s: Id<AudioSlotTag>, frames: usize) -> &[F];
     /// Slot `s`'s first `frames` samples, mutably.
-    fn slot_mut(&mut self, s: AudioSlotId, frames: usize) -> &mut [F];
+    fn slot_mut(&mut self, s: Id<AudioSlotTag>, frames: usize) -> &mut [F];
     /// `src` for reading and `dst` for writing, at once. They must differ.
-    fn pair(&mut self, src: AudioSlotId, dst: AudioSlotId, frames: usize) -> (&[F], &mut [F]);
+    fn pair(
+        &mut self,
+        src: Id<AudioSlotTag>,
+        dst: Id<AudioSlotTag>,
+        frames: usize,
+    ) -> (&[F], &mut [F]);
     /// A [`Direct`] node's buffers (see [`Arena::direct`]).
     fn direct<const I: usize, const O: usize>(
         &mut self,
@@ -79,25 +84,30 @@ pub(crate) trait AudioSlots<F: Float> {
     fn borrow<'a>(
         &'a mut self,
         frames: usize,
-        reqs: &[(AudioSlotId, Role)],
+        reqs: &[(Id<AudioSlotTag>, Role)],
         ins: &mut [&'a [F]],
         outs: &mut [&'a mut [F]],
     );
     /// Copy slot `src` over slot `dst`.
-    fn copy_slot(&mut self, src: AudioSlotId, dst: AudioSlotId);
+    fn copy_slot(&mut self, src: Id<AudioSlotTag>, dst: Id<AudioSlotTag>);
 }
 
 impl<F: Float> AudioSlots<F> for Arena<F> {
     #[inline(always)]
-    fn slot(&self, s: AudioSlotId, frames: usize) -> &[F] {
+    fn slot(&self, s: Id<AudioSlotTag>, frames: usize) -> &[F] {
         Arena::slot(self, s, frames)
     }
     #[inline(always)]
-    fn slot_mut(&mut self, s: AudioSlotId, frames: usize) -> &mut [F] {
+    fn slot_mut(&mut self, s: Id<AudioSlotTag>, frames: usize) -> &mut [F] {
         Arena::slot_mut(self, s, frames)
     }
     #[inline(always)]
-    fn pair(&mut self, src: AudioSlotId, dst: AudioSlotId, frames: usize) -> (&[F], &mut [F]) {
+    fn pair(
+        &mut self,
+        src: Id<AudioSlotTag>,
+        dst: Id<AudioSlotTag>,
+        frames: usize,
+    ) -> (&[F], &mut [F]) {
         Arena::pair(self, src, dst, frames)
     }
     #[inline(always)]
@@ -112,29 +122,34 @@ impl<F: Float> AudioSlots<F> for Arena<F> {
     fn borrow<'a>(
         &'a mut self,
         frames: usize,
-        reqs: &[(AudioSlotId, Role)],
+        reqs: &[(Id<AudioSlotTag>, Role)],
         ins: &mut [&'a [F]],
         outs: &mut [&'a mut [F]],
     ) {
         Arena::borrow(self, frames, reqs, ins, outs)
     }
     #[inline(always)]
-    fn copy_slot(&mut self, src: AudioSlotId, dst: AudioSlotId) {
+    fn copy_slot(&mut self, src: Id<AudioSlotTag>, dst: Id<AudioSlotTag>) {
         Arena::copy_slot(self, src, dst)
     }
 }
 
 impl<F: Float, A: AudioSlots<F> + ?Sized> AudioSlots<F> for &mut A {
     #[inline(always)]
-    fn slot(&self, s: AudioSlotId, frames: usize) -> &[F] {
+    fn slot(&self, s: Id<AudioSlotTag>, frames: usize) -> &[F] {
         (**self).slot(s, frames)
     }
     #[inline(always)]
-    fn slot_mut(&mut self, s: AudioSlotId, frames: usize) -> &mut [F] {
+    fn slot_mut(&mut self, s: Id<AudioSlotTag>, frames: usize) -> &mut [F] {
         (**self).slot_mut(s, frames)
     }
     #[inline(always)]
-    fn pair(&mut self, src: AudioSlotId, dst: AudioSlotId, frames: usize) -> (&[F], &mut [F]) {
+    fn pair(
+        &mut self,
+        src: Id<AudioSlotTag>,
+        dst: Id<AudioSlotTag>,
+        frames: usize,
+    ) -> (&[F], &mut [F]) {
         (**self).pair(src, dst, frames)
     }
     #[inline(always)]
@@ -149,14 +164,14 @@ impl<F: Float, A: AudioSlots<F> + ?Sized> AudioSlots<F> for &mut A {
     fn borrow<'a>(
         &'a mut self,
         frames: usize,
-        reqs: &[(AudioSlotId, Role)],
+        reqs: &[(Id<AudioSlotTag>, Role)],
         ins: &mut [&'a [F]],
         outs: &mut [&'a mut [F]],
     ) {
         (**self).borrow(frames, reqs, ins, outs);
     }
     #[inline(always)]
-    fn copy_slot(&mut self, src: AudioSlotId, dst: AudioSlotId) {
+    fn copy_slot(&mut self, src: Id<AudioSlotTag>, dst: Id<AudioSlotTag>) {
         (**self).copy_slot(src, dst);
     }
 }
@@ -189,20 +204,20 @@ impl EventSlot {
 /// The event slots an op borrows.
 pub(crate) trait EventSlots {
     /// Slot `s`'s events.
-    fn ev(&self, s: EventSlotId) -> &CappedVec<Event>;
+    fn ev(&self, s: Id<EventSlotTag>) -> &CappedVec<Event>;
     /// Slot `s`'s events, mutably.
-    fn ev_mut(&mut self, s: EventSlotId) -> &mut CappedVec<Event>;
+    fn ev_mut(&mut self, s: Id<EventSlotTag>) -> &mut CappedVec<Event>;
     /// Slot `s`'s param events.
-    fn pev(&self, s: EventSlotId) -> &CappedVec<ParamEvent>;
+    fn pev(&self, s: Id<EventSlotTag>) -> &CappedVec<ParamEvent>;
     /// Slot `s`.
-    fn slot(&self, s: EventSlotId) -> &EventSlot;
+    fn slot(&self, s: Id<EventSlotTag>) -> &EventSlot;
     /// Slot `s`, mutably.
-    fn slot_mut(&mut self, s: EventSlotId) -> &mut EventSlot;
+    fn slot_mut(&mut self, s: Id<EventSlotTag>) -> &mut EventSlot;
     /// Several slots at once, by requests sorted by slot (see
     /// `arena::borrow_sorted`).
     fn borrow_sorted<'a>(
         &'a mut self,
-        reqs: &[(EventSlotId, Role)],
+        reqs: &[(Id<EventSlotTag>, Role)],
         read: impl FnMut(u8, &'a EventSlot),
         write: impl FnMut(u8, &'a mut EventSlot),
     );
@@ -210,29 +225,29 @@ pub(crate) trait EventSlots {
 
 impl EventSlots for [EventSlot] {
     #[inline(always)]
-    fn ev(&self, s: EventSlotId) -> &CappedVec<Event> {
+    fn ev(&self, s: Id<EventSlotTag>) -> &CappedVec<Event> {
         &self[s.index()].events
     }
     #[inline(always)]
-    fn ev_mut(&mut self, s: EventSlotId) -> &mut CappedVec<Event> {
+    fn ev_mut(&mut self, s: Id<EventSlotTag>) -> &mut CappedVec<Event> {
         &mut self[s.index()].events
     }
     #[inline(always)]
-    fn pev(&self, s: EventSlotId) -> &CappedVec<ParamEvent> {
+    fn pev(&self, s: Id<EventSlotTag>) -> &CappedVec<ParamEvent> {
         &self[s.index()].params
     }
     #[inline(always)]
-    fn slot(&self, s: EventSlotId) -> &EventSlot {
+    fn slot(&self, s: Id<EventSlotTag>) -> &EventSlot {
         &self[s.index()]
     }
     #[inline(always)]
-    fn slot_mut(&mut self, s: EventSlotId) -> &mut EventSlot {
+    fn slot_mut(&mut self, s: Id<EventSlotTag>) -> &mut EventSlot {
         &mut self[s.index()]
     }
     #[inline(always)]
     fn borrow_sorted<'a>(
         &'a mut self,
-        reqs: &[(EventSlotId, Role)],
+        reqs: &[(Id<EventSlotTag>, Role)],
         mut read: impl FnMut(u8, &'a EventSlot),
         mut write: impl FnMut(u8, &'a mut EventSlot),
     ) {
@@ -248,29 +263,29 @@ impl EventSlots for [EventSlot] {
 
 impl<E: EventSlots + ?Sized> EventSlots for &mut E {
     #[inline(always)]
-    fn ev(&self, s: EventSlotId) -> &CappedVec<Event> {
+    fn ev(&self, s: Id<EventSlotTag>) -> &CappedVec<Event> {
         (**self).ev(s)
     }
     #[inline(always)]
-    fn ev_mut(&mut self, s: EventSlotId) -> &mut CappedVec<Event> {
+    fn ev_mut(&mut self, s: Id<EventSlotTag>) -> &mut CappedVec<Event> {
         (**self).ev_mut(s)
     }
     #[inline(always)]
-    fn pev(&self, s: EventSlotId) -> &CappedVec<ParamEvent> {
+    fn pev(&self, s: Id<EventSlotTag>) -> &CappedVec<ParamEvent> {
         (**self).pev(s)
     }
     #[inline(always)]
-    fn slot(&self, s: EventSlotId) -> &EventSlot {
+    fn slot(&self, s: Id<EventSlotTag>) -> &EventSlot {
         (**self).slot(s)
     }
     #[inline(always)]
-    fn slot_mut(&mut self, s: EventSlotId) -> &mut EventSlot {
+    fn slot_mut(&mut self, s: Id<EventSlotTag>) -> &mut EventSlot {
         (**self).slot_mut(s)
     }
     #[inline(always)]
     fn borrow_sorted<'a>(
         &'a mut self,
-        reqs: &[(EventSlotId, Role)],
+        reqs: &[(Id<EventSlotTag>, Role)],
         read: impl FnMut(u8, &'a EventSlot),
         write: impl FnMut(u8, &'a mut EventSlot),
     ) {
@@ -282,7 +297,7 @@ impl<E: EventSlots + ?Sized> EventSlots for &mut E {
 #[inline]
 pub(crate) fn borrow_events<'a, E: EventSlots + ?Sized>(
     events: &'a mut E,
-    reqs: &mut [(EventSlotId, Role)],
+    reqs: &mut [(Id<EventSlotTag>, Role)],
     read: impl FnMut(u8, &'a EventSlot),
     write: impl FnMut(u8, &'a mut EventSlot),
 ) {
@@ -293,8 +308,8 @@ pub(crate) fn borrow_events<'a, E: EventSlots + ?Sized>(
 /// Event slot `src` for reading and `dst` for writing, at once.
 pub(crate) fn event_pair<E: EventSlots + ?Sized>(
     events: &mut E,
-    src: EventSlotId,
-    dst: EventSlotId,
+    src: Id<EventSlotTag>,
+    dst: Id<EventSlotTag>,
 ) -> (&EventSlot, &mut EventSlot) {
     let mut reqs = [(src, Role::Read(0)), (dst, Role::Write(0))];
     let mut input: Option<&EventSlot> = None;
@@ -329,14 +344,19 @@ fn samples_mut<F: Float>(lines: &mut [Line], frames: usize) -> &mut [F] {
 
 impl<F: Float> AudioSlots<F> for ArenaView<'_> {
     #[inline]
-    fn slot(&self, s: AudioSlotId, frames: usize) -> &[F] {
+    fn slot(&self, s: Id<AudioSlotTag>, frames: usize) -> &[F] {
         samples(self.view.get(s.index()), frames)
     }
     #[inline]
-    fn slot_mut(&mut self, s: AudioSlotId, frames: usize) -> &mut [F] {
+    fn slot_mut(&mut self, s: Id<AudioSlotTag>, frames: usize) -> &mut [F] {
         samples_mut(self.view.get_mut(s.index()), frames)
     }
-    fn pair(&mut self, src: AudioSlotId, dst: AudioSlotId, frames: usize) -> (&[F], &mut [F]) {
+    fn pair(
+        &mut self,
+        src: Id<AudioSlotTag>,
+        dst: Id<AudioSlotTag>,
+        frames: usize,
+    ) -> (&[F], &mut [F]) {
         assert_ne!(src, dst, "pair() of one slot");
         let mut s: &[F] = &[];
         let mut d: Option<&mut [F]> = None;
@@ -347,7 +367,7 @@ impl<F: Float> AudioSlots<F> for ArenaView<'_> {
         };
         self.view.split(
             &reqs,
-            AudioSlotId::get,
+            Id::<AudioSlotTag>::get,
             is_write,
             |_, l| s = samples(l, frames),
             |_, l| d = Some(samples_mut(l, frames)),
@@ -370,7 +390,7 @@ impl<F: Float> AudioSlots<F> for ArenaView<'_> {
         }
         self.view.split(
             &tagged[..n],
-            AudioSlotId::get,
+            Id::<AudioSlotTag>::get,
             |(_, role)| role != DirectRole::Read,
             |(k, _), l| reads[usize::from(k)] = samples(l, frames),
             |(_, role), l| {
@@ -395,13 +415,13 @@ impl<F: Float> AudioSlots<F> for ArenaView<'_> {
     fn borrow<'a>(
         &'a mut self,
         frames: usize,
-        reqs: &[(AudioSlotId, Role)],
+        reqs: &[(Id<AudioSlotTag>, Role)],
         ins: &mut [&'a [F]],
         outs: &mut [&'a mut [F]],
     ) {
         self.view.split(
             reqs,
-            AudioSlotId::get,
+            Id::<AudioSlotTag>::get,
             is_write,
             |r, l| {
                 if let Role::Read(port) = r {
@@ -415,7 +435,7 @@ impl<F: Float> AudioSlots<F> for ArenaView<'_> {
             },
         );
     }
-    fn copy_slot(&mut self, src: AudioSlotId, dst: AudioSlotId) {
+    fn copy_slot(&mut self, src: Id<AudioSlotTag>, dst: Id<AudioSlotTag>) {
         if src == dst {
             return;
         }
@@ -428,7 +448,7 @@ impl<F: Float> AudioSlots<F> for ArenaView<'_> {
         };
         self.view.split(
             &reqs,
-            AudioSlotId::get,
+            Id::<AudioSlotTag>::get,
             is_write,
             |_, l| s = l,
             |_, l| d = Some(l),
@@ -444,34 +464,34 @@ pub(crate) struct EventsView<'v> {
 
 impl EventSlots for EventsView<'_> {
     #[inline]
-    fn ev(&self, s: EventSlotId) -> &CappedVec<Event> {
+    fn ev(&self, s: Id<EventSlotTag>) -> &CappedVec<Event> {
         &self.view.get(s.index())[0].events
     }
     #[inline]
-    fn ev_mut(&mut self, s: EventSlotId) -> &mut CappedVec<Event> {
+    fn ev_mut(&mut self, s: Id<EventSlotTag>) -> &mut CappedVec<Event> {
         &mut self.view.get_mut(s.index())[0].events
     }
     #[inline]
-    fn pev(&self, s: EventSlotId) -> &CappedVec<ParamEvent> {
+    fn pev(&self, s: Id<EventSlotTag>) -> &CappedVec<ParamEvent> {
         &self.view.get(s.index())[0].params
     }
     #[inline]
-    fn slot(&self, s: EventSlotId) -> &EventSlot {
+    fn slot(&self, s: Id<EventSlotTag>) -> &EventSlot {
         &self.view.get(s.index())[0]
     }
     #[inline]
-    fn slot_mut(&mut self, s: EventSlotId) -> &mut EventSlot {
+    fn slot_mut(&mut self, s: Id<EventSlotTag>) -> &mut EventSlot {
         &mut self.view.get_mut(s.index())[0]
     }
     fn borrow_sorted<'a>(
         &'a mut self,
-        reqs: &[(EventSlotId, Role)],
+        reqs: &[(Id<EventSlotTag>, Role)],
         mut read: impl FnMut(u8, &'a EventSlot),
         mut write: impl FnMut(u8, &'a mut EventSlot),
     ) {
         self.view.split(
             reqs,
-            EventSlotId::get,
+            Id::<EventSlotTag>::get,
             is_write,
             |r, v| {
                 if let Role::Read(port) = r {

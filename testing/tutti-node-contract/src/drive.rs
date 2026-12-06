@@ -225,9 +225,9 @@ fn drive_block<F: Float>(
         frames,
         &ins,
         &mut refs,
-        tutti_graph_node::SilenceMask::NONE,
-        tutti_graph_node::ConstantMask::NONE,
-        tutti_graph_node::InPlaceMask::NONE,
+        tutti_graph_node::Mask::NONE,
+        tutti_graph_node::Mask::NONE,
+        tutti_graph_node::Mask::NONE,
         &events_in,
         &mut writers,
     )

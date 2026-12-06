@@ -187,8 +187,8 @@ pub fn derive_ranged(input: TokenStream) -> TokenStream {
 /// a map the caller fills). `get` has the struct's visibility. No serde and no `TryFrom` are
 /// written: a stored id writes its own `Deserialize` through `new`.
 ///
-/// This is a minted public id, a different thing from the graph's `Id<Tag>` that its `ids!`
-/// makes.
+/// This is a minted public id, a different thing from `tutti_graph::Id<Tag>`, a position in
+/// one of a plan's tables.
 ///
 /// Its doctests are the tutti-rt `id` module's: a proc-macro crate cannot depend on its output.
 ///

@@ -2,7 +2,7 @@
 
 use crate::Edge;
 use crate::NodeMix;
-use crate::compile::ids::{PlanUnitId, Table};
+use crate::compile::ids::{Id, PlanUnitTag, Table};
 use crate::compile::{CompileError, CycleEdge, Shapes};
 use crate::model::spec::{EventEdge, ValidGraph};
 use tutti_graph_node::{MAX_PORTS, NodeKey, Prepare, Shape};
@@ -13,19 +13,19 @@ use tutti_graph_node::{MAX_PORTS, NodeKey, Prepare, Shape};
 /// port: [`check`] refuses the graph otherwise.
 pub(super) struct Units {
     /// The node of each unit, ascending (so a key's unit is a binary search).
-    pub(super) keys: Table<PlanUnitId, NodeKey>,
+    pub(super) keys: Table<PlanUnitTag, NodeKey>,
     /// The shape of each unit, which agrees with its node's spec.
-    pub(super) shapes: Table<PlanUnitId, Shape>,
+    pub(super) shapes: Table<PlanUnitTag, Shape>,
 }
 
 impl Units {
     /// The unit of `key`, if the graph has that node.
-    pub(super) fn get(&self, key: NodeKey) -> Option<PlanUnitId> {
+    pub(super) fn get(&self, key: NodeKey) -> Option<Id<PlanUnitTag>> {
         self.keys.search_by_key(&key, |k| *k)
     }
 
     /// The unit of `key`, a node the checked graph names.
-    pub(super) fn unit(&self, key: NodeKey) -> PlanUnitId {
+    pub(super) fn unit(&self, key: NodeKey) -> Id<PlanUnitTag> {
         self.get(key)
             .expect("a checked graph names only its own nodes")
     }

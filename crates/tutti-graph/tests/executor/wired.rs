@@ -16,8 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use common::{Kind, TestNode, WORKERS, prepare};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_graph_node::{
-    Bus, BusRole, Buses, Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable, Wired,
-    WiredMask,
+    Bus, BusRole, Buses, Cx, Io, Mask, Node, NodeKey, Prepare, Shape, Status, Unforkable, Wired,
 };
 use tutti_units::{Samples, Tail};
 
@@ -87,16 +86,16 @@ impl Node for Probe {
         );
         self.seen
             .main_in
-            .store(io.wired_inputs().0, Ordering::Relaxed);
+            .store(io.wired_inputs().bits(), Ordering::Relaxed);
         self.seen
             .main_out
-            .store(io.wired_outputs().0, Ordering::Relaxed);
+            .store(io.wired_outputs().bits(), Ordering::Relaxed);
         self.seen
             .aux_in
-            .store(io.wired_bus_in(aux_in).0, Ordering::Relaxed);
+            .store(io.wired_bus_in(aux_in).bits(), Ordering::Relaxed);
         self.seen
             .aux_out
-            .store(io.wired_bus_out(aux_out).0, Ordering::Relaxed);
+            .store(io.wired_bus_out(aux_out).bits(), Ordering::Relaxed);
         Status::Silent
     }
     fn reset(&mut self) {}
@@ -108,8 +107,8 @@ fn out(node: NodeKey, port: u16) -> OutputPort {
 
 fn wired(inputs: u64, outputs: u64) -> Wired {
     Wired {
-        inputs: WiredMask(inputs),
-        outputs: WiredMask(outputs),
+        inputs: Mask::from_bits(inputs),
+        outputs: Mask::from_bits(outputs),
     }
 }
 
@@ -365,10 +364,12 @@ fn a_shape_with_64_ports_reads_bit_63() {
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(&mut self, _: &Cx<'_>, io: Io<'_>) -> Status {
-            self.0.main_in.store(io.wired_inputs().0, Ordering::Relaxed);
+            self.0
+                .main_in
+                .store(io.wired_inputs().bits(), Ordering::Relaxed);
             self.0
                 .main_out
-                .store(io.wired_outputs().0, Ordering::Relaxed);
+                .store(io.wired_outputs().bits(), Ordering::Relaxed);
             Status::Silent
         }
         fn reset(&mut self) {}

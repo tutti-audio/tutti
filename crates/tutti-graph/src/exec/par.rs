@@ -88,7 +88,7 @@
 mod access;
 
 use crate::compile::ids::{
-    AudioSlotId, EventSlotId, PlanUnitId, Table as IdTable, TableSlice as IdTableSlice,
+    AudioSlotTag, EventSlotTag, Id, PlanUnitTag, Table as IdTable, TableSlice as IdTableSlice,
 };
 use access::{Claimed, ClaimedAudio, ClaimedEvents, Exclusive, ExclusiveAudio, Mode, Table};
 use std::any::Any;
@@ -218,7 +218,7 @@ pub(crate) struct Par {
     flags: Vec<AtomicU8>,
     claims: Claims,
     /// Per plan unit, its run of the (unit-sorted) inject list.
-    inject_spans: IdTable<PlanUnitId, std::ops::Range<usize>>,
+    inject_spans: IdTable<PlanUnitTag, std::ops::Range<usize>>,
     workers: Vec<Worker>,
     worker_claims: ClaimTable,
 }
@@ -276,7 +276,7 @@ impl Par {
         plan: &Plan,
         participants: usize,
         store_len: usize,
-        inject_units: impl Iterator<Item = PlanUnitId>,
+        inject_units: impl Iterator<Item = Id<PlanUnitTag>>,
     ) -> Self {
         let successors: Vec<u32> = plan.task_succ.targets.iter().map(|t| t.get()).collect();
         let graph = TaskGraph::new(
@@ -383,8 +383,8 @@ pub(crate) struct Block<'b, 'o, F: Float = f32> {
     pub(crate) meters: &'b mut [Option<crate::edges::meter::MeterWriter>],
     pub(crate) lanes: &'b mut [SumLane<F>],
     pub(crate) inject: &'b mut [Inject],
-    pub(crate) has_inject: &'b mut IdTableSlice<PlanUnitId, bool>,
-    pub(crate) has_due: &'b mut IdTableSlice<PlanUnitId, bool>,
+    pub(crate) has_inject: &'b mut IdTableSlice<PlanUnitTag, bool>,
+    pub(crate) has_due: &'b mut IdTableSlice<PlanUnitTag, bool>,
     /// Where the block's lost events are added up.
     pub(crate) dropped: &'b mut Dropped,
     /// The executor's log lanes, one per participant, and the table they are
@@ -398,7 +398,7 @@ pub(crate) struct Block<'b, 'o, F: Float = f32> {
 struct Shared<'s, 'o, F: Float = f32> {
     read: BlockInputs<'s, F>,
     /// Per plan unit, its run of the (unit-sorted) inject list.
-    inject_spans: &'s IdTableSlice<PlanUnitId, std::ops::Range<usize>>,
+    inject_spans: &'s IdTableSlice<PlanUnitTag, std::ops::Range<usize>>,
     graph: &'s TaskGraph,
     arena: SplitRw<'s, Line>,
     flags: &'s [AtomicU8],
@@ -671,7 +671,7 @@ where
     /// Whether a crossfade ended.
     fade_ended: &'c mut bool,
     /// Per plan unit, its run of the (unit-sorted) inject list.
-    inject_spans: &'c IdTableSlice<PlanUnitId, std::ops::Range<usize>>,
+    inject_spans: &'c IdTableSlice<PlanUnitTag, std::ops::Range<usize>>,
     /// The log slots and sink of this participant.
     log: &'c mut LogLane,
 }
@@ -679,7 +679,7 @@ where
 impl<F: Float, M: Mode<F>> Ctx<'_, '_, F, M> {
     /// One op, on this participant's borrows.
     #[inline]
-    fn run_op(&mut self, fx: &BlockInputs<'_, F>, op: &Op<AudioSlotId, EventSlotId>) {
+    fn run_op(&mut self, fx: &BlockInputs<'_, F>, op: &Op<Id<AudioSlotTag>, Id<EventSlotTag>>) {
         let frames = fx.frames;
         match *op {
             Op::MainInput { channel, dst } => {

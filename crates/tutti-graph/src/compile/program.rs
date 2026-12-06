@@ -16,8 +16,9 @@ use std::fmt::Debug;
 
 use crate::EdgeId;
 use crate::compile::ids::{
-    AudioDelayId, AudioFeedbackId, AudioSlotId, AudioValueId, EventDelayId, EventFeedbackId,
-    EventSlotId, EventValueId, OpId, PlanEventTapId, PlanMeterId, PlanTapId, PlanUnitId, Table,
+    AudioDelayTag, AudioFeedbackTag, AudioSlotTag, AudioValueTag, EventDelayTag, EventFeedbackTag,
+    EventSlotTag, EventValueTag, Id, OpTag, PlanEventTapTag, PlanMeterTag, PlanTapTag, PlanUnitTag,
+    Table,
 };
 use crate::compile::plan::{
     AudioDelay, AudioFeedbackKey, Csr, EventDelay, EventFeedbackKey, EventSlotCapacity,
@@ -28,39 +29,39 @@ use crate::compile::plan::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ARef {
     /// An audio value an op writes.
-    Val(AudioValueId),
+    Val(Id<AudioValueTag>),
     /// Silence: the null slot.
     Zero,
     /// A feedback read, filled before the block.
-    Fb(AudioFeedbackId),
+    Fb(Id<AudioFeedbackTag>),
 }
 
 /// Where an event operand reads from, before colouring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ERef {
     /// An event value an op writes.
-    Val(EventValueId),
+    Val(Id<EventValueTag>),
     /// No events: the empty slot.
     Empty,
     /// A feedback read, filled before the block.
-    Fb(EventFeedbackId),
+    Fb(Id<EventFeedbackTag>),
 }
 
-impl From<AudioValueId> for ARef {
-    fn from(v: AudioValueId) -> Self {
+impl From<Id<AudioValueTag>> for ARef {
+    fn from(v: Id<AudioValueTag>) -> Self {
         Self::Val(v)
     }
 }
 
-impl From<EventValueId> for ERef {
-    fn from(v: EventValueId) -> Self {
+impl From<Id<EventValueTag>> for ERef {
+    fn from(v: Id<EventValueTag>) -> Self {
         Self::Val(v)
     }
 }
 
 impl ARef {
     /// The value this reads, if it is one an op writes.
-    pub(crate) fn value(self) -> Option<AudioValueId> {
+    pub(crate) fn value(self) -> Option<Id<AudioValueTag>> {
         match self {
             Self::Val(v) => Some(v),
             Self::Zero | Self::Fb(_) => None,
@@ -70,7 +71,7 @@ impl ARef {
 
 impl ERef {
     /// The value this reads, if it is one an op writes.
-    pub(crate) fn value(self) -> Option<EventValueId> {
+    pub(crate) fn value(self) -> Option<Id<EventValueTag>> {
         match self {
             Self::Val(v) => Some(v),
             Self::Empty | Self::Fb(_) => None,
@@ -111,9 +112,9 @@ pub(crate) struct BySlot;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Capacities {
     /// Per event value.
-    pub(crate) values: Table<EventValueId, EventSlotCapacity>,
+    pub(crate) values: Table<EventValueTag, EventSlotCapacity>,
     /// Per event feedback slot.
-    pub(crate) feedback: Table<EventFeedbackId, EventSlotCapacity>,
+    pub(crate) feedback: Table<EventFeedbackTag, EventSlotCapacity>,
 }
 
 /// The arenas a coloured program needs, one row per slot.
@@ -121,9 +122,9 @@ pub(crate) struct Capacities {
 pub(crate) struct Sizes {
     /// The audio slots: the null slot, the feedback slots, then the coloured
     /// ones.
-    pub(crate) audio: Table<AudioSlotId, ()>,
+    pub(crate) audio: Table<AudioSlotTag, ()>,
     /// The event slots, each with how many events it holds per block.
-    pub(crate) events: Table<EventSlotId, EventSlotCapacity>,
+    pub(crate) events: Table<EventSlotTag, EventSlotCapacity>,
 }
 
 impl Refs for ByValue {
@@ -137,12 +138,12 @@ impl Refs for ByValue {
 }
 
 impl Refs for BySlot {
-    type Audio = AudioSlotId;
-    type Event = EventSlotId;
-    type AudioSlot = AudioSlotId;
-    type EventSlot = EventSlotId;
-    type AudioFeedback = FeedbackSpec<AudioFeedbackKey, AudioSlotId>;
-    type EventFeedback = FeedbackSpec<EventFeedbackKey, EventSlotId>;
+    type Audio = Id<AudioSlotTag>;
+    type Event = Id<EventSlotTag>;
+    type AudioSlot = Id<AudioSlotTag>;
+    type EventSlot = Id<EventSlotTag>;
+    type AudioFeedback = FeedbackSpec<AudioFeedbackKey, Id<AudioSlotTag>>;
+    type EventFeedback = FeedbackSpec<EventFeedbackKey, Id<EventSlotTag>>;
     type Sizing = Sizes;
 }
 
@@ -154,9 +155,9 @@ impl Refs for BySlot {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Program<S: Refs> {
     /// The ops, in the serial order.
-    pub(crate) ops: Table<OpId, Op<S::Audio, S::Event>>,
+    pub(crate) ops: Table<OpTag, Op<S::Audio, S::Event>>,
     /// The [`Op::Node`] that runs each unit: one per unit.
-    pub(crate) node_op: Table<PlanUnitId, OpId>,
+    pub(crate) node_op: Table<PlanUnitTag, Id<OpTag>>,
     /// The audio operands lists the ops' spans index.
     pub(crate) audio_list: Vec<S::Audio>,
     /// The event operands lists the ops' spans index.
@@ -168,27 +169,27 @@ pub(crate) struct Program<S: Refs> {
     /// The lanes of every weighted sum, flattened.
     pub(crate) sum_lanes: Vec<Option<EdgeId>>,
     /// Every audio value.
-    pub(crate) audio_values: Table<AudioValueId, Value<S::AudioSlot>>,
+    pub(crate) audio_values: Table<AudioValueTag, Value<S::AudioSlot>>,
     /// Every event value.
-    pub(crate) event_values: Table<EventValueId, Value<S::EventSlot>>,
+    pub(crate) event_values: Table<EventValueTag, Value<S::EventSlot>>,
     /// The readers of every value, flattened.
-    pub(crate) value_readers: Vec<OpId>,
+    pub(crate) value_readers: Vec<Id<OpTag>>,
     /// The ops each op waits for: sorted, without duplicates.
-    pub(crate) deps: Csr<OpId>,
+    pub(crate) deps: Csr<Id<OpTag>>,
     /// The PDC delays of audio.
-    pub(crate) audio_delays: Table<AudioDelayId, AudioDelay>,
+    pub(crate) audio_delays: Table<AudioDelayTag, AudioDelay>,
     /// The PDC delays of events.
-    pub(crate) event_delays: Table<EventDelayId, EventDelay>,
+    pub(crate) event_delays: Table<EventDelayTag, EventDelay>,
     /// The audio feedback edges, ascending: slots after the null slot.
-    pub(crate) audio_feedback: Table<AudioFeedbackId, S::AudioFeedback>,
+    pub(crate) audio_feedback: Table<AudioFeedbackTag, S::AudioFeedback>,
     /// The event feedback edges, ascending.
-    pub(crate) event_feedback: Table<EventFeedbackId, S::EventFeedback>,
+    pub(crate) event_feedback: Table<EventFeedbackTag, S::EventFeedback>,
     /// The taps the topology names.
-    pub(crate) taps: Table<PlanTapId, crate::TapId>,
+    pub(crate) taps: Table<PlanTapTag, crate::TapId>,
     /// The event taps the topology names.
-    pub(crate) event_taps: Table<PlanEventTapId, crate::EventTapId>,
+    pub(crate) event_taps: Table<PlanEventTapTag, crate::EventTapId>,
     /// The meters, with their lane counts.
-    pub(crate) meters: Table<PlanMeterId, (crate::MeterId, usize)>,
+    pub(crate) meters: Table<PlanMeterTag, (crate::MeterId, usize)>,
     /// The arena sizing.
     pub(crate) sizing: S::Sizing,
 }

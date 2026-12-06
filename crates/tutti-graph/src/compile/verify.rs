@@ -55,8 +55,8 @@
 //! every random graph.
 
 use crate::compile::ids::{
-    AudioDelayId, AudioSlotId, EventDelayId, EventSlotId, OpId, PlanUnitId, Table, TableSlice,
-    TaskId,
+    AudioDelayTag, AudioSlotTag, EventDelayTag, EventSlotTag, Id, OpTag, PlanUnitTag, Table,
+    TableSlice, TaskTag,
 };
 use crate::compile::plan::{
     Delta, EMPTY_SLOT, EventSlotCapacity, NodeTables, Op, ParamPortOp, Plan, Span, ZERO_SLOT,
@@ -79,13 +79,13 @@ struct Access {
     write: bool,
 }
 
-fn accesses(plan: &Plan, op: &Op<AudioSlotId, EventSlotId>) -> Vec<Access> {
-    let a = |slot: AudioSlotId, write| Access {
+fn accesses(plan: &Plan, op: &Op<Id<AudioSlotTag>, Id<EventSlotTag>>) -> Vec<Access> {
+    let a = |slot: Id<AudioSlotTag>, write| Access {
         kind: PortKind::Audio,
         slot: slot.index(),
         write,
     };
-    let e = |slot: EventSlotId, write| Access {
+    let e = |slot: Id<EventSlotTag>, write| Access {
         kind: PortKind::Event,
         slot: slot.index(),
         write,
@@ -159,8 +159,8 @@ fn accesses(plan: &Plan, op: &Op<AudioSlotId, EventSlotId>) -> Vec<Access> {
 /// Every event slot a node op's driven params read.
 fn param_reads(
     plan: &Plan,
-    params: Span<ParamPortOp<EventSlotId>>,
-) -> impl Iterator<Item = EventSlotId> + '_ {
+    params: Span<ParamPortOp<Id<EventSlotTag>>>,
+) -> impl Iterator<Item = Id<EventSlotTag>> + '_ {
     plan.program.param_ports[params.range()]
         .iter()
         .map(|p| p.slot)
@@ -279,7 +279,7 @@ fn verify_params(plan: &Plan) -> Result<(), VerifyError> {
 /// Checks `plan` (see the [module docs](self) for the rules).
 pub(crate) fn verify(plan: &Plan) -> Result<(), VerifyError> {
     verify_sums(plan)?;
-    for (b, row) in plan.program.deps.to_table::<OpId>().iter_enumerated() {
+    for (b, row) in plan.program.deps.to_table::<OpTag>().iter_enumerated() {
         if row.iter().any(|&a| a >= b) {
             return Err(VerifyError(format!(
                 "op {b} has a dependency that does not precede it in the serial order"
@@ -287,7 +287,7 @@ pub(crate) fn verify(plan: &Plan) -> Result<(), VerifyError> {
         }
     }
     let reach = Reach::new(&plan.program.deps);
-    let ordered = |a: OpId, b: OpId| a == b || reach.before(a, b) || reach.before(b, a);
+    let ordered = |a: Id<OpTag>, b: Id<OpTag>| a == b || reach.before(a, b) || reach.before(b, a);
 
     let acc: Vec<Vec<Access>> = plan
         .program
@@ -374,7 +374,7 @@ pub(crate) fn verify(plan: &Plan) -> Result<(), VerifyError> {
             PortKind::Audio => plan.slots(PortKind::Audio),
             PortKind::Event => plan.slots(PortKind::Event),
         } as usize;
-        let mut touch: Vec<Vec<(OpId, bool)>> = vec![Vec::new(); slots];
+        let mut touch: Vec<Vec<(Id<OpTag>, bool)>> = vec![Vec::new(); slots];
         for (op, list) in plan.program.ops.ids().zip(&acc) {
             for x in list.iter().filter(|x| x.kind == kind) {
                 touch[x.slot].push((op, x.write));
@@ -393,7 +393,7 @@ pub(crate) fn verify(plan: &Plan) -> Result<(), VerifyError> {
         }
 
         // Rule 3: every read of a coloured slot reads its intended value.
-        let (values, fixed): (Vec<(OpId, Span<OpId>, usize)>, usize) = match kind {
+        let (values, fixed): (Vec<(Id<OpTag>, Span<Id<OpTag>>, usize)>, usize) = match kind {
             PortKind::Audio => (
                 plan.program
                     .audio_values
@@ -411,7 +411,7 @@ pub(crate) fn verify(plan: &Plan) -> Result<(), VerifyError> {
                 event_fixed,
             ),
         };
-        let mut covered: Vec<(OpId, usize)> = Vec::new();
+        let mut covered: Vec<(Id<OpTag>, usize)> = Vec::new();
         for &(writer, readers, slot) in &values {
             for &r in &plan.program.value_readers[readers.range()] {
                 covered.push((r, slot));
@@ -536,7 +536,7 @@ fn verify_in_place(plan: &Plan) -> Result<(), VerifyError> {
 fn verify_tasks(plan: &Plan) -> Result<(), VerifyError> {
     let n = plan.program.ops.len();
     let tasks = plan.tasks.len();
-    let mut found: Table<OpId, Option<TaskId>> = Table::filled(n, None);
+    let mut found: Table<OpTag, Option<Id<TaskTag>>> = Table::filled(n, None);
     for (t, span) in plan.tasks.iter_enumerated() {
         let ops = &plan.task_ops[span.range()];
         for (j, &op) in ops.iter().enumerate() {
@@ -556,7 +556,7 @@ fn verify_tasks(plan: &Plan) -> Result<(), VerifyError> {
     let Some(task_of) = found
         .iter()
         .copied()
-        .collect::<Option<Table<OpId, TaskId>>>()
+        .collect::<Option<Table<OpTag, Id<TaskTag>>>>()
     else {
         let op = found.iter().position(Option::is_none);
         return Err(VerifyError(format!("op {op:?} is in no task")));
@@ -577,7 +577,7 @@ fn verify_tasks(plan: &Plan) -> Result<(), VerifyError> {
             }
         }
     }
-    let mut indeg: Table<TaskId, u32> = Table::filled(tasks, 0);
+    let mut indeg: Table<TaskTag, u32> = Table::filled(tasks, 0);
     for t in plan.tasks.ids() {
         let mut seen = std::collections::BTreeSet::new();
         for &u in plan.task_succ.of(t) {
@@ -594,7 +594,7 @@ fn verify_tasks(plan: &Plan) -> Result<(), VerifyError> {
     }
     // Kahn over tasks: every task must come out, or the task graph cycles.
     let mut left = indeg.clone();
-    let mut ready: Vec<TaskId> = left.ids().filter(|&t| left[t] == 0).collect();
+    let mut ready: Vec<Id<TaskTag>> = left.ids().filter(|&t| left[t] == 0).collect();
     let mut out = 0;
     while let Some(t) = ready.pop() {
         out += 1;
@@ -613,11 +613,11 @@ fn verify_tasks(plan: &Plan) -> Result<(), VerifyError> {
 
 /// Rule 6: the index tables.
 fn verify_tables(plan: &Plan) -> Result<(), VerifyError> {
-    let mut audio_delay_uses: Table<AudioDelayId, usize> =
+    let mut audio_delay_uses: Table<AudioDelayTag, usize> =
         Table::filled(plan.program.audio_delays.len(), 0);
-    let mut event_delay_uses: Table<EventDelayId, usize> =
+    let mut event_delay_uses: Table<EventDelayTag, usize> =
         Table::filled(plan.program.event_delays.len(), 0);
-    let mut unit_uses: Table<PlanUnitId, usize> = Table::filled(plan.units.len(), 0);
+    let mut unit_uses: Table<PlanUnitTag, usize> = Table::filled(plan.units.len(), 0);
     for op in &plan.program.ops {
         match *op {
             Op::Delay { delay, .. } => audio_delay_uses[delay] += 1,
@@ -650,7 +650,7 @@ fn verify_tables(plan: &Plan) -> Result<(), VerifyError> {
     // slot all their FIFO can hold at the source's declared rate, a merge
     // the sum of its inputs.
     let block = plan.prepare.max_block().get();
-    let slot_cap = |s: EventSlotId| plan.program.sizing.events[s];
+    let slot_cap = |s: Id<EventSlotTag>| plan.program.sizing.events[s];
     for spec in plan.program.event_feedback.iter() {
         let need = EventSlotCapacity::fifo(
             plan.event_port_capacity(spec.key.from),
@@ -666,11 +666,11 @@ fn verify_tables(plan: &Plan) -> Result<(), VerifyError> {
         }
     }
     // What each op writes into each slot it writes.
-    let mut written: Table<OpId, Vec<(EventSlotId, EventSlotCapacity)>> =
+    let mut written: Table<OpTag, Vec<(Id<EventSlotTag>, EventSlotCapacity)>> =
         Table::filled(plan.program.ops.len(), Vec::new());
     for (m, op) in plan.program.ops.iter_enumerated() {
         // What op `m` reads from slot `s`, priced by its writer.
-        let read_need = |s: EventSlotId, written: &TableSlice<OpId, Vec<_>>| {
+        let read_need = |s: Id<EventSlotTag>, written: &TableSlice<OpTag, Vec<_>>| {
             if s == EMPTY_SLOT {
                 return Ok(EventSlotCapacity::NONE);
             }
@@ -846,12 +846,15 @@ pub(crate) fn verify_fades(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile::ids::{AudioValueId, PlanUnitId, TaskId};
+    use crate::compile::ids::{AudioValueTag, PlanUnitTag, TaskTag};
     use crate::compile::plan::Csr;
 
     /// Task rows with no successors, `tasks` of them.
-    fn no_successors(tasks: usize) -> Csr<TaskId> {
-        Csr::from_table(&Table::<TaskId, Vec<TaskId>>::filled(tasks, Vec::new()))
+    fn no_successors(tasks: usize) -> Csr<Id<TaskTag>> {
+        Csr::from_table(&Table::<TaskTag, Vec<Id<TaskTag>>>::filled(
+            tasks,
+            Vec::new(),
+        ))
     }
     use crate::Topology;
     use crate::compile::{Shapes, compile};
@@ -1023,13 +1026,13 @@ mod tests {
         verify(&good).expect("sound");
         let err = |p: &Plan| verify(p).expect_err("drifted").0;
 
-        let [a, b] = [0, 1].map(crate::compile::ids::id_at::<PlanUnitId>);
+        let [a, b] = [0, 1].map(crate::compile::ids::id_at::<PlanUnitTag>);
         let mut bad = good.clone();
         bad.ports[a].main.inputs = tutti_graph_node::PortSpan::new(0, 7);
         assert!(err(&bad).contains("ports row"), "{}", err(&bad));
 
         let mut bad = good.clone();
-        bad.nodes.audio_slots[0] = crate::compile::ids::id_at::<AudioSlotId>(99);
+        bad.nodes.audio_slots[0] = crate::compile::ids::id_at::<AudioSlotTag>(99);
         assert!(err(&bad).contains("port lists"), "{}", err(&bad));
 
         let mut bad = good.clone();
@@ -1048,7 +1051,7 @@ mod tests {
         verify(&good).expect("the compiler's own plan is sound");
 
         let mut bad = good.clone();
-        let values: Vec<AudioValueId> = bad.program.audio_values.ids().collect();
+        let values: Vec<Id<AudioValueTag>> = bad.program.audio_values.ids().collect();
         let a = bad.program.audio_values[values[0]].slot;
         let b = bad.program.audio_values[values[1]].slot;
         assert_ne!(a, b);
@@ -1251,7 +1254,7 @@ mod tests {
     fn the_verifier_rejects_a_read_before_its_write() {
         let mut bad = independent_pair();
         // Cut every edge: the outputs no longer follow their generators.
-        bad.program.deps = Csr::from_table(&Table::<OpId, Vec<OpId>>::filled(
+        bad.program.deps = Csr::from_table(&Table::<OpTag, Vec<Id<OpTag>>>::filled(
             bad.program.ops.len(),
             Vec::new(),
         ));
@@ -1285,7 +1288,7 @@ mod tests {
         let start = bad.task_ops.len();
         bad.task_ops.push(dup);
         bad.tasks.push(Span::of(start, start + 1));
-        let mut rows = bad.task_succ.to_table::<TaskId>();
+        let mut rows = bad.task_succ.to_table::<TaskTag>();
         rows.push(Vec::new());
         bad.task_succ = Csr::from_table(&rows);
         bad.task_activation.push(0);
@@ -1371,7 +1374,7 @@ mod tests {
 
         // Two units at one store index.
         let mut bad = good.clone();
-        let units: Vec<PlanUnitId> = bad.units.ids().collect();
+        let units: Vec<Id<PlanUnitTag>> = bad.units.ids().collect();
         let idx = bad.units[units[0]].idx;
         bad.units[units[1]].idx = idx;
         assert!(verify(&bad).unwrap_err().0.contains("store index"));
@@ -1389,7 +1392,7 @@ mod tests {
         bad.task_activation.push(0);
         assert!(verify(&bad).unwrap_err().0.contains("wrong length"));
         let mut bad = good.clone();
-        let mut rows = bad.task_succ.to_table::<TaskId>();
+        let mut rows = bad.task_succ.to_table::<TaskTag>();
         rows.push(Vec::new());
         bad.task_succ = Csr::from_table(&rows);
         assert!(verify(&bad).unwrap_err().0.contains("wrong length"));
@@ -1466,7 +1469,7 @@ mod tests {
 
     /// A source node feeding a sink with one event input: the plan, and the
     /// sink's node op.
-    fn event_pair() -> (Plan, crate::compile::ids::OpId) {
+    fn event_pair() -> (Plan, crate::compile::ids::Id<OpTag>) {
         use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
         let mut t = Topology::default();
         let mut shapes = Shapes::new();

@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_units::Samples;
 
-use crate::compile::ids::{Id, OpId, PlanUnitId, Table, TableSlice, TaskId};
+use crate::compile::ids::{Id, OpTag, PlanUnitTag, Table, TableSlice, TaskTag};
 use crate::compile::plan::{Csr, Op, Span};
 use crate::compile::program::{ByValue, Program};
 use crate::compile::shapes::Units;
@@ -120,7 +120,7 @@ const EVENTS: Work = Work {
 /// plan unit index).
 pub(crate) fn op_work<A, E>(
     op: &Op<A, E>,
-    shapes: &TableSlice<PlanUnitId, Shape>,
+    shapes: &TableSlice<PlanUnitTag, Shape>,
     sum_lanes: &[Option<crate::EdgeId>],
 ) -> Work {
     match *op {
@@ -164,39 +164,39 @@ pub(crate) fn node_work(shape: &Shape) -> Work {
 
 /// The task tables.
 pub(super) struct Tasks {
-    pub(super) tasks: Table<TaskId, Span<OpId>>,
-    pub(super) task_ops: Vec<OpId>,
-    pub(super) succ: Csr<TaskId>,
-    pub(super) activation: Table<TaskId, u32>,
+    pub(super) tasks: Table<TaskTag, Span<Id<OpTag>>>,
+    pub(super) task_ops: Vec<Id<OpTag>>,
+    pub(super) succ: Csr<Id<TaskTag>>,
+    pub(super) activation: Table<TaskTag, u32>,
 }
 
 /// The ops of each group, in ascending op order, and each op's group.
-type Grouping = (Table<TaskId, Vec<OpId>>, Table<OpId, TaskId>);
+type Grouping = (Table<TaskTag, Vec<Id<OpTag>>>, Table<OpTag, Id<TaskTag>>);
 
 /// Groups the ops of `program` into tasks, each op priced by its work over
 /// `units`' shapes and packed at the program's `max_block`.
 pub(super) fn group(program: &Program<ByValue>, units: &Units, max_block: Samples) -> Tasks {
-    let work: Table<OpId, Work> = program
+    let work: Table<OpTag, Work> = program
         .ops
         .iter()
         .map(|op| op_work(op, &units.shapes, &program.sum_lanes))
         .collect();
-    let preds: Table<OpId, BTreeSet<OpId>> = program
+    let preds: Table<OpTag, BTreeSet<Id<OpTag>>> = program
         .deps
-        .to_table::<OpId>()
+        .to_table::<OpTag>()
         .into_iter()
         .map(|row| row.into_iter().collect())
         .collect();
-    let succ = program.deps.inverse().to_table::<OpId>();
+    let succ = program.deps.inverse().to_table::<OpTag>();
     coarsen(&preds, &succ, &work, max_block)
 }
 
 /// Group the op DAG (`preds` / `succ` by op, ops numbered topologically)
 /// into tasks, pricing op `i` at `work[i]` and packing at `max_block`.
 pub(super) fn coarsen(
-    preds: &TableSlice<OpId, BTreeSet<OpId>>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
-    work: &TableSlice<OpId, Work>,
+    preds: &TableSlice<OpTag, BTreeSet<Id<OpTag>>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
+    work: &TableSlice<OpTag, Work>,
     max_block: Samples,
 ) -> Tasks {
     debug_assert_eq!(work.len(), preds.len());
@@ -229,10 +229,10 @@ pub(super) fn coarsen(
 
 /// Pass 1 alone: every op its own item, chains fused.
 fn chained(
-    preds: &TableSlice<OpId, BTreeSet<OpId>>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
+    preds: &TableSlice<OpTag, BTreeSet<Id<OpTag>>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
 ) -> Grouping {
-    let ops: Table<OpId, Vec<OpId>> = preds.ids().map(|o| vec![o]).collect();
+    let ops: Table<OpTag, Vec<Id<OpTag>>> = preds.ids().map(|o| vec![o]).collect();
     chains(ops, preds, succ)
 }
 
@@ -241,13 +241,13 @@ fn chained(
 /// predecessor's only successor is `b`. Returns the groups (sorted op
 /// lists, numbered topologically: each by its first item, and an edge into
 /// a group always enters its first item) and each op's group.
-fn chains<I: Id>(
-    items: Table<I, Vec<OpId>>,
-    preds: &TableSlice<I, BTreeSet<I>>,
-    succ: &TableSlice<I, Vec<I>>,
+fn chains<I>(
+    items: Table<I, Vec<Id<OpTag>>>,
+    preds: &TableSlice<I, BTreeSet<Id<I>>>,
+    succ: &TableSlice<I, Vec<Id<I>>>,
 ) -> Grouping {
-    let mut group_of: Table<I, Option<TaskId>> = Table::filled(items.len(), None);
-    let mut groups: Table<TaskId, Vec<OpId>> = Table::default();
+    let mut group_of: Table<I, Option<Id<TaskTag>>> = Table::filled(items.len(), None);
+    let mut groups: Table<TaskTag, Vec<Id<OpTag>>> = Table::default();
     for (i, ops) in items.ids().zip(items) {
         let fused = (preds[i].len() == 1)
             .then(|| *preds[i].iter().next().expect("len 1"))
@@ -269,7 +269,7 @@ fn chains<I: Id>(
 }
 
 /// Each op's group.
-fn ops_of(groups: &TableSlice<TaskId, Vec<OpId>>) -> Table<OpId, TaskId> {
+fn ops_of(groups: &TableSlice<TaskTag, Vec<Id<OpTag>>>) -> Table<OpTag, Id<TaskTag>> {
     let mut of = Table::filled(groups.iter().map(Vec::len).sum(), None);
     for (g, ops) in groups.iter_enumerated() {
         for &o in ops {
@@ -277,19 +277,22 @@ fn ops_of(groups: &TableSlice<TaskId, Vec<OpId>>) -> Table<OpId, TaskId> {
         }
     }
     of.into_iter()
-        .collect::<Option<Table<OpId, TaskId>>>()
+        .collect::<Option<Table<OpTag, Id<TaskTag>>>>()
         .expect("every op is in a group")
 }
 
 /// The DAG between groups (`of`: each op's group), as distinct predecessor
 /// sets and sorted successor rows.
 fn group_dag(
-    of: &TableSlice<OpId, TaskId>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
+    of: &TableSlice<OpTag, Id<TaskTag>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
     groups: usize,
-) -> (Table<TaskId, BTreeSet<TaskId>>, Table<TaskId, Vec<TaskId>>) {
-    let mut preds: Table<TaskId, BTreeSet<TaskId>> = Table::filled(groups, BTreeSet::new());
-    let mut rows: Table<TaskId, BTreeSet<TaskId>> = Table::filled(groups, BTreeSet::new());
+) -> (
+    Table<TaskTag, BTreeSet<Id<TaskTag>>>,
+    Table<TaskTag, Vec<Id<TaskTag>>>,
+) {
+    let mut preds: Table<TaskTag, BTreeSet<Id<TaskTag>>> = Table::filled(groups, BTreeSet::new());
+    let mut rows: Table<TaskTag, BTreeSet<Id<TaskTag>>> = Table::filled(groups, BTreeSet::new());
     for (a, ss) in succ.iter_enumerated() {
         for &b in ss {
             let (ga, gb) = (of[a], of[b]);
@@ -303,7 +306,7 @@ fn group_dag(
     (preds, rows)
 }
 
-fn cost(ops: &[OpId], work: &TableSlice<OpId, Work>) -> Work {
+fn cost(ops: &[Id<OpTag>], work: &TableSlice<OpTag, Work>) -> Work {
     ops.iter().fold(Work::ZERO, |acc, &o| acc.plus(work[o]))
 }
 
@@ -325,15 +328,15 @@ fn cost(ops: &[OpId], work: &TableSlice<OpId, Work>) -> Work {
 /// the other, so of itself), and the check refuses any pack whose task
 /// graph would cycle, so the task graph stays acyclic.
 fn pack(
-    groups: Table<TaskId, Vec<OpId>>,
-    of: &TableSlice<OpId, TaskId>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
-    work: &TableSlice<OpId, Work>,
+    groups: Table<TaskTag, Vec<Id<OpTag>>>,
+    of: &TableSlice<OpTag, Id<TaskTag>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
+    work: &TableSlice<OpTag, Work>,
     max_block: Samples,
 ) -> Grouping {
     let (preds, _) = group_dag(of, succ, groups.len());
-    let price = |g: &[OpId]| cost(g, work).at(max_block);
-    let mut classes: BTreeMap<Vec<TaskId>, Vec<TaskId>> = BTreeMap::new();
+    let price = |g: &[Id<OpTag>]| cost(g, work).at(max_block);
+    let mut classes: BTreeMap<Vec<Id<TaskTag>>, Vec<Id<TaskTag>>> = BTreeMap::new();
     for (g, ops) in groups.iter_enumerated() {
         if price(ops) < GRAIN {
             classes
@@ -342,8 +345,9 @@ fn pack(
                 .push(g);
         }
     }
-    let mut cur: Table<TaskId, Option<Vec<OpId>>> = groups.iter().cloned().map(Some).collect();
-    let length = |groups: &TableSlice<TaskId, Option<Vec<OpId>>>| {
+    let mut cur: Table<TaskTag, Option<Vec<Id<OpTag>>>> =
+        groups.iter().cloned().map(Some).collect();
+    let length = |groups: &TableSlice<TaskTag, Option<Vec<Id<OpTag>>>>| {
         critical(&compact(groups), succ, work, max_block).map(|c| c.at(max_block))
     };
     let mut best = length(&cur).expect("chains are acyclic");
@@ -354,7 +358,7 @@ fn pack(
             .sum();
         let bins = (total / GRAIN).max(1);
         let target = total.div_ceil(bins);
-        let mut packs: Vec<Vec<TaskId>> = vec![Vec::new()];
+        let mut packs: Vec<Vec<Id<TaskTag>>> = vec![Vec::new()];
         let mut bin_cost = 0u64;
         for &g in &members {
             bin_cost += price(cur[g].as_deref().expect("unpacked"));
@@ -366,7 +370,7 @@ fn pack(
         }
         let mut trial = cur.clone();
         for pack in packs.iter().filter(|p| p.len() >= 2) {
-            let mut ops: Vec<OpId> = Vec::new();
+            let mut ops: Vec<Id<OpTag>> = Vec::new();
             for &g in pack {
                 ops.extend(trial[g].take().expect("unpacked"));
             }
@@ -385,7 +389,7 @@ fn pack(
     (groups, of)
 }
 
-fn compact(groups: &TableSlice<TaskId, Option<Vec<OpId>>>) -> Table<TaskId, Vec<OpId>> {
+fn compact(groups: &TableSlice<TaskTag, Option<Vec<Id<OpTag>>>>) -> Table<TaskTag, Vec<Id<OpTag>>> {
     groups.iter().flatten().cloned().collect()
 }
 
@@ -396,15 +400,15 @@ fn compact(groups: &TableSlice<TaskId, Option<Vec<OpId>>>) -> Table<TaskId, Vec<
 /// op across the whole ready set, where `order::kahn`'s stack pops the newest
 /// ready batch first, and the two orders differ.
 fn topological(
-    groups: Table<TaskId, Vec<OpId>>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
-) -> Table<TaskId, Vec<OpId>> {
+    groups: Table<TaskTag, Vec<Id<OpTag>>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
+) -> Table<TaskTag, Vec<Id<OpTag>>> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
     let of = ops_of(&groups);
     let (preds, rows) = group_dag(&of, succ, groups.len());
-    let mut left: Table<TaskId, usize> = preds.iter().map(BTreeSet::len).collect();
-    let mut ready: BinaryHeap<Reverse<(OpId, TaskId)>> = groups
+    let mut left: Table<TaskTag, usize> = preds.iter().map(BTreeSet::len).collect();
+    let mut ready: BinaryHeap<Reverse<(Id<OpTag>, Id<TaskTag>)>> = groups
         .ids()
         .filter(|&g| left[g] == 0)
         .map(|g| Reverse((groups[g][0], g)))
@@ -420,7 +424,8 @@ fn topological(
         }
     }
     debug_assert_eq!(order.len(), groups.len(), "packing kept the DAG acyclic");
-    let mut groups: Table<TaskId, Option<Vec<OpId>>> = groups.iter().cloned().map(Some).collect();
+    let mut groups: Table<TaskTag, Option<Vec<Id<OpTag>>>> =
+        groups.iter().cloned().map(Some).collect();
     order
         .into_iter()
         .map(|g| groups[g].take().expect("once"))
@@ -440,9 +445,9 @@ fn topological(
 /// pack whose successors now wait for all of it costs them its work. The
 /// longest path is chosen at `max_block` and kept as its affine `Work`.
 fn critical(
-    groups: &TableSlice<TaskId, Vec<OpId>>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
-    work: &TableSlice<OpId, Work>,
+    groups: &TableSlice<TaskTag, Vec<Id<OpTag>>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
+    work: &TableSlice<OpTag, Work>,
     max_block: Samples,
 ) -> Option<Work> {
     let of = ops_of(groups);
@@ -452,9 +457,9 @@ fn critical(
         per_frame: 0,
     };
     let key = |w: Work| w.at(max_block);
-    let mut start: Table<TaskId, Work> = Table::filled(groups.len(), Work::ZERO);
-    let mut left: Table<TaskId, usize> = preds.iter().map(BTreeSet::len).collect();
-    let mut ready: Vec<TaskId> = Vec::new();
+    let mut start: Table<TaskTag, Work> = Table::filled(groups.len(), Work::ZERO);
+    let mut left: Table<TaskTag, usize> = preds.iter().map(BTreeSet::len).collect();
+    let mut ready: Vec<Id<TaskTag>> = Vec::new();
     for (k, g) in groups.ids().filter(|&g| left[g] == 0).enumerate() {
         start[g] = handoff(k);
         ready.push(g);
@@ -483,12 +488,12 @@ fn critical(
 
 /// The plan's task tables.
 fn finish(
-    groups: Table<TaskId, Vec<OpId>>,
-    of: &TableSlice<OpId, TaskId>,
-    succ: &TableSlice<OpId, Vec<OpId>>,
+    groups: Table<TaskTag, Vec<Id<OpTag>>>,
+    of: &TableSlice<OpTag, Id<TaskTag>>,
+    succ: &TableSlice<OpTag, Vec<Id<OpTag>>>,
 ) -> Tasks {
     let (_, rows) = group_dag(of, succ, groups.len());
-    let mut activation: Table<TaskId, u32> = Table::filled(groups.len(), 0);
+    let mut activation: Table<TaskTag, u32> = Table::filled(groups.len(), 0);
     for (t, row) in rows.iter_enumerated() {
         for &s in row {
             debug_assert!(s > t, "tasks are topologically numbered");
@@ -496,7 +501,7 @@ fn finish(
         }
     }
     let mut task_ops = Vec::with_capacity(of.len());
-    let tasks: Table<TaskId, Span<OpId>> = groups
+    let tasks: Table<TaskTag, Span<Id<OpTag>>> = groups
         .iter()
         .map(|ops| Span::extend(&mut task_ops, ops.iter().copied()))
         .collect();
@@ -528,13 +533,13 @@ mod tests {
     };
 
     /// `preds`/`succ` from an edge list over `n` ops (edges low → high).
-    type Preds = Table<OpId, BTreeSet<OpId>>;
-    type Succ = Table<OpId, Vec<OpId>>;
+    type Preds = Table<OpTag, BTreeSet<Id<OpTag>>>;
+    type Succ = Table<OpTag, Vec<Id<OpTag>>>;
 
     fn dag(n: usize, edges: &[(u32, u32)]) -> (Preds, Succ) {
         let mut preds: Preds = Table::filled(n, BTreeSet::new());
         let mut succ: Succ = Table::filled(n, Vec::new());
-        let ops: Vec<OpId> = preds.ids().collect();
+        let ops: Vec<Id<OpTag>> = preds.ids().collect();
         for &(a, b) in edges {
             assert!(a < b);
             preds[ops[b as usize]].insert(ops[a as usize]);
@@ -557,7 +562,7 @@ mod tests {
 
     /// The critical path of the coarsened task DAG.
     fn final_critical(t: &Tasks, succ: &Succ, work: &[Work]) -> u64 {
-        let groups: Table<TaskId, Vec<OpId>> = t
+        let groups: Table<TaskTag, Vec<Id<OpTag>>> = t
             .tasks
             .iter()
             .map(|s| t.task_ops[s.range()].to_vec())
@@ -567,7 +572,7 @@ mod tests {
             .at(MAX)
     }
 
-    fn task_of(t: &Tasks, op: u32) -> TaskId {
+    fn task_of(t: &Tasks, op: u32) -> Id<TaskTag> {
         t.tasks
             .iter_enumerated()
             .find(|(_, s)| {
@@ -579,7 +584,7 @@ mod tests {
             .expect("every op has a task")
     }
 
-    fn reaches(t: &Tasks, from: TaskId, to: TaskId) -> bool {
+    fn reaches(t: &Tasks, from: Id<TaskTag>, to: Id<TaskTag>) -> bool {
         let mut stack = vec![from];
         let mut seen = BTreeSet::new();
         while let Some(x) = stack.pop() {

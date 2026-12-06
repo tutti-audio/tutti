@@ -9,7 +9,7 @@ use crate::support;
 
 use support::font::{Inst, Preset, font};
 use support::rig::Rig;
-use tutti_graph_node::{InstrumentNode, Node, SilenceMask, Status};
+use tutti_graph_node::{InstrumentNode, Mask, Node, SilenceTag, Status};
 use tutti_soundfont::SoundFontUnit;
 use tutti_ump::CCNumber;
 
@@ -199,7 +199,7 @@ fn a_send_with_nothing_to_send_is_reported_silent() {
     let masked = |silent: &[usize]| {
         silent
             .iter()
-            .fold(SilenceMask::NONE, |mask, &c| mask.with(c))
+            .fold(Mask::<SilenceTag>::NONE, |mask, &c| mask.with(c))
     };
     let status_of = |generators, cc91, cc93| {
         let mut rig = rig(generators);

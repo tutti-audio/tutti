@@ -379,7 +379,7 @@ pub use tutti_export::{
 pub use tutti_graph::{BusError, BusOutputPort, MissingSource};
 pub use tutti_graph::{CloseError, CommitError, EventCapacity, NodeMode, PassError, Stamp};
 pub use tutti_graph_node::{Buses, HasParam, HasParams, ParamValue, Scalar};
-pub use tutti_graph_node::{Wired, WiredMask};
+pub use tutti_graph_node::{Mask, Wired, WiredTag};
 #[cfg(feature = "capture")]
 pub use tutti_timeline::TakeId;
 #[cfg(feature = "midi")]
