@@ -1030,7 +1030,7 @@ impl<F: SamplerFloat> Node<F> for DiskVoice<F> {
     /// voice driven by hand unprepared (or past its `max_block`) through
     /// `render_unprepared`'s stack pieces.
     fn process(&mut self, cx: &Cx<'_>, mut io: Io<'_, F>) -> Status {
-        let clock = self.clock.observe_with(cx.env, cx.tempo);
+        let clock = self.clock.observe_with(cx.env, cx.project.tempo);
         let frames = io.frames();
         let (_, mut outs) = io.split();
         let n = self.width().min(outs.len()).min(MAX_CHANNELS);

@@ -1,4 +1,4 @@
-//! `Cx::meter` and `Cx::tempo`: the project's meter and tempo map, lent by the
+//! `Cx::project`: the project's meter and tempo map, lent by the
 //! host for a block, reach every node, on the one-participant executor and on every
 //! participant of a pool.
 //!
@@ -6,13 +6,19 @@
 //! or -1 when the block has none. Under 4/4 then 7/8 from beat 8 that is 7.
 //! Each tempo probe writes the map's tempo at beat 9 in BPM, or -1 when the
 //! block has none.
+//!
+//! `render_graph` lends what the clock's `project` holds.
 
-use tutti_graph::{Editor, OutputPort, PortSource, testing as common, testing::WireDeclared};
+use tutti_graph::{
+    Editor, Executor, OutputPort, PortSource, render_graph, testing as common,
+    testing::WireDeclared,
+};
 
 use common::{WORKERS, test_pool};
-use tutti_buffers::{ChannelLayout, MaxBlock};
+use tutti_buffers::{ChannelLayout, MaxBlock, Planes, PlanesMut};
 use tutti_graph_node::{
-    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportChanges, TransportPosition, Unforkable,
+    Cx, Io, Node, NodeKey, Prepare, ProjectValues, RenderClock, Shape, Status, TransportChanges,
+    TransportPosition, Unforkable,
 };
 use tutti_music::{Meter, MeterChange, MeterMap, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
@@ -25,12 +31,14 @@ const PROBES: u64 = 24;
 struct Probe(fn(&Cx<'_>) -> f32);
 
 fn beats_per_bar(cx: &Cx<'_>) -> f32 {
-    cx.meter
+    cx.project
+        .meter
         .map_or(-1.0, |m| m.at(Beat::new(9.0)).beats_per_bar().get() as f32)
 }
 
 fn tempo_at_beat_9(cx: &Cx<'_>) -> f32 {
-    cx.tempo
+    cx.project
+        .tempo
         .map_or(-1.0, |t| t.tempo_at(Beat::new(9.0)).get() as f32)
 }
 
@@ -46,14 +54,9 @@ impl Node for Probe {
     fn reset(&mut self) {}
 }
 
-/// One block of `PROBES` probes of `read` on `workers` participants (one-participant
-/// for one), rendered with `meter` and `tempo`: each probe's output.
-fn render(
-    workers: usize,
-    read: fn(&Cx<'_>) -> f32,
-    meter: Option<&MeterMap>,
-    tempo: Option<&TempoMap>,
-) -> Vec<Vec<f32>> {
+/// `PROBES` probes of `read` on `workers` participants (one-participant for
+/// one), committed and applied.
+fn rig(workers: usize, read: fn(&Cx<'_>) -> f32) -> Executor<f32> {
     let (mut ed, mut exec) = Editor::new(Prepare::new(
         SampleRate::SR_48K,
         MaxBlock::of(Samples::new(MAX_BLOCK)),
@@ -71,6 +74,13 @@ fn render(
     ed.commit().expect("commits");
     exec.apply_pending();
     assert_eq!(exec.is_parallel(), workers > 1, "{workers} workers");
+    exec
+}
+
+/// One block of `PROBES` probes of `read` on `workers` participants, rendered
+/// with `project`: each probe's output.
+fn render(workers: usize, read: fn(&Cx<'_>) -> f32, project: ProjectValues<'_>) -> Vec<Vec<f32>> {
+    let mut exec = rig(workers, read);
     let mut chans = vec![vec![0.0f32; MAX_BLOCK]; PROBES as usize];
     let mut outs: Vec<&mut [f32]> = chans.iter_mut().map(Vec::as_mut_slice).collect();
     exec.render_applied(
@@ -79,8 +89,64 @@ fn render(
         &TransportChanges::NONE,
         &[],
         &mut outs,
-        meter,
-        tempo,
+        project,
+    );
+    chans
+}
+
+/// 4/4, then 7/8 from beat 8.
+fn four_four_then_seven_eight() -> MeterMap {
+    MeterMap::new([
+        MeterChange::new(Beat::new(0.0), TimeSignature::of(4, 4)),
+        MeterChange::new(Beat::new(8.0), TimeSignature::of(7, 8)),
+    ])
+}
+
+/// 120 BPM, then 90 from beat 8.
+fn a_tempo_map() -> TempoMap {
+    TempoMap::new([
+        TempoPoint {
+            beat: Beat::new(0.0),
+            tempo: Bpm::of(120.0),
+            transition: Transition::Step,
+        },
+        TempoPoint {
+            beat: Beat::new(8.0),
+            tempo: Bpm::of(90.0),
+            transition: Transition::Step,
+        },
+    ])
+    .expect("a map")
+}
+
+/// A clock that moves nowhere and lends `project` through the one entry, or
+/// the default's none.
+struct Lending(Option<(MeterMap, TempoMap)>);
+
+impl RenderClock for Lending {
+    fn advance(&self, _: Samples) {}
+    fn graph_block(&self) -> (TransportPosition, TransportChanges) {
+        (TransportPosition::default(), TransportChanges::NONE)
+    }
+    fn project(&self) -> ProjectValues<'_> {
+        self.0
+            .as_ref()
+            .map_or(ProjectValues::NONE, |(m, t)| ProjectValues {
+                meter: Some(m),
+                tempo: Some(t),
+            })
+    }
+}
+
+/// Renders one block of `read` probes through `render_graph` under `clock`.
+fn render_through(clock: &Lending, read: fn(&Cx<'_>) -> f32) -> Vec<Vec<f32>> {
+    let mut exec = rig(1, read);
+    let mut chans = vec![vec![0.0f32; MAX_BLOCK]; PROBES as usize];
+    render_graph(
+        clock,
+        &mut exec,
+        Planes::default(),
+        PlanesMut::from_vecs(&mut chans).expect("planes"),
     );
     chans
 }
@@ -89,13 +155,10 @@ fn render(
 /// none when the host lends none.
 #[test]
 fn a_node_reads_the_meter_the_block_was_lent() {
-    let map = MeterMap::new([
-        MeterChange::new(Beat::new(0.0), TimeSignature::of(4, 4)),
-        MeterChange::new(Beat::new(8.0), TimeSignature::of(7, 8)),
-    ]);
+    let map = four_four_then_seven_eight();
     for workers in std::iter::once(1).chain(WORKERS) {
         for (meter, want) in [(Some(&map), 7.0), (None, -1.0)] {
-            for (p, chan) in render(workers, beats_per_bar, meter, None)
+            for (p, chan) in render(workers, beats_per_bar, ProjectValues { meter, tempo: None })
                 .iter()
                 .enumerate()
             {
@@ -113,24 +176,16 @@ fn a_node_reads_the_meter_the_block_was_lent() {
 /// none when the host lends none. 120 BPM, then 90 from beat 8: 90 at beat 9.
 #[test]
 fn a_node_reads_the_tempo_map_the_block_was_lent() {
-    let map = TempoMap::new([
-        TempoPoint {
-            beat: Beat::new(0.0),
-            tempo: Bpm::of(120.0),
-            transition: Transition::Step,
-        },
-        TempoPoint {
-            beat: Beat::new(8.0),
-            tempo: Bpm::of(90.0),
-            transition: Transition::Step,
-        },
-    ])
-    .expect("a map");
+    let map = a_tempo_map();
     for workers in std::iter::once(1).chain(WORKERS) {
         for (tempo, want) in [(Some(&map), 90.0), (None, -1.0)] {
-            for (p, chan) in render(workers, tempo_at_beat_9, None, tempo)
-                .iter()
-                .enumerate()
+            for (p, chan) in render(
+                workers,
+                tempo_at_beat_9,
+                ProjectValues { meter: None, tempo },
+            )
+            .iter()
+            .enumerate()
             {
                 assert!(
                     chan.iter().all(|&x| x == want),
@@ -138,6 +193,29 @@ fn a_node_reads_the_tempo_map_the_block_was_lent() {
                     &chan[..2]
                 );
             }
+        }
+    }
+}
+
+/// **`render_graph` lends the clock's `project` to every node**: a clock
+/// holding the 7/8 meter and the 90 BPM map reads 7 and 90 at beat 9, and a
+/// clock with the default reads -1 for both.
+#[test]
+fn render_graph_lends_the_clocks_project_values() {
+    let lending = Lending(Some((four_four_then_seven_eight(), a_tempo_map())));
+    let none = Lending(None);
+    for (clock, read, want) in [
+        (&lending, beats_per_bar as fn(&Cx<'_>) -> f32, 7.0),
+        (&lending, tempo_at_beat_9, 90.0),
+        (&none, beats_per_bar, -1.0),
+        (&none, tempo_at_beat_9, -1.0),
+    ] {
+        for (p, chan) in render_through(clock, read).iter().enumerate() {
+            assert!(
+                chan.iter().all(|&x| x == want),
+                "probe {p}: wanted {want}, read {:?}",
+                &chan[..2]
+            );
         }
     }
 }

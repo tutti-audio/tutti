@@ -3,7 +3,7 @@
 //! What is pinned here:
 //!
 //! - the project's meter, lent once per block, reaches `ClickNode` through
-//!   `Cx::meter`: it accents the downbeat of the bar a meter change begins, on
+//!   `Cx::project`: it accents the downbeat of the bar a meter change begins, on
 //!   the change's frame, live and in an offline render, and it keeps counting
 //!   the right bars through a loop whose range holds a meter change, on every
 //!   pass;

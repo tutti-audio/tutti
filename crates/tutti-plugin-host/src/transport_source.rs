@@ -583,7 +583,9 @@ impl BlockTransport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph_node::{Env, TransportChanges, TransportHistory, TransportPosition};
+    use tutti_graph_node::{
+        Env, ProjectValues, TransportChanges, TransportHistory, TransportPosition,
+    };
     use tutti_music::FrameClock;
     use tutti_music::{BeatsPerBar, MeterChange, NoteValue, TimeSignature};
     use tutti_platform::Instant;
@@ -694,8 +696,7 @@ mod tests {
             env: e,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         }
     }
 
@@ -818,8 +819,7 @@ mod tests {
             env: &second,
             arrival: Latency::new(Samples::new(100)),
             history: &history,
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         // Offset 50 of the second block hears frame 14 of the first.
         let got = Chunks::at_120().told(&cx, 50, 1);

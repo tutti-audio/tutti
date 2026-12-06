@@ -10,7 +10,8 @@ use tutti_units::{Frame, Latency, SampleRate, Samples, Tail, UnitAddr};
 use crate::rig::or_empty;
 use tutti_graph_node::{
     Cx, Env, Event, EventWriter, Io, Node, ParamEvent, ParamFork, ParamInput, ParamNode, ParamSet,
-    Prepare, Shape, SortedEvents, Status, TransportChanges, TransportHistory, TransportPosition,
+    Prepare, ProjectValues, Shape, SortedEvents, Status, TransportChanges, TransportHistory,
+    TransportPosition,
 };
 
 /// One block of `node`, called by hand with no graph around it: `inputs`
@@ -214,8 +215,7 @@ fn drive_block<F: Float>(
         env,
         arrival: Latency::ZERO,
         history: TransportHistory::none(),
-        meter: None,
-        tempo: None,
+        project: ProjectValues::NONE,
     };
     let max = prepare.max_block();
     let reported = std::cell::Cell::new(None);

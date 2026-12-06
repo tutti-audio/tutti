@@ -213,8 +213,8 @@ mod tests {
     use crate::DeliveryCounters;
     use std::sync::Arc;
     use tutti_graph_node::{
-        Env, Exponent, Law, ParamRamp, PlayClock, PlayReading, TransportChanges, TransportHistory,
-        TransportPosition,
+        Env, Exponent, Law, ParamRamp, PlayClock, PlayReading, ProjectValues, TransportChanges,
+        TransportHistory, TransportPosition,
     };
     use tutti_units::ParamId;
     use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
@@ -264,8 +264,7 @@ mod tests {
             env: &env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         let at = |i: usize, ramp: ParamRamp| {
             ParamEvent::ramp(Offset::of(Samples::new(i), Samples::new(len)), ramp)
@@ -332,8 +331,7 @@ mod tests {
             env: &env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         let at = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
         let seg = ParamSegment::by_id(address, 0.0, 1.0, Samples::new(10));
@@ -402,8 +400,7 @@ mod tests {
             env: &env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
         let events = [
@@ -488,8 +485,7 @@ mod tests {
             env: &env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         take(&[], events, 0, len, 0, &cx, segments, params, |_, _, _| {});
     }
@@ -588,8 +584,7 @@ mod tests {
             env: &env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         let events: Vec<ParamEvent> = (0..300)
             .map(|i| {
@@ -672,8 +667,7 @@ mod tests {
             env: &env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         let mut seen = Vec::new();
         take(

@@ -114,9 +114,7 @@ use crate::exec::{
 };
 use crate::model::gain::SumLane;
 use tutti_buffers::MaxBlock;
-use tutti_graph_node::{Env, MAX_PORTS, TransportHistory};
-use tutti_music::MeterMap;
-use tutti_tempo::TempoMap;
+use tutti_graph_node::{Env, MAX_PORTS, ProjectValues, TransportHistory};
 
 /// A pool of threads that runs a job on several of them — what the parallel
 /// executor (and a CLAP plugin's `clap.thread-pool` request) asks of a
@@ -352,10 +350,8 @@ pub(crate) struct BlockInputs<'b, F: Float = f32> {
     pub(crate) env: &'b Env,
     /// Observed before the block, read-only while it runs.
     pub(crate) history: &'b TransportHistory,
-    /// The project's meter for the block, lent by the host.
-    pub(crate) meter: Option<&'b MeterMap>,
-    /// The project's tempo map for the block, lent by the host.
-    pub(crate) tempo: Option<&'b TempoMap>,
+    /// The project's meter and tempo map for the block, lent by the host.
+    pub(crate) project: ProjectValues<'b>,
     pub(crate) frames: usize,
     pub(crate) max: MaxBlock,
     pub(crate) cap: usize,
@@ -768,8 +764,7 @@ impl<F: Float, M: Mode<F>> Ctx<'_, '_, F, M> {
                     cap: fx.cap,
                     env: fx.env,
                     history: fx.history,
-                    meter: fx.meter,
-                    tempo: fx.tempo,
+                    project: fx.project,
                     declick: fx.declick,
                 };
                 let mut st = OpState {

@@ -9,7 +9,7 @@ use tutti_graph::{
     Editor, EventEdge, EventInletNode, EventInletWriter, EventInputPort, EventOutputPort, Stamp,
 };
 use tutti_graph_node::{
-    ForkByClone, Harmony, NodeKey, Prepare, TransportChanges, TransportPosition,
+    ForkByClone, Harmony, NodeKey, Prepare, ProjectValues, TransportChanges, TransportPosition,
 };
 use tutti_midi_runtime::{
     ClipEvents, DeviceGeneration, HarmonyChanges, HarmonyConfig, HarmonyNode, LIVE_INLET_CAPACITY,
@@ -136,8 +136,10 @@ fn the_border_nodes_process_without_allocating() {
             &TransportChanges::NONE,
             &[],
             &mut [],
-            Some(&*lent),
-            None,
+            ProjectValues {
+                meter: Some(&*lent),
+                tempo: None,
+            },
         );
         drop(lent);
         let n = out.poll_into(&mut drain);

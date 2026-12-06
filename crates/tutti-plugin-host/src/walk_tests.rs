@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use tutti_graph_node::{
-    Cx, Env, MAX_TRANSPORT_CHANGES, Offset, PlayClock, TransportChanges, TransportHistory,
-    TransportPosition,
+    Cx, Env, MAX_TRANSPORT_CHANGES, Offset, PlayClock, ProjectValues, TransportChanges,
+    TransportHistory, TransportPosition,
 };
 use tutti_music::LoopRange;
 use tutti_plugin_types::{HostGates, TransportChanges as WireChanges, TransportInfo};
@@ -106,8 +106,7 @@ impl Rig {
                 env,
                 arrival: self.arrival,
                 history: TransportHistory::none(),
-                meter: None,
-                tempo: None,
+                project: ProjectValues::NONE,
             };
             {
                 let mut block = self.source.block(transport_gates());

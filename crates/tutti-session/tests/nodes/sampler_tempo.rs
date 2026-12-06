@@ -29,7 +29,7 @@ fn run(s: &mut Session, frames: usize, block: usize) -> Vec<f32> {
 }
 
 /// **A sampler node a patch declares reads the session's tempo map**: the engine
-/// lends the map with each block (`Cx::tempo`), so
+/// lends the map with each block (`Cx::project`), so
 /// a clip placed at beat 0 plays its samples one a frame through a step in
 /// the map instead of being re-seated at the new tempo. The wave is a ramp
 /// (sample `i` is `i / 2^17`), 120 BPM and 60 from beat 1 (frame 24 000): at

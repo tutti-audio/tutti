@@ -9,7 +9,7 @@ use crate::exec::Executor;
 /// Renders one block through `exec` under `clock`, then advances the clock by
 /// it: [`graph_piece`](RenderClock::graph_piece),
 /// `Executor::apply_pending` and `Executor::render_applied` (lending the
-/// clock's [`meter`](RenderClock::meter) and [`tempo`](RenderClock::tempo)), then [`advance`](RenderClock::advance),
+/// clock's [`project`](RenderClock::project)), then [`advance`](RenderClock::advance),
 /// again for each piece — the one order that keeps every reader of the clock
 /// on the frame the graph renders (emit-then-advance, as [`RenderClock`] says). The block is
 /// the frames of `outputs`, so it needs at least one output plane (a view
@@ -64,8 +64,7 @@ pub fn render_graph<F: Float>(
             &changes,
             &table_in[..ni],
             &mut table_out[..no],
-            clock.meter(),
-            clock.tempo(),
+            clock.project(),
         );
         clock.advance(Samples::new(n));
         done += n;

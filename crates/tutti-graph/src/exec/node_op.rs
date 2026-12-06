@@ -20,11 +20,9 @@ use crate::exec::merge::{merge_into, merge_params, merge_walk};
 use crate::exec::slots::{AudioSlots, EventSlot, EventSlots, SlotFlags};
 use tutti_graph_node::{
     ConstantTag, Cx, Env, Event, EventWriter, InPlaceTag, Io, LogSlots, MAX_PORTS, Mask, Node,
-    Offset, ParamEvent, ParamInput, PortCount, SilenceTag, SortedEvents, Status, TransportHistory,
-    fade_gains,
+    Offset, ParamEvent, ParamInput, PortCount, ProjectValues, SilenceTag, SortedEvents, Status,
+    TransportHistory, fade_gains,
 };
-use tutti_music::MeterMap;
-use tutti_tempo::TempoMap;
 
 /// [`Op::Node`](crate::Op::Node): run `u` for the unit `head` names: the plain op for a unit whose mode asks
 /// nothing of it, else the one that applies its mode. Returns whether a
@@ -221,8 +219,7 @@ pub(super) fn fading_node_op<
             env: h.env,
             arrival: h.pu.arrival,
             history: h.history,
-            meter: h.meter,
-            tempo: h.tempo,
+            project: h.project,
         };
         x.out
             .as_mut()
@@ -358,10 +355,9 @@ pub(crate) struct Head<'p, 'e> {
     /// block: every participant reads the same one, and nobody writes it
     /// until the block is done.
     pub(crate) history: &'e TransportHistory,
-    /// The project's meter for the block: lent by the host, read-only.
-    pub(crate) meter: Option<&'e MeterMap>,
-    /// The project's tempo map for the block: lent by the host, read-only.
-    pub(crate) tempo: Option<&'e TempoMap>,
+    /// The project's meter and tempo map for the block: lent by the host,
+    /// read-only.
+    pub(crate) project: ProjectValues<'e>,
     /// The block's declick length (`BlockInputs::declick`).
     pub(crate) declick: Samples,
 }
@@ -601,8 +597,7 @@ pub(super) fn node_op_with<
         log,
         env: h.env,
         history: h.history,
-        meter: h.meter,
-        tempo: h.tempo,
+        project: h.project,
         max: h.max,
         frames,
         unit,
@@ -844,8 +839,7 @@ fn assemble<const N: usize, E: EventSlots + ?Sized>(
 pub(super) struct Call<'p, 'e, F: Float> {
     env: &'e Env,
     history: &'e TransportHistory,
-    meter: Option<&'e MeterMap>,
-    tempo: Option<&'e TempoMap>,
+    project: ProjectValues<'e>,
     max: MaxBlock,
     frames: usize,
     unit: Id<PlanUnitTag>,
@@ -903,8 +897,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
             env: self.env,
             arrival: self.pu.arrival,
             history: self.history,
-            meter: self.meter,
-            tempo: self.tempo,
+            project: self.project,
         }
     }
 

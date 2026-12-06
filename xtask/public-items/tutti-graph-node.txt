@@ -10,6 +10,7 @@ const node::MAX_PORTS
 const node::Mask::NONE
 const node::bus::Buses::NONE
 const node::bus::MAX_BUSES
+const node::clock::ProjectValues::NONE
 const node::limits::MAX_NODE_LATENCY
 const node::limits::MAX_NODE_TAIL
 const node::param::MAX_PARAM_PORTS
@@ -467,6 +468,7 @@ struct node::bus::InEvents
 struct node::bus::OutBus
 struct node::bus::OutEvents
 struct node::bus::PortSpan
+struct node::clock::ProjectValues
 struct node::config::HostValues
 struct node::config::Initials
 struct node::config::PublishedInitial

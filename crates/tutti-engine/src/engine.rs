@@ -108,7 +108,8 @@
 
 use tutti_graph::{CommitError, Editor, Executor, Limits, MainOutputId};
 use tutti_graph_node::{
-    BeatCrossings, Due, Env, FadeLaw, Offset, TransportChanges, declick_frames, fade_gains, fade_in,
+    BeatCrossings, Due, Env, FadeLaw, Offset, ProjectValues, TransportChanges, declick_frames,
+    fade_gains, fade_in,
 };
 
 use crate::block_clock::{BlockClock, BlockClockReader, BlockDates, DateKeeper, Pose};
@@ -276,7 +277,7 @@ struct RoutingRun {
 
 /// What the control side published, lent for one segment: the folds, the
 /// gains the outputs ramp to and the tempo map the segment's walk ran on, so
-/// the nodes' `Cx::tempo` is the map their transport position came from.
+/// the nodes' `Cx::project` tempo is the map their transport position came from.
 #[derive(Clone, Copy)]
 struct Lent<'a, F: Float> {
     folds: &'a OutputFolds<F>,
@@ -1431,8 +1432,10 @@ impl<F: Float> GraphRender<F> {
                 changes,
                 &[],
                 &mut outs[..rendered.min(MAIN_OUTPUT_BANKS * MAX_CHANNELS)],
-                Some(&*meter),
-                Some(lent.tempo),
+                ProjectValues {
+                    meter: Some(&*meter),
+                    tempo: Some(lent.tempo),
+                },
             );
         }
         // The block that ends the fade is the old main output's last: from here the
@@ -2974,7 +2977,7 @@ mod tests {
             cx: &tutti_graph_node::Cx<'_>,
             mut io: tutti_graph_node::Io<'_>,
         ) -> tutti_graph_node::Status {
-            let lent = cx.tempo.map_or(-1.0, |m| {
+            let lent = cx.project.tempo.map_or(-1.0, |m| {
                 m.tempo_at(tutti_units::Beat::new(0.0)).get() as f32
             });
             io.output(0).fill(lent);
@@ -2986,7 +2989,7 @@ mod tests {
 
     /// **The map a node is lent is the map its block's transport came from.**
     /// A tempo published between the block's walk and its render (90 after 120)
-    /// reaches neither: the block's nodes read 120 through `Cx::tempo` and in
+    /// reaches neither: the block's nodes read 120 through `Cx::project` and in
     /// `Env::transport`, and the next block reads 90 through both.
     #[test]
     fn a_tempo_published_mid_block_reaches_the_next_block_through_both_the_map_and_the_transport() {

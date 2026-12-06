@@ -4,7 +4,7 @@
 //! once per block. Each reader reads **one** cell whose identity is fixed when
 //! it is built: the transport's audio side the project's own ([`ProjectMeter`],
 //! lent once per rendered block and handed to every node through
-//! `Cx::meter`), a plugin node its own [`TimeSignatureSlot`]. A slot follows
+//! `Cx::project`), a plugin node its own [`TimeSignatureSlot`]. A slot follows
 //! at most one project meter, and a [`ProjectMeter::set_meter`] publishes into
 //! the project's cell and into every following slot before it returns.
 //!

@@ -485,7 +485,7 @@ pub use event::writer::{
 pub use history::TransportHistory;
 pub use lane::{arc_in, control_in, fade_gains, fade_in, ramp_in, wrap_in};
 pub use node::bus::{Bus, BusRole, Buses, InBus, InEvents, MAX_BUSES, OutBus, OutEvents, PortSpan};
-pub use node::clock::RenderClock;
+pub use node::clock::{ProjectValues, RenderClock};
 pub use node::config::{HostValues, Initials, NodeConfig, PublishedInitial, Shared};
 pub use node::controls::{
     DeclaredUnit, ParamFork, ParamNode, ParamSet, ParamSetBuilder, Params, SetError, param_parts,

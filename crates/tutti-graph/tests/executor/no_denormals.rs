@@ -30,7 +30,8 @@ use tutti_platform::Instant;
 use common::{WORKERS, pooled};
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
-    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportChanges, TransportPosition, Unforkable,
+    Cx, Io, Node, NodeKey, Prepare, ProjectValues, Shape, Status, TransportChanges,
+    TransportPosition, Unforkable,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -115,8 +116,7 @@ fn render_probes(workers: usize, entry: Entry) {
                     &TransportChanges::NONE,
                     &[&input],
                     &mut outs,
-                    None,
-                    None,
+                    ProjectValues::NONE,
                 );
             }
         }

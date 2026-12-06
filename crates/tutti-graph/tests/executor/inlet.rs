@@ -7,7 +7,7 @@ use tutti_graph_node::{
     ConstantTag, Env, EventWriter, InPlaceTag, Mask, PlayClock, SilenceTag, SortedEvents,
     TransportChanges, TransportPosition,
 };
-use tutti_graph_node::{Cost, Cx, Io, Node, Prepare};
+use tutti_graph_node::{Cost, Cx, Io, Node, Prepare, ProjectValues};
 use tutti_node_contract::{drive_input, prepared};
 use tutti_units::{Frame, SampleRate};
 use tutti_units::{Samples, Tail};
@@ -238,8 +238,7 @@ fn process_over(node: &mut InletNode, planes: usize, frames: usize, fill: f32) -
         env: &env,
         arrival: tutti_units::Latency::ZERO,
         history: tutti_graph_node::TransportHistory::none(),
-        meter: None,
-        tempo: None,
+        project: ProjectValues::NONE,
     };
     let max = Prepare::new(RATE, MaxBlock::of(Samples::new(frames))).max_block();
     let io = Io::new(

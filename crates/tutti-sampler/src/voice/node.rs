@@ -488,7 +488,7 @@ impl<F: SamplerFloat> Node<F> for VoiceNode<F> {
             self.declared_param::<{ UnitParam::Volume as u16 }, _>(&io)
                 .last_frame(),
         );
-        let clock = self.clock.observe_with(cx.env, cx.tempo);
+        let clock = self.clock.observe_with(cx.env, cx.project.tempo);
         let frames = io.frames();
         let (_, mut outs) = io.split();
         let (mut refs, n) = silenced_slices(&mut outs, self.channels.count() as usize);
