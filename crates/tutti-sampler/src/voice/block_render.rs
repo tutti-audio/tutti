@@ -240,10 +240,8 @@ fn the_block_read_is_the_same_at_any_block_length() {
             )
             .expect("distinct keys within the pool's voices")
     };
-    let mut long =
-        crate::testing::prepared(VoicePool::from(build(0, true)), SampleRate::of(SR), 256);
-    let mut short =
-        crate::testing::prepared(VoicePool::from(build(3, true)), SampleRate::of(SR), 256);
+    let mut long = contract::prepared(VoicePool::from(build(0, true)), SampleRate::of(SR), 256);
+    let mut short = contract::prepared(VoicePool::from(build(3, true)), SampleRate::of(SR), 256);
     // The offline forks of two more pools of the three streamed rows, as an export takes
     // them: each reads its file itself (`DiskVoice::fork_copy`), whatever the ring holds,
     // so the pair sounds only if the forked streamed rows do.

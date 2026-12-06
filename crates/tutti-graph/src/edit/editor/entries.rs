@@ -11,14 +11,14 @@ use tutti_rt::Collector;
 use super::cells::mix_at;
 use crate::NodeKey;
 use crate::compile::plan::Plan;
+use crate::exec::param_state::ParamState;
 use crate::model::fade::Fade;
 use crate::model::mode::{ModeCell, ModeState, NodeMode};
+use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRanges};
 use crate::model::values::GraphValues;
 use crate::node::Node;
 use crate::node::fork::{ForkHealth, ForkSource};
-use crate::node::param::{
-    EffectiveCell, ParamIn, ParamPorts, ParamRangeCell, ParamRanges, ParamState, RangeView,
-};
+use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
 use crate::node::wake::Wake;
 use tutti_buffers::Float;
 

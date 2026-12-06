@@ -15,13 +15,13 @@ module-cycle tutti_dsp::reverb::fdn::design,tutti_dsp::reverb::fdn::kind
 module-cycle tutti_dsp::reverb::network::queries,tutti_dsp::reverb::network::response
 module-cycle tutti_dsp::sos::analog,tutti_dsp::sos::butterworth
 module-cycle tutti_engine::callback,tutti_engine::callback_frames,tutti_engine::stream
-module-cycle tutti_graph::compile,tutti_graph::edges,tutti_graph::edit,tutti_graph::event,tutti_graph::exec,tutti_graph::model,tutti_graph::node
+module-cycle tutti_graph::compile,tutti_graph::edges,tutti_graph::event,tutti_graph::exec,tutti_graph::model,tutti_graph::node
 module-cycle tutti_graph::compile::carry,tutti_graph::compile::coarsen,tutti_graph::compile::colour,tutti_graph::compile::plan,tutti_graph::compile::program,tutti_graph::compile::timing,tutti_graph::compile::verify
 module-cycle tutti_graph::contract::drive,tutti_graph::contract::rig
 module-cycle tutti_graph::edit::editor::commit,tutti_graph::edit::editor::controls,tutti_graph::edit::editor::lifecycle,tutti_graph::edit::editor::nodes
 module-cycle tutti_graph::exec::commit,tutti_graph::exec::mode_op,tutti_graph::exec::node_op,tutti_graph::exec::ops,tutti_graph::exec::par,tutti_graph::exec::rings,tutti_graph::exec::slots,tutti_graph::exec::stage,tutti_graph::exec::state
-module-cycle tutti_graph::model::bus_edge,tutti_graph::model::gain,tutti_graph::model::graph,tutti_graph::model::spec
-module-cycle tutti_graph::node::controls,tutti_graph::node::cost,tutti_graph::node::declare,tutti_graph::node::fork,tutti_graph::node::io,tutti_graph::node::param,tutti_graph::node::param_event,tutti_graph::node::setting,tutti_graph::node::shape
+module-cycle tutti_graph::model::bus_edge,tutti_graph::model::gain,tutti_graph::model::graph,tutti_graph::model::param_cells,tutti_graph::model::spec
+module-cycle tutti_graph::node::controls,tutti_graph::node::declare,tutti_graph::node::setting
 module-cycle tutti_graph::node::play,tutti_graph::node::time
 module-cycle tutti_measure::analyses::notes,tutti_measure::analyses::yin
 module-cycle tutti_measure::convert,tutti_measure::framing
@@ -78,7 +78,7 @@ tangle tutti_clap_ffi::library::Bundle,tutti_clap_ffi::plugin::Plugin
 tangle tutti_clap_host::instance::ClapLoaded,tutti_clap_host::instance::controller::ClapController,tutti_clap_host::instance::editor_instance::ClapEditor,tutti_clap_host::support::active::Active,tutti_clap_host::support::active::Clap
 tangle tutti_cpal::driver::TuttiDriver,tutti_cpal::output::AudioEngine
 tangle tutti_cpal::host::DeviceHost,tutti_cpal::host::jack::open
-tangle tutti_graph::edit::editor::Editor,tutti_graph::node::fork::ForkRemains,tutti_graph::node::fork::PendingFork,tutti_graph::testing::declare_outputs
+tangle tutti_graph::edit::editor::Editor,tutti_graph::edit::fork::ForkRemains,tutti_graph::edit::fork::PendingFork,tutti_graph::testing::declare_outputs
 tangle tutti_graph::exec::history::EMPTY,tutti_graph::exec::history::NONE,tutti_graph::exec::history::Piece,tutti_graph::exec::history::TransportHistory,tutti_graph::exec::history::roll,tutti_graph::node::time::BeatCrossings,tutti_graph::node::time::Env,tutti_graph::node::time::TransportChange,tutti_graph::node::time::TransportChanges,tutti_graph::node::time::TransportPosition
 tangle tutti_graph::model::bus_edge::Lowering,tutti_graph::model::spec::GraphSpec
 tangle tutti_midi_ci::articulation::ArticulationDetails,tutti_midi_ci::articulation::CustomSounds,tutti_midi_ci::articulation::data,tutti_midi_ci::profile::ChannelsDetail,tutti_midi_ci::profile_details::ProfileDetails,tutti_midi_ci::seven_bit::SevenBitData
@@ -201,6 +201,8 @@ field-leak tutti_graph::exec::commit::Commit::spare_modes
 field-leak tutti_graph::exec::commit::Commit::spare_params
 field-leak tutti_graph::exec::commit::Commit::staged
 field-leak tutti_graph::exec::held::Keys::held
+field-leak tutti_graph::exec::param_state::Ramp::param
+field-leak tutti_graph::exec::param_state::Ramp::value
 field-leak tutti_graph::exec::stage::Shells::list
 field-leak tutti_graph::model::bus_edge::NodeBus::node
 field-leak tutti_graph::model::gain::GainCell::range
@@ -211,8 +213,6 @@ field-leak tutti_graph::model::mode::ModeState::aligned
 field-leak tutti_graph::model::mode::ModeState::held_in
 field-leak tutti_graph::model::mode::ModeState::mix
 field-leak tutti_graph::node::bus::Bus::topology
-field-leak tutti_graph::node::param::Ramp::param
-field-leak tutti_graph::node::param::Ramp::value
 field-leak tutti_graph::node::time::TransportPosition::looping
 field-leak tutti_graph::node::time::TransportPosition::tempo
 field-leak tutti_measure::meters::chroma::ChromaFold::plan

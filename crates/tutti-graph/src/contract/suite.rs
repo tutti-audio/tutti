@@ -13,9 +13,9 @@ use crate::edit::builder::GraphBuilder;
 use crate::edit::editor::Editor;
 use crate::event::types::EventKind;
 use crate::exec::Executor;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort};
 use crate::node::fork::Unforkable;
-use crate::node::param::ParamIn;
 use crate::node::time::{TransportChanges, TransportPosition};
 use crate::node::{Node, Prepare, Resolution};
 

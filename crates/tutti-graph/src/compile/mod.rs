@@ -74,8 +74,8 @@ use tutti_units::{Latency, Samples, Tail};
 
 use crate::compile::place::Placed;
 use crate::compile::plan::{Delta, Plan};
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
-use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{MAX_PORTS, Prepare, Resolution};
 

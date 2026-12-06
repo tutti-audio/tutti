@@ -5,8 +5,6 @@
 //!
 //! - [`Const`] and [`Osc`] are sources: a constant, or a sine, saw, square or
 //!   triangle ([`OscillatorWave`]) in its naive closed form.
-//! - [`vbap_mix()`] and [`bass_send`] wire a panner per source onto the output
-//!   channels (and the LFE's low-passed send, found from the topology).
 //! - [`Through`], [`Split`] and [`Sink`] are plumbing: pass-through, fan-out
 //!   from one input, and a sink with no outputs.
 //!
@@ -42,9 +40,6 @@
 //! function of the phase, so an expected value can be written down) and a
 //! synth does not. `tutti-polysynth` owns the audio-rate oscillators an
 //! instrument plays.
-
-mod vbap_mix;
-pub use vbap_mix::{bass_send, vbap_mix};
 
 use std::sync::atomic::Ordering;
 use tutti_buffers::{Float, Sample};

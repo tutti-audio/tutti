@@ -6,6 +6,8 @@ use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Mono;
 use tutti_buffers::Planes;
+use tutti_fixtures::render_blocks;
+use tutti_graph::contract;
 use tutti_units::Bpm;
 use tutti_units::UnitParam;
 use tutti_units::{Samples, Seconds};
@@ -39,7 +41,14 @@ const SR: f64 = 44_100.0;
 /// is not moved. Every output channel, planar.
 fn planes(unit: &mut MemorySource<f32>, t: Option<&MockTransport>, n: usize) -> Vec<Vec<f32>> {
     let stopped = MockTransport::stopped(Beat::new(0.0), Bpm::of(120.0));
-    crate::testing::block(unit, t.unwrap_or(&stopped), SampleRate::of(SR), n)
+    contract::drive_input(
+        unit,
+        &t.unwrap_or(&stopped).env(n, SampleRate::of(SR)),
+        Planes::default(),
+        &[],
+        &[],
+    )
+    .audio
 }
 
 /// [`planes`]' first two channels, as `(left, right)` frames (a mono
@@ -290,7 +299,11 @@ fn a_placed_wave_at_another_rate_steps_by_the_conversion() {
         let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
         let mut u = placed_unit(&wave, 1.0);
         u.set_render_rate(SampleRate::SR_48K);
-        let out = crate::testing::play(&mut u, &transport, SampleRate::SR_48K, 512, len);
+        let out = render_blocks(&mut u, 512, len, |n| {
+            let env = transport.env(n, SampleRate::SR_48K);
+            transport.advance(n as i64, SampleRate::SR_48K);
+            env
+        });
         // From frame 4: the first frames' taps clamp at the file's start.
         for (n, &l) in out[0].iter().enumerate().skip(4) {
             let want = n as f32 / 2.0 + 1.0;

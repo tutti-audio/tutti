@@ -50,7 +50,8 @@ fn export(g: GraphBuilder, layout: ChannelLayout, secs: f64, path: &std::path::P
     )
     .expect("export");
 }
-use tutti_nodes::testing::{Const, bass_send, vbap_mix};
+use tutti_fixtures::{bass_send, vbap_mix};
+use tutti_nodes::testing::Const;
 
 /// A quad main output built by VBAP from two sources exports four channels.
 #[test]

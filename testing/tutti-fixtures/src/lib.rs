@@ -7,7 +7,9 @@
 //! for another thread, [`for_each_row`], a table test's row runner, and
 //! [`unique_name`], a name for what the OS shares; [`macos_major`], the macOS
 //! release a test runs on; [`fixed_blocks`] and [`cycle_blocks`], a total cut into
-//! the blocks a test renders under; and [`sf2`], a SoundFont built in memory.
+//! the blocks a test renders under, and, with the `graph` feature, `render_blocks`, a
+//! node rendered under them; [`sf2`], a SoundFont built in memory; and, with
+//! the `vbap-mix` feature, `vbap_mix` and `bass_send`, a VBAP mix wired into a graph.
 //!
 //! A test finds a repo file through [`repo_root`] and [`asset`], never through
 //! a relative `..` path, so moving a crate never changes what a test reads.
@@ -78,6 +80,8 @@ mod panics;
 mod plugin;
 mod range_contract;
 mod record;
+#[cfg(feature = "graph")]
+mod render_blocks;
 mod round_trip;
 mod rows;
 mod rt_alloc_check;
@@ -86,6 +90,8 @@ mod shared;
 pub mod signal;
 pub mod tpt;
 mod unique;
+#[cfg(feature = "vbap-mix")]
+mod vbap_mix;
 #[cfg(feature = "vst3-cpp")]
 mod vst3_cpp;
 #[cfg(feature = "vst3-sdk")]
@@ -121,11 +127,15 @@ pub use plugin::{
 };
 pub use range_contract::{RangeContract, check_range_contract, check_range_serde};
 pub use record::{BlockLog, Record};
+#[cfg(feature = "graph")]
+pub use render_blocks::render_blocks;
 pub use round_trip::check_round_trip;
 pub use rows::for_each_row;
 pub use rt_alloc_check::RtAllocCheck;
 pub use shared::Shared;
 pub use unique::unique_name;
+#[cfg(feature = "vbap-mix")]
+pub use vbap_mix::{bass_send, vbap_mix};
 #[cfg(feature = "vst3-cpp")]
 pub use vst3_cpp::{bundle_of, vst3_cpp_module};
 #[cfg(feature = "vst3-sdk")]

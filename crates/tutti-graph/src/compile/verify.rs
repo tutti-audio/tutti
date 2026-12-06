@@ -899,8 +899,8 @@ mod tests {
     /// events nothing reads, unordered with node 2. Returns the plan and
     /// node 2's op index.
     fn modulated_plan() -> (Plan, usize) {
+        use crate::model::param_cells::ParamIn;
         use crate::model::spec::EventOutputPort;
-        use crate::node::param::ParamIn;
         use tutti_units::UnitParam;
         let generator = Shape::source_unassigned(ChannelLayout::MONO);
         let sender = Shape::source_unassigned(ChannelLayout::MONO).events(0, 1);

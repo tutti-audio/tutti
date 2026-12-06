@@ -1,11 +1,10 @@
-//! The one transport the crate's tests share, and the block driver they
-//! drive a node under it with.
+//! The builders the crate's tests make nodes with, and the one transport they
+//! share.
 //!
 //! A node reads the transport from its block's `Env`, so a test
 //! holds a [`MockTransport`] — a playhead it moves between blocks, as a host
 //! moves one — and hands each block the `Env` it describes
-//! ([`MockTransport::env`], or [`block`] / [`play`], which drive a node
-//! through `tutti_graph::contract::drive_input`).
+//! ([`MockTransport::env`]).
 //!
 //! Constructed from [`Beat`] and [`Bpm`] rather than two bare `f64`s. Position
 //! and tempo have the same primitive representation, so an argument-order slip
@@ -15,9 +14,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tutti_buffers::{ChannelLayout, Float, Planes, ReadsAs, Wave};
+use tutti_buffers::{ChannelLayout, Float, ReadsAs, Wave};
 
-use tutti_graph::{Env, Node, Prepare, TransportChanges, TransportPosition, contract};
+use tutti_graph::{Env, TransportChanges, TransportPosition};
 use tutti_music::LoopRange;
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
@@ -260,62 +259,6 @@ impl MockTransport {
             play: tutti_graph::PlayClock::ZERO,
         }
     }
-}
-
-/// `node`, prepared at `rate` for blocks of up to `max_block` frames.
-pub fn prepared<N: Node>(node: N, rate: impl Into<SampleRate>, max_block: usize) -> N {
-    contract::prepared(node, rate.into(), max_block)
-}
-
-/// One block of `frames` of `node` (no inputs) under `t` at `rate`; the
-/// transport is not moved. One `Vec` per output channel.
-pub fn block<F: Float>(
-    node: &mut dyn Node<F>,
-    t: &MockTransport,
-    rate: impl Into<SampleRate>,
-    frames: usize,
-) -> Vec<Vec<F>> {
-    let env = t.env(frames, rate);
-    contract::drive_input(node, &env, Planes::default(), &[], &[]).audio
-}
-
-/// [`block`] for a node prepared under `prepare`: an offline one renders
-/// outside `RtScope`, so it may allocate.
-pub fn block_in<F: Float>(
-    node: &mut dyn Node<F>,
-    prepare: &Prepare,
-    t: &MockTransport,
-    frames: usize,
-) -> Vec<Vec<F>> {
-    let env = t.env(frames, prepare.sample_rate());
-    contract::drive_input_in(node, prepare, &env, Planes::default(), &[], &[]).audio
-}
-
-/// `frames` of `node` in blocks of `block_len`, the transport moved after
-/// each, as a host renders; planar.
-pub fn play<F: Float>(
-    node: &mut dyn Node<F>,
-    t: &MockTransport,
-    rate: impl Into<SampleRate> + Copy,
-    frames: usize,
-    block_len: usize,
-) -> Vec<Vec<F>> {
-    let rate: SampleRate = rate.into();
-    let mut out: Vec<Vec<F>> = Vec::new();
-    let mut done = 0;
-    while done < frames {
-        let n = block_len.min(frames - done);
-        let b = block(node, t, rate, n);
-        if out.is_empty() {
-            out = vec![Vec::with_capacity(frames); b.len()];
-        }
-        for (o, c) in out.iter_mut().zip(b) {
-            o.extend(c);
-        }
-        t.advance(n as i64, rate);
-        done += n;
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------

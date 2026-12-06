@@ -54,6 +54,14 @@ tutti-timeline = { path = "../../crates/tutti-timeline", optional = true }
 # unifies, so `tutti-graph`'s own tests may link a second copy of it through this
 # crate: none passes its own types into `event_rig`, so the copies never meet.
 tutti-graph = { path = "../../crates/tutti-graph", optional = true }
+# `vbap-mix`: the panner-per-source mix and its bass send, wired into a graph
+# (`vbap_mix`, `bass_send`). They take `tutti-graph`'s `GraphBuilder` and `NodeKey`,
+# which have one copy; `tutti-nodes` dev-depends on this crate, so its own
+# integration tests link a second copy of `tutti-nodes` through this one, which
+# never meets the first: the fns name no `tutti-nodes` type.
+tutti-nodes = { path = "../../crates/tutti-nodes", optional = true }
+# `vbap-mix`: `BedLayout` and `SpeakerGeometryError`, which `vbap_mix` names.
+tutti-dsp = { path = "../../crates/tutti-dsp", default-features = false, optional = true }
 # `vst3-cpp`: the C++ twin of the shared plugin, built by cargo in the same
 # invocation; its `links` key hands the bundle directory to `build.rs`.
 tutti-shared-plugin-vst3-cpp = { path = "../tutti-shared-plugin-vst3-cpp", optional = true }
@@ -68,7 +76,10 @@ coreaudio-sys = { version = "0.2", optional = true }
 
 [features]
 # `EventRig` and `Sink`: a graph that logs the MIDI its event inputs receive.
-graph = ["dep:tutti-graph", "tutti-graph/testing"]
+graph = ["dep:tutti-graph", "tutti-graph/testing", "tutti-graph/contract"]
+# `vbap_mix` and `bass_send`: a panner per source wired onto the output channels, and
+# the LFE's low-passed send.
+vbap-mix = ["graph", "dep:tutti-nodes", "dep:tutti-dsp"]
 # `au_bundle`, the bundle that declares the shared plugin's Audio Unit, and
 # `element_name_retain_count` (macOS).
 au = ["plugin", "dep:tutti-shared-plugin", "dep:coreaudio-sys"]

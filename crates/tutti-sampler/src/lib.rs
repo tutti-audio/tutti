@@ -119,8 +119,8 @@
 //!   app turns on there. With none on, `probe` and `SampleFacts` are absent: no
 //!   header can be read.
 //! - `testing`: `DiskStreamer::manual` and `step`, which run the
-//!   streamer's cycle by hand instead of as a future on an executor, and the `testing` module (a
-//!   mock transport and block driver). For tests; a host has no use for it.
+//!   streamer's cycle by hand instead of as a future on an executor, and the `testing` module (the
+//!   builders for a test's nodes and a mock transport). For tests; a host has no use for it.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 //!

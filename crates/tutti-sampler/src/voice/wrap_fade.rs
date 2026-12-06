@@ -8,7 +8,7 @@
 //! a cut shows as a step of the tone's amplitude.
 
 use crate::VoiceWindow;
-use crate::testing::{controlled_pool, free_source, placed_config, prepared, voice_node};
+use crate::testing::{controlled_pool, free_source, placed_config, voice_node};
 use tutti_buffers::Interleaved;
 use tutti_buffers::Planes;
 use tutti_graph::Published;
@@ -114,7 +114,7 @@ impl Rig {
             Host::Pool => {
                 let config = VoicePoolConfig::<f32>::new(ChannelLayout::STEREO).expect("stereo");
                 let (pool, controls) = controlled_pool(VoicePool::from(config));
-                let pool = prepared(pool, SampleRate::of(SR), max_block);
+                let pool = contract::prepared(pool, SampleRate::of(SR), max_block);
                 Hosted::Pool(Box::new(pool), controls)
             }
             // Placed by `place`.

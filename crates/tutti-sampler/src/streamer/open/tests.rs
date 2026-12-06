@@ -9,8 +9,10 @@ use crate::streamer::StreamerPort;
 
 use super::*;
 use crate::StreamPhase;
-use crate::testing::{MockTransport, play, prepared, wait_for_open};
+use crate::testing::{MockTransport, wait_for_open};
 use crate::{DiskStreamer, DiskVoice};
+use tutti_fixtures::render_blocks;
+use tutti_graph::contract;
 
 const RATE: f64 = 48_000.0;
 
@@ -45,13 +47,17 @@ fn constant_file(value: f32) -> (tempfile::TempDir, PathBuf) {
 
 /// One block of the voice playing `reader` from beat 0, planar.
 fn first_block(reader: StreamReader<f32>) -> Vec<Vec<f32>> {
-    let mut voice = prepared(
+    let mut voice = contract::prepared(
         DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
         SampleRate::of(RATE),
         64,
     );
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
-    play(&mut voice, &clock, SampleRate::of(RATE), 64, 64)
+    render_blocks(&mut voice, 64, 64, |n| {
+        let env = clock.env(n, SampleRate::of(RATE));
+        clock.advance(n as i64, SampleRate::of(RATE));
+        env
+    })
 }
 
 /// `StreamStart` keeps the range-checked contract: `new`, `TryFrom` and serde
@@ -127,13 +133,17 @@ fn an_adopted_reader_has_registered_its_control_before_it_is_returned() {
         "the reader registered by the open"
     );
     let ring = Arc::clone(&reader.ring);
-    let mut voice = prepared(
+    let mut voice = contract::prepared(
         DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
         SampleRate::of(RATE),
         64,
     );
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
-    let _ = play(&mut voice, &clock, SampleRate::of(RATE), 64, 64);
+    let _ = render_blocks(&mut voice, 64, 64, |n| {
+        let env = clock.env(n, SampleRate::of(RATE));
+        clock.advance(n as i64, SampleRate::of(RATE));
+        env
+    });
     assert_eq!(ring.registered_readers(), 1, "the voice registers none");
 }
 
