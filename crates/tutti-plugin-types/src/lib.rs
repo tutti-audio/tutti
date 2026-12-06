@@ -206,6 +206,7 @@ mod harmony;
 mod host;
 mod host_edits;
 mod hosting;
+mod instance_id;
 mod invalidation;
 mod lifecycle;
 mod load_stage;
@@ -306,6 +307,7 @@ pub use host::{
     Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
 };
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
+pub use instance_id::InstanceId;
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
 pub use param_answer::{ParamAskError, PluginValue};

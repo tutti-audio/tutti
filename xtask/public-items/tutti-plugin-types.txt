@@ -366,6 +366,7 @@ fn host_edits::HostEdits::holds
 fn host_edits::HostEdits::new
 fn host_edits::HostEdits::post
 fn host_edits::HostEdits::reset
+fn instance_id::InstanceId::next
 fn invalidation::ResyncKind::classify
 fn layout_support::LayoutSupport::has_any
 fn layout_support::LayoutSupport::of
@@ -732,6 +733,7 @@ struct host::Rebuilt
 struct host::Refused
 struct host::Stuck
 struct host_edits::HostEdits
+struct instance_id::InstanceId
 struct lifecycle::Prepare
 struct lifecycle::RestartRules
 struct lifecycle::State

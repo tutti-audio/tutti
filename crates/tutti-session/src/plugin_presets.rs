@@ -13,9 +13,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use tutti_plugin_types::{PluginPreset, PresetError, PresetId, PresetSupport};
-
-use tutti_plugin_host::InstanceId;
+use tutti_plugin_types::{InstanceId, PluginPreset, PresetError, PresetId, PresetSupport};
 
 /// What a plugin does with presets and the list it has, in its
 /// [`PluginInfo`](crate::PluginInfo).
@@ -91,7 +89,7 @@ impl PluginPresets {
             .into_iter()
             .flatten()
             .map(|preset| ListedPreset {
-                plugin: self.plugin.clone(),
+                plugin: self.plugin,
                 preset: preset.clone(),
             })
     }
