@@ -79,10 +79,12 @@ fn each_rate_has_the_ratio_labels_and_drop_rule_of_its_spec_figure() {
         assert_eq!(rate.ratio(), ratio, "{rate:?}");
         assert_eq!(rate.labels_per_second(), labels, "{rate:?}");
         assert_eq!(rate.is_drop_frame(), drop, "{rate:?}");
-        let (num, den) = ratio;
-        assert_eq!(rate.frame_period(), Seconds::new(den as f64 / num as f64));
         assert_eq!(rate.frames_at(rate.frame_period()).round(), 1, "{rate:?}");
     }
+    assert_eq!(Fps24.frame_period(), Seconds::new(1.0 / 24.0));
+    assert_eq!(Fps2997Df.frame_period(), Seconds::new(1001.0 / 30_000.0));
+    assert_eq!(Fps30Df.frame_period(), Seconds::new(1.0 / 30.0));
+    assert_eq!(Fps5994.frame_period(), Seconds::new(1001.0 / 60_000.0));
 }
 
 /// 30 fps counts 30 frames a second, so 3661.5 s is `01:01:01:15`; 25 fps

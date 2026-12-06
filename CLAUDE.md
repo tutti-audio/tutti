@@ -329,7 +329,8 @@ touched.
 - A parameter's id is a `tutti_units::ParamId`; a channel's index is a
   `tutti_buffers::ChannelIndex`; a meter's attack and release are a `tutti_units::Ballistics`.
 - Time and layout have one type each: `tutti_music::LoopRange` for a loop,
-  `TimeSignature` and `MeterMap` for meter, `tutti_music::{SmpteFrameRate, SmpteTimecode}` for timecode, `tutti_tempo::TempoMap` for tempo,
+  `TimeSignature` and `MeterMap` for meter, `tutti_music::{SmpteFrameRate, SmpteTimecode}`
+  for timecode, `tutti_tempo::TempoMap` for tempo,
   `tutti_buffers::{ChannelLayout, ChannelTopology, ChannelSet}` for channels, and
   `tutti_curve::Trajectory<U>` for an automation curve.
 - A counted event is a `tutti_units` count, never a bare integer: `Losses`, `Calls`,

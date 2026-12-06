@@ -117,8 +117,6 @@ impl SmpteFrameRate {
     /// rounds it as its message needs: [`SmpteTimecode::from_seconds`] to the
     /// nearest frame ([`TimecodeFrames::round`]), `MmcPosition::from_seconds`
     /// down ([`TimecodeFrames::floor`]) with the fraction as its subframes.
-    ///
-    /// [`SmpteTimecode::from_seconds`]: SmpteTimecode::from_seconds
     #[must_use]
     pub fn frames_at(self, seconds: Seconds) -> TimecodeFrames {
         let (num, den) = self.ratio();
@@ -349,9 +347,9 @@ impl SmpteTimecode {
     /// that frame. `None` for a time no label names: before zero, NaN or
     /// infinite, or past the last label of the day, whose hours field ends at
     /// 23 (a time that rounds up to the 24th hour included). That last label
-    /// is the day's end at 24, 25 and 30 fps and at drop-frame 29.97; non-drop
-    /// 29.97 counts its labels at face value, 30 a second, so its labels run on
-    /// to 86 486.4 s.
+    /// is the last of the rate's day of labels at every rate; non-drop 29.97
+    /// counts its labels at face value, 30 a second, so its labels run on to
+    /// 86 486.4 s.
     ///
     /// ```
     /// use tutti_music::{SmpteFrameRate, SmpteTimecode};

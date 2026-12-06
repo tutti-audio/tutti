@@ -16,7 +16,6 @@ use tutti_midi_file::{
     SmpteFractionalFrames, SmpteOffset, StandardMidiFile, SysEx, TextKind, Tick, Track,
     TracksError,
 };
-use tutti_midi_protocol::MtcRate;
 use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 use tutti_ump::{ManufacturerId, MidiChannel, NoteNumber, U7};
 use tutti_units::{Beat, Bpm};
@@ -345,14 +344,17 @@ fn an_smpte_offset_out_of_range_is_kept_as_read() {
             malformed(0x54, &data)
         );
     }
-    // MTC has a code for four rates only: an offset at any other is refused.
+    // MTC has a code for four rates only (M1 p.53: 24, 25, 29.97 drop and 30):
+    // an offset at any other is refused.
+    let coded = [
+        SmpteFrameRate::Fps24,
+        SmpteFrameRate::Fps25,
+        SmpteFrameRate::Fps2997Df,
+        SmpteFrameRate::Fps30,
+    ];
     for rate in SmpteFrameRate::ALL {
         let offset = SmpteOffset::new(SmpteTimecode::origin(rate), SmpteFractionalFrames::of(0));
-        assert_eq!(
-            offset.is_some(),
-            MtcRate::try_from(rate).is_ok(),
-            "{rate:?}"
-        );
+        assert_eq!(offset.is_some(), coded.contains(&rate), "{rate:?}");
     }
     check_range_contract(&RangeContract {
         new: SmpteFractionalFrames::new,
