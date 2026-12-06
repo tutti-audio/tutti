@@ -4,8 +4,7 @@
 
 use crate::PatchError;
 
-/// A handle a node takes once: a clone is the same handle, and the first node to
-/// take it spends it.
+/// A handle whose first taking by a node spends every clone of it.
 pub(crate) trait SingleUse {
     /// Whether a node took the handle already.
     fn is_spent(&self) -> bool;
