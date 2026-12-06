@@ -123,8 +123,8 @@ bitflags! {
 /// The host's own send gate, not a capability: a plugin that could take a feed
 /// is still sent only what its loader turned on (spec fund.capability#17,
 /// transport.model#6). Each field is read by the block's send path, never a
-/// format name. The default sends nothing; a loader turns on a feed the format
-/// takes and the plugin asked for. Sequencer context has one audience, VST3.
+/// format name. The default sends nothing; a loader turns on each feed its
+/// format carries to this plugin. Sequencer context has one audience, VST3.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct HostGates {

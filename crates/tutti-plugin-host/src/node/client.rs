@@ -434,9 +434,9 @@ impl TransportFeed {
     /// changes inside the block: the block is a chunk of its own length, read
     /// at its first frame and walked as the chunked path walks one
     /// ([`TransportWalk`]). Returns the snapshot and how many changes did not
-    /// fit in `changes` (the caller counts them). A plugin that did not declare
-    /// [`HostGates::transport`] off is handed a stopped snapshot at the block's rate
-    /// and no changes; an empty block, which has no frame to read the transport
+    /// fit in `changes` (the caller counts them). A plugin whose
+    /// [`HostGates::transport`] is off is handed a stopped snapshot at the block's
+    /// rate and no changes; an empty block, which has no frame to read the transport
     /// at, repeats the last snapshot (a stopped one before any) and has none.
     /// Audio thread: one wait-free borrow (the node's meter cell), no
     /// allocation and no free.

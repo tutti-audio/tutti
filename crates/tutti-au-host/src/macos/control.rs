@@ -169,9 +169,8 @@ impl AuLoaded {
     /// The capabilities this unit has, as the shared vocabulary names them.
     ///
     /// This AUv2 host is f32-only, single-bus, with a Cocoa editor, latency
-    /// read-back, MIDI *input*. MIDI output,
-    /// f64 and
-    /// host-driven editor resize are not offered.
+    /// read-back and MIDI *input*. MIDI output, f64 and host-driven editor
+    /// resize are not offered.
     pub(crate) fn features(&self) -> Features {
         let mut features = Features::empty();
         let has_editor = AuEditor::has_editor(self.unit());
