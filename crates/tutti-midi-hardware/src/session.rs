@@ -54,9 +54,7 @@ use crate::endpoints::MidiEndpoints;
 use crate::error::{MidiHardwareError, Result};
 use crate::peer::{PeerRef, PeerRequestError};
 use crate::process::{ProcessChange, ReportAsk, ReportInquiry, Reporter};
-use crate::profiles::{
-    PeerProfiles, ProfileError, ProfileSwitch, ProfilesChange, profile_zone, zones_of,
-};
+use crate::profiles::{PeerProfiles, ProfileError, ProfileSwitch, ProfilesChange, profile_zone};
 use crate::properties::{PropertyAsk, PropertyChange, PropertyPeer};
 use crate::start::Started;
 use crate::stream::{DeviceStream, InputTiming, Negotiation};
@@ -914,7 +912,7 @@ impl MidiSession {
             .filter(|peer| peer.at().peer().group == group)
             .flat_map(PeerProfiles::zones)
             .chain(offered.into_iter().map(profile_zone));
-        zones_of(zones)
+        ProfileZones::from_zones(zones)
     }
 
     /// The [`mpe_zones`](Self::mpe_zones) that are to be `kept`.
@@ -930,7 +928,7 @@ impl MidiSession {
             .filter(|peer| peer.at().peer().group == group)
             .flat_map(PeerProfiles::zones)
             .filter(|zone| kept(zone));
-        zones_of(zones)
+        ProfileZones::from_zones(zones)
     }
 
     /// Asks a peer to enable or disable a Profile it lists, on the input the

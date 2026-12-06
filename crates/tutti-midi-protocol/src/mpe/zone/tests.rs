@@ -483,13 +483,13 @@ fn eight_profile_zones_fill_the_channels_and_a_ninth_is_refused() {
     }
 }
 
-/// Taking a zone out is by its master; the last one out leaves no set.
+/// A zone sharing a channel with an earlier one is left out of the set
+/// (M2-120 section 3.4).
 #[test]
-fn removing_the_last_zone_leaves_no_set() {
-    let both = ProfileZones::single(pzone(0, 4)).with(pzone(8, 4)).unwrap();
-    assert_eq!(both.without(ch(0)), Some(ProfileZones::single(pzone(8, 4))));
-    assert_eq!(both.without(ch(5)), Some(both), "no zone is managed there");
-    assert_eq!(both.without(ch(0)).and_then(|s| s.without(ch(8))), None);
+fn from_zones_leaves_out_a_zone_sharing_a_channel_with_an_earlier_one() {
+    let set = ProfileZones::from_zones([pzone(8, 4), pzone(10, 4), pzone(0, 4)].into_iter());
+    assert_eq!(set, ProfileZones::single(pzone(0, 4)).with(pzone(8, 4)));
+    assert_eq!(ProfileZones::from_zones(std::iter::empty()), None);
 }
 
 /// Both kinds keep a response for the members: the Profile's Channel Response,

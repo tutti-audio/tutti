@@ -815,8 +815,8 @@ impl Mpe11Zones {
 ///
 /// [`with`](Self::with) refuses a zone that shares a channel with one held.
 /// The zones are kept in order of their Manager, so equal sets compare equal
-/// whatever order their zones were added in. There is no empty set: no zones
-/// is no `ProfileZones` ([`without`](Self::without)).
+/// whatever order their zones were added in. There is no empty set:
+/// [`single`](Self::single) and [`with`](Self::with) build every set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -857,11 +857,14 @@ impl ProfileZones {
         Self { zones }
     }
 
-    /// The zones of `set`, each at `range`, a polyphonic response.
+    /// The set of `zones`, or `None` for none. A zone that shares a channel
+    /// with an earlier one is left out (M2-120 section 3.4).
     #[must_use]
-    pub fn new(set: &MpeZoneSet, range: PitchBendSensitivity) -> Self {
-        // `set` holds zones that share no channel.
-        Self::sorted(set.zones().map(|span| ProfileZone::new(span, range)))
+    pub fn from_zones(zones: impl Iterator<Item = ProfileZone>) -> Option<Self> {
+        zones.fold(None, |all, zone| match all {
+            Some(held) => Some(held.with(zone).unwrap_or(held)),
+            None => Some(Self::single(zone)),
+        })
     }
 
     /// The set with `zone` added, or `None` when it shares a channel with one
@@ -872,19 +875,6 @@ impl ProfileZones {
             return None;
         }
         Some(Self::sorted(self.zones().copied().chain([zone])))
-    }
-
-    /// The set without the zone whose Manager is `manager`, or `None` when that
-    /// was the last. A `manager` that names no zone leaves the set as it is.
-    #[must_use]
-    pub fn without(self, manager: MidiChannel) -> Option<Self> {
-        let mut rest = self
-            .zones()
-            .copied()
-            .filter(|zone| zone.manager() != manager)
-            .peekable();
-        rest.peek()?;
-        Some(Self::sorted(rest))
     }
 
     /// Builds the set of zones already known not to overlap, ordered by
