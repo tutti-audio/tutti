@@ -579,19 +579,6 @@ messages! {
             /// reads from it.
             info: tutti_plugin_types::TrackInfo,
         };
-        /// Arms or disarms the plugin's own MIDI learn
-        /// ([`Control::arm_plugin_midi_learn`](tutti_plugin_types::Control::arm_plugin_midi_learn)).
-        /// Answered by [`ControlReply::PluginMidiLearn`].
-        ArmPluginMidiLearn {
-            /// Arm (`true`) or disarm.
-            armed: bool,
-        }
-        ->
-        /// Answers a [`ControlRequest::ArmPluginMidiLearn`].
-        PluginMidiLearn {
-            /// Armed, or why not.
-            result: Result<(), tutti_plugin_types::PluginLearnError>,
-        };
         /// Tell the plugin whether it is rendering under realtime pressure.
         ///
         /// A sibling of [`SetSampleRate`](ControlRequest::SetSampleRate) rather than a field

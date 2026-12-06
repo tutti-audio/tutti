@@ -7,19 +7,18 @@ use super::{Session, editor_wire_error, load_failure};
 use crate::render::ToRender;
 use crate::served::{load, lost};
 use tutti_plugin_ipc::{
-    ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
-    GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
-    GetParameterText, GetParameterValueFromText, GetPresetList, Handle, HandleAttached, Handling,
-    HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, ParameterList,
-    ParameterNormalized, ParameterPlain, ParameterText, ParameterValue, ParameterValueFromText,
-    PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet, SampleRateSet,
-    SaveState, SavedState, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate,
-    SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown, SlabHandle, StageState,
-    StateLoaded, StateStaged, Stop, Working,
+    AudioSlab, CloseEditor, CurrentPreset, EditorOpened, EditorSized, GetCurrentPreset,
+    GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
+    GetParameterValueFromText, GetPresetList, Handle, HandleAttached, Handling, HostEdit,
+    LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, ParameterList, ParameterNormalized,
+    ParameterPlain, ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded,
+    PresetList, PresetLoaded, RenderModeSet, SampleRateSet, SaveState, SavedState,
+    SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate, SetTrackInfo,
+    SetupSharedMemory, SharedMemoryReady, Shutdown, SlabHandle, StageState, StateLoaded,
+    StateStaged, Stop, Working,
 };
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MainThreadMarker, PluginLearnError, PluginRef, PresetError, ServerError,
-    StateError,
+    MAX_STATE_BYTES, MainThreadMarker, PluginRef, PresetError, ServerError, StateError,
 };
 
 impl Handle<LoadPlugin> for Session {
@@ -185,20 +184,6 @@ impl Handle<SetTrackInfo> for Session {
             .edits_refused
             .writer()
             .add(u64::from(delivered.is_err()));
-    }
-}
-
-impl Handle<ArmPluginMidiLearn> for Session {
-    fn handle(
-        &mut self,
-        cx: &mut Handling<'_>,
-        ArmPluginMidiLearn { armed }: ArmPluginMidiLearn,
-    ) -> Result<PluginMidiLearn, ServerError> {
-        let result = self
-            .control()
-            .ok_or(PluginLearnError::Lost)
-            .and_then(|control| control.arm_plugin_midi_learn(cx.main, armed));
-        Ok(PluginMidiLearn { result })
     }
 }
 

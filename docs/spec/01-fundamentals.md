@@ -264,8 +264,7 @@ replace them (§1.17).
 code found missing only at the call (plugin MIDI learn, presets, the app's MIDI map,
 floating editor, editor scale, automation state, track info) is settled in its chapter
 against #8 and #9: plugin MIDI
-learn in `tutti.ext.vst3.midi-learn` and `tutti.ext.au.hot-map` (`ext-vst3-midi-learn#1`,
-`ext-au-hot-map#1`), presets in `state.presets#1`-`#5`, the app's MIDI map in
+learn in `tutti.ext.au.hot-map` (`ext-au-hot-map#1`), presets in `state.presets#1`-`#5`, the app's MIDI map in
 `midimap.set#1`, floating editor and editor scale in `editor.model#1` and `#3`, automation
 state in `params.automation#1`, track info in `services.track#1`.
 
@@ -358,7 +357,7 @@ replace or disable it.
 the app's MIDI map, plugin MIDI learn, announcing the render mode) are each an answer
 under #1: presets and the current preset (`state.presets#1`,
 `state.presets#3`), wiring (the bus list read, `ports.read#1`), the app's MIDI map
-(`midimap.set#2`), plugin MIDI learn (`ext-vst3-midi-learn#2`, `ext-au-hot-map#2`),
+(`midimap.set#2`), plugin MIDI learn (`ext-au-hot-map#2`),
 announcing the render mode (`timing.mode#2`). Loading a preset was already one.
 
 *Note* (`services.pump#5`). In process, a question that needs `main` completes at
@@ -549,8 +548,7 @@ runs today.
   hands the instance back as an option that is empty only for AU.
 - Capability: `Features` ("capability and want collapse to one bit") plus a `probed`
   mask; `RenderModeSupport`, `PresetSupport` and `has_editor` are second readings of one
-  ability. Calls that found a missing capability at the call: plugin MIDI learn and
-  presets (`Unsupported`), the app's MIDI map (a default answer), floating editor and
+  ability. Calls that found a missing capability at the call: presets (`Unsupported`), the app's MIDI map (a default answer), floating editor and
   editor scale (refusals), automation state (`false`), track info (`Ok`, the value
   dropped, for VST2 and AU).
 - Errors: string catch-alls in the per-instance error (`State`, `Process`, `Other`); the

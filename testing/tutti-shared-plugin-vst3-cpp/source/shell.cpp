@@ -336,13 +336,16 @@ public:
 		return kResultFalse;
 	}
 
-	// IMidiLearn: a live controller moves `aux` to controller / 127. The call is a main-thread call
-	// (ivstmidilearn.h), so one from any other thread aborts, as the editor view's does.
+	// IMidiLearn: a live controller moves `aux` to controller / 127, and kLearnedController also selects the
+	// second controller table, told to the host once. The call is a main-thread call (ivstmidilearn.h), so one
+	// from any other thread aborts, as the editor view's does.
 	tresult PLUGIN_API onLiveMIDIControllerInput (int32 bus, int16, CtrlNumber controller) SMTG_OVERRIDE
 	{
 		if (std::this_thread::get_id () != mainThread) std::abort ();
 		if (bus != 0) return kResultFalse;
 		setParamNormalized (shared::kAux, double (controller) / 127.0);
+		if (controller == shared::kLearnedController && table.exchange (1) != 1 && componentHandler)
+			componentHandler->restartComponent (kMidiCCAssignmentChanged);
 		return kResultTrue;
 	}
 	static FUnknown* createInstance (void*) { return (IEditController*)new SharedController (); }

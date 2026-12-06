@@ -226,7 +226,7 @@ impl Vst3Loaded {
     /// flags, because an edit gesture may have lost its last `PerformEdit` and
     /// any parameter value may be stale.
     ///
-    /// Also forwards any MIDI-learn CCs the audio thread captured to the
+    /// Also forwards the live controllers the audio thread captured to the
     /// plugin's `IMidiLearn`, which the SDK requires on this thread.
     ///
     /// This and [`EditPasses::take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)
@@ -259,9 +259,8 @@ impl Vst3Loaded {
             self.dropped_seen = dropped;
             restart |= RestartFlags::PARAM_VALUES_CHANGED;
         }
-        // Forward any live CCs the audio thread captured for MIDI-learn to the
-        // plugin's IMidiLearn on this (main) thread, as the SDK requires. No-op
-        // unless learn is armed and the plugin implements IMidiLearn.
+        // Forward the live controllers the audio thread captured to the plugin's
+        // IMidiLearn on this (main) thread, as the SDK requires.
         self.midi_learn.forward_pending();
         restart
     }
@@ -307,19 +306,12 @@ impl Vst3Loaded {
         self.plugin.handler().dropped_notifications()
     }
 
-    /// Whether VST3 MIDI learn is currently armed. See
-    /// [`Control::arm_plugin_midi_learn`](tutti_plugin_types::Control::arm_plugin_midi_learn).
+    /// The live controllers the realtime capture lost to a full ring (the newest
+    /// is the one lost), over this plugin's life and across activations; never
+    /// reset. A rising count means a block carried more controllers than the
+    /// ring holds between two main-thread ticks.
     #[must_use]
-    pub fn is_midi_learn_armed(&self) -> bool {
-        self.midi_learn.is_armed()
-    }
-
-    /// The captured controllers the realtime path dropped for a full capture
-    /// channel (the newest is the one dropped), since this plugin was loaded. A
-    /// rising count means [`poll_plugin_notifications`](Self::poll_plugin_notifications)
-    /// runs too rarely while learn is armed.
-    #[must_use]
-    pub fn midi_learn_dropped(&self) -> u64 {
+    pub fn midi_learn_dropped(&self) -> tutti_units::Losses {
         self.midi_learn.dropped()
     }
 

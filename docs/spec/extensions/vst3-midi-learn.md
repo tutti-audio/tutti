@@ -33,8 +33,3 @@ this extension raises none of its own.
 | id | counter | counts |
 |---|---|---|
 | `ext-vst3-midi-learn.counter#1` | `ext-vst3-midi-learn.dropped` | forwarded messages past the capacity (`ext-vst3-midi-learn#4`) |
-
-## Differences from the code today
-
-- The forwarding is gated: the capture is inert until the app calls
-  `Control::arm_plugin_midi_learn`, against `ext-vst3-midi-learn#2`.

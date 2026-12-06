@@ -33,10 +33,7 @@ use crate::{
     PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
     PresetError, PresetId, ProcessContext, ProcessOutput, ProcessWake, SampleRate, Samples,
 };
-use crate::{
-    HostEdits, ParamEdit, ParameterChanges, PluginLearnError, bypass_parameter, bypass_value,
-    is_bypassed,
-};
+use crate::{HostEdits, ParamEdit, ParameterChanges, bypass_parameter, bypass_value, is_bypassed};
 use crate::{
     MainThreadMarker, ModeAnswer, ModeTold, Prepare, RenderMode, RenderModeSupport, Request,
     RescanScope, RestartRules, StateUse, TimerId, Told, TrackInfo, Widths,
@@ -498,24 +495,6 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
     ) -> Result<(), PushError> {
         let _ = (main, info);
         Ok(())
-    }
-
-    /// Arms (`true`) or disarms the plugin's own MIDI learn, where the plugin
-    /// picks the parameter itself (VST3 `IMidiLearn`): the next controllers
-    /// reach the plugin, which rebinds and asks the host to
-    /// [`rebuild_midi_mapping`](Driven::rebuild_midi_mapping).
-    ///
-    /// # Errors
-    ///
-    /// The default refuses with [`Unsupported`](PluginLearnError::Unsupported), as
-    /// a plugin without a learn of its own does.
-    fn arm_plugin_midi_learn(
-        &mut self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        let _ = (main, armed);
-        Err(PluginLearnError::Unsupported)
     }
 
     /// How many callbacks the plugin made from a thread its format's rules

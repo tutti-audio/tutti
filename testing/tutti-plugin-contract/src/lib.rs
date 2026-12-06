@@ -73,7 +73,7 @@ macro_rules! contract {
             a_control_carries_what_the_plugin_declares_of_it,
             the_plugins_declared_tables_are_listed,
             a_changed_controller_table_reaches_the_app_unasked,
-            the_plugins_own_midi_learn_is_armed_or_refused,
+            the_plugins_own_midi_learn_is_told_every_live_controller,
             parameter_conversion_is_the_formats_own,
             parameter_round_trip,
             unlisted_parameter_is_none,

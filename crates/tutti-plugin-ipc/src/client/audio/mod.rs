@@ -33,11 +33,11 @@ use crate::SlabHandle;
 use crate::SlabLayout;
 use crate::transport::control::{Announced, Announces, Detached};
 use crate::{
-    Alone, Answered, ArmPluginMidiLearn, CloseEditor, CurrentPreset, GetCurrentPreset,
-    GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
-    GetParameterValueFromText, HostEdit, LoadPreset, LoadState, OpenEditor, PresetLoaded,
-    SaveState, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo, SetupSharedMemory,
-    StateLoaded, StateReady, Unanswered,
+    Alone, Answered, CloseEditor, CurrentPreset, GetCurrentPreset, GetParameter, GetParameterList,
+    GetParameterNormalized, GetParameterPlain, GetParameterText, GetParameterValueFromText,
+    HostEdit, LoadPreset, LoadState, OpenEditor, PresetLoaded, SaveState, SetAutomationState,
+    SetEditorSize, SetSampleRate, SetTrackInfo, SetupSharedMemory, StateLoaded, StateReady,
+    Unanswered,
 };
 use dpi::Size;
 use tutti_platform::Executor;
@@ -1477,19 +1477,6 @@ impl AudioBridge {
             None,
             current_preset_read,
         )
-    }
-
-    /// Arms or disarms the server plugin's own MIDI learn; the plugin's refusal,
-    /// or [`Lost`](tutti_plugin_types::PluginLearnError::Lost) when it is gone or
-    /// does not answer in time.
-    pub(crate) fn arm_plugin_midi_learn(
-        &self,
-        armed: bool,
-    ) -> std::result::Result<(), tutti_plugin_types::PluginLearnError> {
-        let msg = ArmPluginMidiLearn { armed };
-        self.call(msg, Allowance::Query)
-            .map_err(|_| tutti_plugin_types::PluginLearnError::Lost)?
-            .result
     }
 }
 

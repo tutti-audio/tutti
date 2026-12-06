@@ -201,17 +201,21 @@ pub const APP_ENTRY: MidiAssignment = MidiAssignment {
 };
 
 /// The controller a live learn is told of, in the cases of the plugin's own
-/// learn.
+/// learn: the C++ plugin moves `aux` to it over 127 and selects its second table.
 pub const LEARNED_CONTROLLER: u8 = 21;
 
-/// What arming the plugin's own MIDI learn does.
+/// Whether the host forwards live controllers to the plugin's own MIDI learn
+/// (`tutti.ext-vst3-midi-learn#2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PluginLearn {
-    /// The format or the plugin has none: the arm is refused as unsupported.
-    Refused,
-    /// The plugin takes each live controller and moves `aux` to the
-    /// controller number over 127 (the C++ plugin's `IMidiLearn`).
-    MovesAux,
+    /// The format has no learn the plugin drives (CLAP, VST2, AU: `fund.capability#2`).
+    NotApplicable,
+    /// The format has one and this plugin does not implement it (`ext-vst3-midi-learn#1`).
+    Declined,
+    /// The plugin takes each live controller, moves `aux` to the controller
+    /// number over 127 and, for [`LEARNED_CONTROLLER`], selects its second table
+    /// (the C++ plugin's `IMidiLearn`).
+    Forwards,
 }
 
 /// The normalized value the write cases send: `level` takes it where a write is
@@ -582,7 +586,7 @@ pub struct Surface {
     pub continuous_steps: ParamSteps,
     /// The controller tables the plugin declares.
     pub midi_tables: MidiTables,
-    /// What arming the plugin's own learn does.
+    /// Whether live controllers reach the plugin's own learn.
     pub plugin_learn: PluginLearn,
     /// The names the plugin gives to MIDI keys, `(key, channel, name)`: the
     /// drum pads CLAP, the Rust VST3 plugin and VST2 name for every channel,
@@ -723,7 +727,7 @@ pub const CLAP: Surface = Surface {
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
     midi_tables: MidiTables::Undeclared,
-    plugin_learn: PluginLearn::Refused,
+    plugin_learn: PluginLearn::NotApplicable,
     note_names: &DRUM_KEYS,
     groups: &MODULE_GROUPS,
     short_names: false,
@@ -756,7 +760,7 @@ pub const VST2: Surface = Surface {
     mode_steps: ParamSteps::Unknown,
     continuous_steps: ParamSteps::Unknown,
     midi_tables: MidiTables::Undeclared,
-    plugin_learn: PluginLearn::Refused,
+    plugin_learn: PluginLearn::NotApplicable,
     note_names: &DRUM_KEYS,
     groups: &[],
     short_names: true,
@@ -790,7 +794,7 @@ pub const VST3: Surface = Surface {
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
     midi_tables: DECLARED_TABLES,
-    plugin_learn: PluginLearn::Refused,
+    plugin_learn: PluginLearn::Declined,
     note_names: &DRUM_KEYS,
     groups: &UNIT_GROUPS,
     short_names: true,
@@ -824,7 +828,7 @@ pub const VST3_CPP: Surface = Surface {
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
     midi_tables: DECLARED_TABLES,
-    plugin_learn: PluginLearn::MovesAux,
+    plugin_learn: PluginLearn::Forwards,
     note_names: &CPP_KEYS,
     groups: &UNIT_GROUPS,
     short_names: false,
@@ -861,7 +865,7 @@ pub const AU: Surface = Surface {
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
     midi_tables: DECLARED_TABLES,
-    plugin_learn: PluginLearn::Refused,
+    plugin_learn: PluginLearn::NotApplicable,
     note_names: &[],
     groups: &[("Filter", None)],
     short_names: true,

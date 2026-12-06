@@ -199,10 +199,10 @@ pub(super) struct AudioIO {
     /// Sized to the per-direction channel total (main + sidechain/aux buses).
     pub(super) input: InputStaging,
     pub(super) output: OutputStaging,
-    /// RT-side MIDI-learn CC capture, paired with the
-    /// [`Vst3Loaded`](super::Vst3Loaded)'s consumer. Inert (a single
-    /// relaxed atomic load) unless learn is armed.
-    pub(super) midi_learn: MidiLearnProducer,
+    /// RT-side MIDI-learn controller capture, paired with the
+    /// [`Vst3Loaded`](super::Vst3Loaded)'s consumer; present only for a
+    /// controller that answers `IMidiLearn`.
+    pub(super) midi_learn: Option<MidiLearnProducer>,
 }
 
 impl ProcessConfig {
@@ -481,10 +481,9 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         // automation has the last word.
         let drained = self.drain_slots();
 
-        // MIDI learn (IMidiLearn): when armed, capture each incoming controller
-        // the plugin node did not map (a mapped one is a parameter change by
-        // now), so the plugin can learn the controllers that have no mapping
-        // yet. A single relaxed atomic load when disarmed (the norm).
+        // MIDI learn (IMidiLearn): capture each incoming controller the plugin
+        // node did not map (a mapped one is a parameter change by now), so the
+        // plugin can learn the controllers that have no mapping yet.
         self.capture_midi_learn(events.midi);
 
         let input_params = param_changes.filter(|pc| !pc.is_empty());
@@ -817,21 +816,19 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         result.map_err(|error| ProcessFailed { error })
     }
 
-    /// Feed incoming MIDI CC controllers to the MIDI-learn capture (for
-    /// `IMidiLearn`). When learn is disarmed — the common case — this is a single
-    /// relaxed atomic load and an immediate return, so the hot path pays almost
-    /// nothing. When armed, each mappable controller (CC / channel-pressure /
-    /// pitch-bend) is decoded to its VST3 `(channel, controller)` and captured
-    /// allocation-free; the value is irrelevant to learning and dropped.
+    /// Feed incoming live controllers to the MIDI-learn capture (for
+    /// `IMidiLearn`) of a plugin that answers it. Each mappable controller
+    /// (CC / channel-pressure / pitch-bend, Group 1) is decoded to its VST3
+    /// `(channel, controller)` and captured allocation-free; the value is
+    /// irrelevant to learning and dropped.
     #[inline]
-    fn capture_midi_learn(&self, midi_events: &[UmpAt]) {
-        // Cheap bail when disarmed (the norm): avoid even decoding the MIDI.
-        if !self.audio.midi_learn.is_armed() {
+    fn capture_midi_learn(&mut self, midi_events: &[UmpAt]) {
+        let Some(learn) = self.audio.midi_learn.as_mut() else {
             return;
-        }
+        };
         for event in midi_events {
             if let Some((channel, controller)) = learnable_controller(event.1) {
-                self.audio.midi_learn.capture(channel, controller);
+                learn.capture(channel, controller);
             }
         }
     }

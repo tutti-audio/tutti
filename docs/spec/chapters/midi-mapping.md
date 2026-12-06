@@ -133,10 +133,6 @@ No format text is ambiguous or silent on a point this chapter decides.
 - AU: no listener is installed on `AllParameterMIDIMappings` (41) or
   `HotMapParameterMIDIMapping` (44), so `midimap.changed` is never raised for an AU
   (`midimap.notice#1`, `ext-au-hot-map#3`).
-- VST3: the plugin's own learn forwards only while the app has armed it
-  (`ext-vst3-midi-learn#2`).
-- `arm_plugin_midi_learn` blocks; out-of-process errors collapse to `Lost`. It becomes
-  non-blocking with causes kept.
 - App-side learn does not exist.
 - The session's write returns nothing and the read says only what the app wants; it becomes
   applied/pending.

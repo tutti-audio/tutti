@@ -30,7 +30,7 @@ use tutti_plugin_types::{
     LayoutSupport, PluginBus, PluginDescriptor, PluginPreset, PluginWiring, PresetError, PresetId,
     PresetSupport,
 };
-use tutti_plugin_types::{MainThreadMarker, PluginLearnError, StateUse};
+use tutti_plugin_types::{MainThreadMarker, StateUse};
 #[cfg(doc)]
 use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
 use tutti_rt::PushError;
@@ -183,8 +183,7 @@ fn status_of(
 /// deadline (`tutti-session`'s `ParamAnswer`, `SaveState`).
 ///
 /// **Main-thread round-trips.** [`presets`](Self::presets),
-/// [`current_preset`](Self::current_preset), [`wiring`](Self::wiring) and
-/// [`arm_plugin_midi_learn`](Self::arm_plugin_midi_learn) take a
+/// [`current_preset`](Self::current_preset) and [`wiring`](Self::wiring) take a
 /// `MainThreadMarker`: an in-process plugin answers at once on it, and an
 /// out-of-process plugin's answer is bounded by five seconds, a wedged plugin
 /// spending the whole timeout before it answers "unavailable".
@@ -1117,23 +1116,6 @@ impl PluginHandle {
             Hosting::OutOfProcess(served) => {
                 tutti_plugin_types::Driven::wiring(&served.calls, main)
             }
-        }
-    }
-
-    /// Arms or disarms the plugin's own MIDI learn.
-    ///
-    /// # Errors
-    ///
-    /// The plugin's refusal, or [`Lost`](PluginLearnError::Lost) when it is
-    /// gone.
-    pub fn arm_plugin_midi_learn(
-        &self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        match &self.hosting {
-            Hosting::InProcess(plugin) => plugin.arm_plugin_midi_learn(main, armed),
-            Hosting::OutOfProcess(served) => served.calls.arm_plugin_midi_learn(main, armed),
         }
     }
 

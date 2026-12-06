@@ -39,8 +39,8 @@ use crate::ParameterChangeSink;
 use tutti_plugin_types::{
     Answer, AnswerSender, AutomationMode, BypassWrite, ContentScale, Control, EditorCapabilities,
     EditorError, EditorOpened, EditorSize, KeyEvent, KeyUse, OwnBypass, ParamAskError,
-    ParamWriteError, PluginError, PluginLearnError, PluginPreset, PluginWiring, PresetError,
-    PresetId, StateError, TrackInfo, Wakeups, WindowHandle, Writes, is_bypassed,
+    ParamWriteError, PluginError, PluginPreset, PluginWiring, PresetError, PresetId, StateError,
+    TrackInfo, Wakeups, WindowHandle, Writes, is_bypassed,
 };
 use tutti_plugin_types::{InProcess, ParameterInfo, PluginFailure, RenderMode};
 use tutti_units::Normalized;
@@ -718,15 +718,6 @@ impl ControlBackend {
 
     pub(crate) fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring> {
         self.with_control(|c| c.wiring(main))
-    }
-
-    pub(crate) fn arm_plugin_midi_learn(
-        &self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        self.with_control(|c| c.arm_plugin_midi_learn(main, armed))
-            .unwrap_or(Err(PluginLearnError::Lost))
     }
 
     pub(crate) fn presets(&self, main: MainThreadMarker) -> Result<Vec<PluginPreset>, PresetError> {

@@ -12,7 +12,7 @@ use tutti_plugin_types::{
     PresetError, PresetId, RenderModeSupport, Request, RescanScope, Samples, StateUse,
     Vst3SubCategories, Widths, WindowHandle, Writes, bypass_parameter, write_bypass_parameter,
 };
-use tutti_plugin_types::{MainThreadMarker, PluginLearnError, TrackInfo};
+use tutti_plugin_types::{MainThreadMarker, TrackInfo};
 use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -365,8 +365,8 @@ impl EditPasses for Vst3Loaded {
         let _ = scope;
     }
 
-    /// Forwards the controllers the realtime path captured while learn was armed
-    /// to the plugin's `IMidiLearn`, on this (main) thread as the SDK requires.
+    /// Forwards the controllers the realtime path captured to the plugin's
+    /// `IMidiLearn`, on this (main) thread as the SDK requires.
     fn flush_edits(&mut self, main: MainThreadMarker) {
         self.midi_learn.forward_pending();
         // An active plugin's Controller drains the list after the Processor's
@@ -693,26 +693,6 @@ impl Control for Vst3Loaded {
         // by the crate's own SDK-backed conversion; a plugin without the
         // interface is not told.
         self.apply_automation_state(main, mode);
-    }
-
-    /// Arms the plugin's `IMidiLearn`. While armed, the realtime path captures
-    /// incoming controllers and the next
-    /// [`flush_edits`](EditPasses::flush_edits) (or
-    /// [`poll_plugin_notifications`](Vst3Loaded::poll_plugin_notifications))
-    /// forwards them to `onLiveMIDIControllerInput`, so the plugin binds the
-    /// controller to the parameter its own editor is learning and raises
-    /// `kMidiCCAssignmentChanged`. [`Unsupported`](PluginLearnError::Unsupported)
-    /// for a plugin without `IMidiLearn`.
-    fn arm_plugin_midi_learn(
-        &mut self,
-        _main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        if !self.midi_learn.plugin_learns() {
-            return Err(PluginLearnError::Unsupported);
-        }
-        self.midi_learn.arm(armed);
-        Ok(())
     }
 
     /// VST3 has no host-side main-thread refusal: none is counted.

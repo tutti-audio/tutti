@@ -65,7 +65,6 @@ fn host::loaded::lifecycle::Vst3Loaded::discard_notifications
 fn host::loaded::lifecycle::Vst3Loaded::dropped_notifications
 fn host::loaded::lifecycle::Vst3Loaded::host_context_refcount
 fn host::loaded::lifecycle::Vst3Loaded::is_active
-fn host::loaded::lifecycle::Vst3Loaded::is_midi_learn_armed
 fn host::loaded::lifecycle::Vst3Loaded::leaked_retirements
 fn host::loaded::lifecycle::Vst3Loaded::load
 fn host::loaded::lifecycle::Vst3Loaded::midi_learn_dropped

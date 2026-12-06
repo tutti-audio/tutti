@@ -8,12 +8,14 @@ use tutti_buffers::InputOutput;
 use tutti_graph_node::{Offset, UmpAt};
 use tutti_plugin_types::{
     Activation, BusRole, BypassWrite, Control, Driven, EditPasses, Loaded, OwnBypass, ParamFlags,
-    ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError, PluginPreset,
-    PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput, Processor, Reopen, Samples,
-    TransportInfo, Wraps, Writes,
+    ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginPreset, PluginTail, PluginWiring,
+    PresetId, ProcessContext, ProcessOutput, Processor, Reopen, Samples, TransportInfo, Wraps,
+    Writes,
 };
-use tutti_plugin_types::{ParamEdit, ParamMapping, PlainMap, Request};
-use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
+use tutti_plugin_types::{
+    Event, Hand, HostOp, Lifecycle, Notice, ParamEdit, ParamMapping, PlainMap, Request, State,
+};
+use tutti_ump::{MidiChannel, MidiGroup, NoteVelocity};
 use tutti_units::Normalized;
 
 use crate::spec::{self, Mode, Param};
@@ -26,9 +28,14 @@ use tutti_fixtures::midi;
 
 use tutti_ump::U7;
 
+mod midi_learn;
 mod requires_process;
 mod table_change;
 mod transport_change;
+pub use midi_learn::{
+    live_controllers_reach_the_plugins_learn,
+    the_plugins_own_midi_learn_is_told_every_live_controller,
+};
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
 };
@@ -39,6 +46,76 @@ pub use transport_change::{
     a_loop_wrap_inside_a_block_is_told_at_its_frame, a_seek_inside_a_block_is_told_at_its_frame,
     events_after_a_transport_change_keep_their_frames, transport_change_is_told_at_its_frame,
 };
+
+/// How long a wait for a host tick's outcome is allowed to run: it only guards a
+/// hang.
+const TICK_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The host's idle pass, as the plugin node's pump runs it: what the plugin asked
+/// for is stepped as a request, then the tick. Returns whether the app was told
+/// [`Notice::MidiMapChanged`] by it.
+fn tick<L: Loaded>(
+    lifecycle: &mut Lifecycle<L>,
+    state: &mut State,
+    hand: &mut Hand<L::Processor>,
+) -> bool {
+    let main = main_thread();
+    let mut told = false;
+    let mut asked = Vec::new();
+    lifecycle
+        .driven()
+        .expect("a plugin")
+        .take_requests(main, &mut asked);
+    for event in asked.into_iter().map(Event::Request).chain([Event::Tick]) {
+        let next = std::mem::replace(state, Lifecycle::<L>::initial_state());
+        *state = lifecycle.drive(next, event, hand, main, |notice| {
+            told |= matches!(notice, Notice::MidiMapChanged);
+        });
+    }
+    told
+}
+
+/// A loaded plugin driven through the production lifecycle to active at the
+/// case's rate and block, with what the setup raised ticked away: it is not the
+/// witness of a case.
+fn activated<L: Loaded>(loaded: L) -> (Lifecycle<L>, State, Hand<L::Processor>) {
+    let main = main_thread();
+    let mut hand = Hand::local();
+    let mut lifecycle = Lifecycle::new(loaded);
+    let mut state = Lifecycle::<L>::initial_state();
+    state = lifecycle.drive(
+        state,
+        Event::Op(HostOp::Activate(prepare(RATE, BLOCK, FloatWidth::F32))),
+        &mut hand,
+        main,
+        |_| {},
+    );
+    tick(&mut lifecycle, &mut state, &mut hand);
+    (lifecycle, state, hand)
+}
+
+/// Ticks until `done` holds after a tick, which a served plugin's answer needs
+/// (what the server does on its own main arrives after the call that caused it);
+/// returns whether any of the ticks told the app the map changed. The wait only
+/// guards a hang.
+///
+/// # Panics
+///
+/// Panics when `done` never holds.
+fn tick_until<L: Loaded>(
+    what: &str,
+    lifecycle: &mut Lifecycle<L>,
+    state: &mut State,
+    hand: &mut Hand<L::Processor>,
+    mut done: impl FnMut(&mut Lifecycle<L>, bool) -> bool,
+) -> bool {
+    let mut told = false;
+    tutti_fixtures::wait_until(what, TICK_HANG_GUARD, || {
+        told |= tick(lifecycle, state, hand);
+        done(lifecycle, told)
+    });
+    told
+}
 
 fn read<C: Control + ?Sized>(c: &C, param: Param) -> Option<f64> {
     c.parameter(main_thread(), param.id()).map(Normalized::get)
@@ -726,79 +803,6 @@ pub fn assert_tables<F: Format>(wiring: &PluginWiring, when: &str) {
         .map(|g| (g.path.as_str(), g.parent.as_deref()))
         .collect();
     assert_eq!(groups, spec.groups, "{}: groups, {when}", F::NAME);
-}
-
-/// The plugin's own MIDI learn is armed where the plugin has one and refused as
-/// unsupported where it has none ([`spec::Surface::plugin_learn`]). Where armed,
-/// a live controller reaches the plugin from the main thread only after the
-/// host's tick, and none reaches it once disarmed.
-///
-/// # Panics
-///
-/// Panics when an assertion of the case fails.
-///
-/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput
-pub fn the_plugins_own_midi_learn_is_armed_or_refused<F: Format>() {
-    let main = main_thread();
-    let controller = |c: u8| {
-        let address = tutti_ump::Address::new(MidiGroup::FIRST, MidiChannel::of(0));
-        let ump = midi::cc(address, CCNumber::of(c), 0x8000_0000);
-        [(Offset::of(Samples::new(0), Samples::new(BLOCK)), ump)]
-    };
-    let mut a = active_in::<F>(Mode::Silent);
-    match F::SURFACE.plugin_learn {
-        spec::PluginLearn::Refused => {
-            for armed in [true, false] {
-                assert_eq!(
-                    a.controller_mut()
-                        .plugin_mut()
-                        .arm_plugin_midi_learn(main, armed),
-                    Err(PluginLearnError::Unsupported),
-                    "{}: arming {armed}",
-                    F::NAME
-                );
-            }
-        }
-        spec::PluginLearn::MovesAux => {
-            let aux = |a: &Active<F::L>| {
-                read(a.controller().plugin(), Param::Aux).expect("aux is listed")
-            };
-            assert_eq!(aux(&a), 0.25, "aux starts at its default");
-            assert_eq!(
-                a.controller_mut()
-                    .plugin_mut()
-                    .arm_plugin_midi_learn(main, true),
-                Ok(())
-            );
-            let ctx_events = controller(spec::LEARNED_CONTROLLER);
-            a.render(
-                &silence(BLOCK),
-                BLOCK,
-                &ProcessContext::new().midi(&ctx_events),
-            );
-            assert_eq!(
-                aux(&a),
-                0.25,
-                "the plugin is told from the main thread, not the block"
-            );
-            EditPasses::flush_edits(a.controller_mut(), main);
-            assert_eq!(aux(&a), f64::from(spec::LEARNED_CONTROLLER) / 127.0);
-            assert_eq!(
-                a.controller_mut()
-                    .plugin_mut()
-                    .arm_plugin_midi_learn(main, false),
-                Ok(())
-            );
-            let later = controller(spec::LEARNED_CONTROLLER + 1);
-            a.render(&silence(BLOCK), BLOCK, &ProcessContext::new().midi(&later));
-            EditPasses::flush_edits(a.controller_mut(), main);
-            assert_eq!(
-                aux(&a),
-                f64::from(spec::LEARNED_CONTROLLER) / 127.0,
-                "a controller after the disarm is not told"
-            );
-        }
-    }
 }
 
 /// `got` is `want` to the format's own representation (`Format::PARAM_VALUE_TOLERANCE`,

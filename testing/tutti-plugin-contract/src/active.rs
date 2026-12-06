@@ -84,21 +84,34 @@ impl<L: Loaded> Render for Active<L> {
         frames: usize,
         ctx: &ProcessContext<'_>,
     ) -> (Vec<Vec<S>>, ProcessOutput) {
-        let ins: Vec<&[S]> = inputs.iter().map(Vec::as_slice).collect();
-        let mut outs = vec![vec![S::from(UNWRITTEN as f32); frames]; 2];
-        let mut refs: Vec<&mut [S]> = outs.iter_mut().map(Vec::as_mut_slice).collect();
-        let mut out = ProcessOutput::default();
-        let mut io = PluginIo {
-            buffer: InputOutput::from_slices(Samples::new(frames), &ins, &mut refs)
-                .expect("equal channels"),
-            ctx,
-            out: &mut out,
-        };
-        self.processor()
-            .process(&mut io)
-            .expect("the block renders");
-        (outs, out)
+        render_through(self.processor(), inputs, frames, ctx)
     }
+}
+
+/// One block through `processor`; returns the two output channels and what the
+/// Processor put in its `ProcessOutput`.
+///
+/// # Panics
+///
+/// When the block does not render.
+pub(crate) fn render_through<P: Processor, S: Width>(
+    processor: &mut P,
+    inputs: &[Vec<S>],
+    frames: usize,
+    ctx: &ProcessContext<'_>,
+) -> (Vec<Vec<S>>, ProcessOutput) {
+    let ins: Vec<&[S]> = inputs.iter().map(Vec::as_slice).collect();
+    let mut outs = vec![vec![S::from(UNWRITTEN as f32); frames]; 2];
+    let mut refs: Vec<&mut [S]> = outs.iter_mut().map(Vec::as_mut_slice).collect();
+    let mut out = ProcessOutput::default();
+    let mut io = PluginIo {
+        buffer: InputOutput::from_slices(Samples::new(frames), &ins, &mut refs)
+            .expect("equal channels"),
+        ctx,
+        out: &mut out,
+    };
+    processor.process(&mut io).expect("the block renders");
+    (outs, out)
 }
 
 pub(crate) use tutti_fixtures::main_thread;

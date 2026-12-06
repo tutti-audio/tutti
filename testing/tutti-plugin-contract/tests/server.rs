@@ -16,8 +16,9 @@ use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
     Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp,
-    assert_requires_process_write, bundle_of, clap_path, gesture_edits, patch_mode, prepare,
-    select, select_table, table_changes_reach_the_app, vst3_cpp_module, vst3_module,
+    assert_requires_process_write, bundle_of, clap_path, gesture_edits,
+    live_controllers_reach_the_plugins_learn, patch_mode, prepare, select, select_table,
+    table_changes_reach_the_app, vst3_cpp_module, vst3_module,
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
@@ -129,20 +130,6 @@ fn through_server<F: Format>(path: PathBuf) {
         "{}: the declared table, seeded by the load reply",
         F::NAME
     );
-
-    // The plugin's own learn is asked of the served plugin, which answers as
-    // the format does.
-    let main = main_thread();
-    let learn = handle.arm_plugin_midi_learn(main, true);
-    match F::SURFACE.plugin_learn {
-        spec::PluginLearn::Refused => {
-            assert_eq!(
-                learn,
-                Err(tutti_plugin_types::PluginLearnError::Unsupported)
-            );
-        }
-        spec::PluginLearn::MovesAux => assert_eq!(learn, Ok(())),
-    }
 
     // A load the plugin cannot take answers the spec's variant, as in process.
     for id in spec::unlisted_ids(F::SURFACE.preset_ids) {
@@ -502,6 +489,31 @@ fn vst3_changed_table_reaches_the_app_unasked_across_the_process_boundary() {
 #[test]
 fn vst3_cpp_changed_table_reaches_the_app_unasked_across_the_process_boundary() {
     a_served_changed_table_reaches_the_app_unasked::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
+}
+
+/// **A served plugin's own MIDI learn is told every live controller of a block**:
+/// the in-process case's body over the production driver, forwarded by the
+/// server on its own main. `aux` is the plugin's own value, asked of the server.
+///
+/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#2, tutti.ext-vst3-midi-learn#3
+fn a_served_plugins_own_midi_learn_is_told_every_live_controller<F: Format>(path: PathBuf) {
+    live_controllers_reach_the_plugins_learn::<F, _>(launched::<F>(path), false, |lifecycle| {
+        let Lifecycle::Active { controller, .. } = lifecycle else {
+            panic!("{}: the served plugin is active", F::NAME);
+        };
+        block_on(controller.parameter_value(Param::Aux.id()))
+            .expect("answered")
+            .expect("a declared parameter")
+            .plugin
+            .get()
+    });
+}
+
+#[test]
+fn vst3_cpp_own_midi_learn_is_told_every_live_controller_across_the_process_boundary() {
+    a_served_plugins_own_midi_learn_is_told_every_live_controller::<Vst3Cpp>(bundle_of(
+        &vst3_cpp_module(),
+    ));
 }
 
 /// A parameter value keeps its width across the wire: 0.3, which an `f32`

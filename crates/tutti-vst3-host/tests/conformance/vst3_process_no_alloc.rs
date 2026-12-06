@@ -347,3 +347,68 @@ fn a_block_cut_at_the_most_changes_does_not_allocate() {
     drive(&mut inst, 32);
     assert_no_alloc::assert_no_alloc(|| drive(&mut inst, 256));
 }
+
+/// **A block of more live controllers than the capture ring holds does not
+/// allocate, and the controllers past the ring are counted lost**: the twin
+/// answers `IMidiLearn`, so every Control Change of the block is captured on the
+/// audio thread; 64 are held and the rest are refused. The count reads through
+/// the loaded plugin and adds up over blocks, nothing having ticked the main
+/// thread.
+#[test]
+fn a_block_of_more_live_controllers_than_the_ring_holds_does_not_allocate() {
+    use tutti_ump::CCNumber;
+    use tutti_units::Losses;
+
+    const RING: usize = 64;
+    const OVER: usize = 100;
+    let mut inst = Active::<f32>::load(&tutti_fixtures::vst3_cpp_module(), 48_000.0, 64)
+        .expect("the twin loads");
+    let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K)
+        .tempo(tutti_units::Bpm::of(120.0))
+        .playing(true);
+    let controllers: Vec<UmpAt> = (0..OVER)
+        .map(|i| {
+            (
+                at(i / 2),
+                midi::cc(
+                    MidiChannel::FIRST,
+                    CCNumber::of((i % 128) as u8),
+                    0x8000_0000,
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(inst.loaded().midi_learn_dropped(), Losses::NONE);
+    // Warm the plugin's own handling of a block, then gate the refused pushes.
+    drive_silent(&mut inst, 4, &transport);
+    assert_no_alloc::assert_no_alloc(|| {
+        drive_cut(
+            &mut inst,
+            1,
+            &controllers,
+            &ParameterChanges::reserved(0, 0),
+            &transport,
+            &[],
+        );
+    });
+    assert_eq!(
+        inst.loaded().midi_learn_dropped(),
+        Losses::lost((OVER - RING) as u64),
+        "the controllers past the ring's capacity are counted lost"
+    );
+    assert_no_alloc::assert_no_alloc(|| {
+        drive_cut(
+            &mut inst,
+            1,
+            &controllers,
+            &ParameterChanges::reserved(0, 0),
+            &transport,
+            &[],
+        );
+    });
+    assert_eq!(
+        inst.loaded().midi_learn_dropped(),
+        Losses::lost((2 * OVER - RING) as u64),
+        "the count accumulates, and a ring no tick drained refuses the whole block"
+    );
+}

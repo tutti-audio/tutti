@@ -24,8 +24,8 @@
 //! methods take a [`MainThreadMarker`] because the
 //! trait is the in-process one, and here the token is ignored, never required;
 //! [`IpcController`]'s own methods take one only where the in-process arm of the
-//! handle does. `presets`, `current_preset`, `editor_key`, `set_track_info` and
-//! `arm_plugin_midi_learn` ignore it. The editor methods (`open_editor`,
+//! handle does. `presets`, `current_preset`, `editor_key` and
+//! `set_track_info` ignore it. The editor methods (`open_editor`,
 //! `open_floating_editor`, `set_editor_scale`, `close_editor`, `editor_idle`,
 //! `editor_wakeups`, `editor_wake`, `set_editor_size`, `editor_capabilities`,
 //! `poll_editor_resize_request`) and `mirror_state` (served only) pass it to the

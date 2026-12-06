@@ -326,7 +326,7 @@ pub use transport_request::TransportRequest;
 pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
-pub use error::{PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError};
+pub use error::{PluginError, PresetError, Result as PluginResult, StateError};
 pub use features::{FeatureReport, Features};
 pub use harmony::{
     Changes, ChordValue, HARMONY_CAPACITY, NoteExpressionIntValue, NoteExpressionTextValue,
