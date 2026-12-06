@@ -17,11 +17,12 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 use tutti_buffers::Float;
-use tutti_graph::{BusOutputPort, EdgeId, EventInputPort, EventOutputPort, NodeBus, NodeKey};
-use tutti_units::Gain;
+#[cfg(test)]
+use tutti_graph::EdgeId;
+use tutti_graph::{BusOutputPort, EventInputPort, EventOutputPort, NodeBus, NodeKey};
 
 use crate::patch::{ChannelEnds, Owner, WireEnds};
-use crate::{ConnectError, DeclarationError, Graph};
+use crate::{ConnectError, Graph};
 
 mod sealed {
     pub trait Sealed {}
@@ -164,7 +165,7 @@ impl<N: ?Sized> From<Key<N>> for NodeKey {
 }
 
 /// One channel a signal leaves from: an output port of a node. Made by
-/// [`Key::out`] and [`OutputPort::new`].
+/// [`Key::output`] and [`OutputPort::new`].
 ///
 /// The index is a port number of the node's declared ports, a count and not
 /// a unit.
@@ -261,11 +262,11 @@ impl InputPort {
 
 /// The graph's main output: the channels the device or the render reads.
 ///
-/// A value of its own rather than a method of [`Graph`], so naming a channel
-/// borrows nothing: connecting `osc.output(0)` to `MainOutput::channel(0)` is
-/// one borrow of the session. As an [`Inlet`] it is the sink of a node's
-/// main bus (connected channel by channel onto the outputs) and of a
-/// bus edge (folded to the topology the main output was declared with).
+/// A value of its own, so naming a channel borrows nothing:
+/// `MainOutput::channel(0)` is one channel of it. As the end of a declared
+/// wire it is the sink of a node's main bus (connected channel by channel onto
+/// the outputs) and of a bus edge (folded to the topology the main output was
+/// declared with).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MainOutput;
 
@@ -400,7 +401,7 @@ pub struct BusWire;
 /// An event edge: an [`EventOutputPort`] into an [`EventInputPort`]. Events merge by
 /// offset at the sink, the graph ordering ties by source, and an event edge is
 /// **never faded**: a note-off is a message, not a level,
-/// so [`Connection::unfaded`] and [`Disconnection::unfaded`] change nothing here.
+/// so declaring it `unfaded` changes nothing here.
 #[derive(Clone, Copy, Debug)]
 pub struct EventWire;
 
@@ -411,7 +412,7 @@ impl Weighted for MainBusWire {}
 
 /// Something a signal leaves from: [`OutputPort`] (one channel), a [`Key`] or
 /// [`NodeKey`] (the node's whole main bus) or a [`BusOutputPort`]. Sealed.
-pub trait Outlet: Sealed {
+pub(crate) trait Outlet: Sealed {
     /// The kind of wire it starts.
     type Wire: Wire;
     #[doc(hidden)]
@@ -421,7 +422,7 @@ pub trait Outlet: Sealed {
 /// Something a signal arrives at, for a wire of kind `W`: [`InputPort`] (one
 /// channel), a [`Key`] or [`NodeKey`] (the node's whole main bus), a
 /// [`BusInputPort`], or the [`MainOutput`]. Sealed.
-pub trait Inlet<W: Wire>: Sealed {
+pub(crate) trait Inlet<W: Wire>: Sealed {
     #[doc(hidden)]
     fn sink(self) -> W::In;
 }
@@ -657,56 +658,6 @@ impl Inlet<EventWire> for EventInputPort {
     }
 }
 
-/// A port with a set of sources: what a wire's source set is read and written as, so one
-/// vocabulary covers an audio [`InputPort`] (its sources sum) and an
-/// [`EventInputPort`] (its sources merge). Sealed.
-pub trait Fanin: Sealed + Copy {
-    /// What feeds it.
-    type Source: Copy;
-    #[doc(hidden)]
-    fn sources<F: Float>(self, graph: &Graph<F>) -> Result<Vec<Self::Source>, ConnectError>;
-    #[doc(hidden)]
-    fn set_sources<F: Float>(
-        self,
-        graph: &mut Graph<F>,
-        from: Vec<Self::Source>,
-        hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError>;
-}
-
-impl Fanin for InputPort {
-    type Source = OutputPort;
-    fn sources<F: Float>(self, graph: &Graph<F>) -> Result<Vec<OutputPort>, ConnectError> {
-        graph.check_in(None, self)?;
-        Ok(graph.channel_sources(self))
-    }
-    fn set_sources<F: Float>(
-        self,
-        graph: &mut Graph<F>,
-        from: Vec<OutputPort>,
-        hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError> {
-        graph.set_channel_sources(self, from, hard)
-    }
-}
-
-impl Fanin for EventInputPort {
-    type Source = EventOutputPort;
-    fn sources<F: Float>(self, graph: &Graph<F>) -> Result<Vec<EventOutputPort>, ConnectError> {
-        graph.check_event_in(None, self)?;
-        Ok(graph.event_sources_of(self))
-    }
-    fn set_sources<F: Float>(
-        self,
-        graph: &mut Graph<F>,
-        from: Vec<EventOutputPort>,
-        _hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError> {
-        graph.set_event_sources_of(self, &from)?;
-        Ok(Vec::new())
-    }
-}
-
 impl Outlet for OutputPort {
     type Wire = ChannelWire;
     fn out(self) -> OutputPort {
@@ -787,28 +738,20 @@ impl<F: Float> MainOutputDeclaration<'_, F> {
     }
 }
 
-/// What a disconnection did: whether the edge was connected, and the
-/// step that makes the cut land at the next block boundary instead of fading
-/// out.
+/// What a disconnection did: the step that makes the cut land at the next
+/// block boundary instead of fading out.
 ///
 /// Dropping it keeps the edge fading out, as the call left it.
 #[derive(Debug)]
-pub struct Disconnection<'g, W: Wire, F: Float = f32> {
+pub(crate) struct Disconnection<'g, W: Wire, F: Float = f32> {
     graph: &'g mut Graph<F>,
-    was_connected: bool,
     ends: (W::Out, W::In),
 }
 
 impl<'g, W: Wire, F: Float> Disconnection<'g, W, F> {
-    pub(crate) fn new(
-        graph: &'g mut Graph<F>,
-        was_connected: bool,
-        from: W::Out,
-        to: W::In,
-    ) -> Self {
+    pub(crate) fn new(graph: &'g mut Graph<F>, from: W::Out, to: W::In) -> Self {
         Self {
             graph,
-            was_connected,
             ends: (from, to),
         }
     }
@@ -818,18 +761,12 @@ impl<'g, W: Wire, F: Float> Disconnection<'g, W, F> {
     /// never steps out of a running sum; `unfaded` is for a test, an analysis
     /// graph or a wire nobody is listening to. An event edge is never faded,
     /// so it changes nothing there.
-    pub fn unfaded(self) -> Self {
+    pub(crate) fn unfaded(self) -> Self {
         // The call that made this value found both ends, and the edge's
         // fade is all that is left of it: cutting it again cannot refuse.
         let recut = W::disconnect(self.graph, self.ends.0, self.ends.1, true);
         debug_assert!(recut.is_ok(), "re-cutting a disconnected edge refused");
         self
-    }
-
-    /// Whether the edge was connected (and so was taken out).
-    #[must_use]
-    pub fn was_connected(&self) -> bool {
-        self.was_connected
     }
 }
 
@@ -865,20 +802,21 @@ impl<'g, F: Float> Removal<'g, F> {
 ///
 /// Dropping it keeps the change as the call left it: what was added fading
 /// in, what was taken out fading out.
+#[cfg(test)]
 #[derive(Debug)]
-pub struct SetSources<'g, P: Fanin, F: Float = f32> {
+pub(crate) struct SetSources<'g, F: Float = f32> {
     graph: &'g mut Graph<F>,
-    to: P,
-    from: Vec<P::Source>,
+    to: InputPort,
+    from: Vec<OutputPort>,
     cut: Vec<EdgeId>,
 }
 
-impl<'g, P: Fanin, F: Float> SetSources<'g, P, F> {
-    #[cfg(any(test, feature = "midi-network", feature = "midi-hardware"))]
+#[cfg(test)]
+impl<'g, F: Float> SetSources<'g, F> {
     pub(crate) fn new(
         graph: &'g mut Graph<F>,
-        to: P,
-        from: Vec<P::Source>,
+        to: InputPort,
+        from: Vec<OutputPort>,
         cut: Vec<EdgeId>,
     ) -> Self {
         Self {
@@ -891,14 +829,14 @@ impl<'g, P: Fanin, F: Float> SetSources<'g, P, F> {
 
     /// Steps the change at the next block boundary: what was added is at
     /// full weight at once, and what was taken out is cut. The default fades
-    /// both over [`DECLICK`](tutti_graph::DECLICK) (5 ms); `unfaded` is for a
-    /// test, an analysis graph or a sink nobody is listening to. An event
-    /// sink is never faded, so it changes nothing there.
-    pub fn unfaded(self) -> Self {
+    /// both over [`DECLICK`](tutti_graph::DECLICK) (5 ms).
+    pub(crate) fn unfaded(self) -> Self {
         self.graph.cut_edges(&self.cut);
         // The call that made this value found the sink and every source:
         // setting the same sources again cannot refuse.
-        let reset = self.to.set_sources(self.graph, self.from.clone(), true);
+        let reset = self
+            .graph
+            .set_channel_sources(self.to, self.from.clone(), true);
         debug_assert!(reset.is_ok(), "setting the same sources again refused");
         self
     }
@@ -911,7 +849,7 @@ impl<'g, P: Fanin, F: Float> SetSources<'g, P, F> {
 /// [`edges`](Self::edges) to keep a handle (a modulation target, a later
 /// gain).
 #[derive(Debug)]
-pub struct Connection<'g, W: Wire, F: Float = f32> {
+pub(crate) struct Connection<'g, W: Wire, F: Float = f32> {
     graph: &'g mut Graph<F>,
     edges: Vec<(ChannelEdge, bool)>,
     ends: (W::Out, W::In),
@@ -936,7 +874,7 @@ impl<'g, W: Wire, F: Float> Connection<'g, W, F> {
     /// wire never steps into a running sum; `unfaded` is for a test, an analysis
     /// graph or a wire made before anything is listening. It also stops a
     /// fade-out of an edge this call brought back.
-    pub fn unfaded(self) -> Self {
+    pub(crate) fn unfaded(self) -> Self {
         W::harden(self.graph, self.ends.0, self.ends.1, &self.edges);
         self
     }
@@ -945,37 +883,7 @@ impl<'g, W: Wire, F: Float> Connection<'g, W, F> {
     /// for a [`MainBusWire`], none for a [`BusWire`] (its lanes are the fold's). An
     /// edge the graph already held is listed too.
     #[must_use]
-    pub fn edges(&self) -> Vec<ChannelEdge> {
+    pub(crate) fn edges(&self) -> Vec<ChannelEdge> {
         self.edges.iter().map(|(edge, _)| *edge).collect()
-    }
-}
-
-impl<W: Weighted, F: Float> Connection<'_, W, F> {
-    /// Declares a gain lane on every edge of the connection, at `gain`: the
-    /// edges enter the sum at `gain` rather than unity. Adding the lane is
-    /// structural (the next [`update`](crate::Session::update) commits a
-    /// weighted sum, as adding a source does), and it comes only from here:
-    /// later changes to the weight are writes to the edge's
-    /// [`GainTarget`](crate::GainTarget), which a declared wire's
-    /// [`Session::gain`](crate::Session::gain) names. An edge the graph already held
-    /// keeps its lane at `gain`.
-    ///
-    /// # Errors
-    ///
-    /// [`DeclarationError::NotFinite`]; the edges this call added are taken
-    /// out again, so nothing is added.
-    pub fn gain(self, gain: Gain) -> Result<Self, DeclarationError> {
-        if !gain.get().is_finite() {
-            for (edge, added) in &self.edges {
-                if *added {
-                    self.graph.remove_edge(edge.from, edge.to, true);
-                }
-            }
-            return Err(DeclarationError::NotFinite);
-        }
-        for (edge, _) in &self.edges {
-            self.graph.declare_edge_gain(*edge, gain)?;
-        }
-        Ok(self)
     }
 }

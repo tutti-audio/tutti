@@ -71,11 +71,9 @@
 //!
 //! - **Health.** `tutti_plugin_host::Liveness` observes the handle's status at
 //!   `PhaseCx::now`: dead after at least `Liveness::DEATHS` consecutive
-//!   unhealthy observations spanning at least the window. A dead loaded
-//!   plugin's node stays at its key, silent in its place, and its handle reads
-//!   lost; a node of a plugin the host inserted itself
-//!   is removed ([`Session::remove`]). Either is reported once,
-//!   [`PluginChange::Died`].
+//!   unhealthy observations spanning at least the window. A dead plugin's
+//!   node stays at its key, silent in its place, and its handle reads lost.
+//!   It is reported once, [`PluginChange::Died`].
 //! - **Reports.** What the plugin reported since the last update (its own edit
 //!   of a parameter, a rescan, a new tail, a bus change) is queued where it
 //!   was heard and becomes [`PluginEvent`]s here, in the order the plugin made
@@ -1018,8 +1016,8 @@ pub(crate) struct HostedPlugin {
     /// Whether the node of a plugin that is gone renders silence in the plugin's
     /// place ([`lost`]).
     pub(crate) silence: Silence,
-    /// The handle this plugin was loaded as, `None` for a plugin the host inserted
-    /// itself. Dropped when the record retires.
+    /// The handle this plugin was loaded as, linked once the load path has put
+    /// the node over the plugin. Dropped when the record retires.
     pub(crate) link: Option<NodeLink>,
     /// What re-inserts this plugin's node when it changes its ports. `None` for
     /// a plugin that reported no ports.
@@ -1640,7 +1638,7 @@ impl HostedPlugin {
     }
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the
-    /// defaults for a plugin with no origin (one the host inserted in process).
+    /// defaults for a plugin with no origin (an in-process one).
     pub(crate) fn timeouts(&self) -> tutti_plugin_types::Timeouts {
         self.reloadable
             .as_ref()

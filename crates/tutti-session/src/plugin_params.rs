@@ -141,9 +141,8 @@ impl<'a> PluginParams<'a> {
         }
     }
 
-    /// Whether the plugin's parameters have been read. A plugin loaded through
-    /// the session is read at load; one the host inserted itself is read by the
-    /// plugin host and answered in [`Session::update`](crate::Session::update).
+    /// Whether the plugin's parameters have been read: a read lands through
+    /// [`Session::update`](crate::Session::update).
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.hosted.mirror.is_ready()

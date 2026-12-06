@@ -1,7 +1,7 @@
 //! What [`Session::patch`] does with the declarations of [`crate::patch`]:
 //! the session keeps the last patch's declarations by app key, and a patch is
-//! diffed against them, never against the graph. A node added outside a patch is
-//! not in them: a patch neither keeps nor removes it.
+//! diffed against them, never against the graph. A node the session made for
+//! itself is not in them: a patch neither keeps nor removes it.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -789,10 +789,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// go with the node, and [`take_keys`](Self::take_keys) lends the keys that
     /// fill the queue.
     ///
-    /// A node or an edge made outside a patch is not declared: a patch
-    /// never removes or changes it. Declaring a wire that already exists
-    /// adopts that edge: it is kept once, and a later patch that drops the wire
-    /// disconnects it. A wire declared and removed by hand is made again.
+    /// A node the session made for itself is not declared: a patch never
+    /// removes or changes it. Declaring a wire the graph already holds keeps
+    /// that edge once, and a later patch that drops the wire disconnects it. A
+    /// node removed with [`Session::remove`] is made again by the next patch
+    /// that declares its key, and its wires with it.
     ///
     /// # Errors
     ///

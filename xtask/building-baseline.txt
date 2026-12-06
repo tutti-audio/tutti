@@ -181,7 +181,6 @@ tutti-sampler  ctor-result  crates/tutti-sampler/src/voice/loop_span.rs::Loop::n
 # tutti-session
 tutti-session  chain-result  crates/tutti-session/src/bounce.rs::Bounce::map
 tutti-session  chain-result  crates/tutti-session/src/bounce.rs::Stem::map
-tutti-session  chain-result  crates/tutti-session/src/key.rs::Connection::gain
 tutti-session  chain-result  crates/tutti-session/src/take.rs::Punch::until
 tutti-session  chain-result  crates/tutti-session/src/take.rs::Take::rolling
 tutti-session  ctor-result  crates/tutti-session/src/recorder.rs::PumpLoop::new

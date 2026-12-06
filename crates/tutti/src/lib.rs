@@ -567,14 +567,13 @@ pub mod session {
     pub use tutti_session::LoadError;
     pub use tutti_session::{Apply, PrerollTable};
     pub use tutti_session::{
-        BackgroundWork, BlockConfig, BusInputPort, BusWire, ChannelWire, Committed, Connection,
-        DeclarationError, Disconnection, EventEdge, EventTapPort, EventWire, Fanin, Graph, Inlet,
-        InletError, LIVE_MAX_BLOCK, MainBusWire, MainOutputDeclaration, MainOutputReader,
-        MainOutputTopologyStatus, MainSink, NotReopened, Outlet, OutputPlacement, OutputPolicy,
-        OutputPolicyError, PHASES, Peer, PeerError, PeerEvent, PeerResourceId,
-        Phase as UpdatePhase, PhaseCx, Policy, Presence, Removal, RemoveError, Reopened,
-        ReplaceRefused, Resource, ResourceFact, SetRateError, SetSources, Weighted, Wire,
-        main_output_width,
+        BackgroundWork, BlockConfig, BusInputPort, BusWire, ChannelWire, Committed,
+        DeclarationError, EventEdge, EventTapPort, EventWire, Graph, InletError, LIVE_MAX_BLOCK,
+        MainBusWire, MainOutputDeclaration, MainOutputReader, MainOutputTopologyStatus,
+        NotReopened, OutputPlacement, OutputPolicy, OutputPolicyError, PHASES, Peer, PeerError,
+        PeerEvent, PeerResourceId, Phase as UpdatePhase, PhaseCx, Policy, Presence, Removal,
+        RemoveError, Reopened, ReplaceRefused, Resource, ResourceFact, SetRateError, Weighted,
+        Wire, main_output_width,
     };
     pub use tutti_timeline::{
         AudioTaken, LoopEdit, OfflineTimeline, OfflineTimelineConfig, OfflineTransport, TimedError,

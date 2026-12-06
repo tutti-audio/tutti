@@ -5,7 +5,7 @@
 //! and one closed by its reader's drop
 //! (`a_dropped_reader_leaves_the_plan_at_the_reclaim_phase`); what it does not
 //! is a tap opened after the first render and one closed by name
-//! (`Graph::close_tap`).
+//! (`Session::close_tap`).
 
 use std::future::Future;
 use std::pin::pin;

@@ -80,15 +80,15 @@ pub(crate) use wiring::Pending;
 
 #[cfg(feature = "capture")]
 use crate::InletError;
+#[cfg(test)]
+use crate::key::SetSources;
 use crate::key::{
-    BusEnd, BusInputPort, Disconnection, InEnd, Inlet, MainSink, Outlet, Removal, Wire,
+    BusEnd, BusInputPort, Connection, Disconnection, InEnd, Inlet, MainSink, Outlet, Removal, Wire,
 };
-#[cfg(any(test, feature = "midi-network", feature = "midi-hardware"))]
-use crate::key::{Fanin, SetSources};
 use crate::value::{GainTarget, GainTargetError, Outgoing, Redeclared, ValueTable, Write};
 use crate::{
-    ChannelEdge, ConnectError, Connection, DeclarationError, InputPort, Key, NoSuchNode,
-    OutputPort, RemoveError, SetRateError,
+    ChannelEdge, ConnectError, DeclarationError, InputPort, Key, NoSuchNode, OutputPort,
+    RemoveError, SetRateError,
 };
 
 /// The largest block a device's graph is prepared for.
@@ -362,10 +362,10 @@ struct Placed<F: Float> {
     device: ChannelLayout,
 }
 
-/// The patch target: the type an app names in `Declarations<K, Graph>`. It
-/// has no public methods; an app edits only through `Session::patch`,
-/// declarations, the editor and `Session::swap_plugin`. See the module docs
-/// for what its crate-private methods do to the editor.
+/// The patch target: the type an app names in `Declarations<K, Graph>`. An
+/// app edits the session's nodes and wires only through [`Session::patch`](crate::Session::patch)
+/// and its declarations, [`Session::swap_plugin`](crate::Session::swap_plugin) and
+/// [`Session::remove`](crate::Session::remove); it never holds a `Graph`.
 pub struct Graph<F: Float = f32> {
     editor: Editor<F>,
     /// The executor, while this side still holds it: from `Editor::new` until
@@ -1432,7 +1432,6 @@ impl<F: Float> Graph<F> {
         self.editor.reclaim() + self.collector.get_mut().tick().total()
     }
 
-    #[cfg(any(test, feature = "capture", feature = "midi"))]
     /// Swaps the node behind `node` for `incoming` under the declick fade, and
     /// hands back the incoming node's key. The incoming node goes in as
     /// `add` puts one in: its params are addressed and its
@@ -1490,6 +1489,7 @@ impl<F: Float> Graph<F> {
     ///
     /// [`ReplaceRefused`] on a poisoned graph, a `node` not in it, or a fade
     /// over another shape, dropping the incoming node.
+    #[cfg(any(test, feature = "capture", feature = "midi"))]
     pub(crate) fn replace<N>(
         &mut self,
         node: impl Into<NodeKey>,
@@ -1952,12 +1952,12 @@ impl<F: Float> Graph<F> {
         self.values.reinstate(node, stash.params);
     }
 
-    #[cfg(feature = "midi")]
     /// How many event inputs `node` declares.
     ///
     /// # Errors
     ///
     /// [`NoSuchNode`] when `node` is not in the graph.
+    #[cfg(feature = "midi")]
     #[must_use = "the call refuses a node that does not exist"]
     pub(crate) fn node_event_inputs(&self, node: impl Into<NodeKey>) -> Result<usize, NoSuchNode> {
         self.shape_of(node.into()).map(|s| usize::from(s.event_in))
@@ -2083,6 +2083,7 @@ impl<F: Float> Graph<F> {
     /// edges from a node the graph did not add through
     /// `add` (a modulation lane on a plugin's event
     /// input) are not the caller's, and stay.
+    #[cfg(any(feature = "midi-network", feature = "midi-hardware"))]
     pub(crate) fn set_event_sources_of(
         &mut self,
         to: EventInputPort,
@@ -2110,6 +2111,7 @@ impl<F: Float> Graph<F> {
 
     /// Feeds `sink`'s event input `port` from exactly `sources`, but for
     /// edges from nodes the graph did not insert.
+    #[cfg(feature = "midi")]
     fn write_event_sources(&mut self, sink: NodeKey, port: u16, sources: &[EventOutputPort]) {
         let at = EventInputPort::new(sink, port);
         let mut want: Vec<EventOutputPort> = sources.to_vec();
@@ -2150,6 +2152,7 @@ impl<F: Float> Graph<F> {
 
     /// The event outputs feeding `to`, in the graph's order: every edge the
     /// spec holds, a modulation lane's included.
+    #[cfg(feature = "midi")]
     pub(crate) fn event_sources_of(&self, to: EventInputPort) -> Vec<EventOutputPort> {
         self.editor
             .spec()
@@ -2163,7 +2166,6 @@ impl<F: Float> Graph<F> {
 
     // --- Event feeds ---
 
-    #[cfg(feature = "midi")]
     /// Sets what `feeder` feeds `sink`'s event input 0, replacing what it fed
     /// before (empty: nothing). The sink's input reads the union of every
     /// feeder's sources that are in the graph, written when it changes; a
@@ -2175,6 +2177,7 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`NoSuchNode`] when `sink` is not in the graph; nothing changes.
+    #[cfg(feature = "midi")]
     pub(crate) fn set_feed(
         &mut self,
         sink: impl Into<NodeKey>,
@@ -2207,12 +2210,12 @@ impl<F: Float> Graph<F> {
         Ok(())
     }
 
-    #[cfg(feature = "midi")]
     /// What `feeder` feeds `sink`: empty when nothing.
     ///
     /// # Errors
     ///
     /// [`NoSuchNode`] when `sink` is not in the graph.
+    #[cfg(feature = "midi")]
     pub(crate) fn feed(
         &self,
         sink: impl Into<NodeKey>,
@@ -2240,7 +2243,8 @@ impl<F: Float> Graph<F> {
             .filter_map(move |(&sink, feeds)| Some((sink, feeds.get(&feeder)?.as_slice())))
     }
 
-    /// `feeds` for a sink known to be in the graph.
+    /// Every source any feeder feeds `sink`, sorted and without repeats.
+    #[cfg(feature = "midi")]
     fn fed_sources(&self, sink: NodeKey) -> Vec<EventOutputPort> {
         let mut all: Vec<EventOutputPort> = self
             .feeds
@@ -2253,10 +2257,10 @@ impl<F: Float> Graph<F> {
         all
     }
 
-    #[cfg(feature = "midi")]
     /// Write `sink`'s feeds into its event input 0: the union of every
     /// feeder's sources still in the graph, beside the edges the host wired
     /// there itself (every edge the feeds did not put there), which stay.
+    #[cfg(feature = "midi")]
     fn write_feeds(&mut self, sink: NodeKey) {
         if !self.nodes.contains_key(&sink) || self.node_event_inputs(sink) == Ok(0) {
             return;
@@ -2281,6 +2285,7 @@ impl<F: Float> Graph<F> {
     /// Every source any feeder feeds `sink` that is an event output the graph
     /// has: a source re-inserted without that port is not fed until it has it
     /// again.
+    #[cfg(feature = "midi")]
     fn fed_in_graph(&self, sink: NodeKey) -> Vec<EventOutputPort> {
         self.fed_sources(sink)
             .into_iter()
@@ -2289,6 +2294,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Records `sources` as the edges the feeds own on `sink`'s input 0.
+    #[cfg(feature = "midi")]
     fn set_fed_edges(&mut self, sink: NodeKey, sources: Vec<EventOutputPort>) {
         if sources.is_empty() {
             self.fed_edges.remove(&sink);
@@ -2623,6 +2629,7 @@ impl<F: Float> Graph<F> {
 
     /// The source a raw [`PortSource`] names, `None` for a node the session did
     /// not insert (a lane) or a main input.
+    #[cfg(test)]
     fn lift(&self, source: PortSource) -> Option<OutputPort> {
         match source {
             PortSource::Node(p) => self
@@ -2636,8 +2643,7 @@ impl<F: Float> Graph<F> {
     /// Adds the edge `from -> to`: whether it was new (the graph is marked
     /// edited only then). A new edge **fades in** over
     /// [`DECLICK`](tutti_graph::DECLICK), and an edge that
-    /// is fading out is brought back (and counts as new): see
-    /// [`Connection::unfaded`](crate::Connection::unfaded).
+    /// is fading out is brought back (and counts as new).
     ///
     /// A feedback edge (`delay`) is the same edge in every way but its name.
     /// A pair of ports holds one edge: ports that already hold another kind
@@ -2680,8 +2686,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Makes the edge `edge` a plain, unfaded connection: no fade in or out
-    /// (and no entry, when the fade was all it carried). The step
-    /// [`Connection::unfaded`](crate::Connection::unfaded) takes.
+    /// (and no entry, when the fade was all it carried).
     pub(crate) fn harden_edge(&mut self, edge: ChannelEdge) {
         let Some(id) = self.held_edge_id(edge) else {
             return;
@@ -2745,6 +2750,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Every edge of `to`'s sink the session holds and is not fading out.
+    #[cfg(test)]
     fn live_edges(&self, to: InputPort) -> Vec<EdgeId> {
         let spec = self.editor.spec();
         let all: Vec<EdgeId> = match to.end() {
@@ -2774,58 +2780,49 @@ impl<F: Float> Graph<F> {
 
     /// What feeds `to`: every source of its set, in the order the graph sums
     /// them (the compiler's: by node, then port, then a main input). Empty
-    /// for a port nothing feeds, which reads silence. `to` is an [`InputPort`]
-    /// (its sources are [`OutputPort`]s) or an [`EventInputPort`] (its sources are
-    /// [`EventOutputPort`]s, every edge the graph holds there, a modulation
-    /// lane's included).
+    /// for a port nothing feeds, which reads silence.
     ///
     /// # Errors
     ///
     /// [`ConnectError`] for a node or port that does not exist.
     #[cfg(test)]
-    pub(crate) fn sources<P: Fanin>(&self, to: P) -> Result<Vec<P::Source>, ConnectError> {
-        to.sources(self)
-    }
-
-    pub(crate) fn channel_sources(&self, to: InputPort) -> Vec<OutputPort> {
+    pub(crate) fn sources(&self, to: InputPort) -> Result<Vec<OutputPort>, ConnectError> {
+        self.check_in(None, to)?;
         // An edge fading out is no longer a source: it is only the tail of
         // the old wiring, until its fade ends.
-        self.live_edges(to)
+        Ok(self
+            .live_edges(to)
             .into_iter()
             .filter_map(|id| match Self::raw_edge(id) {
                 RawEdge::Direct(source) => self.lift(source),
                 RawEdge::Feedback(f) => self.lift(PortSource::Node(f.from)),
             })
-            .collect()
+            .collect())
     }
 
     /// Feeds `to` from exactly `from`, which the graph sums. A source listed
     /// twice is one source, and the order does not matter (the graph orders
     /// them). Touches nothing, and marks nothing edited, when that is what
     /// the sink already holds. An empty set clears the sink: silence is the empty set.
-    /// For an [`EventInputPort`] it takes what the caller wired; a feed's and a
-    /// modulation lane's edges stay.
-    ///
     /// What is added fades in and what is taken out fades out;
-    /// [`SetSources::unfaded`] makes the change step at the next block
-    /// boundary instead (as [`Connection::unfaded`](crate::Connection::unfaded)
-    /// does for `connect`).
+    /// [`SetSources::unfaded`] steps the change at the next block boundary.
     ///
     /// # Errors
     ///
     /// [`ConnectError`], with nothing changed: a node or port that does not
     /// exist, or a node among its own sources.
-    #[cfg(any(test, feature = "midi-network", feature = "midi-hardware"))]
-    pub(crate) fn set_sources<P: Fanin>(
+    #[cfg(test)]
+    pub(crate) fn set_sources(
         &mut self,
-        to: P,
-        from: impl IntoIterator<Item = P::Source>,
-    ) -> Result<SetSources<'_, P, F>, ConnectError> {
-        let from: Vec<P::Source> = from.into_iter().collect();
-        let cut = to.set_sources(self, from.clone(), false)?;
+        to: InputPort,
+        from: impl IntoIterator<Item = OutputPort>,
+    ) -> Result<SetSources<'_, F>, ConnectError> {
+        let from: Vec<OutputPort> = from.into_iter().collect();
+        let cut = self.set_channel_sources(to, from.clone(), false)?;
         Ok(SetSources::new(self, to, from, cut))
     }
 
+    #[cfg(test)]
     pub(crate) fn set_channel_sources(
         &mut self,
         to: InputPort,
@@ -2870,15 +2867,15 @@ impl<F: Float> Graph<F> {
     }
 
     /// Takes the edges `ids` out at the next block boundary, ones already
-    /// fading out included: the step [`SetSources::unfaded`] takes.
+    /// fading out included: the step `SetSources::unfaded` takes.
     pub(crate) fn cut_edges(&mut self, ids: &[EdgeId]) {
         for &id in ids {
             self.drop_edge(id, true);
         }
     }
 
-    /// Connects `from` to `to` and returns the connection, which a gain can
-    /// follow: `g.connect(osc.output(0), lp.input(0))?.gain(Gain::new(0.5))?`.
+    /// Connects `from` to `to` and returns the connection, which `unfaded`
+    /// can step in.
     ///
     /// What the two ends are says what is connected:
     ///
@@ -2904,8 +2901,8 @@ impl<F: Float> Graph<F> {
     /// - an [`EventOutputPort`] into an [`EventInputPort`] (`key.event_output(0)`,
     ///   `key.event_input(0)`): **an event edge**. Events merge by offset at the
     ///   sink, and an event edge is never faded (a note-off is a message, not
-    ///   a level), so `.unfaded()` on a [`Connection`] or a
-    ///   [`Disconnection`] changes nothing for it.
+    ///   a level), so `.unfaded()` on its
+    ///   connection or disconnection changes nothing for it.
     ///
     /// It **adds**: what already feeds the sink stays (the graph sums them),
     /// and an edge already connected is kept once. To replace what feeds a
@@ -2959,9 +2956,7 @@ impl<F: Float> Graph<F> {
 
     /// Takes the edge `from -> to` out, its gain with it (for a bus edge, its
     /// lanes and weights; the edges and gains the author set stay). The
-    /// returned [`Disconnection`] says whether it was connected
-    /// ([`was_connected`](Disconnection::was_connected)), and the graph is
-    /// marked edited when it was. For a main bus it takes out the edges
+    /// graph is marked edited when it was connected. For a main bus it takes out the edges
     /// `connect` adds.
     ///
     /// **The edge fades out** over [`DECLICK`](tutti_graph::DECLICK),
@@ -2978,16 +2973,15 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`ConnectError`] for a node or port that does not exist; nothing
-    /// changes. An edge that is not there is not an error:
-    /// [`was_connected`](Disconnection::was_connected) is false.
+    /// changes. An edge that is not there is not an error.
     pub(crate) fn disconnect<O: Outlet, T: Inlet<O::Wire>>(
         &mut self,
         from: O,
         to: T,
     ) -> Result<Disconnection<'_, O::Wire, F>, ConnectError> {
         let (from, to) = (from.out(), to.sink());
-        let was_connected = <O::Wire as Wire>::disconnect(self, from, to, false)?;
-        Ok(Disconnection::new(self, was_connected, from, to))
+        <O::Wire as Wire>::disconnect(self, from, to, false)?;
+        Ok(Disconnection::new(self, from, to))
     }
 
     pub(crate) fn add_bus_edge(
@@ -3077,7 +3071,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Gives `edge` a gain lane at `gain`: the declaration of a weighted
-    /// wire ([`Connection::gain`](crate::Connection::gain)), which is
+    /// wire (its `initial_gain`), which is
     /// structural, as a plain edge aliases where a lane needs a sum. An edge
     /// that has one keeps it at `gain`. The lane's value is then the
     /// [`GainTarget`]'s.

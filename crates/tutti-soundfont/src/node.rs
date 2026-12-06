@@ -43,7 +43,7 @@ impl<F: Float + SimdLanes> Node<F> for SoundFontUnit<F> {
             // release. The effects after the unit declare their own.
             .tail(self.shape_tail())
             // The rates the voices are built for: a graph refuses another
-            // (`Graph::set_sample_rate`, a fork) instead of playing at the
+            // (`Session::set_sample_rate`, a fork) instead of playing at the
             // wrong pitch.
             .with_rates(RATES)
             // The state it hands the unit that replaces it (`chase`).

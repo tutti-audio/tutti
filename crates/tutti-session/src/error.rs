@@ -3,7 +3,7 @@
 use thiserror::Error;
 
 /// Why a declaration was refused: a value declared with a wire
-/// ([`Connection::gain`](crate::Connection::gain)). Nothing is declared. The
+/// (`initial_gain`). Nothing is declared. The
 /// value declared is the declaration's initial one, and later changes to it
 /// are writes to its target.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
@@ -438,8 +438,8 @@ pub enum Error {
     #[error(transparent)]
     Connect(#[from] ConnectError),
 
-    /// A declaration was refused ([`RangeDecl::new`](crate::RangeDecl::new),
-    /// [`Connection::gain`](crate::Connection::gain)).
+    /// A declaration was refused ([`RangeDecl::new`](crate::RangeDecl::new), a wire's
+    /// `initial_gain`).
     #[error(transparent)]
     Declaration(#[from] DeclarationError),
 

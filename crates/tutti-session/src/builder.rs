@@ -245,8 +245,8 @@ pub(crate) struct Parts<F: Float> {
     transport: Transport,
     click: NodeKey,
     click_settings: Arc<ClickSettings>,
-    #[cfg(feature = "midi-hardware")]
     /// The OS MIDI layer, shared with the MIDI-CI task that drives it.
+    #[cfg(feature = "midi-hardware")]
     pub(crate) midi_io: Option<(Arc<crate::midi_link::MidiLink>, tutti_platform::Task<()>)>,
     #[cfg(feature = "midi-hardware")]
     pub(crate) device_events: Option<tutti_midi_hardware::DeviceEvents>,
@@ -814,10 +814,8 @@ impl<C: Clock> SessionBuilder<C> {
     ///
     /// It covers out-of-process plugins loaded through the session's load
     /// path ([`PluginDecl`](crate::PluginDecl)). It does not
-    /// cover an in-process VST2 plugin (its crash takes the process, and a
-    /// hang in it is not observed), nor one the host inserted itself
-    /// (the session does not know its path): those are
-    /// removed or left as before.
+    /// cover an in-process VST2 plugin: its crash takes the process, and a
+    /// hang in it is not observed.
     #[cfg(feature = "plugin")]
     #[must_use]
     pub fn plugin_recovery(mut self, policy: crate::RecoveryPolicy) -> Self {
@@ -826,8 +824,7 @@ impl<C: Clock> SessionBuilder<C> {
     }
 
     /// A hosted plugin's death or hang is not recovered: a loaded plugin's node
-    /// stays silent at its key and its handle reads lost, and a node of a plugin
-    /// the host inserted itself is removed
+    /// stays silent at its key and its handle reads lost
     /// ([`PluginChange::Died`](crate::PluginChange::Died)); the host decides, a
     /// prompt to the user for instance. Replaces
     /// [`plugin_recovery`](Self::plugin_recovery).

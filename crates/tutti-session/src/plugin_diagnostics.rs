@@ -185,9 +185,7 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// Whether the node follows the project's meter (the time signature and bar
-    /// it tells the plugin). True for every plugin the session added; false for
-    /// one a host inserted itself, whose node the
-    /// session did not give a meter.
+    /// it tells the plugin). True for every plugin the session hosts.
     pub fn follows_project_meter(&self) -> bool {
         self.hosted.node.has_meter()
     }

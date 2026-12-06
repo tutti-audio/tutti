@@ -239,9 +239,8 @@ pub use graph::{
 #[cfg(feature = "capture")]
 pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};
 pub use key::{
-    BusInputPort, BusWire, ChannelEdge, ChannelWire, Connection, Disconnection, EventEdge,
-    EventWire, Fanin, Inlet, InputPort, Key, MainBusWire, MainOutput, MainOutputDeclaration,
-    MainSink, Outlet, OutputPort, Removal, SetSources, Weighted, Wire,
+    BusInputPort, BusWire, ChannelEdge, ChannelWire, EventEdge, EventWire, InputPort, Key,
+    MainBusWire, MainOutput, MainOutputDeclaration, MainSink, OutputPort, Removal, Weighted, Wire,
 };
 #[cfg(any(feature = "capture", feature = "midi"))]
 pub use latency::{Start, TakeLatency, Trim};

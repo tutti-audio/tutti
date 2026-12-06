@@ -703,9 +703,9 @@ impl Entry {
         let (inlet, writer) = graph.open_event_inlet(LIVE_INLET_CAPACITY);
         let inlet = inlet.erase();
         // Both are in the graph: the inlet was just added and the node is the entry's.
-        let wired = graph.set_sources(
+        let wired = graph.set_event_sources_of(
             EventInputPort::new(node, 0),
-            [EventOutputPort::new(inlet, 0)],
+            &[EventOutputPort::new(inlet, 0)],
         );
         debug_assert!(
             wired.is_ok(),

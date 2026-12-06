@@ -62,7 +62,7 @@ pub(super) struct Held<F: Float> {
 }
 
 /// The taps of a [`Graph`]: copies of its audio and of one event port, read
-/// through a [`PlanTap`] or an [`EventTapReader`]. Made by `Graph::taps`.
+/// through a [`PlanTap`] or an [`EventTapReader`].
 ///
 /// The heard tap (what the output sounds like, after the engine's declick
 /// fader) is not here: it is a writer in the engine's output buffer, which
@@ -70,19 +70,19 @@ pub(super) struct Held<F: Float> {
 /// [`Session::open_heard_tap`](crate::Session::open_heard_tap).
 ///
 /// A node declared under an app key is tapped on its ends with
-/// [`Session::open_tap`](crate::Session::open_tap); this door is for a node
-/// the graph added with no key.
+/// [`Session::open_tap`](crate::Session::open_tap); the session's own parts
+/// tap through the graph.
 #[derive(Debug)]
 pub(crate) struct Taps<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
 }
 
 /// The level meters of a [`Graph`]: per-channel peak and energy readers on its
-/// outputs or on any node's ports. Made by `Graph::meters`.
+/// outputs or on any node's ports.
 ///
 /// A node declared under an app key is metered on its ends with
-/// [`Session::open_meter`](crate::Session::open_meter); this door is for a
-/// node the graph added with no key.
+/// [`Session::open_meter`](crate::Session::open_meter); the session's own
+/// parts meter through the graph.
 #[derive(Debug)]
 pub(crate) struct Meters<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,

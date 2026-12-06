@@ -338,7 +338,7 @@ impl GainTarget {
 #[non_exhaustive]
 pub enum GainTargetError {
     /// The edge is not in the graph, or has no gain lane: a lane comes from
-    /// the wire's declaration ([`Connection::gain`](crate::Connection::gain))
+    /// the wire's declaration (`initial_gain`)
     /// and is never added by a write.
     #[error("no gain lane on {0:?}")]
     NoLane(ChannelEdge),

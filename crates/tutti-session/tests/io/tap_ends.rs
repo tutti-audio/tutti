@@ -1,9 +1,6 @@
 //! A tap, a meter and an analyzer opened on the ends of a patch: a key no
 //! patch declares, a node removed by hand and a port its node lacks are each
 //! refused at the call by name, and nothing is opened.
-//!
-//! The graph's own door (`Graph::taps`, `Graph::meters`) keeps its suites
-//! (`tap_close.rs`, `analyzer.rs`, `wiring/engine.rs`) for nodes with no key.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_graph::{ForkByClone, MissingSource, TapAlign, TapOptions};

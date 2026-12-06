@@ -9,13 +9,13 @@ use tutti_graph::{
 use tutti_units::{Gain, Samples};
 
 use crate::graph::{Pending, Unwiring};
-use crate::key::{BusEnd, Inlet, MainSink, Outlet};
+use crate::key::{BusEnd, Connection, Inlet, MainSink, Outlet};
 use crate::patch::PatchFloat;
 use crate::patch::{ChannelEnds, Owner, SessionEnd, WireDecl, WireEnds, WireId};
 use crate::session::parts::MidiPart;
 use crate::{
-    BusInputPort, ChannelEdge, ChannelWire, ConnectError, Connection, EventEdge, Graph, InputPort,
-    MainBusWire, MainOutput, OutputPort, Wire,
+    BusInputPort, ChannelEdge, ChannelWire, ConnectError, EventEdge, Graph, InputPort, MainBusWire,
+    MainOutput, OutputPort, Wire,
 };
 
 /// What a patch last made of one wire: the options it was declared with.

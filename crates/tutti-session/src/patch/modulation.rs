@@ -73,8 +73,7 @@ pub enum ModProblem<K> {
     /// A route from a source whose input is downstream of the route's own end:
     /// its edge would close a cycle. The patch refuses the cycles its own
     /// declarations make ([`PatchError::ModulationCycle`](crate::PatchError)); this
-    /// one closes later, through an edge made by hand after
-    /// the patch.
+    /// one closes later, through the wires of a later patch.
     #[error("the route from {source:?} into {end:?} closes a cycle")]
     Cycle {
         /// The route's source.
@@ -86,7 +85,7 @@ pub enum ModProblem<K> {
     /// node of another config type
     /// ([`PatchError::NoSuchParam`](crate::PatchError)); this arises later, for a
     /// param the config declares only when it gives a value (an `Option` param
-    /// left out), or a node swapped by hand.
+    /// left out), or a node replaced by [`Session::swap_plugin`](crate::Session::swap_plugin).
     #[error("{end:?} is not a param its node declares")]
     NoSuchParam {
         /// The end.

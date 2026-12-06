@@ -255,11 +255,6 @@ fn key::ChannelEdge::clear_gain
 fn key::ChannelEdge::new
 fn key::ChannelEdge::sink
 fn key::ChannelEdge::source
-fn key::Connection::edges
-fn key::Connection::gain
-fn key::Connection::unfaded
-fn key::Disconnection::unfaded
-fn key::Disconnection::was_connected
 fn key::EventEdge::new
 fn key::EventEdge::sink
 fn key::EventEdge::source
@@ -279,7 +274,6 @@ fn key::OutputPort::index
 fn key::OutputPort::new
 fn key::OutputPort::node
 fn key::Removal::unfaded
-fn key::SetSources::unfaded
 fn latency::TakeLatency::is_complete
 fn latency::TakeLatency::new
 fn latency::TakeLatency::offset
@@ -849,8 +843,6 @@ struct key::BusInputPort
 struct key::BusWire
 struct key::ChannelEdge
 struct key::ChannelWire
-struct key::Connection
-struct key::Disconnection
 struct key::EventEdge
 struct key::EventWire
 struct key::InputPort
@@ -860,7 +852,6 @@ struct key::MainOutput
 struct key::MainOutputDeclaration
 struct key::OutputPort
 struct key::Removal
-struct key::SetSources
 struct latency::TakeLatency
 struct load_audio::LoadAudio
 struct load_audio::LoadedAudio
@@ -1051,9 +1042,6 @@ trait handled::Handled
 trait handled::sealed::Sealed
 trait input::InputOpener
 trait input::Openers
-trait key::Fanin
-trait key::Inlet
-trait key::Outlet
 trait key::Weighted
 trait key::Wire
 trait key::sealed::Sealed
