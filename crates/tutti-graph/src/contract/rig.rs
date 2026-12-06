@@ -114,18 +114,22 @@ impl<F: Float> BlockRig<F> {
                 editor.spec().main_output_id.next(),
             )
             .expect("a new id declares anything");
-        let topology = &mut editor.spec_mut().topology;
-        topology.inputs =
-            ChannelLayout::try_from(ins).expect("asserted within RIG_MAX_CHANNELS above");
+        editor.resize_inputs(
+            ChannelLayout::try_from(ins).expect("asserted within RIG_MAX_CHANNELS above"),
+        );
         for c in 0..ins {
-            topology.connect(
-                crate::InputPort::new(key, c as u16),
-                crate::Edge::Direct(crate::PortSource::MainInput(c as u16)),
-            );
+            editor
+                .connect_edge(crate::EdgeId::into_port(
+                    crate::InputPort::new(key, c as u16),
+                    crate::Edge::Direct(crate::PortSource::MainInput(c as u16)),
+                ))
+                .expect("a main input channel of the resized width feeds the node's input");
         }
-        topology.outputs = (0..outs)
-            .map(|c| vec![crate::PortSource::Node(OutputPort::new(key, c as u16))])
-            .collect();
+        editor
+            .wire_outputs(
+                (0..outs).map(|c| Some(crate::PortSource::Node(OutputPort::new(key, c as u16)))),
+            )
+            .expect("the node's own outputs wire to the declared main output");
         editor.commit().expect("a one-node graph commits");
         exec.apply_pending();
         editor.collect();
