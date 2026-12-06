@@ -49,7 +49,7 @@ use crate::error::{MidiHardwareError, NotFound, Result};
 use crate::start::Started;
 use tutti_midi_device::{EndpointId, OsDevice, OsEndpointIdentity};
 use tutti_rt::Mutex;
-use tutti_ump::Protocol;
+use tutti_ump::{Protocol, read_protocol};
 use tutti_winmidi2_ffi::{Declared, Endpoint, Error, Session, endpoints, ensure_service_available};
 
 /// The name of the engine's session with the service.
@@ -84,7 +84,8 @@ fn described(declared: Option<&Declared>) -> Described {
         return from_os(Protocol::Midi1, None, std::iter::empty());
     };
     from_os(
-        declared.protocol.unwrap_or(Protocol::Midi1),
+        // None agreed is a reserved protocol: MIDI 1.0 in use, and no support claimed by it.
+        declared.protocol.unwrap_or(read_protocol(0)),
         Some(&declared.info),
         declared
             .blocks

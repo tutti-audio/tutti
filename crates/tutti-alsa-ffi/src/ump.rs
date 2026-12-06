@@ -189,12 +189,7 @@ fn defined<T>(field: Field<T>, what: &'static str, get: fn(T) -> u8) -> Result<u
 /// wire carries (`SND_UMP_BLOCK_UI_HINT_*`), so the bits above them are not part
 /// of it.
 fn ui_hint_of(raw: u32) -> UiHint {
-    match raw & 0x3 {
-        0 => UiHint::Unknown,
-        1 => UiHint::Receiver,
-        2 => UiHint::Sender,
-        _ => UiHint::Both,
-    }
+    UiHint::masked(raw)
 }
 
 impl BlockFields {

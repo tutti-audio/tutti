@@ -138,6 +138,9 @@ fn an_endpoint_speaks_the_protocol_it_agreed() {
     let not_agreed = described(Some(&declared(true, true, None))).endpoint;
     assert_eq!(not_agreed.active().protocol, Protocol::Midi1);
     assert!(not_agreed.capabilities().midi1 && not_agreed.capabilities().midi2);
+    let only2_not_agreed = described(Some(&declared(false, true, None))).endpoint;
+    assert_eq!(only2_not_agreed.active().protocol, Protocol::Midi1);
+    assert!(only2_not_agreed.capabilities().midi2 && !only2_not_agreed.capabilities().midi1);
     let only1 = described(Some(&declared(true, false, Some(Protocol::Midi1)))).endpoint;
     assert_eq!(only1.active().protocol, Protocol::Midi1);
     assert!(only1.capabilities().midi1 && !only1.capabilities().midi2);

@@ -68,12 +68,7 @@ fn byte(value: i32) -> u8 {
 /// The Function Block `block` reads as, its name `None` when empty. The UI hint is the two
 /// bits the wire carries, so the bits above them are not part of it.
 pub(crate) fn function_block(block: &PlatformBlock) -> Block {
-    let ui_hint = match block.ui_hint & 0x3 {
-        0 => UiHint::Unknown,
-        1 => UiHint::Receiver,
-        2 => UiHint::Sender,
-        _ => UiHint::Both,
-    };
+    let ui_hint = UiHint::masked(block.ui_hint.cast_unsigned());
     Block {
         info: read_function_block(OsFunctionBlock {
             active: block.active,

@@ -124,12 +124,7 @@ fn byte(value: i32) -> u8 {
 /// unknown, 1 receiver, 2 sender, 3 both). It is the two bits the wire carries,
 /// so the bits above them are not part of it.
 fn ui_hint_of(raw: i32) -> UiHint {
-    match raw & 0x3 {
-        0 => UiHint::Unknown,
-        1 => UiHint::Receiver,
-        2 => UiHint::Sender,
-        _ => UiHint::Both,
-    }
+    UiHint::masked(raw.cast_unsigned())
 }
 
 fn endpoint_info(endpoint: &MIDIUMPEndpoint) -> UmpEndpointInfo {

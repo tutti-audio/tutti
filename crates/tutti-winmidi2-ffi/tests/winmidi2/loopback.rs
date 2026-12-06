@@ -193,11 +193,9 @@ fn a_message_sent_ahead_does_not_arrive_before_its_time() {
 /// and delivers it, stamped with the time it was sent at and no later than it arrived.
 #[test]
 fn a_message_sent_at_a_past_instant_arrives() {
+    let past = Instant::now();
     let pair = pair(Loopback::A);
     let ump = Ump([0x4090_3C00, 0x8000_0000, 0, 0]);
-    let past = Instant::now()
-        .checked_sub(AHEAD)
-        .expect("the clock has run longer than the delay");
     pair.sender
         .send(Some(past), &ump)
         .expect("the service takes the message");
