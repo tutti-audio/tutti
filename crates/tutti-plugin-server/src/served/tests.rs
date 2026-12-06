@@ -161,7 +161,7 @@ fn a_load_opens_the_file_as_the_format_it_names() {
 /// the server loop ends on.
 fn assert_poison_reads_as_lost<L: ServerSide>(mut server: Server<L>) {
     assert!(!server.is_lost());
-    server.lifecycle = tutti_plugin_types::Lifecycle::Poisoned;
+    server.lifecycle = tutti_plugin_types::Lifecycle::Poisoned; // the panic path itself is pinned by `a_panic_inside_guarded_poisons_the_lifecycle` in tutti-plugin-types
     assert!(server.is_lost());
 }
 
