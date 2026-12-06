@@ -2,16 +2,17 @@
 //! over `0..=(1 << width) - 1`, and adds `MAX` and `masked`.
 
 use tutti_fixtures::{RangeContract, check_range_contract};
+use tutti_units::Ranged;
 
-tutti_units::ranged! {
-    /// A 7-bit field.
-    Seven(u8), SevenOutOfRange, bits 7
-}
+/// A 7-bit field.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = SevenOutOfRange, bits = 7)]
+pub struct Seven(u8);
 
-tutti_units::ranged! {
-    /// A 28-bit field.
-    TwentyEight(u32), TwentyEightOutOfRange, bits 28
-}
+/// A 28-bit field.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = TwentyEightOutOfRange, bits = 28)]
+pub struct TwentyEight(u32);
 
 /// The range is the width's bits all clear to all set.
 #[test]

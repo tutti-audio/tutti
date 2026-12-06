@@ -1,7 +1,7 @@
 use quote::quote;
 
 use super::expand;
-use crate::{opaque_debug, params, stepped};
+use crate::{opaque_debug, params, ranged, stepped};
 
 fn refusal(input: proc_macro2::TokenStream) -> String {
     expand(input).expect_err("the input is refused").to_string()
@@ -311,4 +311,170 @@ fn an_opaque_debug_union_is_refused_naming_the_type() {
         msg.contains("`Bits`") && msg.contains("OpaqueDebug"),
         "{msg}"
     );
+}
+
+fn ranged_out(input: proc_macro2::TokenStream) -> String {
+    ranged::expand(input).expect("expands").to_string()
+}
+
+fn ranged_refusal(input: proc_macro2::TokenStream) -> String {
+    ranged::expand(input).expect_err("refused").to_string()
+}
+
+/// An integer raw's error is `Eq`; an `f64` or a unit raw's is not.
+#[test]
+fn a_ranged_error_is_eq_only_for_an_integer_raw() {
+    let eq = |raw: proc_macro2::TokenStream| {
+        ranged_out(quote! {
+            #[ranged(error = E, what = "small", valid = |raw| raw.get() < 4)]
+            struct S(#raw);
+        })
+        .contains("PartialEq , Eq ,")
+    };
+    assert!(eq(quote!(u8)) && eq(quote!(usize)) && eq(quote!(i128)));
+    assert!(!eq(quote!(f64)) && !eq(quote!(Db)) && !eq(quote!(f32)));
+}
+
+/// `Quantity` is written for an `f64` raw unless `no_quantity` omits it.
+#[test]
+fn a_ranged_quantity_is_written_for_an_f64_raw_only() {
+    let out = |raw: proc_macro2::TokenStream, flag: proc_macro2::TokenStream| {
+        ranged_out(quote! {
+            #[ranged(error = E, what = "positive", valid = |raw| raw > 0 #flag)]
+            struct S(#raw);
+        })
+        .contains("Quantity for S")
+    };
+    assert!(out(quote!(f64), quote!()));
+    assert!(!out(quote!(u8), quote!()) && !out(quote!(Db), quote!()));
+    let skipped = ranged_out(quote! {
+        #[ranged(error = E, what = "positive", valid = |raw| raw > 0.0, no_quantity)]
+        struct S(f64);
+    });
+    assert!(!skipped.contains("Quantity"), "{skipped}");
+}
+
+/// The `bits` form adds `MAX` and `masked`, its width assert and an `Eq` error.
+#[test]
+fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
+    let out = ranged_out(quote! {
+        #[ranged(error = E, bits = 7)]
+        struct Seven(u8);
+    });
+    assert!(
+        out.contains("const MAX : Self") && out.contains("fn masked"),
+        "{out}"
+    );
+    assert!(
+        out.contains("7 < < u8 > :: BITS") && out.contains("Eq"),
+        "{out}"
+    );
+    assert!(out.contains("within 7 bits"), "{out}");
+    let plain = ranged_out(quote! {
+        #[ranged(error = E, what = "small", valid = |raw| raw < 4)]
+        struct S(u8);
+    });
+    assert!(
+        !plain.contains("fn masked") && !plain.contains("MAX"),
+        "{plain}"
+    );
+}
+
+/// The closure's binding names the predicate's parameter and the body is kept whole.
+#[test]
+fn a_ranged_predicate_keeps_its_binding_and_body() {
+    let out = ranged_out(quote! {
+        #[ranged(error = E, what = "ok", valid = |k| k >= 1 && k <= f64 :: MAX as usize, )]
+        struct S(usize);
+    });
+    assert!(
+        out.contains("fn new (k : usize) -> :: core :: option :: Option < Self > { if k >= 1 && k <= f64 :: MAX as usize {"),
+        "{out}"
+    );
+}
+
+/// Each shape that is not a one-field private tuple struct with its attribute is refused,
+/// naming the type.
+#[test]
+fn a_ranged_derive_refuses_what_it_cannot_write_naming_the_type() {
+    let ok = quote!(#[ranged(error = E, what = "w", valid = |raw| raw < 4)]);
+    let cases = [
+        (quote!(#ok enum T { A }), "only a struct"),
+        (quote!(#ok union T { a: u8 }), "only a struct"),
+        (quote!(#ok struct T { a: u8 }), "tuple struct"),
+        (quote!(#ok struct T;), "tuple struct"),
+        (quote!(#ok struct T(u8, u8);), "exactly one raw field"),
+        (quote!(#ok struct T<A>(A);), "generic"),
+        (quote!(#ok struct T(pub u8);), "private"),
+        (
+            quote!(
+                struct T(u8);
+            ),
+            "exactly one",
+        ),
+        (quote!(#ok #ok struct T(u8);), "exactly one"),
+        (
+            quote!(
+                #[ranged(what = "w", valid = |raw| raw < 4)]
+                struct T(u8);
+            ),
+            "names its error",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, bits = 3, valid = |raw| raw < 4)]
+                struct T(u8);
+            ),
+            "takes no `what` or `valid`",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, what = "w")]
+                struct T(u8);
+            ),
+            "together",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, bits = 8)]
+                struct T(u8);
+            ),
+            "narrower than its integer",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, bits = 0)]
+                struct T(u8);
+            ),
+            "at least one bit",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, bits = 3)]
+                struct T(f64);
+            ),
+            "integer raw",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, bits = 3, bits = 4)]
+                struct T(u8);
+            ),
+            "once",
+        ),
+        (
+            quote!(
+                #[ranged(error = E, what = "w", valid = |raw| raw < 4, no_quantity)]
+                struct T(u8);
+            ),
+            "`f64` raw",
+        ),
+    ];
+    for (input, reason) in cases {
+        let msg = ranged_refusal(input);
+        assert!(
+            msg.contains(reason) && (msg.contains("`T`") || msg.contains("once")),
+            "{reason}: {msg}"
+        );
+    }
 }

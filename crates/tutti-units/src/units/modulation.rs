@@ -1,54 +1,49 @@
 // Frequency modulation: an operator's frequency ratio and a modulation index.
 
-crate::ranged! {
-    /// An operator's or partial's frequency as a multiple of the base frequency,
-    /// `fc = ratio * f`: finite and above zero. A ratio that is not a whole number is
-    /// inharmonic.
-    ///
-    /// [`new`](Self::new) refuses NaN, the infinities, zero and anything negative, and so
-    /// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. It is a
-    /// configuration value, not a [`Unit`].
-    ///
-    /// ```
-    /// use tutti_units::{FrequencyRatio, Hz};
-    ///
-    /// assert_eq!(Hz::new(440.0) * FrequencyRatio::of(1.5), Hz::new(660.0));
-    /// assert_eq!(Hz::new(440.0) * FrequencyRatio::OCTAVE, Hz::new(880.0));
-    /// assert_eq!(FrequencyRatio::new(0.0), None);
-    /// ```
-    #[repr(transparent)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    FrequencyRatio(f64), FrequencyRatioOutOfRange, "finite and above zero",
-    |raw| raw > 0.0 && raw <= f64::MAX
-}
+/// An operator's or partial's frequency as a multiple of the base frequency,
+/// `fc = ratio * f`: finite and above zero. A ratio that is not a whole number is
+/// inharmonic.
+///
+/// [`new`](Self::new) refuses NaN, the infinities, zero and anything negative, and so
+/// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. It is a
+/// configuration value, not a [`Unit`].
+///
+/// ```
+/// use tutti_units::{FrequencyRatio, Hz};
+///
+/// assert_eq!(Hz::new(440.0) * FrequencyRatio::of(1.5), Hz::new(660.0));
+/// assert_eq!(Hz::new(440.0) * FrequencyRatio::OCTAVE, Hz::new(880.0));
+/// assert_eq!(FrequencyRatio::new(0.0), None);
+/// ```
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = FrequencyRatioOutOfRange, what = "finite and above zero", valid = |raw| raw > 0.0 && raw <= f64::MAX)]
+pub struct FrequencyRatio(f64);
 
-// `ModulationIndex` is a `Unit` (below), which is already a `Quantity`, so it takes the
-// type and its error without the macro's own `Quantity` impl.
-crate::ranged! {
-    @items []
-    /// The modulation index `beta` of frequency modulation: the peak phase deviation in
-    /// radians, finite and at least zero. It scales a carrier's modulator and an
-    /// operator's self-feedback.
-    ///
-    /// [`new`](Self::new) refuses NaN, the infinities and anything negative, and so do
-    /// `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. A negative index is
-    /// only a phase flip, so it is unwritable.
-    ///
-    /// ```
-    /// use tutti_units::{ModulationIndex, Radians};
-    ///
-    /// assert_eq!(ModulationIndex::of(2.5).to_radians(), Radians::new(2.5));
-    /// assert_eq!(ModulationIndex::new(-1.0), None);
-    /// ```
-    #[repr(transparent)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    ModulationIndex(f64), ModulationIndexOutOfRange, "finite and at least zero",
-    |raw| raw >= 0.0 && raw <= f64::MAX
-}
+/// The modulation index `beta` of frequency modulation: the peak phase deviation in
+/// radians, finite and at least zero. It scales a carrier's modulator and an
+/// operator's self-feedback.
+///
+/// [`new`](Self::new) refuses NaN, the infinities and anything negative, and so do
+/// `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. A negative index is
+/// only a phase flip, so it is unwritable.
+///
+/// ```
+/// use tutti_units::{ModulationIndex, Radians};
+///
+/// assert_eq!(ModulationIndex::of(2.5).to_radians(), Radians::new(2.5));
+/// assert_eq!(ModulationIndex::new(-1.0), None);
+/// ```
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = ModulationIndexOutOfRange, what = "finite and at least zero", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+pub struct ModulationIndex(f64);
 
-use crate::{Hz, Radians, Unit};
+use crate::{Hz, Radians, Ranged, Unit};
 
 // Deliberately absent, and the omissions are load-bearing:
 //

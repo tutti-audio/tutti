@@ -366,6 +366,7 @@ struct render_gate::GateGuard
 struct render_gate::RenderGate
 struct render_gate::Transition
 struct request_flags::AtomicRequestFlags
+struct request_flags::RequestFlag
 struct request_flags::RequestFlags
 struct reserve_ring::ReserveReader
 struct reserve_ring::ReserveWriter

@@ -33,9 +33,10 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
 0. `tutti-platform`: everything that differs by OS or target: clock, named threads and
    priority, the task `Executor`, `MainThreadMarker`, denormal control, `Asset` and
    `Staged` byte edges; `tutti-derive`: the proc-macro crate (`#[derive(AtomicWord)]`, re-exported by
-   `tutti-rt`; `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported by `tutti-graph`),
+   `tutti-rt`; `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported by `tutti-graph`;
+   `#[derive(Ranged)]`, re-exported by `tutti-units`),
    which depends on no workspace crate.
-1. `tutti-units`: the unit and range-checked vocabulary (`ranged!`, `Samples`, `ParamId`).
+1. `tutti-units`: the unit and range-checked vocabulary (`Ranged`, `Samples`, `ParamId`).
 2. `tutti-music`, `tutti-buffers`: meter and the frame clock; sample formats, borrowed
    views, `Source`/`Sink`.
 3. `tutti-ump`, `tutti-tempo`: the Universal MIDI Packet; the immutable `TempoMap`.
@@ -262,7 +263,7 @@ second owner of a listed concept is a duplicate.
 | Concept | Owner | Crate |
 | --- | --- | --- |
 | Unit quantity | `Seconds`, `Beat`, `Bpm` | `tutti-units` |
-| Range-checked value | `ranged!`, `MidiChannel` | `tutti-units`, `tutti-ump` |
+| Range-checked value | `Ranged`, `MidiChannel` | `tutti-units`, `tutti-ump` |
 | Parameter id | `ParamId` | `tutti-units` |
 | Lost-event count | `Counter<Losses>` | `tutti-rt` (`Losses`: `tutti-units`) |
 | Id type, id minting | `id!`, `Mint` | `tutti-rt` |
