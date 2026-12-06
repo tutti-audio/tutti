@@ -139,8 +139,8 @@ pub use text::{Text, TextError};
 /// "Raw", into = "Raw"))` itself, so a document cannot hold a refused raw. Test every type
 /// with `tutti_fixtures::check_range_contract`.
 ///
-/// The type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged` (the code
-/// written needs them), as the examples show.
+/// The type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged`, as the
+/// examples show: `get` takes `self` by value, which needs `Copy`.
 ///
 /// `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the error struct, the
 /// range's words and the predicate, a `const` expression over the raw that a NaN or an

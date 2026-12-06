@@ -150,8 +150,8 @@ pub fn derive_opaque_debug(input: TokenStream) -> TokenStream {
 /// and refused-raw error, and `tutti_units::Quantity` over an `f64` raw.
 ///
 /// It is written on a tuple struct `Name(Raw)` with one private field and no generics. The
-/// type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged` (the code written
-/// needs them), and `Eq`, `Hash`, `PartialOrd` and serde where it wants them; the derive
+/// type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged` (`get` takes `self`
+/// by value, which needs `Copy`), and `Eq`, `Hash`, `PartialOrd` and serde where it wants them; the derive
 /// adds its traits to the error struct only. `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the
 /// error struct `Err(pub Raw)` (`Eq` exactly when the raw is a primitive integer), the
 /// range's words (`"within 1..=8"`: the error reads "`9` is not within 1..=8") and the
