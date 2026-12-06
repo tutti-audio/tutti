@@ -112,7 +112,7 @@ until it is un-parked. `vendor/` is third-party and never restyled.
   - *Running things* change through their knob. No type has a `pub fn set_*`
     outside a row of the gate's allow list.
   - *Fallibility:* a constructor is infallible. A value it could refuse is a
-    `ranged!` type, whose own `new(raw)` returns `Option` and never clamps
+    `Ranged` type, whose own `new(raw)` returns `Option` and never clamps
     (`CLAUDE.md`, "Range-checked values"). `Result` is only for validity that
     depends on two arguments together, and each is an allow row with its reason.
   - `from_*` conversions (naming, above) are unaffected.

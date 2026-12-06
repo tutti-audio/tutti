@@ -28,15 +28,16 @@ pub struct Connection {
     clock: Clock,
     /// The connection's id, which the session disconnects it by.
     id: windows_core::GUID,
-    /// The token of the registered message handler.
-    token: i64,
+    /// The token of the registered message handler, `None` for a connection that receives
+    /// into none.
+    token: Option<i64>,
     closed: AtomicBool,
 }
 
 impl Connection {
-    /// Creates the connection, registers the handler, then opens it: the service sends
-    /// nothing before the open.
-    pub(super) fn open<F>(
+    /// Creates the connection, registers `on_message` as its handler, then opens it: the
+    /// service sends nothing before the open.
+    pub(super) fn open_receiving<F>(
         session: &MidiSession,
         clock: Clock,
         endpoint_id: &str,
@@ -45,48 +46,36 @@ impl Connection {
     where
         F: FnMut(Result<(Option<Instant>, Ump), Error>) + Send + 'static,
     {
-        let endpoint_id = HSTRING::from(endpoint_id);
-        let connection = call!(
-            "CreateEndpointConnection",
-            *session,
-            CreateEndpointConnection(abi(&endpoint_id)) -> Option<MidiEndpointConnection>
-        )?
-        .ok_or(Error::Refused {
-            call: "CreateEndpointConnection",
-        })?;
-        // The id is read once, so that closing never has a call to fail. A failure here leaves
-        // the connection the session made registered with it until the session closes: with no
-        // id there is nothing to disconnect it by.
-        let source: IMidiEndpointConnectionSource = windows_core::Interface::cast(&connection)
-            .map_err(super::error::call("QueryInterface"))?;
-        let id = call!("ConnectionId", source, ConnectionId() -> windows_core::GUID)?;
-        let handler = Mutex::new(on_message);
-        let received = TypedEventHandler::<
-            IMidiMessageReceivedEventSource,
-            MidiMessageReceivedEventArgs,
-        >::new(move |_, args: Ref<MidiMessageReceivedEventArgs>| {
-            if let Some(args) = args.as_ref() {
-                deliver(&handler, clock, args);
-            } else {
-                let mut handler = handler.lock().unwrap_or_else(PoisonError::into_inner);
-                (*handler)(Err(Error::Refused {
-                    call: "message arguments",
-                }));
-            }
-            Ok(())
-        });
-        let token = match connection.MessageReceived(&received) {
-            Ok(token) => token,
+        let (connection, id) = create(session, endpoint_id)?;
+        match register(&connection, clock, on_message) {
+            Ok(token) => Self::open(session, clock, connection, id, Some(token)),
             Err(e) => {
-                // Best effort: the registration's error is the one to report.
-                let _ = call!(
-                    "DisconnectEndpointConnection",
-                    *session,
-                    DisconnectEndpointConnection(id)
-                );
-                return Err(super::error::call("MessageReceived")(e));
+                // The registration's error is the one to report.
+                disconnect(session, id);
+                Err(e)
             }
-        };
+        }
+    }
+
+    /// Creates the connection and opens it with no handler: nothing reads what the endpoint
+    /// sends.
+    pub(super) fn open_send_only(
+        session: &MidiSession,
+        clock: Clock,
+        endpoint_id: &str,
+    ) -> Result<Self, Error> {
+        let (connection, id) = create(session, endpoint_id)?;
+        Self::open(session, clock, connection, id, None)
+    }
+
+    /// Opens `connection`, whose handler is registered under `token` if it has one.
+    fn open(
+        session: &MidiSession,
+        clock: Clock,
+        connection: MidiEndpointConnection,
+        id: windows_core::GUID,
+        token: Option<i64>,
+    ) -> Result<Self, Error> {
         // From here a drop closes it, so a failed open undoes the registration.
         let this = Self {
             session: session.clone(),
@@ -110,7 +99,8 @@ impl Connection {
     /// # Errors
     ///
     /// `Error::Closed` for a closed connection, `Error::Timestamp` for an `at` that is not
-    /// a timestamp, `Error::BufferFull` when the service cannot take the message now and
+    /// a timestamp, `Error::TooFarAhead` for one more than 20 s ahead, which the service
+    /// refuses, `Error::BufferFull` when the service cannot take the message now and
     /// `Error::MessageRefused` for any other refusal.
     pub fn send(&self, at: Option<Instant>, ump: &Ump) -> Result<(), Error> {
         if self.closed.load(Ordering::Acquire) {
@@ -141,7 +131,7 @@ impl Connection {
         } else if result.contains(MidiSendMessageResults::BufferFull) {
             Err(Error::BufferFull)
         } else if result.contains(MidiSendMessageResults::TimestampOutOfRange) {
-            Err(Error::Timestamp)
+            Err(Error::TooFarAhead)
         } else {
             Err(Error::MessageRefused { bits: result.0 })
         }
@@ -157,13 +147,73 @@ impl Connection {
         // possibly after the session closed or the service went away, where there is nothing
         // left to undo and a failure must neither panic nor be reported. A handler whose removal
         // failed receives nothing once the session has disconnected the connection.
-        let _ = self.connection.RemoveMessageReceived(self.token);
-        let _ = call!(
-            "DisconnectEndpointConnection",
-            self.session,
-            DisconnectEndpointConnection(self.id)
-        );
+        if let Some(token) = self.token {
+            let _ = self.connection.RemoveMessageReceived(token);
+        }
+        disconnect(&self.session, self.id);
     }
+}
+
+/// Has the session create the connection to `endpoint_id`, and reads its id.
+fn create(
+    session: &MidiSession,
+    endpoint_id: &str,
+) -> Result<(MidiEndpointConnection, windows_core::GUID), Error> {
+    let endpoint_id = HSTRING::from(endpoint_id);
+    let connection = call!(
+        "CreateEndpointConnection",
+        *session,
+        CreateEndpointConnection(abi(&endpoint_id)) -> Option<MidiEndpointConnection>
+    )?
+    .ok_or(Error::Refused {
+        call: "CreateEndpointConnection",
+    })?;
+    // The id is read once, so that closing never has a call to fail. A failure here leaves
+    // the connection the session made registered with it until the session closes: with no
+    // id there is nothing to disconnect it by.
+    let source: IMidiEndpointConnectionSource =
+        windows_core::Interface::cast(&connection).map_err(super::error::call("QueryInterface"))?;
+    let id = call!("ConnectionId", source, ConnectionId() -> windows_core::GUID)?;
+    Ok((connection, id))
+}
+
+/// Registers `on_message` as the connection's message handler, and returns its token.
+fn register<F>(
+    connection: &MidiEndpointConnection,
+    clock: Clock,
+    on_message: F,
+) -> Result<i64, Error>
+where
+    F: FnMut(Result<(Option<Instant>, Ump), Error>) + Send + 'static,
+{
+    let handler = Mutex::new(on_message);
+    let received =
+        TypedEventHandler::<IMidiMessageReceivedEventSource, MidiMessageReceivedEventArgs>::new(
+            move |_, args: Ref<MidiMessageReceivedEventArgs>| {
+                if let Some(args) = args.as_ref() {
+                    deliver(&handler, clock, args);
+                } else {
+                    let mut handler = handler.lock().unwrap_or_else(PoisonError::into_inner);
+                    (*handler)(Err(Error::Refused {
+                        call: "message arguments",
+                    }));
+                }
+                Ok(())
+            },
+        );
+    connection
+        .MessageReceived(&received)
+        .map_err(super::error::call("MessageReceived"))
+}
+
+/// Has the session disconnect the connection `id`. A failure is dropped: it runs on paths
+/// that are already ending, where there is nothing left to undo.
+fn disconnect(session: &MidiSession, id: windows_core::GUID) {
+    let _ = call!(
+        "DisconnectEndpointConnection",
+        *session,
+        DisconnectEndpointConnection(id)
+    );
 }
 
 impl Drop for Connection {

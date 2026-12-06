@@ -2,37 +2,36 @@
 
 use super::*;
 
-crate::ranged! {
-    /// Tempo in beats per minute: finite and above zero.
-    ///
-    /// [`new`](Self::new) refuses NaN, the infinities, zero and negative numbers;
-    /// there is no musical ceiling or floor here (a UI limit such as 20 to 999 is
-    /// the caller's). Distinct from `Hz`: beats/minute, not cycles/second.
-    ///
-    /// `f64`-backed because every real consumer widens tempo to f64 for beat math
-    /// (beats ↔ seconds conversions with sample-accurate precision), and f32 BPM
-    /// would silently round-trip through the widening conversion at every read.
-    ///
-    /// There is no `Unit` impl and no `From<f64>`: both would be an unchecked
-    /// constructor.
-    ///
-    /// [`get`](Self::get) is for a boundary the unit types do not cross (C ABI,
-    /// IPC, WIT) or for beat math.
-    ///
-    /// ```
-    /// use tutti_units::Bpm;
-    ///
-    /// assert_eq!(Bpm::new(120.0).map(Bpm::get), Some(120.0));
-    /// assert_eq!(Bpm::new(0.0), None);
-    /// assert_eq!(Bpm::new(f64::NAN), None);
-    /// ```
-    #[repr(transparent)]
-    #[derive(PartialOrd)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    Bpm(f64), BpmOutOfRange, "a tempo: finite and above zero",
-    |raw| raw > 0.0 && raw < f64::INFINITY
-}
+/// Tempo in beats per minute: finite and above zero.
+///
+/// [`new`](Self::new) refuses NaN, the infinities, zero and negative numbers;
+/// there is no musical ceiling or floor here (a UI limit such as 20 to 999 is
+/// the caller's). Distinct from `Hz`: beats/minute, not cycles/second.
+///
+/// `f64`-backed because every real consumer widens tempo to f64 for beat math
+/// (beats ↔ seconds conversions with sample-accurate precision), and f32 BPM
+/// would silently round-trip through the widening conversion at every read.
+///
+/// There is no `Unit` impl and no `From<f64>`: both would be an unchecked
+/// constructor.
+///
+/// [`get`](Self::get) is for a boundary the unit types do not cross (C ABI,
+/// IPC, WIT) or for beat math.
+///
+/// ```
+/// use tutti_units::Bpm;
+///
+/// assert_eq!(Bpm::new(120.0).map(Bpm::get), Some(120.0));
+/// assert_eq!(Bpm::new(0.0), None);
+/// assert_eq!(Bpm::new(f64::NAN), None);
+/// ```
+#[repr(transparent)]
+#[derive(PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = BpmOutOfRange, what = "a tempo: finite and above zero", valid = |raw| raw > 0.0 && raw < f64::INFINITY)]
+pub struct Bpm(f64);
 
 // NOT `Additive`: the difference of two tempos is not a tempo, and
 // returning `Bpm` would let it be fed to a beat-rate calculation. Use
@@ -266,37 +265,33 @@ impl SrcRatio {
     }
 }
 
-// `PlaybackRate` is a `Unit` (below), which is already a `Quantity`, so it takes
-// the type and its error without the macro's own `Quantity` impl.
-crate::ranged! {
-    @items []
-    /// Varispeed: how fast a clip plays relative to its recorded rate.
-    ///
-    /// **Couples pitch to speed**, exactly like changing a turntable's speed —
-    /// 2.0 plays twice as fast an octave up. When pitch must stay put, that is
-    /// [`StretchFactor`], a different operation with different DSP.
-    ///
-    /// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
-    /// anything outside [`MIN`](Self::MIN)..=[`MAX`](Self::MAX) (`0.25..=4.0`, a
-    /// resampler limit), and so do `TryFrom<f64>` and serde, so no backend setter
-    /// can accept a speed another rejects. [`of`](Self::of) is for a literal.
-    /// [`clamped`](Self::clamped) is the one saturating constructor, for a value
-    /// that arrives from a knob or a document; [`Unit::from_raw`] is it too, since
-    /// a parameter cell holds any float. A NaN rate cannot exist.
-    ///
-    /// ```
-    /// use tutti_units::PlaybackRate;
-    ///
-    /// assert_eq!(PlaybackRate::new(0.5).map(PlaybackRate::get), Some(0.5));
-    /// assert_eq!(PlaybackRate::new(8.0), None);
-    /// assert_eq!(PlaybackRate::clamped(8.0), PlaybackRate::MAX);
-    /// ```
-    #[repr(transparent)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    PlaybackRate(f64), PlaybackRateOutOfRange, "within 0.25..=4.0",
-    |raw| raw >= 0.25 && raw <= 4.0
-}
+/// Varispeed: how fast a clip plays relative to its recorded rate.
+///
+/// **Couples pitch to speed**, exactly like changing a turntable's speed —
+/// 2.0 plays twice as fast an octave up. When pitch must stay put, that is
+/// [`StretchFactor`], a different operation with different DSP.
+///
+/// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
+/// anything outside [`MIN`](Self::MIN)..=[`MAX`](Self::MAX) (`0.25..=4.0`, a
+/// resampler limit), and so do `TryFrom<f64>` and serde, so no backend setter
+/// can accept a speed another rejects. [`of`](Self::of) is for a literal.
+/// [`clamped`](Self::clamped) is the one saturating constructor, for a value
+/// that arrives from a knob or a document; [`Unit::from_raw`] is it too, since
+/// a parameter cell holds any float. A NaN rate cannot exist.
+///
+/// ```
+/// use tutti_units::PlaybackRate;
+///
+/// assert_eq!(PlaybackRate::new(0.5).map(PlaybackRate::get), Some(0.5));
+/// assert_eq!(PlaybackRate::new(8.0), None);
+/// assert_eq!(PlaybackRate::clamped(8.0), PlaybackRate::MAX);
+/// ```
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = PlaybackRateOutOfRange, what = "within 0.25..=4.0", valid = |raw| raw >= 0.25 && raw <= 4.0, no_quantity)]
+pub struct PlaybackRate(f64);
 // NOT `Additive`: 2× plus 2× is not 4× — rates compose by multiplication.
 // NOT `Scalable`: scaling by a bare `f64` is how the three rate kinds got
 // multiplied together in the first place. Compose through `read_rate` instead,
@@ -653,36 +648,31 @@ impl BeatDuration {
     }
 }
 
-// `FramesPerBeat` holds the range its constructors refuse past, so it takes the
-// macro's `Quantity` impl and no `Unit`: a parameter cell never holds one.
-crate::ranged! {
-    @items []
-    /// How many frames one beat spans at a tempo and a rate: finite and above
-    /// zero, so a tempo too slow for a finite count of frames has none (the
-    /// clock does not move).
-    ///
-    /// The one conversion between a span of beats and a count of frames: a
-    /// reader placing a beat in a block multiplies a [`BeatDuration`] by it
-    /// ([`frames_in`](Self::frames_in)), and one stepping back from frames
-    /// divides by it ([`beats_over`](Self::beats_over)), so every reader groups
-    /// the arithmetic the same way and lands a beat on the same frame.
-    ///
-    /// Made from a tempo with [`Bpm::frames_per_beat`].
-    ///
-    /// ```
-    /// use tutti_units::{BeatDuration, Bpm, FramesPerBeat, SampleRate};
-    ///
-    /// let fpb = Bpm::of(120.0).frames_per_beat(SampleRate::of(48_000.0)).unwrap();
-    /// assert_eq!(fpb.get(), 24_000.0);
-    /// assert_eq!(fpb.frames_in(BeatDuration::new(-0.5)), -12_000.0);
-    /// assert_eq!(fpb.beats_over(6_000.0), BeatDuration::new(0.25));
-    /// assert_eq!(FramesPerBeat::new(f64::INFINITY), None);
-    /// ```
-    #[repr(transparent)]
-    #[derive(PartialOrd)]
-    FramesPerBeat(f64), FramesPerBeatOutOfRange, "finite and above zero",
-    |raw| raw > 0.0 && raw <= f64::MAX
-}
+/// How many frames one beat spans at a tempo and a rate: finite and above
+/// zero, so a tempo too slow for a finite count of frames has none (the
+/// clock does not move).
+///
+/// The one conversion between a span of beats and a count of frames: a
+/// reader placing a beat in a block multiplies a [`BeatDuration`] by it
+/// ([`frames_in`](Self::frames_in)), and one stepping back from frames
+/// divides by it ([`beats_over`](Self::beats_over)), so every reader groups
+/// the arithmetic the same way and lands a beat on the same frame.
+///
+/// Made from a tempo with [`Bpm::frames_per_beat`].
+///
+/// ```
+/// use tutti_units::{BeatDuration, Bpm, FramesPerBeat, SampleRate};
+///
+/// let fpb = Bpm::of(120.0).frames_per_beat(SampleRate::of(48_000.0)).unwrap();
+/// assert_eq!(fpb.get(), 24_000.0);
+/// assert_eq!(fpb.frames_in(BeatDuration::new(-0.5)), -12_000.0);
+/// assert_eq!(fpb.beats_over(6_000.0), BeatDuration::new(0.25));
+/// assert_eq!(FramesPerBeat::new(f64::INFINITY), None);
+/// ```
+#[repr(transparent)]
+#[derive(PartialOrd, Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = FramesPerBeatOutOfRange, what = "finite and above zero", valid = |raw| raw > 0.0 && raw <= f64::MAX)]
+pub struct FramesPerBeat(f64);
 // NOT `Additive` or `Scalable`: a rate between two measures composes only by
 // converting through them, which `frames_in` and `beats_over` name.
 impl FramesPerBeat {
@@ -712,19 +702,18 @@ impl FramesPerBeat {
     }
 }
 
-crate::ranged! {
-    /// A cycle's length in beats, for a clock that follows the transport: finite
-    /// and above zero, so a cycle position is always the beat divided by it.
-    ///
-    /// A larger span is slower. `new` and `of` take beats, and serde reads and writes
-    /// the bare `f64` and refuses what `new` refuses.
-    #[repr(transparent)]
-    #[derive(PartialOrd)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    BeatsPerCycle(f64), BeatsPerCycleOutOfRange, "a cycle span: finite and above zero beats",
-    |raw| raw > 0.0 && raw < f64::INFINITY
-}
+/// A cycle's length in beats, for a clock that follows the transport: finite
+/// and above zero, so a cycle position is always the beat divided by it.
+///
+/// A larger span is slower. `new` and `of` take beats, and serde reads and writes
+/// the bare `f64` and refuses what `new` refuses.
+#[repr(transparent)]
+#[derive(PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = BeatsPerCycleOutOfRange, what = "a cycle span: finite and above zero beats", valid = |raw| raw > 0.0 && raw < f64::INFINITY)]
+pub struct BeatsPerCycle(f64);
 
 impl BeatsPerCycle {
     /// Returns the span as a [`BeatDuration`].

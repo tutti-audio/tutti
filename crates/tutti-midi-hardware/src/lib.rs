@@ -93,7 +93,8 @@
 //! - **Windows (MIDI Services):** the service's endpoint watcher reports each endpoint
 //!   that appears, leaves or changes, with no re-list. A
 //!   [`MidiDeviceId`](tutti_midi_device::MidiDeviceId) is the endpoint's device interface
-//!   path, and each endpoint is one duplex device.
+//!   path, and each endpoint is one duplex device. Each listing reads the endpoint's
+//!   declared info and Function Blocks, so a change to either shows in the list.
 //! - **Windows (winmm):** Windows Multimedia has no notification, so the watch lists the
 //!   ports once a second and reports the difference; a device shows within about
 //!   that long. A [`MidiDeviceId`](tutti_midi_device::MidiDeviceId) is the device interface path the driver reports,
@@ -232,7 +233,7 @@
 //! |---|---|---|
 //! | macOS | CoreMIDI | `MIDIInputPortCreateWithProtocol` / `MIDISendEventList`. |
 //! | Linux | ALSA UMP sequencer | Needs alsa-lib ≥ 1.2.10. Kernel ≥ 6.5 converts UMP↔legacy at the port boundary, so it works against MIDI 1.0 hardware. |
-//! | Windows | Windows MIDI Services | UMP words end to end, each endpoint one duplex device. The service's endpoint watcher feeds the list, an output hands each packet to the service at its send time, and a PC without the service fails to open with a named error. No virtual endpoints. |
+//! | Windows | Windows MIDI Services | UMP words end to end, each endpoint one duplex device. The service's endpoint watcher feeds the list, each endpoint is described by the info, Function Blocks and protocol the service declares, an output is a send-only connection that hands each packet to the service at its send time (a send more than 20 s ahead is refused and counted as a loss), and a PC without the service fails to open with a named error. No virtual endpoints. |
 //! | Windows (`winmm` feature) | Windows Multimedia (winmm) | MIDI 1.0 bytes, carried as MIDI 1.0 UMP and translated as a legacy ALSA port is. Polled device watch, no virtual ports. An output holds each event until its send time on a thread of its own. Replaces Windows MIDI Services, for a PC that has none. |
 //! | Web (`wasm32-unknown-unknown`) | Web MIDI API | MIDI 1.0 ports. [`Start`] is the browser's permission request, made with SysEx, and fails with a named error when the user or the page's policy refuses it or the browser has no Web MIDI. Lists the connected ports and watches the browser's `statechange`. An input delivers each `MIDIMessageEvent` as MIDI 1.0 UMP on the instant its `timeStamp` gives, and a port that disconnects faults it; an output sends each message with `send(data, timestamp)`, the browser holding it until then. No virtual ports. |
 //! | Elsewhere | stub | Enumerates nothing, [`MidiHardwareError::Unsupported`] on open. |
@@ -300,16 +301,11 @@ mod backend;
 #[cfg(test)]
 #[path = "../backend_choice.rs"]
 mod backend_choice;
-// Compiled everywhere so its tests run on every platform; only the native
-// backends (ALSA, CoreMIDI) convert an OS block, so it is dead where the stub,
-// winmm or Windows MIDI Services (which describes no block yet) is the backend.
+// Compiled everywhere so its tests run on every platform; only the UMP backends
+// (ALSA, CoreMIDI, Windows MIDI Services) convert an OS block, so it is dead where the
+// stub, winmm or the web is the backend.
 #[cfg_attr(
-    any(
-        midi_backend = "none",
-        midi_backend = "winmm",
-        midi_backend = "midi_services",
-        midi_backend = "web"
-    ),
+    any(midi_backend = "none", midi_backend = "winmm", midi_backend = "web"),
     allow(dead_code, reason = "only a UMP backend converts OS blocks")
 )]
 mod capability;

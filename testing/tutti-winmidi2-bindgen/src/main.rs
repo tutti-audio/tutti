@@ -22,6 +22,14 @@ const FILTER: &[&str] = &[
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationAddedEventArgs",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationRemovedEventArgs",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceInformationUpdatedEventArgs",
+    "Windows.Devices.Midi2.MidiGroup",
+    "Windows.Devices.Midi2.Enumeration.MidiDeclaredEndpointInfo",
+    "Windows.Devices.Midi2.Enumeration.MidiDeclaredStreamConfiguration",
+    "Windows.Devices.Midi2.Enumeration.MidiProtocol",
+    "Windows.Devices.Midi2.Enumeration.MidiFunctionBlock",
+    "Windows.Devices.Midi2.Enumeration.MidiFunctionBlockDirection",
+    "Windows.Devices.Midi2.Enumeration.MidiFunctionBlockUIHint",
+    "Windows.Devices.Midi2.Enumeration.MidiFunctionBlockRepresentsMidi10Connection",
 ];
 
 /// The vtable members the safe face calls (`os/`), by name. A member the generator leaves out
@@ -57,6 +65,28 @@ const NEEDED: &[&str] = &[
     "AddedDevice",
     "RemovedDevice",
     "UpdatedDevice",
+    "GetDeclaredEndpointInfo",
+    "GetDeclaredFunctionBlocks",
+    "GetDeclaredStreamConfiguration",
+    "Protocol",
+    "SupportsMidi10Protocol",
+    "SupportsMidi20Protocol",
+    "SupportsReceivingJitterReductionTimestamps",
+    "SupportsSendingJitterReductionTimestamps",
+    "HasStaticFunctionBlocks",
+    "DeclaredFunctionBlockCount",
+    "SpecificationVersionMajor",
+    "SpecificationVersionMinor",
+    "Number",
+    "IsActive",
+    "Direction",
+    "UIHint",
+    "RepresentsMidi10Connection",
+    "FirstGroup",
+    "Index",
+    "GroupCount",
+    "MidiCIMessageVersionFormat",
+    "MaxSystemExclusive8Streams",
 ];
 
 fn main() -> ExitCode {

@@ -185,18 +185,6 @@ fn defined<T>(field: Field<T>, what: &'static str, get: fn(T) -> u8) -> Result<u
     }
 }
 
-/// The UI hint a record's number names. The kernel's hint is the two bits the
-/// wire carries (`SND_UMP_BLOCK_UI_HINT_*`), so the bits above them are not part
-/// of it.
-fn ui_hint_of(raw: u32) -> UiHint {
-    match raw & 0x3 {
-        0 => UiHint::Unknown,
-        1 => UiHint::Receiver,
-        2 => UiHint::Sender,
-        _ => UiHint::Both,
-    }
-}
-
 impl BlockFields {
     /// The record's numbers as a Function Block Info, read as the decoder
     /// reads the wire.
@@ -213,7 +201,8 @@ impl BlockFields {
             active: self.active,
             id: byte(self.id),
             direction: byte(self.direction),
-            ui_hint: ui_hint_of(self.ui_hint),
+            // The kernel's hint is the two bits the wire carries (`SND_UMP_BLOCK_UI_HINT_*`).
+            ui_hint: UiHint::masked(self.ui_hint),
             midi1,
             first_group: byte(self.first_group),
             groups_spanned: byte(self.num_groups),
