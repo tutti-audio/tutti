@@ -815,8 +815,8 @@ impl<C: Clock> SessionBuilder<C> {
     /// It covers out-of-process plugins loaded through the session's load
     /// path ([`PluginDecl`](crate::PluginDecl)). It does not
     /// cover an in-process VST2 plugin (its crash takes the process, and a
-    /// hang in it is not observed), nor one a host inserted itself with
-    /// `Graph::add_plugin` (the session does not know its path): those are
+    /// hang in it is not observed), nor one the host inserted itself
+    /// (the session does not know its path): those are
     /// removed or left as before.
     #[cfg(feature = "plugin")]
     #[must_use]

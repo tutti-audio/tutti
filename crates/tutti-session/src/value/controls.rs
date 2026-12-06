@@ -333,7 +333,7 @@ impl GainTarget {
     }
 }
 
-/// Why [`Graph::gain_target`](crate::Graph::gain_target) named no gain.
+/// Why `Graph::gain_target` named no gain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum GainTargetError {
@@ -343,7 +343,7 @@ pub enum GainTargetError {
     #[error("no gain lane on {0:?}")]
     NoLane(ChannelEdge),
     /// The edge is a lane a bus edge lowers to
-    /// ([`Graph::connect`](crate::Graph::connect) between buses): its weight is
+    /// (`Graph::connect` between buses): its weight is
     /// the fold's, and a bus edge carries no gain of its own.
     #[error("the edge is a lane of a bus edge: {0:?}")]
     BusLane(ChannelEdge),

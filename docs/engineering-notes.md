@@ -444,7 +444,7 @@ kept a tracked map to know what to disconnect.
 edit, and `graph_ref()` a guard over it, to read; there is no way to the
 `Editor` inside and no `Deref` to the session, so the mutate/commit boundary
 stays visible), and `AudioConfig` the sample-rate / channel config. Every edit
-through it sets the session graph's edit flag (`Graph::has_uncommitted_edits`), which is
+through it sets the session graph's edit flag, which is
 what coalesces a frame's edits into one commit. Node removal is an `On<Remove, AudioNode>` observer, not a
 despawn system.
 
@@ -473,7 +473,7 @@ coalesce into one commit. The ECS layer exists so a *component* can be
 re-bound to a new node and re-derive its wires (`Changed<AudioNode>`). A
 headless host's handle is the `NodeKey` itself, stable across crossfades,
 so it needs none of that. Event feeds are keyed by the sink's `NodeKey`;
-`Graph::move_feeds` carries them to a replacement, which is what Bevy's
+the graph carries them to a replacement, which is what Bevy's
 re-bind calls. There is no whole-`Topology` replace, since it would fight
 Bevy's partial declarations when both hosts share one session, and no direct
 `Editor` access: `Graph` stays opaque, and `AudioGraphRes` hands out the `Graph`, never the `Session`.

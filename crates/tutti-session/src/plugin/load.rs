@@ -938,7 +938,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 
     /// Swaps the plugin at `node` for `plugin`, opened with `origin`, as
-    /// [`replace`](crate::Graph::replace) swaps any node: crossfading when the
+    /// `replace` swaps any node: crossfading when the
     /// shapes fit the graph's check, else a plain swap at the same key. The
     /// graph is not re-preparing: the caller checked, so it never hands the
     /// plugin back as busy.

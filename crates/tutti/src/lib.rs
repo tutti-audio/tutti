@@ -21,19 +21,20 @@
 //!
 //! ```rust
 //! use tutti::modulation::LfoShape;
-//! use tutti::nodes::{LfoConfig, LfoNode};
-//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, SampleRate, Session, SessionEvent};
+//! use tutti::nodes::LfoConfig;
+//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, Mention, NodeDecl, SampleRate, Session, SessionEvent, WireStart};
 //!
 //! let mut session = Session::builder().sample_rate(SampleRate::SR_48K).build().expect("a session builds");
 //!
-//! // A 440 Hz sine into the session's output. The node's own controls come back
-//! // with its key; they set its parameters live.
-//! let tone = session
-//!     .graph()
-//!     .add(LfoNode::from(LfoConfig::new(LfoShape::Sine).rate(Hz::new(440.0))));
-//! session.graph().connect(tone, MainOutput).expect("both ends exist");
+//! // A 440 Hz sine into the session's output, declared as one patch.
+//! session
+//!     .patch((
+//!         NodeDecl::new("tone", LfoConfig::new(LfoShape::Sine).rate(Hz::new(440.0))),
+//!         Mention::new("tone").connect(MainOutput),
+//!     ))
+//!     .expect("both ends exist");
 //!
-//! // An update commits the edit; it lands at the start of the next block, and
+//! // An update commits the patch; it lands at the start of the next block, and
 //! // reports the plan it sent, and a fault or a dropout, as events.
 //! let events = session.update();
 //! assert!(matches!(events.as_slice(), [SessionEvent::Committed]), "one plan sent");
@@ -268,7 +269,7 @@ pub use tutti_session::{OtherPeer, PeerState, SavedPeer};
 
 /// The node catalogue (`tutti-nodes`) an application names: each node's `*Config`
 /// and `*Node`, the value, range and enum types a config takes, and each config's
-/// `*Error`. A node is inserted with `Session::graph().add(node)`. The algorithms
+/// `*Error`. A node is declared with a `NodeDecl` and inserted by `Session::patch`. The algorithms
 /// behind the nodes are in `tutti::dsp`, and what a node author writes a node over is
 /// in `tutti::nodes::kernel`.
 ///

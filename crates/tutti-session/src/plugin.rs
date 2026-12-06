@@ -15,14 +15,12 @@
 //!
 //! # The record
 //!
-//! Each plugin the graph holds (`Graph::add_plugin`,
-//! [`PluginDecl`](crate::PluginDecl)) has a record,
+//! Each plugin the graph holds ([`PluginDecl`](crate::PluginDecl)) has a record,
 //! keyed by its [`NodeKey`] and lent as a [`Plugin`] ([`Session::plugin_view`]): the [`PluginRef`] it is, its handle, its
 //! controls (an out-of-process plugin's latency and meter cells), its
 //! liveness, whether it was told the render mode, its last good state
 //! ([`state`](Plugin::state)), and its parameter mirror
-//! ([`params`](Plugin::params)). A replacement by another plugin (`Graph::replace_plugin`,
-//! `Session::swap_plugin`) carries the record over to the incoming plugin, with
+//! ([`params`](Plugin::params)). A replacement by another plugin (`Session::swap_plugin`) carries the record over to the incoming plugin, with
 //! nothing of the outgoing plugin's state (its last good state, an in-flight
 //! snapshot task, its mirror); replacing it with a native node
 //! (`Graph::replace`, `crossfade`) or removing the node drops it.
@@ -75,7 +73,7 @@
 //!   `PhaseCx::now`: dead after at least `Liveness::DEATHS` consecutive
 //!   unhealthy observations spanning at least the window. A dead loaded
 //!   plugin's node stays at its key, silent in its place, and its handle reads
-//!   lost; a node of a plugin the host inserted itself (`Graph::add_plugin`)
+//!   lost; a node of a plugin the host inserted itself
 //!   is removed ([`Session::remove`]). Either is reported once,
 //!   [`PluginChange::Died`].
 //! - **Reports.** What the plugin reported since the last update (its own edit
@@ -121,7 +119,7 @@
 //!   Its end lands through the plugin inbox in a later `Session::update`, on whatever thread runs it
 //!   (no main-thread proof: an out-of-process replacement opens off the main thread,
 //!   and one that came back unopened for the main thread is a failed attempt),
-//!   swaps the loaded plugin in at the same node (`Graph::replace_plugin`)
+//!   swaps the loaded plugin in at the same node
 //!   and keeps the record: the last good state, its age, the failure
 //!   history. A task the executor drops is [`RecoveryFailure::ReloadDropped`],
 //!   one that panics [`RecoveryFailure::ReloadPanicked`]: a failed attempt.
@@ -1664,8 +1662,7 @@ impl HostedPlugin {
     }
 }
 
-/// The type of a hosted plugin's [`Key`]: what
-/// [`Graph::add_plugin`](crate::Graph::add_plugin) returns, so a plugin's
+/// The type of a hosted plugin's [`Key`], so a plugin's
 /// ports and parameters are methods of its key as a native node's are.
 ///
 /// A marker only: no value of it exists. It names the kind of node, any
@@ -2196,7 +2193,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
 
     /// Lands a finished reload, at the time of the last `Phase::Plugins`: the
     /// replacement takes the dead plugin's node, with its wiring
-    /// (`Graph::replace_plugin`), its snapshot and failure history. What
+    /// its snapshot and failure history. What
     /// happened is pushed to `out` as the events `Phase::Plugins` would have
     /// reported.
     ///

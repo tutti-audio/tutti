@@ -6,7 +6,7 @@
 //!
 //! Every piece is wiring. A clip is a `MidiClipNode`, a live input a
 //! an event inlet, each the session's own node fed into its target's event
-//! input through the session's feeds ([`Graph::set_feed`]); a route rule
+//! input through the session's feeds (`Graph::set_feed`); a route rule
 //! gives a target ports of an input node. A target is named by the
 //! app's key: a clip or a live input follows its key when a patch declares it
 //! as another node, goes with it when a patch drops it, and moves between two

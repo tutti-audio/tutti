@@ -12,7 +12,7 @@
 //! | `node_latency`, `node_tail`, `node_inputs`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
 //! | `set_feed`, `move_feeds` | the union of every feeder's sources, written as a sink's event edges beside the host's own |
 //! | `refresh_node_latency` | `Editor::set_latency` |
-//! | `add_plugin`, `replace_plugin` | the bound `PluginClient` itself, a node with its own fork source |
+//! | `add_plugin_with_rebinder`, `replace_plugin_with_rebinder` | the bound `PluginClient` itself, a node with its own fork source |
 //!
 //! The commit is the [`Session`](crate::Session)'s: it publishes the plan's
 //! compensation with it.
@@ -44,7 +44,7 @@ use tutti_buffers::MaxBlock;
 use tutti_graph::Compensation;
 #[cfg(feature = "device")]
 use tutti_graph::CompileError;
-use tutti_graph::{BusOutputPort, Buses, EdgeFade, EdgeGain, FeedbackFrom, NodeBus};
+use tutti_graph::{BusOutputPort, EdgeFade, EdgeGain, FeedbackFrom, NodeBus};
 use tutti_graph::{
     CommitError, EdgeGainError, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade,
     IntoNode, MeterReader, Prepare, RenderMode,
@@ -65,8 +65,10 @@ use tutti_rt::Mint;
 use tutti_rt::{Adopt, Collector, Exclusive};
 #[cfg(feature = "plugin")]
 use tutti_units::Latency;
+use tutti_units::Samples;
+#[cfg(feature = "plugin")]
+use tutti_units::Tail;
 use tutti_units::{Gain, PlayReading, SampleRate};
-use tutti_units::{Samples, Tail};
 
 mod observe;
 mod phases;
@@ -78,9 +80,10 @@ pub(crate) use wiring::Pending;
 #[cfg(feature = "capture")]
 use crate::InletError;
 use crate::key::{
-    BusEnd, BusInputPort, BusWire, Disconnection, Fanin, InEnd, Inlet, MainSink, Outlet, Removal,
-    SetSources, Wire,
+    BusEnd, BusInputPort, Disconnection, InEnd, Inlet, MainSink, Outlet, Removal, Wire,
 };
+#[cfg(any(test, feature = "midi-network", feature = "midi-hardware"))]
+use crate::key::{Fanin, SetSources};
 use crate::value::{GainTarget, GainTargetError, Outgoing, Redeclared, ValueTable, Write};
 use crate::{
     ChannelEdge, ConnectError, Connection, DeclarationError, InputPort, Key, NoSuchNode,
@@ -96,8 +99,7 @@ use crate::{
 pub const LIVE_MAX_BLOCK: MaxBlock = MaxBlock::of(Samples::new(1024));
 
 /// A node to swap in at a key, and the fade it swaps in over:
-/// [`Graph::replace`]'s argument, and `Graph::replace_plugin`'s (feature
-/// `plugin`) with a `Box<PluginClient>`.
+/// `Graph::replace`'s argument.
 ///
 /// The fade is [`DECLICK`](tutti_graph::DECLICK) along the default
 /// [`FadeLaw`](tutti_graph::FadeLaw), at the graph's rate when the swap is made, unless
@@ -127,7 +129,7 @@ impl<N> Replacement<N> {
     }
 }
 
-/// Why [`Graph::replace`] took nothing. The incoming node was dropped.
+/// Why `Graph::replace` took nothing. The incoming node was dropped.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReplaceRefused {
@@ -194,7 +196,7 @@ impl<U> From<ReplaceRefused> for SwapRefused<U> {
     }
 }
 
-/// Who feeds a sink's event input 0 through [`Graph::set_feed`]. Each feeder
+/// Who feeds a sink's event input 0 through `Graph::set_feed`. Each feeder
 /// owns its own entry, so feeders never overwrite each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -221,7 +223,7 @@ struct Entry {
     /// removal or a swap moves its controls to the graph's retiring list,
     /// dropped once the outgoing node has left the render, so a handle whose
     /// last drop releases something (a voice's stream) holds it while the node
-    /// still renders. `None` for a node placed without [`add`](Graph::add) (a bound plugin). Read
+    /// still renders. `None` for a node placed without `add` (a bound plugin). Read
     /// by [`Graph::controls`] and [`Graph::reclaim`].
     controls: Option<Held>,
 }
@@ -280,7 +282,7 @@ pub(crate) struct Kept<C> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum OnShape {
     /// Refuse it ([`ReplaceRefused::ShapeChanged`]): what a caller's
-    /// [`replace`](Graph::replace) gets.
+    /// `replace` gets.
     Refuse,
     /// Fade where the shape fits and cut where it does not: what the
     /// session's own swaps (a plugin reloaded, rebuilt for new ports, one
@@ -349,25 +351,6 @@ where
                 Ok(())
             }
             Err(SwapRefused::Busy(unit)) => Err(SwapRefused::Busy(Box::new(Swap(unit)))),
-            Err(SwapRefused::Failed(refused)) => Err(SwapRefused::Failed(refused)),
-        }
-    }
-}
-
-#[cfg(feature = "plugin")]
-struct PluginSwap(Box<tutti_plugin::PluginClient>);
-
-#[cfg(feature = "plugin")]
-impl ErasedSwap<f32> for PluginSwap {
-    fn swap(
-        self: Box<Self>,
-        graph: &mut Graph,
-        node: NodeKey,
-        fade: Option<Fade>,
-    ) -> Result<(), SwapRefused<Box<dyn ErasedSwap<f32>>>> {
-        match graph.replace_plugin_now(node, self.0, fade) {
-            Ok(()) => Ok(()),
-            Err(SwapRefused::Busy(c)) => Err(SwapRefused::Busy(Box::new(PluginSwap(c)))),
             Err(SwapRefused::Failed(refused)) => Err(SwapRefused::Failed(refused)),
         }
     }
@@ -454,7 +437,7 @@ pub struct Graph<F: Float = f32> {
     /// its width is the spec's, so a main output of another width opens it again.
     output_taps: BTreeMap<TapId, Samples>,
     /// The readers the main output's width opened again, each held under its id until
-    /// claimed ([`Graph::take_reopened`]).
+    /// claimed (`Graph::take_reopened`).
     reopened: BTreeMap<MainOutputReader, observe::Held<F>>,
     /// Crossfades refused `Busy`, in request order.
     parked: VecDeque<Parked<F>>,
@@ -937,18 +920,7 @@ impl<F: Float> Graph<F> {
     ///
     /// The graph keeps the node's controls for the node's life and an app never
     /// holds them: every value of the node is a target on its key.
-    ///
-    /// ```
-    /// # use tutti_graph::IntoNode;
-    /// # use tutti_session::Graph;
-    /// fn cells<N: IntoNode<f32, Controls: Send + 'static> + Send + 'static>(
-    ///     graph: &mut Graph,
-    ///     node: N,
-    /// ) {
-    ///     let _key = graph.add(node);
-    /// }
-    /// ```
-    pub fn add<N: IntoNode<F, Controls: Send + 'static> + Send + 'static>(
+    pub(crate) fn add<N: IntoNode<F, Controls: Send + 'static> + Send + 'static>(
         &mut self,
         node: N,
     ) -> Key<N> {
@@ -984,7 +956,7 @@ impl<F: Float> Graph<F> {
             .map(tutti_graph::ErasedSetting::word)
     }
 
-    /// The controls [`add`](Self::add) kept for the node at `key`; `None` when
+    /// The controls `add` kept for the node at `key`; `None` when
     /// the node is gone.
     pub(crate) fn controls<N: IntoNode<F, Controls: Send + 'static> + Send + 'static>(
         &self,
@@ -1006,44 +978,14 @@ impl<F: Float> Graph<F> {
     /// (a streamed voice's release) waits until the node has left the render:
     /// after its removal's fade-out, or a replacement's crossfade.
     #[cfg(feature = "sampler")]
-    pub fn handle<N: crate::Handled<F>>(&self, key: &Key<N>) -> Option<&N::Controls> {
+    pub(crate) fn handle<N: crate::Handled<F>>(&self, key: &Key<N>) -> Option<&N::Controls> {
         self.controls(key)
-    }
-
-    /// Band `band`'s largest gain reduction in the last block, the meter of
-    /// the multiband compressor at `key`: [`Db::UNITY`](tutti_units::Db::UNITY)
-    /// for no reduction. `None` when the node is gone or `band` is past its
-    /// last band.
-    pub fn gain_reduction<N>(&self, key: &Key<N>, band: usize) -> Option<tutti_units::Db>
-    where
-        N: IntoNode<F, Controls = tutti_nodes::MultibandControls> + Send + 'static,
-    {
-        let controls = self.controls(key)?;
-        (band < controls.bands()).then(|| controls.gain_reduction_db(band))
-    }
-
-    /// Whether the streamed row `row` of the pool at `key` holds its stream's
-    /// reader yet ([`StreamHold::Waiting`](tutti_sampler::StreamHold) until the
-    /// voice that holds it is collected). `None` when the node is gone, for a
-    /// resident row, and for a row whose voice is not installed. A reading: the
-    /// pool's controls are not handed out, since they are a second writer of its
-    /// table.
-    #[cfg(feature = "sampler")]
-    pub fn stream_hold(
-        &self,
-        key: &Key<tutti_sampler::VoicePool<F>>,
-        row: tutti_sampler::SlotId,
-    ) -> Option<tutti_sampler::StreamHold>
-    where
-        F: tutti_sampler::SamplerFloat,
-    {
-        self.controls(key)?.hold(row)
     }
 
     /// What the pool at `key` dropped or deferred since it was built. `None` when
     /// the node is gone.
     #[cfg(feature = "sampler")]
-    pub fn pool_drops(
+    pub(crate) fn pool_drops(
         &self,
         key: &Key<tutti_sampler::VoicePool<F>>,
     ) -> Option<tutti_sampler::PoolDrops>
@@ -1056,7 +998,7 @@ impl<F: Float> Graph<F> {
     /// How many voices of the pool at `key` carry a spare vocoder for a loop wrap,
     /// as the pool's controls sent them. `None` when the node is gone.
     #[cfg(feature = "sampler")]
-    pub fn pool_spares(&self, key: &Key<tutti_sampler::VoicePool<F>>) -> Option<usize>
+    pub(crate) fn pool_spares(&self, key: &Key<tutti_sampler::VoicePool<F>>) -> Option<usize>
     where
         F: tutti_sampler::SamplerFloat,
     {
@@ -1064,7 +1006,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Puts `split` in the editor under `id`, with nothing addressed and
-    /// nothing to sweep: [`add`](Self::add)'s first half.
+    /// nothing to sweep: `add`'s first half.
     fn place<N: IntoNode<F>>(
         &mut self,
         id: NodeKey,
@@ -1182,7 +1124,7 @@ impl<F: Float> Graph<F> {
     ///
     /// # Errors
     ///
-    /// [`ReplaceRefused`] as [`replace`](Self::replace): the graph is poisoned
+    /// [`ReplaceRefused`] as `replace`: the graph is poisoned
     /// or the inlet is not in it; nothing changes.
     #[cfg(feature = "midi")]
     pub(crate) fn reopen_event_inlet(
@@ -1246,28 +1188,8 @@ impl<F: Float> Graph<F> {
 }
 
 impl Graph {
-    /// Inserts a hosted plugin: bound (`PluginClient::bind`, its typestate
-    /// transition to a graph node, with a reader of the session's tempo map,
-    /// so the plugin is told the project's tempo) and inserted as the `Node` it then is,
-    /// which hands the editor its own fork source (a fork by state transfer)
-    /// and declares its latency in its `Shape`. Capture its controls first:
-    /// the plugin is out of reach once inserted.
-    ///
-    /// The session ticks the plugin's rebinder at each update, as a loaded
-    /// plugin's: when the plugin changes its audio ports, an out-of-process one
-    /// restarts into a new slab and the node at this key is replaced by one
-    /// over the new ports.
-    #[cfg(feature = "plugin")]
-    pub fn add_plugin(&mut self, client: Box<tutti_plugin::PluginClient>) -> Key<crate::AnyPlugin> {
-        let (key, rebinder) = self.add_plugin_with_rebinder(client);
-        if let Some(hosted) = self.plugins.get_mut(&key.erase()) {
-            hosted.set_rebinder(rebinder);
-        }
-        key
-    }
-
-    /// [`add_plugin`](Self::add_plugin), and the builder of the node
-    /// that replaces this one when the plugin changes its audio ports.
+    /// Inserts a hosted plugin, bound and inserted as the node it then is, and
+    /// returns the builder of the node that replaces this one when the plugin changes its audio ports.
     #[cfg(feature = "plugin")]
     pub(crate) fn add_plugin_with_rebinder(
         &mut self,
@@ -1289,72 +1211,13 @@ impl Graph {
         (Key::new(node), rebinder)
     }
 
-    /// Swaps the plugin at `node` for the replacement's, as
-    /// [`replace`](Self::replace) swaps any node: crossfading when the running
-    /// node's shape fits the bound plugin's, else a plain swap at the same
-    /// key. The incoming plugin's rebinder replaces the old one, and the
-    /// plugin's record is carried over to it. Capture the plugin's controls
-    /// first: it is out of reach once handed over.
-    ///
-    /// It always lands, as [`replace`](Self::replace)'s does: now, or on the
-    /// first update after a re-prepare resumes
-    /// ([`SessionEvent::Replaced`](crate::SessionEvent::Replaced), for a node a
-    /// patch declared).
-    ///
-    /// Unlike [`replace`](Self::replace), the key keeps naming the outgoing
-    /// plugin while the swap waits: writes through it reach the outgoing
-    /// plugin and `handle` answers for it, because the incoming client is
-    /// bound only when the swap lands and a bound plugin cannot be unbound.
-    ///
-    /// # Errors
-    ///
-    /// [`ReplaceRefused`] on a poisoned graph or a `node` not in it.
-    #[cfg(feature = "plugin")]
-    pub fn replace_plugin(
-        &mut self,
-        node: impl Into<NodeKey>,
-        replacement: Replacement<Box<tutti_plugin::PluginClient>>,
-    ) -> Result<Key<crate::AnyPlugin>, ReplaceRefused> {
-        let node = node.into();
-        let Replacement {
-            incoming: client,
-            fade,
-        } = replacement;
-        if self.parked.iter().any(|p| p.node == node) {
-            self.park(node, Box::new(PluginSwap(client)), fade, None);
-            return Ok(Key::new(node));
-        }
-        match self.replace_plugin_now(node, client, fade) {
-            Ok(()) => {}
-            Err(SwapRefused::Busy(c)) => self.park(node, Box::new(PluginSwap(c)), fade, None),
-            Err(SwapRefused::Failed(refused)) => return Err(refused),
-        }
-        Ok(Key::new(node))
-    }
-
-    /// [`replace_plugin`](Self::replace_plugin) while the graph is not
-    /// re-preparing, handing `client` back unbound while it is.
-    #[cfg(feature = "plugin")]
-    fn replace_plugin_now(
-        &mut self,
-        node: NodeKey,
-        client: Box<tutti_plugin::PluginClient>,
-        fade: Option<Fade>,
-    ) -> Result<(), SwapRefused<Box<tutti_plugin::PluginClient>>> {
-        let rebinder = self.replace_plugin_with_rebinder(node, client, fade, OnShape::Refuse)?;
-        if let Some(hosted) = self.plugins.get_mut(&node) {
-            hosted.set_rebinder(rebinder);
-        }
-        Ok(())
-    }
-
-    /// [`replace_plugin`](Self::replace_plugin), and the builder of the node
+    /// Swaps the plugin at a node for the replacement's, and returns the builder of the node
     /// that replaces the incoming one when the plugin changes its audio ports.
     ///
     /// # Errors
     ///
     /// [`SwapRefused::Busy`] while the graph re-prepares, handing `client`
-    /// back unbound; [`SwapRefused::Failed`] as [`replace_plugin`](Self::replace_plugin).
+    /// back unbound; [`SwapRefused::Failed`] on a poisoned graph or a `node` not in it.
     #[cfg(feature = "plugin")]
     pub(crate) fn replace_plugin_with_rebinder(
         &mut self,
@@ -1414,7 +1277,7 @@ impl Graph {
         }
     }
 
-    /// [`replace_plugin`](Self::replace_plugin) for a plugin hosted in process:
+    /// The swap of a plugin hosted in process:
     /// bound and swapped in at `node`, its record carried over to it.
     ///
     /// # Errors
@@ -1580,7 +1443,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// The graph's tick: runs every node's upkeep ([`NodeParts::reclaimer`],
-    /// kept by [`add`](Self::add) and [`replace`](Self::replace) and dropped with
+    /// kept by `add` and `replace` and dropped with
     /// the node), retires the engine's superseded output folds, and ticks the
     /// editor's collector (its range, mode and gain cells) and the session's
     /// (everything else it adopted), so a cell that stopped publishing still has
@@ -1609,7 +1472,7 @@ impl<F: Float> Graph<F> {
 
     /// Swaps the node behind `node` for the replacement's under its fade, and
     /// hands back the incoming node's key. The incoming node goes in as
-    /// [`add`](Self::add) puts one in: its params are addressed and its
+    /// `add` puts one in: its params are addressed and its
     /// upkeep kept, its cells adopted, and the outgoing node's go with it.
     ///
     /// The fade is the [`Replacement`]'s: the declick unless it set one. A
@@ -1638,7 +1501,7 @@ impl<F: Float> Graph<F> {
     /// **The returned key names the incoming node from the call on**, also
     /// while it waits: its params are addressed at once, so a write through
     /// the key's targets reaches the incoming node and lands with it, and
-    /// [`handle`](Self::handle) and the other readers of the node's controls
+    /// `handle` and the other readers of the node's controls
     /// answer for it. The outgoing node plays on, as it was, until the swap
     /// lands.
     ///
@@ -1658,13 +1521,13 @@ impl<F: Float> Graph<F> {
     /// (`plugin`) A hosted plugin replaced this way is no longer hosted: its
     /// record is dropped, so its health, snapshots and render mode stop
     /// (a replacement plugin goes in with
-    /// `Graph::replace_plugin`, which carries the record).
+    /// `Session::swap_plugin`, which carries the record).
     ///
     /// # Errors
     ///
     /// [`ReplaceRefused`] on a poisoned graph, a `node` not in it, or a fade
     /// over another shape, dropping the incoming node.
-    pub fn replace<N>(
+    pub(crate) fn replace<N>(
         &mut self,
         node: impl Into<NodeKey>,
         replacement: Replacement<N>,
@@ -1681,7 +1544,7 @@ impl<F: Float> Graph<F> {
         )
     }
 
-    /// [`replace`](Self::replace) of a node already split, its slots but
+    /// `replace` of a node already split, its slots but
     /// those `redeclared` names seeded from the outgoing node's.
     pub(crate) fn replace_split<N>(
         &mut self,
@@ -1764,7 +1627,7 @@ impl<F: Float> Graph<F> {
         let _ = node;
     }
 
-    /// [`replace`](Self::replace)'s swap of a plugin's node, leaving the
+    /// `replace`'s swap of a plugin's node, leaving the
     /// plugin record alone: [`place_unit`](Self::place_unit) and the outgoing
     /// controls retired. A `fade` of `None` is the declick at the graph's
     /// rate.
@@ -2133,13 +1996,13 @@ impl<F: Float> Graph<F> {
     ///
     /// [`NoSuchNode`] when `node` is not in the graph.
     #[must_use = "the call refuses a node that does not exist"]
-    pub fn node_event_inputs(&self, node: impl Into<NodeKey>) -> Result<usize, NoSuchNode> {
+    pub(crate) fn node_event_inputs(&self, node: impl Into<NodeKey>) -> Result<usize, NoSuchNode> {
         self.shape_of(node.into()).map(|s| usize::from(s.event_in))
     }
 
     /// Adds the event edge `from -> to`, a feedback edge when `delay`:
     /// whether it was new. Events are never faded. An edge a feed
-    /// ([`set_feed`](Self::set_feed)) put there becomes the caller's: it
+    /// (`set_feed`) put there becomes the caller's: it
     /// stays when the feed drops it. A pair of ports holds one edge: ports
     /// that already hold one, of either kind, are held as they are.
     pub(crate) fn add_event_edge(
@@ -2251,11 +2114,11 @@ impl<F: Float> Graph<F> {
 
     /// Feeds `to` from exactly `sources` (fan-in merges them by offset; the
     /// graph orders ties by source), beside what the feeds
-    /// ([`set_feed`](Self::set_feed)) feed it on input 0: the feeds are
+    /// (`set_feed`) feed it on input 0: the feeds are
     /// partial, as audio's declarations are, and own only their own
     /// sources. Touches nothing when that is what it already holds. Event
     /// edges from a node the graph did not add through
-    /// [`add`](Self::add) (a modulation lane on a plugin's event
+    /// `add` (a modulation lane on a plugin's event
     /// input) are not the caller's, and stay.
     pub(crate) fn set_event_sources_of(
         &mut self,
@@ -2348,7 +2211,7 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`NoSuchNode`] when `sink` is not in the graph; nothing changes.
-    pub fn set_feed(
+    pub(crate) fn set_feed(
         &mut self,
         sink: impl Into<NodeKey>,
         feeder: Feeder,
@@ -2385,7 +2248,7 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`NoSuchNode`] when `sink` is not in the graph.
-    pub fn feed(
+    pub(crate) fn feed(
         &self,
         sink: impl Into<NodeKey>,
         feeder: Feeder,
@@ -2412,20 +2275,7 @@ impl<F: Float> Graph<F> {
             .filter_map(move |(&sink, feeds)| Some((sink, feeds.get(&feeder)?.as_slice())))
     }
 
-    /// Every source any feeder feeds `sink`, sorted and without repeats.
-    ///
-    /// # Errors
-    ///
-    /// [`NoSuchNode`] when `sink` is not in the graph.
-    pub fn feeds(&self, sink: impl Into<NodeKey>) -> Result<Vec<EventOutputPort>, NoSuchNode> {
-        let sink = sink.into();
-        if !self.nodes.contains_key(&sink) {
-            return Err(NoSuchNode::new(sink));
-        }
-        Ok(self.fed_sources(sink))
-    }
-
-    /// [`feeds`](Self::feeds) for a sink known to be in the graph.
+    /// `feeds` for a sink known to be in the graph.
     fn fed_sources(&self, sink: NodeKey) -> Vec<EventOutputPort> {
         let mut all: Vec<EventOutputPort> = self
             .feeds
@@ -2436,38 +2286,6 @@ impl<F: Float> Graph<F> {
         all.sort();
         all.dedup();
         all
-    }
-
-    /// Moves every feeder's sources from sink `from` to sink `to`, replacing
-    /// what each fed `to`: a host whose sink was re-bound to a new node keeps
-    /// its feeds. `from` is left fed by nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`NoSuchNode`] when `from` or `to` is not in the graph; nothing changes.
-    pub fn move_feeds(
-        &mut self,
-        from: impl Into<NodeKey>,
-        to: impl Into<NodeKey>,
-    ) -> Result<(), NoSuchNode> {
-        let from = from.into();
-        let to = to.into();
-        if let Some(missing) = [from, to].into_iter().find(|k| !self.nodes.contains_key(k)) {
-            return Err(NoSuchNode::new(missing));
-        }
-        if from == to {
-            return Ok(());
-        }
-        let Some(moved) = self.feeds.remove(&from) else {
-            return Ok(());
-        };
-        let into = self.feeds.entry(to).or_default();
-        for (feeder, sources) in moved {
-            into.insert(feeder, sources);
-        }
-        self.write_feeds(from);
-        self.write_feeds(to);
-        Ok(())
     }
 
     /// Write `sink`'s feeds into its event input 0: the union of every
@@ -2619,13 +2437,14 @@ impl<F: Float> Graph<F> {
 
     /// How many nodes the graph holds.
     #[must_use]
-    pub fn node_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
     }
 
     /// Whether `node` is in the graph, a modulation lane or signal node
     /// included (staged, committed or not).
-    pub fn contains(&self, node: impl Into<NodeKey>) -> bool {
+    pub(crate) fn contains(&self, node: impl Into<NodeKey>) -> bool {
         let node = node.into();
         self.editor.spec().topology.nodes.contains_key(&node) && !self.editor.is_leaving(node)
     }
@@ -2997,7 +2816,8 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`ConnectError`] for a node or port that does not exist.
-    pub fn sources<P: Fanin>(&self, to: P) -> Result<Vec<P::Source>, ConnectError> {
+    #[cfg(test)]
+    pub(crate) fn sources<P: Fanin>(&self, to: P) -> Result<Vec<P::Source>, ConnectError> {
         to.sources(self)
     }
 
@@ -3023,13 +2843,14 @@ impl<F: Float> Graph<F> {
     /// What is added fades in and what is taken out fades out;
     /// [`SetSources::unfaded`] makes the change step at the next block
     /// boundary instead (as [`Connection::unfaded`](crate::Connection::unfaded)
-    /// does for [`connect`](Self::connect)).
+    /// does for `connect`).
     ///
     /// # Errors
     ///
     /// [`ConnectError`], with nothing changed: a node or port that does not
     /// exist, or a node among its own sources.
-    pub fn set_sources<P: Fanin>(
+    #[cfg(any(test, feature = "midi-network", feature = "midi-hardware"))]
+    pub(crate) fn set_sources<P: Fanin>(
         &mut self,
         to: P,
         from: impl IntoIterator<Item = P::Source>,
@@ -3122,7 +2943,7 @@ impl<F: Float> Graph<F> {
     ///
     /// It **adds**: what already feeds the sink stays (the graph sums them),
     /// and an edge already connected is kept once. To replace what feeds a
-    /// sink, [`set_sources`](Self::set_sources).
+    /// sink, `set_sources`.
     ///
     /// # Errors
     ///
@@ -3131,7 +2952,7 @@ impl<F: Float> Graph<F> {
     /// two main buses of different widths, or, for a bus edge, the
     /// [`BusError`](tutti_graph::BusError) (a fold that does not exist is `FoldError`, never a silent
     /// drop).
-    pub fn connect<O: Outlet, T: Inlet<O::Wire>>(
+    pub(crate) fn connect<O: Outlet, T: Inlet<O::Wire>>(
         &mut self,
         from: O,
         to: T,
@@ -3142,7 +2963,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// The edge of one channel wire, delayed by `delay` for a feedback edge:
-    /// what [`connect`](Self::connect) and a patch's feedback wire both add.
+    /// what `connect` and a patch's feedback wire both add.
     pub(crate) fn add_channel_wire(
         &mut self,
         from: OutputPort,
@@ -3175,13 +2996,13 @@ impl<F: Float> Graph<F> {
     /// returned [`Disconnection`] says whether it was connected
     /// ([`was_connected`](Disconnection::was_connected)), and the graph is
     /// marked edited when it was. For a main bus it takes out the edges
-    /// [`connect`](Self::connect) adds.
+    /// `connect` adds.
     ///
     /// **The edge fades out** over [`DECLICK`](tutti_graph::DECLICK),
     /// from the weight it has, and leaves the graph when the fade
     /// ends (the next [`update`](crate::Session::update) after that drops it
     /// from the spec). It is already not a source of its sink
-    /// ([`sources`](Self::sources)), and connecting it again brings it back
+    /// (`sources`), and connecting it again brings it back
     /// from where the fade has got to. An edge no plan has heard (connected
     /// since the last commit) has nothing to fade and goes at once.
     /// [`Disconnection::unfaded`] cuts at a block boundary, as
@@ -3193,7 +3014,7 @@ impl<F: Float> Graph<F> {
     /// [`ConnectError`] for a node or port that does not exist; nothing
     /// changes. An edge that is not there is not an error:
     /// [`was_connected`](Disconnection::was_connected) is false.
-    pub fn disconnect<O: Outlet, T: Inlet<O::Wire>>(
+    pub(crate) fn disconnect<O: Outlet, T: Inlet<O::Wire>>(
         &mut self,
         from: O,
         to: T,
@@ -3264,7 +3085,11 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`ConnectError::NoSuchNode`] when the bus's node is not in the graph.
-    pub fn bus_sources(&self, to: impl Inlet<BusWire>) -> Result<Vec<BusOutputPort>, ConnectError> {
+    #[cfg(test)]
+    pub(crate) fn bus_sources(
+        &self,
+        to: impl Inlet<crate::BusWire>,
+    ) -> Result<Vec<BusOutputPort>, ConnectError> {
         let to = to.sink();
         if let BusEnd::Node(bus) = to.0
             && !self.contains(bus.node())
@@ -3340,7 +3165,7 @@ impl<F: Float> Graph<F> {
     ///
     /// [`GainTargetError::NoLane`] when the edge is not in the graph or has
     /// no gain lane, [`GainTargetError::BusLane`] for a lane of a bus edge.
-    pub fn gain_target(
+    pub(crate) fn gain_target(
         &self,
         from: OutputPort,
         to: InputPort,
@@ -3389,18 +3214,6 @@ impl<F: Float> Graph<F> {
         };
         self.sweep_gain_targets();
         cleared
-    }
-
-    /// The buses `node` declares, input and output, as its shape holds them
-    /// (`Shape::buses_in`, `buses_out`).
-    ///
-    /// # Errors
-    ///
-    /// [`NoSuchNode`] when `node` is not in the graph.
-    #[must_use = "the call refuses a node that does not exist"]
-    pub fn node_buses(&self, node: impl Into<NodeKey>) -> Result<(Buses, Buses), NoSuchNode> {
-        self.shape_of(node.into())
-            .map(|s| (*s.buses_in(), *s.buses_out()))
     }
 
     /// Records why `node` has no pass, if it has none, and whether it
@@ -3526,12 +3339,12 @@ impl<F: Float> Graph<F> {
     }
 
     /// The graph's taps: open and close audio and event copies of it.
-    pub fn taps(&mut self) -> Taps<'_, F> {
+    pub(crate) fn taps(&mut self) -> Taps<'_, F> {
         Taps { graph: self }
     }
 
     /// The graph's level meters.
-    pub fn meters(&mut self) -> Meters<'_, F> {
+    pub(crate) fn meters(&mut self) -> Meters<'_, F> {
         Meters { graph: self }
     }
 
@@ -3581,7 +3394,7 @@ impl<F: Float> Graph<F> {
     // --- Shape ---
 
     /// The graph's main output count.
-    pub fn outputs(&self) -> usize {
+    pub(crate) fn outputs(&self) -> usize {
         self.editor.spec().topology.outputs.len()
     }
 
@@ -3597,24 +3410,14 @@ impl<F: Float> Graph<F> {
         self.shape(node).ok_or(NoSuchNode::new(node))
     }
 
-    /// `node`'s input port count.
-    ///
-    /// # Errors
-    ///
-    /// [`NoSuchNode`] when `node` is not in the graph.
-    #[must_use = "the call refuses a node that does not exist"]
-    pub fn node_inputs(&self, node: impl Into<NodeKey>) -> Result<usize, NoSuchNode> {
-        self.shape_of(node.into())
-            .map(|s| s.audio_in().count() as usize)
-    }
-
     /// `node`'s output port count.
     ///
     /// # Errors
     ///
     /// [`NoSuchNode`] when `node` is not in the graph.
     #[must_use = "the call refuses a node that does not exist"]
-    pub fn node_outputs(&self, node: impl Into<NodeKey>) -> Result<usize, NoSuchNode> {
+    #[cfg(feature = "export")]
+    pub(crate) fn node_outputs(&self, node: impl Into<NodeKey>) -> Result<usize, NoSuchNode> {
         self.shape_of(node.into())
             .map(|s| s.audio_out().count() as usize)
     }
@@ -3627,7 +3430,8 @@ impl<F: Float> Graph<F> {
     ///
     /// [`NoSuchNode`] when `node` is not in the graph.
     #[must_use = "the call refuses a node that does not exist"]
-    pub fn node_latency(&self, node: impl Into<NodeKey>) -> Result<Samples, NoSuchNode> {
+    #[cfg(any(test, feature = "plugin"))]
+    pub(crate) fn node_latency(&self, node: impl Into<NodeKey>) -> Result<Samples, NoSuchNode> {
         self.shape_of(node.into()).map(|s| s.latency.samples())
     }
 
@@ -3646,7 +3450,8 @@ impl<F: Float> Graph<F> {
     ///
     /// [`NoSuchNode`] when `node` is not in the graph.
     #[must_use = "the call refuses a node that does not exist"]
-    pub fn node_tail(&self, node: impl Into<NodeKey>) -> Result<Tail, NoSuchNode> {
+    #[cfg(feature = "plugin")]
+    pub(crate) fn node_tail(&self, node: impl Into<NodeKey>) -> Result<Tail, NoSuchNode> {
         self.shape_of(node.into()).map(|s| s.tail)
     }
 
@@ -3663,7 +3468,7 @@ impl<F: Float> Graph<F> {
     /// # Panics
     ///
     /// Never: the session declares only topologies (at most `MAX_CHANNELS`).
-    pub fn main_output_topology(&self) -> &tutti_buffers::ChannelTopology {
+    pub(crate) fn main_output_topology(&self) -> &tutti_buffers::ChannelTopology {
         self.editor
             .spec()
             .main_output
@@ -3717,7 +3522,7 @@ impl<F: Float> Graph<F> {
 
     /// Publishes the device and the main output the output policy is checked
     /// against ([`placed_device`](Self::placed_device),
-    /// [`main_output_topology`](Self::main_output_topology)), after any of them changed.
+    /// `main_output_topology`), after any of them changed.
     fn publish_output_facts(&self) {
         let facts = self
             .placed_device()
@@ -3888,7 +3693,7 @@ impl<F: Float> Graph<F> {
 
     /// Whether an edit waits for a commit: what the session's next update
     /// commits on.
-    pub fn has_uncommitted_edits(&self) -> bool {
+    pub(crate) fn has_uncommitted_edits(&self) -> bool {
         self.editor.edited()
     }
 

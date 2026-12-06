@@ -8,6 +8,4 @@
 #       set     a `pub fn set` that is not `Session::set` or `Values::set`
 #       unit    a `pub` method returning `()` that takes a unit
 
-setter  crates/tutti-session/src/graph.rs::Graph::set_feed  wiring of an event feed, a declaration: goes with the wiring declarations (11b)
 setter  crates/tutti-session/src/session/transport.rs::Session::set_sample_rate  the rate of a session with no device, a configuration of the session: goes with the builder's rate (11a)
-setter  crates/tutti-session/src/graph.rs::Graph::set_sources  wiring, a declaration: goes with the wiring declarations (11b)

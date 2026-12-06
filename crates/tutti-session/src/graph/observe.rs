@@ -62,7 +62,7 @@ pub(super) struct Held<F: Float> {
 }
 
 /// The taps of a [`Graph`]: copies of its audio and of one event port, read
-/// through a [`PlanTap`] or an [`EventTapReader`]. Made by [`Graph::taps`].
+/// through a [`PlanTap`] or an [`EventTapReader`]. Made by `Graph::taps`.
 ///
 /// The heard tap (what the output sounds like, after the engine's declick
 /// fader) is not here: it is a writer in the engine's output buffer, which
@@ -78,7 +78,7 @@ pub struct Taps<'g, F: Float = f32> {
 }
 
 /// The level meters of a [`Graph`]: per-channel peak and energy readers on its
-/// outputs or on any node's ports. Made by [`Graph::meters`].
+/// outputs or on any node's ports. Made by `Graph::meters`.
 ///
 /// A node declared under an app key is metered on its ends with
 /// [`Session::open_meter`](crate::Session::open_meter); this door is for a
@@ -176,8 +176,8 @@ impl<F: Float> Taps<'_, F> {
     /// sources feed is heard whole, each source delayed to the output time and
     /// added ([`TapSpec::Outputs`](tutti_graph::TapSpec::Outputs)). It follows
     /// the outputs when they are re-wired
-    /// ([`set_sources`](Graph::set_sources),
-    /// [`connect`](Graph::connect)); its width is the
+    /// (`set_sources`,
+    /// `connect`); its width is the
     /// output count when it was opened.
     ///
     /// **A declared main output reopens the tap when the widths differ.** A declaration
@@ -458,7 +458,10 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`NotReopened`] when none is held under `id`.
-    pub fn take_reopened(&mut self, id: MainOutputReader) -> Result<Reopened<F>, NotReopened> {
+    pub(crate) fn take_reopened(
+        &mut self,
+        id: MainOutputReader,
+    ) -> Result<Reopened<F>, NotReopened> {
         self.reopened
             .remove(&id)
             .map(|held| held.reader)

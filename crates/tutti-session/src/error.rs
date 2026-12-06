@@ -105,9 +105,9 @@ pub enum SetRateError {
     Commit(#[from] tutti_graph::CommitError),
 }
 
-/// Why [`Graph::connect`](crate::Graph::connect),
-/// [`Graph::set_sources`](crate::Graph::set_sources) or
-/// [`Graph::disconnect`](crate::Graph::disconnect) refused; nothing is stored.
+/// Why `Graph::connect`,
+/// `Graph::set_sources` or
+/// `Graph::disconnect` refused; nothing is stored.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum ConnectError {
@@ -141,7 +141,7 @@ pub enum ConnectError {
     NoMainBus(tutti_graph::NodeKey),
     /// The two main buses are not the same width. A connection never
     /// truncates or zero-fills: a width change is a bus edge
-    /// ([`Graph::connect`](crate::Graph::connect)).
+    /// (`Graph::connect`).
     #[error(
         "{from:?}'s main output is {from_width} wide and {to:?}'s main input {to_width}; \
          a width change is a bus edge"
@@ -389,7 +389,7 @@ pub enum Error {
     Inlet(#[from] InletError),
 
     /// A swap of one node for another was refused
-    /// ([`Graph::replace`](crate::Graph::replace)).
+    /// (`Graph::replace`).
     #[error(transparent)]
     Replace(#[from] crate::ReplaceRefused),
 
@@ -435,7 +435,7 @@ pub enum Error {
     #[error("Plugin: {0}")]
     Plugin(#[from] tutti_plugin_types::IpcError),
 
-    /// A whole-bus connection was refused ([`Graph::connect`](crate::Graph::connect)).
+    /// A whole-bus connection was refused (`Graph::connect`).
     #[error(transparent)]
     Connect(#[from] ConnectError),
 
@@ -444,7 +444,7 @@ pub enum Error {
     #[error(transparent)]
     Declaration(#[from] DeclarationError),
 
-    /// A bus edge was refused ([`Graph::connect`](crate::Graph::connect)).
+    /// A bus edge was refused (`Graph::connect`).
     #[error(transparent)]
     Bus(#[from] tutti_graph::BusError),
 

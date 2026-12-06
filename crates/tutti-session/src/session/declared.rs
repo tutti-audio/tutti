@@ -363,7 +363,7 @@ pub enum PatchError<K> {
     Wire {
         /// The wire.
         ends: WireEnds<K>,
-        /// What [`Graph::connect`](crate::Graph::connect) would refuse with.
+        /// What `Graph::connect` would refuse with.
         cause: ConnectError,
     },
     /// A [`PluginDecl`](crate::PluginDecl) the session cannot make a node of.
@@ -789,8 +789,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// go with the node, and [`take_keys`](Self::take_keys) lends the keys that
     /// fill the queue.
     ///
-    /// A node or an edge that [`Graph::add`](crate::Graph::add) or
-    /// [`Graph::connect`](crate::Graph::connect) made is not declared: a patch
+    /// A node or an edge that `Graph::add` or
+    /// `Graph::connect` made is not declared: a patch
     /// never removes or changes it. Declaring a wire that `connect` already made
     /// adopts that edge: it is kept once, and a later patch that drops the wire
     /// disconnects it. A wire declared and removed by hand is made again.
