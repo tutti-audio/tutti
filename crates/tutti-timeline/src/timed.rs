@@ -41,13 +41,12 @@ use tutti_units::{At, Beat, Frame};
 use super::command::MotionCommand;
 use super::loop_region::LoopEdit;
 
-tutti_rt::id! {
-    /// One take of a session: the number its take events carry. Minted by the
-    /// transport whose recording it starts and stops
-    /// ([`MotionFsm::next_take_id`](super::MotionFsm::next_take_id)), so no two
-    /// takes on one transport share an id.
-    pub struct TakeId;
-}
+/// One take of a session: the number its take events carry. Minted by the
+/// transport whose recording it starts and stops
+/// ([`MotionFsm::next_take_id`](super::MotionFsm::next_take_id)), so no two
+/// takes on one transport share an id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub struct TakeId(std::num::NonZeroU64);
 
 /// The most takes recording at once: the audio side's set of
 /// [`Recording`] ids has this many places, and a session's control side

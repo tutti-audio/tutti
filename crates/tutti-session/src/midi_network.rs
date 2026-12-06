@@ -287,12 +287,11 @@ pub enum NetworkError {
     NoInvitation,
 }
 
-tutti_rt::id! {
-    /// A network's identity in one session: unique among the networks the
-    /// session has opened, and never reused. A [`SessionEnd::Peer`](crate::SessionEnd::Peer)
-    /// names the network by it.
-    pub struct NetworkId;
-}
+/// A network's identity in one session: unique among the networks the
+/// session has opened, and never reused. A [`SessionEnd::Peer`](crate::SessionEnd::Peer)
+/// names the network by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub struct NetworkId(std::num::NonZeroU64);
 
 /// A peer the network knows: invited, or established.
 #[derive(Clone, Copy, Debug)]

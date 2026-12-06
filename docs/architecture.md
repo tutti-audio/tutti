@@ -266,7 +266,7 @@ second owner of a listed concept is a duplicate.
 | Range-checked value | `Ranged`, `MidiChannel` | `tutti-units`, `tutti-ump` |
 | Parameter id | `ParamId` | `tutti-units` |
 | Lost-event count | `Counter<Losses>` | `tutti-rt` (`Losses`: `tutti-units`) |
-| Id type, id minting | `id!`, `Mint` | `tutti-rt` |
+| Id type, id minting | `Id` derive, `Mint` | `tutti-rt` |
 | Clock, instant | `Instant`, `monotonic_ns` | `tutti-platform` |
 | Frame clock | `FrameClock` | `tutti-music` |
 | Loop | `LoopRange` | `tutti-music` |
