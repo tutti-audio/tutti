@@ -207,7 +207,15 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     let before = tutti_platform::Instant::now();
     let save = s.saving(hosted, StateUse::Project);
     let after = tutti_platform::Instant::now();
-    let due = save.call.race.deadline.as_ref().expect("in process").at;
+    let due = save
+        .call
+        .race
+        .limit
+        .as_ref()
+        .expect("in process")
+        .at
+        .instant()
+        .expect("a limit the clock holds");
     assert!(before + state <= due && due <= after + state, "{due:?}");
 
     let mut s = session();
@@ -219,7 +227,7 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
         s.saving(hosted, StateUse::Project)
             .call
             .race
-            .deadline
+            .limit
             .is_none()
     );
 }

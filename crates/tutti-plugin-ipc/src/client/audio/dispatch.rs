@@ -1111,7 +1111,7 @@ fn fence(
 /// blocks'**, and the plugin's unsolicited news (the server's main thread).
 ///
 /// A tell is written and done. An answered request waits for its one reply
-/// within its [`Deadline`](super::messages::Deadline) and hands what came to its call: the lane names no
+/// within its [`Allowance`](super::messages::Allowance) and hands what came to its call: the lane names no
 /// message, and a request's object (a state, a slab) goes and comes through
 /// its [`Carriage`].
 pub(super) fn handle_control(
@@ -1132,7 +1132,7 @@ pub(super) fn handle_control(
             call:
                 Call {
                     flush,
-                    deadline,
+                    allowance,
                     done,
                 },
             then,
@@ -1144,7 +1144,7 @@ pub(super) fn handle_control(
             // to end.
             let _ = super::await_reply(applied, lifecycle.timeouts().param_wait());
         }
-        let (window, ceiling) = deadline.window(lifecycle.timeouts());
+        let (window, ceiling) = allowance.window(lifecycle.timeouts());
         let Lane { stream, state } = &mut *lane;
         let id = state.open(Abandoned::Discard, window, ceiling);
         // Held until the answer: where the object is read by name, it stays until

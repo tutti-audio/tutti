@@ -3,7 +3,7 @@
 //! and preset calls ([`SaveState`](crate::SaveState),
 //! [`RestoreState`](crate::RestoreState), [`LoadPreset`](crate::LoadPreset))
 //! share: the hosting's [`Answer`], raced against the end of the plugin's node
-//! and, for a plugin in this process, a deadline.
+//! and, for a plugin in this process, a limit.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use tutti_platform::{Instant, Shutdown, Sleep, Timer};
+use tutti_platform::{Deadline, Instant, Shutdown, Sleep, Timer};
 use tutti_plugin_types::{Answer, ParamAskError, PresetError, StateError};
 
 use super::{Gate, HostedPlugin};
@@ -69,13 +69,13 @@ impl IntoPeerError for PresetError {
 }
 
 /// What an [`Awaiting`] is raced against besides the plugin: the end of the
-/// node, and for a plugin in this process the call's deadline. A plugin in a
+/// node, and for a plugin in this process the call's limit. A plugin in a
 /// plugin server has its own, the bridge's, and races nothing here.
 #[derive(Debug)]
 pub(crate) struct Race {
     /// Ended when the node is removed or its plugin replaced.
     gate: Gate,
-    pub(super) deadline: Option<Deadline>,
+    pub(super) limit: Option<CallLimit>,
 }
 
 impl Race {
@@ -89,37 +89,40 @@ impl Race {
     ) -> Self {
         Self {
             gate: hosted.gate.clone(),
-            deadline: hosted
+            limit: hosted
                 .runs_in_process()
-                .then(|| Deadline::new(timer.clone(), asked, limit)),
+                .then(|| CallLimit::new(timer.clone(), asked, limit)),
         }
     }
 }
 
-/// The deadline of a call made on a plugin in this process: the instant it was
-/// asked plus its limit, computed once, and the session's timer sleeping until
-/// it.
+/// The limit of a call made on a plugin in this process: its [`Deadline`], the instant
+/// it was asked plus the limit computed once, and the session's timer sleeping until
+/// it. A limit the clock cannot represent never ends.
 #[derive(Debug)]
-pub(super) struct Deadline {
+pub(super) struct CallLimit {
     timer: Timer,
     /// When the call times out.
-    pub(super) at: Instant,
+    pub(super) at: Deadline,
     sleep: Option<Sleep>,
 }
 
-impl Deadline {
+impl CallLimit {
     fn new(timer: Timer, asked: Instant, limit: Duration) -> Self {
         Self {
             timer,
-            at: asked + limit,
+            at: Deadline::after(asked, limit),
             sleep: None,
         }
     }
 
-    /// Whether the deadline has come: `Ok(())`; `Err(Shutdown)` when the
-    /// executor that fires it is gone.
+    /// Whether the limit has come: `Ok(())`; `Err(Shutdown)` when the executor
+    /// that fires it is gone; pending for ever for a limit that never ends.
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Shutdown>> {
-        let (timer, at) = (&self.timer, self.at);
+        let Some(at) = self.at.instant() else {
+            return Poll::Pending;
+        };
+        let timer = &self.timer;
         let sleep = self.sleep.get_or_insert_with(|| timer.sleep_until(at));
         Pin::new(sleep).poll(cx)
     }
@@ -150,7 +153,7 @@ impl<T, E: IntoPeerError> Future for Awaiting<T, E> {
             Poll::Ready(Some(Ok(figure))) => return Poll::Ready(Ok(figure)),
             Poll::Ready(Some(Err(error))) => error.into_peer(),
             Poll::Ready(None) => PeerError::Disconnected,
-            Poll::Pending => match this.race.deadline.as_mut().map(|due| due.poll(cx)) {
+            Poll::Pending => match this.race.limit.as_mut().map(|due| due.poll(cx)) {
                 Some(Poll::Ready(Ok(()))) => PeerError::TimedOut,
                 Some(Poll::Ready(Err(Shutdown))) => PeerError::Disconnected,
                 Some(Poll::Pending) | None => return Poll::Pending,
@@ -178,10 +181,7 @@ mod tests {
         if removed {
             gate.end();
         }
-        Race {
-            gate,
-            deadline: None,
-        }
+        Race { gate, limit: None }
     }
 
     /// The answer of a call that ended as `ended` (`None`: its sender was
@@ -315,15 +315,15 @@ mod tests {
         let asked = Instant::now();
         let held = |asked, removed| {
             let mut race = race(removed);
-            race.deadline = Some(Deadline::new(executor.timer(), asked, limit));
+            race.limit = Some(CallLimit::new(executor.timer(), asked, limit));
             let (sender, answer) = Answer::<Result<f64, ParamAskError>>::channel();
             (sender, Awaiting::new(answer, race))
         };
 
         let (_sender, call) = held(asked, false);
         assert_eq!(
-            call.race.deadline.as_ref().map(|due| due.at),
-            Some(asked + limit),
+            call.race.limit.as_ref().map(|due| due.at),
+            Some(Deadline::after(asked, limit)),
             "the deadline is computed once, from when it was asked"
         );
 

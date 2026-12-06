@@ -41,7 +41,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 use tutti_platform::{Executor, PriorityRequest, Task, Unjoined, WeakExecutor, join_within};
 use tutti_rt::Mutex;
 
@@ -65,7 +65,7 @@ use crate::audio_pipeline::{
 };
 use crate::main_loop::Bell;
 use crate::served::Render;
-use crate::ties::{Notify, Patience, Ties, ties};
+use crate::ties::{Notify, Ties, ties};
 use crate::transport::AudioTransport;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
@@ -477,7 +477,7 @@ impl RenderLink {
     pub(crate) fn send(&mut self, command: ToRender) -> Result<(), RenderStalled> {
         self.reap();
         let mut command = command;
-        let patience = Patience::new(Instant::now(), SEND_PATIENCE);
+        let deadline = Deadline::after(Instant::now(), SEND_PATIENCE);
         loop {
             let seen = self.ties.settle.seen();
             match self.to.push(command) {
@@ -491,11 +491,11 @@ impl RenderLink {
                 }) => return Err(RenderStalled::Gone),
                 Err(Returned { value, .. }) => command = value,
             }
-            if patience.left(Instant::now()).is_none() {
+            if deadline.passed(Instant::now()) {
                 return Err(RenderStalled::Full);
             }
             // Room is made when the render thread takes a command.
-            self.ties.settle.wait_past(seen, patience);
+            self.ties.settle.wait_past(seen, deadline);
         }
     }
 
@@ -1523,7 +1523,7 @@ mod tests {
         let settle = link.ties().settle.clone();
         let seen = settle.seen();
         link.attach_slab(slab).unwrap();
-        settle.wait_past(seen, Patience::new(Instant::now(), HANG_GUARD));
+        settle.wait_past(seen, Deadline::after(Instant::now(), HANG_GUARD));
         drop(executor);
         ends_by_itself(&thread);
         let home = thread.stop_within(HANG_GUARD);
@@ -1653,7 +1653,7 @@ mod tests {
             link.attach_slab(slab).unwrap();
             settle.wait_past(
                 seen,
-                Patience::new(Instant::now(), Duration::from_secs(600)),
+                Deadline::after(Instant::now(), Duration::from_secs(600)),
             );
 
             let side = thread

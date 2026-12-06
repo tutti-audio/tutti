@@ -80,12 +80,12 @@ use super::reassemble::{
     PeFlowControl, PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeStep,
 };
 use super::request_ids::RequestIds;
-use crate::deadline::Deadline;
 use crate::handshake::Handshake;
 use crate::link::Link;
 use crate::{
     CiHeader, CiMessage, Decoded, MaxSysexSize, Muid, NakStatus, StatusMessage, TimeoutWait,
 };
+use tutti_platform::Deadline;
 
 /// The most times a chunk is sent again, whether for a NAK or for the lack of an
 /// ACK, before the transaction ends (M2-103 §15.5: it fails after three).
@@ -632,12 +632,13 @@ impl PeInitiator {
     /// with nothing waiting.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        let waits = Deadline::earliest(
-            self.phase
-                .wait()
-                .into_iter()
-                .chain(self.pending.iter().map(|pending| pending.wait)),
-        );
+        let waits = self
+            .phase
+            .wait()
+            .into_iter()
+            .chain(self.pending.iter().map(|pending| pending.wait))
+            .fold(Deadline::never(), Deadline::sooner)
+            .instant();
         waits
             .into_iter()
             .chain(self.reassembler.next_deadline())
@@ -662,7 +663,7 @@ impl PeInitiator {
                 self.conclude(at, PeOutcome::TimedOut, &mut actions);
             }
         }
-        while let Some(at) = self.pending.iter().position(|p| p.wait.expired(now)) {
+        while let Some(at) = self.pending.iter().position(|p| p.wait.passed(now)) {
             self.on_pending_timeout(at, now, &mut actions);
         }
         actions

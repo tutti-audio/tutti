@@ -8,8 +8,9 @@
 #![forbid(unsafe_code)]
 
 use std::path::Path;
+use tutti_platform::Deadline;
 use tutti_plugin_types::{
-    Deadline, Described, MainThreadMarker, PluginFormat, PluginId, ProbeRefusal, Unmeasured,
+    Described, MainThreadMarker, PluginFormat, PluginId, ProbeRefusal, Unmeasured,
 };
 
 /// The format a file is read as: `format` when the caller names one, and the
