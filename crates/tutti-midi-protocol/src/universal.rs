@@ -240,7 +240,7 @@ impl MtcTimeCode {
     }
 
     /// The position of `timecode`, or `None` when its rate has no MTC code
-    /// (29.97 non-drop).
+    /// (MTC carries 24, 25, 29.97 drop and 30 fps only).
     #[must_use]
     pub fn from_timecode(timecode: SmpteTimecode) -> Option<Self> {
         let rate = MtcRate::try_from(timecode.frame_rate()).ok()?;
