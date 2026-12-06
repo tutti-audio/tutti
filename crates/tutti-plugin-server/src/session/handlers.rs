@@ -4,7 +4,6 @@
 //! it read (the loop opens the lane, so `OpenLane` has none).
 
 use super::{Session, editor_wire_error, load_failure};
-use crate::audio_pipeline::Clock;
 use crate::render::ToRender;
 use crate::served::{load, lost};
 use tutti_plugin_ipc::{
@@ -19,8 +18,8 @@ use tutti_plugin_ipc::{
     StateLoaded, StateStaged, Stop, Working,
 };
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MainThreadMarker, ParameterQueue, PluginLearnError, PluginRef, PresetError,
-    ServerError, StateError,
+    MAX_STATE_BYTES, MainThreadMarker, PluginLearnError, PluginRef, PresetError, ServerError,
+    StateError,
 };
 
 impl Handle<LoadPlugin> for Session {
@@ -62,7 +61,7 @@ impl Handle<LoadPlugin> for Session {
             }
         }
         let mut restoring = || cx.interim(Working::Restoring);
-        let (mut plugin, state_error, seat) = match load(
+        let (plugin, state_error, seat) = match load(
             main,
             &self.work_handle,
             &PluginRef::of(path, plugin),
@@ -82,23 +81,7 @@ impl Handle<LoadPlugin> for Session {
         };
         let descriptor = plugin.descriptor().clone();
         let loaded = plugin.loaded().clone();
-        let negotiated = plugin.negotiated(preferred_format);
-        self.clock = Clock { format: negotiated };
-        self.max_block = block_size;
-        // The plugin's own parameter output is held in fixed storage
-        // reserved here, before its first block: a queue per
-        // parameter, each within a block's chunk room
-        // (`ParameterChanges::reserved`).
-        self.render.set_format(negotiated);
-        self.render.reserve_params(
-            plugin
-                .control_mut()
-                .map_or(0, |control| control.parameter_count(main)),
-            ParameterQueue::chunk_room(block_size),
-        );
-        self.plugin = Some(plugin);
-        self.rate_refused = None;
-        self.publish();
+        let negotiated = self.install_plugin(main, plugin, block_size, preferred_format);
         self.declare_informs(main);
         if let Err(e) = self.render.send(ToRender::Seat(seat)) {
             // The load is not answered as done: the render thread has no

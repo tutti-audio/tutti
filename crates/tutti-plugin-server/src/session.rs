@@ -15,6 +15,7 @@ use crate::render::{RenderConfig, RenderLink, RenderSide, ToRender, link};
 use crate::served::ServerPlugin;
 use crate::ties::Ties;
 use dpi::Size;
+use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{
     ControlRequest, Handling, LaneOpened, News, Reaction, StateLoaded, StateStaged, Working, serve,
 };
@@ -22,8 +23,8 @@ use tutti_plugin_ipc_ffi::Ready;
 #[cfg(all(test, feature = "clap"))]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, EditorError, MainThreadMarker, MainWork, MainWorkHandle, PluginError, PluginResult,
-    RateRefusalCause, ServerError, StateError, Wakeups, WindowHandle, Writes,
+    Control, EditorError, MainThreadMarker, MainWork, MainWorkHandle, ParameterQueue, PluginError,
+    PluginResult, RateRefusalCause, ServerError, StateError, Wakeups, WindowHandle, Writes,
 };
 
 /// What the main thread holds of one hosted plugin, and the dispatch over the
@@ -166,6 +167,37 @@ impl Session {
     /// Whether the loaded plugin is lost (a call into it panicked).
     pub(crate) fn plugin_lost(&self) -> bool {
         self.plugin.as_ref().is_some_and(|p| p.is_lost())
+    }
+
+    /// Seats `plugin` as the session's, replacing the one held, and returns the
+    /// sample format it negotiated against `preferred_format`.
+    ///
+    /// The one install a load takes: the clock and the block bound follow the
+    /// plugin, the plugin's own parameter output is reserved in fixed storage
+    /// before its first block (a queue per parameter, each within a block's
+    /// chunk room, `ParameterChanges::reserved`), and what a block reads is
+    /// published.
+    pub(crate) fn install_plugin(
+        &mut self,
+        main: MainThreadMarker,
+        mut plugin: Box<dyn ServerPlugin>,
+        block_size: usize,
+        preferred_format: FloatWidth,
+    ) -> FloatWidth {
+        let negotiated = plugin.negotiated(preferred_format);
+        self.clock = Clock { format: negotiated };
+        self.max_block = block_size;
+        self.render.set_format(negotiated);
+        self.render.reserve_params(
+            plugin
+                .control_mut()
+                .map_or(0, |control| control.parameter_count(main)),
+            ParameterQueue::chunk_room(block_size),
+        );
+        self.plugin = Some(plugin);
+        self.rate_refused = None;
+        self.publish();
+        negotiated
     }
 
     /// The loaded plugin's control surface: `None` when no plugin is loaded or
@@ -2243,7 +2275,8 @@ mod tests {
         );
     }
 
-    /// A session holding the VST3 probe, loaded as `Server::load` does, whose
+    /// A session holding the VST3 probe, loaded as `Server::load` does and
+    /// installed as `Handle<LoadPlugin>` installs it, whose
     /// plugin has told the host its component restarted, with `flags`, as a
     /// plugin raises one: the probe raises only
     /// `kMidiCCAssignmentChanged`, and only on a state load.
@@ -2264,16 +2297,7 @@ mod tests {
         )
         .expect("the vendored VST3 probe loads");
         server.plugin_restart_component(flags);
-        let mut plugin: Box<dyn crate::served::ServerPlugin> = Box::new(server);
-        let format = plugin.negotiated(FloatWidth::F32);
-        s.clock = Clock { format };
-        s.render.set_format(format);
-        let params = plugin
-            .control_mut()
-            .map_or(0, |control| control.parameter_count(main_thread()));
-        s.render
-            .reserve_params(params, tutti_plugin_types::ParameterQueue::chunk_room(512));
-        s.plugin = Some(plugin);
+        s.install_plugin(main_thread(), Box::new(server), 512, FloatWidth::F32);
         s
     }
 

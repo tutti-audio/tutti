@@ -173,9 +173,10 @@ pub(crate) mod test_utils {
     use tutti_clap_test_plugin::{ClapProbe, ClapSwitch};
     use tutti_rt::Mutex;
 
-    /// A loaded plugin whose call panicked: every question answers as the
-    /// served plugin does once its lifecycle is poisoned, by delegation to
-    /// the plugin it wraps except that it is lost.
+    /// A stand-in for a lost plugin in the session tests: `is_lost` is true,
+    /// `control_mut` and `writes_mut` are `None`, and the rest delegates to
+    /// the plugin it wraps. The served plugin's own reading of a poisoned
+    /// lifecycle is pinned by `a_poisoned_*_plugin_reads_as_lost_and_a_fresh_one_does_not`.
     pub(crate) struct Lost(pub(crate) Box<dyn crate::served::ServerPlugin>);
 
     impl crate::served::ServerPlugin for Lost {
