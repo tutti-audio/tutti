@@ -237,7 +237,8 @@ pub use tutti_session::{
 };
 #[cfg(all(feature = "session", feature = "capture"))]
 pub use tutti_session::{
-    Capture, Finishing, Input, InputConfig, InputDecl, Punch, Record, Recorded, Take, TakeError,
+    Capture, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind, Punch, Record,
+    Recorded, Take, TakeError,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
@@ -319,24 +320,24 @@ pub mod nodes {
         FreeverbConfig, FreeverbNode, FrequencyShifterConfig, FrequencyShifterNode, GateConfig,
         GateNode, GranularConfig, GranularError, GranularNode, GranularSource, GraphicBands,
         GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode, HysteresisConfig,
-        HysteresisNode, ImpulseResponses, InterpolationMode, IrLayout, KarplusStrongConfig,
-        KarplusStrongNode, KeyFilter, KeySource, LadderFilterConfig, LadderFilterNode, LadderType,
-        LevellerConfig, LevellerNode, LfoConfig, LfoNode, LfoSync, LimiterConfig, LimiterNode,
-        MatrixLayout, MetronomeMode, MidSideConfig, MidSideNode, ModDelayConfig, ModDelayLayout,
-        ModDelayLayoutBuilder, ModDelayNode, ModalBankConfig, ModalBankNode, MultibandBands,
-        MultibandCompressorConfig, MultibandCompressorNode, NoiseColour, NoiseConfig, NoiseNode,
-        NoteEnvelopeConfig, NoteEnvelopeNode, NoteTimes, NoteTimesError, OscillatorConfig,
-        OscillatorNode, OscillatorWave, PanLaw, PhaserConfig, PhaserNode, PitchShifterConfig,
-        PitchShifterNode, PlateReverbConfig, PlateReverbNode, PolarityConfig, PolarityError,
-        PolarityNode, RingModConfig, RingModNode, SOURCE_EVENT_CAPACITY, SecondOrderShape,
-        ShapeKind, ShimmerConfig, ShimmerLayout, ShimmerNode, SourceNode, SourcePorts,
-        SpringLayout, SpringReverbConfig, SpringReverbNode, SpringStages, SpringStagesError,
-        Stages, StagesError, Stagger, StaggerError, StereoWidthConfig, StereoWidthNode,
-        SvfFilterConfig, SvfFilterNode, SvfType, Sweep, SweepBuilder, SweepError, SweepRange,
-        SweepRangeError, TiltFilterConfig, TiltFilterNode, TransientShaperConfig,
-        TransientShaperNode, TremoloConfig, TremoloNode, TubeStageConfig, TubeStageNode,
-        VbapPannerConfig, VbapPannerNode, WaveguideStringConfig, WaveguideStringNode, Waveshape,
-        WavetableConfig, WavetableNode,
+        HysteresisNode, ImpulseResponses, InletFollowConfig, InletFollowControls, InletFollowNode,
+        InterpolationMode, IrLayout, KarplusStrongConfig, KarplusStrongNode, KeyFilter, KeySource,
+        LadderFilterConfig, LadderFilterNode, LadderType, LevellerConfig, LevellerNode, LfoConfig,
+        LfoNode, LfoSync, LimiterConfig, LimiterNode, MatrixLayout, MetronomeMode, MidSideConfig,
+        MidSideNode, ModDelayConfig, ModDelayLayout, ModDelayLayoutBuilder, ModDelayNode,
+        ModalBankConfig, ModalBankNode, MultibandBands, MultibandCompressorConfig,
+        MultibandCompressorNode, NoiseColour, NoiseConfig, NoiseNode, NoteEnvelopeConfig,
+        NoteEnvelopeNode, NoteTimes, NoteTimesError, OscillatorConfig, OscillatorNode,
+        OscillatorWave, PanLaw, PhaserConfig, PhaserNode, PitchShifterConfig, PitchShifterNode,
+        PlateReverbConfig, PlateReverbNode, PolarityConfig, PolarityError, PolarityNode,
+        RingModConfig, RingModNode, SOURCE_EVENT_CAPACITY, SecondOrderShape, ShapeKind,
+        ShimmerConfig, ShimmerLayout, ShimmerNode, SourceNode, SourcePorts, SpringLayout,
+        SpringReverbConfig, SpringReverbNode, SpringStages, SpringStagesError, Stages, StagesError,
+        Stagger, StaggerError, StereoWidthConfig, StereoWidthNode, SvfFilterConfig, SvfFilterNode,
+        SvfType, Sweep, SweepBuilder, SweepError, SweepRange, SweepRangeError, TiltFilterConfig,
+        TiltFilterNode, TransientShaperConfig, TransientShaperNode, TremoloConfig, TremoloNode,
+        TubeStageConfig, TubeStageNode, VbapPannerConfig, VbapPannerNode, WaveguideStringConfig,
+        WaveguideStringNode, Waveshape, WavetableConfig, WavetableNode,
     };
 
     /// Writing a node over the kernels (`tutti-nodes`): the `Kernel` and `KernelNode`

@@ -248,6 +248,8 @@ fn input::InputConfig::device
 fn input::InputConfig::offset
 fn input::InputConfig::sample_format
 fn input::InputDecl::new
+fn input::InputFollowConfig::bandwidth
+fn input::InputFollowConfig::new
 fn input::Session::input
 fn input::Session::open_input
 fn key::BusInputPort::new
@@ -419,6 +421,7 @@ fn node_facts::NodeFacts::outputs
 fn node_facts::NodeFacts::tail
 fn node_facts::Session::gain_reduction
 fn node_facts::Session::handle
+fn node_facts::Session::input_follow
 fn node_facts::Session::node
 fn node_facts::Session::pool_drops
 fn node_facts::Session::pool_spares
@@ -838,6 +841,7 @@ struct input::Capture
 struct input::Input
 struct input::InputConfig
 struct input::InputDecl
+struct input::InputFollowConfig
 struct input::OpenedInput
 struct key::BusInputPort
 struct key::BusWire
@@ -1040,6 +1044,7 @@ trait clock::sealed::Streaming
 trait format::Sealed
 trait handled::Handled
 trait handled::sealed::Sealed
+trait input::InputKind
 trait input::InputOpener
 trait input::Openers
 trait key::Weighted

@@ -54,6 +54,7 @@
 
 use std::fmt;
 use std::future::{Future, IntoFuture};
+use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -818,16 +819,18 @@ impl<D: Destination<F>, F: FftFloat> fmt::Debug for Finishing<D, F> {
 /// ```
 #[derive(Debug)]
 pub struct Record<D, F: Float = f32> {
-    input: Input<F>,
+    input: NodeKey,
+    float: PhantomData<fn() -> F>,
     destination: D,
     punch: Punch,
 }
 
 impl<D: Destination<F>, F: FftFloat> Record<D, F> {
     /// A take of `input` into `destination`, starting at once.
-    pub fn new(input: &Input<F>, destination: D) -> Self {
+    pub fn new<N>(input: &Input<F, N>, destination: D) -> Self {
         Self {
-            input: *input,
+            input: input.node().erase(),
+            float: PhantomData,
             destination,
             punch: Punch::new(At::NextBlock),
         }
@@ -854,6 +857,10 @@ where
     /// writes each block, so the pump runs only when there are frames. It runs on a
     /// thread of its own, whether or not the app calls [`update`](Self::update).
     ///
+    /// A take on an input whose last reopen failed
+    /// ([`DeviceEvent::InputReopenFailed`](crate::DeviceEvent::InputReopenFailed))
+    /// records silence.
+    ///
     /// The tap compiles in the next [`update`](Self::update). The pump drops
     /// what comes before the punch-in; [`Take::rolling`] turns once its first frame
     /// has arrived, and the take's future ([`Take::finish`], or the take awaited) answers
@@ -876,15 +883,13 @@ where
     ) -> Result<Take<Armed, D, C::Float>, TakeError> {
         let Record {
             input,
+            float: _,
             destination,
             punch,
         } = request;
-        let node = input.node();
-        let held = self
-            .inputs
-            .held(node)
-            .ok_or(TakeError::NotAnInput(NodeKey::from(node)))?;
-        let (lead, offset) = (held.lead, held.config.offset);
+        let node = input;
+        let held = self.inputs.held(node).ok_or(TakeError::NotAnInput(node))?;
+        let (lead, offset) = (held.lead, held.offset());
         let width = self
             .graph
             .node_outputs(node)
@@ -940,7 +945,9 @@ where
         let id = self.transport.handle.next_take_id();
         let writer = destination.open(layout, rate, id.get())?;
 
-        let ports: Vec<_> = (0..width).map(|channel| node.output(channel)).collect();
+        let ports: Vec<_> = (0..width)
+            .map(|channel| crate::OutputPort::new(node, channel))
+            .collect();
         // A second of frames: the pump moves what the tap holds each time it wakes.
         let capacity = rate.one_second();
         let reader = self

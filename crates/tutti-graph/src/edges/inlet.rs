@@ -113,6 +113,12 @@ impl<F: Float> InletRing<F> {
         self.rate
     }
 
+    /// The frames the ring holds at most: the capacity it was built with.
+    #[must_use]
+    pub fn capacity(&self) -> Samples {
+        self.reader.capacity()
+    }
+
     /// The ring's width: one channel a lane.
     #[must_use]
     pub fn layout(&self) -> ChannelLayout {

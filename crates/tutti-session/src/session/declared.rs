@@ -14,9 +14,9 @@ use tutti_graph_node::InstrumentNode;
 use tutti_graph_node::{HostValues, Initials, IntoNode, NodeConfig, NodeKey, Shape};
 use tutti_units::{Gain, SampleRate, Samples};
 
-#[cfg(feature = "capture")]
-use crate::Capture;
 use crate::graph::Split;
+#[cfg(feature = "capture")]
+use crate::input::Handle;
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
 use crate::patch::{
@@ -299,14 +299,14 @@ pub enum PatchError<K> {
         /// The widest side's count.
         count: usize,
     },
-    /// The key declares a [`Capture`] or a [`LoadedPlugin`](crate::LoadedPlugin)
+    /// The key declares a [`Capture`](crate::Capture) or a [`LoadedPlugin`](crate::LoadedPlugin)
     /// that is spent: a node took it, or its node was removed. A capture is
     /// opened again ([`Session::open_input`](crate::Session::open_input)), a
     /// plugin loaded again. Nothing is taken.
     #[cfg(any(feature = "capture", feature = "plugin"))]
     #[error("{0:?} declares a capture or a plugin that is spent; open or load it again")]
     Spent(K),
-    /// One [`Capture`] or [`LoadedPlugin`](crate::LoadedPlugin) is declared under
+    /// One [`Capture`](crate::Capture) or [`LoadedPlugin`](crate::LoadedPlugin) is declared under
     /// two keys in one patch: a node takes it once. Nothing is taken.
     #[cfg(any(feature = "capture", feature = "plugin"))]
     #[error("one capture or plugin is declared under both {first:?} and {second:?}")]
@@ -316,12 +316,25 @@ pub enum PatchError<K> {
         /// The key declared again with the same handle.
         second: K,
     },
-    /// The key declares a [`Capture`] opened at another rate than the graph's:
+    /// The key declares a [`Capture`](crate::Capture) opened at another rate than the graph's:
     /// a restart changed the rate before any patch declared it. It is opened
     /// again ([`Session::open_input`](crate::Session::open_input)).
     #[cfg(feature = "capture")]
     #[error("{0:?} declares a capture filled at another rate than the graph's")]
     CaptureRate(K),
+    /// The key declares a [`Capture`](crate::Capture) whose ring is too shallow for
+    /// its node at the graph's block: a restart raised the block after the capture
+    /// was opened. It is opened again with a deeper ring.
+    #[cfg(feature = "capture")]
+    #[error("{key:?} declares a capture whose ring holds {have} frames but its node needs {need}")]
+    CaptureRing {
+        /// The key declaring the capture.
+        key: K,
+        /// The frames the node needs, at the graph's rate.
+        need: Samples,
+        /// The frames the ring holds.
+        have: Samples,
+    },
     /// A wire or a MIDI route names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire or a route but not declared in the patch")]
     Undeclared(K),
@@ -893,7 +906,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             let captures = || {
                 taken().filter_map(|(key, declaration, _)| {
                     let config = declaration.body.node()?;
-                    let capture = config.as_any().downcast_ref::<Capture<C::Float>>()?;
+                    let capture = config.as_any().downcast_ref::<Handle<C::Float>>()?;
                     Some((key, capture))
                 })
             };
@@ -901,6 +914,21 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             let graph = self.graph.prepared().sample_rate();
             if let Some((key, _)) = captures().find(|(_, capture)| capture.rate() != graph) {
                 return Err(PatchError::CaptureRate(key.clone()));
+            }
+            let max_block = self.graph.prepared().max_block();
+            let refused =
+                captures().find_map(|(key, capture)| match capture.check_depth(max_block) {
+                    Ok(()) => None,
+                    Err(crate::InletError::RingTooShort { need, have }) => {
+                        let key = key.clone();
+                        Some(PatchError::CaptureRing { key, need, have })
+                    }
+                    Err(crate::InletError::RateMismatch { .. }) => {
+                        Some(PatchError::CaptureRate(key.clone()))
+                    }
+                });
+            if let Some(error) = refused {
+                return Err(error);
             }
         }
         #[cfg(feature = "plugin")]
@@ -1418,7 +1446,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// as `node`.
     fn hold(&mut self, declared: &dyn Declared<Graph<C::Float>>, node: NodeKey) {
         #[cfg(feature = "capture")]
-        if let Some(capture) = declared.as_any().downcast_ref::<Capture<C::Float>>() {
+        if let Some(capture) = declared.as_any().downcast_ref::<Handle<C::Float>>() {
             self.inputs.hold(node, capture);
         }
         #[cfg(not(feature = "capture"))]

@@ -15,7 +15,7 @@ use tutti_buffers::{Interleaved, SampleFormat};
 use tutti_codec::{Encoding, Format, Pcm, ToFile};
 use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
-use tutti_graph::{InletRing, TapWriter};
+use tutti_graph::{InletNode, InletRing, TapWriter};
 use tutti_sampler::testing::source_config;
 use tutti_sampler::{VoiceNodeConfig, VoiceWindow};
 use tutti_session::{
@@ -77,7 +77,7 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
     session
         .patch(InputDecl::new("in", opened.clone()))
         .expect("declares");
-    let input = session.input(&"in").expect("declared");
+    let input = session.input::<InletNode<f64>>(&"in").expect("declared");
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");

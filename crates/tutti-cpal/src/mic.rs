@@ -74,9 +74,9 @@ const CAPTURE_RING: Seconds = Seconds::new(1.0);
 /// Monitor-ring depth, 10 ms, at the stream's rate. The audio callback
 /// drains this one *per block*, so it needs only enough slack to bridge one
 /// buffer's jitter. It is deliberately SHALLOW: a deep monitor ring would be
-/// heard as latency (you'd hear yourself slapped-back), and a full ring just
-/// drops the oldest-unread frames, which for live monitoring is the right
-/// failure — always hear "now", never a growing delay.
+/// heard as latency (you'd hear yourself slapped-back), and a full ring refuses
+/// the newest frames and counts them lost, the ring's contents staying the
+/// oldest unread.
 pub const MONITOR_RING: Seconds = Seconds::new(0.01);
 
 /// Device frames the capture callback selects and pushes at a time. The

@@ -19,14 +19,15 @@ use tutti_codec::{Encoding, Format, IntDepth, IntPcm, Pcm, Resample, ToFile};
 use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
 use tutti_fixtures::WavePlanes;
-use tutti_graph::{InletRing, TapWriter};
+use tutti_graph::{InletNode, InletRing, TapWriter};
 use tutti_nodes::MetronomeMode;
 use tutti_session::{
-    Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputOpener,
-    IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl, Punch, Record, Recorded,
-    Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink, Trim, WireStart, Wires,
+    Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputFollowConfig,
+    InputKind, InputOpener, IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl,
+    Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink,
+    Trim, WireStart, Wires,
 };
-use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
+use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples, Seconds};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: usize = 256;
@@ -39,6 +40,8 @@ struct Capture {
     lead: Samples,
     /// The cell the capture callback would report its delay into.
     latency: Option<Arc<tutti_engine::StreamLatency>>,
+    /// The device is gone: an open fails and no producer writes.
+    gone: bool,
 }
 
 #[derive(Debug)]
@@ -53,6 +56,12 @@ impl std::fmt::Debug for Capture {
 impl InputOpener for Opener {
     fn open(&mut self, config: &MicConfig, rate: SampleRate) -> tutti_cpal::Result<OpenedInput> {
         let mut capture = self.0.lock();
+        if capture.gone {
+            capture.writer = None;
+            return Err(tutti_cpal::DeviceError::InvalidConfig(
+                "the device is gone".into(),
+            ));
+        }
         let (ring, writer) = InletRing::pair(ChannelLayout::STEREO, Samples::new(1 << 16), rate);
         capture.writer = Some(writer);
         capture.latency = config.latency.clone();
@@ -74,11 +83,11 @@ impl InputOpener<f64> for Opener {
     }
 }
 
-struct Rig {
+struct Rig<N = InletNode> {
     session: LiveSession,
     stream: ManualStream,
     capture: Arc<Mutex<Capture>>,
-    input: Input,
+    input: Input<f32, N>,
     /// Frames pushed so far: the next sample's index, and, in lockstep, the
     /// graph frame it is played at.
     pushed: usize,
@@ -88,22 +97,23 @@ struct Rig {
     signal: Option<fn(usize) -> f32>,
 }
 
-fn rig(config: InputConfig, lead: Samples) -> Rig {
+fn rig<Cfg: InputKind<f32>>(config: Cfg, lead: Samples) -> Rig<Cfg::Node> {
     rig_with(config, lead, |_| None::<InletDecl<&'static str>>)
 }
 
 /// [`rig`] with `extra`, the parts of the one patch that declares the input
 /// beside it: a patch declares a capture once, so what else the session holds
 /// is declared with it.
-fn rig_with<P: IntoPatch<&'static str, Graph>>(
-    config: InputConfig,
+fn rig_with<Cfg: InputKind<f32>, P: IntoPatch<&'static str, Graph>>(
+    config: Cfg,
     lead: Samples,
     extra: impl FnOnce(&mut LiveSession) -> P,
-) -> Rig {
+) -> Rig<Cfg::Node> {
     let capture = Arc::new(Mutex::new(Capture {
         writer: None,
         lead,
         latency: None,
+        gone: false,
     }));
     let (driver, stream) = ManualStreamDriver::new();
     let spec = OutputSpec::new(
@@ -134,7 +144,7 @@ fn rig_with<P: IntoPatch<&'static str, Graph>>(
     }
 }
 
-impl Rig {
+impl<N: 'static> Rig<N> {
     /// Pushes `frames` frames of the ramp (the sample at index `i` is `i`,
     /// the right channel its negative), renders them as one block and
     /// updates. Returns the block the session rendered.
@@ -146,13 +156,10 @@ impl Rig {
             })
             .collect();
         // A removed input's ring has no reader, as for a real capture callback.
-        let _ = self
-            .capture
-            .lock()
-            .writer
-            .as_mut()
-            .expect("opened")
-            .push_interleaved(Interleaved::new(&ramp, ChannelLayout::STEREO).unwrap());
+        if let Some(writer) = self.capture.lock().writer.as_mut() {
+            let _ =
+                writer.push_interleaved(Interleaved::new(&ramp, ChannelLayout::STEREO).unwrap());
+        }
         self.pushed += frames;
         let _ = self.session.update();
         // A callback's timestamp reports the playback delay each block.
@@ -230,7 +237,7 @@ fn read(path: &std::path::Path) -> Vec<[f32; 2]> {
 
 /// Rolls the transport and renders a couple of blocks, so the playhead is
 /// rolling.
-fn roll(rig: &mut Rig) {
+fn roll<N: 'static>(rig: &mut Rig<N>) {
     rig.session.play().expect("queued");
     rig.step(64);
     rig.step(64);
@@ -478,6 +485,30 @@ fn placement_is_the_formula_with_each_term_stated() {
     assert!(latency.is_complete());
     assert_eq!(done.placement().first_frame(), Frame::new(10_000));
     assert_eq!(done.start(), Start::At(Frame::new(10_000 - 727 - 3)));
+}
+
+/// **A following input's lead is the ring's, the target and the resampler's latency.**
+/// An opener lead of 7 frames, a target of 10 ms (480 frames at 48 kHz) and the
+/// resampler's 32 frames put the take's start at F - 519 with no stream reporting.
+#[test]
+fn a_following_inputs_take_is_placed_by_its_nodes_extra_lead() {
+    let dir = tempfile::tempdir().unwrap();
+    let follow = InputFollowConfig::new(InputConfig::default(), Seconds::new(0.01));
+    let mut rig = rig(follow, Samples::new(7));
+    rig.step(256);
+    let take = rig
+        .session
+        .record(
+            Record::new(&rig.input, to_wav(wav(&dir, "f.wav"))).punch(
+                Punch::new(Frame::new(10_000))
+                    .until(Frame::new(10_100))
+                    .unwrap(),
+            ),
+        )
+        .expect("armed");
+    let done = rig.resolve(take).expect("recorded");
+    assert_eq!(done.latency().lead, Samples::new(7 + 480 + 32));
+    assert_eq!(done.start(), Start::At(Frame::new(10_000 - 519)));
 }
 
 /// **A latency the device has not reported is unknown in the take, not zero.**
@@ -1142,6 +1173,39 @@ fn a_take_into_memory_holds_the_frames_and_folds_onto_its_channels() {
     let planes = folded.output();
     assert_eq!(planes.channels(), 1);
     assert_eq!(planes.to_planes(), [vec![0.0f32; 300]]);
+}
+
+/// **A take on an input whose reopen failed holds silence.** After a restart the device
+/// is gone: the input is reported and left silent, its node still reads the old ring,
+/// which no stream fills, so the take's frames are all zero though frames of the ramp
+/// were pushed before.
+#[test]
+fn a_take_on_an_input_whose_reopen_failed_records_silence() {
+    let mut rig = rig(InputConfig::default(), Samples::new(0));
+    rig.step(256);
+    rig.capture.lock().gone = true;
+    let (driver, stream) = ManualStreamDriver::new();
+    let spec = OutputSpec::new(
+        SampleRate::of(RATE),
+        ChannelLayout::STEREO,
+        tutti_buffers::SampleFormat::F32,
+    );
+    rig.session
+        .restart_on(spec, driver, None, None)
+        .expect("restarts");
+    rig.stream = stream;
+    let punch = Punch::new(Frame::new(1_000))
+        .until(Frame::new(1_300))
+        .unwrap();
+    let take = rig
+        .session
+        .record(Record::new(&rig.input, ToMemory::new()).punch(punch))
+        .expect("armed");
+    let recorded = rig.resolve(take).expect("recorded");
+    let planes = recorded.output().to_planes();
+    assert_eq!(planes.len(), 2);
+    assert!(planes.iter().flatten().all(|&x| x == 0.0));
+    assert!(!planes[0].is_empty());
 }
 
 /// **A dither seed an encoding states is used as given.** Two takes of one input over the same

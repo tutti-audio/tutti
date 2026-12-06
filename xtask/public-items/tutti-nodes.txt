@@ -190,6 +190,7 @@ fn hysteresis::HysteresisConfig::oversampling
 fn hysteresis::HysteresisConfig::saturation
 fn inlet_follow::InletFollowConfig::bandwidth
 fn inlet_follow::InletFollowConfig::new
+fn inlet_follow::InletFollowConfig::ring_need
 fn inlet_follow::InletFollowControls::fill
 fn inlet_follow::InletFollowControls::ratio
 fn inlet_follow::InletFollowControls::underruns

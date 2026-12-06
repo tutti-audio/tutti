@@ -3,7 +3,7 @@
 //!
 //! A producer's clock is a count of frames pushed per block, so no test reads a clock.
 
-use tutti_buffers::{ChannelLayout, Interleaved, Wave};
+use tutti_buffers::{ChannelLayout, Interleaved, MaxBlock, Wave};
 use tutti_dsp::{LoopBandwidth, VariableRate, VariableResampler};
 use tutti_graph::{InletRing, TapWriter};
 use tutti_graph_node::{IntoNode, Node};
@@ -144,6 +144,60 @@ fn the_reported_latency_is_the_resamplers() {
     let (ring, _producer) = InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(64), RATE);
     let node = InletFollowNode::from(InletFollowConfig::new(ring, Samples::new(0)));
     assert_eq!(node.shape().latency.samples(), Samples::new(32));
+}
+
+/// The fastest ratio reads 1.05 input frames per output frame: a block of 64 reads 67.2,
+/// so 67 to 69 frames with the head's position, and the fill and the resampler's latency
+/// come on top.
+#[test]
+fn the_ring_a_follow_node_needs_is_the_fill_the_fastest_block_and_the_latency() {
+    let (ring, _producer) = InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(64), RATE);
+    let need = InletFollowConfig::<f32>::ring_need(
+        ring.layout(),
+        Samples::new(100),
+        MaxBlock::of(Samples::new(BLOCK)),
+    )
+    .get();
+    let block = need - 100 - VariableResampler::<f32>::LATENCY.get();
+    assert!((67..=69).contains(&block), "a block reads {block} frames");
+}
+
+/// **The scratch a prepared node allocates holds what `ring_need` says a block reads.**
+/// A ring far above its target drives the ratio to the fastest; once there, a block
+/// the scratch could not hold would be silence with the ring untouched, so the frames
+/// each block pops are the figure `ring_need` reports (a fill that counts the carried
+/// frames moves by that figure within 2), never none.
+#[test]
+fn a_block_at_the_fastest_ratio_fits_the_scratch_the_need_is_sized_for() {
+    const WANT: usize = 100;
+    let mut rig = Rig::new(WANT, LoopBandwidth::MAX);
+    let need = InletFollowConfig::<f32>::ring_need(
+        ChannelLayout::MONO,
+        Samples::new(WANT),
+        MaxBlock::of(Samples::new(BLOCK)),
+    )
+    .get();
+    let reads = need - WANT - VariableResampler::<f32>::LATENCY.get();
+    rig.push(0.0, 3500);
+    rig.rig.block();
+    let mut before = rig.controls.fill().get();
+    let mut popped = Vec::new();
+    for _ in 0..40 {
+        rig.rig.block();
+        let fill = rig.controls.fill().get();
+        // Reached at the start of the block that read at the fastest ratio.
+        if rig.controls.ratio() == VariableRate::MAX {
+            popped.push(before - fill);
+        }
+        before = fill;
+    }
+    assert!(!popped.is_empty(), "the ratio never reached the fastest");
+    for read in popped {
+        assert!(
+            (reads - 2..=reads + 2).contains(&read),
+            "a block popped {read} of {reads} frames"
+        );
+    }
 }
 
 #[test]

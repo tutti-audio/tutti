@@ -12,7 +12,7 @@ use tutti_rt::Mutex;
 use tutti_buffers::ChannelLayout;
 use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec, StreamLatency};
-use tutti_graph::{InletRing, TapAlign, TapOptions, TapWriter};
+use tutti_graph::{InletNode, InletRing, TapAlign, TapOptions, TapWriter};
 use tutti_session::{
     DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, KeyError, LiveSession,
     MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, WireStart,
@@ -496,11 +496,11 @@ fn a_capture_declared_under_two_keys_is_refused_and_changes_nothing() {
         })
     );
     assert!(matches!(
-        session.input(&"a"),
+        session.input::<InletNode>(&"a"),
         Err(KeyError::Undeclared("a"))
     ));
     assert!(matches!(
-        session.input(&"b"),
+        session.input::<InletNode>(&"b"),
         Err(KeyError::Undeclared("b"))
     ));
 }
@@ -569,7 +569,7 @@ fn a_capture_opened_before_a_restart_to_another_rate_is_refused() {
     let refused = session.patch(InputDecl::new("in", capture));
     assert_eq!(refused.map(drop), Err(PatchError::CaptureRate("in")));
     assert!(matches!(
-        session.input(&"in"),
+        session.input::<InletNode>(&"in"),
         Err(KeyError::Undeclared("in"))
     ));
     let fresh = session.open_input(InputConfig::default()).expect("opens");

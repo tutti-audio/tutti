@@ -26,6 +26,8 @@ mod device_input;
 mod device_listing;
 #[cfg(feature = "device")]
 mod f64_device;
+#[cfg(feature = "capture")]
+mod input_follow;
 // A streamed voice re-declared before the block that returns its old node.
 #[cfg(all(feature = "device", feature = "sampler"))]
 mod streamed_readd;

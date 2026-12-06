@@ -49,6 +49,15 @@ fn prepared_node(node: InletNode) -> InletNode {
 }
 
 #[test]
+fn a_ring_reports_the_capacity_it_was_built_with() {
+    for frames in [1, 64, 1000] {
+        let (ring, _writer) =
+            InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(frames), RATE);
+        assert_eq!(ring.capacity(), Samples::new(frames));
+    }
+}
+
+#[test]
 fn a_block_drains_the_ring_then_goes_silent() {
     let (node, _prod) = ring_with(&[[1.0, 2.0], [3.0, 4.0]]);
     let mut node = prepared_node(node);

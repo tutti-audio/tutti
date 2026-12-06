@@ -1,6 +1,6 @@
 //! [`InletFollowNode`]: an inlet that follows its producer's clock.
 
-use tutti_buffers::{Float, Wave};
+use tutti_buffers::{ChannelLayout, Float, MaxBlock, Wave};
 use tutti_dsp::{FillController, LoopBandwidth, VariableRate, VariableResampler};
 use tutti_graph::{InletRing, TapReader};
 use tutti_graph_node::{Cx, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status};
@@ -83,6 +83,21 @@ impl<F: Float> InletFollowConfig<F> {
     pub fn bandwidth(self, bandwidth: LoopBandwidth) -> Self {
         Self { bandwidth, ..self }
     }
+
+    /// The frames a ring of `layout` must hold for a node holding `target` frames and
+    /// prepared for blocks of `max_block`: the fill it holds, the input a block reads at the fastest ratio
+    /// ([`VariableRate::MAX`]) and the resampler's [`LATENCY`](VariableResampler::LATENCY).
+    /// A ring shallower than this cannot hold the fill beside a block's read.
+    #[must_use]
+    pub fn ring_need(layout: ChannelLayout, target: Samples, max_block: MaxBlock) -> Samples {
+        let resampler = VariableResampler::<F>::new(layout);
+        target + block_input(&resampler, max_block) + VariableResampler::<F>::LATENCY
+    }
+}
+
+/// The input frames a block of `max_block` reads at the fastest ratio.
+fn block_input<F: Float>(resampler: &VariableResampler<F>, max_block: MaxBlock) -> Samples {
+    resampler.input_needed(max_block.samples(), VariableRate::MAX)
 }
 
 /// A node that copies a ring of its own into the graph at the rate its producer really
@@ -175,10 +190,7 @@ impl<F: Float> Node<F> for InletFollowNode<F> {
     /// Sizes the input for the longest block at the fastest ratio, with room for the
     /// frame carried and the one the head's position adds.
     fn prepare(&mut self, prepare: &Prepare) {
-        let frames = self
-            .resampler
-            .input_needed(prepare.max_block().samples(), VariableRate::MAX)
-            + Samples::new(2);
+        let frames = block_input(&self.resampler, prepare.max_block()) + Samples::new(2);
         self.scratch = Wave::zero(
             self.resampler.channels(),
             self.rate,

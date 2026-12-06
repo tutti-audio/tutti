@@ -82,6 +82,17 @@ pub enum InletError {
         /// The graph's rate when the inlet was opened.
         graph: tutti_units::SampleRate,
     },
+    /// A following input's ring is shallower than its node needs: the fill it
+    /// holds, a block's read at the fastest ratio and the resampler's latency.
+    /// Nothing is clamped; open the input with a deeper
+    /// [`InputConfig::capacity`](crate::InputConfig::capacity) or a smaller target.
+    #[error("the following input's ring holds {have} frames but its node needs {need}")]
+    RingTooShort {
+        /// The frames the node needs, at the graph's rate.
+        need: tutti_units::Samples,
+        /// The frames the ring holds.
+        have: tutti_units::Samples,
+    },
 }
 
 /// Why [`Session::set_sample_rate`](crate::Session::set_sample_rate) refused.
