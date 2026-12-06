@@ -292,12 +292,7 @@ fn render_with(node: &mut VoiceNode<f32>, frames: usize) -> Vec<f32> {
         tutti_buffers::MaxBlock::of(Samples::new(BLOCK)),
     ));
     let t = rolling();
-    render_blocks(node, frames, BLOCK, |n| {
-        let env = t.env(n, RATE);
-        t.advance(n as i64, RATE);
-        env
-    })
-    .swap_remove(0)
+    render_blocks(node, frames, BLOCK, |n| t.next_block(n, RATE)).swap_remove(0)
 }
 
 /// **A disk voice in a pool's row keeps its loop and direction.** The row's

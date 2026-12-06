@@ -612,9 +612,7 @@ fn a_voice_node_reads_a_wave_at_another_rate_at_any_block_length() {
             ));
             let len = if via_tick { 1 } else { 64 };
             let out = render_blocks(&mut node, 512, len, |n| {
-                let env = transport.env(n, SampleRate::SR_48K);
-                transport.advance(n as i64, SampleRate::SR_48K);
-                env
+                transport.next_block(n, SampleRate::SR_48K)
             })
             .swap_remove(0);
             for (n, &got) in out.iter().enumerate().skip(4) {

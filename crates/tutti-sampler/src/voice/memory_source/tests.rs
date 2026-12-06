@@ -291,9 +291,7 @@ fn a_placed_wave_at_another_rate_steps_by_the_conversion() {
         let mut u = placed_unit(&wave, 1.0);
         u.set_render_rate(SampleRate::SR_48K);
         let out = render_blocks(&mut u, 512, len, |n| {
-            let env = transport.env(n, SampleRate::SR_48K);
-            transport.advance(n as i64, SampleRate::SR_48K);
-            env
+            transport.next_block(n, SampleRate::SR_48K)
         });
         // From frame 4: the first frames' taps clamp at the file's start.
         for (n, &l) in out[0].iter().enumerate().skip(4) {

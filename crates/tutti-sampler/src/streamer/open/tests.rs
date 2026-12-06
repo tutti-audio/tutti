@@ -54,9 +54,7 @@ fn first_block(reader: StreamReader<f32>) -> Vec<Vec<f32>> {
     );
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     render_blocks(&mut voice, 64, 64, |n| {
-        let env = clock.env(n, SampleRate::of(RATE));
-        clock.advance(n as i64, SampleRate::of(RATE));
-        env
+        clock.next_block(n, SampleRate::of(RATE))
     })
 }
 
@@ -140,9 +138,7 @@ fn an_adopted_reader_has_registered_its_control_before_it_is_returned() {
     );
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let _ = render_blocks(&mut voice, 64, 64, |n| {
-        let env = clock.env(n, SampleRate::of(RATE));
-        clock.advance(n as i64, SampleRate::of(RATE));
-        env
+        clock.next_block(n, SampleRate::of(RATE))
     });
     assert_eq!(ring.registered_readers(), 1, "the voice registers none");
 }

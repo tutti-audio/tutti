@@ -259,6 +259,15 @@ impl MockTransport {
             play: tutti_graph::PlayClock::ZERO,
         }
     }
+
+    /// A block of `frames` at `rate` starting where the playhead stands, with the
+    /// playhead then moved past it: the `Env` a host gives each block in turn.
+    pub fn next_block(&self, frames: usize, rate: impl Into<SampleRate>) -> Env {
+        let rate = rate.into();
+        let env = self.env(frames, rate);
+        self.advance(frames as i64, rate);
+        env
+    }
 }
 
 // ---------------------------------------------------------------------------

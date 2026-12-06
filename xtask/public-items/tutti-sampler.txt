@@ -67,6 +67,7 @@ fn testing::MockTransport::advance
 fn testing::MockTransport::beat
 fn testing::MockTransport::env
 fn testing::MockTransport::is_rolling
+fn testing::MockTransport::next_block
 fn testing::MockTransport::rolling
 fn testing::MockTransport::seek
 fn testing::MockTransport::set_beat

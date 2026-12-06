@@ -182,9 +182,7 @@ fn a_decode_fault_is_faulted_and_the_voice_reads_silence() {
     );
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let out = render_blocks(&mut voice, total, 512, |n| {
-        let env = clock.env(n, SampleRate::of(rate));
-        clock.advance(n as i64, SampleRate::of(rate));
-        env
+        clock.next_block(n, SampleRate::of(rate))
     });
     let kept = out[0].iter().rposition(|&s| s != 0.0).map_or(0, |i| i + 1);
     assert!(

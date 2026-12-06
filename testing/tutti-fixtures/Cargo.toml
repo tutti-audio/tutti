@@ -58,7 +58,8 @@ tutti-graph = { path = "../../crates/tutti-graph", optional = true }
 # (`vbap_mix`, `bass_send`). They take `tutti-graph`'s `GraphBuilder` and `NodeKey`,
 # which have one copy; `tutti-nodes` dev-depends on this crate, so its own
 # integration tests link a second copy of `tutti-nodes` through this one, which
-# never meets the first: the fns name no `tutti-nodes` type.
+# never meets the first: the signatures name no `tutti-nodes` type (the bodies build
+# `VbapPannerNode` and `SvfFilterNode`).
 tutti-nodes = { path = "../../crates/tutti-nodes", optional = true }
 # `vbap-mix`: `BedLayout` and `SpeakerGeometryError`, which `vbap_mix` names.
 tutti-dsp = { path = "../../crates/tutti-dsp", default-features = false, optional = true }

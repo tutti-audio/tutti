@@ -26,11 +26,7 @@ fn rolling_voice(samples: &[(f32, f32)]) -> (DiskVoice<f32>, Arc<MockTransport>)
 
 /// `n` frames of `voice` as one block, then the transport moved past them.
 fn run_block(voice: &mut DiskVoice<f32>, t: &MockTransport, n: usize) -> Vec<Vec<f32>> {
-    render_blocks(voice, n, n, |n| {
-        let env = t.env(n, SampleRate::of(SR));
-        t.advance(n as i64, SampleRate::of(SR));
-        env
-    })
+    render_blocks(voice, n, n, |n| t.next_block(n, SampleRate::of(SR)))
 }
 
 /// One block of `n` frames of `voice` under `t`, at `rate`, as its render
