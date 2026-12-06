@@ -159,10 +159,8 @@ impl Session {
     /// Leaves the loaded plugin as a panic in a call into it does.
     #[cfg(test)]
     pub(crate) fn lose_plugin(&mut self) {
-        self.plugin
-            .as_deref_mut()
-            .expect("a plugin is loaded")
-            .poison();
+        let plugin = self.plugin.take().expect("a plugin is loaded");
+        self.plugin = Some(Box::new(crate::test_utils::Lost(plugin)));
     }
 
     /// Whether the loaded plugin is lost (a call into it panicked).

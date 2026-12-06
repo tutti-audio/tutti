@@ -76,10 +76,6 @@ pub(crate) trait Render {
 /// Object-safe, implemented by [`Server<L>`] alone, which the session holds as a trait
 /// object.
 pub(crate) trait ServerPlugin {
-    /// Leaves the plugin as a panic in a call into it does
-    /// (`Lifecycle::guarded` replaces it with `Poisoned`).
-    #[cfg(test)]
-    fn poison(&mut self);
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
     fn origin(&self) -> &PluginRef;
@@ -615,11 +611,6 @@ struct Failure {
 }
 
 impl<L: ServerSide> ServerPlugin for Server<L> {
-    #[cfg(test)]
-    fn poison(&mut self) {
-        self.lifecycle = Lifecycle::Poisoned;
-    }
-
     fn origin(&self) -> &PluginRef {
         &self.origin
     }

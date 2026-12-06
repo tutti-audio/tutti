@@ -173,6 +173,55 @@ pub(crate) mod test_utils {
     use tutti_clap_test_plugin::{ClapProbe, ClapSwitch};
     use tutti_rt::Mutex;
 
+    /// A loaded plugin whose call panicked: every question answers as the
+    /// served plugin does once its lifecycle is poisoned, by delegation to
+    /// the plugin it wraps except that it is lost.
+    pub(crate) struct Lost(pub(crate) Box<dyn crate::served::ServerPlugin>);
+
+    impl crate::served::ServerPlugin for Lost {
+        fn origin(&self) -> &tutti_plugin_types::PluginRef {
+            self.0.origin()
+        }
+        fn descriptor(&self) -> &tutti_plugin_types::PluginDescriptor {
+            self.0.descriptor()
+        }
+        fn loaded(&self) -> &tutti_plugin_types::PluginWiring {
+            self.0.loaded()
+        }
+        fn control_mut(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
+            None
+        }
+        fn writes_mut(&mut self) -> Option<&mut dyn tutti_plugin_types::Writes> {
+            None
+        }
+        fn poll(
+            &mut self,
+            main: tutti_plugin_types::MainThreadMarker,
+        ) -> Vec<tutti_plugin_ipc::News> {
+            self.0.poll(main)
+        }
+        fn is_lost(&self) -> bool {
+            true
+        }
+        fn quiesce(&mut self, main: tutti_plugin_types::MainThreadMarker) -> bool {
+            self.0.quiesce(main)
+        }
+        fn set_sample_rate(
+            &mut self,
+            main: tutti_plugin_types::MainThreadMarker,
+            rate: tutti_plugin_types::SampleRate,
+        ) -> Result<(), tutti_plugin_types::RateRefusal> {
+            self.0.set_sample_rate(main, rate)
+        }
+        fn set_render_mode(
+            &mut self,
+            main: tutti_plugin_types::MainThreadMarker,
+            mode: tutti_plugin_types::RenderMode,
+        ) -> tutti_plugin_ipc::ModeOutcome {
+            self.0.set_render_mode(main, mode)
+        }
+    }
+
     /// The reference CLAP plugin's probe, opened once on its two images and
     /// kept for the process: a switch set before a load must stay resident
     /// for the instance loaded after it.

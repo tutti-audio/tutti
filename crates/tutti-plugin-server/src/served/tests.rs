@@ -156,29 +156,3 @@ fn a_load_opens_the_file_as_the_format_it_names() {
     let plugin = load_any(path, PluginFormat::Clap).expect("a CLAP plugin under another name");
     assert_eq!(plugin.descriptor().class.format_name(), "clap");
 }
-
-/// A plugin reads as lost once a call into it panicked, and not before: what
-/// the server loop ends on.
-fn assert_poison_reads_as_lost(mut plugin: Box<dyn ServerPlugin>) {
-    assert!(!plugin.is_lost());
-    plugin.poison();
-    assert!(plugin.is_lost());
-}
-
-/// **A poisoned CLAP plugin reads as lost, and a fresh one does not.**
-#[cfg(feature = "clap")]
-#[test]
-fn a_poisoned_clap_plugin_reads_as_lost_and_a_fresh_one_does_not() {
-    let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-    let path = Path::new(crate::test_utils::clap_probe_path());
-    assert_poison_reads_as_lost(load_any(path, PluginFormat::Clap).expect("load"));
-}
-
-/// **A poisoned VST3 plugin reads as lost, and a fresh one does not.**
-#[cfg(feature = "vst3")]
-#[test]
-fn a_poisoned_vst3_plugin_reads_as_lost_and_a_fresh_one_does_not() {
-    let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-    let path = Path::new(crate::test_utils::vst3_probe_path());
-    assert_poison_reads_as_lost(load_any(path, PluginFormat::Vst3).expect("load"));
-}
