@@ -1,7 +1,7 @@
 use tutti_buffers::MaxBlock;
 use tutti_rt::CappedVec;
 use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Ump, Voice1};
-use tutti_units::{Losses, Samples};
+use tutti_units::{Losses, Recoveries, Samples};
 
 use crate::event::sorted::{EventOrderError, SortedEvents};
 use crate::event::types::{Event, EventKind};
@@ -201,7 +201,7 @@ fn a_writer_at_capacity_takes_note_offs_to_its_room() {
     w.recovered();
     assert_eq!(
         (dropped.refused(), dropped.recovered()),
-        (Losses::refused(3), 1)
+        (Losses::refused(3), Recoveries::new(1))
     );
     assert_eq!(w.len(), 10);
 }

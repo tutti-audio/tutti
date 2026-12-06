@@ -28,7 +28,7 @@ use tutti_buffers::{Float, Fold, Planes, PlanesMut};
 
 use tutti_graph::RtLogReaders;
 use tutti_graph_node::RenderClock;
-use tutti_units::Samples;
+use tutti_units::{Recoveries, Samples};
 
 /// What a target's channels are, for the fold from the graph's outputs or a
 /// tap's lanes: its width, and the speakers they feed when it has them.
@@ -99,7 +99,7 @@ pub(crate) struct GraphSource<'a, F: Float> {
     /// ([`RenderGraph`]'s settled figures: where the last render ended, or
     /// where the pair was wrapped); kept apart, because a recovery in the
     /// render may be of a refusal before it.
-    before: (u64, u64),
+    before: (u64, Recoveries),
     /// Where the executor's log records go between blocks.
     rt_log: Option<(RtLogReaders, Arc<dyn RtLogSink>)>,
 }
@@ -128,7 +128,7 @@ impl<'a, F: Float> GraphSource<'a, F> {
         sample_rate: tutti_units::SampleRate,
         clock: &'a dyn RenderClock,
         placed_from: Option<ChannelTopology>,
-        before: (u64, u64),
+        before: (u64, Recoveries),
         rt_log: Option<(RtLogReaders, Arc<dyn RtLogSink>)>,
     ) -> crate::Result<Self> {
         let prepared = executor.prepare().sample_rate();
@@ -194,7 +194,7 @@ impl<'a, F: Float> GraphSource<'a, F> {
 
 impl<F: Float> GraphSource<'_, F> {
     /// The executor's `(dropped, recovered)` event counts now.
-    fn counts(&self) -> (u64, u64) {
+    fn counts(&self) -> (u64, Recoveries) {
         (
             self.executor.dropped_event_count(),
             self.executor.recovered_event_count(),
@@ -372,10 +372,15 @@ pub(crate) fn with_source<F: Float, T>(
 /// reading, so the refusals still owed then (`dropped - recovered`) are
 /// settled first: only recoveries past them took back a refusal made in the
 /// span.
-pub(crate) fn lost_over(before: (u64, u64), after: (u64, u64)) -> u64 {
-    let owed = before.0.saturating_sub(before.1);
+pub(crate) fn lost_over(before: (u64, Recoveries), after: (u64, Recoveries)) -> u64 {
+    // Counts leave their units here: the span's figures are differences of
+    // running totals, which have no operator.
+    let (before_recovered, after_recovered) = (before.1.get(), after.1.get());
+    let owed = before.0.saturating_sub(before_recovered);
     let dropped = after.0.saturating_sub(before.0);
-    let recovered = after.1.saturating_sub(before.1).saturating_sub(owed);
+    let recovered = after_recovered
+        .saturating_sub(before_recovered)
+        .saturating_sub(owed);
     dropped.saturating_sub(recovered)
 }
 

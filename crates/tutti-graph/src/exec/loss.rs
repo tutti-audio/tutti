@@ -30,14 +30,16 @@ use crate::compile::ids::{EventDelayId, EventFeedbackId, PlanUnitId};
 
 use tutti_graph_node::NodeKey;
 use tutti_rt::{CappedVec, CounterWriter, RingWriter};
-use tutti_units::Losses;
+use tutti_units::{Losses, Recoveries};
 
 use crate::compile::plan::Plan;
 use crate::model::spec::EventOutputPort;
 
-/// `count` as the `u32` a log entry holds.
-fn clamp(count: u64) -> u32 {
-    u32::try_from(count).unwrap_or(u32::MAX)
+/// `refused` less `recovered`: the events that never arrived. The one place a
+/// recovery count is subtracted, saturating at zero (a recovery may be of a
+/// refusal an earlier block counted).
+fn net(refused: u64, recovered: Recoveries) -> u64 {
+    refused.saturating_sub(recovered.get())
 }
 
 /// Entries one block's log holds (and, per worker, one parallel block's).
@@ -58,10 +60,10 @@ pub struct EventLoss {
     /// Its event output port.
     pub port: Option<u16>,
     /// How many events were refused or skipped, in that block.
-    pub count: u32,
+    pub count: Losses,
     /// How many refusals a node says it then recovered in that block
     /// (a note-off it sent again): refused earlier, delivered in this block.
-    pub recovered: u32,
+    pub recovered: Recoveries,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,8 +77,8 @@ enum Owner {
 struct Entry {
     owner: Owner,
     port: Option<u16>,
-    count: u32,
-    recovered: u32,
+    count: Losses,
+    recovered: Recoveries,
 }
 
 /// The running totals and this block's log. One per executor, one per
@@ -84,7 +86,7 @@ struct Entry {
 #[derive(Debug)]
 pub(crate) struct Dropped {
     total: u64,
-    recovered: u64,
+    recovered: Recoveries,
     /// This block's refusals the log could not name.
     unreported: u64,
     log: CappedVec<Entry>,
@@ -95,7 +97,7 @@ impl Dropped {
     pub(crate) fn new() -> Self {
         Self {
             total: 0,
-            recovered: 0,
+            recovered: Recoveries::ZERO,
             unreported: 0,
             log: CappedVec::with_capacity(LOG_CAPACITY),
         }
@@ -105,19 +107,19 @@ impl Dropped {
         self.total
     }
 
-    pub(crate) fn recovered(&self) -> u64 {
+    pub(crate) fn recovered(&self) -> Recoveries {
         self.recovered
     }
 
     /// Refusals less recoveries.
     pub(crate) fn lost(&self) -> u64 {
-        self.total.saturating_sub(self.recovered)
+        net(self.total, self.recovered)
     }
 
     /// Forget the totals and the log (a worker's, before a block).
     pub(crate) fn reset(&mut self) {
         self.total = 0;
-        self.recovered = 0;
+        self.recovered = Recoveries::ZERO;
         self.unreported = 0;
         self.log.clear();
     }
@@ -145,29 +147,35 @@ impl Dropped {
     /// node took in and did not deliver (`Io::count_lost`), or events cut from
     /// its declared input bound before it ran.
     pub(crate) fn at_node(&mut self, unit: PlanUnitId, lost: Losses) {
-        self.note(Owner::Unit(unit), None, clamp(lost.dropped()), 0);
+        self.note(Owner::Unit(unit), None, lost, Recoveries::ZERO);
     }
 
     /// `count` events lost at output port `port` of the plan's unit `unit`.
-    pub(crate) fn at_port(&mut self, unit: PlanUnitId, port: u16, refused: Losses, recovered: u32) {
-        self.note(
-            Owner::Unit(unit),
-            Some(port),
-            clamp(refused.dropped()),
-            recovered,
-        );
+    pub(crate) fn at_port(
+        &mut self,
+        unit: PlanUnitId,
+        port: u16,
+        refused: Losses,
+        recovered: Recoveries,
+    ) {
+        self.note(Owner::Unit(unit), Some(port), refused, recovered);
     }
 
     /// `count` events lost downstream of `from`, in a FIFO it feeds.
-    pub(crate) fn charge_source(&mut self, from: EventOutputPort, count: u32) {
-        self.note(Owner::Key(from.node), Some(from.port), count, 0);
+    pub(crate) fn charge_source(&mut self, from: EventOutputPort, count: u64) {
+        self.note(
+            Owner::Key(from.node),
+            Some(from.port),
+            Losses::refused(count),
+            Recoveries::ZERO,
+        );
     }
 
     /// `count` events lost in the FIFO of the plan's delay `delay`, charged
     /// to the output port that feeds it.
     pub(crate) fn charge_delay(&mut self, plan: &Plan, delay: EventDelayId, count: u64) {
         match plan.program.event_delays[delay].key.origin() {
-            crate::EventTapPort::Out(from) => self.charge_source(from, clamp(count)),
+            crate::EventTapPort::Out(from) => self.charge_source(from, count),
             // A tap of an input merges several sources, so its loss is nobody's.
             crate::EventTapPort::In(_) => self.count(count),
         }
@@ -176,13 +184,15 @@ impl Dropped {
     /// As [`charge_delay`](Self::charge_delay), for the plan's event feedback
     /// `feedback`.
     pub(crate) fn charge_feedback(&mut self, plan: &Plan, feedback: EventFeedbackId, count: u64) {
-        self.charge_source(plan.program.event_feedback[feedback].key.from, clamp(count));
+        self.charge_source(plan.program.event_feedback[feedback].key.from, count);
     }
 
-    fn note(&mut self, owner: Owner, port: Option<u16>, count: u32, recovered: u32) {
-        self.total += u64::from(count);
-        self.recovered += u64::from(recovered);
-        if count == 0 && recovered == 0 {
+    fn note(&mut self, owner: Owner, port: Option<u16>, count: Losses, recovered: Recoveries) {
+        // What never arrived at the place, whichever count the caller kept it in.
+        let count = Losses::refused(count.dropped());
+        self.total += count.dropped();
+        self.recovered += recovered;
+        if count == Losses::NONE && recovered == Recoveries::ZERO {
             return;
         }
         let entry = Entry {
@@ -192,7 +202,7 @@ impl Dropped {
             recovered,
         };
         if !self.log.push(entry) {
-            self.unreported += u64::from(count.saturating_sub(recovered));
+            self.unreported += net(count.dropped(), recovered);
         }
     }
 
@@ -203,7 +213,7 @@ impl Dropped {
         self.unreported += other.unreported;
         for e in other.log.drain(..) {
             if !self.log.push(e) {
-                self.unreported += u64::from(e.count.saturating_sub(e.recovered));
+                self.unreported += net(e.count.dropped(), e.recovered);
             }
         }
         other.reset();
@@ -223,7 +233,7 @@ impl Dropped {
                 Owner::Unit(u) => match plan.units.get(u) {
                     Some(unit) => unit.key,
                     None => {
-                        self.unreported += u64::from(e.count.saturating_sub(e.recovered));
+                        self.unreported += net(e.count.dropped(), e.recovered);
                         continue;
                     }
                 },
@@ -236,7 +246,7 @@ impl Dropped {
                 recovered: e.recovered,
             };
             if tx.push(entry).is_err() {
-                self.unreported += u64::from(e.count.saturating_sub(e.recovered));
+                self.unreported += net(e.count.dropped(), e.recovered);
             }
         }
         if self.unreported != 0 {
@@ -269,10 +279,10 @@ mod tests {
     fn what_no_entry_names_is_unreported() {
         let mut d = Dropped::new();
         for u in 0..LOG_CAPACITY as u32 {
-            d.at_port(unit(u), 0, refused(1), 0);
+            d.at_port(unit(u), 0, refused(1), Recoveries::ZERO);
         }
         assert_eq!(d.unreported, 0);
-        d.at_port(unit(99), 0, refused(2), 0);
+        d.at_port(unit(99), 0, refused(2), Recoveries::ZERO);
         d.count(5);
         assert_eq!(d.unreported, 7);
         assert_eq!(d.total(), LOG_CAPACITY as u64 + 7);
@@ -282,8 +292,8 @@ mod tests {
     #[test]
     fn a_recovered_refusal_is_not_lost() {
         let mut d = Dropped::new();
-        d.at_port(unit(0), 0, refused(3), 0);
-        d.at_port(unit(0), 0, refused(0), 2);
+        d.at_port(unit(0), 0, refused(3), Recoveries::ZERO);
+        d.at_port(unit(0), 0, refused(0), Recoveries::new(2));
         assert_eq!((d.total(), d.lost()), (3, 1));
     }
 
@@ -291,7 +301,7 @@ mod tests {
     #[test]
     fn a_workers_block_joins_the_blocks() {
         let (mut a, mut b) = (Dropped::new(), Dropped::new());
-        b.at_port(unit(1), 0, refused(4), 1);
+        b.at_port(unit(1), 0, refused(4), Recoveries::new(1));
         b.count(2);
         a.absorb(&mut b);
         assert_eq!((a.total(), a.lost(), a.unreported), (6, 5, 2));
@@ -306,14 +316,14 @@ mod tests {
     fn unreported_is_net_of_recoveries() {
         let mut d = Dropped::new();
         for u in 0..LOG_CAPACITY as u32 {
-            d.at_port(unit(u), 0, refused(1), 0);
+            d.at_port(unit(u), 0, refused(1), Recoveries::ZERO);
         }
-        d.at_port(unit(99), 0, refused(3), 3);
+        d.at_port(unit(99), 0, refused(3), Recoveries::new(3));
         assert_eq!(d.unreported, 0);
-        d.at_port(unit(99), 0, refused(3), 1);
+        d.at_port(unit(99), 0, refused(3), Recoveries::new(1));
         assert_eq!(d.unreported, 2);
         let mut w = Dropped::new();
-        w.at_port(unit(1), 0, refused(4), 4);
+        w.at_port(unit(1), 0, refused(4), Recoveries::new(4));
         d.absorb(&mut w);
         assert_eq!(d.unreported, 2);
     }

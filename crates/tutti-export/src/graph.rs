@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 use tutti_buffers::Float;
-use tutti_units::SampleRate;
+use tutti_units::{Recoveries, SampleRate};
 
 use tutti_buffers::{ChannelTopology, MaxBlock};
 use tutti_graph::{Editor, Executor, GraphTail, Pool, RtLogReaders};
@@ -183,7 +183,7 @@ pub struct RenderGraph<F: Float = f32> {
     /// render ended, or where the pair was wrapped: the next render counts its
     /// losses from here, so a drop between the two (installing a commit) is
     /// the next render's, and a drop in an earlier render is not.
-    settled: (u64, u64),
+    settled: (u64, Recoveries),
     /// The executor's log rings and where their records go, when the setup
     /// named a sink.
     rt_log: Option<(RtLogReaders, Arc<dyn RtLogSink>)>,
@@ -242,12 +242,12 @@ impl<F: Float> RenderGraph<F> {
     }
 
     /// Where the next render counts its event losses from.
-    pub(crate) fn settled(&self) -> (u64, u64) {
+    pub(crate) fn settled(&self) -> (u64, Recoveries) {
         self.settled
     }
 
     /// The executor's counts at the end of a render: the next one starts here.
-    pub(crate) fn settle(&mut self, counts: (u64, u64)) {
+    pub(crate) fn settle(&mut self, counts: (u64, Recoveries)) {
         self.settled = counts;
     }
 

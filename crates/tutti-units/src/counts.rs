@@ -1,4 +1,5 @@
-//! The count units: [`Blocks`], [`Calls`], [`Chunks`], [`Resyncs`] and [`UndoSteps`].
+//! The count units: [`Blocks`], [`Calls`], [`Chunks`], [`Recoveries`], [`Resyncs`] and
+//! [`UndoSteps`].
 //!
 //! One count unit per thing counted, so none can be added to a count of frames
 //! ([`Samples`](crate::Samples)) or of any other thing. Like `Samples` each is
@@ -46,6 +47,13 @@ unit! {
 }
 
 unit! {
+    /// A count of refused events a node later wrote (a note-off sent again).
+    /// Subtracted from the refusals to give what never arrived, so it is no
+    /// [`Losses`](crate::Losses): a loss count would add it to them.
+    pub struct Recoveries(u64): Display, Counted, Saturating;
+}
+
+unit! {
     /// A count of re-anchors: how many times a MIDI input's clock map was set
     /// again on a reading instead of following it (a reading too far off the
     /// prediction, or one the map refused and was rebuilt on).
@@ -79,6 +87,12 @@ mod tests {
         assert_eq!(Calls::ZERO.get(), 0);
         assert!(Chunks::new(1) < Chunks::new(2));
         assert_eq!(Resyncs::new(3).to_string(), "3");
+        assert_eq!(Recoveries::new(5).get(), 5);
+        assert_eq!(Recoveries::ZERO, Recoveries::new(0));
+        assert_eq!(
+            Recoveries::new(u64::MAX) + Recoveries::new(1),
+            Recoveries::new(u64::MAX)
+        );
         assert_eq!(UndoSteps::new(2) + UndoSteps::new(1), UndoSteps::new(3));
         assert_eq!(
             UndoSteps::new(u64::MAX) + UndoSteps::new(1),

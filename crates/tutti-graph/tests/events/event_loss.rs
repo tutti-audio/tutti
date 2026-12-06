@@ -17,7 +17,7 @@ use tutti_graph_node::{
     note_off_room,
 };
 use tutti_ump::{MidiChannel, U7, Ump};
-use tutti_units::{SampleRate, Samples};
+use tutti_units::{Losses, Recoveries, SampleRate, Samples};
 
 const BLOCK: usize = 64;
 
@@ -165,8 +165,8 @@ fn a_full_port_takes_note_offs_before_note_ons() {
         vec![EventLoss {
             node: NodeKey(1),
             port: Some(0),
-            count: 14,
-            recovered: 0
+            count: Losses::refused(14),
+            recovered: Recoveries::ZERO
         }]
     );
 }
@@ -196,8 +196,8 @@ fn a_loss_is_charged_to_its_port() {
     let each = EventLoss {
         node: NodeKey(1),
         port: Some(1),
-        count: 5,
-        recovered: 0,
+        count: Losses::refused(5),
+        recovered: Recoveries::ZERO,
     };
     assert_eq!(losses, vec![each, each]);
     assert_eq!(exec.dropped_event_count(), 10);
@@ -367,8 +367,8 @@ fn a_declared_input_bound_keeps_the_earliest_and_counts_the_rest() {
         let each = EventLoss {
             node: NodeKey(100),
             port: None,
-            count: 3,
-            recovered: 0,
+            count: Losses::refused(3),
+            recovered: Recoveries::ZERO,
         };
         assert_eq!(losses, vec![each, each], "{workers}");
         assert_eq!(rig.ed.take_unreported_event_losses(), 0, "{workers}");

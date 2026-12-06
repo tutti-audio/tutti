@@ -6,7 +6,7 @@ use std::cell::Cell;
 use tutti_buffers::Float;
 
 use tutti_buffers::MaxBlock;
-use tutti_units::{Losses, Samples, Tail};
+use tutti_units::{Losses, Recoveries, Samples, Tail};
 
 use super::state::{Inject, Unit};
 use crate::compile::ids::{Generation, PlanUnitId};
@@ -1001,7 +1001,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
         }
         for (port, d) in drops.iter().take(e_out).enumerate() {
             let (refused, recovered) = (d.refused(), d.recovered());
-            if refused != Losses::NONE || recovered != 0 {
+            if refused != Losses::NONE || recovered != Recoveries::ZERO {
                 dropped.at_port(self.unit, port as u16, refused, recovered);
             }
         }

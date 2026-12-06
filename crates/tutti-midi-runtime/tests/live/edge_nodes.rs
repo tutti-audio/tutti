@@ -671,7 +671,7 @@ fn a_retiring_out_node_ends_every_held_note_across_blocks_and_is_idle_after() {
     // A refused off is deferred, so each refusal is given back and nothing is
     // lost: the counts match, not merely lost = dropped - recovered saturating at 0.
     assert_eq!(
-        rig.exec.dropped_event_count(),
+        tutti_units::Recoveries::new(rig.exec.dropped_event_count()),
         rig.exec.recovered_event_count(),
         "every refusal was given back, and no more"
     );

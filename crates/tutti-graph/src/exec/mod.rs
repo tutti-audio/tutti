@@ -203,7 +203,7 @@ use tutti_buffers::Float;
 
 use tutti_rt::{CappedVec, CounterWriter, GaugeWriter, RingReader, RingWriter};
 use tutti_units::PlayReading;
-use tutti_units::{Blocks, Frame, Samples, Tail};
+use tutti_units::{Blocks, Frame, Recoveries, Samples, Tail};
 
 use crate::compile::plan::{Plan, UnitIdx};
 use crate::compile::tail::{GraphTail, Owed, TailGraph, graph_tail_of};
@@ -765,7 +765,7 @@ impl<F: Float> Executor<F> {
     /// [`lost_event_count`](Self::lost_event_count) is made of. Over a span,
     /// the loss is the change in one less the change in the other, since a
     /// recovery in the span may be of a refusal before it.
-    pub fn recovered_event_count(&self) -> u64 {
+    pub fn recovered_event_count(&self) -> Recoveries {
         self.dropped.recovered()
     }
 

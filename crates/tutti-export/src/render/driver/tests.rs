@@ -8,7 +8,7 @@ use tutti_graph::{GraphBuilder, testing::declare_outputs};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{FrozenClock, OfflineTimeline, OfflineTimelineConfig};
 use tutti_ump::Ump;
-use tutti_units::{Beat, Bpm, SampleRate};
+use tutti_units::{Beat, Bpm, Recoveries, SampleRate};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 
@@ -266,12 +266,12 @@ fn the_clock_advances_exactly_once_per_frame_and_never_ahead() {
 /// old subtraction of `lost_event_count`s read 0.
 #[test]
 fn a_recovery_of_an_older_refusal_does_not_mask_a_new_loss() {
-    assert_eq!(lost_over((1, 0), (2, 1)), 1);
+    assert_eq!(lost_over((1, Recoveries::new(0)), (2, Recoveries::new(1))), 1);
     // The new refusal recovered too: nothing lost.
-    assert_eq!(lost_over((1, 0), (2, 2)), 0);
+    assert_eq!(lost_over((1, Recoveries::new(0)), (2, Recoveries::new(2))), 0);
     // Nothing owed: a recovery in the span is of a refusal in it.
-    assert_eq!(lost_over((4, 4), (6, 5)), 1);
-    assert_eq!(lost_over((0, 0), (3, 0)), 3);
+    assert_eq!(lost_over((4, Recoveries::new(4)), (6, Recoveries::new(5))), 1);
+    assert_eq!(lost_over((0, Recoveries::new(0)), (3, Recoveries::new(0))), 3);
 }
 
 mod loss {
