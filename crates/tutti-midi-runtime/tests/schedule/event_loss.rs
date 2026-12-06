@@ -16,7 +16,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_ump::{MidiChannel, Ump};
-use tutti_units::{Bpm, SampleRate, Samples};
+use tutti_units::{Bpm, Losses, SampleRate, Samples};
 
 /// `(note-ons, note-offs)` the sink received, and the keys it ends holding.
 #[derive(Default)]
@@ -212,8 +212,8 @@ fn a_loss_is_counted_exactly_and_leaves_no_orphan() {
     assert_eq!((t.ons, t.offs), (256, 256));
     assert!(t.held.is_empty());
     assert_eq!(r.exec.dropped_event_count(), 88);
-    let sum: u32 = losses.iter().map(|l| l.count).sum();
-    assert_eq!(sum, 88);
+    let sum: Losses = losses.iter().map(|l| l.count).sum();
+    assert_eq!(sum, Losses::refused(88));
     assert!(
         losses
             .iter()

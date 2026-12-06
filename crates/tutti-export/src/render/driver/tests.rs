@@ -266,12 +266,24 @@ fn the_clock_advances_exactly_once_per_frame_and_never_ahead() {
 /// old subtraction of `lost_event_count`s read 0.
 #[test]
 fn a_recovery_of_an_older_refusal_does_not_mask_a_new_loss() {
-    assert_eq!(lost_over((1, Recoveries::new(0)), (2, Recoveries::new(1))), 1);
+    assert_eq!(
+        lost_over((1, Recoveries::new(0)), (2, Recoveries::new(1))),
+        1
+    );
     // The new refusal recovered too: nothing lost.
-    assert_eq!(lost_over((1, Recoveries::new(0)), (2, Recoveries::new(2))), 0);
+    assert_eq!(
+        lost_over((1, Recoveries::new(0)), (2, Recoveries::new(2))),
+        0
+    );
     // Nothing owed: a recovery in the span is of a refusal in it.
-    assert_eq!(lost_over((4, Recoveries::new(4)), (6, Recoveries::new(5))), 1);
-    assert_eq!(lost_over((0, Recoveries::new(0)), (3, Recoveries::new(0))), 3);
+    assert_eq!(
+        lost_over((4, Recoveries::new(4)), (6, Recoveries::new(5))),
+        1
+    );
+    assert_eq!(
+        lost_over((0, Recoveries::new(0)), (3, Recoveries::new(0))),
+        3
+    );
 }
 
 mod loss {
@@ -358,7 +370,7 @@ mod loss {
         assert_eq!(lost_in_one_block(&mut graph), 6);
         // As if the 6 were dropped after the graph settled, not in the render
         // that reported them.
-        graph.settle((0, 0));
+        graph.settle((0, Recoveries::ZERO));
         assert_eq!(lost_in_one_block(&mut graph), 12);
         assert_eq!(lost_in_one_block(&mut graph), 6, "settled by the last");
     }

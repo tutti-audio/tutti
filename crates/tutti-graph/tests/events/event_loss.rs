@@ -236,7 +236,7 @@ fn the_parallel_losses_are_the_one_participant_ones() {
     let (serial, ..) =
         common::agree_across_workers(common::WORKERS, render, |(losses, total, seen)| {
             let mut sorted = losses.clone();
-            sorted.sort_by_key(|l| (l.node, l.port, l.count));
+            sorted.sort_by_key(|l| (l.node, l.port, l.count.dropped()));
             (sorted, *total, seen.clone())
         });
     assert!(!serial.is_empty());

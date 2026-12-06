@@ -16,7 +16,7 @@ use tutti_rt::Mutex;
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;
 use tutti_ump::{MidiChannel, U7};
-use tutti_units::{Bpm, Frame, SampleRate, Samples};
+use tutti_units::{Bpm, Frame, Losses, SampleRate, Samples};
 
 use super::instance::Instance;
 use super::rebind::{Rebinder, Settlement};
@@ -368,14 +368,14 @@ fn a_muted_node_counts_the_midi_it_is_given_as_lost() {
         rig.note();
     }
     rig.block();
-    let lost: u32 = rig
+    let lost: Losses = rig
         .renderer
         .editor_mut()
         .take_event_losses()
         .filter(|l| l.node == key)
         .map(|l| l.count)
         .sum();
-    assert_eq!(lost, 3);
+    assert_eq!(lost, Losses::refused(3));
 }
 
 /// **A host parameter write wakes a node the executor parked.** The fake sleeps,

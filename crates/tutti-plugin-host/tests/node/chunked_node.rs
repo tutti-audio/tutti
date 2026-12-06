@@ -1301,12 +1301,12 @@ fn a_chunked_processors_lost_midi_reaches_the_graphs_event_losses() {
     exec.process(100, &TransportPosition::default(), &[], &mut []);
     // One chunk completed in the block (64 of its 100 frames).
     assert_eq!(rig.frames(), [64, 36]);
-    let lost: u32 = editor
+    let lost: Losses = editor
         .take_event_losses()
         .filter(|l| l.node == key)
         .map(|l| l.count)
         .sum();
-    assert_eq!(lost, 3);
+    assert_eq!(lost, Losses::refused(3));
 }
 
 /// **A stop and a seek that land exactly on a block boundary inside a chunk are

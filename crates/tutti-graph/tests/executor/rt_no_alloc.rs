@@ -769,7 +769,7 @@ fn losses_past_the_log_and_the_ring_are_allocation_free_on(workers: usize) {
     }
     let total = exec.dropped_event_count();
     assert_eq!(total, 101 * 80 * 2);
-    let named: u64 = ed.take_event_losses().map(|l| u64::from(l.count)).sum();
+    let named: u64 = ed.take_event_losses().map(|l| l.count.dropped()).sum();
     let unreported = ed.take_unreported_event_losses();
     assert!(unreported > 0, "the log and the ring were full");
     assert_eq!(named + unreported, total, "nothing is lost silently");

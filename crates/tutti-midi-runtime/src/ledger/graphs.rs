@@ -614,7 +614,10 @@ fn a_full_table_withholds_what_it_cannot_keep() {
     run(&mut exec, 0, 1_700, 64); // past frame 108,800
     assert_eq!(exec.dropped_event_count(), 52);
     let losses: Vec<_> = ed.take_event_losses().collect();
-    assert_eq!(losses.iter().map(|l| l.count).sum::<u32>(), 52);
+    assert_eq!(
+        losses.iter().map(|l| l.count).sum::<tutti_units::Losses>(),
+        tutti_units::Losses::refused(52)
+    );
     assert!(
         losses
             .iter()

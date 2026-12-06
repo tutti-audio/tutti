@@ -22,7 +22,7 @@ use tutti_music::LoopRange;
 use tutti_ump::Ump;
 use tutti_ump::{Address, ControlValue, NoteNumber, RegisteredPerNoteController, parse_exact};
 use tutti_ump::{CCNumber, Message, MidiChannel, MidiGroup, Rpn, U7, Voice2};
-use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
+use tutti_units::{Beat, BeatDuration, Bpm, Losses, SampleRate, Samples};
 
 const RATE: f64 = 48_000.0;
 
@@ -1178,8 +1178,8 @@ fn a_chase_larger_than_the_port_is_cut_short_and_counted() {
         ),
         "channel 0's first"
     );
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 480 - 256);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(480 - 256));
 }
 
 /// **Setting the events the clip already holds cuts nothing.** Note 60 is
@@ -1421,8 +1421,8 @@ fn a_header_larger_than_the_port_is_cut_short_and_counted() {
         got.iter().map(|&(_, u)| u).collect::<Vec<_>>(),
         header[..256]
     );
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 300 - 256);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(300 - 256));
 }
 
 /// **A header is not part of the clip**: its messages are no events, notes or
@@ -1468,8 +1468,8 @@ fn a_header_sysex_that_does_not_fit_is_dropped_whole_and_ends_the_header() {
     exec.process(64, &rolling(0), &[], &mut []);
     let got: Vec<Ump> = heard(&seen).iter().map(|&(_, u)| u).collect();
     assert_eq!(got, header[..254]);
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 4);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(4));
 }
 
 /// **A header's System Exclusive that fits is sent whole**, and a run with no
@@ -1488,8 +1488,8 @@ fn a_header_sysex_run_without_an_end_is_one_message() {
     let (mut ed, mut exec, _c, seen) = rig_headed(headed([], &header), 64);
     exec.process(64, &rolling(0), &[], &mut []);
     assert_eq!(heard(&seen).len(), 255);
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 2);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(2));
 }
 
 /// **A clip's System Exclusive goes out whole or not at all**: 254
@@ -1516,8 +1516,8 @@ fn a_clip_sysex_that_does_not_fit_is_dropped_whole() {
         .map(|e| e.event())
         .collect();
     assert_eq!(got, want);
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 3);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(3));
 }
 
 /// **A clip's System Exclusive run is one event, sent whole at its Start**:
