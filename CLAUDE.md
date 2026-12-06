@@ -324,7 +324,7 @@ touched.
   one word is an `AtomicCell`; an atomic float is `atomic_float::AtomicF32`/`AtomicF64`.
 - A value the audio thread reads whole is a `tutti_rt::AtomicCell<T>` over an `AtomicWord`
   (`#[derive(AtomicWord)]`); a node declares it in `declare_params!`'s `settings` block.
-- An id type is written with `tutti_rt::id!` and minted from a `tutti_rt::Mint`, never a
+- An id type is written with `#[derive(tutti_rt::Id)]` and minted from a `tutti_rt::Mint`, never a
   bare atomic counter.
 - A parameter's id is a `tutti_units::ParamId`; a channel's index is a
   `tutti_buffers::ChannelIndex`; a meter's attack and release are a `tutti_units::Ballistics`.

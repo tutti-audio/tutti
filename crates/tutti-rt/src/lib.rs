@@ -49,7 +49,8 @@
 //!   handle ([`Param`], addressed without its unit as a [`ParamCell`]); an
 //!   [`AtomicCell`] holds a unit inline.
 //! - [`Mint`] and [`id!`] — a lock-free counter of unique non-zero numbers from 1,
-//!   and the macro that writes an id type minted from one.
+//!   and the macro that writes an id type minted from one (going away: the `Id`
+//!   derive replaces it).
 //! - [`SplitMix64`] — the pseudo-random generator: a seeded stream of
 //!   words, and the stateless mix of a counter.
 //!
@@ -276,7 +277,7 @@ pub use spin::BlockWaits;
 pub use split::{ClaimConflict, ClaimTable, Claimed, ClaimedRun, Held, RwView, SplitMut, SplitRw};
 pub use splitmix::SplitMix64;
 pub use task_graph::{Participant, TaskGraph};
-pub use tutti_derive::AtomicWord;
+pub use tutti_derive::{AtomicWord, Id};
 pub use vec::RtVec;
 
 // A value a seq cell or slot carries is `bytemuck::Pod`, `NoUninit` or `AnyBitPattern`.

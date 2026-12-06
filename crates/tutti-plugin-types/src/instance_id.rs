@@ -2,16 +2,15 @@
 
 use tutti_rt::Mint;
 
-tutti_rt::id! {
-    /// Which plugin instance a handle reaches: one created plugin, numbered
-    /// once and unique within the process for its lifetime. A handle and its
-    /// clones share it; a crash recovery, a reload or a replace loads the
-    /// plugin again and gets a new instance, so ids from before differ from
-    /// ids after.
-    ///
-    /// It keeps nothing of the plugin alive, so any thread may hold and copy it.
-    pub struct InstanceId;
-}
+/// Which plugin instance a handle reaches: one created plugin, numbered
+/// once and unique within the process for its lifetime. A handle and its
+/// clones share it; a crash recovery, a reload or a replace loads the
+/// plugin again and gets a new instance, so ids from before differ from
+/// ids after.
+///
+/// It keeps nothing of the plugin alive, so any thread may hold and copy it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub struct InstanceId(std::num::NonZeroU64);
 
 impl InstanceId {
     /// The id of a plugin instance being created: no other call returns it again.
