@@ -14,7 +14,7 @@
 //!
 //! This is a fixed list of the functionality the engine supports, not a
 //! superset of what the formats emit. The capability kinds (required,
-//! negotiated, best-effort, reaction) and the per-format capability table are
+//! negotiated, reaction) and the per-format capability table are
 //! in the `tutti-plugin` crate documentation, under *Capability model*.
 
 use bitflags::bitflags;
@@ -407,8 +407,9 @@ mod tests {
         assert!(!probed::AU.contains(Features::AUTOMATION_STATE));
     }
 
-    /// The AU loader probes MIDI input, the editor, transport and the two preset
-    /// bits; the remaining ones read as "nobody asked" rather than as refusals.
+    /// The AU loader probes MIDI input, the editor, the two preset
+    /// bits and the render mode; the remaining ones read as "nobody asked" rather
+    /// than as refusals.
     /// This is the gap the mask exists to expose.
     #[test]
     fn the_au_loader_leaves_the_unimplemented_capabilities_unasked() {

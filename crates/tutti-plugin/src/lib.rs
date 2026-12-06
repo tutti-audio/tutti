@@ -170,7 +170,7 @@
 //!
 //! ### Functionality the host supports
 //!
-//! Every host-side capability is one of four kinds:
+//! Every host-side capability is one of three kinds:
 //!
 //! - **Required** — the plugin must satisfy it or the load is refused. Plain trait
 //!   methods, no flag: **audio (f32)**, **parameter get/set + enumerate**, **state
@@ -248,8 +248,8 @@
 //! this loader never asked, or the format has no query. `PluginWiring::probed` is the
 //! mask that separates the first from the other two, and `PluginWiring::capability()`
 //! reads the pair — `Some(false)` for a refusal, `None` for silence. The per-block
-//! send-gate deliberately keeps reading `features` directly: it has no way to act on
-//! "unknown" and must stay one mask-and-compare.
+//! send-gate reads `PluginWiring::gates` (`HostGates`), not `features`: it has no way
+//! to act on "unknown" and stays a plain field test.
 //!
 //! The masks are constants in [`tutti_plugin_types::features::probed`], one per format.
 //!
