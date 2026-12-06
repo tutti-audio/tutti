@@ -97,7 +97,7 @@ crates/             everything shipped, directory name = package name
   bevy-tutti        # THE BEVY UMBRELLA. Adapter + engine re-exports; the only
                     #   Bevy-mandatory member.
   tutti-session     # Bevy-free API layer: the cross-crate composition both
-                    #   umbrellas use (design 015). Not an umbrella itself.
+                    #   umbrellas use. Not an umbrella itself.
   tutti-units       # The unit newtypes (`Hz`, `Seconds`, `Beat`, ...), `Samples`,
                     #   `Latency`, `Tail`. `no_std`, no alloc, no atomics; no
                     #   workspace dependency; forbids `unsafe`.
@@ -107,7 +107,7 @@ crates/             everything shipped, directory name = package name
                     #   `unsafe` runtime structure, every loom model, `Publisher`;
                     #   `Param<U>` and the ids.
   tutti-graph       # The graph: `Node` contract, Topology->Plan compiler (PDC),
-                    #   executor. Design doc 013.
+                    #   executor.
   tutti-timeline   # Transport: tempo, loop, motion state machine, timed commands
   tutti-engine      # Engine: the per-block graph render over a transport
   tutti-cpal        # Device layer: CPAL stream, RT callback, driver lifecycle
@@ -199,7 +199,7 @@ node or structure that reads. `Reader::lend` returns a `Loan`: a borrow,
 `!Send`, lifetime-tied to the reader, with no way to get an owning `Arc` back
 out. `publish()` is control-thread only: it frees every retired value no
 reader still holds, *there*, and leaves one a reader is holding on a
-retirement list for a later publish, a `reclaim()` or the cell's drop to
+retirement list for a later publish, a collector's tick or the cell's drop to
 free — still on the control side. The `Loan`'s drop only clears its reader's
 slot; there is no path from it to a destructor.
 
@@ -248,24 +248,21 @@ Rules:
   and then left alone (a clip edited once, a meter changed once) kept the
   value a block held across that publish for as long as the cell lived,
   when the only `reclaim` caller was the hardware MIDI port set's owner.
-  Every publisher now reclaims on a control-side tick it already has: the
-  session's `Phase::Reclaim` sweeps its graph's table (each node's
-  published entries, which `NodeParts::published` hands the graph as the node
-  goes in through `add` or `crossfade` (clips, harmony, a voice's window,
-  loop, direction and speed), then its reclaimer for what it does not publish
-  (`NodeParts::reclaimer`: the MIDI input, a voice's steering, a pool, a lane's
-  program); both leave with the node; and each hosted plugin's
-  `PluginTimeSignature`, which a `clear_meter` leaves following no project meter)
-  and its own cells (`ProjectMeter`, `Modulation`,
-  `HardwareMidiInputs::collect`). `bevy-tutti`'s `reclaim_graph` only runs
-  that phase. A first cut had the adapter sweep the clip and voice controls
-  on its node entities, so a headless host swept fewer cells than a Bevy
-  one: which nodes publish is a fact of the node type, so the type says it
-  and the session keeps it by node. The streamer's cycle sweeps its rings'
-  maps. Derived at each owner rather than registered in a global list: an
-  owner with a tick already knows its cells. `reclaim` returns at once when
-  nothing is retired, so the per-tick sweep costs a lock and a length check
-  per cell.
+  Every cell is now adopted by its owner's `Collector` where it is built, and
+  the owner's control-side tick calls `Collector::tick`, which frees what each
+  retired once no block holds it. The session's graph adopts each node's cells
+  and published entries as the node goes in through `add` or `replace`
+  (`NodeParts::cells` and `NodeParts::published`; `NodeParts::reclaimer` is
+  the upkeep beyond freeing, a pool's sends), the engine's output folds as the
+  engine is built, the transport's tempo map and project meter, the MIDI
+  cells and each hosted plugin's meter; the editor's collector holds its
+  range, mode and gain cells; the streamer's holds its rings' controls; a
+  plugin instance's holds its controller map. The adopted cell stays in the
+  collector after its node leaves, freed on the tick after the last handle
+  goes, so a reader that drops last frees nothing on its own thread.
+  Derived at each owner rather than registered in a global list: an owner
+  with a tick already knows its cells. A tick returns at once when nothing is
+  retired, so it costs a lock and a length check per cell.
 - **Never `publish` from the audio thread** — it takes the publisher's lock
   *and* frees inside it.
 - Nullable hot-swap slots go through `Publisher` as well, as
@@ -334,8 +331,7 @@ The engine has **two** buffer interfaces, and which to use is decided by *what
 the buffer is for*, not by whether the width is known at compile time. Nothing in
 the engine fixes a channel count in a type any more.
 
-- **`Source` / `Sink`** (`tutti-buffers`, which replaced `AudioIn` / `AudioOut`
-  at doc 025 stage 3) — engine **edges**: mic in (`MicIn`), file out (`EncoderSink`),
+- **`Source` / `Sink`** (`tutti-buffers`, which replaced `AudioIn` / `AudioOut`) — engine **edges**: mic in (`MicIn`), file out (`EncoderSink`),
   a `TapReader`, `FileIn`. Both take a checked **interleaved view** of their
   `Sample` format and report their width as a runtime `ChannelLayout` from `layout()`. **Every count on this
   boundary is denominated in FRAMES** — `Source::pull` answers
@@ -418,7 +414,7 @@ source reads its fault flag before its ring (`tutti_rt::FaultLatch`) so a
 range *or* distinct algebra; two names for the same behaviour is not a type") has
 a trait analogue worth applying: a trait earns its name if you can state its
 boundary in one sentence without "and". The plugin hosting split (`Loaded` / `Processor` /
-`Controller` / `Control`, and `AnyThread` / `Health` beside them) passes — each
+`Controller` / `Control`) passes — each
 answers a *different* "why is this not just a graph node?", which is why they
 are separate doc comments and not one. The failure mode to watch is reaching for a **compile-time** guarantee where
 the quantity is genuinely runtime, which is exactly how `AudioIn` ended up with a
@@ -431,10 +427,10 @@ feeds each of its input ports; the `MasterSources` resource names what feeds eac
 main output channel. The rebuild resolves entities → `AudioNode` each frame (a
 stored handle goes stale on a rebind), builds a `Topology` value from the
 declarations, and writes the declared ports that differ into the editor's spec;
-the frame's commit compiles it (doc 013).
+the frame's commit compiles it.
 
-Keying on the *sink port* once made fan-in unrepresentable. It no longer does
-(doc 013, "Audio fan-in sums"): a `Topology` holds a set of sources per input
+Keying on the *sink port* once made fan-in unrepresentable. It no longer does:
+a `Topology` holds a set of sources per input
 port and per output channel, and the graph sums them. The parked adapter's
 declaration still names one source per port, and a list per port is the
 un-parking migration's job. The old `AudioFeedsTo` edge component is deleted; it
@@ -444,12 +440,11 @@ kept a tracked map to know what to disconnect.
 `Spawn → Params → Despawn → Compensate → Commit` — one file per duty (`schedule`,
 `spawn`, `despawn`, `commit`, `wire`, `param`, plus `io`, `metering`, `tap`,
 `transport`, `plugin`, `resources`). `AudioGraphRes` is the graph handle, a
-`tutti_session::Session` behind it (`graph()` is the session's `Graph`, to
-edit, and `graph_ref()` a guard over it, to read; there is no way to the
-`Editor` inside and no `Deref` to the session, so the mutate/commit boundary
-stays visible), and `AudioConfig` the sample-rate / channel config. Every edit
-through it sets the session graph's edit flag (`Graph::has_uncommitted_edits`), which is
-what coalesces a frame's edits into one commit (design 015). Node removal is an `On<Remove, AudioNode>` observer, not a
+`tutti_session::Session` behind it (the adapter edits it through `Session::patch`, declarations and `Session::swap_plugin`, the
+same door an app has; there is no `Deref` to the session, so the mutate/commit
+boundary stays visible), and `AudioConfig` the sample-rate / channel config. Every edit
+through it marks the session edited, which is
+what coalesces a frame's edits into one commit. Node removal is an `On<Remove, AudioNode>` observer, not a
 despawn system.
 
 Params are `AudioParam<U, const P: u16>` — one generic component per scalar,
@@ -458,7 +453,7 @@ phase through the node's `ParamSet` (`NodeParts::params`); a node without the
 param takes nothing. `P` is a packed `UnitAddr` (index in the high byte, the
 `UnitParam` discriminant in the low), so a node's only param of a kind is the
 plain `{ UnitParam::X as u16 }` and a node with several names the others with
-`{ UnitAddr::new(UnitParam::X, i).to_u16() }` (doc 013, "Param addresses").
+`{ UnitAddr::new(UnitParam::X, i).to_u16() }`.
 `AudioNode`, the component wrapping a `NodeKey`, is `bevy-tutti`'s; the engine
 and `tutti-session` key a node by `NodeKey`, and `tutti-timeline` and
 `tutti-engine` have no `bevy` feature.
@@ -469,18 +464,19 @@ from that array: `Collect` before `Spawn`, `Commit` inside `Commit`, the rest
 between or after. The order is therefore declared once, in the session, and
 the adapter's schedule test reads it from there rather than restating it.
 
-**A headless host declares too, without the ECS layer** (design 015 §4.5).
-The declaration is the session graph's spec: `Graph::set_source` writes one
+**A headless host declares too, without the ECS layer**.
+The declaration is the session graph's spec: a wire declaration writes one
 port of its `Topology` value, a port never written keeps its value, and
 `Session::update()` compiles it iff the graph was edited, so a frame's edits
 coalesce into one commit. The ECS layer exists so a *component* can be
 re-bound to a new node and re-derive its wires (`Changed<AudioNode>`). A
 headless host's handle is the `NodeKey` itself, stable across crossfades,
-so it needs none of that. Event feeds are keyed by the sink's `NodeKey`;
-`Graph::move_feeds` carries them to a replacement, which is what Bevy's
-re-bind calls. There is no whole-`Topology` replace, since it would fight
-Bevy's partial declarations when both hosts share one session, and no direct
-`Editor` access: `Graph` stays opaque, and `AudioGraphRes` hands out the `Graph`, never the `Session`.
+so it needs none of that. Event feeds are keyed by the sink's `NodeKey`, which a replace keeps, so a
+replace leaves what each feeder fed the sink in place. There is no
+whole-`Topology` replace, since it would fight Bevy's partial declarations when
+both hosts share one session, and no direct `Editor` access: edits go through
+`Session::patch`, declarations and `Session::swap_plugin`, and
+`Graph` is a public name only as the declaration target (`Declarations<K, Graph>`).
 
 ## Testing Policy
 
@@ -747,7 +743,7 @@ comments and docs, and treat it as a bug when you find it:
   something wants to live there and has one owner, it belongs in that
   crate; if it composes several, it belongs in `tutti-session` (below).
   (This note used to say "device bootstrap in `tutti-cpal`, graph logic in
-  `tutti-core`". Design 015 §3(c) showed the bootstrap needs the sampler's
+  `tutti-core`". The bootstrap needs the sampler's
   streamer, MIDI hardware, the click and plugins, so putting it in
   `tutti-cpal` would make the device layer depend on all of them and pull a
   device into the recorder and the offline path.)
@@ -767,7 +763,7 @@ comments and docs, and treat it as a bug when you find it:
   and it would recreate the double edges. Making it safe would mean `tutti`
   stops being an umbrella and a new facade goes on top, which is (a) with
   the names swapped. Option (c), spreading the API over the owning crates,
-  is right for every single-owner piece (design 015 §9.1–§9.3 moved those),
+  is right for every single-owner piece,
   but cannot hold the composition without inverting an edge. The crate is
   bounded by one sentence: it holds only code that names two or more engine
   crates, or the order they run in. These checks keep it so:
@@ -800,7 +796,7 @@ comments and docs, and treat it as a bug when you find it:
 
 ## Playing an instrument live: a frame is on the engine's clock
 
-`Session::add_instrument` puts an event inlet (`EventInletNode`) before the instrument's event
+An `InstrumentDecl` puts an event inlet (`EventInletNode`) before the instrument's event
 input and a strip after its main pair (`Instrument::main_outputs`). A send
 takes an `At`: `NextBlock` and `Frame` work, `Beat` is refused with a typed
 error because a beat is resolved against the transport and a control thread's
@@ -816,7 +812,7 @@ change lands at the same moment after it. A sender that counted the frames it
 had rendered landed about 21 frames late on `PolySynth` and the plugin after a
 48 to 44.1 kHz change (256 x (1 - 0.91875)), and a plugin re-prepared twice 11
 frames early. The skew was in the sender, and the missing piece was a way to
-read the clock. `InstrumentHandle::clock` is a `Moment`, a frame and the rate it
+read the clock. `EventInletWriter::clock` is a `Moment`, a frame and the rate it
 was counted at; a message sent for a moment (`send_at`) names that wall-clock
 instant whatever the rate becomes, including between the read and the send: the
 queue rescales what it takes on arrival, and what waits when it is prepared at
@@ -827,6 +823,13 @@ may be lost are dropped and counted, never a note-off or a panic (CC 120, 123)
 while anything else can go (a note that began does not hang), and a due event is
 never held up by later ones.
 `a_rate_change_keeps_the_note_on_its_frame` and the two cases after it pin it.
+An event tap's events carry their `Moment` the same way (`TapEvent::at`): the
+reader has no rate, so a re-prepare at another rate changes nothing for it and
+a consumer converts at its use: the MIDI output path converts each event's
+moment once for its placement (to the rate of the clock map, the engine's block
+clock) and once for its JR spacing (to the rate of the stream), never one from
+the other (`a_48k_event_is_placed_by_a_48k_map_and_spaced_on_a_96k_stream` and
+its mirror).
 
 ## The plugin process: isolation, and how a server ends
 
@@ -882,7 +885,7 @@ mode is one. The server's `LoadPlugin` activated at once and the state came
 after `PluginLoaded`, so such a plugin kept the default: every first load with
 a state, a crash-recovery reload, and a graph fork (four runs in six came up in
 the default mode). The state is now staged before the load
-(`ControlRequest::StageState`), the loader restores it between opening the
+(`AttachedRequest::StageState`), the loader restores it between opening the
 plugin and activating it, and the `PluginLoaded` reply (buses, latency) is the
 state's; a plugin that refuses the state loads at its defaults and the reply
 says so. The load declares the state it restores (`LoadPlugin { state: Some(StagedState { len }) }`) and the server refuses one that does not match what it holds; a stage is discarded by any other request. The server says `Working::Restoring` just before the restore, and from then the host waits a flat 60 s (a restore is one opaque call with nothing in it to measure progress by) and blames a failure on the state (`IpcError::StateRestore`, which the session answers by withholding the snapshot); a failure before it, in the library or its init, is a load failure and blames nothing. `PluginClient::new_with_state`, `Plugin::open_served_restoring`, `Plugin::open_in_process_restoring` and

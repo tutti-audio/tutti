@@ -20,8 +20,8 @@ use common::{Harness, Kind, TestNode, bits, input_signal, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     Cx, Edge, EdgeGain, EdgeGainError, EdgeId, Editor, Executor, ForkByClone, ForkTarget,
-    GraphInvalid, GraphSpec, InputPort, Io, Node, NodeKey, Op, OutputPort, Plan, PortSink,
-    PortSource, Prepare, Renderer, Shape, Status, Topology, Unforkable, ValidGraph, compile,
+    GraphInvalid, GraphSpec, InputPort, Io, Node, NodeKey, Op, OutputPort, Plan, PortSource,
+    Prepare, RangeView, Renderer, Shape, Status, Topology, Unforkable, ValidGraph, compile,
 };
 use tutti_units::Gain;
 
@@ -58,10 +58,7 @@ fn port_edge(sink: u64, from: u64) -> EdgeId {
 
 /// Edge `node → output 0`.
 fn output_edge(from: u64) -> EdgeId {
-    EdgeId {
-        sink: PortSink::Output(0),
-        from: direct(from),
-    }
+    EdgeId::into_output(0, out(from))
 }
 
 fn nodes(kinds: &[Kind]) -> (Topology, BTreeMap<NodeKey, Kind>) {
@@ -97,7 +94,7 @@ impl Fan {
             for k in 1..=n {
                 t.connect(at(n + 1, 0), direct(k));
             }
-            t.set_outputs(vec![out(n + 1)]);
+            t.set_outputs(vec![Some(out(n + 1))]);
         } else {
             t.outputs = vec![(1..=n).map(out).collect()];
         }
@@ -611,7 +608,7 @@ fn set_edge_gain_leaves_the_plan_untouched_and_lands_next_block() {
         .set_edge_gain(output_edge(1), amp(0.25))
         .expect("an edge with an entry");
     rig.ed
-        .set_edge_gain_range(output_edge(1), tutti_graph::ParamRange::of(-2.0, 2.0))
+        .set_edge_gain_range(output_edge(1), common::gain_line(-2.0, 2.0))
         .expect("an edge with an entry");
     rig.ed.commit().expect("commits");
     assert!(Arc::ptr_eq(&plan, &rig.plan()), "base and range: no plan");
@@ -671,10 +668,7 @@ fn a_gain_set_before_a_recompile_keeps_its_base() {
 #[test]
 fn set_edge_gain_refuses_what_a_commit_would() {
     let mut rig = Rig::new(0.5);
-    let missing = EdgeId {
-        sink: PortSink::Output(0),
-        from: direct(9),
-    };
+    let missing = EdgeId::into_output(0, out(9));
     assert_eq!(
         rig.ed.set_edge_gain(missing, amp(1.0)),
         Err(EdgeGainError::NoSuchEdge { id: missing })
@@ -733,7 +727,10 @@ fn validate_refuses_a_malformed_entry() {
         .set_edge_gain(output_edge(1), amp(-2.0))
         .expect("a negative weight");
     rig.ed
-        .set_edge_gain_range(output_edge(1), tutti_graph::ParamRange::UNBOUNDED)
+        .set_edge_gain_range(
+            output_edge(1),
+            common::gain_line(f64::NEG_INFINITY, f64::INFINITY),
+        )
         .expect("an open range");
     rig.ed.commit().expect("commits");
 }
@@ -776,20 +773,20 @@ fn removing_an_edge_removes_its_entry() {
 fn a_redeclared_entry_is_read_by_the_audio_at_its_new_base() {
     let mut rig = Rig::new(0.5);
     let id = output_edge(1);
-    let held = tutti_graph::ParamRange::of(-2.0, 2.0);
+    let held = common::gain_line(-2.0, 2.0);
     rig.ed.set_edge_gain_range(id, held).expect("an edge");
     rig.ed.commit().expect("commits");
     rig.exec.apply_pending();
     rig.block();
     let old = rig.ed.edge_gain_range_cell(id).expect("a cell");
-    assert_eq!(old.current(), held);
+    assert_eq!(old.current(), RangeView::Line { lo: -2.0, hi: 2.0 });
 
     rig.ed.clear_edge_gain(id);
     assert!(rig.ed.edge_gain_range_cell(id).is_none(), "dropped");
     rig.ed.set_edge_gain(id, amp(0.25)).expect("an edge");
     let new = rig.ed.edge_gain_range_cell(id).expect("a cell");
     assert!(old.same_cell(&new), "one cell per edge");
-    assert_eq!(new.current(), EdgeGain::DEFAULT_RANGE);
+    assert_eq!(new.current(), RangeView::Line { lo: -8.0, hi: 8.0 });
     assert_eq!(rig.ed.edge_gain(id), Some(amp(0.25)));
 
     rig.ed.commit().expect("commits");

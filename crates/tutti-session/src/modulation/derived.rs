@@ -11,7 +11,7 @@
 //! | structure equal, program differs | [`LaneControls::publish`], no commit |
 //! | plugin lane, range differs | [`ForeignLaneControls::publish_range`], no commit |
 //! | a lane's structure differs | removed, then inserted at a fresh key |
-//! | a source's declaration or width differs | removed, then inserted at its key |
+//! | a source's declaration, feed or width differs | removed, then inserted at its key |
 //! | gone | removed |
 //!
 //! A refusal ([`Refusal`]) changes nothing: it is found before the first write.
@@ -37,11 +37,12 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_graph::{
     Edge, EdgeGain, EdgeId, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort,
-    ForkByClone, GraphSpec, InputPort, NodeKey, NodeSpec, OutputPort, ParamIn, ParamRange,
-    PortSource, ScheduleError,
+    ForkByClone, GraphSpec, InputPort, NodeKey, NodeSpec, OutputPort, ParamIn, PortSource, Scalar,
+    ScheduleError,
 };
 use tutti_modulation::{
-    Compiled, ControlProgram, Declarations, SignalKind, SourceId, SourceKey, TargetKey, compile,
+    Compiled, ControlProgram, Declarations, RouteSource, SignalKey, SignalKind, SourceId,
+    TargetKey, compile,
 };
 use tutti_nodes::automation::{
     ControlLaneNode, ForeignLaneConfig, ForeignLaneControls, LaneControls, UnitLaneConfig,
@@ -49,11 +50,11 @@ use tutti_nodes::automation::{
 use tutti_nodes::{
     EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
 };
-use tutti_rt::ParamCell;
-use tutti_units::{At, Normalized, ParamAddr, ParamId, PlayReading};
+use tutti_rt::{Adopt, Collector, Exclusive, ParamCell};
+use tutti_units::{At, LineRange, Normalized, ParamAddr, ParamId, ParamRange, PlayReading};
 
-use super::OwnMods;
 use super::lower::{Drive, Feed, LanePlan, Lowered, Refusal, Resolved, SourcePlan, lower};
+use super::patched::PatchedMods;
 
 /// What one apply did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -68,7 +69,7 @@ pub(crate) struct Applied {
     pub(crate) unresolved_targets: Vec<TargetKey>,
     /// Followers with no feed, or whose feed node is not in the graph: no node
     /// until a later apply.
-    pub(crate) unresolved_sources: Vec<SourceKey>,
+    pub(crate) unresolved_sources: Vec<SignalKey>,
     /// A plugin target waits for its parameter's value to be read: nothing
     /// the editor holds says when, so the next update applies again.
     pub(crate) awaiting_values: bool,
@@ -89,13 +90,15 @@ impl Controls {
             Self::Foreign(c) => c.lane(),
         }
     }
+}
 
-    /// Frees what the lane's cells hold retired: its programs, and a plugin
-    /// lane's ranges.
-    fn reclaim(&self) -> usize {
+impl Adopt for Controls {
+    /// Adopts what the lane's cells hold: its program, and a plugin lane's
+    /// range.
+    fn adopt(&self, collector: &mut Collector) {
         match self {
-            Self::Lane(c) => c.reclaim(),
-            Self::Foreign(c) => c.reclaim(),
+            Self::Lane(c) => c.adopt(collector),
+            Self::Foreign(c) => c.adopt(collector),
         }
     }
 }
@@ -107,8 +110,8 @@ struct Lane {
     key: NodeKey,
     resolved: Resolved,
     controls: Controls,
-    /// The range last stored, as bits.
-    range: (u64, u64),
+    /// The range last stored.
+    range: ParamRange,
 }
 
 /// A signal source's node as built.
@@ -131,26 +134,24 @@ struct Seen {
 #[derive(Debug, Default)]
 pub(crate) struct Derived {
     lanes: BTreeMap<TargetKey, Lane>,
-    sources: BTreeMap<SourceKey, Signal>,
+    sources: BTreeMap<SignalKey, Signal>,
     /// Event edges as wired: source -> target.
-    wired: BTreeSet<(SourceKey, TargetKey)>,
+    wired: BTreeSet<(SignalKey, TargetKey)>,
     /// The last compile: sources keep their ids and rate edits are dated.
     prev: Option<Compiled>,
     /// Sources owed a resync at the next commit: a note envelope newly read
     /// by a lane, and a source rebuilt.
-    owed: BTreeSet<SourceKey>,
+    owed: BTreeSet<SignalKey>,
     /// Resyncs the editor refused for good and that were dropped.
     resyncs_dropped: u64,
     seen: Option<Seen>,
+    /// Adopts each lane's cells where [`build_lane`] makes the lane, and frees
+    /// what a publish retired on [`reclaim`](Self::reclaim)'s tick. A lane the
+    /// declarations drop leaves its cells here until its node's readers are gone.
+    collector: Exclusive<Collector>,
 }
 
 impl Derived {
-    /// `target`'s lane: its node key and its controls. `None` while it has
-    /// none.
-    pub(crate) fn lane(&self, target: TargetKey) -> Option<(NodeKey, &LaneControls)> {
-        self.lanes.get(&target).map(|l| (l.key, l.controls.lane()))
-    }
-
     /// The lanes with a knob that drive the plugin parameters of `node`, by
     /// parameter id.
     #[cfg(feature = "plugin")]
@@ -170,8 +171,16 @@ impl Derived {
             })
     }
 
+    /// The nodes the derived declarations hold: every lane and every signal
+    /// source.
+    pub(crate) fn nodes(&self) -> BTreeSet<NodeKey> {
+        let lanes = self.lanes.values().map(|lane| lane.key);
+        let sources = self.sources.values().map(|source| source.key);
+        lanes.chain(sources).collect()
+    }
+
     /// Signal source `source`'s node, `None` while it has none.
-    pub(crate) fn source(&self, source: SourceKey) -> Option<NodeKey> {
+    pub(crate) fn source(&self, source: SignalKey) -> Option<NodeKey> {
         self.sources.get(&source).map(|s| s.key)
     }
 
@@ -180,11 +189,8 @@ impl Derived {
     /// how many are still held. A lane republished once and then left alone
     /// would otherwise keep a program a block held across that publish until
     /// the lane is published again. Control thread, once per tick.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.lanes
-            .values()
-            .map(|lane| lane.controls.reclaim())
-            .sum()
+    pub(crate) fn reclaim(&mut self) -> usize {
+        self.collector.get_mut().tick().total()
     }
 
     /// Sources owed a resync.
@@ -244,7 +250,7 @@ impl Derived {
     pub(crate) fn apply<F: Float>(
         &mut self,
         decl: &Declarations<'_>,
-        own: &OwnMods,
+        own: &PatchedMods,
         editor: &mut Editor<F>,
         cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
         mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
@@ -261,7 +267,7 @@ impl Derived {
     fn resolve_and_diff<F: Float>(
         &mut self,
         decl: &Declarations<'_>,
-        own: &OwnMods,
+        own: &PatchedMods,
         editor: &mut Editor<F>,
         cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
         mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
@@ -365,17 +371,12 @@ impl Derived {
             editor.remove(lane.key);
             *commit = true;
         }
-        // Signal nodes that went, or whose declaration or width changed.
+        // Signal nodes that went, or whose declaration, feed or width changed.
         let mut rebuilt = BTreeSet::new();
-        let gone: Vec<SourceKey> = self
+        let gone: Vec<SignalKey> = self
             .sources
             .iter()
-            .filter(|(s, node)| {
-                lowered
-                    .sources
-                    .get(s)
-                    .is_none_or(|p| p.decl != node.plan.decl || p.width != node.plan.width)
-            })
+            .filter(|(s, node)| lowered.sources.get(s).is_none_or(|p| p != &node.plan))
             .map(|(&s, _)| s)
             .collect();
         for s in gone {
@@ -387,7 +388,7 @@ impl Derived {
             *commit = true;
         }
         // The edges whose ends survive and are no longer wanted.
-        let stale: Vec<(SourceKey, TargetKey)> = self
+        let stale: Vec<(SignalKey, TargetKey)> = self
             .wired
             .iter()
             .copied()
@@ -408,13 +409,7 @@ impl Derived {
             .retain(|(s, t)| self.sources.contains_key(s) && self.lanes.contains_key(t));
 
         for (&source, plan) in &lowered.sources {
-            if let Some(node) = self.sources.get_mut(&source) {
-                if node.plan.feed != plan.feed {
-                    unwire_feed(editor, node.key, node.plan.feed, node.plan.width);
-                    wire_feed(editor, node.key, plan.feed, plan.width);
-                    node.plan.feed = plan.feed;
-                    *commit = true;
-                }
+            if self.sources.contains_key(&source) {
                 continue;
             }
             let key = keys.sources[&source];
@@ -431,7 +426,6 @@ impl Derived {
 
         for (&target, plan) in &lowered.lanes {
             let program = &plan.program;
-            let range = range_bits(plan.range);
             if let Some(lane) = self.lanes.get_mut(&target) {
                 // Sources the new program reads that the published one did
                 // not: the lane frees their slots on adoption, so a note
@@ -441,15 +435,17 @@ impl Derived {
                 if *published != *program {
                     lane.controls.lane().publish(program.clone());
                 }
-                if lane.range != range {
+                if lane.range != plan.range {
                     store_range(editor, &lane.resolved.drive, &lane.controls, plan.range);
-                    lane.range = range;
+                    lane.range = plan.range;
                 }
                 continue;
             }
             owe_resyncs(&mut self.owed, compiled, None, program);
             let key = keys.lanes[&target];
-            self.lanes.insert(target, build_lane(editor, key, plan));
+            let lane = build_lane(editor, key, plan);
+            lane.controls.adopt(self.collector.get_mut());
+            self.lanes.insert(target, lane);
             *commit = true;
         }
 
@@ -512,7 +508,7 @@ impl Derived {
 /// The node keys of what was lowered.
 struct Keys {
     lanes: BTreeMap<TargetKey, NodeKey>,
-    sources: BTreeMap<SourceKey, NodeKey>,
+    sources: BTreeMap<SignalKey, NodeKey>,
 }
 
 /// What the keys of `target` name, and the cells its lane starts from: a
@@ -523,7 +519,7 @@ struct Keys {
 /// nothing.
 fn ask<F: Float>(
     target: TargetKey,
-    own: &OwnMods,
+    own: &PatchedMods,
     cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
     mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
     editor: &Editor<F>,
@@ -621,7 +617,7 @@ fn resolve_target<F: Float>(
 /// against `editor`: its feed and a follower's width. `None` while a follower
 /// has no feed.
 fn resolve_source<F: Float>(
-    source: SourceKey,
+    source: SignalKey,
     decl: tutti_modulation::SignalSource,
     feed: Option<Feed>,
     editor: &Editor<F>,
@@ -635,12 +631,10 @@ fn resolve_source<F: Float>(
         editor.shapes().contains_key(&node)
     });
     let width = match (decl.kind, feed) {
-        (SignalKind::Follower { .. }, None) => return Ok(None),
-        (SignalKind::Follower { .. }, Some(Feed::Audio(node))) => {
-            editor.shapes()[&node].audio_out()
-        }
-        (SignalKind::NoteEnvelope { .. }, None) => ChannelLayout::EMPTY,
-        (SignalKind::NoteEnvelope { .. }, Some(Feed::Events(from))) => {
+        (SignalKind::Follower(_), None) => return Ok(None),
+        (SignalKind::Follower(_), Some(Feed::Audio(node))) => editor.shapes()[&node].audio_out(),
+        (SignalKind::NoteEnvelope(_), None) => ChannelLayout::EMPTY,
+        (SignalKind::NoteEnvelope(_), Some(Feed::Events(from))) => {
             if from.port() >= editor.shapes()[&from.node()].event_out {
                 return Err(Refusal::WrongFeed(source));
             }
@@ -658,7 +652,7 @@ fn resolve_source<F: Float>(
 /// derived edge is the route's; any other the commit reports.
 fn check_cycle<F: Float>(
     lanes: &BTreeMap<TargetKey, Lane>,
-    sources: &BTreeMap<SourceKey, Signal>,
+    sources: &BTreeMap<SignalKey, Signal>,
     lowered: &Lowered,
     keys: &Keys,
     decl: &Declarations<'_>,
@@ -722,7 +716,7 @@ fn check_cycle<F: Float>(
     let Some(cycle) = spec.cycle() else {
         return Ok(());
     };
-    let closes = |s: SourceKey, t: TargetKey| {
+    let closes = |s: SignalKey, t: TargetKey| {
         cycle.contains(&tutti_graph::CycleEdge::Event {
             at: EventInputPort::new(keys.lanes[&t], 0),
             from: EventOutputPort::new(keys.sources[&s], 0),
@@ -732,7 +726,10 @@ fn check_cycle<F: Float>(
     routes.sort_by_key(|(k, _)| *k);
     for (key, route) in routes {
         let t = route.to;
-        if lowered.edges.contains(&(route.source, t)) && closes(route.source, t) {
+        let RouteSource::Signal(source) = route.source else {
+            continue;
+        };
+        if lowered.edges.contains(&(source, t)) && closes(source, t) {
             return Err(Refusal::Cycle { route: *key });
         }
     }
@@ -766,7 +763,7 @@ fn strip(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
 /// Queues a resync for every note envelope `now` reads that `was` did not
 /// (every one `now` reads, for a new lane).
 fn owe_resyncs(
-    owed: &mut BTreeSet<SourceKey>,
+    owed: &mut BTreeSet<SignalKey>,
     compiled: &Compiled,
     was: Option<&ControlProgram>,
     now: &ControlProgram,
@@ -778,16 +775,16 @@ fn owe_resyncs(
     for id in read(now).difference(&before) {
         let found = compiled.nodes.iter().find(|(_, n)| n.id == *id);
         if let Some((&key, node)) = found
-            && matches!(node.kind, SignalKind::NoteEnvelope { .. })
+            && matches!(node.kind, SignalKind::NoteEnvelope(_))
         {
             owed.insert(key);
         }
     }
 }
 
-/// A range as a lane records it.
-fn range_bits(range: ParamRange) -> (u64, u64) {
-    (range.min().to_bits(), range.max().to_bits())
+/// The line a gain or plugin lane holds, in the unit of its end.
+fn line_of<U: Scalar<Range = LineRange<U>>>(range: ParamRange) -> LineRange<U> {
+    U::range_from(range).expect("an edge's gain and a plugin parameter take a line")
 }
 
 /// Stores a range edit: the port's cell for a port lane or an edge's gain (a
@@ -801,15 +798,17 @@ fn store_range<F: Float>(
     match (drive, controls) {
         (Drive::Gain(id), _) => {
             editor
-                .set_edge_gain_range(*id, range)
+                .set_edge_gain_range(*id, line_of(range))
                 .expect("checked: the edge");
         }
-        (Drive::Plugin { .. }, Controls::Foreign(controls)) => controls.publish_range(range),
+        (Drive::Plugin { .. }, Controls::Foreign(controls)) => {
+            controls.publish_range(line_of(range));
+        }
         (Drive::Port(_) | Drive::Mix(_) | Drive::Plugin { .. }, _) => {
             if let Some(at) = drive.port() {
                 editor
                     .set_param_range(at, range)
-                    .expect("checked: a node, and compile refuses a crossed arc");
+                    .expect("checked: a node, and a range of the unit's own kind");
             }
         }
     }
@@ -824,7 +823,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
     let mut resolved = plan.resolved.clone();
     let controls = match resolved.drive {
         Drive::Plugin { input, id } => {
-            let mut config = ForeignLaneConfig::new(id, program, plan.range);
+            let mut config = ForeignLaneConfig::new(id, program, line_of(plan.range));
             if let Some(seed) = resolved.seed {
                 config = config.knob(seed);
             }
@@ -838,7 +837,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
         Drive::Gain(id) => {
             // An edge with no entry gets one, and the lane binds to its cells.
             editor
-                .set_edge_gain_range(id, plan.range)
+                .set_edge_gain_range(id, line_of(plan.range))
                 .expect("checked: the edge");
             let (knob, range) = editor
                 .edge_gain_cell(id)
@@ -863,7 +862,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
                 .expect("a port or mix drive has its port");
             editor
                 .set_param_range(at, plan.range)
-                .expect("checked: a node, and compile refuses a crossed arc");
+                .expect("checked: a node, and a range of the unit's own kind");
             let cell = editor.param_range_cell(at);
             let mut config = UnitLaneConfig::new(at.param, program)
                 .range(cell.expect("a bound param has its range cell from its staging"));
@@ -883,24 +882,21 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
         key,
         resolved,
         controls,
-        range: range_bits(plan.range),
+        range: plan.range,
     }
 }
 
 /// Inserts the node of `plan` at `key`.
 fn insert_source<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &SourcePlan) {
+    let id = plan.decl.id;
     match plan.decl.kind {
-        SignalKind::Follower { .. } => {
-            let node = EnvelopeFollowerNode::from(
-                EnvelopeFollowerConfig::from_decl(plan.width, &plan.decl)
-                    .expect("a follower's declaration"),
-            );
+        SignalKind::Follower(ballistics) => {
+            let node =
+                EnvelopeFollowerNode::from(EnvelopeFollowerConfig::new(plan.width, id, ballistics));
             editor.insert(key, "envelope-follower", ForkByClone(node));
         }
-        SignalKind::NoteEnvelope { .. } => {
-            let node = NoteEnvelopeNode::from(
-                NoteEnvelopeConfig::from_decl(&plan.decl).expect("a note envelope's"),
-            );
+        SignalKind::NoteEnvelope(envelope) => {
+            let node = NoteEnvelopeNode::from(NoteEnvelopeConfig::new(id, envelope.adsr()));
             editor.insert(key, "note-envelope", ForkByClone(node));
         }
     }
@@ -934,28 +930,7 @@ fn wire_feed<F: Float>(
     }
 }
 
-/// Undoes [`wire_feed`].
-fn unwire_feed<F: Float>(
-    editor: &mut Editor<F>,
-    key: NodeKey,
-    feed: Option<Feed>,
-    width: ChannelLayout,
-) {
-    match feed {
-        Some(Feed::Audio(from)) => {
-            for port in 0..width.count() {
-                editor.disconnect_edge(EdgeId::into_port(
-                    InputPort::new(key, port),
-                    Edge::Direct(PortSource::Node(OutputPort::new(from, port))),
-                ));
-            }
-        }
-        Some(Feed::Events(from)) => {
-            editor.disconnect_events(EventInputPort::new(key, 0), EventEdge::Direct(from));
-        }
-        None => {}
-    }
-}
-
+#[cfg(test)]
+mod lanes;
 #[cfg(test)]
 mod tests;

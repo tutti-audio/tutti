@@ -8,15 +8,21 @@
 //! - `Na` when the row carries an `na-kind` and its citation;
 //! - else `Failing` when a test claiming the row failed;
 //! - else `Covered` when one passed (a skipped test did not run, so it covers
-//!   nothing);
+//!   nothing); a `tutti.` row whose statement holds in both hostings
+//!   (`fund.hosting#1`) is `Covered` only when a test passed in each, and is
+//!   `InProcessOnly` (or `OutOfProcessOnly`) when only one hosting passed; a
+//!   row with a `hosting=N` fact needs that hosting's pass. A test runs in the
+//!   hosting its module names (`in_process::`, `out_of_process::`), in
+//!   process when it has none ([`Hosting::of_test`]);
 //! - else `Missing`, or `NoResults` when no test claiming any row of the area
 //!   ran on that OS at all (the column has no data, so its rows are not
 //!   missing coverage; the area-OS pair gets no badge).
 //!
 //! A plugin-contract case runs once per format and its tag lists every format's
 //! ids, so a result of the binary `tutti-plugin-contract::<format>` covers only
-//! that format's ids. A case the format declares a `Gap` for passes by failing
-//! the way the gap says, and the contract prints [`GAP_MARKER`] and the case's
+//! that format's ids and the `tutti.` ids of a row on the host or app side; a
+//! `tutti.` row on the `format` side is covered only by its own format's run.
+//! A case the format declares a `Gap` for passes by failing the way the gap says, and the contract prints [`GAP_MARKER`] and the case's
 //! name before it runs: a case whose output carries the line covers nothing.
 //! Nothing here is declined: a row is covered, failing, missing, or not
 //! applicable by the spec's own text.
@@ -25,8 +31,9 @@
 //! text, and returns the dashboard and the badges as strings.
 
 use super::Tree;
-use super::conformance::{self, Row};
+use super::conformance::{self, Row, Side};
 use super::junit::{self, Case, Outcome};
+use super::tutti_spec::{self, Hosting};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Index, IndexMut};
 
@@ -96,6 +103,10 @@ impl<T> IndexMut<Os> for PerOs<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Status {
     Covered,
+    /// A statement that holds in both hostings, and only the in-process one passed.
+    InProcessOnly,
+    /// A statement that holds in both hostings, and only the out-of-process one passed.
+    OutOfProcessOnly,
     Failing,
     Missing,
     /// Nothing of the area ran on the OS.
@@ -103,13 +114,17 @@ pub(super) enum Status {
     Na,
 }
 
+/// One test's result for a row: `binary: test`, its outcome and its hosting.
+pub(super) type Ran = (String, Outcome, Hosting);
+
 /// One row with its status and the tests behind it on each OS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RowReport {
     pub(super) row: Row,
     pub(super) status: PerOs<Status>,
-    /// `binary: test` of every claiming test that ran on the OS, with its outcome.
-    pub(super) tests: PerOs<Vec<(String, Outcome)>>,
+    /// `binary: test` of every claiming test that ran on the OS, with its outcome
+    /// and the hosting it ran in.
+    pub(super) tests: PerOs<Vec<Ran>>,
 }
 
 /// The rows of one area, in inventory order.
@@ -167,9 +182,9 @@ fn claims(sources: &[(String, String)]) -> BTreeMap<(String, String), BTreeSet<S
 }
 
 /// The ids a result of `case` covers: the tag's ids, narrowed to the result's
-/// own format for a plugin-contract case, and none for a case that declared
-/// its gap.
-fn covers<'a>(case: &Case, ids: &'a BTreeSet<String>) -> Vec<&'a str> {
+/// own format for a plugin-contract case (a `tutti.` id of a row not on the
+/// `format` side is every format's), and none for a case that declared its gap.
+fn covers<'a>(case: &Case, ids: &'a BTreeSet<String>, rows: &BTreeMap<&str, &Row>) -> Vec<&'a str> {
     let (package, suffix) = case.binary.split_once("::").unwrap_or((&case.binary, ""));
     if package != CONTRACT {
         return ids.iter().map(String::as_str).collect();
@@ -177,11 +192,56 @@ fn covers<'a>(case: &Case, ids: &'a BTreeSet<String>) -> Vec<&'a str> {
     if case.output.lines().any(|l| l.starts_with(GAP_MARKER)) {
         return Vec::new();
     }
-    let prefix = format!("{}.", suffix.split('_').next().unwrap_or(""));
+    let format = suffix.split('_').next().unwrap_or("");
+    let prefix = format!("{format}.");
+    let tutti = |id: &str, bare: &str| {
+        rows.get(id).is_some_and(|row| {
+            !matches!(&row.side, Side::Spec(side) if side == tutti_spec::FORMAT_SIDE)
+                || tutti_spec::format_of(bare) == Some(format)
+        })
+    };
     ids.iter()
         .map(String::as_str)
-        .filter(|id| suffix.is_empty() || id.starts_with(&prefix))
+        .filter(|id| {
+            suffix.is_empty()
+                || match id.strip_prefix(tutti_spec::PREFIX) {
+                    Some(bare) => tutti(id, bare),
+                    None => id.starts_with(&prefix),
+                }
+        })
         .collect()
+}
+
+/// The status of `row` on one OS from the results `ran` of the tests claiming it.
+fn status_of(row: &Row, ran: &[Ran]) -> Status {
+    let passed = |h: Hosting| {
+        ran.iter()
+            .any(|(_, o, rh)| *o == Outcome::Passed && *rh == h)
+    };
+    if row.na.is_some() {
+        Status::Na
+    } else if ran.iter().any(|(_, o, _)| *o == Outcome::Failed) {
+        Status::Failing
+    } else if !row.id.starts_with(tutti_spec::PREFIX) {
+        if ran.iter().any(|(_, o, _)| *o == Outcome::Passed) {
+            Status::Covered
+        } else {
+            Status::Missing
+        }
+    } else {
+        let (inside, outside) = (passed(Hosting::InProcess), passed(Hosting::OutOfProcess));
+        match Hosting::of_facts(&row.facts) {
+            Some(Hosting::InProcess) if inside => Status::Covered,
+            Some(Hosting::OutOfProcess) if outside => Status::Covered,
+            Some(_) => Status::Missing,
+            None => match (inside, outside) {
+                (true, true) => Status::Covered,
+                (true, false) => Status::InProcessOnly,
+                (false, true) => Status::OutOfProcessOnly,
+                (false, false) => Status::Missing,
+            },
+        }
+    }
 }
 
 /// The report over the checkout `tree` and one JUnit text per OS (`results`:
@@ -207,9 +267,10 @@ pub(super) fn report(tree: &dyn Tree, results: &[(Os, String)]) -> Result<Vec<Ar
         }
     }
     let claims = claims(&sources);
+    let by_id: BTreeMap<&str, &Row> = rows.iter().map(|(_, r)| (r.id.as_str(), r)).collect();
 
     // id -> per OS -> the results of the tests that claim it.
-    let mut seen: BTreeMap<&str, PerOs<Vec<(String, Outcome)>>> = BTreeMap::new();
+    let mut seen: BTreeMap<&str, PerOs<Vec<Ran>>> = BTreeMap::new();
     for (os, xml) in results {
         for case in junit::parse(xml).map_err(|e| format!("{}: {e}", os.name()))? {
             let package = case.binary.split("::").next().unwrap_or(&case.binary);
@@ -217,9 +278,12 @@ pub(super) fn report(tree: &dyn Tree, results: &[(Os, String)]) -> Result<Vec<Ar
             let Some(ids) = claims.get(&(package.to_owned(), test.to_owned())) else {
                 continue;
             };
-            for id in covers(&case, ids) {
-                seen.entry(id).or_default()[*os]
-                    .push((format!("{}: {}", case.binary, case.name), case.outcome));
+            for id in covers(&case, ids, &by_id) {
+                seen.entry(id).or_default()[*os].push((
+                    format!("{}: {}", case.binary, case.name),
+                    case.outcome,
+                    Hosting::of_test(&case.name),
+                ));
             }
         }
     }
@@ -238,18 +302,7 @@ pub(super) fn report(tree: &dyn Tree, results: &[(Os, String)]) -> Result<Vec<Ar
             .filter(|(path, _)| area_of(path) == area)
             .map(|(_, row)| {
                 let tests = seen.get(row.id.as_str()).cloned().unwrap_or_default();
-                let status = PerOs::from_fn(|os| {
-                    let ran = &tests[os];
-                    if row.na.is_some() {
-                        Status::Na
-                    } else if ran.iter().any(|(_, o)| *o == Outcome::Failed) {
-                        Status::Failing
-                    } else if ran.iter().any(|(_, o)| *o == Outcome::Passed) {
-                        Status::Covered
-                    } else {
-                        Status::Missing
-                    }
-                });
+                let status = PerOs::from_fn(|os| status_of(row, &tests[os]));
                 RowReport {
                     row: row.clone(),
                     status,
@@ -273,13 +326,6 @@ pub(super) fn report(tree: &dyn Tree, results: &[(Os, String)]) -> Result<Vec<Ar
         out.push(report);
     }
     Ok(out)
-}
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 fn json_str(s: &str) -> String {
@@ -335,14 +381,14 @@ pub(super) fn badges(areas: &[AreaReport]) -> Vec<(String, String)> {
 }
 
 const STYLE: &str = "\
-:root{color-scheme:light dark;--ok:#2da44e;--bad:#cf222e;--none:#8c959f;--na:#6e7781}\
+:root{color-scheme:light dark;--ok:#2da44e;--bad:#cf222e;--part:#9a6700;--none:#8c959f;--na:#6e7781}\
 body{font:14px/1.4 system-ui,sans-serif;margin:1rem auto;max-width:78rem;padding:0 1rem}\
 h1,h2{margin:.6em 0 .3em}nav a{margin-right:1rem}\
 table{border-collapse:collapse;width:100%;margin-bottom:2rem}\
 th,td{border:1px solid #8884;padding:.25rem .5rem;text-align:left;vertical-align:top}\
 td.id{font-family:ui-monospace,monospace;white-space:nowrap}\
 td.s{text-align:center;color:#fff;font-weight:600;white-space:nowrap;width:5.5rem}\
-td.covered{background:var(--ok)}td.failing{background:var(--bad)}\
+td.covered{background:var(--ok)}td.partial{background:var(--part)}td.failing{background:var(--bad)}\
 td.missing{background:var(--none)}td.noresults{background:transparent;color:var(--na);font-weight:400}td.na{background:var(--na)}\
 #filter{width:100%;max-width:30rem;padding:.4rem;margin:.5rem 0}\
 .counts{margin:0 0 .5rem}.counts span{margin-right:1.2rem}\
@@ -358,6 +404,8 @@ tr.classList.toggle('hide',q!==''&&tr.textContent.toLowerCase().indexOf(q)<0);})
 fn cell(r: &RowReport, os: Os) -> String {
     let (class, text) = match r.status[os] {
         Status::Covered => ("covered", "pass"),
+        Status::InProcessOnly => ("partial", "in-process only"),
+        Status::OutOfProcessOnly => ("partial", "out-of-process only"),
         Status::Failing => ("failing", "FAIL"),
         Status::Missing => ("missing", "missing"),
         Status::NoResults => ("noresults", "no results"),
@@ -368,7 +416,7 @@ fn cell(r: &RowReport, os: Os) -> String {
     } else {
         r.tests[os]
             .iter()
-            .map(|(t, o)| {
+            .map(|(t, o, _)| {
                 format!(
                     "{} {t}",
                     if *o == Outcome::Passed {
@@ -383,7 +431,7 @@ fn cell(r: &RowReport, os: Os) -> String {
     };
     format!(
         "<td class=\"s {class}\" title=\"{}\">{text}</td>",
-        esc(&title)
+        junit::escape(&title)
     )
 }
 
@@ -413,20 +461,20 @@ pub(super) fn dashboard(areas: &[AreaReport]) -> String {
     h.push_str("</style></head><body>\n<h1>Plugin spec conformance</h1>\n");
     h.push_str(
         "<p>Each row is one item of an area's spec. A cell is <b>pass</b> when a test \
-claiming the row passed on that OS, <b>FAIL</b> when one failed, <b>missing</b> when none ran on an OS that has results for the area, \
+claiming the row passed on that OS, <b>in-process only</b> (or <b>out-of-process only</b>) when a statement that holds in both hostings has passed in one, <b>FAIL</b> when one failed, <b>missing</b> when none ran on an OS that has results for the area, \
 <b>no results</b> when nothing of the area ran on that OS, \
 and <b>n/a</b> when the spec itself excludes the row (hover for the citation). \
 <a href=\"../coverage/html/index.html\">Line coverage</a>.</p>\n",
     );
     h.push_str("<nav>");
     for f in areas {
-        h.push_str(&format!("<a href=\"#{0}\">{0}</a>", esc(&f.name)));
+        h.push_str(&format!("<a href=\"#{0}\">{0}</a>", junit::escape(&f.name)));
     }
     h.push_str("</nav>\n<input id=\"filter\" type=\"search\" placeholder=\"filter rows (id, text, status)\" autocomplete=\"off\">\n");
     for f in areas {
         h.push_str(&format!(
             "<h2 id=\"{0}\">{0}</h2>\n<p class=\"counts\">",
-            esc(&f.name)
+            junit::escape(&f.name)
         ));
         for os in Os::ALL {
             let name = os.name();
@@ -447,10 +495,10 @@ and <b>n/a</b> when the spec itself excludes the row (hover for the citation). \
         for r in &f.rows {
             h.push_str(&format!(
                 "<tr><td class=\"id\">{}</td><td>{}</td><td>{}</td><td>{}</td>",
-                esc(&r.row.id),
-                esc(&r.row.side.to_string()),
-                esc(&r.row.kind),
-                esc(&r.row.paraphrase),
+                junit::escape(&r.row.id),
+                junit::escape(&r.row.side.to_string()),
+                junit::escape(&r.row.kind),
+                junit::escape(&r.row.paraphrase),
             ));
             for os in Os::ALL {
                 h.push_str(&cell(r, os));
@@ -739,6 +787,38 @@ pub fn gapped_one<F>() {}
         assert!(dashboard(&r).contains("<h2 id=\"zed\">"));
     }
 
+    /// A wasm suite's results are the libtest output as `from_libtest` writes it, read from
+    /// `linux-wasm.xml` beside `linux.xml`: the tag in `testing/tutti-web-test` joins on the
+    /// package, the file's test name's last segment.
+    #[test]
+    fn a_web_test_tag_is_covered_by_the_wasm_runners_output() {
+        let mut mem = tree();
+        mem.files.insert(
+            "testing/conformance/webmidi.txt".into(),
+            "webmidi/4.3.1/sysex#1 | page | | | | asks for sysex | | |\n".into(),
+        );
+        mem.files.insert(
+            "testing/tutti-web-test/tests/web/web_midi.rs".into(),
+            "/// Spec: webmidi/4.3.1/sysex#1\n#[wasm_bindgen_test]\nasync fn a_page_grants() {}\n"
+                .into(),
+        );
+        let wasm = |result| {
+            junit::from_libtest(
+                &format!(
+                    "running 1 test\ntest web_midi::a_page_grants ... {result}\ntest result: x\n"
+                ),
+                "tutti-web-test::web",
+                true,
+            )
+        };
+        let covered = &report(&mem, &[(LINUX, wasm("ok"))]).unwrap();
+        let web = covered.iter().find(|a| a.name == "webmidi").unwrap();
+        assert_eq!(status(web, "webmidi/4.3.1/sysex#1", LINUX), Status::Covered);
+        let failed = &report(&mem, &[(LINUX, wasm("FAILED"))]).unwrap();
+        let web = failed.iter().find(|a| a.name == "webmidi").unwrap();
+        assert_eq!(status(web, "webmidi/4.3.1/sysex#1", LINUX), Status::Failing);
+    }
+
     #[test]
     fn page_text_is_escaped() {
         let mem = Mem::with(&[(
@@ -748,5 +828,112 @@ pub fn gapped_one<F>() {}
         let r = report(&mem, &[]).unwrap();
         let page = dashboard(&r);
         assert!(page.contains("a &lt;b&gt; &amp; &quot;c&quot;"));
+    }
+
+    const TUTTI: &str = "\
+tutti.fund.a#1 | host | draft | required | | the a statement | | |
+tutti.fund.out#1 | host | draft | required | | the out statement | hosting=2 | |
+tutti.state.clap#1 | format | draft | required | | a clap obligation | | |
+tutti.state.amb#1 | app | draft | required | | an app statement | | |
+";
+    const TUTTI_CASES: &str = "\
+/// Spec: tutti.fund.a#1, tutti.fund.out#1, tutti.state.clap#1, tutti.state.amb#1
+pub fn shared<F>() {}
+/// Spec: tutti.fund.a#1
+pub fn gapped_one<F>() {}
+";
+
+    fn tutti(results: &[(&str, &str, &str)]) -> AreaReport {
+        let mem = Mem::with(&[
+            ("testing/conformance/tutti-fund.txt", TUTTI),
+            ("testing/tutti-plugin-contract/src/cases.rs", TUTTI_CASES),
+        ]);
+        let linux = vec![(LINUX, xml(results))];
+        report(&mem, &linux).unwrap().remove(0)
+    }
+
+    const IN: &str = "in_process::shared";
+    const OUT: &str = "out_of_process::shared";
+
+    #[test]
+    fn a_tutti_id_a_contract_case_tags_is_covered_by_the_binary_of_any_format() {
+        for binary in ["tutti-plugin-contract::clap", "tutti-plugin-contract::vst3"] {
+            let a = tutti(&[(binary, IN, ""), (binary, OUT, "")]);
+            assert_eq!(
+                status(&a, "tutti.fund.a#1", LINUX),
+                Status::Covered,
+                "{binary}"
+            );
+            assert_eq!(
+                status(&a, "tutti.state.amb#1", LINUX),
+                Status::Covered,
+                "{binary}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_format_side_row_is_covered_only_by_its_own_formats_binary() {
+        let both = |bin| [(bin, IN, ""), (bin, OUT, "")];
+        let a = tutti(&both("tutti-plugin-contract::vst3"));
+        assert_eq!(status(&a, "tutti.state.clap#1", LINUX), Status::Missing);
+        let a = tutti(&both("tutti-plugin-contract::clap"));
+        assert_eq!(status(&a, "tutti.state.clap#1", LINUX), Status::Covered);
+    }
+
+    #[test]
+    fn a_hosting_agnostic_row_with_one_hosting_passing_is_reported_by_that_hosting_not_covered() {
+        let clap = "tutti-plugin-contract::clap";
+        let plain = tutti(&[(clap, "shared", "")]);
+        assert_eq!(
+            status(&plain, "tutti.fund.a#1", LINUX),
+            Status::InProcessOnly
+        );
+        let inside = tutti(&[(clap, IN, "")]);
+        assert_eq!(
+            status(&inside, "tutti.fund.a#1", LINUX),
+            Status::InProcessOnly
+        );
+        let outside = tutti(&[(clap, OUT, "")]);
+        assert_eq!(
+            status(&outside, "tutti.fund.a#1", LINUX),
+            Status::OutOfProcessOnly
+        );
+        assert_eq!(inside.counts(LINUX).0, 0);
+        let both = tutti(&[(clap, IN, ""), (clap, OUT, "")]);
+        assert_eq!(status(&both, "tutti.fund.a#1", LINUX), Status::Covered);
+    }
+
+    #[test]
+    fn a_row_with_a_hosting_fact_needs_that_hostings_pass_alone() {
+        let clap = "tutti-plugin-contract::clap";
+        let out = tutti(&[(clap, OUT, "")]);
+        assert_eq!(status(&out, "tutti.fund.out#1", LINUX), Status::Covered);
+        let inside = tutti(&[(clap, IN, "")]);
+        assert_eq!(status(&inside, "tutti.fund.out#1", LINUX), Status::Missing);
+    }
+
+    #[test]
+    fn a_gapped_tutti_case_covers_nothing_and_a_failing_hosting_fails_the_row() {
+        let clap = "tutti-plugin-contract::clap";
+        let gapped = tutti(&[(clap, "gapped_one", GAP_OUT)]);
+        // Nothing else of the area ran, so a gapped case leaves it without results.
+        assert_eq!(status(&gapped, "tutti.fund.a#1", LINUX), Status::NoResults);
+        let failing = tutti(&[(clap, IN, ""), (clap, OUT, "<failure/>")]);
+        assert_eq!(status(&failing, "tutti.fund.a#1", LINUX), Status::Failing);
+    }
+
+    #[test]
+    fn a_tutti_id_tagged_on_an_ordinary_test_is_in_process_only() {
+        let a = tutti(&[("tutti-plugin-contract::clap", "gapped_one", "")]);
+        assert_eq!(status(&a, "tutti.fund.a#1", LINUX), Status::InProcessOnly);
+    }
+
+    #[test]
+    fn the_dashboard_names_a_one_hosting_pass_and_does_not_count_it_as_covered() {
+        let a = tutti(&[("tutti-plugin-contract::clap", IN, "")]);
+        let page = dashboard(&[a]);
+        assert!(page.contains("in-process only"));
+        assert!(page.contains("0/4 covered"));
     }
 }

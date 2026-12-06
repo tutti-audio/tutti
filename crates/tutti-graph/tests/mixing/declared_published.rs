@@ -96,23 +96,33 @@ fn the_parts_carry_each_cell_under_its_kind_and_a_write_reaches_the_node() {
     assert_eq!(*probe.events().lend(), Numbers(vec![9]));
 }
 
-/// Each published entry sweeps its own cell, and the parts hand no reclaimer:
-/// the value a block held across a replacement is freed by the entry once the
-/// block is done.
+/// Each published entry is a cell the node owns, adopted with it, and the parts hand no other cells: the
+/// value a block held across a replacement is freed by the collector's tick
+/// once the block is done.
 #[test]
 fn an_entry_frees_what_a_block_held_across_a_replacement() {
     let node = Holder::from(HolderConfig::new());
     let mut block = node.cells.clone();
     let parts = IntoNode::<f32>::into_parts(node);
-    assert!(parts.reclaimer.is_none(), "the entries are the sweep");
-    let entry = &parts.published[1];
-    let cell = entry.cell::<ChangesKind>().expect("the declared value");
+    assert!(parts.cells.is_none(), "the entries are the cells");
+    let mut collector = tutti_rt::Collector::new();
+    assert_eq!(parts.adopted.len(), parts.published.len());
+    for owned in &parts.adopted {
+        owned.adopt(&mut collector);
+    }
+    let cell = parts.published[1]
+        .cell::<ChangesKind>()
+        .expect("the declared value");
     {
         let _held = block.changes().lend();
         cell.replace(&Numbers(vec![3]));
-        assert_eq!(entry.reclaim(), 1, "the block still holds the first value");
+        assert_eq!(
+            collector.tick().total(),
+            1,
+            "the block still holds the first value"
+        );
     }
-    assert_eq!(entry.reclaim(), 0, "freed once the block is done");
+    assert_eq!(collector.tick().total(), 0, "freed once the block is done");
 }
 
 /// A fork starts from the value published at the fork, with cells of its own.

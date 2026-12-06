@@ -10,7 +10,7 @@
 //! `|1 - e^(-j omega)| / |1 - R e^(-j omega)|`, which is `1/sqrt(2)` close to the corner.
 
 use crate::BlockMismatch;
-use crate::block::expect_widths;
+use crate::block::split_block;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{Hz, SampleRate, Samples};
@@ -129,9 +129,7 @@ impl<F: Float + Lerp> DcBlocker<F> {
     /// [`BlockMismatch`] when the block's input or output is not the bank's width in channels.
     pub fn process(&mut self, block: &mut InputOutput<'_, F>) -> Result<(), BlockMismatch> {
         let width = self.state.len();
-        expect_widths(block, width, width)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
+        let (frames, input, mut output) = split_block(block, width, width)?;
         let first = self.complement.steps_taken().saturating_add(1);
         for (ch, state) in self.state.iter_mut().enumerate().take(width) {
             let x = &input.plane(ch).samples()[..frames];

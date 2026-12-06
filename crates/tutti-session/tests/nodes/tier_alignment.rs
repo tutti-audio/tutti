@@ -1,5 +1,5 @@
 //! A voice of either tier arrives where the compiler puts it, and nowhere
-//! else: doc 025 stage 5 cut 2 (the preroll left the streamer, §2.9).
+//! else.
 //!
 //! The graph is one `QUAD` main output. Outputs 0 and 1 are a stereo voice (the same
 //! file, as a disk stream or in memory) placed at beat 1; output 2 is a
@@ -18,16 +18,18 @@
 //! tier read `L` frames earlier on top of the compiler's own ring: it lagged
 //! the memory tier by `L` (the memory tier, which never pre-rolled, was right).
 
+use crate::streamed_patch::streamed_config;
 use std::path::Path;
 use tutti_buffers::Interleaved;
+use tutti_sampler::testing::placed_config;
 
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_graph::ForkByClone;
 use tutti_nodes::testing::Const;
-use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
-use tutti_sampler::{DiskVoice, MemorySource, StreamPhase, StreamStart, VoiceWindow};
-use tutti_session::{InputPort, MainOutput, OutputPort, Session};
+use tutti_nodes::{LimiterConfig, LimiterControls};
+use tutti_sampler::{StreamPhase, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow};
+use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart as _};
 use tutti_units::{Beat, Db, SampleRate, Samples};
 
 const RATE: f64 = 48_000.0;
@@ -79,26 +81,25 @@ fn render(tier: Tier) -> (Vec<f32>, Vec<f32>, Samples) {
         .build()
         .expect("builds");
 
-    // The latent path, on output 2.
-    let src = s.graph().add(ForkByClone(Const::mono(1.0)));
-    let eff = s.graph().add(LimiterNode::<f32>::from(
+    // The voice, on outputs 0 and 1, and the latent path, on output 2.
+    // A disk voice's stream handle lives in its config, which the session holds
+    // for the whole render: dropping it would end the stream.
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("src", ForkByClone(Const::mono(1.0)))]);
+    d.extend([NodeDecl::new(
+        "eff",
         LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
             threshold: Db::new(-1.0),
             ceiling: Db::new(-0.3),
             ..LimiterControls::DEFAULT
         }),
-    ));
-    s.graph()
-        .set_sources(InputPort::new(eff, 0), [OutputPort::new(src, 0)])
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(2), [OutputPort::new(eff, 0)])
-        .unwrap();
-
-    // The voice, on outputs 0 and 1.
-    // The stream's handle is held for the whole render: dropping it would end
-    // the stream.
-    let (voice, stream) = match tier {
+    )]);
+    d.extend([Mention::new("src")
+        .output(0)
+        .connect(Mention::new("eff").input(0))]);
+    d.extend([Mention::new("eff").output(0).connect(MainOutput::input(2))]);
+    let window = VoiceWindow::from(Beat::new(1.0));
+    match tier {
         Tier::Disk => {
             // The app reads the file, and the session puts it in service.
             let opened = tutti_fixtures::block_on(
@@ -107,8 +108,10 @@ fn render(tier: Tier) -> (Vec<f32>, Vec<f32>, Samples) {
             )
             .expect("the file reads");
             let (stream, reader) = s.apply(opened).expect("the session serves it");
-            let voice = DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(1.0)));
-            (s.graph().add(voice).erase(), Some(stream))
+            d.extend([NodeDecl::new(
+                "voice",
+                streamed_config(reader, stream, window),
+            )]);
         }
         Tier::Memory => {
             let mut wave = tutti_buffers::Wave::new(2, tutti_nodes::SampleRate::of(RATE));
@@ -116,18 +119,19 @@ fn render(tier: Tier) -> (Vec<f32>, Vec<f32>, Samples) {
                 wave.append(Interleaved::new(&[value(i), -value(i)], wave.layout()).unwrap())
                     .unwrap();
             }
-            let source =
-                MemorySource::placed(std::sync::Arc::new(wave), VoiceWindow::from(Beat::new(1.0)))
-                    .expect("a placeable wave");
-            (s.graph().add(source).erase(), None)
+            let source = placed_config(std::sync::Arc::new(wave), window);
+            d.extend([NodeDecl::new(
+                "voice",
+                VoiceNodeConfig::placed(source).expect("a finite gain and a windowed source"),
+            )]);
         }
-    };
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(voice, 0)])
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(voice, 1)])
-        .unwrap();
+    }
+    for channel in 0..2 {
+        d.extend([Mention::new("voice")
+            .output(channel)
+            .connect(MainOutput::input(channel))]);
+    }
+    s.patch(d).expect("declares");
     let _ = s.update();
 
     let declared = s.compensation().preroll(0).expect("a plan was sent");
@@ -152,13 +156,19 @@ fn render(tier: Tier) -> (Vec<f32>, Vec<f32>, Samples) {
     // status leaves `Opening` once the ring holds what the streamer reads
     // ahead (the first 4 200 of the file's 4 800 frames, which covers the
     // frames read back).
-    if let Some(stream) = &stream {
+    if matches!(tier, Tier::Disk) {
+        let status = |s: &Session| {
+            s.handle::<VoiceNodeConfig<f32, Streamed>>(&"voice")
+                .expect("declared")
+                .status()
+                .expect("a streamed voice has a status")
+        };
         tutti_fixtures::wait_until(
             "the stream to be primed",
             tutti_fixtures::HANG_GUARD,
-            || stream.status().phase != StreamPhase::Opening,
+            || status(&s).phase != StreamPhase::Opening,
         );
-        let phase = stream.status().phase;
+        let phase = status(&s).phase;
         assert!(
             matches!(phase, StreamPhase::Live | StreamPhase::Ended),
             "the stream is not primed: {phase:?}"

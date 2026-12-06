@@ -56,11 +56,14 @@ impl Default for StereoWidthConfig {
     }
 }
 
+kernel_config!(StereoWidthConfig => StereoWidthNode<F> where [F: Float + Lerp],
+    set(_): StereoWidthSet = StereoWidthSet);
+
 impl<F: Float + Lerp> From<StereoWidthConfig> for StereoWidthNode<F> {
     fn from(config: StereoWidthConfig) -> Self {
         Self::with_kernel(
             StereoWidthKernel::<F>::new(),
-            StereoWidthSet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -165,8 +168,9 @@ mod tests {
     #[test]
     fn a_written_width_ramps_and_lands_on_the_formula() {
         let make = || StereoWidthNode::<f32>::from(StereoWidthConfig::new());
-        let change =
-            |n: &StereoWidthNode<f32>| assert!(n.param_set().set(UnitParam::StereoWidth, 0.25));
+        let change = |n: &StereoWidthNode<f32>| {
+            assert_eq!(n.param_set().set(UnitParam::StereoWidth, 0.25), Ok(()))
+        };
         let (l, r) = (vec![1.0f32; 64], vec![-1.0f32; 64]);
         let (la, ra) = (vec![1.0f32; 600], vec![-1.0f32; 600]);
         assert_block_free(make, change, &[&l, &r], &[&la, &ra], "width");

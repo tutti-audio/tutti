@@ -1,13 +1,40 @@
 use super::watch::change_of;
 use super::*;
+use crate::backend::by_message::Sent;
+use crate::capability::legacy;
+use output::deliver;
+use tutti_graph::Offset;
 use tutti_midi_device::{OsChange, PortDirection};
+use tutti_midi_runtime::{Outgoing, SendAt, Taken};
+use tutti_ump::{
+    EndpointInfoNotification, FunctionBlockCount, FunctionBlocks, Message, MidiGroup, Protocol,
+    Sysex7Packet, SysexStatus, Ump, UmpVersion,
+};
+use tutti_units::Losses;
 use tutti_winmidi2_ffi::Change;
+
+fn declared(midi1: bool, midi2: bool, protocol: Option<Protocol>) -> Declared {
+    Declared {
+        info: EndpointInfoNotification {
+            version: UmpVersion::V1_1,
+            static_function_blocks: false,
+            function_blocks: FunctionBlocks::Count(FunctionBlockCount::saturating(0)),
+            midi2,
+            midi1,
+            rx_jr: false,
+            tx_jr: false,
+        },
+        blocks: Vec::new(),
+        protocol,
+    }
+}
 
 fn endpoint(id: &str) -> Endpoint {
     Endpoint {
         id: id.to_owned(),
         name: "Loopback".to_owned(),
         loopback: None,
+        declared: Some(declared(true, true, Some(Protocol::Midi2))),
     }
 }
 
@@ -102,4 +129,83 @@ fn buffered_changes_apply_in_order_after_the_list() {
             .list()
             .all(|d| d.id.to_string().contains(x) || d.id.to_string().contains(z))
     );
+}
+
+/// **An endpoint speaks the protocol the service and it agreed on, whatever it supports**,
+/// and MIDI 1.0 while none is agreed: an endpoint that supports MIDI 2.0 is not in it until
+/// they agree. Each supports what it declares.
+/// Spec: m2-104/7.1.6.2#2
+#[test]
+fn an_endpoint_speaks_the_protocol_it_agreed() {
+    let agreed2 = described(Some(&declared(true, true, Some(Protocol::Midi2)))).endpoint;
+    assert_eq!(agreed2.active().protocol, Protocol::Midi2);
+    assert!(agreed2.capabilities().midi1 && agreed2.capabilities().midi2);
+    let agreed1 = described(Some(&declared(true, true, Some(Protocol::Midi1)))).endpoint;
+    assert_eq!(agreed1.active().protocol, Protocol::Midi1);
+    assert!(agreed1.capabilities().midi1 && agreed1.capabilities().midi2);
+    let not_agreed = described(Some(&declared(true, true, None))).endpoint;
+    assert_eq!(not_agreed.active().protocol, Protocol::Midi1);
+    assert!(not_agreed.capabilities().midi1 && not_agreed.capabilities().midi2);
+    let only2_not_agreed = described(Some(&declared(false, true, None))).endpoint;
+    assert_eq!(only2_not_agreed.active().protocol, Protocol::Midi1);
+    assert!(only2_not_agreed.capabilities().midi2 && !only2_not_agreed.capabilities().midi1);
+    let only1 = described(Some(&declared(true, false, Some(Protocol::Midi1)))).endpoint;
+    assert_eq!(only1.active().protocol, Protocol::Midi1);
+    assert!(only1.capabilities().midi1 && !only1.capabilities().midi2);
+}
+
+/// **An endpoint the service could not describe is a legacy MIDI 1.0 endpoint**: MIDI 1.0 in
+/// use and supported, with no Function Blocks.
+#[test]
+fn an_endpoint_with_no_declaration_is_described_as_midi1() {
+    let described = described(None);
+    assert_eq!(described.endpoint, legacy());
+    assert_eq!(described.endpoint.active().protocol, Protocol::Midi1);
+    assert!(described.endpoint.capabilities().midi1 && !described.endpoint.capabilities().midi2);
+    assert_eq!(described.blocks_left_out, 0);
+}
+
+/// **A packet the service refuses for being too far ahead takes its message and loses the
+/// packets that did not go**: the message is taken (offering it again would be refused
+/// again), the messages after it still go, and its unsent packets are the losses.
+#[test]
+fn a_message_too_far_ahead_is_taken_and_its_unsent_packets_are_lost() {
+    use SysexStatus::{Complete, Continue, End, Start};
+    let packet = |status| {
+        Outgoing::new(
+            Offset::ZERO,
+            SendAt::Now,
+            Ump::from(Message::Sysex7(
+                MidiGroup::FIRST,
+                Sysex7Packet::new(status, &[1]).unwrap(),
+            )),
+        )
+    };
+    // A complete packet, a message of three, then a complete packet.
+    let events = [
+        packet(Complete),
+        packet(Start),
+        packet(Continue),
+        packet(End),
+        packet(Complete),
+    ];
+    let mut calls = 0;
+    // The service refuses the message's second packet, the third call.
+    let sent = deliver(&events, |_, _| {
+        calls += 1;
+        if calls == 3 {
+            Err(Error::TooFarAhead)
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(
+        sent,
+        Sent {
+            taken: Taken::within(&events, 5),
+            losses: Losses::lost(2),
+        }
+    );
+    // The two packets of the message that went, and the one after it.
+    assert_eq!(calls, 4);
 }

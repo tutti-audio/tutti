@@ -16,7 +16,7 @@
 //! to Channels in another), so a Group has its own sixteen channel ports and
 //! its own channelless port, which carries that Group's System, SysEx and Flex
 //! messages. The node hears the first Group unless built to hear more
-//! ([`MidiInputNode::hearing`]), so a one-Group device has seventeen
+//! ([`MidiInputConfig::hearing`]), so a one-Group device has seventeen
 //! ports. A message with no Group (Utility, UMP Stream: they address
 //! the Endpoint, not a Group) leaves the first Group's channelless port.
 //! **Routing is wiring**: a synth listening to channel 3 of a Group takes event
@@ -34,7 +34,7 @@
 //! centred bends; `Held`'s docs say why not All Notes Off) through the
 //! same translation as any other message, in three cases:
 //!
-//! - *The device changed or went.* Built [`following`](MidiInputNode::following)
+//! - *The device changed or went.* Built [`following`](MidiInputConfig::following)
 //!   the [`DeviceGeneration`] that tracks its input's device, the node compares the
 //!   generation (which the control side moves as each device arrives and as it
 //!   departs) with the one it last saw every block. A change releases
@@ -77,8 +77,9 @@ use tutti_units::Losses;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use tutti_graph::{
-    Cx, Event, EventDensity, EventKind, EventOutputPort, ForkCause, ForkSource, Forked, InEvents,
-    IntoNode, Io, Node, NodeKey, NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape, Status,
+    Cx, Event, EventDensity, EventKind, EventOutputPort, ForkCause, ForkSource, Forked, HostValues,
+    InEvents, Initials, IntoNode, Io, Node, NodeConfig, NodeKey, NodeParts, Offset, OutEvents,
+    Prepare, RenderMode, Shape, Status,
 };
 use tutti_midi_protocol::Midi2Translator;
 use tutti_midi_protocol::{MpeMode, ProfileZones};
@@ -263,22 +264,23 @@ impl Default for MidiInputPorts {
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_graph::NodeKey;
-/// use tutti_graph::{Editor, Prepare};
+/// use tutti_graph::{Editor, HostValues, NodeConfig, Prepare};
 /// use tutti_midi_protocol::MpeMode;
-/// use tutti_midi_runtime::MidiInputNode;
+/// use tutti_midi_runtime::MidiInputConfig;
 /// use tutti_rt::Publisher;
 ///
 /// let (mut editor, _exec) = Editor::new(Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512))));
-/// // The inlet is not wired yet.
+/// // The inlet is not wired yet. The node reads the host's MPE mode.
 /// let mode = Publisher::new(MpeMode::Disabled);
-/// let node = MidiInputNode::new().mpe(&mode);
+/// let host = HostValues::new().provide(&mode);
+/// let node = NodeConfig::<f32>::build(&MidiInputConfig::new(), &host);
 /// let controls = editor.insert(NodeKey(1), "midi in", node).controls;
 /// controls.clear_mpe_profiles();
 /// ```
 pub struct MidiInputNode {
     /// The device's translation state.
     device: Device,
-    /// The device's generation ([`MidiInputNode::following`]); `None` for a node
+    /// The device's generation ([`MidiInputConfig::following`]); `None` for a node
     /// that follows none, whose device is always present and never restarts.
     generation: Option<DeviceGeneration>,
     /// What the block sends: the translated events, which may outnumber the
@@ -286,8 +288,8 @@ pub struct MidiInputNode {
     out: Box<[UmpAt]>,
     /// The Groups it hears, and so its ports.
     ports: MidiInputPorts,
-    /// The session's MPE mode, read once per block; `None` for a node built
-    /// over none, whose mode is [`MpeMode::Disabled`].
+    /// The host's MPE mode, read once per block; `None` for a node built over
+    /// a host that provides none, whose mode is [`MpeMode::default`].
     mpe_mode: Option<Reader<MpeMode>>,
     /// What a host asked for, read once per block.
     mpe_request: Reader<Requests>,
@@ -464,33 +466,34 @@ impl std::fmt::Debug for MidiInputNode {
     }
 }
 
-impl Default for MidiInputNode {
+/// What a [`MidiInputNode`] is made from: the Groups it hears and the device
+/// generation it follows. Both are structure, so a config over other ports or
+/// another generation makes another node.
+///
+/// The MPE mode is the host's ([`HostValues`]): [`NodeConfig::build`] registers
+/// a reader of the host's [`MpeMode`], which the node adopts at the next block
+/// after the host publishes one. A host that provides none leaves the node in
+/// [`MpeMode::default`] (translation off).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MidiInputConfig {
+    ports: MidiInputPorts,
+    generation: Option<DeviceGeneration>,
+}
+
+impl Default for MidiInputConfig {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl MidiInputNode {
-    /// A node with its one event input, with MPE translation off.
+impl MidiInputConfig {
+    /// A node with its one event input, hearing the first Group alone and
+    /// following no device.
     #[must_use]
     pub fn new() -> Self {
-        let cell = Publisher::new(Requests::new());
-        let (dropped, dropped_reader) = counter();
         Self {
-            mpe_mode: None,
-            mpe_request: cell.reader(),
-            request_serial: Arc::default(),
-            mpe_request_cell: cell,
-            device: Device::new(MpeMode::Disabled),
-            profiles: NO_PROFILES,
-            profiles_seq: 0,
-            generation: None,
-            out: vec![BLANK; tutti_graph::note_off_room(MIDI_INPUT_EVENT_CAPACITY)]
-                .into_boxed_slice(),
             ports: MidiInputPorts::FIRST_GROUP,
-            dropped,
-            dropped_reader,
-            capacity: MIDI_INPUT_PORT_CAPACITY,
+            generation: None,
         }
     }
 
@@ -503,9 +506,11 @@ impl MidiInputNode {
     /// built before any device has arrived treats its device as present until
     /// the first change (it has sent nothing to release), and one built while a
     /// device is there releases nothing at its first block.
+    ///
+    /// Configs are equal when they follow the same generation (one cell), not
+    /// an equal one.
     #[must_use]
     pub fn following(mut self, generation: &DeviceGeneration) -> Self {
-        self.device.generation = generation.generation();
         self.generation = Some(generation.clone());
         self
     }
@@ -519,7 +524,54 @@ impl MidiInputNode {
         self.ports = ports;
         self
     }
+}
 
+impl<F: Float> NodeConfig<F> for MidiInputConfig {
+    type Node = MidiInputNode;
+
+    /// Control thread: the node starts in the mode the host's cell holds and
+    /// follows it through a reader registered here.
+    fn build(&self, host: &HostValues) -> MidiInputNode {
+        let mut mpe_mode = host.reader::<MpeMode>();
+        let initial = mpe_mode
+            .as_mut()
+            .map_or_else(MpeMode::default, |reader| *reader.lend());
+        let cell = Publisher::new(Requests::new());
+        let (dropped, dropped_reader) = counter();
+        let mut device = Device::new(initial);
+        if let Some(generation) = &self.generation {
+            device.generation = generation.generation();
+        }
+        MidiInputNode {
+            mpe_mode,
+            mpe_request: cell.reader(),
+            request_serial: Arc::default(),
+            mpe_request_cell: cell,
+            device,
+            profiles: NO_PROFILES,
+            profiles_seq: 0,
+            generation: self.generation.clone(),
+            out: vec![BLANK; tutti_graph::note_off_room(MIDI_INPUT_EVENT_CAPACITY)]
+                .into_boxed_slice(),
+            ports: self.ports,
+            dropped,
+            dropped_reader,
+            capacity: MIDI_INPUT_PORT_CAPACITY,
+        }
+    }
+
+    /// The Groups and the generation: nothing writes either to a running node.
+    fn same_structure(&self, other: &Self) -> bool {
+        self == other
+    }
+
+    /// None: the config has no param, setting or published value.
+    fn initials(&self) -> Initials {
+        Initials::new()
+    }
+}
+
+impl MidiInputNode {
     /// The event input every shape declares.
     const IN: InEvents = Self::declared(MidiInputPorts::FIRST_GROUP, MIDI_INPUT_PORT_CAPACITY)
         .event_input(0)
@@ -532,24 +584,6 @@ impl MidiInputNode {
             .event_capacity(capacity)
             // Event-only: a translation per event, nothing per frame.
             .cost(tutti_graph::Cost::Light)
-    }
-
-    /// Translate classic MPE in the mode `mode` holds from the first block, on
-    /// every Group, and follow it: a publish to `mode` is adopted at the next
-    /// block. The reader is registered here, so build the node on the control
-    /// side.
-    ///
-    /// A new mode stops and resets the channels that enter or leave MPE
-    /// control (M1-100 section 2.2.3: All Sound Off and Reset All Controllers,
-    /// sent ahead of the new zones' default bend ranges); the others keep
-    /// their notes. Publishing the mode in force changes nothing.
-    #[must_use]
-    pub fn mpe(mut self, mode: &Publisher<MpeMode>) -> Self {
-        let initial = *mode.current();
-        self.device.mode = initial;
-        self.device.mpe = MpeTranslator::new(initial);
-        self.mpe_mode = Some(mode.reader());
-        self
     }
 }
 
@@ -838,16 +872,19 @@ impl Staging<'_> {
     }
 }
 
-/// A [`MidiInputNode`]'s fork: the same ports, nothing to read.
+/// A [`MidiInputNode`]'s fork: the same ports over a host that provides nothing,
+/// so nothing to read.
 struct SilentInput {
     ports: MidiInputPorts,
 }
 
 impl<F: Float> ForkSource<F> for SilentInput {
     fn fork(&self, _mode: RenderMode) -> Result<Forked<F>, ForkCause> {
-        Ok(Forked::new(Box::new(
-            MidiInputNode::new().hearing(self.ports),
-        )))
+        let config = MidiInputConfig::new().hearing(self.ports);
+        Ok(Forked::new(Box::new(NodeConfig::<F>::build(
+            &config,
+            &HostValues::new(),
+        ))))
     }
 }
 
@@ -870,11 +907,11 @@ impl<F: Float> IntoNode<F> for MidiInputNode {
     }
 }
 
-/// Frees what the control side retired and no block holds, without publishing
-/// (the MPE requests a replacement left behind); control thread, from the owner's tick.
-impl tutti_rt::Reclaim for MidiInputControls {
-    fn reclaim(&self) -> usize {
-        self.request.reclaim()
+/// Adopts the MPE request cell, whose replaced requests a collector's tick
+/// frees once no block holds them; control thread, where the owner takes the node.
+impl tutti_rt::Adopt for MidiInputControls {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.request.adopt(collector);
     }
 }
 

@@ -26,6 +26,9 @@ mod device_input;
 mod device_listing;
 #[cfg(feature = "device")]
 mod f64_device;
+// A streamed voice re-declared before the block that returns its old node.
+#[cfg(all(feature = "device", feature = "sampler"))]
+mod streamed_readd;
 // An `f64` session's take.
 #[cfg(all(feature = "capture", feature = "sampler"))]
 mod f64_takes;
@@ -49,6 +52,7 @@ mod inlet;
 #[cfg(feature = "device")]
 mod rt_log;
 mod tap_close;
+mod tap_ends;
 #[cfg(feature = "record")]
 mod tap_to_wav_roundtrip;
 // A take's recording flag, as a hosted plugin is told it.
@@ -58,3 +62,16 @@ mod loading;
 // Takes: a recording placed on the graph's clock, punched, and reported.
 #[cfg(feature = "capture")]
 mod takes;
+
+// What an `update`'s events say it sent.
+#[path = "../support/committed.rs"]
+mod committed;
+
+// Starts a bounce, awaits its render and applies it.
+#[cfg(feature = "export")]
+#[path = "../support/bounced.rs"]
+mod bounced;
+
+// A plain node declared under a key and wired to the main output.
+#[path = "../support/declared.rs"]
+mod declared;

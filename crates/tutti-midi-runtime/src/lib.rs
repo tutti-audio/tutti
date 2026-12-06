@@ -37,7 +37,7 @@
 //!   as a node of one event stream.
 //!
 //! The MPE zone types (`MpeMode`, `Mpe11Zone`, ...) are
-//! `tutti-midi-protocol`'s; `MidiInputNode::mpe` takes a `MpeMode` from there.
+//! `tutti-midi-protocol`'s; a `MidiInputNode` reads the host's `MpeMode`.
 //! So are the `SmpteFrameRate` and the `SmpteTimecode` the decoders assemble.
 //!
 //! ## What it does not own
@@ -70,7 +70,7 @@
 //! port (`MidiInputPorts::channelless`). A Group is a channel space of its own
 //! (M2-104 section 2.1.2, Appendix B.1), so each Group the node hears has seventeen
 //! ports; the node hears the first Group unless built with
-//! `MidiInputNode::hearing(MidiInputPorts::through(last))`, so a one-Group device is
+//! `MidiInputConfig::hearing(MidiInputPorts::through(last))`, so a one-Group device is
 //! seventeen ports and costs nothing more. A message with no Group
 //! (Utility, UMP Stream) leaves the first Group's channelless port. Which node hears
 //! which channel is which ports it takes event edges from: `MidiInputPorts::listening`
@@ -109,7 +109,7 @@
 //! ## MIDI across a thread boundary
 //!
 //! Into the graph, a control thread pushes into an event inlet's writer
-//! (`Graph::open_event_inlet`), held on the graph's clock until its frame, and
+//! (`Session::event_inlet_writer`), held on the graph's clock until its frame, and
 //! `MidiKeys` adds the key helpers. Nothing here allocates or locks on the audio
 //! thread.
 //!
@@ -205,10 +205,11 @@ mod traits;
 
 pub use clock_map::{ClockMap, ClockReading, GAIN, Observed, RESYNC};
 pub use live::{
-    ArrivalClock, DeviceGeneration, DeviceInput, DeviceWriters, GenerationWriter, InputId,
-    InputInlets, InputReaders, InputWriters, LIVE_INLET_CAPACITY, MIDI_INPUT_DENSITY,
-    MIDI_INPUT_EVENT_CAPACITY, MidiInputControls, MidiInputNode, MidiInputPorts, MidiKeys,
-    MpeTransformControls, MpeTransformNode, MpeTranslator, RouteRule, compile_routes,
+    ArrivalClock, DeviceGeneration, DeviceInput, DeviceWriters, GenerationWriter,
+    HostedMpeTransform, InputId, InputInlets, InputReaders, InputWriters, LIVE_INLET_CAPACITY,
+    MIDI_INPUT_DENSITY, MIDI_INPUT_EVENT_CAPACITY, MidiInputConfig, MidiInputControls,
+    MidiInputNode, MidiInputPorts, MidiKeys, MpeTransformConfig, MpeTransformControls,
+    MpeTransformNode, MpeTranslator, RouteRule, compile_routes,
 };
 pub use mpe_features::{MpeFeaturesError, ask_mpe_features, mpe_features};
 pub use outbound::{
@@ -226,9 +227,9 @@ pub use schedule::{
     HarmonyNode, MidiClipConfig, MidiClipControls, MidiClipNode, TimedHarmony, TimedMidiEvent,
 };
 pub use sync::{
-    BeatClockEvent, BeatClockFollower, ClockEvent, ClockTransportState, MachineControlEvent,
-    MachineControlFollower, MidiClockDecoder, MtcCycle, MtcDecoder, MtcDirection, MtcEvent,
-    MtcFollower, SegmentFault,
+    BeatClockEvent, BeatClockFollower, ClockEvent, ClockTransportState, EchoWatch,
+    MachineControlEvent, MachineControlFollower, MidiClockDecoder, MtcCycle, MtcDecoder,
+    MtcDirection, MtcEvent, MtcFollower, SegmentFault,
 };
 pub use taken::Taken;
 pub use tempo_follower::{Followed, TempoFollower};

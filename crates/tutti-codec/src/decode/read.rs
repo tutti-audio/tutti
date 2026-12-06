@@ -6,11 +6,12 @@
 
 use std::any::Any;
 use std::io::{Read, Seek, SeekFrom};
-use tutti_buffers::{I24, Planes, Sample, SampleFormat, Wave};
+use tutti_buffers::{AnyWave, BufferError, I24, Planes, Sample, SampleFormat, Wave};
 use tutti_platform::Asset;
 use tutti_rt::Exclusive;
 use tutti_units::{SampleRate, Samples};
 
+use symphonia::core::audio::conv::ConvertibleSample;
 use symphonia::core::audio::sample::{SampleFormat as FileFormat, i24};
 use symphonia::core::audio::{AudioSpec, GenericAudioBufferRef};
 use symphonia::core::codecs::CodecParameters;
@@ -141,7 +142,7 @@ impl<S: Sample> PacketDecoder<S> {
         self.primed = false;
     }
 
-    /// Decodes one packet into [`planes`](Self::planes), reusing the vectors
+    /// Decodes one packet into [`view`](Self::view), reusing the vectors
     /// across calls to avoid per-packet allocation. Returns the frame count,
     /// which every plane holds. This is the single decode-a-packet primitive
     /// shared by the whole-file load and [`FileIn`](crate::FileIn): given a
@@ -158,9 +159,18 @@ impl<S: Sample> PacketDecoder<S> {
         Ok(decoded.frames())
     }
 
-    /// The frames of the last packet, one `Vec` per channel.
-    pub(super) fn planes(&self) -> &[Vec<S>] {
-        &self.planes
+    /// The channel count of the last packet.
+    pub(super) fn width(&self) -> usize {
+        self.planes.len()
+    }
+
+    /// The frames of the last packet, one plane per channel.
+    ///
+    /// # Errors
+    ///
+    /// [`BufferError`] when the planes are not all one length.
+    pub(super) fn view(&self) -> Result<Planes<'_, S>, BufferError> {
+        Planes::from_vecs(&self.planes)
     }
 
     /// The format of the last decoded packet.
@@ -169,22 +179,36 @@ impl<S: Sample> PacketDecoder<S> {
     }
 }
 
+/// Copies `decoded` into `planes` when that is a `Vec<Vec<S>>`, and says whether it was.
+fn direct<S: ConvertibleSample + 'static>(
+    decoded: &GenericAudioBufferRef<'_>,
+    planes: &mut dyn Any,
+) -> bool {
+    let Some(p) = planes.downcast_mut::<Vec<Vec<S>>>() else {
+        return false;
+    };
+    decoded.copy_to_vecs_planar::<S>(p);
+    true
+}
+
 /// Copies `decoded` into `planes`, a `Vec<Vec<S>>` for a sample format `S`: the decoder converts from the codec's
 /// own format, which is no conversion when they agree. `wide` is the 24-bit
 /// staging for `S = I24`.
 fn lift(decoded: &GenericAudioBufferRef<'_>, planes: &mut dyn Any, wide: &mut Vec<Vec<i24>>) {
-    macro_rules! direct {
-        ($($t:ty),*) => {$(
-            if let Some(p) = planes.downcast_mut::<Vec<Vec<$t>>>() {
-                decoded.copy_to_vecs_planar::<$t>(p);
-                return;
-            }
-        )*};
+    if direct::<i8>(decoded, planes)
+        || direct::<i16>(decoded, planes)
+        || direct::<i32>(decoded, planes)
+        || direct::<u8>(decoded, planes)
+        || direct::<u16>(decoded, planes)
+        || direct::<u32>(decoded, planes)
+        || direct::<f32>(decoded, planes)
+        || direct::<f64>(decoded, planes)
+    {
+        return;
     }
-    direct!(i8, i16, i32, f32, f64);
-    // `Sample` is sealed to those five and `I24`.
+    // `Sample` is sealed to those eight and `I24`.
     let Some(out) = planes.downcast_mut::<Vec<Vec<I24>>>() else {
-        unreachable!("a Sample is i8, i16, I24, i32, f32 or f64")
+        unreachable!("a Sample is i8, i16, I24, i32, u8, u16, u32, f32 or f64")
     };
     decoded.copy_to_vecs_planar::<i24>(wide);
     out.resize_with(wide.len(), Vec::new);
@@ -353,6 +377,42 @@ pub fn read_wave<S: Sample>(src: impl Into<Asset>) -> Result<Wave<S>, DecodeErro
     decode(probe_asset(&src.into()).map_err(convert)?)
 }
 
+/// Decodes the first audio track of `src` into memory at the format the file holds its
+/// samples in ([`WaveMetadata::format`]), keeping every sample exactly.
+///
+/// The wave is what [`read_wave`] gives for that format, in the [`AnyWave`] variant that
+/// names it; [`AnyWave::into_wave`] converts it to another. A caller that does not know the
+/// format before it opens the file reads it here, and one that does reads
+/// [`read_wave`].
+///
+/// # Errors
+///
+/// The errors of [`read_wave`].
+///
+/// # Examples
+///
+/// ```no_run
+/// let wave = tutti_codec::read_any("kick.wav")?;
+/// println!("{:?}, {} channels", wave.format(), wave.channels());
+/// # Ok::<(), tutti_codec::DecodeError>(())
+/// ```
+pub fn read_any(src: impl Into<Asset>) -> Result<AnyWave, DecodeError> {
+    let reader = probe_asset(&src.into()).map_err(convert)?;
+    let (_, params) = first_audio_track(&*reader)?;
+    match native_format(params) {
+        SampleFormat::I8 => decode::<i8>(reader).map(AnyWave::from),
+        SampleFormat::I16 => decode::<i16>(reader).map(AnyWave::from),
+        SampleFormat::I24 => decode::<I24>(reader).map(AnyWave::from),
+        SampleFormat::I32 => decode::<i32>(reader).map(AnyWave::from),
+        SampleFormat::F64 => decode::<f64>(reader).map(AnyWave::from),
+        SampleFormat::F32 => decode::<f32>(reader).map(AnyWave::from),
+        // `native_format` names no offset-binary format: a file holds the signed one.
+        other => Err(DecodeError::Unsupported(
+            format!("a file holding {other:?} samples").into(),
+        )),
+    }
+}
+
 /// Reads an audio source's frame count, sample rate, channel count and
 /// sample format without decoding any audio.
 ///
@@ -501,7 +561,8 @@ impl<S: Sample> WaveDecode<S> {
 
             // A primed-over packet holds no frames and so no planes.
             if buffer_len > 0 {
-                Planes::from_vecs(self.decoder.planes())
+                self.decoder
+                    .view()
                     .and_then(|planes| wave_output.append_planes(planes))
                     .map_err(|e| DecodeError::Malformed(e.to_string().into()))?;
             }

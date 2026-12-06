@@ -22,11 +22,11 @@
 //! unbounded allocation, no panic escaping into the audio thread.
 
 use super::PluginBridge;
-use crate::client::audio::IpcThread;
+use crate::client::audio::{IpcThread, waited_state};
 use crate::transport::shm::RING_SLOTS;
 use crate::{
-    AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, Framed, News,
-    ReqId, Request, SlabHandle, SlabLayout,
+    AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
+    ControlRequest, Framed, News, ReqId, Request, SlabHandle, SlabLayout,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -168,11 +168,12 @@ impl Wire for Request {
 
     fn follow(body: &ControlRequest, stream: &Stream) {
         match body {
-            ControlRequest::SetupSharedMemory { slab, .. } => {
+            ControlRequest::Attached(AttachedRequest::SetupSharedMemory { slab, .. }) => {
                 SlabHandle::receive(crate::transport::connection(stream), slab.clone())
                     .expect("the slab follows its setup");
             }
-            ControlRequest::LoadState { blob, .. } | ControlRequest::StageState { blob, .. } => {
+            ControlRequest::Attached(AttachedRequest::LoadState { blob, .. })
+            | ControlRequest::Attached(AttachedRequest::StageState { blob, .. }) => {
                 Blob::receive(crate::transport::connection(stream), blob.clone())
                     .expect("the object follows its state");
             }
@@ -224,6 +225,11 @@ pub(crate) enum Action {
     /// Answer a `SaveState` with a `StateReady` frame that declares `len`, and
     /// the object holding `bytes`: an honest server's `len` is `bytes.len()`.
     State { len: u64, bytes: Vec<u8> },
+    /// Answer a `SaveState` honestly, stating `pending` beside the bytes.
+    StatePending {
+        bytes: Vec<u8>,
+        pending: Vec<(ParamId, tutti_units::Normalized)>,
+    },
     /// Answer a `SaveState` with a `StateReady` frame and no object after it.
     StateWithoutObject,
     /// Advertise `len`, then dribble one byte every `gap` — forever.
@@ -286,6 +292,20 @@ fn serve_lane<Req: Wire>(
                 let reply = ControlReply::StateReady {
                     len,
                     blob: blob.wire(),
+                    pending: Vec::new(),
+                };
+                if send_reply(&stream, id, &reply).is_err()
+                    || blob.send(crate::transport::connection(&stream)).is_err()
+                {
+                    return;
+                }
+            }
+            Action::StatePending { bytes, pending } => {
+                let blob = Blob::create(&bytes).expect("the mock's state object");
+                let reply = ControlReply::StateReady {
+                    len: bytes.len() as u64,
+                    blob: blob.wire(),
+                    pending,
                 };
                 if send_reply(&stream, id, &reply).is_err()
                     || blob.send(crate::transport::connection(&stream)).is_err()
@@ -298,6 +318,7 @@ fn serve_lane<Req: Wire>(
                 let reply = ControlReply::StateReady {
                     len: 0,
                     blob: blob.wire(),
+                    pending: Vec::new(),
                 };
                 if send_reply(&stream, id, &reply).is_err() {
                     return;
@@ -451,6 +472,7 @@ impl MockServer {
             control_stream,
             tutti_plugin_types::PluginRef::file("test.vst3"),
             tutti_plugin_types::PluginFormat::Vst3,
+            false,
             Some(crate::EditorLoader::new(
                 no_editor,
                 tutti_fixtures::detached_work(),
@@ -561,6 +583,29 @@ fn call_within<T: Send + 'static>(
     rx.recv_timeout(NOTICE_TIMEOUT).map_err(|_| start.elapsed())
 }
 
+/// A parameter `id` listed with the normalized default `value`: what the peer
+/// answers a list request with when a test needs one readable value.
+fn listed(id: u32, value: f64) -> tutti_plugin_types::ParameterInfo {
+    tutti_plugin_types::ParameterInfo::new(ParamId::new(id), "p").with_normalized_default(value)
+}
+
+/// The peer's parameter list as the bridge's request answers it, waited for
+/// here: `None` when the list is not answered.
+fn listed_parameters(
+    audio: &crate::client::audio::AudioBridge,
+) -> Option<Vec<tutti_plugin_types::ParameterInfo>> {
+    futures_lite::future::block_on(audio.parameters_answer())?.ok()
+}
+
+/// `id`'s normalized value as the list request answers it: its listed default,
+/// `None` when the list is not answered or does not hold `id`.
+fn listed_value(audio: &crate::client::audio::AudioBridge, id: ParamId) -> Option<Normalized> {
+    listed_parameters(audio)?
+        .into_iter()
+        .find(|info| info.id() == id)
+        .map(|info| Normalized::clamped(info.default_value()))
+}
+
 // ── Death mid-session ────────────────────────────────────────────────────────
 
 /// A server that dies **after** a successful exchange must mark the bridge
@@ -578,12 +623,12 @@ fn a_server_that_dies_mid_session_marks_the_bridge_crashed() {
     SEEN.store(0, Ordering::SeqCst);
 
     let mock = MockServer::start("mid-death", |msg| match msg {
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             // Answer the first request, die on the second. Answering once is
             // what makes this "died mid-session" rather than "never worked".
             if SEEN.fetch_add(1, Ordering::SeqCst) == 0 {
-                Action::Reply(Box::new(ControlReply::ParameterValue {
-                    value: Some(Normalized::of(0.5)),
+                Action::Reply(Box::new(ControlReply::ParameterList {
+                    parameters: vec![listed(1, 0.5)],
                 }))
             } else {
                 Action::Die
@@ -592,7 +637,7 @@ fn a_server_that_dies_mid_session_marks_the_bridge_crashed() {
         _ => Action::Silent,
     });
 
-    let first = mock.bridge.audio().parameter(ParamId::new(1));
+    let first = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         first,
         Some(Normalized::of(0.5)),
@@ -605,7 +650,7 @@ fn a_server_that_dies_mid_session_marks_the_bridge_crashed() {
     );
 
     // Second request: the server dies instead of replying.
-    let second = mock.bridge.audio().parameter(ParamId::new(1));
+    let second = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         second, None,
         "a request to a dead server returned a value: {second:?}"
@@ -649,7 +694,7 @@ fn a_crash_latches_a_cause_that_outlives_the_call() {
         "a bridge reported a cause before anything went wrong"
     );
 
-    let _ = mock.bridge.audio().parameter(ParamId::new(1));
+    let _ = listed_value(mock.bridge.audio(), ParamId::new(1));
     mock.wait_for_crash("the bridge to notice the peer died");
 
     let cause = mock.bridge.audio().crash_cause();
@@ -690,7 +735,7 @@ fn a_listener_hears_the_crash_with_its_cause() {
         }
     })));
 
-    let _ = mock.bridge.audio().parameter(ParamId::new(1));
+    let _ = listed_value(mock.bridge.audio(), ParamId::new(1));
     tutti_fixtures::wait_until(
         &format!(
             "a crash notification after the peer died (crashed={}, cause={:?}); a latched \
@@ -998,13 +1043,20 @@ fn the_servers_loss_counts_are_heard() {
                 commands_refused: 3,
                 edits_refused: 2,
                 refused_off_thread_calls: tutti_units::Calls::new(5),
+                detached_tasks: 4,
+                lanes_lost: 1,
+                nonfinite_blocks: tutti_units::Blocks::new(6),
+                flushes_failed: tutti_units::Calls::new(7),
+                panicked_callbacks: tutti_units::Calls::new(2),
+                log_lines_lost: 8,
             }],
             Box::new(mode_took()),
         ),
         ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
         _ => Action::Silent,
     });
-    let heard: Arc<Mutex<Vec<(u64, u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
+        Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
     mock.bridge.audio().set_listener(Some(Arc::new(move |ev| {
         if let IpcEvent::ServerLosses(losses) = ev {
@@ -1012,6 +1064,12 @@ fn the_servers_loss_counts_are_heard() {
                 losses.commands_refused,
                 losses.edits_refused,
                 losses.refused_off_thread_calls.get(),
+                losses.detached_tasks,
+                losses.lanes_lost,
+                losses.nonfinite_blocks.get(),
+                losses.flushes_failed.get(),
+                losses.panicked_callbacks.get(),
+                losses.log_lines_lost.lost,
             ));
         }
     })));
@@ -1023,7 +1081,7 @@ fn the_servers_loss_counts_are_heard() {
     tutti_fixtures::wait_until("the counts to be heard", NOTICE_TIMEOUT, || {
         !heard.lock().is_empty()
     });
-    assert_eq!(*heard.lock(), [(3, 2, 5)]);
+    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8)]);
 }
 
 /// A handle to a real slab of `layout`: what the host sends, to a mock server
@@ -1039,7 +1097,7 @@ fn a_handle(layout: &SlabLayout) -> SlabHandle {
 fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     let layout = stereo_layout();
     let ready = MockServer::start("slab-ready", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => {
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
             Action::Reply(Box::new(ControlReply::SharedMemoryReady))
         }
         _ => Action::Silent,
@@ -1053,11 +1111,13 @@ fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     );
 
     let refusing = MockServer::start("slab-refused", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => Action::Reply(Box::new(ControlReply::Error {
-            error: tutti_plugin_types::ServerError::SlabNotOpened {
-                reason: "the slab does not open".into(),
-            },
-        })),
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
+            Action::Reply(Box::new(ControlReply::Error {
+                error: tutti_plugin_types::ServerError::SlabNotOpened {
+                    reason: "the slab does not open".into(),
+                },
+            }))
+        }
         _ => Action::Silent,
     });
     assert!(
@@ -1082,7 +1142,7 @@ fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     assert!(!answered, "no answer is a refusal");
 
     let dying = MockServer::start("slab-dies", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => Action::Die,
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => Action::Die,
         _ => Action::Silent,
     });
     let dying_bridge = Arc::clone(&dying.bridge);
@@ -1105,7 +1165,7 @@ fn a_crash_before_any_listener_is_still_reported_by_the_query() {
     let mock = MockServer::start("pre-listener", |_| Action::Die);
 
     // No listener is ever installed. Provoke the death.
-    let _ = mock.bridge.audio().parameter(ParamId::new(1));
+    let _ = listed_value(mock.bridge.audio(), ParamId::new(1));
     mock.wait_for_crash("the bridge to notice the peer died");
 
     assert!(
@@ -1129,14 +1189,14 @@ fn calls_after_a_crash_fail_fast_instead_of_waiting_out_the_timeout() {
 
     // First call establishes the crash.
     let bridge = Arc::clone(&mock.bridge);
-    let _ = call_within(move || bridge.audio().parameter(ParamId::new(1)))
+    let _ = call_within(move || listed_value(bridge.audio(), ParamId::new(1)))
         .unwrap_or_else(|w| panic!("the call that meets the death blocked for {w:?}"));
     mock.wait_for_crash("the bridge to notice the server was gone");
 
     let bridge = Arc::clone(&mock.bridge);
     let values = call_within(move || {
         (0..5)
-            .map(|_| bridge.audio().parameter(ParamId::new(1)))
+            .map(|_| listed_value(bridge.audio(), ParamId::new(1)))
             .collect::<Vec<_>>()
     })
     .unwrap_or_else(|w| {
@@ -1163,9 +1223,11 @@ fn a_crash_during_save_state_does_not_block_the_caller_forever() {
 
     let bridge = Arc::clone(&mock.bridge);
     let saved = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|waited| {
         panic!(
@@ -1204,18 +1266,19 @@ fn a_crash_during_save_state_does_not_block_the_caller_forever() {
 fn an_absurd_length_prefix_does_not_hang_or_exhaust_memory() {
     let mock =
         MockServer::start_with_timeouts("huge-len", unreachable_deadline(), |msg| match msg {
-            ControlRequest::GetParameter { .. } => Action::Raw(u32::MAX, vec![0u8; 4]),
+            ControlRequest::GetParameterList => Action::Raw(u32::MAX, vec![0u8; 4]),
             _ => Action::Silent,
         });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a 4 GiB length prefix left the host blocked after {waited:?} — it \
              is allocating on an unvalidated wire length and waiting for the body"
             )
-        });
+        },
+    );
     assert_eq!(
         value, None,
         "the host returned a parameter value from a frame it could not have read"
@@ -1240,13 +1303,13 @@ fn the_frame_cap_is_the_boundary_it_claims_to_be() {
 
     let over =
         MockServer::start_with_timeouts("cap-over", unreachable_deadline(), |msg| match msg {
-            ControlRequest::GetParameter { .. } => {
+            ControlRequest::GetParameterList => {
                 Action::Raw(CONTROL_FRAME_BYTES as u32 + 1, Vec::new())
             }
             _ => Action::Silent,
         });
     let bridge = Arc::clone(&over.bridge);
-    call_within(move || bridge.audio().parameter(ParamId::new(1)))
+    call_within(move || listed_value(bridge.audio(), ParamId::new(1)))
         .unwrap_or_else(|w| panic!("an over-cap frame blocked the caller for {w:?}"));
     over.wait_for_crash("the bridge to refuse a frame over the cap");
     assert!(
@@ -1261,11 +1324,11 @@ fn the_frame_cap_is_the_boundary_it_claims_to_be() {
     let mut quick = Timeouts::default();
     quick.param = Duration::from_millis(300);
     let under = MockServer::start_with_timeouts("cap-under", quick, |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::Raw(CONTROL_FRAME_BYTES as u32, Vec::new()),
+        ControlRequest::GetParameterList => Action::Raw(CONTROL_FRAME_BYTES as u32, Vec::new()),
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&under.bridge);
-    call_within(move || bridge.audio().parameter(ParamId::new(1)))
+    call_within(move || listed_value(bridge.audio(), ParamId::new(1)))
         .unwrap_or_else(|w| panic!("an at-cap frame blocked the caller for {w:?}"));
     under.wait_for_crash("the bridge to give up on the body that never comes");
     assert!(
@@ -1312,7 +1375,7 @@ fn the_frame_cap_is_the_boundary_it_claims_to_be() {
 #[test]
 fn a_dribbling_peer_cannot_hold_the_bridge_thread_open() {
     let mock = MockServer::start("dribble", |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::Dribble {
+        ControlRequest::GetParameterList => Action::Dribble {
             len: u32::MAX,
             gap: Duration::from_millis(50),
         },
@@ -1320,13 +1383,14 @@ fn a_dribbling_peer_cannot_hold_the_bridge_thread_open() {
     });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a dribbling peer left the caller blocked after {waited:?} — the \
                      host entered a multi-syscall read on an unvalidated length"
             )
-        });
+        },
+    );
     assert_eq!(value, None, "a dribbled frame produced a value");
 
     // The assertion that matters. The caller returning is not evidence: it has
@@ -1349,13 +1413,13 @@ fn a_garbage_payload_is_rejected_rather_than_decoded() {
     // framing, unlike the truncated and oversized cases.
     const GARBAGE_LEN: usize = 64;
     let mock = MockServer::start("garbage", |msg| match msg {
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             Action::Raw(GARBAGE_LEN as u32, vec![0xABu8; GARBAGE_LEN])
         }
         _ => Action::Silent,
     });
 
-    let value = mock.bridge.audio().parameter(ParamId::new(1));
+    let value = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         value, None,
         "the host decoded a parameter value out of 64 bytes of 0xAB"
@@ -1373,18 +1437,19 @@ fn a_truncated_body_is_not_mistaken_for_a_complete_message() {
     let mock = MockServer::start("truncated", |msg| match msg {
         // Advertise 4 KiB, send 8 bytes, then the closure returns and the
         // server loops — the remaining bytes never come.
-        ControlRequest::GetParameter { .. } => Action::Raw(4096, vec![0u8; 8]),
+        ControlRequest::GetParameterList => Action::Raw(4096, vec![0u8; 8]),
         _ => Action::Silent,
     });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a truncated frame left the host blocked after {waited:?}, waiting \
              for a body the server never finished sending"
             )
-        });
+        },
+    );
     assert_eq!(value, None, "a truncated frame produced a value");
 }
 
@@ -1399,13 +1464,13 @@ fn a_truncated_body_is_not_mistaken_for_a_complete_message() {
 fn a_valid_but_wrong_reply_type_does_not_satisfy_the_request() {
     let mock = MockServer::start("wrong-type", |msg| match msg {
         // Asked for a parameter value; answer with a state acknowledgement instead.
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             Action::Reply(Box::new(ControlReply::StateLoaded { error: None }))
         }
         _ => Action::Silent,
     });
 
-    let value = mock.bridge.audio().parameter(ParamId::new(1));
+    let value = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         value, None,
         "a StateLoaded reply was accepted as the answer to GetParameter — the \
@@ -1477,6 +1542,8 @@ fn a_reply_to_a_block_never_sent_is_a_protocol_error() {
                 status: Default::default(),
                 refused: false,
                 writes: crate::BlockWrites::Handed,
+                refusals: Default::default(),
+                lines: Default::default(),
             })),
             _ => Action::Silent,
         },
@@ -1503,13 +1570,14 @@ fn a_silent_server_is_bounded_by_the_timeout() {
     let mock = MockServer::start("silent", |_| Action::Silent);
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a server that never replies left the caller blocked for {waited:?} \
              — the request timeout is not bounding this path"
             )
-        });
+        },
+    );
     assert_eq!(value, None, "a silent server produced a value");
 }
 
@@ -1567,11 +1635,9 @@ fn an_unanswered_rate_change_is_a_refusal_and_its_late_answer_clears_it() {
             },
             gap: Duration::from_millis(800),
         },
-        ControlRequest::GetParameter { .. } => {
-            Action::Reply(Box::new(ControlReply::ParameterValue {
-                value: Some(Normalized::of(0.5)),
-            }))
-        }
+        ControlRequest::GetParameterList => Action::Reply(Box::new(ControlReply::ParameterList {
+            parameters: vec![listed(1, 0.5)],
+        })),
         _ => Action::Silent,
     });
     assert!(mock.bridge.audio().set_sample_rate(SampleRate::SR_96K));
@@ -1591,7 +1657,7 @@ fn an_unanswered_rate_change_is_a_refusal_and_its_late_answer_clears_it() {
 
     // The bridge reads the stream when it has something to do: the next
     // command finds the late answer ahead of its own reply and applies it.
-    let value = mock.bridge.audio().parameter(ParamId::new(1));
+    let value = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         value,
         Some(Normalized::of(0.5)),
@@ -1641,9 +1707,9 @@ fn a_late_rate_answer_does_not_override_a_later_one() {
                         }))
                     }
                 }
-                ControlRequest::GetParameter { .. } => {
-                    Action::Reply(Box::new(ControlReply::ParameterValue {
-                        value: Some(Normalized::of(0.5)),
+                ControlRequest::GetParameterList => {
+                    Action::Reply(Box::new(ControlReply::ParameterList {
+                        parameters: vec![listed(1, 0.5)],
                     }))
                 }
                 _ => Action::Silent,
@@ -1664,7 +1730,7 @@ fn a_late_rate_answer_does_not_override_a_later_one() {
     });
     // Barrier: B's command has ended, with everything it applies.
     assert_eq!(
-        mock.bridge.audio().parameter(ParamId::new(1)),
+        listed_value(mock.bridge.audio(), ParamId::new(1)),
         Some(Normalized::of(0.5))
     );
     assert_eq!(
@@ -1804,7 +1870,7 @@ mod shell_server {
 #[test]
 fn an_under_cap_dribble_is_stopped_by_the_total_deadline() {
     let mock = MockServer::start("dribble-under", |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::Dribble {
+        ControlRequest::GetParameterList => Action::Dribble {
             // Comfortably under CONTROL_FRAME_BYTES: the size check must let this
             // through, or the test proves nothing about the deadline.
             len: 4096,
@@ -1814,10 +1880,9 @@ fn an_under_cap_dribble_is_stopped_by_the_total_deadline() {
     });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
-            panic!("an under-cap dribbled frame left the caller blocked after {waited:?}")
-        });
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| panic!("an under-cap dribbled frame left the caller blocked after {waited:?}"),
+    );
     assert_eq!(value, None, "a dribbled frame produced a value");
     mock.wait_for_crash("the bridge to report a crash");
 }
@@ -1848,9 +1913,11 @@ fn a_state_larger_than_one_frame_arrives_whole() {
 
     let bridge = Arc::clone(&mock.bridge);
     let got = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|w| panic!("save_state on a large state blocked for {w:?}"));
     let got = got.unwrap_or_else(|e| {
@@ -1860,8 +1927,15 @@ fn a_state_larger_than_one_frame_arrives_whole() {
             expected.len()
         )
     });
-    assert_eq!(got.len(), expected.len(), "the state has the wrong length");
-    assert!(got == expected, "the state does not match what was sent");
+    assert_eq!(
+        got.bytes.len(),
+        expected.len(),
+        "the state has the wrong length"
+    );
+    assert!(
+        got.bytes == expected,
+        "the state does not match what was sent"
+    );
 }
 
 /// **A state object shorter than its frame declared is rejected, by the plugin's
@@ -1883,11 +1957,12 @@ fn a_state_object_of_another_length_than_declared_is_rejected() {
             }
             _ => Action::Silent,
         });
-        let err = mock
-            .bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
-            .expect_err("a state of the wrong length was accepted");
+        let err = waited_state(
+            mock.bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
+        .expect_err("a state of the wrong length was accepted");
         assert!(
             matches!(&err, StateError::Rejected(why) if why.contains("declared")),
             "declared {declared}, held {held}: {err:?}"
@@ -1911,11 +1986,12 @@ fn a_declared_state_past_the_limit_is_too_large() {
         })),
         _ => Action::Silent,
     });
-    let err = mock
-        .bridge
-        .audio()
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect_err("a state past the limit was accepted");
+    let err = waited_state(
+        mock.bridge
+            .audio()
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect_err("a state past the limit was accepted");
     assert!(
         matches!(err, StateError::TooLarge { bytes, limit }
             if bytes == MAX_STATE_BYTES + 1 && limit == MAX_STATE_BYTES),
@@ -1935,9 +2011,11 @@ fn a_state_frame_without_its_object_ends_the_connection() {
     });
     let bridge = Arc::clone(&mock.bridge);
     let got = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|w| panic!("a missing object left save_state blocked for {w:?}"));
     assert!(got.is_err(), "a state with no object was accepted");
@@ -2044,9 +2122,11 @@ fn a_stalled_save_state_fails_typed_and_leaves_the_bridge_healthy() {
 
     let bridge = Arc::clone(&mock.bridge);
     let got = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|w| panic!("a stalled save_state never returned; blocked for {w:?}"));
     let err = got.expect_err("an unanswered save reported success");
@@ -2072,7 +2152,7 @@ fn a_stalled_load_state_fails_typed_and_leaves_the_bridge_healthy() {
     let mock = MockServer::start_with_state_timeout("stalled-load", STATE_TIMEOUT, move |msg| {
         match msg {
             // The object is accepted and never acknowledged.
-            ControlRequest::LoadState { .. } => Action::Silent,
+            ControlRequest::Attached(AttachedRequest::LoadState { .. }) => Action::Silent,
             ControlRequest::GetParameterList => {
                 Action::Reply(Box::new(ControlReply::ParameterList {
                     parameters: Vec::new(),
@@ -2112,9 +2192,11 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
     };
     let sent = refusal.clone();
     let mock = MockServer::start("typed-state-refusal", move |msg| match msg {
-        ControlRequest::LoadState { .. } => Action::Reply(Box::new(ControlReply::StateLoaded {
-            error: Some(sent.clone()),
-        })),
+        ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+            Action::Reply(Box::new(ControlReply::StateLoaded {
+                error: Some(sent.clone()),
+            }))
+        }
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&mock.bridge);
@@ -2129,14 +2211,38 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
     assert_eq!(got, Err(refusal));
 }
 
+/// **A save the server's plugin failed reaches the caller as the state error
+/// the server typed**, not as a rejection that wraps its text.
+#[test]
+fn a_save_state_failure_the_server_typed_reaches_the_caller_typed() {
+    let refusal = StateError::TooLarge { bytes: 9, limit: 4 };
+    let sent = refusal.clone();
+    let mock = MockServer::start("typed-save-refusal", move |msg| match msg {
+        ControlRequest::SaveState { .. } => Action::Reply(Box::new(ControlReply::StateRefused {
+            error: sent.clone(),
+        })),
+        _ => Action::Silent,
+    });
+    assert_eq!(
+        waited_state(
+            mock.bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project)
+        ),
+        Err(refusal)
+    );
+}
+
 /// **Another request's reply to a state load is no answer**: the caller is told
 /// the server answered wrongly, not that the plugin rejected its state.
 #[test]
 fn a_state_load_answered_with_another_reply_is_unexpected() {
     let mock = MockServer::start("wrong-state-reply", |msg| match msg {
-        ControlRequest::LoadState { .. } => Action::Reply(Box::new(ControlReply::ParameterList {
-            parameters: Vec::new(),
-        })),
+        ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+            Action::Reply(Box::new(ControlReply::ParameterList {
+                parameters: Vec::new(),
+            }))
+        }
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&mock.bridge);
@@ -2222,11 +2328,60 @@ fn an_awaited_save_state_is_filled_with_the_servers_state() {
     let answer = mock
         .bridge
         .audio()
-        .save_state_answer(tutti_plugin_types::StateUse::Project);
+        .save_state(tutti_plugin_types::StateUse::Project);
     assert_eq!(
         await_answer(answer),
         Some(Ok(tutti_plugin_types::PluginState::new(bytes)))
     );
+}
+
+/// **A save states the server's pending writes and the host's together, the
+/// host's the newer**: a parameter both hold reads the host's value, and one
+/// only the server holds is kept. Nothing waits for either to apply.
+#[test]
+fn a_save_merges_the_servers_pending_writes_under_the_hosts() {
+    use tutti_units::Normalized;
+    let server = vec![
+        (ParamId::new(1), Normalized::of(0.2)),
+        (ParamId::new(2), Normalized::of(0.1)),
+    ];
+    let mock = MockServer::start_lanes_under(
+        "save-pending",
+        Timeouts::default(),
+        |msg| match msg {
+            // The answer form's flush, which the save is ordered behind.
+            AudioRequest::ApplyParameters { id, .. } => {
+                Action::Audio(Box::new(AudioReply::ParametersApplied {
+                    id,
+                    outcome: crate::ApplyOutcome::Refused,
+                }))
+            }
+            _ => Action::Silent,
+        },
+        {
+            let server = server.clone();
+            move |msg| match msg {
+                ControlRequest::SaveState { .. } => Action::StatePending {
+                    bytes: vec![1, 2, 3],
+                    pending: server.clone(),
+                },
+                _ => Action::Silent,
+            }
+        },
+    );
+    let audio = mock.bridge.audio();
+    audio.declare_host_edits([ParamId::new(1), ParamId::new(2)]);
+    audio
+        .write_parameter(ParamId::new(1), Normalized::of(0.5))
+        .expect("declared");
+    let merged = vec![
+        (ParamId::new(1), Normalized::of(0.5)),
+        (ParamId::new(2), Normalized::of(0.1)),
+    ];
+    let saved =
+        waited_state(audio.save_state(tutti_plugin_types::StateUse::Project)).expect("saves");
+    assert_eq!(saved.bytes, [1, 2, 3]);
+    assert_eq!(saved.pending, merged);
 }
 
 /// **A server that never answers a save is cut off by the control lane's
@@ -2250,7 +2405,7 @@ fn an_awaited_save_state_the_server_never_answers_stalls_at_the_lanes_deadline()
     let answer = mock
         .bridge
         .audio()
-        .save_state_answer(tutti_plugin_types::StateUse::Project);
+        .save_state(tutti_plugin_types::StateUse::Project);
     let stalled = await_answer(answer).expect("the lane answered");
     assert!(
         matches!(stalled, Err(StateError::Stalled { after }) if after == STATE_TIMEOUT),
@@ -2279,7 +2434,7 @@ fn an_awaited_load_state_the_server_never_acknowledges_stalls_at_the_lanes_deadl
     let answer = mock
         .bridge
         .audio()
-        .load_state_answer(&[3u8; 128], tutti_plugin_types::StateUse::Project);
+        .load_state(&[3u8; 128], tutti_plugin_types::StateUse::Project);
     let stalled = await_answer(answer).expect("the lane answered");
     assert!(
         matches!(stalled, Err(StateError::Stalled { after }) if after == STATE_TIMEOUT),
@@ -2300,12 +2455,43 @@ fn an_awaited_preset_load_the_server_never_answers_stalls_at_the_lanes_deadline(
     let answer = mock
         .bridge
         .audio()
-        .load_preset_answer(tutti_plugin_types::PresetId::Location("/x.preset".into()));
+        .load_preset(tutti_plugin_types::PresetId::Location("/x.preset".into()));
     let stalled = await_answer(answer).expect("the lane answered");
     assert_eq!(
         stalled,
         Err(tutti_plugin_types::PresetError::Stalled { after: param })
     );
+}
+
+/// **A preset load answers what the server's plugin answered**, each typed
+/// outcome unchanged.
+#[test]
+fn a_preset_load_reaches_the_client_as_the_servers_plugin_answered() {
+    use tutti_plugin_types::{PresetError, PresetId};
+    let answers = [
+        Ok(()),
+        Err(PresetError::Unsupported),
+        Err(PresetError::Unlisted),
+        Err(PresetError::Refused),
+        Err(PresetError::Lost),
+    ];
+    for answer in answers {
+        let sent = answer.clone();
+        let mock = MockServer::start("preset-answers", move |msg| match msg {
+            ControlRequest::LoadPreset { .. } => {
+                Action::Reply(Box::new(ControlReply::PresetLoaded {
+                    result: sent.clone(),
+                }))
+            }
+            _ => Action::Silent,
+        });
+        let id = PresetId::Number(3);
+        assert_eq!(
+            await_answer(mock.bridge.audio().load_preset(id)),
+            Some(answer.clone()),
+            "the load answers {answer:?}"
+        );
+    }
 }
 
 /// **A server that dies mid-request drops the sender**, which resolves the
@@ -2319,7 +2505,7 @@ fn an_awaited_save_state_the_server_dies_in_is_canceled() {
     let answer = mock
         .bridge
         .audio()
-        .save_state_answer(tutti_plugin_types::StateUse::Project);
+        .save_state(tutti_plugin_types::StateUse::Project);
     assert!(await_answer(answer).is_none(), "no reply was sent");
 }
 
@@ -2334,7 +2520,7 @@ fn assert_healthy_after_stall(mock: &MockServer, direction: &str) {
     // before it answers this one, and the probe cannot return `Some` after it.
     // A round trip returning `Some` is reachable only on a live bridge.
     assert!(
-        mock.bridge.audio().parameters().is_some(),
+        listed_parameters(mock.bridge.audio()).is_some(),
         "after a stalled {direction} the bridge no longer completes a round \
          trip, so the session is dead in practice however `is_crashed` reads"
     );
@@ -2362,17 +2548,17 @@ fn a_live_peer_mid_frame_at_the_budget_is_not_a_crash() {
     let mut shorter = Timeouts::default();
     shorter.param = Duration::from_secs(1);
     let mock = MockServer::start_with_timeouts("split-events", shorter, |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::SplitEvents {
+        ControlRequest::GetParameterList => Action::SplitEvents {
             split: Duration::from_millis(200),
         },
         _ => Action::Silent,
     });
 
-    assert_eq!(mock.bridge.audio().parameter(ParamId::new(1)), None);
+    assert_eq!(listed_value(mock.bridge.audio(), ParamId::new(1)), None);
     // The barrier: the bridge thread takes commands in order, so this one is
     // handled only after the first has ended, drain included. A crash the
     // first caused is latched by then.
-    let _ = mock.bridge.audio().parameters();
+    let _ = listed_parameters(mock.bridge.audio());
     assert!(
         !mock.bridge.audio().is_crashed(),
         "a live peer was declared unable to frame: {:?}",
@@ -2384,7 +2570,7 @@ fn a_live_peer_mid_frame_at_the_budget_is_not_a_crash() {
 /// answered once the slot is free, in place of failing: a project save must not
 /// fail during an editor open. The first request (a parameter list) is never
 /// answered; the bridge gives up on it at its own constructed deadline (under
-/// one receive slice, so it is not rounded up), which frees the slot, and the second call (a parameter value, which has the slot
+/// one receive slice, so it is not rounded up), which frees the slot, and the second call (a second list, which has the slot
 /// only by waiting) is then sent and answered. A slot that refused the second
 /// call at once returns `None` for it, whatever the timing.
 #[test]
@@ -2400,28 +2586,30 @@ fn a_second_control_call_while_a_reply_is_owed_waits_for_it() {
         let log = Arc::clone(&log);
         MockServer::start_with_timeouts("queued", timeouts, move |msg| match msg {
             ControlRequest::GetParameterList => {
-                log.lock().push("list");
-                let _ = seen.try_send(());
-                Action::Silent
-            }
-            ControlRequest::GetParameter { .. } => {
-                log.lock().push("value");
-                Action::Reply(Box::new(ControlReply::ParameterValue {
-                    value: Some(Normalized::of(0.25)),
-                }))
+                // The first list request is never answered, the second is.
+                if log.lock().is_empty() {
+                    log.lock().push("list");
+                    let _ = seen.try_send(());
+                    Action::Silent
+                } else {
+                    log.lock().push("value");
+                    Action::Reply(Box::new(ControlReply::ParameterList {
+                        parameters: vec![listed(2, 0.25)],
+                    }))
+                }
             }
             _ => Action::Silent,
         })
     };
     let bridge = Arc::clone(&mock.bridge);
-    let first = std::thread::spawn(move || bridge.audio().parameters());
+    let first = std::thread::spawn(move || listed_parameters(bridge.audio()));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the first request reached the server");
 
     // The first request owes its reply until the bridge's deadline passes.
     assert_eq!(
-        mock.bridge.audio().parameter(ParamId::new(2)),
+        listed_value(mock.bridge.audio(), ParamId::new(2)),
         Some(Normalized::of(0.25)),
         "the second call failed instead of waiting for the slot"
     );
@@ -2441,9 +2629,66 @@ fn answer_blocks(msg: AudioRequest) -> Action {
             status: Default::default(),
             refused: false,
             writes: crate::BlockWrites::Handed,
+            refusals: Default::default(),
+            lines: Default::default(),
         })),
         _ => Action::Silent,
     }
+}
+
+/// **The lines of two replies drained together are kept to a block's room and
+/// the rest are counted, not dropped quietly**: each reply carries four lines
+/// (the most a block carries), both are queued when the audio side drains them,
+/// and the drain keeps the first four in order and reports the other four.
+#[test]
+fn lines_past_a_blocks_room_are_counted_when_replies_are_drained_together() {
+    let mut mock = MockServer::start_lanes(
+        "lines-merge",
+        |msg| match msg {
+            AudioRequest::ProcessAudio(data) => {
+                let tag = if data.seq == 1 { "first" } else { "second" };
+                Action::Audio(Box::new(AudioReply::AudioProcessed {
+                    latency_us: 0,
+                    seq: data.seq,
+                    midi_out: Default::default(),
+                    status: Default::default(),
+                    refused: false,
+                    writes: crate::BlockWrites::Handed,
+                    refusals: Default::default(),
+                    lines: (0..tutti_plugin_types::MAX_LINES)
+                        .map(|_| {
+                            tutti_plugin_types::RtRecord::line(
+                                tutti_plugin_types::RtLevel::Info,
+                                tutti_plugin_types::RtTarget::Plugin,
+                                tag,
+                            )
+                        })
+                        .collect(),
+                }))
+            }
+            _ => Action::Silent,
+        },
+        |_| Action::Silent,
+    );
+    hold_replies(&mock);
+    submit_block(&mock.bridge, 1);
+    submit_block(&mock.bridge, 2);
+    tutti_fixtures::wait_until("both replies to be queued", NOTICE_TIMEOUT, || {
+        mock.bridge.audio().block_counts().replies >= Chunks::new(2)
+    });
+    let (mut midi, mut status, mut refusals) = Default::default();
+    let (mut lines, mut dropped) = (tutti_plugin_types::LineVec::new(), 0);
+    assert!(mock.replies.take(
+        2,
+        &mut midi,
+        &mut status,
+        &mut refusals,
+        &mut lines,
+        &mut dropped
+    ));
+    let texts: Vec<_> = lines.iter().filter_map(|l| l.text()).collect();
+    assert_eq!(texts, ["first"; 4], "the first reply's, in order");
+    assert_eq!(dropped, 4, "the second reply's, counted");
 }
 
 /// Gives each block's reply up to `NOTICE_TIMEOUT`, so no block is abandoned at
@@ -2455,8 +2700,16 @@ fn hold_replies(mock: &MockServer) {
 
 /// Whether block `seq` has been answered on the ring.
 fn answered(mock: &mut MockServer, seq: u64) -> bool {
-    let (mut midi, mut status) = (Default::default(), Default::default());
-    mock.replies.take(seq, &mut midi, &mut status)
+    let (mut midi, mut status, mut refusals) = Default::default();
+    let (mut lines, mut dropped) = Default::default();
+    mock.replies.take(
+        seq,
+        &mut midi,
+        &mut status,
+        &mut refusals,
+        &mut lines,
+        &mut dropped,
+    )
 }
 
 /// A control lane that holds the first `GetParameter` until `release` says go,
@@ -2467,13 +2720,13 @@ fn hold_first_query(
 ) -> impl Fn(ControlRequest) -> Action + Send + 'static {
     let first = std::sync::atomic::AtomicBool::new(true);
     move |msg| match msg {
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             if first.swap(false, Ordering::SeqCst) {
                 seen.send(()).expect("the test is listening");
                 release.recv().expect("the test releases the request");
             }
-            Action::Reply(Box::new(ControlReply::ParameterValue {
-                value: Some(Normalized::of(0.5)),
+            Action::Reply(Box::new(ControlReply::ParameterList {
+                parameters: vec![listed(1, 0.5)],
             }))
         }
         _ => Action::Silent,
@@ -2492,7 +2745,7 @@ fn a_block_completes_while_a_control_request_is_outstanding() {
         hold_first_query(seen, release)
     });
     let bridge = Arc::clone(&mock.bridge);
-    let query = std::thread::spawn(move || bridge.audio().parameter(ParamId::new(1)));
+    let query = std::thread::spawn(move || listed_value(bridge.audio(), ParamId::new(1)));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the query reached the control lane");
@@ -2551,11 +2804,11 @@ fn a_crash_the_control_lane_sees_is_answered_by_the_audio_lane() {
         "control-death",
         |_| Action::Silent,
         |msg| match msg {
-            ControlRequest::GetParameter { .. } => Action::Die,
+            ControlRequest::GetParameterList => Action::Die,
             _ => Action::Silent,
         },
     );
-    assert_eq!(mock.bridge.audio().parameter(ParamId::new(1)), None);
+    assert_eq!(listed_value(mock.bridge.audio(), ParamId::new(1)), None);
     mock.wait_for_crash("the control lane's end to be seen");
     tutti_fixtures::wait_until(
         "the audio lane's thread to answer the crash",
@@ -2591,15 +2844,17 @@ fn a_control_call_on_a_full_queue_is_busy() {
         .bridge
         .audio()
         .set_automation_state_rt(tutti_plugin_types::AutomationMode::Off)
-        == tutti_plugin_types::Delivered::Yes
+        .is_ok()
     {}
 
     let refused = mock.bridge.audio().commands_refused_cell();
     let before = refused.get();
     assert_eq!(
-        mock.bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project),
+        waited_state(
+            mock.bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project)
+        ),
         Err(StateError::Busy)
     );
     assert!(refused.get() > before, "the refusal is counted");
@@ -2620,13 +2875,13 @@ fn a_shutdown_ends_when_a_control_request_is_stuck_in_the_server() {
     };
     let mut mock =
         MockServer::start_lanes_under("stuck-shutdown", timeouts, answer_blocks, move |msg| {
-            if matches!(msg, ControlRequest::GetParameter { .. }) {
+            if matches!(msg, ControlRequest::GetParameterList) {
                 let _ = seen.try_send(());
             }
             Action::Silent
         });
     let bridge = Arc::clone(&mock.bridge);
-    let query = std::thread::spawn(move || bridge.audio().parameter(ParamId::new(1)));
+    let query = std::thread::spawn(move || listed_value(bridge.audio(), ParamId::new(1)));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the query is stuck in the server");
@@ -2666,14 +2921,14 @@ fn a_setting_the_control_lane_cannot_take_in_time_is_counted() {
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the control lane is held in the editor open");
 
-    assert_eq!(mock.bridge.audio().unapplied_settings(), 0);
+    assert_eq!(mock.bridge.audio().unapplied_settings_cell().get(), 0);
     assert!(
         mock.bridge
             .audio()
             .set_render_mode(tutti_plugin_types::RenderMode::Offline)
     );
     tutti_fixtures::wait_until("the render mode to be given up on", NOTICE_TIMEOUT, || {
-        mock.bridge.audio().unapplied_settings() == 1
+        mock.bridge.audio().unapplied_settings_cell().get() == 1
     });
 }
 
@@ -2775,6 +3030,8 @@ fn scripted_server(
                     status: Default::default(),
                     refused,
                     writes,
+                    refusals: Default::default(),
+                    lines: Default::default(),
                 }))
             }
             AudioRequest::ApplyParameters { id, param_changes } => {
@@ -2997,6 +3254,37 @@ fn a_write_from_before_a_reset_is_not_sent_after_it() {
     assert_eq!(*seen.lock(), [0.5], "only the first block carried it");
 }
 
+/// **A write made before a load is not carried after it, and one made after is**:
+/// the load replaced the value the earlier write was written against, so no block
+/// takes it from its slot; a write made after the load rides the next block.
+#[test]
+fn a_write_made_before_a_load_is_not_carried_after_it() {
+    let (mut mock, _release, seen) =
+        scripted_server(crate::ApplyOutcome::Applied, Held::None, handed);
+    let audio = mock.bridge.audio().clone();
+    audio
+        .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.875))
+        .expect("declared");
+    audio.reset_host_edits();
+    submit_block(&mock.bridge, 1);
+    tutti_fixtures::wait_until("the first block's answer", NOTICE_TIMEOUT, || {
+        answered(&mut mock, 1)
+    });
+    assert_eq!(
+        *seen.lock(),
+        [] as [f64; 0],
+        "the stale write is not carried"
+    );
+    audio
+        .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.25))
+        .expect("declared");
+    submit_block(&mock.bridge, 2);
+    tutti_fixtures::wait_until("the second block's answer", NOTICE_TIMEOUT, || {
+        answered(&mut mock, 2)
+    });
+    assert_eq!(*seen.lock(), [0.25], "a write after the load is carried");
+}
+
 /// **A crashed plugin reads its pending writes as lost, not as delivered**: the
 /// write is still listed, so a save or a recovery replays it.
 #[test]
@@ -3025,14 +3313,14 @@ fn a_shutdown_ends_a_waiting_setting_through_its_reply() {
     };
     let mut mock =
         MockServer::start_lanes_under("setting-shutdown", timeouts, answer_blocks, move |msg| {
-            if matches!(msg, ControlRequest::GetParameter { .. }) {
+            if matches!(msg, ControlRequest::GetParameterList) {
                 let _ = seen.try_send(());
                 let _ = release.recv();
             }
             Action::Silent
         });
     let bridge = Arc::clone(&mock.bridge);
-    let query = std::thread::spawn(move || bridge.audio().parameter(ParamId::new(1)));
+    let query = std::thread::spawn(move || listed_value(bridge.audio(), ParamId::new(1)));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the control lane is held in the query");
@@ -3206,7 +3494,7 @@ fn a_control_command_pushed_after_a_block_reaches_the_server_after_it() {
         mock.bridge
             .audio()
             .set_automation_state_rt(tutti_plugin_types::AutomationMode::Reading),
-        tutti_plugin_types::Delivered::Yes
+        Ok(())
     );
     release_tx.send(()).expect("the control lane is waiting");
     tutti_fixtures::wait_until("the block to be answered", NOTICE_TIMEOUT, || {

@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tutti_graph::NodeKey;
-use tutti_plugin_host::{ParamReporter, PluginHandle, PluginParamValues};
+use tutti_plugin_host::{MidiTranslation, ParamReporter, PluginHandle, PluginParamValues};
 use tutti_plugin_types::{
-    AutomationMode, Delivered, MainThreadMarker, MidiAssignment, ParamAccess, ParamMapping,
-    ParamUnit, ParamWriteError, ParameterInfo, PlainMap, PlainUnit, TrackInfo, effective_midi_map,
+    AutomationMode, MainThreadMarker, MidiAssignment, ParamAccess, ParamEdit, ParamMapping,
+    ParamRole, ParamUnit, ParamWriteError, ParameterInfo, PlainMap, PlainUnit, TrackInfo,
+    effective_midi_map,
 };
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PushError};
 use tutti_units::{
     Amplitude, ArcDegrees, BeatDuration, Bpm, Cents, Db, Hz, Mix, Normalized, Pan, ParamId,
     PlaybackRate, Seconds, Semitones,
@@ -23,7 +24,7 @@ use tutti_units::{
 use super::error::{PluginParamRefusal, SetRefusal, UnitError};
 use super::slot::{Slot, SlotCell, SlotId, keyed_slot_target};
 use super::state::Params;
-use super::target::{Modulatable, Target, TargetId, sealed, target_builders};
+use super::target::{Modulatable, Target, TargetId, sealed, sealed::GestureStep, target_builders};
 use crate::plugin_params::Driven;
 
 /// One parameter of the plugin hosted at a node: what `key.param(id)` returns,
@@ -89,6 +90,16 @@ impl<U> std::hash::Hash for PluginParamTarget<U> {
 }
 
 impl<U> PluginParamTarget<U> {
+    /// Tells the plugin `edit` of a gesture over the parameter, through its
+    /// handle; nothing when the plugin is gone or not read yet.
+    fn hold(self, params: &Params, edit: ParamEdit) {
+        if let Some(entry) = params.plugin(self.node)
+            && let Some(declared) = entry.param(self.id)
+        {
+            let _ = entry.handle.edit(edit, declared.role);
+        }
+    }
+
     /// Parameter `id` of the plugin at `node`, read in `U`.
     pub(crate) const fn new(node: NodeKey, id: ParamId) -> Self {
         Self {
@@ -108,18 +119,6 @@ impl<U> PluginParamTarget<U> {
     #[must_use]
     pub const fn id(self) -> ParamId {
         self.id
-    }
-}
-
-impl From<PluginParamTarget> for crate::ParamRef {
-    fn from(param: PluginParamTarget) -> Self {
-        Self::plugin(param.node, param.id)
-    }
-}
-
-impl From<PluginParamTarget> for crate::ModTarget {
-    fn from(param: PluginParamTarget) -> Self {
-        Self::Param(param.into())
     }
 }
 
@@ -143,6 +142,17 @@ pub struct PluginCell {
 
 impl sealed::Store for PluginParamTarget {
     type Cell = PluginCell;
+
+    fn gesture_step(self, params: &Params, step: GestureStep<&Normalized>) {
+        self.hold(
+            params,
+            match step {
+                GestureStep::Begin => ParamEdit::Begin(self.id),
+                GestureStep::Wrote(value) => ParamEdit::change(self.id, *value),
+                GestureStep::End => ParamEdit::End(self.id),
+            },
+        );
+    }
 
     fn resolve(self, params: &Params) -> Option<(PluginCell, Normalized)> {
         let entry = params.plugin(self.node)?;
@@ -308,6 +318,24 @@ macro_rules! unit_targets {
         impl sealed::Store for PluginParamTarget<$ty> {
             type Cell = UnitCell;
 
+            fn gesture_step(self, params: &Params, step: GestureStep<&$ty>) {
+                let edit = match step {
+                    GestureStep::Begin => ParamEdit::Begin(self.id),
+                    GestureStep::End => ParamEdit::End(self.id),
+                    GestureStep::Wrote(value) => {
+                        let position = params
+                            .plugin(self.node)
+                            .and_then(|entry| entry.conversion::<$ty>(self.id)?.ok())
+                            .and_then(|conversion| conversion.position(*value).ok());
+                        let Some(position) = position else {
+                            return;
+                        };
+                        ParamEdit::change(self.id, position)
+                    }
+                };
+                self.hold(params, edit);
+            }
+
             fn resolve(self, params: &Params) -> Option<(UnitCell, $ty)> {
                 self.resolve_unit(params)
             }
@@ -364,27 +392,21 @@ pub(crate) struct PluginEntry {
     ledger: Arc<WriteLedger>,
 }
 
-/// A refusal by name of a write that passed the session's own check: the plugin
-/// no longer declares the parameter, or declares it read-only now. Told once, as
-/// the [`PluginChange`](crate::PluginChange) of the same name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WriteRefusal {
-    /// The plugin does not declare the parameter (a rescan dropped it).
-    Undeclared(ParamId),
-    /// The plugin declares the parameter read-only.
-    ReadOnly(ParamId),
-}
-
 /// The host writes to one plugin that its handle did not take, by cause. A
 /// level is state, so what the carrier lost is owed again and what the target
 /// refused is given up with a notice:
 ///
-/// - `Unanswered` (a served plugin gave no parameter list to check against) is
-///   **owed**: the newest value of each parameter is sent again at the next
+/// - `Unanswered` (a served plugin's parameter list changed and the new one is
+///   not read yet) is **owed**: the newest value of each parameter is sent again at the next
 ///   `Phase::Plugins`, until the plugin takes it. A newer write replaces it.
-/// - `Undeclared` and `ReadOnly` are **refused**: re-sending would repeat the
-///   refusal, so each is told once ([`WriteRefusal`]).
-/// - `Lost` (the plugin is gone) is counted, as it always was.
+/// - `Undeclared` (the plugin no longer declares the parameter: a rescan dropped
+///   it after the session's own check) is **refused**: re-sending would repeat
+///   the refusal, so it is told once, as
+///   [`ParamUndeclared`](crate::PluginChange::ParamUndeclared).
+/// - `Lost` (the plugin is gone) is counted.
+/// - `ReadOnly` is given up and not counted: a refusal is no loss. The session
+///   refuses a read-only parameter before it writes
+///   ([`PluginParamRefusal::ReadOnly`]), and no hosting's handle answers it.
 ///
 /// What is owed or told belongs to the plugin instance it was written for:
 /// [`end_epoch`](Self::end_epoch) forgets it when the plugin is replaced. The
@@ -399,8 +421,8 @@ pub(crate) struct WriteLedger {
 struct Owed {
     /// The newest value of each parameter the plugin has not taken.
     values: BTreeMap<ParamId, Normalized>,
-    /// Refusals not told yet.
-    refused: Vec<WriteRefusal>,
+    /// The parameters whose write was refused by name, not told yet.
+    refused: Vec<ParamId>,
 }
 
 impl WriteLedger {
@@ -428,7 +450,7 @@ impl WriteLedger {
     /// Sends again each value the plugin did not take for want of an answer
     /// (a parameter list), and returns the refusals not told yet. The main
     /// thread's `Phase::Plugins`.
-    pub(crate) fn resend(&self, handle: &PluginHandle) -> Vec<WriteRefusal> {
+    pub(crate) fn resend(&self, handle: &PluginHandle) -> Vec<ParamId> {
         let mut owed = self.state.lock();
         for (id, value) in std::mem::take(&mut owed.values) {
             owed.settle(handle, &self.lost, id, value);
@@ -455,11 +477,10 @@ impl Owed {
             }
             Err(ParamWriteError::Undeclared(_)) => {
                 self.values.remove(&id);
-                self.refused.push(WriteRefusal::Undeclared(id));
+                self.refused.push(id);
             }
             Err(ParamWriteError::ReadOnly(_)) => {
                 self.values.remove(&id);
-                self.refused.push(WriteRefusal::ReadOnly(id));
             }
             Err(ParamWriteError::Lost(_)) => {
                 self.values.remove(&id);
@@ -474,6 +495,8 @@ impl Owed {
 #[derive(Debug)]
 struct Declared {
     access: ParamAccess,
+    /// What the parameter is to a host gesture.
+    role: ParamRole,
     /// How the plain value follows from the position, when the declaration
     /// says; read at each call that converts, never held by a target.
     plain_map: Option<PlainMap>,
@@ -487,6 +510,7 @@ impl Declared {
     fn of(info: &ParameterInfo, value: Normalized) -> Self {
         Self {
             access: ParamAccess::of(info),
+            role: info.gesture_role(),
             plain_map: info.plain_map(),
             measures: info.measures(),
             value: AtomicU64::new(value.get().to_bits()),
@@ -500,6 +524,7 @@ impl Declared {
 pub(crate) struct CarriedParam {
     id: ParamId,
     access: ParamAccess,
+    role: ParamRole,
     plain_map: Option<PlainMap>,
     measures: Option<ParamUnit>,
     value: Normalized,
@@ -510,6 +535,7 @@ impl CarriedParam {
         Self {
             id: info.id(),
             access: ParamAccess::of(info),
+            role: info.gesture_role(),
             plain_map: info.plain_map(),
             measures: info.measures(),
             value,
@@ -543,6 +569,7 @@ impl PluginEntry {
                     .map(|p| {
                         let declared = Declared {
                             access: p.access,
+                            role: p.role,
                             plain_map: p.plain_map,
                             measures: p.measures,
                             value: AtomicU64::new(p.value.get().to_bits()),
@@ -725,7 +752,7 @@ impl TrackInfoSlot {
     pub(crate) fn deliver(&self, handle: &PluginHandle, main: MainThreadMarker) {
         if self.owed.swap(false, Ordering::AcqRel) {
             let info = self.info.lock().clone();
-            if handle.set_track_info(main, &info) == Delivered::Dropped {
+            if handle.set_track_info(main, &info) == Err(PushError::Full) {
                 self.owed.store(true, Ordering::Release);
             }
         }
@@ -860,46 +887,45 @@ impl From<MidiMap> for Vec<MidiAssignment> {
 }
 
 /// The app's MIDI map of a hosted plugin: the [`Slot`] of its
-/// [`PluginMidiMapTarget`].
+/// [`PluginMidiMapTarget`], the one wanted record.
 ///
-/// A write is held and owed to the plugin: the main thread's next
-/// [`Phase::Plugins`](crate::Phase::Plugins) delivers it, because only that
-/// thread may.
+/// A write is held and handed to the node's [`MidiTranslation`] at the call,
+/// which compiles and publishes it on the writing thread: the node translates it
+/// from its next block, with no update between.
 pub(crate) struct MidiMapSlot {
-    map: Mutex<MidiMap>,
-    owed: AtomicBool,
+    held: Mutex<Held>,
+}
+
+/// The map the app wants and the translation of the node that applies it.
+struct Held {
+    map: MidiMap,
+    translation: MidiTranslation,
 }
 
 impl MidiMapSlot {
-    /// A slot holding the empty map, which nothing is owed for.
-    pub(crate) fn new() -> Arc<Self> {
+    /// A slot holding the empty map, which `translation` (a plugin's node's, which
+    /// starts with no app entries) applies.
+    pub(crate) fn new(translation: MidiTranslation) -> Arc<Self> {
         Arc::new(Self {
-            map: Mutex::new(MidiMap::default()),
-            owed: AtomicBool::new(false),
+            held: Mutex::new(Held {
+                map: MidiMap::default(),
+                translation,
+            }),
         })
     }
 
-    /// Owes the held map to a plugin that has not been given it: an empty map
-    /// is what a new plugin starts with.
-    pub(crate) fn resend(&self) {
-        let owed = !self.map.lock().assignments.is_empty();
-        self.owed.store(owed, Ordering::Release);
-    }
-
-    /// Hands the plugin of `handle` the held map if it is owed, once.
-    pub(crate) fn deliver(&self, handle: &PluginHandle, main: MainThreadMarker) {
-        if self.owed.swap(false, Ordering::AcqRel) {
-            let map = self.map.lock().clone();
-            // Who applies the entries is the plugin host's node, which acts on
-            // the answer where the plugin's control gave it.
-            let _ = handle.set_app_midi_map(main, map.assignments());
-        }
+    /// Points the slot at `translation`, the node of an incoming plugin, and
+    /// writes it the held map once.
+    pub(crate) fn link(&self, translation: MidiTranslation) {
+        let mut held = self.held.lock();
+        translation.write_app(held.map.assignments());
+        held.translation = translation;
     }
 }
 
 impl Slot<MidiMap> for MidiMapSlot {
     fn load(&self) -> MidiMap {
-        self.map.lock().clone()
+        self.held.lock().map.clone()
     }
 
     fn check(&self, value: &MidiMap) -> Result<(), SetRefusal> {
@@ -907,8 +933,9 @@ impl Slot<MidiMap> for MidiMapSlot {
     }
 
     fn store(&self, value: &MidiMap) {
-        *self.map.lock() = value.clone();
-        self.owed.store(true, Ordering::Release);
+        let mut held = self.held.lock();
+        held.map = value.clone();
+        held.translation.write_app(value.assignments());
     }
 }
 
@@ -921,9 +948,10 @@ impl Slot<MidiMap> for MidiMapSlot {
 /// ([`PluginParamRefusal::UnknownParam`]; [`NotRead`](PluginParamRefusal::NotRead)
 /// before the listing is read) or two entries share a channel and source
 /// ([`PluginParamRefusal::DuplicateMidiEntry`]). The map is delivered to the
-/// plugin on the main thread by the next [`Session::update`](crate::Session::update)
-/// made there, once per write; a new plugin at the node is given the held map.
-/// The map is saved with the project's values.
+/// node's translation at the call and the node applies it from its next block, with
+/// no [`Session::update`](crate::Session::update) between, for every plugin format;
+/// a new plugin at the node is given the held map. The map is saved with the
+/// project's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PluginMidiMapTarget(NodeKey);
 
@@ -965,6 +993,8 @@ impl std::fmt::Debug for MidiMapCell {
 
 impl sealed::Store for PluginMidiMapTarget {
     type Cell = MidiMapCell;
+
+    crate::value::no_host_gesture!();
 
     fn resolve(self, params: &Params) -> Option<(MidiMapCell, MidiMap)> {
         let entry = params.plugin(self.0)?;

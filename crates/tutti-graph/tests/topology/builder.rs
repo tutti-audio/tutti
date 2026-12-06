@@ -72,19 +72,19 @@ fn wiring(g: GraphBuilder) -> GraphSpec {
     g.build(prepare(64)).expect("builds").0.spec().clone()
 }
 
-/// What the builder feeds `node`'s input `port`. An absent edge reads
-/// silence, as an explicit `Zero` does.
-fn source_of(spec: &GraphSpec, node: NodeKey, port: u16) -> PortSource {
+/// What the builder feeds `node`'s input `port`; `None` when nothing does
+/// (silence).
+fn source_of(spec: &GraphSpec, node: NodeKey, port: u16) -> Option<PortSource> {
     match spec
         .topology
         .edges
         .get(&InputPort::new(node, port))
         .map(Vec::as_slice)
     {
-        Some([Edge::Direct(s)]) => *s,
+        Some([Edge::Direct(s)]) => Some(*s),
         Some([Edge::Feedback(_)]) => panic!("no feedback in these graphs"),
         Some(several) => panic!("one source per port here, got {several:?}"),
-        None => PortSource::Zero,
+        None => None,
     }
 }
 
@@ -94,7 +94,7 @@ fn source_of(spec: &GraphSpec, node: NodeKey, port: u16) -> PortSource {
 fn assert_wired(
     spec: &GraphSpec,
     want: &[(NodeKey, net_rule::Node)],
-    outputs: &[PortSource],
+    outputs: &[Option<PortSource>],
     case: &str,
 ) {
     for (key, n) in want {
@@ -110,12 +110,8 @@ fn assert_wired(
         spec.topology.outputs,
         outputs
             .iter()
-            .map(|s| if *s == PortSource::Zero {
-                vec![]
-            } else {
-                vec![*s]
-            })
-            .collect::<Vec<_>>(),
+            .map(|s| s.iter().copied().collect())
+            .collect::<Vec<Vec<_>>>(),
         "{case}: main outputs"
     );
 }
@@ -125,7 +121,7 @@ fn assert_wired(
 fn assert_renders(
     got: &[Vec<f32>],
     want: &[(NodeKey, net_rule::Node)],
-    outputs: &[PortSource],
+    outputs: &[Option<PortSource>],
     frames: usize,
     case: &str,
 ) {
@@ -149,7 +145,7 @@ mod net_rule {
     /// A node: its output width and what feeds each of its inputs.
     pub(super) struct Node {
         pub outs: usize,
-        pub sources: Vec<PortSource>,
+        pub sources: Vec<Option<PortSource>>,
     }
 
     fn port(node: NodeKey, port: usize) -> PortSource {
@@ -158,43 +154,29 @@ mod net_rule {
 
     /// `pipe(a, b)`: input `c` of `b` reads `a`'s port
     /// `c % a_outs`; silence when `a` has no outputs.
-    pub(super) fn pipe_all(a: NodeKey, a_outs: usize, b_ins: usize) -> Vec<PortSource> {
+    pub(super) fn pipe_all(a: NodeKey, a_outs: usize, b_ins: usize) -> Vec<Option<PortSource>> {
         (0..b_ins)
-            .map(|c| {
-                if a_outs > 0 {
-                    port(a, c % a_outs)
-                } else {
-                    PortSource::Zero
-                }
-            })
+            .map(|c| (a_outs > 0).then(|| port(a, c % a_outs)))
             .collect()
     }
 
     /// `pipe_output(n)`: main output `c` reads `n`'s port
     /// `c % n_outs`; silence when `n` has no outputs.
-    pub(super) fn pipe_output(n: NodeKey, n_outs: usize, outputs: usize) -> Vec<PortSource> {
+    pub(super) fn pipe_output(
+        n: NodeKey,
+        n_outs: usize,
+        outputs: usize,
+    ) -> Vec<Option<PortSource>> {
         (0..outputs)
-            .map(|c| {
-                if n_outs > 0 {
-                    port(n, c % n_outs)
-                } else {
-                    PortSource::Zero
-                }
-            })
+            .map(|c| (n_outs > 0).then(|| port(n, c % n_outs)))
             .collect()
     }
 
     /// `pipe_input(n)`: input `c` reads main input `c % main_inputs`;
     /// silence when there are none.
-    pub(super) fn pipe_input(main_inputs: usize, ins: usize) -> Vec<PortSource> {
+    pub(super) fn pipe_input(main_inputs: usize, ins: usize) -> Vec<Option<PortSource>> {
         (0..ins)
-            .map(|c| {
-                if main_inputs > 0 {
-                    PortSource::MainInput((c % main_inputs) as u16)
-                } else {
-                    PortSource::Zero
-                }
-            })
+            .map(|c| (main_inputs > 0).then(|| PortSource::MainInput((c % main_inputs) as u16)))
             .collect()
     }
 
@@ -206,26 +188,20 @@ mod net_rule {
         main_inputs: usize,
         outputs: usize,
         widths: &[(usize, usize)],
-    ) -> (Vec<(NodeKey, Node)>, Vec<PortSource>) {
+    ) -> (Vec<(NodeKey, Node)>, Vec<Option<PortSource>>) {
         let mut nodes = Vec::new();
-        let mut outs = vec![PortSource::Zero; outputs];
+        let mut outs = vec![None; outputs];
         for (k, &(ins, w)) in widths.iter().enumerate() {
             let key = NodeKey(k as u64);
             let sources = if k == 0 {
                 if main_inputs > 0 {
                     pipe_input(main_inputs, ins)
                 } else {
-                    vec![PortSource::Zero; ins]
+                    vec![None; ins]
                 }
             } else {
                 (0..ins)
-                    .map(|i| {
-                        if outputs > 0 {
-                            outs[i % outputs]
-                        } else {
-                            PortSource::Zero
-                        }
-                    })
+                    .map(|i| if outputs > 0 { outs[i % outputs] } else { None })
                     .collect()
             };
             nodes.push((key, Node { outs: w, sources }));
@@ -238,10 +214,10 @@ mod net_rule {
     /// [`Width`] node's output `c` is `c + 1` plus the sum of its inputs,
     /// evaluated in the order the nodes were added (every source precedes
     /// the node it feeds in these graphs).
-    pub(super) fn constants(nodes: &[(NodeKey, Node)], outputs: &[PortSource]) -> Vec<f32> {
+    pub(super) fn constants(nodes: &[(NodeKey, Node)], outputs: &[Option<PortSource>]) -> Vec<f32> {
         let mut value: Vec<(NodeKey, Vec<f32>)> = Vec::new();
-        let read = |value: &[(NodeKey, Vec<f32>)], s: &PortSource| match s {
-            PortSource::Node(from) => {
+        let read = |value: &[(NodeKey, Vec<f32>)], s: &Option<PortSource>| match s {
+            Some(PortSource::Node(from)) => {
                 value
                     .iter()
                     .find(|(k, _)| *k == from.node())
@@ -263,7 +239,7 @@ mod net_rule {
 /// `Editor::insert` and the wiring calls — gives equal specs, equal plans and a
 /// bit-identical render. It covers every kind of wiring the builder writes:
 /// a main input, a node-to-node edge, a feedback edge, a main output
-/// fed by `set_output` and one by `connect_output`, and an event edge.
+/// fed by `connect_output`, and an event edge.
 #[test]
 fn builder_builds_what_a_hand_written_spec_builds() {
     let pre = prepare(64);
@@ -280,7 +256,7 @@ fn builder_builds_what_a_hand_written_spec_builds() {
     g.connect_input(0, mix, 0)
         .feedback(lp, 0, mix, 1, fb_delay)
         .connect(mix, 0, lp, 0)
-        .set_output(0, PortSource::Node(OutputPort::new(lp, 0)))
+        .connect_output(lp, 0, 0)
         .connect_output(fold, 0, 1)
         .connect_events(emit, 0, fold, 0);
     assert_eq!(
@@ -411,7 +387,7 @@ fn pipe_connects_ports_in_order_as_net_pipe_all() {
     for c in 0..3 {
         assert_eq!(
             source_of(&spec, b, c),
-            PortSource::Node(OutputPort::new(a, c))
+            Some(PortSource::Node(OutputPort::new(a, c)))
         );
     }
 }
@@ -450,14 +426,7 @@ fn pipe_output_fans_out_as_net_does() {
         .collect();
     assert_eq!(
         wiring(g).topology.outputs,
-        ports
-            .iter()
-            .map(|s| if *s == PortSource::Zero {
-                vec![]
-            } else {
-                vec![*s]
-            })
-            .collect::<Vec<_>>()
+        ports.iter().map(|s| vec![*s]).collect::<Vec<_>>()
     );
 }
 
@@ -600,9 +569,29 @@ fn renderer_drives_blocks_and_interleaves() {
     assert_eq!(r.executor().frame(), Frame::new(280));
 }
 
-/// Silence is the empty set and `PortSource::Zero` is never stored: every writer
-/// normalises, so two topologies built the old ways (a stored `Zero`, an
-/// absent key) compare and hash equal.
+/// A refused source leaves the port as it was: the builder's spec after a
+/// panicking `set_sources` equals the spec without the call.
+#[test]
+fn set_sources_refusing_a_source_leaves_the_builder_unchanged() {
+    let wired = || {
+        let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::STEREO);
+        let a = g.add(node(1, 1));
+        g.set_sources(a, 0, &[PortSource::MainInput(0)]);
+        (g, a)
+    };
+    let (untouched, _) = wired();
+    let expected = wiring(untouched);
+    let (mut g, a) = wired();
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        g.set_sources(a, 0, &[PortSource::MainInput(0), PortSource::MainInput(9)]);
+    }));
+    assert!(refused.is_err(), "main input 9 does not exist");
+    assert_eq!(wiring(g), expected);
+}
+
+/// Silence is the empty set: every writer normalises, so two topologies built
+/// the old ways (a port wired and cleared, an absent key) compare and hash
+/// equal.
 #[test]
 fn every_writer_normalises_silence_to_the_empty_set() {
     use std::collections::hash_map::DefaultHasher;
@@ -623,22 +612,17 @@ fn every_writer_normalises_silence_to_the_empty_set() {
     let (g, a) = fresh();
     assert_eq!(wiring(g).topology.outputs, vec![vec![], vec![]]);
     let (mut g, _) = fresh();
-    g.set_source(a, 0, PortSource::MainInput(0));
+    g.set_sources(a, 0, &[PortSource::MainInput(0)]);
     assert_eq!(wiring(g).topology.edges.len(), 1);
     let (mut g, _) = fresh();
-    g.set_source(a, 0, PortSource::MainInput(0));
+    g.set_sources(a, 0, &[PortSource::MainInput(0)]);
     g.disconnect(a, 0);
     assert!(wiring(g).topology.edges.is_empty(), "cleared port: no key");
-    let (mut g, _) = fresh();
-    g.set_output(1, PortSource::Zero);
-    assert_eq!(wiring(g).topology.outputs[1], Vec::<PortSource>::new());
 
     // `Topology`'s writers.
     let mut t = tutti_graph::Topology::default();
-    t.set_outputs([PortSource::Zero, PortSource::Node(OutputPort::new(a, 0))]);
+    t.set_outputs([None, Some(PortSource::Node(OutputPort::new(a, 0)))]);
     assert_eq!(t.outputs[0], Vec::<PortSource>::new());
-    t.connect(at, Edge::Direct(PortSource::Zero));
-    assert!(t.edges.is_empty(), "connecting silence stores nothing");
 
     // The two old ways agree: "no key" and "never wired" are one value.
     let mut wired_then_cleared = tutti_graph::Topology::default();
@@ -660,12 +644,11 @@ fn every_writer_normalises_silence_to_the_empty_set() {
 }
 
 /// `connect`, `connect_input`, `connect_output` and `feedback` **add** a source
-/// to a port's set (the graph sums it) and `set_source`, `set_sources` and
-/// `set_output` replace it; `disconnect_from` removes one. Figures: a `Width`
+/// to a port's set (the graph sums it) and `set_sources` replaces it. Figures: a `Width`
 /// node's output `c` is `c + 1` plus its inputs, so `one` is 1, `two`'s port 1
 /// is 2, and `sink` reads `1 + (sum of what feeds it)`.
 #[test]
-fn connect_adds_and_set_source_replaces() {
+fn connect_adds_and_set_sources_replaces() {
     // A fresh graph per check: `one` (key 0), `two` (1), `sink` (2).
     let scene = || {
         let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
@@ -721,40 +704,20 @@ fn connect_adds_and_set_source_replaces() {
 
     let replaced = |g: &mut GraphBuilder| {
         wire_both(g);
-        g.set_source(sink, 0, from_one);
+        g.set_sources(sink, 0, &[from_one]);
     };
     assert_eq!(
         held(&replaced),
         vec![Edge::Direct(from_one)],
-        "set_source replaces"
+        "set_sources replaces"
     );
     let set_both = |g: &mut GraphBuilder| {
         replaced(g);
         g.set_sources(sink, 0, &[from_two, from_one]);
     };
     assert_eq!(held(&set_both), both(), "set_sources: exactly these");
-    let removed = |g: &mut GraphBuilder| {
-        set_both(g);
-        g.disconnect_from(sink, 0, from_two);
-    };
-    assert_eq!(
-        held(&removed),
-        vec![Edge::Direct(from_one)],
-        "the others stay"
-    );
-    assert_eq!(
-        held(&|g| {
-            removed(g);
-            g.disconnect_from(sink, 0, from_two);
-        })
-        .len(),
-        1,
-        "removing what is not there is a no-op"
-    );
-
     let (mut g, ..) = scene();
-    removed(&mut g);
-    g.disconnect_from(sink, 0, from_two);
+    replaced(&mut g);
     // Output channels sum too: `sink` (2) and `one` (1) into channel 0.
     g.connect_output(sink, 0, 0).connect_output(one, 0, 0);
     let mut r = g.renderer(prepare(64)).expect("builds");

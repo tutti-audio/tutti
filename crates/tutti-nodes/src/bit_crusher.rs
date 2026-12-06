@@ -76,11 +76,14 @@ impl BitCrusherConfig {
 /// `F` is the float of the graph it runs in, and of the held values and the quantizer.
 pub type BitCrusherNode<F> = KernelNode<BitCrusherKernel<F>>;
 
+kernel_config!(BitCrusherConfig => BitCrusherNode<F> where [F: Float],
+    set(_): BitCrusherSet = BitCrusherSet);
+
 impl<F: Float> From<BitCrusherConfig> for BitCrusherNode<F> {
     fn from(config: BitCrusherConfig) -> Self {
         Self::with_kernel(
             BitCrusherKernel::<F>::new(config.width, config.controls),
-            BitCrusherSet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -185,8 +188,8 @@ mod tests {
     #[test]
     fn the_controls_are_settable_by_their_kinds() {
         let mut n = node(1, 8.0, 1.0);
-        assert!(n.param_set().set(UnitParam::BitDepth, 4.0));
-        assert!(n.param_set().set(UnitParam::HoldFactor, 2.0));
+        assert_eq!(n.param_set().set(UnitParam::BitDepth, 4.0), Ok(()));
+        assert_eq!(n.param_set().set(UnitParam::HoldFactor, 2.0), Ok(()));
         let out = drive_block(&mut n, &[&[0.3, 0.9, 0.5, 0.1]]);
         assert_eq!(out[0], [0.25, 0.25, 0.5, 0.5]);
     }

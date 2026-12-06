@@ -12,11 +12,11 @@
 use tutti_platform::Instant;
 
 use tutti_midi_ci::{
-    CiDeviceId, DetailsData, InquiryTarget, Nak, ProfileAction, ProfileId, ProfileInitiator,
-    ProfileOutcome, ProfileRequestError,
+    CiDeviceId, InquiryTarget, NakStatus, ProfileAction, ProfileId, ProfileInitiator,
+    ProfileOutcome, ProfileRequestError, SevenBitData, StatusMessage,
 };
 use tutti_midi_protocol::MpeFeatures;
-use tutti_ump::{MidiChannel, U7};
+use tutti_ump::{MidiChannel, U7, U14};
 
 /// How an answer to the Optional Features inquiry is not a feature set.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -24,13 +24,13 @@ pub enum MpeFeaturesError {
     /// The peer sent a NAK: the Profile is not supported at that address, or
     /// the peer refused the inquiry.
     #[error("the peer refused the Optional Features inquiry")]
-    Refused(Nak),
+    Refused(StatusMessage<NakStatus>),
     /// No Reply came in time.
     #[error("no Reply to the Optional Features inquiry")]
     TimedOut,
     /// The Reply's Inquiry Target Data is not four bytes of defined values.
     #[error("the Reply's data is not a defined set of MPE features")]
-    Unreadable(DetailsData),
+    Unreadable(SevenBitData<U14>),
     /// The outcome answers a different request (a Set Profile Report).
     #[error("the outcome is not the answer to a Details Inquiry")]
     NotDetails,

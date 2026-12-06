@@ -6,9 +6,8 @@ use core::f64::consts::PI;
 use tutti_units::{Db, Hz, Q, SampleRate};
 
 use super::Sos;
-use super::analog::{Poles, Stage, push_stage};
+use super::analog::{Poles, Stage, push_stage, start_cut};
 use crate::Complex64;
-use crate::design::prewarp;
 
 tutti_units::ranged! {
     /// The order of a Butterworth, Chebyshev or elliptic filter, `1..=16`: `6 * order` dB per
@@ -122,9 +121,9 @@ impl Butterworth {
     ///
     /// [`SosError::CutoffOutOfRange`] for a cutoff outside `(0, Nyquist)`.
     pub fn design(&self, cutoff: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(usize::from(self.order.get())), rate);
-        self.design_into(cutoff, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(usize::from(self.order.get()), rate, |sos| {
+            self.design_into(cutoff, rate, sos)
+        })
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -176,9 +175,9 @@ impl LinkwitzRiley {
     /// [`SosError::CutoffOutOfRange`] as for a
     /// [`Butterworth`] design.
     pub fn design(&self, cutoff: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(2 * usize::from(self.order.get())), rate);
-        self.design_into(cutoff, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(2 * usize::from(self.order.get()), rate, |sos| {
+            self.design_into(cutoff, rate, sos)
+        })
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage.
@@ -208,12 +207,9 @@ fn cascade(
     rate: SampleRate,
     into: &mut Sos,
 ) -> Result<(), SosError> {
-    let g = prewarp(check_cutoff(cutoff, rate)?, rate);
+    let g = start_cut(into, cutoff, rate)?;
     let n = usize::from(order);
-    into.rate = rate;
-    into.sections.clear();
     let mut push = |poles: Poles| {
-        let at = into.sections.len();
         push_stage(
             into,
             response,
@@ -224,8 +220,7 @@ fn cascade(
                 dc: 1.0,
             },
         );
-        let stage = into.sections[at];
-        (1..repeats).for_each(|_| into.sections.push(stage));
+        into.repeat_last(repeats - 1);
     };
     if n % 2 == 1 {
         push(Poles::Real(-1.0));

@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use windows_core::{IInspectable, Ref};
+use windows_core::{IInspectable, Ref, Type};
 
 use super::Endpoint;
 use super::Error;
-use super::call::{call, contained, statics};
+use super::call::{call, statics};
 use super::endpoint::LoopbackIds;
 use crate::bindings::Windows::Devices::Midi2::Enumeration::{
     IMidiEndpointDeviceWatcherStatics, MidiEndpointDeviceInformation,
@@ -50,7 +50,8 @@ enum Token {
 
 impl Watcher {
     /// Starts watching the standard endpoints and the diagnostic loopback pair. `on_change`
-    /// receives each change on a thread of the service, one at a time, behind a panic guard.
+    /// receives each change on a thread of the service, one at a time; a panic out of it
+    /// aborts the process at the handler's `extern` boundary, so it contains its own panics.
     /// A change that cannot be read, and the watcher stopping on its own
     /// (`Error::WatcherStopped`), is the `Err` it receives in its place: the list it is
     /// keeping is then out of date.
@@ -106,25 +107,12 @@ impl Watcher {
                 MidiEndpointDeviceInformationAddedEventArgs,
             >::new(
                 move |_, args: Ref<MidiEndpointDeviceInformationAddedEventArgs>| {
-                    if let Some(args) = args.as_ref() {
-                        contained(|| {
-                            let change = call!("AddedDevice", *args, AddedDevice() -> Option<MidiEndpointDeviceInformation>)
-                                .and_then(|device| device.ok_or(Error::Refused { call: "AddedDevice" }))
-                                .and_then(|device| loopbacks.describe(&device))
-                                .map(Change::Added);
-                            deliver(&sink, change);
-                        });
-                    } else {
-                        contained(|| {
-                            deliver(
-                                &sink,
-                                Err(Error::Refused {
-                                    call: "event arguments",
-                                }),
-                            )
-                        });
-                    }
-                    Ok(())
+                    deliver_event(&sink, args, |args| {
+                        call!("AddedDevice", *args, AddedDevice() -> Option<MidiEndpointDeviceInformation>)
+                            .and_then(|device| device.ok_or(Error::Refused { call: "AddedDevice" }))
+                            .and_then(|device| loopbacks.describe(&device))
+                            .map(Change::Added)
+                    })
                 },
             )
         };
@@ -137,29 +125,16 @@ impl Watcher {
                 MidiEndpointDeviceInformationRemovedEventArgs,
             >::new(
                 move |_, args: Ref<MidiEndpointDeviceInformationRemovedEventArgs>| {
-                    if let Some(args) = args.as_ref() {
-                        contained(|| {
-                            // Only the id is read: what else a departed device still answers
-                            // is not defined.
-                            let change = call!("RemovedDevice", *args, RemovedDevice() -> Option<MidiEndpointDeviceInformation>)
-                                .and_then(|device| device.ok_or(Error::Refused { call: "RemovedDevice" }))
-                                .and_then(|device| {
-                                    call!("EndpointDeviceId", device, EndpointDeviceId() -> windows_core::HSTRING)
-                                })
-                                .map(|id| Change::Removed(id.to_string()));
-                            deliver(&sink, change);
-                        });
-                    } else {
-                        contained(|| {
-                            deliver(
-                                &sink,
-                                Err(Error::Refused {
-                                    call: "event arguments",
-                                }),
-                            )
-                        });
-                    }
-                    Ok(())
+                    deliver_event(&sink, args, |args| {
+                        // Only the id is read: what else a departed device still answers
+                        // is not defined.
+                        call!("RemovedDevice", *args, RemovedDevice() -> Option<MidiEndpointDeviceInformation>)
+                            .and_then(|device| device.ok_or(Error::Refused { call: "RemovedDevice" }))
+                            .and_then(|device| {
+                                call!("EndpointDeviceId", device, EndpointDeviceId() -> windows_core::HSTRING)
+                            })
+                            .map(|id| Change::Removed(id.to_string()))
+                    })
                 },
             )
         };
@@ -175,25 +150,12 @@ impl Watcher {
                 MidiEndpointDeviceInformationUpdatedEventArgs,
             >::new(
                 move |_, args: Ref<MidiEndpointDeviceInformationUpdatedEventArgs>| {
-                    if let Some(args) = args.as_ref() {
-                        contained(|| {
-                            let change = call!("UpdatedDevice", *args, UpdatedDevice() -> Option<MidiEndpointDeviceInformation>)
-                                .and_then(|device| device.ok_or(Error::Refused { call: "UpdatedDevice" }))
-                                .and_then(|device| loopbacks.describe(&device))
-                                .map(Change::Updated);
-                            deliver(&sink, change);
-                        });
-                    } else {
-                        contained(|| {
-                            deliver(
-                                &sink,
-                                Err(Error::Refused {
-                                    call: "event arguments",
-                                }),
-                            )
-                        });
-                    }
-                    Ok(())
+                    deliver_event(&sink, args, |args| {
+                        call!("UpdatedDevice", *args, UpdatedDevice() -> Option<MidiEndpointDeviceInformation>)
+                            .and_then(|device| device.ok_or(Error::Refused { call: "UpdatedDevice" }))
+                            .and_then(|device| loopbacks.describe(&device))
+                            .map(Change::Updated)
+                    })
                 },
             )
         };
@@ -205,7 +167,7 @@ impl Watcher {
         let stopped = {
             let sink = Arc::clone(sink);
             TypedEventHandler::<MidiEndpointDeviceWatcher, IInspectable>::new(move |_, _| {
-                contained(|| deliver(&sink, Err(Error::WatcherStopped)));
+                deliver(&sink, Err(Error::WatcherStopped));
                 Ok(())
             })
         };
@@ -222,6 +184,27 @@ impl Watcher {
 fn deliver<F: FnMut(Result<Change, Error>)>(sink: &Mutex<F>, change: Result<Change, Error>) {
     let mut handler = sink.lock().unwrap_or_else(PoisonError::into_inner);
     (*handler)(change);
+}
+
+/// The body of an event handler: delivers what `read` makes of the event's arguments, or
+/// `Error::Refused` when the service passes none.
+fn deliver_event<F, A>(
+    sink: &Mutex<F>,
+    args: Ref<A>,
+    read: impl FnOnce(&A) -> Result<Change, Error>,
+) -> windows_core::Result<()>
+where
+    F: FnMut(Result<Change, Error>),
+    A: Type<A>,
+{
+    let change = args.as_ref().map_or(
+        Err(Error::Refused {
+            call: "event arguments",
+        }),
+        read,
+    );
+    deliver(sink, change);
+    Ok(())
 }
 
 impl Drop for Watcher {

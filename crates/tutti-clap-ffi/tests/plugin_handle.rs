@@ -113,7 +113,7 @@ fn load_with(callbacks: Arc<Recorder>, work: &tutti_plugin_types::MainWorkHandle
     let index = bundle
         .select(Some(PLUGIN_ID.to_str().unwrap()))
         .expect("selects");
-    let host = Host::new(callbacks);
+    let host = Host::new(callbacks, tutti_fixtures::panic_tally());
     bundle
         .instantiate(index, host, Arc::new(ThreadRoles::new(main_thread())), work)
         .expect("instantiates")
@@ -352,11 +352,11 @@ fn an_event_list_reaches_the_plugin_through_flush() {
 fn state_round_trips_through_the_streams() {
     let _g = PLUGIN_LOCK.lock();
     let mut plugin = load(Arc::default());
-    let mut out = OutputStream::new();
+    let mut out = OutputStream::new(tutti_fixtures::panic_tally());
     plugin.state_save(main_thread(), &mut out).expect("saves");
     let bytes = out.into_data();
     assert!(!bytes.is_empty(), "the plugin wrote its state");
-    let mut input = InputStream::new(&bytes);
+    let mut input = InputStream::new(&bytes, tutti_fixtures::panic_tally());
     plugin.state_load(main_thread(), &mut input).expect("loads");
     assert_eq!(input.remaining(), 0, "the plugin read all of it");
 }
@@ -1133,18 +1133,14 @@ fn a_drop_off_the_main_thread_is_destroyed_on_the_main_threads_next_tick() {
     plugin
         .open_embedded(main, &parent, tutti_plugin_types::ContentScale::IDENTITY)
         .expect("opens");
-    let before = tutti_plugin_types::MainWork::deferred_drops();
+    let before = work.deferred_drops();
     std::thread::spawn(move || drop(plugin)).join().unwrap();
     assert_eq!(
         gui_capture().create_balance,
         1,
         "nothing was called on the wrong thread"
     );
-    assert_eq!(
-        tutti_plugin_types::MainWork::deferred_drops(),
-        before + 1,
-        "counted"
-    );
+    assert_eq!(work.deferred_drops(), before + 1, "counted");
     assert!(work.run(main) >= 1);
     assert_eq!(
         gui_capture().create_balance,

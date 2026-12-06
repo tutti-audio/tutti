@@ -61,14 +61,14 @@
 //! # let main = tutti_plugin_types::MainThreadMarker::new().expect("on the UI thread");
 //! # let (_collector, work) = tutti_plugin_types::MainWork::new();
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};
-//! use tutti_plugin_types::{Loaded, MaxBlock, Prepare, SampleRate, Samples};
+//! use tutti_plugin_types::{Activation, Loaded, MaxBlock, Prepare, SampleRate, Samples};
 //! use tutti_vst2_host::{Vst2ProcessContext, Vst2Loaded};
 //!
 //! let plugin = Vst2Loaded::load(main, &work, "path/to/plugin.vst")?;
 //! let (inputs_width, outputs_width) = plugin.pins();
 //!
 //! // The rate, block size and precision are the activation's.
-//! let Ok((mut processor, controller)) = plugin.activate(main, Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512)))) else {
+//! let Ok(Activation { mut processor, controller, .. }) = plugin.activate(main, Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512)))) else {
 //!     panic!("the plugin refused to run");
 //! };
 //!
@@ -112,7 +112,7 @@
 //! does the type.
 //!
 //! ```rust,no_run
-//! # use tutti_plugin_types::Control;
+//! # use tutti_plugin_types::{Control, Writes};
 //! # use tutti_units::Normalized;
 //! # use tutti_vst2_host::Vst2Loaded;
 //! # fn ex() -> tutti_vst2_host::Result<()> {
@@ -133,7 +133,7 @@
 //! ### State and editor
 //!
 //! ```rust,no_run
-//! # use tutti_plugin_types::{Control, EditorWindow, StateUse};
+//! # use tutti_plugin_types::{Control, EditorWindow, StateUse, Writes};
 //! # use tutti_plugin_types::ContentScale;
 //! # use tutti_vst2_host::{Vst2Loaded, WindowHandle};
 //! # fn ex(window: &impl raw_window_handle::HasWindowHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -197,7 +197,7 @@
 //! next control-side call (`activate`, a `flush_edits` tick) to destroy.
 //!
 //! [`Vst2Loaded`]: crate::Vst2Loaded
-//! [`Vst2Loaded::take_requests`]: tutti_plugin_types::Control::take_requests
+//! [`Vst2Loaded::take_requests`]: tutti_plugin_types::Driven::take_requests
 //! [`Vst2Processor`]: crate::Vst2Processor
 //! [`Vst2Processor::process_planes`]: crate::Vst2Processor::process_planes
 //! [`Vst2Controller`]: crate::Vst2Controller

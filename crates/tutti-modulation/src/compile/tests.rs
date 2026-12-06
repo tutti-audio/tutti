@@ -3,10 +3,11 @@
 use super::*;
 use crate::LfoShape;
 use crate::shape::shape;
+use crate::{Adsr, NoteEnvelope};
 use tutti_curve::Exponent;
 use tutti_curve::{Breakpoint, Trajectory};
 use tutti_rt::Param;
-use tutti_units::{Amplitude, Frame, Hz, ParamId, UnitParam};
+use tutti_units::{Amplitude, Ballistics, Frame, Hz, LineRange, ParamId, Seconds, UnitParam};
 
 const SR: SampleRate = SampleRate::SR_48K;
 
@@ -27,14 +28,15 @@ fn plugin(node: u64, id: u32) -> TargetKey {
 
 fn ranged(min: f64, max: f64) -> TargetDecl {
     TargetDecl {
-        min,
-        max,
+        range: LineRange::new(Hz::new(min), Hz::new(max))
+            .expect("ordered")
+            .into(),
         automation: None,
     }
 }
 
-fn lfo(shape: LfoShape, clock: LayerClock) -> Source {
-    Source::Lfo {
+fn lfo(shape: LfoShape, clock: LayerClock) -> TimeSource {
+    TimeSource::Lfo {
         wave: Waveform::Shape { shape, seed: 0 },
         clock,
     }
@@ -57,37 +59,59 @@ fn seconds(rate: f64) -> LayerClock {
 
 fn route(source: u64, to: TargetKey, depth: f64) -> RouteDecl {
     RouteDecl {
-        source: SourceKey(source),
+        source: RouteSource::Time {
+            key: TimeKey(source),
+            scale: None,
+        },
         to,
         depth: Param::new(Bipolar::of(depth)),
         polarity: Polarity::Bipolar,
         curve: Law::Linear,
-        scale: None,
     }
 }
 
-/// `route` with its depth scaled by `source` at `depth`, bipolar and linear.
-fn scaled(route: RouteDecl, source: u64, depth: f64) -> RouteDecl {
+/// A route from the signal source `source`.
+fn signal_route(source: u64, to: TargetKey, depth: f64) -> RouteDecl {
     RouteDecl {
-        scale: Some(Scale {
-            source: SourceKey(source),
-            depth: Param::new(Bipolar::of(depth)),
-            polarity: Polarity::Bipolar,
-            curve: Law::Linear,
-        }),
-        ..route
+        source: RouteSource::Signal(SignalKey(source)),
+        ..route(0, to, depth)
     }
+}
+
+/// A scale by `source` at `depth`, bipolar and linear.
+fn scale_by(source: u64, depth: f64) -> Scale {
+    Scale {
+        source: TimeKey(source),
+        depth: Param::new(Bipolar::of(depth)),
+        polarity: Polarity::Bipolar,
+        curve: Law::Linear,
+    }
+}
+
+/// `route`, a route from a time source, with its depth scaled by `source` at
+/// `depth`.
+fn scaled(route: RouteDecl, source: u64, depth: f64) -> RouteDecl {
+    let mut route = route;
+    set_scale(&mut route, Some(scale_by(source, depth)));
+    route
+}
+
+/// Replaces the scale of `route`, a route from a time source.
+fn set_scale(route: &mut RouteDecl, to: Option<Scale>) {
+    let RouteSource::Time { scale, .. } = &mut route.source else {
+        panic!("a signal source's route has no scale");
+    };
+    *scale = to;
 }
 
 fn to(node: u64) -> TargetKey {
     target(node)
 }
 
-fn follower() -> Source {
-    Source::Follower {
-        attack: Seconds::new(0.01),
-        release: Seconds::new(0.2),
-    }
+fn follower() -> SignalKind {
+    SignalKind::Follower(
+        Ballistics::new(Seconds::new(0.01), Seconds::new(0.2)).expect("valid times"),
+    )
 }
 
 fn adsr() -> Adsr {
@@ -99,14 +123,28 @@ fn adsr() -> Adsr {
     }
 }
 
+fn note_envelope() -> SignalKind {
+    SignalKind::NoteEnvelope(NoteEnvelope::new(adsr()).expect("a valid ADSR"))
+}
+
 fn run(
-    sources: &[(SourceKey, Source)],
+    time: &[(TimeKey, TimeSource)],
+    routes: &[(RouteKey, RouteDecl)],
+    targets: &[(TargetKey, TargetDecl)],
+) -> Result<Compiled, ProgramCompileError> {
+    run_signals(time, &[], routes, targets)
+}
+
+fn run_signals(
+    time: &[(TimeKey, TimeSource)],
+    signals: &[(SignalKey, SignalKind)],
     routes: &[(RouteKey, RouteDecl)],
     targets: &[(TargetKey, TargetDecl)],
 ) -> Result<Compiled, ProgramCompileError> {
     compile(
         &Declarations {
-            sources,
+            time,
+            signals,
             routes,
             targets,
         },
@@ -137,29 +175,32 @@ fn trajectory() -> Arc<dyn Curve> {
 /// a follower and a note envelope, into three native targets and a plugin
 /// parameter, one with automation.
 struct Rig {
-    sources: Vec<(SourceKey, Source)>,
+    time: Vec<(TimeKey, TimeSource)>,
+    signals: Vec<(SignalKey, SignalKind)>,
     routes: Vec<(RouteKey, RouteDecl)>,
     targets: Vec<(TargetKey, TargetDecl)>,
 }
 
 impl Rig {
     fn new() -> Self {
-        let sources = vec![
-            (SourceKey(10), lfo(LfoShape::Sine, seconds(2.0))),
-            (SourceKey(11), lfo(LfoShape::Triangle, beats(4.0))),
-            (SourceKey(12), Source::Macro { value: 0.5 }),
-            (SourceKey(13), follower()),
-            (SourceKey(14), Source::NoteEnvelope { adsr: adsr() }),
-            (SourceKey(15), Source::Macro { value: -0.25 }),
+        let time = vec![
+            (TimeKey(10), lfo(LfoShape::Sine, seconds(2.0))),
+            (TimeKey(11), lfo(LfoShape::Triangle, beats(4.0))),
+            (TimeKey(12), TimeSource::Macro { value: 0.5 }),
+            (TimeKey(15), TimeSource::Macro { value: -0.25 }),
+        ];
+        let signals = vec![
+            (SignalKey(13), follower()),
+            (SignalKey(14), note_envelope()),
         ];
         let routes = vec![
             (RouteKey(100), route(10, to(1), 0.3)),
             (RouteKey(101), scaled(route(11, to(1), 0.1), 12, 1.0)),
             (RouteKey(102), route(12, to(2), 0.2)),
-            (RouteKey(103), route(13, to(2), -0.6)),
-            (RouteKey(104), route(14, plugin(4, 7), 0.5)),
+            (RouteKey(103), signal_route(13, to(2), -0.6)),
+            (RouteKey(104), signal_route(14, plugin(4, 7), 0.5)),
             (RouteKey(106), route(15, to(3), 0.4)),
-            (RouteKey(107), route(13, to(1), 0.25)),
+            (RouteKey(107), signal_route(13, to(1), 0.25)),
         ];
         let targets = vec![
             (target(1), ranged(0.0, 1000.0)),
@@ -174,7 +215,8 @@ impl Rig {
             (plugin(4, 7), ranged(0.0, 1.0)),
         ];
         Self {
-            sources,
+            time,
+            signals,
             routes,
             targets,
         }
@@ -183,7 +225,8 @@ impl Rig {
     fn compile(&self, prev: Option<&Compiled>, at: PlayReading) -> Compiled {
         compile(
             &Declarations {
-                sources: &self.sources,
+                time: &self.time,
+                signals: &self.signals,
                 routes: &self.routes,
                 targets: &self.targets,
             },
@@ -203,9 +246,9 @@ impl Rig {
             .1
     }
 
-    fn source_mut(&mut self, key: u64) -> &mut Source {
+    fn source_mut(&mut self, key: u64) -> &mut TimeSource {
         &mut self
-            .sources
+            .time
             .iter_mut()
             .find(|(k, _)| k.0 == key)
             .expect("a source")
@@ -229,23 +272,26 @@ fn equal_declarations_in_any_order_compile_equal() {
     assert_eq!(
         base.edges.iter().copied().collect::<Vec<_>>(),
         [
-            (SourceKey(13), target(1)),
-            (SourceKey(13), target(2)),
-            (SourceKey(14), plugin(4, 7)),
+            (SignalKey(13), target(1)),
+            (SignalKey(13), target(2)),
+            (SignalKey(14), plugin(4, 7)),
         ]
     );
-    let reorders: [fn(&mut Vec<_>); 3] = [
-        |v: &mut Vec<_>| v.reverse(),
-        |v: &mut Vec<_>| v.rotate_left(1),
-        |v: &mut Vec<_>| {
-            let n = v.len();
-            let (a, b) = v.split_at(n / 2);
-            *v = b.iter().cloned().chain(a.iter().cloned()).collect();
-        },
-    ];
-    for f in reorders {
+    fn reorder<T: Clone>(how: usize, v: &mut Vec<T>) {
+        match how {
+            0 => v.reverse(),
+            1 => v.rotate_left(1),
+            _ => {
+                let n = v.len();
+                let (a, b) = v.split_at(n / 2);
+                *v = b.iter().cloned().chain(a.iter().cloned()).collect();
+            }
+        }
+    }
+    for how in 0..3 {
         let mut r = Rig::new();
-        f(&mut r.sources);
+        reorder(how, &mut r.time);
+        reorder(how, &mut r.signals);
         // A route's depth is a cell compared by identity: the clone shares it.
         let mut rt = rig.routes.clone();
         rt.reverse();
@@ -280,12 +326,14 @@ fn the_offset_at_raw_unit_is_shape_times_span_for_every_source_kind() {
                 let depth = Bipolar::of(-0.35);
                 let want = 0.0f64 + (-0.0 + shape(raw, depth, polarity, curve) * span);
                 let r = |source, t| RouteDecl {
-                    source: SourceKey(source),
-                    to: (t),
-                    depth: Param::new(depth),
                     polarity,
                     curve,
-                    scale: None,
+                    depth: Param::new(depth),
+                    ..route(source, t, 0.0)
+                };
+                let signal = |source, t| RouteDecl {
+                    source: RouteSource::Signal(SignalKey(source)),
+                    ..r(0, t)
                 };
                 // A triangle on 4 beats is +1 at beat 1, −1 at beat 3, +0.5
                 // at beat 0.5 and −0.5 at beat 2.5, exactly.
@@ -296,32 +344,31 @@ fn the_offset_at_raw_unit_is_shape_times_span_for_every_source_kind() {
                     _ => 2.5,
                 };
                 let at = time(beat, 0.0, 1);
-                let sources = [
-                    (SourceKey(1), lfo(LfoShape::Triangle, beats(4.0))),
-                    (SourceKey(2), Source::Macro { value: raw }),
-                    (SourceKey(3), follower()),
-                    (SourceKey(4), Source::NoteEnvelope { adsr: adsr() }),
-                    (SourceKey(5), Source::Macro { value: 1.0 }),
+                let time = [
+                    (TimeKey(1), lfo(LfoShape::Triangle, beats(4.0))),
+                    (TimeKey(2), TimeSource::Macro { value: raw }),
+                    (TimeKey(5), TimeSource::Macro { value: 1.0 }),
                 ];
+                let signals = [(SignalKey(3), follower()), (SignalKey(4), note_envelope())];
                 let routes = [
                     (RouteKey(1), r(1, target(1))),
                     (RouteKey(2), r(2, target(2))),
-                    (RouteKey(3), r(3, target(3))),
-                    (RouteKey(4), r(4, plugin(4, 1))),
+                    (RouteKey(3), signal(3, target(3))),
+                    (RouteKey(4), signal(4, plugin(4, 1))),
                     // Scaled by a macro at +1 through the unit amount: a scale
                     // of exactly 1.
-                    (
-                        RouteKey(5),
-                        RouteDecl {
-                            scale: Some(Scale {
-                                source: SourceKey(5),
+                    (RouteKey(5), {
+                        let mut scaled = r(1, plugin(5, 2));
+                        set_scale(
+                            &mut scaled,
+                            Some(Scale {
                                 depth: Param::new(Bipolar::MAX),
                                 polarity: Polarity::Unipolar,
-                                curve: Law::Linear,
+                                ..scale_by(5, 0.0)
                             }),
-                            ..r(1, plugin(5, 2))
-                        },
-                    ),
+                        );
+                        scaled
+                    }),
                 ];
                 let targets = [
                     (target(1), ranged(0.0, 800.0)),
@@ -330,7 +377,7 @@ fn the_offset_at_raw_unit_is_shape_times_span_for_every_source_kind() {
                     (plugin(4, 1), ranged(0.0, 800.0)),
                     (plugin(5, 2), ranged(0.0, 800.0)),
                 ];
-                let c = run(&sources, &routes, &targets).expect("compiles");
+                let c = run_signals(&time, &signals, &routes, &targets).expect("compiles");
                 let at_unit = |t: TargetKey, inputs: &[Option<f64>]| {
                     c.programs[&t].value_at(None, Some(0.0), &at, span, inputs)
                 };
@@ -382,7 +429,7 @@ fn a_depth_write_changes_no_program_and_the_snapshot_reads_it() {
 fn a_macro_move_changes_exactly_the_programs_it_reaches() {
     let mut rig = Rig::new();
     let before = rig.compile(None, now(1, 0));
-    *rig.source_mut(12) = Source::Macro { value: -0.75 };
+    *rig.source_mut(12) = TimeSource::Macro { value: -0.75 };
     let after = rig.compile(Some(&before), now(1, 0));
     let changed: Vec<TargetKey> = after
         .programs
@@ -496,7 +543,7 @@ fn an_anchor_is_carried_until_a_play_start() {
     let c4 = rig.compile(Some(&c2), now(8, 0));
     assert_eq!(anchor(&c4), None, "a play start drops it");
 
-    *rig.source_mut(10) = Source::Lfo {
+    *rig.source_mut(10) = TimeSource::Lfo {
         wave: Waveform::Shape {
             shape: LfoShape::Sine,
             seed: 0,
@@ -524,37 +571,35 @@ fn an_anchor_is_carried_until_a_play_start() {
 fn a_signal_source_keeps_its_id() {
     let rig = Rig::new();
     let c0 = rig.compile(None, now(1, 0));
-    assert_eq!(c0.nodes[&SourceKey(13)].id, SourceId::new(ParamId::new(0)));
-    assert_eq!(c0.nodes[&SourceKey(14)].id, SourceId::new(ParamId::new(1)));
+    assert_eq!(c0.nodes[&SignalKey(13)].id, SourceId::new(ParamId::new(0)));
+    assert_eq!(c0.nodes[&SignalKey(14)].id, SourceId::new(ParamId::new(1)));
     let mut more = Rig::new();
-    more.sources.push((SourceKey(1), follower()));
+    more.signals.push((SignalKey(1), follower()));
     let c1 = more.compile(Some(&c0), now(1, 0));
-    assert_eq!(c1.nodes[&SourceKey(13)].id, SourceId::new(ParamId::new(0)));
-    assert_eq!(c1.nodes[&SourceKey(14)].id, SourceId::new(ParamId::new(1)));
-    assert_eq!(c1.nodes[&SourceKey(1)].id, SourceId::new(ParamId::new(2)));
-    assert_eq!(
-        c1.nodes[&SourceKey(14)].kind,
-        SignalKind::NoteEnvelope { adsr: adsr() }
-    );
+    assert_eq!(c1.nodes[&SignalKey(13)].id, SourceId::new(ParamId::new(0)));
+    assert_eq!(c1.nodes[&SignalKey(14)].id, SourceId::new(ParamId::new(1)));
+    assert_eq!(c1.nodes[&SignalKey(1)].id, SourceId::new(ParamId::new(2)));
+    assert_eq!(c1.nodes[&SignalKey(14)].kind, note_envelope());
 
     // Remove follower 13 (and its routes) and add follower 2 in one compile.
     let mut swap = more;
-    swap.sources.retain(|(k, _)| k.0 != 13);
-    swap.routes.retain(|(_, r)| r.source != SourceKey(13));
-    swap.sources.push((SourceKey(2), follower()));
+    swap.signals.retain(|(k, _)| k.0 != 13);
+    swap.routes
+        .retain(|(_, r)| r.source != RouteSource::Signal(SignalKey(13)));
+    swap.signals.push((SignalKey(2), follower()));
     let c2 = swap.compile(Some(&c1), now(1, 0));
-    assert!(!c2.nodes.contains_key(&SourceKey(13)));
+    assert!(!c2.nodes.contains_key(&SignalKey(13)));
     assert_eq!(
-        c2.nodes[&SourceKey(2)].id,
+        c2.nodes[&SignalKey(2)].id,
         SourceId::new(ParamId::new(3)),
         "not 13's id"
     );
     // Nor in any later compile.
-    swap.sources.push((SourceKey(3), follower()));
+    swap.signals.push((SignalKey(3), follower()));
     let c3 = swap.compile(Some(&c2), now(1, 0));
-    assert_eq!(c3.nodes[&SourceKey(2)].id, SourceId::new(ParamId::new(3)));
+    assert_eq!(c3.nodes[&SignalKey(2)].id, SourceId::new(ParamId::new(3)));
     assert_eq!(
-        c3.nodes[&SourceKey(3)].id,
+        c3.nodes[&SignalKey(3)].id,
         SourceId::new(ParamId::new(4)),
         "never 13's id"
     );
@@ -565,7 +610,7 @@ fn a_signal_source_keeps_its_id() {
 #[test]
 fn each_refusal_fires_by_name() {
     let t1 = [(target(1), ranged(0.0, 1.0))];
-    let one_lfo = [(SourceKey(1), lfo(LfoShape::Sine, beats(1.0)))];
+    let one_lfo = [(TimeKey(1), lfo(LfoShape::Sine, beats(1.0)))];
 
     // Past MAX_LANE_LAYERS: 17 routes from one LFO into one target.
     let routes: Vec<_> = (0..17)
@@ -579,34 +624,18 @@ fn each_refusal_fires_by_name() {
         })
     );
     // Past MAX_LANE_INPUTS: 9 follower routes.
-    let f = [(SourceKey(1), follower())];
+    let f = [(SignalKey(1), follower())];
     let routes: Vec<_> = (0..9)
-        .map(|k| (RouteKey(k), route(1, to(1), 0.1)))
+        .map(|k| (RouteKey(k), signal_route(1, to(1), 0.1)))
         .collect();
     assert_eq!(
-        run(&f, &routes, &t1),
+        run_signals(&[], &f, &routes, &t1),
         Err(ProgramCompileError::TooManyInputs {
             target: target(1),
             count: 9
         })
     );
     let r1 = [(RouteKey(1), route(1, to(1), 0.5))];
-    // A NaN range bound.
-    assert_eq!(
-        run(&one_lfo, &r1, &[(target(1), ranged(f64::NAN, 1.0))]),
-        Err(ProgramCompileError::NanRange(target(1)))
-    );
-    // A circular target's range is an arc, min at most max: 170..-170 would
-    // read the opposite arc once ordered. A line takes crossed bounds as ever,
-    // and an arc across ±180 is 170..190.
-    let bearing = TargetKey::param(1, ParamAddr::Unit(UnitParam::Azimuth));
-    assert_eq!(
-        run(&one_lfo, &[], &[(bearing, ranged(170.0, -170.0))]),
-        Err(ProgramCompileError::CrossedArc(bearing))
-    );
-    assert!(run(&one_lfo, &[], &[(bearing, ranged(170.0, 190.0))]).is_ok());
-    let height = TargetKey::param(1, ParamAddr::Unit(UnitParam::Elevation));
-    assert!(run(&one_lfo, &[], &[(height, ranged(170.0, -170.0))]).is_ok());
     // An automation curve that is not frozen.
     struct Live;
     impl Curve for Live {
@@ -628,25 +657,16 @@ fn each_refusal_fires_by_name() {
         run(&one_lfo, &r1, &live),
         Err(ProgramCompileError::LiveCurve(target(1)))
     );
-    // A scale from a signal source, and of a route from one.
-    let sig = [
-        (SourceKey(1), lfo(LfoShape::Sine, beats(1.0))),
-        (SourceKey(2), follower()),
-    ];
-    let from_signal = [(RouteKey(1), scaled(route(1, to(1), 0.5), 2, 1.0))];
-    assert_eq!(
-        run(&sig, &from_signal, &t1),
-        Err(ProgramCompileError::DepthBySignal { route: RouteKey(1) })
-    );
-    let of_signal = [(RouteKey(1), scaled(route(2, to(1), 0.5), 1, 1.0))];
-    assert_eq!(
-        run(&sig, &of_signal, &t1),
-        Err(ProgramCompileError::DepthBySignal { route: RouteKey(1) })
-    );
     // Unknown references.
     assert_eq!(
         run(&[], &r1, &t1),
         Err(ProgramCompileError::UnknownSource { route: RouteKey(1) })
+    );
+    // A time key and a signal key are two keys: a signal route naming 1 finds
+    // no source when only a time source 1 is declared.
+    assert_eq!(
+        run(&one_lfo, &[(RouteKey(3), signal_route(1, to(1), 0.5))], &t1),
+        Err(ProgramCompileError::UnknownSource { route: RouteKey(3) })
     );
     assert_eq!(
         run(
@@ -663,7 +683,7 @@ fn each_refusal_fires_by_name() {
     // Duplicate keys.
     assert_eq!(
         run(&[one_lfo[0].clone(), one_lfo[0].clone()], &r1, &t1),
-        Err(ProgramCompileError::DuplicateSource(SourceKey(1)))
+        Err(ProgramCompileError::DuplicateTimeSource(TimeKey(1)))
     );
     assert_eq!(
         run(&one_lfo, &[r1[0].clone(), r1[0].clone()], &t1),
@@ -673,33 +693,33 @@ fn each_refusal_fires_by_name() {
         run(&one_lfo, &r1, &[t1[0].clone(), t1[0].clone()]),
         Err(ProgramCompileError::DuplicateTarget(target(1)))
     );
-    // Sources out of their domain, and a declared anchor.
+    assert_eq!(
+        run_signals(
+            &[],
+            &[(SignalKey(1), follower()), (SignalKey(1), follower())],
+            &[],
+            &t1
+        ),
+        Err(ProgramCompileError::DuplicateSignalSource(SignalKey(1)))
+    );
+    // Time sources out of their domain (a follower's and a note envelope's are
+    // refused where `Ballistics` and `NoteEnvelope` are built), and a declared anchor.
     let bad_sources = [
-        Source::Macro { value: f64::NAN },
-        Source::Follower {
-            attack: Seconds::new(-0.1),
-            release: Seconds::new(0.1),
-        },
-        Source::NoteEnvelope {
-            adsr: Adsr {
-                sustain: Amplitude::new(1.5),
-                ..adsr()
-            },
-        },
+        TimeSource::Macro { value: f64::NAN },
         lfo(LfoShape::Sine, seconds(f64::NAN)),
-        Source::Lfo {
+        TimeSource::Lfo {
             wave: Waveform::Const(f64::NAN),
             clock: beats(1.0),
         },
     ];
     for s in bad_sources {
         assert_eq!(
-            run(&[(SourceKey(1), s.clone())], &r1, &t1),
-            Err(ProgramCompileError::BadSource(SourceKey(1))),
+            run(&[(TimeKey(1), s.clone())], &r1, &t1),
+            Err(ProgramCompileError::BadSource(TimeKey(1))),
             "{s:?}"
         );
     }
-    let anchored = Source::Lfo {
+    let anchored = TimeSource::Lfo {
         wave: Waveform::Shape {
             shape: LfoShape::Sine,
             seed: 0,
@@ -716,8 +736,8 @@ fn each_refusal_fires_by_name() {
         },
     };
     assert_eq!(
-        run(&[(SourceKey(1), anchored)], &r1, &t1),
-        Err(ProgramCompileError::AnchorDeclared(SourceKey(1)))
+        run(&[(TimeKey(1), anchored)], &r1, &t1),
+        Err(ProgramCompileError::AnchorDeclared(TimeKey(1)))
     );
     // At the caps, it compiles.
     let routes: Vec<_> = (0..16)
@@ -759,15 +779,15 @@ fn every_declaration_a_host_can_make_compiles_without_a_runtime() {
             phase,
         };
         sources.push((
-            SourceKey(2 * k),
-            Source::Lfo {
+            TimeKey(2 * k),
+            TimeSource::Lfo {
                 wave: Waveform::Shape { shape, seed: 0 },
                 clock: free,
             },
         ));
         sources.push((
-            SourceKey(2 * k + 1),
-            Source::Lfo {
+            TimeKey(2 * k + 1),
+            TimeSource::Lfo {
                 wave: Waveform::Shape { shape, seed: 0 },
                 clock: synced,
             },
@@ -783,12 +803,9 @@ fn every_declaration_a_host_can_make_compiles_without_a_runtime() {
             routes.push((
                 RouteKey(100 + s),
                 RouteDecl {
-                    source: SourceKey(s),
-                    to: (target(1 + k % 2)),
-                    depth: Param::new(Bipolar::of(0.3)),
                     polarity,
                     curve,
-                    scale: None,
+                    ..route(s, target(1 + k % 2), 0.3)
                 },
             ));
         }
@@ -816,7 +833,7 @@ fn every_declaration_a_host_can_make_compiles_without_a_runtime() {
 
 /// The clock of `route`'s layer in `target` (`depth_by` its scaler's id).
 fn layer_clock(c: &Compiled, t: TargetKey, route: u64, depth_by: Option<u64>) -> LayerClock {
-    let id = layer_id(RouteKey(route), depth_by.map(SourceKey));
+    let id = layer_id(RouteKey(route), depth_by.map(TimeKey));
     c.programs[&t]
         .layers()
         .iter()
@@ -847,7 +864,7 @@ fn a_route_added_after_a_rate_edit_reads_the_lfos_anchor() {
     let two = layer_clock(&c2, target(2), 200, None);
     assert!(anchor_of(one).is_some(), "the edit's anchor is carried");
     assert_eq!(one, two, "both layers read the LFO's one clock");
-    assert_eq!(c2.clocks[&SourceKey(10)], one);
+    assert_eq!(c2.clocks[&TimeKey(10)], one);
     let t = time(0.0, 1e6, 3);
     assert_eq!(one.cycles(&t), two.cycles(&t));
 }
@@ -858,11 +875,11 @@ fn a_route_added_after_a_rate_edit_reads_the_lfos_anchor() {
 #[test]
 fn a_route_moved_to_another_lfo_takes_that_lfos_clock() {
     let mut rig = Rig::new();
-    rig.sources
-        .push((SourceKey(20), lfo(LfoShape::Sine, seconds(3.0))));
+    rig.time
+        .push((TimeKey(20), lfo(LfoShape::Sine, seconds(3.0))));
     rig.routes.push((RouteKey(200), route(20, to(2), 0.5)));
     let c0 = rig.compile(None, now(3, 0));
-    rig.route_mut(100).source = SourceKey(20);
+    rig.route_mut(100).source = route(20, to(1), 0.0).source;
     let c1 = rig.compile(Some(&c0), now(3, 480_000));
     let moved = layer_clock(&c1, target(1), 100, None);
     assert_eq!(moved, seconds(3.0), "B's own clock, no anchor");
@@ -878,11 +895,11 @@ fn a_depth_by_change_keeps_the_lfos_anchor() {
     *rig.source_mut(10) = lfo(LfoShape::Sine, seconds(4.0));
     let c1 = rig.compile(Some(&c0), now(3, 480_000));
     let a1 = anchor_of(layer_clock(&c1, target(1), 100, None)).expect("anchored");
-    rig.route_mut(100).scale = scaled(route(10, to(1), 0.0), 15, 1.0).scale;
+    set_scale(rig.route_mut(100), Some(scale_by(15, 1.0)));
     let c2 = rig.compile(Some(&c1), now(3, 600_000));
     let scaled = layer_clock(&c2, target(1), 100, Some(15));
     assert_eq!(anchor_of(scaled), Some(a1), "adding a depth_by keeps it");
-    rig.route_mut(100).scale = None;
+    set_scale(rig.route_mut(100), None);
     let c3 = rig.compile(Some(&c2), now(3, 700_000));
     let plain = layer_clock(&c3, target(1), 100, None);
     assert_eq!(anchor_of(plain), Some(a1), "removing it keeps it");
@@ -945,15 +962,15 @@ fn a_value_that_is_not_finite_is_refused() {
     let t1 = [(target(1), ranged(0.0, 1.0))];
     for v in [f64::INFINITY, f64::NAN] {
         let constant = [(
-            SourceKey(1),
-            Source::Lfo {
+            TimeKey(1),
+            TimeSource::Lfo {
                 wave: Waveform::Const(v),
                 clock: beats(1.0),
             },
         )];
         assert_eq!(
             run(&constant, &[(RouteKey(1), route(1, to(1), 0.5))], &t1),
-            Err(ProgramCompileError::BadSource(SourceKey(1))),
+            Err(ProgramCompileError::BadSource(TimeKey(1))),
             "constant {v}"
         );
     }
@@ -972,10 +989,10 @@ fn a_value_that_is_not_finite_is_refused() {
         clock(1.0, f64::NEG_INFINITY),
         beat(f64::INFINITY),
     ] {
-        let unrouted = [(SourceKey(1), lfo(LfoShape::Sine, c))];
+        let unrouted = [(TimeKey(1), lfo(LfoShape::Sine, c))];
         assert_eq!(
             run(&unrouted, &[], &t1),
-            Err(ProgramCompileError::BadSource(SourceKey(1))),
+            Err(ProgramCompileError::BadSource(TimeKey(1))),
             "{c:?}"
         );
     }
@@ -984,7 +1001,8 @@ fn a_value_that_is_not_finite_is_refused() {
     let at = |rate, phase, prev: Option<&Compiled>, play| {
         compile(
             &Declarations {
-                sources: &[(SourceKey(10), lfo(LfoShape::Sine, clock(rate, phase)))],
+                time: &[(TimeKey(10), lfo(LfoShape::Sine, clock(rate, phase)))],
+                signals: &[],
                 routes: &[],
                 targets: &t1,
             },
@@ -995,10 +1013,10 @@ fn a_value_that_is_not_finite_is_refused() {
     };
     let c0 = at(1.0, 0.0, None, 0).expect("compiles");
     let c1 = at(2.0, 0.0, Some(&c0), 1000).expect("compiles");
-    assert!(anchor_of(c1.clocks[&SourceKey(10)]).is_some());
+    assert!(anchor_of(c1.clocks[&TimeKey(10)]).is_some());
     assert_eq!(
         at(2.0, f64::INFINITY, Some(&c1), 2000),
-        Err(ProgramCompileError::BadSource(SourceKey(10)))
+        Err(ProgramCompileError::BadSource(TimeKey(10)))
     );
 }
 
@@ -1023,15 +1041,15 @@ fn a_clock_phase_past_the_bound_is_refused() {
         beat(1e308),
         beat(-MAX_CLOCK_PHASE * 2.0),
     ] {
-        let unrouted = [(SourceKey(1), lfo(LfoShape::Sine, c))];
+        let unrouted = [(TimeKey(1), lfo(LfoShape::Sine, c))];
         assert_eq!(
             run(&unrouted, &[], &t1),
-            Err(ProgramCompileError::PhaseOutOfRange(SourceKey(1))),
+            Err(ProgramCompileError::PhaseOutOfRange(TimeKey(1))),
             "{c:?}"
         );
     }
     for c in [seconds(MAX_CLOCK_PHASE), beat(-MAX_CLOCK_PHASE)] {
-        let unrouted = [(SourceKey(1), lfo(LfoShape::Sine, c))];
+        let unrouted = [(TimeKey(1), lfo(LfoShape::Sine, c))];
         assert!(run(&unrouted, &[], &t1).is_ok(), "{c:?}");
     }
 }
@@ -1043,11 +1061,11 @@ fn a_clock_phase_past_the_bound_is_refused() {
 #[test]
 fn a_depth_by_scaler_reads_its_own_lfos_clock() {
     let mut rig = Rig::new();
-    rig.sources
-        .push((SourceKey(20), lfo(LfoShape::Sine, seconds(3.0))));
-    rig.route_mut(100).scale = scaled(route(10, to(1), 0.0), 20, 1.0).scale;
+    rig.time
+        .push((TimeKey(20), lfo(LfoShape::Sine, seconds(3.0))));
+    set_scale(rig.route_mut(100), Some(scale_by(20, 1.0)));
     let depth_clock = |c: &Compiled| {
-        let id = layer_id(RouteKey(100), Some(SourceKey(20)));
+        let id = layer_id(RouteKey(100), Some(TimeKey(20)));
         c.programs[&target(1)]
             .layers()
             .iter()
@@ -1059,15 +1077,15 @@ fn a_depth_by_scaler_reads_its_own_lfos_clock() {
             .clock
     };
     let c0 = rig.compile(None, now(7, 0));
-    assert_eq!(depth_clock(&c0), c0.clocks[&SourceKey(20)]);
+    assert_eq!(depth_clock(&c0), c0.clocks[&TimeKey(20)]);
     assert_eq!(depth_clock(&c0), seconds(3.0));
     *rig.source_mut(20) = lfo(LfoShape::Sine, seconds(7.0));
     let c1 = rig.compile(Some(&c0), now(7, 10_000));
-    assert!(anchor_of(c1.clocks[&SourceKey(20)]).is_some(), "anchored");
-    assert_eq!(depth_clock(&c1), c1.clocks[&SourceKey(20)]);
+    assert!(anchor_of(c1.clocks[&TimeKey(20)]).is_some(), "anchored");
+    assert_eq!(depth_clock(&c1), c1.clocks[&TimeKey(20)]);
     assert_eq!(
         layer_clock(&c1, target(1), 100, Some(20)),
-        c1.clocks[&SourceKey(10)]
+        c1.clocks[&TimeKey(10)]
     );
 }
 
@@ -1080,7 +1098,7 @@ fn an_edge_is_a_target_apart_from_a_param_of_the_same_bits() {
     assert_ne!(edge, target(1));
     assert_eq!(edge.node(), None);
     assert_eq!(target(1).node(), Some(1));
-    let sources = [(SourceKey(1), lfo(LfoShape::Sine, seconds(1.0)))];
+    let sources = [(TimeKey(1), lfo(LfoShape::Sine, seconds(1.0)))];
     let routes = [
         (RouteKey(1), route(1, edge, 0.5)),
         (RouteKey(2), route(1, to(1), 0.25)),
@@ -1101,7 +1119,7 @@ fn a_mix_is_a_target_apart_from_an_edge_and_a_param_of_the_same_bits() {
     assert_ne!(mix, TargetKey::edge(1));
     assert_ne!(mix, target(1));
     assert_eq!(mix.node(), Some(1));
-    let sources = [(SourceKey(1), lfo(LfoShape::Sine, seconds(1.0)))];
+    let sources = [(TimeKey(1), lfo(LfoShape::Sine, seconds(1.0)))];
     let routes = [
         (RouteKey(1), route(1, mix, 0.5)),
         (RouteKey(2), route(1, to(1), 0.25)),

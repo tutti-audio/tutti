@@ -351,9 +351,9 @@ fn a_value_set_after_insert_reaches_the_fork() {
     exec.apply_pending();
     ed.collect();
 
-    assert!(controls.set(UnitParam::Volume, 0.75));
+    assert_eq!(controls.set(UnitParam::Volume, 0.75), Ok(()));
     let (fork_ed, fork_exec) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
-    assert!(controls.set(UnitParam::Volume, 0.9));
+    assert_eq!(controls.set(UnitParam::Volume, 0.9), Ok(()));
     let forked = render(fork_ed, fork_exec, 128);
     assert!(
         forked[0].iter().all(|&x| x == 0.75),
@@ -603,8 +603,7 @@ fn a_node_fork_fans_out_as_clone_isolated_does() {
             let (mut ed, _exec) = Editor::new(prepare(64));
             let key = NodeKey(7);
             ed.insert(key, "consts", ForkByClone(unit));
-            ed.wire_declared_outputs(vec![PortSource::Zero; graph_outs])
-                .unwrap();
+            declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(graph_outs));
             let (fe, fx) = ed.fork(ForkTarget::Node(key), prepare(64)).expect("forks");
             let got = render(fe, fx, 64);
             assert_eq!(bits(&got), bits(&want), "{node_outs} into {graph_outs}");
@@ -734,8 +733,8 @@ fn the_live_graph_is_unaffected_while_a_fork_renders() {
     let (twin_ed, twin_exec, twin_controls) = build();
     let mut live = Renderer::new(ed, exec);
     let mut twin = Renderer::new(twin_ed, twin_exec);
-    assert!(controls.set(UnitParam::Volume, 0.75));
-    assert!(twin_controls.set(UnitParam::Volume, 0.75));
+    assert_eq!(controls.set(UnitParam::Volume, 0.75), Ok(()));
+    assert_eq!(twin_controls.set(UnitParam::Volume, 0.75), Ok(()));
     assert_eq!(bits(&live.render(640)), bits(&twin.render(640)));
 
     let (fe, fx) = live
@@ -743,8 +742,8 @@ fn the_live_graph_is_unaffected_while_a_fork_renders() {
         .fork(ForkTarget::MainOutput, prepare(64))
         .expect("forks");
     // The live level moves after the fork: the fork keeps what it took.
-    assert!(controls.set(UnitParam::Volume, 0.9));
-    assert!(twin_controls.set(UnitParam::Volume, 0.9));
+    assert_eq!(controls.set(UnitParam::Volume, 0.9), Ok(()));
+    assert_eq!(twin_controls.set(UnitParam::Volume, 0.9), Ok(()));
     let worker = std::thread::spawn(move || render(fe, fx, 48_000));
     let mut a = Vec::new();
     let mut b = Vec::new();
@@ -782,7 +781,7 @@ fn a_replace_moves_forking_to_the_new_unit() {
     ed.replace(key, consts(1, 0.9), fade).expect("same shape");
     assert!(matches!(
         ed.replace(key, consts(2, 0.1), fade),
-        Err(tutti_graph::CommitError::FadeShape { .. })
+        Err(tutti_graph::ReplaceError::FadeShape { .. })
     ));
     let (fe, fx) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
     let forked = render(fe, fx, 64);
@@ -1129,7 +1128,7 @@ fn a_gathered_fork_is_the_live_graph_at_the_gather() {
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
-    assert!(level.set(UnitParam::Volume, 0.75));
+    assert_eq!(level.set(UnitParam::Volume, 0.75), Ok(()));
 
     let pending = ed
         .fork_gather(ForkTarget::MainOutput, pre)
@@ -1137,7 +1136,7 @@ fn a_gathered_fork_is_the_live_graph_at_the_gather() {
     assert_eq!(pending.deferred(), 1, "the witness builds later");
 
     // Every kind of live edit, after the gather.
-    assert!(level.set(UnitParam::Volume, 0.9));
+    assert_eq!(level.set(UnitParam::Volume, 0.9), Ok(()));
     cell.store(7, Ordering::SeqCst);
     ed.wire_declared_outputs(vec![out(NodeKey(3), 0), out(NodeKey(3), 0)])
         .unwrap();

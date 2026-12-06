@@ -4,8 +4,8 @@
 //!
 //! - `tutti-clap-ffi`: each `extern "C" fn NAME(` outside test code (the text
 //!   from the first `#[cfg(test)] mod` of a file on is skipped) runs under
-//!   `ffi_guard(..)`, `guarded(..)`, `main_only(..)`, `or_abort(..)`,
-//!   `with_state(..)` or `with_state_mut(..)`. Each `trampoline!(NAME(..), KIND, ..)`
+//!   `panics.run(..)` (the object's `PanicTally`), `guarded(..)`,
+//!   `main_only(..)`, `with_state(..)` or `with_state_mut(..)`. Each `trampoline!(NAME(..), KIND, ..)`
 //!   names `main_only` for a callback CLAP marks `[main-thread]`
 //!   ([`MAIN_THREAD`]) and `guarded` for every other, so a plugin that calls
 //!   one off the main thread is refused and a `[thread-safe]` one never is.
@@ -14,7 +14,7 @@
 //! - `tutti-vst3-ffi`: each `unsafe fn` in an `impl ...Trait for ...` block
 //!   under `src/com`.
 //! - `tutti-vst2-ffi`: each `extern "C" fn` in `src/host.rs` runs under
-//!   `ffi_guard(..)`: the audioMaster callback is the only function a VST2
+//!   `panics.run(..)`: the audioMaster callback is the only function a VST2
 //!   plugin calls in the host.
 //!
 //! [`ALLOW`] lists the functions that only return a constant or have an empty
@@ -40,6 +40,10 @@ const ALLOW: &[&str] = &[
     "host_preset_load_loaded",
     // vst3-ffi
     "createContextMenu",
+    // clap-ffi: no guard on purpose. A panic unwinding out of an `extern "C" fn`
+    // aborts the process (Rust 1.81 and later), which is the answer wanted: a
+    // `false` would make the plugin rerun tasks the pool already started.
+    "host_thread_pool_request_exec",
 ];
 
 /// The host callbacks CLAP marks `[main-thread]` (`ext/*.h`).
@@ -67,20 +71,15 @@ const MAIN_THREAD: &[&str] = &[
     "host_transport_record",
     "host_transport_start",
     "host_transport_stop",
+    "host_transport_tempo",
+    "host_transport_time_signature",
     "host_transport_toggle_loop",
     "host_transport_toggle_play",
     "host_transport_toggle_record",
     "host_voice_info_changed",
 ];
 
-const GUARDS: &[&str] = &[
-    "ffi_guard",
-    "guarded",
-    "main_only",
-    "or_abort",
-    "with_state",
-    "with_state_mut",
-];
+const GUARDS: &[&str] = &["guarded", "main_only", "with_state", "with_state_mut"];
 
 /// The fewest callbacks the real tree must show, or the scan is broken.
 pub(super) const MIN_SEEN: usize = 90;
@@ -123,35 +122,42 @@ fn body_of(code: &str, paren: usize) -> Option<&str> {
     Some(&code[open..=end])
 }
 
-/// `\b(guard|guarded|..)(::<[^(]*>)?\(` in a blanked body.
-fn guarded(body: &str) -> bool {
-    GUARDS.iter().any(|g| {
-        let mut from = 0;
-        while let Some(at) = find_word_from(body, g, from) {
-            let rest = &body[at + g.len()..];
-            let call = rest.starts_with('(')
-                || rest
-                    .strip_prefix("::<")
-                    .is_some_and(|t| t.find('(').is_some_and(|p| p > 0 && t[..p].ends_with('>')));
-            if call {
-                return true;
-            }
-            from = at + 1;
-        }
-        false
-    })
-}
-
-/// Whether the body calls `ffi_guard(..)`, the one panic guard.
-fn ffi_guarded(body: &str) -> bool {
+/// `\bpanics\s*\.\s*run\(` in a blanked body: a call on a `PanicTally`, which
+/// every object that holds one names `panics`.
+fn tally_run(body: &str) -> bool {
     let mut from = 0;
-    while let Some(at) = find_word_from(body, "ffi_guard", from) {
-        if body[at + "ffi_guard".len()..].starts_with('(') {
+    while let Some(at) = find_word_from(body, "panics", from) {
+        let rest = body[at + "panics".len()..].trim_start();
+        if rest
+            .strip_prefix('.')
+            .is_some_and(|r| r.trim_start().starts_with("run("))
+        {
             return true;
         }
         from = at + 1;
     }
     false
+}
+
+/// `\b(guarded|main_only|..)(::<[^(]*>)?\(` in a blanked body, or a call on a
+/// `PanicTally`.
+fn guarded(body: &str) -> bool {
+    tally_run(body)
+        || GUARDS.iter().any(|g| {
+            let mut from = 0;
+            while let Some(at) = find_word_from(body, g, from) {
+                let rest = &body[at + g.len()..];
+                let call = rest.starts_with('(')
+                    || rest.strip_prefix("::<").is_some_and(|t| {
+                        t.find('(').is_some_and(|p| p > 0 && t[..p].ends_with('>'))
+                    });
+                if call {
+                    return true;
+                }
+                from = at + 1;
+            }
+            false
+        })
 }
 
 /// Each `extern "C" fn NAME[<..>](` of `raw`, as `(name, offset of its '(')`,
@@ -331,7 +337,7 @@ impl Scan<'_> {
         for (name, paren) in extern_fns(raw, &code, true) {
             self.seen += 1;
             n += 1;
-            if !ALLOW.contains(&name.as_str()) && !body_of(&code, paren).is_some_and(ffi_guarded) {
+            if !ALLOW.contains(&name.as_str()) && !body_of(&code, paren).is_some_and(guarded) {
                 self.flag(&name, path);
             }
         }
@@ -410,7 +416,10 @@ mod tests {
              // extern \"C\" fn in_a_comment() {}\n\
              #[cfg(test)]\nmod tests {\n    extern \"C\" fn t() {}\n}\n",
         ),
-        (AU, "extern \"C\" fn render(a: u8) { ffi_guard(0, || 1) }\n"),
+        (
+            AU,
+            "extern \"C\" fn render(a: u8) { s.panics.run(0, || 1) }\n",
+        ),
         (
             VST3,
             "impl IFooTrait for Foo {\n    unsafe fn getEventCount(&self) -> i32 {\n        guarded(|| 1)\n    }\n    unsafe fn createContextMenu(&self) {}\n}\n\
@@ -418,7 +427,7 @@ mod tests {
         ),
         (
             VST2,
-            "unsafe extern \"C\" fn callback_wrapper<T>(a: u8) -> isize {\n    ffi_guard(0, || 1)\n}\n",
+            "unsafe extern \"C\" fn callback_wrapper<T>(a: u8) -> isize {\n    link.panics.run(0, || 1)\n}\n",
         ),
     ];
 
@@ -450,7 +459,7 @@ mod tests {
         // A guard named only in a comment or a string is not a guard.
         let r = run(&[(
             AU,
-            "extern \"C\" fn render(a: u8) { /* ffi_guard(x) */ let s = \"ffi_guard(\"; }\n",
+            "extern \"C\" fn render(a: u8) { /* panics.run(x) */ let s = \"panics.run(\"; }\n",
         )]);
         assert!(!r.passed());
     }

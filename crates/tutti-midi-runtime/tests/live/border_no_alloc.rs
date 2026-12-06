@@ -12,8 +12,8 @@ use tutti_graph::{
 use tutti_graph::{ForkByClone, NodeKey, Stamp};
 use tutti_midi_runtime::{
     ClipEvents, DeviceGeneration, HarmonyChanges, HarmonyConfig, HarmonyNode, LIVE_INLET_CAPACITY,
-    MidiClipConfig, MidiClipNode, MidiInputNode, MidiKeys, MidiOutNode, MpeTransformNode,
-    SyncMessages, SyncOut, SyncOutConfig, TimedHarmony, TimedMidiEvent,
+    MidiClipConfig, MidiClipNode, MidiInputConfig, MidiKeys, MidiOutNode, SyncMessages, SyncOut,
+    SyncOutConfig, TimedHarmony, TimedMidiEvent,
 };
 use tutti_music::{FrameClock, LoopRange};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
@@ -65,13 +65,19 @@ fn the_border_nodes_process_without_allocating() {
         SampleRate::SR_48K,
         MaxBlock::of(Samples::new(512)),
     ));
-    ed.insert(NodeKey(1), "in", MidiInputNode::new());
+    ed.insert(
+        NodeKey(1),
+        "in",
+        common::input_node(MidiInputConfig::new(), None),
+    );
     let mut dev = device(&mut ed, 4);
     let (inlet, writer) = EventInletNode::pair(LIVE_INLET_CAPACITY);
     ed.insert(NodeKey(2), "keys", inlet);
     let mut keys = MidiKeys::new(writer, MidiGroup::FIRST);
     let meter = tutti_timeline::ProjectMeter::default();
     let mut lent_meter = meter.reader();
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&meter, &mut collector);
     ed.insert(
         NodeKey(3),
         "sync",
@@ -116,7 +122,7 @@ fn the_border_nodes_process_without_allocating() {
                 MeterChange::new(Beat::new(0.0), TimeSignature::of(4, 4)),
                 MeterChange::new(Beat::new(0.1), TimeSignature::of(signature.0, signature.1)),
             ]));
-            meter.reclaim();
+            let _ = collector.tick();
         }
         let tempo = Bpm::of(120.0 + f64::from(b % 3) * 10.0);
         let at = Beat::new(f64::from(b) * 512.0 / 24_000.0 + if b % 30 == 0 { 40.0 } else { 0.0 });
@@ -171,7 +177,7 @@ fn a_generation_change_processes_without_allocating() {
     ed.insert(
         NodeKey(1),
         "in",
-        MidiInputNode::new().following(&generation),
+        common::input_node(MidiInputConfig::new().following(&generation), None),
     );
     let mut dev = device(&mut ed, 4);
     let mut out = common::sink(&mut ed, 1, &[(1, 0), (1, 3), (1, 6), (1, 9)]);
@@ -258,7 +264,11 @@ fn mpe_events_reaching(port: u16, drive: fn(&mut EventInletWriter, u64)) -> usiz
         MaxBlock::of(Samples::new(512)),
     ));
     let mode = Publisher::new(tutti_fixtures::midi::lower_zone(15));
-    ed.insert(NodeKey(1), "in", MidiInputNode::new().mpe(&mode));
+    ed.insert(
+        NodeKey(1),
+        "in",
+        common::input_node(MidiInputConfig::new(), Some(&mode)),
+    );
     let mut dev = device(&mut ed, 4);
     let mut out = common::sink(&mut ed, 1, &[(1, port)]);
     ed.commit().unwrap();
@@ -352,7 +362,13 @@ fn an_mpe_mode_change_and_an_mcm_process_without_allocating() {
         MaxBlock::of(Samples::new(512)),
     ));
     let cell = Publisher::new(MpeMode::Disabled);
-    ed.insert(NodeKey(1), "in", MidiInputNode::new().mpe(&cell));
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&cell, &mut collector);
+    ed.insert(
+        NodeKey(1),
+        "in",
+        common::input_node(MidiInputConfig::new(), Some(&cell)),
+    );
     let mut dev = device(&mut ed, 4);
     let mut out = common::sink(&mut ed, 1, &[(1, 15)]);
     ed.commit().unwrap();
@@ -374,7 +390,7 @@ fn an_mpe_mode_change_and_an_mcm_process_without_allocating() {
         mcm(&mut dev, i as u64 + 1, i % 2 == 1);
         exec.process(512, &t, &[], &mut []);
         reached += out.poll_into(&mut drain);
-        cell.reclaim();
+        let _ = collector.tick();
     }
     // Each block's adoption resets the upper master (channel 15), and every
     // other block's upper MCM resets it again.
@@ -710,7 +726,9 @@ fn the_mpe_transform_node_processes_without_allocating() {
         MaxBlock::of(Samples::new(512)),
     ));
     let cell = Publisher::new(tutti_fixtures::midi::lower_zone(15));
-    ed.insert(NodeKey(1), "mpe", MpeTransformNode::new(&cell));
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&cell, &mut collector);
+    ed.insert(NodeKey(1), "mpe", common::mpe_transform(Some(&cell)));
     let mut dev = device(&mut ed, 4);
     let mut out = common::sink(&mut ed, 1, &[(1, 0)]);
     ed.commit().unwrap();
@@ -744,7 +762,7 @@ fn the_mpe_transform_node_processes_without_allocating() {
         manager(&mut dev, b);
         exec.process(512, &t, &[], &mut []);
         reached += out.poll_into(&mut drain);
-        cell.reclaim();
+        let _ = collector.tick();
     }
     assert!(reached > 50 * 16, "the fan-out reached the port: {reached}");
     assert_eq!(out.dropped(), 0);
@@ -826,7 +844,7 @@ fn resetting_the_border_nodes_allocates_nothing() {
     use tutti_graph::contract::Direct;
 
     let rate = SampleRate::SR_48K;
-    let mut input = Direct::new(MidiInputNode::new(), rate, 64);
+    let mut input = Direct::new(common::input_node(MidiInputConfig::new(), None), rate, 64);
     let sync = SyncOut::from(SyncOutConfig::new(MidiGroup::FIRST).sending(SyncMessages {
         clock: true,
         mtc: true,

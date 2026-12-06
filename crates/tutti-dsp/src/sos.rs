@@ -42,7 +42,8 @@ pub use cookbook::Cookbook;
 pub use cut::{CutAlignment, CutDecayLadder, CutDesign, CutFilterControls, MIN_CUT_CUTOFF};
 pub use elliptic::{Elliptic, EllipticTolerances};
 pub use eq_controls::{
-    BellFilterControls, GraphicEqControls, MAX_EQ_GAIN, MIN_EQ_CENTER, TiltFilterControls,
+    BellFilterControls, GraphicEqControls, MAX_EQ_GAIN, MIN_EQ_CENTER, SectionDesign,
+    TiltFilterControls,
 };
 pub use graphic::GraphicBands;
 pub use k_weighting::KWeighting;
@@ -76,6 +77,58 @@ impl Sos {
     #[must_use]
     pub fn rate(&self) -> SampleRate {
         self.rate
+    }
+
+    /// A cascade at `rate` filled by `design_into` over an empty one with room for `capacity`
+    /// sections.
+    fn designed(
+        capacity: usize,
+        rate: SampleRate,
+        design_into: impl FnOnce(&mut Self) -> Result<(), SosError>,
+    ) -> Result<Self, SosError> {
+        let mut sos = Self::new(Vec::with_capacity(capacity), rate);
+        design_into(&mut sos)?;
+        Ok(sos)
+    }
+
+    /// Empties the cascade at `rate`, keeping the sections' storage.
+    fn restart(&mut self, rate: SampleRate) {
+        self.rate = rate;
+        self.sections.clear();
+    }
+
+    /// The state-variable form of each section, in order.
+    fn svf_forms(&self) -> impl ExactSizeIterator<Item = SvfDesign> + '_ {
+        self.sections.iter().map(svf_form)
+    }
+
+    /// Appends `section`.
+    fn push(&mut self, section: Biquad) {
+        self.sections.push(section);
+    }
+
+    /// Appends `copies` more of the last section.
+    fn repeat_last(&mut self, copies: usize) {
+        if let Some(&last) = self.sections.last() {
+            self.sections.extend(core::iter::repeat_n(last, copies));
+        }
+    }
+
+    /// The cascade of `sections` at `rate`, in the storage it has.
+    fn set(&mut self, rate: SampleRate, sections: &[Biquad]) {
+        self.restart(rate);
+        self.sections.extend_from_slice(sections);
+    }
+
+    /// The cascade of the one `section` at `rate`, in the storage it has; `self` as it was
+    /// when `section` is an error.
+    fn set_one(
+        &mut self,
+        rate: SampleRate,
+        section: Result<Biquad, SosError>,
+    ) -> Result<(), SosError> {
+        self.set(rate, &[section?]);
+        Ok(())
     }
 }
 
@@ -170,9 +223,8 @@ impl System for Sos {
         let settled = (2.0 * self.sections.len() as f64 * tau) as u64;
         let window = (3.0 * tau + period).ceil().max(16.0) as u64;
         let sections: Vec<_> = self
-            .sections
-            .iter()
-            .map(|b| crate::SvfCoefficients::<f64>::from(&svf_form(b)))
+            .svf_forms()
+            .map(|form| crate::SvfCoefficients::<f64>::from(&form))
             .collect();
         let mut state = vec![[0.0f64; 2]; sections.len()];
         let (mut peak, mut last, mut n) = (0.0f64, 0u64, 0u64);
@@ -206,7 +258,7 @@ impl System for Sos {
 impl Lti for Sos {
     /// The product of the sections' responses, each read from its state-variable form.
     fn frequency_response(&self, output: usize, freqs: &[Hz], gain: &mut [Complex64]) {
-        let forms: Vec<_> = self.sections.iter().map(svf_form).collect();
+        let forms: Vec<_> = self.svf_forms().collect();
         single_output(output, freqs, gain, |f| {
             let w = f.angle_per_frame(self.rate).get();
             forms

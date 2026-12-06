@@ -6,17 +6,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use tutti_rt::Collector;
+
 use super::cells::mix_at;
 use crate::NodeKey;
 use crate::compile::plan::Plan;
+use crate::exec::param_state::ParamState;
 use crate::model::fade::Fade;
 use crate::model::mode::{ModeCell, ModeState, NodeMode};
+use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRanges};
 use crate::model::values::GraphValues;
 use crate::node::Node;
 use crate::node::fork::{ForkHealth, ForkSource};
-use crate::node::param::{
-    EffectiveCell, ParamIn, ParamPorts, ParamRange, ParamRangeCell, ParamRanges, ParamState,
-};
+use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
 use crate::node::wake::Wake;
 use tutti_buffers::Float;
 
@@ -236,7 +238,7 @@ impl<F: Float> Entries<F> {
     }
 
     /// Stores `range` into `at`'s cell, if a unit declaring it is staged.
-    pub(super) fn store_range(&self, at: ParamIn, range: ParamRange) {
+    pub(super) fn store_range(&self, at: ParamIn, range: RangeView) {
         if let Some(cells) = self.0.get(&at.node).and_then(|e| e.ranges.as_ref()) {
             cells.store(at.param, range);
         }
@@ -254,18 +256,6 @@ impl<F: Float> Entries<F> {
 
     fn ranges(&self, key: NodeKey) -> Option<&Arc<ParamRanges>> {
         self.0.get(&key)?.ranges.as_ref()
-    }
-
-    /// Frees the ranges the audio thread has let go of; how many are still
-    /// held by a block. Control side.
-    pub(super) fn reclaim(&self) -> usize {
-        self.0
-            .values()
-            .map(|e| {
-                e.mode.as_ref().map_or(0, ModeCell::reclaim)
-                    + e.ranges.as_ref().map_or(0, |r| r.reclaim())
-            })
-            .sum()
     }
 
     /// Writes every mode and range cell from `values`. A base and a mix are
@@ -289,11 +279,17 @@ impl<F: Float> Entries<F> {
     /// `values`: the mode cell is kept for a key that stays, the range cells
     /// for the same list (a crossfade keeps the running state, which reads
     /// them) and fresh for another. A list of no params has none.
-    pub(super) fn stage_cells(&mut self, key: NodeKey, declared: ParamPorts, values: &GraphValues) {
+    pub(super) fn stage_cells(
+        &mut self,
+        key: NodeKey,
+        declared: ParamPorts,
+        values: &GraphValues,
+        collector: &mut Collector,
+    ) {
         let e = self.0.entry(key).or_default();
         let mode = e
             .mode
-            .get_or_insert_with(|| ModeCell::new(NodeMode::Active, values.mix(key)));
+            .get_or_insert_with(|| ModeCell::new(NodeMode::Active, values.mix(key), collector));
         mode.store(values.mode(key));
         mode.store_range(values.range(mix_at(key)));
         if declared.is_empty() {
@@ -302,7 +298,7 @@ impl<F: Float> Entries<F> {
         }
         let cells = match &mut e.ranges {
             Some(c) if c.declared() == declared => c,
-            slot => slot.insert(ParamRanges::new(declared)),
+            slot => slot.insert(ParamRanges::new(declared, collector)),
         };
         for &param in declared.as_slice() {
             cells.store(param, values.range(ParamIn { node: key, param }));

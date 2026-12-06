@@ -1,22 +1,24 @@
-//! The handlers of the control messages: one [`Handle`] per row of the table,
-//! which `serve` picks by the request.
+//! The handlers of the control messages: one [`Handle`] per plain row of the
+//! table, which `serve` picks by the request, and a [`HandleAttached`] for each
+//! attached row the session takes, which the server's loop calls with the object
+//! it read (the loop opens the lane, so `OpenLane` has none).
 
-use super::{BLOCK_WAIT, Session, editor_wire_error, load_failure};
-use crate::audio_pipeline::Clock;
+use super::{Session, editor_wire_error, load_failure};
 use crate::render::ToRender;
-use crate::served::AnyServer;
+use crate::served::{load, lost};
 use tutti_plugin_ipc::{
-    AppMidiMapApplied, ArmPluginMidiLearn, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
+    ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
     GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
-    GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring, Handle, Handling,
-    LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, OpenLane, ParameterList,
+    GetParameterText, GetParameterValueFromText, GetPresetList, Handle, HandleAttached, Handling,
+    HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, ParameterList,
     ParameterNormalized, ParameterPlain, ParameterText, ParameterValue, ParameterValueFromText,
     PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet, SampleRateSet,
-    SaveState, SavedState, SetAppMidiMap, SetAutomationState, SetEditorSize, SetRenderMode,
-    SetSampleRate, SetTrackInfo, SetupSharedMemory, Shutdown, StageState, Stop, Wiring, Working,
+    SaveState, SavedState, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate,
+    SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown, SlabHandle, StageState,
+    StateLoaded, StateStaged, Stop, Working,
 };
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MidiMapApplied, ParameterQueue, PluginLearnError, PluginRef, ServerError,
+    MAX_STATE_BYTES, MainThreadMarker, PluginLearnError, PluginRef, PresetError, ServerError,
     StateError,
 };
 
@@ -59,7 +61,7 @@ impl Handle<LoadPlugin> for Session {
             }
         }
         let mut restoring = || cx.interim(Working::Restoring);
-        let (plugin, state_error, seat) = match AnyServer::load(
+        let (plugin, state_error, seat) = match load(
             main,
             &self.work_handle,
             &PluginRef::of(path, plugin),
@@ -74,26 +76,12 @@ impl Handle<LoadPlugin> for Session {
             Ok(loaded) => loaded,
             Err(e) => return Err(load_failure(&e)),
         };
-        let Some(id) = plugin.plugin().origin().id().cloned() else {
+        let Some(id) = plugin.origin().id().cloned() else {
             return Err(ServerError::NoPluginId);
         };
-        let descriptor = plugin.plugin().descriptor().clone();
-        let loaded = plugin.plugin().loaded().clone();
-        let negotiated = plugin.plugin().negotiated(preferred_format);
-        self.clock = Clock { format: negotiated };
-        self.max_block = block_size;
-        // The plugin's own parameter output is held in fixed storage
-        // reserved here, before its first block: a queue per
-        // parameter, each within a block's chunk room
-        // (`ParameterChanges::reserved`).
-        self.render.set_format(negotiated);
-        self.render.reserve_params(
-            plugin.plugin().parameter_count(main),
-            ParameterQueue::chunk_room(block_size),
-        );
-        self.plugin = Some(plugin);
-        self.rate_refused = None;
-        self.publish();
+        let descriptor = plugin.descriptor().clone();
+        let loaded = plugin.loaded().clone();
+        let negotiated = self.install_plugin(main, plugin, block_size, preferred_format);
         self.declare_informs(main);
         if let Err(e) = self.render.send(ToRender::Seat(seat)) {
             // The load is not answered as done: the render thread has no
@@ -121,100 +109,82 @@ impl Handle<SaveState> for Session {
     /// answer, so answering nothing would hang it rather than tell it there is
     /// no state.
     ///
-    /// **A save never silences a block that is playing.** A parameter write
-    /// waits in the Processor's ring until a block drains it, so a state saved
-    /// right after one could miss it.
-    /// - Nothing pending: the state is saved at once.
-    /// - A write pending and blocks flowing: a barrier is queued to the render
-    ///   thread and the save waits for the next block that reaches the plugin
-    ///   to run after it ([`RenderLink::barrier`](crate::render::RenderLink::barrier)), then saves. The Processor
-    ///   never leaves the render thread.
-    /// - A write pending and no block within [`BLOCK_WAIT`]: the host is quiet,
-    ///   so the Processor is brought home for the settle, which is silent
-    ///   because nothing is playing.
+    /// **A save never silences a block and never waits for one.** The writes
+    /// the plugin's control holds that no block has applied (a preset load's,
+    /// say) are stated beside the bytes, read before them; the host's own
+    /// writes are the client's to state.
     fn handle(
         &mut self,
         cx: &mut Handling<'_>,
         SaveState { state_use }: SaveState,
-    ) -> Result<SavedState, ServerError> {
-        let settle = self.write_pending && {
-            let id = self.render.barrier();
-            !self.render.wait_applied(id, BLOCK_WAIT)
+    ) -> Result<SavedState, StateError> {
+        let Some(plugin) = self.plugin.as_deref_mut() else {
+            return Ok(SavedState {
+                bytes: Vec::new(),
+                pending: Vec::new(),
+            });
         };
-        self.write_pending = false;
-        let data = match self.plugin.as_mut() {
-            Some(p) => match if settle {
-                p.plugin_mut().save_state(cx.main, state_use)
-            } else {
-                p.plugin_mut().save_state_live(cx.main, state_use)
-            } {
-                Ok(data) => data,
-                // A plugin that fails to serialise is not a transport problem:
-                // one `Error` frame, and the host reports it as a rejection.
-                Err(e) => {
-                    return Err(ServerError::SaveFailed {
-                        reason: e.to_string(),
-                    });
-                }
-            },
-            None => Vec::new(),
-        };
+        // The writes are read before the bytes: the controller's while the
+        // plugin renders, which no block has applied. A `None` is a plugin lost
+        // to a panic in a call into it (`ServerPlugin::is_lost`): the dying
+        // server's, so `PluginCrashed` (`lost()`) is the right variant.
+        let saved = match plugin.writes_mut() {
+            Some(writes) => Ok(writes.pending()),
+            None => Err(lost()),
+        }
+        .and_then(|pending| {
+            let control = plugin.control_mut().ok_or_else(lost)?;
+            Ok((control.save_state(cx.main, state_use)?, pending))
+        });
+        // A plugin that fails to serialise is not a transport problem: one
+        // `StateRefused` frame carrying the typed state failure.
+        let (bytes, pending) = saved.map_err(StateError::from)?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.
-        if data.len() > MAX_STATE_BYTES {
-            return Err(ServerError::StateTooLarge {
-                bytes: data.len() as u64,
-                limit: MAX_STATE_BYTES as u64,
+        if bytes.len() > MAX_STATE_BYTES {
+            return Err(StateError::TooLarge {
+                bytes: bytes.len(),
+                limit: MAX_STATE_BYTES,
             });
         }
-        Ok(SavedState(data))
+        Ok(SavedState { bytes, pending })
     }
 }
 
 impl Handle<SetAutomationState> for Session {
     fn handle(&mut self, cx: &mut Handling<'_>, SetAutomationState { mode }: SetAutomationState) {
-        self.write_pending = true;
-        if let Some(plugin) = self.plugin.as_mut() {
-            plugin.plugin_mut().set_automation_state(cx.main, mode);
+        if let Some(control) = self.control() {
+            control.set_automation_state(cx.main, mode);
+        }
+    }
+}
+
+impl Handle<HostEdit> for Session {
+    /// Posted to the plugin's list; the main loop's flush drains it in order.
+    fn handle(&mut self, _cx: &mut Handling<'_>, HostEdit { edit }: HostEdit) {
+        if let Some(list) = self
+            .plugin
+            .as_mut()
+            .and_then(|plugin| plugin.control_mut()?.host_edits().cloned())
+        {
+            list.post(edit);
         }
     }
 }
 
 impl Handle<SetTrackInfo> for Session {
     fn handle(&mut self, cx: &mut Handling<'_>, SetTrackInfo { info }: SetTrackInfo) {
-        if let Some(plugin) = self.plugin.as_mut() {
-            plugin.plugin_mut().set_track_info(cx.main, &info);
-        }
-    }
-}
-
-impl Handle<SetAppMidiMap> for Session {
-    fn handle(
-        &mut self,
-        cx: &mut Handling<'_>,
-        SetAppMidiMap { app }: SetAppMidiMap,
-    ) -> Result<AppMidiMapApplied, ServerError> {
-        let applied = self.plugin.as_mut().map_or(MidiMapApplied::Host, |p| {
-            p.plugin_mut().set_app_midi_map(cx.main, &app)
-        });
-        Ok(AppMidiMapApplied { applied })
-    }
-}
-
-impl Handle<GetWiring> for Session {
-    fn handle(
-        &mut self,
-        cx: &mut Handling<'_>,
-        GetWiring: GetWiring,
-    ) -> Result<Wiring, ServerError> {
-        // With no plugin the answer is the refusal, which the host reads as
-        // "no wiring" and keeps the one it has.
-        match self.plugin.as_mut() {
-            Some(p) => Ok(Wiring {
-                wiring: p.plugin_mut().wiring(cx.main),
-            }),
-            None => Err(ServerError::NoPlugin),
-        }
+        // The wire has no reply to this, so what the plugin's `Control` answers
+        // is not sent back: a track info that did not reach the plugin is counted
+        // ([`Losses::edits_refused`](crate::render::Losses)).
+        let Some(control) = self.control() else {
+            return;
+        };
+        let delivered = control.set_track_info(cx.main, &info);
+        self.ties()
+            .edits_refused
+            .writer()
+            .add(u64::from(delivered.is_err()));
     }
 }
 
@@ -224,10 +194,10 @@ impl Handle<ArmPluginMidiLearn> for Session {
         cx: &mut Handling<'_>,
         ArmPluginMidiLearn { armed }: ArmPluginMidiLearn,
     ) -> Result<PluginMidiLearn, ServerError> {
-        let result = match self.plugin.as_mut() {
-            Some(p) => p.plugin_mut().arm_plugin_midi_learn(cx.main, armed),
-            None => Err(PluginLearnError::Lost),
-        };
+        let result = self
+            .control()
+            .ok_or(PluginLearnError::Lost)
+            .and_then(|control| control.arm_plugin_midi_learn(cx.main, armed));
         Ok(PluginMidiLearn { result })
     }
 }
@@ -239,9 +209,8 @@ impl Handle<GetParameter> for Session {
         GetParameter { param_id }: GetParameter,
     ) -> Result<ParameterValue, ServerError> {
         let value = self
-            .plugin
-            .as_ref()
-            .and_then(|p| p.plugin().parameter(cx.main, param_id));
+            .control()
+            .and_then(|control| control.parameter(cx.main, param_id));
         Ok(ParameterValue { value })
     }
 }
@@ -253,9 +222,8 @@ impl Handle<GetParameterList> for Session {
         GetParameterList: GetParameterList,
     ) -> Result<ParameterList, ServerError> {
         let parameters = self
-            .plugin
-            .as_ref()
-            .map(|p| p.plugin().parameters(cx.main))
+            .control()
+            .map(|control| control.parameters(cx.main))
             .unwrap_or_default();
         Ok(ParameterList { parameters })
     }
@@ -273,9 +241,8 @@ impl Handle<GetPresetList> for Session {
         // as a preset-less plugin, and the same shape already covers it
         // for parameters.
         let presets = self
-            .plugin
-            .as_mut()
-            .map(|p| p.plugin_mut().presets(cx.main))
+            .control()
+            .map(|control| control.presets(cx.main))
             .unwrap_or_default();
         Ok(PresetList { presets })
     }
@@ -287,14 +254,13 @@ impl Handle<LoadPreset> for Session {
         cx: &mut Handling<'_>,
         LoadPreset { id }: LoadPreset,
     ) -> Result<PresetLoaded, ServerError> {
-        self.write_pending = true;
         self.forget_informs();
-        let ok = self
-            .plugin
-            .as_mut()
-            .is_some_and(|p| p.plugin_mut().load_preset(cx.main, &id));
+        let result = self
+            .writes()
+            .ok_or(PresetError::Lost)
+            .and_then(|writes| writes.load_preset(cx.main, &id));
         self.forget_informs();
-        Ok(PresetLoaded { ok })
+        Ok(PresetLoaded { result })
     }
 }
 
@@ -305,9 +271,8 @@ impl Handle<GetCurrentPreset> for Session {
         GetCurrentPreset: GetCurrentPreset,
     ) -> Result<CurrentPreset, ServerError> {
         let id = self
-            .plugin
-            .as_mut()
-            .and_then(|p| p.plugin_mut().current_preset(cx.main));
+            .control()
+            .and_then(|control| control.current_preset(cx.main));
         Ok(CurrentPreset { id })
     }
 }
@@ -319,9 +284,8 @@ impl Handle<GetParameterPlain> for Session {
         GetParameterPlain { param_id, value }: GetParameterPlain,
     ) -> Result<ParameterPlain, ServerError> {
         let plain = self
-            .plugin
-            .as_ref()
-            .and_then(|p| p.plugin().parameter_plain(cx.main, param_id, value));
+            .control()
+            .and_then(|control| control.parameter_plain(cx.main, param_id, value));
         Ok(ParameterPlain { plain })
     }
 }
@@ -333,9 +297,8 @@ impl Handle<GetParameterNormalized> for Session {
         GetParameterNormalized { param_id, plain }: GetParameterNormalized,
     ) -> Result<ParameterNormalized, ServerError> {
         let value = self
-            .plugin
-            .as_ref()
-            .and_then(|p| p.plugin().parameter_normalized(cx.main, param_id, plain));
+            .control()
+            .and_then(|control| control.parameter_normalized(cx.main, param_id, plain));
         Ok(ParameterNormalized { value })
     }
 }
@@ -347,9 +310,8 @@ impl Handle<GetParameterText> for Session {
         GetParameterText { param_id, value }: GetParameterText,
     ) -> Result<ParameterText, ServerError> {
         let text = self
-            .plugin
-            .as_ref()
-            .and_then(|p| p.plugin().parameter_text(cx.main, param_id, value));
+            .control()
+            .and_then(|control| control.parameter_text(cx.main, param_id, value));
         Ok(ParameterText { text })
     }
 }
@@ -360,15 +322,9 @@ impl Handle<GetParameterValueFromText> for Session {
         cx: &mut Handling<'_>,
         GetParameterValueFromText { param_id, text }: GetParameterValueFromText,
     ) -> Result<ParameterValueFromText, ServerError> {
-        // Reads as a query, but is not one on every format: VST2's
-        // `effString2Parameter` writes the parsed value into the plugin
-        // as it reads it. The trait takes `&self` because the plugin
-        // handle is interior-mutable at the FFI edge, so this stays on
-        // the `as_ref` path with the other queries.
-        let value = self.plugin.as_ref().and_then(|p| {
-            p.plugin()
-                .parameter_value_from_text(cx.main, param_id, &text)
-        });
+        let value = self
+            .control()
+            .and_then(|control| control.parameter_value_from_text(cx.main, param_id, &text));
         Ok(ParameterValueFromText { value })
     }
 }
@@ -385,7 +341,7 @@ impl Handle<SetSampleRate> for Session {
         // the host is told, because a rolled-back plugin would
         // otherwise render at its old rate against the host's blocks.
         let refusal = match self.plugin.as_mut() {
-            Some(plugin) => match plugin.plugin_mut().set_sample_rate(cx.main, rate) {
+            Some(plugin) => match plugin.set_sample_rate(cx.main, rate) {
                 Ok(()) => None,
                 Err(e) => {
                     tracing::warn!(requested = %rate, "sample rate not applied: {e}");
@@ -408,7 +364,7 @@ impl Handle<SetRenderMode> for Session {
         // A server with no plugin has nothing to tell the mode to, as a
         // plugin not yet prepared has not: it did not take it.
         let outcome = match self.plugin.as_mut() {
-            Some(plugin) => plugin.plugin_mut().set_render_mode(cx.main, mode),
+            Some(plugin) => plugin.set_render_mode(cx.main, mode),
             None => ModeOutcome::Refused,
         };
         if outcome == ModeOutcome::Refused {
@@ -450,46 +406,73 @@ impl Handle<SetEditorSize> for Session {
     }
 }
 
-// The transport delivers a state with its object as `Incoming::LoadState` and
-// `Incoming::StageState`, a slab as `Incoming::SetupSlab` and a lane's end as
-// `Incoming::OpenAudio`; a frame that reaches a handler has none.
-impl Handle<LoadState> for Session {
-    fn handle(
+/// A slab the server cannot open, or a render thread that does not take it, is
+/// the host's to hear of as a reply, not the end of the session: the answer is
+/// `SharedMemoryReady` only once the render thread holds the slab.
+impl HandleAttached<SetupSharedMemory> for Session {
+    type Object = SlabHandle;
+
+    fn handle_attached(
         &mut self,
-        _: &mut Handling<'_>,
-        _: LoadState,
-    ) -> Result<tutti_plugin_ipc::StateLoaded, ServerError> {
-        Err(ServerError::StateWithoutObject)
+        _: MainThreadMarker,
+        SetupSharedMemory { layout, .. }: SetupSharedMemory,
+        slab: SlabHandle,
+    ) -> Result<SharedMemoryReady, ServerError> {
+        let opened = AudioSlab::open(&slab, layout).map_err(|e| ServerError::SlabNotOpened {
+            reason: e.to_string(),
+        })?;
+        // The scratch is sized by the attach, to the most a block may carry;
+        // the render thread refuses any block longer.
+        self.render
+            .attach_slab(opened)
+            .map_err(|e| ServerError::SlabNotTaken {
+                reason: e.to_string(),
+            })?;
+        Ok(SharedMemoryReady)
     }
 }
 
-impl Handle<StageState> for Session {
-    fn handle(
+/// Keeps the state for the next load: nothing is applied until `LoadPlugin`.
+impl HandleAttached<StageState> for Session {
+    type Object = Vec<u8>;
+
+    fn handle_attached(
         &mut self,
-        _: &mut Handling<'_>,
+        _: MainThreadMarker,
         _: StageState,
-    ) -> Result<tutti_plugin_ipc::StateStaged, ServerError> {
-        Err(ServerError::StateWithoutObject)
+        state: Vec<u8>,
+    ) -> Result<StateStaged, ServerError> {
+        self.staged = Some(state);
+        Ok(StateStaged { error: None })
     }
 }
 
-impl Handle<SetupSharedMemory> for Session {
-    fn handle(
-        &mut self,
-        _: &mut Handling<'_>,
-        _: SetupSharedMemory,
-    ) -> Result<tutti_plugin_ipc::SharedMemoryReady, ServerError> {
-        Err(ServerError::SlabSetupWithoutSlab)
-    }
-}
+/// Applies the state to the plugin that is open.
+///
+/// Always answers, so the host's waiting caller is never left guessing: every
+/// path produces a `StateLoaded`, "no plugin loaded" included, which is a
+/// refusal rather than a silence.
+impl HandleAttached<LoadState> for Session {
+    type Object = Vec<u8>;
 
-impl Handle<OpenLane> for Session {
-    fn handle(
+    fn handle_attached(
         &mut self,
-        _: &mut Handling<'_>,
-        _: OpenLane,
-    ) -> Result<tutti_plugin_ipc::LaneOpened, ServerError> {
-        Err(ServerError::LaneWithoutEnd)
+        main: MainThreadMarker,
+        LoadState { state_use, .. }: LoadState,
+        state: Vec<u8>,
+    ) -> Result<StateLoaded, ServerError> {
+        self.forget_informs();
+        let error = match self.plugin.as_mut() {
+            None => Some(StateError::NoPlugin),
+            Some(plugin) => match plugin.writes_mut() {
+                Some(writes) => writes.load_state(main, &state, state_use).err(),
+                None => Some(lost()),
+            }
+            .map(StateError::from),
+        };
+        self.forget_informs();
+        self.publish();
+        Ok(StateLoaded { error })
     }
 }
 

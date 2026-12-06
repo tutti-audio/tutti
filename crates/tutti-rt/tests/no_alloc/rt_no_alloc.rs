@@ -419,6 +419,26 @@ fn ring_is_allocation_free() {
     }
 }
 
+/// A `Queue` push (queued and refused) and pop (taken and empty), `len` and
+/// `capacity`, neither allocate nor free: construction is the one allocation.
+#[test]
+fn queue_is_allocation_free() {
+    let queue = tutti_rt::Queue::<[u32; 3]>::new(4);
+    let other = queue.clone();
+    assert_no_alloc::assert_no_alloc(|| {
+        for round in 0..1_000u32 {
+            for n in 0..6 {
+                let _ = queue.push([round, n, 0]);
+            }
+            assert_eq!((queue.len(), other.capacity()), (4, 4));
+            while let Some(item) = other.pop() {
+                core::hint::black_box(item);
+            }
+            assert!(queue.pop().is_none());
+        }
+    });
+}
+
 /// `RenderGate::enter` (admitted and refused) and `Claim::try_claim` (granted,
 /// with a deref of its value, and refused) neither allocate nor free, with their
 /// guards' drops.
@@ -439,4 +459,47 @@ fn gate_and_claim_audio_paths_neither_allocate_nor_free() {
     });
     gate.close().expect("open").finish();
     assert_no_alloc::assert_no_alloc(|| assert!(gate.enter().is_none()));
+}
+
+/// The panic guards add no allocation to a body that returns, and a blown
+/// fuse answers without one. (A panic allocates its own payload, so the
+/// panicking call is outside the gate.)
+#[test]
+fn panic_guards_add_no_allocation() {
+    let panics = tutti_rt::tally::<tutti_units::Calls>();
+    let tally = tutti_rt::PanicTally::new(panics.writer());
+    let fuse = tutti_rt::Fuse::new();
+    assert_no_alloc::assert_no_alloc(|| {
+        for i in 0..1_000_u32 {
+            core::hint::black_box(tally.run(0, || i));
+            assert_eq!(fuse.run(|| i), tutti_rt::Fused::Ran(i));
+        }
+    });
+    let _ = fuse.run(|| panic!("blows the fuse"));
+    assert_no_alloc::assert_no_alloc(|| {
+        assert_eq!(fuse.run(|| 1), tutti_rt::Fused::Blown);
+    });
+}
+
+/// A `reserve_ring()` neither allocates nor frees on the sending side, sending
+/// levels and edges past a full ring and past the key table, nor on the
+/// draining side, which delivers repairs and parked levels.
+#[test]
+fn reserve_ring_steady_state_is_allocation_free() {
+    use tutti_rt::{Mark, reserve_ring};
+
+    let (mut writer, mut reader) = reserve_ring::<u32, u64>(4, 2);
+    let mut delivered = 0usize;
+    assert_no_alloc::assert_no_alloc(|| {
+        for block in 0..200u64 {
+            for step in 0..64u64 {
+                let key = (step % 5) as usize;
+                let _ = writer.send(key, 0, Mark::Level(block));
+                let _ = writer.send(key, 1, Mark::Open);
+                let _ = writer.send(key, 2, Mark::Close);
+            }
+            reader.drain(|_| delivered += 1);
+        }
+    });
+    assert!(delivered > 0);
 }

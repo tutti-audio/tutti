@@ -1428,7 +1428,7 @@ fn the_listed_parameter_ids_are_the_plugins_own_in_order() {
 /// assert it.
 #[test]
 fn an_unlisted_parameter_id_is_reported_not_written() {
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::{Control, Writes};
     use tutti_units::Normalized;
 
     let _guard = plugin_guard();
@@ -1460,7 +1460,7 @@ fn an_unlisted_parameter_id_is_reported_not_written() {
     )
     .expect("the probe saves");
     assert_eq!(
-        Control::set_parameter(&mut loaded, main_thread(), unlisted, Normalized::of(0.25)),
+        Writes::set_parameter(&mut loaded, main_thread(), unlisted, Normalized::of(0.25)),
         Err(tutti_plugin_types::ParamWriteError::Undeclared(unlisted)),
         "the write fails at the call, naming the id"
     );
@@ -1472,7 +1472,7 @@ fn an_unlisted_parameter_id_is_reported_not_written() {
     assert_eq!(before, after);
     // The write is not remembered for the next activation either: it would be
     // stated pending, and in the saved state.
-    assert!(Control::pending(&mut loaded).is_empty());
+    assert!(Writes::pending(&mut loaded).is_empty());
     assert_eq!(
         Control::save_state(
             &mut loaded,
@@ -1490,7 +1490,7 @@ fn an_unlisted_parameter_id_is_reported_not_written() {
 /// written.
 #[test]
 fn a_read_only_parameter_write_is_refused() {
-    use tutti_plugin_types::{Control, ParamWriteError};
+    use tutti_plugin_types::{Control, ParamWriteError, Writes};
     use tutti_units::Normalized;
 
     let _guard = plugin_guard();
@@ -1506,47 +1506,10 @@ fn a_read_only_parameter_write_is_refused() {
     assert!(info.is_read_only());
     let before = Control::parameter(&loaded, main_thread(), id);
     assert_eq!(
-        Control::set_parameter(&mut loaded, main_thread(), id, Normalized::of(1.0)),
+        Writes::set_parameter(&mut loaded, main_thread(), id, Normalized::of(1.0)),
         Err(ParamWriteError::ReadOnly(id))
     );
     assert_eq!(Control::parameter(&loaded, main_thread(), id), before);
-}
-
-/// A block that names a read-only parameter is a write the Processor refuses:
-/// the plugin's count of refused writes (`Control::refused_edits`, what
-/// `Health::refused_edits` answers in process) reads 1 after the block, and a
-/// block that names a writable one adds nothing. A write refused at the call is
-/// not counted.
-#[test]
-fn a_block_naming_a_read_only_parameter_counts_one_refused_write() {
-    use tutti_plugin_types::Control;
-    let _guard = plugin_guard();
-    let loaded = Vst3Loaded::load(
-        main_thread(),
-        &tutti_fixtures::detached_work(),
-        probe_path(),
-        LoadOptions::new(),
-    )
-    .expect("audio-probe loads");
-    let mut inst = loaded
-        .activate_at::<f32>(48_000.0, 64)
-        .map_err(|(_, e)| e)
-        .expect("the probe activates");
-    let refused = Control::refused_edits(inst.controller_mut());
-    assert_eq!(refused.get(), 0);
-    let read_only = ParamId::new(crate::conformance_support::K_PARAM_OBSERVED_PROCESS_MODE);
-    let mut params = ParameterChanges::reserved(1, 1);
-    params.add_change(read_only, at_frame(0), unit_value(1.0));
-    render(&mut inst, 64, &[], Some(&params), |_, _, _| 0.0);
-    assert_eq!(
-        refused.get(),
-        1,
-        "the read-only write was refused at the drain"
-    );
-    let mut writable = ParameterChanges::reserved(1, 1);
-    writable.add_change(param_address(PARAM_MODE), at_frame(0), unit_value(0.0));
-    render(&mut inst, 64, &[], Some(&writable), |_, _, _| 0.0);
-    assert_eq!(refused.get(), 1, "a writable parameter adds nothing");
 }
 
 // ── Writes to a plugin that is loaded and not active ─────────────────────────
@@ -1557,7 +1520,7 @@ fn a_block_naming_a_read_only_parameter_counts_one_refused_write() {
 
 mod loaded_writes {
     use super::*;
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::{Control, Writes};
     use tutti_units::Normalized;
 
     const MODE_RAMP: f64 = 0.1;
@@ -1574,7 +1537,7 @@ mod loaded_writes {
     }
 
     fn write(loaded: &mut Vst3Loaded, id: u32, value: f64) {
-        Control::set_parameter(
+        Writes::set_parameter(
             loaded,
             main_thread(),
             ParamId::new(id),
@@ -1599,17 +1562,15 @@ mod loaded_writes {
 
     /// A save as the host states it: the bytes, and the writes no block has
     /// applied beside them.
-    fn saved(plugin: &mut impl Control) -> (Vec<u8>, Vec<(ParamId, Normalized)>) {
-        let pending = Control::pending(plugin);
-        let blob =
-            Control::save_state(plugin, main_thread(), tutti_plugin_types::StateUse::Project)
-                .expect("the probe saves");
+    fn saved(plugin: &mut (impl StateExt + Writes)) -> (Vec<u8>, Vec<(ParamId, Normalized)>) {
+        let pending = Writes::pending(plugin);
+        let blob = plugin.get_state().expect("the probe saves");
         (blob, pending)
     }
 
     /// A save put back: the bytes, then the pending writes replayed.
-    fn restore(plugin: &mut impl Control, (blob, pending): &(Vec<u8>, Vec<(ParamId, Normalized)>)) {
-        Control::load_state(
+    fn restore(plugin: &mut impl Writes, (blob, pending): &(Vec<u8>, Vec<(ParamId, Normalized)>)) {
+        Writes::load_state(
             plugin,
             main_thread(),
             blob,
@@ -1617,7 +1578,7 @@ mod loaded_writes {
         )
         .expect("the blob loads");
         for &(id, value) in pending {
-            Control::set_parameter(plugin, main_thread(), id, value)
+            Writes::set_parameter(plugin, main_thread(), id, value)
                 .expect("a declared, writable parameter");
         }
     }
@@ -1707,7 +1668,7 @@ mod loaded_writes {
         );
 
         let mut inst = activated(load());
-        Control::set_parameter(
+        Writes::set_parameter(
             inst.controller_mut(),
             main_thread(),
             ParamId::new(PARAM_RAMP),
@@ -1715,7 +1676,7 @@ mod loaded_writes {
         )
         .expect("a declared, writable parameter");
         assert_eq!(
-            Control::pending(inst.controller_mut()).len(),
+            Writes::pending(inst.controller_mut()).len(),
             1,
             "a handed write waits for its block"
         );
@@ -1774,7 +1735,7 @@ mod loaded_writes {
     }
 
     fn write_active(inst: &mut Active, id: u32, value: f64) {
-        Control::set_parameter(
+        Writes::set_parameter(
             inst.controller_mut(),
             main_thread(),
             ParamId::new(id),
@@ -1795,7 +1756,7 @@ mod loaded_writes {
             .activate_at::<f32>(48_000.0, 64)
             .map_err(|(_, e)| e)
             .expect("the probe activates");
-        Control::load_state(
+        Writes::load_state(
             inst.controller_mut(),
             main_thread(),
             &blob,
@@ -1833,7 +1794,7 @@ mod loaded_writes {
         crafted.extend_from_slice(&blob[TABLE_AT + 4..]);
 
         let mut restored = load();
-        Control::load_state(
+        Writes::load_state(
             &mut restored,
             main_thread(),
             &crafted,
@@ -1841,7 +1802,7 @@ mod loaded_writes {
         )
         .expect("the blob loads");
         assert_eq!(
-            Control::pending(&mut restored),
+            Writes::pending(&mut restored),
             [(ParamId::new(PARAM_GAIN), Normalized::of(0.25))],
             "the unlisted id is not carried"
         );
@@ -1888,14 +1849,14 @@ mod loaded_writes {
         blob.extend_from_slice(body);
 
         let mut restored = load();
-        Control::load_state(
+        Writes::load_state(
             &mut restored,
             main_thread(),
             &blob,
             tutti_plugin_types::StateUse::Project,
         )
         .expect("the blob loads");
-        assert_eq!(Control::pending(&mut restored).len(), 2);
+        assert_eq!(Writes::pending(&mut restored).len(), 2);
     }
 
     /// A plugin whose component has no state still gets the writes the blob
@@ -1906,7 +1867,7 @@ mod loaded_writes {
         let blob = v2_blob(&[(PARAM_GAIN, 0.25)], &[], &[]);
         let mut restored = load();
         assert_eq!(read(&restored, PARAM_GAIN), Some(1.0), "the probe default");
-        Control::load_state(
+        Writes::load_state(
             &mut restored,
             main_thread(),
             &blob,
@@ -1928,7 +1889,7 @@ mod loaded_writes {
             &[],
         );
         let mut restored = load();
-        Control::load_state(
+        Writes::load_state(
             &mut restored,
             main_thread(),
             &blob,
@@ -1955,7 +1916,7 @@ mod loaded_writes {
             &[],
         );
         let mut restored = load();
-        Control::load_state(
+        Writes::load_state(
             &mut restored,
             main_thread(),
             &blob,

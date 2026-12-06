@@ -45,7 +45,8 @@
 //!     let host = Arc::new(SampleHost);
 //!     let path = Path::new("/path/to/vst");
 //!
-//!     let mut loader = PluginLoader::load(path, host.clone()).unwrap();
+//!     let panics = tutti_rt::PanicTally::new(tutti_rt::tally().writer());
+//!     let mut loader = PluginLoader::load(path, host.clone(), panics).unwrap();
 //!     let main = tutti_plugin_types::MainThreadMarker::new().unwrap();
 //!     let (_collector, work) = tutti_plugin_types::MainWork::new();
 //!     let mut instance = loader.instance(main, &work).unwrap();
@@ -108,6 +109,8 @@ pub use interfaces::{copy_string, read_string};
 pub use midi::{MidiIo, MidiSendBuffer, from_midi, to_midi};
 pub use plugin::{CanDo, Category, EffectOpCode, Info};
 pub use primitive_enum::UnknownPrimitive;
+// A VST2 buffer's sample type is `num_traits::Float`.
+pub use num_traits::Float;
 pub use scratch::RenderScratch;
 pub use speaker::{ArrangementRead, MAX_ARRANGEMENT_CHANNELS, Speaker, SpeakerArrangement};
 

@@ -63,9 +63,6 @@ pub enum SetRefusal {
     /// A finite value outside the range the target takes.
     #[error("the value is outside the target's range")]
     OutOfRange,
-    /// A range with its start above its end.
-    #[error("the range is backwards: its start is above its end")]
-    Backwards,
     /// A node's mode or mix needs a pass, and the node has none: its buses do
     /// not say where its input goes when it does not run, so a bypass or a
     /// blend would be a guess.
@@ -110,9 +107,9 @@ pub enum PluginParamRefusal {
     /// was not stored.
     #[error("the plugin is lost: parameter {0} was not written")]
     Lost(tutti_units::ParamId),
-    /// A served plugin did not answer in time (or has given no parameter list
-    /// yet), so the write to this parameter was not stored: ask again.
-    #[error("the plugin did not answer its parameter list: parameter {0} was not written")]
+    /// A served plugin's parameter list changed and the new one is not read
+    /// yet, so the write to this parameter was not stored: ask again.
+    #[error("the plugin's parameter list is being read again: parameter {0} was not written")]
     Unanswered(tutti_units::ParamId),
     /// The parameter's declaration no longer reads as the target's unit.
     #[error(transparent)]

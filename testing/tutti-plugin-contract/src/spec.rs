@@ -4,8 +4,8 @@
 //! plugin's own copy is the spec in `tutti-shared-plugin`'s `core` module.
 
 use tutti_plugin_types::{
-    AutomationMode, Axis, ChannelLayout, ControlRole, MidiAssignment, MidiMapApplied, MidiSource,
-    ParamSteps, Samples, Widths,
+    AutomationMode, Axis, ChannelLayout, ControlRole, MidiAssignment, MidiSource, ParamSteps,
+    Samples, Widths,
 };
 use tutti_ump::{MidiChannel, U7};
 use tutti_units::Normalized;
@@ -33,7 +33,7 @@ impl Param {
     /// Every parameter the plugin lists, with its default.
     pub const ALL: [(Param, f64); 5] = [
         (Param::Level, 0.5),
-        (Param::Aux, 0.25),
+        (Param::Aux, AUX_DEFAULT),
         (Param::Mode, 0.0),
         (Param::Tone, 0.5),
         (Param::Meter, 0.0),
@@ -71,6 +71,25 @@ pub const BYPASS_ID: ParamId = ParamId::new(5);
 /// Only VST3 lists it.
 pub const PROGRAM_ID: ParamId = ParamId::new(6);
 
+/// The parameter VST3 lists last: not automatable, not read-only, not hidden, a
+/// helper parameter. A host's edit of it from outside the plugin is bracketed
+/// by `IEditControllerHostEditing`. Only VST3 lists it.
+pub const HELPER_ID: ParamId = ParamId::new(7);
+
+/// What a format defines of a host's gesture toward a plugin parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostGesture {
+    /// VST3: `beginEditFromHost`, the controller's values, `endEditFromHost`,
+    /// for a helper parameter ([`HELPER_ID`]) only.
+    Helper,
+    /// AU: begin and end gesture notifications to every listener, around
+    /// `AudioUnitSetParameter`, for every parameter.
+    Notified,
+    /// CLAP (`ext/params.h`, scenario II: the host sends a value event) and VST2
+    /// (`audioMasterBeginEdit` goes from plugin to host): none.
+    None,
+}
+
 /// The programs the plugin offers, in order: a list `Factory` (id 1) of `Init`,
 /// `Pad` and `Lead`. VST3 declares it as a program list, VST2 as programs and AU as
 /// factory presets, numbered from 0; CLAP declares none.
@@ -101,6 +120,28 @@ pub enum PresetIds {
     Numbered,
 }
 
+/// Ids of the shapes `ids` names that no listed preset has: one past the
+/// last program, and for a named list, one program in a list the plugin does not
+/// have.
+#[must_use]
+pub fn unlisted_ids(ids: PresetIds) -> Vec<tutti_plugin_types::PresetId> {
+    use tutti_plugin_types::PresetId;
+    let past = PROGRAMS.names.len();
+    match ids {
+        PresetIds::Programs => vec![
+            PresetId::Program {
+                list_id: PROGRAMS.list_id,
+                index: past as u32,
+            },
+            PresetId::Program {
+                list_id: PROGRAMS.list_id + 1,
+                index: 0,
+            },
+        ],
+        PresetIds::Numbered => vec![PresetId::Number(past as i32)],
+    }
+}
+
 /// Where a format keeps the plugin's own bypass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bypass {
@@ -120,22 +161,43 @@ pub enum Bypass {
 /// 74 on channel 0 drives `level`.
 pub const MAPPED_CONTROLLER: u8 = 74;
 
-/// The entry an app adds beside the plugin's own table: Control Change 21 on
-/// channel 2 drives `aux`.
+/// The controller the second table maps to `aux`, which a state selecting
+/// [`SECOND_TABLE_SELECTED`] makes the plugin declare in place of
+/// [`MAPPED_CONTROLLER`]'s entry.
+pub const SECOND_CONTROLLER: u8 = 71;
+
+/// What a format declares as a controller table.
+#[derive(Clone, Copy, Debug)]
+pub enum MidiTables {
+    /// None: CLAP and VST2 have no controller table.
+    Undeclared,
+    /// Two, which the plugin's state selects between: the first is what a
+    /// fresh plugin declares.
+    Declared {
+        /// The table of a fresh plugin.
+        first: &'static [MidiAssignment],
+        /// The table the state's table nibble selects.
+        second: &'static [MidiAssignment],
+    },
+}
+
+impl MidiTables {
+    /// The table a fresh plugin declares: empty where none is declared.
+    #[must_use]
+    pub const fn first(self) -> &'static [MidiAssignment] {
+        match self {
+            Self::Undeclared => &[],
+            Self::Declared { first, .. } => first,
+        }
+    }
+}
+
+/// The entry an app adds beside the plugin's own table, which the host's node
+/// translates for every format: Control Change 21 on channel 2 drives `aux`.
 pub const APP_ENTRY: MidiAssignment = MidiAssignment {
     channel: Some(MidiChannel::of(2)),
     source: MidiSource::ControlChange(U7::of(21)),
     param: Param::Aux.id(),
-};
-
-/// The entry an app gives for a parameter the plugin's table already drives:
-/// Control Change 22 on channel 0 drives `level`. A unit keeps one mapping per
-/// parameter, so where the unit applies the entries it takes the place of the
-/// plugin's.
-pub const APP_OVERRIDE: MidiAssignment = MidiAssignment {
-    channel: Some(MidiChannel::of(0)),
-    source: MidiSource::ControlChange(U7::of(22)),
-    param: Param::Level.id(),
 };
 
 /// The controller a live learn is told of, in the cases of the plugin's own
@@ -155,6 +217,9 @@ pub enum PluginLearn {
 /// The normalized value the write cases send: `level` takes it where a write is
 /// allowed, and the meter is refused it.
 pub const WRITE: f64 = 0.75;
+
+/// `aux`'s default.
+pub const AUX_DEFAULT: f64 = 0.25;
 
 /// The normalized values the conversion cases ask about.
 pub const TONE_AT: [f64; 4] = [0.0, 0.25, 0.5, 1.0];
@@ -217,6 +282,16 @@ pub const SEGMENT: [(i32, f64); 2] = [(8, 0.25), (40, 0.75)];
 /// The value the step at the end of [`SEGMENT`] lands on.
 pub const SEGMENT_STEP: f64 = 0.125;
 
+/// What the node's log says of input messages the plugin's host refused.
+pub const INPUT_REFUSED_RECORD: &str = "the host refused an input message";
+
+/// The text of every log line the plugin writes when its state asks for lines.
+pub const LOG_LINE: &str = "shared plugin log line";
+
+/// Lines the plugin writes in every `process` call at its most (the nibble
+/// of the state's mode word that selects them holds 15).
+pub const MAX_LOG_LINES: u32 = 15;
+
 /// An id the plugin does not list.
 pub const UNLISTED: ParamId = ParamId::new(77);
 
@@ -278,6 +353,9 @@ pub const NOTICE_ON_LOAD: u32 = 1;
 /// The notice behaviour that reports one gesture on `aux` per state load
 /// (`NOTICE_GESTURE_ON_LOAD`, third byte).
 pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
+/// The table nibble that selects the second controller table (the high nibble of
+/// the notice byte, bits 20 to 23 of the mode word).
+pub const SECOND_TABLE_SELECTED: u32 = 1;
 /// The tail behaviour that reports the formats' infinite marker (`TAIL_INFINITE`,
 /// fourth byte).
 pub const TAIL_INFINITE: u32 = 1;
@@ -382,9 +460,59 @@ const AUTOMATION_VST3: [(AutomationMode, u32); 4] = [
     (AutomationMode::ReadWriting, 3),
 ];
 
+/// How a format is told a transport change inside a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChangeDelivery {
+    /// An event at the change's frame, inside the block's one call (CLAP's
+    /// `CLAP_EVENT_TRANSPORT`).
+    Event,
+    /// One call per piece of the block, each told its own transport
+    /// (`transport.hosting#1`): the formats that read one transport per call.
+    PerPiece,
+}
+
+/// The frame of the contract's block a transport change falls on.
+pub const CHANGE_AT: usize = 32;
+
+/// A block's transport and the one change inside it (`transport.deliver#1`):
+/// the `(tempo, beat)` the block starts on and the change's, both rolling,
+/// and the cycle each is inside, if any. The beats are exact in every format's
+/// encoding.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene {
+    /// The block's transport at its first frame.
+    pub head: (f64, f64),
+    /// The transport from [`CHANGE_AT`] on.
+    pub change: (f64, f64),
+    /// The cycle's `(start, end)` in quarter notes in both, or none.
+    pub cycle: Option<(f64, f64)>,
+}
+
+/// A tempo change: 120 BPM at beat 4, then 140 BPM at beat 10.
+pub const TEMPO_CHANGE: Scene = Scene {
+    head: (120.0, 4.0),
+    change: (140.0, 10.0),
+    cycle: None,
+};
+
+/// A seek: 120 BPM at beat 4, then beat 64 at the same tempo.
+pub const SEEK: Scene = Scene {
+    head: (120.0, 4.0),
+    change: (120.0, 64.0),
+    cycle: None,
+};
+
+/// A loop wrap: 120 BPM at beat 7.5 of the cycle over beats 4 to 8, then beat
+/// 4 at the same tempo, still cycling.
+pub const LOOP_WRAP: Scene = Scene {
+    head: (120.0, 7.5),
+    change: (120.0, 4.0),
+    cycle: Some((4.0, 8.0)),
+};
+
 /// What a format's control surface answers for the shared plugin, the same in
 /// a loaded plugin and an active one. One row per format ([`Surface`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Surface {
     /// Whether the plugin's shell reads the state's editor byte: only the Rust
     /// VST3 shell does, offering a view once it says [`EDITOR_TIDY`]. Where
@@ -423,6 +551,8 @@ pub struct Surface {
     pub automation: &'static [(tutti_plugin_types::AutomationMode, u32)],
     /// What the format's conversion answers for [`Param::Tone`].
     pub tone: Tone,
+    /// How the format is told a transport change inside a block.
+    pub change_delivery: ChangeDelivery,
     /// Whether the shell reads the state's tail byte (fourth byte of the mode
     /// word): every shell of ours.
     pub selects_tail: bool,
@@ -450,13 +580,8 @@ pub struct Surface {
     /// The step information of `level`, `aux` and `tone`, which are continuous
     /// where the format says so at all (VST2 does not).
     pub continuous_steps: ParamSteps,
-    /// The controller table the plugin declares. Empty where the format has no
-    /// such table: CLAP and VST2.
-    pub assignments: &'static [MidiAssignment],
-    /// Who applies the app's controller entries: the unit in an AU, which holds
-    /// them in its own table beside the plugin's, and the host's node for every
-    /// other format.
-    pub app_map: MidiMapApplied,
+    /// The controller tables the plugin declares.
+    pub midi_tables: MidiTables,
     /// What arming the plugin's own learn does.
     pub plugin_learn: PluginLearn,
     /// The names the plugin gives to MIDI keys, `(key, channel, name)`: the
@@ -477,6 +602,8 @@ pub struct Surface {
     /// parameter not. Where `false` the format has no read-only parameter, and
     /// the cases about one do not apply.
     pub reports_access: bool,
+    /// What the format defines of a host's gesture toward a parameter.
+    pub host_gesture: HostGesture,
     /// Whether the format reports a parameter's automatable bit: CLAP and VST3.
     /// An AUv2 unit advertises only `kAudioUnitParameterFlag_IsWritable`, and VST2 says nothing per
     /// parameter. Where `true`, the meter is not automatable and every other
@@ -484,6 +611,12 @@ pub struct Surface {
     pub reports_automatable: bool,
     /// How the format names the presets it lists ([`PROGRAMS`]).
     pub preset_ids: PresetIds,
+    /// What a load of an id the plugin does not list ([`unlisted_ids`]) answers:
+    /// `Unlisted` where the format addresses presets of that shape and none has
+    /// the id (VST2 `effSetProgram`'s range, VST3 `IUnitInfo`'s program lists, AU's
+    /// `FactoryPresets`), `Unsupported` where it addresses none of that shape
+    /// (CLAP's `preset-load.from_location` takes a location only).
+    pub unlisted_preset: tutti_plugin_types::PresetError,
     /// The plain map the format declares for `level`, `aux`, `tone` and `meter`.
     pub plain_map: MapKind,
     /// The plain map the format declares for `mode`, the five-position selector.
@@ -551,18 +684,28 @@ const MODULE_GROUPS: [(&str, Option<&str>); 3] = [
     ("Voices/Oscillator/Filter", Some("Voices/Oscillator")),
 ];
 
-/// CC 74 on channel 0 drives `level`, on the channel the table says.
-const fn assignment(channel: Option<MidiChannel>) -> MidiAssignment {
+/// Control Change `controller` on channel 0 drives `param`.
+const fn assignment(controller: u8, param: Param) -> MidiAssignment {
     MidiAssignment {
-        channel,
-        source: MidiSource::ControlChange(U7::of(MAPPED_CONTROLLER)),
-        param: Param::Level.id(),
+        channel: Some(MidiChannel::of(0)),
+        source: MidiSource::ControlChange(U7::of(controller)),
+        param: param.id(),
     }
 }
+
+const FIRST_TABLE: [MidiAssignment; 1] = [assignment(MAPPED_CONTROLLER, Param::Level)];
+const SECOND_TABLE: [MidiAssignment; 1] = [assignment(SECOND_CONTROLLER, Param::Aux)];
+
+/// The two tables VST3 and AU declare.
+const DECLARED_TABLES: MidiTables = MidiTables::Declared {
+    first: &FIRST_TABLE,
+    second: &SECOND_TABLE,
+};
 
 /// CLAP: no editor in the plugin, no `clap.render` (so no render mode), a
 /// callback request.
 pub const CLAP: Surface = Surface {
+    change_delivery: ChangeDelivery::Event,
     automation: &AUTOMATION_CLAP,
     selects_editor: false,
     has_editor: false,
@@ -579,21 +722,23 @@ pub const CLAP: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[],
-    app_map: MidiMapApplied::Host,
+    midi_tables: MidiTables::Undeclared,
     plugin_learn: PluginLearn::Refused,
     note_names: &DRUM_KEYS,
     groups: &MODULE_GROUPS,
     short_names: false,
     reports_access: true,
     reports_automatable: true,
+    host_gesture: HostGesture::None,
     preset_ids: PresetIds::Numbered,
+    unlisted_preset: tutti_plugin_types::PresetError::Unsupported,
     plain_map: MapKind::Linear,
     mode_plain_map: MapKind::Stepped,
 };
 
 /// VST2: no editor in the plugin, a live render mode, an automate report.
 pub const VST2: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST2,
     selects_editor: false,
     has_editor: false,
@@ -610,15 +755,16 @@ pub const VST2: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Unknown,
     continuous_steps: ParamSteps::Unknown,
-    assignments: &[],
-    app_map: MidiMapApplied::Host,
+    midi_tables: MidiTables::Undeclared,
     plugin_learn: PluginLearn::Refused,
     note_names: &DRUM_KEYS,
     groups: &[],
     short_names: true,
     reports_access: false,
     reports_automatable: false,
+    host_gesture: HostGesture::None,
     preset_ids: PresetIds::Numbered,
+    unlisted_preset: tutti_plugin_types::PresetError::Unlisted,
     plain_map: MapKind::PluginDefined,
     mode_plain_map: MapKind::PluginDefined,
 };
@@ -626,6 +772,7 @@ pub const VST2: Surface = Surface {
 /// VST3 from the Rust plugin: an editor once selected, the mode read at activation, an edit of `aux` to 0.75 on each state
 /// load.
 pub const VST3: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST3,
     selects_editor: true,
     has_editor: true,
@@ -642,15 +789,16 @@ pub const VST3: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[assignment(Some(MidiChannel::of(0)))],
-    app_map: MidiMapApplied::Host,
+    midi_tables: DECLARED_TABLES,
     plugin_learn: PluginLearn::Refused,
     note_names: &DRUM_KEYS,
     groups: &UNIT_GROUPS,
     short_names: true,
     reports_access: true,
     reports_automatable: true,
+    host_gesture: HostGesture::Helper,
     preset_ids: PresetIds::Programs,
+    unlisted_preset: tutti_plugin_types::PresetError::Unlisted,
     plain_map: MapKind::PluginDefined,
     mode_plain_map: MapKind::PluginDefined,
 };
@@ -658,6 +806,7 @@ pub const VST3: Surface = Surface {
 /// VST3 from the C++ plugin: no editor, an edit of `aux` to 0.75 on each state
 /// load.
 pub const VST3_CPP: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST3,
     selects_editor: false,
     has_editor: false,
@@ -674,15 +823,16 @@ pub const VST3_CPP: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[assignment(Some(MidiChannel::of(0)))],
-    app_map: MidiMapApplied::Host,
+    midi_tables: DECLARED_TABLES,
     plugin_learn: PluginLearn::MovesAux,
     note_names: &CPP_KEYS,
     groups: &UNIT_GROUPS,
     short_names: false,
     reports_access: true,
     reports_automatable: true,
+    host_gesture: HostGesture::Helper,
     preset_ids: PresetIds::Programs,
+    unlisted_preset: tutti_plugin_types::PresetError::Unlisted,
     plain_map: MapKind::PluginDefined,
     mode_plain_map: MapKind::PluginDefined,
 };
@@ -693,6 +843,7 @@ pub const VST3_CPP: Surface = Surface {
 /// byte read, and the host's own linear map over the declared range for `tone`
 /// (an AU has no normalized value). The infinite marker is `+inf` seconds.
 pub const AU: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &[],
     selects_editor: false,
     has_editor: false,
@@ -709,15 +860,16 @@ pub const AU: Surface = Surface {
     overview: &[Param::Level, Param::Tone],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[assignment(Some(MidiChannel::of(0)))],
-    app_map: MidiMapApplied::Plugin,
+    midi_tables: DECLARED_TABLES,
     plugin_learn: PluginLearn::Refused,
     note_names: &[],
     groups: &[("Filter", None)],
     short_names: true,
     reports_access: true,
     reports_automatable: false,
+    host_gesture: HostGesture::Notified,
     preset_ids: PresetIds::Numbered,
+    unlisted_preset: tutti_plugin_types::PresetError::Unlisted,
     plain_map: MapKind::Linear,
     mode_plain_map: MapKind::Linear,
 };

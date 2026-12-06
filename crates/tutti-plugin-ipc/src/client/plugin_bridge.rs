@@ -1,13 +1,14 @@
 //! Plugin bridge — a served plugin's audio and its editor.
 
-use super::audio::{AudioBridge, IpcThread, Replies};
+use super::audio::{AudioBridge, IpcThread, Replies, waited_state};
 use super::editor_site::EditorSite;
 use crate::ControlStream;
 use crate::ServerWatch;
 use std::sync::Arc;
 use tutti_platform::Executor;
-use tutti_plugin_types::{Delivered, Editor, IpcResult, PluginFormat, PluginRef, Timeouts};
+use tutti_plugin_types::{Editor, IpcResult, PluginFormat, PluginRef, Timeouts};
 use tutti_plugin_types::{MainThreadMarker, MainWorkHandle, StateError};
+use tutti_rt::PushError;
 use tutti_units::{Normalized, ParamId, SampleRate};
 
 /// A served plugin's audio bridge and its editor: the two parts a host drives,
@@ -98,6 +99,7 @@ impl PluginBridge {
         control: ControlStream,
         origin: PluginRef,
         format: PluginFormat,
+        has_editor: bool,
         load_editor: Option<EditorLoader>,
         sample_rate: SampleRate,
         watch: Arc<ServerWatch>,
@@ -106,7 +108,7 @@ impl PluginBridge {
         timeouts.validate()?;
         let (audio, bridge_thread, replies) =
             AudioBridge::new(executor, audio, control, sample_rate, watch, timeouts)?;
-        let editor = EditorSite::new(&audio, origin, format, load_editor);
+        let editor = EditorSite::new(&audio, origin, format, has_editor, load_editor);
         Ok((Arc::new(Self { audio, editor }), bridge_thread, replies))
     }
 
@@ -128,8 +130,8 @@ impl PluginBridge {
     /// [`ParamWriteError::Undeclared`](tutti_plugin_types::ParamWriteError::Undeclared)
     /// when the plugin does not declare `param_id`;
     /// [`Lost`](tutti_plugin_types::ParamWriteError::Lost) when it crashed and
-    /// [`Unanswered`](tutti_plugin_types::ParamWriteError::Unanswered) when it
-    /// gave no parameter list: nothing is stored.
+    /// [`Unanswered`](tutti_plugin_types::ParamWriteError::Unanswered) while the
+    /// host reads its changed parameter list again: nothing is stored.
     pub fn set_parameter_value(
         &self,
         param_id: ParamId,
@@ -144,8 +146,16 @@ impl PluginBridge {
     }
 
     /// Sends the host's automation mode to the plugin, mirrored into an open
-    /// editor. Realtime-safe; says whether it was delivered.
-    pub fn set_automation_state_rt(&self, mode: tutti_plugin_types::AutomationMode) -> Delivered {
+    /// editor. Realtime-safe.
+    ///
+    /// # Errors
+    ///
+    /// [`PushError::Full`] when the command queue refused it,
+    /// [`PushError::Disconnected`] when the plugin is gone.
+    pub fn set_automation_state_rt(
+        &self,
+        mode: tutti_plugin_types::AutomationMode,
+    ) -> Result<(), PushError> {
         // Deliver to BOTH the audio subprocess AND the in-process GUI instance
         // (mirrors `set_parameter_value`). The automation-state advisory drives
         // editor UI feedback (a glowing knob ring), which lives in the GUI
@@ -160,6 +170,18 @@ impl PluginBridge {
         // glow self-heals on the next mode change.
         self.editor.show_automation(mode);
         self.audio.set_automation_state_rt(mode)
+    }
+
+    /// One step of a host gesture toward the plugin, queued on the control path
+    /// the server's main loop drains. A step the queue refuses is kept and
+    /// sent by [`flush_host_edits`](Self::flush_host_edits).
+    pub(crate) fn host_edit(&self, edit: tutti_plugin_types::ParamEdit) {
+        self.audio.host_edit(edit);
+    }
+
+    /// Sends the gesture steps a full control queue kept back.
+    pub(crate) fn flush_host_edits(&self) {
+        self.audio.flush_host_edits();
     }
 
     /// Loads `data` into the audio instance and the editor instance.
@@ -181,7 +203,7 @@ impl PluginBridge {
         data: &[u8],
         state_use: tutti_plugin_types::StateUse,
     ) -> std::result::Result<(), StateError> {
-        let audio = self.audio.load_state(data, state_use);
+        let audio = waited_state(self.audio.load_state(data, state_use));
         // Also load into GUI instance so its display stays in sync.
         self.editor.mirror_state(main, data);
         audio
@@ -189,7 +211,7 @@ impl PluginBridge {
 
     /// Loads `data` into the in-process editor instance alone, best effort, so
     /// its display follows a state the audio instance took
-    /// ([`AudioBridge::load_state_answer`]).
+    /// ([`AudioBridge::load_state`]).
     pub fn mirror_state(&self, main: MainThreadMarker, data: &[u8]) {
         self.editor.mirror_state(main, data);
     }

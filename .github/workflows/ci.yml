@@ -158,7 +158,7 @@ jobs:
       # bounce and a WAV in memory, the app's own `analyze` and `load_midi`). A debug build, which builds sooner than
       # release and is the profile whose big stack frames crash wasm. `wasm-bindgen-cli` is pinned to the version
       # `Cargo.lock` holds for `wasm-bindgen`: the runner refuses a module built by another.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: taiki-e/install-action@v2
@@ -168,6 +168,43 @@ jobs:
           tool: wasm-bindgen@0.2.130
       - name: test (wasm32, node)
         run: cargo xtask test-wasm
+
+  # The Web MIDI code in the runner's own headless Chrome, with no mock (`testing/tutti-web-test/tests/browser`):
+  # what `requestMIDIAccess` answers, the ports it lists (opened, closed, sent to, looped back) and the backend over
+  # the same `navigator`. On macOS because a hosted runner needs a real MIDI port for Chrome to list: Chrome on Linux
+  # needs the ALSA sequencer, which the hosted kernel lacks, and Chrome on Windows hides the GS Wavetable Synth, the
+  # only port there. `examples/virtual_loopback.rs` publishes a CoreMIDI source and destination under one name, so
+  # Chrome lists it as an input and as an output and a note sent out comes back in. The runner ships Chrome and a
+  # chromedriver of one version (`CHROMEWEBDRIVER`). It runs when the Web MIDI code, its harness, the lock or this
+  # file changes.
+  web-browser:
+    name: test (wasm32, chrome)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.web_midi == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web-browser
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          # `cargo xtask test-web-browser` refuses a runner that does not match Cargo.lock's wasm-bindgen.
+          tool: wasm-bindgen@0.2.130
+      - uses: ./.github/actions/chrome-driver
+      - name: Build the virtual loopback helper
+        run: cargo build --locked -p tutti-web-test --example virtual_loopback
+      # The helper prints `ready` once its endpoints exist: the read waits for that line for two minutes at most,
+      # and fails if the helper exits without it. The helper then stays up for the suite.
+      - name: test (wasm32, chrome)
+        run: |
+          exec 3< <(target/debug/examples/virtual_loopback)
+          read -r -t 120 -u 3 ready
+          test "$ready" = ready
+          cargo xtask test-web-browser
 
   # Lints what the Linux job cannot see: `#[cfg(windows)]` blocks, and casts that differ by platform (the vst3
   # bindings type SDK enum constants `c_uint` on unix and `c_int` on Windows). A native runner, because
@@ -589,7 +626,7 @@ jobs:
   #
   # `code`: false when every change is prose nothing compiles (top-level `docs/`, or a root `*.md`). A crate's
   # README is pulled in by `include_str!`, so it counts as code. `canonical paths` still runs for prose.
-  # `loom`: the change can affect a loom model: `tutti-rt`, `tutti-plugin-ipc-ffi`, `tutti-winmm-ffi`, the lock, the toolchain or this file.
+  # `loom`: the change can affect a loom model: `tutti-rt`, `tutti-winmm-ffi`, the lock, the toolchain or this file.
   # `macos`: the change touches code that differs on macOS. It gates `clippy (macos)`; the macOS `test`, editor,
   # release and doctest runs are for pushes to main only.
   # `deps`: a manifest, the lock, `deny.toml`, the toolchain or this file changed, which is what `cargo deny` reads.
@@ -603,6 +640,7 @@ jobs:
       loom: ${{ steps.diff.outputs.loom }}
       macos: ${{ steps.diff.outputs.macos }}
       midi_services: ${{ steps.diff.outputs.midi_services }}
+      web_midi: ${{ steps.diff.outputs.web_midi }}
       test_os: ${{ steps.diff.outputs.test_os }}
       test_more_os: ${{ steps.diff.outputs.test_more_os }}
       deps: ${{ steps.diff.outputs.deps }}
@@ -624,6 +662,7 @@ jobs:
             echo "loom=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "midi_services=true" >> "$GITHUB_OUTPUT"
+            echo "web_midi=true" >> "$GITHUB_OUTPUT"
             echo 'test_os=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
             echo 'test_more_os=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
             echo "deps=true" >> "$GITHUB_OUTPUT"
@@ -648,7 +687,7 @@ jobs:
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$changed" | grep -qE '^(crates/tutti-rt/|crates/tutti-plugin-ipc-ffi/|crates/tutti-winmm-ffi/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/tutti-rt/|crates/tutti-winmm-ffi/|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "loom=true" >> "$GITHUB_OUTPUT"
           else
             echo "loom=false" >> "$GITHUB_OUTPUT"
@@ -666,6 +705,11 @@ jobs:
             echo "midi_services=true" >> "$GITHUB_OUTPUT"
           else
             echo "midi_services=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$changed" | grep -qE '^(crates/(tutti-midi-hardware|tutti-midi-device|tutti-midi-runtime|tutti-coremidi-ffi|tutti-ump|tutti-platform)/|testing/tutti-web-test/|Cargo\.lock$|xtask/src/recipes\.rs$|\.github/workflows/ci\.yml$)'; then
+            echo "web_midi=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web_midi=false" >> "$GITHUB_OUTPUT"
           fi
           if echo "$changed" | grep -qE '^(crates/(tutti-rt|tutti-cpal|tutti-midi-hardware|tutti-coremidi-ffi|tutti-au-[a-z]+|tutti-vst2-[a-z]+|tutti-vst3-[a-z]+|tutti-clap-[a-z]+|tutti-plugin[a-z-]*)/|crates/tutti-session/(src|tests)/plugin|testing/tutti-(shared-plugin[a-z0-9-]*|clap-test-plugin|vst2-[a-z]+|vst2-test-plugin|plugin-contract|fixtures)/|vendor/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
@@ -701,7 +745,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'rest' }}
       # `--cfg loom` changes constants the lints see, and no other job compiles that configuration.
       - if: matrix.group == 'rest'
-        run: cargo clippy --locked -p tutti-rt -p tutti-plugin-ipc-ffi -p tutti-winmm-ffi --all-targets -- -D warnings
+        run: cargo clippy --locked -p tutti-rt -p tutti-winmm-ffi --all-targets -- -D warnings
       # Nine models, about five minutes at this bound.
       - if: matrix.group == 'pos_ring'
         run: cargo test --locked -p tutti-rt --release --test pos_ring_loom
@@ -712,6 +756,10 @@ jobs:
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test seq_cell_loom
       - if: matrix.group == 'rest'
+        run: cargo test --locked -p tutti-rt --release --test block_seq_loom
+        env:
+          LOOM_MAX_PREEMPTIONS: 4
+      - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test cell_loom
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test handoff_loom -- --nocapture
@@ -719,7 +767,9 @@ jobs:
       - if: matrix.group == 'parker'
         run: cargo test --locked -p tutti-rt --release --test parker_loom
       - if: matrix.group == 'rest'
-        run: cargo test --locked -p tutti-plugin-ipc-ffi --release --lib loom_model
+        run: cargo test --locked -p tutti-rt --release --test one_shot_loom
+      - if: matrix.group == 'rest'
+        run: cargo test --locked -p tutti-rt --release --test block_seq_run_loom
       # `LOOM_MAX_PREEMPTIONS=3` bounds the run to under a second; unbounded, the two-callback model ran past 60 s.
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-winmm-ffi --release --lib loom_model
@@ -776,6 +826,7 @@ jobs:
       - bench-smoke
       - test
       - test-more
+      - web-browser
       - doc
       - miri
       - changes

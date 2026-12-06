@@ -5,8 +5,6 @@
 //!
 //! - [`Const`] and [`Osc`] are sources: a constant, or a sine, saw, square or
 //!   triangle ([`OscillatorWave`]) in its naive closed form.
-//! - [`vbap_mix()`] and [`bass_send`] wire a panner per source onto the output
-//!   channels (and the LFE's low-passed send, found from the topology).
 //! - [`Through`], [`Split`] and [`Sink`] are plumbing: pass-through, fan-out
 //!   from one input, and a sink with no outputs.
 //!
@@ -43,9 +41,7 @@
 //! synth does not. `tutti-polysynth` owns the audio-rate oscillators an
 //! instrument plays.
 
-mod vbap_mix;
-pub use vbap_mix::{bass_send, vbap_mix};
-
+use std::sync::atomic::Ordering;
 use tutti_buffers::{Float, Sample};
 use tutti_dsp::OscillatorWave;
 
@@ -55,15 +51,35 @@ use tutti_graph::{
 };
 use tutti_units::{
     Amplitude, Azimuth, Elevation, Hz, Phase, PhaseIncrement, PhaseStep, RunningPhase, SampleRate,
-    UnitParam,
+    UnitAddr, UnitParam,
 };
 
 /// Aims a panner at `azimuth` and `elevation` through its [`ParamSet`]: the
-/// two writes a test makes together. The panner wraps the bearing and clamps
-/// the height when it reads them.
+/// two writes a test makes together, straight into the two cells (a bearing
+/// `ParamSet::set` refuses, NaN, can still arrive there). The panner wraps the
+/// bearing and clamps the height when it reads them.
+///
+/// # Panics
+///
+/// If `params` has no `Azimuth` or `Elevation` cell.
 pub fn aim(params: &ParamSet, azimuth: Azimuth, elevation: Elevation) {
-    params.set(UnitParam::Azimuth, azimuth.get());
-    params.set(UnitParam::Elevation, elevation.get());
+    write_cell(params, UnitParam::Azimuth, azimuth.get());
+    write_cell(params, UnitParam::Elevation, elevation.get());
+}
+
+/// Writes `value` into `param`'s cell, where `ParamSet::set` would refuse it
+/// (NaN, an infinity, a figure its unit's range excludes): the cell is how a
+/// modulation lane or a plugin host delivers a hostile value to a node.
+///
+/// # Panics
+///
+/// If `params` has no cell at `param`.
+pub fn write_cell(params: &ParamSet, param: impl Into<UnitAddr>, value: f64) {
+    let param = param.into();
+    let cell = params
+        .cell(param)
+        .unwrap_or_else(|| panic!("the node addresses {param:?}"));
+    cell.store(value, Ordering::Release);
 }
 
 /// Each stimulus node is its own [`IntoNode`]: forkable by clone, as none
@@ -88,7 +104,7 @@ forks_by_clone!(Const, Osc, Through, Split, Sink);
 /// is not an [`Amplitude`] (a gain, floored at zero), and it is multiplied onto
 /// nothing, so it is not any other control either. It is the signal itself —
 /// the thing the unit newtypes describe properties *of*.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Const {
     values: Vec<f32>,
 }
@@ -172,7 +188,7 @@ fn naive(wave: OscillatorWave, phase: Phase) -> f64 {
 ///
 /// **Starts at the placeholder [`SampleRate::DEFAULT`]** until it is
 /// prepared ([`Node::prepare`], which a graph does at insert).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Osc {
     waveform: OscillatorWave,
     frequency: Hz,
@@ -292,7 +308,7 @@ impl Node for Osc {
 ///
 /// The node a test uses where it needs *a* node of a given width and no
 /// processing: a sink port to declare wiring into, a stand-in for a track.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Through {
     layout: ChannelLayout,
 }
@@ -331,7 +347,7 @@ impl Node for Through {
 }
 
 /// A fan-out node: one input copied to every channel of `layout`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Split {
     layout: ChannelLayout,
 }
@@ -369,7 +385,7 @@ impl Node for Split {
 }
 
 /// A sink node: `N` inputs, no outputs; consumes whatever is wired into it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sink {
     layout: ChannelLayout,
 }

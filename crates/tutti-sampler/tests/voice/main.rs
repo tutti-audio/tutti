@@ -10,8 +10,10 @@ mod f64_graph;
 mod file_formats;
 mod frame_exact_entry;
 mod gain;
-mod handle_slot_race;
+mod integer_waves;
 mod loops_and_handles;
+mod node_config;
+mod pool_table;
 mod reverse_and_loop;
 mod rt_no_alloc;
 mod stretched_onset;
@@ -20,6 +22,7 @@ mod tier_parity;
 mod vocoder_voice;
 mod voice_gain_survives_commit;
 mod voice_node_commands;
+mod voice_table;
 mod wrap_fade_modes;
 
 /// Aborts inside an `RtScope`; inert elsewhere.

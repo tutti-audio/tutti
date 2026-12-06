@@ -11,14 +11,15 @@
 //!
 //! **The root is the API.** Every name is exported there, so `tutti_units::Bpm`
 //! and `tutti_units::Samples` resolve directly; the modules are private.
-//! [`ranged!`] is the one way any crate writes a range-checked type of its own.
+//! [`Ranged`] is the derive any crate writes a range-checked type of its own with;
+//! [`ranged!`] is the macro the crates not yet on the derive write their types with.
 //!
 //! ## What this crate does not own
 //!
 //! Anything that allocates, shares state between threads, renders, decodes or
-//! opens a device. It is the **root leaf**: depending on no workspace crate (its
-//! outside dependencies are `libm` and `thiserror`, plus `serde` behind its
-//! feature), `no_std` with no `alloc`, no atomics, and `#![forbid(unsafe_code)]`.
+//! opens a device. It is the **root leaf**: depending on no workspace crate but the proc-macro
+//! crate `tutti-derive` (its outside dependencies are `libm` and `thiserror`, plus
+//! `serde` behind its feature), `no_std` with no `alloc`, no atomics, and `#![forbid(unsafe_code)]`.
 //! Unit newtypes are mandatory across the engine, so their home has to be
 //! reachable from everywhere: a crate that only needs `Beat` gets `Beat` and
 //! nothing else.
@@ -97,10 +98,14 @@
 #[macro_use]
 mod units;
 
-// `ranged!` is `#[macro_export]`ed: it is the one way any crate writes a
-// range-checked type, used as `tutti_units::ranged!`.
+// The derive writes `::tutti_units::Quantity`; this crate's own types derive it too.
+extern crate self as tutti_units;
+
 mod maths;
 mod normalized;
+mod param_range;
+// `ranged!` is `#[macro_export]`ed, used as `tutti_units::ranged!`: the macro the crates not
+// yet on `#[derive(Ranged)]` write their range-checked types with.
 mod ranged;
 mod real;
 
@@ -121,11 +126,100 @@ pub use frame::{At, Frame, Moment};
 pub use latency::Latency;
 pub use losses::Losses;
 pub use normalized::{Normalized, NormalizedOutOfRange};
+pub use param_range::{ArcRange, LineBounds, LineRange, ParamRange};
 pub use play::PlayReading;
 pub use real::Real;
 pub use samples::Samples;
 pub use tail::Tail;
 pub use text::{Text, TextError};
+/// Writes a range-checked type's `new`, const `of`, `get`, `TryFrom<Raw>`, `From<Self> for Raw`
+/// and refused-raw error (derives `thiserror::Error`, so the calling crate depends on
+/// `thiserror`), and [`Quantity`] over an `f64` raw. It emits no serde: a stored type adds
+/// `cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(try_from =
+/// "Raw", into = "Raw"))` itself, so a document cannot hold a refused raw. Test every type
+/// with `tutti_fixtures::check_range_contract`.
+///
+/// The type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged`, as the
+/// examples show: `get` takes `self` by value, which needs `Copy`.
+///
+/// `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the error struct, the
+/// range's words and the predicate, a `const` expression over the raw that a NaN or an
+/// infinity must fail. The error derives `Eq` exactly when the raw is a primitive integer,
+/// so a float raw, or a unit raw such as `Db`, can use the derive. The raw is one name:
+/// import a type before naming it here.
+///
+/// ```
+/// use tutti_units::Ranged;
+///
+/// /// How many voices, `1..=8`.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = VoicesOutOfRange, what = "within 1..=8", valid = |raw| raw >= 1 && raw <= 8)]
+/// pub struct Voices(u8);
+///
+/// fn eq<T: Eq>() {}
+/// eq::<VoicesOutOfRange>();
+/// assert_eq!(Voices::new(3).map(Voices::get), Some(3));
+/// assert_eq!(Voices::new(0), None);
+/// assert_eq!(Voices::try_from(9), Err(VoicesOutOfRange(9)));
+/// ```
+///
+/// A unit raw keeps its own algebra, so its error is not `Eq`:
+///
+/// ```compile_fail
+/// use tutti_units::{Db, Ranged};
+///
+/// /// A floor of at least -60 dB.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = NotAFloor, what = "a floor of at least -60 dB", valid = |raw| raw.get() >= -60.0)]
+/// pub struct Floor(Db);
+///
+/// fn eq<T: Eq>() {}
+/// eq::<NotAFloor>();
+/// ```
+///
+/// `bits = W` in place of `what` and `valid` is the range `0..=(1 << W) - 1` of an unsigned integer
+/// raw. It adds `pub const MAX` and `pub const fn masked(raw)`, which keeps the low `W` bits
+/// of a raw the wire has just framed, and its error derives `Eq`.
+///
+/// ```
+/// use tutti_units::Ranged;
+///
+/// /// A 5-bit field.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = FiveOutOfRange, bits = 5)]
+/// pub struct Five(u8);
+///
+/// assert_eq!(Five::MAX.get(), 31);
+/// assert_eq!(Five::new(32), None);
+/// assert_eq!(Five::masked(33).get(), 1);
+/// assert_eq!(Five::try_from(32), Err(FiveOutOfRange(32)));
+/// ```
+///
+/// The raw is unsigned and a width as wide as the integer does not compile:
+///
+/// ```compile_fail
+/// use tutti_units::Ranged;
+///
+/// /// A field as wide as its integer.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = FooOutOfRange, bits = 8)]
+/// pub struct Foo(u8);
+/// ```
+///
+/// A signed raw has no low-bits range and does not compile:
+///
+/// ```compile_fail
+/// use tutti_units::Ranged;
+///
+/// /// A signed field.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = SignedOutOfRange, bits = 5)]
+/// pub struct Signed(i8);
+/// ```
+///
+/// A type that is already a [`Quantity`] through [`Unit`] adds `no_quantity` to its
+/// `#[ranged(..)]`, so the derive writes none of its own.
+pub use tutti_derive::Ranged;
 pub use unit_param::{
     KeyFilterSetting, ParamAddr, ParamId, ParamKey, Setting, SettingKind, SyncSetting, UnitAddr,
     UnitParam, UnitParamOutOfRange,

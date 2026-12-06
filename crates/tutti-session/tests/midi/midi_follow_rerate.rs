@@ -1,27 +1,25 @@
 //! A follower keeps hearing its source after the graph is re-rated: the tap it
-//! reads is re-opened at the new rate, and what the source sends next is still
+//! reads names each event's rate, and what the source sends next is still
 //! followed.
 //!
 //! The oracles are the specification's: a Flex Set Tempo of 90 bpm is 6.0e9 / 90
 //! ten-nanosecond units per quarter note (M2-104 7.5.3), 24 Timing Clocks make a quarter
 //! note (M1 p.30), and an MMC PLAY (RP-013 p.20, `02`) rolls the transport.
 
+use crate::committed::committed;
 use crate::common::OpenPorts as _;
 use crate::common::{Keyed, blocks};
 use std::time::Duration;
 use tutti_platform::Instant;
 
-use tutti_graph::Fade;
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_protocol::SysexDeviceId;
-use tutti_midi_runtime::{MidiClipConfig, MidiClipNode};
 use tutti_session::{
-    ClockKind, FollowClock, FollowMachineControl, FollowTempo, MidiEvent, Replacement, Session,
-    SessionEvent,
+    ClockKind, FollowClock, FollowMachineControl, FollowTempo, MidiEvent, Session, SessionEvent,
 };
 use tutti_ump::{Flex, FlexTempo, Message, MidiGroup, Sysex7Packets, System, Ump};
-use tutti_units::{Bpm, SampleRate, Samples};
+use tutti_units::{Bpm, SampleRate};
 
 const RATE: f64 = 48_000.0;
 const KEYS: u64 = 1;
@@ -69,9 +67,9 @@ const FOLLOWERS: [Follower; 3] = [
     Follower {
         name: "the Flex tempo follower",
         follow: |s| {
-            let input = s.input();
+            let input = s.port().clone();
             s.midi()
-                .follow_tempo(FollowTempo::new(input, G))
+                .follow_tempo(FollowTempo::new(&input, G))
                 .expect("follows");
         },
         send: |fake| {
@@ -88,9 +86,9 @@ const FOLLOWERS: [Follower; 3] = [
     Follower {
         name: "the clock follower",
         follow: |s| {
-            let input = s.input();
+            let input = s.port().clone();
             s.midi()
-                .follow_clock(FollowClock::new(input, G, ClockKind::BeatClock))
+                .follow_clock(FollowClock::new(&input, G, ClockKind::BeatClock))
                 .expect("follows");
         },
         // Timing Clocks at 90 bpm (24 to a quarter note, M1 p.30): the tempo
@@ -114,9 +112,9 @@ const FOLLOWERS: [Follower; 3] = [
     Follower {
         name: "the Machine Control follower",
         follow: |s| {
-            let input = s.input();
+            let input = s.port().clone();
             s.midi()
-                .follow_machine_control(FollowMachineControl::new(input, G, OURS))
+                .follow_machine_control(FollowMachineControl::new(&input, G, OURS))
                 .expect("follows");
         },
         send: |fake| {
@@ -129,23 +127,18 @@ const FOLLOWERS: [Follower; 3] = [
     },
 ];
 
-/// **A follower still hears its source after the graph is re-rated.** The
-/// re-open itself is pinned by the unit test
-/// `reopen_answers_unchanged_opened_and_gone`; this is the product property,
-/// with the clock case as its rate-sensitive witness. Each
-/// follower follows, the graph moves from 48 kHz to 44.1 kHz so its tap must be
-/// re-opened, and the source's next message (a Set Tempo of 90 bpm, Timing Clocks at
-/// 90 bpm, a PLAY) is followed. A tap that was not re-opened is superseded and hears
-/// nothing.
+/// **A follower still hears its source after the graph is re-rated.** Each
+/// follower follows, the graph moves from 48 kHz to 44.1 kHz, and the source's
+/// next message (a Set Tempo of 90 bpm, Timing Clocks at 90 bpm, a PLAY) is
+/// followed: its tap names each event's rate, so nothing is reopened.
 #[test]
 fn a_follower_hears_its_source_after_a_re_rate() {
     for follower in FOLLOWERS {
         let (mut s, fake) = rig();
         (follower.follow)(&mut s);
         let _ = s.update();
-        s.graph().set_sample_rate(SampleRate::SR_44K1).unwrap();
+        s.set_sample_rate(SampleRate::SR_44K1).unwrap();
         // The re-prepare's second half lands on a render, then the commit.
-        // The old reader ends when its tap is re-opened; the follower does not.
         let mut all = update_events(&mut s);
         blocks(&mut s, 8);
         all.extend(update_events(&mut s));
@@ -173,64 +166,33 @@ fn a_follower_hears_its_source_after_a_re_rate() {
     }
 }
 
-/// **A follower whose input node is gone stops editing the graph.** Each
-/// follower follows, its input node is removed and the graph is re-rated: the
-/// tap cannot be re-opened, and once the re-rate has settled no later update
-/// commits for it.
+/// **A follower whose input port is closed stops editing the graph.** Each
+/// follower follows, its input port is closed and the graph is re-rated: once
+/// the re-rate has settled no later update commits for it.
 #[test]
 fn a_follower_whose_input_is_gone_commits_nothing() {
     for follower in FOLLOWERS {
         let (mut s, _fake) = rig();
         (follower.follow)(&mut s);
         let _ = s.update();
-        let input = s.input();
-        let _ = s.remove(input);
-        let _ = s.update();
-        s.graph().set_sample_rate(SampleRate::SR_44K1).unwrap();
+        let mut s = s.close_port();
+        for _ in 0..4 {
+            let _ = s.update();
+            blocks(&mut s, 1);
+        }
+        s.set_sample_rate(SampleRate::SR_44K1).unwrap();
         for _ in 0..4 {
             let _ = s.update();
             blocks(&mut s, 8);
         }
-        let settled = s.graph_ref().testing().commits_sent();
+        let mut commits = 0;
         for _ in 0..5 {
-            let _ = s.update();
+            commits += committed(&s.update());
             blocks(&mut s, 1);
         }
         assert_eq!(
-            s.graph_ref().testing().commits_sent(),
-            settled,
+            commits, 0,
             "{} edited the graph after its input went",
-            follower.name
-        );
-    }
-}
-
-/// **A follower whose input node is replaced at its key does not end.** The
-/// replacement is not a removal: the tap stays on the key, and no
-/// `Unfollowed` is raised.
-#[test]
-fn a_follower_whose_input_is_replaced_does_not_end() {
-    for follower in FOLLOWERS {
-        let (mut s, _fake) = rig();
-        (follower.follow)(&mut s);
-        let _ = s.update();
-        let input = s.input();
-        s.graph()
-            .replace(
-                input,
-                Replacement::new(MidiClipNode::from(MidiClipConfig::default()))
-                    .fade(Fade::new(Samples::new(0))),
-            )
-            .expect("the input is there");
-        let mut all = update_events(&mut s);
-        for _ in 0..4 {
-            blocks(&mut s, 1);
-            all.extend(update_events(&mut s));
-        }
-        assert!(
-            !all.iter()
-                .any(|e| matches!(e, MidiEvent::Unfollowed { .. })),
-            "{} ended when its input was replaced; got {all:?}",
             follower.name
         );
     }

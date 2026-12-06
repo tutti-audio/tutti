@@ -16,9 +16,9 @@ use tutti_units::{SampleRate, Samples};
 use super::{CommitError, Editor, MainOutputGate};
 use crate::testing::{Kind, TestNode};
 use crate::{
-    EdgeGain, EdgeId, Fade, ForkByClone, ForkError, ForkTarget, MainOutputBank, MainOutputId,
-    MeterId, MeterSpec, NodeKey, OutputPort, PortSource, Prepare, QUEUE_CAPACITY, Unforkable,
-    compile,
+    EdgeGain, EdgeId, Fade, ForkByClone, ForkError, ForkTarget, LaneSources, MainOutputBank,
+    MainOutputId, MeterId, MeterSpec, NodeKey, OutputPort, PortSource, Prepare, QUEUE_CAPACITY,
+    Unforkable, compile,
 };
 
 /// A mono source of 0.5 a fork can clone.
@@ -62,15 +62,18 @@ fn a_meter_cannot_change_its_width_under_its_cells() {
         })),
     );
     let _ports = ed
-        .open_meter(MeterId::of(1), MeterSpec::raw(vec![out(1, 0), out(1, 1)]))
+        .open_meter(
+            MeterId::of(1),
+            MeterSpec::Ports(LaneSources::raw(vec![Some(out(1, 0)), Some(out(1, 1))])),
+        )
         .expect("the sources exist");
     ed.commit().expect("commits");
-    let Some(MeterSpec::Ports { sources, .. }) =
+    let Some(MeterSpec::Ports(LaneSources { sources, .. })) =
         ed.spec_mut().topology.meters.get_mut(&MeterId::of(1))
     else {
         panic!("open");
     };
-    sources.push(PortSource::Zero);
+    sources.push(None);
     assert_eq!(
         ed.commit(),
         Err(CommitError::MeterWidth {
@@ -126,7 +129,7 @@ fn an_entry_without_a_cell_commits_as_a_unity_lane() {
     exec.process(64, &transport, &[], &mut [&mut block[..]]);
     assert!(block.iter().all(|&x| x == 0.5), "the lane weighs unity");
     assert_eq!(ed.edge_gain(id), Some(tutti_units::Gain::UNITY));
-    assert_eq!(ed.edge_gain_range(id), Some(EdgeGain::DEFAULT_RANGE));
+    assert_eq!(ed.edge_gain_range(id), Some(EdgeGain::default_range()));
 }
 
 /// A const wired to a one-channel main output, committed and not yet applied.

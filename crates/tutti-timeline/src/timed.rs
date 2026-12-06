@@ -35,10 +35,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crossbeam_queue::ArrayQueue;
+use tutti_rt::{Handback, Handoff, Mutex, Rt, handoff};
 use tutti_units::{At, Beat, Frame};
 
+use super::command::MotionCommand;
 use super::loop_region::LoopEdit;
-use super::motion::MotionCommand;
 
 tutti_rt::id! {
     /// One take of a session: the number its take events carry. Minted by the
@@ -185,6 +186,20 @@ impl From<At> for Due {
     }
 }
 
+/// A rate change the control thread announced, as the audio side consumes it.
+#[derive(Clone, Copy)]
+struct RateChange {
+    /// The first `seq` written in the new rate's frames.
+    first_new: u64,
+}
+
+impl RateChange {
+    /// Whether `command` was written in the old rate's frames.
+    fn rescales(self, command: &Scheduled) -> bool {
+        command.seq < self.first_new
+    }
+}
+
 /// One command in flight.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scheduled {
@@ -233,12 +248,63 @@ pub(crate) struct CommandQueue {
     /// flight is taken to be old (a graph re-rated without telling the
     /// transport).
     rescale_before: Arc<AtomicU64>,
-    /// The pending list while no [`CommandQueueAudio`] holds it: a capacity-one
-    /// queue, as the motion machine's home is. The audio side pops it at
-    /// its build and pushes it back when it drops, so a command still
-    /// waiting (a beat not yet reached) outlives the engine that gathered
-    /// it, with its credit.
-    carry: Arc<ArrayQueue<Vec<Scheduled>>>,
+    /// The pending list, lent to the [`CommandQueueAudio`] that holds it: it
+    /// comes back when that drops, so a command still waiting (a beat not
+    /// yet reached) outlives the engine that gathered it, with its credit.
+    carry: Arc<Lent<Vec<Scheduled>>>,
+}
+
+/// The audio end of a [`Lent`] value, until it is handed back.
+pub(crate) struct Half<T>(Option<Rt<T>>);
+
+impl<T> Half<T> {
+    /// The value, `None` once handed back.
+    pub(crate) fn get(&mut self) -> Option<&mut T> {
+        self.0.as_mut()?.held()
+    }
+
+    /// Drops the audio end now: the value goes back to its [`Lent`].
+    /// Idempotent.
+    pub(crate) fn hand_back(&mut self) {
+        drop(self.0.take());
+    }
+}
+
+/// A value lent to one audio half at a time, and back when that half drops.
+///
+/// The control end of a [`handoff`] whose audio end holds the value, or
+/// holds it back in the handoff's orphan cell once dropped: the value is in
+/// the handoff either way. [`borrow`](Self::borrow) takes it back from a
+/// dropped half and lends it to a new pair, so a half that is alive keeps it
+/// and a second borrow is refused. Control side: the audio end never
+/// destroys the value.
+pub(crate) struct Lent<T: Send>(Mutex<Handoff<T>>);
+
+impl<T: Send> Lent<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(Mutex::new(Self::seat(value).0))
+    }
+
+    /// A new pair whose audio end already holds `value`.
+    pub(crate) fn seat(value: T) -> (Handoff<T>, Rt<T>) {
+        let (mut end, mut rt) = handoff();
+        if end.lend(value).is_err() {
+            unreachable!("a new handoff is empty and its audio end is not gone");
+        }
+        let _ = rt.poll(|_| {});
+        (end, rt)
+    }
+
+    /// The audio half holding the value, or `None` while another is alive.
+    pub(crate) fn borrow(&self) -> Option<Half<T>> {
+        let mut end = self.0.lock();
+        let value = end
+            .recall()
+            .or_else(|| end.take().map(Handback::into_inner))?;
+        let (next, rt) = Self::seat(value);
+        *end = next;
+        Some(Half(Some(rt)))
+    }
 }
 
 impl std::fmt::Debug for CommandQueue {
@@ -249,11 +315,8 @@ impl std::fmt::Debug for CommandQueue {
 
 impl CommandQueue {
     pub(crate) fn new() -> Self {
-        let carry = Arc::new(ArrayQueue::new(1));
-        // A fresh capacity-one queue has room.
-        let _ = carry.push(Vec::with_capacity(IN_FLIGHT_MAX));
         Self {
-            carry,
+            carry: Arc::new(Lent::new(Vec::with_capacity(IN_FLIGHT_MAX))),
             queue: Arc::new(ArrayQueue::new(IN_FLIGHT_MAX)),
             credit: Arc::new(AtomicUsize::new(0)),
             next_seq: Arc::new(AtomicU64::new(0)),
@@ -333,7 +396,7 @@ impl CommandQueue {
 /// only through [`take`](Self::take), which gives its credit back.
 pub(crate) struct CommandQueueAudio {
     shared: CommandQueue,
-    pending: Vec<Scheduled>,
+    pending: Half<Vec<Scheduled>>,
 }
 
 impl Drop for CommandQueueAudio {
@@ -348,57 +411,84 @@ impl CommandQueueAudio {
     /// builds one; the transport hands out one) starts with an empty list
     /// of its own, allocated here.
     pub(crate) fn new(shared: CommandQueue) -> Self {
-        let pending = shared
-            .carry
-            .pop()
-            .unwrap_or_else(|| Vec::with_capacity(IN_FLIGHT_MAX));
+        let pending = shared.borrow_pending();
         Self { shared, pending }
     }
 
     /// Hands the pending list back to the schedule, commands and credits
-    /// together, for the next audio side. Idempotent; moves the list, so no
+    /// together, for the next audio side. Idempotent; the list moves, so no
     /// allocation.
     pub(crate) fn hand_back(&mut self) {
-        let pending = std::mem::take(&mut self.pending);
-        if pending.capacity() > 0 {
-            let _ = self.shared.carry.push(pending);
-        }
+        self.pending.hand_back();
     }
 
     /// Move what was sent into the pending list and drop what was cancelled.
     /// Never allocates: the list was reserved at its in-flight maximum, and
     /// the credit keeps it under that.
     pub(crate) fn drain_commands(&mut self) {
-        while let Some(cmd) = self.shared.queue.pop() {
-            debug_assert!(
-                self.pending.len() < self.pending.capacity(),
-                "credit bounds the list"
-            );
-            self.pending.push(cmd);
+        let Some(pending) = self.pending.get() else {
+            return;
+        };
+        while let Some(cmd) = self.shared.pop_sent() {
+            debug_assert!(pending.len() < pending.capacity(), "credit bounds the list");
+            pending.push(cmd);
         }
         let cancel_before = self.shared.cancel_before.load(Ordering::Acquire);
-        let before = self.pending.len();
+        let before = pending.len();
         // An `At::NextBlock` command is not waiting for a time, so a cancel
         // does not take it back (a `send(Stop)` stands); nor is a take's
         // `Recording`, which is never taken back.
-        self.pending.retain(|c| {
+        pending.retain(|c| {
             c.seq >= cancel_before
                 || c.due == Due::NextBlock
                 || matches!(c.command, TransportCommand::Recording(_))
         });
-        self.shared.release(before - self.pending.len());
+        self.shared.release(before - pending.len());
     }
 
-    /// The commands sent and not yet applied, as of the last [`drain_commands`](Self::drain_commands).
-    pub(crate) fn pending(&self) -> &[Scheduled] {
-        &self.pending
+    /// The pending command that comes first by `due`, as of the last
+    /// [`drain_commands`](Self::drain_commands): `due` answers `Some((k, late))`
+    /// for a command that is due `k` frames on (or `late`), and the least `k`
+    /// wins, send order breaking ties. Returns `(k, index, late)`, the index
+    /// [`take`](Self::take) removes.
+    pub(crate) fn earliest(
+        &mut self,
+        mut due: impl FnMut(&Scheduled) -> Option<(usize, bool)>,
+    ) -> Option<(usize, usize, bool)> {
+        let pending = self.pending.get()?;
+        let mut best: Option<(usize, usize, bool)> = None;
+        for (i, cmd) in pending.iter().enumerate() {
+            let Some((k, late)) = due(cmd) else { continue };
+            let earlier = best.is_none_or(|(best_k, best_i, _)| {
+                k < best_k || (k == best_k && cmd.seq < pending[best_i].seq)
+            });
+            if earlier {
+                best = Some((k, i, late));
+            }
+        }
+        best
+    }
+
+    /// The least of what `read` makes of each pending command that it reads
+    /// one off.
+    pub(crate) fn least<T: Ord>(&mut self, read: impl FnMut(&Scheduled) -> Option<T>) -> Option<T> {
+        self.pending.get()?.iter().filter_map(read).min()
+    }
+
+    /// The commands sent and not yet applied, as of the last
+    /// [`drain_commands`](Self::drain_commands).
+    #[cfg(test)]
+    pub(crate) fn pending(&mut self) -> &[Scheduled] {
+        self.pending.get().map_or(&[], |list| list)
     }
 
     /// Removes command `i` to apply it, giving its credit back, and counts
     /// it late when it is. The one way out of the list, so a removal cannot
-    /// leak its credit or forget the count.
+    /// leak its credit or forget the count. `i` is an index
+    /// [`earliest`](Self::earliest) answered, so the list is not handed back.
     pub(crate) fn take(&mut self, i: usize, late: bool) -> Scheduled {
-        let command = self.pending.swap_remove(i);
+        let pending = self.pending.get().expect("an index names a held list");
+        let command = pending.swap_remove(i);
         self.shared.release(1);
         if late {
             self.shared.count_late();
@@ -410,9 +500,11 @@ impl CommandQueueAudio {
     /// back without counting it late: a take stopped before its punch-in
     /// never records.
     pub(crate) fn drop_starts(&mut self, id: TakeId) {
+        let start = TransportCommand::Recording(Recording::Start(id));
         // Backwards, so the element a removal swaps into place was visited.
-        for i in (0..self.pending.len()).rev() {
-            if self.pending[i].command == TransportCommand::Recording(Recording::Start(id)) {
+        let len = self.pending.get().map_or(0, |pending| pending.len());
+        for i in (0..len).rev() {
+            if self.pending.get().is_some_and(|p| p[i].command == start) {
                 self.take(i, false);
             }
         }
@@ -430,10 +522,13 @@ impl CommandQueueAudio {
     /// mark, every command in flight is taken to be old. The mark is consumed
     /// here. Never allocates.
     pub(crate) fn rescale(&mut self, ratio: f64) {
-        let before = self.shared.rescale_before.swap(u64::MAX, Ordering::AcqRel);
+        let change = self.shared.take_rate_change();
         self.drain_commands();
-        for cmd in self.pending.iter_mut() {
-            if cmd.seq >= before {
+        let Some(pending) = self.pending.get() else {
+            return;
+        };
+        for cmd in pending.iter_mut() {
+            if !change.rescales(cmd) {
                 continue;
             }
             if let Due::Frame { exact } = &mut cmd.due {
@@ -444,6 +539,28 @@ impl CommandQueueAudio {
 }
 
 impl CommandQueue {
+    /// Audio thread: the oldest command sent and not yet taken off the ring.
+    fn pop_sent(&self) -> Option<Scheduled> {
+        self.queue.pop()
+    }
+
+    /// The pending list the last audio side handed back, or a fresh one
+    /// allocated here (control thread) while another audio side holds it.
+    fn borrow_pending(&self) -> Half<Vec<Scheduled>> {
+        self.carry
+            .borrow()
+            .unwrap_or_else(|| Half(Some(Lent::seat(Vec::with_capacity(IN_FLIGHT_MAX)).1)))
+    }
+
+    /// The rate change announced since the last call, consumed: whether a
+    /// command was written before it, in the old rate's frames. With none
+    /// announced, every command is taken to be old.
+    fn take_rate_change(&self) -> RateChange {
+        RateChange {
+            first_new: self.rescale_before.swap(u64::MAX, Ordering::AcqRel),
+        }
+    }
+
     fn release(&self, n: usize) {
         if n > 0 {
             self.credit.fetch_sub(n, Ordering::AcqRel);
@@ -511,5 +628,38 @@ mod tests {
         assert_eq!(audio.pending().len(), 1);
         assert_eq!(audio.pending()[0].at(), At::Frame(Frame::new(30)));
         assert_eq!(s.outstanding(), 1);
+    }
+
+    /// A second audio side over a schedule whose list is out starts with a
+    /// list of its own, and the first keeps its commands; once the list is
+    /// handed back (twice, idempotently) the next side finds it, credit and
+    /// all.
+    #[test]
+    fn the_pending_list_goes_to_one_audio_side_and_returns_once() {
+        let s = CommandQueue::new();
+        let play = TransportCommand::Motion(MotionCommand::Play);
+        s.send(At::Frame(Frame::new(10)), play).expect("room");
+        let mut first = CommandQueueAudio::new(s.clone());
+        first.drain_commands();
+
+        let mut stranger = CommandQueueAudio::new(s.clone());
+        stranger.drain_commands();
+        assert!(
+            stranger.pending().is_empty(),
+            "the list is out: a fresh one"
+        );
+        drop(stranger);
+        assert_eq!(first.pending().len(), 1, "the holder keeps its commands");
+
+        first.hand_back();
+        first.hand_back();
+        drop(first);
+        let mut next = CommandQueueAudio::new(s.clone());
+        assert_eq!(next.pending().len(), 1, "back, with its command");
+        assert_eq!(s.outstanding(), 1, "and its credit");
+        assert!(
+            CommandQueueAudio::new(s).pending().is_empty(),
+            "handed back once: the list is out again"
+        );
     }
 }

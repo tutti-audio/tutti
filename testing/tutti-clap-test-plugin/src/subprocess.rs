@@ -232,6 +232,11 @@ pub(crate) fn configure() {
         // would let a release that arrives first be lost.
         BLOCKED.store(n > 0, Ordering::SeqCst);
     }
+    // `TUTTI_CLAP_PROBE_GUI_MODE` selects the `clap.gui` shape (`GuiMode` as a number).
+    if let Some(n) = u32_var("TUTTI_CLAP_PROBE_GUI_MODE") {
+        // SAFETY: a plain atomic store; `unsafe` is on the signature only.
+        unsafe { crate::gui::tutti_test_plugin_set_gui_mode(n) };
+    }
     if let Some(n) = u32_var("TUTTI_CLAP_PROBE_NOTE_OUT_PORTS") {
         // SAFETY: a plain atomic store; `unsafe` is on the signature only.
         unsafe { crate::tutti_test_plugin_set_note_out_ports(n) };
@@ -280,6 +285,10 @@ pub(crate) fn configure() {
     if let Some(n) = u32_var("TUTTI_CLAP_PROBE_REFUSE_OFFLINE") {
         // SAFETY: a plain atomic store; `unsafe` is on the signature only.
         unsafe { crate::refusal::tutti_test_plugin_set_refuse_offline(n) };
+    }
+    if let Some(n) = u32_var("TUTTI_CLAP_PROBE_NO_AUTOMATABLE") {
+        // SAFETY: a plain atomic store; `unsafe` is on the signature only.
+        unsafe { crate::refusal::tutti_test_plugin_set_no_automatable(n) };
     }
     // Refuse activation at this rate (Hz, matched bit for bit), as
     // `tutti_test_plugin_set_activate_refusal` does in-process: an
@@ -541,9 +550,13 @@ fn watch_request_file(path: std::path::PathBuf) {
 
 /// Starts the thread behind `TUTTI_CLAP_PROBE_PORT_CHANGE_FILE`: when `path`
 /// exists and holds a `PortLayoutMode` number, the plugin takes that layout and
-/// asks its host to rescan its audio ports (`LIST | CHANNEL_COUNT`), then the
-/// file is deleted and the thread waits for the next one. A served plugin changing its ports
-/// while it runs, which no symbol can ask of another process.
+/// asks its host to rescan its audio ports (`LIST | CHANNEL_COUNT`), and the
+/// thread waits for the next one. A served plugin changing its ports while it
+/// runs, which no symbol can ask of another process.
+///
+/// The file is deleted before the layout is taken: a test writes the next
+/// layout only after it sees this one's node, so a deletion after the rescan
+/// could remove that next file unread.
 fn watch_port_change_file(path: std::path::PathBuf) {
     /// `CLAP_AUDIO_PORTS_RESCAN_LIST | CLAP_AUDIO_PORTS_RESCAN_CHANNEL_COUNT`.
     const LIST_AND_CHANNEL_COUNT: u32 = 0x24;
@@ -553,12 +566,12 @@ fn watch_port_change_file(path: std::path::PathBuf) {
                 .ok()
                 .and_then(|text| text.trim().parse::<u32>().ok())
             {
+                let _ = std::fs::remove_file(&path);
                 // SAFETY: plain atomic stores; `unsafe` is on the signatures only.
                 unsafe {
                     crate::tutti_test_plugin_set_port_layout(mode);
                     crate::tutti_test_plugin_request_ports_rescan(LIST_AND_CHANNEL_COUNT);
                 }
-                let _ = std::fs::remove_file(&path);
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

@@ -10,7 +10,7 @@ use tutti_graph::testing::WireDeclared;
 use common::spec_of;
 use tutti_fixtures::signal::bits as bits_of;
 use tutti_graph::testing as common;
-use tutti_graph::testing::feed_output;
+use tutti_graph::testing::{declare_outputs, feed_output};
 
 use std::collections::BTreeMap;
 
@@ -140,7 +140,8 @@ impl Rig {
 
     /// Every output channel of `node`, in order, is a graph output.
     fn output_all(&mut self, node: u64, width: usize) {
-        let sources: Vec<PortSource> = (0..width as u16).map(|c| out_port(node, c)).collect();
+        let sources: Vec<Option<PortSource>> =
+            (0..width as u16).map(|c| Some(out_port(node, c))).collect();
         self.spec.topology.set_outputs(sources);
         common::declare_spec_outputs(&mut self.spec);
     }
@@ -1023,8 +1024,7 @@ fn a_bus_edge_that_cannot_fold_to_the_main_output_is_refused_and_stores_nothing(
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_declared_outputs([PortSource::Zero, PortSource::Zero])
-        .unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     let before = ed.revision();
     assert!(matches!(
         ed.connect_bus_to_main_output(from(1, 0)),
@@ -1073,8 +1073,8 @@ fn a_main_output_lane_on_an_ordinary_output_source_is_refused() {
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_declared_outputs([out_port(1, 0), PortSource::Zero])
-        .unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
+    feed_output(&mut ed, 0, [out_port(1, 0)]);
     let lane = main_output_lane(0, out_port(1, 0));
     assert_eq!(
         ed.connect_bus_to_main_output(from(1, 0)),
@@ -1083,8 +1083,7 @@ fn a_main_output_lane_on_an_ordinary_output_source_is_refused() {
     assert!(ed.spec().main_output_sources.is_empty());
 
     // The other order: the ordinary source arrives after the main output edge.
-    ed.wire_declared_outputs([PortSource::Zero, PortSource::Zero])
-        .unwrap();
+    ed.wire_outputs([None, None]).unwrap();
     ed.connect_bus_to_main_output(from(1, 0)).unwrap();
     feed_output(&mut ed, 0, [out_port(1, 0)]);
     let refused = ed.commit().unwrap_err();
@@ -1115,8 +1114,7 @@ fn a_redeclared_main_output_that_no_longer_folds_fails_the_commit() {
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_declared_outputs([PortSource::Zero, PortSource::Zero])
-        .unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     ed.connect_bus_to_main_output(from(1, 0)).unwrap();
     ed.commit().expect("commits");
     exec.apply_pending();
@@ -1156,7 +1154,7 @@ fn a_redeclared_main_output_that_no_longer_folds_fails_the_commit() {
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_declared_outputs([PortSource::Zero]).unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(1));
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
@@ -1181,8 +1179,7 @@ fn main_output_edges_connect_disconnect_and_go_with_their_node() {
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_declared_outputs([PortSource::Zero, PortSource::Zero])
-        .unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     ed.connect_bus_to_main_output(from(3, 0)).unwrap();
     ed.connect_bus_to_main_output(from(1, 0)).unwrap();
     ed.connect_bus_to_main_output(from(1, 0)).unwrap();
@@ -1235,7 +1232,7 @@ fn a_fork_of_a_main_output_edge_renders_the_fold() {
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_declared_outputs([PortSource::Zero]).unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(1));
     ed.connect_bus_to_main_output(from(1, 0)).unwrap();
     ed.commit().expect("commits");
     let (fork_ed, fork_exec) = ed

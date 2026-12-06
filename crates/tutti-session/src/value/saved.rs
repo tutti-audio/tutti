@@ -234,6 +234,8 @@ impl Target for CellParam {
 impl Store for CellParam {
     type Cell = (ParamCell, DeclaredUnit);
 
+    crate::value::no_host_gesture!();
+
     fn resolve(self, params: &Params) -> Option<(Self::Cell, CellValue)> {
         let (cell, unit) = params.unit_cell(self.node, self.addr, self.owner)?;
         let base = CellValue(cell.load(Ordering::Acquire));
@@ -287,6 +289,8 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Target for SlotValue<V> {
 impl<V: Clone + PartialEq + Send + Sync + 'static> Store for SlotValue<V> {
     type Cell = SlotCell<V>;
 
+    crate::value::no_host_gesture!();
+
     fn resolve(self, params: &Params) -> Option<(Self::Cell, V)> {
         let cell = params.slot::<V>(self.id)?;
         let base = cell.load();
@@ -328,6 +332,22 @@ pub(crate) fn declared_setting(
         value: SettingWord::new(word, of),
     }
     .erase()
+}
+
+/// The slot of the published value of `node` of `initial`'s kind: `None` when
+/// the session addresses no such kind.
+#[cfg_attr(
+    not(any(feature = "midi", feature = "sampler")),
+    allow(unused_variables, reason = "no kind is addressed without a feature")
+)]
+pub(crate) fn published_slot(
+    node: NodeKey,
+    initial: &tutti_graph::PublishedInitial,
+) -> Option<SlotId> {
+    published_kinds!(K, id => {
+        initial.value::<K>()?;
+        Some(id(node))
+    })
 }
 
 /// The assignment of `initial` to the published value of `node` of its kind:

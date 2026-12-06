@@ -21,6 +21,7 @@ members = [
     "crates/tutti-music",
     "crates/tutti-codec",
     "crates/tutti-platform",
+    "crates/tutti-derive",
     "crates/tutti-rt",
     "crates/tutti-ump",
     "crates/tutti-midi-protocol",
@@ -113,6 +114,8 @@ too_many_arguments = "allow"
 type_complexity = "allow"
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
+# A `debug_assert!` argument has no effect: release builds drop it.
+debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
 thiserror = { version = "2", default-features = false }
@@ -150,7 +153,7 @@ sha2 = { version = "0.11.1", default-features = false }
 # The operating system's random bytes, for a Host's authentication nonce.
 getrandom = "0.4.3"
 # mDNS / DNS-SD service advertisement and browsing, `tutti-midi-network`'s discovery module alone.
-mdns-sd = "0.21.7"
+mdns-sd = "0.22.1"
 # NFC composition for text written into UMP messages (M2-104 section 1.8).
 unicode-normalization = { version = "0.1", default-features = false }
 # CoreMIDI's C API (`tutti-coremidi-ffi`'s ports, endpoints and clients) and the

@@ -1,11 +1,10 @@
-//! The one transport the crate's tests share, and the block driver they
-//! drive a node under it with.
+//! The builders the crate's tests make nodes with, and the one transport they
+//! share.
 //!
 //! A node reads the transport from its block's `Env`, so a test
 //! holds a [`MockTransport`] — a playhead it moves between blocks, as a host
 //! moves one — and hands each block the `Env` it describes
-//! ([`MockTransport::env`], or [`block`] / [`play`], which drive a node
-//! through `tutti_graph::contract::drive_input`).
+//! ([`MockTransport::env`]).
 //!
 //! Constructed from [`Beat`] and [`Bpm`] rather than two bare `f64`s. Position
 //! and tempo have the same primitive representation, so an argument-order slip
@@ -15,13 +14,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tutti_buffers::{Float, Planes};
+use tutti_buffers::{ChannelLayout, Float, ReadsAs, Wave};
 
-use tutti_graph::{Env, Node, Prepare, TransportChanges, TransportPosition, contract};
+use tutti_graph::{Env, TransportChanges, TransportPosition};
 use tutti_music::LoopRange;
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
-use crate::Loop;
+use crate::{Loop, MemorySource, MemorySourceConfig, VoiceWindow};
 
 /// The loop over file frames `start..end` with `crossfade` frames of fade
 /// into it, for a test that has literal frames.
@@ -36,16 +35,123 @@ pub fn loop_frames(start: usize, end: usize, crossfade: usize) -> Loop {
         .expect("a test's loop is a literal that `Loop` accepts")
 }
 
+/// A stereo source over `wave`, free-running from its first frame: what a test that
+/// plays one wave on its own cursor builds.
+///
+/// # Panics
+///
+/// If the wave has no place in a stereo frame: a test's wave is one the sampler plays.
+pub fn free_source<F: Float, S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> MemorySource<F> {
+    MemorySource::from(
+        MemorySourceConfig::new(wave, ChannelLayout::STEREO)
+            .expect("a test's wave has a place in a stereo frame"),
+    )
+}
+
+/// A stereo source over `wave`, placed on the transport at `window`.
+///
+/// # Panics
+///
+/// As [`free_source`].
+pub fn placed_source<F: Float, S: ReadsAs<F>>(
+    wave: Arc<Wave<S>>,
+    window: VoiceWindow,
+) -> MemorySource<F> {
+    MemorySource::from(
+        MemorySourceConfig::new(wave, ChannelLayout::STEREO)
+            .expect("a test's wave has a place in a stereo frame")
+            .window(window),
+    )
+}
+
+/// A source config over `wave`, `channels` wide: free-running, or placed at `window`.
+///
+/// # Panics
+///
+/// If the wave has no place in `channels`: a test's wave is one the sampler plays.
+pub fn source_config<F: Float, S: ReadsAs<F>>(
+    wave: Arc<Wave<S>>,
+    channels: impl Into<ChannelLayout>,
+    window: Option<VoiceWindow>,
+) -> MemorySourceConfig<F> {
+    let config = MemorySourceConfig::new(wave, channels)
+        .expect("a test's wave has a place in the width it asks for");
+    match window {
+        Some(window) => config.window(window),
+        None => config,
+    }
+}
+
+/// The node over `source`, played as `play` says: placed when the source has a window,
+/// free-running when it has none. `play`'s gain, speed and loop replace the source's.
+///
+/// # Panics
+///
+/// On a non-finite gain in `play`: a test's gain is a literal.
+pub fn voice_node<F: crate::SamplerFloat>(
+    source: MemorySourceConfig<F>,
+    play: crate::Playback,
+) -> crate::VoiceNode<F> {
+    use crate::VoiceNodeConfig;
+    let source = source.gain(play.gain).speed(play.speed);
+    let source = match play.loop_ {
+        Some(looped) => source.looped(looped),
+        None => source,
+    };
+    let expected = "a test's gain is finite";
+    if source.window_value().is_some() {
+        let config = VoiceNodeConfig::placed(source).expect(expected);
+        crate::VoiceNode::from(
+            config
+                .direction(play.direction)
+                .stretch(play.stretch)
+                .pitch(play.pitch),
+        )
+    } else {
+        let config = VoiceNodeConfig::free(source).expect(expected);
+        crate::VoiceNode::from(
+            config
+                .direction(play.direction)
+                .stretch(play.stretch)
+                .pitch(play.pitch),
+        )
+    }
+}
+
+/// A stereo source config over `wave`, free-running.
+///
+/// # Panics
+///
+/// As [`free_source`].
+pub fn free_config<F: Float, S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> MemorySourceConfig<F> {
+    source_config(wave, ChannelLayout::STEREO, None)
+}
+
+/// A stereo source config over `wave`, placed on the transport at `window`.
+///
+/// # Panics
+///
+/// As [`free_source`].
+pub fn placed_config<F: Float, S: ReadsAs<F>>(
+    wave: Arc<Wave<S>>,
+    window: VoiceWindow,
+) -> MemorySourceConfig<F> {
+    source_config(wave, ChannelLayout::STEREO, Some(window))
+}
+
+/// `node` with fresh cells and the controls that write them, without a graph:
+/// what a test that drives a node by hand steers it through. A node inserted
+/// into a graph takes its controls from `into_parts`.
+pub fn controlled<F: crate::SamplerFloat>(
+    node: crate::VoiceNode<F>,
+) -> (crate::VoiceNode<F>, crate::VoiceNodeControls<F>) {
+    node.controlled()
+}
+
 /// The spare vocoders `pool`'s voices carry: what a loop under the voices asks of a pool's
 /// memory, for a test of which voices carry one.
 pub fn spare_count<F: crate::SamplerFloat>(pool: &crate::VoicePool<F>) -> usize {
     pool.spare_count()
-}
-
-/// The voices `handle` has sent a spare vocoder and not taken back: the control side's
-/// accounting of what the transport's loop asks of the pool.
-pub fn spares_sent<F: crate::SamplerFloat>(handle: &crate::VoicePoolHandle<F>) -> usize {
-    handle.spares_sent()
 }
 
 /// A transport a test can move between blocks, as a real one moves.
@@ -153,62 +259,15 @@ impl MockTransport {
             play: tutti_graph::PlayClock::ZERO,
         }
     }
-}
 
-/// `node`, prepared at `rate` for blocks of up to `max_block` frames.
-pub fn prepared<N: Node>(node: N, rate: impl Into<SampleRate>, max_block: usize) -> N {
-    contract::prepared(node, rate.into(), max_block)
-}
-
-/// One block of `frames` of `node` (no inputs) under `t` at `rate`; the
-/// transport is not moved. One `Vec` per output channel.
-pub fn block<F: Float>(
-    node: &mut dyn Node<F>,
-    t: &MockTransport,
-    rate: impl Into<SampleRate>,
-    frames: usize,
-) -> Vec<Vec<F>> {
-    let env = t.env(frames, rate);
-    contract::drive_input(node, &env, Planes::default(), &[], &[]).audio
-}
-
-/// [`block`] for a node prepared under `prepare`: an offline one renders
-/// outside `RtScope`, so it may allocate.
-pub fn block_in<F: Float>(
-    node: &mut dyn Node<F>,
-    prepare: &Prepare,
-    t: &MockTransport,
-    frames: usize,
-) -> Vec<Vec<F>> {
-    let env = t.env(frames, prepare.sample_rate());
-    contract::drive_input_in(node, prepare, &env, Planes::default(), &[], &[]).audio
-}
-
-/// `frames` of `node` in blocks of `block_len`, the transport moved after
-/// each, as a host renders; planar.
-pub fn play<F: Float>(
-    node: &mut dyn Node<F>,
-    t: &MockTransport,
-    rate: impl Into<SampleRate> + Copy,
-    frames: usize,
-    block_len: usize,
-) -> Vec<Vec<F>> {
-    let rate: SampleRate = rate.into();
-    let mut out: Vec<Vec<F>> = Vec::new();
-    let mut done = 0;
-    while done < frames {
-        let n = block_len.min(frames - done);
-        let b = block(node, t, rate, n);
-        if out.is_empty() {
-            out = vec![Vec::with_capacity(frames); b.len()];
-        }
-        for (o, c) in out.iter_mut().zip(b) {
-            o.extend(c);
-        }
-        t.advance(n as i64, rate);
-        done += n;
+    /// A block of `frames` at `rate` starting where the playhead stands, with the
+    /// playhead then moved past it: the `Env` a host gives each block in turn.
+    pub fn next_block(&self, frames: usize, rate: impl Into<SampleRate>) -> Env {
+        let rate = rate.into();
+        let env = self.env(frames, rate);
+        self.advance(frames as i64, rate);
+        env
     }
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +318,15 @@ pub fn wait_for_open_threaded<D, F: tutti_rt::RingFloat>(
     Ok(streamer
         .adopt(opening.run()?)
         .expect("a running streamer adopts what it read"))
+}
+
+/// `pool` with the controls that steer it, without a graph: what a test that
+/// renders a pool by hand writes its table through ([`Published::replace`](tutti_graph::Published::replace)).
+/// A pool inserted into a graph takes its controls from `into_parts`.
+pub fn controlled_pool<F: crate::SamplerFloat>(
+    pool: crate::VoicePool<F>,
+) -> (crate::VoicePool<F>, crate::VoicePoolControls<F>) {
+    pool.controlled()
 }
 
 #[cfg(test)]

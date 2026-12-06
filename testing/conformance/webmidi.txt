@@ -1,0 +1,193 @@
+# Web MIDI API inventory (W3C Working Draft 25 November 2026,
+# https://www.w3.org/TR/2026/WD-webmidi-20261125/). The spec text is not in the
+# repo: `TUTTI_WEBMIDI_SPEC=<dir> cargo xtask conformance-inventory webmidi`
+# regenerates the id, kind, section and facts columns and the digest from the
+# HTML of that draft, a `webmidi*.html` in that directory, and refuses any other
+# version; the other columns are written by hand, in our own words. `cargo xtask
+# check-conformance` holds the generated columns to the text when
+# `TUTTI_WEBMIDI_SPEC` is set. Nothing of the spec is quoted here: ids, section
+# numbers, keyword kinds and functional facts only.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when a revision shifts the numbers. side `changed` is a row
+# whose sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids:
+#   webmidi/<section>[/<name>]#<n>  the nth unit under the numbered section
+#                                 (2 Conformance, 4 Obtaining Access, 5 The MIDI
+#                                 API; the others hold no requirement) and the
+#                                 attribute, method, member or enum value <name>
+#                                 whose definition holds it. A unit is a
+#                                 sentence, or a whole list item (an algorithm
+#                                 step: fact step=1). kind: MUST is required,
+#                                 SHOULD recommended (the spec reads only the
+#                                 all-capital words); MUST NOT and SHOULD NOT
+#                                 keep the kind and carry the fact neg=1; a step
+#                                 takes the kind of the paragraph that opens its
+#                                 list; a unit with none has no kind.
+# side: agent (what the user agent does, which a page may rely on), page (what
+# a page does or may do) (todo marks a row not yet read). A row that states
+# nothing a page can observe or do, such as a variable an algorithm names, is not
+# applicable: na-kind other-side with its cite.
+webmidi/2#1 | agent |  |  | WebMIDI §2 | says which parts of the document are normative, no behaviour |  | other-side | WebMIDI §2: scopes the document's normative parts; it defines no behaviour | 4914fb04bcbce501
+webmidi/2#2 | agent |  |  | WebMIDI §2 | everything not marked non-normative is normative, no behaviour |  | other-side | WebMIDI §2: scopes the document's normative parts; it defines no behaviour | 90b8fbed13afb342
+webmidi/2#3 | agent |  | required | WebMIDI §2 | only all-capital MUST and SHOULD are BCP 14 keywords, definition only |  | other-side | WebMIDI §2: defines the spec's own keywords; it defines no behaviour | 8f7305b306e1cc70
+webmidi/2#4 | agent |  |  | WebMIDI §2 | conformance criteria bind the user agent that implements the interfaces, definition only |  | other-side | WebMIDI §2: names the conforming product; it defines no behaviour | 692c17c571f1eedc
+webmidi/2#5 | agent |  | required | WebMIDI §2 | the API follows the Web IDL ECMAScript binding rules, so argument conversion and exceptions behave as for any web interface |  |  |  | 261e2535dfc3484e
+webmidi/4.1#1 | agent |  |  | WebMIDI §4.1 | Web MIDI is a powerful feature identified by the permission name midi |  |  |  | 6c50f3b598532c12
+webmidi/4.1#2 | agent |  |  | WebMIDI §4.1 | lead-in to the permission descriptor definition, no behaviour of its own |  | other-side | WebMIDI §4.1: introduces the definition that follows; its requirement is the next row | 18c99dc5f33ea77f
+webmidi/4.1#3 | agent |  |  | WebMIDI §4.1 | a midi permission with sysex true is stronger than one with sysex false, so a sysex grant covers a non-sysex request |  |  |  | f5e8db803ac3c3ad
+webmidi/4.2#1 | agent |  |  | WebMIDI §4.2 | the midi policy-controlled feature has a default allowlist of the page's own origin, so a cross-origin frame needs delegation |  |  |  | 4d2cc84d509fcc74
+webmidi/4.3/requestMIDIAccess#1 | agent |  |  | WebMIDI §4.3 | requestMIDIAccess returns a Promise for access to the system's MIDI devices |  |  |  | 13d0a1e1892f057f
+webmidi/4.3/requestMIDIAccess#2 | agent |  | recommended | WebMIDI §4.3 | a request should ask the user for permission |  |  |  | f37ad3b9d637d072
+webmidi/4.3/requestMIDIAccess#3 | agent |  |  | WebMIDI §4.3 | permission may already be granted, in which case no prompt appears |  |  |  | 55179232cc72a1b9
+webmidi/4.3/requestMIDIAccess#4 | agent |  |  | WebMIDI §4.3 | the Promise resolves when the user grants permission or the call is otherwise approved |  |  |  | 9a6ac2bc9633bcba
+webmidi/4.3/requestMIDIAccess#5 | agent |  |  | WebMIDI §4.3 | the system may let the user choose which interfaces are exposed, which is optional |  |  |  | a3b9713724779353
+webmidi/4.3/requestMIDIAccess#6 | agent |  |  | WebMIDI §4.3 | the system may prompt differently depending on whether sysex is requested |  |  |  | 7b6a810f4b67192b
+webmidi/4.3/requestMIDIAccess#7 | agent |  |  | WebMIDI §4.3 | a declined or otherwise denied request rejects the Promise with a DOMException |  |  |  | 61da83a982845bbc
+webmidi/4.3/requestMIDIAccess#8 | page |  |  | WebMIDI §4.3 | a page may call requestMIDIAccess again before earlier Promises settle |  |  |  | b3cbb7a4097bc9ac
+webmidi/4.3/requestMIDIAccess#9 | agent |  | required | WebMIDI §4.3 | a call with options runs the algorithm of the steps below |  |  |  | 0af3a41a22d33c45
+webmidi/4.3/requestMIDIAccess#10 | agent |  | required | WebMIDI §4.3 | step: bind a new Promise and its resolver, no page-visible effect beyond the next step | step=1 | other-side | WebMIDI §4.3 step 1: names the algorithm's own Promise variable; the page sees it only through the returned Promise | c941f1341b2e02cf
+webmidi/4.3/requestMIDIAccess#11 | agent |  | required | WebMIDI §4.3 | step: the Promise is returned at once and the remaining steps run asynchronously | step=1 |  |  | 002367c415c7ab42
+webmidi/4.3/requestMIDIAccess#12 | agent |  | required | WebMIDI §4.3 | step: bind the calling context's Document, no page-visible effect on its own | step=1 | other-side | WebMIDI §4.3 step 3: names the algorithm's own Document variable; the page sees it only through the next step | 2cfc03e2eee17873
+webmidi/4.3/requestMIDIAccess#13 | agent |  | required | WebMIDI §4.3 | step: a document not allowed to use the midi feature goes to failure | step=1 |  |  | d08336605a5d41d8
+webmidi/4.3/requestMIDIAccess#14 | agent |  | required | WebMIDI §4.3 | step: the agent may go to failure for security or platform reasons | step=1 |  |  | 4d3f5ba09612d43c
+webmidi/4.3/requestMIDIAccess#15 | agent |  | required | WebMIDI §4.3 | step: the permission descriptor is named midi with sysex taken from the options, false when absent | step=1 |  |  | 9f1a9ba708e22ef8
+webmidi/4.3/requestMIDIAccess#16 | agent |  | required | WebMIDI §4.3 | step: the agent requests permission for that descriptor | step=1 |  |  | 654a2c2adee95feb
+webmidi/4.3/requestMIDIAccess#17 | agent |  | required | WebMIDI §4.3 | step: a denied permission goes to failure | step=1 |  |  | b0f42721573a6ca7
+webmidi/4.3/requestMIDIAccess#18 | agent |  | required | WebMIDI §4.3 | step success: each call makes a new MIDIAccess object, never a shared instance, and may prompt again | step=1 |  |  | 0acd160a9302a2ef
+webmidi/4.3/requestMIDIAccess#19 | agent |  | required | WebMIDI §4.3 | step: the access object starts with the currently available input and output ports, and a system error goes to failure | step=1 |  |  | 4b86c4cb1e51dc32
+webmidi/4.3/requestMIDIAccess#20 | agent |  | required | WebMIDI §4.3 | step: the Promise resolves with the access object | step=1 |  |  | d2a6f0d2b1de9ff4
+webmidi/4.3/requestMIDIAccess#21 | agent |  | required | WebMIDI §4.3 | step: stop, flow control inside the algorithm | step=1 | other-side | WebMIDI §4.3 step 10: ends the algorithm's own success path; the page sees the outcome through the resolve and reject rows | c1a70b57d53fa48a
+webmidi/4.3/requestMIDIAccess#22 | agent |  | required | WebMIDI §4.3 | step failure: the error is a DOMException named NotAllowedError for denial or a disallowed document, AbortError when the page is closing, InvalidStateError for a system error, otherwise NotSupportedError | step=1 |  |  | c4e906e1af1ec8bf
+webmidi/4.3/requestMIDIAccess#23 | agent |  | required | WebMIDI §4.3 | step: the Promise rejects with that error | step=1 |  |  | d54b3318dad21f4b
+webmidi/4.3.1#1 | agent |  |  | WebMIDI §4.3.1 | MIDIOptions holds the optional settings of a request, introduction only |  | other-side | WebMIDI §4.3.1: introduces the dictionary; its requirements are the sysex and software rows | 706d434037741cb7
+webmidi/4.3.1/sysex#1 | page |  |  | WebMIDI §4.3.1 | the sysex member asks that System Exclusive messages may be sent and received on the access object |  |  |  | cca6bc5faa09182f
+webmidi/4.3.1/sysex#2 | agent |  |  | WebMIDI §4.3.1 | a request with sysex true fails with NotAllowedError when sysex is denied by policy or by the user |  |  |  | 5a24a10df40f1cec
+webmidi/4.3.1/sysex#3 | agent |  |  | WebMIDI §4.3.1 | without sysex permission, sending sysex throws and received sysex is silently dropped |  |  |  | bccc110428edd0d4
+webmidi/4.3.1/software#1 | page |  |  | WebMIDI §4.3.1 | the software member asks that installed software synthesizers may be used on the access object |  |  |  | 0f2974b7c56570e3
+webmidi/4.3.1/software#2 | agent |  |  | WebMIDI §4.3.1 | a request with software true fails with NotAllowedError when software synthesizers are denied |  |  |  | a5f8ce219f4d38e7
+webmidi/4.3.1/software#3 | agent |  |  | WebMIDI §4.3.1 | without software permission, the exposed ports should leave out software synthesizers |  |  |  | b50ed7eaff54f372
+webmidi/4.3.1/software#4 | page |  |  | WebMIDI §4.3.1 | software synthesizers can be refused while hardware is allowed, so a page that wants them optionally may have to ask twice |  |  |  | ef6b56a700875ac7
+webmidi/5.1#1 | agent |  |  | WebMIDI §5.1 | MIDIInputMap is a map from port id to MIDIInput |  |  |  | d3e88b28d630febb
+webmidi/5.1#2 | agent |  |  | WebMIDI §5.1 | the input map holds every currently available input port |  |  |  | 2b003d85638d6bb7
+webmidi/5.2#1 | agent |  |  | WebMIDI §5.2 | MIDIOutputMap is a map from port id to MIDIOutput |  |  |  | 450ee7e87051b9d7
+webmidi/5.2#2 | agent |  |  | WebMIDI §5.2 | the output map holds every currently available output port |  |  |  | a2080953064b69b6
+webmidi/5.3#1 | agent |  |  | WebMIDI §5.3 | summary of MIDIAccess as the way to list ports and reach one, no behaviour of its own |  | other-side | WebMIDI §5.3: summarises the interface; its requirements are the attribute rows | 5b3516753cf02457
+webmidi/5.3/inputs#1 | agent |  |  | WebMIDI §5.3 | inputs lists the MIDI input ports available to the system |  |  |  | a388360810e80015
+webmidi/5.3/outputs#1 | agent |  |  | WebMIDI §5.3 | outputs lists the MIDI output ports available to the system |  |  |  | c709aed4ad6a431c
+webmidi/5.3/onstatechange#1 | agent |  |  | WebMIDI §5.3 | the onstatechange handler is called when a port appears or changes its state |  |  |  | 01b851a7d1188927
+webmidi/5.3/onstatechange#2 | agent |  | required | WebMIDI §5.3 | every MIDIAccess supports the statechange event handler |  |  |  | 8813e55531bfb9cd
+webmidi/5.3/onstatechange#3 | agent |  | recommended | WebMIDI §5.3 | when a port becomes available or changes state the agent runs the steps below |  |  |  | d4996ce8cfde0e2c
+webmidi/5.3/onstatechange#4 | agent |  | recommended | WebMIDI §5.3 | step: bind the port that appeared or changed, no page-visible effect on its own | step=1 | other-side | WebMIDI §5.3 step 1: names the algorithm's own port variable; the page sees it through the event of the next step | eca5366e128f9a01
+webmidi/5.3/onstatechange#5 | agent |  | recommended | WebMIDI §5.3 | step: a statechange event is fired at the MIDIAccess as a MIDIConnectionEvent whose port is that port | step=1 |  |  | d255e15737b8b9c9
+webmidi/5.3/sysexEnabled#1 | agent |  |  | WebMIDI §5.3 | sysexEnabled tells whether System Exclusive is enabled on this access object |  |  |  | 6ace12b4c947829d
+webmidi/5.4#1 | agent |  |  | WebMIDI §5.4 | summary of MIDIPort as an input or output port, no behaviour of its own |  | other-side | WebMIDI §5.4: summarises the interface; its requirements are the attribute and method rows | 9bc2b4dc5b9c0378
+webmidi/5.4/id#1 | agent |  |  | WebMIDI §5.4 | id is a unique identifier of the port |  |  |  | 1ee368dc05f4543d
+webmidi/5.4/id#2 | page |  |  | WebMIDI §5.4 | a page can use the id to remember the ports the user chose |  |  |  | 74d6353b6bc810b6
+webmidi/5.4/id#3 | agent |  | required | WebMIDI §5.4 | the id is unique to that one port |  |  |  | c9514ae8cd95c1b4
+webmidi/5.4/id#4 | agent |  | recommended | WebMIDI §5.4 | the id should stay the same across restarts and when the device is removed |  |  |  | 0fb1113031761197
+webmidi/5.4/id#5 | page |  |  | WebMIDI §5.4 | a page may cache ids to rebuild its MIDI setup |  |  |  | 07200a746e440391
+webmidi/5.4/id#6 | agent |  |  | WebMIDI §5.4 | a system without fully unique persistent identifiers makes ids harder to keep when interfaces come and go |  |  |  | 936fe5adf3c62aec
+webmidi/5.4/id#7 | agent |  |  | WebMIDI §5.4 | remark that such a change can shift the index of a port, no behaviour |  | other-side | WebMIDI §5.4: a parenthetical remark on the previous sentence; it states no requirement | a843925003a3ba2c
+webmidi/5.4/id#8 | agent |  |  | WebMIDI §5.4 | the system is expected to match a port across sessions as well as it can, for example by hashing manufacturer, name and index |  |  |  | 8cd7b38d687cc3c8
+webmidi/5.4/id#9 | page |  |  | WebMIDI §5.4 | a page may compare port ids to test two ports for equality |  |  |  | 909a5a170cc209d6
+webmidi/5.4/manufacturer#1 | agent |  |  | WebMIDI §5.4 | manufacturer is the port's manufacturer |  |  |  | 0979c3806920567a
+webmidi/5.4/name#1 | agent |  |  | WebMIDI §5.4 | name is the system's name for the port |  |  |  | 9e5af17eeecefc2d
+webmidi/5.4/type#1 | agent |  |  | WebMIDI §5.4 | type tells whether the port is an input or an output |  |  |  | 569855208802daa2
+webmidi/5.4/type#2 | agent |  | required | WebMIDI §5.4 | an output port's type is the string output |  |  |  | 815ee7581366d32d
+webmidi/5.4/type#3 | agent |  | required | WebMIDI §5.4 | an input port's type is the string input |  |  |  | c47c9a9f7fce8499
+webmidi/5.4/version#1 | agent |  |  | WebMIDI §5.4 | version is the port's version |  |  |  | 369846e64e91bd71
+webmidi/5.4/state#1 | agent |  |  | WebMIDI §5.4 | state is the state of the device |  |  |  | 19fabb4800d3838d
+webmidi/5.4/connection#1 | agent |  |  | WebMIDI §5.4 | connection is the state of the connection to the device |  |  |  | f57aa19cf1038003
+webmidi/5.4/onstatechange#1 | agent |  |  | WebMIDI §5.4 | the port's onstatechange handler is called when its state or connection changes |  |  |  | 88f255efe0f85ba6
+webmidi/5.4/onstatechange#2 | agent |  | required | WebMIDI §5.4 | every MIDIPort supports the statechange event handler |  |  |  | c33fcdaeb30150ad
+webmidi/5.4/open#1 | agent |  |  | WebMIDI §5.4 | open makes the device explicitly available |  |  |  | f72ebc3ceedf0b9b
+webmidi/5.4/open#2 | agent |  |  | WebMIDI §5.4 | calling open is not required: send, a midimessage handler or a midimessage listener opens the port implicitly |  |  |  | be5260665cbe33ff
+webmidi/5.4/open#3 | agent |  |  | WebMIDI §5.4 | an implementation may have nothing to do on open |  | other-side | WebMIDI §5.4 open: says the agent may do nothing, which the page cannot observe | 92c82949acd7b72c
+webmidi/5.4/open#4 | page |  |  | WebMIDI §5.4 | explicit open and close let a page control exclusive access to a device on systems that cannot share it |  |  |  | 32e4a3956672912a
+webmidi/5.4/open#5 | agent |  |  | WebMIDI §5.4 | open returns a Promise for access to the port |  |  |  | 6470e3ccbf3d192c
+webmidi/5.4/open#6 | agent |  |  | WebMIDI §5.4 | for a connected port the Promise resolves once access is obtained |  |  |  | 2ec4836b4de3112b
+webmidi/5.4/open#7 | agent |  |  | WebMIDI §5.4 | if access to a connected port is not available the Promise rejects |  |  |  | 0e3aa0c70016bb05
+webmidi/5.4/open#8 | agent |  |  | WebMIDI §5.4 | opening a disconnected port moves connection to pending until it reconnects or its references are dropped |  |  |  | 182930eb4a435621
+webmidi/5.4/open#9 | page |  |  | WebMIDI §5.4 | a page may call open again before earlier Promises settle |  |  |  | 69f05817ec9d0988
+webmidi/5.4/open#10 | agent |  | required | WebMIDI §5.4 | a call runs the algorithm to open a port, the steps below |  |  |  | 8250ee01560b7934
+webmidi/5.4/open#11 | agent |  | required | WebMIDI §5.4 | step: bind a new Promise and its resolver, no page-visible effect beyond the next step | step=1 | other-side | WebMIDI §5.4 open step 1: names the algorithm's own Promise variable; the page sees it only through the returned Promise | c941f1341b2e02cf
+webmidi/5.4/open#12 | agent |  | required | WebMIDI §5.4 | step: the Promise is returned at once and the remaining steps run asynchronously | step=1 |  |  | 002367c415c7ab42
+webmidi/5.4/open#13 | agent |  | required | WebMIDI §5.4 | step: bind the given port, no page-visible effect on its own | step=1 | other-side | WebMIDI §5.4 open step 3: names the algorithm's own port variable | 93420a747f32d4d9
+webmidi/5.4/open#14 | agent |  | required | WebMIDI §5.4 | step: a port whose connection is already open goes straight to success | step=1 |  |  | c824152643021e7c
+webmidi/5.4/open#15 | agent |  | required | WebMIDI §5.4 | step: a port whose connection is pending goes straight to success | step=1 |  |  | a044a1be028ce0fb
+webmidi/5.4/open#16 | agent |  | required | WebMIDI §5.4 | step: for a disconnected device the connection becomes pending, statechange events are queued for the access and the port, and the call goes to success | step=1 |  |  | 818c80bcbb48c97b
+webmidi/5.4/open#17 | agent |  | required | WebMIDI §5.4 | step: the agent tries to get the device, and an unavailable one (in use elsewhere or disconnected) goes to failure | step=1 |  |  | fe4e41bac3be1013
+webmidi/5.4/open#18 | agent |  | required | WebMIDI §5.4 | step: the connection becomes open and statechange events are queued for the access and the port | step=1 |  |  | 8e34c4072edef182
+webmidi/5.4/open#19 | agent |  | required | WebMIDI §5.4 | step: an output port starts sending data queued with future timestamps | step=1 |  |  | 4e39a477aa6c0aa4
+webmidi/5.4/open#20 | agent |  | required | WebMIDI §5.4 | step success: the Promise resolves with the port | step=1 |  |  | b6bda4dacbfcb046
+webmidi/5.4/open#21 | agent |  | required | WebMIDI §5.4 | step: stop, flow control inside the algorithm | step=1 | other-side | WebMIDI §5.4 open step 10: ends the algorithm's own success path; the page sees the outcome through the resolve and reject rows | c1a70b57d53fa48a
+webmidi/5.4/open#22 | agent |  | required | WebMIDI §5.4 | step failure: the error is a DOMException that should be named NotAllowedError when the port is unavailable | step=1 |  |  | a3c710a12ecc246d
+webmidi/5.4/open#23 | agent |  | required | WebMIDI §5.4 | step: the Promise rejects with that error | step=1 |  |  | d54b3318dad21f4b
+webmidi/5.4/close#1 | agent |  |  | WebMIDI §5.4 | close makes the device explicitly unavailable, moving from open to closed |  |  |  | d20f088d0efb6665
+webmidi/5.4/close#2 | agent |  |  | WebMIDI §5.4 | after a successful close an input stops delivering messages to its handlers, and setting a new handler opens it again |  |  |  | 35ee21716486e6bf
+webmidi/5.4/close#3 | agent |  |  | WebMIDI §5.4 | an implementation may have nothing to do on close |  | other-side | WebMIDI §5.4 close: says the agent may do nothing, which the page cannot observe | 92c82949acd7b72c
+webmidi/5.4/close#4 | page |  |  | WebMIDI §5.4 | explicit close lets a page free the device for other applications on systems that cannot share it |  |  |  | 1bb225e32647dff0
+webmidi/5.4/close#5 | agent |  |  | WebMIDI §5.4 | close returns a Promise |  |  |  | 6470e3ccbf3d192c
+webmidi/5.4/close#6 | agent |  |  | WebMIDI §5.4 | the Promise resolves once the port is closed |  |  |  | 085e3060fae3d9c9
+webmidi/5.4/close#7 | agent |  |  | WebMIDI §5.4 | if the port is disconnected the Promise rejects |  |  |  | 3d152303f977f355
+webmidi/5.4/close#8 | page |  |  | WebMIDI §5.4 | a page may call close again before earlier Promises settle |  |  |  | 37e8786f6254cd66
+webmidi/5.4/close#9 | agent |  | required | WebMIDI §5.4 | a call runs the steps below |  |  |  | 1c2358f87cd3ebeb
+webmidi/5.4/close#10 | agent |  | required | WebMIDI §5.4 | step: bind a new Promise and its resolver, no page-visible effect beyond the next step | step=1 | other-side | WebMIDI §5.4 close step 1: names the algorithm's own Promise variable; the page sees it only through the returned Promise | c941f1341b2e02cf
+webmidi/5.4/close#11 | agent |  | required | WebMIDI §5.4 | step: the Promise is returned at once and the remaining steps run asynchronously | step=1 |  |  | 002367c415c7ab42
+webmidi/5.4/close#12 | agent |  | required | WebMIDI §5.4 | step: bind the given port, no page-visible effect on its own | step=1 | other-side | WebMIDI §5.4 close step 3: names the algorithm's own port variable | 93420a747f32d4d9
+webmidi/5.4/close#13 | agent |  | required | WebMIDI §5.4 | step: a port whose connection is already closed goes straight to the resolve | step=1 |  |  | d8fadbe2db8d5e2e
+webmidi/5.4/close#14 | agent |  | required | WebMIDI §5.4 | step: an input skips ahead; an output that is not connected or is pending drops its queued data; otherwise future-timestamped data is dropped and data with no or a past timestamp is sent first | step=1 |  |  | 29f67389899b9632
+webmidi/5.4/close#15 | agent |  | required | WebMIDI §5.4 | step: access to the port is released in the underlying system | step=1 | other-side | WebMIDI §5.4 close step 5: the release happens inside the system; the page sees its effect through the connection and Promise rows | 16d6068978e0cd6d
+webmidi/5.4/close#16 | agent |  | required | WebMIDI §5.4 | step: the connection becomes closed and statechange events are queued for the access and the port | step=1 |  |  | 9e42c87a2ce01d66
+webmidi/5.4/close#17 | agent |  | required | WebMIDI §5.4 | step closed: the Promise resolves with the port | step=1 |  |  | f7ab832884dd8369
+webmidi/5.4/close#18 | agent |  | recommended | WebMIDI §5.4 | when the port's state changes the agent should run the steps below |  |  |  | b8a6c5ba307e1954
+webmidi/5.4/close#19 | agent |  | recommended | WebMIDI §5.4 | step: bind the port, no page-visible effect on its own | step=1 | other-side | WebMIDI §5.4 close: names the algorithm's own port variable | 971fcacdc59d3aad
+webmidi/5.4/close#20 | agent |  | recommended | WebMIDI §5.4 | step: statechange is fired at the port and at the access as a MIDIConnectionEvent whose port is that port | step=1 |  |  | 25ef3016a6b5cde0
+webmidi/5.4.1/onmidimessage#1 | agent |  | required | WebMIDI §5.4.1 | every MIDIInput supports the midimessage event handler |  |  |  | 1fc3b4f81d7187d5
+webmidi/5.4.1/onmidimessage#2 | agent |  |  | WebMIDI §5.4.1 | setting the handler on a port that is not open tries to open it |  |  |  | 02c9f490029a7ea2
+webmidi/5.4.1/onmidimessage#3 | agent |  |  | WebMIDI §5.4.1 | when that open succeeds a MIDIConnectionEvent goes to the port and the access |  |  |  | ceff6039cd4a00c9
+webmidi/5.4.1/onmidimessage#4 | agent |  | required | WebMIDI §5.4.1 | when the port finishes receiving messages the agent runs the steps below |  |  |  | 8c63c0748177d5a6
+webmidi/5.4.1/onmidimessage#5 | agent |  | required | WebMIDI §5.4.1 | step: bind the input, no page-visible effect on its own | step=1 | other-side | WebMIDI §5.4.1 step 1: names the algorithm's own port variable | 2593210f26e641dc
+webmidi/5.4.1/onmidimessage#6 | agent |  | required | WebMIDI §5.4.1 | step: a sysex message is dropped when the access did not enable sysex | step=1 |  |  | 9f2dfce57c985957
+webmidi/5.4.1/onmidimessage#7 | agent |  | required | WebMIDI §5.4.1 | step: a midimessage event fires at the port as a MIDIMessageEvent with timeStamp the time the system received the message and data a Uint8Array of one message | step=1 |  |  | 02c69b33b14c1ddb
+webmidi/5.4.1/onmidimessage#8 | agent |  |  | WebMIDI §5.4.1 | real-time messages are delivered as they arrive, even inside another message, while other messages are held until complete |  |  |  | aaade9ea1f3976a5
+webmidi/5.4.2/send#1 | agent |  |  | WebMIDI §5.4.2 | send puts the message in the port's queue |  |  |  | a25f2e130dff6a63
+webmidi/5.4.2/send#2 | agent |  |  | WebMIDI §5.4.2 | each member of the sequence is coerced to an unsigned byte |  |  |  | 45b293ba12525c2c
+webmidi/5.4.2/send#3 | page |  |  | WebMIDI §5.4.2 | the argument is a plain sequence, so a page can pass an array literal and the agent accepts it without a Uint8Array |  |  |  | 11a2941a694bbe8f
+webmidi/5.4.2/send#4 | page |  |  | WebMIDI §5.4.2 | the data holds one or more complete, valid MIDI messages |  |  |  | 7198fa67965cbe1b
+webmidi/5.4.2/send#5 | page |  |  | WebMIDI §5.4.2 | running status is not allowed in the data |  |  |  | e25d2ad2b166d012
+webmidi/5.4.2/send#6 | agent |  |  | WebMIDI §5.4.2 | data that is not a valid sequence or has no valid MIDI message throws TypeError |  |  |  | c3a9ac22dde736c7
+webmidi/5.4.2/send#7 | agent |  |  | WebMIDI §5.4.2 | sysex data on an access without sysex throws NotAllowedError |  |  |  | 45ba9b513f80bdf3
+webmidi/5.4.2/send#8 | agent |  |  | WebMIDI §5.4.2 | sending on a disconnected port throws InvalidStateError |  |  |  | 0db803984fdb0445
+webmidi/5.4.2/send#9 | agent |  |  | WebMIDI §5.4.2 | sending on a connected but closed port tries to open it asynchronously |  |  |  | 50341a5a94a60d4e
+webmidi/5.4.2/send#10 | page |  |  | WebMIDI §5.4.2 | the data argument holds one byte per entry |  |  |  | b691a64f5c894f06
+webmidi/5.4.2/send#11 | page |  |  | WebMIDI §5.4.2 | the timestamp argument is when to start sending, a DOMHighResTimeStamp in milliseconds from the document's navigation start |  |  |  | ab72cec1555c8784
+webmidi/5.4.2/send#12 | agent |  |  | WebMIDI §5.4.2 | a timestamp of zero or in the past sends as soon as possible |  |  |  | 308d3c9ab523cda2
+webmidi/5.4.2/send#13 | agent |  |  | WebMIDI §5.4.2 | calls with the same timestamp are sent in call order |  |  |  | 5e52ba30905bbc8c
+webmidi/5.4.2/clear#1 | agent |  |  | WebMIDI §5.4.2 | clear drops the data in the output's queue that is not yet sent |  |  |  | 93e21fb528c21b7b
+webmidi/5.4.2/clear#2 | agent |  |  | WebMIDI §5.4.2 | clearing in the middle of a sysex message should send the terminating 0xf7 byte |  |  |  | 94847cbf7de90077
+webmidi/5.4.3/input#1 | agent |  | required | WebMIDI §5.4.3 | a MIDIPort that is an input has type input |  |  |  | 3fdb636e39bc05a9
+webmidi/5.4.3/output#1 | agent |  | required | WebMIDI §5.4.3 | a MIDIPort that is an output has type output |  |  |  | 981ebfa4f890e9b0
+webmidi/5.4.4/disconnected#1 | agent |  |  | WebMIDI §5.4.4 | the disconnected state means the device is gone from the system |  |  |  | 757d615e1a34c4b3
+webmidi/5.4.4/disconnected#2 | agent |  |  | WebMIDI §5.4.4 | a disconnected device should not appear in the input and output maps |  |  |  | d8d60b9f68898853
+webmidi/5.4.4/connected#1 | agent |  |  | WebMIDI §5.4.4 | the connected state means the device is present, and it should appear in the maps |  |  |  | 3cea1b3ab727366b
+webmidi/5.4.5/open#1 | agent |  |  | WebMIDI §5.4.5 | the open connection means the device was opened, implicitly or explicitly, and is usable |  |  |  | 4ecc8359014b5e8b
+webmidi/5.4.5/closed#1 | agent |  |  | WebMIDI §5.4.5 | the closed connection means the device was not opened or was closed explicitly |  |  |  | 979fcc783811c6b8
+webmidi/5.4.5/closed#2 | agent |  |  | WebMIDI §5.4.5 | closed should be the state until an explicit open, a midimessage handler or a send opens the port |  |  |  | c164bb5b8c54326f
+webmidi/5.4.5/pending#1 | agent |  |  | WebMIDI §5.4.5 | the pending connection means the device was opened and then disconnected, so it is unusable |  |  |  | 7a244b8cb6d74df3
+webmidi/5.4.5/pending#2 | agent |  |  | WebMIDI §5.4.5 | on reconnection the system should try to reopen a pending device before the statechange event, ending in open or closed |  |  |  | cfbb48d08875b10d
+webmidi/5.5#1 | agent |  |  | WebMIDI §5.5 | the onmidimessage handler gets a MIDIMessageEvent for each message received |  |  |  | e232961aa7857b51
+webmidi/5.5#2 | agent |  |  | WebMIDI §5.5 | the event's timeStamp is a DOMHighResTimeStamp of when the message was received |  |  |  | 983d59580de8b01e
+webmidi/5.5/data#1 | agent |  |  | WebMIDI §5.5 | the event's data is a Uint8Array with the bytes of one MIDI message |  |  |  | 038147d3b29831de
+webmidi/5.5.1/data#1 | page |  |  | WebMIDI §5.5.1 | MIDIMessageEventInit data is a Uint8Array with the bytes of one message |  |  |  | 038147d3b29831de
+webmidi/5.6#1 | agent |  |  | WebMIDI §5.6 | a MIDIConnectionEvent goes to the access's onstatechange when a port appears, disappears or reappears, and also to the handlers of the ports concerned |  |  |  | 5b360354a01d0a1b
+webmidi/5.6#2 | agent |  |  | WebMIDI §5.6 | for a pending port that reconnects the algorithm to open runs before the statechange event |  |  |  | ba064ee63185ea68
+webmidi/5.6#3 | agent |  |  | WebMIDI §5.6 | if that reopening fails the connection becomes closed, otherwise open |  |  |  | cca60806e6fe6c4b
+webmidi/5.6#4 | agent |  |  | WebMIDI §5.6 | the reopening comes first so the event shows the final connection state along with the device state |  |  |  | 8cbd9aee8d011e22
+webmidi/5.6#5 | agent |  |  | WebMIDI §5.6 | some systems give no connection notifications and may poll slowly, so events can arrive late |  |  |  | 619d84a300707055
+webmidi/5.6#6 | page |  |  | WebMIDI §5.6 | a page should not rely heavily on connection events |  |  |  | ced3df99f854a758
+webmidi/5.6/port#1 | agent |  |  | WebMIDI §5.6 | the event's port is the port that was connected or disconnected |  |  |  | 7fccab363553fd09
+webmidi/5.6.1/port#1 | page |  |  | WebMIDI §5.6.1 | MIDIConnectionEventInit port is the port that was connected or disconnected |  |  |  | 7fccab363553fd09

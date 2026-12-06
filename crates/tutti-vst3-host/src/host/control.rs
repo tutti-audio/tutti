@@ -1,16 +1,19 @@
 //! The control surface of a VST3 plugin in the shared vocabulary, implemented
-//! by [`Vst3Loaded`] and, with parameter writes redirected, by
-//! [`Vst3Controller`](super::Vst3Controller).
+//! by [`Vst3Loaded`]. [`Vst3Controller`](super::Vst3Controller) redirects the
+//! parameter writes and hands the plugin out for the rest.
 
+use std::sync::Arc;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
-    AutomationMode, ContentScale, Control, EditorOpened, EditorPresence, EditorWindow, Features,
-    KeyEvent, KeyUse, ModifierConvention, OwnBypass, ParamAccess, ParamEdit, ParamMapping,
-    ParamWriteError, ParameterInfo, PluginClass, PluginDescriptor, PluginError, PluginPreset,
-    PluginResult, PluginTail, PluginWiring, PresetId, RenderModeSupport, Request, RescanScope,
-    Samples, StateUse, Vst3SubCategories, Widths, WindowHandle, bypass_parameter,
+    AutomationMode, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorOpened,
+    EditorPresence, EditorWindow, Features, KeyEvent, KeyUse, ModifierConvention, OwnBypass,
+    ParamAccess, ParamEdit, ParamMapping, ParamWriteError, ParameterInfo, PluginClass,
+    PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
+    PresetError, PresetId, RenderModeSupport, Request, RescanScope, Samples, StateUse,
+    Vst3SubCategories, Widths, WindowHandle, Writes, bypass_parameter, write_bypass_parameter,
 };
-use tutti_plugin_types::{Delivered, MainThreadMarker, PluginLearnError, TrackInfo};
+use tutti_plugin_types::{MainThreadMarker, PluginLearnError, TrackInfo};
+use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -66,7 +69,7 @@ pub(super) fn descriptor_of(info: &PluginInfo, editor: EditorPresence) -> Plugin
 }
 
 impl Vst3Loaded {
-    /// [`Control::load_state`], keeping the writes the blob carried: applied to
+    /// [`Writes::load_state`], keeping the writes the blob carried: applied to
     /// the controller already, and owed to the component's next block.
     pub(super) fn restore_state(
         &mut self,
@@ -176,26 +179,30 @@ impl Vst3Loaded {
         main: MainThreadMarker,
         param: ParamId,
         value: Normalized,
-    ) -> bool {
+    ) -> Result<(), PresetError> {
         // A program replaces the plugin's other parameters too.
         self.carried.clear();
         if self.set_parameter(main, param, value).is_err() {
-            return false;
+            return Err(PresetError::Refused);
         }
         if self.active.is_active() {
             // The Controller of this activation queues it to the Processor.
             self.carried.push((param, value));
         }
-        true
+        Ok(())
     }
 
     /// The parameter write that selects the program `id` names: VST3 has no
     /// load-preset call, so this *is* the load, routed through the parameter
     /// flagged `kIsProgramChange` that owns the list.
     ///
-    /// `None` when `id` names no VST3 program, when no parameter claims that
-    /// list, or when the list has fewer than two entries (nothing to select
-    /// between, and the normalization would divide by zero).
+    /// # Errors
+    ///
+    /// [`PresetError::Unsupported`] when `id` is no `Program`, or the list is
+    /// there but the host has no route to select in it (no parameter selects in
+    /// it, or it has fewer than two entries: nothing to select between, and the
+    /// normalization would divide by zero); [`PresetError::Unlisted`] when no
+    /// list has that id or `index` is past the list's last program.
     ///
     /// `IUnitInfo::setUnitProgramData` is *not* this call: it takes an
     /// `IBStream` of preset bytes and writes them into a slot, the inverse
@@ -204,23 +211,46 @@ impl Vst3Loaded {
         &self,
         main: MainThreadMarker,
         id: &PresetId,
-    ) -> Option<(ParamId, Normalized)> {
+    ) -> Result<(ParamId, Normalized), PresetError> {
         let PresetId::Program { list_id, index } = id else {
-            return None;
+            return Err(PresetError::Unsupported);
         };
-        let (param_id, step_count) = self.program_change_parameter(main, *list_id)?;
+        let Some((param_id, step_count)) = self.program_change_parameter(main, *list_id) else {
+            let listed = self
+                .program_lists(main)
+                .iter()
+                .any(|list| list.id == *list_id);
+            return Err(if listed {
+                PresetError::Unsupported
+            } else {
+                PresetError::Unlisted
+            });
+        };
         // `StringListParameter::toNormalized` is `value / stepCount`
         // (`futils.h:87-90`), and `appendString` increments `stepCount` per
         // entry from zero, so a list of N programs has `stepCount == N - 1` and
         // index `i` normalizes to `i / (N - 1)`, not `i / N`. The off-by-one is
         // silent and lands on a neighbouring program.
-        if step_count <= 0 || *index > step_count as u32 {
-            return None;
+        if i64::from(*index) > i64::from(step_count.max(0)) {
+            return Err(PresetError::Unlisted);
         }
-        Some((
+        if step_count <= 0 {
+            return Err(PresetError::Unsupported);
+        }
+        Ok((
             param_id,
             Normalized::clamped(f64::from(*index) / f64::from(step_count)),
         ))
+    }
+
+    /// Whether VST3 defines a host gesture for `id`: the parameter is a helper
+    /// (not automatable, not read-only, not hidden) and the controller
+    /// implements `IEditControllerHostEditing`.
+    fn host_editable(&self, main: MainThreadMarker, id: ParamId) -> bool {
+        self.plugin.has_host_editing()
+            && self.parameter_info(main, id).is_some_and(|info| {
+                !info.can_automate() && !info.is_read_only() && !info.is_hidden()
+            })
     }
 
     /// `setParamNormalized` on the edit controller, for the Loaded state and
@@ -236,17 +266,39 @@ impl Vst3Loaded {
     }
 }
 
-impl Control for Vst3Loaded {
-    /// The controller alone is what a loaded plugin has: a write is the inform.
-    fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
-        let _ = Control::set_parameter(self, main, id, value);
+impl Driven for Vst3Loaded {
+    fn host_edits(&self) -> Option<&Arc<tutti_plugin_types::HostEdits>> {
+        Some(&self.host_edits)
     }
 
-    fn info(&self) -> &PluginDescriptor {
-        self.descriptor.get_or_init(|| PluginDescriptor {
-            widths: Some(Widths::new(self.info.supports_f64)),
-            ..descriptor_of(&self.info, EditorPresence::Unknown)
-        })
+    fn adopt_host_edits(&mut self, list: Arc<tutti_plugin_types::HostEdits>) {
+        self.host_edits = list;
+    }
+
+    /// `beginEditFromHost`, `setParamNormalized` for each value, then
+    /// `endEditFromHost` (ivsteditcontroller.h, `IEditControllerHostEditing`).
+    /// The two calls are for a helper parameter (not automatable, not
+    /// read-only, not hidden) of a controller that implements the interface;
+    /// any other parameter has no host gesture in VST3 and takes the values
+    /// alone.
+    fn apply_host_edit(&mut self, main: MainThreadMarker, edit: ParamEdit) {
+        match edit {
+            ParamEdit::Begin(id) if self.host_editable(main, id) => {
+                let _ = self.plugin.begin_edit_from_host(main, id);
+            }
+            ParamEdit::End(id) if self.host_editable(main, id) => {
+                let _ = self.plugin.end_edit_from_host(main, id);
+            }
+            // A host gesture's value is not checked when it is posted (the
+            // gesture list queues it whatever its id), so this is the first
+            // place a write the controller refuses is known: counted.
+            ParamEdit::Change { id, value, .. } => {
+                if !self.write_normalized(main, id, value) {
+                    self.refused.writer().add(1);
+                }
+            }
+            ParamEdit::Begin(_) | ParamEdit::End(_) => {}
+        }
     }
 
     /// The wiring read from the plugin now. Latency is read only while the
@@ -274,6 +326,198 @@ impl Control for Vst3Loaded {
         }
     }
 
+    fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
+        self.rebuild_midi_cc_mapping(main);
+    }
+
+    /// What the plugin has asked of the host since the last take, as the
+    /// core's requests, appended to `out`: every `restartComponent` flag that
+    /// has a request ([`RestartFlags::raise_into`](tutti_vst3_ffi::RestartFlags::raise_into) says which). A host that
+    /// drives a [`Lifecycle`](tutti_plugin_types::Lifecycle) feeds these to it.
+    ///
+    /// Wait-free and allocation-free up to `out`'s capacity, so it can run
+    /// between blocks of a realtime-priority thread. Queued edits, progress
+    /// and unit news stay for
+    /// [`poll_plugin_notifications`](Vst3Loaded::poll_plugin_notifications) or
+    /// [`discard_notifications`](Vst3Loaded::discard_notifications).
+    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
+        out.extend(tutti_plugin_types::taken(self.plugin.handler().requests()));
+    }
+
+    /// `OnActivation`: VST3 reads the mode only in `setupProcessing`
+    /// (`kOffline`), a call on an inactive plugin.
+    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+        RenderModeSupport::OnActivation
+    }
+
+    fn latency(&self, main: MainThreadMarker) -> Samples {
+        Samples::new(self.latency_samples(main) as usize)
+    }
+
+    fn tail(&self, main: MainThreadMarker) -> PluginTail {
+        self.tail_figure(main)
+    }
+}
+
+impl EditPasses for Vst3Loaded {
+    /// Nothing is cached: parameters are read live from the controller.
+    fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
+        let _ = scope;
+    }
+
+    /// Forwards the controllers the realtime path captured while learn was armed
+    /// to the plugin's `IMidiLearn`, on this (main) thread as the SDK requires.
+    fn flush_edits(&mut self, main: MainThreadMarker) {
+        self.midi_learn.forward_pending();
+        // An active plugin's Controller drains the list after the Processor's
+        // reports (`Wraps`' flush); a loaded one has none to wait for.
+        if !self.active.is_active() {
+            self.drain_host_edits(main);
+        }
+    }
+
+    /// The edits the plugin's own editor made, in order, as [`ParamEdit`]s:
+    /// each `beginEdit`, `performEdit` (the normalized value it reported) and
+    /// `endEdit` it called on the host's `IComponentHandler`
+    /// (ivsteditcontroller.h, "UI-thread"). The same calls are how a plugin
+    /// with a separate component and controller tells the host a value
+    /// changed, so the host must hand them on to the processor; the activated
+    /// [`Vst3Controller`](crate::Vst3Controller) does, and a plugin that is not
+    /// active has no processor to hand them to.
+    ///
+    /// `beginEdit` and `endEdit` carry no value in VST3, and are reported
+    /// as the gesture's ends. Every other notification popped on the way (dirty
+    /// state, progress, unit news) is let go: a caller that wants them reads
+    /// [`poll_plugin_notifications`](Vst3Loaded::poll_plugin_notifications) and
+    /// not this. The processor's `outputParameterChanges` are not here: they
+    /// are not an editor's, and the [`Vst3Controller`](crate::Vst3Controller)
+    /// adds them on [`flush_edits`](EditPasses::flush_edits).
+    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        use tutti_vst3_ffi::{ParameterEditEvent, PluginNotification};
+        while let Some(notification) = self.plugin.handler().pop_notification() {
+            match notification {
+                PluginNotification::Edit(ParameterEditEvent::PerformEdit { param_id, value }) => {
+                    out.push(ParamEdit::change(
+                        ParamId::new(param_id),
+                        Normalized::clamped(value),
+                    ));
+                }
+                PluginNotification::Edit(ParameterEditEvent::BeginEdit(id)) => {
+                    out.push(ParamEdit::Begin(ParamId::new(id)));
+                }
+                PluginNotification::Edit(ParameterEditEvent::EndEdit(id)) => {
+                    out.push(ParamEdit::End(ParamId::new(id)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The notifications the host's bounded queue refused because nobody
+    /// drained it, edits among them ([`NOTIFICATION_CAPACITY`](tutti_vst3_ffi::NOTIFICATION_CAPACITY)).
+    fn dropped_reported_edits(&self) -> u64 {
+        self.plugin.handler().dropped_notifications()
+    }
+}
+
+impl Writes for Vst3Loaded {
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
+    }
+
+    /// The controller alone is what a loaded plugin has: a write is the inform.
+    /// A parameter the host is holding is the gesture list's: its values reach
+    /// the controller from there, in order with the begin and the end.
+    fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
+        if self.host_edits.holds(id) {
+            return;
+        }
+        // The write was checked against the plugin's parameters at the call that
+        // made it (`Writes::set_parameter` answered the app a `ParamWriteError`
+        // for an undeclared or read-only id, so only a write that passed it
+        // reaches here), and the Processor counts what it refuses of the rest
+        // in its block's `ProcessOutput`: this refusal is the same one, counted there.
+        let _ = Writes::set_parameter(self, main, id, value);
+    }
+
+    /// Applied now, as `setParamNormalized` on the edit controller. A plugin
+    /// with no controller has nothing to write to.
+    ///
+    /// That call updates the controller only (`ivsteditcontroller.h`: "update
+    /// the according GUI element(s) only"). A component that is separate from
+    /// its controller learns a value from `IParameterChanges` in a process call,
+    /// and a plugin that is not active is not processing. So a write to an
+    /// inactive plugin waits in `carried`, which the next activation delivers in
+    /// its first block and `save_state` stores beside the component's stream.
+    /// While active, the Controller queues the write to the Processor instead.
+    /// A write the controller refuses (`setParamNormalized` answering other
+    /// than `kResultOk`) is not carried; while inactive, when nothing else holds
+    /// it, it counts on `refused_edits`.
+    fn set_parameter(
+        &mut self,
+        main: MainThreadMarker,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), ParamWriteError> {
+        self.parameter_writable(main, id)?;
+        let written = self.write_normalized(main, id, value);
+        let active = self.active.is_active();
+        // The declaration allows the write, so the app is answered `Ok`. While
+        // active the Processor holds the value too and counts its own refusal.
+        // While inactive the controller is the write's only holder: one it
+        // refuses is carried nowhere, and is counted here.
+        if !written && !active {
+            self.refused.writer().add(1);
+        }
+        // A write the last activation left undelivered is older than this one;
+        // a refused one replaces nothing.
+        if written {
+            if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
+                slot.1 = value;
+            } else if !active && self.parameter_info(main, id).is_some() {
+                self.carried.push((id, value));
+            }
+        }
+        Ok(())
+    }
+
+    /// The writes made while the plugin was not active, waiting for the next
+    /// activation's first block.
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        self.carried.clone()
+    }
+
+    /// Restores the state. The writes a rejoin carried are older than it, and
+    /// are dropped; the writes the blob itself carries wait in `carried`, for the
+    /// next activation, or (active) for the Controller to queue to the Processor.
+    fn load_state(
+        &mut self,
+        main: MainThreadMarker,
+        bytes: &[u8],
+        _: StateUse,
+    ) -> PluginResult<()> {
+        self.carried = self.restore_state(main, bytes)?;
+        Ok(())
+    }
+
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
+        let (param, value) = self.program_write(main, id)?;
+        // A program parameter the host may not write is no route; the plugin is not asked.
+        self.parameter_writable(main, param)
+            .map_err(|_| PresetError::Unsupported)?;
+        self.select_program(main, param, value)
+    }
+}
+
+impl Control for Vst3Loaded {
+    fn info(&self) -> &PluginDescriptor {
+        self.descriptor.get_or_init(|| PluginDescriptor {
+            widths: Some(Widths::new(self.info.supports_f64)),
+            ..descriptor_of(&self.info, EditorPresence::Unknown)
+        })
+    }
+
     fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
         self.parameter_list(main)
     }
@@ -281,11 +525,15 @@ impl Control for Vst3Loaded {
     /// The track's name and colour, told to a controller with `IInfoListener`
     /// (`setChannelContextInfos`); VST3 has no field for the kind or the width.
     /// A controller without the interface is told nothing.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+    fn set_track_info(
+        &mut self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
         let argb = info.color.map(|c| u32::from_be_bytes([c.a, c.r, c.g, c.b]));
         self.plugin
             .set_channel_context(main, info.name.as_deref(), argb);
-        Delivered::Yes
+        Ok(())
     }
 
     fn parameter_count(&self, main: MainThreadMarker) -> usize {
@@ -300,33 +548,6 @@ impl Control for Vst3Loaded {
         self.plugin
             .parameter_normalized(main, id)
             .map(Normalized::clamped)
-    }
-
-    /// Applied now, as `setParamNormalized` on the edit controller. A plugin
-    /// with no controller has nothing to write to.
-    ///
-    /// That call updates the controller only (`ivsteditcontroller.h`: "update
-    /// the according GUI element(s) only"). A component that is separate from
-    /// its controller learns a value from `IParameterChanges` in a process call,
-    /// and a plugin that is not active is not processing. So a write to an
-    /// inactive plugin waits in `carried`, which the next activation delivers in
-    /// its first block and `save_state` stores beside the component's stream.
-    /// While active, the Controller queues the write to the Processor instead.
-    fn set_parameter(
-        &mut self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Result<(), ParamWriteError> {
-        self.parameter_writable(main, id)?;
-        let written = self.write_normalized(main, id, value);
-        // A write the last activation left undelivered is older than this one.
-        if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
-            slot.1 = value;
-        } else if written && !self.active.is_active() && self.parameter_info(main, id).is_some() {
-            self.carried.push((id, value));
-        }
-        Ok(())
     }
 
     /// While active, from the activation's table (what the Processor drops
@@ -408,25 +629,6 @@ impl Control for Vst3Loaded {
         self.refused.clone()
     }
 
-    /// The writes made while the plugin was not active, waiting for the next
-    /// activation's first block.
-    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-        self.carried.clone()
-    }
-
-    /// Restores the state. The writes a rejoin carried are older than it, and
-    /// are dropped; the writes the blob itself carries wait in `carried`, for the
-    /// next activation, or (active) for the Controller to queue to the Processor.
-    fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        bytes: &[u8],
-        _: StateUse,
-    ) -> PluginResult<()> {
-        self.carried = self.restore_state(main, bytes)?;
-        Ok(())
-    }
-
     /// The plugin's programs, flattened out of its named program lists.
     ///
     /// VST3 is the one format whose presets are **grouped**: programs live in
@@ -458,18 +660,8 @@ impl Control for Vst3Loaded {
             .collect()
     }
 
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
-        match self.program_write(main, id) {
-            // A refused write leaves what is carried as it was.
-            Some((param, value)) if self.parameter_writable(main, param).is_ok() => {
-                self.select_program(main, param, value)
-            }
-            _ => false,
-        }
-    }
-
     /// The program the plugin currently has selected, read back off the same
-    /// parameter [`load_preset`](Control::load_preset) writes. `None` when no
+    /// parameter [`load_preset`](Writes::load_preset) writes. `None` when no
     /// unit publishes a program list.
     fn current_preset(&mut self, main: MainThreadMarker) -> Option<PresetId> {
         // One unit walk, not two: `units()` is a COM round trip per unit and
@@ -496,31 +688,16 @@ impl Control for Vst3Loaded {
         })
     }
 
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
+    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
         // Encoded onto the `IAutomationState` bitmask here, at the VST3 edge,
-        // by the crate's own SDK-backed conversion; `false` if the plugin does
-        // not implement the interface.
-        self.apply_automation_state(main, mode)
-    }
-
-    /// Nothing is cached: parameters are read live from the controller.
-    fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
-        let _ = scope;
-    }
-
-    fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
-        self.rebuild_midi_cc_mapping(main);
-    }
-
-    /// Forwards the controllers the realtime path captured while learn was armed
-    /// to the plugin's `IMidiLearn`, on this (main) thread as the SDK requires.
-    fn flush_edits(&mut self, _main: MainThreadMarker) {
-        self.midi_learn.forward_pending();
+        // by the crate's own SDK-backed conversion; a plugin without the
+        // interface is not told.
+        self.apply_automation_state(main, mode);
     }
 
     /// Arms the plugin's `IMidiLearn`. While armed, the realtime path captures
     /// incoming controllers and the next
-    /// [`flush_edits`](Control::flush_edits) (or
+    /// [`flush_edits`](EditPasses::flush_edits) (or
     /// [`poll_plugin_notifications`](Vst3Loaded::poll_plugin_notifications))
     /// forwards them to `onLiveMIDIControllerInput`, so the plugin binds the
     /// controller to the parameter its own editor is learning and raises
@@ -538,72 +715,19 @@ impl Control for Vst3Loaded {
         Ok(())
     }
 
-    /// What the plugin has asked of the host since the last take, as the
-    /// core's requests, appended to `out`: every `restartComponent` flag that
-    /// has a request ([`RestartFlags::raise_into`](tutti_vst3_ffi::RestartFlags::raise_into) says which). A host that
-    /// drives a [`Lifecycle`](tutti_plugin_types::Lifecycle) feeds these to it.
-    ///
-    /// Wait-free and allocation-free up to `out`'s capacity, so it can run
-    /// between blocks of a realtime-priority thread. Queued edits, progress
-    /// and unit news stay for
-    /// [`poll_plugin_notifications`](Vst3Loaded::poll_plugin_notifications) or
-    /// [`discard_notifications`](Vst3Loaded::discard_notifications).
-    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
-        out.extend(tutti_plugin_types::taken(self.plugin.handler().requests()));
-    }
-
-    /// `OnActivation`: VST3 reads the mode only in `setupProcessing`
-    /// (`kOffline`), a call on an inactive plugin.
-    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-        RenderModeSupport::OnActivation
-    }
-
-    /// The edits the plugin's own editor made, in order, as [`ParamEdit`]s:
-    /// each `beginEdit`, `performEdit` (the normalized value it reported) and
-    /// `endEdit` it called on the host's `IComponentHandler`
-    /// (ivsteditcontroller.h, "UI-thread"). The same calls are how a plugin
-    /// with a separate component and controller tells the host a value
-    /// changed, so the host must hand them on to the processor; the activated
-    /// [`Vst3Controller`](crate::Vst3Controller) does, and a plugin that is not
-    /// active has no processor to hand them to.
-    ///
-    /// `beginEdit` and `endEdit` carry no value in VST3, and are reported
-    /// as the gesture's ends. Every other notification popped on the way (dirty
-    /// state, progress, unit news) is let go: a caller that wants them reads
-    /// [`poll_plugin_notifications`](Vst3Loaded::poll_plugin_notifications) and
-    /// not this. The processor's `outputParameterChanges` are not here: they
-    /// are not an editor's, and the [`Vst3Controller`](crate::Vst3Controller)
-    /// adds them on [`flush_edits`](Control::flush_edits).
-    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
-        use tutti_vst3_ffi::{ParameterEditEvent, PluginNotification};
-        while let Some(notification) = self.plugin.handler().pop_notification() {
-            match notification {
-                PluginNotification::Edit(ParameterEditEvent::PerformEdit { param_id, value }) => {
-                    out.push(ParamEdit::change(
-                        ParamId::new(param_id),
-                        Normalized::clamped(value),
-                    ));
-                }
-                PluginNotification::Edit(ParameterEditEvent::BeginEdit(id)) => {
-                    out.push(ParamEdit::Begin(ParamId::new(id)));
-                }
-                PluginNotification::Edit(ParameterEditEvent::EndEdit(id)) => {
-                    out.push(ParamEdit::End(ParamId::new(id)));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// The notifications the host's bounded queue refused because nobody
-    /// drained it, edits among them ([`NOTIFICATION_CAPACITY`](tutti_vst3_ffi::NOTIFICATION_CAPACITY)).
-    fn dropped_reported_edits(&self) -> u64 {
-        self.plugin.handler().dropped_notifications()
-    }
-
     /// VST3 has no host-side main-thread refusal: none is counted.
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
+    }
+
+    /// The plugin's calls into a host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.panicked_callbacks.get()
+    }
+
+    /// VST3's host carries no plugin log line: none is lost.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
     }
 }
 

@@ -26,7 +26,6 @@
 //!   `midiInAddBuffer` is not one of the calls a `MIDIINPROC` may make.
 
 use std::cell::UnsafeCell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -196,7 +195,8 @@ impl MidiIn {
     /// The handler is called from a thread winmm owns, one call at a time, and
     /// must return quickly and call no winmm function. Buffers are handed back
     /// to winmm by a future on a dedicated thread of `executor`, never by the
-    /// callback.
+    /// callback. A panic out of the handler aborts the process at the callback's
+    /// `extern` boundary, so the handler contains its own panics.
     ///
     /// The worker blocks on a wait it cannot interrupt but by its wake, so it
     /// cannot see its executor shut down: an input still open when the last clone
@@ -438,8 +438,8 @@ fn requeue(shared: &Slot<Shared>, mut wait: TimerWaiter) {
     }
 }
 
-/// Hands a buffer back to the worker when dropped, so a handler that panics
-/// does not lose it.
+/// Hands a buffer back to the worker when dropped, whichever way `dispatch`
+/// leaves.
 struct Requeue<'a> {
     shared: &'a Slot<Shared>,
     buffer: &'a Buffer,
@@ -475,14 +475,7 @@ extern "system" fn callback(
     if shared.closing() {
         return;
     }
-    // A panic must not unwind into winmm; a panicking handler drops the event.
-    // The payload is forgotten: dropping it here would run arbitrary code on
-    // the driver's thread.
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
-        dispatch(shared, message, param1, param2);
-    })) {
-        std::mem::forget(payload);
-    }
+    dispatch(shared, message, param1, param2);
 }
 
 /// Hands the handler `event(at)`, `at` being the time since the input started

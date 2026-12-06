@@ -60,7 +60,7 @@
 //!     tutti_buffers::ChannelSet::default_for(tutti_buffers::ChannelLayout::STEREO),
 //!     editor.spec().main_output_id.next(),
 //! )?;
-//! editor.wire_outputs(vec![PortSource::Node(OutputPort::new(tone, 0)); 2])?;
+//! editor.wire_outputs(vec![Some(PortSource::Node(OutputPort::new(tone, 0))); 2])?;
 //! editor.commit()?;
 //!
 //! // The engine owns the executor and the transport's clock; the editor stays
@@ -123,6 +123,7 @@
     )
 )]
 
+mod audio_host;
 mod driver;
 mod driver_seam;
 mod edge;
@@ -138,10 +139,11 @@ mod supported;
 #[cfg(feature = "capture")]
 mod mic;
 
+pub use audio_host::AudioHost;
 pub use driver::TuttiDriver;
 pub use driver_seam::{CpalDriver, CpalStream, PREFERRED_QUANTUM};
 pub use error::{DeviceError, Result};
-pub use host::{AudioHost, DeviceHost, DeviceSelector, available_hosts};
+pub use host::{DeviceHost, DeviceSelector, available_hosts};
 pub use listing::DeviceListing;
 pub use output::{AudioEngine, OutputConfig, Resolved};
 pub use poller::{DevicePoller, PollInterval, PollIntervalTooShort};

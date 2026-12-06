@@ -45,7 +45,7 @@ use tutti_units::{Frame, Samples};
 use super::alive::Alive;
 use crate::compile::ids::AudioSlotId;
 use crate::exec::slots::AudioSlots;
-use tutti_buffers::Float;
+use tutti_buffers::{Float, Sample};
 
 /// How a tap is opened: its ring capacity and where its copy sits in time.
 /// Taken by [`Editor::open_tap`](crate::Editor::open_tap).
@@ -146,6 +146,11 @@ impl TapEnd {
         self.latch.is_raised()
     }
 }
+
+/// A push to a tap whose reader is gone: nothing takes what is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the tap's reader is gone")]
+pub struct ReaderGone;
 
 /// Whether a lane's reader is still held.
 fn is_open<F: Float>(lane: &RingWriter<F>) -> bool {
@@ -265,12 +270,25 @@ impl<F: Float> TapWriter<F> {
     /// there is nothing to write or count. Audio thread: allocates nothing,
     /// locks nothing.
     ///
+    /// The block is in any [`Sample`] format; each value is converted to the
+    /// tap's float as [`Sample::convert_to`] says.
+    ///
     /// The block's frame is the count of frames offered before it: a writer
     /// that is not an op of a plan numbers its frames from zero.
+    ///
+    /// # Errors
+    ///
+    /// [`ReaderGone`] when the tap's reader was dropped or its node left the
+    /// graph: nothing was written or counted, and nothing will be.
     #[inline]
-    pub fn push_interleaved(&mut self, block: Interleaved<'_, F>) {
-        if self.lanes.is_empty() || !self.lanes.first().is_some_and(is_open) {
-            return;
+    pub fn push_interleaved<S: Sample>(
+        &mut self,
+        block: Interleaved<'_, S>,
+    ) -> Result<(), ReaderGone> {
+        match self.lanes.first() {
+            None => return Ok(()),
+            Some(lane) if !is_open(lane) => return Err(ReaderGone),
+            Some(_) => {}
         }
         let frames = block.frames().get();
         let start = self.next;
@@ -284,7 +302,12 @@ impl<F: Float> TapWriter<F> {
             self.note(start, take);
         }
         for (channel, lane) in self.lanes.iter_mut().enumerate() {
-            let pushed = lane.push_iter(block.iter().take(take).map(|frame| frame[channel]));
+            let pushed = lane.push_iter(
+                block
+                    .iter()
+                    .take(take)
+                    .map(|frame| frame[channel].convert_to::<F>()),
+            );
             // A reader dropped since the check above refuses its pushes.
             debug_assert!(
                 pushed == take || lane.is_disconnected(),
@@ -295,6 +318,7 @@ impl<F: Float> TapWriter<F> {
         if take > 0 {
             self.ring();
         }
+        Ok(())
     }
 
     /// Rings the reader's bell, if it has one.
@@ -392,8 +416,6 @@ pub(crate) fn tap_op<F: Float, A: AudioSlots<F>>(
 /// It must not be dropped on the audio thread (debug builds panic there).
 pub struct TapReader<F: Float = f32> {
     _control: ControlDrop<Self>,
-    /// The tap's id in a topology; `None` for a reader outside any.
-    id: Option<TapId>,
     lanes: Vec<RingReader<F>>,
     lost: Counter<Samples>,
     /// What `lost` read at the last [`take_lost`](Self::take_lost).
@@ -412,21 +434,20 @@ pub struct TapReader<F: Float = f32> {
 impl<F: Float> std::fmt::Debug for TapReader<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TapReader")
-            .field("id", &self.id)
             .field("width", &self.lanes.len())
             .finish_non_exhaustive()
     }
 }
 
 impl<F: Float> TapReader<F> {
-    /// A reader outside any topology and the writer that fills it: `width`
-    /// lanes, each holding `capacity` frames (at least one). A plan's tap gets
-    /// its reader from the editor, which names it; a writer that is not an op
-    /// of a plan (the engine's, after the fader; an inlet's producer) takes
-    /// one here, and its reader has no [`id`](Self::id).
+    /// A reader and the writer that fills it: `width` lanes, each holding
+    /// `capacity` frames (at least one). The writer is not an op of a plan: the
+    /// engine's heard tap and an inlet's producer take one here. A plan's tap
+    /// comes from [`Editor::open_tap`](crate::Editor::open_tap) as a
+    /// [`PlanTap`].
     #[must_use]
     pub fn pair(width: usize, capacity: Samples) -> (Self, TapWriter<F>) {
-        Self::build(None, width, capacity, None)
+        Self::build(width, capacity, None)
     }
 
     /// As [`pair`](Self::pair), with the writer ringing `bell` and the reader
@@ -441,21 +462,10 @@ impl<F: Float> TapReader<F> {
         capacity: Samples,
         bell: (Bell, Listener),
     ) -> (Self, TapWriter<F>) {
-        Self::build(None, width, capacity, Some(bell))
+        Self::build(width, capacity, Some(bell))
     }
 
-    /// The reader of the tap `id` names, and its writer.
-    pub(crate) fn named(
-        id: TapId,
-        width: usize,
-        capacity: Samples,
-        bell: Option<(Bell, Listener)>,
-    ) -> (Self, TapWriter<F>) {
-        Self::build(Some(id), width, capacity, bell)
-    }
-
-    fn build(
-        id: Option<TapId>,
+    pub(crate) fn build(
         width: usize,
         capacity: Samples,
         bell: Option<(Bell, Listener)>,
@@ -473,7 +483,6 @@ impl<F: Float> TapReader<F> {
             .unzip();
         let reader = Self {
             _control: ControlDrop::new(),
-            id,
             lanes: cons,
             lost: lost_reader,
             lost_seen: Cell::new(Samples::ZERO),
@@ -542,13 +551,6 @@ impl<F: Float> TapReader<F> {
     #[must_use]
     pub fn writer_gone(&self) -> bool {
         self.cursor.runs.is_disconnected()
-    }
-
-    /// The tap's id, the one [`Editor::close_tap`](crate::Editor::close_tap)
-    /// takes; `None` for a reader [`pair`](Self::pair) made outside any topology.
-    #[must_use]
-    pub fn id(&self) -> Option<TapId> {
-        self.id
     }
 
     /// How many lanes (channels) this tap carries.
@@ -669,6 +671,39 @@ impl<F: Float> TapReader<F> {
     }
 }
 
+/// The reader of a tap in a plan, with the id the plan names it by.
+///
+/// The editor returns one from [`Editor::open_tap`](crate::Editor::open_tap)
+/// and its heard-tap doors; a [`TapReader::pair`] reader has no id. The id is
+/// the [`TapId`] key of [`Topology::taps`](crate::Topology::taps), not a
+/// compile-table id. [`into_reader`](Self::into_reader) is the one door to
+/// the reader.
+#[derive(Debug)]
+pub struct PlanTap<F: Float = f32> {
+    id: TapId,
+    reader: TapReader<F>,
+}
+
+impl<F: Float> PlanTap<F> {
+    pub(crate) fn new(id: TapId, reader: TapReader<F>) -> Self {
+        Self { id, reader }
+    }
+
+    /// The tap's id, the one [`Editor::close_tap`](crate::Editor::close_tap)
+    /// takes.
+    #[must_use]
+    pub fn id(&self) -> TapId {
+        self.id
+    }
+
+    /// The reader, with the id dropped: what a consumer that names no id
+    /// drains or hands on as a `Source`.
+    #[must_use]
+    pub fn into_reader(self) -> TapReader<F> {
+        self.reader
+    }
+}
+
 /// A tap's reader is a [`Source`], so a recording pump (`tutti-session`'s
 /// `PumpLoop`) takes it as it is: record what the graph is producing.
 ///
@@ -739,7 +774,9 @@ mod tests {
         use tutti_buffers::{Pull, Source};
         let mut out = [0.0f32; 4];
         let (mut reader, mut writer) = TapReader::<f32>::pair(1, Samples::new(8));
-        writer.push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
+            .expect("the reader is held");
         writer.close();
         assert!(reader.source_gone());
         let layout = reader.layout();
@@ -770,10 +807,11 @@ mod tests {
         let executor = tutti_platform::Executor::new();
 
         let bells = tutti_rt::Bells::new(&executor).expect("the bells' tick task");
-        let bell = bells.bell();
         let (mut reader, mut writer) =
-            TapReader::<f32>::named(TapId::of(2), 1, Samples::new(8), Some(bell));
-        writer.push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap());
+            TapReader::<f32>::pair_notified(1, Samples::new(8), bells.bell());
+        writer
+            .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
+            .expect("the reader is held");
         let mut cx = Context::from_waker(Waker::noop());
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
@@ -811,8 +849,7 @@ mod tests {
 
         let bells = tutti_rt::Bells::new(&executor).expect("the bells' tick task");
         let bell = bells.bell();
-        let (mut reader, mut writer) =
-            TapReader::<f32>::named(TapId::of(1), 1, Samples::new(4), Some(bell));
+        let (mut reader, mut writer) = TapReader::<f32>::pair_notified(1, Samples::new(4), bell);
         let mut cx = Context::from_waker(Waker::noop());
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
@@ -820,7 +857,9 @@ mod tests {
             "nothing written"
         );
 
-        writer.push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
+            .expect("the reader is held");
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
             Poll::Ready(()),
@@ -829,12 +868,16 @@ mod tests {
 
         // The ring holds four frames: a block of eight finds room for none of it once
         // it is full.
-        writer.push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap())
+            .expect("the reader is held");
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
             Poll::Ready(())
         );
-        writer.push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap())
+            .expect("the reader is held");
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
             Poll::Pending,
@@ -895,7 +938,9 @@ mod tests {
     fn a_stereo_pop_interleaves_in_lane_order_and_stops_at_the_view() {
         let (mut reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0];
-        writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+            .expect("the reader is held");
         let mut out = [9.0f32; 6];
         let view = InterleavedMut::new(&mut out, reader.layout()).unwrap();
         assert_eq!(reader.pop_into(view).unwrap(), Samples::new(3));
@@ -914,7 +959,9 @@ mod tests {
     fn a_pop_into_another_width_is_refused_and_consumes_nothing() {
         let (mut reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, -1.0, 2.0, -2.0, 3.0, -3.0];
-        writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+            .expect("the reader is held");
         let three = ChannelLayout::from(3u16);
         let mut wide = [9.0f32; 9];
         let view = InterleavedMut::new(&mut wide, three).unwrap();
@@ -937,7 +984,9 @@ mod tests {
     fn a_pop_into_planes_of_another_width_is_refused_and_consumes_nothing() {
         let (mut reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, -1.0, 2.0, -2.0, 3.0, -3.0];
-        writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+            .expect("the reader is held");
         let mut one = [vec![9.0f32; 3]];
         assert_eq!(
             reader.pop_planes(PlanesMut::from_vecs(&mut one).unwrap()),
@@ -960,7 +1009,9 @@ mod tests {
         let (reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         let mono_wide = Interleaved::new(&block, ChannelLayout::from(3u16)).unwrap();
-        writer.push_interleaved(mono_wide);
+        writer
+            .push_interleaved(mono_wide)
+            .expect("the reader is held");
         assert_eq!(reader.available(), Samples::new(0));
         assert_eq!(reader.take_lost(), Samples::new(2));
     }

@@ -27,28 +27,29 @@ mod payload_pool;
 mod thread;
 
 use crate::ControlStream;
+use crate::Refusals;
 use crate::ServerWatch;
 use crate::SlabHandle;
 use crate::SlabLayout;
-use crate::transport::control::Announced;
+use crate::transport::control::{Announced, Announces, Detached};
 use crate::{
-    Answered, ArmPluginMidiLearn, CloseEditor, GetCurrentPreset, GetParameter, GetParameterList,
-    GetParameterNormalized, GetParameterPlain, GetParameterText, GetParameterValueFromText,
-    GetPresetList, GetWiring, LoadPreset, LoadState, OpenEditor, PresetLoaded, SaveState,
-    SetAppMidiMap, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo,
-    SetupSharedMemory, StateLoaded, Unanswered,
+    Alone, Answered, ArmPluginMidiLearn, CloseEditor, CurrentPreset, GetCurrentPreset,
+    GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
+    GetParameterValueFromText, HostEdit, LoadPreset, LoadState, OpenEditor, PresetLoaded,
+    SaveState, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo, SetupSharedMemory,
+    StateLoaded, StateReady, Unanswered,
 };
 use dpi::Size;
 use tutti_platform::Executor;
-use tutti_plugin_types::Answer;
+use tutti_plugin_types::{Answer, ParamAskError};
 use tutti_plugin_types::{
-    BlockStatus, ContentScale, Delivered, EditWriter, EditorError, IpcResult, ParamWriteError,
-    PluginFailure, PresetError, StateError, StateUse, edit_slots,
+    BlockStatus, ContentScale, EditWriter, EditorError, IpcResult, ParamWriteError, PluginFailure,
+    PresetError, StateError, StateUse, edit_slots,
 };
 use tutti_plugin_types::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
-    NoteExpressionTextChanges, ParameterChanges, ParameterInfo, PluginPreset, PresetId,
-    ScaleChanges, TransportChanges, TransportInfo,
+    Changes, ChordValue, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParameterChanges, ParameterInfo, PresetId, ScaleValue,
+    TransportChanges, TransportInfo,
 };
 use tutti_plugin_types::{RateRefusal, RateRefusalCause};
 use tutti_units::Normalized;
@@ -60,13 +61,13 @@ use tutti_units::SampleRate;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct HarmonyInputs {
     /// Chord changes in the block.
-    pub chords: ChordChanges,
+    pub chords: Changes<ChordValue>,
     /// Scale changes in the block.
-    pub scales: ScaleChanges,
+    pub scales: Changes<ScaleValue>,
     /// Text note expressions in the block.
-    pub expr_texts: NoteExpressionTextChanges,
+    pub expr_texts: Changes<NoteExpressionTextValue>,
     /// Integer note expressions in the block.
-    pub expr_ints: NoteExpressionIntChanges,
+    pub expr_ints: Changes<NoteExpressionIntValue>,
 }
 
 /// What `AudioBridge::submit` did with a block.
@@ -99,20 +100,21 @@ impl Submitted {
 use ask::Ask;
 #[cfg(test)]
 pub(crate) use channels::COMMAND_QUEUE_SIZE;
-use channels::Channels;
 pub use channels::Replies;
 pub(crate) use channels::response_ring;
 pub(crate) use channels::{BATCH_OUTCOMES, BatchOutcome};
+use channels::{Channels, SaveHold};
 use lifecycle::Lifecycle;
 use messages::{
-    AudioCommand, AudioResponse, Call, ControlCommand, Deadline, Lost, Object, Outcome, Setting,
+    Allowance, Asked, AudioCommand, AudioResponse, Call, ControlCommand, Lost, Outcome, Received,
+    Setting,
 };
 pub use payload_pool::{PARAM_BUFFERS, PayloadPool};
 use std::sync::Arc;
 use std::time::Duration;
 use tutti_plugin_ipc_ffi::Blob;
 use tutti_plugin_types::Timeouts;
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PushError};
 
 pub use messages::IpcEvent;
 pub use thread::IpcThread;
@@ -147,9 +149,30 @@ pub struct AudioBridge {
     /// The count of audio responses the response ring lost to being full.
     responses_lost: tutti_rt::Counter<u64>,
     /// The writer of the host's parameter slots, built from the plugin's
-    /// declared parameters by the first write; its reader is the audio lane's
+    /// declared parameters at the launch and again after each change of its
+    /// list; its reader is the audio lane's
     /// ([`Channels::install_host_edits`]). Control side.
     host_edits: Arc<Mutex<Option<HostEdits>>>,
+    /// Where the re-read of the parameter list stands after the plugin said it
+    /// changed: at most one is asked at a time.
+    refresh: Arc<Mutex<Refresh>>,
+    /// The host's gesture steps toward the plugin, not yet on the control
+    /// queue: an `End` is kept until the queue takes it, never dropped, and the
+    /// order is the order posted.
+    gesture_outbox: Arc<tutti_plugin_types::HostEdits>,
+}
+
+/// Where the re-read of the plugin's parameter list stands.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Refresh {
+    /// None is asked.
+    #[default]
+    Idle,
+    /// One is asked and not answered.
+    Asked,
+    /// One is asked, and the plugin said its list changed again since: the
+    /// answer may be of the old list, so another is asked after it.
+    Stale,
 }
 
 /// The host's parameter slots, as the control side writes them.
@@ -158,6 +181,9 @@ struct HostEdits {
     /// A write was made since the last flush was asked for: a flush with none
     /// asks the audio lane for nothing.
     written: bool,
+    /// The newest block sequence pushed when the latest write was made
+    /// ([`Channels::pushed`]): a block pushed after it takes every write.
+    written_after: u64,
 }
 
 impl std::fmt::Debug for AudioBridge {
@@ -182,6 +208,9 @@ impl Replies {
     /// forever. Lock-free; `midi_out` is inline and capped (a full one drops
     /// the rest).
     ///
+    /// The plugin's log lines of every drained reply are appended to `lines`,
+    /// and those it has no room for are added to `lines_dropped`.
+    ///
     /// `status` is set to what the plugin said of itself at the end of block
     /// `seq` when its reply was among them, and left as it was otherwise: an
     /// earlier block's status is about an earlier block, and is dropped.
@@ -190,6 +219,9 @@ impl Replies {
         seq: u64,
         midi_out: &mut MidiEventVec,
         status: &mut BlockStatus,
+        refusals: &mut Option<Refusals>,
+        lines: &mut tutti_plugin_types::LineVec,
+        lines_dropped: &mut u64,
     ) -> bool {
         let mut answered = false;
         while let Some(resp) = self.pop() {
@@ -198,8 +230,20 @@ impl Replies {
                     seq: s,
                     midi_out: events,
                     status: said,
+                    refusals: refused,
+                    lines: said_lines,
                 } => {
                     answered |= s == seq;
+                    // Every drained reply's refusals happened, whichever
+                    // chunk it answers.
+                    refusals.get_or_insert_default().add(&refused);
+                    // Every drained reply's lines happened too: the ones past
+                    // the block's room are counted, not dropped quietly.
+                    for line in said_lines {
+                        if lines.try_push(line).is_err() {
+                            *lines_dropped += 1;
+                        }
+                    }
                     if s == seq {
                         *status = said;
                     }
@@ -269,6 +313,8 @@ impl AudioBridge {
             listener,
             responses_lost,
             host_edits: Arc::default(),
+            refresh: Arc::default(),
+            gesture_outbox: std::sync::Arc::new(tutti_plugin_types::HostEdits::new()),
         };
         Ok((bridge, thread, replies))
     }
@@ -313,27 +359,6 @@ impl AudioBridge {
     /// Whether the server died or the bridge lost it. Latched.
     pub fn is_crashed(&self) -> bool {
         self.lifecycle.is_crashed()
-    }
-
-    /// Waits, for at most `within`, until the bridge has handed the listener
-    /// everything the server has sent so far (news the control lane's thread saw is read and
-    /// delivered, and no byte is left unread on the connection). It sleeps on
-    /// the bridge's progress, which each turn of the bridge thread and the
-    /// server's end notify: call it from the control thread only. `false` when
-    /// it did not settle in time (a bridge held inside its listener never does)
-    /// or the bridge is dead. When nothing is pending this is an atomic load
-    /// and a `poll` without a wait.
-    pub(crate) fn news_settled(&self, within: std::time::Duration) -> bool {
-        let deadline = crate::Wake::deadline_in(within);
-        self.channels.progress().wait_until(deadline, || {
-            // The bytes first, then the flag: the bridge thread sets the flag
-            // before it takes bytes off the connection, so bytes gone from the
-            // connection mean the flag is already set. The other order can read
-            // the flag unset, then see the bytes gone.
-            self.lifecycle.is_crashed()
-                || !(self.channels.bytes_waiting() || self.channels.news_pending())
-        });
-        !self.lifecycle.is_crashed()
     }
 
     /// The gate a thread waiting on this bridge sleeps on: it is notified when
@@ -456,19 +481,20 @@ impl AudioBridge {
     /// Stores a parameter write for the plugin, to ride the next block the audio
     /// lane sends as a change on its first frame. Never dropped for lack of
     /// room: a write replaces the value of the same parameter no block has
-    /// taken, so the latest wins. **A control-side call**: it takes a lock, and
-    /// the first write asks the plugin for its parameters, once.
+    /// taken, so the latest wins. **A control-side call**: it takes a lock and
+    /// asks the plugin for nothing.
     ///
-    /// A crashed plugin, or one that does not answer the parameter list, stores
-    /// nothing and is refused by name.
+    /// A crashed plugin stores nothing and is refused by name.
     ///
     /// # Errors
     ///
     /// [`ParamWriteError::Undeclared`] when the parameters the table holds do
     /// not include `id`. The table follows the plugin's own word that its list
-    /// changed ([`invalidate_host_edits`](Self::invalidate_host_edits)), never a
+    /// changed ([`refresh_host_edits`](Self::refresh_host_edits)), never a
     /// write. [`ParamWriteError::Lost`] for a crashed plugin and
-    /// [`ParamWriteError::Unanswered`] for one that gave no list.
+    /// [`ParamWriteError::Unanswered`] while the table is being read again
+    /// after such a change: the write is not made, and the caller sends it
+    /// again.
     pub(crate) fn write_parameter(
         &self,
         id: ParamId,
@@ -478,29 +504,50 @@ impl AudioBridge {
             return Err(ParamWriteError::Lost(id));
         }
         if let Some(table) = self.host_edits.lock().as_mut() {
-            table.written = true;
+            self.note_written(table);
             return Ok(table.writer.write(id, value)?);
         }
-        // No table: the plugin's list is asked, once, outside the lock (a round
-        // trip), and the table is built from it.
-        let Some(infos) = self.parameters() else {
-            return Err(ParamWriteError::Unanswered(id));
-        };
-        self.declare_host_edits(infos.iter().map(ParameterInfo::id));
-        match self.host_edits.lock().as_mut() {
-            Some(table) => {
-                table.written = true;
-                Ok(table.writer.write(id, value)?)
-            }
-            None => Err(ParamWriteError::Unanswered(id)),
+        // The gap: the list is being read again. A read that failed left no
+        // table and nothing asked, so this write asks. The `host_edits` guard
+        // above is gone by here: asking takes `refresh`, which is taken before
+        // `host_edits` (`parameters_listed`), never after it.
+        self.ask_parameter_list();
+        Err(ParamWriteError::Unanswered(id))
+    }
+
+    /// A write is being made: a flush has something to send, and the block
+    /// sequence it was made after is stamped.
+    fn note_written(&self, table: &mut HostEdits) {
+        table.written = true;
+        table.written_after = self.channels.pushed();
+    }
+
+    /// Asks for one flush of the host's writes when no block will carry them:
+    /// writes wait in the slots and no block has been pushed since the latest
+    /// one. A block pushed after a write takes it, so while blocks run the
+    /// writes keep riding them and nothing is asked. Coalesced: while a flush is
+    /// queued, a further write rides it. **Main-thread tick** (the Control's
+    /// `flush_edits`), so a write reaches the plugin and the server's
+    /// controller with the device stopped, the node muted or the Processor
+    /// recalled.
+    ///
+    /// The flush is `ApplyParameters` on the lane, serialized with `process` on
+    /// the server's render thread; a CLAP plugin's `params.flush` is called only
+    /// while it is not processing, which that serialization holds.
+    pub(crate) fn flush_idle_writes(&self) {
+        let idle =
+            self.host_edits.lock().as_ref().is_some_and(|table| {
+                table.written && table.written_after == self.channels.pushed()
+            });
+        if idle && self.channels.claim_idle_flush() && self.request_flush().is_none() {
+            self.channels.release_idle_flush();
         }
     }
 
     /// Builds the table of the host's slots from the parameters the plugin
-    /// declares (`ids`) when there is none: the list a write's policy check
-    /// asked for is the table's, so a write does not ask twice. A table that
-    /// stands is kept, with what its slots hold: it changes only when the plugin
-    /// says its list did ([`invalidate_host_edits`](Self::invalidate_host_edits)).
+    /// declares (`ids`) when there is none. A table that stands is kept, with
+    /// what its slots hold: it changes only when the plugin says its list did
+    /// ([`refresh_host_edits`](Self::refresh_host_edits)).
     pub(crate) fn declare_host_edits(&self, ids: impl IntoIterator<Item = ParamId>) {
         let mut slot = self.host_edits.lock();
         if slot.is_none() {
@@ -509,15 +556,99 @@ impl AudioBridge {
             *slot = Some(HostEdits {
                 writer,
                 written: false,
+                written_after: 0,
             });
         }
     }
 
-    /// The plugin said its parameter list changed (or it died): the table is
-    /// built again from the list at the next write. What the old slots held and
-    /// no block took is dropped, and the host's mirror restores it.
+    /// The plugin is dead: it has no list, so the table goes and nothing asks
+    /// for a new one. What the old slots held and no block took is dropped, and
+    /// the host's mirror restores it.
     pub(crate) fn invalidate_host_edits(&self) {
         *self.host_edits.lock() = None;
+    }
+
+    /// The plugin said its parameter list changed: the table goes, writes are
+    /// [`Unanswered`](ParamWriteError::Unanswered) until the list is read again,
+    /// and one request for it is queued, which builds the table at its answer.
+    /// What the old slots held and no block took is dropped, and the host's
+    /// mirror restores it.
+    ///
+    /// One request is asked at a time: a change said while one is out makes it
+    /// stale, and another follows its answer.
+    pub(crate) fn refresh_host_edits(&self) {
+        // Claimed before the table goes, so a write in between sees a refresh
+        // out and asks for none.
+        let claimed = self.claim_refresh(true);
+        self.invalidate_host_edits();
+        if claimed {
+            self.send_parameter_list();
+        }
+    }
+
+    /// Asks for the parameter list that builds the table, unless a request is
+    /// out.
+    fn ask_parameter_list(&self) {
+        if self.claim_refresh(false) {
+            self.send_parameter_list();
+        }
+    }
+
+    /// Takes the right to ask for the list: `false` when a request is out.
+    /// `changed` says the plugin's list changed since: a request out is then
+    /// marked stale, since the table is not built from an answer older than the
+    /// change.
+    fn claim_refresh(&self, changed: bool) -> bool {
+        let mut refresh = self.refresh.lock();
+        match *refresh {
+            Refresh::Idle => {
+                *refresh = Refresh::Asked;
+                true
+            }
+            Refresh::Asked | Refresh::Stale => {
+                if changed {
+                    *refresh = Refresh::Stale;
+                }
+                false
+            }
+        }
+    }
+
+    /// Queues the request [`claim_refresh`](Self::claim_refresh) gave the right
+    /// to. The answer is not awaited: the lane's thread builds the table.
+    fn send_parameter_list(&self) {
+        let bridge = self.clone();
+        drop(
+            self.call_answer(GetParameterList, Allowance::Query, None, move |listed| {
+                bridge.parameters_listed(listed.ok().map(|list| list.parameters));
+                None::<()>
+            }),
+        );
+    }
+
+    /// The lane's thread has the answer to the request of
+    /// [`send_parameter_list`](Self::send_parameter_list): `Some` builds the
+    /// table, unless the list changed since it was asked, which asks again;
+    /// `None` (no answer) leaves the writes unanswered until the next one asks.
+    ///
+    /// The refresh state is held from the decision to the install, so a change
+    /// heard in between waits for the install and then drops the table and asks
+    /// for the new list. **Lock order: `refresh`, then `host_edits`**; nothing
+    /// takes them the other way round.
+    fn parameters_listed(&self, listed: Option<Vec<ParameterInfo>>) {
+        let mut refresh = self.refresh.lock();
+        match listed {
+            Some(_) if *refresh == Refresh::Stale => {
+                *refresh = Refresh::Asked;
+                drop(refresh);
+                self.send_parameter_list();
+            }
+            Some(parameters) => {
+                self.declare_host_edits(parameters.iter().map(ParameterInfo::id));
+                *refresh = Refresh::Idle;
+            }
+            None => *refresh = Refresh::Idle,
+        }
     }
 
     /// Makes every write made so far stale: a state or preset load replaced the
@@ -582,24 +713,40 @@ impl AudioBridge {
     /// Queue an automation-state push, saying **why** if it did not go.
     ///
     /// The one member of this family whose answer a caller reads and turns into
-    /// a user-visible message (`AnyThread::set_automation_mode`). The
-    /// other nine are `let _ =`'d or forwarded, so they keep the bool: an enum
-    /// nobody matches on is ceremony, and this family is RT-adjacent.
-    ///
-    /// The two causes want opposite responses — a dead plugin will answer the
-    /// same forever, a full queue may take the very next call — and a `bool`
-    /// merged them into one "not delivered" that a caller could only report,
-    /// never act on.
+    /// a user-visible message (`IpcController::set_automation_mode`). The two causes
+    /// want opposite responses: a gone plugin will answer the same forever, a
+    /// full queue may take the very next call.
     pub(crate) fn set_automation_state_rt(
         &self,
         mode: tutti_plugin_types::AutomationMode,
-    ) -> Delivered {
+    ) -> Result<(), PushError> {
         self.tell(SetAutomationState { mode })
+    }
+
+    /// Posts one step of a host gesture and sends what the control queue takes.
+    /// A step the full queue refuses stays queued in order, for
+    /// [`flush_host_edits`](Self::flush_host_edits): a begin and an end are
+    /// never dropped.
+    pub(crate) fn host_edit(&self, edit: tutti_plugin_types::ParamEdit) {
+        self.gesture_outbox.post(edit);
+        self.flush_host_edits();
+    }
+
+    /// Sends the gesture steps the control queue refused before.
+    pub(crate) fn flush_host_edits(&self) {
+        self.gesture_outbox.drain_while(|edit| {
+            self.channels
+                .push_control_back(ControlCommand::tell(HostEdit { edit }))
+                .is_ok()
+        });
     }
 
     /// Queues what the host says of the plugin's track, saying **why** if it
     /// did not go. Main thread: the value is cloned here, off the audio thread.
-    pub(crate) fn set_track_info(&self, info: &tutti_plugin_types::TrackInfo) -> Delivered {
+    pub(crate) fn set_track_info(
+        &self,
+        info: &tutti_plugin_types::TrackInfo,
+    ) -> Result<(), PushError> {
         self.tell(SetTrackInfo { info: info.clone() })
     }
 
@@ -610,7 +757,7 @@ impl AudioBridge {
     /// `true` means it is requested, not that the plugin has taken it: the audio
     /// lane holds the blocks submitted after it until the plugin has answered or
     /// its deadline passes. A change the bridge then gave up on is counted
-    /// ([`unapplied_settings`](Self::unapplied_settings)) and logged.
+    /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)) and logged.
     pub(crate) fn set_sample_rate(&self, rate: SampleRate) -> bool {
         // Publish before requesting, so both the staleness bound and
         // the bridge thread's reply timeout track the new period from here on.
@@ -636,7 +783,7 @@ impl AudioBridge {
         rate: SampleRate,
     ) -> std::result::Result<(), tutti_plugin_types::RateRefusal> {
         self.channels.set_sample_rate(rate);
-        let cause = match self.call(SetSampleRate { rate }, Deadline::Rate, Object::None) {
+        let cause = match self.call(SetSampleRate { rate }, Allowance::Rate) {
             Ok(set) => set.refusal,
             Err(Lost::NoAnswer { after }) => Some(RateRefusalCause::NoAnswer { after }),
             Err(lost) => Some(RateRefusalCause::Deactivated {
@@ -656,7 +803,7 @@ impl AudioBridge {
     /// audio lane holds the blocks submitted after it until the server has
     /// answered a request sent after it, or its deadline passes. A change the
     /// bridge then gave up on is counted
-    /// ([`unapplied_settings`](Self::unapplied_settings)) and logged.
+    /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)) and logged.
     ///
     /// Not for the audio thread (a lock): a bounce sets this once from the
     /// control thread before it starts pulling. The blocks submitted before it
@@ -670,11 +817,11 @@ impl AudioBridge {
         true
     }
 
-    /// How many render-mode and rate changes the bridge gave up on, ever: the
-    /// plugin did not apply the change within the fence deadline. The change may
-    /// still land; the blocks after it were not held for it.
-    pub fn unapplied_settings(&self) -> u64 {
-        self.channels.unapplied_cell().get()
+    /// The cell counting the render-mode and rate changes the bridge gave up
+    /// on: the plugin did not apply the change within the fence deadline. The
+    /// change may still land; the blocks after it were not held for it.
+    pub(crate) fn unapplied_settings_cell(&self) -> tutti_rt::Tally<u64> {
+        self.channels.unapplied_cell()
     }
 
     /// Makes the bridge thread wait `wait` for each block's reply, in place of
@@ -786,49 +933,6 @@ impl AudioBridge {
 
     // --- Main-thread sync request+response ---
 
-    /// The plugin's state for `state_use`, read through the server. Blocks while
-    /// the server saves it and sends it: up to [`Timeouts::state_wait`] for a
-    /// request already owed, and again for the answer.
-    ///
-    /// Ordered one way against blocks: the request is sent after the blocks
-    /// submitted before it have been answered, so it sees what they did; blocks
-    /// submitted after it may be sent first.
-    ///
-    /// # Errors
-    ///
-    /// The plugin is dead, refused, or the transfer stalled.
-    pub fn save_state(&self, state_use: StateUse) -> std::result::Result<Vec<u8>, StateError> {
-        // The writes no block has applied are not in the bytes: the caller
-        // states them beside it ([`pending_edits`](Self::pending_edits)), read
-        // before the request.
-        // A refusal to answer is not an empty state: collapsing it to `vec![]`
-        // is what let an unsaved preset look like a plugin that had nothing to
-        // save.
-        self.call_with(
-            SaveState { state_use },
-            Deadline::State,
-            Object::State,
-            |outcome| outcome.map(|received| received.object),
-        )
-        .map_err(state_lost)
-    }
-
-    /// Restores a state saved for `state_use` in the plugin. Blocks while it
-    /// travels.
-    ///
-    /// # Errors
-    ///
-    /// The plugin is dead, refused it, or the transfer stalled.
-    pub(crate) fn load_state(
-        &self,
-        data: &[u8],
-        state_use: StateUse,
-    ) -> std::result::Result<(), StateError> {
-        let (msg, object) = Object::announced(self.state_message(data, state_use)?);
-        // A refusal to answer is not an acceptance.
-        state_loaded(self.call(msg, Deadline::State, object))
-    }
-
     /// The object a state travels as: the one copy of it the host makes, on the
     /// calling thread, which the bridge sends as it is. Voids the writes made so
     /// far (they were made against the values the load replaces).
@@ -863,35 +967,33 @@ impl AudioBridge {
 
     /// Asks the server `msg` and waits for what `finish` makes of the lane's
     /// outcome, on the lane's thread. A request made while another owes a reply
-    /// **waits for it** up to `deadline`'s wait (the caller's own timeout), in
+    /// **waits for it** up to `allowance`'s wait (the caller's own timeout), in
     /// place of queueing a second request behind it on the lane or failing at
     /// once: [`Lost::Busy`] (counted) when the slot is still held then, or the
     /// queue is full. The slot is the request's until the lane's thread answers
     /// it or drops it.
     fn call_with<R: Send + 'static>(
         &self,
-        msg: impl Answered,
-        deadline: Deadline,
-        object: Object,
+        command: impl FnOnce(Call) -> ControlCommand,
+        allowance: Allowance,
         finish: impl FnOnce(Outcome) -> std::result::Result<R, Lost> + Send + 'static,
     ) -> std::result::Result<R, Lost> {
         if self.lifecycle.is_crashed() {
             return Err(Lost::Crashed);
         }
         let timeouts = self.lifecycle.timeouts();
-        let wait = deadline.wait(timeouts);
+        let wait = allowance.wait(timeouts);
         let Some((waiting, reply)) = self.channels.owing().ask(wait) else {
             self.channels.note_command_refused();
             return Err(Lost::Busy);
         };
         let call = Call {
             flush: None,
-            deadline,
-            object,
+            allowance,
             done: Box::new(move |outcome| reply.send(finish(outcome))),
         };
         // A refused push drops the command and its reply with it: the slot is free.
-        if !self.channels.push_control(ControlCommand::ask(msg, call)) {
+        if self.channels.push_control(command(call)).is_err() {
             return Err(Lost::Busy);
         }
         // The lane answers at the request's own deadline, so this outlasts it by
@@ -900,7 +1002,7 @@ impl AudioBridge {
             Ok(answer) => answer,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(Lost::Crashed),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(Lost::NoAnswer {
-                after: deadline.window(timeouts).0,
+                after: allowance.window(timeouts).0,
             }),
         }
     }
@@ -908,16 +1010,32 @@ impl AudioBridge {
     /// Asks the server the answered request `M`: its reply, or why there is none.
     /// As [`call_with`](Self::call_with), with the reply read as `M::Reply` and
     /// no other kind.
-    fn call<M: Answered + 'static>(
+    fn call<M: Alone + 'static>(
         &self,
         msg: M,
-        deadline: Deadline,
-        object: Object,
+        allowance: Allowance,
     ) -> std::result::Result<M::Reply, Lost>
     where
         M::Reply: Send + 'static,
     {
-        self.call_with(msg, deadline, object, typed::<M>)
+        self.call_with(|call| ControlCommand::ask(msg, call), allowance, typed::<M>)
+    }
+
+    /// [`call`](Self::call) for a request that announces an object, sent with it.
+    fn call_announcing<M: Announces + Answered + 'static>(
+        &self,
+        announced: Announced<M>,
+        allowance: Allowance,
+    ) -> std::result::Result<M::Reply, Lost>
+    where
+        M::Object: Into<Detached>,
+        M::Reply: Send + 'static,
+    {
+        self.call_with(
+            |call| ControlCommand::ask_announcing(announced, call),
+            allowance,
+            typed::<M>,
+        )
     }
 
     /// Queues `msg` and returns the [`Answer`] **the control lane's thread
@@ -929,23 +1047,33 @@ impl AudioBridge {
     /// `flush` (the audio lane's answer to the host's writes) before it sends.
     fn answer_with<T: Send + 'static>(
         &self,
-        msg: impl Answered,
-        deadline: Deadline,
+        command: impl FnOnce(Call) -> ControlCommand,
+        allowance: Allowance,
         flush: Option<Ask<bool>>,
-        object: Object,
         finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
-        let (answer, reply) = ask::awaited();
         if self.lifecycle.is_crashed() {
+            let (answer, reply) = ask::awaited();
             if let Some(value) = finish(Err(Lost::Crashed)) {
                 reply.send(value);
             }
             return answer;
         }
+        let (call, answer) = Self::answered_call(allowance, flush, finish);
+        self.queue(command(call));
+        answer
+    }
+
+    /// The [`Call`] whose `finish` fills the [`Answer`] returned beside it.
+    fn answered_call<T: Send + 'static>(
+        allowance: Allowance,
+        flush: Option<Ask<bool>>,
+        finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
+    ) -> (Call, Answer<T>) {
+        let (answer, reply) = ask::awaited();
         let call = Call {
             flush,
-            deadline,
-            object,
+            allowance,
             // `None` drops the reply unanswered, which cancels the answer.
             done: Box::new(move |outcome| {
                 if let Some(value) = finish(outcome) {
@@ -953,26 +1081,27 @@ impl AudioBridge {
                 }
             }),
         };
-        self.queue(ControlCommand::ask(msg, call));
-        answer
+        (call, answer)
     }
 
     /// [`answer_with`](Self::answer_with) for a reply read as `M::Reply`.
-    fn call_answer<M: Answered + 'static, T: Send + 'static>(
+    fn call_answer<M: Alone + 'static, T: Send + 'static>(
         &self,
         msg: M,
-        deadline: Deadline,
+        allowance: Allowance,
         flush: Option<Ask<bool>>,
-        object: Object,
         finish: impl FnOnce(std::result::Result<M::Reply, Lost>) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
-        self.answer_with(msg, deadline, flush, object, move |outcome| {
-            finish(typed::<M>(outcome))
-        })
+        self.answer_with(
+            |call| ControlCommand::ask(msg, call),
+            allowance,
+            flush,
+            move |outcome| finish(typed::<M>(outcome)),
+        )
     }
 
     /// Queues a request nothing answers, saying **why** if it did not go.
-    fn tell(&self, msg: impl Unanswered) -> Delivered {
+    fn tell(&self, msg: impl Unanswered) -> Result<(), PushError> {
         delivery(self.lifecycle.is_crashed(), || {
             self.channels.push_control(ControlCommand::tell(msg))
         })
@@ -995,15 +1124,15 @@ impl AudioBridge {
     ) -> std::result::Result<Option<Size>, EditorError> {
         // The server may take as long as a plugin takes to build its window; the
         // lane answers with its own refusal at `Timeouts::editor`.
-        self.call(OpenEditor { parent, scale }, Deadline::Editor, Object::None)
+        self.call(OpenEditor { parent, scale }, Allowance::Editor)
             .map_err(|lost| editor_lost(lost, self.lifecycle.is_crashed()))?
             .result
     }
 
-    /// Closes the server's editor. No answer: `false` when the command could
+    /// Closes the server's editor. No answer: an error when the command could
     /// not be queued.
-    pub(crate) fn close_editor_in_server(&self) -> bool {
-        matches!(self.tell(CloseEditor), Delivered::Yes)
+    pub(crate) fn close_editor_in_server(&self) -> Result<(), PushError> {
+        self.tell(CloseEditor)
     }
 
     /// Asks the server's editor to take `size`, and answers with the size it
@@ -1016,7 +1145,7 @@ impl AudioBridge {
         &self,
         size: Size,
     ) -> std::result::Result<Size, EditorError> {
-        self.call(SetEditorSize { size }, Deadline::Editor, Object::None)
+        self.call(SetEditorSize { size }, Allowance::Editor)
             .map_err(|lost| editor_lost(lost, self.lifecycle.is_crashed()))?
             .result
     }
@@ -1033,158 +1162,260 @@ impl AudioBridge {
         self.lifecycle.take_editor_closed()
     }
 
-    /// The plugin's parameters, or `None` when it cannot be asked. Waits up to a
-    /// query's wait for a request already owed, then up to it again for its own
-    /// answer.
-    pub fn parameters(&self) -> Option<Vec<ParameterInfo>> {
-        let list = self.call(GetParameterList, Deadline::Query, Object::None);
-        list.ok().map(|list| list.parameters)
-    }
-
-    /// The plugin's preset list, or `None` when the subprocess is gone.
-    ///
-    /// `None` and `Some(vec![])` are different answers: the first means the
-    /// question could not be asked, the second that the plugin listed nothing.
-    pub fn presets(&self) -> Option<Vec<PluginPreset>> {
-        let list = self.call(GetPresetList, Deadline::Query, Object::None);
-        list.ok().map(|list| list.presets)
-    }
-
-    /// Ask the plugin to load a preset. `false` when it refused, the format has
-    /// no load path, or the subprocess is gone — all three mean the preset did
-    /// not load, and a caller must leave its selection where it was.
-    pub(crate) fn load_preset(&self, id: PresetId) -> bool {
-        self.reset_host_edits();
-        preset_loaded(self.call(LoadPreset { id }, Deadline::Query, Object::None)).is_ok()
-    }
-
     // --- Requests answered into a future ---
 
-    /// [`save_state`](Self::save_state) as an [`Answer`]: queues the request and
-    /// returns, and **the control lane's thread fills the answer** when the
-    /// server's reply lands. That lane owns the deadline: with no reply within
-    /// [`Timeouts::state`] (renewed by the server's `Working`, up to the
-    /// ceiling) it sends [`StateError::Stalled`] into the answer, so no caller
-    /// waits and none polls. A lane that ends drops the request unanswered, which
-    /// cancels the answer. The request takes no slot (`ControlSlot`) and
-    /// queues behind one in flight.
-    pub fn save_state_answer(
+    /// The plugin's state for `state_use`, read through the server, with the
+    /// writes stated beside it. Queues the request and returns, and **the
+    /// control lane's thread fills the answer** when the server's reply lands.
+    /// That lane owns the deadline: with no reply within [`Timeouts::state`]
+    /// (renewed by the server's `Working`, up to the ceiling) it sends
+    /// [`StateError::Stalled`] into the answer, so no caller waits and none
+    /// polls. A lane that ends drops the request unanswered, which cancels the
+    /// answer. The request takes no slot (`ControlSlot`) and queues behind one
+    /// in flight; a save is preceded by a flush of the writes no block has
+    /// carried. A fork's flush begins after its hold, so the hold keeps later
+    /// writes back.
+    ///
+    /// The writes no block has applied are not in the bytes: they are stated
+    /// beside them, read before the request. A refusal to answer is not an
+    /// empty state.
+    ///
+    /// **A [`StateUse::Duplicate`] save (a fork's) holds the host's writes**:
+    /// the control lane and the audio lane are not ordered, so a write made after
+    /// this call could reach the plugin before the server saves. From this call
+    /// until the answer arrives or the request is lost, the audio lane sends no
+    /// write of the host's: they stay in their slots and owed, nothing waits and
+    /// none is dropped, and the first block or flush after the hold ends sends them.
+    /// Writes made before the call are stated pending beside the state, and are
+    /// held with the rest. Nothing is marked applied for a held write. Several
+    /// forks' saves overlapping hold until the last of them ends.
+    pub fn save_state(
         &self,
         state_use: StateUse,
     ) -> Answer<std::result::Result<tutti_plugin_types::PluginState, StateError>> {
-        // The lane sends the flush ahead of the save and does not wait for the
-        // writes to apply: what is pending is stated beside the bytes, read
-        // before the request.
-        let pending = self.pending_edits();
-        let flush = self.request_flush();
+        let (pending, hold, flush) = self.save_settled(state_use);
         self.answer_with(
-            SaveState { state_use },
-            Deadline::State,
+            |call| ControlCommand::ask_state(SaveState { state_use }, call),
+            Allowance::State,
             flush,
-            Object::State,
-            move |outcome| {
-                Some(
-                    outcome
-                        .map(|received| tutti_plugin_types::PluginState {
-                            bytes: received.object,
-                            pending,
-                        })
-                        .map_err(state_lost),
-                )
-            },
+            state_read(pending, hold),
         )
     }
 
-    /// `load_state` as an [`Answer`], filled and bounded as
-    /// [`save_state_answer`](Self::save_state_answer) is: [`StateError::Stalled`]
-    /// at [`Timeouts::state`]. The server may apply a state whose answer is no
-    /// longer awaited.
-    pub fn load_state_answer(
+    /// A fork's two asks of the live plugin as one command on the control lane:
+    /// its current preset (when `preset`) and its saved state
+    /// ([`save_state`](Self::save_state) as a [`StateUse::Duplicate`], holding
+    /// the host's writes), in this order. The lane runs them in a row, so nothing
+    /// another thread queued (a preset or state load, a gesture) is handled
+    /// between them: the preset is the one the state belongs to. Never waits.
+    pub fn duplicate_asks(&self, preset: bool) -> DuplicateAsks {
+        if !preset || self.lifecycle.is_crashed() {
+            return DuplicateAsks {
+                preset: preset.then(|| self.current_preset()),
+                state: self.save_state(StateUse::Duplicate),
+            };
+        }
+        let (pending, hold, flush) = self.save_settled(StateUse::Duplicate);
+        let (preset_call, preset) = Self::answered_call(Allowance::Query, None, |outcome| {
+            current_preset_read(typed::<GetCurrentPreset>(outcome))
+        });
+        let (state_call, state) =
+            Self::answered_call(Allowance::State, flush, state_read(pending, hold));
+        let asked = Asked::alone(GetCurrentPreset, preset_call).then(Asked::returning_state(
+            SaveState {
+                state_use: StateUse::Duplicate,
+            },
+            state_call,
+        ));
+        self.queue(ControlCommand::Ask(Box::new(asked)));
+        DuplicateAsks {
+            preset: Some(preset),
+            state,
+        }
+    }
+
+    /// What a state save reads before it is queued: the writes no block has
+    /// applied, the hold on later ones (a [`StateUse::Duplicate`] save's), and
+    /// the flush the lane sends ahead of it.
+    fn save_settled(
+        &self,
+        state_use: StateUse,
+    ) -> (
+        Vec<(ParamId, Normalized)>,
+        Option<SaveHold>,
+        Option<Ask<bool>>,
+    ) {
+        match state_use {
+            StateUse::Duplicate => {
+                let (pending, hold) = self.pending_and_hold();
+                (pending, Some(hold), self.request_flush())
+            }
+            StateUse::Project => {
+                let (pending, flush) = self.settled();
+                (pending, None, flush)
+            }
+        }
+    }
+
+    /// Restores a state saved for `state_use` in the plugin, filled and bounded
+    /// as [`save_state`](Self::save_state) is: [`StateError::Stalled`] at
+    /// [`Timeouts::state`]. The server may apply a state whose answer is no
+    /// longer awaited. A refusal to answer is not an acceptance.
+    pub fn load_state(
         &self,
         data: &[u8],
         state_use: StateUse,
     ) -> Answer<std::result::Result<(), StateError>> {
         match self.state_message(data, state_use) {
-            Ok(announced) => {
-                let (msg, object) = Object::announced(announced);
-                self.call_answer(msg, Deadline::State, None, object, |a| {
-                    Some(state_loaded(a))
-                })
-            }
+            Ok(announced) => self.answer_with(
+                |call| ControlCommand::ask_announcing(announced, call),
+                Allowance::State,
+                None,
+                |outcome| Some(state_loaded(typed::<LoadState>(outcome))),
+            ),
             Err(error) => Answer::ready(Err(error)),
         }
     }
 
-    /// `load_preset` as an [`Answer`], filled and bounded as
-    /// [`save_state_answer`](Self::save_state_answer) is:
-    /// [`PresetError::Stalled`] at [`Timeouts::param`].
-    pub fn load_preset_answer(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
+    /// Asks the plugin to load a preset: what its control answered, or why the
+    /// bridge has no answer ([`PresetError::Lost`], `Busy`, `Stalled`), filled
+    /// and bounded as [`save_state`](Self::save_state) is:
+    /// [`PresetError::Stalled`] at [`Timeouts::param`]. On an error a caller
+    /// must leave its selection where it was.
+    pub fn load_preset(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
         self.reset_host_edits();
-        self.call_answer(
-            LoadPreset { id },
-            Deadline::Query,
-            None,
-            Object::None,
-            |a| Some(preset_loaded(a)),
-        )
+        self.call_answer(LoadPreset { id }, Allowance::Query, None, |a| {
+            Some(preset_loaded(a))
+        })
     }
 
-    /// [`parameters`](Self::parameters) as an answer: queued, and **the control
-    /// lane's thread fills it** with the server's reply, or with `None` at the
-    /// query deadline ([`Timeouts::param`]). A lane that ends drops the request
-    /// unanswered, which cancels the answer, as does a full queue. The request
-    /// takes no slot and queues behind one in flight.
-    pub fn parameters_answer(&self) -> Answer<Option<Vec<ParameterInfo>>> {
-        self.call_answer(
-            GetParameterList,
-            Deadline::Query,
-            None,
-            Object::None,
-            |list| unless_refused(list).map(|list| list.ok().map(|list| list.parameters)),
-        )
+    /// The plugin's parameter list: queued, and **the control lane's thread
+    /// fills the answer** with the server's reply, or with the
+    /// [`ParamAskError`] that says why there is none, at the query deadline
+    /// ([`Timeouts::param`]). A lane that ends drops the request unanswered,
+    /// which cancels the answer. The request takes no slot and queues behind
+    /// one in flight.
+    pub fn parameters_answer(
+        &self,
+    ) -> Answer<std::result::Result<Vec<ParameterInfo>, ParamAskError>> {
+        self.ask_parameter(GetParameterList, None, |list| Some(list.parameters))
     }
 
-    /// [`parameter`](Self::parameter) as an answer, filled and bounded as
+    /// One parameter's value with the host's newest write the server has not
+    /// answered for beside it, filled and bounded as
     /// [`parameters_answer`](Self::parameters_answer) is. The lane applies the
     /// host's writes no block has carried before it asks.
     pub fn parameter_answer(
         &self,
         param_id: ParamId,
-    ) -> Answer<Option<tutti_plugin_types::PluginValue>> {
-        let pending = self
-            .pending_edits()
+    ) -> Answer<std::result::Result<tutti_plugin_types::PluginValue, ParamAskError>> {
+        let (pending, flush) = self.settled();
+        let pending = pending
             .into_iter()
             .find_map(|(id, value)| (id == param_id).then_some(value));
-        let flush = self.request_flush();
-        self.call_answer(
-            GetParameter { param_id },
-            Deadline::Query,
-            flush,
-            Object::None,
-            move |read| {
-                unless_refused(read).map(|read| {
-                    read.ok()
-                        .and_then(|read| read.value)
-                        .map(|plugin| tutti_plugin_types::PluginValue { plugin, pending })
-                })
-            },
-        )
+        self.ask_parameter(GetParameter { param_id }, flush, move |read| {
+            read.value
+                .map(|plugin| tutti_plugin_types::PluginValue { plugin, pending })
+        })
     }
 
-    /// [`parameter_normalized`](Self::parameter_normalized) as an answer, filled
-    /// and bounded as [`parameters_answer`](Self::parameters_answer) is.
+    /// The writes no block has applied, stated beside an answer, and the flush
+    /// the lane sends ahead of the request: **a read or a save made after a write
+    /// sees it**. The lane does not wait for the writes to apply; what is
+    /// pending is read before the request, so a write applied between the two is
+    /// in both rather than in neither.
+    fn settled(&self) -> (Vec<(ParamId, Normalized)>, Option<Ask<bool>>) {
+        (self.pending_edits(), self.request_flush())
+    }
+
+    /// The writes no block has applied, read and the hold on later ones begun at
+    /// one moment, under the lock every write is made under: a write is either in
+    /// the pending list or made after the hold began.
+    fn pending_and_hold(&self) -> (Vec<(ParamId, Normalized)>, SaveHold) {
+        let table = self.host_edits.lock();
+        let pending = table
+            .as_ref()
+            .map(|table| table.writer.pending())
+            .unwrap_or_default();
+        let (edits, channels) = (Arc::clone(&self.host_edits), self.channels.clone());
+        let hold = self.channels.hold_writes(move || {
+            // The writes the hold kept owed wait for a flush when no block
+            // follows: the idle tick asks one.
+            if let Some(table) = edits.lock().as_mut() {
+                table.written = true;
+                table.written_after = channels.pushed();
+            }
+        });
+        drop(table);
+        (pending, hold)
+    }
+
+    /// One question about a parameter, answered at the server's reply or at the
+    /// query deadline ([`Timeouts::param`](tutti_plugin_types::Timeouts::param)):
+    /// the lane's thread fills the answer, `read` takes the figure out of the
+    /// reply (`None`: the plugin has none), and a request that got no reply is
+    /// the [`ParamAskError`] that says why.
+    fn ask_parameter<M: Alone + 'static, T: Send + 'static>(
+        &self,
+        msg: M,
+        flush: Option<Ask<bool>>,
+        read: impl FnOnce(M::Reply) -> Option<T> + Send + 'static,
+    ) -> Answer<std::result::Result<T, ParamAskError>>
+    where
+        M::Reply: Send + 'static,
+    {
+        self.call_answer(msg, Allowance::Query, flush, move |reply| {
+            Some(match reply {
+                Ok(reply) => read(reply).ok_or(ParamAskError::Unsupported),
+                Err(Lost::Crashed | Lost::Wrong) => Err(ParamAskError::Lost),
+                Err(Lost::Busy | Lost::NoAnswer { .. }) => Err(ParamAskError::Stalled),
+                Err(Lost::Server(_) | Lost::Object(_)) => Err(ParamAskError::Unsupported),
+            })
+        })
+    }
+
+    /// The plain value `value` stands for, in the plugin format's own conversion.
+    pub(crate) fn parameter_plain_answer(
+        &self,
+        param_id: ParamId,
+        value: Normalized,
+    ) -> Answer<std::result::Result<f64, ParamAskError>> {
+        self.ask_parameter(GetParameterPlain { param_id, value }, None, |read| {
+            read.plain
+        })
+    }
+
+    /// The inverse of [`parameter_plain_answer`](Self::parameter_plain_answer).
     pub(crate) fn parameter_normalized_answer(
         &self,
         param_id: ParamId,
         plain: f64,
-    ) -> Answer<Option<Normalized>> {
-        self.call_answer(
-            GetParameterNormalized { param_id, plain },
-            Deadline::Query,
-            None,
-            Object::None,
-            |read| unless_refused(read).map(|read| read.ok().and_then(|read| read.value)),
-        )
+    ) -> Answer<std::result::Result<Normalized, ParamAskError>> {
+        self.ask_parameter(GetParameterNormalized { param_id, plain }, None, |read| {
+            read.value
+        })
+    }
+
+    /// The plugin's display string for `value`.
+    pub(crate) fn parameter_text_answer(
+        &self,
+        param_id: ParamId,
+        value: Normalized,
+    ) -> Answer<std::result::Result<String, ParamAskError>> {
+        self.ask_parameter(GetParameterText { param_id, value }, None, |read| read.text)
+    }
+
+    /// The value the plugin parses `text` into, asked of the audio instance
+    /// like every other parameter read.
+    pub(crate) fn parameter_value_from_text_answer(
+        &self,
+        param_id: ParamId,
+        text: &str,
+    ) -> Answer<std::result::Result<Normalized, ParamAskError>> {
+        let text = text.to_string();
+        self.ask_parameter(GetParameterValueFromText { param_id, text }, None, |read| {
+            read.value
+        })
     }
 
     /// Queues `command`; a full queue answers it `Busy`.
@@ -1199,8 +1430,11 @@ impl AudioBridge {
     /// it refused, did not answer within [`Timeouts::param`](tutti_plugin_types::Timeouts::param) or is gone.
     /// Control thread; the old slab stays valid until the caller drops it.
     pub(crate) fn setup_shared_memory(&self, slab: SlabHandle, layout: SlabLayout) -> bool {
-        let (msg, object) = Object::announced(Announced::<SetupSharedMemory>::new(slab, layout));
-        self.call(msg, Deadline::Query, object).is_ok()
+        self.call_announcing(
+            Announced::<SetupSharedMemory>::new(slab, layout),
+            Allowance::Query,
+        )
+        .is_ok()
     }
 
     /// Wait until every setting queued before this call (a rate change, a render
@@ -1231,33 +1465,18 @@ impl AudioBridge {
         let _ = await_reply(done_ask, wait);
     }
 
-    /// Which preset the plugin considers current, if it will say. Waits up to
-    /// a query's wait for a request already owed, then up to it again for its own
-    /// answer.
-    pub fn current_preset(&self) -> Option<PresetId> {
-        let current = self.call(GetCurrentPreset, Deadline::Query, Object::None);
-        current.ok().and_then(|current| current.id)
-    }
-
-    /// Hands the server's plugin the app's controller entries and returns who
-    /// applies them. [`Host`](tutti_plugin_types::MidiMapApplied::Host) when the
-    /// plugin is gone or does not answer in time: nothing was applied by it.
-    pub(crate) fn set_app_midi_map(
-        &self,
-        app: &[tutti_plugin_types::MidiAssignment],
-    ) -> tutti_plugin_types::MidiMapApplied {
-        let msg = SetAppMidiMap { app: app.to_vec() };
-        match self.call(msg, Deadline::Query, Object::None) {
-            Ok(answer) => answer.applied,
-            Err(_) => tutti_plugin_types::MidiMapApplied::Host,
-        }
-    }
-
-    /// The server plugin's wiring as it reads now, or `None` when it is gone or
-    /// does not answer in time.
-    pub(crate) fn wiring(&self) -> Option<tutti_plugin_types::PluginWiring> {
-        let read = self.call(GetWiring, Deadline::Query, Object::None);
-        read.ok().map(|read| read.wiring)
+    /// Which preset the plugin considers current, if it will say (`None`: it
+    /// has no query, or declined), or why the bridge has no answer
+    /// ([`PresetError::Lost`] for a plugin that is gone, `Busy`, `Stalled`):
+    /// filled and bounded as [`load_preset`](Self::load_preset) is, at
+    /// [`Timeouts::param`]. A lane that ends unanswered cancels the answer.
+    pub fn current_preset(&self) -> Answer<std::result::Result<Option<PresetId>, PresetError>> {
+        self.call_answer(
+            GetCurrentPreset,
+            Allowance::Query,
+            None,
+            current_preset_read,
+        )
     }
 
     /// Arms or disarms the server plugin's own MIDI learn; the plugin's refusal,
@@ -1268,64 +1487,9 @@ impl AudioBridge {
         armed: bool,
     ) -> std::result::Result<(), tutti_plugin_types::PluginLearnError> {
         let msg = ArmPluginMidiLearn { armed };
-        self.call(msg, Deadline::Query, Object::None)
+        self.call(msg, Allowance::Query)
             .map_err(|_| tutti_plugin_types::PluginLearnError::Lost)?
             .result
-    }
-
-    /// A parameter's value, or `None` when it cannot be asked. Waits up to a
-    /// query's wait for a request already owed, then up to it again for its own
-    /// answer.
-    pub fn parameter(&self, param_id: ParamId) -> Option<Normalized> {
-        // A read answers the plugin's own value: the writes no block has
-        // applied are stated beside it ([`pending_edits`](Self::pending_edits)).
-        let read = self.call(GetParameter { param_id }, Deadline::Query, Object::None);
-        read.ok().and_then(|read| read.value)
-    }
-
-    /// The plain value the plugin's format converts `value` to, on one
-    /// parameter. `None` when the subprocess is gone, the request could not be
-    /// queued, or the format has no plain value for it.
-    pub(crate) fn parameter_plain(&self, param_id: ParamId, value: Normalized) -> Option<f64> {
-        let msg = GetParameterPlain { param_id, value };
-        let read = self.call(msg, Deadline::Query, Object::None);
-        read.ok().and_then(|read| read.plain)
-    }
-
-    /// The inverse of [`parameter_plain`](Self::parameter_plain).
-    pub(crate) fn parameter_normalized(&self, param_id: ParamId, plain: f64) -> Option<Normalized> {
-        let msg = GetParameterNormalized { param_id, plain };
-        let read = self.call(msg, Deadline::Query, Object::None);
-        read.ok().and_then(|read| read.value)
-    }
-
-    /// The plugin's display string for `value` on one parameter.
-    ///
-    /// `None` when the subprocess is gone, the request could not be queued, or
-    /// the plugin declined — all three mean there is no text, and a caller
-    /// renders the raw number.
-    pub(crate) fn parameter_text(&self, param_id: ParamId, value: Normalized) -> Option<String> {
-        let msg = GetParameterText { param_id, value };
-        let read = self.call(msg, Deadline::Query, Object::None);
-        read.ok().and_then(|read| read.text)
-    }
-
-    /// The value the plugin parses `text` into.
-    ///
-    /// `None` when it cannot parse the string, on the same three failure paths
-    /// as [`parameter_text`](Self::parameter_text). A caller must leave its
-    /// field unchanged rather than substituting a fallback.
-    pub(crate) fn parameter_value_from_text(
-        &self,
-        param_id: ParamId,
-        text: &str,
-    ) -> Option<Normalized> {
-        let msg = GetParameterValueFromText {
-            param_id,
-            text: text.to_string(),
-        };
-        let read = self.call(msg, Deadline::Query, Object::None);
-        read.ok().and_then(|read| read.value)
     }
 }
 
@@ -1335,7 +1499,7 @@ mod tests {
 
     /// The state the audio lane's thread keeps, for a test that takes a flush's
     /// frame as the lane would.
-    fn lane_state() -> dispatch::AudioState {
+    pub(super) fn lane_state() -> dispatch::AudioState {
         dispatch::AudioState::new(
             tutti_plugin_types::Timeouts::default().drain,
             channels::response_ring().0,
@@ -1344,7 +1508,7 @@ mod tests {
 
     /// A bridge with no lane thread: its commands stay in the queues for a test
     /// to take, as the lane's thread would.
-    fn bridge_without_a_lane() -> AudioBridge {
+    pub(super) fn bridge_without_a_lane() -> AudioBridge {
         let channels = Channels::new(SampleRate::SR_48K, Arc::default())
             .expect("the channels")
             .0;
@@ -1359,83 +1523,52 @@ mod tests {
             listener: Arc::new(Mutex::new(None)),
             responses_lost: channels::response_ring().2,
             host_edits: Arc::default(),
+            refresh: Arc::default(),
+            gesture_outbox: std::sync::Arc::new(tutti_plugin_types::HostEdits::new()),
         }
     }
 
-    /// **A flush takes the writes when the lane dequeues it, not when it is
-    /// asked for**: a write made after the request and before the lane reaches it
-    /// is the one sent. Taking at the request left a window in which a block
-    /// queued ahead could ship the newer value and the flush then overwrite it
-    /// with the older.
+    /// **A change heard while a list request is out discards that request's
+    /// answer and asks again**: the old answer builds no table, the second
+    /// request's does, and the table then takes the new list's parameter and
+    /// refuses the old list's.
     #[test]
-    fn a_flush_takes_the_writes_when_the_lane_dequeues_it() {
+    fn a_change_heard_while_a_list_is_asked_is_read_again_and_the_old_answer_builds_nothing() {
         let bridge = bridge_without_a_lane();
-        let id = ParamId::new(1);
-        bridge.declare_host_edits([id]);
-        assert_eq!(bridge.write_parameter(id, Normalized::of(0.25)), Ok(()));
-        let _answer = bridge.request_flush().expect("the queue has room");
-        assert_eq!(bridge.write_parameter(id, Normalized::of(0.75)), Ok(()));
-        let Some(AudioCommand::Params { .. }) = bridge.channels.pop_block() else {
-            panic!("the flush is queued");
+        let asked = |bridge: &AudioBridge| {
+            let mut asked = 0;
+            while bridge.channels.pop_control().is_some() {
+                asked += 1;
+            }
+            asked
         };
-        let (changes, _) = lane_state().flush_frame(&bridge.channels);
-        let sent: Vec<f64> = changes
-            .queues
-            .iter()
-            .flat_map(|q| q.points.iter().map(|p| p.value.get()))
-            .collect();
-        assert_eq!(sent, [0.75], "the newest write, taken when dequeued");
-    }
+        let (old, new) = (ParamId::new(1), ParamId::new(2));
+        let half = Normalized::of(0.5);
+        bridge.declare_host_edits([old]);
 
-    /// **A flush the full block queue refused is asked for again**: the writes
-    /// are still in their slots, so a later request sends them.
-    #[test]
-    fn a_flush_refused_on_a_full_queue_is_asked_for_again() {
-        let bridge = bridge_without_a_lane();
-        let id = ParamId::new(1);
-        bridge.declare_host_edits([id]);
-        assert_eq!(bridge.write_parameter(id, Normalized::of(0.5)), Ok(()));
-        loop {
-            let (_ask, done) = ask::ask::<bool>();
-            if bridge
-                .channels
-                .try_push_block(AudioCommand::Params { done })
-                .is_err()
-            {
-                break;
-            }
-        }
-        assert!(bridge.request_flush().is_none(), "the queue is full");
-        while bridge.channels.pop_block().is_some() {}
-        assert!(
-            bridge.request_flush().is_some(),
-            "the writes still wait for a flush"
+        bridge.refresh_host_edits();
+        assert_eq!(asked(&bridge), 1, "the change asks for the list");
+        bridge.refresh_host_edits();
+        assert_eq!(asked(&bridge), 0, "a change while one is out asks nothing");
+
+        bridge.parameters_listed(Some(vec![ParameterInfo::new(old, "old")]));
+        assert_eq!(
+            bridge.write_parameter(old, half),
+            Err(ParamWriteError::Unanswered(old)),
+            "the old answer built no table"
         );
-    }
+        assert_eq!(asked(&bridge), 1, "the stale answer asks again");
 
-    /// **Writes either side of a queued flush end at the last**: W1, a flush
-    /// asked for, a block queued ahead, W2, then the lane dequeues both. What the
-    /// server is sent last for the parameter is W2.
-    #[test]
-    fn the_last_write_is_the_last_the_server_is_sent_whatever_is_queued() {
-        let bridge = bridge_without_a_lane();
-        let id = ParamId::new(1);
-        bridge.declare_host_edits([id]);
-        assert_eq!(bridge.write_parameter(id, Normalized::of(0.25)), Ok(()));
-        let _answer = bridge.request_flush().expect("room");
-        assert!(bridge.channels.push_block(AudioCommand::Params {
-            done: ask::ask::<bool>().1
-        }));
-        assert_eq!(bridge.write_parameter(id, Normalized::of(0.75)), Ok(()));
-        let mut last = None;
-        let mut state = lane_state();
-        while let Some(AudioCommand::Params { .. }) = bridge.channels.pop_block() {
-            let (changes, _) = state.flush_frame(&bridge.channels);
-            for point in changes.queues.iter().flat_map(|q| q.points.iter()) {
-                last = Some(point.value.get());
-            }
-        }
-        assert_eq!(last, Some(0.75));
+        bridge.parameters_listed(Some(vec![ParameterInfo::new(new, "new")]));
+        assert_eq!(bridge.write_parameter(new, half), Ok(()));
+        assert_eq!(
+            bridge.write_parameter(old, half),
+            Err(ParamWriteError::Undeclared(old))
+        );
+        assert_eq!(asked(&bridge), 0, "nothing more is asked");
+
+        bridge.refresh_host_edits();
+        assert_eq!(asked(&bridge), 1, "a change after the install asks again");
     }
 
     /// **A block submitted to an empty pool is refused and counted, nothing
@@ -1443,21 +1576,7 @@ mod tests {
     /// when more are out than the queue and both threads can hold.
     #[test]
     fn a_block_submitted_to_an_empty_pool_is_refused_and_counted() {
-        let channels = Channels::new(SampleRate::SR_48K, Arc::default())
-            .expect("the channels")
-            .0;
-        let bridge = AudioBridge {
-            payloads: PayloadPool::new(
-                SampleRate::SR_48K,
-                channels.refusal_writer(),
-                channels.leak_writer(),
-            ),
-            channels,
-            lifecycle: Lifecycle::new(Arc::new(ServerWatch::new()), Timeouts::default()),
-            listener: Arc::new(Mutex::new(None)),
-            responses_lost: channels::response_ring().2,
-            host_edits: Arc::default(),
-        };
+        let bridge = bridge_without_a_lane();
         let mut held = Vec::new();
         while let Some(payload) = bridge.payloads.acquire() {
             held.push(payload);
@@ -1488,58 +1607,48 @@ mod tests {
     /// Once the bridge is crashed, the same refusal is `PluginCrashed`.
     #[test]
     fn a_full_queue_is_busy_not_a_crash() {
-        let channels = Channels::new(SampleRate::SR_48K, Arc::default())
-            .expect("the channels")
-            .0;
-        let bridge = AudioBridge {
-            payloads: PayloadPool::new(
-                SampleRate::SR_48K,
-                channels.refusal_writer(),
-                channels.leak_writer(),
-            ),
-            channels,
-            lifecycle: Lifecycle::new(Arc::new(ServerWatch::new()), Timeouts::default()),
-            listener: Arc::new(Mutex::new(None)),
-            responses_lost: channels::response_ring().2,
-            host_edits: Arc::default(),
-        };
-        while bridge
-            .channels
-            .push_control(ControlCommand::tell(crate::CloseEditor))
-        {}
-
-        assert_eq!(
-            bridge.save_state(tutti_plugin_types::StateUse::Project),
-            Err(StateError::Busy)
-        );
-        assert_eq!(
-            bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project),
-            Err(StateError::Busy)
-        );
-        bridge.lifecycle.mark_crashed(PluginFailure::StreamClosed);
-        assert_eq!(
-            bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project),
-            Err(StateError::PluginCrashed)
-        );
-    }
-
-    /// **A query the full queue refused is cancelled, not answered `None`**: an
-    /// app must not read a request that was never asked as the plugin's "none".
-    #[test]
-    fn a_refused_ask_cancels_its_answer_and_is_not_read_as_none() {
         let bridge = bridge_without_a_lane();
         while bridge
             .channels
             .push_control(ControlCommand::tell(crate::CloseEditor))
+            .is_ok()
         {}
-        assert!(
-            futures_lite::future::block_on(bridge.parameters_answer()).is_none(),
-            "cancelled"
+
+        assert_eq!(
+            waited_state(bridge.save_state(tutti_plugin_types::StateUse::Project)),
+            Err(StateError::Busy)
         );
         assert_eq!(
-            futures_lite::future::block_on(
-                bridge.load_preset_answer(PresetId::Location("/x".into()))
+            waited_state(bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project)),
+            Err(StateError::Busy)
+        );
+        bridge.lifecycle.mark_crashed(PluginFailure::StreamClosed);
+        assert_eq!(
+            waited_state(bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project)),
+            Err(StateError::PluginCrashed)
+        );
+    }
+
+    /// **A query the full queue refused is an error, not the plugin's empty
+    /// answer**: an app must not read a request that was never asked as the
+    /// plugin's "none".
+    #[test]
+    fn a_refused_ask_is_an_error_and_is_not_read_as_an_empty_answer() {
+        let bridge = bridge_without_a_lane();
+        while bridge
+            .channels
+            .push_control(ControlCommand::tell(crate::CloseEditor))
+            .is_ok()
+        {}
+        assert!(
+            matches!(
+                futures_lite::future::block_on(bridge.parameters_answer()),
+                Some(Err(ParamAskError::Stalled))
             ),
+            "an error, not an empty list"
+        );
+        assert_eq!(
+            futures_lite::future::block_on(bridge.load_preset(PresetId::Location("/x".into()))),
             Some(Err(PresetError::Busy)),
             "a preset load says Busy"
         );
@@ -1611,13 +1720,34 @@ fn typed<M: Answered>(outcome: Outcome) -> std::result::Result<M::Reply, Lost> {
     M::Reply::try_from(outcome?.reply).map_err(Lost::of)
 }
 
-/// An answer to a query, or `None` when the queue refused it: a query that was
-/// never asked has no answer, and must not read as the plugin's own "none".
-fn unless_refused<R>(answer: std::result::Result<R, Lost>) -> Option<std::result::Result<R, Lost>> {
-    match answer {
-        Err(Lost::Busy) => None,
-        other => Some(other),
-    }
+/// The state a save answered with: its bytes, and the writes pending on both
+/// sides, the host's (`host`, read before the request) over the server's own
+/// control's.
+fn saved(
+    received: Received,
+    host: Vec<(ParamId, Normalized)>,
+) -> std::result::Result<tutti_plugin_types::PluginState, Lost> {
+    let ready = StateReady::try_from(received.reply).map_err(Lost::of)?;
+    Ok(tutti_plugin_types::PluginState {
+        bytes: received.object,
+        pending: tutti_plugin_types::overlay_writes(ready.pending, host),
+    })
+}
+
+/// A state request's answer waited for on the caller's thread: one cancelled
+/// before the plugin answered (its lane ended) is a crashed plugin.
+pub(crate) fn waited_state<T>(
+    answer: Answer<std::result::Result<T, StateError>>,
+) -> std::result::Result<T, StateError> {
+    futures_lite::future::block_on(answer).unwrap_or(Err(StateError::PluginCrashed))
+}
+
+/// A preset load's answer waited for on the caller's thread: one cancelled
+/// before the plugin answered is a lost plugin.
+pub(crate) fn waited_preset(
+    answer: Answer<std::result::Result<(), PresetError>>,
+) -> std::result::Result<(), PresetError> {
+    futures_lite::future::block_on(answer).unwrap_or(Err(PresetError::Lost))
 }
 
 /// A state request's failure as the error its caller reads.
@@ -1652,45 +1782,139 @@ fn editor_lost(lost: Lost, crashed: bool) -> EditorError {
     }
 }
 
-/// A [`LoadPreset`]'s answer: the preset loaded, or why it did not. No answer
-/// within the window is not a refusal: the plugin was asked and may have loaded
-/// it.
+/// A [`LoadPreset`]'s answer: what the plugin's control answered, as it
+/// answered it, or why the bridge has none. No answer within the window is not a
+/// refusal: the plugin was asked and may have loaded it. A server error is the
+/// server's failure and another kind of reply is a broken peer; neither is the
+/// plugin declining.
 fn preset_loaded(
     answer: std::result::Result<PresetLoaded, Lost>,
 ) -> std::result::Result<(), PresetError> {
-    match answer {
-        Ok(PresetLoaded { ok: true }) => Ok(()),
-        Err(Lost::Busy) => Err(PresetError::Busy),
-        Err(Lost::Crashed) => Err(PresetError::Lost),
-        Err(Lost::NoAnswer { after }) => Err(PresetError::Stalled { after }),
-        Ok(_) | Err(_) => Err(PresetError::Refused),
+    answer.map_err(preset_lost)?.result
+}
+
+/// What a fork asks of a live plugin ([`AudioBridge::duplicate_asks`]).
+#[derive(Debug)]
+pub struct DuplicateAsks {
+    /// Which preset the plugin considers current; asked first, `None` when the
+    /// caller asked for none.
+    pub preset: Option<Answer<std::result::Result<Option<PresetId>, PresetError>>>,
+    /// The plugin's state with the writes not yet applied, stated beside it.
+    pub state: Answer<std::result::Result<tutti_plugin_types::PluginState, StateError>>,
+}
+
+/// A current-preset reply as the answer its caller reads.
+fn current_preset_read(
+    answer: std::result::Result<CurrentPreset, Lost>,
+) -> Option<std::result::Result<Option<PresetId>, PresetError>> {
+    Some(answer.map(|current| current.id).map_err(preset_lost))
+}
+
+/// A state save's outcome as the answer its caller reads, ending its hold with
+/// the answer (or with the request if it is dropped unanswered).
+fn state_read(
+    pending: Vec<(ParamId, Normalized)>,
+    hold: Option<SaveHold>,
+) -> impl FnOnce(Outcome) -> Option<std::result::Result<tutti_plugin_types::PluginState, StateError>>
++ Send
++ 'static {
+    move |outcome| {
+        drop(hold);
+        Some(
+            outcome
+                .and_then(|received| saved(received, pending))
+                .map_err(state_lost),
+        )
     }
 }
 
-fn delivery(crashed: bool, push: impl FnOnce() -> bool) -> Delivered {
-    if crashed {
-        Delivered::PluginDead
-    } else if push() {
-        Delivered::Yes
-    } else {
-        Delivered::Dropped
+/// A preset request's failure as the error its caller reads.
+fn preset_lost(lost: Lost) -> PresetError {
+    match lost {
+        Lost::Busy => PresetError::Busy,
+        Lost::Crashed => PresetError::Lost,
+        Lost::NoAnswer { after } => PresetError::Stalled { after },
+        Lost::Server(error) => PresetError::Server(error),
+        // These requests carry no object, so `Object` is a reply of the wrong kind.
+        Lost::Wrong | Lost::Object(_) => PresetError::UnexpectedReply,
     }
 }
+
+/// What a one-way push answers: the queue's own refusal, or a gone peer when the
+/// bridge has crashed (its queue is not tried).
+fn delivery(crashed: bool, push: impl FnOnce() -> Result<(), PushError>) -> Result<(), PushError> {
+    if crashed {
+        Err(PushError::Disconnected)
+    } else {
+        push()
+    }
+}
+
+#[cfg(test)]
+mod write_tests;
 
 #[cfg(test)]
 mod delivery_tests {
     use super::*;
 
-    /// A command that was queued is `Yes`; one the full queue refused is
-    /// `Dropped`, which a later call may cure; a dead plugin is `PluginDead`,
-    /// and its queue is not even tried.
+    /// A command that was queued is `Ok`; one the full queue refused is `Full`,
+    /// which a later call may cure; a dead plugin is `Disconnected`, and its
+    /// queue is not even tried.
     #[test]
-    fn a_push_is_delivered_dropped_or_to_a_dead_plugin_each_by_itself() {
-        assert_eq!(delivery(false, || true), Delivered::Yes);
-        assert_eq!(delivery(false, || false), Delivered::Dropped);
+    fn a_push_is_queued_full_or_to_a_gone_plugin_each_by_itself() {
+        assert_eq!(delivery(false, || Ok(())), Ok(()));
+        assert_eq!(
+            delivery(false, || Err(PushError::Full)),
+            Err(PushError::Full)
+        );
         assert_eq!(
             delivery(true, || panic!("a dead plugin's queue is not tried")),
-            Delivered::PluginDead
+            Err(PushError::Disconnected)
         );
+    }
+}
+
+#[cfg(test)]
+mod preset_loaded_tests {
+    use super::*;
+    use std::time::Duration;
+    use tutti_plugin_types::ServerError;
+
+    /// **Only the plugin's own answer can read as `Refused`.** Each way the
+    /// bridge has no answer maps to its own cause: a full queue is `Busy`, a dead
+    /// bridge `Lost`, a missed window `Stalled`, a server error `Server` with the
+    /// server's text, and a reply of the wrong kind (or an object a `LoadPreset`
+    /// never carries) `UnexpectedReply`.
+    #[test]
+    fn a_preset_answer_is_refused_only_when_the_plugin_declined() {
+        let after = Duration::from_millis(250);
+        let server = ServerError::LaneAlreadyOpen;
+        let cases = [
+            (
+                Ok(PresetLoaded {
+                    result: Err(PresetError::Refused),
+                }),
+                Err(PresetError::Refused),
+            ),
+            (Ok(PresetLoaded { result: Ok(()) }), Ok(())),
+            (Err(Lost::Busy), Err(PresetError::Busy)),
+            (Err(Lost::Crashed), Err(PresetError::Lost)),
+            (
+                Err(Lost::NoAnswer { after }),
+                Err(PresetError::Stalled { after }),
+            ),
+            (
+                Err(Lost::Server(server.clone())),
+                Err(PresetError::Server(server)),
+            ),
+            (Err(Lost::Wrong), Err(PresetError::UnexpectedReply)),
+            (
+                Err(Lost::Object(StateError::UnexpectedReply)),
+                Err(PresetError::UnexpectedReply),
+            ),
+        ];
+        for (answer, expected) in cases {
+            assert_eq!(preset_loaded(answer), expected);
+        }
     }
 }

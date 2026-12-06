@@ -68,11 +68,14 @@ impl CutFilterConfig {
 /// `CutFilterNode::from` panics past 16 channels: a filter is one bus.
 pub type CutFilterNode<F> = KernelNode<CutFilterKernel<F>>;
 
+kernel_config!(CutFilterConfig => CutFilterNode<F> where [F: Float + SimdLanes],
+    set(_): CutFilterSet = CutFilterSet);
+
 impl<F: Float + SimdLanes> From<CutFilterConfig> for CutFilterNode<F> {
     fn from(config: CutFilterConfig) -> Self {
         Self::with_kernel(
             CutFilterKernel::new(filter_bus(config.width), &config),
-            CutFilterSet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -385,7 +388,9 @@ mod tests {
         let (mut node, out) = {
             let n = assert_block_free(
                 make,
-                |n: &CutFilterNode<f32>| assert!(n.param_set().set(UnitParam::Cutoff, 4_000.0)),
+                |n: &CutFilterNode<f32>| {
+                    assert_eq!(n.param_set().set(UnitParam::Cutoff, 4_000.0), Ok(()))
+                },
                 &[&sine[..2_048]],
                 &[&sine],
                 "cutoff",
@@ -398,14 +403,14 @@ mod tests {
         assert!(out[0].iter().all(|v| v.is_finite() && v.abs() < 2.0));
         // Down again, then up: every block stays finite.
         for hz in [30.0, 12_000.0, 60.0, 9_000.0] {
-            assert!(node.param_set().set(UnitParam::Cutoff, hz));
+            assert_eq!(node.param_set().set(UnitParam::Cutoff, hz), Ok(()));
             assert!(
                 render(&mut node, &sine)
                     .iter()
                     .all(|v| v.is_finite() && v.abs() < 2.0)
             );
         }
-        assert!(node.param_set().set(UnitParam::Cutoff, 4_000.0));
+        assert_eq!(node.param_set().set(UnitParam::Cutoff, 4_000.0), Ok(()));
         let settled = render(&mut node, &generate_sine(bin(256), 48_000.0, 24_576));
         let want = analog(LP, 8, 4_000.0, bin(256)).powi(2);
         assert!((level(&settled[16_384..]) - want).abs() < 1e-4);
@@ -420,7 +425,7 @@ mod tests {
             for order in [3u8, 5] {
                 let mut node = node(CutFilterConfig::new(1u16, response, bw(order)));
                 for hz in [30.0, 12_000.0, 60.0, 9_000.0, 4_000.0] {
-                    assert!(node.param_set().set(UnitParam::Cutoff, hz));
+                    assert_eq!(node.param_set().set(UnitParam::Cutoff, hz), Ok(()));
                     let out = render(&mut node, &sine);
                     let peak = out.iter().fold(0.0f32, |m, v| m.max(v.abs()));
                     // The state of one cutoff meets the next's: a transient of a few times the input.

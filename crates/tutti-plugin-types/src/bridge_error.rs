@@ -3,7 +3,7 @@
 //!
 //! `IpcError` names the subprocess, the shared memory and the wire, none of
 //! which a format loader knows about; the lean [`PluginError`] the loaders'
-//! capability traits return converts to and from it with `From`.
+//! plugin-instance calls return converts to and from it with `From`.
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use thiserror::Error;
 use tutti_buffers::FloatWidth;
 
 use crate::{
-    EditorError, FrameTooLarge, LoadStage, PluginError, PluginFailure, ResultError,
+    EditorError, FrameTooLarge, LoadStage, PluginError, PluginFailure, PresetError, ResultError,
     SlabAccessError, SlabLayoutError, StateError,
 };
 
@@ -51,10 +51,6 @@ pub enum IpcError {
     /// no server runs.
     #[error("the plugin-server cannot be bound to the host's end")]
     ServerNotBound(#[source] std::io::Error),
-
-    /// The bridge cannot watch its control connection, so it does not run.
-    #[error("the bridge cannot watch its control connection")]
-    ConnectionUnwatched(#[source] std::io::Error),
 
     /// The subprocess ended before the host could reach it: on Windows, before it
     /// listened on the pipe it was given.
@@ -174,16 +170,6 @@ pub enum IpcError {
     /// The plugin-server failed a request it was asked.
     #[error("the plugin-server failed the request: {0}")]
     Server(#[from] crate::ServerError),
-
-    /// The plugin-server did not list the plugin's parameters: the request
-    /// could not be sent, the server answered something else, the plugin died
-    /// first, or the server did not answer within `param_wait`. A server slower
-    /// than `param_wait` fails the load, and any `Ipc::launch` relaunch, instead
-    /// of loading degraded. A plugin with no parameters lists none, which is an answer;
-    /// this is the lack of one, and the node's per-parameter delivery cannot be
-    /// sized without it.
-    #[error("the plugin-server did not list the plugin's parameters")]
-    ParametersUnlisted,
 
     /// The served plugin has no origin to load a fresh instance from.
     #[error("the served plugin has no origin")]
@@ -419,6 +405,12 @@ pub enum PluginForkError {
     /// Asked before anything is loaded, so this costs no subprocess.
     #[error("the live instance did not hand over its state")]
     SaveState(#[source] StateError),
+
+    /// The live instance did not say which preset it has current — the bridge
+    /// has no answer ([`PresetError::Lost`], `Busy`, `Stalled`), not "no
+    /// preset". Asked before anything is loaded, so this costs no subprocess.
+    #[error("the live instance did not say which preset it has")]
+    CurrentPreset(#[source] PresetError),
 
     /// A fresh instance of the same plugin did not load.
     #[error("a fresh instance at {} did not load", path.display())]
@@ -722,6 +714,10 @@ mod tests {
             (
                 Box::new(PluginForkError::SaveState(StateError::Busy)),
                 "bridge is busy",
+            ),
+            (
+                Box::new(PluginForkError::CurrentPreset(PresetError::Busy)),
+                "the request was not sent",
             ),
             (
                 Box::new(PluginForkError::Load {

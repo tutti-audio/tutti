@@ -50,9 +50,19 @@ pub(crate) enum Step {
     RequireCargoDeny,
     /// `deslop`'s probe: fails with the install hint when deslop-please is missing.
     RequireDeslop,
+    /// `dupes`' probe: fails with the install hint when jscpd is not installed
+    /// at the version whose fingerprints wrote `.jscpd-baseline.json`.
+    RequireJscpd,
     /// `test-wasm`'s probe: fails when `wasm-bindgen-test-runner` is not at the
     /// version `Cargo.lock` pins for `wasm-bindgen`.
     RequireWasmRunner,
+    /// Run the command and write its libtest-style output as JUnit (`test-wasm --junit`):
+    /// the file is written whether the run passed or not.
+    LibtestJunit {
+        cmd: Cmd,
+        classname: String,
+        path: PathBuf,
+    },
     /// The release edits (`release.rs`): the workspace version, the path
     /// dependency pins and the changelog section.
     Release(Version),
@@ -68,6 +78,8 @@ pub(crate) enum Step {
         out: Option<String>,
         app: bool,
     },
+    /// `find <words..> [flags]`: the items of the workspace about a concept (`gates/find.rs`).
+    Find(Vec<String>),
     /// `affected <base>`: print the packages the diff from `<base>` can reach as
     /// `-p` flags, or `all` (`gates/affected.rs`).
     Affected(String),
@@ -113,6 +125,12 @@ impl Step {
                 "deslop-please --help || fail (cargo install deslop-please --version 0.1.4 --locked)"
                     .to_owned()
             }
+            Step::RequireJscpd => {
+                "jscpd --version == jscpd 5.4.3 || fail (npm install --global jscpd@5.4.3)".to_owned()
+            }
+            Step::LibtestJunit { cmd, path, .. } => {
+                format!("{} (its output as JUnit to {})", cmd.display(), path.display())
+            }
             Step::RequireWasmRunner => {
                 "wasm-bindgen-test-runner --version == Cargo.lock's wasm-bindgen, or fail"
                     .to_owned()
@@ -138,6 +156,10 @@ impl Step {
                 out.as_ref()
                     .map_or(String::new(), |o| format!(" (also written to {o})"))
             ),
+            Step::Find(args) => format!(
+                "find: the items under crates/*/src and testing/*/src whose name or doc holds {}",
+                args.join(" ")
+            ),
             Step::Affected(base) => format!(
                 "affected: git diff --name-only {base}...HEAD, then the packages it reaches as -p flags (or all)"
             ),
@@ -161,6 +183,18 @@ impl Step {
     }
 }
 
+/// `dupes`: jscpd's clones over `.jscpd.json`'s paths (the Rust sources under
+/// `crates/` and `testing/`, 100 tokens or more, comments skipped, generated
+/// sources excluded), failing on one whose fingerprint `.jscpd-baseline.json`
+/// does not list.
+pub(crate) const DUPES: &str =
+    "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console";
+
+/// `write-dupes-baseline`: rewrites `.jscpd-baseline.json` from the tree's
+/// clones and prints how many fingerprints it added and removed.
+pub(crate) const WRITE_DUPES_BASELINE: &str =
+    "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent";
+
 /// `(name, arguments, what it does)`, in the justfile's order.
 pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
@@ -180,8 +214,13 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "test-wasm",
-        "",
-        "run the web suite under node (needs node, `wasm-bindgen-cli` at Cargo.lock's version)",
+        "[--junit <path>]",
+        "run the web suite under node (needs node, `wasm-bindgen-cli` at Cargo.lock's version); --junit also writes its results as JUnit",
+    ),
+    (
+        "test-web-browser",
+        "[--junit <path>]",
+        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the virtual port `cargo run -p tutti-web-test --example virtual_loopback` publishes on macOS); --junit also writes its results as JUnit",
     ),
     (
         "test-all",
@@ -324,12 +363,17 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
         "check-platform",
         "",
-        "`Instant` and `SystemTime::now` come from `tutti_platform`: std's panic on wasm",
+        "`Instant` is `tutti_platform`'s (std's panics on wasm) and `SystemTime::now` is never called",
     ),
     (
         "check-buffers",
         "",
         "a public item names audio with a fixed sample format only as a row of xtask/buffers-fixed.txt, and a hand interleave loop or frame-times-width length in src only as a row of xtask/buffers-loops.txt",
+    ),
+    (
+        "check-external-types",
+        "",
+        "a public signature names an external crate's type only as a row of xtask/external-types.txt: a ratchet row, or a permanent public dependency the crate root re-exports",
     ),
     (
         "check-width",
@@ -383,8 +427,8 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "conformance-inventory",
-        "[clap|vst3|midi|sf2]",
-        "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC)",
+        "[clap|vst3|midi|sf2|webmidi|tutti]",
+        "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC; webmidi: TUTTI_WEBMIDI_SPEC; tutti: docs/spec)",
     ),
     (
         "prune-building",
@@ -442,7 +486,7 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
         "check-wasm",
         "",
-        "clippy for wasm32-unknown-unknown: tutti-platform, tutti-rt and tutti, lib only; then tutti with the web features",
+        "clippy for wasm32-unknown-unknown: tutti-platform, tutti-rt and tutti, lib only; then tutti with the web features, midi-hardware included",
     ),
     (
         "check-no-std",
@@ -460,6 +504,17 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "",
         "the architectural lints of deslop-please, failing on a finding xtask/deslop.allow does \
          not list (needs deslop-please 0.1.4; builds the workspace)",
+    ),
+    (
+        "dupes",
+        "",
+        "jscpd's clones, failing on one .jscpd-baseline.json does not list (needs jscpd 5.4.3; \
+         no build)",
+    ),
+    (
+        "write-dupes-baseline",
+        "",
+        "rewrite .jscpd-baseline.json from the tree's clones",
     ),
     (
         "write-deslop-allow",
@@ -487,6 +542,11 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "book",
         "[OUT]",
         "render the book's sounds into book/src/sounds, then build it with mdbook into book/build, or into OUT",
+    ),
+    (
+        "find",
+        "<words..> [--kind type|fn|trait|macro|impl] [--crate <name>] [--all]",
+        "every item of the workspace about a concept, ranked (names and docs, 40 by default): run it before adding a type, function or macro, and reuse what it finds",
     ),
     (
         "affected",
@@ -598,6 +658,20 @@ const BOOK_SOUNDS: &[&str] = &["getting_started"];
 impl Planner<'_> {
     fn run(&mut self, c: Cmd) {
         self.out.push(Step::Run(c));
+    }
+
+    /// Runs `c`, a `cargo test` of one `tutti-web-test` target whose runner prints
+    /// libtest-style output, and with `junit` also writes that output as JUnit there
+    /// under the binary id nextest gives the target: the package, then `target`.
+    fn libtest(&mut self, c: Cmd, target: &str, junit: Option<&String>) {
+        match junit {
+            None => self.run(c),
+            Some(path) => self.out.push(Step::LibtestJunit {
+                cmd: c,
+                classname: format!("tutti-web-test::{target}"),
+                path: self.ctx.root.join(path),
+            }),
+        }
     }
 
     fn lines<S: AsRef<str>>(&mut self, lines: &[S]) {
@@ -733,10 +807,21 @@ impl Planner<'_> {
                 }
             }
             "test-wasm" => {
+                let o = options(name, args, &["--junit"])?;
                 self.out.push(Step::RequireWasmRunner);
-                self.lines(&[
-                    "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test",
-                ]);
+                let cmd = Cmd::sh("cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test");
+                self.libtest(cmd, "web", o.get("--junit"));
+            }
+            "test-web-browser" => {
+                let o = options(name, args, &["--junit"])?;
+                self.out.push(Step::RequireWasmRunner);
+                // The profile that grants `midi` and `midi_sysex`, which a headless Chrome cannot prompt for.
+                let profile = self.ctx.root.join("testing/tutti-web-test/webdriver.json");
+                let cmd = Cmd::sh(
+                    "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
+                )
+                .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string());
+                self.libtest(cmd, "browser", o.get("--junit"));
             }
             "check-features" => self.lines(CHECK_FEATURES),
             "test-features" => self.lines(TEST_FEATURES),
@@ -913,6 +998,7 @@ impl Planner<'_> {
                 self.out.push(Step::Release(v));
             }
             "package" => self.out.push(Step::Package),
+            "find" => self.out.push(Step::Find(args.to_vec())),
             "affected" => {
                 let [base] = Self::params(name, args, [""])?;
                 if base.is_empty() {
@@ -962,6 +1048,14 @@ impl Planner<'_> {
             "deslop" => {
                 self.out.push(Step::RequireDeslop);
                 self.lines(&["deslop-please --allow xtask/deslop.allow"]);
+            }
+            "dupes" => {
+                self.out.push(Step::RequireJscpd);
+                self.lines(&[DUPES]);
+            }
+            "write-dupes-baseline" => {
+                self.out.push(Step::RequireJscpd);
+                self.lines(&[WRITE_DUPES_BASELINE]);
             }
             "write-deslop-allow" => {
                 self.out.push(Step::RequireDeslop);
@@ -1054,12 +1148,12 @@ const NO_STD_CRATES: &[(&str, &[&str])] = &[
 ];
 
 const CHECK_LOOM: &[&str] = &[
-    r#"RUSTFLAGS="--cfg loom" cargo clippy --locked -p tutti-rt -p tutti-plugin-ipc-ffi -p tutti-winmm-ffi --all-targets -- -D warnings"#,
+    r#"RUSTFLAGS="--cfg loom" cargo clippy --locked -p tutti-rt -p tutti-winmm-ffi --all-targets -- -D warnings"#,
 ];
 
 const CHECK_WASM: &[&str] = &[
     "cargo clippy --locked --target wasm32-unknown-unknown -p tutti-platform -p tutti-rt -p tutti --lib -- -D warnings",
-    "cargo clippy --locked --target wasm32-unknown-unknown -p tutti --lib --features sampler,soundfont,synth,analyze,decode-wav,decode-aiff,decode-flac,decode-mp3,decode-ogg,encode-wav,encode-flac,encode-aiff,export,record,midi,midi-network,serde -- -D warnings",
+    "cargo clippy --locked --target wasm32-unknown-unknown -p tutti --lib --features sampler,soundfont,synth,analyze,decode-wav,decode-aiff,decode-flac,decode-mp3,decode-ogg,encode-wav,encode-flac,encode-aiff,export,record,midi,midi-hardware,midi-network,serde -- -D warnings",
 ];
 
 const CHECK_FEATURES: &[&str] = &[
@@ -1075,6 +1169,8 @@ const CHECK_FEATURES: &[&str] = &[
     r#"cargo clippy --locked -p tutti-session --no-default-features --features vst3 --all-targets -- -D warnings"#,
     r#"cargo clippy --locked -p tutti-session --no-default-features --features plugin --all-targets -- -D warnings"#,
     r#"cargo clippy --locked -p tutti-session --no-default-features --features midi --all-targets -- -D warnings"#,
+    // The mock plugin-server alone: its dependencies are optional and only it uses them.
+    r#"cargo clippy --locked -p tutti-plugin --no-default-features --features testing --lib -- -D warnings"#,
 ];
 
 const TEST_FEATURES: &[&str] = &[
@@ -1102,9 +1198,11 @@ const LOOM: &[&str] = &[
     r#"LOOM_MAX_PREEMPTIONS=4 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test pos_ring_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test atomic_cell_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test seq_cell_loom"#,
+    r#"LOOM_MAX_PREEMPTIONS=4 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test block_seq_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test cell_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test handoff_loom -- --nocapture"#,
-    r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-plugin-ipc-ffi --release --lib loom_model"#,
+    r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test one_shot_loom"#,
+    r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test block_seq_run_loom"#,
     // `LOOM_MAX_PREEMPTIONS=3` bounds this to under a second; unbounded it ran past 60 s.
     r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-winmm-ffi --release --lib loom_model"#,
     r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test split_loom"#,
@@ -1116,6 +1214,7 @@ const LOOM: &[&str] = &[
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test request_flags_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test dirty_set_loom"#,
     r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test ring_loom"#,
+    r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test reserve_ring_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test fault_latch_loom -- --nocapture"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test gauge_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test render_count_loom"#,

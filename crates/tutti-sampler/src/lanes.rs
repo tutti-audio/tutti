@@ -20,9 +20,8 @@
 //! `max_block`.
 //!
 //! Driven by hand, unprepared. A node driven straight through
-//! `Node::process` without a `prepare` (the crate's own
-//! `testing::block`/`play`, `contract::drive_input`, which the sampler's unit
-//! tests use throughout) is still served: it is built with
+//! `Node::process` without a `prepare` (`contract::drive_input`, which
+//! the sampler's unit tests use throughout) is still served: it is built with
 //! [`UNPREPARED_FRAMES`] of scratch, and a block longer than its scratch
 //! renders in pieces that long, on a `#[cold]` path the prepared render
 //! never enters.
@@ -30,6 +29,7 @@
 use crate::voice::stretched::PRIME_SCRATCH;
 use tutti_buffers::Float;
 use tutti_buffers::MAX_CHANNELS;
+use tutti_graph::Outputs;
 use tutti_units::{Amplitude, SamplePosition};
 
 /// Frames of scratch a node holds before any `prepare` (its constructor's
@@ -159,12 +159,6 @@ impl<F: Float> BlockScratch<F> {
         s
     }
 
-    /// Scratch sized as `other` is, for a copy of its owner. Allocates:
-    /// control thread.
-    pub(crate) fn sized_like(other: &Self) -> Self {
-        Self::new(other.frames(), other.width())
-    }
-
     /// The longest block a read through this scratch may be: the
     /// `max_block` it was last prepared for (0 before any `prepare`).
     #[inline]
@@ -173,6 +167,7 @@ impl<F: Float> BlockScratch<F> {
     }
 
     /// The channels its lanes are sized for.
+    #[cfg(test)]
     pub(crate) fn width(&self) -> usize {
         self.out.0.iter().take_while(|l| !l.is_empty()).count()
     }
@@ -253,6 +248,31 @@ impl<F: Float> Gather<F> {
     }
 }
 
+/// The first [`MAX_CHANNELS`] of `channels` as a fixed array, the rest of it empty slices.
+#[inline]
+pub(crate) fn channel_slices<'a, F>(
+    channels: impl Iterator<Item = &'a mut [F]>,
+) -> [&'a mut [F]; MAX_CHANNELS] {
+    let mut slices: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
+    for (slot, channel) in slices.iter_mut().zip(channels) {
+        *slot = channel;
+    }
+    slices
+}
+
+/// Every output silenced, and the first `width` of them (at most [`MAX_CHANNELS`]) as slices
+/// with their count: a node wider than that leaves the rest silent.
+pub(crate) fn silenced_slices<'a, F: Float>(
+    outs: &'a mut Outputs<'_, '_, F>,
+    width: usize,
+) -> ([&'a mut [F]; MAX_CHANNELS], usize) {
+    for channel in outs.iter_mut() {
+        channel.fill(F::ZERO);
+    }
+    let n = width.min(outs.len()).min(MAX_CHANNELS);
+    (channel_slices(outs.iter_mut()), n)
+}
+
 /// `dst[i] += src[i]` over the shorter of the two: the one mix a block read
 /// ends in.
 #[inline]
@@ -289,6 +309,8 @@ pub(crate) fn scale<F: Float>(lane: &mut [F], gain: F) {
 mod tests {
     use super::*;
     use crate::VoiceWindow;
+    use crate::testing::{placed_config, voice_node};
+    use tutti_buffers::ChannelLayout;
     use tutti_buffers::Interleaved;
     use tutti_buffers::MaxBlock;
 
@@ -387,7 +409,8 @@ mod tests {
     /// `disk_voice::tests::a_disk_voice_sizes_its_positions_from_max_block`.)
     #[test]
     fn every_voice_node_sizes_its_scratch_from_max_block() {
-        use crate::voice::{MemorySource, VoiceNode, VoicePool};
+        use crate::MemorySource;
+        use crate::{VoicePool, VoicePoolConfig};
         use tutti_graph::{Node, Prepare};
         use tutti_units::{Beat, SampleRate, Samples};
 
@@ -395,15 +418,14 @@ mod tests {
         wave.append(Interleaved::new(&[0.0, 0.0], wave.layout()).unwrap())
             .unwrap();
         let wave = std::sync::Arc::new(wave);
-        let source = MemorySource::placed(
+        let source = placed_config(
             std::sync::Arc::clone(&wave),
             VoiceWindow::from(Beat::new(0.0)),
-        )
-        .expect("a placeable wave");
-        let mut pool = VoicePool::<f32>::new();
-        let mut node = VoiceNode::new(source.clone(), Default::default())
-            .expect("a finite gain and a nonempty width");
-        let mut memory = source;
+        );
+        let mut pool =
+            VoicePool::from(VoicePoolConfig::<f32>::new(ChannelLayout::STEREO).expect("stereo"));
+        let mut node = voice_node(source.clone(), Default::default());
+        let mut memory = MemorySource::from(source);
         assert_eq!(pool.scratch_size(), (UNPREPARED_FRAMES, 2));
         assert_eq!(node.scratch_size(), (UNPREPARED_FRAMES, 2));
         assert_eq!(memory.scratch_frames(), 0);

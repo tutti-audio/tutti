@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Weak};
 
+use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
 use super::batch::{Batch, Failure, Stageable};
@@ -19,7 +20,7 @@ use super::saved::Captured;
 use super::state::{Params, ValueState};
 use super::target::{
     Assign, Target, TargetId,
-    sealed::{Sealed, Store},
+    sealed::{GestureStep, Sealed, Store},
 };
 use crate::AppKey;
 
@@ -145,6 +146,7 @@ where
 pub(super) type Erased = Arc<dyn Any + Send + Sync>;
 
 /// One target's base moved: before and after, erased.
+#[derive(OpaqueDebug)]
 pub struct StoredChange {
     id: TargetId,
     base: Erased,
@@ -178,6 +180,7 @@ impl StoredChange {
 }
 
 /// What a batch changed: the targets whose base moved.
+#[derive(OpaqueDebug)]
 pub(crate) struct Stored {
     landings: Vec<StoredChange>,
     by: ChangedBy,
@@ -211,6 +214,7 @@ pub(super) enum Grouping {
 
 /// What a watcher keeps of a target since it last read: the newest value, and
 /// the base the first change since then started from.
+#[derive(OpaqueDebug)]
 pub struct Record {
     by: ChangedBy,
     value: Erased,
@@ -226,17 +230,6 @@ struct Gestured {
 }
 
 type Drained = BTreeMap<TargetId, Record>;
-
-macro_rules! opaque_debug {
-    ($($name:ident),+) => {$(
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_struct(stringify!($name)).finish_non_exhaustive()
-            }
-        }
-    )+};
-}
-opaque_debug!(StoredChange, Stored, Record);
 
 /// A watcher's side of the feed: what it watches, and the changes the feed has
 /// recorded for it since it last read.
@@ -254,7 +247,7 @@ impl WatchSlot {
 /// The one internal feed of changes: every landing, to every live watcher.
 /// Behind the value lock: a call lands under it, and the feed's own lock is
 /// taken after it, never before.
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 pub(crate) struct Feed {
     inner: Mutex<FeedInner>,
 }
@@ -269,12 +262,6 @@ struct FeedInner {
     /// The saved values before the first write of each open gesture that was
     /// captured while a log listened.
     open: BTreeMap<GestureId, Captured>,
-}
-
-impl fmt::Debug for Feed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Feed").finish_non_exhaustive()
-    }
 }
 
 impl Feed {
@@ -410,13 +397,51 @@ impl Feed {
     }
 }
 
-/// The sealed half of [`IntoTargets`].
+/// The sealed halves of [`IntoTargets`] and [`IntoWatched`].
 mod seal {
     use super::*;
 
+    /// A walk over a set of targets alone: what it does at a target and at
+    /// an `Option` that holds none.
+    pub trait Scan {
+        /// A walk's step at `target`.
+        fn leaf<T: Store>(&mut self, target: T) -> Result<(), Failure>;
+
+        /// A walk's step at an `Option` that holds no target.
+        fn absent(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+    }
+
+    /// A walk over a set of targets paired with their values: what it does at
+    /// a target, at an `Option` that holds no target or no value and at a
+    /// `Vec` whose values are not as many as its targets.
+    pub trait Visit {
+        /// A walk's step at `target`, with its `value`.
+        fn leaf<T: Store>(&mut self, target: T, value: &T::Value) -> Result<(), Failure>;
+
+        /// A walk's step at an `Option` that holds no target, or no value.
+        fn absent(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        /// A walk's step at a `Vec` of `targets` that was given `values`.
+        fn mismatch(&mut self, targets: usize, values: usize) -> Result<(), Failure>;
+    }
+
+    /// A set of targets: a walk over them, which every operation on the set
+    /// is made of.
     pub trait Sealed {
-        /// The changes of the targets, in the argument's shape.
-        type Changes;
+        /// What a gesture writes: one absolute value per target, in the
+        /// argument's shape.
+        type Values: Clone;
+
+        /// Walks the targets in order.
+        fn each<V: Scan>(&self, walk: &mut V) -> Result<(), Failure>;
+
+        /// Walks the targets in order, each with its value in `values`.
+        fn each_paired<V: Visit>(&self, values: &Self::Values, walk: &mut V)
+        -> Result<(), Failure>;
 
         /// Checks every target is there and lists its id; `at` counts items.
         fn register(
@@ -424,20 +449,21 @@ mod seal {
             params: &Params,
             at: &mut usize,
             ids: &mut Vec<TargetId>,
-        ) -> Result<(), Failure>;
+        ) -> Result<(), Failure> {
+            self.each(&mut Register { params, at, ids })
+        }
 
         /// Whether any target is still there.
-        fn any_live(&self, params: &Params) -> bool;
-
-        /// Each target's change in `drained`.
-        fn changes(&self, drained: &Drained) -> Self::Changes;
-
-        /// What a gesture writes: one absolute value per target, in the
-        /// argument's shape.
-        type Values;
+        fn any_live(&self, params: &Params) -> bool {
+            let mut walk = AnyLive { params, any: false };
+            self.each(&mut walk).ok();
+            walk.any
+        }
 
         /// Stages `values`, one per target.
-        fn stage(&self, values: Self::Values, batch: &mut Batch<'_>) -> Result<(), Failure>;
+        fn stage(&self, values: Self::Values, batch: &mut Batch<'_>) -> Result<(), Failure> {
+            self.each_paired(&values, &mut Stage { batch })
+        }
 
         /// The end of each target in `moved` (each taken out of it, so a
         /// target named twice ends once): its value now, over the base it
@@ -447,45 +473,235 @@ mod seal {
             params: &Params,
             moved: &mut BTreeMap<TargetId, Erased>,
             out: &mut Vec<StoredChange>,
-        );
+        ) {
+            self.each(&mut Ended { params, moved, out }).ok();
+        }
+
+        /// Tells each target a gesture opened over it.
+        fn begin(&self, params: &Params) {
+            self.each(&mut Step {
+                params,
+                kind: StepKind::Begin,
+            })
+            .ok();
+        }
+
+        /// Tells each target the gesture over it dropped, whether or not it
+        /// moved.
+        fn end(&self, params: &Params) {
+            self.each(&mut Step {
+                params,
+                kind: StepKind::End,
+            })
+            .ok();
+        }
+
+        /// Tells each target the value a gesture wrote to it.
+        fn wrote(&self, params: &Params, values: &Self::Values) {
+            self.each_paired(values, &mut Wrote { params }).ok();
+        }
+    }
+
+    /// Which step of a gesture a [`Step`] walk tells.
+    #[derive(Clone, Copy)]
+    enum StepKind {
+        Begin,
+        End,
+    }
+
+    struct Register<'a> {
+        params: &'a Params,
+        at: &'a mut usize,
+        ids: &'a mut Vec<TargetId>,
+    }
+
+    impl Scan for Register<'_> {
+        fn leaf<T: Store>(&mut self, target: T) -> Result<(), Failure> {
+            let id = super::Sealed::id(target);
+            if target.resolve(self.params).is_none() {
+                let kind = target
+                    .unresolved(self.params)
+                    .map_or(ValueErrorKind::NoSuchTarget, ValueErrorKind::Refused);
+                return Err(Failure {
+                    at: *self.at,
+                    target: Some(id),
+                    kind,
+                });
+            }
+            self.ids.push(id);
+            *self.at += 1;
+            Ok(())
+        }
+
+        fn absent(&mut self) -> Result<(), Failure> {
+            *self.at += 1;
+            Ok(())
+        }
+    }
+
+    struct AnyLive<'a> {
+        params: &'a Params,
+        any: bool,
+    }
+
+    impl Scan for AnyLive<'_> {
+        fn leaf<T: Store>(&mut self, target: T) -> Result<(), Failure> {
+            self.any |= target.resolve(self.params).is_some();
+            Ok(())
+        }
+    }
+
+    struct Stage<'a, 'b> {
+        batch: &'a mut Batch<'b>,
+    }
+
+    impl Visit for Stage<'_, '_> {
+        fn leaf<T: Store>(&mut self, target: T, value: &T::Value) -> Result<(), Failure> {
+            Assign {
+                target,
+                value: value.clone(),
+            }
+            .stage(self.batch)
+        }
+
+        fn absent(&mut self) -> Result<(), Failure> {
+            self.batch.skip();
+            Ok(())
+        }
+
+        fn mismatch(&mut self, targets: usize, values: usize) -> Result<(), Failure> {
+            Err(self
+                .batch
+                .refuse(ValueErrorKind::Mismatched { targets, values }))
+        }
+    }
+
+    struct Ended<'a> {
+        params: &'a Params,
+        moved: &'a mut BTreeMap<TargetId, Erased>,
+        out: &'a mut Vec<StoredChange>,
+    }
+
+    impl Scan for Ended<'_> {
+        fn leaf<T: Store>(&mut self, target: T) -> Result<(), Failure> {
+            let id = super::Sealed::id(target);
+            if let Some(base) = self.moved.remove(&id)
+                && let Some((_, now)) = target.resolve(self.params)
+            {
+                self.out.push(StoredChange::ended(id, base, now));
+            }
+            Ok(())
+        }
+    }
+
+    struct Step<'a> {
+        params: &'a Params,
+        kind: StepKind,
+    }
+
+    impl Scan for Step<'_> {
+        fn leaf<T: Store>(&mut self, target: T) -> Result<(), Failure> {
+            let step = match self.kind {
+                StepKind::Begin => GestureStep::Begin,
+                StepKind::End => GestureStep::End,
+            };
+            Store::gesture_step(target, self.params, step);
+            Ok(())
+        }
+    }
+
+    struct Wrote<'a> {
+        params: &'a Params,
+    }
+
+    impl Visit for Wrote<'_> {
+        fn leaf<T: Store>(&mut self, target: T, value: &T::Value) -> Result<(), Failure> {
+            Store::gesture_step(target, self.params, GestureStep::Wrote(value));
+            Ok(())
+        }
+
+        fn mismatch(&mut self, _: usize, _: usize) -> Result<(), Failure> {
+            Ok(())
+        }
     }
 }
-use seal::Sealed as Targets;
 
-/// What [`Session::watch`](crate::Session::watch) takes: a target (every one
-/// but a plugin's parameter), or tuples of up to 12 of them (nested too),
-/// arrays, `Vec`s and `Option`s (`None` watches nothing but keeps its
-/// position). It answers in the argument's shape. Sealed.
+/// The sealed half of [`IntoWatched`].
+mod seal_watched {
+    use super::*;
+
+    /// What a watcher reads of a set of targets.
+    pub trait Sealed: seal::Sealed {
+        /// The changes of the targets, in the argument's shape.
+        type Changes;
+
+        /// Each target's change in `drained`.
+        fn changes(&self, drained: &Drained) -> Self::Changes;
+    }
+}
+use seal::{Scan, Sealed as Targets, Visit};
+use seal_watched::Sealed as Watched;
+
+/// What [`Session::gesture`](crate::Session::gesture) takes: any target, or
+/// tuples of up to 16 of them (nested too), arrays, `Vec`s and `Option`s
+/// (`None` holds nothing but keeps its position). Sealed.
+///
+/// ```
+/// # fn gestured<T: tutti_session::IntoTargets>() {}
+/// type T = tutti_session::TempoTarget;
+/// gestured::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
+/// ```
+///
+/// A tuple of 17 is refused:
+///
+/// ```compile_fail
+/// # fn gestured<T: tutti_session::IntoTargets>() {}
+/// type T = tutti_session::TempoTarget;
+/// gestured::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
+/// ```
 pub trait IntoTargets: Targets + Send + 'static {}
 
-impl<T: Watchable + Store> Targets for T {
+/// What [`Session::watch`](crate::Session::watch) takes: a target (every one
+/// but a plugin's parameter), or tuples of up to 16 of them (nested too),
+/// arrays, `Vec`s and `Option`s (`None` watches nothing but keeps its
+/// position). It answers in the argument's shape. Sealed.
+///
+/// ```
+/// # fn watched<T: tutti_session::IntoWatched>() {}
+/// watched::<tutti_session::TempoTarget>();
+/// ```
+#[cfg_attr(
+    feature = "plugin",
+    doc = "
+A plugin's parameter is a target to gesture over, not one to watch:
+
+```compile_fail
+# fn watched<T: tutti_session::IntoWatched>() {}
+watched::<tutti_session::PluginParamTarget>();
+```
+
+```
+# fn gestured<T: tutti_session::IntoTargets>() {}
+gestured::<tutti_session::PluginParamTarget>();
+```"
+)]
+pub trait IntoWatched: Watched + IntoTargets {}
+
+impl<T: Store> Targets for T {
+    type Values = T::Value;
+
+    fn each<V: Scan>(&self, walk: &mut V) -> Result<(), Failure> {
+        walk.leaf(*self)
+    }
+
+    fn each_paired<V: Visit>(&self, value: &T::Value, walk: &mut V) -> Result<(), Failure> {
+        walk.leaf(*self, value)
+    }
+}
+impl<T: Store> IntoTargets for T {}
+
+impl<T: Watchable + Store> Watched for T {
     type Changes = Option<Change<T>>;
-
-    fn register(
-        &self,
-        params: &Params,
-        at: &mut usize,
-        ids: &mut Vec<TargetId>,
-    ) -> Result<(), Failure> {
-        let id = Sealed::id(*self);
-        if (*self).resolve(params).is_none() {
-            let kind = (*self)
-                .unresolved(params)
-                .map_or(ValueErrorKind::NoSuchTarget, ValueErrorKind::Refused);
-            return Err(Failure {
-                at: *at,
-                target: Some(id),
-                kind,
-            });
-        }
-        ids.push(id);
-        *at += 1;
-        Ok(())
-    }
-
-    fn any_live(&self, params: &Params) -> bool {
-        (*self).resolve(params).is_some()
-    }
 
     fn changes(&self, drained: &Drained) -> Option<Change<T>> {
         const ONE_TYPE: &str = "one target id names one value type";
@@ -508,227 +724,121 @@ impl<T: Watchable + Store> Targets for T {
             }),
         })
     }
-
-    type Values = T::Value;
-
-    fn stage(&self, value: T::Value, batch: &mut Batch<'_>) -> Result<(), Failure> {
-        Assign {
-            target: *self,
-            value,
-        }
-        .stage(batch)
-    }
-
-    fn ended(
-        &self,
-        params: &Params,
-        moved: &mut BTreeMap<TargetId, Erased>,
-        out: &mut Vec<StoredChange>,
-    ) {
-        let id = Sealed::id(*self);
-        if let Some(base) = moved.remove(&id)
-            && let Some((_, now)) = (*self).resolve(params)
-        {
-            out.push(StoredChange::ended(id, base, now));
-        }
-    }
 }
-impl<T: Watchable + Store> IntoTargets for T {}
+impl<T: Watchable + Store> IntoWatched for T {}
 
 impl<A: Targets> Targets for Option<A> {
-    type Changes = Option<A::Changes>;
-
-    fn register(
-        &self,
-        params: &Params,
-        at: &mut usize,
-        ids: &mut Vec<TargetId>,
-    ) -> Result<(), Failure> {
-        match self {
-            Some(item) => item.register(params, at, ids),
-            None => {
-                *at += 1;
-                Ok(())
-            }
-        }
-    }
-
-    fn any_live(&self, params: &Params) -> bool {
-        self.as_ref().is_some_and(|item| item.any_live(params))
-    }
-
-    fn changes(&self, drained: &Drained) -> Self::Changes {
-        self.as_ref().map(|item| item.changes(drained))
-    }
-
     type Values = Option<A::Values>;
 
-    fn stage(&self, values: Self::Values, batch: &mut Batch<'_>) -> Result<(), Failure> {
-        match self.as_ref().zip(values) {
-            Some((item, value)) => item.stage(value, batch),
-            None => {
-                batch.skip();
-                Ok(())
-            }
+    fn each<V: Scan>(&self, walk: &mut V) -> Result<(), Failure> {
+        match self {
+            Some(item) => item.each(walk),
+            None => walk.absent(),
         }
     }
 
-    fn ended(
-        &self,
-        params: &Params,
-        moved: &mut BTreeMap<TargetId, Erased>,
-        out: &mut Vec<StoredChange>,
-    ) {
-        if let Some(item) = self {
-            item.ended(params, moved, out);
+    fn each_paired<V: Visit>(&self, values: &Self::Values, walk: &mut V) -> Result<(), Failure> {
+        match (self, values) {
+            (Some(item), Some(value)) => item.each_paired(value, walk),
+            _ => walk.absent(),
         }
     }
 }
 impl<A: IntoTargets> IntoTargets for Option<A> {}
 
-impl<A: Targets> Targets for Vec<A> {
-    type Changes = Vec<A::Changes>;
-
-    fn register(
-        &self,
-        params: &Params,
-        at: &mut usize,
-        ids: &mut Vec<TargetId>,
-    ) -> Result<(), Failure> {
-        self.iter()
-            .try_for_each(|item| item.register(params, at, ids))
-    }
-
-    fn any_live(&self, params: &Params) -> bool {
-        self.iter().any(|item| item.any_live(params))
-    }
+impl<A: Watched> Watched for Option<A> {
+    type Changes = Option<A::Changes>;
 
     fn changes(&self, drained: &Drained) -> Self::Changes {
-        self.iter().map(|item| item.changes(drained)).collect()
+        self.as_ref().map(|item| item.changes(drained))
     }
+}
+impl<A: IntoWatched> IntoWatched for Option<A> {}
 
+impl<A: Targets> Targets for Vec<A> {
     type Values = Vec<A::Values>;
 
-    fn stage(&self, values: Self::Values, batch: &mut Batch<'_>) -> Result<(), Failure> {
+    fn each<V: Scan>(&self, walk: &mut V) -> Result<(), Failure> {
+        self.iter().try_for_each(|item| item.each(walk))
+    }
+
+    fn each_paired<V: Visit>(&self, values: &Self::Values, walk: &mut V) -> Result<(), Failure> {
         if values.len() != self.len() {
-            return Err(batch.refuse(ValueErrorKind::Mismatched {
-                targets: self.len(),
-                values: values.len(),
-            }));
+            return walk.mismatch(self.len(), values.len());
         }
         self.iter()
             .zip(values)
-            .try_for_each(|(item, value)| item.stage(value, batch))
-    }
-
-    fn ended(
-        &self,
-        params: &Params,
-        moved: &mut BTreeMap<TargetId, Erased>,
-        out: &mut Vec<StoredChange>,
-    ) {
-        self.iter().for_each(|item| item.ended(params, moved, out));
+            .try_for_each(|(item, value)| item.each_paired(value, walk))
     }
 }
 impl<A: IntoTargets> IntoTargets for Vec<A> {}
 
-impl<A: Targets, const N: usize> Targets for [A; N] {
-    type Changes = [A::Changes; N];
-
-    fn register(
-        &self,
-        params: &Params,
-        at: &mut usize,
-        ids: &mut Vec<TargetId>,
-    ) -> Result<(), Failure> {
-        self.iter()
-            .try_for_each(|item| item.register(params, at, ids))
-    }
-
-    fn any_live(&self, params: &Params) -> bool {
-        self.iter().any(|item| item.any_live(params))
-    }
+impl<A: Watched> Watched for Vec<A> {
+    type Changes = Vec<A::Changes>;
 
     fn changes(&self, drained: &Drained) -> Self::Changes {
-        self.each_ref().map(|item| item.changes(drained))
+        self.iter().map(|item| item.changes(drained)).collect()
     }
+}
+impl<A: IntoWatched> IntoWatched for Vec<A> {}
 
+impl<A: Targets, const N: usize> Targets for [A; N] {
     type Values = [A::Values; N];
 
-    fn stage(&self, values: Self::Values, batch: &mut Batch<'_>) -> Result<(), Failure> {
-        self.iter()
-            .zip(values)
-            .try_for_each(|(item, value)| item.stage(value, batch))
+    fn each<V: Scan>(&self, walk: &mut V) -> Result<(), Failure> {
+        self.iter().try_for_each(|item| item.each(walk))
     }
 
-    fn ended(
-        &self,
-        params: &Params,
-        moved: &mut BTreeMap<TargetId, Erased>,
-        out: &mut Vec<StoredChange>,
-    ) {
-        self.iter().for_each(|item| item.ended(params, moved, out));
+    fn each_paired<V: Visit>(&self, values: &Self::Values, walk: &mut V) -> Result<(), Failure> {
+        self.iter()
+            .zip(values)
+            .try_for_each(|(item, value)| item.each_paired(value, walk))
     }
 }
 impl<A: IntoTargets, const N: usize> IntoTargets for [A; N] {}
 
-macro_rules! tuples {
+impl<A: Watched, const N: usize> Watched for [A; N] {
+    type Changes = [A::Changes; N];
+
+    fn changes(&self, drained: &Drained) -> Self::Changes {
+        self.each_ref().map(|item| item.changes(drained))
+    }
+}
+impl<A: IntoWatched, const N: usize> IntoWatched for [A; N] {}
+
+macro_rules! target_tuples {
     ($(($($name:ident $at:tt),+))+) => {$(
         impl<$($name: Targets),+> Targets for ($($name,)+) {
-            type Changes = ($($name::Changes,)+);
+            type Values = ($($name::Values,)+);
 
-            fn register(
-                &self,
-                params: &Params,
-                at: &mut usize,
-                ids: &mut Vec<TargetId>,
-            ) -> Result<(), Failure> {
-                $(self.$at.register(params, at, ids)?;)+
+            fn each<V: Scan>(&self, walk: &mut V) -> Result<(), Failure> {
+                $(self.$at.each(walk)?;)+
                 Ok(())
             }
 
-            fn any_live(&self, params: &Params) -> bool {
-                false $(|| self.$at.any_live(params))+
+            fn each_paired<V: Visit>(
+                &self,
+                values: &Self::Values,
+                walk: &mut V,
+            ) -> Result<(), Failure> {
+                $(self.$at.each_paired(&values.$at, walk)?;)+
+                Ok(())
             }
+        }
+        impl<$($name: IntoTargets),+> IntoTargets for ($($name,)+) {}
+
+        impl<$($name: Watched),+> Watched for ($($name,)+) {
+            type Changes = ($($name::Changes,)+);
 
             fn changes(&self, drained: &Drained) -> Self::Changes {
                 ($(self.$at.changes(drained),)+)
             }
-
-            type Values = ($($name::Values,)+);
-
-            fn stage(&self, values: Self::Values, batch: &mut Batch<'_>) -> Result<(), Failure> {
-                $(self.$at.stage(values.$at, batch)?;)+
-                Ok(())
-            }
-
-            fn ended(
-                &self,
-                params: &Params,
-                moved: &mut BTreeMap<TargetId, Erased>,
-                out: &mut Vec<StoredChange>,
-            ) {
-                $(self.$at.ended(params, moved, out);)+
-            }
         }
-        impl<$($name: IntoTargets),+> IntoTargets for ($($name,)+) {}
+        impl<$($name: IntoWatched),+> IntoWatched for ($($name,)+) {}
     )+};
 }
 
-tuples! {
-    (A 0)
-    (A 0, B 1)
-    (A 0, B 1, C 2)
-    (A 0, B 1, C 2, D 3)
-    (A 0, B 1, C 2, D 3, E 4)
-    (A 0, B 1, C 2, D 3, E 4, F 5)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K10 10)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K10 10, L 11)
-}
+for_tuples!(target_tuples);
 
 /// The changes of a set of targets, since the last read. Owned and `Send`, not
 /// `Clone`; dropping it stops the watching.
@@ -750,13 +860,14 @@ tuples! {
 /// fn clone<T: Clone>() {}
 /// clone::<tutti_session::Watcher<&'static str, tutti_session::TempoTarget>>();
 /// ```
-pub struct Watcher<K: AppKey, W: IntoTargets> {
+#[derive(OpaqueDebug)]
+pub struct Watcher<K: AppKey, W: IntoWatched> {
     state: Weak<ValueState<K>>,
     slot: Arc<WatchSlot>,
     targets: W,
 }
 
-impl<K: AppKey, W: IntoTargets> Watcher<K, W> {
+impl<K: AppKey, W: IntoWatched> Watcher<K, W> {
     pub(super) fn new(state: &Arc<ValueState<K>>, ids: Vec<TargetId>, targets: W) -> Self {
         Self {
             slot: state.feed().subscribe(ids),
@@ -785,7 +896,7 @@ impl<K: AppKey, W: IntoTargets> Watcher<K, W> {
     }
 }
 
-impl<K: AppKey, W: IntoTargets> Drop for Watcher<K, W> {
+impl<K: AppKey, W: IntoWatched> Drop for Watcher<K, W> {
     fn drop(&mut self) {
         if let Some(state) = self.state.upgrade() {
             state.feed().unsubscribe(&self.slot);
@@ -793,16 +904,10 @@ impl<K: AppKey, W: IntoTargets> Drop for Watcher<K, W> {
     }
 }
 
-impl<K: AppKey, W: IntoTargets> fmt::Debug for Watcher<K, W> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Watcher").finish_non_exhaustive()
-    }
-}
-
 impl<K: AppKey> ValueState<K> {
     /// A watcher of `targets`, which are all there. Subscribed under the value
     /// lock, so no change lands between the check and the subscription.
-    pub(crate) fn watch<W: IntoTargets>(
+    pub(crate) fn watch<W: IntoWatched>(
         self: &Arc<Self>,
         targets: W,
     ) -> Result<Watcher<K, W>, ValueError<K>> {
@@ -817,7 +922,7 @@ impl<K: AppKey> ValueState<K> {
     }
 
     /// What `slot` recorded since the last call, in `targets`' shape.
-    fn changes<W: IntoTargets>(
+    fn changes<W: IntoWatched>(
         &self,
         slot: &WatchSlot,
         targets: &W,
@@ -839,14 +944,17 @@ mod tests {
     use tutti_units::{Hz, Q, SampleRate};
 
     use super::*;
-    use crate::{DetachedSession, Key, Session};
+    use crate::{Key, Session};
 
-    fn detached() -> (DetachedSession, Key<SvfFilterNode<f32>>) {
+    fn detached() -> (Session, Key<SvfFilterNode<f32>>) {
         let mut s = Session::builder()
             .outputs_floor(ChannelLayout::MONO)
-            .build_detached(SampleRate::SR_48K)
+            .outputs(ChannelLayout::MONO)
+            .sample_rate(SampleRate::SR_48K)
+            .block_dates(crate::BlockDates::Frames)
+            .build()
             .expect("builds");
-        let lp = s.graph().add(SvfFilterNode::from(
+        let lp = s.graph.add(SvfFilterNode::from(
             SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
                 .freq(Hz::new(1_000.0))
                 .q(Q::new(0.75)),
@@ -867,12 +975,10 @@ mod tests {
         s.set(lp.cutoff().to(Hz::new(2.0))).unwrap();
         s.set((lp.cutoff().to(Hz::new(2.0)), lp.q().to(Q::new(0.75))))
             .unwrap();
-        let gone = s
-            .graph()
-            .add(SvfFilterNode::<f32>::from(SvfFilterConfig::new(
-                ChannelLayout::MONO,
-                SvfType::LowPass,
-            )));
+        let gone = s.graph.add(SvfFilterNode::<f32>::from(SvfFilterConfig::new(
+            ChannelLayout::MONO,
+            SvfType::LowPass,
+        )));
         s.remove(gone).unwrap();
         s.set((lp.cutoff().to(Hz::new(3.0)), gone.cutoff().to(Hz::new(3.0))))
             .unwrap_err();

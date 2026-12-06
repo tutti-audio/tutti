@@ -12,6 +12,16 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The browser suite (`tests/browser`, `cargo xtask test-web-browser`): it needs Chrome and a
+# chromedriver, so `cargo xtask test-wasm` under node does not build it.
+browser = []
+
+[[test]]
+name = "browser"
+path = "tests/browser/main.rs"
+required-features = ["browser"]
+
 # The umbrella with the web features (the set `cargo xtask check-wasm` builds): its own
 # dependencies are the ones that build for wasm32, which `tutti`'s native dev-dependencies
 # (a plugin host, a sound card) are not.
@@ -22,3 +32,24 @@ wasm-bindgen-test = "0.3.80"
 tutti-platform = { path = "../../crates/tutti-platform" }
 futures-lite.workspace = true
 gloo-timers = { version = "0.4.1", features = ["futures"] }
+# The Web MIDI backend against a mock `navigator.requestMIDIAccess` (`js-sys` builds the mock).
+tutti-midi-hardware = { path = "../../crates/tutti-midi-hardware" }
+tutti-midi-device = { path = "../../crates/tutti-midi-device" }
+js-sys = "0.3.107"
+# The browser suite awaits the promises Chrome returns.
+wasm-bindgen-futures = "0.4.80"
+# What its input test renders: the inlet a connected input pushes into, heard by a node.
+tutti-graph = { path = "../../crates/tutti-graph" }
+tutti-buffers = { path = "../../crates/tutti-buffers" }
+tutti-units = { path = "../../crates/tutti-units" }
+tutti-midi-runtime = { path = "../../crates/tutti-midi-runtime" }
+tutti-ump = { path = "../../crates/tutti-ump" }
+
+# The virtual loopback port the browser suite lists (`cargo xtask test-web-browser` on macOS): a
+# CoreMIDI source and destination under one name, kept alive while the suite runs.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tutti-coremidi-ffi = { path = "../../crates/tutti-coremidi-ffi" }
+
+[[example]]
+name = "virtual_loopback"
+path = "examples/virtual_loopback.rs"

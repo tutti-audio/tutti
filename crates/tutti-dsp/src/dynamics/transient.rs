@@ -40,7 +40,7 @@ use tutti_buffers::{Float, InputOutput};
 use tutti_units::{Db, SampleRate, Seconds};
 
 use super::curves::db_gain;
-use super::gain_pass::{CHUNK, GAIN_RAMP, floored, key_levels};
+use super::gain_pass::{GAIN_RAMP, floored, for_chunks, key_levels, scale_by_gains};
 use crate::follower::{Follower, Smoothed};
 use crate::{Lerp, Ramp};
 
@@ -183,22 +183,11 @@ impl<F: Float + Lerp> TransientBank<F> {
         let frames = block.frames().get();
         let (input, mut output) = block.split();
         let blended = self.amounts.blended_frames(frames);
-        let taken = self.amounts.steps_taken();
-        let mut gains = [F::ZERO; CHUNK];
-        let mut start = 0;
-        while start < frames {
-            let n = (frames - start).min(CHUNK);
-            let end = start + n;
-            let gains = &mut gains[..n];
-            key_levels(&input, start..end, gains);
+        for_chunks(frames, |chunk, gains| {
+            key_levels(&input, chunk.clone(), gains);
             for (k, g) in gains.iter_mut().enumerate() {
-                let i = start + k;
-                let a = if i < blended {
-                    self.amounts
-                        .at(taken.saturating_add(1).saturating_add(i as u32))
-                } else {
-                    self.amounts.target()
-                };
+                let i = chunk.start + k;
+                let a = self.amounts.at_frame(i, blended);
                 let fast = self.fast.follow_raw(&mut self.envelopes.0, *g);
                 let slow = self.slow.follow_raw(&mut self.envelopes.1, *g);
                 *g = db_gain(gain_db(
@@ -208,16 +197,8 @@ impl<F: Float + Lerp> TransientBank<F> {
                     F::from_unit(a.sustain),
                 ));
             }
-            for c in 0..width {
-                let xs = &input.plane(c).samples()[start..end];
-                let mut plane = output.plane_mut(c);
-                let ys = &mut plane.samples_mut()[start..end];
-                for ((y, &x), &g) in ys.iter_mut().zip(xs).zip(gains.iter()) {
-                    *y = x * g;
-                }
-            }
-            start = end;
-        }
+            scale_by_gains(&input, &mut output, width, chunk, gains);
+        });
         self.amounts
             .advance(u32::try_from(frames).unwrap_or(u32::MAX));
         Ok(())

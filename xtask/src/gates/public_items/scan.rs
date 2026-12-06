@@ -1,9 +1,9 @@
 //! The scan: the source files of each crate read into their public items.
 
 use super::super::Tree;
-use super::super::buffers::blocks;
 use super::super::building::{macro_bodies, source_files};
 use super::super::lex::{blank, find_word_from, ident_at, line_of, matching, test_ranges};
+use super::super::public_scan::blocks;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A public item: its key, and where it is declared.
@@ -32,12 +32,7 @@ pub(in crate::gates) fn items(tree: &dyn Tree) -> BTreeMap<String, Vec<Item>> {
     for path in files {
         let src_dir = path.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
         let rel = &path[src_dir.len() + 1..];
-        if rel == "main.rs"
-            || rel.starts_with("bin/")
-            || skipped
-                .iter()
-                .any(|s| path == *s || path.starts_with(&format!("{}/", s.trim_end_matches(".rs"))))
-        {
+        if rel == "main.rs" || rel.starts_with("bin/") || in_test_module(&skipped, &path) {
             continue;
         }
         let Some(src) = tree.read(&path) else {
@@ -53,20 +48,33 @@ pub(in crate::gates) fn items(tree: &dyn Tree) -> BTreeMap<String, Vec<Item>> {
     out
 }
 
+/// Whether `path` is a file in `test_modules` or below one.
+pub(in crate::gates) fn in_test_module(test_files: &BTreeSet<String>, path: &str) -> bool {
+    test_files
+        .iter()
+        .any(|s| path == *s || path.starts_with(&format!("{}/", s.trim_end_matches(".rs"))))
+}
+
+/// The directory the modules a file declares live in: `a/lib.rs` and `a/mod.rs` hold
+/// them in `a/`, `a/b.rs` in `a/b/`.
+pub(in crate::gates) fn module_home(path: &str) -> String {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    match file {
+        "lib.rs" | "main.rs" | "mod.rs" => dir.to_owned(),
+        f => format!("{dir}/{}", f.trim_end_matches(".rs")),
+    }
+}
+
 /// The files that `#[cfg(test)] mod name;` declares, as `foo.rs` and `foo/mod.rs`
 /// beside the file that declares them.
-fn test_modules(tree: &dyn Tree, files: &[String]) -> BTreeSet<String> {
+pub(in crate::gates) fn test_modules(tree: &dyn Tree, files: &[String]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for path in files {
         let Some(src) = tree.read(path) else {
             continue;
         };
         let code = blank(&src);
-        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let home = match file {
-            "lib.rs" | "main.rs" | "mod.rs" => dir.to_owned(),
-            f => format!("{dir}/{}", f.trim_end_matches(".rs")),
-        };
+        let home = module_home(path);
         for (a, z) in test_ranges(&code) {
             let mut at = a;
             while let Some(m) = find_word_from(&code[..z], "mod", at) {

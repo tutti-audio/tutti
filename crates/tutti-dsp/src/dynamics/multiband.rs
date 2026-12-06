@@ -519,13 +519,8 @@ fn flag<F: Float>(on: bool) -> F {
 #[inline]
 fn weights<F: Float + Lerp>(ramp: &Ramp<F>, out: &mut [F]) {
     let blended = ramp.blended_frames(out.len());
-    let taken = ramp.steps_taken();
     for (i, w) in out.iter_mut().enumerate() {
-        *w = if i < blended {
-            ramp.at(taken.saturating_add(1).saturating_add(i as u32))
-        } else {
-            ramp.target()
-        };
+        *w = ramp.at_frame(i, blended);
     }
 }
 

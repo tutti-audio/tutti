@@ -26,14 +26,14 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crossbeam_queue::ArrayQueue;
-
+use super::command::MotionCommand;
 use super::fsm::{DeclickOutcome, Settled, TransitionResult, TransportFsm};
 use super::loop_region::{LoopOwner, LoopReader, LoopRegion};
 use super::settings::TransportSettings;
 use super::state::PendingSeek;
 use super::timed::{
-    CommandQueue, RECORDING_CAPACITY, Recording, TakeId, TimedError, TransportCommand,
+    CommandQueue, CommandQueueAudio, Half, Lent, RECORDING_CAPACITY, Recording, TakeId, TimedError,
+    TransportCommand,
 };
 use std::sync::atomic::AtomicU8;
 use tutti_rt::Mint;
@@ -41,157 +41,6 @@ use tutti_units::At;
 use tutti_units::Beat;
 
 pub use super::fsm::MotionState;
-
-/// How a motion change reaches the output.
-///
-/// The transport's only real fade decision: ramp the gain to zero first, or
-/// switch on the next buffer. A parameter rather than a variant per verb, so
-/// adding a new motion verb does not double the event list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FadeOut {
-    /// Fade the audio out over the declick window. What a user-facing
-    /// button should almost always be.
-    #[default]
-    Declick,
-    /// Take effect on the next buffer. Clicks unless output is already silent.
-    Immediate,
-}
-
-/// What the transport should be doing once a locate completes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum AfterLocate {
-    /// Stay (or become) stopped at the target.
-    #[default]
-    Stop,
-    /// Play from the target.
-    Play,
-    /// Keep whatever the transport was doing — a locate while rolling keeps
-    /// rolling, a locate while stopped stays stopped.
-    Keep,
-}
-
-/// A requested transport transition.
-///
-/// Every variant is a genuine state-machine input — the FSM may reject it
-/// (`Play` while already rolling does nothing) or defer it (a `Declick` stop
-/// while rolling fades out first). Settings changes are deliberately *not*
-/// here; see [`TransportSettings`].
-///
-/// `fade` and `then` are orthogonal: `fade` is about the output gain, `then`
-/// about the motion after landing. Neither constrains the other, which is what
-/// makes them parameters rather than more variants.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MotionCommand {
-    /// Roll from the current position. A no-op while already rolling.
-    Play,
-    /// Stop at the current position.
-    Stop {
-        /// Whether to ramp the output down first.
-        fade: FadeOut,
-    },
-    /// Jump to `beat`.
-    Locate {
-        /// The absolute target position.
-        beat: Beat,
-        /// Whether to ramp the output down before jumping.
-        fade: FadeOut,
-        /// What the transport should be doing once the jump lands.
-        then: AfterLocate,
-    },
-    /// Begin scrubbing forward.
-    FastForward,
-    /// Begin scrubbing backward.
-    Rewind,
-    /// Leave fast-forward/rewind, returning to the previous motion.
-    EndScrub,
-}
-
-/// What a [`MotionCommand`] does to whether the transport rolls
-/// ([`MotionCommand::roll`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Roll {
-    /// The transport rolls once the command applies: a play, or a locate that
-    /// then plays.
-    Starts,
-    /// It does not: a stop, or a locate that then stops.
-    Stops,
-    /// The command leaves it as it was: a locate that keeps, or a scrub.
-    Keeps,
-}
-
-impl MotionCommand {
-    /// Whether the transport rolls once this command applies.
-    #[must_use]
-    pub const fn roll(self) -> Roll {
-        match self {
-            Self::Play
-            | Self::Locate {
-                then: AfterLocate::Play,
-                ..
-            } => Roll::Starts,
-            Self::Stop { .. }
-            | Self::Locate {
-                then: AfterLocate::Stop,
-                ..
-            } => Roll::Stops,
-            Self::Locate {
-                then: AfterLocate::Keep,
-                ..
-            }
-            | Self::FastForward
-            | Self::Rewind
-            | Self::EndScrub => Roll::Keeps,
-        }
-    }
-
-    /// Returns a stop with a fade-out, the default stop.
-    pub const fn stop() -> Self {
-        Self::Stop {
-            fade: FadeOut::Declick,
-        }
-    }
-
-    /// Returns a stop that takes effect on the next buffer, unfaded. For
-    /// teardown, and for tests that assert the unfaded path.
-    pub const fn stop_unfaded() -> Self {
-        Self::Stop {
-            fade: FadeOut::Immediate,
-        }
-    }
-
-    /// Returns a jump to `beat` that keeps the current motion — the
-    /// scrub-bar seek.
-    pub const fn locate(beat: Beat) -> Self {
-        Self::Locate {
-            beat,
-            fade: FadeOut::Declick,
-            then: AfterLocate::Keep,
-        }
-    }
-
-    /// Returns a jump to `beat` that then rolls from there.
-    pub const fn play_from(beat: Beat) -> Self {
-        Self::Locate {
-            beat,
-            fade: FadeOut::Declick,
-            then: AfterLocate::Play,
-        }
-    }
-
-    /// Returns a stop that fades out, then returns to `beat` when the fade
-    /// completes.
-    ///
-    /// The Stop button. Sending a stop and a locate as two events applies both
-    /// in one callback, so the seek lands immediately and the fade ramps down
-    /// audio rendered from the *new* position — protecting nothing.
-    pub const fn stop_then_locate(beat: Beat) -> Self {
-        Self::Locate {
-            beat,
-            fade: FadeOut::Declick,
-            then: AfterLocate::Stop,
-        }
-    }
-}
 
 /// The control handle of the transport's motion machine: send and schedule
 /// commands, read what the machine published.
@@ -212,11 +61,10 @@ pub struct MotionFsm {
     /// Every command, applied by the engine on its frame. See
     /// [`schedule`](Self::schedule).
     timed: CommandQueue,
-    /// The one FSM and loop region, while no [`MotionAudio`] holds them. A
-    /// capacity-one queue: [`audio`](Self::audio) pops it, the audio half's
-    /// drop pushes it back, so their state outlives the engine that ran
-    /// them.
-    home: Arc<ArrayQueue<Home>>,
+    /// The one FSM and loop region, lent to the [`MotionAudio`] that holds
+    /// them: [`audio`](Self::audio) borrows it, the audio half's drop returns
+    /// it, so their state outlives the engine that ran them.
+    home: Arc<Lent<Home>>,
     /// The read side of the loop region the engine publishes.
     loop_region: LoopReader,
     /// Numbers the takes recording on this transport, shared by every clone.
@@ -282,14 +130,12 @@ impl MotionFsm {
     /// Creates a stopped machine publishing into `settings`, with an empty queue.
     #[must_use]
     pub fn new(settings: TransportSettings) -> Self {
-        let home = Arc::new(ArrayQueue::new(1));
         let (owner, loop_region) = LoopOwner::new();
-        // A fresh capacity-one queue has room.
-        let _ = home.push(Home {
+        let home = Arc::new(Lent::new(Home {
             fsm: TransportFsm::Stopped,
             owner,
             recording: Recordings::default(),
-        });
+        }));
         Self {
             motion: Arc::new(AtomicU8::new(MotionState::Stopped.into())),
             seek: PendingSeek::new(),
@@ -325,19 +171,11 @@ impl MotionFsm {
     /// returned value is dropped. `None` while another holds it (on this
     /// handle or a clone), so there is one FSM per transport.
     pub(crate) fn audio(&self) -> Option<MotionAudio> {
-        let Home {
-            fsm,
-            owner,
-            recording,
-        } = self.home.pop()?;
         Some(MotionAudio {
-            fsm,
-            owner: Some(owner),
-            recording,
+            home: self.home.borrow()?,
             motion: Arc::clone(&self.motion),
             seek: self.seek.clone(),
             settings: self.settings.clone(),
-            home: Some(Arc::clone(&self.home)),
         })
     }
 
@@ -443,9 +281,16 @@ impl MotionFsm {
         self.timed.late()
     }
 
-    /// The command queue, for the engine.
-    pub(crate) fn timed(&self) -> &CommandQueue {
-        &self.timed
+    /// The device rate is changing: every command scheduled from here on is
+    /// in the new rate's frames ([`CommandQueue::mark_rate_change`]).
+    pub(crate) fn mark_rate_change(&self) {
+        self.timed.mark_rate_change();
+    }
+
+    /// The audio side's view of the command queue, for the engine: one
+    /// holder at a time owns the pending list.
+    pub(crate) fn queue_audio(&self) -> CommandQueueAudio {
+        CommandQueueAudio::new(self.timed.clone())
     }
 
     /// Requests a transition on the next block:
@@ -511,22 +356,11 @@ impl MotionFsm {
 /// Dropping it hands the FSM back to its [`MotionFsm`], so an engine built
 /// later over the same transport resumes the same machine.
 pub(crate) struct MotionAudio {
-    fsm: TransportFsm,
-    /// The loop region. `None` only once handed back.
-    owner: Option<LoopOwner>,
-    /// The takes recording: the transport records while any is.
-    recording: Recordings,
+    /// The FSM, loop region and takes recording, until handed back.
+    home: Half<Home>,
     motion: Arc<AtomicU8>,
     seek: PendingSeek,
     settings: TransportSettings,
-    /// Where the FSM goes back to; `None` once it has.
-    home: Option<Arc<ArrayQueue<Home>>>,
-}
-
-impl Drop for MotionAudio {
-    fn drop(&mut self) {
-        self.hand_back();
-    }
 }
 
 impl std::fmt::Debug for MotionAudio {
@@ -541,17 +375,7 @@ impl MotionAudio {
     /// before something else it owns is released (the engine, before its
     /// clock's playhead claim). Idempotent.
     pub(crate) fn hand_back(&mut self) {
-        if let (Some(home), Some(owner)) = (self.home.take(), self.owner.take()) {
-            // Lock-free, so a drop on the audio thread is safe. Never full:
-            // the FSM was popped from it, and only this value puts one back.
-            let fsm = std::mem::take(&mut self.fsm);
-            let recording = self.recording;
-            let _ = home.push(Home {
-                fsm,
-                owner,
-                recording,
-            });
-        }
+        self.home.hand_back();
     }
 
     /// Apply one scheduled command now: a motion change goes through the
@@ -561,45 +385,56 @@ impl MotionAudio {
         match command {
             TransportCommand::Motion(event) => self.step(event),
             TransportCommand::Loop(edit) => {
-                if let Some(owner) = self.owner.as_mut() {
-                    owner.apply(edit);
+                if let Some(home) = self.home.get() {
+                    home.owner.apply(edit);
                 }
             }
             TransportCommand::Recording(Recording::Start(id)) => {
-                let room = self.recording.insert(id);
+                let room = self.home.get().is_none_or(|home| home.recording.insert(id));
                 debug_assert!(room, "the control side admits at most RECORDING_CAPACITY");
             }
-            TransportCommand::Recording(Recording::Stop(id)) => self.recording.remove(id),
+            TransportCommand::Recording(Recording::Stop(id)) => {
+                if let Some(home) = self.home.get() {
+                    home.recording.remove(id);
+                }
+            }
         }
     }
 
     /// Whether any take is recording.
-    pub(crate) fn recording(&self) -> bool {
-        self.recording.any()
+    pub(crate) fn recording(&mut self) -> bool {
+        self.home.get().is_some_and(|home| home.recording.any())
     }
 
     /// The loop region the engine renders under.
-    pub(crate) fn loop_region(&self) -> LoopRegion {
-        self.owner
-            .as_ref()
-            .map_or_else(LoopRegion::default, LoopOwner::region)
+    pub(crate) fn loop_region(&mut self) -> LoopRegion {
+        self.home
+            .get()
+            .map_or_else(LoopRegion::default, |home| home.owner.region())
     }
 
     fn step(&mut self, event: MotionCommand) {
-        if let Some(result) = self.fsm.transition(event) {
+        if let Some(result) = self.home.get().and_then(|home| home.fsm.transition(event)) {
             self.publish(result);
         }
     }
 
     fn set_motion(&self, motion: MotionState) {
         self.motion.store(motion.into(), Ordering::Release);
-        self.settings
-            .paused
-            .store(motion == MotionState::Stopped, Ordering::Release);
+        self.hold(motion == MotionState::Stopped);
+    }
+
+    /// The clock holds position while `stopped`, and advances otherwise.
+    fn hold(&self, stopped: bool) {
+        if stopped {
+            self.settings.pause();
+        } else {
+            self.settings.resume();
+        }
     }
 
     fn locate_to(&self, pos: Beat) {
-        self.settings.beat.store(pos.get(), Ordering::Release);
+        self.settings.locate(pos);
         self.seek.request(pos);
     }
 
@@ -628,9 +463,7 @@ impl MotionAudio {
         if let DeclickOutcome::Locate { pos, .. } = outcome {
             self.locate_to(pos);
         }
-        self.settings
-            .paused
-            .store(outcome.landing() == Settled::Stopped, Ordering::Release);
+        self.hold(outcome.landing() == Settled::Stopped);
     }
 
     /// Publish `motion` to the UI mirror only, leaving the playhead's
@@ -645,7 +478,7 @@ impl MotionAudio {
     /// The transport itself already stopped or jumped when the command was
     /// applied (see `publish`); what is left is the mirror.
     pub(crate) fn complete_declick(&mut self) -> bool {
-        let Some(outcome) = self.fsm.complete_declick() else {
+        let Some(outcome) = self.home.get().and_then(|home| home.fsm.complete_declick()) else {
             return false;
         };
         self.set_motion(outcome.landing().into());
@@ -658,7 +491,6 @@ impl MotionAudio {
 #[cfg(test)]
 pub(crate) mod harness {
     use super::*;
-    use crate::timed::CommandQueueAudio;
 
     /// The audio half the engine would own, with the queue its walk applies
     /// from: `drain` applies what was sent, in send order, as a block whose
@@ -672,7 +504,7 @@ pub(crate) mod harness {
         pub(crate) fn of(m: &MotionFsm) -> Self {
             Self {
                 motion: m.audio().expect("no engine holds it"),
-                queue: CommandQueueAudio::new(m.timed().clone()),
+                queue: m.queue_audio(),
             }
         }
 
@@ -705,7 +537,9 @@ pub(crate) mod harness {
 mod tests {
     use super::harness::Audio;
     use super::*;
+    use crate::loop_region::LoopEdit;
     use crate::timed::{IMMEDIATE_RESERVE, SCHEDULE_CAPACITY};
+    use tutti_music::LoopRange;
     use tutti_units::Beat;
 
     /// The control handle and the audio half the engine would own.
@@ -872,7 +706,7 @@ mod tests {
             Some(Beat::new(8.0)),
             "the clock must see a seek"
         );
-        assert_eq!(m.settings.beat.load(Ordering::Acquire), 8.0);
+        assert_eq!(m.settings.beat().get(), 8.0);
     }
 
     #[test]
@@ -908,14 +742,14 @@ mod tests {
         let (m, mut a) = fsm();
         let _ = m.send(MotionCommand::Play);
         a.drain();
-        m.settings.set_beat(Beat::new(12.0));
+        m.settings.locate(Beat::new(12.0));
 
         let _ = m.send(MotionCommand::stop_then_locate(Beat::new(0.0)));
         a.drain();
 
         assert_eq!(m.motion(), MotionState::DeclickToLocate);
         assert_eq!(m.seek.take(), Some(Beat::new(0.0)), "the jump lands now");
-        assert_eq!(m.settings.beat.load(Ordering::Acquire), 0.0);
+        assert_eq!(m.settings.beat().get(), 0.0);
         assert!(m.settings.is_paused(), "and the playhead holds there");
 
         a.complete_declick();
@@ -943,7 +777,7 @@ mod tests {
     #[test]
     fn stop_and_return_from_a_stop_jumps_immediately() {
         let (m, mut a) = fsm();
-        m.settings.set_beat(Beat::new(9.0));
+        m.settings.locate(Beat::new(9.0));
 
         let _ = m.send(MotionCommand::stop_then_locate(Beat::new(0.0)));
         a.drain();
@@ -955,12 +789,12 @@ mod tests {
     #[test]
     fn paused_tracks_motion() {
         let (m, mut a) = fsm();
-        assert!(m.settings.paused.load(Ordering::Acquire));
+        assert!(m.settings.is_paused());
 
         let _ = m.send(MotionCommand::Play);
         a.drain();
         assert!(
-            !m.settings.paused.load(Ordering::Acquire),
+            !m.settings.is_paused(),
             "paused is derived from motion, not set separately"
         );
     }
@@ -991,5 +825,28 @@ mod tests {
         let _ = m.send(MotionCommand::EndScrub);
         a.drain();
         assert!(m.is_playing(), "EndScrub restores what was playing before");
+    }
+
+    /// The loop region and the machine's motion come back with the audio half,
+    /// whether it hands back by hand, by drop, or both.
+    #[test]
+    fn the_loop_region_and_motion_return_once_however_the_half_goes() {
+        let (m, mut a) = fsm();
+        let bounds = LoopRange::new(Beat::new(2.0), Beat::new(6.0)).expect("ordered");
+        m.schedule(At::NextBlock, LoopEdit::over(bounds))
+            .expect("room");
+        let _ = m.send(MotionCommand::Play);
+        a.drain();
+        let region = a.loop_region();
+        assert_eq!(region.bounds(), bounds);
+
+        a.hand_back();
+        a.hand_back();
+        drop(a);
+        let mut again = Audio::of(&m);
+        assert_eq!(again.loop_region(), region, "the region as it was");
+        let _ = m.send(MotionCommand::stop_unfaded());
+        again.drain();
+        assert_eq!(m.motion(), MotionState::Stopped, "knew it was rolling");
     }
 }

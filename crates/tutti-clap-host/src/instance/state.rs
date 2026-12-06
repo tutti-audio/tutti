@@ -6,7 +6,7 @@ use crate::host::{InputStream, OutputStream};
 use crate::types::StateContext;
 use std::path::Path;
 use tutti_clap_ffi::CallError;
-use tutti_plugin_types::MainThreadMarker;
+use tutti_plugin_types::{MainThreadMarker, PresetError};
 
 impl ClapLoaded {
     /// Serializes the plugin's state to bytes via `CLAP_EXT_STATE`.
@@ -18,7 +18,7 @@ impl ClapLoaded {
     /// [`ClapError::StateError`] if the plugin does not implement state or
     /// its `save` callback returns failure (the cap included).
     pub(crate) fn read_state(&self, main: MainThreadMarker) -> Result<Vec<u8>> {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(self.host_state.panics());
         match self.plugin.state_save(main, &mut stream) {
             Ok(()) => Ok(stream.into_data()),
             Err(CallError::NoExtension) => {
@@ -43,7 +43,7 @@ impl ClapLoaded {
         if data.is_empty() {
             return Ok(());
         }
-        let mut stream = InputStream::new(data);
+        let mut stream = InputStream::new(data, self.host_state.panics());
         match self.plugin.state_load(main, &mut stream) {
             Ok(()) => Ok(()),
             Err(CallError::NoExtension) => {
@@ -82,7 +82,7 @@ impl ClapLoaded {
         main: MainThreadMarker,
         context: StateContext,
     ) -> Result<Vec<u8>> {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(self.host_state.panics());
         match self
             .plugin
             .state_save_with_context(main, &mut stream, context)
@@ -99,7 +99,7 @@ impl ClapLoaded {
 
     /// Loads state with a specific [`StateContext`].
     ///
-    /// Falls back to [`Control::load_state`](tutti_plugin_types::Control::load_state) **only** when the plugin does not
+    /// Falls back to [`Writes::load_state`](tutti_plugin_types::Writes::load_state) **only** when the plugin does not
     /// implement `CLAP_EXT_STATE_CONTEXT` (or implements it without a `load`
     /// entry point). Empty slices are treated as a no-op.
     ///
@@ -121,7 +121,7 @@ impl ClapLoaded {
         if data.is_empty() {
             return Ok(());
         }
-        let mut stream = InputStream::new(data);
+        let mut stream = InputStream::new(data, self.host_state.panics());
         match self
             .plugin
             .state_load_with_context(main, &mut stream, context)
@@ -156,24 +156,21 @@ impl ClapLoaded {
     /// `CLAP_EXT_PRESET_LOAD`.
     ///
     /// # Errors
-    /// [`ClapError::StateError`] if the plugin doesn't implement preset
-    /// loading, the path isn't valid UTF-8, or the plugin rejects the load.
+    /// [`PresetError::Unsupported`] if the plugin implements no
+    /// `preset-load.from_location` or the path is no C string (a nul byte);
+    /// [`PresetError::Refused`] if the plugin answers `false` to the load.
     pub fn load_preset_file(
         &mut self,
         main: MainThreadMarker,
         path: impl AsRef<Path>,
-    ) -> Result<()> {
-        match self.plugin.preset_load_file(main, path.as_ref()) {
-            Ok(()) => Ok(()),
-            Err(CallError::NoExtension) => Err(ClapError::StateError(
-                "No preset-load extension".to_string(),
-            )),
-            Err(CallError::NoFunction) => Err(ClapError::StateError(
-                "No from_location function".to_string(),
-            )),
-            Err(CallError::Failed | CallError::WrongState | CallError::InvalidPath) => {
-                Err(ClapError::StateError("Preset load failed".to_string()))
-            }
-        }
+    ) -> std::result::Result<(), PresetError> {
+        self.plugin
+            .preset_load_file(main, path.as_ref())
+            .map_err(|call| match call {
+                CallError::NoExtension | CallError::NoFunction | CallError::InvalidPath => {
+                    PresetError::Unsupported
+                }
+                CallError::Failed | CallError::WrongState => PresetError::Refused,
+            })
     }
 }

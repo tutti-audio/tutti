@@ -31,18 +31,18 @@ use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_graph::{
     BusOutput, Cx, Event, EventKind, Harmony, HarmonyKind, InBus, IntoNode, Io, MAX_BUSES, Node,
-    NodeParts, Offset, OutBus, Prepare, RtLevel, Shape, Status,
+    NodeParts, Offset, OutBus, Prepare, Shape, Status,
 };
 use tutti_units::{Latency, Samples, Tail};
 
 use super::client::{
     InProcessClient, Inputs, PluginNode, Rendered, render_with, take_edits, void_stale_edits,
 };
-use crate::{Call, NodeControls, Snapshot, param_input, transport_info};
+use crate::{NodeControls, param_input};
 use tutti_plugin_types::{BlockStatus, ProcessOutput, Processing};
 use tutti_plugin_types::{
-    ChannelTable, ChordChanges, ChordValue, ExpressiveContext, Features, InProcess, Loaded,
-    Processor, ScaleChanges, ScaleValue, TransportInfo, WireMidi, silence,
+    Changes, ChannelTable, ChordValue, ExpressiveContext, Features, InProcess, Loaded, Processor,
+    ScaleValue, TransportInfo, WireMidi, silence,
 };
 
 /// A side's handles: one per bus and one for the ports past them.
@@ -61,7 +61,7 @@ where
     L::Processor: 'static,
 {
     /// The plugin's channels, one event input (MIDI and parameter events; a
-    /// param ramp or segment scheduled to the node arrives here),
+    /// param event scheduled to the node arrives here),
     /// and a MIDI event output for a plugin that declared MIDI out; its
     /// latency and tail as the control side last read them. The plugin reports its tail apart from
     /// its latency, so the tail excludes latency as [`Shape::tail`] asks.
@@ -212,8 +212,7 @@ where
             this.out_events.clear();
             let mut block = this.transport.lend(features);
             let (inputs, mut outputs) = io.split();
-            // The cause of the last piece the Processor failed, for the log.
-            let mut failure = None;
+            this.causes.begin();
             let mut harmony_dropped = 0u64;
             let mut out_dropped = 0u64;
             // Whether every piece of the block was asleep (`asleep`): one that
@@ -222,6 +221,9 @@ where
             let mut at = 0;
             while at < size {
                 let n = (chunk - phase).min(size - at);
+                // `at < size` here: the piece has frames.
+                let start =
+                    Offset::new(Samples::new(at), Samples::new(size)).expect("inside the block");
                 if phase == 0 {
                     this.params.begin();
                     this.intake.new_chunk();
@@ -230,8 +232,10 @@ where
                 // The host's writes since the last piece, on this piece's
                 // first frame; a node with no Processor leaves them in their
                 // slots.
-                if processor.is_some() {
-                    take_edits(this.edits.as_ref(), &mut this.params, phase);
+                if processor.is_some()
+                    && let Some(swept) = take_edits(this.edits.as_ref(), &mut this.params, phase)
+                {
+                    this.drained = swept;
                 }
                 this.midi.clear();
                 this.chords.changes.clear();
@@ -285,37 +289,18 @@ where
                     this.changes.clear();
                 }
                 if features.contains(Features::TRANSPORT) {
-                    let (meter, steady, project, block_ns) = block.parts();
-                    if phase == 0 {
-                        // `at < size` here: the piece has frames.
-                        let offset = Offset::new(Samples::new(at), Samples::new(size))
-                            .expect("inside the block");
-                        let mut s = Snapshot::at(cx, offset, steady.at(at), project, block_ns);
-                        let settled = s.settle(&mut view);
-                        this.walk.begin(&s, settled);
-                        this.chunk_info = transport_info(&s, meter);
-                    }
-                    let call = Call {
+                    let over = this.walk.piece(
                         cx,
-                        frames: size,
-                        steady,
-                        block_ns,
-                        meter,
-                    };
-                    let over = this.walk.scan(
-                        &call,
+                        &mut block,
                         &mut view,
-                        project,
                         &mut this.chunk_info,
                         &mut this.changes,
+                        size,
                         at,
                         n,
                         phase,
+                        chunk,
                     );
-                    if completes {
-                        this.walk
-                            .finish(&mut view, chunk, &mut this.chunk_info, &mut this.changes);
-                    }
                     this.params.count_transport_dropped(over);
                 } else if phase == 0 {
                     this.chunk_info = TransportInfo::new(cx.env.sample_rate);
@@ -352,8 +337,12 @@ where
                 if rendered != Rendered::Ran {
                     silence(&mut outs, n);
                 }
-                if let Rendered::Failed(why) = rendered {
-                    failure = Some(why);
+                if rendered != Rendered::Unlent {
+                    let why = match rendered {
+                        Rendered::Failed(why) => Some(why),
+                        _ => None,
+                    };
+                    this.causes.take(&this.out, why, start);
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
                 if rendered == Rendered::Ran {
@@ -365,6 +354,8 @@ where
                         .entries_refused
                         .add(this.out.entries_refused() as u64);
                     losses.inputs_refused.add(this.out.input_refused() as u64);
+                    // The chords and scales the chunk's list had no room for.
+                    harmony_dropped += this.out.harmony_lost() as u64;
                     // What the Processor shipped in this call, and lost.
                     let reported = this.out.midi_lost() as u64;
                     if reported > 0 {
@@ -378,7 +369,7 @@ where
                         // The plugin's call that took the chunk's writes has
                         // returned.
                         if handed && let Some(edits) = &this.edits {
-                            edits.publish_applied();
+                            edits.publish_applied(this.drained);
                         }
                     }
                     if sends {
@@ -419,9 +410,7 @@ where
             let losses = this.params.losses();
             losses.harmony.add(harmony_dropped);
             losses.midi_out.add(out_dropped);
-            if let Some(why) = failure {
-                io.log_plugin(RtLevel::Warn, why, Offset::ZERO, &[]);
-            }
+            this.causes.finish(&io);
             if let Some(out) = out {
                 let writer = io.event_out(out);
                 let block = Samples::new(size);
@@ -448,8 +437,10 @@ where
         this.chords.changes.clear();
         this.scales.changes.clear();
         this.params.begin();
-        if processor.is_some() {
-            take_edits(this.edits.as_ref(), &mut this.params, 0);
+        if processor.is_some()
+            && let Some(swept) = take_edits(this.edits.as_ref(), &mut this.params, 0)
+        {
+            this.drained = swept;
         }
         let midi = &mut this.midi;
         let intake = &mut this.intake;
@@ -493,7 +484,15 @@ where
         io.count_lost(midi_dropped);
         // Built before the plugin is entered: the Processor publishes it to the
         // cell `audioMasterGetTime` reads, then calls `process`.
-        let transport = this.transport.block(cx, size, features, &mut view);
+        let (transport, over) = this.transport.block(
+            cx,
+            size,
+            features,
+            &mut view,
+            &mut this.walk,
+            &mut this.changes,
+        );
+        this.params.count_transport_dropped(over);
         // The graph's buffers go to the plugin as they are: the Processor
         // reads them through the channel tables below. Scoped so the tables
         // release `io` before the event output is taken.
@@ -520,7 +519,7 @@ where
                 &mut this.out,
                 Inputs {
                     transport: &transport,
-                    changes: &[],
+                    changes: this.changes.as_slice(),
                     expressive: expressive(features, &this.chords, &this.scales),
                 },
                 &ins,
@@ -536,9 +535,15 @@ where
         };
         let (rendered, slept) = rendered;
         let processed = rendered == Rendered::Ran;
-        if let Rendered::Failed(why) = rendered {
-            io.log_plugin(RtLevel::Warn, why, Offset::ZERO, &[]);
+        this.causes.begin();
+        if rendered != Rendered::Unlent {
+            let why = match rendered {
+                Rendered::Failed(why) => Some(why),
+                _ => None,
+            };
+            this.causes.take(&this.out, why, Offset::ZERO);
         }
+        this.causes.finish(&io);
         if processed {
             // The writes the plugin refused, counted dropped.
             this.params.refused(this.out.params_refused() as u64);
@@ -556,10 +561,16 @@ where
         }
         // Set on the plugin with the block, or owed to the next one.
         let handed = processed && !this.out.params_unsent();
+        // What the graph drove into the block the plugin ran: its edit
+        // controller is told by the main thread (a host write's own path
+        // tells that one). A block that did not go owes its values to the next.
+        if handed && let Some(edits) = &this.edits {
+            edits.note_driven(this.params.driven());
+        }
         this.params.handed_off(handed);
         // The plugin's call that took the block's writes has returned.
         if handed && let Some(edits) = &this.edits {
-            edits.publish_applied();
+            edits.publish_applied(this.drained);
         }
         if !processed {
             // The block's MIDI was dropped with it (`render_with`): counted,
@@ -650,8 +661,8 @@ fn slept_status<F: Float>(io: &Io<'_, F>, slept: bool) -> Status {
 /// The sequencer context a block carries, for a plugin that declared it.
 fn expressive<'a>(
     features: Features,
-    chords: &'a ChordChanges,
-    scales: &'a ScaleChanges,
+    chords: &'a Changes<ChordValue>,
+    scales: &'a Changes<ScaleValue>,
 ) -> Option<ExpressiveContext<'a>> {
     features
         .contains(Features::SEQUENCER_CONTEXT)
@@ -668,8 +679,8 @@ fn expressive<'a>(
 /// returns how many were (one or none), for the node to count.
 /// No display text: the degrees are what a plugin acts on.
 fn push_harmony(
-    chords: &mut ChordChanges,
-    scales: &mut ScaleChanges,
+    chords: &mut Changes<ChordValue>,
+    scales: &mut Changes<ScaleValue>,
     features: Features,
     h: Harmony,
     frame: usize,
@@ -740,7 +751,11 @@ impl<L: InProcess, F: Float> InProcessClient<L, F> {
     /// the plugin did not run (no Processor in hand, or one that failed it;
     /// see [`BlockLosses`](crate::BlockLosses)) loses its MIDI, counted.
     pub fn controls(&self) -> NodeControls {
-        NodeControls::new(self.transport.meter(), self.params.counters())
+        NodeControls::new(
+            self.transport.meter(),
+            self.params.counters(),
+            self.midi_translation(),
+        )
     }
 }
 
@@ -761,31 +776,32 @@ mod owed_tests {
     use tutti_units::SampleRate;
 
     use crate::InProcessClient;
-    use crate::PluginHandle;
     use tutti_units::ParamId;
 
-    /// The reference VST2 plugin through the generic loader.
+    /// The reference VST2 plugin through the generic loader, with a reader of
+    /// its parameters' plugin-side values through the handle.
     fn load_client(
         main: MainThreadMarker,
         path: &std::path::Path,
         rate: SampleRate,
-    ) -> tutti_plugin_types::IpcResult<(InProcessClient<Vst2Loaded>, PluginHandle)> {
-        crate::load_client::<Vst2Loaded, f32>(
+    ) -> tutti_plugin_types::IpcResult<(InProcessClient<Vst2Loaded>, impl Fn(i32) -> Option<f64>)>
+    {
+        let (client, handle) = crate::load_client::<Vst2Loaded, f32>(
             main,
             &tutti_fixtures::pumped_work(),
             &tutti_plugin_types::PluginRef::file(path),
             rate,
         )
-        .map_err(|e| e.into_bridge())
+        .map_err(|e| e.into_bridge())?;
+        let read = move |i: i32| {
+            futures_lite::future::block_on(handle.parameter_value(ParamId::new(i as u32)))
+                .and_then(Result::ok)
+                .map(|v| v.plugin.get())
+        };
+        Ok((client, read))
     }
 
     const BLOCK: usize = 64;
-
-    fn read(handle: &PluginHandle, i: i32) -> Option<f64> {
-        futures_lite::future::block_on(handle.any_thread().parameter_value(ParamId::new(i as u32)))
-            .flatten()
-            .map(|v| v.plugin.get())
-    }
 
     /// A graph prepare at `rate`.
     fn at(rate: SampleRate) -> tutti_graph::Prepare {
@@ -866,6 +882,37 @@ mod owed_tests {
         assert!(fork.inner.lock().pump(main).reports.is_empty(), "told once");
     }
 
+    /// **A fork's meter cleared while a block held it is freed by its instance's
+    /// pump**: the fork's meter cell is its own (the live node's collector does
+    /// not hold it), so the pump of the instance the fork runs on is the tick
+    /// that frees what the clear retired, with nothing published again.
+    #[test]
+    fn a_forks_pump_frees_a_meter_cleared_while_a_block_held_it() {
+        use tutti_music::{MeterChange, MeterMap, TimeSignature};
+        use tutti_timeline::ProjectMeter;
+        let main = main_thread();
+        let (client, _handle) = load_client(main, tutti_fixtures::vst2_probe(), SampleRate::SR_48K)
+            .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
+        let fork = client
+            .bind(tutti_fixtures::tempo())
+            .fork_instance(main, tutti_graph::RenderMode::Realtime)
+            .expect("the fork loads on the main thread");
+        let meter = fork.transport.meter();
+        let mut block = meter.reader();
+        meter.set_meter(ProjectMeter::new(MeterMap::new([MeterChange::new(
+            tutti_units::Beat::new(0.0),
+            TimeSignature::from_numbers(3, 4).expect("3/4"),
+        )])));
+        {
+            // A block in progress across the clear.
+            let _held = block.lend();
+            meter.clear_meter();
+        }
+        assert_eq!(meter.retired_len(), 1, "retired, pinned by the block");
+        let _ = fork.inner.lock().pump(main);
+        assert_eq!(meter.retired_len(), 0, "freed by the fork's pump");
+    }
+
     /// Starts a rate change the way one pending for the main thread's pump
     /// does: the Processor is recalled, so the node's next block hands it
     /// back and renders without it.
@@ -892,7 +939,7 @@ mod owed_tests {
     /// the plugin on it.
     #[test]
     fn an_unlent_block_owes_its_values_to_the_next() {
-        let (client, handle) = load_client(
+        let (client, read) = load_client(
             main_thread(),
             tutti_fixtures::vst2_probe(),
             SampleRate::SR_48K,
@@ -915,7 +962,7 @@ mod owed_tests {
             .shape()
             .event_input(0)
             .expect("the node declares an event input");
-        assert_eq!(read(&handle, 1), Some(1.0 / 16.0), "the probe's default");
+        assert_eq!(read(1), Some(1.0 / 16.0), "the probe's default");
         // The realtime end takes the Processor it was lent.
         unit.block();
 
@@ -937,13 +984,13 @@ mod owed_tests {
             tutti_units::Blocks::new(1),
             "the block had no Processor"
         );
-        assert_eq!(read(&handle, 1), Some(1.0 / 16.0), "not yet delivered");
+        assert_eq!(read(1), Some(1.0 / 16.0), "not yet delivered");
         let stats = controls.param_delivery();
         assert_eq!(stats.chunks_deferred, 1);
         assert_eq!(stats.points_sent, 0);
 
         unit.block();
-        assert_eq!(read(&handle, 1), Some(0.75), "owed to the next block");
+        assert_eq!(read(1), Some(0.75), "owed to the next block");
         let stats = controls.param_delivery();
         assert_eq!(stats.points_sent, 1);
         assert_eq!(stats.chunks_deferred, 1);
@@ -1096,7 +1143,10 @@ mod harmony_tests {
     /// (no allocation).
     #[test]
     fn harmony_becomes_chord_and_scale_changes_for_a_plugin_that_takes_it() {
-        let (mut chords, mut scales) = (ChordChanges::default(), ScaleChanges::default());
+        let (mut chords, mut scales) = (
+            Changes::<ChordValue>::default(),
+            Changes::<ScaleValue>::default(),
+        );
         let takes = Features::SEQUENCER_CONTEXT;
         let chord = Harmony::chord(65, 69, 0b1001_0001);
         push_harmony(&mut chords, &mut scales, takes, chord, 12);
@@ -1113,7 +1163,10 @@ mod harmony_tests {
             (30, 69, 0b0101_1010_1101)
         );
 
-        let (mut none_chords, mut none_scales) = (ChordChanges::default(), ScaleChanges::default());
+        let (mut none_chords, mut none_scales) = (
+            Changes::<ChordValue>::default(),
+            Changes::<ScaleValue>::default(),
+        );
         let chord = Harmony::chord(60, 60, 1);
         push_harmony(
             &mut none_chords,

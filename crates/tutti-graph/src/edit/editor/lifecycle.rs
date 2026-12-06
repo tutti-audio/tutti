@@ -5,10 +5,10 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 
 use super::commit::Sending;
-use super::{BusLanes, CommitError, Committed, Editor, panic_text, write};
+use super::{BusLanes, CommitError, Committed, Editor, NotEditable, panic_text, write};
 use crate::NodeKey;
 use crate::compile::plan::{Delta, Plan};
-use crate::compile::{CompileError, Shapes, compile};
+use crate::compile::{Shapes, compile};
 use crate::exec::Commit;
 use crate::model::spec::GraphSpec;
 use crate::node::shape::Shape;
@@ -140,7 +140,7 @@ impl<F: Float> Editor<F> {
     ///
     /// 1. This call checks the current spec against `prepare` — validates it
     ///    and compiles it, so a feedback edge whose delay is shorter than the
-    ///    new `MaxBlock` is [`CompileError::FeedbackTooShort`] naming the
+    ///    new `MaxBlock` is [`CommitError::Compile`] (`FeedbackTooShort`) naming the
     ///    edge, **before anything is sent** — re-prepares the uncommitted
     ///    units, and sends a commit that checks every running unit out of the
     ///    executor. Until the second commit lands, the executor renders
@@ -158,7 +158,7 @@ impl<F: Float> Editor<F> {
     ///    first) receives the units, calls [`Node::prepare`] on each, reads
     ///    the new shapes into the spec, recompiles, and sends every unit back
     ///    with the new plan. Until then `commit` returns
-    ///    [`CommitError::Repreparing`]; edits made meanwhile go into the
+    ///    [`NotEditable::Repreparing`]; edits made meanwhile go into the
     ///    commit after.
     ///
     /// **Delay and feedback state across the change — the rule:**
@@ -187,19 +187,19 @@ impl<F: Float> Editor<F> {
     /// coarsened under a marked edge, or its ports changed, which breaks the
     /// [`Node`] contract) — the editor is **poisoned**: the executor stays
     /// suspended and renders silence, and every later call returns
-    /// [`CommitError::Poisoned`]. Build a new pair to recover. A node that
+    /// [`NotEditable::Poisoned`]. Build a new pair to recover. A node that
     /// panics in the first half (an uncommitted unit) poisons it the same
     /// way, with nothing sent.
     ///
     /// # Errors
     ///
-    /// Before anything is sent: [`CommitError::Poisoned`],
-    /// [`CommitError::Repreparing`], [`CommitError::Backpressure`], a
+    /// Before anything is sent: [`CommitError::NotEditable`],
+    /// [`CommitError::Backpressure`], a
     /// [`Limits`](crate::Limits) refusal, [`CommitError::Invalid`] or
     /// [`CommitError::Compile`] when the graph does not compile for
     /// `prepare` (a feedback delay shorter than the new maximum block, say),
     /// and [`CommitError::MissingUnit`]. A panic in an uncommitted unit's
-    /// `prepare` returns [`CommitError::Poisoned`].
+    /// `prepare` returns [`NotEditable::Poisoned`] (as [`CommitError::NotEditable`]).
     pub fn reprepare(&mut self, prepare: Prepare) -> Result<(), CommitError> {
         self.ready()?;
         // A re-prepare recompiles the spec as it stands, so it is a commit
@@ -229,6 +229,9 @@ impl<F: Float> Editor<F> {
         // The re-prepare restarts every unit from silence, so there is
         // nothing to fade from: a pending replace lands as a plain swap.
         self.entries.clear_fades_and_cuts();
+        // The shapes the prepare refreshes are the re-prepare's, not an edit
+        // a commit is owed for.
+        let edited = self.structure.edited;
         let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for (&key, unit) in &mut pending {
                 if let Some(wake) = self.entries.wake(key) {
@@ -244,13 +247,14 @@ impl<F: Float> Editor<F> {
                 );
             }
         }));
+        self.structure.edited = edited;
         if let Err(p) = prepared {
             let cause = format!("a node panicked in prepare: {}", panic_text(p));
             self.life = Lifecycle::Poisoned {
                 cause: cause.clone(),
                 sent: self.life.take().into_sent(),
             };
-            return Err(CommitError::Poisoned { cause });
+            return Err(NotEditable::Poisoned { cause }.into());
         }
         let units = self.life.plan().map_or(0, |p| p.units().len());
         let suspend = Commit::suspend(self.link.next_seq().0, prepare, units);
@@ -274,7 +278,7 @@ impl<F: Float> Editor<F> {
     /// Nothing here may unwind out of `collect`: the units are out and the
     /// executor suspended, so a node that panics in `prepare`, or shapes that
     /// no longer compile, poison the editor instead (see
-    /// [`CommitError::Poisoned`]).
+    /// [`NotEditable::Poisoned`]).
     pub(super) fn resume(&mut self, mut done: Box<Commit<F>>) {
         self.touch();
         let returned = done.take_retired();
@@ -286,9 +290,13 @@ impl<F: Float> Editor<F> {
         self.life = Lifecycle::idle(sent);
         self.life.clear_committed();
         let rep = *reprepare;
+        // The shapes the prepare refreshes are the re-prepare's, not an edit a
+        // commit is owed for.
+        let edited = self.structure.edited;
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.finish_reprepare(returned, rep)
         }));
+        self.structure.edited = edited;
         match outcome {
             Ok(Ok((plan, delta, units, weights))) => {
                 self.send(plan, delta, units, &weights, Sending::Resume);
@@ -317,7 +325,7 @@ impl<F: Float> Editor<F> {
         &mut self,
         returned: Vec<(NodeKey, Box<dyn Node<F>>)>,
         rep: Reprepare<F>,
-    ) -> Result<Resumed<F>, CompileError> {
+    ) -> Result<Resumed<F>, CommitError> {
         let Reprepare {
             spec,
             shapes,
@@ -360,11 +368,9 @@ impl<F: Float> Editor<F> {
         }
         units.extend(pending);
         // The units' shapes may have moved with the re-prepare: lower again.
-        let (valid, weights) = Self::lower_and_validate(&spec, &shapes).map_err(|e| match e {
-            CommitError::Compile(e) => e,
-            other => unreachable!("reprepare validated this spec: {other}"),
-        })?;
-        let (plan, delta) = compile(&valid, &shapes, &prepare, base.as_deref())?;
+        let (valid, weights) = Self::lower_and_validate(&spec, &shapes)?;
+        let (plan, delta) =
+            compile(&valid, &shapes, &prepare, base.as_deref()).map_err(CommitError::Compile)?;
         Ok((plan, delta, units, weights))
     }
 }

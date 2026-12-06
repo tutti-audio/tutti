@@ -16,19 +16,8 @@ impl Ports {
         Vec::new()
     }
 
-    /// No node is an input port's input node.
-    pub(crate) fn is_input_node(&self, _node: NodeKey) -> bool {
-        false
-    }
-
-    /// No output tap to reopen: the graph is not edited.
-    pub(crate) fn reopen<F: tutti_buffers::Float>(
-        &mut self,
-        _: &mut crate::graph::Graph<F>,
-        _: Option<&OutputTiming>,
-    ) -> bool {
-        false
-    }
+    /// No output port has a stamp stream.
+    pub(crate) fn set_rate(&mut self, _: tutti_units::SampleRate) {}
 
     /// No output tap to drain: the graph is not edited.
     pub(crate) fn drain_outputs<F: tutti_buffers::Float>(

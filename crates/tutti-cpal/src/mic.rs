@@ -4,7 +4,7 @@
 //! This is the device crate, so opening the `cpal` stream belongs here and
 //! nowhere lower. Everything the mic feeds is device-free and lives lower: the
 //! inlet node that copies the monitor ring into the graph (`tutti-graph`'s
-//! `InletNode`, opened by `tutti-session`'s `Graph::add_inlet`), the
+//! `InletNode`, declared by `tutti-session`'s `InputDecl`), the
 //! `tutti_codec::EncoderSink` a take records into, and the pump that moves
 //! frames between them (`tutti-session`'s take). What this crate contributes is the one live
 //! [`Source`] that touches hardware.
@@ -23,13 +23,13 @@
 //!
 //! [`open_with_monitor`](MicIn::open_with_monitor) captures into a shallow
 //! ring instead of a recording ring and hands back its reader. Give it to
-//! `tutti-session`'s `Graph::add_inlet`, which reads the rate off the ring and
-//! refuses one that is not the graph's; the inlet node it makes copies the
-//! ring into the graph. (`tutti-session`'s `Session::add_input` does both
-//! halves, and reopens them after a restart.) Wire that node through effects if you like to hear the
-//! mic live. The recording ring is deep (dropout-resistant, latency irrelevant
-//! to a file); the monitor ring is shallow (low-latency, so you don't hear
-//! yourself slapped-back). A capture fills one of them, the one its caller reads.
+//! `tutti-session`, whose inlet node refuses a ring whose rate is not the
+//! graph's and copies it into the graph: `Session::open_input` opens both
+//! halves, `InputDecl` declares the node, and a restart reopens it. Wire that
+//! node through effects to hear the mic live. The recording ring is deep
+//! (dropout-resistant, latency irrelevant to a file); the monitor ring is
+//! shallow (low-latency, so you don't hear yourself slapped-back). A capture
+//! fills one of them, the one its caller reads.
 //!
 //! # Which inputs
 //!
@@ -50,14 +50,15 @@ use tutti_buffers::{ChannelLayout, ChannelSet, SampleFormat};
 use tutti_buffers::{Float, Fold, Interleaved, InterleavedMut, Pull, Source};
 use tutti_codec::{Format, Spec};
 use tutti_graph::{InletRing, TapReader, TapWriter};
-use tutti_rt::Drained;
+use tutti_rt::{Drained, Fuse, Fused};
 use tutti_units::Samples;
 use tutti_units::{SampleRate, Seconds};
 
-use crate::driver_seam::{DeviceFormat, Fit, device_rate, fit};
+use crate::audio_host::AudioHost;
+use crate::driver_seam::{DeviceFormat, device_rate, opens_as};
 use crate::edge;
 use crate::error::{DeviceError, Result};
-use crate::host::{AudioHost, DeviceHost, DeviceSelector, device_name};
+use crate::host::{DeviceHost, DeviceSelector, device_name};
 use crate::owner::Owned;
 use crate::roster::DeviceDirection;
 use tutti_engine::{StreamFaults, StreamLatency};
@@ -215,8 +216,7 @@ pub struct MicConfig {
     /// The sample format to open the device at, at the graph's rate. `None`:
     /// `F32` when the device offers it, else its first format. A format the
     /// device does not offer is [`DeviceError::InputFormatUnavailable`], never
-    /// another format. An unsigned device format opens as the signed format of
-    /// its width (a `U16` device offers `I16`).
+    /// another format (an unsigned `U16` device offers `U16`, not `I16`).
     pub sample_format: Option<SampleFormat>,
     /// Where the capture callback reports the delay between a frame's capture
     /// and its callback (`None`: a cell of the mic's own,
@@ -292,9 +292,9 @@ impl<F: Float> MicIn<F> {
     /// running, and the [`InletRing`] is the reader of a shallow (about 10 ms)
     /// ring the capture callback fills, one lane a selected input.
     ///
-    /// Give the ring to `Graph::add_inlet` (`tutti-session`), with the
-    /// stream's [`sample_rate`](CaptureStream::sample_rate), to hear the mic
-    /// live, through effects if wanted. When the ring is full the callback
+    /// Give the ring to an inlet node (`tutti-session`'s `Session::open_input`),
+    /// with the stream's [`sample_rate`](CaptureStream::sample_rate), to hear
+    /// the mic live, through effects if wanted. When the ring is full the callback
     /// drops frames without stalling the capture thread. Nothing records, so
     /// there is no recording ring to fill and lose frames.
     ///
@@ -395,7 +395,7 @@ impl<F: Float> MicIn<F> {
                     capture,
                     cb_faults,
                     cb_latency,
-                    edge::from_offset::<u8, F>,
+                    edge::from_native::<u8, F>,
                 )?,
                 DeviceFormat::U16 => build_input(
                     d,
@@ -403,7 +403,7 @@ impl<F: Float> MicIn<F> {
                     capture,
                     cb_faults,
                     cb_latency,
-                    edge::from_offset::<u16, F>,
+                    edge::from_native::<u16, F>,
                 )?,
                 DeviceFormat::U32 => build_input(
                     d,
@@ -411,7 +411,7 @@ impl<F: Float> MicIn<F> {
                     capture,
                     cb_faults,
                     cb_latency,
-                    edge::from_offset::<u32, F>,
+                    edge::from_native::<u32, F>,
                 )?,
                 DeviceFormat::F32 => build_input(
                     d,
@@ -624,7 +624,11 @@ impl<F: Float> Capture<F> {
             let Ok(pushed) = Interleaved::new(pushed, selected) else {
                 continue;
             };
-            self.writer.push_interleaved(pushed);
+            // The reader is gone (the input was removed): the rest of the
+            // block has nowhere to go.
+            if self.writer.push_interleaved(pushed).is_err() {
+                break;
+            }
         }
     }
 }
@@ -644,7 +648,7 @@ impl<F: Float> Capture<F> {
 /// # Why the scratch is allocated before the stream runs
 ///
 /// `data: &[T]` is generic over [`cpal::SizedSample`], so the samples must be
-/// converted to the graph's float (by the rule in `Sample`, through the signed format of an offset-binary one) before the selection can see them — a per-frame convert
+/// converted to the graph's float (by the rule in `Sample`) before the selection can see them — a per-frame convert
 /// is unavoidable. **This is the RT input callback, so it must not allocate**:
 /// the device frame and the chunk are `Vec`s sized once in [`Capture::new`] to
 /// the device's width and the selection's, and never grown.
@@ -657,27 +661,21 @@ fn build_input<T: cpal::SizedSample + 'static, F: Float>(
     convert: fn(T) -> F,
 ) -> Result<cpal::Stream> {
     let delivering = Arc::clone(&faults);
-    // Set by a panic in `capture.block`, whose state may be torn: the capture
+    // Blown by a panic in `capture.block`, whose state may be torn: the capture
     // then does nothing, and its source answers `Failed` (the faults' latch).
-    let mut failed = false;
+    let fuse = Fuse::new();
     let stream = device
         .build_input_stream(
             *config,
             move |data: &[T], info: &cpal::InputCallbackInfo| {
-                if failed {
-                    return;
-                }
-                delivering.delivered();
-                latency.record(edge::input_delay(&info.timestamp()));
                 // A panic must not unwind out of the device's C frame.
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let ran = fuse.run(|| {
+                    delivering.delivered();
+                    latency.record(edge::input_delay(&info.timestamp()));
                     capture.block(data, convert);
-                }));
-                if let Err(payload) = ran {
-                    failed = true;
+                });
+                if let Fused::Blew = ran {
                     delivering.record_panic("the capture callback panicked");
-                    // Dropping the payload would free on the audio thread.
-                    std::mem::forget(payload);
                 }
             },
             // Not exercised without a device: what it calls, `StreamFaults::record`
@@ -698,7 +696,7 @@ fn build_input<T: cpal::SizedSample + 'static, F: Float>(
 ///
 /// The rules, in order:
 /// 1. a supported range whose `[min, max]` contains `graph_rate` and whose
-///    format opens as `wanted` (a signed type before its offset-binary twin);
+///    format opens as `wanted`;
 ///    with no `wanted`, `F32`, the float format, which needs no integer
 ///    scaling, else the first such range;
 /// 2. otherwise the device's own default, if it matches the rate and the
@@ -715,7 +713,7 @@ pub(crate) fn choose_input_config(
 ) -> Result<cpal::SupportedStreamConfig> {
     let rate = graph_rate.get().round() as cpal::SampleRate;
 
-    let mut best: Option<(Fit, cpal::SupportedStreamConfig)> = None;
+    let mut best: Option<cpal::SupportedStreamConfig> = None;
     let mut covered = false;
     for range in supported {
         if range.min_sample_rate() > rate || range.max_sample_rate() < rate {
@@ -723,27 +721,23 @@ pub(crate) fn choose_input_config(
         }
         covered = true;
         let candidate = range.with_sample_rate(rate);
-        let Some(by) = (match wanted {
-            Some(format) => fit(candidate.sample_format(), format),
+        match wanted {
+            Some(format) if !opens_as(candidate.sample_format(), format) => continue,
             // Prefer F32: `build_input` scales every integer format per
             // sample, and this one is already a float.
             None if candidate.sample_format() == cpal::SampleFormat::F32 => {
                 return Ok(candidate);
             }
-            None => Some(Fit::Exact),
-        }) else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(held, _)| by < *held) {
-            best = Some((by, candidate));
+            _ => {}
         }
+        best.get_or_insert(candidate);
     }
-    if let Some((_, c)) = best {
+    if let Some(c) = best {
         return Ok(c);
     }
 
     if fallback.sample_rate() == rate
-        && wanted.is_none_or(|w| fit(fallback.sample_format(), w).is_some())
+        && wanted.is_none_or(|w| opens_as(fallback.sample_format(), w))
     {
         return Ok(fallback);
     }

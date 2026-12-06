@@ -18,11 +18,11 @@ use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock, Mono, Planes};
 use tutti_fixtures::signal::peak;
 
 use tutti_curve::Law;
-use tutti_graph::NodeKey;
 use tutti_graph::{
-    Cx, Editor, EventOutputPort, GraphBuilder, Io, Node, ParamIn, ParamNode, ParamRange, ParamSet,
-    Prepare, Renderer, Shape, Status, Unforkable,
+    Cx, Editor, EventOutputPort, GraphBuilder, Io, Node, ParamIn, ParamNode, ParamSet, Prepare,
+    Renderer, Shape, Status, Unforkable,
 };
+use tutti_graph::{NodeKey, SetError};
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
     Amount, ControlProgramBuilder, Layer, LayerClock, LayerId, LfoShape, Polarity, Waveform,
@@ -34,14 +34,15 @@ use tutti_nodes::{
     ModDelayConfig, ModDelayNode, PhaserConfig, PhaserNode, Stages, Stagger, SvfFilterConfig,
     SvfFilterNode, SvfType,
 };
+use tutti_units::ParamRange;
 use tutti_units::UnitParam;
 use tutti_units::{
     BeatsPerCycle, Bipolar, Db, Hz, PhaseIncrement, Q, Resonance, SampleRate, Samples,
 };
 
-/// Writes `value` to `p` through `node`'s set, as a host does; `false` for
+/// Writes `value` to `p` through `node`'s set, as a host does; an error for
 /// a param the set lacks.
-fn set<N: ParamNode>(node: &N, p: UnitParam, value: f64) -> bool {
+fn set<N: ParamNode>(node: &N, p: UnitParam, value: f64) -> Result<(), SetError> {
     node.param_set().set(p, value)
 }
 
@@ -63,7 +64,11 @@ fn filter_cutoff_write_moves_the_nodes_own_cell() {
     let node = svf();
     // The cell a lane takes as its knob is the one the node reads per block.
     let cell = node.param_set().cell(UnitParam::Cutoff).expect("addressed");
-    assert!(set(&node, UnitParam::Cutoff, 1500.0), "cutoff is addressed");
+    assert_eq!(
+        set(&node, UnitParam::Cutoff, 1500.0),
+        Ok(()),
+        "cutoff is addressed"
+    );
     assert_eq!(cell.load(Ordering::Acquire), 1500.0);
     assert_eq!(node.param_set().get(UnitParam::Cutoff), Some(1500.0));
 }
@@ -72,7 +77,10 @@ fn filter_cutoff_write_moves_the_nodes_own_cell() {
 fn a_param_the_set_lacks_has_no_address() {
     // The SVF has no Drive param.
     assert!(!addresses(&svf(), UnitParam::Drive));
-    assert!(!set(&svf(), UnitParam::Drive, 1.0));
+    assert_eq!(
+        set(&svf(), UnitParam::Drive, 1.0),
+        Err(SetError::NoSuchParam(UnitParam::Drive.into()))
+    );
 }
 
 #[test]
@@ -132,7 +140,7 @@ fn an_lfo_lane_sweeps_around_a_real_filters_cutoff_cell() {
         node: probe,
         param: UnitParam::Cutoff.into(),
     };
-    ed.set_param_range(at, ParamRange::of(lo, hi))
+    ed.set_param_range(at, tutti_graph::testing::line(lo, hi))
         .expect("a probe");
     ed.commit().expect("commits");
     let layer = Layer {
@@ -190,7 +198,7 @@ fn an_lfo_lane_sweeps_around_a_real_filters_cutoff_cell() {
         "sweeps both ways: {min}..{max}"
     );
 
-    assert!(set(&filter, UnitParam::Cutoff, 1200.0));
+    assert_eq!(set(&filter, UnitParam::Cutoff, 1200.0), Ok(()));
     let second = sweep();
     let max = second.iter().copied().fold(f32::MIN, f32::max);
     assert!(
@@ -218,13 +226,15 @@ fn render_chorus(
         node: n,
         param: UnitParam::Rate.into(),
     };
-    g.param_range(at, ParamRange::of(0.0, 10.0));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(128)),
         ))
         .expect("builds");
+    r.editor_mut()
+        .set_param_range(at, tutti_graph::testing::line(0.0, 10.0))
+        .expect("a range");
     if let Some(depth) = lane {
         let ed = r.editor_mut();
         let layer = Layer {
@@ -280,7 +290,7 @@ fn delay_at(out: &[f32], n: usize) -> f32 {
 /// the sweep alone.
 fn dry_chorus(input: ChannelTopology) -> ModDelayNode<f32> {
     let n = ModDelayNode::<f32>::from(ModDelayConfig::chorus(input));
-    assert!(set(&n, UnitParam::Feedback, 0.0));
+    assert_eq!(set(&n, UnitParam::Feedback, 0.0), Ok(()));
     n
 }
 
@@ -329,8 +339,9 @@ fn chorus_rate_write_moves_the_nodes_own_cell() {
     let node = ModDelayNode::<f32>::from(ModDelayConfig::chorus(ChannelTopology::STEREO));
     let cell = node.param_set().cell(UnitParam::Rate).expect("addressed");
     let base = cell.load(Ordering::Acquire);
-    assert!(
+    assert_eq!(
         set(&node, UnitParam::Rate, base + 2.0),
+        Ok(()),
         "chorus rate is addressed"
     );
     assert_eq!(cell.load(Ordering::Acquire), base + 2.0);
@@ -358,7 +369,11 @@ fn compressor_makeup_is_addressed_as_gain_db() {
         .param_set()
         .cell(UnitParam::GainDb)
         .expect("makeup is GainDb");
-    assert!(set(&node, UnitParam::GainDb, 6.0), "makeup is GainDb");
+    assert_eq!(
+        set(&node, UnitParam::GainDb, 6.0),
+        Ok(()),
+        "makeup is GainDb"
+    );
     assert_eq!(makeup.load(Ordering::Acquire), 6.0);
     assert!(!addresses(&node, UnitParam::Makeup));
 }
@@ -390,13 +405,13 @@ fn render_lfo(param: UnitParam, range: ParamRange, depth: f64) -> (Vec<f32>, f64
         node: n,
         param: param.into(),
     };
-    g.param_range(at, range);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(128)),
         ))
         .expect("builds");
+    r.editor_mut().set_param_range(at, range).expect("a range");
     let knob = params.cell(param).expect("the LFO addresses it");
     let ed = r.editor_mut();
     let layer = Layer {
@@ -443,13 +458,13 @@ fn render_lfo(param: UnitParam, range: ParamRange, depth: f64) -> (Vec<f32>, f64
 /// miss a clock that drifts. Neither cell moves.
 #[test]
 fn a_lane_drives_an_lfo_nodes_depth_and_rate() {
-    let (out, knob) = render_lfo(UnitParam::Depth, ParamRange::of(0.0, 1.0), 0.5);
+    let (out, knob) = render_lfo(UnitParam::Depth, tutti_graph::testing::line(0.0, 1.0), 0.5);
     let peak = tutti_fixtures::signal::peak(&out);
     assert!((peak - 0.75).abs() < 1e-3, "peaks at 0.75, not {peak}");
     assert_eq!(knob, 0.25, "the lane never writes the depth cell");
     assert_crossings(&out, 48_000, 1);
 
-    let (out, knob) = render_lfo(UnitParam::Rate, ParamRange::of(0.0, 10.0), 0.2);
+    let (out, knob) = render_lfo(UnitParam::Rate, tutti_graph::testing::line(0.0, 10.0), 0.2);
     assert_crossings(&out, 16_000, 3);
     assert_eq!(knob, 1.0, "the lane never writes the rate cell");
 }
@@ -496,13 +511,13 @@ where
         node: n,
         param: param.into(),
     };
-    g.param_range(at, range);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(128)),
         ))
         .expect("builds");
+    r.editor_mut().set_param_range(at, range).expect("a range");
     let ed = r.editor_mut();
     let layer = Layer {
         id: LayerId(1),
@@ -569,7 +584,7 @@ fn a_limiter_driven_below_its_release_floor_still_releases() {
             },
         )),
         UnitParam::Release,
-        ParamRange::of(-1.0, 1.0),
+        tutti_graph::testing::line(-1.0, 1.0),
         -0.25,
         &input,
     );
@@ -621,7 +636,7 @@ fn a_phaser_driven_past_its_depth_range_stays_stable() {
                 PhaserConfig::new(ChannelTopology::MONO, Stages::of(4), Stagger::NONE).unwrap(),
             ),
             UnitParam::Depth,
-            ParamRange::of(-8.0, 8.0),
+            tutti_graph::testing::line(-8.0, 8.0),
             depth,
             &noise,
         );
@@ -646,12 +661,12 @@ fn a_chorus_depth_lane_past_its_range_is_held_at_the_sweeps_bound() {
     let sr = 48_000.0_f64;
     let n = dry_chorus(ChannelTopology::MONO);
     // 10 Hz, so the sweep turns twice in the render.
-    assert!(set(&n, UnitParam::Rate, f64::from(RATE as f32)));
+    assert_eq!(set(&n, UnitParam::Rate, f64::from(RATE as f32)), Ok(()));
     // Knob 5 ms plus 0.495 of a 1 s range: 0.5 s.
     let out = render_driven(
         n,
         UnitParam::Depth,
-        ParamRange::of(0.0, 1.0),
+        tutti_graph::testing::line(0.0, 1.0),
         0.495,
         &ramp(FRAMES),
     );
@@ -685,7 +700,7 @@ fn a_chorus_rate_lane_below_its_range_is_held_at_the_floor() {
     let out = render_driven(
         dry_chorus(ChannelTopology::MONO),
         UnitParam::Rate,
-        ParamRange::of(-10.0, 10.0),
+        tutti_graph::testing::line(-10.0, 10.0),
         -0.3,
         &ramp(FRAMES),
     );
@@ -758,13 +773,15 @@ fn shelf_handed_back(block: usize) -> Vec<f32> {
         node: n,
         param: UnitParam::GainDb.into(),
     };
-    g.param_range(at, ParamRange::of(-24.0, 24.0));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(256)),
         ))
         .expect("builds");
+    r.editor_mut()
+        .set_param_range(at, tutti_graph::testing::line(-24.0, 24.0))
+        .expect("a range");
     r.set_block(Samples::new(block));
     let ed = r.editor_mut();
     let layer = Layer {
@@ -854,7 +871,10 @@ fn shared_ir_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sa
     ir: tutti_buffers::Mono<'_, S>,
     block_size: tutti_units::Samples,
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
-    tutti_nodes::ConvolverNode::try_from(
-        tutti_nodes::ConvolverConfig::new(unassigned_bus(width), &[ir]).block_size(block_size),
+    tutti_nodes::ConvolverConfig::new(
+        unassigned_bus(width),
+        tutti_nodes::IrLayout::PerChannel,
+        std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
     )
+    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
 }

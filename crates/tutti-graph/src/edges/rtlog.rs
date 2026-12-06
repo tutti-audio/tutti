@@ -414,6 +414,17 @@ impl LogSlots {
         self.len.set(len as u8 + 1);
     }
 
+    /// Counts `n` records of `level` for `target` lost, as a push past the
+    /// last slot is: records their node could not hand over. Below the
+    /// filter, nothing.
+    #[inline]
+    pub(crate) fn lose(&self, target: RtTarget, level: RtLevel, n: u64) {
+        if self.allows(target, level) {
+            let n = u32::try_from(n).unwrap_or(u32::MAX);
+            self.lost.set(self.lost.get().saturating_add(n));
+        }
+    }
+
     /// Whether a flush has anything to move.
     #[inline]
     fn is_idle(&self) -> bool {
@@ -910,6 +921,15 @@ mod tests {
         s.push(rec("x", 0), 0);
         s.push(RtRecord::line(RtLevel::Error, RtTarget::Plugin, "p"), 0);
         assert!(s.is_idle());
+    }
+
+    #[test]
+    fn lost_lines_are_counted_only_where_the_filter_takes_them() {
+        let s = slots(LogFilter::new(None, Some(RtLevel::Warn)));
+        s.lose(RtTarget::Plugin, RtLevel::Warn, 3);
+        s.lose(RtTarget::Plugin, RtLevel::Info, 5);
+        s.lose(RtTarget::Rt, RtLevel::Error, 7);
+        assert_eq!((s.len.get(), s.lost.get()), (0, 3));
     }
 
     #[test]

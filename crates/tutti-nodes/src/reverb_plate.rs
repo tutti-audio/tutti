@@ -7,10 +7,11 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, Lerp, PlateBank, PlateControls, PlateRamps};
-use tutti_graph::{Bus, BusRole, Buses, Cost, MAX_NODE_TAIL, Shape};
+use tutti_graph::{Bus, BusRole, Buses, Cost, Shape};
 use tutti_units::{Bipolar, Hz, Mix, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
+use crate::tail_clock::bounded;
 
 /// What a [`PlateReverbNode`] is made from: the controls it starts at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,9 +106,12 @@ impl Default for PlateReverbConfig {
 /// paper's lengths scaled to the rate, so an `f32` graph halves the memory of an `f64` one.
 pub type PlateReverbNode<F> = KernelNode<PlateKernel<F>>;
 
+kernel_config!(PlateReverbConfig => PlateReverbNode<F> where [F: Float + Lerp],
+    set(_): PlateSet = PlateSet);
+
 impl<F: Float + Lerp> From<PlateReverbConfig> for PlateReverbNode<F> {
     fn from(config: PlateReverbConfig) -> Self {
-        Self::with_kernel(PlateKernel::new(), PlateSet, config.controls)
+        Self::with_kernel(PlateKernel::new(), config.kernel_set(), config.controls)
     }
 }
 
@@ -212,15 +216,11 @@ impl<F: Float + Lerp> Kernel for PlateKernel<F> {
     }
 
     /// The bank's ceiling, or [`Tail::Unbounded`] when that is past what a graph takes as a
-    /// finite figure ([`MAX_NODE_TAIL`] at the prepared rate).
+    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
-        match self.running.as_ref().map(|r| (r.rate, r.bank.tail())) {
-            None => Tail::Unknown,
-            Some((rate, Tail::Finite(n))) if n > MAX_NODE_TAIL.to_samples_ceil(rate) => {
-                Tail::Unbounded
-            }
-            Some((_, tail)) => tail,
-        }
+        self.running
+            .as_ref()
+            .map_or(Tail::Unknown, |r| bounded(r.bank.tail(), r.rate))
     }
 
     fn tail_of(&mut self, controls: &PlateControls) -> Tail {

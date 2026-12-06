@@ -18,7 +18,7 @@ use tutti_nodes::{
     DistanceNode, DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig,
     EarlyReflectionsNode, EllipticTolerances, EnvelopeFilterConfig, EnvelopeFilterNode, FmConfig,
     FmNode, FrequencyShifterConfig, FrequencyShifterNode, GranularConfig, GranularNode,
-    GraphicBands, GraphicEqConfig, GraphicEqNode, HysteresisConfig, HysteresisNode,
+    GranularSource, GraphicBands, GraphicEqConfig, GraphicEqNode, HysteresisConfig, HysteresisNode,
     KarplusStrongConfig, KarplusStrongNode, KeySource, LevellerConfig, LevellerNode, MidSideConfig,
     MidSideNode, ModalBankConfig, ModalBankNode, Mode, Modes, NoiseColour, NoiseConfig, NoiseNode,
     OversamplingFactor, PassbandRipple, PitchShifterConfig, PitchShifterNode, PolarityConfig,
@@ -72,8 +72,11 @@ fn bit_crusher() {
     Gate::new(feeds::sine)
         .warm_moves()
         .run("bit crusher", node, |c, i| {
-            c.set(UnitParam::BitDepth, alternate(i, 3.0, 11.5));
-            c.set(UnitParam::HoldFactor, f64::from(1.0 + (i % 5) as f32 * 1.3));
+            assert_eq!(c.set(UnitParam::BitDepth, alternate(i, 3.0, 11.5)), Ok(()));
+            assert_eq!(
+                c.set(UnitParam::HoldFactor, f64::from(1.0 + (i % 5) as f32 * 1.3)),
+                Ok(())
+            );
         });
 }
 
@@ -88,7 +91,7 @@ fn comb_filter() {
             &format!("comb {form:?}"),
             node,
             |c, i| {
-                c.set(UnitParam::Feedback, alternate(i, 0.2, 0.9));
+                assert_eq!(c.set(UnitParam::Feedback, alternate(i, 0.2, 0.9)), Ok(()));
             },
         );
     }
@@ -99,7 +102,10 @@ fn frequency_shifter() {
     Gate::new(feeds::offset_square)
         .warm_moves()
         .run("frequency shifter", node, |c, i| {
-            c.set(UnitParam::Frequency, alternate(i, -220.0, 1_700.0));
+            assert_eq!(
+                c.set(UnitParam::Frequency, alternate(i, -220.0, 1_700.0)),
+                Ok(())
+            );
         });
 }
 
@@ -127,7 +133,10 @@ fn cut_filter() {
             &format!("cut filter {name}"),
             CutFilterNode::from(config),
             |c, i| {
-                c.set(UnitParam::Cutoff, alternate(i, 80.0, 6_000.0));
+                assert_eq!(
+                    c.set(UnitParam::Cutoff, alternate(i, 80.0, 6_000.0)),
+                    Ok(())
+                );
             },
         );
     }
@@ -139,7 +148,7 @@ fn dc_blocker() {
     Gate::new(feeds::offset_square)
         .warm_moves()
         .run("dc blocker", node, |c, i| {
-            c.set(UnitParam::Cutoff, alternate(i, 5.0, 90.0));
+            assert_eq!(c.set(UnitParam::Cutoff, alternate(i, 5.0, 90.0)), Ok(()));
         });
 }
 
@@ -153,8 +162,11 @@ fn diode_clipper() {
             .blocks(1_000)
             .every_channel()
             .run(&format!("diode clipper {factor:?}"), node, |c, i| {
-                c.set(UnitParam::Cutoff, alternate(i, 600.0, 9_000.0));
-                c.set(UnitParam::GainDb, every_third(i, -6.0, 24.0));
+                assert_eq!(
+                    c.set(UnitParam::Cutoff, alternate(i, 600.0, 9_000.0)),
+                    Ok(())
+                );
+                assert_eq!(c.set(UnitParam::GainDb, every_third(i, -6.0, 24.0)), Ok(()));
             });
     }
 }
@@ -169,7 +181,10 @@ fn distance() {
         .warm_moves()
         .frames(480)
         .run("distance", node, |c, i| {
-            c.set(UnitParam::Distance, [0.5, 12.0, 55.0, 3.0][i % 4]);
+            assert_eq!(
+                c.set(UnitParam::Distance, [0.5, 12.0, 55.0, 3.0][i % 4]),
+                Ok(())
+            );
         });
 }
 
@@ -199,8 +214,14 @@ fn dynamic_eq() {
             &format!("dynamic eq {name}"),
             node,
             |c, i| {
-                c.set(UnitParam::Cutoff, alternate(i, 3_000.0, 6_000.0));
-                c.set(UnitParam::Threshold, f64::from(-30.0 + (i % 7) as f32));
+                assert_eq!(
+                    c.set(UnitParam::Cutoff, alternate(i, 3_000.0, 6_000.0)),
+                    Ok(())
+                );
+                assert_eq!(
+                    c.set(UnitParam::Threshold, f64::from(-30.0 + (i % 7) as f32)),
+                    Ok(())
+                );
             },
         );
     }
@@ -211,7 +232,10 @@ fn envelope_filter() {
         EnvelopeFilterConfig::new(ChannelLayout::STEREO, Hz::new(400.0), SvfType::BandPass)
             .depth(Semitones::new(36.0));
     let base = |c: &<EnvelopeFilterNode<f32> as IntoNode>::Controls, i| {
-        c.set(UnitParam::Cutoff, alternate(i, 300.0, 3_000.0));
+        assert_eq!(
+            c.set(UnitParam::Cutoff, alternate(i, 300.0, 3_000.0)),
+            Ok(())
+        );
     };
     Gate::new(feeds::square).blocks(256).run_phased(
         "envelope filter",
@@ -219,7 +243,10 @@ fn envelope_filter() {
         base,
         |c, i| {
             base(c, i);
-            c.set(UnitParam::Semitones, every_third(i, -12.0, 36.0));
+            assert_eq!(
+                c.set(UnitParam::Semitones, every_third(i, -12.0, 36.0)),
+                Ok(())
+            );
         },
     );
 }
@@ -231,24 +258,23 @@ fn granular() {
     source
         .append(Interleaved::new(&frames, ChannelLayout::STEREO).unwrap())
         .unwrap();
-    let node = GranularNode::<f32>::try_from(
-        GranularConfig::new(ChannelLayout::STEREO, Arc::new(source))
+    let node = GranularNode::<f32>::from(
+        GranularConfig::new(GranularSource::new(ChannelLayout::STEREO, Arc::new(source)).unwrap())
             .max_grains(MaxGrains::of(8))
             .seed(11)
             .jitter([Normalized::of(0.3), Normalized::of(0.5)]),
-    )
-    .unwrap();
+    );
     Gate::new(feeds::silence)
         .warm_moves()
         .frames(480)
         .run("granular", node, |c, i| {
             let k = (i % 4) as f64;
-            c.set(UnitParam::Rate, 20.0 + 130.0 * k);
-            c.set(UnitParam::Pitch, -700.0 + 500.0 * k);
-            c.set(UnitParam::GrainLength, 0.005 + 0.015 * k);
-            c.set(UnitAddr::new(UnitParam::Jitter, 0), 0.1 * k);
-            c.set(UnitAddr::new(UnitParam::Jitter, 1), 0.2 * k);
-            c.set(UnitParam::Position, 0.2 * k);
+            assert_eq!(c.set(UnitParam::Rate, 20.0 + 130.0 * k), Ok(()));
+            assert_eq!(c.set(UnitParam::Pitch, -700.0 + 500.0 * k), Ok(()));
+            assert_eq!(c.set(UnitParam::GrainLength, 0.005 + 0.015 * k), Ok(()));
+            assert_eq!(c.set(UnitAddr::new(UnitParam::Jitter, 0), 0.1 * k), Ok(()));
+            assert_eq!(c.set(UnitAddr::new(UnitParam::Jitter, 1), 0.2 * k), Ok(()));
+            assert_eq!(c.set(UnitParam::Position, 0.2 * k), Ok(()));
         });
 }
 
@@ -262,7 +288,7 @@ fn hysteresis() {
             .blocks(1_000)
             .every_channel()
             .run(&format!("hysteresis {factor:?}"), node, |c, i| {
-                c.set(UnitParam::GainDb, every_third(i, -6.0, 18.0));
+                assert_eq!(c.set(UnitParam::GainDb, every_third(i, -6.0, 18.0)), Ok(()));
             });
     }
 }
@@ -272,13 +298,19 @@ fn leveller() {
     let node = LevellerNode::<f32>::from(LevellerConfig::new(ChannelTopology::STEREO).unwrap());
     let target = |i: usize| alternate(i, -30.0, -16.0);
     let first = |c: &<LevellerNode<f32> as IntoNode>::Controls, i| {
-        c.set(UnitAddr::new(UnitParam::Threshold, 0), target(i));
+        assert_eq!(
+            c.set(UnitAddr::new(UnitParam::Threshold, 0), target(i)),
+            Ok(())
+        );
     };
     Gate::new(feeds::quiet_square)
         .blocks(256)
         .run_phased("leveller", node, first, |c, i| {
             first(c, i);
-            c.set(UnitAddr::new(UnitParam::Threshold, 1), target(i + 1) - 30.0);
+            assert_eq!(
+                c.set(UnitAddr::new(UnitParam::Threshold, 1), target(i + 1) - 30.0),
+                Ok(())
+            );
         });
 }
 
@@ -295,8 +327,11 @@ fn modal_bank() {
     Gate::new(feeds::pulse)
         .warm_moves()
         .run("modal bank", node, |c, i| {
-            c.set(UnitParam::Frequency, alternate(i, 220.0, 880.0));
-            c.set(UnitParam::Decay, every_third(i, 0.2, 1.5));
+            assert_eq!(
+                c.set(UnitParam::Frequency, alternate(i, 220.0, 880.0)),
+                Ok(())
+            );
+            assert_eq!(c.set(UnitParam::Decay, every_third(i, 0.2, 1.5)), Ok(()));
         });
 }
 
@@ -307,7 +342,10 @@ fn pitch_shifter() {
         .warm_moves()
         .frames(480)
         .run("pitch shifter", node, |c, i| {
-            c.set(UnitParam::Pitch, [-2_400.0, 700.0, 2_400.0, 0.0][i % 4]);
+            assert_eq!(
+                c.set(UnitParam::Pitch, [-2_400.0, 700.0, 2_400.0, 0.0][i % 4]),
+                Ok(())
+            );
         });
 }
 
@@ -318,17 +356,26 @@ fn shimmer() {
         .warm_moves()
         .frames(480)
         .run("shimmer", node, |c, i| {
-            c.set(UnitParam::Pitch, [-2_400.0, 700.0, 2_400.0, 0.0][i % 4]);
-            c.set(UnitParam::Feedback, [0.0, 0.5, 5.0, 0.99][i % 4]);
+            assert_eq!(
+                c.set(UnitParam::Pitch, [-2_400.0, 700.0, 2_400.0, 0.0][i % 4]),
+                Ok(())
+            );
+            assert_eq!(
+                c.set(UnitParam::Feedback, [0.0, 0.5, 5.0, 0.99][i % 4]),
+                Ok(())
+            );
         });
 }
 
 fn transient_shaper() {
     let config = TransientShaperConfig::new(ChannelLayout::STEREO).attack(Db::new(6.0));
     let first = |c: &<TransientShaperNode<f32> as IntoNode>::Controls, i| {
-        c.set(
-            UnitAddr::new(UnitParam::GainDb, 0),
-            alternate(i, -12.0, 12.0),
+        assert_eq!(
+            c.set(
+                UnitAddr::new(UnitParam::GainDb, 0),
+                alternate(i, -12.0, 12.0),
+            ),
+            Ok(())
         );
     };
     Gate::new(feeds::square).blocks(256).run_phased(
@@ -337,9 +384,12 @@ fn transient_shaper() {
         first,
         |c, i| {
             first(c, i);
-            c.set(
-                UnitAddr::new(UnitParam::GainDb, 1),
-                alternate(i + 1, -12.0, 12.0),
+            assert_eq!(
+                c.set(
+                    UnitAddr::new(UnitParam::GainDb, 1),
+                    alternate(i + 1, -12.0, 12.0),
+                ),
+                Ok(())
             );
         },
     );
@@ -355,7 +405,7 @@ fn tube_stage() {
             .blocks(1_000)
             .every_channel()
             .run(&format!("tube stage {factor:?}"), node, |c, i| {
-                c.set(UnitParam::GainDb, every_third(i, -6.0, 24.0));
+                assert_eq!(c.set(UnitParam::GainDb, every_third(i, -6.0, 24.0)), Ok(()));
             });
     }
 }
@@ -371,11 +421,14 @@ fn wavetable() {
     Gate::new(feeds::silence)
         .warm_moves()
         .run("wavetable", node, |c, i| {
-            c.set(
-                UnitParam::Frequency,
-                30.0 * 1.0037f64.powi((i % 1_900) as i32),
+            assert_eq!(
+                c.set(
+                    UnitParam::Frequency,
+                    30.0 * 1.0037f64.powi((i % 1_900) as i32),
+                ),
+                Ok(())
             );
-            c.set(UnitParam::Position, (i % 7) as f64 / 6.0);
+            assert_eq!(c.set(UnitParam::Position, (i % 7) as f64 / 6.0), Ok(()));
         });
 }
 
@@ -383,20 +436,23 @@ fn tremolo_auto_pan_ring_mod() {
     let gate = Gate::new(feeds::offset_square).warm_moves();
     let tremolo = TremoloNode::from(TremoloConfig::new(ChannelLayout::STEREO));
     gate.run("tremolo", tremolo, |c, i| {
-        c.set(UnitParam::Rate, alternate(i, 3.0, 40.0));
-        c.set(UnitParam::Depth, every_third(i, 0.2, 1.0));
+        assert_eq!(c.set(UnitParam::Rate, alternate(i, 3.0, 40.0)), Ok(()));
+        assert_eq!(c.set(UnitParam::Depth, every_third(i, 0.2, 1.0)), Ok(()));
     });
     gate.run(
         "auto pan",
         AutoPanNode::from(AutoPanConfig::new()),
         |c, i| {
-            c.set(UnitParam::Rate, alternate(i, 3.0, 40.0));
-            c.set(UnitParam::Depth, every_third(i, 0.2, 1.0));
+            assert_eq!(c.set(UnitParam::Rate, alternate(i, 3.0, 40.0)), Ok(()));
+            assert_eq!(c.set(UnitParam::Depth, every_third(i, 0.2, 1.0)), Ok(()));
         },
     );
     let ring_mod = RingModNode::from(RingModConfig::new(ChannelLayout::STEREO));
     gate.run("ring mod", ring_mod, |c, i| {
-        c.set(UnitParam::Frequency, alternate(i, 220.0, 1_700.0));
+        assert_eq!(
+            c.set(UnitParam::Frequency, alternate(i, 220.0, 1_700.0)),
+            Ok(())
+        );
     });
 }
 
@@ -405,13 +461,19 @@ fn physical_strings() {
     let gate = Gate::new(feeds::pulse).warm_moves();
     let karplus = KarplusStrongNode::from(KarplusStrongConfig::new(ChannelLayout::STEREO));
     gate.run("karplus-strong", karplus, |c, i| {
-        c.set(UnitParam::Frequency, alternate(i, 220.0, 880.0));
-        c.set(UnitParam::Decay, every_third(i, 0.2, 1.5));
+        assert_eq!(
+            c.set(UnitParam::Frequency, alternate(i, 220.0, 880.0)),
+            Ok(())
+        );
+        assert_eq!(c.set(UnitParam::Decay, every_third(i, 0.2, 1.5)), Ok(()));
     });
     let waveguide = WaveguideStringNode::from(WaveguideStringConfig::new(ChannelLayout::STEREO));
     gate.run("waveguide string", waveguide, |c, i| {
-        c.set(UnitParam::Frequency, alternate(i, 220.0, 880.0));
-        c.set(UnitParam::Decay, every_third(i, 0.2, 1.5));
+        assert_eq!(
+            c.set(UnitParam::Frequency, alternate(i, 220.0, 880.0)),
+            Ok(())
+        );
+        assert_eq!(c.set(UnitParam::Decay, every_third(i, 0.2, 1.5)), Ok(()));
     });
 }
 
@@ -451,8 +513,14 @@ fn fm_additive() {
     ]);
     let fm = FmNode::<f32>::from(FmConfig::new(patch).index(ModulationIndex::of(2.0)));
     gate.run("fm", fm, |c, i| {
-        c.set(UnitParam::Frequency, 110.0 * (1 + i % 5) as f64);
-        c.set(UnitAddr::new(UnitParam::Index, 0), (i % 7) as f64);
+        assert_eq!(
+            c.set(UnitParam::Frequency, 110.0 * (1 + i % 5) as f64),
+            Ok(())
+        );
+        assert_eq!(
+            c.set(UnitAddr::new(UnitParam::Index, 0), (i % 7) as f64),
+            Ok(())
+        );
     });
     let partial = |ratio: f64, amplitude: f64| {
         Partial::new(
@@ -465,7 +533,10 @@ fn fm_additive() {
             .unwrap();
     let additive = AdditiveNode::<f32>::from(AdditiveConfig::new(partials));
     gate.run("additive", additive, |c, i| {
-        c.set(UnitParam::Frequency, 220.0 * (1 + i % 4) as f64);
+        assert_eq!(
+            c.set(UnitParam::Frequency, 220.0 * (1 + i % 4) as f64),
+            Ok(())
+        );
     });
 }
 
@@ -479,14 +550,20 @@ fn bell_tilt_graphic_eq() {
         Db::new(0.0),
     );
     gate.run("bell filter", BellFilterNode::from(bell), |c, i| {
-        c.set(UnitParam::Cutoff, alternate(i, 80.0, 15_000.0));
-        c.set(UnitParam::Q, alternate(i, 0.5, 12.0));
-        c.set(UnitParam::GainDb, alternate(i, 15.0, -15.0));
+        assert_eq!(
+            c.set(UnitParam::Cutoff, alternate(i, 80.0, 15_000.0)),
+            Ok(())
+        );
+        assert_eq!(c.set(UnitParam::Q, alternate(i, 0.5, 12.0)), Ok(()));
+        assert_eq!(c.set(UnitParam::GainDb, alternate(i, 15.0, -15.0)), Ok(()));
     });
     let tilt = TiltFilterConfig::new(ChannelLayout::STEREO, Hz::new(1_000.0), Db::new(0.0));
     gate.run("tilt filter", TiltFilterNode::from(tilt), |c, i| {
-        c.set(UnitParam::Cutoff, alternate(i, 80.0, 15_000.0));
-        c.set(UnitParam::GainDb, alternate(i, 15.0, -15.0));
+        assert_eq!(
+            c.set(UnitParam::Cutoff, alternate(i, 80.0, 15_000.0)),
+            Ok(())
+        );
+        assert_eq!(c.set(UnitParam::GainDb, alternate(i, 15.0, -15.0)), Ok(()));
     });
     for bands in [GraphicBands::Octave, GraphicBands::ThirdOctave] {
         let config = GraphicEqConfig::new(ChannelTopology::STEREO, bands);
@@ -494,13 +571,16 @@ fn bell_tilt_graphic_eq() {
         gate.run(&format!("graphic eq {bands:?}"), node, |c, i| {
             for band in 0..bands.count() {
                 let addr = UnitAddr::new(UnitParam::GainDb, u8::try_from(band).unwrap());
-                c.set(
-                    addr,
-                    if (i + band).is_multiple_of(2) {
-                        15.0
-                    } else {
-                        -15.0
-                    },
+                assert_eq!(
+                    c.set(
+                        addr,
+                        if (i + band).is_multiple_of(2) {
+                            15.0
+                        } else {
+                            -15.0
+                        },
+                    ),
+                    Ok(())
                 );
             }
         });
@@ -509,12 +589,8 @@ fn bell_tilt_graphic_eq() {
 
 fn utility() {
     let gate = Gate::new(feeds::offset_square).warm_moves();
-    let polarity = PolarityConfig::new(ChannelLayout::STEREO).only([ChannelIndex::of(1)]);
-    gate.run(
-        "polarity",
-        PolarityNode::try_from(polarity).unwrap(),
-        |_, _| {},
-    );
+    let polarity = PolarityConfig::only(ChannelLayout::STEREO, [ChannelIndex::of(1)]).unwrap();
+    gate.run("polarity", PolarityNode::from(polarity), |_, _| {});
     gate.run(
         "mid/side encode",
         MidSideNode::from(MidSideConfig::encode()),
@@ -527,12 +603,15 @@ fn utility() {
     );
     let width = StereoWidthNode::<f32>::from(StereoWidthConfig::new());
     gate.run("stereo width", width, |c, i| {
-        c.set(UnitParam::StereoWidth, alternate(i, 0.2, 1.8));
+        assert_eq!(
+            c.set(UnitParam::StereoWidth, alternate(i, 0.2, 1.8)),
+            Ok(())
+        );
     });
     for colour in [NoiseColour::White, NoiseColour::Pink, NoiseColour::Brown] {
         let node = NoiseNode::<f32>::from(NoiseConfig::new(colour).seed(1));
         gate.run(&format!("noise {colour:?}"), node, |c, i| {
-            c.set(UnitParam::Volume, alternate(i, 0.2, 0.9));
+            assert_eq!(c.set(UnitParam::Volume, alternate(i, 0.2, 0.9)), Ok(()));
         });
     }
 }

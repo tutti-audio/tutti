@@ -15,7 +15,7 @@ use coreaudio_sys::{
 use crate::error::{Error, Result, check};
 use crate::property::{Element, Scope};
 use crate::unit::{Inner, Unit};
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 
 // ---------------------------------------------------------------- raw FFI
 //
@@ -106,8 +106,7 @@ unsafe extern "C" {
     /// A host never needs this for parameter values — that is what
     /// [`AUParameterSet`] is for. It exists here solely to *emit gestures*,
     /// which is otherwise the exclusive province of a plugin's own editor; see
-    /// `emit_gesture`, the one caller, which the `testing` feature builds.
-    #[cfg(feature = "testing")]
+    /// [`AuParameterListener::emit_gesture`] and the test-only `emit_gesture`.
     fn AUEventListenerNotify(
         sending_listener: AUEventListenerRef,
         sending_object: *mut c_void,
@@ -345,7 +344,8 @@ impl AuParameterListener {
     const NOTIFICATION_INTERVAL: f32 = 0.200;
     const VALUE_CHANGE_GRANULARITY: f32 = 0.010;
 
-    /// Registers a listener on `unit`, delivering events to `callback`.
+    /// Registers a listener on `unit`, delivering events to `callback`; a
+    /// panic in `callback` is contained by `panics`.
     ///
     /// The listener starts out watching **nothing**. AudioToolbox requires each
     /// parameter and each event type to be subscribed explicitly, so call
@@ -360,12 +360,12 @@ impl AuParameterListener {
     ///
     /// # Errors
     /// Returns the `OSStatus` if AudioToolbox refuses to create the listener.
-    pub fn new<F>(unit: &Unit, callback: F) -> Result<Self>
+    pub fn new<F>(unit: &Unit, panics: PanicTally, callback: F) -> Result<Self>
     where
         F: Fn(AuEvent) + Send + Sync + 'static,
     {
         let callback = Arc::new(callback);
-        // The block AudioToolbox calls. Everything runs under `ffi_guard`:
+        // The block AudioToolbox calls. Everything runs under `panics`:
         // this is invoked through a C function pointer from libdispatch, and a
         // Rust panic crossing that frame is undefined behaviour.
         //
@@ -381,7 +381,7 @@ impl AuParameterListener {
                 // Everything runs under the guard: this is invoked through a C
                 // function pointer from libdispatch, and a Rust panic crossing
                 // that frame is undefined behaviour. A panic drops one event.
-                ffi_guard((), || {
+                panics.run((), || {
                     let event = event.cast::<AudioUnitEvent>();
                     // SAFETY: AudioToolbox passes a valid `const AudioUnitEvent *`
                     // for the duration of the call; the block signature spells it
@@ -456,6 +456,38 @@ impl AuParameterListener {
     /// indistinguishable from a parameter the user never touched.
     pub fn watch_parameter(&self, id: AudioUnitParameterID, address: EventAddress) -> Result<()> {
         self.add_event_type(K_AUDIO_UNIT_EVENT_PARAMETER_VALUE_CHANGE, id, address)
+    }
+
+    /// Tells every listener **but this one** the host holds parameter `id`
+    /// (`begin`) or lets go of it: `AUEventListenerNotify` of
+    /// `kAudioUnitEvent_BeginParameterChangeGesture` or
+    /// `kAudioUnitEvent_EndParameterChangeGesture`, with this listener as the
+    /// sender, which the header excludes. The plugin's own view hears it; the
+    /// host's [`watch_gestures`](Self::watch_gestures) does not hear itself back
+    /// as the plugin's gesture.
+    ///
+    /// # Errors
+    /// Returns the `OSStatus` if AudioToolbox refuses.
+    pub fn emit_gesture(
+        &self,
+        id: AudioUnitParameterID,
+        address: EventAddress,
+        begin: bool,
+    ) -> Result<()> {
+        let event = AudioUnitEvent {
+            event_type: if begin {
+                K_AUDIO_UNIT_EVENT_BEGIN_PARAMETER_CHANGE_GESTURE
+            } else {
+                K_AUDIO_UNIT_EVENT_END_PARAMETER_CHANGE_GESTURE
+            },
+            argument: self.parameter(id, address),
+        };
+        // SAFETY: `event` is live for the call, `self.listener` is live for
+        // `&self`, and a null sending object is the documented "none".
+        check("AUEventListenerNotify", unsafe {
+            AUEventListenerNotify(self.listener, std::ptr::null_mut(), &event)
+        })
+        .map_err(Error::from)
     }
 
     /// Writes a parameter and notifies every listener **but this one**
@@ -633,17 +665,14 @@ pub fn notify_parameter(
     .map_err(Error::from)
 }
 
-/// Emits a gesture boundary to every listener registered on `unit`.
-///
-/// Gestures originate in the *plugin's own editor* — the AU emits them when the
-/// user grabs and releases a control, and receiving them is this crate's job. A
-/// test cannot drive an editor, so this stands in for one: it exercises the
-/// whole receive path. The host itself emits no gesture.
+/// Emits a gesture boundary to every listener registered on `unit`, none
+/// excluded: a host with no listener of its own tells the unit's view it holds
+/// a parameter with it (with one, [`AuParameterListener::emit_gesture`] excludes
+/// it as the sender), and a test uses it to stand in for the plugin's own
+/// editor, which a test cannot drive.
 ///
 /// # Errors
 /// Returns the `OSStatus` if AudioToolbox refuses.
-#[cfg(feature = "testing")]
-#[doc(hidden)]
 pub fn emit_gesture(
     unit: &Unit,
     id: AudioUnitParameterID,

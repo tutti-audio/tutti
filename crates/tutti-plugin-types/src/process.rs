@@ -7,11 +7,13 @@
 //! [`Processor`](crate::Processor) trait and the four format host
 //! crates speak the same vocabulary.
 
-use tutti_graph::{Offset, UmpAt};
+use arrayvec::ArrayVec;
+use tutti_graph::{Offset, RtRecord, UmpAt};
 
 use crate::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges, ParameterChanges,
-    ScaleChanges, TransportChange, TransportInfo, WireMidi,
+    Changes, ChordValue, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParameterChanges, PluginFault, ScaleValue, TransportChange,
+    TransportInfo, WireMidi,
 };
 use tutti_units::{Normalized, ParamId};
 
@@ -26,15 +28,15 @@ use tutti_units::{Normalized, ParamId};
 pub struct ExpressiveContext<'a> {
     /// Chord events in effect this block. `None` when the host sends no chord
     /// track — not "no chord".
-    pub chords: Option<&'a ChordChanges>,
+    pub chords: Option<&'a Changes<ChordValue>>,
     /// Scale/key events in effect this block. `None` when the host sends no
     /// key lane.
-    pub scales: Option<&'a ScaleChanges>,
+    pub scales: Option<&'a Changes<ScaleValue>>,
     /// Per-note text annotations for this block.
-    pub expr_texts: Option<&'a NoteExpressionTextChanges>,
+    pub expr_texts: Option<&'a Changes<NoteExpressionTextValue>>,
     /// Per-note stepped expression for this block, for the dimensions a `0..=1`
     /// scale cannot carry.
-    pub expr_ints: Option<&'a crate::NoteExpressionIntChanges>,
+    pub expr_ints: Option<&'a Changes<NoteExpressionIntValue>>,
 }
 
 /// Per-block inputs to [`Processor::process`](crate::Processor::process)
@@ -59,8 +61,9 @@ pub struct ProcessContext<'a> {
     /// chunk's so far: see [`Processor::chunk`](crate::Processor::chunk)), in time order, each at its
     /// frame ([`TransportChange`]); `transport` is the one at the first frame.
     /// Empty when there are none, or for a plugin told no transport. Only a
-    /// format with an inter-block transport event reads it (CLAP); VST3,
-    /// VST2 and AU have none and read `transport` alone.
+    /// format with an inter-block transport event (CLAP) or one that
+    /// cuts the block at each change ([`Pieces`](crate::Pieces), VST2 and VST3) reads
+    /// it; AU reads `transport` alone.
     pub transport_changes: &'a [TransportChange],
     /// Sent only when the plugin advertised [`Features::SEQUENCER_CONTEXT`](crate::Features).
     pub expressive: Option<ExpressiveContext<'a>>,
@@ -171,6 +174,12 @@ pub struct ProcessOutput {
     pub param_changes: ParameterChanges,
     /// Note expression the plugin emitted this block.
     pub note_expression: NoteExpressionChanges,
+    /// The plugin's own log lines (built with [`RtRecord::line`]) the Processor
+    /// carried this block, for the node to log at its piece. A Processor
+    /// pushes with `try_push` and keeps the line for the next block when the
+    /// four are taken, so nothing is lost between blocks. Reset by
+    /// [`clear`](Self::clear), which keeps the storage.
+    pub lines: LineVec,
     // MIDI events `emit_midi` dropped this block for want of room.
     midi_dropped: usize,
     // Parameter writes the plugin refused this block.
@@ -185,7 +194,21 @@ pub struct ProcessOutput {
     params_unsent: bool,
     // What the plugin said of itself at the end of the block.
     status: BlockStatus,
+    // The faults the block's format code pushed.
+    faults: Faults,
+    // Whether the Processor has no answer yet to say what happened.
+    unanswered: bool,
+    // Chords and scales a chunked Processor could not hold.
+    harmony_lost: usize,
 }
+
+/// The plugin's log lines one block carries: the room a node call has for
+/// records (`tutti_graph`'s four slots), so a block cannot carry a line the
+/// call would count lost.
+pub const MAX_LINES: usize = 4;
+
+/// The plugin's log lines one block carries ([`ProcessOutput::lines`]).
+pub type LineVec = ArrayVec<RtRecord, MAX_LINES>;
 
 impl ProcessOutput {
     /// Empties every list, keeping the storage behind it.
@@ -203,8 +226,57 @@ impl ProcessOutput {
         self.input_refused = 0;
         self.params_unsent = false;
         self.status = BlockStatus::Continue;
+        self.faults.clear();
+        self.unanswered = false;
+        self.harmony_lost = 0;
+        self.lines.clear();
         self.param_changes.clear();
         self.note_expression.changes.clear();
+    }
+
+    /// Says `n` occurrences of `fault` happened in this block, for the node to
+    /// log once when it begins ([`Faults::push`]). For a fault with no count of
+    /// its own: a refusal that has one is counted by its `count_*` method.
+    /// Reset by [`clear`](Self::clear).
+    pub fn fault(&mut self, fault: PluginFault, n: usize) {
+        self.faults.push(fault, n);
+    }
+
+    /// The faults pushed since the last [`clear`](Self::clear).
+    pub fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    /// Adds the faults another block, on the far side of a wire, collected.
+    pub fn merge_faults(&mut self, other: &Faults) {
+        self.faults.merge(other);
+    }
+
+    /// Says this call cannot tell what happened to the block's faults and
+    /// refusals yet: a Processor whose host answers a chunk or two late has
+    /// nothing to report for a call that collected no answer, which is not a
+    /// call without faults. Reset by [`clear`](Self::clear).
+    pub fn mark_unanswered(&mut self) {
+        self.unanswered = true;
+    }
+
+    /// Whether the call is [`mark_unanswered`](Self::mark_unanswered): its counts
+    /// and faults are empty for want of an answer, not because nothing happened.
+    pub fn unanswered(&self) -> bool {
+        self.unanswered
+    }
+
+    /// Adds `n` to the chords and scales a chunked Processor could not hold in
+    /// the chunk. The node adds them to its dropped harmony events. Reset by
+    /// [`clear`](Self::clear).
+    pub fn count_harmony_lost(&mut self, n: usize) {
+        self.harmony_lost += n;
+    }
+
+    /// The chords and scales counted by [`count_harmony_lost`](Self::count_harmony_lost)
+    /// since the last [`clear`](Self::clear).
+    pub fn harmony_lost(&self) -> usize {
+        self.harmony_lost
     }
 
     /// Sizes [`param_changes`](Self::param_changes) for `queues` parameter
@@ -412,6 +484,41 @@ mod tests {
         assert_eq!(out.entries_refused(), 0);
         assert_eq!(out.input_refused(), 0);
         assert!(!out.params_unsent());
+    }
+
+    /// **A block carries four lines and hands the fifth back; `clear` empties
+    /// the list**: the Processor keeps the line that does not fit for the next
+    /// block, so nothing is lost between them.
+    #[test]
+    fn a_block_carries_four_lines_and_clear_empties_them() {
+        use tutti_graph::{RtLevel, RtTarget};
+        let line = |n: usize| RtRecord::line(RtLevel::Info, RtTarget::Plugin, &n.to_string());
+        let mut out = ProcessOutput::default();
+        for n in 0..MAX_LINES {
+            assert!(out.lines.try_push(line(n)).is_ok());
+        }
+        assert!(
+            out.lines.try_push(line(9)).is_err(),
+            "the fifth does not fit"
+        );
+        let texts: Vec<_> = out.lines.iter().filter_map(RtRecord::text).collect();
+        assert_eq!(texts, ["0", "1", "2", "3"], "in the order pushed");
+        out.clear();
+        assert!(out.lines.is_empty());
+        assert!(out.lines.try_push(line(5)).is_ok(), "the room is back");
+    }
+
+    /// **`clear` resets `mark_unanswered`**:
+    /// a served call that collected no reply is not a call without faults, and
+    /// the node must not read it as one.
+    #[test]
+    fn unanswered_is_cleared() {
+        let mut out = ProcessOutput::default();
+        assert!(!out.unanswered());
+        out.mark_unanswered();
+        assert!(out.unanswered());
+        out.clear();
+        assert!(!out.unanswered());
     }
 
     /// **A block's status is the last one set and `clear` resets it**: the

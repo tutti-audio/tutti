@@ -18,7 +18,7 @@
 //! # No resampling, no clock
 //!
 //! **An inlet does not resample.** Its producer must run at the graph's rate:
-//! `tutti-session`'s `Graph::add_inlet` refuses one that does not, once, when
+//! `tutti-session` makes an `InletDecl` ring at the graph's rate and refuses an input's that is not, once, when
 //! it opens: the ring carries the rate its producer fills it at ([`InletRing::rate`]),
 //! stated where the ring is made. After that two clocks are two clocks: the producer's and the graph's cannot be locked, so they
 //! drift, however slowly. Nothing here corrects it; what fills or empties the
@@ -69,7 +69,7 @@ use crate::node::{Cx, IntoNode, Node, NodeParts, Prepare, Status};
 ///
 /// An inlet does not resample, so the rate the producer runs at is what the
 /// graph must run at. It is stated once, where the ring is made, and travels
-/// with the ring to `tutti-session`'s `Graph::add_inlet`, which refuses a rate
+/// with the ring to `tutti-session`, which refuses an input's rate
 /// that is not the graph's: it cannot be given apart from the ring, and so
 /// cannot be given wrong.
 ///
@@ -80,10 +80,17 @@ use crate::node::{Cx, IntoNode, Node, NodeParts, Prepare, Status};
 /// use tutti_buffers::ChannelLayout;
 ///
 /// let (ring, mut producer) =
-///     InletRing::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
-/// producer.push_interleaved(Interleaved::new(&[0.5, -0.5], ChannelLayout::STEREO)?);
+///     InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
+/// producer.push_interleaved(Interleaved::new(&[0.5, -0.5], ChannelLayout::STEREO)?).expect("the ring is read");
 /// assert_eq!(ring.rate(), SampleRate::SR_48K);
 /// assert_eq!(ring.layout(), ChannelLayout::STEREO);
+///
+/// let mut reader = ring.into_reader();
+/// assert_eq!(reader.available(), Samples::new(1));
+/// let (mut left, mut right) = ([0.0f32], [0.0f32]);
+/// let mut planes = [&mut left[..], &mut right[..]];
+/// reader.pop_planes(tutti_buffers::PlanesMut::new(&mut planes)?)?;
+/// assert_eq!((left, right), ([0.5], [-0.5]));
 /// # Ok::<(), tutti_buffers::BufferError>(())
 /// ```
 #[derive(Debug)]
@@ -112,6 +119,14 @@ impl<F: Float> InletRing<F> {
     #[must_use]
     pub fn layout(&self) -> ChannelLayout {
         self.reader.layout()
+    }
+
+    /// The ring's reader, for a node of another crate that pops it itself
+    /// ([`InletNode`] is the plain one). The ring has one consumer, so the reader is
+    /// taken whole: the ring is gone, and its [`rate`](Self::rate) with it.
+    #[must_use]
+    pub fn into_reader(self) -> TapReader<F> {
+        self.reader
     }
 }
 
@@ -144,10 +159,10 @@ impl<F: Float> InletRing<F> {
 /// use tutti_buffers::ChannelLayout;
 ///
 /// let (ring, mut producer) =
-///     InletRing::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
+///     InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
 /// let node = InletNode::new(ring);
 /// let frame = Interleaved::new(&[0.5, -0.5], ChannelLayout::STEREO)?;
-/// producer.push_interleaved(frame); // one stereo frame, from any thread
+/// producer.push_interleaved(frame).expect("the ring is read"); // one stereo frame, from any thread
 /// assert_eq!(node.layout(), ChannelLayout::STEREO);
 /// # Ok::<(), tutti_buffers::BufferError>(())
 /// ```

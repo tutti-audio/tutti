@@ -18,16 +18,15 @@ use tutti_graph::{
     Cx, Editor, Executor, ForkByClone, Io, Node, OutputPort, PortSource, Prepare, Shape, Status,
     TransportPosition, declare_params,
 };
-use tutti_rt::{AtomicCell, AtomicWord, atomic_word};
+use tutti_rt::{AtomicCell, AtomicWord};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 enum Mode {
     Off,
     Slow = 3,
     Fast = 9,
 }
-atomic_word!(Mode { Off, Slow, Fast });
 
 /// The cells the node and its host share.
 #[derive(Debug)]

@@ -36,7 +36,7 @@
 //!    so the library outlives both instances whatever order they drop in.
 //! 3. **Restore the state** (the load took the live instance's plugin id, so a
 //!    file that now holds another plugin refuses there):
-//!    the preset first, then the blob (`Control::load_state`, a duplicate). In that order
+//!    the preset first, then the blob (`Writes::load_state`, a duplicate). In that order
 //!    because a preset change may move every parameter; the blob is what the
 //!    live instance holds now.
 //! 4. **Read the transport from the block's `Cx`**, as the live node does:
@@ -90,7 +90,7 @@
 //! # What a fork does not have
 //!
 //! - **State the plugin does not save.** A plugin saves what its
-//!   [`Control::save_state`] holds (VST2 without `effFlagsProgramChunks`: its
+//!   [`tutti_plugin_types::Control::save_state`] holds (VST2 without `effFlagsProgramChunks`: its
 //!   parameter values and current program); anything it holds outside that
 //!   (a loaded sample, a non-parameter setting) is not in the fork.
 //! - **Running state.** Voices, delay lines, a reverb's tail: a fork starts
@@ -108,13 +108,13 @@ use tutti_buffers::Float;
 use tutti_plugin_types::{MainThreadMarker, MainWorkHandle};
 
 use tutti_graph::{ForkBuild, ForkCause, ForkSource, Forked};
-use tutti_plugin_types::{Control, Features, InProcess, PluginRef, RenderMode, StateUse};
+use tutti_plugin_types::{Features, InProcess, PluginRef, RenderMode, StateUse, Writes};
 use tutti_rt::Mutex;
 
 use super::client::{PluginNode, TransportFeed};
 use super::instance::Instance;
-use super::loader::load_client_restoring;
-use crate::{DeliveryCounters, ForkState, MidiMapSlot};
+use super::wire::{Wiring, load_wired};
+use crate::{DeliveryCounters, ForkState, MidiTranslation};
 use tutti_plugin_types::PluginForkError;
 use tutti_plugin_types::StateError;
 
@@ -126,7 +126,7 @@ pub(super) struct Fork<L: InProcess, F: Float> {
     /// [`PluginForkError::LiveGone`].
     live: Weak<Mutex<Instance<L>>>,
     /// The live node's controller map, whose app entries the fork carries.
-    midi_map: MidiMapSlot,
+    midi_map: MidiTranslation,
     /// Where the live instance came from: the file and the plugin in it, which
     /// the second instance loads again.
     origin: PluginRef,
@@ -168,7 +168,7 @@ where
         Some(Self {
             tempo: bound.tempo.clone(),
             live: Arc::downgrade(&client.inner),
-            midi_map: client.midi_map(),
+            midi_map: client.midi_translation(),
             origin: reload.origin.clone(),
             work: reload.work.clone(),
             sample_rate: client.sample_rate,
@@ -194,17 +194,17 @@ where
         let snapshot = {
             let mut instance = live.lock();
             let live_mode = instance.render_mode();
-            let control = instance
-                .control()
-                .ok_or(PluginForkError::SaveState(StateError::PluginCrashed))?;
+            let lost = || PluginForkError::SaveState(StateError::PluginCrashed);
             // Read before the state, as a save does: a write a block applies
             // in between is then in both, and none in neither. `Node::fork` is
             // synchronous and the graph may be undriven, so nothing waits for a
             // block.
+            let writes = instance.writes().ok_or_else(lost)?;
             let pending = match &self.edits {
-                Some(post) => super::control_backend::pending_writes(post, control),
-                None => control.pending(),
+                Some(post) => super::control_backend::pending_writes(post, writes),
+                None => writes.pending(),
             };
+            let control = instance.control().ok_or_else(lost)?;
             // A plugin with no presets has none to carry (and would refuse
             // the current one's id).
             let preset = if self.features.contains(Features::PRESET_LOAD) {
@@ -225,31 +225,43 @@ where
         let mut restore = |loaded: &mut L| -> Result<(), StateError> {
             snapshot.restore(
                 loaded,
-                |loaded, preset| Control::load_preset(loaded, main, preset),
+                |loaded, preset| Writes::load_preset(loaded, main, preset),
                 |loaded, state| {
-                    Control::load_state(loaded, main, state, StateUse::Duplicate)
+                    Writes::load_state(loaded, main, state, StateUse::Duplicate)
                         .map_err(StateError::from)
                 },
             )
         };
         // From the stored origin, not `Reopen::reopen`: an active `Lifecycle`
         // holds a Controller, not the `&L` that `reopen` needs.
-        let (mut fork, handle, restored) = load_client_restoring::<L, F>(
+        let load = |source| PluginForkError::Load {
+            path: self.origin.path().to_path_buf(),
+            source,
+        };
+        let (mut fork, restored) = match load_wired::<L, F>(
             main,
             &self.work,
             &self.origin,
             self.sample_rate,
             Some(&mut restore),
+            None,
         )
-        .map_err(|source| PluginForkError::Load {
-            path: self.origin.path().to_path_buf(),
+        .map_err(load)?
+        {
+            Wiring::Asked { wired, restored } => (wired.client, restored),
             // The live plugin took this width, so the same plugin refusing it
             // is a load that failed.
-            source: source.into_bridge(),
-        })?;
+            Wiring::Narrower {
+                requested, widths, ..
+            } => {
+                return Err(load(tutti_plugin_types::IpcError::WidthRefused {
+                    requested,
+                    widths,
+                }));
+            }
+        };
         // The fork is driven through its node alone: no editor, no parameter
         // surface. Its instance stays alive in the node.
-        drop(handle);
         if let Some(Err(refused)) = restored {
             return Err(PluginForkError::LoadState(refused));
         }
@@ -268,15 +280,9 @@ where
             Some(&mut fork.rt),
         );
 
-        // The app's controller entries, which the fork's plugin and node take
-        // as the live ones did.
-        if let Some(app) = self.midi_map.app() {
-            let mut instance = fork.inner.lock();
-            let slot = instance.midi_map();
-            if let Some(control) = instance.control() {
-                slot.hand_app(&app, |app| control.set_app_midi_map(main, app));
-            }
-        }
+        // The app's controller entries, which the fork's node translates as the
+        // live one's does.
+        fork.midi_translation().write_app(&self.midi_map.app());
 
         fork.params.seed(&delivered);
         // The writes the live plugin had not applied are the fork's wanted
@@ -291,6 +297,9 @@ where
             }
         }
         fork.transport = self.transport.forked(offline);
+        // The fork's meter cell is its own: its instance's pump frees what a
+        // meter edit retires there.
+        fork.inner.lock().adopt_cell(&fork.transport.meter());
         Ok(fork.bind(self.tempo.clone()))
     }
 }
@@ -337,7 +346,7 @@ where
     /// any thread.
     ///
     /// The state is the current preset (when the plugin has presets) and
-    /// what the plugin saves ([`Control::save_state`]). The fork reads
+    /// what the plugin saves ([`tutti_plugin_types::Control::save_state`]). The fork reads
     /// its transport from the graph it renders in, as the live node does,
     /// with the meter installed on this node now.
     /// [`RenderMode::Offline`] tells the plugin it renders offline;

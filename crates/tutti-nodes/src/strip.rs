@@ -5,7 +5,7 @@
 //! the [`ParamSet`](tutti_graph::ParamSet) it is inserted with, so a host sets it with the same
 //! generic machinery it uses for a filter cutoff and needs no downcast. A
 //! strip's mute is not here: muting is graph state, `NodeMode::Muted`
-//! (`Graph::set_mode`), the same for every node.
+//! (a session's `ModeTarget`), the same for every node.
 //!
 //! Every scalar lives in a cell the node's [`ParamSet`](tutti_graph::ParamSet) addresses by
 //! [`UnitParam`] — the same shape every other node in this crate uses — so a
@@ -45,21 +45,26 @@
 use crate::last_good::LastGood;
 use tutti_buffers::{ChannelTopology, Float, MAX_CHANNELS};
 use tutti_dsp::balance_gains_in;
-use tutti_graph::{Cx, Inputs, Io, Node, Outputs, Prepare, Shape, Status};
+use tutti_graph::{Cx, Inputs, Io, Node, Outputs, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::UnitParam;
 use tutti_units::{Amplitude, Balance, Tail};
 
-// The params a [`BusStripNode`] lets the graph modulate, in port order, and the
-// [`BusStripConfig`] it is made from: the bus, and the volume at the start. The balance is
-// present only on a bus with a left/right pair, which `From` decides.
-tutti_graph::declare_params!([] BusStripNode, #[derive(Copy, PartialEq)] BusStripConfig, BusStripCells {
-    required { input: ChannelTopology }
-    params {
-        Volume => volume: Amplitude { whole } = Amplitude::UNITY,
-        Balance => balance: Option<Balance> = None,
-    }
-});
+/// What a [`BusStripNode`] is made from: the bus, and the volume at the start. The balance is
+/// present only on a bus with a left/right pair, which `From` decides.
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = BusStripNode, cells = BusStripCells)]
+pub struct BusStripConfig {
+    /// The bus the strip mixes.
+    #[required]
+    input: ChannelTopology,
+    /// The volume at the start.
+    #[param(Volume, default = Amplitude::UNITY, whole)]
+    volume: Amplitude,
+    /// The balance at the start, if the bus has a left/right pair.
+    #[param(Balance)]
+    balance: Option<Balance>,
+}
 
 /// A mixer strip: volume and balance over `channels` audio ports.
 ///
@@ -482,14 +487,19 @@ mod tests {
 
     /// Set a param the way a host does — by address, through the node's
     /// `ParamSet` — rather than by calling the setter, so the test covers the
-    /// path `AudioParam<U, P>` uses. `false` if the strip refused it.
-    fn set_param(strip: &BusStripNode, param: UnitParam, value: f32) -> bool {
+    /// path `AudioParam<U, P>` uses. `Err` is the `SetError` the strip refused
+    /// with.
+    fn set_param(
+        strip: &BusStripNode,
+        param: UnitParam,
+        value: f32,
+    ) -> Result<(), tutti_graph::SetError> {
         ParamNode::<f32>::param_set(strip).set(param, f64::from(value))
     }
 
     fn set_balance(strip: &BusStripNode, balance: f64) {
         // The param word is `f32`.
-        assert!(set_param(strip, UnitParam::Balance, balance as f32));
+        assert_eq!(set_param(strip, UnitParam::Balance, balance as f32), Ok(()));
     }
 
     fn tick2(strip: &mut BusStripNode, l: f32, r: f32) -> (f32, f32) {
@@ -517,10 +527,10 @@ mod tests {
     fn set_dispatches_each_unit_param() {
         let s = strip(ChannelTopology::STEREO);
 
-        assert!(set_param(&s, UnitParam::Volume, 0.25));
+        assert_eq!(set_param(&s, UnitParam::Volume, 0.25), Ok(()));
         assert_eq!(s.volume().load().get(), 0.25);
 
-        assert!(set_param(&s, UnitParam::Balance, -1.0));
+        assert_eq!(set_param(&s, UnitParam::Balance, -1.0), Ok(()));
         assert_eq!(s.balance().unwrap().load().get(), -1.0);
     }
 
@@ -530,8 +540,14 @@ mod tests {
     #[test]
     fn ignores_params_it_does_not_own() {
         let mut s = strip(ChannelTopology::STEREO);
-        assert!(!set_param(&s, UnitParam::Cutoff, 8000.0));
-        assert!(!set_param(&s, UnitParam::Drive, 4.0));
+        assert_eq!(
+            set_param(&s, UnitParam::Cutoff, 8000.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+        );
+        assert_eq!(
+            set_param(&s, UnitParam::Drive, 4.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Drive.into()))
+        );
         assert_eq!(tick2(&mut s, 1.0, 1.0), (1.0, 1.0));
     }
 
@@ -1031,12 +1047,16 @@ mod tests {
             let n = bus.width().count() as usize;
             let mut s = strip(bus);
             s.volume().store(Amplitude::new(0.5));
-            assert!(
-                !set_param(&s, UnitParam::Balance, -1.0),
+            assert_eq!(
+                set_param(&s, UnitParam::Balance, -1.0),
+                Err(tutti_graph::SetError::NoSuchParam(
+                    UnitParam::Balance.into()
+                )),
                 "{bus:?} refuses the param"
             );
-            assert!(
+            assert_eq!(
                 set_param(&s, UnitParam::Volume, 0.5),
+                Ok(()),
                 "{bus:?} keeps the fader"
             );
             let mut out = vec![0.0f32; n];

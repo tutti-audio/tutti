@@ -132,8 +132,9 @@ impl Watched {
     fn new() -> Self {
         let au = Misbehaviour::None.open_initialized(RATE, BLOCK);
         let log = Arc::new(Log::default());
-        let listener = AuParameterListener::new(au.unit(), log.sink())
-            .expect("create a listener on the probe");
+        let listener =
+            AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+                .expect("create a listener on the probe");
         for id in [Latency::ID, TailTime::ID, ParameterList::ID] {
             listener
                 .watch_property(id, EventAddress::GLOBAL)
@@ -325,7 +326,8 @@ fn a_dropped_listener_stops_receiving() {
     // the end of the other listener's delivery.
     let control = Arc::new(Log::default());
     let control_listener =
-        AuParameterListener::new(w.au.unit(), control.sink()).expect("create a control listener");
+        AuParameterListener::new(w.au.unit(), tutti_fixtures::panic_tally(), control.sink())
+            .expect("create a control listener");
     for id in [TailTime::ID, ParameterList::ID] {
         control_listener
             .watch_property(id, EventAddress::GLOBAL)

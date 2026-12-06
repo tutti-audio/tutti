@@ -48,7 +48,7 @@ pub type BrickwallLimiterNode<F> = KernelNode<BrickwallKernel<F>>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrickwallLimiterConfig {
     input: ChannelTopology,
-    ceiling: Db,
+    controls: BrickwallControls,
 }
 
 impl BrickwallLimiterConfig {
@@ -63,18 +63,22 @@ impl BrickwallLimiterConfig {
     /// an output, and for musical limiting use [`LimiterNode`](super::LimiterNode).
     #[must_use]
     pub fn new(input: ChannelTopology, ceiling: Db) -> Self {
-        Self { input, ceiling }
+        Self {
+            input,
+            controls: BrickwallControls { ceiling },
+        }
     }
 }
+
+kernel_config!(BrickwallLimiterConfig => BrickwallLimiterNode<F> where [F: Float],
+    set(_): BrickwallSet = BrickwallSet);
 
 impl<F: Float> From<BrickwallLimiterConfig> for BrickwallLimiterNode<F> {
     fn from(config: BrickwallLimiterConfig) -> Self {
         Self::with_kernel(
             BrickwallKernel::new(config.input),
-            BrickwallSet,
-            BrickwallControls {
-                ceiling: config.ceiling,
-            },
+            config.kernel_set(),
+            config.controls,
         )
     }
 }
@@ -197,7 +201,7 @@ mod tests {
             RATE_44K,
         );
         let set = bw.param_set();
-        assert!(set.set(UnitParam::Ceiling, -6.0));
+        assert_eq!(set.set(UnitParam::Ceiling, -6.0), Ok(()));
         let mut out = [0.0f32; 2];
         tick(&mut bw, &[1.0, -1.0], &mut out);
         let ceiling = sample_gain(Db::new(-6.0));
@@ -275,11 +279,11 @@ mod tests {
         );
         let set = bw.param_set();
         let mut out = [0.0f32; 2];
-        assert!(set.set(UnitParam::Ceiling, f64::NAN));
+        crate::testing::write_cell(&set, UnitParam::Ceiling, f64::NAN);
         tick(&mut bw, &[1.0, -1.0], &mut out);
         let held = sample_gain(Db::new(-6.0));
         assert_eq!(out, [held, -held]);
-        assert!(set.set(UnitParam::Ceiling, -12.0));
+        assert_eq!(set.set(UnitParam::Ceiling, -12.0), Ok(()));
         // The move lands on the next grid point, 16 frames from the last reset.
         for _ in 0..16 {
             tick(&mut bw, &[1.0, -1.0], &mut out);
@@ -296,7 +300,7 @@ mod tests {
         );
         tick(&mut born_nan, &[2.0, -2.0], &mut out);
         assert_eq!(out, [1.0, -1.0], "a NaN-built brickwall clamps at 0 dB");
-        assert!(born_nan.param_set().set(UnitParam::Ceiling, f64::NAN));
+        crate::testing::write_cell(&born_nan.param_set(), UnitParam::Ceiling, f64::NAN);
         tick(&mut born_nan, &[2.0, -2.0], &mut out);
         assert_eq!(out, [1.0, -1.0], "a NaN write keeps the ceiling");
     }

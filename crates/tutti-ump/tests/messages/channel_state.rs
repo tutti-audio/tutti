@@ -2,8 +2,8 @@
 //! Change, Channel Mode messages), M2-104 section 7.4.
 
 use tutti_ump::{
-    CCNumber, ChannelEffect, ChannelMode, ChannelState, ControlValue, NoteNumber, ParameterKind,
-    U7, U14, Voice1, Voice2,
+    BendValue, CCNumber, ChannelEffect, ChannelMode, ChannelState, ControlValue, NoteNumber,
+    ParameterKind, U7, U14, Voice1, Voice2,
 };
 
 fn cc1(n: u8) -> Option<ChannelEffect> {
@@ -146,4 +146,42 @@ fn the_order_of_the_state_is_the_order_a_receiver_is_told_it_in() {
         ChannelState::Bend,
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]));
+}
+
+/// RP-015 (Response to Reset All Controllers) and M2-104 Appendix B.2: Modulation
+/// and Expression (with their LSBs, M1 p.12), the pedals 64 to 67, the pressure
+/// and the bend are reset; nothing else is. Expression goes to full scale, the
+/// bend to the centre, the rest to 0.
+#[test]
+fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
+    for n in 0..=127 {
+        let state = ChannelState::Controller(CCNumber::new(n).unwrap());
+        let reset = [1, 11, 33, 43, 64, 65, 66, 67].contains(&n);
+        let value = if n == 11 {
+            ControlValue::MAX
+        } else {
+            ControlValue::MIN
+        };
+        let want = reset.then(|| Voice2::control_change(CCNumber::new(n).unwrap(), value));
+        assert_eq!(state.reset_value().map(Voice2::from), want, "CC {n}");
+        assert_eq!(
+            ChannelState::RESET_ALL_CONTROLLERS.contains(&state),
+            reset,
+            "CC {n}"
+        );
+    }
+    assert_eq!(
+        ChannelState::Bend.reset_value().map(Voice2::from),
+        Some(Voice2::PitchBend(BendValue::new(0x8000_0000)))
+    );
+    assert_eq!(
+        ChannelState::Pressure.reset_value().map(Voice2::from),
+        Some(Voice2::ChannelPressure(ControlValue::new(0)))
+    );
+    assert_eq!(ChannelState::Program.reset_value(), None);
+    for kind in [ParameterKind::Registered, ParameterKind::Assignable] {
+        let parameter = ChannelState::Parameter(kind, U7::of(0), U7::of(0));
+        assert_eq!(parameter.reset_value(), None);
+    }
+    assert_eq!(ChannelState::RESET_ALL_CONTROLLERS.len(), 10);
 }

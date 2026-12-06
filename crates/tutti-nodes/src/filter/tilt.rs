@@ -2,8 +2,8 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_dsp::{DecayTime, SimdLanes, Sos, SosError, TiltFilterControls};
-use tutti_units::{Db, Hz, SampleRate};
+use tutti_dsp::{SimdLanes, TiltFilterControls};
+use tutti_units::{Db, Hz};
 
 use super::eq::sealed::Sealed;
 use super::eq::{EqControls, EqKernel};
@@ -48,11 +48,14 @@ pub type TiltFilterNode<F> = KernelNode<TiltFilterKernel<F>>;
 /// The tilt as a [`Kernel`](crate::Kernel).
 pub type TiltFilterKernel<F> = EqKernel<TiltFilterControls, F>;
 
+kernel_config!(TiltFilterConfig => TiltFilterNode<F> where [F: Float + SimdLanes],
+    set(_): TiltFilterSet = TiltFilterSet);
+
 impl<F: Float + SimdLanes> From<TiltFilterConfig> for TiltFilterNode<F> {
     fn from(config: TiltFilterConfig) -> Self {
         Self::with_kernel(
             TiltFilterKernel::new(filter_bus(config.width)),
-            TiltFilterSet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -78,22 +81,6 @@ impl EqControls for TiltFilterControls {}
 impl Sealed for TiltFilterControls {
     type Set = TiltFilterSet;
     const DEFAULT: Self = Self::DEFAULT;
-
-    fn held(&self, rate: SampleRate) -> Self {
-        self.held(rate)
-    }
-
-    fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
-        self.design_into(rate, into)
-    }
-
-    fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
-        self.decay_time(rate, floor)
-    }
-
-    fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
-        Self::decay_ceiling(rate, floor)
-    }
 }
 
 #[cfg(test)]
@@ -153,8 +140,8 @@ mod tests {
         let mut node = assert_block_free(
             make,
             |n: &TiltFilterNode<f32>| {
-                assert!(n.param_set().set(UnitParam::Cutoff, 4_000.0));
-                assert!(n.param_set().set(UnitParam::GainDb, 12.0));
+                assert_eq!(n.param_set().set(UnitParam::Cutoff, 4_000.0), Ok(()));
+                assert_eq!(n.param_set().set(UnitParam::GainDb, 12.0), Ok(()));
             },
             &[&sine[..2_048]],
             &[&sine],
@@ -166,13 +153,13 @@ mod tests {
             (60.0, -18.0),
             (20_000.0, 12.0),
         ] {
-            assert!(node.param_set().set(UnitParam::Cutoff, hz));
-            assert!(node.param_set().set(UnitParam::GainDb, db));
+            assert_eq!(node.param_set().set(UnitParam::Cutoff, hz), Ok(()));
+            assert_eq!(node.param_set().set(UnitParam::GainDb, db), Ok(()));
             let out = render(&mut node, &sine);
             assert!(out.iter().all(|v| v.is_finite() && v.abs() < 40.0));
         }
-        assert!(node.param_set().set(UnitParam::Cutoff, 4_000.0));
-        assert!(node.param_set().set(UnitParam::GainDb, 12.0));
+        assert_eq!(node.param_set().set(UnitParam::Cutoff, 4_000.0), Ok(()));
+        assert_eq!(node.param_set().set(UnitParam::GainDb, 12.0), Ok(()));
         let settled = render(&mut node, &generate_sine(bin(256), 48_000.0, 24_576));
         let want = analog(4_000.0, 12.0, bin(256));
         assert!((level(&settled[16_384..]) - want).abs() < 1e-4 * want);

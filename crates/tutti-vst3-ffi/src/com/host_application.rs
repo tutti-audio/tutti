@@ -12,7 +12,9 @@
 
 use crate::guard::Out;
 use std::ffi::c_void;
-use tutti_plugin_types::{ffi_guard, write_utf16_str};
+use tutti_derive::OpaqueDebug;
+use tutti_plugin_types::write_utf16_str;
+use tutti_rt::PanicTally;
 
 use vst3::Steinberg::{
     IPlugFrame_iid, TUID,
@@ -35,6 +37,7 @@ use super::run_loop::{HostApplicationInterfaces, Owner, RUN_LOOP_IIDS, RunLoop};
 
 /// The host's `IHostApplication`, `IPlugInterfaceSupport` and (on Linux)
 /// `IRunLoop`: what a plugin is handed at `setHostContext` and `initialize`.
+#[derive(OpaqueDebug)]
 pub(crate) struct HostApplication {
     name: [u16; 128],
     /// Shared with every `HostPlugFrame` this library creates, so handlers
@@ -52,6 +55,9 @@ pub(crate) struct HostApplication {
         reason = "read by the `IRunLoop` impl, which exists only on Linux"
     )]
     owner: Option<Owner>,
+    /// Contains a panic in a method the plugin calls, and in the objects it
+    /// creates (`createInstance`).
+    panics: PanicTally,
 }
 
 impl Class for HostApplication {
@@ -65,6 +71,7 @@ impl HostApplication {
         name: &str,
         run_loop: Arc<RunLoop>,
         owner: Option<Owner>,
+        panics: PanicTally,
     ) -> ComWrapper<Self> {
         let mut name_utf16 = [0u16; 128];
         write_utf16_str(&mut name_utf16, name);
@@ -72,6 +79,7 @@ impl HostApplication {
             name: name_utf16,
             run_loop,
             owner,
+            panics,
         })
     }
 }
@@ -81,7 +89,7 @@ impl HostApplication {
     /// library-scoped loop so the host pumps a single one (see `run_loop.rs`).
     #[cfg(test)]
     pub(crate) fn new_for_test(name: &str) -> ComWrapper<Self> {
-        Self::new(name, RunLoop::new(), None)
+        Self::new(name, RunLoop::new(), None, tutti_fixtures::panic_tally())
     }
 }
 
@@ -89,7 +97,7 @@ super::run_loop::delegate_run_loop!(HostApplication);
 
 impl IHostApplicationTrait for HostApplication {
     unsafe fn getName(&self, name: *mut String128) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             if name.is_null() {
                 return kInvalidArgument;
             }
@@ -109,7 +117,7 @@ impl IHostApplicationTrait for HostApplication {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let out = unsafe { Out::new(obj) };
         out.set(std::ptr::null_mut());
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             if cid.is_null() || iid.is_null() || out.is_null() {
                 return kInvalidArgument;
             }
@@ -123,7 +131,7 @@ impl IHostApplicationTrait for HostApplication {
             let iattrlist_iid: [u8; 16] = vst3::Steinberg::Vst::IAttributeList_iid.map(|b| b as u8);
 
             if cid_bytes == imessage_iid && iid_bytes == imessage_iid {
-                let msg = Message::new();
+                let msg = Message::new(self.panics.clone());
                 if let Some(ptr) = msg.to_com_ptr::<IMessage>() {
                     // The plugin owns the +1 reference `into_raw` hands over.
                     out.set(ptr.into_raw().cast());
@@ -131,7 +139,7 @@ impl IHostApplicationTrait for HostApplication {
                 }
             }
             if cid_bytes == iattrlist_iid && iid_bytes == iattrlist_iid {
-                let attrs = AttributeList::new();
+                let attrs = AttributeList::new(self.panics.clone());
                 if let Some(ptr) = attrs.to_com_ptr::<IAttributeList>() {
                     out.set(ptr.into_raw().cast());
                     return kResultOk;
@@ -189,7 +197,7 @@ const SUPPORTED_IIDS: &[TUID] = &[
 impl IPlugInterfaceSupportTrait for HostApplication {
     unsafe fn isPlugInterfaceSupported(&self, iid: *const TUID) -> tresult {
         // `kResultFalse`: "not supported" is also the honest answer after a panic.
-        ffi_guard(vst3::Steinberg::kResultFalse, || {
+        self.panics.run(vst3::Steinberg::kResultFalse, || {
             if iid.is_null() {
                 return kInvalidArgument;
             }
@@ -204,8 +212,6 @@ impl IPlugInterfaceSupportTrait for HostApplication {
         })
     }
 }
-
-opaque_debug!(HostApplication);
 
 #[cfg(test)]
 mod tests {

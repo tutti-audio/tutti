@@ -4,7 +4,8 @@
 //! fewer tasks than undeclared ones, and the render on a pool is bit for bit
 //! the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_sampler::testing::{free_source, placed_config, placed_source, voice_node};
 
 use tutti_buffers::Interleaved;
 use tutti_graph::EdgeId;
@@ -14,13 +15,14 @@ use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::signal::plane_bits as bits;
 
+use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_graph::WorkerPool;
 use tutti_graph::{
     Cost, Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
 use tutti_graph::{OutputPort, PortSource};
-use tutti_sampler::{MemorySource, Playback, VoiceNode, VoicePool, Wave};
+use tutti_sampler::{Playback, VoiceNode, VoicePool, VoicePoolConfig, Wave};
 use tutti_units::{Beat, Bpm, SampleRate, Samples, StretchFactor};
 
 const SR: f64 = 48_000.0;
@@ -48,15 +50,13 @@ fn tone(secs: f64) -> Arc<Wave> {
 }
 
 fn stretched(wave: &Arc<Wave>) -> VoiceNode<f32> {
-    VoiceNode::new(
-        MemorySource::placed(Arc::clone(wave), VoiceWindow::from(Beat::new(0.0)))
-            .expect("a placeable wave"),
+    voice_node(
+        placed_config(Arc::clone(wave), VoiceWindow::from(Beat::new(0.0))),
         Playback {
             stretch: StretchFactor::new(0.5),
             ..Default::default()
         },
     )
-    .expect("a finite gain and a nonempty width")
 }
 
 /// `node` as a node that declares nothing: the cost model's default.
@@ -97,16 +97,15 @@ fn graph(wave: &Arc<Wave>, workers: usize, declared: bool, bus: bool) -> Executo
     }
     let sources = READS + STRETCHED;
     // Two silent main outputs, which the fan-in below fills.
-    ed.wire_declared_outputs([PortSource::Zero; 2]).unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     let mut outputs = Vec::new();
     for k in 0..sources {
         let key = NodeKey(k + 1);
         if k < READS {
-            let read = MemorySource::placed(
+            let read = placed_source(
                 Arc::clone(wave),
                 VoiceWindow::from(Beat::new(k as f64 * 0.001)),
-            )
-            .expect("a placeable wave");
+            );
             if declared {
                 ed.insert(key, "read", read);
             } else {
@@ -164,22 +163,16 @@ fn render(exec: &mut Executor, channels: usize) -> Vec<Vec<f32>> {
 #[test]
 fn each_node_declares_its_class() {
     let wave = tone(0.1);
-    let plain = VoiceNode::new(
-        MemorySource::placed(Arc::clone(&wave), VoiceWindow::from(Beat::new(0.0)))
-            .expect("a placeable wave"),
+    let plain = voice_node(
+        placed_config(Arc::clone(&wave), VoiceWindow::from(Beat::new(0.0))),
         Playback::default(),
-    )
-    .expect("a finite gain and a nonempty width");
-    assert_eq!(
-        MemorySource::new(Arc::clone(&wave))
-            .expect("a placeable wave")
-            .shape()
-            .cost,
-        Cost::Moderate
     );
+    assert_eq!(free_source(Arc::clone(&wave)).shape().cost, Cost::Moderate);
     assert_eq!(plain.shape().cost, Cost::Moderate);
     assert_eq!(stretched(&wave).shape().cost, Cost::Heavy);
-    assert_eq!(VoicePool::<f32>::new().shape().cost, Cost::Heavy);
+    let empty =
+        VoicePoolConfig::<f32>::new(ChannelLayout::STEREO).expect("stereo is a width a pool runs");
+    assert_eq!(VoicePool::from(empty).shape().cost, Cost::Heavy);
 }
 
 /// Twelve `Moderate` reads beside two stretched voices, summed through a

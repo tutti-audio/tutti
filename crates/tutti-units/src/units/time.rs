@@ -277,40 +277,39 @@ impl Seconds {
 
 // ── Sample rates ────────────────────────────────────────────────────────────
 
-crate::ranged! {
-    /// Audio sample rate in Hertz.
-    ///
-    /// `f64`-backed because sample rates routinely exceed `f32`'s
-    /// integer-precision range (192 kHz is exact, but `1.0 / 48_000.0` in `f32`
-    /// carries ~6e-8 of relative error, and a phase accumulator integrating
-    /// that over a long render drifts audibly).
-    ///
-    /// Defined once, here, so every crate names the same type.
-    ///
-    /// A rate is finite and above zero: [`new`](Self::new) refuses anything else
-    /// and [`of`](Self::of) panics on it, for a literal or a constant. The common
-    /// rates are named constants (`SR_44K1`, `SR_48K`, ...).
-    ///
-    /// There is no `Default` (a missing rate is visible where it is missing; the
-    /// placeholder before a device's is known is [`DEFAULT`](Self::DEFAULT)) and
-    /// no `Unit` impl (its `from_raw` could not refuse). A `u32` (file headers,
-    /// device configs) goes through [`from_hz`](Self::from_hz), which refuses zero.
-    /// Deliberately **not** from `f32`: that widening is lossless in isolation, but
-    /// an `f32` rate has nearly always already lost precision upstream, and an
-    /// implicit conversion would launder it in silently. A site that genuinely
-    /// holds one writes `SampleRate::new(f64::from(x))`, where review can see it.
-    ///
-    /// `new` and `of` take Hertz; serde reads and writes the bare `f64` and
-    /// refuses what `new` refuses.
-    /// [`get`](Self::get) is for a boundary the unit types do not cross (C ABI,
-    /// IPC, WIT), not for arithmetic the type deliberately omits.
-    #[repr(transparent)]
-    #[derive(PartialOrd)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    SampleRate(f64), SampleRateOutOfRange, "a sample rate: finite and above zero",
-    |raw| raw > 0.0 && raw < f64::INFINITY
-}
+/// Audio sample rate in Hertz.
+///
+/// `f64`-backed because sample rates routinely exceed `f32`'s
+/// integer-precision range (192 kHz is exact, but `1.0 / 48_000.0` in `f32`
+/// carries ~6e-8 of relative error, and a phase accumulator integrating
+/// that over a long render drifts audibly).
+///
+/// Defined once, here, so every crate names the same type.
+///
+/// A rate is finite and above zero: [`new`](Self::new) refuses anything else
+/// and [`of`](Self::of) panics on it, for a literal or a constant. The common
+/// rates are named constants (`SR_44K1`, `SR_48K`, ...).
+///
+/// There is no `Default` (a missing rate is visible where it is missing; the
+/// placeholder before a device's is known is [`DEFAULT`](Self::DEFAULT)) and
+/// no `Unit` impl (its `from_raw` could not refuse). A `u32` (file headers,
+/// device configs) goes through [`from_hz`](Self::from_hz), which refuses zero.
+/// Deliberately **not** from `f32`: that widening is lossless in isolation, but
+/// an `f32` rate has nearly always already lost precision upstream, and an
+/// implicit conversion would launder it in silently. A site that genuinely
+/// holds one writes `SampleRate::new(f64::from(x))`, where review can see it.
+///
+/// `new` and `of` take Hertz; serde reads and writes the bare `f64` and
+/// refuses what `new` refuses.
+/// [`get`](Self::get) is for a boundary the unit types do not cross (C ABI,
+/// IPC, WIT), not for arithmetic the type deliberately omits.
+#[repr(transparent)]
+#[derive(PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = SampleRateOutOfRange, what = "a sample rate: finite and above zero", valid = |raw| raw > 0.0 && raw < f64::INFINITY)]
+pub struct SampleRate(f64);
 
 impl SampleRate {
     /// The rate of a whole number of Hertz (a file header, a device config),

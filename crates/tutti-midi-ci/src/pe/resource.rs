@@ -11,6 +11,7 @@ mod fields;
 mod info;
 mod kind;
 mod link;
+mod list;
 mod programs;
 mod request;
 mod server;
@@ -19,15 +20,14 @@ mod state;
 mod store;
 
 pub use cache::PeCacheScope;
-pub use channels::{PeChannelEntry, PeChannelList, PeCluster};
+pub use channels::{PeChannelEntry, PeCluster};
 pub use client::{
     CallError, CallId, MAX_LIST_ENTRIES, PaginationFault, ResourceAction, ResourceEvent,
     ResourceFailure, ResourceInitiator, UpdateKind,
 };
 pub use controllers::{
     CcIndex, ControllerIndexError, CtrlControl, CtrlRange, ListedTwice, PeAllCtrlEntry,
-    PeAllCtrlList, PeChCtrlEntry, PeChCtrlList, PeController, PeCtrl, PeCtrlMapEntry,
-    PeCtrlMapList,
+    PeChCtrlEntry, PeController, PeCtrl, PeCtrlMapEntry,
 };
 pub use data::{OpaqueBody, PeBinary, PeData, PeOpaque};
 pub use entry::{EntryError, PeResourceList, ResourceEntry, ResourceEntryBuilder};
@@ -46,7 +46,8 @@ pub use link::{
     ColumnSource, ConfirmIcon, ConfirmType, Confirmation, LinkRole, PeColumn, PeLink,
     SelectorAction, SimpleAction,
 };
-pub use programs::{PeModeEntry, PeModeList, PeProgramEntry, PeProgramList};
+pub use list::EntryList;
+pub use programs::{PeModeEntry, PeProgramEntry};
 pub use request::{ActionError, RequestRefused, ResourceGet, ResourceSet, ResourceTarget, SetBody};
 pub use server::{
     PublishError, ResourceResponder, ResponderAction, ResponderEvent, ResponderSettings,
@@ -58,8 +59,8 @@ pub use simple::{
 pub use state::SavedStateError;
 pub use state::{
     Arrival, CommonState, GetStateError, NotAStateSize, NotUnixSeconds, PeState, PeStateEntry,
-    PeStateList, RefusedAt, RestoreError, SavedState, StateDevice, StateId, StateRev, StateSize,
-    StateStamp, StateVerdict, UnixSeconds, WrongDevice,
+    RefusedAt, RestoreError, SavedState, StateDevice, StateId, StateRev, StateSize, StateStamp,
+    StateVerdict, UnixSeconds, WrongDevice,
 };
 pub use store::{ResourceStore, StoreError};
 

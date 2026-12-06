@@ -10,9 +10,9 @@ use tutti_rt::Generation;
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Control, Controller, EditWriter, Loaded, ParamAccess, ParamEdit, ParamWriteError, PluginError,
-    PluginTail, Prepare, PresetId, Processor, Rebuilt, Refused, ReportDrain, Request, RestartRules,
-    Samples, Stuck, Widths, Wraps,
+    Control, Controller, Driven, EditDrain, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit,
+    ParamWriteError, PluginError, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused,
+    Request, RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -24,7 +24,7 @@ use crate::types::{ProcessMode, Vst3Sample};
 const PROCESSOR_EDITS_ROOM: usize = 4096;
 
 /// The reports the Processor can have waiting for a tick.
-const REPORT_CAPACITY: usize = 256;
+pub(super) const REPORT_CAPACITY: usize = 256;
 
 use super::control::plugin_error;
 use super::instance::Staged;
@@ -65,8 +65,8 @@ pub struct Vst3Controller {
     handed: Vec<Handed>,
     /// The plugin's `outputParameterChanges`, the last value of each parameter
     /// per block, applied to the controller on a tick
-    /// ([`flush_edits`](Control::flush_edits)).
-    reports: ReportDrain,
+    /// ([`flush_edits`](tutti_plugin_types::EditPasses::flush_edits)).
+    reports: EditDrain,
     /// What `apply_reports` applied, for `take_reported_edits`.
     processor_edits: Vec<ParamEdit>,
     /// The processor's reports that were dropped for want of room in
@@ -98,7 +98,7 @@ impl Vst3Controller {
         shell: Arc<Shell>,
         edits: EditWriter,
         handed: Vec<Handed>,
-        reports: ReportDrain,
+        reports: EditDrain,
     ) -> Self {
         Self {
             loaded: Some(loaded),
@@ -191,7 +191,7 @@ impl Vst3Controller {
     /// The writes handed to the Processor that no block has applied yet, and
     /// so are in no component stream. Forgets the ones that have been. A write
     /// the Processor dropped on its way (a drain past `pending`'s room, counted
-    /// in the plugin's refused count) is forgotten with them: it is in no save.
+    /// in the block's refused writes) is forgotten with them: it is in no save.
     fn undrained(&mut self) -> Vec<(ParamId, Normalized)> {
         let edits = &self.edits;
         self.handed.retain(|h| !edits.has_applied(h.sent_at));
@@ -241,25 +241,30 @@ impl Wraps for Vst3Controller {
     /// Processor has the value through the block's parameter changes, and
     /// queueing it again would put it back over a value a later block moved.
     fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
+        // A parameter the host is holding takes its values from the gesture
+        // list, in order with the begin and the end.
+        if self.loaded().host_edits.holds(id) {
+            return;
+        }
         // A write the controller refuses (undeclared, read-only) has nothing to
-        // follow, as the Processor's own refusal.
+        // follow: the call that made the write answered the app that
+        // `ParamWriteError`, and the Processor counts its own refusal in its
+        // blocks' `ProcessOutput`, so this one is not counted again.
         let _ = self.loaded_mut().set_parameter(main, id, value);
     }
 
     /// Looks the program up once and refuses, without touching the plugin, an
     /// id that is no program or a program parameter the host may not write;
     /// otherwise runs the restore hooks around the load itself.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
         let loaded = self.loaded();
-        let Some((param, value)) = loaded.program_write(main, id) else {
-            return false;
-        };
-        if loaded.parameter_writable(main, param).is_err() {
-            return false;
-        }
+        let (param, value) = loaded.program_write(main, id)?;
+        loaded
+            .parameter_writable(main, param)
+            .map_err(|_| PresetError::Unsupported)?;
         self.before_restore(main);
         let selected = self.loaded_mut().select_program(main, param, value);
-        if selected {
+        if selected.is_ok() {
             self.after_restore(main);
         }
         selected
@@ -306,7 +311,7 @@ impl Wraps for Vst3Controller {
     }
 
     fn lost_reports(&self) -> u64 {
-        self.processor_edits_dropped
+        self.processor_edits_dropped + self.reports.lost().dropped()
     }
 
     /// Applies what the plugin's `outputParameterChanges` reported to the edit
@@ -324,12 +329,8 @@ impl Controller for Vst3Controller {
     type Loaded = Vst3Loaded;
     type Processor = ProcessorAny;
 
-    fn latency(&self, main: MainThreadMarker) -> Samples {
-        Samples::new(self.loaded().latency_samples(main) as usize)
-    }
-
-    fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        PluginTail::from_vst3_samples(self.loaded().tail_samples(main))
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
     }
 }
 
@@ -429,7 +430,7 @@ impl Vst3Loaded {
         // One slot per declared parameter: the list changes only across a
         // reactivation, so the table cannot go stale while this activation lasts.
         let (mut sink, drain) = tutti_plugin_types::edit_slots(declared.iter().map(|&(id, _)| id));
-        let (reports_in, reports_out) = tutti_plugin_types::reports(REPORT_CAPACITY);
+        let (reports_in, reports_out) = tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY);
         // The carried writes the plugin declares go through the slots like any
         // write, so the first block takes them and the Controller's record of
         // them is told apart by generation; the rest are refused and counted.
@@ -453,7 +454,6 @@ impl Vst3Loaded {
             context_requirements,
             drain,
             reports: reports_in,
-            refused,
             declared: Arc::clone(&declared),
         });
         Ok((
@@ -563,6 +563,7 @@ pub(super) fn latest_per_parameter(
 impl Loaded for Vst3Loaded {
     type Processor = ProcessorAny;
     type Controller = Vst3Controller;
+    type Later = std::convert::Infallible;
 
     /// VST3 restarts for latency and for the buses (`kIoChanged`).
     const RESTARTS: RestartRules = RestartRules::VST3;
@@ -580,14 +581,26 @@ impl Loaded for Vst3Loaded {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(ProcessorAny, Vst3Controller), Refused<Self>> {
+    ) -> Result<tutti_plugin_types::Activation<Self>, Refused<Self>> {
+        // `ProcessSetup::processMode` rides `IAudioProcessor::setupProcessing`
+        // (`pluginterfaces/vst/ivstaudioprocessor.h`), whose failure refuses
+        // the activation: an activation that took ran in the mode it asked.
+        let mode = Ok(ModeAnswer::Took);
         match prepare.format() {
             FloatWidth::F64 => self
                 .activate_typed::<f64>(main, prepare)
-                .map(|(p, c)| (ProcessorAny::F64(p), c)),
+                .map(|(p, controller)| tutti_plugin_types::Activation {
+                    processor: ProcessorAny::F64(p),
+                    controller,
+                    mode,
+                }),
             FloatWidth::F32 => self
                 .activate_typed::<f32>(main, prepare)
-                .map(|(p, c)| (ProcessorAny::F32(p), c)),
+                .map(|(p, controller)| tutti_plugin_types::Activation {
+                    processor: ProcessorAny::F32(p),
+                    controller,
+                    mode,
+                }),
         }
     }
 

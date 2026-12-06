@@ -75,14 +75,12 @@ mod wake;
 
 #[cfg(test)]
 mod process_pipeline_tests;
-#[cfg(test)]
-mod served_handle_tests;
 
 pub(crate) use batcher::Batcher;
 pub(crate) use batcher::{BlockPayload, Chunks};
 pub(crate) use client::audio::HarmonyInputs;
 pub(crate) use client::audio::IpcListener;
-pub use client::audio::{AudioBridge, IpcEvent, IpcThread, Replies};
+pub use client::audio::{AudioBridge, DuplicateAsks, IpcEvent, IpcThread, Replies};
 pub(crate) use client::audio::{BATCH_OUTCOMES, BatchOutcome};
 pub use client::{EditorLoader, EditorSite, PluginBridge};
 pub(crate) use wake::Wake;
@@ -92,32 +90,33 @@ pub(crate) use wake::Wake;
 pub use client::audio::{PARAM_BUFFERS, PayloadPool};
 pub use config::{AudioConfig, IpcConfig};
 pub use error::PluginRenderFault;
-pub use ipc::{Ipc, IpcController, IpcParts, IpcProcessor, LaunchSpec, Launched};
+pub use ipc::{AnswerLater, Ipc, IpcController, IpcParts, IpcProcessor, LaunchSpec, Launched};
 pub use offline_wait::OfflineWait;
 pub use process_guard::ProcessGuard;
 pub use protocol::frame::{FrameBuf, read_frame, write_frame};
 pub use protocol::{
-    AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, Answered, AppMidiMapApplied, ApplyOutcome,
-    ArmPluginMidiLearn, AudioReply, AudioRequest, BlockWrites, CONTROL_FRAME_BYTES, CloseEditor,
+    AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, Answered, ApplyOutcome, ArmPluginMidiLearn,
+    AttachedRequest, AudioReply, AudioRequest, BlockWrites, CONTROL_FRAME_BYTES, CloseEditor,
     ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened, EditorSized, Framed,
     GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
-    GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring, Handle, Handling, Lane,
-    LaneOpened, LoadPlugin, LoadPreset, LoadState, Message, ModeOutcome, News, OpenEditor,
-    OpenLane, PROTOCOL_VERSION, ParameterList, ParameterNormalized, ParameterPlain, ParameterText,
-    ParameterValue, ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList,
-    PresetLoaded, ProcessAudioData, Reaction, RenderModeSet, ReqId, Request, SampleRateSet,
-    SaveState, SavedState, SetAppMidiMap, SetAutomationState, SetEditorSize, SetRenderMode,
+    GetParameterText, GetParameterValueFromText, GetPresetList, Handle, HandleAttached, Handling,
+    HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, Message, ModeOutcome, News,
+    OpenEditor, OpenLane, PROTOCOL_VERSION, ParameterList, ParameterNormalized, ParameterPlain,
+    ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded, PluginMidiLearn,
+    PresetList, PresetLoaded, ProcessAudioData, Reaction, Refusals, RenderModeSet, ReqId, Request,
+    SampleRateSet, SaveState, SavedState, SetAutomationState, SetEditorSize, SetRenderMode,
     SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown, SlabLayout,
-    StageState, StagedState, StateLoaded, StateReady, StateStaged, Stop, Unanswered, Wiring,
-    Working, serve,
+    StageState, StagedState, StateLoaded, StateReady, StateStaged, Stop, Unanswered, Working,
+    serve,
 };
+pub(crate) use protocol::{Alone, ReturnsState};
 pub use server_watch::ServerWatch;
 pub(crate) use subprocess::launch;
 pub use subprocess::{LoadRequest, Restore};
 #[cfg(feature = "testing")]
 pub use transport::broker_pair;
 pub use transport::control::ControlStream;
-#[cfg(feature = "testing")]
-pub use transport::control::send_state_reply;
+#[cfg(any(test, feature = "testing"))]
+pub use transport::control::{read_request, send_reply};
 pub use transport::shm::{AudioSlab, BlobWire, RING_SLOTS, SlabHandle, SlabWire, SlabWriter};
 pub use tutti_plugin_ipc_ffi::LaneWire;

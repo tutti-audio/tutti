@@ -57,14 +57,14 @@ use tutti_curve::FadeLaw;
 
 use atomic_float::AtomicF64;
 
-use tutti_rt::{AtomicCell, CappedVec, ParamCell, atomic_word};
-use tutti_units::{Gain, Samples, UnitAddr, UnitParam};
+use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
+use tutti_units::{Gain, LineRange, Samples, UnitAddr, UnitParam};
 
 use crate::exec::lane::{Progress, declick_between, fade_in, ramp_in};
+use crate::exec::param_state::ParamState;
+use crate::model::param_cells::{EffectiveCell, ParamRanges};
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{
-    EffectiveCell, ParamPorts, ParamRange, ParamRangeCell, ParamRanges, ParamState,
-};
+use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
 use crate::node::param_event::ParamEvent;
 
 /// A fade an edge's lane runs over [`DECLICK`](crate::DECLICK), counted from the
@@ -83,7 +83,7 @@ use crate::node::param_event::ParamEvent;
 ///
 /// A lane a modulation drives has the param port's own frames, which a fade
 /// does not scale: its fade is over at its first block (a hard step).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, AtomicWord)]
 pub enum EdgeFade {
     /// No fade: the lane's weight moves by its ordinary ramp across a block.
     #[default]
@@ -94,8 +94,6 @@ pub enum EdgeFade {
     /// `0.0`, and the edge leaves the spec once it has.
     Out,
 }
-
-atomic_word!(EdgeFade { None, In, Out });
 
 /// What the spec holds of an edge's gain lane: the `source` that drives it.
 ///
@@ -130,7 +128,14 @@ impl EdgeGain {
 
     /// The range an edge gain gets until one is set: finite, so `w * s` cannot
     /// meet infinity, and polarity is allowed (about +18 dB either way).
-    pub const DEFAULT_RANGE: ParamRange = ParamRange::of(-8.0, 8.0);
+    ///
+    /// # Panics
+    ///
+    /// Never: the bounds are in order.
+    #[must_use]
+    pub fn default_range() -> LineRange<Gain> {
+        LineRange::new(Gain::new(-8.0), Gain::new(8.0)).expect("-8 is below 8")
+    }
 }
 
 /// Why an edge-gain control ([`Editor::set_edge_gain`](crate::Editor::set_edge_gain),
@@ -184,10 +189,11 @@ pub(crate) struct GainCell {
 }
 
 impl GainCell {
-    /// A cell holding `base` and `range`. Control side: allocates.
-    pub(crate) fn new(base: Gain, range: ParamRange) -> Self {
-        let ranges = ParamRanges::new(ParamPorts::of(&[EdgeGain::ADDR]));
-        ranges.store(EdgeGain::ADDR, range);
+    /// A cell holding `base` and `range`, its range cell adopted by
+    /// `collector`. Control side: allocates.
+    pub(crate) fn new(base: Gain, range: LineRange<Gain>, collector: &mut Collector) -> Self {
+        let ranges = ParamRanges::new(ParamPorts::of(&[EdgeGain::ADDR]), collector);
+        ranges.store(EdgeGain::ADDR, RangeView::of_line(range));
         Self {
             base: Arc::new(AtomicF64::new(base.get())),
             range: ranges,
@@ -212,14 +218,8 @@ impl GainCell {
     }
 
     /// Publish `range`. Control side.
-    pub(crate) fn store_range(&self, range: ParamRange) {
-        self.range.store(EdgeGain::ADDR, range);
-    }
-
-    /// Frees the ranges the audio thread has let go of; how many are still
-    /// held. Control side.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.range.reclaim()
+    pub(crate) fn store_range(&self, range: LineRange<Gain>) {
+        self.range.store(EdgeGain::ADDR, RangeView::of_line(range));
     }
 
     /// The base now. Wait-free.
@@ -700,7 +700,7 @@ mod tests {
     }
 
     fn lane(base: f32) -> (GainCell, SumLane<f32>) {
-        let cell = GainCell::new(amp(base), EdgeGain::DEFAULT_RANGE);
+        let cell = GainCell::new(amp(base), EdgeGain::default_range(), &mut Collector::new());
         (cell.clone(), SumLane::weighted(cell, false, 8))
     }
 
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn the_cell_returns_what_was_stored() {
-        let cell = GainCell::new(amp(-1.5), EdgeGain::DEFAULT_RANGE);
+        let cell = GainCell::new(amp(-1.5), EdgeGain::default_range(), &mut Collector::new());
         assert_eq!(cell.load(), amp(-1.5));
         cell.store(amp(0.125));
         assert_eq!(cell.load(), amp(0.125));

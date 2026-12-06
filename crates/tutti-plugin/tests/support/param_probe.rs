@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use std::time::Duration;
-use tutti_graph::ParamRange;
+use tutti_units::LineRange;
 
 use tutti_platform::Instant;
 
@@ -34,14 +34,22 @@ pub(crate) fn extra(i: usize) -> ParamId {
 }
 
 /// A host's value for plugin parameter `id`: a foreign control lane whose
-/// knob is at `value`, in the plugin's normalisation (doc 014 §5). It sends
+/// knob is at `value`, in the plugin's normalisation. It sends
 /// its knob on its first block and whenever the knob moves
 /// (`ForeignLaneControls::store`), and again on `LaneControls::resync`.
 /// Returned with its controls.
 pub(crate) fn knob(id: ParamId, value: f32) -> (ControlLaneNode<ForeignLane>, ForeignLaneControls) {
-    ForeignLaneConfig::new(id, ControlProgram::default(), ParamRange::of(0.0, 1.0))
-        .knob(Normalized::of(f64::from(value)))
-        .build()
+    ForeignLaneConfig::new(
+        id,
+        ControlProgram::default(),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
+    )
+    .knob(Normalized::of(f64::from(value)))
+    .build()
 }
 
 /// The CLAP probe with `params` extra parameters, loaded through a real

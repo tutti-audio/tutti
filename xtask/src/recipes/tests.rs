@@ -250,6 +250,22 @@ fn deny_probes_cargo_deny_first() {
 }
 
 #[test]
+fn dupes_probes_jscpd_first_and_reads_the_baseline() {
+    let steps = plan("dupes", &[], &ctx()).unwrap();
+    assert_eq!(steps[0], Step::RequireJscpd);
+    assert_eq!(
+        steps[1].display(),
+        "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console"
+    );
+    let steps = plan("write-dupes-baseline", &[], &ctx()).unwrap();
+    assert_eq!(steps[0], Step::RequireJscpd);
+    assert_eq!(
+        steps[1].display(),
+        "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent"
+    );
+}
+
+#[test]
 fn deslop_probes_deslop_please_first_and_reads_the_allow_list() {
     let steps = plan("deslop", &[], &ctx()).unwrap();
     assert_eq!(steps[0], Step::RequireDeslop);
@@ -500,4 +516,50 @@ fn the_model_and_target_recipes_carry_their_cfg_and_target() {
             assert!(l.contains(needle), "{recipe}: {l}");
         }
     }
+}
+
+/// `test-wasm --junit` runs the same command and writes its output as the web suite's binary id.
+#[test]
+fn test_wasm_junit_wraps_the_run_in_a_junit_step() {
+    let plain = dry("test-wasm", &[]);
+    let with = dry("test-wasm", &["--junit", "out/linux-wasm.xml"]);
+    assert_eq!(plain.len(), 2);
+    assert_eq!(
+        with[1],
+        format!(
+            "{} (its output as JUnit to /repo/out/linux-wasm.xml)",
+            plain[1]
+        )
+    );
+    assert!(plan("test-wasm", &["--xml".into(), "x".into()], &ctx()).is_err());
+}
+
+/// `test-web-browser` builds only the browser binary with its feature and hands the runner
+/// the profile that grants MIDI; `--junit` runs the same command and writes its output as
+/// JUnit.
+#[test]
+fn test_web_browser_runs_the_browser_binary_with_the_midi_profile() {
+    let steps = dry("test-web-browser", &[]);
+    assert_eq!(steps.len(), 2);
+    assert!(
+        steps[1].contains("--features browser --test browser"),
+        "{}",
+        steps[1]
+    );
+    assert!(
+        steps[1].contains(
+            "WASM_BINDGEN_TEST_WEBDRIVER_JSON=/repo/testing/tutti-web-test/webdriver.json"
+        ),
+        "{}",
+        steps[1]
+    );
+    assert!(plan("test-web-browser", &["--ports".into()], &ctx()).is_err());
+    let with = dry("test-web-browser", &["--junit", "out/macos-browser.xml"]);
+    assert_eq!(
+        with[1],
+        format!(
+            "{} (its output as JUnit to /repo/out/macos-browser.xml)",
+            steps[1]
+        )
+    );
 }

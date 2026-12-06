@@ -80,9 +80,9 @@ dependencies = [
 
 [[package]]
 name = "arc-lend"
-version = "0.2.1"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b94dbb4c0028396379c0f3cc9bcf0d5bea204746b7ba52f7fa7fbcd261f14646"
+checksum = "29b424be1c3dd45ff9de9d7597f564c4342dd6f2dfb01bdc7c78805b61632e26"
 dependencies = [
  "loom",
 ]
@@ -384,9 +384,9 @@ dependencies = [
 
 [[package]]
 name = "clap-sys"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a76abbdb2907f6fd97fb6bc0b7be96b77d328f2dd9669d1075cc03369ed22154"
+checksum = "8506185e2773e968286c74ba5460a278e4c4604a224aef4d2a595383efd7d7c5"
 
 [[package]]
 name = "clap_builder"
@@ -912,9 +912,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi",
  "rand_core",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1061,9 +1063,9 @@ dependencies = [
 
 [[package]]
 name = "interprocess"
-version = "2.4.8"
+version = "2.4.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f0ed453af5ae3bdbf68e41dde07eae0bffcc986419f63521ba9c89d82988c70"
+checksum = "a50ad48c57a73eb3e157c55c3bf6a35cbc9c57b4ebc177d24a92b02de884388d"
 dependencies = [
  "doctest-file",
  "libc",
@@ -1318,9 +1320,9 @@ dependencies = [
 
 [[package]]
 name = "mdns-sd"
-version = "0.21.7"
+version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6743ed743ff2bada2b8651ef298d3f98addb0b74844f19cdd57137d8bd0219e"
+checksum = "ce8fbcff05ecc0559801370d5813fb22a1ea673631c8198b6d9eee45216303d1"
 dependencies = [
  "fastrand",
  "flume",
@@ -1646,9 +1648,9 @@ checksum = "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -1766,9 +1768,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rand"
-version = "0.10.3"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
+checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
  "chacha20",
  "getrandom",
@@ -2640,6 +2642,7 @@ dependencies = [
  "tutti-clap-test-plugin",
  "tutti-fixtures",
  "tutti-graph",
+ "tutti-music",
  "tutti-platform",
  "tutti-plugin-types",
  "tutti-rt",
@@ -2758,6 +2761,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-derive"
+version = "0.0.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "tutti-dsp"
 version = "0.0.1"
 dependencies = [
@@ -2833,8 +2845,10 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tutti-buffers",
+ "tutti-dsp",
  "tutti-graph",
  "tutti-midi-protocol",
+ "tutti-nodes",
  "tutti-platform",
  "tutti-plugin-types",
  "tutti-rt",
@@ -2875,6 +2889,7 @@ dependencies = [
  "tracing",
  "tutti-buffers",
  "tutti-curve",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-graph",
  "tutti-music",
@@ -2978,6 +2993,7 @@ dependencies = [
  "futures-core",
  "futures-lite",
  "getrandom",
+ "js-sys",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2999,6 +3015,8 @@ dependencies = [
  "tutti-voicing",
  "tutti-winmidi2-ffi",
  "tutti-winmm-ffi",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3143,7 +3161,6 @@ dependencies = [
  "interprocess",
  "libc",
  "libloading 0.9.1",
- "postcard",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -3161,6 +3178,7 @@ dependencies = [
  "tutti-music",
  "tutti-nodes",
  "tutti-platform",
+ "tutti-plugin",
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-ipc",
@@ -3190,6 +3208,7 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph",
  "tutti-midi-protocol",
+ "tutti-music",
  "tutti-platform",
  "tutti-plugin",
  "tutti-plugin-db",
@@ -3242,6 +3261,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tutti-buffers",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-graph",
  "tutti-midi-protocol",
@@ -3249,6 +3269,7 @@ dependencies = [
  "tutti-music",
  "tutti-nodes",
  "tutti-platform",
+ "tutti-plugin-ipc",
  "tutti-plugin-ipc-ffi",
  "tutti-plugin-types",
  "tutti-rt",
@@ -3265,7 +3286,6 @@ name = "tutti-plugin-ipc"
 version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
- "bytemuck",
  "crossbeam-queue",
  "dpi",
  "futures-lite",
@@ -3283,7 +3303,6 @@ dependencies = [
  "tutti-midi-protocol",
  "tutti-music",
  "tutti-platform",
- "tutti-plugin-host",
  "tutti-plugin-ipc-ffi",
  "tutti-plugin-types",
  "tutti-rt",
@@ -3298,12 +3317,13 @@ dependencies = [
  "futures-lite",
  "getrandom",
  "libc",
- "loom",
  "memmap2",
  "rustix",
  "serde",
  "thiserror 2.0.21",
+ "tutti-buffers",
  "tutti-platform",
+ "tutti-rt",
  "windows-sys",
 ]
 
@@ -3345,6 +3365,7 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph",
  "tutti-midi-protocol",
+ "tutti-music",
  "tutti-platform",
  "tutti-plugin-ipc",
  "tutti-plugin-ipc-ffi",
@@ -3420,6 +3441,7 @@ dependencies = [
  "atomic_float",
  "bytemuck",
  "criterion",
+ "crossbeam-queue",
  "futures-lite",
  "libc",
  "loom",
@@ -3427,6 +3449,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tutti-buffers",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-platform",
  "tutti-units",
@@ -3485,6 +3508,7 @@ dependencies = [
  "tutti-clap-test-plugin",
  "tutti-codec",
  "tutti-cpal",
+ "tutti-derive",
  "tutti-dsp",
  "tutti-engine",
  "tutti-export",
@@ -3631,6 +3655,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tutti-derive",
  "tutti-fixtures",
 ]
 
@@ -3686,7 +3711,6 @@ version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
  "bitflags 2.13.2",
- "crossbeam-queue",
  "libloading 0.9.1",
  "num-traits",
  "thiserror 2.0.21",
@@ -3698,6 +3722,7 @@ dependencies = [
  "tutti-plugin-types",
  "tutti-rt",
  "tutti-ump",
+ "tutti-units",
 ]
 
 [[package]]
@@ -3706,7 +3731,6 @@ version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
  "bytemuck",
- "crossbeam-queue",
  "dpi",
  "keyboard-types",
  "libloading 0.9.1",
@@ -3757,6 +3781,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tutti-buffers",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-graph",
  "tutti-music",
@@ -3804,8 +3829,18 @@ version = "0.0.0"
 dependencies = [
  "futures-lite",
  "gloo-timers",
+ "js-sys",
  "tutti",
+ "tutti-buffers",
+ "tutti-coremidi-ffi",
+ "tutti-graph",
+ "tutti-midi-device",
+ "tutti-midi-hardware",
+ "tutti-midi-runtime",
  "tutti-platform",
+ "tutti-ump",
+ "tutti-units",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
 ]
 

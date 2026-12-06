@@ -2,12 +2,12 @@
 //! a phase reads besides the session, and `Session::update` and `run_phase` run them,
 //! reporting what they found as [`SessionEvent`]s.
 
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_engine::OutputQuantum;
 use tutti_platform::MainThreadMarker;
 
-use super::parts::MidiPart;
 use crate::clock::sealed::Running;
 use crate::format::Sealed;
 use crate::{AppKey, Clock, Committed, Session, SessionEvent};
@@ -27,9 +27,8 @@ pub enum Phase {
     Collect,
     /// Hosted plugins' health, latency, parameter edits and state
     /// snapshots (feature `plugin`): what the plugin tasks sent lands first; a dead
-    /// loaded plugin's node stays at its
-    /// key, silent, and a host-inserted plugin's is removed
-    /// (`PluginChange::Died`), a moved latency handed to the graph
+    /// plugin's node stays at its
+    /// key, silent (`PluginChange::Died`), a moved latency handed to the graph
     /// (`PluginChange::LatencyChanged`), a due snapshot, a parameter
     /// read and a reload started on the session's executor (their results land in
     /// the next `Phase::Plugins`).
@@ -40,13 +39,13 @@ pub enum Phase {
     RenderMode,
     /// The values written since the last update that wait for it published
     /// (the tempo map, the meter, the loop region, a clip's events, a
-    /// harmony node's changes, a modulation route's polarity and curve, an
-    /// LFO's rate, a macro's value), together and in a fixed order: the
-    /// tempo, the meter, the loop, then the rest by what they are on. Then
-    /// modulation's apply: the declarations (`Session::mods_mut`, with the
-    /// published values in them) onto the graph, staging what is new for the commit, so a
-    /// program value lands as one republish in the update that wrote it. A
-    /// refusal is `SessionEvent::Modulation`.
+    /// harmony node's changes, a modulation route's polarity and curve),
+    /// together and in a fixed order: the tempo, the meter, the loop, then the
+    /// rest by what they are on. Then modulation's apply: the patch's
+    /// declarations (with the published values in them) onto the graph,
+    /// staging what is new for the commit, so a program value lands as one
+    /// republish in the update that wrote it. A refusal is
+    /// `SessionEvent::Modulation`.
     Modulation,
     /// The output policy staged since the last update, applied
     /// ([`Session::policy`]); then the commit, iff the graph was edited since
@@ -61,17 +60,19 @@ pub enum Phase {
     /// The stream's faults, as [`SessionEvent::Fault`] (a real-time clock),
     /// and the device's own events (feature `device`).
     Poll,
-    /// Frees, here, what the audio thread let go of in every cell the
-    /// session publishes to (`Publisher::reclaim`): the project meter and the
-    /// plugin slots following it, the graph's param ranges, the modulation
-    /// lanes' programs, the session's clips, the session's MPE mode, the
-    /// hardware input's Profile zones and port set. A value a block still held when it was
-    /// replaced stays retired until a scan after the block ends; a cell
-    /// that is not published again gets that scan here. A lock and a
-    /// length check per cell when nothing is retired. It also closes the
+    /// Ticks the session's collectors (`Collector::tick`), which free what the
+    /// audio thread let go of in every cell the session publishes to: the
+    /// project meter and the plugin slots following it, the graph's param
+    /// ranges, the modulation lanes' programs, the session's clips, the
+    /// session's MPE mode, the hardware input's Profile zones and port set. A
+    /// value a block still held when it was replaced stays retired until a scan
+    /// after the block ends; a cell that is not published again gets that scan
+    /// here. A lock and a length check per cell when nothing is retired. It
+    /// also runs each node's upkeep beyond freeing (a pool sends the voices a
+    /// full ring held back) and closes the
     /// graph's taps whose readers were dropped
-    /// ([`Taps::open_ports`](crate::Taps::open_ports),
-    /// [`Taps::open_event`](crate::Taps::open_event)), closes the heard tap
+    /// (those [`Session::open_tap`](crate::Session::open_tap) and
+    /// [`Session::open_event_tap`](crate::Session::open_event_tap) open), closes the heard tap
     /// whose reader was dropped, pushes the heard tap's pending install
     /// ([`Session::open_heard_tap`](crate::Session::open_heard_tap)), and emits what the
     /// graph's nodes logged on the audio thread as `tracing` events.
@@ -128,20 +129,20 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// for an update on that thread. A host whose main thread is not the OS's
     /// calls [`update_on`](Self::update_on).
     #[must_use = "the events carry faults and dropouts (a refused commit, a plugin that died, a lost block): handle them, or bind `let _events` with a reason"]
-    pub fn update(&mut self) -> Vec<SessionEvent> {
+    pub fn update(&mut self) -> Vec<SessionEvent<K>> {
         self.update_in(PhaseCx::at(Instant::now()))
     }
 
     /// [`update`](Self::update) on a thread that stands in for the main thread:
     /// a host whose UI thread is not the process's main one, or a test.
     #[must_use = "the events carry faults and dropouts (a refused commit, a plugin that died, a lost block): handle them, or bind `let _events` with a reason"]
-    pub fn update_on(&mut self, main: MainThreadMarker) -> Vec<SessionEvent> {
+    pub fn update_on(&mut self, main: MainThreadMarker) -> Vec<SessionEvent<K>> {
         let mut cx = PhaseCx::at(Instant::now());
         cx.main = Some(main);
         self.update_in(cx)
     }
 
-    pub(super) fn update_in(&mut self, cx: PhaseCx) -> Vec<SessionEvent> {
+    pub(super) fn update_in(&mut self, cx: PhaseCx) -> Vec<SessionEvent<K>> {
         let mut out = Vec::new();
         for &phase in PHASES {
             self.run_phase(phase, cx, &mut out);
@@ -151,7 +152,60 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// Runs one phase, pushing what it found onto `out`. A host running the
     /// phases itself runs them in [`PHASES`] order, once each per update.
-    pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent>) {
+    ///
+    /// This is where the session's events leave it: each is named by the key
+    /// its node was declared under, and the losses at ports no key names are
+    /// one [`EventsDroppedElsewhere`](SessionEvent::EventsDroppedElsewhere).
+    pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent<K>>) {
+        let mut found: Vec<SessionEvent<NodeKey>> = Vec::new();
+        self.run_phase_raw(phase, cx, &mut found);
+        let from = out.len();
+        SessionEvent::<NodeKey>::hand_over(found, |node| self.declared.names.of(node), out);
+        for event in &out[from..] {
+            match event {
+                SessionEvent::Replaced { key } => self.declared.swap_ended(key, Ok(())),
+                SessionEvent::ReplaceFailed { key, refused } => {
+                    self.declared.swap_ended(key, Err(refused));
+                }
+                _ => {}
+            }
+        }
+        let declared = &self.declared;
+        // A kept wire of a peer that is away still holds its edge: the unwired
+        // report resolves it to the node it held, as the patch does.
+        let held = declared.held_pins(
+            &super::declared::SessionNodes::new(
+                self.transport.click,
+                &self.midi,
+                &super::declared::UNPINNED,
+            ),
+            &std::collections::BTreeSet::new(),
+        );
+        let session = super::declared::SessionNodes::new(self.transport.click, &self.midi, &held);
+        out.extend(self.graph.name_due_unwired(|unwiring| {
+            let key = declared.names.of(unwiring.node)?;
+            let wires = declared.unwired(&unwiring, &session);
+            (!wires.is_empty()).then_some(SessionEvent::Unwired { key, wires })
+        }));
+        let problems = std::mem::take(&mut self.mods.reported);
+        out.extend(
+            problems
+                .iter()
+                .filter_map(|problem| self.mod_problem(problem))
+                .map(SessionEvent::Modulation),
+        );
+        if phase == Phase::Reclaim {
+            self.declared.names.forget_leaving();
+        }
+    }
+
+    /// [`run_phase`](Self::run_phase) with the events subject to graph keys.
+    pub(crate) fn run_phase_raw(
+        &mut self,
+        phase: Phase,
+        cx: PhaseCx,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         match phase {
             Phase::Collect => {
                 // The bells wake what the audio thread rang for, and the polled
@@ -204,7 +258,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 // after it read the rest.
                 self.values.publish_pending();
                 self.graph.apply_controls();
-                self.mods.modulation_phase(&mut self.graph, cx.now, out);
+                self.declared.close_takes();
+                self.mods.modulation_phase(&mut self.graph, cx.now);
             }
             Phase::MidiOut => {
                 if self.midi.out_phase(&mut self.graph, cx.now) {
@@ -218,21 +273,19 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 // read before the stream's own poll; a device that connected is
                 // heard from the plan that holds its inlet: committed now, not an
                 // update later.
-                if self.midi.poll_devices(&mut self.graph, cx.now, out) {
+                let edited = self.midi.poll_devices(
+                    |key| self.declared.get(key, super::Role::Node),
+                    &mut self.graph,
+                    cx.now,
+                    out,
+                );
+                if edited {
                     self.commit();
                 }
                 // The tempo the session follows is read after the devices:
                 // what a device sent in the block before is in its tap.
-                let followed = self.midi.poll_follow(
-                    &self.transport,
-                    self.transport.handle.playhead(),
-                    &mut self.graph,
-                    out,
-                );
-                if followed.edited() {
-                    self.commit();
-                }
-                MidiPart::send_follow(followed, &self.transport.handle, out);
+                self.midi
+                    .poll_follow(&self.transport, self.transport.handle.playhead(), out);
                 self.reports.drain_carried(out);
                 let lost = self.fault_poll(out);
                 self.devices.poll(cx.now, out);
@@ -283,10 +336,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.midi.receivers_gained(&self.graph, &gained);
     }
 
-    /// [`commit`](Self::commit), a refusal pushed onto `out`: whether it sent.
-    fn commit_reporting(&mut self, out: &mut Vec<SessionEvent>) -> bool {
+    /// [`commit`](Self::commit), a sent plan or a refusal pushed onto `out`: whether it sent.
+    fn commit_reporting(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) -> bool {
         match self.commit() {
-            Committed::Sent => true,
+            Committed::Sent => {
+                out.push(SessionEvent::Committed);
+                true
+            }
             Committed::Refused(e) => {
                 if self.graph.newly_refused(&e) {
                     out.push(SessionEvent::CommitRefused(e));
@@ -299,7 +355,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// Reports the newest fault the stream raised since the last poll, if the
     /// clock has a stream. Whether the stream was lost: its device left.
-    pub(crate) fn fault_poll(&mut self, out: &mut Vec<SessionEvent>) -> bool {
+    pub(crate) fn fault_poll(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) -> bool {
         self.reports.faults(Running::stream(&self.running), out)
     }
 }

@@ -4,9 +4,12 @@
 //! them.
 
 use crate::common::OpenPorts as _;
-use crate::common::{Keyed, blocks, play, tap};
+use crate::common::{Keyed, SyncLoop, blocks, play};
 use std::sync::Arc;
+#[cfg(feature = "export")]
+use tutti_fixtures::WavePlanes;
 use tutti_platform::Instant;
+#[cfg(feature = "export")]
 use tutti_session::ToMemory;
 
 use tutti_midi_device::EndpointId;
@@ -47,10 +50,10 @@ fn rig() -> (Keyed, FakeCounters) {
 }
 
 fn follow(s: &mut Keyed, group: MidiGroup, meter: bool) {
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
         .follow_tempo({
-            let f = FollowTempo::new(input, group);
+            let f = FollowTempo::new(&input, group);
             if meter { f.meter() } else { f }
         })
         .expect("follows");
@@ -455,15 +458,10 @@ fn a_repeated_tempo_adds_no_point() {
 #[test]
 fn follow_refusals() {
     let (mut s, _fake) = rig();
-    let node = s.input();
+    let node = s.port().clone();
     assert!(matches!(
-        s.midi().follow_tempo(FollowTempo::new(node, MidiGroup::of(3))),
+        s.midi().follow_tempo(FollowTempo::new(&node, MidiGroup::of(3))),
         Err(MidiError::GroupNotHeard(g)) if g == MidiGroup::of(3)
-    ));
-    let (not_a_port, _) = tap(&mut s);
-    assert!(matches!(
-        s.midi().follow_tempo(FollowTempo::new(not_a_port, MidiGroup::FIRST)),
-        Err(MidiError::NotAnInput(n)) if n == not_a_port
     ));
     assert!(
         matches!(s.midi().unfollow_tempo(), Err(MidiError::NotFollowing)),
@@ -612,7 +610,7 @@ fn a_bounce_while_following_renders_the_base_tempo() {
     let planes = crate::bounced::bounced(&mut s, bounce)
         .expect("renders")
         .into_main_output()
-        .into_planes();
+        .to_planes();
     assert_eq!(planes[0].len(), 2 * RATE as usize);
 }
 
@@ -638,4 +636,87 @@ fn an_smpte_load_while_following_places_notes_by_the_base() {
         panic!("a Standard MIDI File's event");
     };
     assert_eq!(*beat, Beat::new(2.0));
+}
+
+/// **A Flex tempo wired back to the followed input ends the follower.** A
+/// source sets 133 bpm while the session's sync node states its own tempo as
+/// Set Tempo (`flex`), which comes back on the followed input 5 ms on. The
+/// echo of the 120 bpm the session stated at the start arrives after the
+/// source's 133 and steps the tempo back, and the echo of that 133 steps it
+/// forward again, every few blocks, forever: the follower ends with
+/// `UnfollowCause::Loop`, the base tempo (120 bpm) is the one in force, and the
+/// map is not published again.
+#[test]
+fn a_flex_tempo_wired_back_to_the_followed_input_ends_the_follower() {
+    let (mut s, fake) = rig();
+    follow(&mut s, MidiGroup::FIRST, false);
+    s.midi()
+        .sync_controls()
+        .messages()
+        .store(tutti_midi_runtime::SyncMessages {
+            flex: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        });
+    let mut wire = SyncLoop::new(&mut s, 0.005);
+    let _ = s.update();
+    s.play().expect("room");
+    send(&fake, flex_tempo(MidiGroup::FIRST, 133.0));
+    let mut steps = Vec::new();
+    let mut ended = None;
+    let mut maps = Vec::new();
+    for block in 0..300 {
+        blocks(&mut s, 1);
+        wire.carry(&s, &fake, KEYS);
+        for event in s.update() {
+            match event {
+                SessionEvent::Midi(MidiEvent::TempoFollowed { tempo, .. }) => {
+                    steps.push((block, tempo));
+                }
+                SessionEvent::Midi(MidiEvent::Unfollowed {
+                    follower: FollowKind::Tempo,
+                    cause: UnfollowCause::Loop,
+                }) => ended = Some(block),
+                _ => {}
+            }
+        }
+        maps.push(crate::tempo::effective(&s));
+        if ended.is_some() && block >= ended.unwrap() + 20 {
+            break;
+        }
+    }
+    let ended =
+        ended.unwrap_or_else(|| panic!("the loop was not found: the tempo stepped {steps:?}"));
+    assert!(
+        steps.iter().all(|&(block, _)| block <= ended),
+        "the tempo stepped after the follower ended: {steps:?}"
+    );
+    assert_eq!(s.playhead().tempo(), Bpm::of(120.0), "the base tempo");
+    assert!(
+        maps[ended as usize + 1..]
+            .windows(2)
+            .all(|w| Arc::ptr_eq(&w[0], &w[1])),
+        "the map is published again after the end"
+    );
+}
+
+/// **A follower given a port that has closed fails at the call, naming the end, and
+/// changes nothing.** (A node that is no input cannot be named at all: the follow
+/// constructors take only a `&MidiInput` or a `&PeerSource`.)
+#[test]
+fn a_follower_on_a_closed_port_fails_at_the_call() {
+    let (s, _fake) = rig();
+    let follower = FollowTempo::new(s.port(), MidiGroup::FIRST);
+    let mut s = s.close_port();
+    for _ in 0..4 {
+        let _ = s.update();
+        blocks(&mut s, 1);
+    }
+    assert!(matches!(
+        s.midi().follow_tempo(follower),
+        Err(MidiError::NoSuchEnd(tutti_session::SessionEnd::MidiPort(_)))
+    ));
+    assert!(
+        matches!(s.midi().unfollow_tempo(), Err(MidiError::NotFollowing)),
+        "nothing was followed"
+    );
 }

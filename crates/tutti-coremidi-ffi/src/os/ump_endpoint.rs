@@ -58,7 +58,7 @@ fn uinteger14(bytes: [U7; 2]) -> u16 {
 /// they read from and a destination they write to. Its [`sender`](Self::sender)
 /// publishes on the source, and `on_ump` receives what is written to the
 /// destination, as [`UmpDestination`](crate::UmpDestination)'s callback does (the
-/// same receive block, panic handling and drop order). Dropping it disables the
+/// same receive block and drop order). Dropping it disables the
 /// endpoint, which removes it from other apps, and then releases it.
 ///
 /// It stays on the main thread that made it:
@@ -125,13 +125,6 @@ impl UmpSender {
             return Err(Error::EndpointGone);
         }
         publish(self.source, self.protocol, ump)
-    }
-
-    /// How many panics in the endpoint's callback have been caught: 0, or 1 once
-    /// the callback panicked and was dropped.
-    #[must_use]
-    pub fn faults(&self) -> u64 {
-        self.counts.faults()
     }
 
     /// How many packets ended inside a message, whose tail was dropped.
@@ -378,13 +371,6 @@ impl CreateUmpEndpoint {
 }
 
 impl UmpEndpoint {
-    /// How many panics in the endpoint's callback have been caught: 0, or 1 once
-    /// the callback panicked and was dropped.
-    #[must_use]
-    pub fn faults(&self) -> u64 {
-        self.sender.faults()
-    }
-
     /// A handle that sends on the endpoint's source from any thread.
     pub fn sender(&self) -> UmpSender {
         self.sender.clone()

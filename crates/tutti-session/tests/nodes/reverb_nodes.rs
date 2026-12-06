@@ -3,8 +3,8 @@
 //! unbounded, since it can freeze).
 
 use tutti_buffers::MaxBlock;
-use tutti_nodes::{FdnConfig, FdnNode, PlateReverbConfig, PlateReverbNode};
-use tutti_session::Session;
+use tutti_nodes::{FdnConfig, PlateReverbConfig};
+use tutti_session::{NodeDecl, Session};
 use tutti_units::{Mix, Samples, Seconds, Tail};
 
 fn session() -> Session {
@@ -19,9 +19,8 @@ fn session() -> Session {
 #[test]
 fn a_write_reaches_the_decay_it_names() {
     let mut s = session();
-    let node = s
-        .graph()
-        .add::<FdnNode<f32>>(FdnNode::<f32>::from(FdnConfig::new()));
+    s.patch(NodeDecl::new("fdn", FdnConfig::new())).unwrap();
+    let node = s.key::<FdnConfig>(&"fdn").expect("declared");
     s.set(node.decay_at(1).to(Seconds::new(5.0))).unwrap();
     s.set(node.freeze().to(true)).unwrap();
     assert_eq!(s.get(node.decay_at(1)).unwrap(), Seconds::new(5.0), "low");
@@ -42,11 +41,9 @@ fn a_write_reaches_the_decay_it_names() {
 #[test]
 fn the_graph_sees_the_fdns_unbounded_ceiling() {
     let mut s = session();
-    let node = s
-        .graph()
-        .add::<FdnNode<f32>>(FdnNode::<f32>::from(FdnConfig::new()));
+    s.patch(NodeDecl::new("fdn", FdnConfig::new())).unwrap();
     let _ = s.update();
-    assert_eq!(s.graph_ref().node_tail(node).unwrap(), Tail::Unbounded);
+    assert_eq!(s.node(&"fdn").unwrap().tail(), Tail::Unbounded);
 }
 
 /// The plate is a session node: `Session::set` reaches its decay and diffusion cells by
@@ -55,9 +52,9 @@ fn the_graph_sees_the_fdns_unbounded_ceiling() {
 #[test]
 fn the_plate_is_a_session_node_with_its_params_and_ceiling() {
     let mut s = session();
-    let node = s
-        .graph()
-        .add::<PlateReverbNode<f32>>(PlateReverbNode::<f32>::from(PlateReverbConfig::new()));
+    s.patch(NodeDecl::new("plate", PlateReverbConfig::new()))
+        .unwrap();
+    let node = s.key::<PlateReverbConfig>(&"plate").expect("declared");
     s.set(node.decay().to(Seconds::new(5.0))).unwrap();
     s.set(node.diffusion().to(Mix::new(0.25))).unwrap();
     assert_eq!(s.get(node.decay()).unwrap(), Seconds::new(5.0));
@@ -68,7 +65,7 @@ fn the_plate_is_a_session_node_with_its_params_and_ceiling() {
         "untouched"
     );
     let _ = s.update();
-    let Tail::Finite(n) = s.graph_ref().node_tail(node).unwrap() else {
+    let Tail::Finite(n) = s.node(&"plate").unwrap().tail() else {
         panic!("finite")
     };
     assert!(n.get() as f64 / 48_000.0 > 8.0);

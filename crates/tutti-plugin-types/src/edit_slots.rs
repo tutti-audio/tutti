@@ -21,8 +21,8 @@
 //! yields a write from before it. The slots, the epoch and the drain's
 //! ordering are that type's; this one adds the `ParamId` table.
 //!
-//! What a plugin reports back to the host is the other direction and a ring of
-//! events: [`reports`](crate::reports()).
+//! What a plugin reports back to the host is the other direction and an ordered
+//! lane of events built over the same [`ParamIds`]: [`edit_lane`](crate::edit_lane()).
 
 use std::sync::Arc;
 
@@ -37,6 +37,58 @@ use tutti_units::{Normalized, ParamId};
 #[error("parameter {0} is not declared by the activation's plugin")]
 pub struct UnknownParam(pub ParamId);
 
+/// The parameter ids one activation declares: sorted, each once, with the
+/// position of each as its lookup. The one table the slots and the report lane
+/// ([`edit_lane`](crate::edit_lane())) index their per-parameter state by. A
+/// clone shares the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamIds(Arc<[ParamId]>);
+
+impl ParamIds {
+    /// The table of `ids`; a repeated id is one entry. Allocates: the control
+    /// side's call.
+    #[must_use]
+    pub fn new(ids: impl IntoIterator<Item = ParamId>) -> Self {
+        let mut ids: Vec<ParamId> = ids.into_iter().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Self(ids.into())
+    }
+
+    /// How many ids the table holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the table holds none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The position of `id`, or `None` when the activation did not declare it.
+    #[must_use]
+    pub fn position(&self, id: ParamId) -> Option<usize> {
+        self.0.binary_search(&id).ok()
+    }
+
+    /// The id at `position`, as a slot index a [`position`](Self::position) gave.
+    ///
+    /// # Panics
+    ///
+    /// If `position` is not under [`len`](Self::len).
+    #[must_use]
+    pub fn at(&self, position: usize) -> ParamId {
+        self.0[position]
+    }
+
+    /// The ids in order.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = ParamId> + '_ {
+        self.0.iter().copied()
+    }
+}
+
 /// The slots for `ids`, as the control side's writer and the audio side's
 /// reader. A repeated id is one slot.
 ///
@@ -47,10 +99,7 @@ pub struct UnknownParam(pub ParamId);
 /// marks. A new set of slots is always a new pair.
 #[must_use]
 pub fn edit_slots(ids: impl IntoIterator<Item = ParamId>) -> (EditWriter, EditReader) {
-    let mut ids: Vec<ParamId> = ids.into_iter().collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let ids: Arc<[ParamId]> = ids.into();
+    let ids = ParamIds::new(ids);
     // The slot holds a raw `f64`, not a [`Normalized`]: the sequence cell copies
     // its payload as plain words and needs `AnyBitPattern`, which a
     // range-checked type cannot be. Every value came from a `Normalized`, and
@@ -60,7 +109,7 @@ pub fn edit_slots(ids: impl IntoIterator<Item = ParamId>) -> (EditWriter, EditRe
     (
         EditWriter {
             wanted: vec![None; ids.len()],
-            ids: Arc::clone(&ids),
+            ids: ids.clone(),
             slots: writer,
             applied: watch,
         },
@@ -75,7 +124,7 @@ pub fn edit_slots(ids: impl IntoIterator<Item = ParamId>) -> (EditWriter, EditRe
 /// The control side of the slots.
 #[derive(Debug)]
 pub struct EditWriter {
-    ids: Arc<[ParamId]>,
+    ids: ParamIds,
     slots: SeqSlotsWriter<f64>,
     /// What the holder of the reader has published as applied.
     applied: GenerationWatch,
@@ -92,10 +141,17 @@ impl EditWriter {
     ///
     /// [`UnknownParam`] when the activation did not declare `id`.
     pub fn write(&mut self, id: ParamId, value: Normalized) -> Result<(), UnknownParam> {
-        let slot = self.ids.binary_search(&id).map_err(|_| UnknownParam(id))?;
+        let slot = self.ids.position(id).ok_or(UnknownParam(id))?;
         self.slots.write(slot, value.get());
         self.wanted[slot] = Some((value, self.slots.written()));
         Ok(())
+    }
+
+    /// The table the slots are indexed by, for what is built over the same
+    /// declaration ([`edit_lane`](crate::edit_lane())).
+    #[must_use]
+    pub fn ids(&self) -> &ParamIds {
+        &self.ids
     }
 
     /// The writes not yet applied ([`has_applied`](Self::has_applied)): the
@@ -108,7 +164,7 @@ impl EditWriter {
         self.ids
             .iter()
             .zip(&self.wanted)
-            .filter_map(|(&id, wanted)| {
+            .filter_map(|(id, wanted)| {
                 let (value, mark) = (*wanted)?;
                 (!self.has_applied(mark)).then_some((id, value))
             })
@@ -151,7 +207,7 @@ impl EditWriter {
 /// The audio side of the slots.
 #[derive(Debug)]
 pub struct EditReader {
-    ids: Arc<[ParamId]>,
+    ids: ParamIds,
     slots: SeqSlotsReader<f64>,
     /// Tells the writer what the target has applied.
     applied: GenerationPublisher,
@@ -177,25 +233,34 @@ impl EditReader {
             // `clamped` is the range contract's hot-path form: every value came
             // from a `Normalized`, so it changes nothing, and the audio thread
             // must not panic.
-            apply(ids[slot], Normalized::clamped(value), epoch);
+            apply(ids.at(slot), Normalized::clamped(value), epoch);
         });
     }
 
-    /// Publishes that the target applied what the drains so far collected:
-    /// [`EditWriter::has_applied`] then holds for each write they covered.
-    /// Called by the holder after the target's own call that took the values
-    /// has returned, never at drain time; a call that never reached the
-    /// target leaves the values to the next one. Wait-free.
-    pub fn publish_applied(&mut self) {
-        self.publish_applied_through(self.slots.swept());
+    /// [`drain_in_epoch`](Self::drain_in_epoch), then whether a hold of `holds`
+    /// is in force after the drain's reads ([`tutti_rt::SeqSlotsReader::drain_held`]): a
+    /// write the drain yields that was made after a hold began finds it in force.
+    pub fn drain_held(
+        &mut self,
+        holds: &tutti_rt::WriteHolds,
+        mut apply: impl FnMut(ParamId, Normalized, u32),
+    ) -> bool {
+        let ids = &self.ids;
+        self.slots.drain_held(holds, |slot, value, epoch| {
+            apply(ids.at(slot), Normalized::clamped(value), epoch);
+        })
     }
 
-    /// [`publish_applied`](Self::publish_applied) for the writes up to `through`
-    /// (a [`swept`](Self::swept) taken at an earlier drain), for a holder whose
-    /// target answers a drain's values after later drains have run: a request
-    /// carries the generation its drain swept, and its answer publishes that, not
-    /// the newest. Never moves the published generation back. Wait-free.
-    pub fn publish_applied_through(&mut self, through: Generation) {
+    /// Publishes that the target applied the writes up to `through`, a
+    /// [`swept`](Self::swept) the holder took at the drain that collected them:
+    /// [`EditWriter::has_applied`] then holds for each. Called by the holder
+    /// after the target's own call that took the values has returned, with the
+    /// mark of the drain it sent and never one read at publish time, so a
+    /// later drain's writes stay pending; a call that never reached the target
+    /// leaves the values to the next one. A holder whose target answers after
+    /// later drains have run (a served plugin) keeps the mark with the request.
+    /// Never moves the published generation back. Wait-free.
+    pub fn publish_applied(&mut self, through: Generation) {
         self.applied.publish(through);
     }
 
@@ -334,6 +399,7 @@ mod tests {
         assert!(!writer.has_applied(mark), "no block has run");
 
         assert_eq!(drained(&mut reader), [(id(1), 0.25)]);
+        let first_drain = reader.swept();
         assert!(
             !writer.has_applied(mark),
             "the drain took it; the target's call has not returned"
@@ -341,14 +407,35 @@ mod tests {
 
         writer.write(id(2), Normalized::of(0.5)).unwrap();
         let later = writer.written();
-        reader.publish_applied();
+        reader.publish_applied(first_drain);
         assert!(writer.has_applied(mark), "the call that took it returned");
         assert!(!writer.has_applied(later), "a write after the drain is not");
 
         assert_eq!(drained(&mut reader), [(id(2), 0.5)]);
         assert!(!writer.has_applied(later), "not until its own call returns");
-        reader.publish_applied();
+        reader.publish_applied(reader.swept());
         assert!(writer.has_applied(later));
+    }
+
+    /// **A holder publishes the mark of the drain it sent, not a later one**: a
+    /// drain, then a write and a second drain, then the first drain's mark
+    /// leaves the second write pending.
+    #[test]
+    fn a_publish_covers_the_drain_it_names_and_not_a_later_one() {
+        let (mut writer, mut reader) = edit_slots([id(1), id(2)]);
+        writer.write(id(1), Normalized::of(0.25)).unwrap();
+        assert_eq!(drained(&mut reader), [(id(1), 0.25)]);
+        let sent = reader.swept();
+        writer.write(id(2), Normalized::of(0.5)).unwrap();
+        assert_eq!(drained(&mut reader), [(id(2), 0.5)]);
+        reader.publish_applied(sent);
+        assert_eq!(
+            writer.pending(),
+            [(id(2), Normalized::of(0.5))],
+            "the second drain's write is not covered by the first's mark"
+        );
+        reader.publish_applied(reader.swept());
+        assert!(writer.pending().is_empty());
     }
 
     /// **A write is pending until its call returned, the newest of each
@@ -370,7 +457,7 @@ mod tests {
             2,
             "taken, the call has not returned"
         );
-        reader.publish_applied();
+        reader.publish_applied(reader.swept());
         assert!(writer.pending().is_empty());
         writer.write(id(2), Normalized::of(0.125)).unwrap();
         writer.reset();

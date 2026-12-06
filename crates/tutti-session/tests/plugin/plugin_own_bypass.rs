@@ -1,5 +1,5 @@
 //! A hosted plugin with a bypass of its own is bypassed by the host writing it:
-//! `Graph::set_mode` on its node writes the plugin's bypass, `1` for
+//! setting its `ModeTarget` writes the plugin's bypass, `1` for
 //! `Bypassed` and `0` for any other mode, once per change. The shared test
 //! plugin (CLAP, in a real `plugin-server`) lists its bypass as a flagged
 //! parameter; the value the plugin reads back is the witness.
@@ -10,13 +10,11 @@
 use crate::param_reads::ParamReads as _;
 
 use crate::loading::Perform as _;
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{LoadKeyed, OpenPlugin as _, Spec};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_plugin::PluginClient;
-use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
-use tutti_session::{ModeTarget, NodeMode, Replacement, Session};
+use tutti_session::{ModeTarget, NodeMode, Session};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -36,10 +34,11 @@ fn session_with_plugin() -> (Session, tutti_session::Key<tutti_session::AnyPlugi
         .build()
         .expect("an offline session builds");
     let file = plugin_file();
-    let plugin = s
-        .load_plugin_blocking(
+    let (_, plugin) = s
+        .load_plugin_keyed(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(file)),
+            "fx",
         )
         .expect("the shared plugin loads");
     let _ = s.update();
@@ -101,16 +100,13 @@ fn a_plugin_replacing_another_under_a_bypassed_node_is_bypassed_as_it_enters() {
         .expect("hosted")
         .diagnostics()
         .server_pid();
-    let incoming = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(plugin_file())),
-        SampleRate::SR_48K,
-    )
-    .expect("a second instance loads");
-    s.graph()
-        .replace_plugin(node, Replacement::new(Box::new(incoming)))
+    let incoming = s
+        .open_plugin(
+            tutti_fixtures::main_thread(),
+            Spec::new(PluginRef::file(plugin_file())),
+        )
+        .expect("a second instance loads");
+    s.swap_plugin(key, incoming, tutti_fixtures::main_thread())
         .expect("the crossfade is accepted");
     // The record now holds the incoming plugin's handle, which is what is read.
     let incoming_pid = s
@@ -146,18 +142,15 @@ fn a_restore_that_leaves_the_bypass_on_under_an_active_node_is_reconciled() {
         .send_parameter(BYPASS, Normalized::of(1.0))
         .expect("a declared parameter");
     until_told(&mut s, node, 1.0, "the plugin's own bypass went on");
-    let main = tutti_fixtures::main_thread();
     let state = s
-        .save_state(&key, tutti_plugin_types::StateUse::Project)
+        .save_state(&"fx", tutti_plugin_types::StateUse::Project)
         .expect("hosted")
-        .perform(main)
+        .perform()
         .expect("saves");
-    let restored = s
-        .restore_state(&key, tutti_session::Saved::new(state))
+    s.restore_state(&"fx", tutti_session::Saved::new(state))
         .expect("its own plugin's")
-        .perform(main)
+        .perform()
         .expect("restores");
-    s.apply(restored).expect("the node hosts the plugin");
     until_told(
         &mut s,
         node,

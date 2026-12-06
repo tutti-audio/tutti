@@ -525,7 +525,7 @@ fn a_plugin_wider_than_a_block_is_refused_at_load() {
 }
 
 /// A plugin's parameter reports the host lost are counted on its
-/// `PluginHandle`, through `Control::dropped_reported_edits`. The probe sends a burst of
+/// `PluginHandle`, through `EditPasses::dropped_reported_edits`. The probe sends a burst of
 /// `audioMasterAutomate` reports from inside each `process` call, more than
 /// the instance's bounded queue holds, and nothing drains the queue between
 /// the two blocks: the first block overflows it, and every report of the
@@ -538,7 +538,10 @@ fn the_handle_counts_lost_parameter_reports() {
 
     let _guard = PROBE_LOCK.lock();
     let mut loaded = load();
-    assert_eq!(loaded.handle.dropped_parameter_events(), 0);
+    assert_eq!(
+        loaded.handle.dropped_parameter_events(),
+        tutti_units::Losses::NONE
+    );
 
     probe_call(
         &loaded.path,
@@ -549,13 +552,13 @@ fn the_handle_counts_lost_parameter_reports() {
         },
     );
     drive_block(&mut loaded.unit);
-    let first = loaded.handle.dropped_parameter_events();
+    let first = loaded.handle.dropped_parameter_events().lost;
     assert!(first > 0, "a burst past the queue dropped nothing");
     assert!(first < u64::from(BURST), "the queue held none of the burst");
 
     drive_block(&mut loaded.unit);
     assert_eq!(
-        loaded.handle.dropped_parameter_events(),
+        loaded.handle.dropped_parameter_events().lost,
         first + u64::from(BURST),
         "a full queue refuses the whole second burst"
     );

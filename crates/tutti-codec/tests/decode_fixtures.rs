@@ -18,7 +18,7 @@ use tutti_buffers::Wave;
 use tutti_buffers::{Interleaved, InterleavedMut, PlanesMut, Pull, Source, deinterleave};
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
-use tutti_codec::{FileIn, read_wave, read_wave_metadata};
+use tutti_codec::{FileIn, read_any, read_wave, read_wave_metadata};
 use tutti_platform::Asset;
 use tutti_units::Samples;
 
@@ -392,41 +392,47 @@ fn integer_planes(min: i32, max: i32, frames: usize) -> Vec<Vec<i32>> {
         .collect()
 }
 
-/// A decode as the file's own format keeps every integer the file holds: the
-/// bytes of a 16-bit and a 24-bit PCM WAV written from the format's layout
-/// decode as `i16` and `I24` to exactly the integers put in, extremes
-/// included, and the header names those formats.
+/// A decode as the file's own format keeps every sample the file holds: the bytes of a 16-bit
+/// and a 24-bit PCM WAV and of a 32-bit float WAV decode to the variant the header names
+/// ([`WaveMetadata::format`]), holding exactly the values put in, extremes included.
 #[test]
-fn a_native_decode_returns_the_files_exact_integers() {
-    use tutti_buffers::{I24, SampleFormat};
+fn a_native_decode_returns_the_files_own_variant_and_exact_samples() {
+    use tutti_buffers::{AnyWave, I24};
     let dir = tempfile::tempdir().expect("tmp dir");
-    for (bits, min, max, format) in [
-        (
-            16u16,
-            i32::from(i16::MIN),
-            i32::from(i16::MAX),
-            SampleFormat::I16,
-        ),
-        (24, I24::MIN.get(), I24::MAX.get(), SampleFormat::I24),
-    ] {
-        let want = integer_planes(min, max, 3000);
-        let bytes = pcm_wav(&want, bits);
-        let path = dir.path().join(format!("pcm{bits}.wav"));
+    let decode = |name: &str, bytes: Vec<u8>| {
+        let path = dir.path().join(name);
         std::fs::write(&path, &bytes).expect("write");
-        assert_eq!(read_wave_metadata(&path).expect("probe").format, format);
-        let got: Vec<Vec<i32>> = if bits == 16 {
-            let wave = read_wave::<i16>(bytes).expect("decode");
-            (0..2)
-                .map(|c| wave.channel(c).iter().map(|&s| i32::from(s)).collect())
-                .collect()
-        } else {
-            let wave = read_wave::<I24>(bytes).expect("decode");
-            (0..2)
-                .map(|c| wave.channel(c).iter().map(|s| s.get()).collect())
-                .collect()
-        };
-        assert_eq!(got, want, "{bits}-bit");
-    }
+        let any = read_any(&path).expect("decode");
+        assert_eq!(
+            any.format(),
+            read_wave_metadata(&path).expect("probe").format
+        );
+        any
+    };
+    let want = integer_planes(i32::from(i16::MIN), i32::from(i16::MAX), 3000);
+    let AnyWave::I16(wave) = decode("pcm16.wav", pcm_wav(&want, 16)) else {
+        panic!("16-bit PCM is I16");
+    };
+    let got: Vec<Vec<i32>> = (0..2)
+        .map(|c| wave.channel(c).iter().map(|&s| i32::from(s)).collect())
+        .collect();
+    assert_eq!(got, want, "16-bit");
+
+    let want = integer_planes(I24::MIN.get(), I24::MAX.get(), 3000);
+    let AnyWave::I24(wave) = decode("pcm24.wav", pcm_wav(&want, 24)) else {
+        panic!("24-bit PCM is I24");
+    };
+    let got: Vec<Vec<i32>> = (0..2)
+        .map(|c| wave.channel(c).iter().map(|s| s.get()).collect())
+        .collect();
+    assert_eq!(got, want, "24-bit");
+
+    let floats = [0.0f32, 0.5, -0.5, 1.0, -1.0, 0.25];
+    let data: Vec<u8> = floats.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let AnyWave::F32(wave) = decode("float.wav", riff_wav(3, 1, 32, &data)) else {
+        panic!("32-bit float is F32");
+    };
+    assert_eq!(wave.channel(0).samples(), &floats);
 }
 
 /// `FileIn` as `i16` streams the same integers, across several pulls.
@@ -515,7 +521,8 @@ fn a_32_bit_wav_keeps_every_integer() {
 }
 
 /// A 16-bit file asked for as another format converts by `tutti_buffers`'
-/// rule: to a float it is `v / 32768`, exact, and to `I24` it is `v * 256`.
+/// rule: to a float it is `v / 32768`, exact, to `I24` it is `v * 256`, and to `u16`
+/// it is the offset-binary value `v + 32768`.
 #[test]
 fn a_16_bit_file_read_as_another_format_follows_the_conversion_rule() {
     let ints = [i16::MIN, i16::MAX, -1, 0, 1, 16384, -16384, 12345];
@@ -523,11 +530,17 @@ fn a_16_bit_file_read_as_another_format_follows_the_conversion_rule() {
     let bytes = pcm_wav(&planes, 16);
     let float = read_wave::<f32>(bytes.clone()).expect("f32");
     let double = read_wave::<f64>(bytes.clone()).expect("f64");
-    let wide = read_wave::<tutti_buffers::I24>(bytes).expect("i24");
+    let wide = read_wave::<tutti_buffers::I24>(bytes.clone()).expect("i24");
+    let unsigned = read_wave::<u16>(bytes).expect("u16");
     for (i, &v) in ints.iter().enumerate() {
         assert_eq!(float.at(0, i), f32::from(v) / 32768.0, "f32 of {v}");
         assert_eq!(double.at(0, i), f64::from(v) / 32768.0, "f64 of {v}");
         assert_eq!(wide.at(0, i).get(), i32::from(v) * 256, "i24 of {v}");
+        assert_eq!(
+            i32::from(unsigned.at(0, i)),
+            i32::from(v) + 32768,
+            "u16 of {v}"
+        );
     }
 }
 

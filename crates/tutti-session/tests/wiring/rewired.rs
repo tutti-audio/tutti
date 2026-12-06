@@ -5,15 +5,14 @@
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_graph::{
-    Bus, BusRole, Buses, Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status, Wired,
-    WiredMask,
+    Bus, BusRole, Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status, Wired, WiredMask,
 };
 use tutti_nodes::testing::Const;
-use tutti_session::{MainOutput, OutputPort, Session, SessionEvent};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, SessionEvent, WireStart, Wires};
 
 /// A stereo main bus and a mono aux bus on each side: ports 0 and 1 are the
 /// main bus, port 2 the aux.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Bused;
 
 impl Node for Bused {
@@ -42,12 +41,12 @@ fn wired(inputs: u64, outputs: u64) -> Wired {
     }
 }
 
-/// The `Rewired` events, by node.
-fn rewired(events: &[SessionEvent]) -> Vec<(NodeKey, Wired, Wired)> {
+/// The `Rewired` events, by key.
+fn rewired(events: &[SessionEvent]) -> Vec<(&'static str, Wired, Wired)> {
     let mut out: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
-            SessionEvent::Rewired { node, was, now } => Some((*node, *was, *now)),
+            SessionEvent::Rewired { key, was, now } => Some((*key, *was, *now)),
             _ => None,
         })
         .collect();
@@ -64,38 +63,56 @@ fn rewired(events: &[SessionEvent]) -> Vec<(NodeKey, Wired, Wired)> {
 /// nothing, there is no node left to notify.
 #[test]
 fn a_connect_and_the_loss_of_the_last_source_are_each_reported_once() {
-    let mut s = Session::builder().build().expect("builds");
-    let g = s.graph();
-    let a = g.add(ForkByClone(Const::mono(0.5)));
-    let x = g.add(ForkByClone(Bused));
-    let _idle = g.add(ForkByClone(Bused));
+    let mut s = Session::builder()
+        .outputs_floor(ChannelLayout::MONO)
+        .outputs(ChannelLayout::MONO)
+        .build()
+        .expect("builds");
+    let nodes = || {
+        (
+            NodeDecl::new("a", ForkByClone(Const::mono(0.5))),
+            NodeDecl::new("x", ForkByClone(Bused)),
+            NodeDecl::new("idle", ForkByClone(Bused)),
+        )
+    };
+    s.patch(nodes()).expect("patches");
     assert_eq!(rewired(&s.update()), [], "unwired nodes: nothing moved");
 
-    let g = s.graph();
-    g.connect(OutputPort::new(a, 0), x.input(2))
-        .unwrap()
-        .unfaded();
-    g.connect(x.output(2), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    let source = || {
+        Mention::new("a")
+            .output(0)
+            .connect(Mention::new("x").input(2))
+            .unfaded()
+    };
+    s.patch((
+        nodes(),
+        source(),
+        Mention::new("x")
+            .bus_output(1)
+            .connect(MainOutput)
+            .unfaded(),
+    ))
+    .expect("patches");
     let events = s.update();
-    assert_eq!(
-        rewired(&events),
-        [(x.erase(), wired(0, 0), wired(0b100, 0b100))]
-    );
+    assert_eq!(rewired(&events), [("x", wired(0, 0), wired(0b100, 0b100))]);
     assert_eq!(rewired(&s.update()), [], "reported once");
 
-    let g = s.graph();
-    g.disconnect(OutputPort::new(a, 0), x.input(2))
-        .unwrap()
-        .unfaded();
+    s.patch((
+        nodes(),
+        Mention::new("x")
+            .bus_output(1)
+            .connect(MainOutput)
+            .unfaded(),
+    ))
+    .expect("patches");
     assert_eq!(
         rewired(&s.update()),
-        [(x.erase(), wired(0b100, 0b100), wired(0, 0b100))],
+        [("x", wired(0b100, 0b100), wired(0, 0b100))],
         "the last source going is reported"
     );
 
-    s.remove(x).expect("there");
+    s.patch((NodeDecl::new("a", ForkByClone(Const::mono(0.5))),))
+        .expect("patches");
     assert_eq!(
         rewired(&s.update()),
         [],

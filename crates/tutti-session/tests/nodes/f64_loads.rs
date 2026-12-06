@@ -1,16 +1,17 @@
 //! An `f64` session serves the loads and the spawner: `load_audio`
 //! returns its resident wave in `f64`, and a disk stream opens, lands and its
-//! clip renders into `f64` frames beside a figure `f32` cannot hold.
+//! voice renders into `f64` frames beside a figure `f32` cannot hold.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::streamed_patch::streamed_config;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::wait_until;
 use tutti_graph::ForkByClone;
-use tutti_sampler::StreamStart;
-use tutti_session::{AudioData, MainOutput, OutputPort, Session, Tier};
+use tutti_sampler::{MemorySourceConfig, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow};
+use tutti_session::{AudioData, MainOutput, Mention, NodeDecl, Session, Tier, WireStart as _};
 use tutti_units::{Beat, SampleRate};
 
 #[path = "../support/f64_nodes.rs"]
@@ -66,9 +67,9 @@ fn write_f64_ramp(path: &std::path::Path) {
 }
 
 /// **A `load_audio` of a Float64 file holds its frames as `f64` on an `f64`
-/// session, and a `Clip<f64>` over the loaded wave plays them exactly.** No frame survives a trip through `f32`.
+/// session, and a placed voice over the loaded wave plays them exactly.** No frame survives a trip through `f32`.
 #[test]
-fn a_loaded_resident_wave_holds_f64_frames_and_its_clip_plays_them() {
+fn a_loaded_resident_wave_holds_f64_frames_and_its_voice_plays_them() {
     assert_ne!(f64::from(fine_value(7) as f32), fine_value(7));
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp64.wav");
@@ -82,11 +83,17 @@ fn a_loaded_resident_wave_holds_f64_frames_and_its_clip_plays_them() {
     assert_eq!(wave.len().get(), LEN);
     assert_eq!(wave.at(0, 7), fine_value(7));
 
-    let clip = tutti_sampler::Clip::<f64>::new(wave).expect("a placeable wave");
-    let key = s.graph().add(clip.at(Beat::new(0.0)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the clip into the main output");
+    let source = MemorySourceConfig::<f64>::try_from(wave)
+        .expect("a placeable wave")
+        .window(VoiceWindow::from(Beat::new(0.0)));
+    let voice = VoiceNodeConfig::placed(source).expect("a finite gain and a windowed source");
+    s.patch((
+        NodeDecl::new("voice", voice),
+        Mention::new("voice")
+            .output(0)
+            .connect(MainOutput::input(0)),
+    ))
+    .expect("declares the voice into the main output");
     let _ = s.update();
     s.play().expect("room");
     let mut heard = Vec::new();
@@ -102,7 +109,7 @@ fn a_loaded_resident_wave_holds_f64_frames_and_its_clip_plays_them() {
 }
 
 /// **A disk stream opened on an `f64` session is applied in `f64`, and its
-/// clip renders `FINE + value(k)` at the file's frame `k` in `f64`.**
+/// voice renders `FINE + value(k)` at the file's frame `k` in `f64`.**
 #[test]
 fn an_f64_session_streams_a_file_into_f64_frames() {
     assert_ne!(f64::from(FINE as f32), FINE, "f32 would round FINE away");
@@ -114,21 +121,21 @@ fn an_f64_session_streams_a_file_into_f64_frames() {
         tutti_fixtures::block_on(s.open_stream(&path, StreamStart::HEAD).expect("a streamer"))
             .expect("the file reads");
     let (stream, reader) = s.apply(opened).expect("the session serves it");
-    let dc = s.graph().add(ForkByClone(Dc(FINE)));
-    let key = s
-        .graph()
-        .add(tutti_sampler::Clip::<f64>::streaming(reader, stream).at(Beat::new(0.0)));
-    s.graph()
-        .set_sources(
-            MainOutput::channel(0),
-            [OutputPort::new(dc, 0), OutputPort::new(key, 0)],
-        )
-        .expect("both into the main output");
+    let voice = streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)));
+    s.patch((
+        NodeDecl::new("dc", ForkByClone(Dc(FINE))),
+        NodeDecl::new("voice", voice),
+        Mention::new("dc").output(0).connect(MainOutput::input(0)),
+        Mention::new("voice")
+            .output(0)
+            .connect(MainOutput::input(0)),
+    ))
+    .expect("both declare into the main output");
     let _ = s.update();
     wait_until("the stream to prime", Duration::from_secs(10), || {
-        s.graph_ref()
-            .handle(&key)
-            .and_then(|handle| handle.status())
+        s.handle::<VoiceNodeConfig<f64, Streamed>>(&"voice")
+            .expect("declared")
+            .status()
             .is_none_or(|status| status.phase != tutti_sampler::StreamPhase::Opening)
     });
     s.play().expect("room");

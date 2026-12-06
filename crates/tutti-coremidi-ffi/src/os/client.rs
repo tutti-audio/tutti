@@ -15,7 +15,6 @@ use core_foundation::string::CFString;
 use coremidi_sys::{MIDIClientCreate, MIDIClientRef, MIDINotification};
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::task::Poll;
 use tutti_platform::Instant;
@@ -103,8 +102,8 @@ impl StartClient {
     /// retry.
     ///
     /// The closure runs on the polling thread, inside CoreMIDI: it must not wait
-    /// on a call into CoreMIDI. A panic in it is caught and the notification is
-    /// lost.
+    /// on a call into CoreMIDI. A panic out of it aborts the process at the
+    /// `extern` boundary, so the closure contains its own panics.
     ///
     /// # Errors
     ///
@@ -231,8 +230,7 @@ unsafe extern "C" fn notify(message: *const MIDINotification, context: *mut c_vo
     // holds it.
     let (message, callback) = unsafe { (&*message, &*context.cast::<Callback>()) };
     let notification = Notification::from_message_id(message.messageID);
-    // A panic must not unwind into CoreMIDI's frames.
-    let _ = catch_unwind(AssertUnwindSafe(|| callback(notification)));
+    callback(notification);
 }
 
 /// The client of a test process: started once, whichever test needs it first.

@@ -3,33 +3,27 @@
 //! thread's update, and a get reads back what was set. The plugin is
 //! `tutti_plugin_types::fake`'s, which records the `TrackInfo` it is handed.
 
-use super::{Inert, host};
-use std::sync::Arc;
+use super::{host, load_fake};
 
-use crate::{DetachedSession, Session};
+use crate::Session;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
-use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::fake::FakePlugin;
-use tutti_plugin_types::{Delivered, TrackInfo, TrackKind};
+use tutti_plugin_types::{TrackInfo, TrackKind};
+use tutti_rt::PushError;
 use tutti_units::SampleRate;
 
-/// A detached session with a fake plugin at a node.
-fn hosting() -> (DetachedSession, NodeKey, FakePlugin) {
+/// An offline session with a fake plugin at a node.
+fn hosting() -> (Session, NodeKey, FakePlugin) {
     let (fake, loaded) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    let handle = PluginHandle::from_backend(
-        Arc::new(Inert::default()),
-        Some(control),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    );
     let mut s = Session::builder()
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds");
+    let handle = load_fake(&s, &loaded);
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -49,7 +43,7 @@ fn drums() -> TrackInfo {
     }
 }
 
-fn update(s: &mut DetachedSession) {
+fn update(s: &mut Session) {
     let _ = s.update_on(tutti_fixtures::main_thread());
 }
 
@@ -77,11 +71,11 @@ fn a_set_track_info_reaches_the_plugins_control_once_and_reads_back() {
 fn a_dropped_track_info_is_delivered_again_and_a_dead_plugin_is_told_once() {
     let (mut s, node, fake) = hosting();
     let target = s.plugin_view(node).unwrap().track_info();
-    fake.answer_track_info(Delivered::Dropped);
+    fake.answer_track_info(Err(PushError::Full));
     s.set(target.to(drums())).unwrap();
     update(&mut s);
     assert_eq!(fake.track_infos().len(), 1);
-    fake.answer_track_info(Delivered::Yes);
+    fake.answer_track_info(Ok(()));
     update(&mut s);
     update(&mut s);
     assert_eq!(
@@ -90,7 +84,7 @@ fn a_dropped_track_info_is_delivered_again_and_a_dead_plugin_is_told_once() {
         "once more, then settled"
     );
 
-    fake.answer_track_info(Delivered::PluginDead);
+    fake.answer_track_info(Err(PushError::Disconnected));
     s.set(target.to(TrackInfo::default())).unwrap();
     update(&mut s);
     update(&mut s);
@@ -105,7 +99,7 @@ fn a_removed_plugin_has_no_track_info_target() {
     let (mut s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().track_info();
     s.set(target.to(drums())).unwrap();
-    s.graph().remove(node).expect("the node is removed");
+    s.graph.remove(node).expect("the node is removed");
     assert!(s.get(target).is_err(), "the target went with its plugin");
 }
 

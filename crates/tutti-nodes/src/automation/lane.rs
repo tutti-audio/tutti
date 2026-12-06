@@ -297,16 +297,21 @@ mod tests {
         assert!((at(2.0) - 0.5).abs() < 0.01);
     }
 
-    #[test]
-    fn a_reset_clears_the_last_value() {
+    /// A lane holding 0.5 from beat 0 to beat 8, in a rig of 64 frames.
+    fn flat_lane() -> tutti_graph::contract::Direct<AutomationLaneNode> {
         let mut flat: Trajectory<Hz> = Trajectory::new();
         flat.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(0.5)));
         flat.add_breakpoint(Breakpoint::new(Beat::new(8.0), Hz::new(0.5)));
-        let mut d = tutti_graph::contract::Direct::new(
+        tutti_graph::contract::Direct::new(
             AutomationLaneNode::from(AutomationLaneConfig::new(flat)),
             SampleRate::SR_48K,
             64,
-        );
+        )
+    }
+
+    #[test]
+    fn a_reset_clears_the_last_value() {
+        let mut d = flat_lane();
         d.block();
         assert!((d.node.last_value - 0.5).abs() < 0.01);
 
@@ -347,14 +352,7 @@ mod tests {
     /// After a block, `last_value` is the block's last frame.
     #[test]
     fn a_block_leaves_its_last_frame_as_the_last_value() {
-        let mut flat: Trajectory<Hz> = Trajectory::new();
-        flat.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(0.5)));
-        flat.add_breakpoint(Breakpoint::new(Beat::new(8.0), Hz::new(0.5)));
-        let mut d = tutti_graph::contract::Direct::new(
-            AutomationLaneNode::from(AutomationLaneConfig::new(flat)),
-            SampleRate::SR_48K,
-            64,
-        );
+        let mut d = flat_lane();
         assert_eq!(d.node.last_value, 0.0);
         d.block();
         assert!(

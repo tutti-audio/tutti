@@ -161,7 +161,7 @@ fn a_listener_observes_a_parameter_written_by_the_host() {
     let p = params[0].clone();
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink())
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
         .expect("AUEventListenerCreateWithDispatchQueue");
     listener
         .watch_parameter(p.id, EventAddress::GLOBAL)
@@ -222,7 +222,8 @@ fn gesture_begin_and_end_are_delivered_in_order() {
     let p = params[0].clone();
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink()).expect("create listener");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create listener");
     listener
         .watch_gestures(p.id, EventAddress::GLOBAL)
         .expect("watch_gestures");
@@ -282,7 +283,8 @@ fn a_dropped_listener_stops_delivering() {
     let p = params[0].clone();
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink()).expect("create listener");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create listener");
     listener
         .watch_parameter(p.id, EventAddress::GLOBAL)
         .expect("watch_parameter");
@@ -299,7 +301,8 @@ fn a_dropped_listener_stops_delivering() {
     // dropped one would have, so its arrival marks the end of the delivery.
     let control = EventLog::default();
     let control_listener =
-        AuParameterListener::new(au.unit(), control.sink()).expect("create control listener");
+        AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), control.sink())
+            .expect("create control listener");
     control_listener
         .watch_parameter(p.id, EventAddress::GLOBAL)
         .expect("watch_parameter");
@@ -366,7 +369,8 @@ fn load_state_notifies_listeners() {
     au.set_parameter(p.id, p.range.max).expect("set to max");
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink()).expect("create listener");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create listener");
     // The wildcard notify covers every parameter, so watch every parameter —
     // registration itself has no wildcard (see `notify_all_parameters`).
     for q in &params {

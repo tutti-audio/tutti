@@ -38,7 +38,7 @@ use tutti_clap_test_plugin::{
     ProcessCapture, STATE_MAGIC,
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
-use tutti_plugin_types::{AutomationMode, Control, StateUse};
+use tutti_plugin_types::{AutomationMode, Control, Driven, EditPasses, StateUse, Writes};
 use tutti_plugin_types::{ParamFlags, ParamSteps, Request, RescanScope};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -661,7 +661,7 @@ fn a_stepped_parameter_set_from_the_control_thread_reaches_that_position() {
     for k in 0..=22u32 {
         param_reset();
         let n = Normalized::new(f64::from(k) / 22.0).expect("on 0..=1");
-        Control::set_parameter(&mut loaded, main_thread(), ParamId::new(mode.id), n)
+        Writes::set_parameter(&mut loaded, main_thread(), ParamId::new(mode.id), n)
             .expect("a declared, writable parameter");
         let cap = probe.capture();
         assert_eq!(cap.flush_event_count, 1, "position {k}");
@@ -698,7 +698,7 @@ fn automation_is_not_written_to_a_read_only_parameter() {
     set_readonly_param(param(0).id);
     // A plugin that changes a parameter's flags asks for an info rescan, which
     // the lifecycle serves.
-    Control::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
     let mut inst = loaded
         .activate_at::<f32>(48_000.0, 512)
         .map_err(|(_, e)| e)
@@ -728,17 +728,17 @@ fn set_parameter_does_not_write_a_read_only_parameter() {
     let probe = Probe::acquire();
     let mut loaded = probe.load();
     set_readonly_param(param(0).id);
-    Control::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
     let n = Normalized::new(0.5).expect("on 0..=1");
 
     let read_only = ParamId::new(param(0).id);
     assert_eq!(
-        Control::set_parameter(&mut loaded, main_thread(), read_only, n),
+        Writes::set_parameter(&mut loaded, main_thread(), read_only, n),
         Err(tutti_plugin_types::ParamWriteError::ReadOnly(read_only))
     );
     assert_eq!(probe.capture().flush_event_count, 0, "a read-only value");
 
-    Control::set_parameter(&mut loaded, main_thread(), ParamId::new(param(1).id), n)
+    Writes::set_parameter(&mut loaded, main_thread(), ParamId::new(param(1).id), n)
         .expect("a declared, writable parameter");
     assert_eq!(probe.capture().flush_event_count, 1, "a writable one");
     set_readonly_param(u32::MAX);
@@ -827,6 +827,189 @@ fn a_flush_output_past_its_room_is_counted_as_dropped_reports() {
     let flushed = inst.loaded_mut().flush_params(main_thread(), Vec::new());
     assert!(flushed.lost() > 0, "the flush's room is finite");
     assert_eq!(inst.loaded().dropped_reported_edits(), flushed.lost());
+}
+
+/// One silent stereo block through the Processor's `render`, which reports the
+/// plugin's output events to the edit lane and the block's faults to `out`.
+fn render_block(inst: &mut Active<f32>, out: &mut tutti_plugin_types::ProcessOutput) {
+    const FRAMES: usize = 64;
+    let (in_l, in_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
+    let (mut out_l, mut out_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
+    let ins: &[&[f32]] = &[&in_l[..], &in_r[..]];
+    let outs: &mut [&mut [f32]] = &mut [&mut out_l[..], &mut out_r[..]];
+    let buffer = tutti_buffers::InputOutput::from_slices(
+        tutti_plugin_types::Samples::new(FRAMES),
+        ins,
+        outs,
+    )
+    .expect("equal channels");
+    out.clear();
+    tutti_plugin_types::Processor::process(
+        inst.processor(),
+        &mut tutti_plugin_types::PluginIo {
+            buffer,
+            ctx: &tutti_plugin_types::ProcessContext::new(),
+            out,
+        },
+    )
+    .expect("process");
+}
+
+/// A `params.flush` through the Processor, which reports what the plugin
+/// output to the edit lane as a block does. (The probe emits its queued output
+/// events in a flush, not in `process`.)
+fn flush_block(inst: &mut Active<f32>) {
+    let flushed = tutti_plugin_types::Processor::flush_parameters(
+        inst.processor(),
+        &tutti_plugin_types::ParameterChanges::default(),
+    )
+    .expect("flush");
+    assert_eq!(flushed, tutti_plugin_types::Flushed::Applied);
+}
+
+/// What the Controller took from the lane.
+fn reported(inst: &mut Active<f32>) -> Vec<tutti_plugin_types::ParamEdit> {
+    let mut edits = Vec::new();
+    EditPasses::take_reported_edits(inst.controller_mut(), main_thread(), &mut edits);
+    edits
+}
+
+/// A flood of changes past the lane's room is counted in `params.edits-lost`,
+/// exactly, and the latest value is still delivered, after the queued ones.
+///
+/// Spec: tutti.params.edit#3
+#[test]
+fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
+    // The change room `REPORT_CAPACITY`, and what the probe queues a block.
+    const ROOM: usize = 2048;
+    const PER_BLOCK: usize = 512;
+    const BLOCKS: usize = 5;
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    let plain = |i: usize| p.min + (p.max - p.min) * i as f64 / (PER_BLOCK * BLOCKS) as f64;
+    for i in 0..PER_BLOCK * BLOCKS {
+        if i % PER_BLOCK == 0 && i > 0 {
+            flush_block(&mut inst);
+        }
+        probe.queue_output(OUT_PARAM_VALUE, p.id, plain(i));
+    }
+    flush_block(&mut inst);
+    assert_eq!(
+        inst.output_events_refused() + inst.output_param_points_dropped(),
+        0,
+        "every change reached the lane"
+    );
+    assert_eq!(
+        EditPasses::dropped_reported_edits(inst.controller()),
+        (PER_BLOCK * BLOCKS - ROOM) as u64
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(edits.len(), ROOM + 1, "the queued changes, then the latest");
+    let last = edits.last().and_then(|e| e.value()).expect("a change");
+    let newest = (plain(PER_BLOCK * BLOCKS - 1) - p.min) / (p.max - p.min);
+    assert!((last.get() - newest).abs() < 1e-9, "{last:?} vs {newest}");
+}
+
+/// A gesture's ends reach the Controller in order beside the changes of a
+/// flood: the lane keeps room for them.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn a_gesture_end_survives_a_flood_of_changes() {
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    probe.queue_output(OUT_GESTURE_BEGIN, p.id, 0.0);
+    for block in 0..6 {
+        // The probe holds 512 queued outputs: the last block's end is one.
+        for _ in 0..512 - usize::from(block == 5) {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        if block == 5 {
+            probe.queue_output(OUT_GESTURE_END, p.id, 0.0);
+        }
+        flush_block(&mut inst);
+    }
+    assert!(
+        EditPasses::dropped_reported_edits(inst.controller()) > 0,
+        "the lane was full"
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(
+        edits.first(),
+        Some(&tutti_plugin_types::ParamEdit::Begin(ParamId::new(p.id)))
+    );
+    assert!(
+        edits.contains(&tutti_plugin_types::ParamEdit::End(ParamId::new(p.id))),
+        "the end arrived"
+    );
+}
+
+/// A flood of gesture begins past the lane's reserve, behind a ring full of
+/// changes: the gesture's end is still delivered, last, by the repair, and no
+/// change is lost.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn a_flood_of_gesture_begins_delivers_the_end_last() {
+    // The change room `REPORT_CAPACITY` and what the probe queues a block.
+    const ROOM: usize = 2048;
+    const PER_BLOCK: usize = 512;
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    for _ in 0..ROOM / PER_BLOCK {
+        for _ in 0..PER_BLOCK {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        flush_block(&mut inst);
+    }
+    // The reserve is `2 * parameters + 16`: eight begins more are refused.
+    for _ in 0..2 * probe_params().len() + 16 + 8 {
+        probe.queue_output(OUT_GESTURE_BEGIN, p.id, 0.0);
+    }
+    probe.queue_output(OUT_GESTURE_END, p.id, 0.0);
+    flush_block(&mut inst);
+    assert_eq!(
+        EditPasses::dropped_reported_edits(inst.controller()),
+        0,
+        "no change was refused"
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(
+        edits.last(),
+        Some(&tutti_plugin_types::ParamEdit::End(ParamId::new(p.id))),
+        "the end the ring refused arrives last"
+    );
+}
+
+/// An edit of a parameter the activation never declared, a change, a begin and
+/// an end alike, is refused by the lane, not delivered or counted as lost, and
+/// reaches the next block's faults once: a flush has no output to carry them.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn an_undeclared_parameter_is_refused_and_reported_as_a_fault() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    let mut out = tutti_plugin_types::ProcessOutput::default();
+    let ghost = 777;
+    assert!(probe_params().iter().all(|p| p.id != ghost));
+    probe.queue_output(OUT_GESTURE_BEGIN, ghost, 0.0);
+    probe.queue_output(OUT_PARAM_VALUE, ghost, 0.5);
+    probe.queue_output(OUT_GESTURE_END, ghost, 0.0);
+    flush_block(&mut inst);
+    render_block(&mut inst, &mut out);
+    assert_eq!(
+        out.faults().iter().collect::<Vec<_>>(),
+        [(tutti_plugin_types::PluginFault::UndeclaredParam, 3)],
+        "the flush's three, carried to the next block"
+    );
+    assert!(reported(&mut inst).is_empty());
+    assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
+    render_block(&mut inst, &mut out);
+    assert_eq!(out.faults().iter().count(), 0, "reported once");
 }
 
 // ---------------------------------------------------------------------------
@@ -948,7 +1131,7 @@ fn an_active_plugins_request_flush_wakes_the_block_once() {
     let mut inst = probe.activate();
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
-    Control::bind_wake(
+    Driven::bind_wake(
         inst.loaded_mut(),
         tutti_plugin_types::ProcessWake::new(move || {
             counter.fetch_add(1, Ordering::Relaxed);
@@ -960,8 +1143,8 @@ fn an_active_plugins_request_flush_wakes_the_block_once() {
 
     let before = probe.capture().flush_calls;
     let mut out = Vec::new();
-    Control::take_requests(inst.loaded_mut(), main_thread(), &mut out);
-    Control::take_requests(inst.loaded_mut(), main_thread(), &mut out);
+    Driven::take_requests(inst.loaded_mut(), main_thread(), &mut out);
+    Driven::take_requests(inst.loaded_mut(), main_thread(), &mut out);
     assert_eq!(woken.load(Ordering::Relaxed), 1, "one wake for one request");
     assert_eq!(
         probe.capture().flush_calls,
@@ -1285,10 +1468,7 @@ fn the_automation_mode_reaches_every_automatable_parameter_as_its_indication() {
     ];
     for (mode, raw) in cases {
         param_reset();
-        assert!(
-            Control::set_automation_state(&mut loaded, main_thread(), mode),
-            "the plugin implements param-indication, so it is told"
-        );
+        Control::set_automation_state(&mut loaded, main_thread(), mode);
         let cap = probe.capture();
         let got: Vec<(u32, u32)> = cap.indications[..cap.indication_calls as usize]
             .iter()
@@ -1333,7 +1513,7 @@ fn the_shared_layer_saves_a_project_and_duplicates_in_their_own_contexts() {
     );
     assert_eq!(copy[STATE_MAGIC.len()], 2);
 
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &project,
@@ -1345,7 +1525,7 @@ fn the_shared_layer_saves_a_project_and_duplicates_in_their_own_contexts() {
         3,
         "load_state is FOR_PROJECT"
     );
-    Control::load_state(&mut loaded, main_thread(), &copy, StateUse::Duplicate)
+    Writes::load_state(&mut loaded, main_thread(), &copy, StateUse::Duplicate)
         .expect("duplicate load");
     assert_eq!(
         probe.capture().last_load_context,

@@ -13,6 +13,7 @@ use std::sync::{Arc, MutexGuard, Weak};
 use tutti_graph::{
     DeclaredUnit, EffectiveCell, ErasedPublished, ErasedSetting, NodeKey, ParamSet, PassError,
 };
+use tutti_modulation::{RouteKey, TargetKey};
 use tutti_rt::Mutex;
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
@@ -23,15 +24,15 @@ use super::edit_log::EditLog;
 use super::error::{ValueError, ValueErrorKind};
 use super::gesture::{Deferred, Ending, Gesture};
 use super::saved::SavedValues;
-use super::slot::{self, SlotCell, SlotId};
+use super::slot::{self, Redeclared, SlotCell, SlotId};
 use super::target::{AnyAssign, AnyTarget};
-use super::watcher::{Feed, Grouping, IntoTargets, Watcher};
+use super::watcher::{Feed, Grouping, IntoTargets, IntoWatched, Watcher};
 use crate::AppKey;
 
 /// What one node's params are written through, and what they were declared at.
 #[derive(Debug)]
 struct NodeParams {
-    /// The node type the params were addressed as (`Graph::add::<N>`): the
+    /// The node type the params were addressed as (the declared node type): the
     /// type a typed key names.
     owner: TypeId,
     set: ParamSet,
@@ -363,14 +364,14 @@ impl ValueTable {
     /// Registers the published values and settings of `node`, from what its
     /// parts said of it, each seeded from the `outgoing` node's slot of the
     /// same id as its params are ([`address`](Self::address)): the outgoing
-    /// value carries over unless the declaration's initial changed. Control
-    /// thread.
+    /// value carries over unless `redeclared` names the slot. Control thread.
     pub(crate) fn provide_node(
         &self,
         node: NodeKey,
         published: &[ErasedPublished],
         settings: &[ErasedSetting],
         outgoing: &Outgoing,
+        redeclared: &Redeclared,
     ) {
         let mut params = self.params.lock();
         let slots = published
@@ -378,7 +379,9 @@ impl ValueTable {
             .filter_map(|entry| slot::slot_of(node, entry))
             .chain(settings.iter().map(|entry| slot::setting_of(node, entry)));
         for (id, slot) in slots {
-            if let Some(old) = outgoing.slots.get(&id) {
+            if let Some(old) = outgoing.slots.get(&id)
+                && !redeclared.holds(id)
+            {
                 slot.seed_from(old);
             }
             params.slots.insert(id, slot);
@@ -422,23 +425,31 @@ impl ValueTable {
         );
     }
 
-    /// Forgets the targets of what is declared on `node`'s params and mix and
-    /// on the edges that touch it (a range, a route's depth), the moment the
-    /// node leaves the graph: a call that names them fails at the call, not
-    /// at the next update. Control thread.
-    pub(crate) fn retire_declared_on(&self, node: NodeKey) {
-        let touches = |target: &crate::ModTarget| match target {
-            crate::ModTarget::Param(p) => p.node == node,
-            crate::ModTarget::Mix(m) => m.node == node,
-            crate::ModTarget::Edge(e) => e.touches(node),
-        };
+    /// Forgets every slot declared on the targets `touches` names, the moment
+    /// what carries them leaves the graph: a range, an automation, a route's
+    /// depth, polarity and curve (a route-keyed slot is on the target
+    /// `route_target` gives its route). A call that names them fails at the
+    /// call, not at the next update. Control thread.
+    pub(crate) fn retire_declared(
+        &self,
+        touches: impl Fn(&TargetKey) -> bool,
+        route_target: impl Fn(RouteKey) -> Option<TargetKey>,
+    ) {
+        let on_route = |route: RouteKey| route_target(route).is_some_and(|t| touches(&t));
         let gone: Vec<_> = self
             .params
             .lock()
             .slots
             .extract_if(.., |id, _| match id {
                 SlotId::Range(target)
-                | SlotId::RouteDepth(super::slot::DepthKey::Into(_, target)) => touches(target),
+                | SlotId::Automation(target)
+                | SlotId::RouteDepth(super::slot::DepthKey(_, target)) => touches(target),
+                SlotId::RoutePolarity(
+                    super::slot::ShapeKey::Route(route) | super::slot::ShapeKey::Scale(route),
+                )
+                | SlotId::RouteCurve(
+                    super::slot::ShapeKey::Route(route) | super::slot::ShapeKey::Scale(route),
+                ) => on_route(*route),
                 _ => false,
             })
             .collect();
@@ -756,7 +767,7 @@ impl<K: AppKey> Values<K> {
     ///
     /// As [`Session::watch`](crate::Session::watch), and
     /// [`ValueErrorKind::Closed`] once the session is gone.
-    pub fn watch<W: IntoTargets>(&self, targets: W) -> Result<Watcher<K, W>, ValueError<K>> {
+    pub fn watch<W: IntoWatched>(&self, targets: W) -> Result<Watcher<K, W>, ValueError<K>> {
         self.state()?.watch(targets)
     }
 

@@ -9,8 +9,9 @@
 //! writer apart from the machine.
 
 use super::clock::{Control, TransportClock};
+#[cfg(doc)]
 use super::handle::Transport;
-use super::motion::MotionAudio;
+use super::motion::{MotionAudio, MotionFsm};
 use super::settings::TransportSettings;
 use super::tempo_reader::TempoReader;
 use super::timed::{CommandQueueAudio, Recording, Scheduled, TransportCommand};
@@ -108,9 +109,13 @@ impl Drop for TransportAudio {
 }
 
 impl TransportAudio {
-    pub(crate) fn take(transport: &Transport, rate: SampleRate) -> Result<Self, AudioTaken> {
-        let motion = transport.motion.audio().ok_or(AudioTaken)?;
-        let settings = transport.settings.clone();
+    pub(crate) fn take(
+        machine: &MotionFsm,
+        settings: &TransportSettings,
+        rate: SampleRate,
+    ) -> Result<Self, AudioTaken> {
+        let mut motion = machine.audio().ok_or(AudioTaken)?;
+        let settings = settings.clone();
         let loop_region = motion.loop_region();
         // The count first, then the tempo: a publish between the two is taken
         // at the first block, never missed.
@@ -122,8 +127,9 @@ impl TransportAudio {
         // would be.
         let (clock, tempo, stepped) = {
             let map = tempo_map.lend();
-            let tempo = map.points()[0].tempo;
-            let mut clock = TransportClock::new(transport.links(), rate, tempo);
+            let tempo = map.tempo_at(Beat::new(0.0));
+            let mut clock =
+                TransportClock::new(settings.clock_links(machine.seek.clone()), rate, tempo);
             let stepped = map.constant_tempo().is_none();
             if stepped {
                 clock.follow(&map);
@@ -135,9 +141,9 @@ impl TransportAudio {
             control: Control::read(&settings, loop_region, motion.recording(), tempo),
             tempo_map,
             seen,
-            meter: settings.project_meter().reader(),
+            meter: settings.meter_reader(),
             stepped,
-            schedule: CommandQueueAudio::new(transport.motion.timed().clone()),
+            schedule: machine.queue_audio(),
             motion,
             settings,
         })
@@ -152,9 +158,31 @@ impl TransportAudio {
         self.schedule.drain_commands();
     }
 
+    /// The pending command that comes first, as of the last
+    /// [`drain_commands`](Self::drain_commands): `due` answers `Some((k, late))`
+    /// for a command due `k` frames into the block (or `late`) and `None` for
+    /// one not due in it. The least `k` wins, send order breaking ties.
+    /// Returns `(k, index, late)`, the index
+    /// [`apply_command`](Self::apply_command) takes.
+    pub fn earliest_due(
+        &mut self,
+        due: impl FnMut(&Scheduled) -> Option<(usize, bool)>,
+    ) -> Option<(usize, usize, bool)> {
+        self.schedule.earliest(due)
+    }
+
+    /// The least of what `read` makes of each pending command that it reads
+    /// one off, as of the last [`drain_commands`](Self::drain_commands).
+    pub fn least_pending<T: Ord>(
+        &mut self,
+        read: impl FnMut(&Scheduled) -> Option<T>,
+    ) -> Option<T> {
+        self.schedule.least(read)
+    }
+
     /// The scheduled commands sent and not yet applied.
-    #[must_use]
-    pub fn pending(&self) -> &[Scheduled] {
+    #[cfg(test)]
+    pub(crate) fn pending(&mut self) -> &[Scheduled] {
         self.schedule.pending()
     }
 
@@ -386,7 +414,7 @@ impl TransportAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MotionCommand, Recording, TakeId, Timeline};
+    use crate::{MotionCommand, Recording, TakeId, Timeline, Transport};
     use tutti_units::{At, Frame};
 
     use tutti_graph::TransportPosition;

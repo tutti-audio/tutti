@@ -13,13 +13,19 @@ use tutti_fixtures::midi;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-use tutti_session::{MidiRouteRule, Session};
+use tutti_session::{MidiRouteRule, MidiRoutes, NodeDecl, Session};
 use tutti_ump::MidiChannel;
 
 /// A stand-in synth that counts the events it takes and keeps none (the common
 /// `Tap` logs them, which allocates).
 #[derive(Clone)]
 struct Sink(Arc<AtomicUsize>);
+
+impl PartialEq for Sink {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl Sink {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
@@ -54,18 +60,17 @@ fn an_input_and_an_output_port_render_without_allocating() {
         .expect("builds");
     let _ = s.update();
     let heard = Arc::new(AtomicUsize::new(0));
-    let synth = s.graph().add(ForkByClone(Sink(Arc::clone(&heard))));
-    let synth = synth.erase();
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    s.patch((
+        NodeDecl::new("synth", ForkByClone(Sink(Arc::clone(&heard)))),
+        MidiRoutes::every_input().rule(MidiRouteRule::new().to("synth")),
+    ))
+    .expect("patches");
     let list = s.midi().devices();
-    let input = s.open_input(list[0].clone()).expect("opens");
-    let output = s.open_output(list[1].clone()).expect("opens");
+    let _input = s.open_input(list[0].clone()).expect("opens");
+    let _output = s.open_output(list[1].clone()).expect("opens");
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -102,5 +107,4 @@ fn an_input_and_an_output_port_render_without_allocating() {
         !fake.take_sent(EndpointId::from_raw(10)).is_empty(),
         "the output node forwarded the clock to the device"
     );
-    assert!(input.node() != output.node());
 }

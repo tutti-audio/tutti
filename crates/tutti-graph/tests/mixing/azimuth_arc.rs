@@ -3,10 +3,10 @@
 //! - a curve segment across ±180° turns through 180, never through 0, at
 //!   every frame of the closed form `wrap(from + arc · shape)`;
 //! - the port wraps a value onto the circle rather than clamping it, and
-//!   holds it to a bounded arc (`ParamRange::arc`) by the short way round;
+//!   holds it to a bounded arc (`ArcRange`) by the short way round;
 //! - a line param (`Elevation`) is unchanged: the same ends pass through 0
 //!   and a value past the bound is clamped;
-//! - a bounded range of a circular param written crossed is refused.
+//! - an arc on a line param is refused.
 
 use tutti_graph::testing::WireDeclared;
 
@@ -14,10 +14,10 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::testing as common;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, FadeLaw, Io, Law, Node, NodeKey, ParamEvent, ParamIn,
-    ParamInput, ParamRange, ParamRangeError, ParamSegment, Prepare, Shape, Status, Unforkable,
+    ParamInput, ParamRangeError, ParamSegment, Prepare, Shape, Status, Unforkable,
 };
 use tutti_graph::{OutputPort, PortSource};
-use tutti_units::{ArcDegrees, Azimuth, SampleRate, Samples, UnitParam};
+use tutti_units::{ArcDegrees, ArcRange, Azimuth, ParamRange, SampleRate, Samples, UnitParam};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 const PROBE: u64 = 10;
@@ -206,7 +206,7 @@ fn the_port_wraps_a_bearing_rather_than_clamping_it() {
     };
     let (mut ed, mut exec) = graph(
         both_step(190.0),
-        &[(UnitParam::Elevation, ParamRange::of(-90.0, 90.0))],
+        &[(UnitParam::Elevation, common::line(-90.0, 90.0))],
     );
     ed.commit().expect("commits");
     let [az, el] = render(&mut ed, &mut exec, 8);
@@ -218,7 +218,9 @@ fn the_port_wraps_a_bearing_rather_than_clamping_it() {
 /// one to the nearer end, by the short way round.
 #[test]
 fn the_port_holds_a_bearing_to_an_arc_across_180() {
-    let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0));
+    let behind: ParamRange = ArcRange::new(Azimuth::new(180.0), ArcDegrees::new(20.0))
+        .expect("a finite arc")
+        .into();
     // 195 is -165, inside 160..200: not clamped to a line's 200 or 160.
     // 100 is outside, nearer the 160 end; -100 the 200 (-160) end.
     for (v, want) in [
@@ -240,26 +242,24 @@ fn the_port_holds_a_bearing_to_an_arc_across_180() {
     }
 }
 
-/// Crossed bounds on a circular param read the opposite arc once ordered, so
-/// the editor refuses them and keeps the range it had; the same on a line is
-/// ordered as ever, and `arc` is the way to bound a bearing.
+/// An arc is a circular param's range: the editor refuses one on a line param
+/// and keeps the range it had, and takes it on the circular one; a line is
+/// any param's.
 #[test]
-fn a_crossed_range_on_a_circular_param_is_refused() {
+fn an_arc_on_a_line_param_is_refused() {
     let (mut ed, _exec) = graph(Vec::new(), &[]);
-    let crossed = ParamRange::of(170.0, -170.0);
+    let arc: ParamRange = ArcRange::new(Azimuth::new(180.0), ArcDegrees::new(10.0))
+        .expect("a finite arc")
+        .into();
     assert!(matches!(
-        ed.set_param_range(at(UnitParam::Azimuth), crossed),
-        Err(ParamRangeError::InvalidRange { at: a }) if a == at(UnitParam::Azimuth)
+        ed.set_param_range(at(UnitParam::Elevation), arc),
+        Err(ParamRangeError::InvalidRange { at: a }) if a == at(UnitParam::Elevation)
     ));
-    ed.set_param_range(
-        at(UnitParam::Azimuth),
-        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(10.0)),
-    )
-    .expect("an arc");
-    ed.set_param_range(at(UnitParam::Elevation), crossed)
-        .expect("a line's crossed bounds");
-    ed.commit()
-        .expect("an arc, and a line's crossed bounds, commit");
+    ed.set_param_range(at(UnitParam::Azimuth), arc)
+        .expect("an arc on a circular param");
+    ed.set_param_range(at(UnitParam::Elevation), common::line(-90.0, 90.0))
+        .expect("a line");
+    ed.commit().expect("the arc and the line commit");
 }
 
 /// How many independent probes the declick graph has: wide and heavy enough

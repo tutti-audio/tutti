@@ -11,8 +11,9 @@ use crate::transport::control::{self as ipc, Announced, Announces, Attached, Con
 use crate::transport::shm::{AudioSlab, SlabLayout, SlabWriter};
 use crate::transport::{PendingLane, Rendezvous};
 use crate::{
-    Answered, ControlFrame, ControlReply, Lane, LaneOpened, LoadPlugin, OpenLane, ReqId, Request,
-    SetupSharedMemory, SharedMemoryReady, StageState, StagedState, StateStaged, Working,
+    Answered, ControlFrame, ControlReply, GetParameterList, GetPresetList, Lane, LaneOpened,
+    LoadPlugin, OpenLane, ReqId, Request, SetupSharedMemory, SharedMemoryReady, StageState,
+    StagedState, StateStaged, Working,
 };
 use std::process::Command;
 use std::time::Duration;
@@ -22,9 +23,9 @@ use tutti_plugin_ipc_ffi::{Blob, Reaped};
 use tutti_plugin_types::MAX_CHUNK;
 use tutti_plugin_types::StateUse;
 use tutti_plugin_types::Timeouts;
+use tutti_plugin_types::{Features, ParameterInfo, PluginDescriptor, PluginPreset, PluginWiring};
 use tutti_plugin_types::{Helper, Locator, PluginFormat, PluginId, PluginRef};
 use tutti_plugin_types::{IpcError, IpcResult, ServerError, StateError};
-use tutti_plugin_types::{PluginDescriptor, PluginWiring};
 use tutti_units::SampleRate;
 
 /// A plugin-server that has loaded its plugin and opened its audio lane, and
@@ -40,6 +41,11 @@ pub(crate) struct LaunchedServer {
     pub descriptor: PluginDescriptor,
     /// Engine-wiring data from instantiation (bus widths, latency, f64).
     pub loaded: PluginWiring,
+    /// The parameters the plugin declared at load.
+    pub parameters: Vec<ParameterInfo>,
+    /// The presets the plugin listed at load; empty for a format that lists
+    /// none ([`Features::PRESET_LIST`]).
+    pub presets: Vec<PluginPreset>,
     /// The sample format the blocks travel in.
     pub format: FloatWidth,
     /// The shared-memory slab the server mapped, as the writer of its inputs:
@@ -159,7 +165,7 @@ pub(super) fn launch_with(
 }
 
 /// `launch_with`, restoring the request's state into the plugin before it is
-/// activated: staged ahead of the load (`ControlRequest::StageState`),
+/// activated: staged ahead of the load (`AttachedRequest::StageState`),
 /// applied by the server between opening the plugin and activating it, so the
 /// activation, and the reply's buses and latency, are the state's.
 pub(super) fn launch_with_state(
@@ -198,12 +204,15 @@ pub(super) fn launch_with_state(
             Some(Ok(())) => Some(loaded_error.map_or(Ok(()), Err)),
             None => None,
         };
+        let (parameters, presets) = list_plugin(&mut launch, config, &loaded)?;
         let slab = setup_shm(&mut launch, config, &loaded, format)?;
         let audio = open_audio_lane(&mut launch, config)?;
         Ok((
             id,
             descriptor,
             loaded,
+            parameters,
+            presets,
             format,
             slab,
             audio,
@@ -213,19 +222,30 @@ pub(super) fn launch_with_state(
     })(&server);
 
     match result {
-        Ok((id, descriptor, loaded, format, slab, audio, control, state_restore)) => {
-            Ok(LaunchedServer {
-                server,
-                id,
-                descriptor: *descriptor,
-                loaded,
-                format,
-                slab,
-                audio,
-                control,
-                state_restore,
-            })
-        }
+        Ok((
+            id,
+            descriptor,
+            loaded,
+            parameters,
+            presets,
+            format,
+            slab,
+            audio,
+            control,
+            state_restore,
+        )) => Ok(LaunchedServer {
+            server,
+            id,
+            descriptor: *descriptor,
+            loaded,
+            parameters,
+            presets,
+            format,
+            slab,
+            audio,
+            control,
+            state_restore,
+        }),
         Err(e) => {
             // `server` drops here, killed and reaped. Best-effort and
             // deliberately un-propagated: the launch error is the one worth
@@ -554,6 +574,38 @@ fn load_plugin(
         }),
         Err(ControlReply::Error { error }) => Err(IpcError::Server(error)),
         Err(other) => Err(unexpected_message("PluginLoaded", &other)),
+    }
+}
+
+/// What the loaded plugin lists: its parameters, and its presets when its
+/// format lists them. Asked once, here, so the host holds both lists from the
+/// launch and nothing asks again but the refresh of a changed parameter list.
+fn list_plugin(
+    launch: &mut Launch<'_>,
+    config: &IpcConfig,
+    loaded: &PluginWiring,
+) -> IpcResult<(Vec<ParameterInfo>, Vec<PluginPreset>)> {
+    let window = config.timeouts.param;
+    let parameters = listed(launch, GetParameterList, window, "ParameterList")?.parameters;
+    let presets = if loaded.features.contains(Features::PRESET_LIST) {
+        listed(launch, GetPresetList, window, "PresetList")?.presets
+    } else {
+        Vec::new()
+    };
+    Ok((parameters, presets))
+}
+
+/// The server's answer to `msg`, within `window`.
+fn listed<M: Answered>(
+    launch: &mut Launch<'_>,
+    msg: M,
+    window: Duration,
+    expected: &'static str,
+) -> IpcResult<M::Reply> {
+    match launch.call(msg, window, window)? {
+        Ok(reply) => Ok(reply),
+        Err(ControlReply::Error { error }) => Err(IpcError::Server(error)),
+        Err(other) => Err(unexpected_message(expected, &other)),
     }
 }
 

@@ -132,7 +132,7 @@ impl<F: SamplerFloat> VoiceSource<F> {
     /// Run the source at the owner's rate and render mode (what `prepare`
     /// does to the source as a node of its own: the memory tier's conversion,
     /// the disk tier's step and its file read's permission). Allocation-free:
-    /// a rate, a ratio and a mode, so the pool's `AddVoice` drain can run it.
+    /// a rate, a ratio and a mode, so the pool's `Install` drain can run it.
     pub(crate) fn set_render(&mut self, sample_rate: SampleRate, mode: RenderMode) {
         match self {
             Self::Memory(s) => s.set_render_rate(sample_rate),
@@ -184,16 +184,13 @@ impl<F: SamplerFloat> VoiceSource<F> {
         }
     }
 
-    /// Update the timeline window: `None` frees a memory voice to run on its
-    /// own cursor, and leaves a streamed voice, which is always placed, where
-    /// it is.
+    /// Moves the voice's window of the timeline. A voice is placed or free for
+    /// its life, so only a placed voice's window is moved.
     #[inline]
-    pub(crate) fn apply_window(&mut self, window: Option<VoiceWindow>) {
-        match (self, window) {
-            (Self::Memory(s), Some(window)) => s.set_window(window),
-            (Self::Memory(s), None) => s.free_run(),
-            (Self::Disk(s), Some(window)) => s.set_window(window),
-            (Self::Disk(_), None) => {}
+    pub(crate) fn apply_window(&mut self, window: VoiceWindow) {
+        match self {
+            Self::Memory(s) => s.set_window(window),
+            Self::Disk(s) => s.set_window(window),
         }
     }
 }

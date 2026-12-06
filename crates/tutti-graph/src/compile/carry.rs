@@ -224,8 +224,8 @@ mod tests {
     use crate::compile::ids::{Table, id_at};
     use crate::testing::{Kind, prepare, shapes_of, spec_of};
     use crate::{
-        Edge, EdgeId, EventEdge, EventOutputPort, FeedbackFrom, GraphSpec, InputPort, MeterId,
-        MeterSpec, NodeKey, OutputPort, PortSink, PortSource, TapId, TapSpec, compile,
+        Edge, EdgeId, EventEdge, EventOutputPort, FeedbackFrom, GraphSpec, InputPort, LaneSources,
+        MeterId, MeterSpec, NodeKey, OutputPort, PortSource, TapId, TapSpec, compile,
     };
     use tutti_units::Samples;
 
@@ -374,14 +374,16 @@ mod tests {
         t.connect(at(3, 0), Edge::Direct(out(2)));
         t.connect(at(5, 0), Edge::Direct(out(3)));
         t.connect(at(5, 1), Edge::Direct(out(4)));
-        t.set_outputs(vec![out(5)]);
-        t.meters
-            .insert(MeterId::of(1), MeterSpec::raw(vec![out(5)]));
-        t.taps.insert(TapId::of(1), TapSpec::aligned(vec![out(4)]));
-        let lane = EdgeId {
-            sink: PortSink::Port(at(5, 1)),
-            from: Edge::Direct(out(4)),
-        };
+        t.set_outputs(vec![Some(out(5))]);
+        t.meters.insert(
+            MeterId::of(1),
+            MeterSpec::Ports(LaneSources::raw(vec![Some(out(5))])),
+        );
+        t.taps.insert(
+            TapId::of(1),
+            TapSpec::Ports(LaneSources::aligned(vec![Some(out(4))])),
+        );
+        let lane = EdgeId::into_port(at(5, 1), Edge::Direct(out(4)));
         spec.connect_edge_gain(lane, EventOutputPort::new(NodeKey(6), 0));
         let from = |node: u64| EventOutputPort::new(NodeKey(node), 0);
         let into = |node: u64| crate::EventInputPort::new(NodeKey(node), 0);

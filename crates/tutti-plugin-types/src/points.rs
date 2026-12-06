@@ -126,6 +126,12 @@ impl PointBuf {
         self.len = 0;
     }
 
+    /// Keeps the first `len` points and drops the rest; nothing if there are
+    /// no more than `len`.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.len = self.len.min(len);
+    }
+
     /// Appends `point`, and when the buffer is full applies **the policy for
     /// a full queue**: keep the latest value. `true` when `point` was
     /// appended; `false` when it was not (it replaced the latest point, or

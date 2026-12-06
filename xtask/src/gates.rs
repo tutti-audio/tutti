@@ -21,7 +21,10 @@ mod conformance;
 mod conformance_site;
 mod decode_boundary;
 mod errors;
+mod external_types;
 mod ffi;
+// Backs the local `find` recipe: not a gate.
+mod find;
 mod guards;
 mod hosting;
 mod junit;
@@ -38,6 +41,7 @@ mod prose;
 mod prose_names;
 mod public_api_counts;
 mod public_items;
+mod public_scan;
 mod range_types;
 mod ratchet;
 mod recipe_lists;
@@ -49,6 +53,7 @@ mod submodule_pins;
 mod test_paths;
 mod test_time;
 mod toml;
+mod tutti_spec;
 mod umbrella;
 // Backs the local `umbrella-api` recipe (it needs the docs nightly): not a gate.
 mod umbrella_api;
@@ -61,6 +66,7 @@ mod use_tree;
 mod value_traits;
 mod values;
 mod vst3_sdk;
+mod webmidi_spec;
 mod width;
 
 pub(crate) use public_api_counts::{
@@ -211,6 +217,9 @@ pub(crate) const GATES: &[GateDef] = &[
         report.findings.extend(loops.findings);
         report
     }),
+    gate("check-external-types", true, |r| {
+        external_types::check(&r.tree, external_types::MIN_FILES)
+    }),
     gate("check-building", true, |r| {
         building::check(&r.tree, building::ALLOW, building::MIN_SITES)
     }),
@@ -240,6 +249,7 @@ pub(crate) const GATES: &[GateDef] = &[
             sys.as_ref().map(|t| t as &dyn Tree).map_err(Clone::clone),
             &midi_spec_text,
             &sf2_spec_text,
+            &webmidi_spec_text,
             require,
         )
     }),
@@ -327,13 +337,35 @@ fn sf2_spec_text() -> Result<String, String> {
     spec_text(sf2_spec::ENV, sf2_spec::SOURCE)
 }
 
-/// The `.txt` whose name starts with `source` under the directory the
-/// variable `var` names, or else what `pdftotext -layout` makes of the `.pdf`.
-fn spec_text(var: &str, source: &str) -> Result<String, String> {
+/// The text of the Web MIDI API spec: the `.html` of it in the
+/// `TUTTI_WEBMIDI_SPEC` directory.
+fn webmidi_spec_text() -> Result<String, String> {
+    let (dir, all) = spec_dir(webmidi_spec::ENV)?;
+    let html = spec_text::pick(&all, webmidi_spec::SOURCE, ".html")?.ok_or_else(|| {
+        format!(
+            "no {}* .html under {} ({})",
+            webmidi_spec::SOURCE,
+            dir.display(),
+            webmidi_spec::ENV
+        )
+    })?;
+    let bytes = fs::read(dir.join(&html)).map_err(|e| format!("cannot read {html}: {e}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The directory the variable `var` names and the files under it.
+fn spec_dir(var: &str) -> Result<(PathBuf, Vec<String>), String> {
     let dir = std::env::var_os(var)
         .map(PathBuf::from)
         .ok_or_else(|| format!("{var} is not set"))?;
     let all = RealTree { root: dir.clone() }.files(".", &|_| false);
+    Ok((dir, all))
+}
+
+/// The `.txt` whose name starts with `source` under the directory the
+/// variable `var` names, or else what `pdftotext -layout` makes of the `.pdf`.
+fn spec_text(var: &str, source: &str) -> Result<String, String> {
+    let (dir, all) = spec_dir(var)?;
     let find = |ext: &str| spec_text::pick(&all, source, ext);
     if let Some(txt) = find(".txt")? {
         let bytes = fs::read(dir.join(&txt)).map_err(|e| format!("cannot read {txt}: {e}"))?;
@@ -353,9 +385,14 @@ fn spec_text(var: &str, source: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The JUnit document for a libtest-style run's output (`test-wasm --junit`).
+pub(crate) fn libtest_junit(output: &str, classname: &str, succeeded: bool) -> String {
+    junit::from_libtest(output, classname, succeeded)
+}
+
 /// `conformance --results <dir> --out <dir>`: the dashboard at `<out>/index.html`,
 /// the landing page beside it at `<out>/../index.html` and the badges at `<out>/../badges/<area>-<os>.json`, from the JUnit files
-/// `<dir>/<os>.xml` (an OS with no file has run nothing).
+/// `<dir>/<os>.xml` and `<dir>/<os>-<suite>.xml` (an OS with no file has run nothing).
 pub(crate) fn conformance_site(root: &Path, results: &Path, out: &Path) -> Result<(), String> {
     let mut texts = Vec::new();
     let entries = fs::read_dir(results).map_err(|e| {
@@ -370,7 +407,7 @@ pub(crate) fn conformance_site(root: &Path, results: &Path, out: &Path) -> Resul
         if path.extension().is_some_and(|x| x == "xml")
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
         {
-            let os = conformance_site::Os::from_name(stem)
+            let os = conformance_site::Os::from_name(stem.split('-').next().unwrap_or(stem))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let xml =
                 fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -423,8 +460,10 @@ pub(crate) fn conformance_inventory(root: &Path, format: &str) -> Result<(), Str
         "midi" => midi_inventory(root),
         "sf2" => sf2_inventory(root),
         "vst3" => vst3_inventory(root),
+        "webmidi" => webmidi_inventory(root),
+        "tutti" => tutti_inventory(root),
         _ => Err(format!(
-            "no inventory extractor for `{format}` (`clap`, `vst3`, `midi` or `sf2`)"
+            "no inventory extractor for `{format}` (`clap`, `vst3`, `midi`, `sf2`, `webmidi` or `tutti`)"
         )),
     }
 }
@@ -450,65 +489,103 @@ fn vst3_inventory(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn webmidi_inventory(root: &Path) -> Result<(), String> {
+    let repo = RealTree {
+        root: root.to_path_buf(),
+    };
+    let items = webmidi_spec::extract(&webmidi_spec_text()?)?;
+    let path = "testing/conformance/webmidi.txt";
+    let regen = conformance::Regen::webmidi(repo.read(path).as_deref(), &items)?;
+    let texts = items.iter().map(|i| (i.id.as_str(), i.text.as_str()));
+    regen.write(root, path, texts, items.len())
+}
+
+fn tutti_inventory(root: &Path) -> Result<(), String> {
+    let repo = RealTree {
+        root: root.to_path_buf(),
+    };
+    let failures: Vec<String> = tutti_spec::extract(&repo)?
+        .iter()
+        .filter_map(|source| {
+            let path = format!("testing/conformance/{}", source.file);
+            let regen = conformance::Regen::tutti(repo.read(&path).as_deref(), source);
+            let texts = source
+                .items
+                .iter()
+                .map(|i| (i.id.as_str(), i.text.as_str()));
+            regen
+                .and_then(|r| r.write(root, &path, texts, source.items.len()))
+                .err()
+        })
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
 fn sf2_inventory(root: &Path) -> Result<(), String> {
     let repo = RealTree {
         root: root.to_path_buf(),
     };
     let spec = sf2_spec::extract(&sf2_spec_text()?)?;
     let path = "testing/conformance/sf2.txt";
-    let regen = conformance::regenerate_sf2(&repo.read(path).unwrap_or_default(), &spec.items)?;
+    let regen = conformance::Regen::sf2(&repo.read(path).unwrap_or_default(), &spec.items)?;
     let texts = spec.items.iter().map(|i| (i.id.as_str(), i.text.as_str()));
-    write_regenerated(root, path, regen, texts, spec.items.len())
+    regen.write(root, path, texts, spec.items.len())
 }
 
-/// Write a regenerated inventory and say what it did. A row whose sentence
-/// changed under hand columns, and an old row with hand columns that no
-/// sentence claims, are printed with their old words and fail the recipe: the
-/// file is written either way, and the gate refuses it until they are dealt with.
-fn write_regenerated<'a>(
-    root: &Path,
-    path: &str,
-    regen: conformance::Regen,
-    texts: impl Iterator<Item = (&'a str, &'a str)>,
-    rows: usize,
-) -> Result<(), String> {
-    let file = root.join(path);
-    fs::create_dir_all(file.parent().expect("a file path has a parent"))
-        .and_then(|()| fs::write(&file, &regen.text))
-        .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
-    println!("wrote {path}: {rows} rows");
-    let text_of: std::collections::BTreeMap<&str, &str> = texts.collect();
-    for id in &regen.added {
-        println!(
-            "added {id} (side todo, no paraphrase): {}",
-            text_of[id.as_str()]
-        );
-    }
-    for id in &regen.removed {
-        println!("removed {id}: its row is gone from the file; check its tests' tags");
-    }
-    for (id, old) in &regen.changed {
-        println!(
-            "CHANGED {id}: requirement text changed under hand columns; they are blanked (side changed). New sentence: {}\n  was: side {} | {}",
-            text_of[id.as_str()],
-            old.side,
-            old.paraphrase
-        );
-    }
-    for old in &regen.orphans {
-        println!(
-            "ORPHAN {}: hand columns no sentence claims any more (side {} | {})",
-            old.id, old.side, old.paraphrase
-        );
-    }
-    if regen.changed.is_empty() && regen.orphans.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "{path}: {} rows changed under hand columns, {} orphaned; reread them and rewrite their hand columns",
-            regen.changed.len(),
-            regen.orphans.len()
-        ))
+impl conformance::Regen {
+    /// Write a regenerated inventory and say what it did. A row whose sentence
+    /// changed under hand columns, and an old row with hand columns that no
+    /// sentence claims, are printed with their old words and fail the recipe: the
+    /// file is written either way, and the gate refuses it until they are dealt with.
+    fn write<'a>(
+        self,
+        root: &Path,
+        path: &str,
+        texts: impl Iterator<Item = (&'a str, &'a str)>,
+        rows: usize,
+    ) -> Result<(), String> {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().expect("a file path has a parent"))
+            .and_then(|()| fs::write(&file, &self.text))
+            .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        println!("wrote {path}: {rows} rows");
+        let text_of: std::collections::BTreeMap<&str, &str> = texts.collect();
+        for id in &self.added {
+            println!(
+                "added {id} (side todo, no paraphrase): {}",
+                text_of[id.as_str()]
+            );
+        }
+        for id in &self.removed {
+            println!("removed {id}: its row is gone from the file; check its tests' tags");
+        }
+        for (id, old) in &self.changed {
+            println!(
+                "CHANGED {id}: requirement text changed under hand columns; they are blanked (side changed). New sentence: {}\n  was: side {} | {}",
+                text_of[id.as_str()],
+                old.side,
+                old.paraphrase
+            );
+        }
+        for old in &self.orphans {
+            println!(
+                "ORPHAN {}: hand columns no sentence claims any more (side {} | {})",
+                old.id, old.side, old.paraphrase
+            );
+        }
+        if self.changed.is_empty() && self.orphans.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{path}: {} rows changed under hand columns, {} orphaned; reread them and rewrite their hand columns",
+                self.changed.len(),
+                self.orphans.len()
+            ))
+        }
     }
 }
 
@@ -530,9 +607,9 @@ fn midi_inventory(root: &Path) -> Result<(), String> {
 fn midi_doc_inventory(root: &Path, repo: &RealTree, doc: &midi_spec::Doc) -> Result<(), String> {
     let items = midi_spec::extract(doc, &midi_spec_text(doc)?)?;
     let path = format!("testing/conformance/{}", doc.file);
-    let regen = conformance::regenerate_midi(doc, repo.read(&path).as_deref(), &items)?;
+    let regen = conformance::Regen::midi(doc, repo.read(&path).as_deref(), &items)?;
     let texts = items.iter().map(|i| (i.id.as_str(), i.text.as_str()));
-    write_regenerated(root, &path, regen, texts, items.len())
+    regen.write(root, &path, texts, items.len())
 }
 
 /// Write `xtask/building-baseline.txt` with its stale rows deleted.
@@ -612,6 +689,16 @@ pub(crate) fn affected(root: &Path, base: &str) -> Result<String, String> {
         &RealTree {
             root: root.to_path_buf(),
         },
+    )
+}
+
+/// `find <words..>`: the workspace's items about a concept (`gates/find.rs`).
+pub(crate) fn find(root: &Path, args: &[String]) -> Result<String, String> {
+    find::run(
+        &RealTree {
+            root: root.to_path_buf(),
+        },
+        args,
     )
 }
 
@@ -805,6 +892,11 @@ mod tests {
                 test_time::BASELINE,
             ),
             ("check-buffers", |t| buffers::check(t, 0), buffers::LIST),
+            (
+                "check-external-types",
+                |t| external_types::check(t, 0),
+                external_types::LIST,
+            ),
             (
                 "check-buffers",
                 |t| buffers_loops::check(t, 0),

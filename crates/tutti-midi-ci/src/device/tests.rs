@@ -5,16 +5,17 @@ use super::super::{
     SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, SimultaneousRequests,
 };
 use super::super::{
-    DetailsData, InquiryTarget, ProfileFormat, ProfileId, ProfileLists, ProfileSpecific,
-    ProfileTarget, SpecificData,
+    InquiryTarget, ProfileFormat, ProfileId, ProfileLists, ProfileSpecific, ProfileTarget,
+    SevenBitData,
 };
-use super::super::{Nak, ProfileState};
+use super::super::{ProfileState, StatusMessage};
 use super::super::{Unread, UnreadReason};
 use super::*;
 use crate::{PeStatus, ReplyVersion2};
 use tutti_ump::ManufacturerId;
 use tutti_ump::SoftwareRevision;
 use tutti_ump::U7;
+use tutti_ump::{U14, U28};
 
 fn identity() -> DeviceIdentity {
     DeviceIdentity {
@@ -295,7 +296,7 @@ fn a_message_to_us_we_do_not_support_is_nakked_with_0x01_naming_it() {
     };
     assert_eq!(header.source, Muid::of(OURS));
     assert_eq!(*to, Muid::of(PEER));
-    assert_eq!(nak.nak_sub_id2, U7::of(0x3E));
+    assert_eq!(nak.original_sub_id2, U7::of(0x3E));
     assert_eq!(nak.status, NakStatus::MessageNotSupported);
 }
 
@@ -433,7 +434,7 @@ fn a_nak_of_the_endpoint_inquiry_leaves_the_id_unknown() {
     let nak = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::of(PEER)),
         to: Muid::of(OURS),
-        nak: Nak::new(U7::of(SUB_ID2_ENDPOINT_INQUIRY), NakStatus::Nak),
+        nak: StatusMessage::new(U7::of(SUB_ID2_ENDPOINT_INQUIRY), NakStatus::Nak),
     });
     assert!(device.on_message(&nak, now).is_empty(), "never answered");
     // The inquiry is over: a reply after the NAK is not the answer to one.
@@ -475,7 +476,7 @@ fn an_endpoint_inquiry_to_us_is_nakked_for_we_have_no_id_to_give() {
         panic!("a NAK, got {actions:?}");
     };
     assert_eq!(*to, Muid::of(PEER));
-    assert_eq!(nak.nak_sub_id2, U7::of(0x72));
+    assert_eq!(nak.original_sub_id2, U7::of(0x72));
     assert_eq!(nak.status, NakStatus::Nak);
     assert!(device.on_message(&inquiry(OTHER), now).is_empty());
 }
@@ -626,7 +627,7 @@ fn a_set_on_set_off_or_details_inquiry_to_us_is_nakked_0x04_with_the_profile_id(
         };
         assert_eq!(header.device_id, channel, "{sub:#x}");
         assert_eq!(*to, Muid::of(PEER));
-        assert_eq!(nak.nak_sub_id2, U7::of(sub));
+        assert_eq!(nak.original_sub_id2, U7::of(sub));
         assert_eq!(nak.status, NakStatus::ProfileNotSupported);
         assert_eq!(nak.details.map(U7::get), [0x7E, 1, 2, 3, 4]);
     }
@@ -674,7 +675,7 @@ fn what_an_initiator_reads_is_not_answered_by_the_management_core() {
                 to,
                 profile: piano(),
                 target: InquiryTarget::NUMBER_OF_CHANNELS,
-                data: DetailsData::default(),
+                data: SevenBitData::<U14>::default(),
             }
         }),
         Decoded::Message(CiMessage::ProfileSpecificData(
@@ -682,7 +683,7 @@ fn what_an_initiator_reads_is_not_answered_by_the_management_core() {
                 CiHeader::new(Muid::of(PEER)),
                 Destination::Muid(Muid::of(OURS)),
                 piano(),
-                SpecificData::default(),
+                SevenBitData::<U28>::default(),
             )
             .unwrap(),
         )),
@@ -806,7 +807,7 @@ fn a_device_not_declaring_process_inquiry_nakks_both_inquiries_0x01() {
             panic!("one NAK, got {actions:?}");
         };
         assert_eq!(*to, Muid::of(PEER));
-        assert_eq!(nak.nak_sub_id2, U7::of(original));
+        assert_eq!(nak.original_sub_id2, U7::of(original));
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
 }
@@ -866,7 +867,7 @@ fn a_property_exchange_inquiry_is_nakked_and_the_rest_is_left_to_the_initiator()
             panic!("one NAK, got {actions:?}");
         };
         assert_eq!(*to, Muid::of(PEER));
-        assert_eq!(nak.nak_sub_id2.get(), sub_id2);
+        assert_eq!(nak.original_sub_id2.get(), sub_id2);
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
     for kind in [
@@ -922,7 +923,7 @@ fn an_inquiry_a_responder_did_not_accept_is_refused_with_a_nak() {
             panic!("{kind:?} is NAKed");
         };
         assert_eq!(to, Muid::of(PEER));
-        assert_eq!(nak.nak_sub_id2.get(), sub_id2);
+        assert_eq!(nak.original_sub_id2.get(), sub_id2);
         assert_eq!(nak.status, NakStatus::MessageNotSupported);
     }
     assert!(

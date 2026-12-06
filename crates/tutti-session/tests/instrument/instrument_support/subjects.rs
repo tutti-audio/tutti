@@ -1,10 +1,10 @@
 //! The three instruments, as subjects.
 
-use crate::loading::{LoadPlugin, Perform, Spec};
+use crate::loading::{OpenPlugin, Perform, Spec};
 use tutti_music::Adsr;
-use tutti_polysynth::{FilterType, OscillatorType, PolySynth, SynthConfig};
+use tutti_polysynth::{FilterType, OscillatorType, SynthConfig};
 use tutti_sf2::SoundFont;
-use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
+use tutti_soundfont::SoundFontConfig;
 use tutti_units::{Amplitude, Seconds};
 
 use super::cases::{Chunks, Gap, Subject};
@@ -22,23 +22,17 @@ impl Subject for Poly {
     const CUT: usize = 1;
 
     fn rig() -> Rig {
-        let synth = PolySynth::new(
-            SynthConfig::new()
-                .polyphony(std::num::NonZeroUsize::new(8).unwrap())
-                .oscillator(OscillatorType::Saw)
-                .filter(FilterType::None)
-                .envelope(Adsr {
-                    attack: Seconds::new(0.001),
-                    decay: Seconds::new(0.0),
-                    sustain: Amplitude::new(1.0),
-                    release: Seconds::new(0.05),
-                }),
-        );
-        let mut session = offline_session();
-        let handle = session
-            .add_instrument(synth)
-            .expect("a synth is an instrument");
-        Rig::played(session, handle)
+        let synth = SynthConfig::new()
+            .polyphony(std::num::NonZeroUsize::new(8).unwrap())
+            .oscillator(OscillatorType::Saw)
+            .filter(FilterType::None)
+            .envelope(Adsr {
+                attack: Seconds::new(0.001),
+                decay: Seconds::new(0.0),
+                sustain: Amplitude::new(1.0),
+                release: Seconds::new(0.05),
+            });
+        Rig::declared(offline_session(), synth)
     }
 }
 
@@ -60,12 +54,8 @@ impl Subject for Soundfont {
         let path = tutti_fixtures::asset("soundfonts/TimGM6mb.sf2");
         let font =
             std::sync::Arc::new(SoundFont::open(path.as_path()).expect("the test font parses"));
-        let unit = SoundFontUnit::try_from(SoundFontConfig::new(font)).expect("builds");
-        let mut session = offline_session();
-        let handle = session
-            .add_instrument(unit)
-            .expect("a SoundFont unit is an instrument");
-        Rig::played(session, handle)
+        let config = SoundFontConfig::new(font).expect("a font with a playable preset");
+        Rig::declared(offline_session(), config)
     }
 }
 
@@ -76,26 +66,23 @@ impl Subject for Soundfont {
 pub(crate) struct Plugin;
 
 impl Plugin {
-    /// A session and the plugin it loaded, in the graph.
-    pub(crate) fn load(
+    /// The plugin at `path` opened in `session`, restored from `state` when
+    /// given, in no node: a patch declares it.
+    fn load(
+        session: &tutti_session::Session,
         path: std::path::PathBuf,
         state: Option<Vec<u8>>,
-    ) -> (
-        tutti_session::Session,
-        tutti_session::Key<tutti_session::AnyPlugin>,
-    ) {
+    ) -> tutti_session::LoadedPlugin {
         tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let mut session = offline_session();
         let plugin = tutti_plugin_types::PluginRef::file(path);
         let request = match state {
             Some(bytes) => Spec::new(plugin.clone())
                 .restoring(tutti_session::PeerState::of_plugin(plugin, bytes)),
             None => Spec::new(plugin),
         };
-        let node = session
-            .load_plugin_blocking(tutti_fixtures::main_thread(), request)
-            .expect("the plugin loads");
-        (session, node)
+        session
+            .open_plugin(tutti_fixtures::main_thread(), request)
+            .expect("the plugin opens")
     }
 
     /// The state that puts the shared plugin in `Notes` mode: its mode
@@ -106,25 +93,33 @@ impl Plugin {
         core.save()
     }
 
-    /// The shared plugin, state in `Notes` mode.
-    pub(crate) fn notes() -> (
-        tutti_session::Session,
-        tutti_session::Key<tutti_session::AnyPlugin>,
-    ) {
+    /// The shared plugin, state in `Notes` mode, opened in `session`.
+    pub(crate) fn notes_in(session: &tutti_session::Session) -> tutti_session::LoadedPlugin {
         let real = tutti_fixtures::cdylib("tutti_shared_plugin", "tutti-shared-plugin");
         Self::load(
+            session,
             tutti_fixtures::publish_with_extension(&real, "clap"),
             Some(Self::notes_state()),
         )
     }
 
+    /// A session and the shared plugin in `Notes` mode, opened in it.
+    pub(crate) fn notes() -> (tutti_session::Session, tutti_session::LoadedPlugin) {
+        let session = offline_session();
+        let loaded = Self::notes_in(&session);
+        (session, loaded)
+    }
+
     /// The reference probe, which declares itself an effect.
-    pub(crate) fn effect() -> (
-        tutti_session::Session,
-        tutti_session::Key<tutti_session::AnyPlugin>,
-    ) {
+    pub(crate) fn effect() -> (tutti_session::Session, tutti_session::LoadedPlugin) {
+        let session = offline_session();
         let real = tutti_fixtures::cdylib("tutti_clap_test_plugin", "tutti-clap-test-plugin");
-        Self::load(tutti_fixtures::publish_with_extension(&real, "clap"), None)
+        let loaded = Self::load(
+            &session,
+            tutti_fixtures::publish_with_extension(&real, "clap"),
+            None,
+        );
+        (session, loaded)
     }
 }
 
@@ -138,11 +133,12 @@ impl Subject for Plugin {
 
     /// The plugin's own record of what the host sent it, read from its state.
     fn transcript(rig: &Rig) -> Option<tutti_shared_plugin::transcript::Transcript> {
+        rig.plugin?;
         let state = rig
             .session
-            .save_state(&rig.plugin?, tutti_plugin_types::StateUse::Project)
+            .save_state(&rig.key, tutti_plugin_types::StateUse::Project)
             .expect("the plugin is hosted")
-            .perform(tutti_fixtures::main_thread())
+            .perform()
             .expect("the plugin saves its state");
         // Not `complete()`: its overflow flag is also set by more blocks than the
         // log keeps, and a case this long renders more. The events are few.
@@ -167,12 +163,7 @@ impl Subject for Plugin {
     }
 
     fn rig() -> Rig {
-        let (mut session, node) = Self::notes();
-        let handle = session
-            .instrument(node)
-            .expect("the plugin declares itself an instrument");
-        let mut rig = Rig::wired(session, handle);
-        rig.plugin = Some(node);
-        rig
+        let (session, loaded) = Self::notes();
+        Rig::plugin(session, loaded, tutti_units::Amplitude::UNITY)
     }
 }

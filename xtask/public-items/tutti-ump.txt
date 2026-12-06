@@ -55,6 +55,7 @@ const cc_number::CCNumber::SOSTENUTO
 const cc_number::CCNumber::SUSTAIN
 const cc_number::CCNumber::VELOCITY_PREFIX
 const cc_number::CCNumber::VOLUME
+const channel_state::ChannelState::RESET_ALL_CONTROLLERS
 const control_value::ControlValue::CENTER
 const control_value::ControlValue::MAX
 const control_value::ControlValue::MIN
@@ -119,6 +120,7 @@ enum channel_state::ChannelEffect
 enum channel_state::ChannelMode
 enum channel_state::ChannelState
 enum channel_state::ParameterKind
+enum channel_state::StateValue
 enum flex_text::FlexTextStep
 enum flex_write::EntryError
 enum flex_write::FlexTextError
@@ -145,6 +147,7 @@ enum message::Message
 enum message::Midi1Port
 enum message::PerNoteManagement
 enum message::Protocol
+enum message::RegisteredPerNoteController
 enum message::Stream
 enum message::SysexStatus
 enum message::System
@@ -202,6 +205,7 @@ fn cc_number::CCNumber::lsb
 fn channel_state::ChannelEffect::ends_notes
 fn channel_state::ChannelEffect::of_midi1
 fn channel_state::ChannelEffect::of_midi2
+fn channel_state::ChannelState::reset_value
 fn control_value::ControlValue::from_normalized
 fn control_value::ControlValue::from_registered
 fn control_value::ControlValue::get
@@ -309,6 +313,7 @@ fn message::PerNoteManagement::detaches
 fn message::PerNoteManagement::from_flags
 fn message::PerNoteManagement::resets
 fn message::PerNoteManagement::voice
+fn message::RegisteredPerNoteController::number
 fn message::SoftwareRevision::get
 fn message::Sysex7Packet::bytes
 fn message::Sysex7Packet::data
@@ -318,6 +323,7 @@ fn message::Sysex7Packet::status
 fn message::Sysex8Packet::bytes
 fn message::Sysex8Packet::status
 fn message::Sysex8Packet::stream_id
+fn message::UiHint::masked
 fn message::UmpVersion::new
 fn message::Voice1::control_change
 fn message::Voice1::note_off

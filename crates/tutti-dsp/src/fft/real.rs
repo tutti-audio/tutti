@@ -26,23 +26,11 @@
 //! immutable and cheap to clone (the plans are shared); the scratch is the
 //! caller's, one per thread that transforms. A transform allocates nothing.
 
+use rustfft::num_complex::Complex;
 use rustfft::{Fft as InnerFft, FftDirection, FftNum, FftPlannerScalar};
 use std::f64::consts::PI;
 use std::sync::Arc;
 use tutti_buffers::{Float, Mono, MonoMut};
-
-/// num-complex 0.4's complex number, re-exported from rustfft beside
-/// [`Complex32`]: a spectrum bin over the float the transform runs in.
-/// [`Complex`] and [`Complex32`] follow rustfft's semver: a rustfft bump that
-/// changes num-complex changes both.
-pub use rustfft::num_complex::Complex;
-
-/// num-complex 0.4's `Complex<f32>`, re-exported from rustfft beside [`Complex`].
-pub use rustfft::num_complex::Complex32;
-
-/// num-complex 0.4's complex number over `f64`, re-exported from rustfft beside
-/// [`Complex32`]: the type the control-side frequency responses are computed in.
-pub use rustfft::num_complex::Complex64;
 
 /// The float formats tutti-dsp's FFT code runs in: the [`Float`] formats rustfft
 /// transforms, which are exactly `f32` and `f64`.
@@ -311,18 +299,17 @@ impl<F: FftFloat> RealFft<F> {
     }
 }
 
-/// The even-size forward transform after its inner FFT: `bins[..size / 2]`
-/// holds that FFT's output, and becomes the `size / 2 + 1` bins.
-pub(crate) fn forward_post_pass<F: FftFloat>(twiddles: &[Complex<F>], bins: &mut [Complex<F>]) {
-    let half = bins.len() - 1;
-    // DC and Nyquist are the sum and difference of the first point's parts.
-    let first = bins[0];
-    bins[0] = Complex::new(first.re + first.im, F::ZERO);
-    bins[half] = Complex::new(first.re - first.im, F::ZERO);
-
-    // The rest, two mirrored bins at a time. The mirror bin's twiddle is
-    // this one's with the real part negated, which halves the multiplies.
-    let one_half = F::lit(0.5);
+/// Each mirrored pair of bins `(low, high)` of the even-size transform, replaced by
+/// `combine(sum, diff, twiddled_real, twiddled_im)` with `sum = low + high`, `diff = low -
+/// high` and the twiddled parts `(sum * w.re).im + (diff * w.im).re` and `(sum * w.im).im -
+/// (diff * w.re).re` for the pair's twiddle `w`. The mirror bin's twiddle is `w` with the real
+/// part negated, which halves the multiplies. The first bin and an odd count's centre bin are
+/// not paired.
+fn mirrored_pairs<F: FftFloat>(
+    twiddles: &[Complex<F>],
+    bins: &mut [Complex<F>],
+    mut combine: impl FnMut(Complex<F>, Complex<F>, F, F) -> (Complex<F>, Complex<F>),
+) {
     let bins_len = bins.len();
     let (left, right) = bins.split_at_mut(bins_len / 2);
     let right_len = right.len();
@@ -337,15 +324,35 @@ pub(crate) fn forward_post_pass<F: FftFloat>(twiddles: &[Complex<F>], bins: &mut
         let twiddled_im_sum = sum * twiddle.im;
         let twiddled_re_diff = diff * twiddle.re;
         let twiddled_im_diff = diff * twiddle.im;
-        let half_sum_re = one_half * sum.re;
-        let half_diff_im = one_half * diff.im;
 
         let twiddled_real = twiddled_re_sum.im + twiddled_im_diff.re;
         let twiddled_im = twiddled_im_sum.im - twiddled_re_diff.re;
 
-        *low = Complex::new(half_sum_re + twiddled_real, half_diff_im + twiddled_im);
-        *high = Complex::new(half_sum_re - twiddled_real, twiddled_im - half_diff_im);
+        (*low, *high) = combine(sum, diff, twiddled_real, twiddled_im);
     }
+}
+
+/// The even-size forward transform after its inner FFT: `bins[..size / 2]`
+/// holds that FFT's output, and becomes the `size / 2 + 1` bins.
+pub(crate) fn forward_post_pass<F: FftFloat>(twiddles: &[Complex<F>], bins: &mut [Complex<F>]) {
+    let half = bins.len() - 1;
+    // DC and Nyquist are the sum and difference of the first point's parts.
+    let first = bins[0];
+    bins[0] = Complex::new(first.re + first.im, F::ZERO);
+    bins[half] = Complex::new(first.re - first.im, F::ZERO);
+
+    // The rest, two mirrored bins at a time. The mirror bin's twiddle is
+    // this one's with the real part negated, which halves the multiplies.
+    let one_half = F::lit(0.5);
+    let bins_len = bins.len();
+    mirrored_pairs(twiddles, bins, |sum, diff, twiddled_real, twiddled_im| {
+        let half_sum_re = one_half * sum.re;
+        let half_diff_im = one_half * diff.im;
+        (
+            Complex::new(half_sum_re + twiddled_real, half_diff_im + twiddled_im),
+            Complex::new(half_sum_re - twiddled_real, twiddled_im - half_diff_im),
+        )
+    });
 
     // An odd bin count leaves the centre bin unpaired.
     if bins_len % 2 == 1 {
@@ -368,26 +375,12 @@ pub(crate) fn inverse_pre_pass<F: FftFloat>(twiddles: &[Complex<F>], bins: &mut 
     bins[0] = Complex::new(sum.re - sum.im, diff.re - diff.im);
 
     let bins_len = bins.len();
-    let (left, right) = bins.split_at_mut(bins_len / 2);
-    let right_len = right.len();
-    let pairs = twiddles
-        .iter()
-        .zip(left[1..].iter_mut())
-        .zip(right[..right_len - 1].iter_mut().rev());
-    for ((twiddle, low), high) in pairs {
-        let sum = *low + *high;
-        let diff = *low - *high;
-        let twiddled_re_sum = sum * twiddle.re;
-        let twiddled_im_sum = sum * twiddle.im;
-        let twiddled_re_diff = diff * twiddle.re;
-        let twiddled_im_diff = diff * twiddle.im;
-
-        let twiddled_real = twiddled_re_sum.im + twiddled_im_diff.re;
-        let twiddled_im = twiddled_im_sum.im - twiddled_re_diff.re;
-
-        *low = Complex::new(sum.re - twiddled_real, diff.im - twiddled_im);
-        *high = Complex::new(sum.re + twiddled_real, -twiddled_im - diff.im);
-    }
+    mirrored_pairs(twiddles, bins, |sum, diff, twiddled_real, twiddled_im| {
+        (
+            Complex::new(sum.re - twiddled_real, diff.im - twiddled_im),
+            Complex::new(sum.re + twiddled_real, -twiddled_im - diff.im),
+        )
+    });
 
     // An odd bin count leaves the centre bin unpaired.
     if bins_len % 2 == 1 {

@@ -4,12 +4,13 @@ use tutti_ump::{ControlValue, U7};
 
 use super::super::limits::ResourceId;
 use super::super::tree::{PeJson, PeObject};
-use super::channels::{channel, list_type};
+use super::channels::channel;
 use super::fields::{
     CtrlKind, CtrlValueKind, Fields, InvalidValue, ParamPath, PeChannel, PeDataError, PeDataFault,
     PeExtensions, PeText, Place, Priority, SignificantBits, StepCount, TypeHint, boolean, integer,
     ints, narrowed, required_text, text, u32_json, unsigned32,
 };
+use super::list::{EntryList, ListEntry};
 
 /// Which controller message an entry describes: the kind and the index it needs
 /// (M2-117 Table 5, `ctrlType` and `ctrlIndex`).
@@ -495,12 +496,18 @@ fn check_unique<'a>(
     Ok(())
 }
 
-list_type! {
-    /// The Property Data of AllCtrlList (M2-117 §2).
-    PeAllCtrlList of PeAllCtrlEntry
+impl PeAllCtrlEntry {
+    fn check_unique(entries: &[Self]) -> Result<(), ListedTwice> {
+        check_unique(
+            entries
+                .iter()
+                .map(|e| (e.ctrl.controller, Some(e.channel), &e.ctrl)),
+        )
+    }
 }
 
-impl TryFrom<Vec<PeAllCtrlEntry>> for PeAllCtrlList {
+/// The Property Data of AllCtrlList (M2-117 §2).
+impl TryFrom<Vec<PeAllCtrlEntry>> for EntryList<PeAllCtrlEntry> {
     type Error = ListedTwice;
 
     /// The list of `entries`.
@@ -510,114 +517,91 @@ impl TryFrom<Vec<PeAllCtrlEntry>> for PeAllCtrlList {
     /// [`ListedTwice`] for a controller listed twice, other than once for what it
     /// sends and once for what it recognizes.
     fn try_from(entries: Vec<PeAllCtrlEntry>) -> Result<Self, ListedTwice> {
-        check_unique(
-            entries
-                .iter()
-                .map(|e| (e.ctrl.controller, Some(e.channel), &e.ctrl)),
-        )?;
-        Ok(Self(entries))
+        PeAllCtrlEntry::check_unique(&entries)?;
+        Ok(Self::new(entries))
     }
 }
 
-impl PeAllCtrlList {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(
-            self.0
-                .iter()
-                .map(|e| {
-                    let mut o = PeObject::new();
-                    o.insert("channel", i64::from(e.channel.get()).into());
-                    e.ctrl.write(&mut o);
-                    PeJson::Object(o)
-                })
-                .collect(),
-        )
+impl ListEntry for PeAllCtrlEntry {
+    fn to_json(&self) -> PeJson {
+        let mut o = PeObject::new();
+        o.insert("channel", i64::from(self.channel.get()).into());
+        self.ctrl.write(&mut o);
+        PeJson::Object(o)
     }
 
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        let entries = items
-            .iter()
-            .map(|json| {
-                let mut f = Fields::new(json, "AllCtrlList entry")?;
-                let ch = channel(&mut f, "channel")?
-                    .ok_or_else(|| f.fail("channel", PeDataFault::Missing))?;
-                let mut ctrl = PeCtrl::read(&mut f)?;
-                ctrl.extensions = f.finish()?;
-                Ok(PeAllCtrlEntry { channel: ch, ctrl })
-            })
-            .collect::<Result<Vec<_>, PeDataError>>()?;
-        Self::try_from(entries)
+    fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
+        let mut f = Fields::new(json, "AllCtrlList entry")?;
+        let channel =
+            channel(&mut f, "channel")?.ok_or_else(|| f.fail("channel", PeDataFault::Missing))?;
+        let mut ctrl = PeCtrl::read(&mut f)?;
+        ctrl.extensions = f.finish()?;
+        Ok(Self { channel, ctrl })
+    }
+
+    fn check_list(entries: &[Self]) -> Result<(), PeDataError> {
+        Self::check_unique(entries)
             .map_err(|e| PeDataError::new("AllCtrlList", PeDataFault::NotValid(e.into())))
     }
 }
 
-list_type! {
-    /// The Property Data of ChCtrlList (M2-117 §3).
-    PeChCtrlList of PeChCtrlEntry
+impl PeChCtrlEntry {
+    fn check_unique(entries: &[Self]) -> Result<(), ListedTwice> {
+        check_unique(entries.iter().map(|e| (e.ctrl.controller, None, &e.ctrl)))
+    }
 }
 
-impl TryFrom<Vec<PeChCtrlEntry>> for PeChCtrlList {
+/// The Property Data of ChCtrlList (M2-117 §3).
+impl TryFrom<Vec<PeChCtrlEntry>> for EntryList<PeChCtrlEntry> {
     type Error = ListedTwice;
 
     /// The list of `entries`.
     ///
     /// # Errors
     ///
-    /// [`ListedTwice`] as for [`PeAllCtrlList`]'s `TryFrom`.
+    /// [`ListedTwice`] as for [`EntryList<PeAllCtrlEntry>`](EntryList)'s `TryFrom`.
     fn try_from(entries: Vec<PeChCtrlEntry>) -> Result<Self, ListedTwice> {
-        check_unique(entries.iter().map(|e| (e.ctrl.controller, None, &e.ctrl)))?;
-        Ok(Self(entries))
+        PeChCtrlEntry::check_unique(&entries)?;
+        Ok(Self::new(entries))
     }
 }
 
-impl PeChCtrlList {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(
-            self.0
-                .iter()
-                .map(|e| {
-                    let mut o = PeObject::new();
-                    e.ctrl.write(&mut o);
-                    if e.default_cc_map {
-                        o.insert("defaultCCMap", true.into());
-                    }
-                    PeJson::Object(o)
-                })
-                .collect(),
-        )
+impl ListEntry for PeChCtrlEntry {
+    fn to_json(&self) -> PeJson {
+        let mut o = PeObject::new();
+        self.ctrl.write(&mut o);
+        if self.default_cc_map {
+            o.insert("defaultCCMap", true.into());
+        }
+        PeJson::Object(o)
     }
 
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        let entries = items
-            .iter()
-            .map(|json| {
-                let mut f = Fields::new(json, "ChCtrlList entry")?;
-                let mut ctrl = PeCtrl::read(&mut f)?;
-                let map = f
-                    .optional("defaultCCMap", "a boolean", boolean)?
-                    .unwrap_or(false);
-                ctrl.extensions = f.finish()?;
-                if map {
-                    match ctrl.controller {
-                        PeController::ControlChange(index) => {
-                            Ok(PeChCtrlEntry::with_default_cc_map(ctrl, index))
-                        }
-                        _ => Err(PeDataError::new(
-                            Place::of("ChCtrlList entry").property("defaultCCMap"),
-                            PeDataFault::NotValid(InvalidValue::NotControlChange),
-                        )),
-                    }
-                } else {
-                    Ok(PeChCtrlEntry::new(ctrl))
-                }
-            })
-            .collect::<Result<Vec<_>, PeDataError>>()?;
-        Self::try_from(entries)
+    fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
+        let mut f = Fields::new(json, "ChCtrlList entry")?;
+        let mut ctrl = PeCtrl::read(&mut f)?;
+        let map = f
+            .optional("defaultCCMap", "a boolean", boolean)?
+            .unwrap_or(false);
+        ctrl.extensions = f.finish()?;
+        if !map {
+            return Ok(Self::new(ctrl));
+        }
+        match ctrl.controller {
+            PeController::ControlChange(index) => Ok(Self::with_default_cc_map(ctrl, index)),
+            _ => Err(PeDataError::new(
+                Place::of("ChCtrlList entry").property("defaultCCMap"),
+                PeDataFault::NotValid(InvalidValue::NotControlChange),
+            )),
+        }
+    }
+
+    fn check_list(entries: &[Self]) -> Result<(), PeDataError> {
+        Self::check_unique(entries)
             .map_err(|e| PeDataError::new("ChCtrlList", PeDataFault::NotValid(e.into())))
     }
 }
 
-/// A named value of a controller (M2-117 Table 19).
+/// A named value of a controller, an entry of CtrlMapList (M2-117 §4, Table 19).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeCtrlMapEntry {
     /// The unsigned 32-bit value.
@@ -626,38 +610,19 @@ pub struct PeCtrlMapEntry {
     pub title: PeText,
 }
 
-list_type! {
-    /// The Property Data of CtrlMapList: the named values of one controller
-    /// (M2-117 §4).
-    PeCtrlMapList of PeCtrlMapEntry
-}
-
-impl PeCtrlMapList {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(
-            self.0
-                .iter()
-                .map(|e| {
-                    let mut o = PeObject::new();
-                    o.insert("value", control_value_json(e.value));
-                    o.insert("title", e.title.as_str().into());
-                    PeJson::Object(o)
-                })
-                .collect(),
-        )
+impl ListEntry for PeCtrlMapEntry {
+    fn to_json(&self) -> PeJson {
+        let mut o = PeObject::new();
+        o.insert("value", control_value_json(self.value));
+        o.insert("title", self.title.as_str().into());
+        PeJson::Object(o)
     }
 
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(|json| {
-                let mut f = Fields::new(json, "CtrlMapList entry")?;
-                let value = f.required("value", "an unsigned 32-bit integer", control_value)?;
-                let title = required_text(&mut f, "title")?;
-                f.finish()?;
-                Ok(PeCtrlMapEntry { value, title })
-            })
-            .collect::<Result<_, PeDataError>>()
-            .map(Self)
+    fn from_json(json: &PeJson) -> Result<Self, PeDataError> {
+        let mut f = Fields::new(json, "CtrlMapList entry")?;
+        let value = f.required("value", "an unsigned 32-bit integer", control_value)?;
+        let title = required_text(&mut f, "title")?;
+        f.finish()?;
+        Ok(Self { value, title })
     }
 }

@@ -10,7 +10,7 @@
 //! # The door
 //!
 //! A `VoiceNode` is a graph node whose `IntoNode` hands back a
-//! `VoiceNodeHandle` — its gain a `Param<Amplitude>` cell, addressable as
+//! `VoiceNodeControls` — its gain a `Param<Amplitude>` cell, addressable as
 //! `UnitParam::Volume` through the handle's `ParamSet` — and the node reads
 //! the cell once per block into its `Playback` record and its source. A fork
 //! starts from the value last set (the authored value).
@@ -27,6 +27,7 @@
 
 use tutti_buffers::Mono;
 use tutti_sampler::VoiceWindow;
+use tutti_sampler::testing::{source_config, voice_node};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
@@ -36,12 +37,10 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
 use tutti_graph::NodeKey;
-use tutti_graph::{
-    EventOutputPort, ForkTarget, ParamIn, ParamRange, Prepare, Renderer, TransportPosition,
-};
+use tutti_graph::{EventOutputPort, ForkTarget, ParamIn, Prepare, Renderer, TransportPosition};
 use tutti_modulation::{Amount, ControlProgramBuilder, Law, Layer, LayerClock, LayerId, Polarity};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
-use tutti_sampler::{MemorySource, Playback, VoiceNode, VoiceNodeHandle};
+use tutti_sampler::{MemorySource, MemorySourceConfig, Playback, VoiceNodeControls};
 use tutti_units::{
     Amplitude, Beat, BeatsPerCycle, Bipolar, Bpm, Frame, PhaseIncrement, SampleRate, Samples,
     UnitParam,
@@ -79,12 +78,14 @@ fn rolling(frame: Frame) -> TransportPosition {
 /// transport renders silence, and every gain comparison in this file would
 /// compare 0.0 against 0.0. A setup without a rolling clock fails on the
 /// guard below, which is what it is for.
-fn solo_voice() -> (Renderer, NodeKey, VoiceNodeHandle<f32>) {
-    let source = MemorySource::placed(flat_wave(48_000), VoiceWindow::from(Beat::new(0.0)))
-        .expect("a placeable wave");
+fn solo_voice() -> (Renderer, NodeKey, VoiceNodeControls<f32>) {
+    let source = source_config(
+        flat_wave(48_000),
+        ChannelLayout::MONO,
+        Some(VoiceWindow::from(Beat::new(0.0))),
+    );
     let (mut solo, key, handle) = Renderer::alone(
-        VoiceNode::with_channels(source, Playback::default(), ChannelLayout::MONO)
-            .expect("a finite gain and a nonempty width"),
+        voice_node(source, Playback::default()),
         Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))),
     );
     solo.set_transport_fn(rolling);
@@ -127,7 +128,7 @@ fn a_voice_at_unity_renders_its_wave() {
 fn a_gain_set_through_the_controls_reaches_the_running_voice() {
     let (mut s, _, voice) = solo_voice();
     assert!(all_at(&block(&mut s), 1.0), "unity before the edit");
-    assert!(voice.params().set(UnitParam::Volume, 0.25));
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let after = block(&mut s);
     assert!(
         all_at(&after, 0.25),
@@ -151,12 +152,12 @@ fn a_gain_set_through_the_controls_reaches_the_running_voice() {
 fn a_non_finite_gain_write_leaves_the_voice_at_its_gain() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let (mut s, _, voice) = solo_voice();
-        assert!(voice.params().set(UnitParam::Volume, 0.25));
+        assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
         assert!(all_at(&block(&mut s), 0.25));
-        voice.params().set(UnitParam::Volume, f64::from(bad));
+        tutti_nodes::testing::write_cell(voice.params(), UnitParam::Volume, f64::from(bad));
         let held = block(&mut s);
         assert!(all_at(&held, 0.25), "gain = {bad}: got {:?}", &held[..4]);
-        voice.params().set(UnitParam::Volume, 0.5);
+        assert_eq!(voice.params().set(UnitParam::Volume, 0.5), Ok(()));
         assert!(all_at(&block(&mut s), 0.5), "gain = {bad} then 0.5");
     }
 }
@@ -165,16 +166,12 @@ fn a_non_finite_gain_write_leaves_the_voice_at_its_gain() {
 /// the fader the user set. And the fork shares nothing: a live move after the
 /// fork does not reach it.
 ///
-/// Ported: this also pinned the fork reading the
-/// "authored" value rather than a modulation driver's composite left in the
-/// live cell. The driver and `ParamSet::authored` are deleted (§10): a lane
-/// sends its composite to the param port and never writes the cell, so the
-/// cell is the gain last set, and that half of the test (a store of 0.9
-/// into the cell standing in for the driver) went with its subject.
+/// A modulation lane sends its composite to the param port and never writes the
+/// cell, so the cell the fork reads is the gain last set.
 #[test]
 fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
     let (s, _, voice) = solo_voice();
-    voice.params().set(UnitParam::Volume, 0.25);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let (fork_editor, fork_exec) = s
         .editor()
         .fork(
@@ -182,7 +179,7 @@ fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
             Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))),
         )
         .expect("a memory voice forks");
-    voice.params().set(UnitParam::Volume, 0.75);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.75), Ok(()));
     let mut fork = tutti_graph::Renderer::new(fork_editor, fork_exec);
     fork.set_transport_fn(rolling);
     let out = fork.render(BLOCK).swap_remove(0);
@@ -201,7 +198,10 @@ fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
 #[test]
 fn an_unowned_param_is_ignored() {
     let (mut s, _, voice) = solo_voice();
-    assert!(!voice.params().set(UnitParam::Pan, 0.0));
+    assert_eq!(
+        voice.params().set(UnitParam::Pan, 0.0),
+        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Pan.into()))
+    );
     assert!(
         all_at(&block(&mut s), 1.0),
         "a Pan write must leave a voice's gain alone"
@@ -217,7 +217,7 @@ fn an_unowned_param_is_ignored() {
 #[test]
 fn a_lane_drives_the_voice_gain_around_its_cell() {
     let (mut s, key, voice) = solo_voice();
-    voice.params().set(UnitParam::Volume, 0.25);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let knob = voice.params().cell(UnitParam::Volume).expect("the gain");
     let at = ParamIn {
         node: key,
@@ -236,7 +236,7 @@ fn a_lane_drives_the_voice_gain_around_its_cell() {
         0.25,
         "the lane never writes the knob"
     );
-    voice.params().set(UnitParam::Volume, 0.5);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.5), Ok(()));
     let out = block(&mut s);
     assert!(
         all_at(&out, 1.0),
@@ -249,7 +249,7 @@ fn a_lane_drives_the_voice_gain_around_its_cell() {
 /// and whose one layer adds a constant `depth` of a 0..1 range, and
 /// commits it.
 fn drive_volume(ed: &mut tutti_graph::Editor, at: ParamIn, knob: tutti_rt::ParamCell, depth: f64) {
-    ed.set_param_range(at, ParamRange::of(0.0, 1.0))
+    ed.set_param_range(at, tutti_graph::testing::line(0.0, 1.0))
         .expect("the node is placed");
     let range = ed
         .param_range_cell(at)
@@ -291,12 +291,14 @@ fn drive_volume(ed: &mut tutti_graph::Editor, at: ParamIn, knob: tutti_rt::Param
 #[test]
 fn a_lane_drives_a_memory_sources_gain_around_its_cell() {
     let (mut s, key, controls) = Renderer::alone(
-        MemorySource::with_channels(flat_wave(48_000), ChannelLayout::MONO)
-            .expect("a placeable wave"),
+        MemorySource::from(
+            MemorySourceConfig::new(flat_wave(48_000), ChannelLayout::MONO)
+                .expect("a placeable wave"),
+        ),
         Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))),
     );
     s.set_transport_fn(rolling);
-    assert!(controls.set(UnitParam::Volume, 0.25));
+    assert_eq!(controls.set(UnitParam::Volume, 0.25), Ok(()));
     let knob = controls.cell(UnitParam::Volume).expect("the gain");
     let at = ParamIn {
         node: key,
@@ -322,14 +324,16 @@ fn a_lane_drives_a_memory_sources_gain_around_its_cell() {
 fn a_voices_gain_port_reads_its_cell_as_its_base() {
     use tutti_graph::Node;
 
-    let source = MemorySource::placed(flat_wave(64), VoiceWindow::from(Beat::new(0.0)))
-        .expect("a placeable wave");
+    let source = source_config(
+        flat_wave(64),
+        ChannelLayout::MONO,
+        Some(VoiceWindow::from(Beat::new(0.0))),
+    );
     let play = Playback {
         gain: Amplitude::new(0.25),
         ..Playback::default()
     };
-    let node = VoiceNode::with_channels(source, play, ChannelLayout::MONO)
-        .expect("a finite gain and a nonempty width");
+    let node = voice_node(source, play);
     assert_eq!(
         node.shape().params.as_slice(),
         &[tutti_units::UnitParam::Volume][..]

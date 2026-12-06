@@ -233,7 +233,7 @@ pub(crate) trait SenderBackend: Send + Sync {
 /// [`MidiHardwareError::EndpointGone`]. A clone shares the cell.
 #[derive(Clone, Debug)]
 #[cfg_attr(
-    any(midi_backend = "none", midi_backend = "winmm"),
+    any(midi_backend = "none", midi_backend = "winmm", midi_backend = "web"),
     allow(
         dead_code,
         reason = "only the backends that publish a virtual endpoint use it"
@@ -242,7 +242,7 @@ pub(crate) trait SenderBackend: Send + Sync {
 pub(crate) struct Live(Arc<tutti_rt::RwLock<bool>>);
 
 #[cfg_attr(
-    any(midi_backend = "none", midi_backend = "winmm"),
+    any(midi_backend = "none", midi_backend = "winmm", midi_backend = "web"),
     allow(
         dead_code,
         reason = "only the backends that publish a virtual endpoint use it"

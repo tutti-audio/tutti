@@ -56,7 +56,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     t.nodes.insert(A, spec("dc", 0, 1));
     t.nodes.insert(B, spec("gain", 1, 1));
     edge(&mut t, at(B, 0), out(A, 0));
-    t.set_outputs(vec![PortSource::Node(out(B, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(B, 0)))]);
     all.push(("chain", t));
 
     let mut t = Topology::default();
@@ -66,8 +66,8 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     edge(&mut t, at(B, 0), out(A, 0));
     edge(&mut t, at(C, 0), out(A, 0));
     t.set_outputs(vec![
-        PortSource::Node(out(B, 0)),
-        PortSource::Node(out(C, 0)),
+        Some(PortSource::Node(out(B, 0))),
+        Some(PortSource::Node(out(C, 0))),
     ]);
     all.push(("fan_out", t));
 
@@ -77,7 +77,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     t.nodes.insert(C, spec("sum", 2, 1));
     edge(&mut t, at(C, 0), out(A, 0));
     edge(&mut t, at(C, 1), out(B, 0));
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     all.push(("mix_fan_in", t));
 
     let mut t = Topology::default();
@@ -89,7 +89,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     edge(&mut t, at(C, 0), out(A, 0));
     edge(&mut t, at(D, 0), out(B, 0));
     edge(&mut t, at(D, 1), out(C, 0));
-    t.set_outputs(vec![PortSource::Node(out(D, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(D, 0)))]);
     all.push(("diamond", t));
 
     let mut t = Topology::default();
@@ -102,7 +102,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     edge(&mut t, at(C, 0), out(A, 0));
     edge(&mut t, at(D, 0), out(B, 0));
     edge(&mut t, at(D, 1), out(C, 0));
-    t.set_outputs(vec![PortSource::Node(out(D, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(D, 0)))]);
     all.push(("pdc_diamond", t));
 
     let mut t = Topology::default();
@@ -113,14 +113,14 @@ fn shapes() -> Vec<(&'static str, Topology)> {
         .insert(C, spec("gain", 1, 1).latency(Samples::new(64)));
     edge(&mut t, at(B, 0), out(A, 0));
     edge(&mut t, at(C, 0), out(B, 0));
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     all.push(("serial_latency", t));
 
     let mut t = Topology::default();
     t.nodes.insert(A, spec("dc", 0, 2));
     t.set_outputs(vec![
-        PortSource::Node(out(A, 0)),
-        PortSource::Node(out(A, 1)),
+        Some(PortSource::Node(out(A, 0))),
+        Some(PortSource::Node(out(A, 1))),
     ]);
     all.push(("multi_output", t));
 
@@ -134,8 +134,8 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     t.edges
         .insert(at(A, 1), vec![Edge::Direct(PortSource::MainInput(1))]);
     t.set_outputs(vec![
-        PortSource::Node(out(A, 0)),
-        PortSource::Node(out(A, 1)),
+        Some(PortSource::Node(out(A, 0))),
+        Some(PortSource::Node(out(A, 1))),
     ]);
     all.push(("main_input", t));
 
@@ -143,12 +143,12 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     t.nodes.insert(A, spec("dc", 0, 1));
     t.nodes.insert(B, spec("sum", 2, 1));
     edge(&mut t, at(B, 0), out(A, 0));
-    t.set_outputs(vec![PortSource::Node(out(B, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(B, 0)))]);
     all.push(("zero_sourced_port", t));
 
     let mut t = Topology::default();
     t.nodes.insert(A, spec("dc", 0, 1));
-    t.set_outputs(vec![PortSource::Node(out(A, 0)), PortSource::Zero]);
+    t.set_outputs(vec![Some(PortSource::Node(out(A, 0))), None]);
     all.push(("silent_output_channel", t));
 
     let mut t = Topology::default();
@@ -157,7 +157,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     for port in 0..6 {
         edge(&mut t, at(B, port), out(A, port));
     }
-    t.set_outputs((0..6).map(|p| PortSource::Node(out(B, p))));
+    t.set_outputs((0..6).map(|p| Some(PortSource::Node(out(B, p)))));
     all.push(("six_channel", t));
 
     let mut t = Topology::default();
@@ -170,7 +170,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
         .insert(C, spec("gain", 1, 1).tail(Tail::Finite(Samples::new(256))));
     edge(&mut t, at(B, 0), out(A, 0));
     edge(&mut t, at(C, 0), out(B, 0));
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     all.push(("tail_chain", t));
 
     let mut t = Topology::default();
@@ -178,7 +178,7 @@ fn shapes() -> Vec<(&'static str, Topology)> {
     t.nodes
         .insert(B, spec("gain", 1, 1).latency(Samples::new(999)));
     edge(&mut t, at(B, 0), out(A, 0));
-    t.set_outputs(vec![PortSource::Node(out(A, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(A, 0)))]);
     all.push(("orphan_branch", t));
 
     all
@@ -269,7 +269,7 @@ fn one_source_is_an_alias_and_a_fan_in_is_a_sum_op() {
     t.nodes.insert(B, spec("dc", 0, 1));
     t.nodes.insert(C, spec("sum", 2, 1));
     edge(&mut t, at(C, 0), out(A, 0));
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     assert_eq!(sums(&t), 0, "one source and none are aliases");
 
     t.connect(at(C, 0), Edge::Direct(PortSource::Node(out(B, 0))));
@@ -291,7 +291,7 @@ fn one_source_is_an_alias_and_a_fan_in_is_a_sum_op() {
         t.nodes.insert(n, spec("dc", 0, 1));
         t.connect(at(C, 0), Edge::Direct(PortSource::Node(out(n, 0))));
     }
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     assert_eq!(sums(&t), 2, "a chain of two ops");
 }
 
@@ -422,8 +422,8 @@ fn a_dry_output_channel_is_delayed_to_the_latent_one() {
         .insert(B, spec("gain", 1, 1).latency(Samples::new(512)));
     edge(&mut t, at(B, 0), out(A, 0));
     t.set_outputs(vec![
-        PortSource::Node(out(B, 0)),
-        PortSource::Node(out(A, 0)),
+        Some(PortSource::Node(out(B, 0))),
+        Some(PortSource::Node(out(A, 0))),
     ]);
     let plan = compiled(&t);
     let delays: Vec<_> = plan.audio_delays().iter().map(|d| (d.key, d.len)).collect();
@@ -457,7 +457,7 @@ fn a_diamond_of_3_and_7_delays_the_short_branch_by_4() {
     edge(&mut t, at(C, 0), out(A, 0));
     edge(&mut t, at(D, 0), out(B, 0));
     edge(&mut t, at(D, 1), out(C, 0));
-    t.set_outputs(vec![PortSource::Node(out(D, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(D, 0)))]);
     let plan = compiled(&t);
     assert!(plan.event_delays().is_empty(), "nothing else is delayed");
     let delays: Vec<_> = plan.audio_delays().iter().map(|d| (d.key, d.len)).collect();
@@ -783,7 +783,7 @@ fn a_chain_reuses_slots() {
         t.nodes.insert(w[1], spec("gain", 1, 1));
         edge(&mut t, at(w[1], 0), out(w[0], 0));
     }
-    t.set_outputs(vec![PortSource::Node(out(keys[39], 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(keys[39], 0)))]);
     let plan = compiled(&t);
     plan.verify().expect("sound");
     // Zero slot + at most two alternating coloured slots.
@@ -807,8 +807,8 @@ fn colouring_respects_the_partial_order_not_the_serial_one() {
     t.nodes.insert(C, spec("dc", 0, 1));
     edge(&mut t, at(B, 0), out(A, 0));
     t.set_outputs(vec![
-        PortSource::Node(out(B, 0)),
-        PortSource::Node(out(C, 0)),
+        Some(PortSource::Node(out(B, 0))),
+        Some(PortSource::Node(out(C, 0))),
     ]);
     let plan = compiled(&t);
     assert_eq!(order(&plan), [A, B, C], "the serial order the test assumes");
@@ -837,8 +837,8 @@ fn in_place_spec(ports_read_twice: bool) -> (GraphSpec, Shapes) {
         edge(&mut t, at(B, 1), out(A, 0));
     }
     t.set_outputs(vec![
-        PortSource::Node(out(B, 0)),
-        PortSource::Node(out(B, 1)),
+        Some(PortSource::Node(out(B, 0))),
+        Some(PortSource::Node(out(B, 1))),
     ]);
     let shapes: Shapes = [
         (A, Shape::source_unassigned(ChannelLayout::MONO)),
@@ -923,7 +923,7 @@ fn chains_coarsen_into_one_task() {
         t.nodes.insert(w[1], spec("gain", 1, 1));
         edge(&mut t, at(w[1], 0), out(w[0], 0));
     }
-    t.set_outputs(vec![PortSource::Node(out(keys[9], 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(keys[9], 0)))]);
     let plan = compiled(&t);
     assert_eq!(plan.tasks().len(), 1, "10 nodes + output op, one chain");
     assert_eq!(plan.task_activation(), &[0]);
@@ -1005,7 +1005,7 @@ fn a_main_input_merging_with_a_latent_path_is_delayed() {
     edge(&mut t, at(C, 0), out(B, 0));
     t.edges
         .insert(at(C, 1), vec![Edge::Direct(PortSource::MainInput(0))]);
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
 
     let plan = compiled(&t);
     let key = AudioDelayKey::Edge {
@@ -1055,7 +1055,7 @@ fn an_event_source_counts_toward_arrival_in_both_solves() {
     t.nodes.insert(B, spec("dc", 0, 1));
     t.nodes.insert(C, spec("gain", 1, 1));
     edge(&mut t, at(C, 0), out(B, 0));
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     let mut g = GraphSpec::new(t.clone());
     g.connect_events(
         EventInputPort::new(C, 0),

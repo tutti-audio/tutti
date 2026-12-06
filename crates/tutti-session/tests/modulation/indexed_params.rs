@@ -1,26 +1,16 @@
-//! Indexed param addresses through the session (doc 013, "Param addresses"):
-//! `Session::set` and a modulation route reach a node's second param of
-//! a kind (`Threshold` at index 1) without touching its first.
-//!
-//! The render stands on `tests/modulation/modulation.rs`'s analytic sine figure.
+//! Indexed param addresses through the session:
+//! `Session::set` reaches a node's second param of a kind (`Threshold` at the
+//! second index) without touching its first. A modulation route to an index is
+//! pinned on the multiband compressor (`tests/nodes/multiband_params.rs`).
 
-use crate::common;
 use crate::offline::offline_48k;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::Params;
-use tutti_modulation::Lfo;
-use tutti_session::{MainOutput, OutputPort, ParamRef, RouteSpec, Session, ValueErrorKind};
-use tutti_units::{BeatsPerCycle, Bipolar, Db, ParamAddr, UnitParam};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, ValueErrorKind, WireStart, Wires};
+use tutti_units::Db;
 
-use common::bands::{BAND1, Bands};
-
-const RATE: f64 = 48_000.0;
-/// A lane's control step (`tutti_modulation::CONTROL_GRID`).
-const STEP: usize = 32;
-/// A port's connect crossfade: `DECLICK` at 48 kHz.
-const DECLICK: usize = 240;
+use crate::common::bands::BandsConfig;
 
 /// Renders `frames` frames from a rolling transport, in blocks of 128;
 /// returns the two output channels.
@@ -43,15 +33,15 @@ fn render(s: &mut Session, frames: usize) -> [Vec<f32>; 2] {
 #[test]
 fn a_write_reaches_the_index_it_names() {
     let mut s = offline_48k();
-    let node = s.graph().add(Params(Bands::new(100.0, 500.0)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(node, 1)])
-        .unwrap()
-        .unfaded();
+    s.patch((
+        NodeDecl::new(
+            "bands",
+            BandsConfig::new().bands([Db::new(100.0), Db::new(500.0)]),
+        ),
+        Mention::new("bands").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let node = s.key::<BandsConfig>(&"bands").expect("declared");
     let _ = s.update();
 
     let [a, b] = render(&mut s, 256);
@@ -80,67 +70,4 @@ fn a_write_reaches_the_index_it_names() {
     );
     let [a, b] = render(&mut s, 256);
     assert!(a.iter().all(|&x| x == -12.0) && b.iter().all(|&x| x == -6.0));
-}
-
-/// **A route to `Threshold` at index 1 modulates index 1 and leaves index 0
-/// alone**: an LFO on a `0..=1000` target with knob 500 (the cell of
-/// index 1, not index 0's 100) renders `500 + 300·sin` on output 1, past the
-/// connect's declick, while output 0 reads its own base throughout. The
-/// route's target is `ParamAddr::Indexed`, resolved through the session's
-/// apply to the lane's knob and port.
-#[test]
-fn a_route_to_index_1_does_not_touch_index_0() {
-    let mut s = offline_48k();
-    let node = s.graph().add(Params(Bands::new(100.0, 500.0)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(node, 1)])
-        .unwrap()
-        .unfaded();
-
-    let band1 = ParamRef::unit_at(node, UnitParam::Threshold, 1);
-    assert_eq!(
-        band1.param,
-        ParamAddr::unit(BAND1),
-        "the route names the indexed address"
-    );
-    assert_eq!(ParamRef::new(node, BAND1), band1, "and so does `new`");
-    assert_eq!(
-        ParamRef::unit_at(node, UnitParam::Threshold, 0),
-        ParamRef::unit(node, UnitParam::Threshold),
-        "index 0 is the bare param"
-    );
-    let mut m = s.mods_mut();
-    m.range_raw(band1, 0.0, 1_000.0).unwrap();
-    let lfo = m.lfo(Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    m.route(RouteSpec::new(lfo, band1, Bipolar::of(0.3)))
-        .unwrap();
-    for _ in 0..4 {
-        let _ = s.update();
-    }
-    assert_eq!(
-        s.mod_state().problems().next(),
-        None,
-        "the declarations apply"
-    );
-
-    // 120 BPM: one cycle per half beat is 4 Hz.
-    let [a, b] = render(&mut s, 24_000);
-    assert!(a.iter().all(|&x| x == 100.0), "band 0 keeps its own base");
-    let h = std::f64::consts::TAU * 4.0 * STEP as f64 / RATE;
-    let tol = h * h / 8.0 * 1000.0 * 0.3 + 1e-3;
-    for (f, &v) in b.iter().enumerate().skip(DECLICK) {
-        let want = 500.0 + 300.0 * (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
-        assert!(
-            (f64::from(v) - want).abs() < tol,
-            "band 1, frame {f}: {v} vs {want}"
-        );
-    }
-    let (lo, hi) = b
-        .iter()
-        .fold((f32::MAX, f32::MIN), |(l, h), &x| (l.min(x), h.max(x)));
-    assert!(lo < 250.0 && hi > 750.0, "it swings about 500: {lo}..{hi}");
 }

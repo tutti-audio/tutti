@@ -1,11 +1,12 @@
 //! Headless modulation: an LFO and an envelope
-//! follower on a filter's native params, declared on an offline session
-//! ([`Session::mods`]) and applied by its update.
+//! follower on a filter's native params, declared in a patch on an offline
+//! session ([`Session::patch`]) and applied by its update.
 //!
 //! A saw runs through a low-pass SVF. A 2 Hz sine LFO sweeps the cutoff;
 //! a follower of a kick (a decaying burst on every half second) raises the
-//! resonance on each hit. Then a depth edit republishes the LFO's lane with
-//! no plan sent. Prints the output's level per 50 ms window.
+//! resonance on each hit. Then a patch that declares the LFO's depth again
+//! republishes the LFO's lane with no plan sent. Prints the output's level per
+//! 50 ms window.
 //!
 //! ```text
 //! cargo run -p tutti --example headless_modulation
@@ -13,17 +14,23 @@
 //!
 //! The umbrella's, so that it imports as an application does, from `tutti`'s
 //! root; what the root does not carry (the node contract, the SVF
-//! filter) is named through `tutti::graph` and `tutti::nodes`; the testing
-//! oscillator is `tutti-nodes`'s, a dev-dependency of this crate.
+//! filter and the oscillator) is named through `tutti::graph` and `tutti::nodes`.
 
-use tutti::graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti::modulation::{Follower, Lfo};
-use tutti::nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
+#![allow(
+    unreachable_pub,
+    reason = "a node declared with `#[derive(Params)]` is the `Node` of its pub config, so it is pub"
+)]
+
+use tutti::graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti::modulation::Lfo;
+use tutti::nodes::{OscillatorConfig, OscillatorWave, SvfFilterConfig, SvfType};
+use tutti::types::Ballistics;
 use tutti::{
-    Bipolar, ChannelLayout, DepthTarget, Error, Hz, InputPort, InterleavedMut, MainOutput,
-    MaxBlock, OutputPort, Q, RouteSpec, SampleRate, Samples, Session, SessionEvent,
+    Bipolar, ChannelLayout, Declarations, Error, Hz, InterleavedMut, MainOutput, MaxBlock, Mention,
+    ModulatorDecl, NodeDecl, Q, RangeDecl, SampleRate, Samples, Seconds, Session, SessionEvent,
+    WireStart,
 };
-use tutti_nodes::testing::Osc;
+use tutti_units::LineRange;
 
 const RATE: f64 = 48_000.0;
 
@@ -38,8 +45,23 @@ const BLOCK: usize = 512;
 
 /// A kick on the executor's own clock: a burst decaying over 50 ms at the
 /// top of every half second.
-#[derive(Clone)]
-struct Kick;
+#[derive(Clone, Debug)]
+pub struct Kick {
+    cells: KickCells,
+}
+
+/// What a [`Kick`] is made from: nothing.
+#[derive(Clone, Debug, Params)]
+#[params(node = Kick, cells = KickCells)]
+pub struct KickConfig {}
+
+impl From<KickConfig> for Kick {
+    fn from(config: KickConfig) -> Self {
+        Self {
+            cells: KickCells::from_config(&config),
+        }
+    }
+}
 
 impl Node for Kick {
     fn shape(&self) -> Shape {
@@ -79,6 +101,49 @@ fn play(s: &mut Session, windows: usize) {
     println!("{line}");
 }
 
+/// The patch: the saw through the filter on the output, the LFO on the cutoff at
+/// `depth` and the kick's follower on the resonance.
+fn declare(s: &mut Session, depth: f64) -> Result<(), Error> {
+    let saw = NodeDecl::new(
+        "saw",
+        OscillatorConfig::new(OscillatorWave::Saw).frequency(Hz::new(110.0)),
+    );
+    let filter = NodeDecl::new(
+        "filter",
+        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+            .freq(Hz::new(1_000.0))
+            .q(Q::new(0.7)),
+    );
+    let kick = NodeDecl::new("kick", KickConfig::new());
+    let wobble = ModulatorDecl::lfo("wobble", Lfo::sine().rate(Hz::new(2.0)));
+    let hits = ModulatorDecl::follower(
+        "hits",
+        Ballistics::new(Seconds::new(0.005), Seconds::new(0.1)).expect("valid times"),
+        &kick,
+    );
+    let mut d = Declarations::default();
+    d.extend([RangeDecl::new(
+        filter.ends().cutoff(),
+        LineRange::new(Hz::new(100.0), Hz::new(4_000.0)).unwrap(),
+    )]);
+    d.extend([RangeDecl::new(
+        filter.ends().q(),
+        LineRange::new(Q::new(0.5), Q::new(8.0)).unwrap(),
+    )]);
+    d.extend([wobble.modulate(filter.ends().cutoff(), Bipolar::of(depth))]);
+    d.extend([hits.modulate(filter.ends().q(), Bipolar::of(0.5))]);
+    d.extend([wobble]);
+    d.extend([hits]);
+    d.extend([Mention::new("saw").connect(Mention::new("filter"))]);
+    d.extend([Mention::new("filter").connect(MainOutput)]);
+    d.extend([saw]);
+    d.extend([filter]);
+    d.extend([kick]);
+    s.patch(d)
+        .expect("the patch is checked: every key it names is declared in it");
+    Ok(())
+}
+
 fn main() -> Result<(), Error> {
     let mut s = Session::builder()
         .sample_rate(SampleRate::of(RATE))
@@ -86,51 +151,25 @@ fn main() -> Result<(), Error> {
         .max_block(MaxBlock::of(Samples::new(BLOCK)))
         .build()
         .expect("builds");
-    let saw = s.graph().add(ForkByClone(Osc::saw(Hz::new(110.0))));
-    let filter = s.graph().add(SvfFilterNode::from(
-        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-            .freq(Hz::new(1_000.0))
-            .q(Q::new(0.7)),
-    ));
-    let kick = s.graph().add(ForkByClone(Kick));
-    s.graph()
-        .set_sources(InputPort::new(filter, 0), [OutputPort::new(saw, 0)])
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(filter, 0)])
-        .unwrap();
-
-    let cutoff = filter.cutoff();
-    let resonance = filter.q();
-    let mut m = s.mods_mut();
-    m.range(cutoff, Hz::new(100.0)..Hz::new(4_000.0))?;
-    m.range(resonance, Q::new(0.5)..Q::new(8.0))?;
-    let wobble = m.lfo(Lfo::sine().rate(Hz::new(2.0)));
-    m.route(RouteSpec::new(wobble, cutoff, Bipolar::of(0.2)))?;
-    let hits = m.follower(Follower::default(), kick);
-    m.route(RouteSpec::new(hits, resonance, Bipolar::of(0.5)))?;
+    declare(&mut s, 0.2)?;
 
     // The first update's one plan carries the nodes and their lanes (a target
     // resolves as soon as its node is staged).
     report(s.update());
-    assert_eq!(
-        s.mod_state().problems().next(),
-        None,
-        "the declarations apply"
-    );
+    assert_eq!(s.modulation_problems(), vec![], "the declarations apply");
     println!("LFO depth 0.2, kick on the resonance:");
     play(&mut s, 20);
 
     // A depth edit: the LFO's lane reads its depth from a cell, so the wave
     // goes on in phase. It edits no wiring, so the graph holds nothing for a
     // commit and no plan is sent.
-    s.set(DepthTarget::of(wobble, cutoff).to(Bipolar::of(0.45)))
-        .expect("the route is declared");
+    declare(&mut s, 0.45)?;
+    let events = s.update();
     assert!(
-        !s.graph_ref().has_uncommitted_edits(),
+        !events.iter().any(|e| matches!(e, SessionEvent::Committed)),
         "a depth edit sends no plan"
     );
-    report(s.update());
+    report(events);
     println!("LFO depth 0.45:");
     play(&mut s, 20);
     Ok(())

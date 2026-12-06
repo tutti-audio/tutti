@@ -22,11 +22,16 @@ mod param_reads;
 #[path = "../support/loading.rs"]
 mod loading;
 
+// The reference plugin declared under one key.
+#[cfg(all(feature = "clap", feature = "export"))]
+#[path = "../support/probe.rs"]
+mod probe;
+
 // Hosted plugins, their render mode and exports, over the reference CLAP
 // plugin in a real `plugin-server`: fails without the server, by design.
 #[cfg(all(feature = "clap", feature = "export"))]
 mod plugin;
-// A hosted plugin's bypass is the graph's `NodeMode` (doc 013 M2's host half):
+// A hosted plugin's bypass is the graph's `NodeMode`:
 // the reference CLAP plugin in a real `plugin-server`.
 #[cfg(feature = "clap")]
 mod plugin_bypass;
@@ -83,6 +88,14 @@ mod plugin_diagnostics;
 // session's drop. The reference CLAP bundle and a stand-in `plugin-probe` that hangs.
 #[cfg(all(feature = "clap", unix))]
 mod plugin_scan;
+
+// A plugin declared as a node of a patch, against a real `plugin-server`: the
+// cases `tests/main_thread` runs in process, with the same figures.
+#[cfg(feature = "clap")]
+#[path = "../support/plugin_decl.rs"]
+mod decl;
+#[cfg(feature = "clap")]
+mod plugin_decl;
 
 // Starts a bounce, awaits its render and applies it.
 #[cfg(all(feature = "clap", feature = "export"))]

@@ -92,7 +92,10 @@ mod unwired;
 mod wiring;
 use cells::GainCells;
 use entries::Entries;
-pub use errors::{CloseError, CommitError, MissingSource, WireError};
+pub use errors::{
+    CloseError, CommitError, LatencyError, MissingSource, NotEditable, ReplaceError, TailError,
+    WireError,
+};
 use lifecycle::Lifecycle;
 use link::{EditLink, link};
 use main_output::MainOutput;
@@ -212,7 +215,7 @@ impl Limits {
 ///     )
 ///     .expect("a new id declares anything");
 /// editor
-///     .wire_outputs([PortSource::Node(OutputPort::new(half, 0))])
+///     .wire_outputs([Some(PortSource::Node(OutputPort::new(half, 0)))])
 ///     .expect("the node exists");
 /// editor.commit().expect("compiles");
 ///
@@ -239,8 +242,9 @@ pub struct Editor<F: Float = f32> {
     /// [`Committed::structure`](Committed::structure) is compared
     /// with, so a commit that finds the two equal has nothing to compile.
     /// Never moves on a value control. [`revision`](Self::revision) is
-    /// another fact: anything changed, values included.
-    structure: u64,
+    /// another fact: anything changed, values included. It also holds
+    /// [`edited`](Self::edited).
+    structure: Structure,
     /// Each key ever placed: its record ([`Entry`](entries)).
     entries: Entries<F>,
     /// The open taps: each reader's width and end latch.
@@ -280,6 +284,13 @@ pub struct Editor<F: Float = f32> {
     /// Where each tap this editor opens takes its bell
     /// ([`notify_with`](Self::notify_with)); `None` opens taps without one.
     bells: Option<tutti_rt::BellsHandle>,
+    /// Adopts every range, mode and gain cell the editor makes, and frees what
+    /// a publish retired on [`reclaim`](Self::reclaim)'s tick. Last, so it
+    /// drops after every other field: the cells outlive the readers the
+    /// editor's own state holds. The executor it paired with drops where the
+    /// host puts it, which is before the editor when the host's audio thread
+    /// has stopped.
+    collector: tutti_rt::Exclusive<tutti_rt::Collector>,
 }
 
 /// The spec and shapes a commit compiled the running plan from, shared with
@@ -351,7 +362,10 @@ impl<F: Float> Editor<F> {
             prepare,
             spec: Arc::default(),
             shapes: Arc::default(),
-            structure: 0,
+            structure: Structure {
+                moves: 0,
+                edited: true,
+            },
             entries: Entries::new(),
             taps: Outlets::new(),
             event_taps: Outlets::new(),
@@ -365,6 +379,7 @@ impl<F: Float> Editor<F> {
             stager,
             main_output: MainOutput::new(),
             bells: None,
+            collector: tutti_rt::Exclusive::new(tutti_rt::Collector::new()),
         };
         (editor, Executor::new(prepare, cap, exec_link))
     }
@@ -461,6 +476,14 @@ impl<F: Float> Editor<F> {
     /// ring (256 entries) had no room for. Control thread.
     pub fn take_unreported_event_losses(&mut self) -> u64 {
         self.link.take_unreported()
+    }
+
+    /// Whether an edit that needs a commit has been made since the last
+    /// commit: a write of the spec or the shapes, or a fade that ended. A value
+    /// control (a range, a base, a fade being set, a mode, a mix) is not one.
+    /// A commit that returns `Ok` clears it; one that fails keeps it.
+    pub fn edited(&self) -> bool {
+        self.structure.edited
     }
 
     /// The graph value.
@@ -638,13 +661,13 @@ impl<F: Float> Editor<F> {
     /// Whether a [`reprepare`](Self::reprepare) is between its two commits:
     /// until the next [`collect`](Self::collect) after the executor hands the
     /// units back, `commit`, `replace`, `set_latency` and `reprepare` refuse
-    /// with [`CommitError::Repreparing`]. A host that must not lose what it
+    /// with [`NotEditable::Repreparing`]. A host that must not lose what it
     /// would pass to one of them (a `replace` consumes its node) asks first.
     pub fn is_repreparing(&self) -> bool {
         matches!(self.life, Lifecycle::Repreparing { .. })
     }
 
-    /// The cause the editor was poisoned by, if it is ([`CommitError::Poisoned`]).
+    /// The cause the editor was poisoned by, if it is ([`NotEditable::Poisoned`]).
     pub fn poison_cause(&self) -> Option<&str> {
         match &self.life {
             Lifecycle::Poisoned { cause, .. } => Some(cause),
@@ -679,7 +702,7 @@ impl<F: Float> Editor<F> {
     }
     /// Delivers `payload` into event input `to` at time `at` on its exact
     /// frame: an [`EventKind`](crate::EventKind) (a note, a chord) into the port's events, or a
-    /// [`ParamKind`](crate::ParamKind) (a ramp or a segment) into its param
+    /// [`ParamKind`](crate::ParamKind) (a ramp, segment, offset or release) into its param
     /// events ([`SortedEvents::params`](crate::SortedEvents::params)), both
     /// through [`Scheduled`]. Control thread; the command crosses to the
     /// executor over a preallocated ring of plain values, so nothing is freed
@@ -693,7 +716,7 @@ impl<F: Float> Editor<F> {
     ///   that block and is counted
     ///   ([`Executor::late_command_count`](crate::Executor::late_command_count)) —
     ///   never dropped. Beats follow a different rule; see below.
-    /// - A param ramp or segment goes only to a node that declares
+    /// - A param event goes only to a node that declares
     ///   [`Shape::param_events`](crate::Shape::param_events); any other is
     ///   refused ([`ScheduleError::NoParamEvents`]). It is merged into the
     ///   port's param events by the order rules of the events: after the
@@ -721,7 +744,7 @@ impl<F: Float> Editor<F> {
     ///
     /// Nothing is sent on [`ScheduleError::NoPlan`] (nothing committed yet),
     /// [`ScheduleError::NoSuchPort`] (`to` is not an event input of the plan
-    /// sent last), [`ScheduleError::NoParamEvents`] (a ramp or segment to a
+    /// sent last), [`ScheduleError::NoParamEvents`] (a param event to a
     /// node that does not declare param events),
     /// [`ScheduleError::Backpressure`] or [`ScheduleError::Poisoned`].
     pub fn schedule(
@@ -785,9 +808,17 @@ impl<F: Float> Editor<F> {
 /// The one `&mut` path to the spec or the shapes: moves `structure`, and
 /// copies the value first when a [`Committed`] or a
 /// crossfade still shares it, so what they hold never changes.
-fn write<'a, T: Clone>(slot: &'a mut Arc<T>, structure: &mut u64) -> &'a mut T {
-    *structure += 1;
+fn write<'a, T: Clone>(slot: &'a mut Arc<T>, structure: &mut Structure) -> &'a mut T {
+    structure.moves += 1;
+    structure.edited = true;
     Arc::make_mut(slot)
+}
+
+/// How many times the spec or the shapes were written, and whether any write
+/// has happened since the last commit that returned `Ok`.
+struct Structure {
+    moves: u64,
+    edited: bool,
 }
 
 /// The weighted lanes a lowering made, by edge: the fold's weight and the fade

@@ -9,10 +9,11 @@ use super::{CloseError, CommitError, Editor, MAX_CHANNELS, MissingSource};
 use crate::PortSource;
 use crate::edges::event_tap::EventTapReader;
 use crate::edges::meter::MeterReader;
-use crate::edges::tap::{TapOptions, TapReader};
+use crate::edges::tap::{PlanTap, TapOptions, TapReader};
 use crate::model::spec::{EventInputPort, EventOutputPort};
 use crate::{
-    EventTapId, EventTapOptions, EventTapPort, EventTapSpec, MeterId, MeterSpec, TapId, TapSpec,
+    EventTapId, EventTapOptions, EventTapPort, EventTapSpec, LaneSources, MeterId, MeterSpec,
+    TapId, TapSpec,
 };
 
 impl<F: Float> Editor<F> {
@@ -65,21 +66,18 @@ impl<F: Float> Editor<F> {
     pub fn open_tap(
         &mut self,
         id: TapId,
-        sources: Vec<PortSource>,
+        sources: Vec<Option<PortSource>>,
         options: TapOptions,
-    ) -> Result<TapReader<F>, MissingSource> {
+    ) -> Result<PlanTap<F>, MissingSource> {
         let (capacity, align) = options.into_parts();
-        self.check_sources(&sources)?;
-        self.end_replaced_tap(id);
-        let bell = self.new_bell();
-        let (reader, writer) = TapReader::named(id, sources.len(), capacity, bell);
-        self.taps
-            .open(id, writer, reader.end_latch(), reader.watch());
+        self.check_sources(sources.iter().flatten().copied())?;
+        let lanes = LaneSources { sources, align };
+        let tap = self.install_tap(id, lanes.lanes(), capacity);
         self.spec_mut()
             .topology
             .taps
-            .insert(id, TapSpec::Ports { sources, align });
-        Ok(reader)
+            .insert(id, TapSpec::Ports(lanes));
+        Ok(tap)
     }
 
     /// Declares a tap on the graph's main outputs, `width` lanes, and
@@ -102,7 +100,7 @@ impl<F: Float> Editor<F> {
         id: TapId,
         width: usize,
         capacity: Samples,
-    ) -> Result<TapReader<F>, MissingSource> {
+    ) -> Result<PlanTap<F>, MissingSource> {
         let named: Vec<PortSource> = self
             .spec
             .topology
@@ -111,7 +109,7 @@ impl<F: Float> Editor<F> {
             .flatten()
             .copied()
             .collect();
-        self.check_sources(&named)?;
+        self.check_sources(named)?;
         Ok(self.replace_heard_tap(id, width, capacity))
     }
 
@@ -129,24 +127,31 @@ impl<F: Float> Editor<F> {
         id: TapId,
         width: usize,
         capacity: Samples,
-    ) -> Result<TapReader<F>, CloseError> {
+    ) -> Result<PlanTap<F>, CloseError> {
         match self.spec.topology.taps.get(&id) {
             Some(TapSpec::Outputs { .. }) => Ok(self.replace_heard_tap(id, width, capacity)),
             _ => Err(CloseError::Tap(id)),
         }
     }
 
-    fn replace_heard_tap(&mut self, id: TapId, width: usize, capacity: Samples) -> TapReader<F> {
-        self.end_replaced_tap(id);
-        let bell = self.new_bell();
-        let (reader, writer) = TapReader::named(id, width, capacity, bell);
-        self.taps
-            .open(id, writer, reader.end_latch(), reader.watch());
+    fn replace_heard_tap(&mut self, id: TapId, width: usize, capacity: Samples) -> PlanTap<F> {
+        let tap = self.install_tap(id, width, capacity);
         self.spec_mut()
             .topology
             .taps
             .insert(id, TapSpec::Outputs { width });
-        reader
+        tap
+    }
+
+    /// Ends the reader `id` names, if any, and opens a writer and reader of
+    /// `width` lanes under `id` in the taps table; the caller records the spec.
+    fn install_tap(&mut self, id: TapId, width: usize, capacity: Samples) -> PlanTap<F> {
+        self.end_replaced_tap(id);
+        let bell = self.new_bell();
+        let (reader, writer) = TapReader::build(width, capacity, bell);
+        self.taps
+            .open(id, writer, reader.end_latch(), reader.watch());
+        PlanTap::new(id, reader)
     }
 
     /// Ends the reader of `id` when `id` is closed or opened again: the commit that
@@ -167,9 +172,12 @@ impl<F: Float> Editor<F> {
     /// Refuses a source that is not in the spec now, uncommitted edits
     /// included: a typo'd key or a port past a node's width would otherwise
     /// record silence for good.
-    pub(super) fn check_sources(&self, sources: &[PortSource]) -> Result<(), MissingSource> {
+    pub(super) fn check_sources(
+        &self,
+        sources: impl IntoIterator<Item = PortSource>,
+    ) -> Result<(), MissingSource> {
         let t = &self.spec.topology;
-        for &source in sources {
+        for source in sources {
             match source {
                 PortSource::Node(p) => {
                     let node = t
@@ -190,7 +198,7 @@ impl<F: Float> Editor<F> {
                         width: t.inputs.count() as usize,
                     });
                 }
-                PortSource::MainInput(_) | PortSource::Zero => {}
+                PortSource::MainInput(_) => {}
             }
         }
         Ok(())
@@ -253,13 +261,13 @@ impl<F: Float> Editor<F> {
     /// ([`Executor::dropped_event_count`](crate::Executor::dropped_event_count)).
     ///
     /// What the reader gets is the MIDI events the port carries, each with the
-    /// frame it was due on ([`TapEvent`](crate::TapEvent)); ramps, segments,
+    /// moment it was due at ([`TapEvent`](crate::TapEvent)); ramps, segments,
     /// harmony and resync are not copied. `options`' alignment is as for
     /// [`open_tap`](Self::open_tap): [`TapAlign::ToOutput`](crate::TapAlign::ToOutput) delays the port by
     /// the compensation an output of the same node gets (the frames are then
     /// the output's time), [`TapAlign::Raw`](crate::TapAlign::Raw) reads it as it leaves its node.
-    /// The frames are on the clock of [`EventTapReader::rate`], the rate the
-    /// graph is prepared at now.
+    /// Each event names its own rate, so a re-prepare at another rate changes
+    /// nothing for the reader.
     ///
     /// Opening an id again ends the reader it replaces
     /// ([`EventTapReader::source_gone`]). A tap the topology does not name
@@ -307,7 +315,7 @@ impl<F: Float> Editor<F> {
             }
         }
         self.end_event_tap(id);
-        let (reader, writer) = EventTapReader::pair(id, capacity, self.prepare.sample_rate());
+        let (reader, writer) = EventTapReader::pair(id, capacity);
         self.event_taps
             .open(id, writer, reader.end_latch(), reader.watch());
         self.spec_mut().topology.event_taps.insert(
@@ -394,12 +402,12 @@ impl<F: Float> Editor<F> {
         id: MeterId,
         spec: MeterSpec,
     ) -> Result<MeterReader, MissingSource> {
-        if let MeterSpec::Ports { sources, .. } = &spec {
-            self.check_sources(sources)?;
+        if let MeterSpec::Ports(lanes) = &spec {
+            self.check_sources(lanes.sources.iter().flatten().copied())?;
         }
         let (lanes, width) = match &spec {
             MeterSpec::Outputs => (MAX_CHANNELS, 0),
-            MeterSpec::Ports { sources, .. } => (sources.len(), sources.len()),
+            MeterSpec::Ports(lanes) => (lanes.lanes(), lanes.lanes()),
         };
         let (reader, writer) = MeterReader::pair(id, lanes, width);
         self.meters.open(id, writer, lanes, reader.watch());
@@ -436,9 +444,7 @@ impl<F: Float> Editor<F> {
                         capacity,
                     });
                 }
-                Some(capacity)
-                    if matches!(spec, MeterSpec::Ports { .. }) && sources != capacity =>
-                {
+                Some(capacity) if matches!(spec, MeterSpec::Ports(..)) && sources != capacity => {
                     return Err(CommitError::MeterWidth {
                         meter,
                         sources,

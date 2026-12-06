@@ -1,0 +1,58 @@
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+tutti.load.id#1 | host | draft | required | 1. Model | A plugin is identified by its format and the format's own id; one id per class or sub-plugin. |  |  |  | c06fd19e9057cb5a
+tutti.load.describe#1 | host | draft | required | 1. Model | A fact the description did not read is none, never a default: none means *not read*. |  |  |  | 23c850d9fc0e8cde
+tutti.load.describe#2 | host | draft | required | 2. Describe | Describing a file reads what its format lets a host read without creating an instance, and creates none, except as `load.vst2#1` states. |  |  |  | 6ad2a473bfbb79b0
+tutti.load.describe#3 | host | draft | required | 2. Describe | Every plugin the file lists is described; whether one instantiates is learned at load. |  |  |  | c950da65039159a5
+tutti.load.describe#4 | host | draft | required | 2. Describe | A description is stale when its file changed, when the plugin says its list is not to be cached, or when the format announces a change. |  |  |  | 254d77d141ad770c
+tutti.load.locations#1 | host | draft | required | 2. Describe | The formats' standard locations are a value the app may read; the host scans only where the app says. |  |  |  | dd9606d1dded278e
+tutti.load.resolve#1 | host | draft | required | 3. Resolve | A saved id resolves to exactly one entry, to several (the app chooses), or to none; only an exact resolution loads. |  |  |  | c19f332bcd6773ca
+tutti.load.resolve#2 | host | draft | required | 3. Resolve | A crash's blacklisting of a file is lifted by the file changing; a user's exclusion is kept across a changed file and lifted only by the user. The two are told apart. |  |  |  | af7daa98244d8fd2
+tutti.load.replace#1 | host | draft | required | 3. Resolve | An id with no entry resolves through a plugin that declares it replaces that id only when the app asks; the replacement converts the old state. |  |  |  | 9f67900e07bdefc7
+tutti.load.load#1 | host | draft | required | load.load | The hosting is the app's choice; one a format cannot have is refused at the call, before any file or process is touched. | hosting=1 |  |  | fabdf7dae19bbab2
+tutti.load.load#2 | host | draft | required | load.load | The steps are the format's (§6), ending with the instance loaded and not active (`fund.lifecycle#8`). | hosting=1 |  |  | 1b6b58f880febf4c
+tutti.load.load#3 | host | draft | required | load.load | An initial state is given before activation; a plugin's refusal of it is not a load failure and is said in the result (`state.initial#1`). | hosting=1 |  |  | 2f00495f99ff1ff9
+tutti.load.load#4 | host | draft | required | load.load | A failure names its stage, its class (`fund.error`) and its cause: a file that is absent, of another architecture or will not map, or a server that did not start, is *unreached: unavailable*; a blacklisted or excluded file, an unknown id, or a hosting the format cannot have, is *refused*; the plugin's own no from its entry, create or init is *declined*; a null or empty factory is *failed*; the deadline is *unreached: stalled*. | hosting=1 |  |  | 9bd955a2cc0347b8
+tutti.load.load#5 | host | draft | required | load.load | Releasing the answer before it completes ends the load and what it started. | hosting=1 |  |  | 6617efc66d0b188a
+tutti.load.load#6 | host | draft | required | load.load | The result says what was learned only by loading (widths, editor, instantiability) and updates the description. An out-of-process instance answers every sample width it could process, not only one its load settled on (`fund.hosting#8`). | hosting=1 |  |  | 9ef6d151aa5603a0
+tutti.load.module#1 | host | draft | required | 5. Modules, loss and reload | A module's entry runs before any other call into it; its exit runs after its last instance is destroyed; neither on `audio`. Unloading is not promised. |  |  |  | 6603d4f278ce1835
+tutti.load.reload#1 | host | draft | required | 5. Modules, loss and reload | A lost instance (`fund.lifecycle`, lost) is replaced only by a new load; the new instance has a new identity, and what was listed by the old one is not the new one's. |  |  |  | 8ce3ef2ee4519b99
+tutti.load.reload#2 | host | draft | required | 5. Modules, loss and reload | Reloading after a loss is policy the app sets; the host states what it did, and whether it withheld a state that preceded the loss. |  |  |  | 6235fec31b9f99cc
+tutti.load.clap#1 | format | draft | required | CLAP | The host's record for an instance lives until after the instance's `destroy` has returned. (plugin-factory.h) |  |  |  | 26a6506f56be07eb
+tutti.load.clap#2 | format | draft | required | CLAP | No host callback is served for an instance after its `destroy` has returned. (host.h) |  |  |  | 3d5037027098dc1d
+tutti.load.clap#3 | format | draft | required | CLAP | A descriptor is owned by the plugin and read only until the module's exit. (plugin-factory.h) |  |  |  | 6e2f855af695622e
+tutti.load.clap#4 | format | draft | required | CLAP | A descriptor field other than the mandatory ones may be null; the host reads none unchecked. (plugin.h) |  |  |  | 1b53ee0037bbeabb
+tutti.load.clap#5 | format | draft | required | CLAP | A module's entry and exit exclude every other call into the module, a scan included. (entry.h) |  |  |  | 6904552fa319e57a
+tutti.load.clap#6 | format | draft | required | CLAP | If the entry's `init` returns false, the module is taken as uninitialised: the host calls neither its `deinit` nor any other CLAP symbol of it. (entry.h) |  |  |  | 7f07c845e9b3fa65
+tutti.load.clap#7 | format | draft | required | CLAP | For every entry `init` that returned true the host calls one `deinit`, after the module's last instance is destroyed (`load.module#1`). (entry.h) |  |  |  | 3e9e095d42c21e77
+tutti.load.vst3#1 | format | draft | required | VST3 | A class's sub-categories `OnlyRT`, `NoOfflineProcess`, `OnlyOfflineProcess`, `OnlyARA` and `Analyzer` are read at describe. (ivstaudioprocessor.h) |  |  |  | 7837de331dec983c
+tutti.load.vst3#2 | format | draft | required | VST3 | `NoOfflineProcess` is a reading, not a refusal: the class is not used for plug-in offline processing and works as a normal insert, so an offline render of it is not refused. A plugin whose sub-categories say `OnlyRT` supports only realtime process calls and no processing faster than realtime: an offline render of it is refused by name. (ivstaudioprocessor.h) |  |  |  | 223b8108372d93e0
+tutti.load.vst3#3 | format | draft | required | VST3 | A plugin whose sub-category says `OnlyOfflineProcess`, `OnlyARA` or `Analyzer` is not offered as an insert. (ivstaudioprocessor.h) |  |  |  | 7875c67972862074
+tutti.load.vst3#4 | format | draft | required | VST3 | A module whose factory sets `kComponentNonDiscardable` on a class is not unloaded before process exit (`load.module#1`). (ipluginbase.h) |  |  |  | 729b56359227bf18
+tutti.load.au#1 | format | draft | required | AU | A version 3 unit is loaded in a separate extension process by default, and an in-process request may fall back to it; the load result names the placement the unit got (**Missing**). (AudioComponent.h, AUAudioUnit.h) |  |  |  | e50d51d8319bddc7
+tutti.load.vst2#1 | format | draft | required | VST2 | Describing a VST2 file loads the effect and closes it again: the one format whose describe creates an instance, because the format has no call before the effect exists. The load enumerates a shell plugin's sub-plugins. (aeffect.h) |  |  |  | 12804d191cfd1831
+tutti.load.amb#1 | host | draft | required | 8. Format text is ambiguous or silent | *VST2.* The host answers the plugin's `audioMasterVersion` during the entry call, with a null effect pointer (0 makes the plugin refuse), and the sample rate and block size during `effOpen`, with the values the activation will use: the header lists the opcodes and says nothing of when they are asked. (practice, not in the header) |  |  |  | 5b0f71aee9504a6a
+tutti.load.amb#2 | host | draft | required | 8. Format text is ambiguous or silent | *VST2.* Plugins below version 2.4: the header says "Disable for Hosts to serve Plug-ins below VST 2.4" (`VST_FORCE_DEPRECATED`), so a host may serve them. Serving one is **Missing**: the host refuses a plugin below 2.4 by name until it is served. A plugin without `effFlagsCanReplacing` is served through the accumulating call: the header calls replacing "the default mode in VST 2.4". (practice, not in the header) |  |  |  | 7b7c405a7f567276
+tutti.load.hosting#1 | host | draft | required | 10. Hosting | A load names its hosting (`load.load#1`); a description and a resolution (§2, §3) are the same for both. |  |  |  | eb2a1176c80e4cc8
+tutti.load.hosting#2 | host | draft | required | 10. Hosting | In process the load is work the app runs on `main` and its answer is a `future` the next main pump fills (`fund.wait#3`); out of process the load is an answer the app awaits from any thread, with a deadline set by the hosting, so it can end *unreached* (*unavailable* when the server did not start, *stalled* at the deadline). Releasing the answer ends the load, and out of process ends the server (`fund.hosting#5`, `load.load#5`). |  |  |  | 6a3f1ed982da4e61
+tutti.load.hosting#3 | host | draft | required | 10. Hosting | Out of process the module's entry and exit run in the server, for the instance it hosts (§6, row "out of process"). |  |  |  | d4f98cd81118a72c
+tutti.load.hosting#4 | host | draft | required | 10. Hosting | An out-of-process instance answers every sample width it could process (`fund.hosting#8`, `load.load#6`). |  |  |  | 142a6b47b01902ae

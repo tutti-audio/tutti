@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tutti_rt::{Publisher, Reader};
+use tutti_rt::{Adopt, Collector, Publisher, Reader};
 
 use tutti_rt::Bell;
 
@@ -13,9 +13,11 @@ use tutti_rt::Bell;
 /// to, so the streamer takes the request on its next cycle without waiting
 /// for its backstop. A cell of a resident voice rings nothing.
 ///
-/// The control side publishes and reclaims ([`reclaim`](Self::reclaim), from a
-/// tick it already has); every reader is lent the value once per block or
-/// cycle.
+/// The control side publishes, and the owner's collector adopts the cell
+/// ([`Adopt`]) and frees what a publish retired on its tick; every reader is
+/// lent the value once per block or cycle. A streamed cell's owner is the
+/// streamer, whose collector adopts it where the stream's record joins its
+/// table; a resident voice's is the node's, adopted where the node enters.
 pub struct ControlCell<T> {
     cell: Publisher<T>,
     /// The streamer to wake after a publish; `None` for a resident voice's.
@@ -67,18 +69,34 @@ impl<T> ControlCell<T> {
     pub fn reader(&self) -> Reader<T> {
         self.cell.reader()
     }
+}
 
-    /// Frees the values replaced and no reader holds. Control thread.
-    pub fn reclaim(&self) -> usize {
-        self.cell.reclaim()
+/// The cell adopts as a [`Publisher`] does: one collector, the owner's, and a
+/// second adopter panics with the cell named.
+impl<T: Send + Sync + 'static> Adopt for ControlCell<T> {
+    fn adopt(&self, collector: &mut Collector) {
+        self.cell.adopt(collector);
     }
 }
 
-/// The cell's own [`reclaim`](ControlCell::reclaim), as a published entry
-/// sweeps it.
-impl<T> tutti_rt::Reclaim for ControlCell<T> {
-    fn reclaim(&self) -> usize {
-        Self::reclaim(self)
+impl<T: Copy + PartialEq + Send + Sync + 'static> ControlCell<T> {
+    /// Declares the cell as `parts`' published value of the kind `K`, through
+    /// which the session reads and writes it. A resident cell is the node's
+    /// own, adopted with the node; a streamed cell's owner is the streamer,
+    /// whose collector adopts it where its stream's record joins the table.
+    pub(crate) fn declared_in<N, K, C, F>(
+        &self,
+        parts: tutti_graph::NodeParts<C, F>,
+    ) -> tutti_graph::NodeParts<C, F>
+    where
+        N: tutti_graph::HasPublished<K>,
+        K: tutti_graph::PublishedKind<Value = T>,
+        F: tutti_buffers::Float,
+    {
+        match self.bell {
+            Some(_) => parts.published_shared::<N, K>(Arc::new(self.clone())),
+            None => parts.published::<N, K>(Arc::new(self.clone())),
+        }
     }
 }
 

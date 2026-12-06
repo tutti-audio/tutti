@@ -143,7 +143,7 @@ fn a_move_between_grid_points_starts_at_the_next_one() {
             at,
             |set| {
                 if moved {
-                    assert!(set.set(UnitParam::Ratio, 20.0));
+                    assert_eq!(set.set(UnitParam::Ratio, 20.0), Ok(()));
                 }
             },
         )
@@ -160,7 +160,7 @@ fn a_move_between_grid_points_starts_at_the_next_one() {
     let run = |moved: bool| {
         render(gate(), &[&ones, &ones, &key, &key], &[], 8, at, |set| {
             if moved {
-                assert!(set.set(UnitParam::Release, 0.0));
+                assert_eq!(set.set(UnitParam::Release, 0.0), Ok(()));
             }
         })
     };
@@ -176,7 +176,7 @@ fn a_move_between_grid_points_starts_at_the_next_one() {
     let run = |moved: bool| {
         render(limiter(), &[&ones, &ones], &[], 8, at, |set| {
             if moved {
-                assert!(set.set(UnitParam::Ceiling, -12.0));
+                assert_eq!(set.set(UnitParam::Ceiling, -12.0), Ok(()));
             }
         })
     };
@@ -190,7 +190,7 @@ fn a_move_between_grid_points_starts_at_the_next_one() {
     let run = |moved: bool| {
         render(brickwall(), &[&ones, &ones], &[], 8, at, |set| {
             if moved {
-                assert!(set.set(UnitParam::Ceiling, -6.0));
+                assert_eq!(set.set(UnitParam::Ceiling, -6.0), Ok(()));
             }
         })
     };
@@ -244,8 +244,8 @@ fn a_moved_cell_and_a_driven_signal_render_the_same_bits_in_any_blocks() {
                     1_024,
                     |set| {
                         if moved {
-                            assert!(set.set(UnitParam::Ratio, 12.0));
-                            assert!(set.set(UnitParam::GainDb, 6.0));
+                            assert_eq!(set.set(UnitParam::Ratio, 12.0), Ok(()));
+                            assert_eq!(set.set(UnitParam::GainDb, 6.0), Ok(()));
                         }
                     },
                 )
@@ -273,8 +273,8 @@ fn a_moved_cell_and_a_driven_signal_render_the_same_bits_in_any_blocks() {
                     1_024,
                     |set| {
                         if moved {
-                            assert!(set.set(UnitParam::Range, -6.0));
-                            assert!(set.set(UnitParam::Hold, 0.1));
+                            assert_eq!(set.set(UnitParam::Range, -6.0), Ok(()));
+                            assert_eq!(set.set(UnitParam::Hold, 0.1), Ok(()));
                         }
                     },
                 )
@@ -300,8 +300,8 @@ fn a_moved_cell_and_a_driven_signal_render_the_same_bits_in_any_blocks() {
                     1_024,
                     |set| {
                         if moved {
-                            assert!(set.set(UnitParam::Ratio, 12.0));
-                            assert!(set.set(UnitParam::Cutoff, 2_500.0));
+                            assert_eq!(set.set(UnitParam::Ratio, 12.0), Ok(()));
+                            assert_eq!(set.set(UnitParam::Cutoff, 2_500.0), Ok(()));
                         }
                     },
                 )
@@ -321,8 +321,8 @@ fn a_moved_cell_and_a_driven_signal_render_the_same_bits_in_any_blocks() {
                     1_024,
                     |set| {
                         if moved {
-                            assert!(set.set(UnitParam::Release, 0.4));
-                            assert!(set.set(UnitParam::Threshold, -24.0));
+                            assert_eq!(set.set(UnitParam::Release, 0.4), Ok(()));
+                            assert_eq!(set.set(UnitParam::Threshold, -24.0), Ok(()));
                         }
                     },
                 )
@@ -342,7 +342,7 @@ fn a_moved_cell_and_a_driven_signal_render_the_same_bits_in_any_blocks() {
                     1_024,
                     |set| {
                         if moved {
-                            assert!(set.set(UnitParam::Ceiling, -9.0));
+                            assert_eq!(set.set(UnitParam::Ceiling, -9.0), Ok(()));
                         }
                     },
                 )
@@ -443,7 +443,7 @@ fn a_clone_starts_silent_and_shares_the_cells() {
     let mut clone = used.clone();
     let mut fresh = prepared(limiter(), SR, 1_024);
     assert_eq!(run(&mut clone), run(&mut fresh));
-    assert!(used.param_set().set(UnitParam::Ceiling, -9.0));
+    assert_eq!(used.param_set().set(UnitParam::Ceiling, -9.0), Ok(()));
     assert_eq!(clone.param_set().get(UnitParam::Ceiling), Some(-9.0));
 }
 

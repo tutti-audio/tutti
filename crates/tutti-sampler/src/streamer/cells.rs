@@ -25,7 +25,7 @@
 
 use atomic_float::AtomicF64;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tutti_rt::Param64;
+use tutti_rt::AtomicCell;
 use tutti_units::{Amplitude, PlaybackRate, ReadRate, SrcRatio};
 
 /// A stream's scalar controls and counts: see the module docs for who writes
@@ -45,12 +45,12 @@ pub(crate) struct Cells {
 #[repr(align(64))]
 #[derive(Debug)]
 struct PlaybackParams {
-    speed: Param64<PlaybackRate>,
+    speed: AtomicCell<PlaybackRate>,
     /// file_sample_rate / session_sample_rate. 1.0 = no conversion.
     ///
-    /// A [`Param64`]: [`SrcRatio`] is `f64`, so the cell keeps the bits a
-    /// stream's position accumulates against.
-    src_ratio: Param64<SrcRatio>,
+    /// [`SrcRatio`] is `f64`, so the cell keeps the bits a stream's position
+    /// accumulates against.
+    src_ratio: AtomicCell<SrcRatio>,
     /// Linear output gain, an [`Amplitude`] in the cell.
     ///
     /// A cell rather than a field of `DiskVoice` for the reason `tutti_nodes`'
@@ -66,9 +66,10 @@ struct PlaybackParams {
     /// behind the streamer's `SharedReader`. This is the cell both already
     /// share, and it is where the other two rate factors compose.
     ///
-    /// A [`Param64`]: [`ReadRate`] is `f64`, and why the width matters is stated
-    /// on [`Param64`].
-    stretch_rate: Param64<ReadRate>,
+    /// [`ReadRate`] is `f64`: a disk voice adds the rate into its read position once
+    /// per sample for the length of the file, so a cell narrower than `f64` would put
+    /// its rounding back into that sum on every load.
+    stretch_rate: AtomicCell<ReadRate>,
 }
 
 #[repr(align(64))]
@@ -91,10 +92,10 @@ impl Cells {
     pub(crate) fn new() -> Self {
         Self {
             playback: PlaybackParams {
-                speed: Param64::new(PlaybackRate::UNITY),
-                src_ratio: Param64::new(SrcRatio::UNITY),
+                speed: AtomicCell::new(PlaybackRate::UNITY),
+                src_ratio: AtomicCell::new(SrcRatio::UNITY),
                 gain: AtomicF64::new(1.0),
-                stretch_rate: Param64::new(ReadRate::UNITY),
+                stretch_rate: AtomicCell::new(ReadRate::UNITY),
             },
             health: BufferHealth {
                 underrun_count: AtomicU64::new(0),

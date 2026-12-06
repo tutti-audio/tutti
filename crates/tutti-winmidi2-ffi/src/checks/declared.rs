@@ -1,5 +1,6 @@
-//! What a virtual device declares, as the service's numbers: the Function Blocks and the
-//! endpoint's info, with the values the service has no number for refused by name.
+//! What an endpoint declares, as the service's numbers: the Function Blocks and the
+//! endpoint's info. What a virtual device declares is refused by name where the service has
+//! no number for it.
 //!
 //! The service takes each field of a Function Block as its own property and numbers the
 //! enumerations as M2-104 §7.1.8 does (direction, MIDI 1.0 port, UI hint), so the mapping
@@ -7,24 +8,7 @@
 
 use tutti_ump::{BlockDirection, EndpointInfoNotification, FunctionBlockInfo, Midi1Port, UiHint};
 
-/// `MidiFunctionBlockDirection`: M2-104's direction field, `0b01` input, `0b10` output,
-/// `0b11` bidirectional.
-pub(crate) const DIRECTION_INPUT: i32 = 1;
-pub(crate) const DIRECTION_OUTPUT: i32 = 2;
-pub(crate) const DIRECTION_BIDIRECTIONAL: i32 = 3;
-
-/// `MidiFunctionBlockRepresentsMidi10Connection`: the MIDI 1.0 port field.
-pub(crate) const MIDI1_NOT_A_PORT: i32 = 0;
-pub(crate) const MIDI1_UNRESTRICTED: i32 = 1;
-pub(crate) const MIDI1_RESTRICTED: i32 = 2;
-
-/// `MidiFunctionBlockUIHint`: the UI hint field.
-pub(crate) const UI_HINT_UNKNOWN: i32 = 0;
-pub(crate) const UI_HINT_RECEIVER: i32 = 1;
-pub(crate) const UI_HINT_SENDER: i32 = 2;
-pub(crate) const UI_HINT_BOTH: i32 = 3;
-
-/// One Function Block a virtual device declares: its fields and its name.
+/// One Function Block an endpoint declares: its fields and its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     /// The block's fields, its number included.
@@ -82,7 +66,7 @@ pub enum Refusal {
     },
 }
 
-/// One Function Block as the service's properties take it.
+/// One Function Block as the service's properties give and take it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlatformBlock {
     pub(crate) number: u8,
@@ -99,7 +83,7 @@ pub(crate) struct PlatformBlock {
     pub(crate) max_sysex8_streams: u8,
 }
 
-/// The endpoint's declared info as the service's factory takes it.
+/// The endpoint's declared info as the service's properties give it and its factory takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlatformInfo {
     pub(crate) midi1: bool,
@@ -158,23 +142,25 @@ fn platform_block(block: &Block) -> Result<PlatformBlock, Refusal> {
         .value()
         .ok_or(reserved(DeclaredField::BlockNumber))?
         .get();
+    // The service's enumerations number M2-104 §7.1.8's fields: direction `0b01` input, `0b10`
+    // output, `0b11` bidirectional; the MIDI 1.0 port field and the UI hint as the spec has them.
     let direction = match info.direction {
-        BlockDirection::Input => DIRECTION_INPUT,
-        BlockDirection::Output => DIRECTION_OUTPUT,
-        BlockDirection::Bidirectional => DIRECTION_BIDIRECTIONAL,
+        BlockDirection::Input => 1,
+        BlockDirection::Output => 2,
+        BlockDirection::Bidirectional => 3,
         BlockDirection::Reserved(_) => return Err(reserved(DeclaredField::Direction)),
     };
     let midi1 = match info.midi1 {
-        Midi1Port::No => MIDI1_NOT_A_PORT,
-        Midi1Port::Unrestricted => MIDI1_UNRESTRICTED,
-        Midi1Port::Restricted => MIDI1_RESTRICTED,
+        Midi1Port::No => 0,
+        Midi1Port::Unrestricted => 1,
+        Midi1Port::Restricted => 2,
         Midi1Port::Reserved(_) => return Err(reserved(DeclaredField::Midi1)),
     };
     let ui_hint = match info.ui_hint {
-        UiHint::Unknown => UI_HINT_UNKNOWN,
-        UiHint::Receiver => UI_HINT_RECEIVER,
-        UiHint::Sender => UI_HINT_SENDER,
-        UiHint::Both => UI_HINT_BOTH,
+        UiHint::Unknown => 0,
+        UiHint::Receiver => 1,
+        UiHint::Sender => 2,
+        UiHint::Both => 3,
     };
     let ci_version = match info.midi_ci_version {
         None => 0,

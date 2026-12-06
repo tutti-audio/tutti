@@ -1,5 +1,5 @@
 //! The host's automation mode, set on an in-process plugin's handle, reaches the
-//! plugin through its format's channel (`ControlBackend::set_automation_mode`):
+//! plugin through its format's channel (`PluginHandle::set_automation_mode`):
 //! the shared plugin's transcript, saved through the same handle, holds the raw
 //! state the spec names for the mode. The format's own call is the contract's
 //! `the_automation_mode_reaches_the_plugin`; this is the handle's routing to it.
@@ -29,8 +29,8 @@ where
     .unwrap_or_else(|e| panic!("in-process load of {path:?}: {e:?}"));
     for (mode, raw) in surface.automation {
         assert_eq!(handle.set_automation_mode(*mode), Ok(()), "{mode:?}");
-        let state = handle
-            .save_state(StateUse::Project)
+        let state = tutti_fixtures::block_on(handle.save_state(StateUse::Project))
+            .expect("answered")
             .expect("the plugin saves")
             .bytes;
         let told = Transcript::parse(&find_blob(&state));

@@ -60,16 +60,17 @@ an oscillator: a source that repeats one smooth wave forever.
 
 ```rust,ignore
 // An A at 440 Hz, a quarter of full scale.
-let sine = session.graph().add(OscillatorNode::from(
+NodeDecl::new(
+    "sine",
     OscillatorConfig::new(OscillatorWave::Sine)
         .frequency(Hz::new(440.0))
         .level(Amplitude::new(0.25)),
-));
+),
 ```
 
-Here we add an [`OscillatorNode`](../api/tutti/nodes/struct.OscillatorNode.html)
-that plays a sine wave 440 times a second, the A above middle C. In return
-the session hands us `sine`, a key we will use to talk about this oscillator
+Here we declare an [`OscillatorNode`](../api/tutti/nodes/struct.OscillatorNode.html)
+that plays a sine wave 440 times a second, the A above middle C, from its
+config. We name it `"sine"`: that name is how we talk about this oscillator
 from now on.
 
 You may have noticed that we did not write a plain `440.0`. The pitch is a
@@ -96,13 +97,12 @@ connect it to the left channel and to the right one:
 
 ```rust,ignore
 // One mono output, heard in the left and the right channel.
-session
-    .graph()
-    .connect(sine.output(0), MainOutput::channel(0))?;
-session
-    .graph()
-    .connect(sine.output(0), MainOutput::channel(1))?;
+Mention::new("sine").output(0).connect(MainOutput::input(0)),
+Mention::new("sine").output(0).connect(MainOutput::input(1)),
 ```
+
+The declaration and the two wires go to the session together, in one
+`session.patch((..))`.
 
 [`MainOutput`](../api/tutti/struct.MainOutput.html) is the session's main output,
 the end of every signal path (the *master bus* of other tools). Wiring is how everything in

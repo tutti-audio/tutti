@@ -2,13 +2,14 @@
 //!
 //! The Inquiry Target Data of a reply has no tag of its own: what it is follows
 //! from the Profile Id and the Inquiry Target the inquiry named (M2-101 §7.6).
-//! [`DetailsData::decode`] reads it by that pair and by nothing else, never by
+//! [`SevenBitData::<U14>::decode`] reads it by that pair and by nothing else, never by
 //! its length.
 
 use super::{
-    ArticulationDetails, ArticulationLevel, ChannelsDetail, CustomSounds, DetailsData,
-    DrumFeatures, DrumNoteMapLevel, InquiryTarget, OrganFeatures, OrganLevel, ProfileId,
+    ArticulationDetails, ArticulationLevel, ChannelsDetail, CustomSounds, DrumFeatures,
+    DrumNoteMapLevel, InquiryTarget, OrganFeatures, OrganLevel, ProfileId, SevenBitData,
 };
+use tutti_ump::U14;
 
 /// The Inquiry Target Data of a Profile Details reply, typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub enum ProfileDetails {
     ArticulationCustom(CustomSounds),
 }
 
-impl DetailsData {
+impl SevenBitData<U14> {
     /// The data of a reply to an inquiry for `target` of `profile`, typed, or
     /// `None` when the pair names no typed data here or the data is not
     /// well-formed for it.

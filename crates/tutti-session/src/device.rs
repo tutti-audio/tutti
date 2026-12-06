@@ -26,8 +26,8 @@
 //! - the compensation figures in samples ([`Session::compensation`],
 //!   [`Session::latency`]), published before the first block.
 //!
-//! After the stream plays again, every input the session added
-//! (`Session::add_input`, feature `capture`) is reopened at the new rate
+//! After the stream plays again, every input a patch declared
+//! ([`InputDecl`](crate::InputDecl), feature `capture`) is reopened at the new rate
 //! and swapped into its inlet node: the node's key stays and nothing is
 //! rewired.
 //!
@@ -35,7 +35,7 @@
 //! state resets (`Editor::reprepare`'s rule).
 //!
 //! **Recovery after a failed hook:** the stream is left stopped, and the
-//! driver keeps the old spec and graph rate ([`Device::graph_rate`]). A
+//! driver keeps the old spec and rate ([`Device::spec`]). A
 //! restart onto the old device at the old rate moves nothing and plays
 //! again.
 
@@ -46,6 +46,7 @@ use std::time::Duration;
 use tutti_buffers::{ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceId, DeviceSelector, SnapshotSource, TuttiDriver};
 use tutti_engine::{OutputQuantum, OutputSpec, Stopped, StreamDriver, StreamFaults, StreamLatency};
+use tutti_graph::NodeKey;
 use tutti_units::{SampleRate, Samples, Seconds};
 
 use crate::callback_size::{CallbackSize, CallbackSizeRule};
@@ -70,7 +71,7 @@ pub struct DeviceHandle<F: SessionFloat = f32> {
     pub(crate) audio_host: tutti_cpal::AudioHost,
     /// The device watch, and what restarts reported since the last poll.
     pub(crate) watch: Option<DeviceWatch>,
-    pub(crate) events: Vec<SessionEvent>,
+    pub(crate) events: Vec<SessionEvent<NodeKey>>,
     /// What the stream's callbacks have shown of their size against the one
     /// the graph is prepared for.
     callback_size: CallbackSizeRule,
@@ -126,7 +127,7 @@ impl<F: SessionFloat> DeviceHandle<F> {
         now: tutti_platform::Instant,
         lost: bool,
         prepared: Option<OutputQuantum>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         out.append(&mut self.events);
         self.poll_callback_size(prepared, out);
@@ -151,7 +152,11 @@ impl<F: SessionFloat> DeviceHandle<F> {
     /// none to compare. A callback longer than `MAX_FRAMES` is no size here:
     /// the engine renders its head, silences its tail and counts it
     /// (`BlockCounts::truncated`).
-    fn poll_callback_size(&mut self, prepared: Option<OutputQuantum>, out: &mut Vec<SessionEvent>) {
+    fn poll_callback_size(
+        &mut self,
+        prepared: Option<OutputQuantum>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         let device = self.device();
         let Some(prepared) = prepared else {
             self.callback_size = CallbackSizeRule::default();
@@ -327,7 +332,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         let topology = request.topology;
         let quantum = request.quantum;
         let outcome = self.check_restart(max_block).and_then(|()| {
-            let previous = self.device().graph_rate();
+            let previous = self.device().spec().sample_rate;
             self.with_device(|session, device| {
                 let hook = |spec: &OutputSpec, stopped: &Stopped<'_, F>| {
                     session.rerate(spec, stopped, max_block, topology)
@@ -378,7 +383,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         D::Error: Into<tutti_cpal::DeviceError>,
     {
         let outcome = self.check_restart(max_block).and_then(|()| {
-            let previous = self.device().graph_rate();
+            let previous = self.device().spec().sample_rate;
             self.with_device(|session, device| {
                 device.driver.switch(spec, driver, |spec, stopped| {
                     session.rerate(spec, stopped, max_block, topology)
@@ -409,7 +414,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
                     .faults_restarted(self.device().faults().count());
                 let restarted = DeviceRestarted {
                     previous_rate,
-                    rate: self.device().graph_rate(),
+                    rate: self.device().spec().sample_rate,
                 };
                 self.running
                     .events
@@ -595,7 +600,7 @@ impl<F: SessionFloat> Device<F> {
     /// as the open streams' callbacks last reported it: **output**, the
     /// callback's timestamp against the playback it predicts for the block
     /// just rendered; **input**, the capture instant of a frame against the
-    /// callback that delivered it (what `Session::add_input`'s inputs
+    /// callback that delivered it (what `Session::open_input`'s inputs
     /// report, feature `capture`).
     ///
     /// A direction is `None` until its stream's first callback has reported,
@@ -606,7 +611,7 @@ impl<F: SessionFloat> Device<F> {
     /// (the plan's compensation) is [`Session::latency`].
     #[must_use]
     pub fn latency(&self) -> DeviceLatency {
-        let rate = self.graph_rate();
+        let rate = self.spec().sample_rate;
         let frames = |delay: Duration| Seconds::new(delay.as_secs_f64()).to_samples(rate);
         DeviceLatency {
             input: self.input_latency.get().map(frames),
@@ -617,12 +622,6 @@ impl<F: SessionFloat> Device<F> {
     /// The configuration of the stream that is playing, or that would be.
     pub fn spec(&self) -> &OutputSpec {
         self.driver.stream().spec()
-    }
-
-    /// The rate the graph runs at, as far as the device knows: the build's,
-    /// then that of the last restart whose hook succeeded.
-    pub fn graph_rate(&self) -> SampleRate {
-        self.driver.graph_rate()
     }
 
     /// Stops the stream. Idempotent.
@@ -846,7 +845,7 @@ pub struct DeviceLatency {
 /// [`update`](Session::update) found ([`SessionEvent::Device`]).
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum DeviceEvent {
+pub enum DeviceEvent<K = &'static str> {
     /// A device is no longer listed by the host (a [`DeviceWatch`] is
     /// running). The stream's own loss is [`SessionEvent::Fault`].
     Lost {
@@ -876,8 +875,8 @@ pub enum DeviceEvent {
     /// ([`Restarted`](Self::Restarted) or [`RestartFailed`](Self::RestartFailed)),
     /// and tells the policy, which waits out its backoff before it asks again.
     RestartWanted(DeviceRestart),
-    /// A restart moved the stream. An input the session added is reopened by
-    /// the restart itself (`Session::add_input`); a capture stream a host
+    /// A restart moved the stream. An input a patch declared is reopened by
+    /// the restart itself ([`InputDecl`](crate::InputDecl)); a capture stream a host
     /// holds itself at the graph's rate is its own to reopen when
     /// [`rate_changed`](DeviceRestarted::rate_changed).
     Restarted(DeviceRestarted),
@@ -886,20 +885,19 @@ pub enum DeviceEvent {
     RestartFailed(RestartError),
     /// An input the session added could not be reopened by a restart: it
     /// stays in the graph, silent, and is tried again at the next restart.
-    #[cfg(feature = "capture")]
+    /// Reported only by a session with feature `capture`.
     InputReopenFailed {
-        /// The input's inlet node ([`Input::node`](crate::Input::node), erased).
-        input: tutti_graph::NodeKey,
+        /// The key the input was declared under ([`InputDecl`](crate::InputDecl)).
+        input: K,
         /// Why not.
         error: Error,
     },
     /// A capture the session held ended because the session left the sound
     /// card's clock ([`Session::into_system_clock`]): the input's node stays in
     /// the graph, silent. One event for each input.
-    #[cfg(feature = "capture")]
     InputClosed {
-        /// The input's inlet node ([`Input::node`](crate::Input::node), erased).
-        input: tutti_graph::NodeKey,
+        /// The key the input was declared under ([`InputDecl`](crate::InputDecl)).
+        input: K,
     },
     /// The stream's callbacks keep changing size and settle at none, so no
     /// size the graph is prepared for lines up with them (a hosted plugin
@@ -918,8 +916,8 @@ pub enum DeviceEvent {
     OutputsListSlow(Duration),
 }
 
-impl From<DeviceEvent> for SessionEvent {
-    fn from(event: DeviceEvent) -> Self {
+impl<K> From<DeviceEvent<K>> for SessionEvent<K> {
+    fn from(event: DeviceEvent<K>) -> Self {
         Self::Device(event)
     }
 }
@@ -1021,31 +1019,23 @@ impl<K: crate::AppKey, C: Clock> Session<K, C> {
         // is placed only now, so a refused restart moves nothing, and a
         // restart onto the old device places it again.
         self.graph.place_device(device)?;
-        // The outputs' taps read frames of one rate: reopened at the
-        // new one, committed with the rest below.
-        if self
-            .midi
-            .follow_rate(&mut self.graph, tutti_platform::Instant::now())
-        {
-            self.commit();
-        }
-        // A declaration a device refused is asked again of this one: if it
-        // places, it is in force, committed and settled below with the rest.
-        if self.output.reattempt(&mut self.graph) {
-            self.commit();
-        }
-        // The main output keeps the width it declared, wider or narrower than
-        // the device: the engine folds.
-        // Before the first commit the editor has sent no plan, so there is
-        // none to resume: the first update sends it.
-        let running = stopped.apply_pending();
-        let planned = self.graph.sent_compensation().is_some();
-        debug_assert!(
-            running || !planned,
-            "the re-prepare resumed inside the hook"
-        );
-        // The figures the first block runs at, published before it.
-        self.graph.publish_sent();
+        self.follow_rerate(rate, |s| {
+            // A declaration a device refused is asked again of this one: if it
+            // places, it is in force, committed and settled with the rest.
+            if s.output.reattempt(&mut s.graph) {
+                s.commit();
+            }
+            // The main output keeps the width it declared, wider or narrower
+            // than the device: the engine folds.
+            // Before the first commit the editor has sent no plan, so there is
+            // none to resume: the first update sends it.
+            let running = stopped.apply_pending();
+            let planned = s.graph.sent_compensation().is_some();
+            debug_assert!(
+                running || !planned,
+                "the re-prepare resumed inside the hook"
+            );
+        });
         // The hardware inlets place an arrival a block after it came, a
         // block of this device's callback; the clock map follows the rate
         // from the engine's own readings.
@@ -1055,14 +1045,37 @@ impl<K: crate::AppKey, C: Clock> Session<K, C> {
                 .samples(),
             rate,
         );
-        // Every open stream's ratio (file rate / session rate) is
-        // re-derived, so it plays on at its pitch.
-        self.sampler.set_sample_rate(rate);
         // The heard tap opens at the device's width from here on; one open
         // across this change keeps counting its blocks lost (see
         // `Session::open_heard_tap`).
         self.output.set_device_width(spec.channels);
         Ok(())
+    }
+}
+
+impl DeviceEvent<NodeKey> {
+    /// This event with its input named by `name`, or `None` for an input no
+    /// key names.
+    pub(crate) fn named<K>(self, name: impl Fn(NodeKey) -> Option<K>) -> Option<DeviceEvent<K>> {
+        Some(match self {
+            Self::Lost { direction, id } => DeviceEvent::Lost { direction, id },
+            Self::Appeared { direction, id } => DeviceEvent::Appeared { direction, id },
+            Self::DefaultChanged { direction, id } => DeviceEvent::DefaultChanged { direction, id },
+            Self::RestartWanted(restart) => DeviceEvent::RestartWanted(restart),
+            Self::Restarted(restarted) => DeviceEvent::Restarted(restarted),
+            Self::RestartFailed(error) => DeviceEvent::RestartFailed(error),
+            Self::InputReopenFailed { input, error } => DeviceEvent::InputReopenFailed {
+                input: name(input)?,
+                error,
+            },
+            Self::InputClosed { input } => DeviceEvent::InputClosed {
+                input: name(input)?,
+            },
+            Self::CallbackSizeVaries => DeviceEvent::CallbackSizeVaries,
+            Self::OutputsListed(devices) => DeviceEvent::OutputsListed(devices),
+            Self::OutputsListFailed(error) => DeviceEvent::OutputsListFailed(error),
+            Self::OutputsListSlow(waited) => DeviceEvent::OutputsListSlow(waited),
+        })
     }
 }
 
@@ -1096,6 +1109,6 @@ mod tests {
             session.with_device(|_, _| panic!("a hook that fails"))
         }));
         assert!(outcome.is_err(), "the panic unwinds on");
-        assert_eq!(session.device().graph_rate(), SampleRate::SR_48K);
+        assert_eq!(session.device().spec().sample_rate, SampleRate::SR_48K);
     }
 }

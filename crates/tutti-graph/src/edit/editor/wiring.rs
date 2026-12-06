@@ -6,52 +6,46 @@ use tutti_buffers::{ChannelLayout, ChannelSet, Float};
 use super::{Editor, MissingSource, WireError};
 use crate::Shape;
 use crate::model::mode::NodeMix;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
-use crate::node::param::ParamIn;
-use crate::{Edge, EdgeId, InputPort, MainOutputId, PortSink, PortSource, Resolution, Topology};
+use crate::{Edge, EdgeId, InputPort, MainOutputId, PortSource, Resolution, Topology};
 
 impl<F: Float> Editor<F> {
     /// Adds the audio edge `id` — a source into an input port, or into a main
     /// output channel (a sink holds a set, which the graph sums). Returns
-    /// whether the edge is new: wiring an edge already there, or
-    /// `PortSource::Zero` (silence is the empty set), changes nothing. The
-    /// edge's gain entry, if it has one, is the edge's own and stays.
+    /// whether the edge is new: wiring an edge already there changes nothing.
+    /// The edge's gain entry, if it has one, is the edge's own and stays.
     ///
     /// # Errors
     ///
     /// Refused, changing nothing: [`WireError::Missing`] for a node the edge
     /// names that does not exist, a source port past its node's outputs or a
     /// main input past the graph's, [`WireError::NoInputPort`] for an input
-    /// port past its node's inputs, [`WireError::NoOutputChannel`] for a
-    /// channel past the graph's outputs, and [`WireError::FeedbackIntoOutput`]
-    /// for a feedback edge into a main output channel.
+    /// port past its node's inputs, and [`WireError::NoOutputChannel`] for a
+    /// channel past the graph's outputs.
     pub fn connect_edge(&mut self, id: EdgeId) -> Result<bool, WireError> {
-        match (id.sink, id.from) {
-            (PortSink::Port(at), edge) => {
+        match id {
+            EdgeId::Port { at, from } => {
                 self.check_input(at)?;
-                match edge {
-                    Edge::Direct(source) => self.check_sources(&[source])?,
-                    Edge::Feedback(f) => self.check_sources(&[PortSource::Node(f.from)])?,
+                match from {
+                    Edge::Direct(source) => self.check_sources([source])?,
+                    Edge::Feedback(f) => self.check_sources([PortSource::Node(f.from)])?,
                 }
             }
-            (PortSink::Output(channel), Edge::Direct(source)) => {
+            EdgeId::Output { channel, from } => {
                 self.check_channel(channel)?;
-                self.check_sources(&[source])?;
-            }
-            (PortSink::Output(channel), Edge::Feedback(_)) => {
-                return Err(WireError::FeedbackIntoOutput { channel });
+                self.check_sources([from])?;
             }
         }
-        if self.spec.has_edge(id) || id.from == Edge::Direct(PortSource::Zero) {
+        if self.spec.has_edge(id) {
             return Ok(false);
         }
         let spec = self.spec_mut();
-        match (id.sink, id.from) {
-            (PortSink::Port(at), edge) => spec.connect(at, edge),
-            (PortSink::Output(channel), Edge::Direct(source)) => {
-                spec.topology.connect_output(usize::from(channel), source);
+        match id {
+            EdgeId::Port { at, from } => spec.connect(at, from),
+            EdgeId::Output { channel, from } => {
+                spec.topology.connect_output(usize::from(channel), from);
             }
-            (PortSink::Output(_), Edge::Feedback(_)) => {}
         }
         Ok(true)
     }
@@ -64,14 +58,7 @@ impl<F: Float> Editor<F> {
         if !self.spec.has_edge(id) {
             return false;
         }
-        let spec = self.spec_mut();
-        match (id.sink, id.from) {
-            (PortSink::Port(at), edge) => spec.disconnect(at, edge),
-            (PortSink::Output(channel), Edge::Direct(source)) => {
-                spec.disconnect_output(usize::from(channel), source)
-            }
-            (PortSink::Output(_), Edge::Feedback(_)) => false,
-        }
+        self.spec_mut().disconnect_edge(id)
     }
 
     /// Adds the event edge `edge` into event input `at`; a port holds the set
@@ -216,7 +203,7 @@ impl<F: Float> Editor<F> {
     }
 
     /// Wires the main output: channel `c` is fed by exactly the `c`th of
-    /// `sources` (`PortSource::Zero` is a silent channel), and a channel past
+    /// `sources` (`None` is a silent channel), and a channel past
     /// the last source is silent. The width is the declared main output's
     /// ([`declare_main_output`](Self::declare_main_output)). Every channel's
     /// earlier sources go, and their gain entries with them. The checked form
@@ -230,9 +217,9 @@ impl<F: Float> Editor<F> {
     /// more sources than the main output has channels.
     pub fn wire_outputs(
         &mut self,
-        sources: impl IntoIterator<Item = PortSource>,
+        sources: impl IntoIterator<Item = Option<PortSource>>,
     ) -> Result<(), WireError> {
-        let mut sources: Vec<PortSource> = sources.into_iter().collect();
+        let mut sources: Vec<Option<PortSource>> = sources.into_iter().collect();
         let width = self.spec.topology.outputs.len();
         if sources.len() > width {
             return Err(WireError::OutputPastWidth {
@@ -240,15 +227,15 @@ impl<F: Float> Editor<F> {
                 width,
             });
         }
-        self.check_sources(&sources)?;
-        sources.resize(width, PortSource::Zero);
+        self.check_sources(sources.iter().flatten().copied())?;
+        sources.resize(width, None);
         let mut wired = Topology::default();
         wired.set_outputs(sources);
         if wired.outputs != self.spec.topology.outputs {
             let spec = self.spec_mut();
             spec.topology.outputs = wired.outputs;
             let mut gains = std::mem::take(&mut spec.gains);
-            gains.retain(|id, _| !matches!(id.sink, PortSink::Output(_)) || spec.has_edge(*id));
+            gains.retain(|id, _| !matches!(id, EdgeId::Output { .. }) || spec.has_edge(*id));
             spec.gains = gains;
         }
         Ok(())
@@ -347,8 +334,9 @@ impl<F: Float> Editor<F> {
         let width = usize::from(main_output.width().count());
         let spec = self.spec_mut();
         spec.topology.outputs.resize(width, Vec::new());
-        spec.gains
-            .retain(|id, _| !matches!(id.sink, PortSink::Output(c) if usize::from(c) >= width));
+        spec.gains.retain(
+            |id, _| !matches!(id, EdgeId::Output { channel, .. } if usize::from(*channel) >= width),
+        );
         spec.main_output = main_output;
         spec.main_output_id = id;
         Ok(true)

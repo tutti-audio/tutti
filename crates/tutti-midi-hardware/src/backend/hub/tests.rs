@@ -124,19 +124,12 @@ fn every_waiter_of_a_failed_start_shares_its_cause() {
 }
 
 #[test]
-fn a_thread_that_ends_after_the_client_is_made_changes_nothing() {
-    let mut state = HubState::new();
-    assert!(state.ready());
-    assert!(!state.ended(false));
-    assert!(matches!(state, HubState::Ready));
-}
-
-#[test]
 fn ready_is_terminal() {
     let mut state = HubState::new();
     assert!(state.ready());
     assert!(!state.failed(error(), None));
     assert!(!state.ready());
+    assert!(!state.ended(false));
     assert_eq!(
         state.begin(false).0,
         Round {
@@ -441,6 +434,65 @@ fn a_notification_has_the_watches_look_only_when_it_changes_the_devices() {
         )),
         "a notification that changes the devices has the watches look"
     );
+}
+
+/// **A panic out of a notification ends every watch with `Panicked`, and a watch
+/// ended reports nothing after**: each watch's events end with that failure, and a
+/// device that comes afterwards is not reported.
+#[test]
+fn a_panicked_notification_ends_every_watch_with_panicked() {
+    let registry = Arc::new(Registry::new());
+    *PRESENT.lock() = vec![crate::test_support::endpoint(1, "Keys")];
+    let client = Arc::new(AtomicBool::new(true));
+    let open = || {
+        crate::Devices::open_over(
+            &tutti_platform::Executor::new(),
+            Box::new(over_registry(&registry, &client)),
+        )
+        .unwrap()
+    };
+    let (first, second) = (open(), open());
+    let (first_events, second_events) = (first.subscribe(), second.subscribe());
+    let _ = (
+        first_events.pending().count(),
+        second_events.pending().count(),
+    );
+
+    registry.contained(|| panic!("a bug in a notification"));
+    PRESENT
+        .lock()
+        .push(crate::test_support::endpoint(2, "Pads"));
+    registry.look_all();
+    for events in [&first_events, &second_events] {
+        assert_eq!(events.pending().count(), 0);
+        assert!(matches!(
+            events.failure(),
+            Some(crate::WatchFailure::Panicked)
+        ));
+    }
+}
+
+/// **A watch registered after a notification panicked is ended at once with
+/// `Panicked`**, and the blown fuse runs no later notification.
+#[test]
+fn a_watch_registered_after_a_panicked_notification_reads_panicked() {
+    let registry = Arc::new(Registry::new());
+    registry.contained(|| panic!("a bug in a notification"));
+    let mut ran = false;
+    registry.contained(|| ran = true);
+    assert!(!ran, "a blown fuse runs no body");
+
+    *PRESENT.lock() = vec![crate::test_support::endpoint(1, "Keys")];
+    let devices = crate::Devices::open_over(
+        &tutti_platform::Executor::new(),
+        Box::new(over_registry(&registry, &Arc::new(AtomicBool::new(true)))),
+    )
+    .unwrap();
+    let events = devices.subscribe();
+    assert!(matches!(
+        events.failure(),
+        Some(crate::WatchFailure::Panicked)
+    ));
 }
 
 /// **A future made once the client exists is not left waiting for the thread's own

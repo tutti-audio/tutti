@@ -5,7 +5,7 @@
 //! target holds the value in a cell of its own: a write checks the value
 //! against what the node or edge can take, stores it (a read answers it at
 //! once) and queues it, and the session hands the queue to the editor
-//! ([`Graph::apply_controls`](crate::Graph)) when the update commits. The
+//! (the graph applies them) when the update commits. The
 //! running node reads it from the block after, with no commit and no edit.
 
 use std::sync::Arc;
@@ -235,7 +235,7 @@ keyed_slot_target!(
     /// (`out = y * m + x̂ * (1 - m)`), as [`Key::mix`](crate::Key::mix) names
     /// it: [`Mix::WET`] is the node alone and [`Mix::DRY`] its input alone,
     /// with the node still running. The mode wins: a bypassed or muted node
-    /// ignores it. A route onto the mix ([`MixRef`](crate::MixRef)) modulates
+    /// ignores it. A route onto the mix ([`MixEnd`](crate::MixEnd)) modulates
     /// around this value.
     ///
     /// Stored and landed as [`ModeTarget`] is. NaN and infinity are refused
@@ -294,7 +294,7 @@ impl MixTarget {
 
 keyed_slot_target!(
     /// The gain of one audio edge, a weight of the sum its sink holds, as
-    /// [`Graph::gain_target`](crate::Graph::gain_target) names it: `1.0` is the plain sum, `0.0` mutes the
+    /// [`Session::gain`](crate::Session::gain) names it: `1.0` is the plain sum, `0.0` mutes the
     /// edge and a negative gain inverts it. A route onto the edge
     /// ([`ChannelEdge`]) moves the gain around this value.
     ///
@@ -333,17 +333,17 @@ impl GainTarget {
     }
 }
 
-/// Why [`Graph::gain_target`](crate::Graph::gain_target) named no gain.
+/// Why a node named no gain to target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum GainTargetError {
     /// The edge is not in the graph, or has no gain lane: a lane comes from
-    /// the wire's declaration ([`Connection::gain`](crate::Connection::gain))
+    /// the wire's declaration (`initial_gain`)
     /// and is never added by a write.
     #[error("no gain lane on {0:?}")]
     NoLane(ChannelEdge),
     /// The edge is a lane a bus edge lowers to
-    /// ([`Graph::connect`](crate::Graph::connect) between buses): its weight is
+    /// (a connection between buses): its weight is
     /// the fold's, and a bus edge carries no gain of its own.
     #[error("the edge is a lane of a bus edge: {0:?}")]
     BusLane(ChannelEdge),

@@ -37,7 +37,7 @@
 //! use tutti_graph::{Editor, Prepare};
 //!
 //! // `Moog` takes `Resonance`; the `Svf` variant takes `Q` instead.
-//! let synth = PolySynth::new(
+//! let synth = PolySynth::from(
 //!     SynthConfig::new()
 //!         .oscillator(OscillatorType::Saw)
 //!         .polyphony(NonZeroUsize::new(8).unwrap())
@@ -66,12 +66,12 @@
 //!     )
 //!     .expect("a new id declares anything");
 //! editor
-//!     .wire_outputs((0..2).map(|port| PortSource::Node(OutputPort::new(synth_key, port))))
+//!     .wire_outputs((0..2).map(|port| Some(PortSource::Node(OutputPort::new(synth_key, port)))))
 //!     .expect("the ports exist");
 //! editor.commit().expect("a one-node graph commits");
 //!
 //! // Its controls: the live params, by address.
-//! assert!(params.set(UnitParam::Volume, 0.8));
+//! assert_eq!(params.set(UnitParam::Volume, 0.8), Ok(()));
 //! ```
 //!
 //! ## What is fixed at construction

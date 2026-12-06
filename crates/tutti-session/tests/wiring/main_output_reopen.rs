@@ -6,35 +6,14 @@
 //! Every figure is analytic: the source is the constant frame (0.25, 0.75), so
 //! the stereo main output carries 0.25 and 0.75 and a mono main output keeps channel 0.
 
-use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
+use crate::sources::fed_session;
+use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{InterleavedMut, Pull, Source};
-use tutti_graph::ForkByClone;
 use tutti_graph::TapId;
-use tutti_nodes::testing::Const;
-use tutti_session::{
-    MainOutput, MainOutputReader, NotReopened, OutputPort, Reopened, Session, SessionEvent,
-};
-use tutti_units::{SampleRate, Samples};
+use tutti_session::{MainOutputReader, NotReopened, Reopened, Session, SessionEvent};
+use tutti_units::Samples;
 
 const BLOCK: usize = 64;
-
-/// A stereo session whose main output is fed (0.25, 0.75), the plan installed.
-fn session() -> Session {
-    let mut s = Session::builder()
-        .sample_rate(SampleRate::SR_48K)
-        .max_block(MaxBlock::of(Samples::new(BLOCK)))
-        .build()
-        .expect("builds");
-    let node = s.graph().add(ForkByClone(Const::frame(&[0.25, 0.75])));
-    for c in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(node, c)])
-            .unwrap()
-            .unfaded();
-    }
-    let _ = s.update();
-    s
-}
 
 /// One update, then one block rendered; the update's events.
 fn block(s: &mut Session) -> Vec<SessionEvent> {
@@ -60,7 +39,7 @@ fn reopened(events: Vec<SessionEvent>) -> Vec<(MainOutputReader, ChannelTopology
 }
 
 /// The tap `s` holds under `id`.
-fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
+pub(super) fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::PlanTap {
     match s.take_reopened(id).expect("held") {
         Reopened::Tap(tap) => tap,
         other => panic!("a tap, not {other:?}"),
@@ -69,7 +48,7 @@ fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
 
 /// Everything `tap` reads until it starves or ends, interleaved, and whether
 /// it ended.
-fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
+pub(super) fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
     let width = tap.width();
     let mut all = Vec::new();
     loop {
@@ -90,12 +69,12 @@ fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
 /// 0.25 (the mono main output keeps channel 0).
 #[test]
 fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_reader() {
-    let mut s = session();
-    let mut old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
+    let mut s = fed_session(BLOCK);
+    let old_tap = s
+        .open_main_output_tap(Samples::new(4096))
         .expect("the outputs exist");
+    let old_id = old_tap.id();
+    let mut old = old_tap.into_reader();
     assert_eq!(old.width(), 2);
     for _ in 0..3 {
         assert!(reopened(block(&mut s)).is_empty());
@@ -108,10 +87,15 @@ fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_rea
     assert_eq!(events.len(), 1, "one reopen for the one tap");
     let (id, topology) = events.remove(0);
     assert_eq!(topology, mono(), "carries the new topology");
-    assert_eq!(Some(id), old.id().map(MainOutputReader::Tap));
-    let mut new = claim_tap(&mut s, id);
+    assert_eq!(id, MainOutputReader::Tap(old_id));
+    let new_tap = claim_tap(&mut s, id);
+    assert_eq!(
+        new_tap.id(),
+        old_id,
+        "the new reader takes the old one's id"
+    );
+    let mut new = new_tap.into_reader();
     assert_eq!(new.width(), 1);
-    assert_eq!(new.id(), old.id(), "the new reader takes the old one's id");
 
     let mut out = vec![0.0f32; BLOCK * 2];
     for _ in 0..2 {
@@ -159,12 +143,11 @@ fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_rea
 /// not the width, so no event arrives and the reader keeps reading.
 #[test]
 fn a_declaration_that_keeps_the_width_leaves_the_tap_alone() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("the outputs exist");
+        .open_main_output_tap(Samples::new(4096))
+        .expect("the outputs exist")
+        .into_reader();
     let _ = block(&mut s);
     s.declare_main_output_topology(tutti_buffers::Bed::Stereo.topology())
         .expect("a stereo main output")
@@ -182,7 +165,7 @@ fn a_declaration_that_keeps_the_width_leaves_the_tap_alone() {
 /// the source being constant, the rms); the old handle reads closed.
 #[test]
 fn the_taken_main_output_meter_reopens_with_the_new_width() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let old = s.take_main_output_meter().expect("held");
     assert_eq!(old.channels(), 2);
     let _ = block(&mut s);
@@ -214,7 +197,7 @@ fn the_taken_main_output_meter_reopens_with_the_new_width() {
 /// reader is the new one.
 #[test]
 fn a_meter_nobody_took_is_replaced_without_an_event() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     s.declare_main_output_topology(mono())
         .expect("a mono main output")
         .unfaded();
@@ -229,12 +212,11 @@ fn a_meter_nobody_took_is_replaced_without_an_event() {
 /// width, and the first reader never existed outside the graph.
 #[test]
 fn only_the_last_of_two_changes_before_an_update_is_reported() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let mut old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+        .open_main_output_tap(Samples::new(4096))
+        .expect("opens")
+        .into_reader();
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")
@@ -246,7 +228,7 @@ fn only_the_last_of_two_changes_before_an_update_is_reported() {
     .unfaded();
     let mut events = reopened(s.update());
     assert_eq!(events.len(), 1);
-    let new = claim_tap(&mut s, events.remove(0).0);
+    let new = claim_tap(&mut s, events.remove(0).0).into_reader();
     assert_eq!(new.width(), 4);
     let _ = block(&mut s);
     let _ = s.update();
@@ -258,12 +240,8 @@ fn only_the_last_of_two_changes_before_an_update_is_reported() {
 /// superseded ends.
 #[test]
 fn a_second_reopen_before_the_claim_replaces_the_held_reader() {
-    let mut s = session();
-    let _old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let mut s = fed_session(BLOCK);
+    let _old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     s.declare_main_output_topology(mono())
         .expect("mono")
         .unfaded();
@@ -277,7 +255,7 @@ fn a_second_reopen_before_the_claim_replaces_the_held_reader() {
     let second = reopened(block(&mut s));
     assert_eq!(second.len(), 1, "announced again");
     assert_eq!(first[0].0, second[0].0, "under the one id");
-    assert_eq!(claim_tap(&mut s, second[0].0).width(), 4);
+    assert_eq!(claim_tap(&mut s, second[0].0).into_reader().width(), 4);
     assert_eq!(
         s.take_reopened(second[0].0).unwrap_err(),
         NotReopened(second[0].0),
@@ -289,12 +267,8 @@ fn a_second_reopen_before_the_claim_replaces_the_held_reader() {
 /// updates and is claimable then, with frames from the commit on.
 #[test]
 fn an_unclaimed_reader_survives_ignored_updates_and_is_claimed_later() {
-    let mut s = session();
-    let _old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let mut s = fed_session(BLOCK);
+    let _old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     s.declare_main_output_topology(mono())
         .expect("mono")
         .unfaded();
@@ -303,7 +277,7 @@ fn an_unclaimed_reader_survives_ignored_updates_and_is_claimed_later() {
     for _ in 0..3 {
         assert!(reopened(block(&mut s)).is_empty(), "announced once");
     }
-    let mut late = claim_tap(&mut s, events[0].0);
+    let mut late = claim_tap(&mut s, events[0].0).into_reader();
     assert_eq!(late.width(), 1);
     let (frames, _) = drain(&mut late);
     assert_eq!(frames.len(), 4 * BLOCK, "every block since the commit");
@@ -313,7 +287,7 @@ fn an_unclaimed_reader_survives_ignored_updates_and_is_claimed_later() {
 /// **A claim of an id nothing was reopened under is an error at the call.**
 #[test]
 fn a_claim_of_an_unknown_id_is_refused() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let id = MainOutputReader::Tap(TapId::of(99));
     assert_eq!(s.take_reopened(id).unwrap_err(), NotReopened(id));
 }
@@ -323,12 +297,8 @@ fn a_claim_of_an_unknown_id_is_refused() {
 /// nothing.
 #[test]
 fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
-    let mut s = session();
-    let old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let mut s = fed_session(BLOCK);
+    let old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     let four = tutti_buffers::Bed::Quad.topology();
     s.declare_main_output_topology(four)
         .expect("quad")
@@ -337,8 +307,8 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
     events.retain(|(id, _)| matches!(id, MainOutputReader::Tap(_)));
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].1, four);
-    assert_eq!(Some(events[0].0), old.id().map(MainOutputReader::Tap));
-    assert_eq!(claim_tap(&mut s, events[0].0).width(), 4);
+    assert_eq!(events[0].0, MainOutputReader::Tap(old.id()));
+    assert_eq!(claim_tap(&mut s, events[0].0).into_reader().width(), 4);
 
     s.declare_main_output_topology(four)
         .expect("quad")
@@ -355,19 +325,16 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
 /// the reader the reopen superseded reads `Ended`.
 #[test]
 fn closing_a_tap_drops_the_reader_held_for_it() {
-    let mut s = session();
-    let mut old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
-    let id = old.id().expect("named");
+    let mut s = fed_session(BLOCK);
+    let old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
+    let id = old.id();
+    let mut old = old.into_reader();
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")
         .unfaded();
     assert_eq!(reopened(block(&mut s)).len(), 1);
-    s.graph().taps().close(id).expect("open");
+    s.close_tap(id).expect("open");
     let _ = block(&mut s);
     let _ = s.update();
     assert_eq!(
@@ -381,7 +348,7 @@ fn closing_a_tap_drops_the_reader_held_for_it() {
 /// refused, and the superseded handle reads closed.
 #[test]
 fn closing_the_main_output_meter_drops_the_reader_held_for_it() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let old = s.take_main_output_meter().expect("held");
     let id = old.id();
     let _ = block(&mut s);
@@ -389,7 +356,7 @@ fn closing_the_main_output_meter_drops_the_reader_held_for_it() {
         .expect("mono")
         .unfaded();
     assert_eq!(reopened(block(&mut s)).len(), 1);
-    s.graph().meters().close(id).expect("open");
+    s.close_meter(id).expect("open");
     for _ in 0..2 {
         let _ = block(&mut s);
     }

@@ -86,9 +86,9 @@ pub struct PluginControls {
 }
 
 /// What every plugin node's controls hold, whichever hosting runs it: the
-/// node's meter cell and its delivery counters. The in-process node's
-/// controls are this;
-/// the out-of-process node's [`PluginControls`] hold one and deref to it.
+/// node's meter cell, its delivery counters and its MIDI translation. The
+/// in-process node's controls are this; the out-of-process node's
+/// [`PluginControls`] hold one and deref to it.
 /// A clone is another handle on the same cells.
 #[derive(Clone, Debug)]
 pub struct NodeControls {
@@ -99,15 +99,33 @@ pub struct NodeControls {
     meter: crate::PluginTimeSignature,
     /// What the node's parameter and MIDI delivery has done.
     delivery: Arc<crate::DeliveryCounters>,
+    /// The control side of the node's controller map, which the node reads.
+    translation: crate::MidiTranslation,
 }
 
 impl NodeControls {
-    /// Handles on `meter` and `delivery`, the cells the node reads and writes.
+    /// Handles on `meter`, `delivery` and `translation`, the cells the node reads
+    /// and writes.
     pub(crate) fn new(
         meter: crate::PluginTimeSignature,
         delivery: Arc<crate::DeliveryCounters>,
+        translation: crate::MidiTranslation,
     ) -> Self {
-        Self { meter, delivery }
+        Self {
+            meter,
+            delivery,
+            translation,
+        }
+    }
+
+    /// The control side of the node's controller map: the app's entries
+    /// written to it
+    /// ([`MidiTranslation::write_app`](crate::MidiTranslation::write_app)) are
+    /// translated from the node's next block. Every handle on the node's
+    /// controls is the same map.
+    #[must_use]
+    pub fn midi_translation(&self) -> &crate::MidiTranslation {
+        &self.translation
     }
 
     /// What the node has done with the parameter changes on its event input
@@ -171,6 +189,18 @@ impl NodeControls {
     /// bound: see [`BlockLosses`](crate::BlockLosses). RT-safe: relaxed loads.
     pub fn block_losses(&self) -> crate::BlockLosses {
         self.delivery.losses.blocks()
+    }
+
+    /// Changes of sample rate and render mode the plugin refused, from the bind
+    /// on, each counted once as the node's lifecycle reports it, in either
+    /// hosting. A rate refused at the first activation, before the bind, is
+    /// not counted here; it stands as `PluginStatus::RateRefused`, as every
+    /// standing refusal does. A served change the server did not answer in
+    /// time is the bridge's
+    /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)).
+    /// Relaxed load.
+    pub fn refused_settings(&self) -> u64 {
+        self.delivery.losses.settings_refused.get()
     }
 
     /// MIDI events the plugin sent that the node had no room to put on its
@@ -285,7 +315,11 @@ impl PluginControls {
             latency,
             tail,
             pipeline: Arc::new(AtomicUsize::new(MAX_CHUNK)),
-            node: NodeControls::new(crate::PluginTimeSignature::default(), Arc::default()),
+            node: NodeControls::new(
+                crate::PluginTimeSignature::default(),
+                Arc::default(),
+                crate::MidiTranslation::new(&tutti_plugin_types::PluginWiring::default()),
+            ),
             sample_rate: Arc::new(AtomicCell::new(sample_rate)),
             chunks,
         };
@@ -319,6 +353,20 @@ impl PluginControls {
     /// [`bridge_losses`](Self::bridge_losses), which are the host side's.
     pub fn server_losses(&self) -> ServerLosses {
         self.chunks.server_losses()
+    }
+
+    /// What the node did not render, or the plugin did not take, since it was
+    /// bound ([`NodeControls::block_losses`]), with the blocks the server
+    /// wrote a NaN or an infinity in added to
+    /// [`nonfinite`](crate::BlockLosses::nonfinite): the node counts the ones
+    /// it sanitizes in process, and the server the ones it sanitized before
+    /// the audio left it.
+    pub fn block_losses(&self) -> crate::BlockLosses {
+        let node = self.node.block_losses();
+        crate::BlockLosses {
+            nonfinite: node.nonfinite + self.chunks.server_losses().nonfinite_blocks,
+            ..node
+        }
     }
 
     /// Whether the chunk the node submitted last, and has not played yet,

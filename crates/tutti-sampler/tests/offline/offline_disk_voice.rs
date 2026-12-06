@@ -15,13 +15,13 @@ use tutti_buffers::Interleaved;
 use tutti_buffers::Planes;
 use tutti_sampler::VoiceWindow;
 
-use tutti_sampler::testing::loop_frames;
+use tutti_sampler::testing::{loop_frames, placed_config, voice_node};
 
 use std::cell::Cell;
-use std::path::Path;
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 
+use tutti_fixtures::signal::{ramp_value, write_period_sine, write_ramp};
 use tutti_graph::{
     Env, ForkHealth, IntoNode, Node, Prepare, RenderMode, TransportChanges, contract,
 };
@@ -29,35 +29,13 @@ use tutti_music::{FrameClock, LoopRange};
 use tutti_platform::Asset;
 use tutti_sampler::testing::wait_for_open;
 use tutti_sampler::{
-    DiskStreamer, DiskVoice, Loop, Manual, Playback, StreamHandle, StreamReader, StreamStart,
-    VoiceNode,
+    DiskStreamer, DiskVoice, Loop, Manual, MemorySource, Playback, StreamHandle, StreamReader,
+    StreamStart, VoiceNode, VoiceNodeConfig,
 };
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
 const SR: f64 = 48_000.0;
 const BLOCK: usize = 64;
-
-/// Frame `i` of every test file: distinct per frame, and exactly what an f32
-/// WAV hands back.
-fn value(i: usize) -> f32 {
-    (i as f32 + 1.0) * 1e-5
-}
-
-/// A stereo f32 WAV of `frames` at `rate`: `value(i)` left, `-value(i)` right.
-fn write_ramp(path: &Path, rate: u32, frames: usize) {
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: rate,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(path, spec).expect("writes");
-    for i in 0..frames {
-        w.write_sample(value(i)).expect("writes");
-        w.write_sample(-value(i)).expect("writes");
-    }
-    w.finalize().expect("writes");
-}
 
 /// A hand-stepped streamer and the handle of the stream it streams: both are
 /// held while the voice plays (dropping the handle ends the stream).
@@ -234,15 +212,23 @@ fn looping_clock_at(rate: f64, looping: Option<LoopRange>) -> Clock {
 fn a_fork_plays_the_file_from_the_frame_its_beat_falls_on() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 60_000);
+    write_ramp(&path, SampleRate::of(SR), 60_000);
     let (rig, reader) = streamer_on(&path);
     let Rig {
         streamer: _streamer,
         stream,
     } = rig;
     let voice = live_voice(reader, 2.0);
-    let node = VoiceNode::streaming(voice.clone(), stream, Playback::default())
-        .expect("a finite gain and a nonempty width");
+    let node = VoiceNode::from(
+        VoiceNodeConfig::streaming(
+            voice.clone(),
+            stream,
+            tutti_units::Amplitude::new(1.0),
+            tutti_units::StretchFactor::UNITY,
+            tutti_units::Cents::new(0.0),
+        )
+        .expect("a finite gain and a nonempty width"),
+    );
 
     let mut node_fork = fork_unprepared(node);
     node_fork.node.prepare(&offline_prepare(SampleRate::of(SR)));
@@ -257,8 +243,12 @@ fn a_fork_plays_the_file_from_the_frame_its_beat_falls_on() {
             "{what}: sounded before beat 2"
         );
         for k in 0..12_000 {
-            assert_eq!(l[48_000 + k], value(k), "{what}: left, file frame {k}");
-            assert_eq!(r[48_000 + k], -value(k), "{what}: right, file frame {k}");
+            assert_eq!(l[48_000 + k], ramp_value(k), "{what}: left, file frame {k}");
+            assert_eq!(
+                r[48_000 + k],
+                -ramp_value(k),
+                "{what}: right, file frame {k}"
+            );
         }
     }
 }
@@ -271,7 +261,7 @@ fn a_fork_plays_the_file_from_the_frame_its_beat_falls_on() {
 fn a_fork_of_a_bytes_stream_renders_the_source_frames() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 20_000);
+    write_ramp(&path, SampleRate::of(SR), 20_000);
     let bytes = std::fs::read(&path).expect("reads");
     drop(dir); // nothing but the bytes remains
     let (_streamer, reader) = streamer_on(bytes);
@@ -281,8 +271,8 @@ fn a_fork_of_a_bytes_stream_renders_the_source_frames() {
     let [l, r] = render(&mut *copy.node, &clock, 20_000);
     assert_eq!(copy.fault(), None, "the fork opened the bytes again");
     for k in 0..20_000 {
-        assert_eq!(l[k], value(k), "left, file frame {k}");
-        assert_eq!(r[k], -value(k), "right, file frame {k}");
+        assert_eq!(l[k], ramp_value(k), "left, file frame {k}");
+        assert_eq!(r[k], -ramp_value(k), "right, file frame {k}");
     }
 }
 
@@ -294,7 +284,7 @@ fn a_fork_of_a_bytes_stream_renders_the_source_frames() {
 fn a_fork_at_another_rate_resamples() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp_24k.wav");
-    write_ramp(&path, 24_000, 24_000);
+    write_ramp(&path, SampleRate::of(24_000.0), 24_000);
     let (_streamer, reader) = streamer_on(&path);
     let voice = live_voice(reader, 1.0);
     let clock = clock_at(SR);
@@ -305,7 +295,7 @@ fn a_fork_at_another_rate_resamples() {
         l[..24_000].iter().all(|&s| s == 0.0),
         "sounded before beat 1"
     );
-    assert_eq!(l[24_000], value(0), "the clip's first frame on beat 1");
+    assert_eq!(l[24_000], ramp_value(0), "the clip's first frame on beat 1");
     // From frame 4: the first frames' taps clamp at the file's start.
     for n in 4..47_990 {
         let want = (n as f32 / 2.0 + 1.0) * 1e-5;
@@ -335,7 +325,7 @@ fn a_fork_at_another_rate_resamples() {
 fn a_fork_loops_as_the_stream_is_looped_when_it_is_taken() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 20_000);
+    write_ramp(&path, SampleRate::of(SR), 20_000);
     let (mut rig, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
 
@@ -364,10 +354,10 @@ fn a_fork_loops_as_the_stream_is_looped_when_it_is_taken() {
                 let x = (into + 1) as f64 / (fade + 1) as f64;
                 let s = x.powi(3) * (6.0 * x * x - 15.0 * x + 10.0);
                 let a = s * std::f64::consts::FRAC_PI_2;
-                (f64::from(value(p)) * a.cos() + f64::from(value(1_000 - fade + into)) * a.sin())
-                    as f32
+                (f64::from(ramp_value(p)) * a.cos()
+                    + f64::from(ramp_value(1_000 - fade + into)) * a.sin()) as f32
             } else {
-                value(p)
+                ramp_value(p)
             };
             assert!(
                 (got - want).abs() < 1e-7,
@@ -377,23 +367,7 @@ fn a_fork_loops_as_the_stream_is_looped_when_it_is_taken() {
     }
 }
 
-/// A mono f32 WAV of `frames` at [`SR`]: a sine of period [`PERIOD`] frames.
-fn write_sine(path: &Path, frames: usize) {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: SR as u32,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(path, spec).expect("writes");
-    for i in 0..frames {
-        let v = (std::f64::consts::TAU * i as f64 / PERIOD as f64).sin() as f32;
-        w.write_sample(v).expect("writes");
-    }
-    w.finalize().expect("writes");
-}
-
-/// The period of [`write_sine`]'s sine, in frames.
+/// The period of the sine [`write_period_sine`] writes, in frames.
 const PERIOD: usize = 100;
 
 /// A fork's crossfaded loop is continuous at its wrap:
@@ -414,7 +388,7 @@ const PERIOD: usize = 100;
 fn a_forks_crossfaded_loop_is_continuous_at_its_wrap() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("sine.wav");
-    write_sine(&path, 4_000);
+    write_period_sine(&path, SampleRate::of(SR), PERIOD, 4_000);
     let (mut rig, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     let own = (2.0 * (std::f64::consts::PI / PERIOD as f64).sin()) as f32 + 1e-5;
@@ -461,7 +435,7 @@ fn a_reversed_fork_is_silent_past_the_first_frame() {
     const LEN: usize = 5_000;
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let (mut rig, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     reverse(&mut rig);
@@ -469,7 +443,7 @@ fn a_reversed_fork_is_silent_past_the_first_frame() {
     let mut copy = fork(&voice, SR);
     let [l, _] = render(&mut *copy.node, &clock, LEN + 2_000);
     for (k, &got) in l[..LEN].iter().enumerate() {
-        assert_eq!(got, value(LEN - 1 - k), "clip frame {k}");
+        assert_eq!(got, ramp_value(LEN - 1 - k), "clip frame {k}");
     }
     for (k, &got) in l.iter().enumerate().skip(LEN) {
         assert_eq!(got, 0.0, "clip frame {k}, past the file's first frame");
@@ -486,7 +460,7 @@ fn a_reversed_fork_is_silent_past_the_first_frame() {
 fn a_varispeed_change_lands_on_a_forks_next_block() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 10_000);
+    write_ramp(&path, SampleRate::of(SR), 10_000);
     let (_streamer, reader) = streamer_on(&path);
     let mut voice = live_voice(reader, 0.0);
     let clock = clock_at(SR);
@@ -497,10 +471,15 @@ fn a_varispeed_change_lands_on_a_forks_next_block() {
     let mut second = fork(&voice, SR);
     let right = render(&mut *second.node, &clock, 32);
     for (k, &got) in left[0].iter().enumerate() {
-        assert_eq!(got, value(k), "render frame {k}, at 1x");
+        assert_eq!(got, ramp_value(k), "render frame {k}, at 1x");
     }
     for (k, &got) in right[0].iter().enumerate() {
-        assert_eq!(got, value(64 + 2 * k), "render frame {}, at 2x", 32 + k);
+        assert_eq!(
+            got,
+            ramp_value(64 + 2 * k),
+            "render frame {}, at 2x",
+            32 + k
+        );
     }
 }
 
@@ -512,7 +491,7 @@ fn a_varispeed_change_lands_on_a_forks_next_block() {
 fn a_fork_of_a_stream_that_is_gone_plays_nothing() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("a.wav");
-    write_ramp(&path, SR as u32, 10_000);
+    write_ramp(&path, SampleRate::of(SR), 10_000);
     let (rig, reader) = streamer_on(&path);
     let Rig {
         mut streamer,
@@ -542,7 +521,7 @@ fn a_fork_of_a_stream_that_is_gone_plays_nothing() {
 fn a_fork_whose_file_cannot_be_read_fails_naming_it() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("gone.wav");
-    write_ramp(&path, SR as u32, 10_000);
+    write_ramp(&path, SampleRate::of(SR), 10_000);
     let (_streamer, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     std::fs::remove_file(&path).expect("removes");
@@ -565,7 +544,7 @@ fn a_fork_whose_file_cannot_be_read_fails_naming_it() {
 fn a_fork_told_no_rate_fails_rather_than_guess() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 10_000);
+    write_ramp(&path, SampleRate::of(SR), 10_000);
     let (_streamer, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     let clock = clock_at(SR);
@@ -585,7 +564,7 @@ fn a_reversed_fork_plays_the_file_backwards() {
     const LEN: usize = 100_000;
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let (mut rig, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     reverse(&mut rig);
@@ -593,7 +572,7 @@ fn a_reversed_fork_plays_the_file_backwards() {
     let mut copy = fork(&voice, SR);
     let [l, _] = render(&mut *copy.node, &clock, LEN);
     for (k, &got) in l.iter().enumerate() {
-        assert_eq!(got, value(LEN - 1 - k), "clip frame {k}");
+        assert_eq!(got, ramp_value(LEN - 1 - k), "clip frame {k}");
     }
 }
 
@@ -605,7 +584,7 @@ fn a_reversed_fork_plays_the_file_backwards() {
 fn a_stretched_fork_reads_at_the_stretchers_rate() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 20_000);
+    write_ramp(&path, SampleRate::of(SR), 20_000);
     let (_streamer, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     voice.set_stretch_rate(tutti_units::ReadRate::new(0.5));
@@ -629,7 +608,7 @@ fn a_fork_reads_across_pages_at_a_converted_rate() {
     const LEN: usize = 100_000;
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp_44k1.wav");
-    write_ramp(&path, 44_100, LEN);
+    write_ramp(&path, SampleRate::of(44_100.0), LEN);
     let (_streamer, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     let clock = clock_at(SR);
@@ -658,14 +637,14 @@ fn a_fork_follows_a_looping_render_timeline() {
     assert_ne!(LOOP % BLOCK, 0, "a wrap inside a block");
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 60_000);
+    write_ramp(&path, SampleRate::of(SR), 60_000);
     let (_streamer, reader) = streamer_on(&path);
     let voice = live_voice(reader, 0.0);
     let clock = looping_clock_at(SR, LoopRange::new(Beat::new(0.0), Beat::new(1.01)));
     let mut copy = fork(&voice, SR);
     let [l, _] = render(&mut *copy.node, &clock, 60_000);
     for (k, &got) in l.iter().enumerate() {
-        assert_eq!(got, value(k % LOOP), "render frame {k}");
+        assert_eq!(got, ramp_value(k % LOOP), "render frame {k}");
     }
 }
 
@@ -761,7 +740,7 @@ fn a_fork_matches_the_memory_tier_bit_for_bit() {
     for case in cases {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("ramp.wav");
-        write_ramp(&path, case.file_rate, LEN);
+        write_ramp(&path, SampleRate::of(f64::from(case.file_rate)), LEN);
         let mut config = tutti_sampler::DiskStreamerConfig::default();
         if case.paged {
             // One wave resident at a time, so the next file the streamer loads
@@ -779,7 +758,7 @@ fn a_fork_matches_the_memory_tier_bit_for_bit() {
             // A second stream whose crossfaded loop makes the streamer load its
             // own file whole — evicting the first, which the fork then pages.
             let other = dir.path().join("other.wav");
-            write_ramp(&other, SR as u32, 1_000);
+            write_ramp(&other, SampleRate::of(SR), 1_000);
             let opening = rig.streamer.open_stream(&other, StreamStart::HEAD);
             let (second, second_reader) =
                 wait_for_open(&mut rig.streamer, opening).expect("the file opens");
@@ -796,28 +775,25 @@ fn a_fork_matches_the_memory_tier_bit_for_bit() {
         }
         let mut wave = tutti_buffers::Wave::new(2, SampleRate::of(case.file_rate as f64));
         for i in 0..LEN {
-            wave.append(Interleaved::new(&[value(i), -value(i)], wave.layout()).unwrap())
+            wave.append(Interleaved::new(&[ramp_value(i), -ramp_value(i)], wave.layout()).unwrap())
                 .unwrap();
         }
         let clock = clock_at(SR);
-        let mut source =
-            tutti_sampler::MemorySource::placed(Arc::new(wave), VoiceWindow::from(Beat::new(1.0)))
-                .expect("a placeable wave");
-        source.set_speed(tutti_units::PlaybackRate::of(case.speed));
-        source.set_loop(case.loop_);
+        let config = placed_config(Arc::new(wave), VoiceWindow::from(Beat::new(1.0)));
         let mut memory: Box<dyn Node> = if case.reverse {
-            Box::new(
-                VoiceNode::with_channels(
-                    source,
-                    Playback {
-                        direction: tutti_sampler::PlayDirection::Reverse,
-                        ..Playback::default()
-                    },
-                    2u16,
-                )
-                .expect("a finite gain and a nonempty width"),
-            )
+            Box::new(voice_node(
+                config,
+                Playback {
+                    speed: tutti_units::PlaybackRate::of(case.speed),
+                    loop_: case.loop_,
+                    direction: tutti_sampler::PlayDirection::Reverse,
+                    ..Playback::default()
+                },
+            ))
         } else {
+            let mut source = MemorySource::from(config);
+            source.set_speed(tutti_units::PlaybackRate::of(case.speed));
+            source.set_loop(case.loop_);
             Box::new(source)
         };
         memory.prepare(&Prepare::new(
@@ -831,7 +807,7 @@ fn a_fork_matches_the_memory_tier_bit_for_bit() {
         for block in 0..(24_000 + 2 * LEN) / BLOCK {
             let env = clock.env(BLOCK);
             let a = drive_offline(&mut *copy.node, &env);
-            let b = contract::drive_input(&mut *memory, &env, Planes::default(), &[], &[]).audio;
+            let b = tutti_fixtures::render_block(&mut *memory, &env);
             for c in 0..2 {
                 for i in 0..BLOCK {
                     let (x, y) = (a[c][i], b[c][i]);
@@ -881,16 +857,17 @@ fn a_stretched_fork_sounds_from_the_frame_its_beat_falls_on() {
             stream,
         } = rig;
         let voice = live_voice(reader, 1.0);
-        let node = VoiceNode::streaming(
-            voice,
-            stream,
-            Playback {
-                speed: tutti_units::PlaybackRate::of(speed),
-                stretch: tutti_units::StretchFactor::new(1.5),
-                ..Playback::default()
-            },
-        )
-        .expect("a finite gain and a nonempty width");
+        let node = VoiceNode::from(
+            VoiceNodeConfig::streaming(
+                voice,
+                stream,
+                tutti_units::Amplitude::new(1.0),
+                tutti_units::StretchFactor::new(1.5),
+                tutti_units::Cents::new(0.0),
+            )
+            .expect("a finite gain and a nonempty width")
+            .speed(tutti_units::PlaybackRate::of(speed)),
+        );
         let mut copy = fork_unprepared(node);
         copy.node.prepare(&offline_prepare(SampleRate::of(SR)));
         let [l, _] = render(&mut *copy.node, &clock_at(SR), 24_000 + 20_000);

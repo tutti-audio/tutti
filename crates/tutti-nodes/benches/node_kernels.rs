@@ -19,7 +19,7 @@
 //! cargo bench -p tutti-nodes --bench node_kernels
 //! ```
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::declare_outputs;
 
 use std::hint::black_box;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Float, MaxBlock};
@@ -117,8 +117,10 @@ fn channel_sum(c: &mut Criterion) {
             let (mut ed, mut exec) =
                 Editor::new(Prepare::new(SR, MaxBlock::of(Samples::new(block))));
             ed.resize_inputs(ChannelLayout::from(sources * width));
-            ed.wire_declared_outputs(vec![PortSource::Zero; width as usize])
-                .unwrap();
+            declare_outputs(
+                &mut ed,
+                tutti_buffers::ChannelLayout::clamped(width as usize),
+            );
             for channel in 0..width {
                 for k in 0..sources {
                     ed.connect_edge(EdgeId::into_output(
@@ -641,9 +643,13 @@ fn mono_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sample>
     ir: tutti_buffers::Mono<'_, S>,
     block_size: tutti_units::Samples,
 ) -> tutti_nodes::ConvolverNode<F> {
-    tutti_nodes::ConvolverNode::try_from(
-        tutti_nodes::ConvolverConfig::new(tutti_buffers::ChannelTopology::MONO, &[ir])
-            .block_size(block_size),
+    tutti_nodes::ConvolverNode::from(
+        tutti_nodes::ConvolverConfig::new(
+            tutti_buffers::ChannelTopology::MONO,
+            tutti_nodes::IrLayout::PerChannel,
+            std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+        )
+        .expect("one response on a mono bus")
+        .block_size(block_size),
     )
-    .expect("one response on a mono bus")
 }

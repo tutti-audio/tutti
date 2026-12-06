@@ -61,6 +61,8 @@ const MONO_IN_STEREO_OUT: &str = "a reverb with a fixed shape, mono in and stere
     is not a choice and the config takes none";
 const OVER_A_LAYOUT: &str = "a node over a checked dsp layout: the layout's bus is the width, \
     and the config takes the layout";
+const THE_RINGS_WIDTH: &str = "the width is the ring's, fixed when the ring was opened: the config \
+    takes the ring";
 const TEST_SUPPORT: &str =
     "test support behind the `testing` or `contract` feature, not an app's type";
 
@@ -98,10 +100,28 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         reason: "an FFI crate's raw types mirror a C ABI or an OS call, not an app's configuration",
     },
     ty(
+        "crates/tutti-soundfont/src/config.rs",
+        "SoundFontConfig::new",
+        CTOR,
+        "a font is playable only if one of its presets has a MIDI bank and program (SF2 2.04 section 7.2): validity of the font's contents, which `SoundFont` keeps unplayable presets alongside and cannot carry",
+    ),
+    ty(
         "crates/tutti-dsp/src/decorrelator.rs",
         "VelvetNoise::new",
         CTOR,
         "a density and a rate must agree (at most one impulse a frame): validity of two arguments together, which neither type can carry",
+    ),
+    ty(
+        "crates/tutti-dsp/src/convolver/matrix.rs",
+        "MatrixResponses::new",
+        CTOR,
+        "a shape and a response count must agree (`inputs * outputs`): validity of the arguments together, which neither type can carry",
+    ),
+    ty(
+        "crates/tutti-nodes/src/convolution/node.rs",
+        "ConvolverConfig::matrix",
+        CTOR,
+        "a matrix layout, the bus and the caller's checked responses must agree (a pair for true stereo, the shape of the paths): validity of the arguments together, which neither type can carry",
     ),
     ty(
         "crates/tutti-dsp/src/decorrelator.rs",
@@ -212,16 +232,34 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a stagger that names an offset for each channel is valid for the bus it names them for: no single value's type holds it",
     ),
     ty(
-        "crates/tutti-nodes/src/spatial/ambisonic.rs",
-        "AmbisonicEncoderConfig::new",
+        "crates/tutti-nodes/src/convolution/node.rs",
+        "ConvolverConfig::new",
         CTOR,
-        "the bus is valid as a whole (an ambisonic bus in ACN order, in SN3D or N3D): a `ChannelTopology` holds any bus",
+        "the responses, the layout and the bus are valid together (how many responses a layout takes follows from its bus, a true-stereo layout needs a pair, a folded one a fold to mono): no single value's type holds it",
     ),
     ty(
-        "crates/tutti-nodes/src/spatial/ambisonic.rs",
-        "AmbisonicRotatorConfig::new",
+        "crates/tutti-nodes/src/convolution/node.rs",
+        "FirConvolverConfig::new",
         CTOR,
-        "the bus is valid as a whole (an ambisonic bus in ACN order, in SN3D or N3D): a `ChannelTopology` holds any bus",
+        "a bus of no channels: a `ChannelTopology` holds an empty bus, which a node cannot have",
+    ),
+    ty(
+        "crates/tutti-nodes/src/granular.rs",
+        "GranularSource::new",
+        CTOR,
+        "a wave is valid only against the layout it feeds (mono, or as wide as the layout): the validity depends on the wave and the layout together",
+    ),
+    ty(
+        "crates/tutti-nodes/src/polarity.rs",
+        "PolarityConfig::all",
+        CTOR,
+        "a width past one bus: a `ChannelLayout` holds any width, and the bus is the node's limit",
+    ),
+    ty(
+        "crates/tutti-nodes/src/polarity.rs",
+        "PolarityConfig::only",
+        CTOR,
+        "a channel is valid only against the width (and the width against one bus): the validity depends on the width and the channels together",
     ),
     ty(
         "crates/tutti-dsp/src/spatial/hrtf/sphere.rs",
@@ -434,6 +472,48 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "spawning the streamer future: the failure is the executor's (the OS refusing a thread), not a value's",
     ),
     ty(
+        "crates/tutti-sampler/src/voice/memory_source.rs",
+        "MemorySourceConfig::new",
+        CTOR,
+        "a wave's channels and the width are valid together (a channel no speaker names, a frame with no place for one): no single value's type holds it",
+    ),
+    ty(
+        "crates/tutti-sampler/src/voice/node_config.rs",
+        "VoiceNodeConfig::free",
+        CTOR,
+        "a play's gain is finite (no single value's type holds it) and the source is not placed on the transport: a source config's window is a runtime value",
+    ),
+    ty(
+        "crates/tutti-sampler/src/voice/node_config.rs",
+        "VoiceNodeConfig::placed",
+        CTOR,
+        "a play's gain is finite (no single value's type holds it) and the source is placed on the transport: a source config's window is a runtime value",
+    ),
+    ty(
+        "crates/tutti-sampler/src/voice/node_config.rs",
+        "VoiceNodeConfig::streaming",
+        CTOR,
+        "a play's gain is finite (no single value's type holds it) and the stream's voice is a width the sampler runs: the voice's channel count is a runtime value",
+    ),
+    ty(
+        "crates/tutti-sampler/src/voice/table.rs",
+        "VoicePoolConfig::new",
+        CTOR,
+        "the width is a runtime channel layout the sampler must be able to run a voice at (`voice_width`): no single value's type holds it",
+    ),
+    ty(
+        "crates/tutti-sampler/src/voice/table.rs",
+        "VoicePoolConfig::row",
+        &[Rule::ChainResult],
+        "a row's key is free and the rows still fit the voices: both depend on the rows already added, which no one argument's type holds",
+    ),
+    ty(
+        "crates/tutti-sampler/src/voice/table.rs",
+        "VoicePoolConfig::voices",
+        &[Rule::ChainResult],
+        "the voices must cover the rows already added: a check over the config's state, which the count's type cannot carry",
+    ),
+    ty(
         "crates/tutti-sampler/",
         "DiskStreamer::manual",
         CTOR,
@@ -446,6 +526,24 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "reading the platform window handle: the failure is the OS's, not a value's",
     ),
     ty("crates/tutti-nodes/", "FmConfig", WIDTH, FIXED_SOURCE),
+    ty(
+        "crates/tutti-nodes/src/spatial/ambisonic.rs",
+        "AmbisonicEncoderConfig::new",
+        WIDTH,
+        "the order states the width: an ACN bus of order `n` has `(n + 1)^2` channels, so a width argument could only disagree with it",
+    ),
+    ty(
+        "crates/tutti-nodes/src/spatial/ambisonic.rs",
+        "AmbisonicRotatorConfig::new",
+        WIDTH,
+        "the order states the width: an ACN bus of order `n` has `(n + 1)^2` channels, so a width argument could only disagree with it",
+    ),
+    ty(
+        "crates/tutti-nodes/src/spatial/ambisonic.rs",
+        "AmbisonicDecoderConfig::new",
+        WIDTH,
+        "the bed states the output width, and the order of `input` states the input's: a width argument could only disagree with them",
+    ),
     ty("crates/tutti-nodes/", "AdditiveConfig", WIDTH, FIXED_SOURCE),
     ty(
         "crates/tutti-nodes/",
@@ -508,6 +606,12 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
     ty("crates/tutti-nodes/", "DelayConfig", WIDTH, OVER_A_LAYOUT),
     ty(
         "crates/tutti-nodes/",
+        "InletFollowConfig",
+        WIDTH,
+        THE_RINGS_WIDTH,
+    ),
+    ty(
+        "crates/tutti-nodes/",
         "ModDelayConfig",
         WIDTH,
         OVER_A_LAYOUT,
@@ -525,7 +629,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a per-sample read, not a construction: the interpolation is the read's own kernel, chosen by the caller's bank at each call, and the line holds no mode a read could default to",
     ),
     ty("crates/tutti-graph/", "Direct", SETTER, TEST_SUPPORT),
-    ty("crates/tutti-session/", "AudioSide", SETTER, TEST_SUPPORT),
     ty(
         "crates/tutti-sampler/",
         "MockTransport",
@@ -833,6 +936,42 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a command on a running chain: a normalize's gain is measured from audio that is only written once the chain is open",
     ),
     ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_automation_mode",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_editor_scale",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_editor_size",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_parameter_value",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_render_mode",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_track_info",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
         "crates/tutti-midi-runtime/src/live/input_node.rs",
         "MidiInputControls::set_mpe_profile",
         SETTER,
@@ -899,11 +1038,11 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a live command on a running sender: the device enabled or disabled a Profile, and the notes of a zone that changed are forgotten because the receiver stopped them",
     ),
     ty(
-        "crates/tutti-session/src/graph/observe.rs",
-        "Meters::open",
+        "crates/tutti-session/src/session/taps.rs",
+        "Session::open_meter",
         DEFAULT_ENUM,
-        "both alignments are everyday uses (a track's level reads `Raw`, a device's output reads `ToOutput`), \
-         so the alignment is the call's choice, not an option",
+        "a meter on the ends of a patch: both alignments are everyday uses, so the \
+         alignment is the call's choice, not an option",
     ),
 ];
 

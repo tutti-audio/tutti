@@ -1,6 +1,7 @@
 //! The control surface of a CLAP plugin in the shared vocabulary, implemented
-//! by [`ClapLoaded`] and, through [`Wraps`] with the writes and edits an
-//! activation redirects, by [`ClapController`].
+//! by [`ClapLoaded`]. [`ClapController`] adds the writes and edits an
+//! activation redirects through [`Wraps`] and hands the plugin out for the
+//! rest.
 
 use std::path::Path;
 use tutti_platform::Instant;
@@ -9,13 +10,15 @@ use tutti_plugin_types::MainThreadMarker;
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
-    AutomationMode, BusRole, ChannelLayout, ClapFeature, ContentScale, Control, Delivered,
-    EditorOpened, EditorPresence, EditorWindow, Features, Layout, ModeTold, OwnBypass, ParamAccess,
-    ParamEdit, ParamFlags, ParamMapping, ParamWriteError, ParameterInfo, PluginBus, PluginBuses,
-    PluginClass, PluginDescriptor, PluginError, PluginResult, PluginTail, PluginWiring, PresetId,
-    ProcessWake, RenderMode, RenderModeSupport, Request, RescanScope, Samples, StateUse, TimerId,
-    TrackInfo, Widths, WindowHandle, Wraps, bypass_parameter,
+    AutomationMode, BusRole, BypassWrite, ChannelLayout, ClapFeature, ContentScale, Control,
+    Driven, EditPasses, EditorOpened, EditorPresence, EditorWindow, Features, Layout, ModeTold,
+    OwnBypass, ParamAccess, ParamEdit, ParamFlags, ParamMapping, ParamWriteError, ParameterInfo,
+    PluginBus, PluginBuses, PluginClass, PluginDescriptor, PluginError, PluginResult, PluginTail,
+    PluginWiring, PresetError, PresetId, ProcessWake, RenderMode, RenderModeSupport, Request,
+    RescanScope, Samples, StateUse, TimerId, TrackInfo, Widths, WindowHandle, Wraps, Writes,
+    bypass_parameter, write_bypass_parameter,
 };
+use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -224,7 +227,7 @@ impl ClapLoaded {
         out.extend(asked.into_iter().map(Request::Transport));
     }
 
-    /// [`Control::take_requests`]: what the plugin raised from any thread, and
+    /// [`Driven::take_requests`]: what the plugin raised from any thread, and
     /// the timers and descriptors a [`wake`](EditorWindow::wake) latched since
     /// the last take, as requests for the lifecycle to serve.
     pub(crate) fn take_requests_now(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
@@ -269,32 +272,7 @@ impl ClapLoaded {
     }
 }
 
-impl Control for ClapLoaded {
-    /// A count that never moves: CLAP's refusals are the event list's own (`input_events_refused`), already in the losses.
-    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-        tutti_rt::tally()
-    }
-
-    /// None: a loaded CLAP plugin is written at the call (`params.flush`); the
-    /// writes the Processor holds are its Controller's ([`Wraps::pending`]).
-    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-        Vec::new()
-    }
-
-    /// The editor is measured from the plugin on the first ask that holds a
-    /// `MainThreadMarker` (`wiring`, or this one on the main thread); a thread that
-    /// holds none before then gets the unmeasured descriptor
-    /// ([`EditorPresence::Unknown`]) and measures nothing.
-    fn info(&self) -> &PluginDescriptor {
-        if let Some(measured) = self.descriptor.get() {
-            return measured;
-        }
-        match MainThreadMarker::new() {
-            Some(main) => self.measured(main),
-            None => &self.unmeasured,
-        }
-    }
-
+impl Driven for ClapLoaded {
     /// The wiring read from the plugin now. Latency is read only while the
     /// plugin is active, which is when CLAP lets it change; a loaded plugin
     /// reports none.
@@ -322,55 +300,102 @@ impl Control for ClapLoaded {
         }
     }
 
-    fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.parameter_list(main)
+    fn run_main_thread(&mut self, main: MainThreadMarker) {
+        self.on_main_thread(main);
     }
 
-    fn parameter_count(&self, main: MainThreadMarker) -> usize {
-        ClapLoaded::parameter_count(self, main)
+    fn run_timer(&mut self, main: MainThreadMarker, id: TimerId) {
+        self.fire_timer(main, id.0);
     }
 
-    /// `param-indication.set_automation` for every automatable parameter: the
-    /// mode is the plugin's whole, and CLAP names automation per parameter.
-    /// A plugin without `clap.param-indication` is not told (`false`), and
-    /// neither is one with no automatable parameter: `true` is that at least one
-    /// parameter was told.
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
-        if !self.plugin.supports_param_indication() {
-            return false;
+    fn service_fd(&mut self, main: MainThreadMarker, id: FdId) {
+        self.fire_fd(main, id.get());
+    }
+
+    /// Everything one main-thread pass turns into the core's requests: what
+    /// the plugin asked for from any thread, the timers that are due and the
+    /// descriptors that are ready. Appended to `out`; call it between blocks on
+    /// the thread that loaded the plugin, as often as the host ticks (a timer's
+    /// period is at best that fine).
+    ///
+    /// It is cheap when there is nothing to do, so it can run on every pass of
+    /// a real-time-priority thread: the word is one atomic, and the clock is
+    /// read only while a timer or a descriptor is registered. The timers lock
+    /// is taken only once the earliest deadline has passed, and the descriptors
+    /// are polled at most once per 5 ms.
+    ///
+    /// Timers and callbacks are served only while the host keeps calling this
+    /// and feeding the requests to the core: a loop that blocks waiting for the
+    /// next message serves none until one arrives.
+    fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
+        self.take_requests_now(main, out);
+    }
+
+    /// `Live` with `clap.render` (`render.set` is a main-thread call on an
+    /// active plugin), `Unsupported` without: the extension is optional, and a
+    /// plugin whose rendering does not depend on the mode leaves it out.
+    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+        if self.plugin.supports_render() {
+            RenderModeSupport::Live
+        } else {
+            RenderModeSupport::Unsupported
         }
-        let state = ParamAutomationState::from(mode);
-        let mut told = false;
-        for info in self.parameter_list(main) {
-            if info.flag(ParamFlags::AUTOMATABLE) == Some(true) {
-                self.set_param_automation(main, info.id().get(), state, None);
-                told = true;
-            }
-        }
-        told
     }
 
-    /// What the plugin's `track-info.get` answers from now on; the plugin is
-    /// told (`track-info.changed`) when it differs from the last. A plugin
-    /// without `clap.track-info` is told nothing, and its host callback still
-    /// answers.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
-        {
-            let mut held = self.host_state.track.info.lock();
-            if held.as_ref() == Some(info) {
-                return Delivered::Yes;
-            }
-            *held = Some(info.clone());
-        }
-        self.plugin.track_info_changed(main);
-        Delivered::Yes
+    /// Switches between real-time and offline rendering per `CLAP_EXT_RENDER`.
+    /// [`Unsupported`](tutti_plugin_types::ModeAnswer::Unsupported) when the
+    /// plugin has no `clap.render`,
+    /// [`Refused`](tutti_plugin_types::ModeAnswer::Refused) when it refused.
+    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
+        ModeTold::Answered(self.tell_mode(main, mode))
     }
 
-    /// Normalized `0..=1`; CLAP has no normalization concept, so the plugin
-    /// answers in its plain range and the declared bounds map it back.
-    fn parameter(&self, main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
-        let plain = self.plain_value(main, id.get())?;
-        Some(self.parameter_bounds(id)?.normalized(plain))
+    /// What the plugin's `request_process` raises: CLAP's `SLEEP` status is
+    /// the plugin's word that it needs no `process` until it asks.
+    fn bind_wake(&self, wake: ProcessWake) {
+        let _ = self.host_state.process_wake.set(wake);
+    }
+
+    fn latency(&self, main: MainThreadMarker) -> Samples {
+        self.latency_samples(main)
+    }
+
+    fn tail(&self, main: MainThreadMarker) -> PluginTail {
+        self.tail_figure(main)
+    }
+}
+
+impl EditPasses for ClapLoaded {
+    /// A rescan of the parameters' info or of everything reads the table
+    /// again; the Processor's ranges are the Controller's to republish.
+    fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
+        if matches!(scope, RescanScope::Info | RescanScope::All) {
+            self.params.refresh(main, &self.plugin);
+        }
+    }
+
+    /// Nothing: CLAP reports the edits a plugin's own editor makes in the
+    /// block's `ProcessOutput`.
+    fn take_reported_edits(&mut self, _main: MainThreadMarker, _out: &mut Vec<ParamEdit>) {}
+
+    /// The events [`flush_params`](ClapLoaded::flush_params) output past its
+    /// room. CLAP reports the edits a plugin's own editor makes in the block's
+    /// `ProcessOutput`, not through a queue that can drop them.
+    fn dropped_reported_edits(&self) -> u64 {
+        self.flush_lost
+    }
+}
+
+impl Writes for ClapLoaded {
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
+    }
+
+    /// None: a loaded CLAP plugin is written at the call (`params.flush`); the
+    /// writes the Processor holds are its Controller's ([`Wraps::pending`]).
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
     }
 
     /// Applied now, as a flushed `PARAM_VALUE` event. CLAP events carry the
@@ -384,6 +409,105 @@ impl Control for ClapLoaded {
         let bounds = self.writable_bounds(id)?;
         self.set_plain_value(main, id.get(), bounds.plain(value));
         Ok(())
+    }
+
+    fn load_state(
+        &mut self,
+        main: MainThreadMarker,
+        bytes: &[u8],
+        state_use: StateUse,
+    ) -> PluginResult<()> {
+        self.set_state_with_context(main, bytes, state_use.into())
+            .map_err(plugin_error)
+    }
+
+    /// Loads the preset a [`PresetId::Location`] names, via
+    /// `CLAP_EXT_PRESET_LOAD`.
+    ///
+    /// That is the only shape CLAP can address: the extension's
+    /// `from_location` takes a filesystem path and nothing else. A `Number` or
+    /// `Program` names no CLAP preset and is refused rather than coerced; there
+    /// is no number to coerce it *to*, which is why the id is opaque.
+    ///
+    /// CLAP cannot enumerate: discovery lives in the factory-level
+    /// preset-discovery extension, which this host does not bind, so `presets`
+    /// keeps its empty default. That is not the same claim as an empty list from
+    /// AU: `Features::PRESET_LIST` is *unprobed* for CLAP.
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
+        let path = preset_path(id).ok_or(PresetError::Unsupported)?;
+        self.load_preset_file(main, path)
+    }
+}
+
+impl Control for ClapLoaded {
+    /// A count that never moves: CLAP's Processor counts the writes it refuses in its blocks.
+    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+        tutti_rt::tally()
+    }
+
+    /// The editor is measured from the plugin on the first ask that holds a
+    /// `MainThreadMarker` (`wiring`, or this one on the main thread); a thread that
+    /// holds none before then gets the unmeasured descriptor
+    /// ([`EditorPresence::Unknown`]) and measures nothing.
+    fn info(&self) -> &PluginDescriptor {
+        if let Some(measured) = self.descriptor.get() {
+            return measured;
+        }
+        match MainThreadMarker::new() {
+            Some(main) => self.measured(main),
+            None => &self.unmeasured,
+        }
+    }
+
+    fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
+        self.parameter_list(main)
+    }
+
+    fn parameter_count(&self, main: MainThreadMarker) -> usize {
+        ClapLoaded::parameter_count(self, main)
+    }
+
+    /// `param-indication.set_automation` for every automatable parameter: the
+    /// mode is the plugin's whole, and CLAP names automation per parameter.
+    /// A plugin without `clap.param-indication` is not told, and one with no
+    /// automatable parameter has nothing to tell.
+    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
+        if !self.plugin.supports_param_indication() {
+            return;
+        }
+        let state = ParamAutomationState::from(mode);
+        for info in self.parameter_list(main) {
+            if info.flag(ParamFlags::AUTOMATABLE) == Some(true) {
+                self.set_param_automation(main, info.id().get(), state, None);
+            }
+        }
+    }
+
+    /// What the plugin's `track-info.get` answers from now on; the plugin is
+    /// told (`track-info.changed`) when it differs from the last. A plugin
+    /// without `clap.track-info` is told nothing, and its host callback still
+    /// answers.
+    fn set_track_info(
+        &mut self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
+        {
+            let mut held = self.host_state.track.info.lock();
+            if held.as_ref() == Some(info) {
+                return Ok(());
+            }
+            *held = Some(info.clone());
+        }
+        self.plugin.track_info_changed(main);
+        Ok(())
+    }
+
+    /// Normalized `0..=1`; CLAP has no normalization concept, so the plugin
+    /// answers in its plain range and the declared bounds map it back.
+    fn parameter(&self, main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
+        let plain = self.plain_value(main, id.get())?;
+        Some(self.parameter_bounds(id)?.normalized(plain))
     }
 
     /// From the declared bounds, which carry the read-only flag.
@@ -448,119 +572,22 @@ impl Control for ClapLoaded {
             .map_err(plugin_error)
     }
 
-    fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        bytes: &[u8],
-        state_use: StateUse,
-    ) -> PluginResult<()> {
-        self.set_state_with_context(main, bytes, state_use.into())
-            .map_err(plugin_error)
-    }
-
-    /// Loads the preset a [`PresetId::Location`] names, via
-    /// `CLAP_EXT_PRESET_LOAD`.
-    ///
-    /// That is the only shape CLAP can address: the extension's
-    /// `from_location` takes a filesystem path and nothing else. A `Number` or
-    /// `Program` names no CLAP preset and is refused rather than coerced; there
-    /// is no number to coerce it *to*, which is why the id is opaque.
-    ///
-    /// CLAP cannot enumerate: discovery lives in the factory-level
-    /// preset-discovery extension, which this host does not bind, so `presets`
-    /// keeps its empty default. That is not the same claim as an empty list from
-    /// AU: `Features::PRESET_LIST` is *unprobed* for CLAP.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
-        match preset_path(id) {
-            Some(path) => self.load_preset_file(main, path).is_ok(),
-            None => false,
-        }
-    }
-
-    /// A rescan of the parameters' info or of everything reads the table
-    /// again; the Processor's ranges are the Controller's to republish.
-    fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
-        if matches!(scope, RescanScope::Info | RescanScope::All) {
-            self.params.refresh(main, &self.plugin);
-        }
-    }
-
-    fn run_main_thread(&mut self, main: MainThreadMarker) {
-        self.on_main_thread(main);
-    }
-
-    fn run_timer(&mut self, main: MainThreadMarker, id: TimerId) {
-        self.fire_timer(main, id.0);
-    }
-
-    fn service_fd(&mut self, main: MainThreadMarker, id: FdId) {
-        self.fire_fd(main, id.get());
-    }
-
-    /// Everything one main-thread pass turns into the core's requests: what
-    /// the plugin asked for from any thread, the timers that are due and the
-    /// descriptors that are ready. Appended to `out`; call it between blocks on
-    /// the thread that loaded the plugin, as often as the host ticks (a timer's
-    /// period is at best that fine).
-    ///
-    /// It is cheap when there is nothing to do, so it can run on every pass of
-    /// a real-time-priority thread: the word is one atomic, and the clock is
-    /// read only while a timer or a descriptor is registered. The timers lock
-    /// is taken only once the earliest deadline has passed, and the descriptors
-    /// are polled at most once per 5 ms.
-    ///
-    /// Timers and callbacks are served only while the host keeps calling this
-    /// and feeding the requests to the core: a loop that blocks waiting for the
-    /// next message serves none until one arrives.
-    fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
-        self.take_requests_now(main, out);
-    }
-
-    /// `Live` with `clap.render` (`render.set` is a main-thread call on an
-    /// active plugin), `Unsupported` without: the extension is optional, and a
-    /// plugin whose rendering does not depend on the mode leaves it out.
-    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-        if self.plugin.supports_render() {
-            RenderModeSupport::Live
-        } else {
-            RenderModeSupport::Unsupported
-        }
-    }
-
-    /// Switches between real-time and offline rendering per `CLAP_EXT_RENDER`.
-    /// [`Unsupported`](ModeTold::Unsupported) when the plugin has no
-    /// `clap.render`, [`Refused`](ModeTold::Refused) when it refused.
-    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-        if !self.plugin.supports_render() {
-            ModeTold::Unsupported
-        } else if self.plugin.set_render_offline(main, mode.is_offline()) {
-            ModeTold::Took
-        } else {
-            ModeTold::Refused
-        }
-    }
-
-    /// Nothing: CLAP reports the edits a plugin's own editor makes in the
-    /// block's `ProcessOutput`.
-    fn take_reported_edits(&mut self, _main: MainThreadMarker, _out: &mut Vec<ParamEdit>) {}
-
-    /// The events [`flush_params`](ClapLoaded::flush_params) output past its
-    /// room. CLAP reports the edits a plugin's own editor makes in the block's
-    /// `ProcessOutput`, not through a queue that can drop them.
-    fn dropped_reported_edits(&self) -> u64 {
-        self.flush_lost
-    }
-
     /// The `[main-thread]` callbacks the plugin made from another thread,
     /// which the host refused (`HostCallbacks::refused_off_thread_call`).
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::new(self.host_state.refused_off_thread.get())
     }
 
-    /// What the plugin's `request_process` raises: CLAP's `SLEEP` status is
-    /// the plugin's word that it needs no `process` until it asks.
-    fn bind_wake(&self, wake: ProcessWake) {
-        let _ = self.host_state.process_wake.set(wake);
+    /// The plugin's calls into a host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.host_state.panicked_callbacks.get()
+    }
+
+    /// The plugin's `clap.log` lines the host lost before a node could log
+    /// them: a full ring, a refused or dead writer claim, and the lines of a
+    /// served pool task, which are only counted.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::lost(self.host_state.lines.lost())
     }
 }
 
@@ -640,7 +667,7 @@ impl EditorWindow for ClapLoaded {
         self.destroy_editor(main);
     }
     /// Nothing, on purpose: CLAP's editor timers, callbacks and file
-    /// descriptors are served by [`take_requests`](Control::take_requests),
+    /// descriptors are served by [`take_requests`](Driven::take_requests),
     /// whose requests the shell feeds to `Lifecycle::drive` (`run_timer`,
     /// `run_main_thread`, `service_fd`). A second pass here would take
     /// requests that belong to it.
@@ -652,7 +679,7 @@ impl EditorWindow for ClapLoaded {
         self.describe_wakeups(out);
     }
 
-    /// Latches what fired for [`take_requests`](Control::take_requests): the
+    /// Latches what fired for [`take_requests`](Driven::take_requests): the
     /// lifecycle serves it within its budget, so the plugin's `on_fd` and
     /// `on_timer` run where its other main-thread work does.
     fn wake(
@@ -708,11 +735,8 @@ impl EditorWindow for ClapLoaded {
 
 /// The filesystem path an id names, or `None` when it names none.
 ///
-/// A free function so the decision is testable on its own. Through
-/// `load_preset` it is not: a coerced non-path id produces a path that does not
-/// exist, the plugin refuses *that*, and the caller sees the same `false` the
-/// guard would have produced. The two refusals are indistinguishable from
-/// outside, so only the guard's own inputs can pin it.
+/// A free function so the decision is testable on its own: `load_preset` answers
+/// `Unsupported` for `None`, where a plugin that refuses a path answers `Refused`.
 fn preset_path(id: &PresetId) -> Option<&Path> {
     match id {
         PresetId::Location(p) => Some(p.as_path()),
@@ -746,9 +770,10 @@ impl Wraps for ClapController {
         self.queue_edit(id, value);
     }
 
-    /// A `Number` or `Program` id is refused without touching the plugin.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
-        preset_path(id).is_some() && self.restore_preset(main, id)
+    /// A `Number` or `Program` id is `Unsupported` without touching the plugin.
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
+        preset_path(id).ok_or(PresetError::Unsupported)?;
+        self.restore_preset(main, id)
     }
 
     /// The writes queued before the load are stale, voided before it runs.
@@ -765,8 +790,7 @@ impl Wraps for ClapController {
     }
 
     fn lost_reports(&self) -> u64 {
-        self.reports_dropped
-            .load(std::sync::atomic::Ordering::Relaxed)
+        self.reported.lost().dropped()
     }
 
     /// An `INFO` or `ALL` rescan changed what the parameters are, so the ranges
@@ -870,9 +894,7 @@ mod tests {
     /// Only a filesystem location names a CLAP preset: the other ids address
     /// nothing here, and are refused rather than coerced.
     ///
-    /// Asserted on the guard, not through `load_preset`: a coerced id yields a
-    /// nonexistent path the plugin refuses anyway, so the two refusals look
-    /// identical from outside.
+    /// Asserted on the guard, so no loaded plugin is needed.
     #[test]
     fn only_a_location_is_a_clap_preset() {
         assert_eq!(

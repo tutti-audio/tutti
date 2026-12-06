@@ -1,5 +1,5 @@
 //! A plugin as a load: `load_plugin(id, &catalog)`, awaited, gives a
-//! `LoadedPlugin`; `session.apply(loaded)` puts it in the graph, and the plugin
+//! `LoadedPlugin`; a `PluginDecl` of it in `session.patch` puts it in the graph, and the plugin
 //! closes with the last clone of its `PluginInstance`. The reference CLAP bundle in a real
 //! `plugin-server`; the in-process half is `tests/main_thread/plugin_load_main.rs`.
 //!
@@ -14,7 +14,8 @@ use tutti_plugin::catalog::ResolvedHosting;
 use tutti_plugin_db::Catalog;
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    AddPluginError, LoadError, MainOutput, Peer, PluginCause, Presence, Session, SwapPluginError,
+    Declarations, Graph, LoadError, MainOutput, Mention, PatchError, Peer, PluginCause, PluginDecl,
+    PluginPatchError, Presence, Session, SwapPluginError, WireStart as _, Wires,
 };
 use tutti_units::Samples;
 
@@ -103,7 +104,14 @@ fn a_load_gives_a_node_whose_handle_observes_it_and_renders() {
     assert!(matches!(plugin.presence(), Presence::Live));
     assert!(!plugin.changed(), "the file is as it was loaded");
 
-    let node = s.apply(opened).expect("the plugin enters");
+    s.patch((
+        PluginDecl::new("plugin", opened),
+        Mention::new("plugin")
+            .output(0)
+            .connect(MainOutput::input(0)),
+    ))
+    .expect("the plugin enters");
+    let node = s.plugin_key(&"plugin").unwrap();
     assert!(
         s.plugin_view(node)
             .unwrap()
@@ -112,9 +120,6 @@ fn a_load_gives_a_node_whose_handle_observes_it_and_renders() {
             .is_some(),
         "an out-of-process plugin has its server"
     );
-    s.graph()
-        .connect(node.output(0), MainOutput::channel(0))
-        .unwrap();
     render_until(&mut s, "the plugin's tag", |left| {
         left.iter().all(|&x| x == 1.0)
     });
@@ -151,10 +156,10 @@ fn an_out_of_process_load_runs_on_a_spawned_thread_and_its_node_renders() {
     );
     assert!(!plugin.changed(), "the module is as it was stamped");
 
-    let node = s.apply(opened).expect("its session adds it");
-    s.graph()
-        .connect(node.output(0), MainOutput::channel(0))
-        .unwrap();
+    let mut declared = Declarations::<&'static str, Graph>::default();
+    declared.extend([Mention::new("plugin").connect(MainOutput).unfaded()]);
+    declared.extend([PluginDecl::new("plugin", opened)]);
+    s.patch(declared).expect("its session adds it");
     render_until(&mut s, "the plugin's tag", |left| {
         left.iter().all(|&x| x == 1.0)
     });
@@ -190,9 +195,9 @@ fn a_failed_load_returns_its_error() {
     );
 }
 
-/// **A plugin loaded by one session is refused `Stale` by another, by `apply`
+/// **A plugin loaded by one session is refused `Stale` by another, by a patch
 /// and by `swap_plugin`**: the other session's rate and collector of main-thread
-/// work are not the plugin's. The refused apply hands nothing back and drops
+/// work are not the plugin's. The refused patch hands nothing back and drops
 /// the load, so its instance reads `Closed`; the refused swap hands the load
 /// back, and the session that loaded it takes it.
 #[test]
@@ -207,8 +212,13 @@ fn a_plugin_of_another_session_is_refused_stale() {
         .unwrap();
     let dropped = refused.instance();
     assert!(
-        matches!(b.apply(refused), Err(AddPluginError::Stale)),
-        "apply in another session"
+        matches!(
+            b.patch(PluginDecl::new("plugin", refused)),
+            Err(PatchError::Plugin(PluginPatchError::Stale {
+                key: "plugin"
+            }))
+        ),
+        "patch in another session"
     );
     assert!(
         matches!(dropped.presence(), Presence::Closed),
@@ -224,12 +234,13 @@ fn a_plugin_of_another_session_is_refused_stale() {
         .load_out_of_process(&first_id(), &catalog)
         .block()
         .unwrap();
-    let at = b.apply(hosted).unwrap();
+    b.patch(PluginDecl::new("hosted", hosted)).unwrap();
+    let at = b.plugin_key(&"hosted").unwrap();
     let Err(SwapPluginError::Stale(opened)) = b.swap_plugin(at, opened, main) else {
         panic!("swap in another session");
     };
     assert!(
-        a.apply(opened).is_ok(),
+        a.patch(PluginDecl::new("opened", opened)).is_ok(),
         "the session that loaded it takes it"
     );
 }
@@ -331,10 +342,11 @@ mod process {
             .unwrap();
         let watch = opened.instance();
         let pid = watch.info().server_pid().expect("a served plugin");
-        let node = s.apply(opened).unwrap();
-        s.graph()
-            .connect(node.output(0), MainOutput::channel(0))
-            .unwrap();
+        let mut declared = Declarations::<&'static str, Graph>::default();
+        declared.extend([Mention::new("plugin").connect(MainOutput).unfaded()]);
+        declared.extend([PluginDecl::new("plugin", opened)]);
+        s.patch(declared).unwrap();
+        let node = s.plugin_key(&"plugin").unwrap();
         let kept = watch.clone();
         drop(watch);
         render_until(&mut s, "the plugin's tag", |left| {
@@ -375,11 +387,15 @@ mod process {
             .load_out_of_process(&first_id(), &catalog)
             .block()
             .unwrap();
-        let node = s.apply(host).unwrap();
+        s.patch(PluginDecl::new("host", host)).unwrap();
+        let node = s.plugin_key(&"host").unwrap();
         let Err(SwapPluginError::Lost(dead)) = s.swap_plugin(node, opened, main) else {
             panic!("a lost plugin is refused by a swap");
         };
-        assert!(matches!(s.apply(dead), Err(AddPluginError::Lost)));
+        assert!(matches!(
+            s.patch(PluginDecl::new("dead", dead)),
+            Err(PatchError::Plugin(PluginPatchError::Lost { key: "dead" }))
+        ));
     }
 
     /// **`changed()` reads the plugin's module, not its bundle directory.** A
@@ -409,7 +425,7 @@ mod process {
             .write(true)
             .open(&module)
             .unwrap();
-        file.set_modified(tutti_platform::SystemTime::now() + Duration::from_secs(3600))
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(4_000_000_000))
             .unwrap();
         assert!(plugin.changed(), "the module was rewritten");
     }

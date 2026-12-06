@@ -44,11 +44,9 @@ mod args;
 use args::{Args, Measure, USAGE, Usage};
 use std::path::Path;
 use std::process::ExitCode;
-use tutti_platform::{Executor, Instant, Task};
+use tutti_platform::{Deadline, Executor, Instant, Task};
 use tutti_plugin_probe::{StateFor, describe, describe_measured, read_widths};
-use tutti_plugin_types::{
-    Deadline, MainThreadMarker, ProbeExit, ProbeOutcome, ProbeRefusal, write_result,
-};
+use tutti_plugin_types::{MainThreadMarker, ProbeExit, ProbeOutcome, ProbeRefusal, write_result};
 
 fn main() -> ExitCode {
     // Held for the process. Its drop joins the host watch's thread, which can

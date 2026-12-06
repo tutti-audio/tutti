@@ -1,6 +1,6 @@
 //! Hosted plugins in the session (feature `plugin`): the load that opens one
-//! ([`Session::load_plugin`]), the apply that puts it in the graph
-//! ([`Session::apply`]), the swap that replaces the plugin at a node
+//! ([`Session::load_plugin`]), the declaration that puts it in the graph
+//! ([`PluginDecl`](crate::PluginDecl)), the swap that replaces the plugin at a node
 //! ([`Session::swap_plugin`]), the view of the record the session keeps for each
 //! one ([`Plugin`]), and the work of [`Phase::Plugins`](crate::Phase::Plugins) and
 //! [`Phase::RenderMode`](crate::Phase::RenderMode).
@@ -8,43 +8,45 @@
 //! # The load
 //!
 //! A plugin is a value the app runs ([`LoadPlugin`]): an in-process plugin on the
-//! main thread, an out-of-process one on any thread. It returns a [`LoadedPlugin`], which has a refcounted [`PluginInstance`]; [`Session::apply`] puts
-//! its node in the graph through the one install, and the node's record holds a
-//! clone of the instance until the record retires.
+//! main thread, an out-of-process one on any thread. It returns a [`LoadedPlugin`], which has a refcounted [`PluginInstance`]; a
+//! [`PluginDecl`](crate::PluginDecl) in a patch puts its node in the graph through
+//! the one install, and the node's record holds a clone of the instance until the
+//! record retires.
 //!
 //! # The record
 //!
-//! Each plugin the graph holds (`Graph::add_plugin`,
-//! [`Session::apply`]) has a record,
+//! Each plugin the graph holds ([`PluginDecl`](crate::PluginDecl)) has a record,
 //! keyed by its [`NodeKey`] and lent as a [`Plugin`] ([`Session::plugin_view`]): the [`PluginRef`] it is, its handle, its
 //! controls (an out-of-process plugin's latency and meter cells), its
 //! liveness, whether it was told the render mode, its last good state
 //! ([`state`](Plugin::state)), and its parameter mirror
-//! ([`params`](Plugin::params)). A replacement by another plugin (`Graph::replace_plugin`,
-//! `Session::swap_plugin`) carries the record over to the incoming plugin, with
+//! ([`params`](Plugin::params)). A replacement by another plugin (`Session::swap_plugin`) carries the record over to the incoming plugin, with
 //! nothing of the outgoing plugin's state (its last good state, an in-flight
 //! snapshot task, its mirror); replacing it with a native node
-//! (`Graph::replace`, `crossfade`) or removing the node drops it.
+//! (a swap, `crossfade`) or removing the node drops it.
 //!
 //! # The main thread
 //!
 //! An in-process plugin's handle (`PluginHandle`, VST2 today) works from any
-//! thread, which is what the snapshot and parameter-read tasks below need: a
-//! call off the main thread is posted to the session's
-//! [`MainWork`](tutti_plugin_types::MainWork) and the caller waits, for at most two
-//! seconds, for the main thread's next tick to run it
-//! ([`Session::update`], called on the process's main thread, drains it). A host that does not
-//! call it there
-//! has those calls answer "unavailable" at the deadline (`StateError::Unavailable`, `None`,
-//! `false`).
+//! thread, which is what the snapshot and parameter-read tasks below and the
+//! session's state and preset calls need: a question asked off the main thread
+//! is posted to the session's [`MainWork`](tutti_plugin_types::MainWork) and
+//! answered by the main thread's next tick, the first one included
+//! ([`Session::update`], called on the process's main thread, drains it). A
+//! future of such a question ([`SaveState`], [`RestoreState`], [`LoadPreset`],
+//! [`ParamAnswer`](crate::ParamAnswer)) resolves to
+//! [`PeerError::TimedOut`](crate::PeerError::TimedOut) when its deadline passes
+//! first, and no thread waits for it. A host that does not call `update` on
+//! the main thread has the calls that wait on it answer "unavailable" at the
+//! deadline (`None`, `false`).
 //!
 //! # Plugin tasks
 //!
 //! The loops below (a reload, a parameter read, a snapshot) each run as a task on the
-//! session's executor. A reload and a snapshot run a blocking round trip on its blocking pool
+//! session's executor. A reload runs a blocking round trip on its blocking pool
 //! (32 threads, shared with other blocking work: a task may wait in the pool's queue); a
-//! parameter read is a future the plugin's replies wake, and holds no thread while it
-//! waits. [`Session::plugin_tasks`] counts the
+//! parameter read and a snapshot are futures the plugin's replies wake, and hold no thread
+//! while they wait. [`Session::plugin_tasks`] counts the
 //! ones queued or running. A task holds clones of its plugin's handle, so
 //! dropping or [closing](Session::close) a session waits for them first: each is bounded by
 //! its round trip's IPC deadline (the `Timeouts` load for a reload, param for a read, state
@@ -69,18 +71,16 @@
 //!
 //! - **Health.** `tutti_plugin_host::Liveness` observes the handle's status at
 //!   `PhaseCx::now`: dead after at least `Liveness::DEATHS` consecutive
-//!   unhealthy observations spanning at least the window. A dead loaded
-//!   plugin's node stays at its key, silent in its place, and its handle reads
-//!   lost; a node of a plugin the host inserted itself (`Graph::add_plugin`)
-//!   is removed ([`Session::remove`]). Either is reported once,
-//!   [`PluginChange::Died`].
+//!   unhealthy observations spanning at least the window. A dead plugin's
+//!   node stays at its key, silent in its place, and its handle reads lost.
+//!   It is reported once, [`PluginChange::Died`].
 //! - **Reports.** What the plugin reported since the last update (its own edit
 //!   of a parameter, a rescan, a new tail, a bus change) is queued where it
 //!   was heard and becomes [`PluginEvent`]s here, in the order the plugin made
 //!   them.
 //! - **Latency.** The figure its node declares now
 //!   (`PluginControls::declared_latency`) is handed to the graph when it
-//!   moved (`Graph::refresh_node_latency`):
+//!   moved:
 //!   [`PluginChange::LatencyChanged`].
 //! - **Parameters.** The values the plugin reported (or the host set) go into
 //!   its mirror, and (`modulation`) into the knob of the lane on that
@@ -91,7 +91,7 @@
 //!   mirror is not ready, and a lane on the plugin waits for it.
 //! - **Snapshots.** A healthy plugin's state is captured every
 //!   `snapshot_interval` (8 s by default, set on the `SessionBuilder`) of
-//!   `now`, by a task on the same executor (a blocking round trip), landed through
+//!   `now`, by a task on the same executor (a future the plugin's reply wakes), landed through
 //!   the plugin inbox in a later update. One is in flight per plugin at most: the
 //!   task holds the plugin's snapshot token until its end lands, whether it ran,
 //!   panicked or was dropped.
@@ -117,14 +117,13 @@
 //!   Its end lands through the plugin inbox in a later `Session::update`, on whatever thread runs it
 //!   (no main-thread proof: an out-of-process replacement opens off the main thread,
 //!   and one that came back unopened for the main thread is a failed attempt),
-//!   swaps the loaded plugin in at the same node (`Graph::replace_plugin`)
+//!   swaps the loaded plugin in at the same node
 //!   and keeps the record: the last good state, its age, the failure
 //!   history. A task the executor drops is [`RecoveryFailure::ReloadDropped`],
 //!   one that panics [`RecoveryFailure::ReloadPanicked`]: a failed attempt.
 //! - **Reported.** [`PluginChange::Recovered`] says whether the state
 //!   came back and how old it was; a spent budget is
-//!   [`PluginChange::GaveUp`], and the node is silenced (a loaded plugin's) or
-//!   removed (a host-inserted one).
+//!   [`PluginChange::GaveUp`], and the node stays at its key, silent.
 //!
 //! An in-process plugin (VST2) is not recovered: a crash in it takes the
 //! process, and a hang in it blocks the audio thread itself, which nothing
@@ -170,7 +169,6 @@ mod fake_hosting;
 mod inbox;
 mod load;
 mod lost;
-mod op;
 mod opened;
 mod rebind;
 mod scan;
@@ -179,22 +177,15 @@ mod preset;
 mod state;
 pub(crate) use lost::Lost;
 
+pub(crate) use awaiting::{Awaiting, Race};
 use load::NodeLink;
 pub use load::{
-    AddPluginError, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin,
-    PluginInstance, SwapPluginError,
+    LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin, PluginInstance,
+    SwapPluginError,
 };
-pub use op::{AwaitingOp, InProcessOp, Op, OutOfProcessOp, PluginOp};
 pub use opened::{PluginCause, PluginInfo, PluginPorts};
-pub use preset::{
-    LoadPreset, LoadPresetInProcess, LoadPresetOp, LoadPresetOutOfProcess, LoadedPreset,
-    PresetStartError,
-};
-pub use state::{
-    PluginApplyError, RestoreState, RestoreStateInProcess, RestoreStateOp,
-    RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
-    SaveStateOutOfProcess, Saved, StateStartError,
-};
+pub use preset::{LoadPreset, PresetStartError};
+pub use state::{RestoreState, SaveState, Saved, StateStartError};
 
 use crate::plugin_diagnostics::Figures;
 use crate::session::parts::Loop;
@@ -203,8 +194,8 @@ use crate::{
     Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, ReloadCause, ReplaceRefused, Session,
     SessionEvent,
 };
+use inbox::Arrival;
 pub(crate) use inbox::Inbox;
-use inbox::{Arrival, contained};
 
 /// How often a healthy plugin's state is captured, by default: 8 s.
 /// [`SessionBuilder::snapshot_interval`](crate::SessionBuilder::snapshot_interval)
@@ -524,9 +515,8 @@ pub(crate) enum PluginLiveness {
         /// Why it needs a replacement.
         cause: ReloadCause,
     },
-    /// Written off (recovery off, or its budget spent): a loaded plugin's node
-    /// stays at its key, silent; a host-inserted plugin's node is being
-    /// removed.
+    /// Written off (recovery off, or its budget spent): the node stays at its
+    /// key, silent.
     Dead {
         /// The engine's latched reason.
         cause: PluginFailure,
@@ -537,11 +527,8 @@ pub(crate) enum PluginLiveness {
 /// one reading of what the engine latched, the session's debounce and its
 /// recovery.
 ///
-/// The verdicts that remove a host-inserted plugin's node (written off with
-/// recovery off, or recovery's budget spent) are not here: the node and its
-/// view are gone in the update that reaches them, and the events say so
-/// ([`PluginChange::Died`], [`PluginChange::GaveUp`]). A loaded plugin's node
-/// stays at its key, silent, and reads [`Died`](Self::Died) for good.
+/// A plugin written off (with recovery off, or recovery's budget spent) stays
+/// at its key, silent, and reads [`Died`](Self::Died) for good.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum PluginHealth {
@@ -553,9 +540,8 @@ pub enum PluginHealth {
     Stalled,
     /// The engine reports it dead, and the session has not yet written it off
     /// (it waits out a debounce first). It then becomes
-    /// [`Reloading`](Self::Reloading), or, with recovery off, a loaded
-    /// plugin's node stays at its key, silent, and a host-inserted one's is
-    /// removed.
+    /// [`Reloading`](Self::Reloading), or, with recovery off, the node stays
+    /// at its key, silent.
     Died {
         /// The engine's latched reason.
         cause: PluginFailure,
@@ -572,7 +558,9 @@ pub enum PluginHealth {
 }
 
 /// What happened to a hosted plugin, as the session's
-/// [`SessionEvent::Plugin`] reports it: the node, and what changed.
+/// [`SessionEvent::Plugin`] reports it: the key it was declared under, and what
+/// changed. A plugin enters a session only by a
+/// [`PluginDecl`](crate::PluginDecl), so every plugin event has a key.
 ///
 /// One stream carries both what a plugin reports (its own edit of a
 /// parameter, a new tail) and every transition of its life (death, reload,
@@ -581,10 +569,10 @@ pub enum PluginHealth {
 /// subscribes to its handle (`PluginHandle::subscribe`, the low layer).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct PluginEvent {
-    /// The plugin's node. After a [`PluginChange::Died`] with recovery off, or
-    /// a [`PluginChange::GaveUp`], it is no longer in the graph.
-    pub node: NodeKey,
+pub struct PluginEvent<K = &'static str> {
+    /// The plugin's key. After a [`PluginChange::Died`] with recovery off, or
+    /// a [`PluginChange::GaveUp`], its node is no longer in the graph.
+    pub key: K,
     /// What happened.
     pub change: PluginChange,
 }
@@ -638,12 +626,6 @@ pub enum PluginChange {
     /// The plugin re-declared its controller table, or was rebuilt in place:
     /// [`Plugin::assignments`] reads the new one.
     MidiMapChanged,
-    /// Reading the plugin's parameters panicked, once: the read is not made
-    /// again, and the parameters stay unread
-    /// ([`PluginParams::is_ready`](crate::PluginParams::is_ready) is `false`)
-    /// until the plugin's own rescan ([`ParamsRescanned`](Self::ParamsRescanned))
-    /// starts a read afresh.
-    ParamsUnread,
     /// The plugin's declared latency moved, and the graph took it: the next
     /// commit compensates it.
     LatencyChanged {
@@ -681,13 +663,6 @@ pub enum PluginChange {
         /// The parameter, by the id the write named.
         id: ParamId,
     },
-    /// A parameter write the plugin refused because it declares the parameter
-    /// read-only. The write is given up: sending it again would repeat the
-    /// refusal. Reported once per write.
-    ParamReadOnly {
-        /// The parameter, by the id the write named.
-        id: ParamId,
-    },
     /// The plugin was prepared off the main thread, where a render mode change
     /// cannot run: it keeps the mode it runs in, and the next prepare on the
     /// main thread applies it. Not a refusal by the plugin.
@@ -713,9 +688,8 @@ pub enum PluginChange {
         why: PortsRefusal,
     },
     /// A hosted plugin was declared dead
-    /// (`tutti_plugin_host::Liveness`) with recovery off: a loaded plugin's
-    /// node stays at its key, silent, and a host-inserted plugin's node was
-    /// removed. Reported once. With recovery on the death is
+    /// (`tutti_plugin_host::Liveness`) with recovery off: the node stays at
+    /// its key, silent. Reported once. With recovery on the death is
     /// [`Reloading`](Self::Reloading), and the node's end
     /// [`GaveUp`](Self::GaveUp).
     Died {
@@ -747,8 +721,8 @@ pub enum PluginChange {
         /// Attempts it took.
         attempts: u32,
     },
-    /// Recovery stopped: the failures spent the budget. A loaded plugin's node
-    /// stays at its key, silent; a host-inserted plugin's node is removed.
+    /// Recovery stopped: the failures spent the budget. The node stays at its
+    /// key, silent.
     GaveUp {
         /// Why.
         why: GiveUp,
@@ -759,17 +733,12 @@ pub enum PluginChange {
 }
 
 /// `change` at `node`, as the session's event.
-pub(crate) fn event(node: NodeKey, change: PluginChange) -> SessionEvent {
-    SessionEvent::Plugin(PluginEvent { node, change })
+pub(crate) fn event(node: NodeKey, change: PluginChange) -> SessionEvent<NodeKey> {
+    SessionEvent::Plugin(PluginEvent { key: node, change })
 }
 
 /// What a plugin reported, waiting for the next `Phase::Plugins`.
 pub(crate) type Signals = Arc<Mutex<Vec<PluginSignal>>>;
-
-/// Queues `notice` as if the plugin had reported it.
-pub(crate) fn queue(notices: &Signals, notice: PluginSignal) {
-    notices.lock().push(notice);
-}
 
 /// A queue for what `handle` reports and the subscription that fills it.
 fn hear(handle: &PluginHandle) -> (Signals, Subscription) {
@@ -947,16 +916,13 @@ pub(crate) struct HostedPlugin {
     plugin: PluginRef,
     pub(crate) handle: PluginHandle,
     pub(crate) controls: Option<PluginControls>,
-    /// The state and preset requests of an out-of-process plugin:
-    /// what makes its work values awaited.
-    answers: Option<tutti_plugin::PluginAnswers>,
     /// What the node counts and holds (its meter cell and delivery counters).
     /// The project meter is installed only for a plugin the session added.
     pub(crate) node: NodeControls,
     /// What the host says of the plugin's track, which the main thread's
     /// `Phase::Plugins` delivers.
     track: Arc<crate::value::TrackInfoSlot>,
-    /// The app's MIDI map, which the main thread's `Phase::Plugins` delivers.
+    /// The app's MIDI map, the wanted record the node's translation applies.
     midi_map: Arc<crate::value::MidiMapSlot>,
     /// The controller table the plugin declares: read at the load, and again
     /// when the plugin re-declares it ([`PluginChange::MidiMapChanged`]).
@@ -968,17 +934,20 @@ pub(crate) struct HostedPlugin {
     /// What the nodes before the held one did not render, or the plugin did
     /// not take ([`Diagnostics::block_losses`]): banked with `banked`.
     banked_blocks: tutti_plugin_host::BlockLosses,
-    /// Round trips of the plugin's session tasks (a parameter read, a state
-    /// snapshot) that panicked: [`Diagnostics::panicked_round_trips`]. Added to
-    /// from the pool's threads.
-    pub(crate) panicked_round_trips: tutti_rt::Tally<tutti_units::Calls>,
     /// Periodic state snapshots the plugin failed:
     /// [`Diagnostics::failed_snapshots`].
     pub(crate) failed_snapshots: tutti_rt::TallyWriter<tutti_units::Calls>,
+    /// Declared initials that came due after the plugin stopped listing the
+    /// parameter: [`Diagnostics::unlisted_initials`].
+    pub(crate) unlisted_initials: tutti_rt::TallyWriter<tutti_units::Calls>,
     /// What the plugins before the held one had refused off their thread:
     /// banked when a plugin is replaced, so
     /// [`Diagnostics::refused_off_thread_calls`] only grows.
     banked_off_thread: tutti_units::Calls,
+    /// What the plugins before the held one had panicked in a host callback:
+    /// banked with `banked_off_thread`, so
+    /// [`Diagnostics::panicked_callbacks`] only grows.
+    banked_panicked: tutti_units::Calls,
     liveness: Liveness,
     hang: HangDetector,
     status: PluginLiveness,
@@ -1040,8 +1009,8 @@ pub(crate) struct HostedPlugin {
     /// Whether the node of a plugin that is gone renders silence in the plugin's
     /// place ([`lost`]).
     pub(crate) silence: Silence,
-    /// The handle this plugin was loaded as, `None` for a plugin the host inserted
-    /// itself. Dropped when the record retires.
+    /// The handle this plugin was loaded as, linked once the load path has put
+    /// the node over the plugin. Dropped when the record retires.
     pub(crate) link: Option<NodeLink>,
     /// What re-inserts this plugin's node when it changes its ports. `None` for
     /// a plugin that reported no ports.
@@ -1082,9 +1051,9 @@ pub(crate) struct Staged {
     pub(crate) commit: tutti_plugin_host::Commit,
     /// The staged node's controls, which the record follows from the move.
     pub(crate) controls: Option<NodeControls>,
-    /// The graph's commits sent when the node was staged: a later count means
-    /// a commit carried it.
-    pub(crate) commits: u64,
+    /// The plan sent last when the node was staged: another plan sent since
+    /// means a commit carried it.
+    pub(crate) sent: Option<std::sync::Arc<tutti_graph::Plan>>,
 }
 
 impl RebindState {
@@ -1093,12 +1062,6 @@ impl RebindState {
     pub(crate) fn new(rebinder: tutti_plugin::catalog::PluginRebinder) -> Option<Self> {
         let laid_out = rebinder.layout()?;
         Some(Self::Idle { rebinder, laid_out })
-    }
-
-    /// Whether a rebuilt node's Processor has not arrived.
-    #[cfg(feature = "testing")]
-    pub(crate) fn is_settling(&self) -> bool {
-        matches!(self, Self::Staged(_) | Self::Settling { .. })
     }
 
     pub(crate) fn laid_out(&self) -> &tutti_plugin_types::Layout {
@@ -1118,18 +1081,15 @@ impl RebindState {
     }
 }
 
-/// The part of a plugin's record a [`ParamGesture`](crate::ParamGesture) keeps:
-/// whether the plugin it began on is still the one at the node, and which
-/// parameters it declares now. Shared (`Arc`) because a gesture spans frames
-/// and cannot borrow the session; the session ends it when the record retires or
-/// the plugin is replaced, and refreshes the ids when a read lands.
+/// Whether the plugin a task began on is still the one at the node: shared
+/// (`Arc`) because a task outlives the frame it began in; the session ends it
+/// when the record retires or the plugin is replaced.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Gate(Arc<Mutex<GateState>>);
 
 #[derive(Debug, Default)]
 struct GateState {
     ended: bool,
-    declared: std::collections::HashSet<ParamId>,
 }
 
 impl Gate {
@@ -1147,17 +1107,6 @@ impl Gate {
     /// has a gate of its own.
     pub(crate) fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    /// The ids the mirror declares now (a read landed).
-    pub(crate) fn declare(&self, mirror: &tutti_plugin_host::PluginParamValues) {
-        self.0.lock().declared = mirror.descriptors().iter().map(|p| p.id()).collect();
-    }
-
-    /// Whether the plugin is still there and declares `id`.
-    pub(crate) fn holds(&self, id: ParamId) -> bool {
-        let state = self.0.lock();
-        !state.ended && state.declared.contains(&id)
     }
 }
 
@@ -1241,11 +1190,9 @@ impl HostedPlugin {
         handle: PluginHandle,
         plugin: PluginRef,
         controls: PluginControls,
-        answers: tutti_plugin::PluginAnswers,
     ) -> Self {
         let mut record = Self::placed(Placement::Served, handle, plugin, (*controls).clone());
         record.controls = Some(controls);
-        record.answers = Some(answers);
         record
     }
 
@@ -1258,21 +1205,22 @@ impl HostedPlugin {
         let (notices, hearing) = hear(&handle);
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         let assignments = handle.loaded().assignments.clone();
+        let midi_map = crate::value::MidiMapSlot::new(node.midi_translation().clone());
         Self {
             placement,
             plugin,
             handle,
             controls: None,
-            answers: None,
             node,
             track: crate::value::TrackInfoSlot::new(),
-            midi_map: crate::value::MidiMapSlot::new(),
+            midi_map,
             assignments,
             banked: tutti_units::Losses::NONE,
             banked_blocks: tutti_plugin_host::BlockLosses::default(),
-            panicked_round_trips: tutti_rt::tally(),
             failed_snapshots: tutti_rt::tally().writer(),
+            unlisted_initials: tutti_rt::tally().writer(),
             banked_off_thread: tutti_units::Calls::ZERO,
+            banked_panicked: tutti_units::Calls::ZERO,
             liveness: Liveness::new(),
             hang: HangDetector::default(),
             status: PluginLiveness::Healthy,
@@ -1298,6 +1246,40 @@ impl HostedPlugin {
             silence: Silence::Pending,
             link: None,
             rebind: None,
+        }
+    }
+
+    /// Writes the declared `initials` to the plugin at `node`: each one the plugin
+    /// lists writable joins `batch`, the session's one write path
+    /// (`PluginEntry::write`); one the plugin no longer lists, or lists
+    /// read-only, is counted ([`Diagnostics::unlisted_initials`]) and not
+    /// written. While the plugin's list is unread, the write is owed through the
+    /// ledger, which the plugin's handle answers by name.
+    pub(crate) fn write_initials(
+        &self,
+        node: NodeKey,
+        initials: &[(ParamId, Normalized)],
+        batch: &mut Vec<crate::AnyAssign>,
+    ) {
+        for &(id, value) in initials {
+            if !self.mirror.is_ready() {
+                self.writes.send_each(&self.handle, &[(id, value)]);
+                continue;
+            }
+            let listed = self
+                .mirror
+                .position(id)
+                .map(|at| tutti_plugin_types::ParamAccess::of(&self.mirror.descriptors()[at]));
+            match listed {
+                None | Some(tutti_plugin_types::ParamAccess::ReadOnly) => {
+                    self.unlisted_initials.add(tutti_units::Calls::new(1));
+                }
+                Some(_) => batch.push(
+                    crate::PluginParamTarget::<Normalized>::new(node, id)
+                        .to(value)
+                        .erase(),
+                ),
+            }
         }
     }
 
@@ -1332,13 +1314,10 @@ impl HostedPlugin {
         handle: PluginHandle,
         controls: PluginControls,
         plugin: PluginRef,
-        answers: Option<tutti_plugin::PluginAnswers>,
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        self.answers = answers;
-        let outgoing = self.adopt(handle, Placement::Served);
-        self.set_node((*controls).clone());
+        let outgoing = self.adopt(handle, (*controls).clone(), Placement::Served);
         self.controls = Some(controls);
         outgoing
     }
@@ -1354,12 +1333,10 @@ impl HostedPlugin {
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        self.answers = None;
-        let outgoing = self.adopt(handle, Placement::InProcess);
+        let outgoing = self.adopt(handle, node, Placement::InProcess);
         // A plugin in process is not reloaded: nothing of an out-of-process
         // outgoing plugin's way back carries over.
         self.reloadable = None;
-        self.set_node(node);
         self.controls = None;
         outgoing
     }
@@ -1398,27 +1375,44 @@ impl HostedPlugin {
     /// ones counted is banked first.
     pub(crate) fn set_node(&mut self, node: NodeControls) {
         self.banked += self.node_losses();
-        self.banked_blocks += self.node.block_losses();
+        self.banked_blocks += self.node_block_losses();
         self.node = node;
     }
 
-    /// What the node lost: MIDI past a block's capacity, in a block the plugin
-    /// did not run, or from a SysEx message that lost a packet, and the MIDI
-    /// the plugin sent that the node had no room to put out (all
-    /// [`lost`](tutti_units::Losses::lost)), the parameter points it did not
-    /// deliver as they were, the chords and scales past the capacity of a
-    /// block's sequencer context ([refused](tutti_units::Losses::refused)), and,
-    /// for an out-of-process plugin, the commands its bridge's queue
-    /// [refused](tutti_units::Losses::refused) and the responses it
-    /// [lost](tutti_units::Losses::lost).
+    /// What the node lost, as the one reading of the plugin's losses that
+    /// [`Plugin::losses`] and [`Diagnostics`] both draw on:
+    ///
+    /// - [`lost`](tutti_units::Losses::lost): MIDI past a block's capacity, in a
+    ///   block the plugin did not run, or from a SysEx message that lost a
+    ///   packet; the MIDI the plugin sent that the node had no room to put out;
+    ///   the parameter points the node did not deliver; and, out of process,
+    ///   the responses its bridge lost and the editor requests it dropped;
+    /// - [`evicted`](tutti_units::Losses::evicted): parameter points merged;
+    /// - [`refused`](tutti_units::Losses::refused): the chords and scales past
+    ///   a block's sequencer context, the parameter points with no slot, the
+    ///   changes of rate and render mode the plugin refused (either hosting),
+    ///   and, out of process, the commands its bridge's queue refused, the
+    ///   changes the bridge gave up on, the editor transfers it refused, and the
+    ///   commands and parameter flushes the server did not take.
+    ///
+    /// Not here: the buffers a bridge leaked and the tasks it left running
+    /// (neither is an event), and the blocks the node did not render, which
+    /// are [`block_losses`](Self::block_losses) in blocks.
     fn node_losses(&self) -> tutti_units::Losses {
         use tutti_units::Losses;
         let points = self.node.param_delivery();
-        let bridge = self.controls.as_ref().map_or(Losses::NONE, |c| {
-            let bridge = c.bridge_losses();
-            Losses::refused(bridge.commands_refused) + Losses::lost(bridge.responses_lost)
+        let served = self.controls.as_ref().map_or(Losses::NONE, |c| {
+            let (bridge, server) = (c.bridge_losses(), c.server_losses());
+            Losses::refused(bridge.commands_refused)
+                + Losses::lost(bridge.responses_lost)
+                + Losses::refused(bridge.unapplied_settings)
+                + Losses::refused(bridge.mirror_transfers_refused)
+                + Losses::lost(bridge.editor_requests_dropped)
+                + Losses::refused(server.commands_refused)
+                + Losses::refused(server.flushes_failed.get())
         });
-        bridge
+        served
+            + Losses::refused(self.node.refused_settings())
             + Losses::lost(self.node.dropped_midi_in())
             + Losses::lost(self.node.midi_out_dropped())
             + Losses::refused(self.node.harmony_dropped())
@@ -1427,10 +1421,18 @@ impl HostedPlugin {
             + Losses::refused(points.points_dropped)
     }
 
+    /// What the node's current controls count of blocks: the node's own, and
+    /// for a served plugin the blocks its server sanitized.
+    fn node_block_losses(&self) -> tutti_plugin_host::BlockLosses {
+        self.controls
+            .as_ref()
+            .map_or_else(|| self.node.block_losses(), PluginControls::block_losses)
+    }
+
     /// What the node did not render, or the plugin did not take, over the
     /// record's life: the held node's, and the nodes before it.
     pub(crate) fn block_losses(&self) -> tutti_plugin_host::BlockLosses {
-        self.banked_blocks + self.node.block_losses()
+        self.banked_blocks + self.node_block_losses()
     }
 
     /// The callbacks the plugin made from a thread its format forbids, which
@@ -1440,12 +1442,19 @@ impl HostedPlugin {
         self.banked_off_thread + self.handle.refused_off_thread_calls()
     }
 
+    /// The calls into a host callback that panicked, over the record's life:
+    /// the held plugin's and the ones before it.
+    pub(crate) fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.banked_panicked + self.handle.panicked_callbacks()
+    }
+
     /// What the plugin lost, over the record's life: what the held handle and
     /// node counted, and what the ones before them did.
     pub(crate) fn losses(&self) -> tutti_units::Losses {
         self.banked
             + self.node_losses()
-            + tutti_units::Losses::lost(self.handle.dropped_parameter_events())
+            + self.handle.dropped_parameter_events()
+            + self.handle.refused_edits()
             + tutti_units::Losses::refused(self.writes.lost())
     }
 
@@ -1468,11 +1477,18 @@ impl HostedPlugin {
         self.carried = held.or_else(|| self.carried.take());
     }
 
-    /// [`replace`](Self::replace)'s handle half: everything but the
-    /// controls.
-    fn adopt(&mut self, handle: PluginHandle, placement: Placement) -> Outgoing {
-        self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events());
+    /// [`replace`](Self::replace)'s handle half: everything but the plugin
+    /// controls. The one place the handle is replaced, so the incoming plugin's
+    /// node (`node`) is given the app's MIDI map here, once.
+    fn adopt(
+        &mut self,
+        handle: PluginHandle,
+        node: NodeControls,
+        placement: Placement,
+    ) -> Outgoing {
+        self.banked += self.handle.dropped_parameter_events() + self.handle.refused_edits();
         self.banked_off_thread += self.handle.refused_off_thread_calls();
+        self.banked_panicked += self.handle.panicked_callbacks();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         self.mirror = mirror;
         self.param_read = Some(read);
@@ -1496,7 +1512,8 @@ impl HostedPlugin {
         self.told = false;
         // The incoming plugin has been told nothing of its track.
         self.track.resend();
-        self.midi_map.resend();
+        self.midi_map.link(node.midi_translation().clone());
+        self.set_node(node);
         // The writes owed or untold were the outgoing plugin's.
         self.writes.end_epoch();
         self.snapshot = None;
@@ -1541,7 +1558,7 @@ impl HostedPlugin {
         delay: Duration,
         attempt: u32,
         node: NodeKey,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         self.status = PluginLiveness::Recovering {
             cause: cause.clone(),
@@ -1614,11 +1631,16 @@ impl HostedPlugin {
     }
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the
-    /// defaults for a plugin with no origin (one the host inserted in process).
-    fn timeouts(&self) -> tutti_plugin_types::Timeouts {
+    /// defaults for a plugin with no origin (an in-process one).
+    pub(crate) fn timeouts(&self) -> tutti_plugin_types::Timeouts {
         self.reloadable
             .as_ref()
             .map_or_else(Default::default, |r| r.origin.config.timeouts)
+    }
+
+    /// Whether the plugin runs in this process.
+    pub(crate) fn runs_in_process(&self) -> bool {
+        self.placement == Placement::InProcess
     }
 
     /// Asks for the parameters to be read again (the plugin announced a
@@ -1631,30 +1653,24 @@ impl HostedPlugin {
     }
 }
 
-/// The type of a hosted plugin's [`Key`]: what [`Session::apply`]
-/// and [`Graph::add_plugin`](crate::Graph::add_plugin) return, so a plugin's
+/// The type of a hosted plugin's [`Key`], so a plugin's
 /// ports and parameters are methods of its key as a native node's are.
 ///
 /// A marker only: no value of it exists. It names the kind of node, any
 /// plugin format, in or out of process, as [`Key::erase`] names none; the
 /// node below the session is `tutti_plugin_host::PluginNode`, and the view of
 /// the plugin is [`Plugin`].
-/// `key.param(id)` is a plugin parameter's
-/// `ParamRef` (see `Key::param`).
+/// `key.param(id)` is a plugin parameter's target (see `Key::param`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnyPlugin {}
 
 impl Key<AnyPlugin> {
-    /// Parameter `id` of the plugin, as the target `session.set` writes and a
-    /// modulation route or an automation lane targets: the same one
-    /// [`PluginParam::target`](crate::PluginParam::target) gives, and it converts into the
-    /// [`ParamRef`](crate::ParamRef) a native node's param does, so a route
-    /// names a plugin's parameter and a native one alike.
+    /// Parameter `id` of the plugin, as the target `session.set` writes: the
+    /// same one [`PluginParam::target`](crate::PluginParam::target) gives.
     ///
     /// A plain value, like a native param's: it borrows no session and checks
     /// nothing. An id the plugin does not declare is refused where the target
-    /// is written ([`SetRefusal::Plugin`](crate::SetRefusal::Plugin)) or a route
-    /// is resolved (`Mods`'s [`Problem`](crate::Problem));
+    /// is written ([`SetRefusal::Plugin`](crate::SetRefusal::Plugin));
     /// [`Plugin::params`] resolves one now.
     #[must_use]
     pub fn param(self, id: ParamId) -> crate::PluginParamTarget {
@@ -1673,14 +1689,22 @@ pub struct Plugin<'a> {
     node: NodeKey,
     hosted: &'a HostedPlugin,
     figures: Figures,
+    /// The session's deadlines, for a question asked of a plugin in this process.
+    timer: &'a tutti_platform::Timer,
 }
 
 impl<'a> Plugin<'a> {
-    pub(crate) fn new(node: NodeKey, hosted: &'a HostedPlugin, figures: Figures) -> Self {
+    pub(crate) fn new(
+        node: NodeKey,
+        hosted: &'a HostedPlugin,
+        figures: Figures,
+        timer: &'a tutti_platform::Timer,
+    ) -> Self {
         Self {
             node,
             hosted,
             figures,
+            timer,
         }
     }
 
@@ -1725,10 +1749,15 @@ impl<'a> Plugin<'a> {
     /// - [`refused`](tutti_units::Losses::refused): parameter points for a
     ///   parameter the node has no slot for, writes of a parameter the plugin
     ///   dropped after the session read its declaration (a rescan), and chords
-    ///   and scales past the capacity of a block's sequencer context.
+    ///   and scales past the capacity of a block's sequencer context; host
+    ///   parameter writes the plugin refused; changes of rate and render mode
+    ///   the plugin refused or the bridge gave up on; and, out of process, the
+    ///   commands and parameter flushes the server or its bridge refused.
     ///
     /// The MIDI the plugin sent that the node had no room to put out is in
-    /// [`lost`](tutti_units::Losses::lost) too.
+    /// [`lost`](tutti_units::Losses::lost) too. This is the one reading of
+    /// every per-plugin loss that is an event; the typed breakdowns are
+    /// [`Diagnostics`]'s.
     ///
     /// [`late`](tutti_units::Losses::late) stays zero. Audio the plugin's pipeline did
     /// not answer in time is not an event loss: it is counted in chunks, by
@@ -1788,7 +1817,7 @@ impl<'a> Plugin<'a> {
     }
 
     /// The plugin's buses as the graph's bus handles, to wire with
-    /// `Graph::connect`.
+    /// a connection.
     pub fn buses(&self) -> PluginBuses<'a> {
         PluginBuses::new(self.node, self.hosted)
     }
@@ -1816,7 +1845,7 @@ impl<'a> Plugin<'a> {
     /// it announces a rescan, and the value of each, kept current from what the
     /// plugin reports and the host sets.
     pub fn params(&self) -> PluginParams<'a> {
-        PluginParams::new(self.node, self.hosted)
+        PluginParams::new(self.node, self.hosted, self.timer)
     }
 
     /// The target of what the host tells the plugin about the track it sits on.
@@ -1899,7 +1928,7 @@ impl Default for RenderModeState {
 /// `f32` because a plugin format is `f32` at its FFI.
 impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// Lands what the plugin loops sent since the last phase, in arrival order.
-    fn land_arrivals(&mut self, out: &mut Vec<SessionEvent>) {
+    fn land_arrivals(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         for arrival in self.plugins.inbox.drain() {
             match arrival {
                 Arrival::Reload {
@@ -1918,16 +1947,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 } => {
                     self.land_params(node, &token, values);
                 }
-                Arrival::ParamsLost { node, token } => {
-                    // The read panicked: it is not made again (a plugin that panics at
-                    // every question would be read for ever). The mirror stays unread,
-                    // and the plugin's own rescan starts a read afresh.
-                    if let Some(hosted) = self.graph.plugins.get_mut(&node)
-                        && Arc::ptr_eq(&token, &hosted.mirror_token)
-                    {
-                        out.push(event(node, PluginChange::ParamsUnread));
-                    }
-                }
                 Arrival::Snapshot {
                     node,
                     token,
@@ -1936,13 +1955,49 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 } => {
                     self.land_snapshot(node, &token, asked, state);
                 }
+                Arrival::Landed {
+                    node,
+                    gate,
+                    pending,
+                    mirror,
+                } => self.land_loaded(node, &gate, &pending, mirror),
             }
         }
     }
 
+    /// A state restore or a preset load the plugin took: sends the `pending`
+    /// writes of the restored state, reads the parameters again, and loads
+    /// `mirror` into its editor-only in-process instance on the
+    /// main thread at the next update. A note of a plugin the node no longer
+    /// hosts is dropped.
+    fn land_loaded(
+        &mut self,
+        node: NodeKey,
+        gate: &Gate,
+        pending: &[(ParamId, Normalized)],
+        mirror: Option<Box<crate::PeerState>>,
+    ) {
+        let Some(hosted) = self.graph.plugins.get(&node) else {
+            return;
+        };
+        if !hosted.gate.is(gate) {
+            return;
+        }
+        // The writes the state does not hold, after it: the load made every write
+        // before it stale, so these are the plugin's wanted values.
+        hosted.writes.send_each(&hosted.handle, pending);
+        hosted.refresh_values();
+        if let Some(state) = mirror {
+            let handle = hosted.handle.clone();
+            self.plugins
+                .work
+                .defer(move |main| handle.mirror_state(main, state.bytes()));
+        }
+    }
+
     /// Puts an opened plugin in the graph, unwired, and hosts it: the one
-    /// place a plugin enters the session, through
-    /// [`apply`](Self::apply).
+    /// place a plugin enters the session. A plugin enters through
+    /// `install_plugin`, from a [`PluginDecl`](crate::PluginDecl).
     /// Its meter is the metronome's, an out-of-process plugin keeps how it
     /// was loaded for a reload (`origin`) and the session's recovery, and a
     /// parameter read that finished at the load is its mirror.
@@ -1971,10 +2026,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 let node_controls = plugin.node_controls();
                 node_controls.set_meter(meter);
                 let (bound, rebinder) = (*plugin).bind_with_rebinder(self.graph.tempo.clone());
-                let (node, _) = self
+                let node = self
                     .graph
-                    .place(NodeKey::fresh(), crate::graph::Split::of(bound));
+                    .add_split(NodeKey::fresh(), crate::graph::Split::of(bound));
                 let hosted = HostedPlugin::new(handle, loaded_ref, node_controls);
+                self.graph.adopt(&hosted.node.meter());
                 self.graph.plugins.insert(node.erase(), hosted);
                 self.graph.write_own_bypass(node.erase());
                 (Key::new(node.erase()), rebinder)
@@ -1985,7 +2041,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         {
             hosted.mirror = values;
             hosted.param_read = unread;
-            hosted.gate.declare(&hosted.mirror);
         }
         self.graph.provide_plugin(key.erase());
         (key, rebinder)
@@ -2004,7 +2059,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         self.graph
             .plugins
             .get(&node)
-            .map(|hosted| Plugin::new(node, hosted, self.graph.plugin_figures(node)))
+            .map(|hosted| {
+                Plugin::new(
+                    node,
+                    hosted,
+                    self.graph.plugin_figures(node),
+                    &self.plugins.timer,
+                )
+            })
             .ok_or_else(|| crate::NoSuchNode::new(node))
     }
 
@@ -2032,10 +2094,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
 
     /// Every hosted plugin, in node order.
     pub fn plugins(&self) -> impl Iterator<Item = Plugin<'_>> {
-        self.graph
-            .plugins
-            .iter()
-            .map(|(&node, hosted)| Plugin::new(node, hosted, self.graph.plugin_figures(node)))
+        self.graph.plugins.iter().map(|(&node, hosted)| {
+            Plugin::new(
+                node,
+                hosted,
+                self.graph.plugin_figures(node),
+                &self.plugins.timer,
+            )
+        })
     }
 
     /// Lands a finished snapshot: the plugin's last snapshot becomes it. A
@@ -2103,7 +2169,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 hosted.mirror.land(values);
                 hosted.carried = None;
                 hosted.driven.report_knobs(&hosted.mirror);
-                hosted.gate.declare(&hosted.mirror);
                 self.graph.provide_plugin(node);
                 true
             }
@@ -2119,7 +2184,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
 
     /// Lands a finished reload, at the time of the last `Phase::Plugins`: the
     /// replacement takes the dead plugin's node, with its wiring
-    /// (`Graph::replace_plugin`), its snapshot and failure history. What
+    /// its snapshot and failure history. What
     /// happened is pushed to `out` as the events `Phase::Plugins` would have
     /// reported.
     ///
@@ -2138,7 +2203,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         token: &Arc<()>,
         snapshot_age: Option<Duration>,
         loaded: PluginLoaded,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let now = self.plugins.now;
         let mut gave_up = Vec::new();
@@ -2227,7 +2292,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         ready: Ready,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let Ready {
             client,
@@ -2367,7 +2432,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             hosted.mirror = values;
             hosted.param_read = unread;
             hosted.mirror_token = Arc::new(());
-            hosted.gate.declare(&hosted.mirror);
             hosted.provide_values(node, &table);
         }
         let restore = match (restore, withheld) {
@@ -2398,7 +2462,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         cause: RecoveryFailure,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         let Some(hosted) = self.graph.plugins.get_mut(&node) else {
@@ -2424,7 +2488,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         action: RecoveryAction,
         reason: ReloadCause,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         match action {
@@ -2447,7 +2511,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// key, silent in the plugin's place, and its handle reads lost
     /// ([`PluginCause`]) until a swap ([`Session::swap_plugin`]) brings a plugin to
     /// it; any other plugin's node goes.
-    fn end_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent>) {
+    fn end_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
         if self
             .graph
             .plugins
@@ -2465,7 +2529,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// next phase. A graph that refuses is not asked again: the refusal is
     /// reported once ([`PluginChange::NodeNotSilenced`]) and the node is not
     /// [`Silenced`](Silence::Silenced).
-    fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent>) {
+    fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
         let silence = match self.graph.silence_plugin(node) {
             Ok(true) => Silence::Silenced,
             Ok(false) => return,
@@ -2480,7 +2544,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
     }
 
-    fn finish_gave_up(&mut self, gave_up: Vec<(NodeKey, GiveUp)>, out: &mut Vec<SessionEvent>) {
+    fn finish_gave_up(
+        &mut self,
+        gave_up: Vec<(NodeKey, GiveUp)>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         for (node, why) in gave_up {
             // The last state worth offering a user: what was withheld, else
             // the last snapshot. The record goes with the node.
@@ -2510,7 +2578,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         &mut self,
         node: NodeKey,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         let rate = self.graph.prepared().sample_rate();
@@ -2595,7 +2663,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         token: &Arc<()>,
         cause: RecoveryFailure,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let now = self.plugins.now;
         let Some(hosted) = self.graph.plugins.get(&node) else {
@@ -2617,7 +2685,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 
     /// `Phase::Plugins`. See the module docs.
-    pub(crate) fn plugins_phase(&mut self, cx: crate::PhaseCx, out: &mut Vec<SessionEvent>) {
+    pub(crate) fn plugins_phase(
+        &mut self,
+        cx: crate::PhaseCx,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         self.graph.graveyard.warn_if_piling();
         self.graph.reconcile_own_bypass();
         let now = cx.now;
@@ -2687,7 +2759,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             }
             if let Some(main) = cx.main {
                 hosted.track.deliver(&hosted.handle, main);
-                hosted.midi_map.deliver(&hosted.handle, main);
             }
             // The writes the plugin could not answer for are sent again, and the
             // ones it refused by name are told.
@@ -2696,19 +2767,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     .writes
                     .resend(&hosted.handle)
                     .into_iter()
-                    .map(|refusal| {
-                        event(
-                            node,
-                            match refusal {
-                                crate::value::WriteRefusal::Undeclared(id) => {
-                                    PluginChange::ParamUndeclared { id }
-                                }
-                                crate::value::WriteRefusal::ReadOnly(id) => {
-                                    PluginChange::ParamReadOnly { id }
-                                }
-                            },
-                        )
-                    }),
+                    .map(|id| event(node, PluginChange::ParamUndeclared { id })),
             );
             match hosted.liveness.observe(cause.is_none(), now) {
                 LivenessVerdict::Healthy => hosted.status = PluginLiveness::Healthy,
@@ -2816,7 +2875,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted.handle.clone(),
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
-                    hosted.panicked_round_trips.writer(),
+                    Race::of(hosted, &self.plugins.timer, now, hosted.timeouts().state),
                 )
             });
 
@@ -2824,26 +2883,13 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 let token = Arc::clone(&hosted.mirror_token);
                 let post = self.plugins.inbox.post();
                 let timeouts = hosted.timeouts();
-                let panics = hosted.panicked_round_trips.writer();
                 // The read is awaited on the executor: the plugin's replies wake it, and
                 // no thread waits for them (each query is bounded by its own deadline).
                 let started = self
                     .plugins
                     .spawn_future(Loop::ParamRead, &timeouts, async move {
-                        let mut reading = Box::pin(read.into_future());
-                        let values = std::future::poll_fn(|cx| {
-                            match contained("parameter read", node, &panics, || {
-                                reading.as_mut().poll(cx)
-                            }) {
-                                Some(polled) => polled.map(Some),
-                                None => Poll::Ready(None),
-                            }
-                        })
-                        .await;
-                        match values {
-                            Some(values) => post.params(node, token, values),
-                            None => post.params_lost(node, token),
-                        }
+                        let values = read.into_future().await;
+                        post.params(node, token, values);
                     });
                 if !started {
                     // The read went with the refused task: ask the plugin for a fresh one.
@@ -2873,18 +2919,33 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     },
                 ));
             }
-            if let Some((handle, token, timeouts, panics)) = snapshot {
+            if let Some((handle, token, timeouts, race)) = snapshot {
                 let asked = now;
                 let post = self.plugins.inbox.post();
-                // blocks: the state save is an IPC round trip, bounded by `state_wait`.
-                // A refused task drops its token, which frees the plugin for the next ask.
-                let _ = self.plugins.spawn(Loop::Snapshot, &timeouts, move || {
-                    if let Some(state) = contained("state snapshot", node, &panics, move || {
-                        handle.save_state(StateUse::Project)
-                    }) {
+                // The save is awaited on the executor: the plugin's answer wakes it, and no
+                // thread waits for it. A refused task drops its token, which frees the
+                // plugin for the next ask.
+                let _ = self
+                    .plugins
+                    .spawn_future(Loop::Snapshot, &timeouts, async move {
+                        let asking = handle.save_state(StateUse::Project);
+                        // Bounded as every call is: a plugin that never answers ends the
+                        // snapshot at its deadline, freeing the token.
+                        let state =
+                            Awaiting::new(asking, race)
+                                .await
+                                .map_err(|error| match error {
+                                    crate::PeerError::Refused(error) => error,
+                                    crate::PeerError::TimedOut => StateError::Stalled {
+                                        after: timeouts.state,
+                                    },
+                                    crate::PeerError::Unsupported => StateError::NoStateRoute,
+                                    // The plugin's hosting ended or its node went: the snapshot
+                                    // lands nowhere.
+                                    _ => StateError::PluginCrashed,
+                                });
                         post.snapshot(node, token, asked, state);
-                    }
-                });
+                    });
             }
         }
         for node in unsilenced {
@@ -2935,8 +2996,10 @@ mod tests {
 
     use super::*;
     use crate::RecoveryPolicy;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tutti_fixtures::HANG_GUARD;
+    use tutti_graph::contract::Direct;
     use tutti_platform::Executor;
+    use tutti_plugin_types::fake::{Call as FakeCall, FakeLoaded, FakePlugin};
     use tutti_plugin_types::{ParameterInfo, Timeouts};
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -3032,53 +3095,31 @@ mod tests {
         assert_eq!(hosted.timeouts(), timeouts);
     }
 
-    /// **A task still queued when a close begins never runs.** The pool is full, so the
-    /// snapshot waits in its queue; a piece of main-thread work frees a pool thread during
-    /// the close, after it was marked begun, and the freed thread takes the snapshot: it
-    /// ends at its first step, unrun (no save was asked), and the plugin's close reaches
-    /// the main thread with nothing stranded.
+    /// **A snapshot started once a close has begun never runs**: its first poll
+    /// finds the close begun, so it ends unrun (no save was asked) and leaves no
+    /// task in flight, and the plugin's close reaches the main thread with
+    /// nothing stranded.
     #[test]
-    fn a_task_queued_when_a_close_begins_never_runs() {
-        let mut rig = in_process_rig(Some(vec![1]));
-        let executor = rig.executor.upgrade().expect("the session's executor");
-        let held: Vec<_> = (0..32)
-            .map(|_| {
-                let (release, hold) = std::sync::mpsc::channel::<()>();
-                let task = executor
-                    .unblock(move || {
-                        let _ = hold.recv_timeout(HANG_GUARD);
-                    })
-                    .expect("a pool thread starts");
-                (release, task)
-            })
-            .collect();
-        drop(executor);
+    fn a_snapshot_started_after_a_close_began_never_runs() {
+        let mut rig = rig(Some(vec![1]));
+        rig.let_go();
+        rig.session.plugins.tasks.close();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
-        assert_eq!(rig.session.plugin_tasks(), 1, "the snapshot is queued");
-
-        // The close runs this on the main thread, once it has begun: it frees a thread and
-        // waits for the queued snapshot to end, which only its first step can do quickly.
-        let tasks = rig.session.plugins.tasks.clone();
-        let (first, _) = &held[0];
-        let first = first.clone();
-        rig.session.plugins.work.defer(move |_| {
-            let _ = first.send(());
-            let guard = tutti_platform::Instant::now() + HANG_GUARD;
-            while tasks.in_flight() > 0 && tutti_platform::Instant::now() < guard {
-                std::thread::yield_now();
-            }
-        });
-        let closed = Arc::clone(&rig.closed);
-        let saves = Arc::clone(&rig.saves);
+        fake_hosting::await_tasks(&rig.session);
         let stranded = tutti_plugin_types::MainWork::stranded();
         rig.session.close(tutti_fixtures::main_thread());
-        for (release, task) in held {
-            let _ = release.send(());
-            task.detach();
-        }
-        assert_eq!(saves.load(Ordering::SeqCst), 0, "the snapshot never ran");
-        assert!(closed.load(Ordering::SeqCst), "the plugin's close ran");
+        let saves = rig
+            .plugin
+            .calls()
+            .iter()
+            .filter(|call| **call == FakeCall::SaveState)
+            .count();
+        assert_eq!(saves, 0, "the snapshot never ran");
+        assert!(
+            !rig.plugin.dropped_on().is_empty(),
+            "the plugin's close ran"
+        );
         assert_eq!(tutti_plugin_types::MainWork::stranded(), stranded);
     }
 
@@ -3109,15 +3150,18 @@ mod tests {
     /// and drops its clone, and the record's drop is the last, handing the close over.
     #[test]
     fn a_close_waits_for_an_in_process_snapshot_so_nothing_is_stranded() {
-        let mut rig = in_process_rig(Some(vec![1]));
+        let mut rig = rig(Some(vec![1]));
+        rig.let_go();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         assert_eq!(rig.session.plugin_tasks(), 1, "the snapshot is in flight");
         let weak = rig.executor.clone();
-        let closed = Arc::clone(&rig.closed);
         let stranded = tutti_plugin_types::MainWork::stranded();
         rig.session.close(tutti_fixtures::main_thread());
-        assert!(closed.load(Ordering::SeqCst), "the plugin's close ran");
+        assert!(
+            !rig.plugin.dropped_on().is_empty(),
+            "the plugin's close ran"
+        );
         assert_eq!(
             tutti_plugin_types::MainWork::stranded(),
             stranded,
@@ -3188,13 +3232,12 @@ mod tests {
     fn a_refused_parameter_read_is_asked_again() {
         let param = ParamId::new(3);
         let mut rig = rig(None);
-        let (incoming, _) = fake_handle(None, vec![(param, 0.75)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        let (incoming, _) = fake_handle(&rig.work(), None, vec![(param, 0.75)]);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         let live = rig.session.plugins.executor.clone();
         rig.session.plugins.executor = Executor::new().downgrade();
         let _ = rig.events_at(0);
@@ -3213,145 +3256,49 @@ mod tests {
         );
     }
 
-    /// **A parameter read whose plugin dropped its answer is asked for again.** The
-    /// plugin's round trip panics when the test's end of its hold goes, which drops the
-    /// answer's sender: the read resolves, as an unavailable list, to the read itself, and
-    /// the landing makes the record read afresh (a new token), where the read would
-    /// otherwise be lost for good.
-    #[test]
-    fn a_parameter_read_whose_answer_was_dropped_is_asked_again() {
-        let mut rig = rig(None);
-        let (incoming, release) = held_handle(vec![(ParamId::new(3), 0.5)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
-        let _ = rig.events_at(0);
-        drop(release);
-        rig.settle();
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "the read was consumed by the task"
-        );
-        let _ = rig.land();
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_some(),
-            "the lost read is made again"
-        );
-    }
-
-    /// **A parameter read whose poll panicked is given up, and reported.** The backend fails
-    /// inside the call that queues its question, which runs in the read's poll on the
-    /// executor: the panic is contained and the task sends that the read was lost. The
-    /// session reports [`PluginChange::ParamsUnread`] once and makes no second read, so a
-    /// plugin that panics at every question is not read for ever; the mirror stays unread.
-    #[test]
-    fn a_parameter_read_whose_poll_panicked_is_given_up_and_reported() {
-        let mut rig = rig(None);
-        let incoming = PluginHandle::from_backend(
-            Arc::new(Fake {
-                state: None,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params: vec![(ParamId::new(3), 0.5)],
-                unlisted: Arc::default(),
-                hold: None,
-                panics: true,
-                main: None,
-            }),
-            None,
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
-        let _ = rig.events_at(0);
-        rig.settle();
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "the read was consumed by the task"
-        );
-        let is_unread = |e: &SessionEvent| {
-            matches!(
-                e,
-                SessionEvent::Plugin(PluginEvent {
-                    change: PluginChange::ParamsUnread,
-                    ..
-                })
-            )
-        };
-        let landed = rig.land();
-        assert!(
-            landed.iter().any(is_unread),
-            "the give-up is reported: {landed:?}"
-        );
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "and no second read is made"
-        );
-        let later = rig.events_at(20);
-        rig.settle();
-        let later_landed = rig.land();
-        assert!(
-            !later.iter().chain(&later_landed).any(is_unread),
-            "reported once"
-        );
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "still no second read after a later update"
-        );
-    }
-
     /// **With two reads in flight across a crossfade, only the new one lands.** The first
-    /// plugin's read is held, the second crossfade's read is released and lands; the first
-    /// then ends, and lands nowhere.
+    /// plugin's read is held (its main thread has not run), the second crossfade's read
+    /// is let go and lands; the first then ends, and lands nowhere.
     #[test]
     fn with_two_reads_in_flight_only_the_new_one_lands() {
         let param = ParamId::new(3);
+        let main = tutti_fixtures::main_thread();
         let mut rig = rig(None);
-        let (first, release_first) = held_handle(vec![(param, 0.25)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(first, Placement::InProcess);
+        let (first_main, first_work) = tutti_plugin_types::MainWork::new();
+        let (first, _, _first_plugin) = fake_plugin(&first_work, None, &[(param, 0.25)]);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            first,
+            node_controls(),
+            Placement::InProcess,
+        );
         let _ = rig.events_at(0);
-        let (second, release_second) = held_handle(vec![(param, 0.75)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(second, Placement::InProcess);
+        let (second_main, second_work) = tutti_plugin_types::MainWork::new();
+        let (second, _, _second_plugin) = fake_plugin(&second_work, None, &[(param, 0.75)]);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            second,
+            node_controls(),
+            Placement::InProcess,
+        );
         let _ = rig.events_at(10);
         assert_eq!(rig.session.plugin_tasks(), 2, "both reads are in flight");
 
-        // The reads list their parameters first and read each value after: a token each.
-        for _ in 0..2 {
-            let _ = release_second.send(());
-        }
-        // Wait for the second to end by landing until its values are in.
-        let guard = tutti_platform::Instant::now() + HANG_GUARD;
-        while rig.session.graph.plugins[&rig.node].param_value(param) != Some(Some(0.75)) {
-            assert!(
-                tutti_platform::Instant::now() < guard,
-                "the new read never landed"
-            );
+        // The reads list their parameters first and read each value after: the
+        // second plugin's main thread runs until its values are in.
+        tutti_fixtures::wait_until("the new read landed", HANG_GUARD, || {
+            if rig.session.graph.plugins[&rig.node].param_value(param) == Some(Some(0.75)) {
+                return true;
+            }
+            second_main.run(main);
             let _ = rig.land();
-            std::thread::yield_now();
-        }
-        for _ in 0..2 {
-            let _ = release_first.send(());
-        }
-        rig.settle();
+            false
+        });
+        tutti_fixtures::wait_until("the old read ended", HANG_GUARD, || {
+            if rig.session.plugin_tasks() == 0 {
+                return true;
+            }
+            first_main.run(main);
+            false
+        });
         let _ = rig.land();
         assert_eq!(
             rig.session.graph.plugins[&rig.node].param_value(param),
@@ -3360,255 +3307,110 @@ mod tests {
         );
     }
 
+    /// The mirror of `handle`'s parameters, read.
+    fn read_mirror(handle: &PluginHandle) -> tutti_plugin_host::PluginParamValues {
+        let (mut mirror, read) = tutti_plugin_host::PluginParamValues::start(handle);
+        mirror.land(
+            futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
+                .expect("the read lands"),
+        );
+        mirror
+    }
+
     /// The controls of a plugin's node, counting nothing yet.
     fn node_controls() -> NodeControls {
         (*PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K).0).clone()
     }
 
-    /// A backend that answers `state` (or declines), counts its saves, and
-    /// is dead while `dead` is set.
-    struct Fake {
-        state: Option<Vec<u8>>,
-        saves: Arc<AtomicUsize>,
-        dead: Arc<AtomicBool>,
-        /// The parameters it lists, and their values.
-        params: Vec<(ParamId, f32)>,
-        /// While set, its list is unavailable (`parameter_descriptors` is
-        /// `None`), as an in-process plugin's is when its main thread does
-        /// not answer.
-        unlisted: Arc<AtomicBool>,
-        /// While it holds one, a state save or a parameter list waits for a token on it:
-        /// the round trip stays in flight until the test sends one.
-        hold: Option<Arc<Mutex<std::sync::mpsc::Receiver<()>>>>,
-        /// While set, asking for the parameter list panics (a backend that fails inside
-        /// the call that queues the question).
-        panics: bool,
-        /// Models an in-process plugin: a state save waits for the main thread to run two
-        /// pieces of its work, the second handed over by the first, and the plugin's close
-        /// is handed to the collector, setting the flag when the main thread runs it.
-        main: Option<(tutti_plugin_types::MainWorkHandle, Arc<AtomicBool>)>,
-    }
-
-    impl Drop for Fake {
-        fn drop(&mut self) {
-            if let Some((work, closed)) = self.main.take() {
-                work.defer(move |_| closed.store(true, Ordering::SeqCst));
-            }
-        }
-    }
-
-    /// The longest a test waits for an event it started: a guard against a hang, never a
-    /// measure of speed.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
-
-    impl Fake {
-        /// What the plugin lists, with no round trip to wait for.
-        fn listing(&self) -> Option<Vec<ParameterInfo>> {
-            if self.unlisted.load(Ordering::SeqCst) {
-                return None;
-            }
-            Some(
-                self.params
-                    .iter()
-                    .map(|&(id, _)| ParameterInfo::new(id, "p"))
-                    .collect(),
-            )
-        }
-
-        /// Waits for the test to release the round trip, when it holds them.
-        fn held(&self) {
-            if let Some((work, _)) = &self.main {
-                let (done, ran) = std::sync::mpsc::channel();
-                let again = work.clone();
-                work.defer(move |_| {
-                    again.defer(move |_| {
-                        let _ = done.send(());
-                    })
-                });
-                ran.recv_timeout(HANG_GUARD)
-                    .expect("the main thread ran the call");
-            }
-            if let Some(hold) = &self.hold {
-                hold.lock()
-                    .recv_timeout(HANG_GUARD)
-                    .expect("the test released the round trip");
-            }
-        }
-    }
-
-    impl tutti_plugin_types::AnyThread for Fake {
-        fn parameter_value(
-            &self,
-            id: ParamId,
-        ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-            tutti_plugin_types::Answer::ready(self.params.iter().find(|(a, _)| *a == id).map(
-                |&(_, v)| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))),
-            ))
-        }
-        /// A held list is a round trip in flight: a thread of its own waits for the test's
-        /// token and then answers, so no executor thread waits on it. A dropped sender
-        /// (the thread panicked when the test's end of the hold went) cancels the answer.
-        fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-            assert!(!self.panics, "the backend failed while asked for its list");
-            let Some(hold) = self.hold.clone() else {
-                self.held();
-                return tutti_plugin_types::Answer::ready(self.listing());
-            };
-            let listed = self.listing();
-            let (tx, answer) = tutti_plugin_types::Answer::channel();
-            std::thread::spawn(move || {
-                hold.lock()
-                    .recv_timeout(HANG_GUARD)
-                    .expect("the test released the round trip");
-                drop(tx.send(listed));
-            });
-            answer
-        }
-        fn set_parameter_value(
-            &self,
-            _id: ParamId,
-            _value: Normalized,
-        ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-            Ok(())
-        }
-        fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-            None
-        }
-        fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-            None
-        }
-        fn parameter_normalized(
-            &self,
-            _id: ParamId,
-            _plain: f64,
-        ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-            tutti_plugin_types::Answer::ready(None)
-        }
-        fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-            None
-        }
-        fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-            None
-        }
-        fn save_state(
-            &self,
-            _: tutti_plugin_types::StateUse,
-        ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-            self.saves.fetch_add(1, Ordering::SeqCst);
-            self.held();
-            self.state
-                .clone()
-                .map(tutti_plugin_types::PluginState::new)
-                .ok_or(tutti_plugin_types::StateError::NoStateRoute)
-        }
-        fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-            false
-        }
-        fn set_automation_mode(
-            &self,
-            _mode: tutti_plugin_types::AutomationMode,
-        ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-            Err(tutti_plugin_types::AutomationModeError::PluginDead)
-        }
-    }
-
-    impl tutti_plugin_types::Health for Fake {
-        fn is_crashed(&self) -> bool {
-            self.dead.load(Ordering::SeqCst)
-        }
-        fn crash_cause(&self) -> Option<PluginFailure> {
-            self.is_crashed().then_some(PluginFailure::StreamClosed)
-        }
-        fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-            None
-        }
-        fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-            tutti_plugin_types::PipelineCounts::default()
-        }
-        fn refused_edits(&self) -> u64 {
-            0
-        }
-
-        fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
-    }
-
     struct Rig {
-        session: crate::DetachedSession,
+        session: crate::Session,
         node: NodeKey,
-        saves: Arc<AtomicUsize>,
-        dead: Arc<AtomicBool>,
+        /// The fake plugin the node's handle is over, and the node that renders it.
+        plugin: FakePlugin,
+        /// The handle the plugin was loaded as, which the record holds a clone of.
+        handle: Option<PluginHandle>,
+        /// The node that renders the plugin, until a test lets it go (a plugin
+        /// is closed when the last owner of it does).
+        unit: Option<Direct<dyn tutti_graph::Node>>,
         t0: Instant,
         /// The session's executor, which the test does not keep alive.
         executor: tutti_platform::WeakExecutor,
-        /// Releases one held round trip of the plugin, when the rig holds them.
-        release: Option<std::sync::mpsc::Sender<()>>,
-        /// Set when an in-process rig's plugin is closed on the main thread.
-        closed: Arc<AtomicBool>,
+        /// Runs the plugin's own main-thread work, when the rig holds its round
+        /// trips: until it runs, a question of the plugin stays in flight.
+        held: Option<tutti_plugin_types::MainWork>,
     }
 
-    /// A detached session snapshotting every second, hosting a fake that
-    /// answers `state` at a dc node.
+    /// An offline session snapshotting every second, hosting a fake plugin that
+    /// saves `state` (or declines to) at a dc node, whose calls the session's
+    /// main-thread work answers.
     fn rig(state: Option<Vec<u8>>) -> Rig {
-        build_rig(state, Mode::Plain)
+        build_rig(state, false)
     }
 
-    /// [`rig`], whose plugin's state saves wait for [`Rig::release`].
+    /// [`rig`], whose plugin answers on a main thread of its own: its round
+    /// trips stay in flight until [`Rig::release`] runs it.
     fn held_rig(state: Option<Vec<u8>>) -> Rig {
-        build_rig(state, Mode::Held)
+        build_rig(state, true)
     }
 
-    /// [`rig`], whose plugin models an in-process one (see `Fake::main`).
-    fn in_process_rig(state: Option<Vec<u8>>) -> Rig {
-        build_rig(state, Mode::InProcess)
+    /// A fake plugin saving `state` (declining when `None`), listing `params`,
+    /// loaded in process over `work`: the handle and the node that renders it.
+    fn fake_plugin(
+        work: &tutti_plugin_types::MainWorkHandle,
+        state: Option<Vec<u8>>,
+        params: &[(ParamId, f32)],
+    ) -> (PluginHandle, Direct<dyn tutti_graph::Node>, FakePlugin) {
+        let (plugin, loaded) = FakePlugin::new();
+        match state {
+            Some(bytes) => plugin.with_state(bytes),
+            None => plugin.refuse_saves(tutti_plugin_types::StateError::NoStateRoute),
+        }
+        plugin.declare_infos(
+            params
+                .iter()
+                .map(|&(id, _)| ParameterInfo::new(id, "p").with_normalized_default(0.0))
+                .collect(),
+        );
+        for &(id, value) in params {
+            plugin.set_value(id, Normalized::clamped(f64::from(value)));
+        }
+        let (client, handle) = tutti_plugin_host::load_client::<FakeLoaded, f32>(
+            tutti_fixtures::main_thread(),
+            work,
+            tutti_plugin_types::InProcess::origin(&loaded),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
+        let node: Box<dyn tutti_graph::Node> = Box::new(client.bind(tutti_fixtures::tempo()));
+        (handle, Direct::boxed(node, SampleRate::SR_48K, 64), plugin)
     }
 
-    #[derive(PartialEq)]
-    enum Mode {
-        Plain,
-        Held,
-        InProcess,
-    }
-
-    fn build_rig(state: Option<Vec<u8>>, mode: Mode) -> Rig {
+    fn build_rig(state: Option<Vec<u8>>, held: bool) -> Rig {
         let mut session = Session::builder()
             .snapshot_interval(Duration::from_secs(1))
-            .build_detached(SampleRate::SR_48K)
+            .sample_rate(SampleRate::SR_48K)
+            .block_dates(crate::BlockDates::Frames)
+            .build()
             .unwrap();
         let weak = session.plugins.executor.clone();
-        let saves = Arc::new(AtomicUsize::new(0));
-        let dead = Arc::new(AtomicBool::new(false));
-        let (release, hold) = if mode == Mode::Held {
-            let (tx, rx) = std::sync::mpsc::channel();
-            (Some(tx), Some(Arc::new(Mutex::new(rx))))
+        let (own, work) = if held {
+            let (collector, work) = tutti_plugin_types::MainWork::new();
+            (Some(collector), work)
         } else {
-            (None, None)
+            (None, session.plugins.work.clone())
         };
-        let closed = Arc::new(AtomicBool::new(false));
-        let main =
-            (mode == Mode::InProcess).then(|| (session.plugins.work.clone(), Arc::clone(&closed)));
-        let handle = PluginHandle::from_backend(
-            Arc::new(Fake {
-                panics: false,
-                state,
-                saves: Arc::clone(&saves),
-                dead: Arc::clone(&dead),
-                params: Vec::new(),
-                unlisted: Arc::default(),
-                hold,
-                main,
-            }),
-            None,
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
+        let (handle, unit, plugin) = fake_plugin(&work, state, &[]);
+        let node = session
+            .graph
+            .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
+                0.0,
+            )));
+        super::fake_hosting::host(
+            &mut session,
+            node,
+            handle.clone(),
+            PluginRef::file("fake.clap"),
         );
-        let node =
-            session
-                .graph()
-                .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
-                    0.0,
-                )));
-        super::fake_hosting::host(&mut session, node, handle, PluginRef::file("fake.clap"));
         let node = node.erase();
         // The load's parameter read is not what these tests count reads of.
         session
@@ -3620,71 +3422,33 @@ mod tests {
         Rig {
             session,
             node,
-            saves,
-            dead,
+            plugin,
+            handle: Some(handle),
+            unit: Some(unit),
             t0: Instant::now(),
             executor: weak,
-            release,
-            closed,
+            held: own,
         }
     }
 
-    /// A fake plugin's handle listing `params`, answering `state`, and the
-    /// sink its reports go through (firing it is the plugin reporting).
+    /// A fake plugin's handle listing `params`, answering `state`, over `work`.
     fn fake_handle(
+        work: &tutti_plugin_types::MainWorkHandle,
         state: Option<Vec<u8>>,
         params: Vec<(ParamId, f32)>,
-    ) -> (PluginHandle, tutti_plugin_host::ParameterChangeSink) {
-        let sink = tutti_plugin_host::ParameterChangeSink::default();
-        let handle = PluginHandle::from_backend(
-            Arc::new(Fake {
-                panics: false,
-                state,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params,
-                unlisted: Arc::default(),
-                hold: None,
-                main: None,
-            }),
-            None,
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            sink.clone(),
-        );
-        (handle, sink)
-    }
-
-    /// A fake plugin's handle listing `params`, whose parameter list waits for a token on the
-    /// returned sender (dropping the sender makes the waiting round trip panic).
-    fn held_handle(params: Vec<(ParamId, f32)>) -> (PluginHandle, std::sync::mpsc::Sender<()>) {
-        let (release, hold) = std::sync::mpsc::channel();
-        let handle = PluginHandle::from_backend(
-            Arc::new(Fake {
-                panics: false,
-                state: None,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params,
-                unlisted: Arc::default(),
-                hold: Some(Arc::new(Mutex::new(hold))),
-                main: None,
-            }),
-            None,
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
-        (handle, release)
+    ) -> (PluginHandle, FakePlugin) {
+        let (handle, _unit, plugin) = fake_plugin(work, state, &params);
+        (handle, plugin)
     }
 
     impl Rig {
         /// `Phase::Plugins` at `t0 + ms`: every event it reported. What the loops'
         /// tasks sent lands first; what is due starts a task.
-        fn events_at(&mut self, ms: u64) -> Vec<SessionEvent> {
+        fn events_at(&mut self, ms: u64) -> Vec<SessionEvent<NodeKey>> {
             let mut out = Vec::new();
             let cx = crate::PhaseCx::at(self.t0 + Duration::from_millis(ms));
-            self.session.run_phase(crate::Phase::Plugins, cx, &mut out);
+            self.session
+                .run_phase_raw(crate::Phase::Plugins, cx, &mut out);
             out
         }
 
@@ -3696,20 +3460,55 @@ mod tests {
 
         /// Lands what the tasks sent, without deciding anything is due: the events it
         /// reported.
-        fn land(&mut self) -> Vec<SessionEvent> {
+        fn land(&mut self) -> Vec<SessionEvent<NodeKey>> {
             let mut out = Vec::new();
             self.session.plugins.now = self.t0;
             self.session.land_arrivals(&mut out);
             out
         }
 
-        /// Lets one held round trip of the plugin return.
+        /// Lets the held round trips of the plugin return: its main thread runs.
         fn release(&self) {
-            self.release
-                .as_ref()
-                .expect("a held rig")
-                .send(())
-                .expect("the plugin holds the other end");
+            let main = self.held.as_ref().expect("a held rig");
+            let mut ran = 0;
+            // The task asks from its own thread: the first pass that finds its
+            // question runs it, and the work that piece of work defers.
+            tutti_fixtures::wait_until("the plugin to be asked", HANG_GUARD, || {
+                let passed = main.run(tutti_fixtures::main_thread());
+                ran += passed;
+                (ran > 0 && passed == 0) || self.session.plugin_tasks() == 0
+            });
+        }
+
+        /// The work handle the plugin's questions are answered through: the
+        /// session's, until a held rig's own.
+        fn work(&self) -> tutti_plugin_types::MainWorkHandle {
+            self.session.plugins.work.clone()
+        }
+
+        /// How many saves the plugin was asked for.
+        fn saves(&self) -> usize {
+            self.plugin
+                .calls()
+                .iter()
+                .filter(|call| **call == FakeCall::SaveState)
+                .count()
+        }
+
+        /// The test lets go of the plugin and its node: the record holds the
+        /// plugin, so its close is the session's.
+        fn let_go(&mut self) {
+            drop(self.unit.take());
+            drop(self.handle.take());
+        }
+
+        /// The plugin is lost, as a panic in a call into it makes it.
+        fn kill(&mut self) {
+            super::fake_hosting::lose(
+                self.handle.as_ref().expect("the handle is held"),
+                &self.plugin,
+                self.unit.as_mut().expect("the node is held"),
+            );
         }
 
         /// The tokens on the node's snapshot: the record's, and one per ask in flight.
@@ -3815,7 +3614,7 @@ mod tests {
         rig.release();
         rig.settle();
         let _ = rig.events_at(5_500);
-        assert_eq!(rig.saves.load(Ordering::SeqCst), 2, "one task is one save");
+        assert_eq!(rig.saves(), 2, "one task is one save");
         assert_eq!(rig.snapshot_holders(), 1, "landed, inside the interval");
         let _ = rig.events_at(6_000);
         assert_eq!(rig.snapshot_holders(), 2, "asked again at the interval");
@@ -3837,11 +3636,7 @@ mod tests {
         let _ = rig.events_at(1_000);
         rig.settle();
         assert!(rig.land().is_empty());
-        assert_eq!(
-            rig.saves.load(Ordering::SeqCst),
-            1,
-            "the plugin was asked and declined"
-        );
+        assert_eq!(rig.saves(), 1, "the plugin was asked and declined");
         assert_eq!(
             rig.session
                 .plugin_view(rig.node)
@@ -3856,8 +3651,9 @@ mod tests {
 
     /// **The update frees a hosted plugin's project-meter cell cleared while a
     /// block held it**: once cleared the node's meter slot follows no project
-    /// meter, so only the session's sweep of its plugins' meters reaches what the
-    /// clear retired, on the next update with nothing published again.
+    /// meter, so only the session's collector, which adopted the slot where the
+    /// plugin was hosted, frees what the clear retired, on the next update with
+    /// nothing published again.
     #[test]
     fn an_update_frees_a_plugin_meter_cleared_while_a_block_held_it() {
         let mut rig = rig(None);
@@ -3866,6 +3662,7 @@ mod tests {
         let project = rig.session.transport.settings().project_meter().clone();
         controls.set_meter(project);
         let meter = controls.meter();
+        rig.session.graph.adopt(&meter);
         rig.session
             .graph
             .plugins
@@ -3874,7 +3671,7 @@ mod tests {
             .node = (*controls).clone();
         assert!(meter.has_meter(), "the project's meter is followed");
 
-        let mut block = meter.probe_reader();
+        let mut block = meter.reader();
         {
             let _held = block.lend();
             meter.clear_meter();
@@ -3907,7 +3704,7 @@ mod tests {
         );
         let _ = rig.events_at(0);
         assert_eq!(
-            rig.session.graph_ref().node_latency(rig.node).unwrap(),
+            rig.session.graph.node_latency(rig.node).unwrap(),
             tutti_graph::MAX_NODE_LATENCY.to_samples_ceil(SampleRate::SR_48K)
         );
     }
@@ -3918,10 +3715,10 @@ mod tests {
     fn a_failing_plugin_is_not_snapshotted() {
         let mut rig = rig(Some(vec![1]));
         let _ = rig.events_at(0);
-        rig.dead.store(true, Ordering::SeqCst);
+        rig.kill();
         let _ = rig.events_at(1_000);
         assert_eq!(rig.snapshot_holders(), 1, "failing: no snapshot task");
-        assert_eq!(rig.saves.load(Ordering::SeqCst), 0, "failing: no save");
+        assert_eq!(rig.saves(), 0, "failing: no save");
         assert!(matches!(
             rig.session.plugin_view(rig.node).unwrap().health(),
             PluginHealth::Died { .. }
@@ -3929,7 +3726,7 @@ mod tests {
     }
 
     /// **A hosted plugin replaced by a native node is no longer hosted**
-    /// (`Graph::replace`): its record goes, so a later death of the outgoing
+    /// (a swap): its record goes, so a later death of the outgoing
     /// plugin removes nothing (the node is the native one's now) and reports
     /// nothing, and the record's handle no longer keeps the outgoing plugin
     /// alive.
@@ -3940,8 +3737,13 @@ mod tests {
         let cut = tutti_graph::Fade::new(tutti_units::Samples::new(0));
         assert!(
             rig.session
-                .graph()
-                .replace(rig.node, crate::Replacement::new(replacement).fade(cut))
+                .graph
+                .replace_split(
+                    rig.node,
+                    crate::graph::Split::of(replacement),
+                    Some(cut),
+                    &crate::value::Redeclared::default(),
+                )
                 .is_ok()
         );
         assert!(
@@ -3949,7 +3751,7 @@ mod tests {
             "the record went"
         );
         // The outgoing plugin dies, past the debounce's count and window.
-        rig.dead.store(true, Ordering::SeqCst);
+        rig.kill();
         for ms in [0, 100, 200, 300, 400] {
             let died = rig.events_at(ms).into_iter().any(|e| {
                 matches!(
@@ -3963,7 +3765,7 @@ mod tests {
             assert!(!died, "a native node is reported dead");
         }
         assert!(
-            rig.session.graph_ref().contains(rig.node),
+            rig.session.graph.contains(rig.node),
             "the native replacement stays in the graph"
         );
     }
@@ -3976,31 +3778,19 @@ mod tests {
     /// not open is not closed.
     #[test]
     fn a_swap_ends_and_closes_the_outgoing_editor() {
-        use tutti_plugin_types::fake::{Call, FakePlugin};
+        use tutti_plugin_types::fake::Call;
         let main = tutti_fixtures::main_thread();
+        let work = tutti_fixtures::pumped_work();
         for open in [true, false] {
             let (fake, control) = FakePlugin::new();
             fake.with_editor(true);
-            let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
-            let outgoing = PluginHandle::from_backend(
-                Arc::new(Fake {
-                    panics: false,
-                    state: None,
-                    saves: Arc::default(),
-                    dead: Arc::default(),
-                    params: Vec::new(),
-                    unlisted: Arc::default(),
-                    hold: None,
-                    main: None,
-                }),
-                Some(control),
-                tutti_plugin_types::PluginDescriptor::new(
-                    "",
-                    tutti_plugin_types::PluginClass::Unknown,
-                ),
-                Default::default(),
-                Default::default(),
-            );
+            let (_client, outgoing) = tutti_plugin_host::load_client::<FakeLoaded, f32>(
+                main,
+                &work,
+                tutti_plugin_types::InProcess::origin(&control),
+                SampleRate::SR_48K,
+            )
+            .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
             let mut record =
                 HostedPlugin::new(outgoing, PluginRef::file("fake.clap"), node_controls());
             let mut yard = Graveyard::default();
@@ -4014,9 +3804,9 @@ mod tests {
                     )
                     .expect("the fake opens its editor");
             }
-            let (incoming, _) = fake_handle(None, Vec::new());
+            let (incoming, _) = fake_handle(&work, None, Vec::new());
             record
-                .adopt(incoming, Placement::InProcess)
+                .adopt(incoming, node_controls(), Placement::InProcess)
                 .retire()
                 .settle(node, &mut yard);
             assert!(
@@ -4025,7 +3815,9 @@ mod tests {
             );
             assert!(!editor.is_open(), "the editor reads closed after the swap");
             assert!(matches!(
-                editor.resize(dpi::PhysicalSize::new(1, 1).into()),
+                editor.resize(tutti_plugin_types::EditorSize::of(
+                    dpi::PhysicalSize::new(1, 1).into()
+                )),
                 Err(crate::EditorCallError::Ended)
             ));
             assert!(
@@ -4051,6 +3843,7 @@ mod tests {
     #[test]
     fn a_crossfade_to_another_plugin_drops_the_old_snapshot() {
         let mut rig = held_rig(Some(vec![1, 2, 3]));
+        let work = tutti_fixtures::pumped_work();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         rig.release();
@@ -4063,13 +3856,12 @@ mod tests {
             "the outgoing plugin's task is in flight"
         );
 
-        let (incoming, _) = fake_handle(Some(vec![9]), Vec::new());
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        let (incoming, _) = fake_handle(&work, Some(vec![9]), Vec::new());
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         // The incoming plugin's parameter read is not what this counts.
         rig.session
             .graph
@@ -4152,22 +3944,18 @@ mod tests {
     fn a_crossfade_to_another_plugin_rebuilds_the_mirror() {
         let param = ParamId::new(3);
         let mut rig = rig(None);
-        let (outgoing, _) = fake_handle(None, vec![(param, 0.25)]);
-        let (mut mirror, read) = tutti_plugin_host::PluginParamValues::start(&outgoing);
-        mirror.land(
-            futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                .expect("the read lands"),
-        );
+        let work = tutti_fixtures::pumped_work();
+        let (outgoing, _) = fake_handle(&work, None, vec![(param, 0.25)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.mirror = mirror;
+        hosted.mirror = read_mirror(&outgoing);
         assert_eq!(
             hosted.param_value(ParamId::new(3)),
             Some(Some(0.25)),
             "precondition"
         );
 
-        let (incoming, _) = fake_handle(None, vec![(param, 0.75)]);
-        hosted.adopt(incoming, Placement::InProcess);
+        let (incoming, _) = fake_handle(&work, None, vec![(param, 0.75)]);
+        hosted.adopt(incoming, node_controls(), Placement::InProcess);
         assert_eq!(
             hosted.param_value(ParamId::new(3)),
             None,
@@ -4195,13 +3983,13 @@ mod tests {
         );
 
         // A read asked for, then a second crossfade: the first lands nowhere.
-        let (second, _) = fake_handle(None, vec![(param, 0.5)]);
+        let (second, _) = fake_handle(&work, None, vec![(param, 0.5)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.adopt(second, Placement::InProcess);
+        hosted.adopt(second, node_controls(), Placement::InProcess);
         let _ = rig.events_at(20);
-        let (third, _) = fake_handle(None, vec![(param, 0.125)]);
+        let (third, _) = fake_handle(&work, None, vec![(param, 0.125)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.adopt(third, Placement::InProcess);
+        hosted.adopt(third, node_controls(), Placement::InProcess);
         rig.settle();
         let _ = rig.land();
         assert_eq!(
@@ -4220,47 +4008,28 @@ mod tests {
     }
 
     /// **A read whose parameter list is unavailable does not make the mirror
-    /// ready, and is started again.** Its end lands as not landed (the
-    /// mirror stays not ready), the next phase starts the read for the
-    /// same plugin once more, and once the list answers the re-run read lands
-    /// the values.
+    /// ready, and is started again.** The served plugin answers no request for
+    /// its list: the read's end lands as not landed (the mirror stays not
+    /// ready), the next phase starts the read for the same plugin once more, and
+    /// once the list answers the re-run read lands the values.
     #[test]
     fn a_read_whose_parameter_list_is_unavailable_is_submitted_again() {
-        let param = ParamId::new(3);
+        let param = ParamId::new(tutti_plugin::testing::PARAMS[0]);
         let mut rig = rig(None);
-        let (outgoing, _) = fake_handle(None, vec![(param, 0.25)]);
-        let (mut mirror, read) = tutti_plugin_host::PluginParamValues::start(&outgoing);
-        mirror.land(
-            futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                .expect("the read lands"),
-        );
+        let work = tutti_fixtures::pumped_work();
+        let (outgoing, _) = fake_handle(&work, None, vec![(param, 0.25)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.mirror = mirror;
+        hosted.mirror = read_mirror(&outgoing);
 
-        let unlisted = Arc::new(AtomicBool::new(true));
-        let incoming = PluginHandle::from_backend(
-            Arc::new(Fake {
-                panics: false,
-                state: None,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params: vec![(param, 0.75)],
-                unlisted: Arc::clone(&unlisted),
-                hold: None,
-                main: None,
-            }),
-            None,
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
-        hosted.adopt(incoming, Placement::InProcess);
+        let served = super::fake_hosting::Served::new();
+        served.drop_link();
+        hosted.adopt(served.handle.clone(), node_controls(), Placement::Served);
 
         let _ = rig.events_at(0);
         rig.settle();
         let _ = rig.land();
         assert_eq!(
-            rig.session.graph.plugins[&rig.node].param_value(ParamId::new(3)),
+            rig.session.graph.plugins[&rig.node].param_value(param),
             None,
             "the mirror is not ready"
         );
@@ -4269,13 +4038,14 @@ mod tests {
             "the read is kept to run again"
         );
 
-        unlisted.store(false, Ordering::SeqCst);
+        served.restore_link();
         let _ = rig.events_at(10);
         rig.settle();
         let _ = rig.land();
-        assert_eq!(
-            rig.session.graph.plugins[&rig.node].param_value(ParamId::new(3)),
-            Some(Some(0.75)),
+        assert!(
+            rig.session.graph.plugins[&rig.node]
+                .param_value(param)
+                .is_some_and(|value| value.is_some()),
             "the re-run read filled the mirror"
         );
         let _ = rig.events_at(20);
@@ -4479,13 +4249,12 @@ mod tests {
             ),
             "the record is recovering"
         );
-        let (incoming, _) = fake_handle(None, Vec::new());
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        let (incoming, _) = fake_handle(&rig.work(), None, Vec::new());
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         assert!(matches!(
             rig.session.plugin_view(rig.node).unwrap().health(),
             PluginHealth::Running
@@ -4527,7 +4296,8 @@ mod tests {
     /// neither is left to act on.
     #[test]
     fn a_replacement_in_process_holds_no_way_back() {
-        let (outgoing, _) = fake_handle(None, Vec::new());
+        let work = tutti_fixtures::pumped_work();
+        let (outgoing, _) = fake_handle(&work, None, Vec::new());
         let mut hosted = HostedPlugin::new(outgoing, PluginRef::file("fake.clap"), node_controls());
         hosted.reloadable = Some(Reloadable {
             origin: Origin {
@@ -4536,20 +4306,19 @@ mod tests {
             },
             recovery: Some(Recovery::new(RecoveryPolicy::default())),
         });
-        let (incoming, _) = fake_handle(None, Vec::new());
+        let (incoming, _) = fake_handle(&work, None, Vec::new());
         let _ = hosted.replace_hosted(incoming, node_controls(), PluginRef::file("other.clap"));
         assert!(hosted.reloadable.is_none(), "no way back to act on");
     }
 
     /// **A plugin that replaces another starts its own bypass episode.** The
-    /// outgoing plugin ignored the node's mode (an open episode, counted once);
+    /// outgoing plugin's link dropped the node's mode (an open episode, counted once);
     /// the incoming one's divergence is counted as its own, from zero.
     #[test]
     fn a_replacement_counts_its_own_bypass_episode() {
         use crate::bypass::tests::rig;
-        use std::sync::atomic::Ordering::SeqCst;
-        let (outgoing, plugin_a, mirror_a) = rig(false);
-        plugin_a.accepts.store(false, SeqCst);
+        let (outgoing, plug_a, mirror_a) = rig();
+        plug_a.drop_link(&outgoing);
         let mut hosted = HostedPlugin::new(
             outgoing.clone(),
             PluginRef::file("fake.clap"),
@@ -4564,28 +4333,27 @@ mod tests {
             "the outgoing plugin's episode"
         );
 
-        let (incoming, plugin_b, _) = rig(false);
-        plugin_b.accepts.store(false, SeqCst);
-        let _ = hosted.adopt(incoming.clone(), Placement::InProcess);
+        let (incoming, plug_b, mirror_b) = rig();
+        plug_b.drop_link(&incoming);
+        let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
-            .reconcile(&incoming, &hosted.mirror, tutti_graph::NodeMode::Bypassed);
+            .reconcile(&incoming, &mirror_b, tutti_graph::NodeMode::Bypassed);
         assert_eq!(hosted.bypass.unapplied(), 1, "the incoming plugin's own");
-        assert_eq!(plugin_b.writes.load(SeqCst), 1);
     }
 
-    /// **A plugin that enters refusing its bypass is written once and counted
-    /// once.** The outgoing plugin's refusal is latched; the incoming one, which
-    /// refuses too, starts unlatched: the node's mode is written to it and its
-    /// refusal is its own episode.
+    /// **A plugin that enters refusing its bypass is counted once, and written
+    /// once when it takes the write.** The outgoing plugin's refusal is latched;
+    /// the incoming one, which refuses too, starts unlatched: the node's mode is
+    /// attempted, refused by name before it reaches the plugin, and the refusal
+    /// is its own episode. Once the plugin lists its bypass again the mode is
+    /// written to it once.
     #[test]
-    fn a_replacement_that_refuses_is_written_and_counted_once() {
-        use crate::bypass::tests::rig;
-        use std::sync::atomic::Ordering::SeqCst;
+    fn a_replacement_that_refuses_is_counted_once_and_written_once_it_takes() {
+        use crate::bypass::tests::refusing_rig;
         use tutti_graph::NodeMode;
-        let (outgoing, plugin_a, mirror_a) = rig(false);
-        plugin_a.refuses.store(true, SeqCst);
+        let (outgoing, _plug_a, mirror_a) = refusing_rig();
         let mut hosted = HostedPlugin::new(
             outgoing.clone(),
             PluginRef::file("fake.clap"),
@@ -4596,19 +4364,34 @@ mod tests {
             .assert_mode(&outgoing, &mirror_a, NodeMode::Bypassed);
         assert_eq!(hosted.bypass.unapplied(), 1, "the outgoing plugin's");
 
-        let (incoming, plugin_b, _) = rig(false);
-        plugin_b.refuses.store(true, SeqCst);
-        let _ = hosted.adopt(incoming.clone(), Placement::InProcess);
+        let (incoming, plug_b, mirror_b) = refusing_rig();
+        let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
-            .assert_mode(&incoming, &hosted.mirror, NodeMode::Bypassed);
+            .assert_mode(&incoming, &mirror_b, NodeMode::Bypassed);
         for _ in 0..40 {
             hosted
                 .bypass
-                .reconcile(&incoming, &hosted.mirror, NodeMode::Bypassed);
+                .reconcile(&incoming, &mirror_b, NodeMode::Bypassed);
         }
-        assert_eq!(plugin_b.attempts.load(SeqCst), 1, "written once");
         assert_eq!(hosted.bypass.unapplied(), 1, "counted once");
+        assert_eq!(plug_b.received(), 0, "refused before the plugin");
+
+        plug_b.accept(&incoming);
+        hosted
+            .bypass
+            .assert_mode(&incoming, &mirror_b, NodeMode::Bypassed);
+        for _ in 0..40 {
+            hosted
+                .bypass
+                .reconcile(&incoming, &mirror_b, NodeMode::Bypassed);
+        }
+        tutti_fixtures::wait_until(
+            "the plugin is sent the write it takes, once",
+            tutti_fixtures::HANG_GUARD,
+            || plug_b.received() == 1,
+        );
+        assert_eq!(hosted.bypass.unapplied(), 1, "still the one episode");
     }
 }

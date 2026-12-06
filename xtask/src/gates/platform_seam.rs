@@ -57,7 +57,7 @@ pub(super) const ALLOW: &[(&str, usize, &str)] = &[
     ("crates/tutti-au-host/src/unit_code.rs", 1, PLUGINS),
     (
         "crates/tutti-au-host/tests/au_gui_lifecycle_main.rs",
-        4,
+        3,
         PLUGINS,
     ),
     (
@@ -179,6 +179,7 @@ pub(super) fn owner(krate: &str) -> Option<&'static str> {
         "tutti-units",
         "tutti-music",
         "tutti-rt",
+        "tutti-derive",
         "tutti-graph",
         "tutti-engine",
         "tutti-session",

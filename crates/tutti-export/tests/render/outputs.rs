@@ -23,9 +23,10 @@ use tutti_codec::IntPcm;
 use tutti_codec::ToFile;
 use tutti_codec::{FlacLevel, Format, IntDepth, Pcm};
 use tutti_export::{
-    BufferTarget, Control, DoneError, FileTarget, Gain, Job, Normalize, Output, Outputs, Placement,
+    BufferTarget, Control, DoneError, FileTarget, Gain, Job, Normalize, Output, Outputs,
     RenderError, RenderGraph, Setup, TailPolicy, TargetError, Written, render,
 };
+use tutti_fixtures::WavePlanes;
 use tutti_graph::{
     Cx, Editor, Executor, ForkByClone, GraphBuilder, Io, Node, NodeKey, OutputPort, PortSource,
     Prepare, Shape, Status, TapId, TapOptions, TapReader,
@@ -77,12 +78,13 @@ impl Rig {
     /// A tap on both channels of `node`, on the outputs' time, committed.
     fn tap(&mut self, id: u64, node: NodeKey) -> TapReader {
         let sources = (0..2)
-            .map(|port| PortSource::Node(OutputPort::new(node, port)))
+            .map(|port| Some(PortSource::Node(OutputPort::new(node, port))))
             .collect();
         let reader = self
             .editor
             .open_tap(TapId::of(id), sources, TapOptions::new(Samples::new(2048)))
-            .expect("the node exists");
+            .expect("the node exists")
+            .into_reader();
         self.editor.commit().expect("commits");
         self.executor.apply_pending();
         self.editor.collect();
@@ -98,8 +100,8 @@ fn finish(g: GraphBuilder) -> RenderGraph {
     rig(g).assemble()
 }
 
-fn stereo_placement() -> Placement {
-    Placement::new(tutti_buffers::Bed::Stereo.topology())
+fn stereo_placement() -> ChannelSet {
+    ChannelSet::from(tutti_buffers::Bed::Stereo.topology())
 }
 
 fn job(frames: usize) -> Job {
@@ -280,7 +282,7 @@ fn two_outputs_of_different_formats_are_each_their_own_quantization_of_one_pass(
     .expect("not cancelled");
     let (wa, wb) = (done.file(&ka).unwrap(), done.file(&kb).unwrap());
     assert_eq!((wa.path.as_path(), wb.path.as_path()), (&*a, &*b));
-    let held = done.buffers(&kheld).unwrap().planes();
+    let held = done.buffers(&kheld).unwrap().to_planes();
     assert_eq!((held.len(), held[0].len()), (2, frames));
     let peak = held[0].iter().fold(0.0f32, |m, s| m.max(s.abs()));
     assert!(peak > 0.45, "the tone is there: {peak}");
@@ -397,7 +399,7 @@ fn a_tap_renders_the_signal_of_the_node_it_is_on() {
         ("before the gain", &keys[1], 0.5),
         ("after the gain", &keys[2], 0.25),
     ] {
-        let got = done.buffers(key).unwrap().planes();
+        let got = done.buffers(key).unwrap().to_planes();
         assert_eq!(got.len(), 2, "{name}");
         for (c, plane) in got.iter().enumerate() {
             assert_eq!(plane.len(), 3_000, "{name}");
@@ -449,7 +451,7 @@ fn a_tap_is_drained_and_gated_like_the_main_output() {
     .expect("renders")
     .into_finished()
     .expect("not cancelled");
-    let got = done.buffers(&key).unwrap().planes();
+    let got = done.buffers(&key).unwrap().to_planes();
     assert_eq!(got[0].len(), 2_000);
     for (i, s) in got[0].iter().enumerate() {
         let n = (1_500 + i) as f64;
@@ -476,7 +478,7 @@ fn a_tap_that_cannot_be_placed_is_a_named_error() {
     let mut outputs = Outputs::new();
     outputs.file(Output::tap(
         wide,
-        Placement::new(tutti_buffers::Bed::Mono.topology()),
+        ChannelSet::from(tutti_buffers::Bed::Mono.topology()),
         wav(
             &dir.path().join("a.wav"),
             Pcm::Int(IntPcm::new(IntDepth::Int16)),
@@ -495,8 +497,8 @@ fn a_tap_that_cannot_be_placed_is_a_named_error() {
             err,
             RenderError::Target {
                 output: 0,
-                why: TargetError::Lanes { lanes, placement }
-            } if lanes == ChannelLayout::STEREO && placement == ChannelLayout::MONO
+                why: TargetError::Lanes { lanes, declared }
+            } if lanes == ChannelLayout::STEREO && declared == ChannelLayout::MONO
         ),
         "{err:?}"
     );
@@ -510,7 +512,7 @@ fn a_tap_that_cannot_be_placed_is_a_named_error() {
     )));
     outputs.file(Output::tap(
         narrow,
-        Placement::new(ChannelTopology::unassigned(ChannelLayout::from(3u16)).unwrap()),
+        ChannelSet::from(ChannelTopology::unassigned(ChannelLayout::from(3u16)).unwrap()),
         wav(
             &dir.path().join("b.wav"),
             Pcm::Int(IntPcm::new(IntDepth::Int16)),
@@ -552,7 +554,7 @@ fn a_placement_the_target_cannot_take_is_a_target_error_and_leaves_nothing() {
         reader,
         // Two unassigned feeds onto a mono file: unassigned channels are
         // not downmixed, so there is no place for them.
-        Placement::new(ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap()),
+        ChannelSet::from(ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap()),
         FileTarget::new(ToFile::new(
             dir.path().join("t.wav"),
             Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
@@ -905,7 +907,7 @@ fn a_done_refuses_the_key_of_another_outputs_by_name() {
     assert_eq!(other.file(&file), Err(DoneError::Foreign));
     assert_eq!(done.file(&file), done.file(&file));
     assert_eq!(done.buffers(&planes).unwrap().channels(), 2);
-    assert_eq!(done.buffers(&planes).unwrap().frames().get(), 500);
+    assert_eq!(done.buffers(&planes).unwrap().len().get(), 500);
 
     // A taken result is a named error afterwards, not a default.
     let (mut done, file, planes) = (done, file, planes);

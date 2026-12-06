@@ -36,10 +36,10 @@ pub enum Negotiation {
     /// The plugin returned 1 but gave no readable arrangement back (it answered 0 to
     /// `effGetSpeakerArrangement`, or wrote one the format does not have). Whether it kept
     /// the proposal is unobserved; the buses of
-    /// [`Control::wiring`](tutti_plugin_types::Control::wiring) report the proposal.
+    /// [`Driven::wiring`](tutti_plugin_types::Driven::wiring) report the proposal.
     Unconfirmed,
     /// The plugin returned 0, or took the call and reads back something else. What it
-    /// holds is on the buses of [`Control::wiring`](tutti_plugin_types::Control::wiring).
+    /// holds is on the buses of [`Driven::wiring`](tutti_plugin_types::Driven::wiring).
     Refused,
 }
 
@@ -57,7 +57,7 @@ impl Vst2Loaded {
     ///
     /// The call goes before [`activate`](tutti_plugin_types::Loaded::activate), while the
     /// plugin is suspended. A plugin that refuses keeps its own layout: the buses of
-    /// [`wiring`](tutti_plugin_types::Control::wiring) carry the arrangement it kept, with
+    /// [`wiring`](tutti_plugin_types::Driven::wiring) carry the arrangement it kept, with
     /// no placement for a bus whose arrangement cannot be named or does not match the
     /// plugin's pin count.
     ///

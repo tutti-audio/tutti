@@ -3,28 +3,47 @@
 //! removal, modulation and reclaim calls; its submodules hold the rest of its
 //! methods by job.
 
+#[cfg(test)]
+mod click_tests;
 mod declared;
 mod event;
+#[cfg(test)]
+mod graph_tests;
+#[cfg(test)]
+mod hand_wired_tests;
 mod main_output;
+#[cfg(test)]
+mod misc_tests;
+mod names;
 pub(crate) mod parts;
 mod phases;
 mod taps;
 #[cfg(test)]
 mod tests;
 mod transport;
+#[cfg(test)]
+mod wiring_tests;
 
-pub use declared::{PatchError, Patched};
+#[cfg(feature = "midi")]
+pub(crate) use declared::Kept;
+#[cfg(feature = "midi")]
+pub use declared::LeaseError;
+#[cfg(feature = "plugin")]
+pub use declared::PluginPatchError;
+pub(crate) use declared::Role;
+pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
-#[cfg(feature = "midi")]
-pub use parts::MidiNodes;
+
 pub use phases::{PHASES, Phase, PhaseCx};
+pub use taps::{EventTapEnd, TapEndError};
 
 use std::fmt::Debug;
 use std::sync::Arc;
 
 use tutti_engine::{OutputSpec, StreamFaults};
 use tutti_graph::NodeKey;
+use tutti_modulation::TargetKey;
 use tutti_units::Amplitude;
 
 use crate::background::Background;
@@ -48,8 +67,7 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 ///
 /// Built with [`SessionBuilder`](crate::SessionBuilder): offline (the host
 /// pulls blocks with [`render`](Self::render)), on a device (with a
-/// `Device`, feature `device`), or detached (the executor stays on
-/// this side: `render_frame`).
+/// `Device`, feature `device`), or on the OS clock (`system_clock`).
 ///
 /// `Send`, not `Sync`: one control thread owns it, whichever thread that is.
 /// Nothing the session frees needs the main thread: a plugin a removal, a
@@ -75,7 +93,7 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 /// use tutti_buffers::ChannelLayout;
 /// use tutti_buffers::InterleavedMut;
 /// use tutti_graph::ForkByClone;
-/// use tutti_session::{OutputPort, MainOutput, Session};
+/// use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 /// use tutti_nodes::testing::Const;
 ///
 /// // One main output: the mono device takes it as it is, unfolded.
@@ -83,8 +101,12 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 ///     .outputs_floor(ChannelLayout::MONO)
 ///     .outputs(ChannelLayout::MONO).max_block(MaxBlock::of(Samples::new(64))).build()
 ///     .unwrap();
-/// let dc = session.graph().add(ForkByClone(Const::mono(0.5)));
-/// session.graph().set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)]).unwrap().unfaded();
+/// session
+///     .patch((
+///         NodeDecl::new("dc", ForkByClone(Const::mono(0.5))),
+///         Mention::new("dc").connect(MainOutput).unfaded(),
+///     ))
+///     .unwrap();
 /// session.update();
 ///
 /// let mut block = [0.0f32; 64];
@@ -106,7 +128,6 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     /// What runs the blocks (the clock's [`Running`](Clock::Running)). First,
     /// so a stream stops before the session's own state drops.
     pub(crate) running: C::Running,
-    pub(crate) graph: Graph<C::Float>,
     /// The declarations of the last [`patch`](Self::patch), by app key.
     pub(crate) declared: declared::Kept<K, C::Float>,
     /// The source of the ids of the session's resources; a clock switch carries it over.
@@ -125,8 +146,17 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) output: OutputPart<C::Float>,
     /// What the last update read, for the next one's reports.
     pub(crate) reports: Reports,
-    /// The session's MIDI declarations and the OS layer under them.
-    pub(crate) midi: MidiPart,
+    /// The session's MIDI declarations and the OS layer under them: it holds
+    /// readers of cells the graph's collector adopted, so it drops before the graph.
+    pub(crate) midi: MidiPart<K>,
+    /// The graph, whose collector adopted every cell the session publishes to.
+    /// After `running` (the audio thread has stopped and the engine's units, the
+    /// readers' holders on it, are gone) and after every field above that holds a
+    /// reader of such a cell (`transport`, `output`, `midi`), so the collector is
+    /// the last holder of each cell and frees it on the control side. Before
+    /// `sampler`, whose streamer's collector holds the stream cells the graph's
+    /// voice nodes and stream handles read and publish.
+    pub(crate) graph: Graph<C::Float>,
     /// What modulation applied, and the session's own declarations.
     pub(crate) mods: crate::modulation::ModSession,
     /// The disk streamer and the streams the opens landed. Declared before `background`, so it
@@ -135,7 +165,7 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) sampler: SamplerPart<C::Float>,
     /// The output-device listing.
     pub(crate) devices: DevicePart,
-    /// The capture inputs added ([`Session::add_input`]) and the host they open on.
+    /// The capture inputs declared ([`InputDecl`](crate::InputDecl)) and the host they open on.
     pub(crate) inputs: Inputs<C::Float>,
     /// The bounce token and the leftovers' channel.
     pub(crate) bounce: BouncePart,
@@ -190,39 +220,11 @@ impl<K: AppKey, C: RealTime> Session<K, C> {
     }
 }
 
-/// A detached session: the executor stays on this side, and the caller renders.
-#[cfg(feature = "testing")]
-impl<K: AppKey, F: SessionFloat> Session<K, crate::Detached<F>> {
-    /// Renders one frame on the calling thread under a stopped transport:
-    /// no inputs, `output` one sample per main output. Commits any edit
-    /// first.
-    ///
-    /// # Panics
-    ///
-    /// On a session whose audio side was taken (`Graph::take_audio_side`).
-    pub fn render_frame(&mut self, output: tutti_buffers::InterleavedMut<'_, F>) {
-        self.render_frame_at(&tutti_graph::TransportPosition::default(), output);
-    }
-
-    /// `render_frame` with the transport at
-    /// `transport`: what plays a clip in a graph driven by hand.
-    pub fn render_frame_at(
-        &mut self,
-        transport: &tutti_graph::TransportPosition,
-        output: tutti_buffers::InterleavedMut<'_, F>,
-    ) {
-        if self.graph.has_uncommitted_edits() {
-            self.commit();
-        }
-        self.graph.render_local(transport, output);
-    }
-}
-
 /// `f32` because a plugin format is `f32` at its FFI.
 #[cfg(feature = "plugin")]
 impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// Serves the plugins: the part of a phase only an `f32` session has.
-    pub(crate) fn serve_plugins(&mut self, cx: PhaseCx, out: &mut Vec<SessionEvent>) {
+    pub(crate) fn serve_plugins(&mut self, cx: PhaseCx, out: &mut Vec<SessionEvent<NodeKey>>) {
         self.plugins_phase(cx, out);
         self.rebind_plugins(cx.main, out);
     }
@@ -328,7 +330,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             SlotId::OutputPolicy,
             Arc::clone(&self.output.policy) as SlotCell<OutputPolicy>,
         );
-        self.midi.provide_values(table);
         table.provide(
             SlotId::ClickMode,
             WordSlot::new::<tutti_nodes::MetronomeMode>(Arc::new(SettingSlot {
@@ -349,11 +350,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// End a session that hosted an in-process plugin with `close` on the main
     /// thread; dropped elsewhere, it leaks those plugins and counts them in
-    /// [`stranded()`](tutti_plugin_types::MainWork::stranded). Plugins dropped off their
-    /// own thread are counted in
-    /// [`deferred_drops()`](tutti_plugin_types::MainWork::deferred_drops). Both counts are
-    /// process-wide, as is [`contained_panics()`](tutti_plugin_types::contained_panics),
-    /// the panics plugin callbacks caused and the host contained. The
+    /// [`stranded()`](tutti_plugin_types::MainWork::stranded), a process-wide count. Plugins dropped off their own thread are
+    /// counted per session, in [`deferred_plugin_drops`](Self::deferred_plugin_drops), which
+    /// is read before the close. The
     /// main-thread callbacks a plugin made from another thread are per plugin:
     /// [`Diagnostics::refused_off_thread_calls`](crate::Diagnostics::refused_off_thread_calls).
     #[cfg(feature = "plugin")]
@@ -365,38 +364,32 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         collected.run(main);
     }
 
-    /// The graph, to edit. An edit marks it edited; the next
-    /// [`update`](Self::update) commits every edit since the last at once.
-    pub fn graph(&mut self) -> &mut Graph<C::Float> {
-        &mut self.graph
-    }
-
-    /// The graph, to read.
-    pub fn graph_ref(&self) -> &Graph<C::Float> {
-        &self.graph
+    /// How many plugins this session loaded were dropped off their own thread
+    /// and handed to the session's collector to close on the main thread, since
+    /// the session was made. The owner of the plugins should have dropped them
+    /// on the main thread; a nonzero count is worth a look.
+    #[cfg(feature = "plugin")]
+    pub fn deferred_plugin_drops(&self) -> u64 {
+        self.plugins.deferred_drops()
     }
 
     /// The [`Reclaim`](Phase::Reclaim) phase: every cell the session
-    /// publishes to, scanned and what no block holds freed. Returns how many
-    /// retired values are still held (by a block in progress).
+    /// publishes to, freed of what no block holds. Returns how many retired
+    /// values are still held (by a block in progress).
     ///
-    /// The nodes are the graph's table: each node's reclaimer, kept by node
-    /// as it went in ([`NodeParts::reclaimer`](tutti_graph::NodeParts::reclaimer)),
-    /// and each hosted plugin's meter. Beside it, the cells the session
-    /// publishes to itself: the project meter (and
-    /// every slot following it), the transport's tempo map, the modulation lanes (inserted by the
-    /// modulation apply, not through `add`), the hardware inlets' clock and an
-    /// offline engine's output folds, and the loop and direction cells of the streams it opened.
+    /// Every cell is adopted where its owner takes it, and this is the tick.
+    /// The graph's collector holds each node's cells and entries (adopted as
+    /// the node enters), the engine's output folds, the transport's tempo map
+    /// and project meter, the MIDI parts' cells and each hosted plugin's
+    /// meter; the editor's holds its range, mode and gain cells; the
+    /// modulation's holds its lanes' (inserted by the modulation apply, not
+    /// through `add`). A node's upkeep beyond freeing runs with the graph's.
+    /// The collectors drop with the session, in field order: the graph's after
+    /// the engine (`running`) has stopped the audio thread and after every field
+    /// holding a reader of a cell it adopted, so the collector is the last owner
+    /// of each cell.
     pub(crate) fn reclaim(&mut self) -> usize {
-        let mut pinned = self.graph.reclaim();
-        pinned += self.transport.settings().project_meter().reclaim();
-        pinned += self.transport.settings().reclaim_tempo();
-        // The engine's output folds are swept by the graph (`Graph::reclaim`),
-        // offline or on a device, through the `OutputControl` it kept.
-        pinned += self.mods.state.reclaim();
-        pinned += self.midi.reclaim();
-        pinned += self.sampler.reclaim();
-        pinned
+        self.graph.reclaim() + self.mods.state.reclaim()
     }
 
     /// Takes `node` out of the graph, whatever it is (a plugin, an inlet, a
@@ -453,34 +446,28 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// What the session holds of `node`, which left the graph, goes.
     fn forget_node(&mut self, node: NodeKey) {
-        self.mods.own.forget_node(node);
+        let edges: std::collections::BTreeSet<u64> = self
+            .mods
+            .patched
+            .edges
+            .iter()
+            .filter(|(_, edge)| edge.touches(node))
+            .map(|(&key, _)| key)
+            .collect();
+        let patched = &self.mods.patched;
+        self.mods.table.retire_declared(
+            |target| match target {
+                TargetKey::Param { node: n, .. } | TargetKey::Mix(n) => *n == node.0,
+                TargetKey::Edge(k) => edges.contains(k),
+            },
+            |route| patched.route_target(route),
+        );
         if let Some(pair) = self.midi.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).
             let _ = self.graph.remove(pair);
         }
         self.inputs.forget(node);
-    }
-
-    /// The session's own modulation declarations, read: its routes and
-    /// sources ([`ModsView::routes`](crate::ModsView::routes),
-    /// [`routes_to`](crate::ModsView::routes_to),
-    /// [`sources`](crate::ModsView::sources)). Reading marks nothing
-    /// edited; [`mods_mut`](Self::mods_mut) edits.
-    #[must_use]
-    pub fn mods(&self) -> crate::ModsView<'_> {
-        crate::ModsView::new(&self.mods.own)
-    }
-
-    /// The session's own modulation declarations, to edit: the next update
-    /// applies them.
-    pub fn mods_mut(&mut self) -> crate::Mods<'_> {
-        // Whatever the handle edits is built into the next apply's
-        // declarations.
-        self.mods.own.edited();
-        crate::Mods {
-            own: &mut self.mods.own,
-        }
     }
 
     /// The modulation as applied: the lanes, what is unresolved, the

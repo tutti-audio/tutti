@@ -271,6 +271,34 @@ fn an_open_while_behind_is_pending_and_the_latest_wins() {
     );
 }
 
+/// With the audio thread behind, an open, a close and an open again leave one
+/// pending hand-over: the first open's reader ends unwritten, the close is
+/// replaced by the last open, and only that one writes once pushed.
+#[test]
+fn an_open_a_close_and_an_open_while_behind_push_only_the_last() {
+    let (engine, mut taps) = rig(2);
+    let layout = ChannelLayout::STEREO;
+    let _a = taps.open(layout, Samples::new(256));
+    let _b = taps.open(layout, Samples::new(256));
+    // The queue is full: what follows waits.
+    let mut first = taps.open(layout, Samples::new(256));
+    taps.close();
+    let last = taps.open(layout, Samples::new(256));
+    let mut buf = vec![0.0f32; 8];
+    let first_layout = first.layout();
+    assert!(
+        matches!(
+            first.pull(InterleavedMut::new(&mut buf, first_layout).unwrap()),
+            Pull::Ended
+        ),
+        "the replaced pending writer was closed here, unwritten"
+    );
+    render(&engine, 64, 2, false); // takes a and b
+    taps.reclaim(); // pushes the last open, not the close
+    render(&engine, 64, 2, false);
+    assert_eq!(last.available(), Samples::new(64), "the close was replaced");
+}
+
 /// A ring that cannot hold the block keeps its first frames, counts the rest
 /// once, and a block of another width than the tap's is counted whole.
 #[test]

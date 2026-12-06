@@ -6,13 +6,17 @@
 //! render with another render.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use tutti_buffers::PlanesMut;
-use tutti_session::Stamp;
+use std::sync::Arc;
+use tutti_fixtures::WavePlanes;
+use tutti_session::{ExportClock, NodeDecl, Stamp};
+use tutti_tempo::TempoMap;
+use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 
-use tutti_units::{Amplitude, At, Frame, Tail};
+use tutti_units::{Amplitude, At, Frame, SampleRate, Tail};
 
 use super::midi::*;
 use super::rig::{BLOCK, Rig};
+use crate::bounced::{bounced, first_frames};
 use tutti_ump::{Message, NoteNumber, NoteVelocity, Ump, Voice2};
 
 /// A case a subject cannot pass: it runs, and must fail with `fails_with`.
@@ -80,11 +84,7 @@ pub(crate) trait Subject {
     /// compiler. A subject whose declaration is not what it does says what it
     /// does.
     fn lag(rig: &Rig) -> usize {
-        rig.session
-            .graph_ref()
-            .node_latency(rig.node)
-            .unwrap()
-            .get()
+        rig.session.node(&rig.key).unwrap().latency().get()
     }
 }
 
@@ -202,35 +202,9 @@ fn judgeable<S: Subject>(what: &str, mut attempt: impl FnMut() -> Judged) {
     );
 }
 
-const STAMP: usize = 1_037;
+/// A stamp off the block grid, which a case plays its note on.
+pub(crate) const STAMP: usize = 1_037;
 const OFF: usize = 6_011;
-
-/// **Only an instrument is one**: a node with no event input, and one with
-/// no stereo pair, are refused with the reason. (A hosted plugin that declares
-/// itself an effect is refused in `tests/plugin/plugin.rs`: it needs a plugin.)
-pub(crate) fn only_an_instrument_is_one<S: Subject>() {
-    let mut rig = S::rig();
-    let dc = rig
-        .session
-        .graph()
-        .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
-            0.5,
-        )));
-    let err = rig
-        .session
-        .instrument(dc)
-        .expect_err("a source with no event input");
-    assert!(
-        matches!(
-            err,
-            tutti_session::Error::NotInstrument {
-                why: tutti_session::NotInstrument::NoEventInput,
-                ..
-            }
-        ),
-        "{err}"
-    );
-}
 
 /// **A note-on sounds on the frame it is stamped** (plus the node's declared
 /// latency and its lead): the first nonzero sample is in the subject's window.
@@ -271,8 +245,7 @@ pub(crate) fn a_frame_already_past_plays_at_the_next_block<S: Subject>() {
         let before = S::chunks(&rig);
         // The origin of the clock, long gone.
         assert!(
-            rig.handle
-                .keys_mut()
+            rig.keys_mut()
                 .push(Frame::new(1), note_on(0, 60, 100))
                 .is_ok()
         );
@@ -321,7 +294,7 @@ pub(crate) fn tail_covers_the_ring_out<S: Subject>() {
     rig.render_to(end);
     let last = rig.last_audible().expect("it sounded");
     let rang = last.saturating_sub(rig.t(OFF) + S::lag(&rig));
-    let tail = rig.session.graph_ref().node_tail(rig.node).unwrap();
+    let tail = rig.session.node(&rig.key).unwrap().tail();
     let declared = match tail {
         Tail::None | Tail::Unknown => 0,
         Tail::Finite(n) => n.get(),
@@ -400,16 +373,12 @@ pub(crate) fn gain_reaches_the_output<S: Subject>() {
     rig.at(rig.t(STAMP), note_on(0, 60, 100));
     rig.render_to(rig.t(STAMP) + 4_000);
     assert!(rig.peak(rig.t(STAMP) + 3_000..rig.t(STAMP) + 4_000) > 1e-4);
-    rig.session
-        .set(rig.handle.gain().to(Amplitude::new(0.0)))
-        .unwrap();
+    rig.set_gain(Amplitude::new(0.0));
     let at = rig.frame();
     rig.render_to(at + 3 * BLOCK);
     let p = rig.peak(at + 2 * BLOCK..at + 3 * BLOCK);
     assert_eq!(p, 0.0, "gain 0 still sounds {p}");
-    rig.session
-        .set(rig.handle.gain().to(Amplitude::new(1.0)))
-        .unwrap();
+    rig.set_gain(Amplitude::new(1.0));
     let at = rig.frame();
     rig.render_to(at + 4 * BLOCK);
     assert!(
@@ -425,7 +394,6 @@ pub(crate) fn a_rate_change_keeps_the_note_on_its_frame<S: Subject>() {
         let mut rig = S::rig();
         rig.render_to(2 * BLOCK);
         rig.session
-            .graph()
             .set_sample_rate(tutti_units::SampleRate::SR_44K1)
             .unwrap();
         rig.settle();
@@ -483,11 +451,10 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     const AHEAD: usize = 12_000;
     let mut rig = S::rig();
     rig.render_to(2 * BLOCK);
-    let read = rig.handle.keys().clock().expect("the queue is prepared");
+    let read = rig.keys().clock().expect("the queue is prepared");
     assert_eq!(read.rate(), super::rig::RATE);
     let send = |rig: &mut Rig| {
-        rig.handle
-            .keys_mut()
+        rig.keys_mut()
             .push(
                 read.after(tutti_units::Samples::new(AHEAD)),
                 note_on(0, 60, 100),
@@ -501,7 +468,6 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
         rig.block();
     }
     rig.session
-        .graph()
         .set_sample_rate(tutti_units::SampleRate::SR_44K1)
         .unwrap();
     rig.settle();
@@ -512,7 +478,7 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     // The instant, at the new rate: the executor's own arithmetic.
     let target = Frame::new(read.frame().get() + AHEAD as u64)
         .rescaled(super::rig::RATE, tutti_units::SampleRate::SR_44K1);
-    let now = rig.handle.keys().clock().expect("the queue is prepared");
+    let now = rig.keys().clock().expect("the queue is prepared");
     assert_eq!(now.rate(), tutti_units::SampleRate::SR_44K1);
     let ahead = target
         .since(now.frame())
@@ -524,50 +490,6 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     let outcome = first_sound_in_window::<S>(&rig, from, at);
     let chunks = chunks_over_the_case::<S>(&mut rig, before);
     Judged { outcome, chunks }
-}
-
-/// **An instrument has one handle at a time**: making a node an instrument
-/// twice is refused, naming why, and the first handle keeps playing; once the
-/// handle is removed (its queue and strip, not the instrument) the node can be
-/// made one again.
-pub(crate) fn an_instrument_is_one_handle_at_a_time<S: Subject>() {
-    let mut rig = S::rig();
-    let err = rig
-        .session
-        .instrument(rig.node)
-        .expect_err("a second handle");
-    assert!(
-        matches!(
-            err,
-            tutti_session::Error::NotInstrument {
-                why: tutti_session::NotInstrument::AlreadyInstrument,
-                ..
-            }
-        ),
-        "{err}"
-    );
-    rig.at(rig.t(STAMP), note_on(0, 60, 100));
-    rig.render_to(rig.t(STAMP) + 2_000);
-    assert!(
-        rig.peak(rig.t(STAMP)..rig.t(STAMP) + 2_000) > 1e-4,
-        "the first handle plays"
-    );
-    let (queue, strip) = (rig.handle.queue(), rig.handle.output());
-    rig.session.remove(strip.erase()).unwrap();
-    assert_eq!(
-        rig.session.remove_instrument(rig.handle),
-        Err(tutti_session::RemoveError::NoSuchNode(strip.erase())),
-        "a part removed by its key is the one the removal names, the other goes all the same"
-    );
-    assert!(
-        rig.session.graph_ref().contains(rig.node),
-        "the instrument stays"
-    );
-    assert!(!rig.session.graph_ref().contains(queue));
-    assert!(!rig.session.graph_ref().contains(strip));
-    rig.session
-        .instrument(rig.node)
-        .expect("a node can be made an instrument again");
 }
 
 /// **A fork starts silent, and plays what it is given**: the graph forked
@@ -594,7 +516,7 @@ pub(crate) fn a_fork_starts_silent_and_plays<S: Subject>() {
     rig.session
         .midi()
         .play_clip(
-            rig.node,
+            &rig.key,
             tutti_units::Beat::new(0.0),
             [TimedMidiEvent::new(
                 tutti_units::Beat::new(0.01),
@@ -607,39 +529,31 @@ pub(crate) fn a_fork_starts_silent_and_plays<S: Subject>() {
         )
         .expect("an instrument takes a clip");
     let _ = rig.session.update();
-    let mut fork = rig
-        .session
-        .graph_ref()
-        .testing()
-        .fork_live()
-        .expect("the instrument forks");
-    let mut out = vec![vec![0.0; 2_048]; 2];
-    fork.render(BLOCK, PlanesMut::from_vecs(&mut out).unwrap());
-    let p = out.iter().flatten().fold(0.0f32, |a, v| a.max(v.abs()));
+    let silent = bounced(&mut rig.session, first_frames(2_048))
+        .expect("the instrument forks")
+        .into_main_output()
+        .to_planes();
+    let p = silent.iter().flatten().fold(0.0f32, |a, v| a.max(v.abs()));
     assert_eq!(p, 0.0, "the fork sounds {p}");
 
-    // Rolling a block at a time until the plugin is heard. A hosted plugin in a
-    // live fork answers a chunk in real time, and this loop renders faster than
-    // that: a chunk the bridge is more than one behind on is skipped with its
-    // MIDI (counted, never sent again), and the clip's note-on is sent once per
-    // pass over beat 0.01. So the playhead loops over the first `PASS` blocks,
-    // and each pass strikes the note again until one reaches the plugin.
-    const PASS: u32 = 64;
-    let mut peak = 0.0f32;
-    let mut i = 0u32;
-    tutti_fixtures::wait_until("the fork to play", tutti_fixtures::HANG_GUARD, || {
-        let beat = f64::from(i % PASS) * BLOCK as f64 / 24_000.0;
-        fork.set_transport(tutti_graph::TransportPosition::new(
-            true,
-            tutti_units::Bpm::of(120.0),
-            tutti_units::Beat::new(beat),
-            None,
-        ));
-        fork.render(BLOCK, PlanesMut::from_vecs(&mut out).unwrap());
-        peak = out.iter().flatten().fold(peak, |a, v| a.max(v.abs()));
-        i += 1;
-        peak > 1e-4
-    });
+    // Rolling from beat 0 for as long as the clip's note takes to reach the
+    // plugin: a render the pipeline answers chunk by chunk.
+    const PASS: usize = 64;
+    let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
+        start_beat: tutti_units::Beat::new(0.0),
+        tempo_map: Arc::new(TempoMap::constant(tutti_units::Bpm::of(120.0)).expect("a tempo")),
+        sample_rate: SampleRate::SR_48K,
+        loop_range: None,
+    }));
+    let played = bounced(
+        &mut rig.session,
+        first_frames((PASS * BLOCK) as u64).clock(ExportClock::timeline(timeline)),
+    )
+    .expect("the instrument forks")
+    .into_main_output()
+    .to_planes();
+    let peak = played.iter().flatten().fold(0.0f32, |a, v| a.max(v.abs()));
+    assert!(peak > 1e-4, "the fork plays the clip's note: {peak}");
 }
 
 /// **Sending allocates nothing**, and neither does a block that plays it. The
@@ -654,8 +568,7 @@ pub(crate) fn sending_allocates_nothing<S: Subject>() {
     let off = note_off(0, 64);
     // The blocks run inside `RtScope`; the pushes are checked here.
     let push = |rig: &mut Rig, packet| {
-        assert_no_alloc::assert_no_alloc(|| rig.handle.keys_mut().push(Stamp::NextBlock, packet))
-            .is_ok()
+        assert_no_alloc::assert_no_alloc(|| rig.keys_mut().push(Stamp::NextBlock, packet)).is_ok()
     };
     let a = push(&mut rig, on);
     rig.session.render(

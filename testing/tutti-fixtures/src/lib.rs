@@ -7,7 +7,9 @@
 //! for another thread, [`for_each_row`], a table test's row runner, and
 //! [`unique_name`], a name for what the OS shares; [`macos_major`], the macOS
 //! release a test runs on; [`fixed_blocks`] and [`cycle_blocks`], a total cut into
-//! the blocks a test renders under; and [`sf2`], a SoundFont built in memory.
+//! the blocks a test renders under, and, with the `graph` feature, `render_blocks`, a
+//! node rendered under them; [`sf2`], a SoundFont built in memory; and, with
+//! the `vbap-mix` feature, `vbap_mix` and `bass_send`, a VBAP mix wired into a graph.
 //!
 //! A test finds a repo file through [`repo_root`] and [`asset`], never through
 //! a relative `..` path, so moving a crate never changes what a test reads.
@@ -66,16 +68,20 @@ mod event_rig;
 // A loom build leaves the executor out (see `tutti-platform`).
 #[cfg(not(loom))]
 mod executor;
+pub mod hrir;
 mod links;
 mod machine_lock;
 mod macos;
 mod main_thread;
 pub mod midi;
 mod names;
+mod panics;
 #[cfg(feature = "plugin")]
 mod plugin;
 mod range_contract;
 mod record;
+#[cfg(feature = "graph")]
+mod render_blocks;
 mod round_trip;
 mod rows;
 mod rt_alloc_check;
@@ -84,11 +90,14 @@ mod shared;
 pub mod signal;
 pub mod tpt;
 mod unique;
+#[cfg(feature = "vbap-mix")]
+mod vbap_mix;
 #[cfg(feature = "vst3-cpp")]
 mod vst3_cpp;
 #[cfg(feature = "vst3-sdk")]
 mod vst3_sdk;
 mod wait;
+mod wave;
 
 pub use alloc_count::{ThreadCounting, allocations};
 #[cfg(feature = "au")]
@@ -98,7 +107,7 @@ pub use alloc_count::{ThreadCounting, allocations};
     reason = "the Audio Unit fixtures exist on macOS; `au` is empty elsewhere"
 )]
 pub use au::*;
-pub use block_on::{block_on, block_on_within};
+pub use block_on::{block_on, block_on_between, block_on_within};
 pub use blocks::{cycle_blocks, fixed_blocks};
 pub use digest::{Fnv, Noise, noise, uniform, uniform_noise};
 pub use env::{ScopedEnv, cases, remove_env, set_env};
@@ -110,6 +119,7 @@ pub use executor::executor;
 pub use machine_lock::{MachineLock, machine_lock};
 pub use macos::macos_major;
 pub use main_thread::{main_thread, main_thread_cases};
+pub use panics::panic_tally;
 #[cfg(feature = "plugin")]
 pub use plugin::{
     Activation, Active, Pump, StandInWindow, Whole, detached_work, pump, pumped_work, tempo,
@@ -117,16 +127,21 @@ pub use plugin::{
 };
 pub use range_contract::{RangeContract, check_range_contract, check_range_serde};
 pub use record::{BlockLog, Record};
+#[cfg(feature = "graph")]
+pub use render_blocks::{render_block, render_blocks};
 pub use round_trip::check_round_trip;
 pub use rows::for_each_row;
 pub use rt_alloc_check::RtAllocCheck;
 pub use shared::Shared;
 pub use unique::unique_name;
+#[cfg(feature = "vbap-mix")]
+pub use vbap_mix::{bass_send, vbap_mix};
 #[cfg(feature = "vst3-cpp")]
 pub use vst3_cpp::{bundle_of, vst3_cpp_module};
 #[cfg(feature = "vst3-sdk")]
 pub use vst3_sdk::{SdkRecord, sdk_zeroed};
 pub use wait::{HANG_GUARD, wait_until};
+pub use wave::WavePlanes;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -422,7 +437,7 @@ mod tests {
         std::fs::write(&new, b"x").unwrap();
         // Set the mtimes outright: equal mtimes would let `max_by_key` return
         // either file, and the test would pass for the wrong reason.
-        let now = tutti_platform::SystemTime::now();
+        let now = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
         let age = |file: &Path, by: u64| {
             std::fs::File::options()
                 .write(true)

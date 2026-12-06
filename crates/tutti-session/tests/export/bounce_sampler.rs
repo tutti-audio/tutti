@@ -1,32 +1,31 @@
 //! What a bounce renders past its range for the sampler's nodes, and what it
 //! does with a voice pool: a placed clip is the programme and rings out
 //! nothing, a free-running voice rings to the end of its wave, and a pool
-//! forks only while its voices are the ones it was built with.
+//! forks with the voices of its table.
 
 use crate::bounced::bounced;
 use std::sync::Arc;
 use tutti_buffers::Interleaved;
+use tutti_fixtures::WavePlanes;
+use tutti_sampler::testing::{free_config, placed_config, source_config};
 use tutti_session::ToMemory;
 
+use crate::declared::declare_hard;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::ForkError;
-use tutti_sampler::{Clip, Loop, MemorySource, Playback, SlotId, VoicePool};
-use tutti_session::{Bounce, BounceError, BounceTail, DetachedSession, MainOutput, Range, Session};
+use tutti_sampler::{Loop, SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
+use tutti_session::{Bounce, BounceTail, NodeDecl, Range, Session};
 use tutti_units::{Beat, PlaybackRate, SampleRate, Samples, Seconds};
 
 const RATE: f64 = 48_000.0;
 
-fn session() -> DetachedSession {
-    let mut session = Session::builder()
+fn session() -> Session {
+    Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    session
-        .graph()
-        .set_sample_rate(SampleRate::of(RATE))
-        .unwrap();
-    session
+        .sample_rate(SampleRate::of(RATE))
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds")
 }
 
 /// A mono wave of `frames` frames of `level`, at the session's rate.
@@ -41,7 +40,7 @@ fn constant(frames: usize, level: f32) -> Arc<Wave> {
 
 /// The main output's frame count of a bounce of the first `seconds`, with the
 /// tail the bounce picks without being asked.
-fn length_of(session: &mut DetachedSession, seconds: f64) -> usize {
+fn length_of(session: &mut Session, seconds: f64) -> usize {
     let bounce = Bounce::new()
         .main_output(ToMemory::new())
         .range(Range::Seconds(Seconds::new(0.0), Seconds::new(seconds)))
@@ -49,7 +48,7 @@ fn length_of(session: &mut DetachedSession, seconds: f64) -> usize {
     bounced(session, bounce)
         .expect("the bounce renders")
         .into_main_output()
-        .into_planes()[0]
+        .to_planes()[0]
         .len()
 }
 
@@ -60,10 +59,13 @@ fn length_of(session: &mut DetachedSession, seconds: f64) -> usize {
 #[test]
 fn a_placed_clip_adds_no_tail_to_the_range() {
     let mut session = session();
-    let clip = session
-        .graph()
-        .add(Clip::new(constant(2 * RATE as usize, 0.25)).expect("a placeable wave"));
-    session.graph().connect(clip, MainOutput).unwrap().unfaded();
+    let clip = VoiceNodeConfig::placed(source_config(
+        constant(2 * RATE as usize, 0.25),
+        ChannelLayout::MONO,
+        Some(VoiceWindow::from(Beat::new(0.0))),
+    ))
+    .expect("a finite gain and a nonempty width");
+    declare_hard(&mut session, NodeDecl::new("node", clip));
     assert_eq!(length_of(&mut session, 1.0), RATE as usize);
 }
 
@@ -76,15 +78,12 @@ fn a_free_running_voice_rings_out_its_wave() {
     let frames = 12_000;
     let at = |speed: f64, looped: Option<Loop>| {
         let mut session = session();
-        let mut source = MemorySource::new(constant(frames, 0.25)).expect("a placeable wave");
-        source.set_speed(PlaybackRate::clamped(speed));
-        source.set_loop(looped);
-        let voice = session.graph().add(source);
-        session
-            .graph()
-            .connect(voice, MainOutput)
-            .unwrap()
-            .unfaded();
+        let source = free_config(constant(frames, 0.25)).speed(PlaybackRate::clamped(speed));
+        let config = match looped {
+            Some(looped) => source.looped(looped),
+            None => source,
+        };
+        declare_hard(&mut session, NodeDecl::new("node", config));
         length_of(&mut session, 1.0)
     };
     let second = RATE as usize;
@@ -93,14 +92,10 @@ fn a_free_running_voice_rings_out_its_wave() {
 
     let looped = Loop::new(Samples::new(0)..Samples::new(frames)).expect("a loop");
     let mut session = session();
-    let mut source = MemorySource::new(constant(frames, 0.25)).expect("a placeable wave");
-    source.set_loop(Some(looped));
-    let voice = session.graph().add(source);
-    session
-        .graph()
-        .connect(voice, MainOutput)
-        .unwrap()
-        .unfaded();
+    declare_hard(
+        &mut session,
+        NodeDecl::new("node", free_config(constant(frames, 0.25)).looped(looped)),
+    );
     let cap = Seconds::new(0.5);
     let bounce = Bounce::new()
         .main_output(ToMemory::new())
@@ -110,7 +105,7 @@ fn a_free_running_voice_rings_out_its_wave() {
     let len = bounced(&mut session, bounce)
         .expect("renders")
         .into_main_output()
-        .into_planes()[0]
+        .to_planes()[0]
         .len();
     assert_eq!(len, second + (RATE * 0.5) as usize);
 }
@@ -120,16 +115,19 @@ fn a_free_running_voice_rings_out_its_wave() {
 #[test]
 fn a_pool_built_with_its_voices_bounces_them() {
     let mut session = session();
-    let mut pool = VoicePool::new();
-    let source = MemorySource::placed(
+    let source = placed_config(
         constant(RATE as usize, 0.25),
         tutti_sampler::VoiceWindow::from(Beat::new(0.0)),
-    )
-    .expect("a placeable wave");
-    pool.insert(SlotId(1), source, Playback::default())
-        .expect("a finite gain and a nonempty width");
-    let pool = session.graph().add(pool);
-    session.graph().connect(pool, MainOutput).unwrap().unfaded();
+    );
+    let row = VoiceNodeConfig::placed(source).expect("a finite gain and a nonempty width");
+    let config = VoicePoolConfig::new(ChannelLayout::STEREO).expect("a stereo pool");
+    declare_hard(
+        &mut session,
+        NodeDecl::new(
+            "node",
+            config.row(SlotId(1), row).expect("a row in the table"),
+        ),
+    );
 
     let bounce = Bounce::new()
         .main_output(ToMemory::new())
@@ -139,44 +137,10 @@ fn a_pool_built_with_its_voices_bounces_them() {
     let planes = bounced(&mut session, bounce)
         .expect("renders")
         .into_main_output()
-        .into_planes();
+        .to_planes();
     assert_eq!(planes[0].len(), RATE as usize / 2);
     assert!(
         planes[0].iter().all(|&s| (s - 0.25).abs() < 1e-6),
         "the pool's voice is in the render at its level"
     );
-}
-
-/// **A pool whose handle has queued a command refuses the bounce, naming
-/// it.** The voices it holds then arrive on the audio thread, where nothing
-/// control-side holds a copy: a fork would render them as silence.
-#[test]
-fn a_pool_driven_through_its_handle_refuses_the_bounce_by_key() {
-    let mut session = session();
-    let pool = session.graph().add(VoicePool::new());
-    session.graph().connect(pool, MainOutput).unwrap().unfaded();
-    let source = MemorySource::placed(
-        constant(RATE as usize, 0.25),
-        tutti_sampler::VoiceWindow::from(Beat::new(0.0)),
-    )
-    .expect("a placeable wave");
-    session
-        .graph_ref()
-        .handle(&pool)
-        .expect("the pool is in the graph")
-        .add(SlotId(1), source, Playback::default())
-        .expect("queued");
-
-    let bounce = Bounce::new()
-        .main_output(ToMemory::new())
-        .range(Range::Seconds(Seconds::new(0.0), Seconds::new(0.5)))
-        .sample_rate(SampleRate::of(RATE))
-        .tail(BounceTail::None);
-    match bounced(&mut session, bounce) {
-        Err(BounceError::Fork(ForkError::Source { key, .. })) => assert_eq!(key, pool.erase()),
-        other => panic!(
-            "expected the pool's refusal by key, got {:?}",
-            other.map(|_| ())
-        ),
-    }
 }

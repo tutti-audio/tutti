@@ -26,17 +26,6 @@ impl Format for Clap {
     }
 }
 
-/// The format has no event that moves the transport inside a block: a
-/// plugin reads one transport per block, at its first frame.
-const NO_TRANSPORT_EVENT: (&str, Gap) = (
-    "transport_change_is_told_at_its_frame",
-    Gap {
-        why: "the format carries one transport per block (VST3's ProcessContext, \
-              VST2's audioMasterGetTime, AU's host callbacks) and has no event for a change inside it",
-        fails_with: "no transport at frame 32",
-    },
-);
-
 /// VST2's bypass is `effSetBypass`, which nothing reads back, so the host cannot
 /// confirm a write and a VST2 plugin claims no bypass of its own: the node keeps
 /// the executor's bypass. The second case needs no gap: a plugin that lists no
@@ -73,7 +62,7 @@ impl Format for Vst2 {
     /// VST2 has no sample offset on a parameter: the host's changes land at the
     /// block head.
     const PARAM_TIMING: ParamTiming = ParamTiming::BlockHead;
-    const GAPS: &'static [(&'static str, Gap)] = &[NO_TRANSPORT_EVENT, VST2_NO_BYPASS];
+    const GAPS: &'static [(&'static str, Gap)] = &[VST2_NO_BYPASS];
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         tutti_vst2_host::Vst2Loaded::load(main_thread(), work, plugin::library())
@@ -105,7 +94,7 @@ impl Format for Vst3 {
     const SURFACE: spec::Surface = spec::VST3;
     type L = tutti_vst3_host::Vst3Loaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
-    const GAPS: &'static [(&'static str, Gap)] = &[NO_TRANSPORT_EVENT];
+    const GAPS: &'static [(&'static str, Gap)] = &[];
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         vst3(work, plugin::vst3_module())
@@ -124,7 +113,7 @@ impl Format for Vst3Cpp {
     const SURFACE: spec::Surface = spec::VST3_CPP;
     type L = tutti_vst3_host::Vst3Loaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
-    const GAPS: &'static [(&'static str, Gap)] = &[NO_TRANSPORT_EVENT];
+    const GAPS: &'static [(&'static str, Gap)] = &[];
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         vst3(work, plugin::vst3_cpp_module())
@@ -154,7 +143,6 @@ impl Format for Au {
     /// An AU holds a parameter as an `f32`.
     const PARAM_VALUE_TOLERANCE: f64 = f32::EPSILON as f64;
     const GAPS: &'static [(&'static str, Gap)] = &[
-        NO_TRANSPORT_EVENT,
         (
             "a_gesture_is_reported_in_order",
             Gap {
@@ -164,6 +152,15 @@ impl Format for Au {
                       notice of its own, and the host's reading of an editor's gesture is \
                       `tutti-au-host`'s `a_gesture_in_the_plugins_own_editor_is_reported_in_order`",
                 fails_with: "the gesture, in order",
+            },
+        ),
+        (
+            "a_changed_controller_table_reaches_the_app_unasked",
+            Gap {
+                why: "the host registers no listener of `AllParameterMIDIMappings`, so a table \
+                      the unit changes raises no notice (docs/spec/chapters/midi-mapping.md, the \
+                      AU change notice is Missing)",
+                fails_with: "waiting for the table's change notice",
             },
         ),
         (

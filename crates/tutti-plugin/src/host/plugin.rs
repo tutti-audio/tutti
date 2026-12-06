@@ -353,7 +353,7 @@ impl Plugin {
     {
         let mut restore = state.map(|data| {
             move |loaded: &mut L| {
-                tutti_plugin_types::Control::load_state(
+                tutti_plugin_types::Writes::load_state(
                     loaded,
                     main,
                     data,
@@ -445,7 +445,7 @@ impl Plugin {
     /// plugin the tempo from (and CLAP its slope), wherever it
     /// runs: [`PluginClient::bind`] for a subprocess plugin,
     /// `InProcessClient::bind` for an in-process one. The result is the graph
-    /// node ([`BoundPlugin`]); `Session::apply` binds every plugin with
+    /// node ([`BoundPlugin`]); a session binds every plugin it hosts with
     /// the session's reader, and a host with no session passes a
     /// [`TempoReader::fixed`](tutti_timeline::TempoReader::fixed) one.
     #[must_use]
@@ -731,8 +731,10 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     controls,
                     fork,
                     params,
+                    cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                 } = tutti_graph::IntoNode::into_parts(*c);
                 tutti_graph::NodeParts {
@@ -740,8 +742,10 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     controls: Some(controls),
                     fork,
                     params,
+                    cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                 }
             }
@@ -757,8 +761,10 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     node,
                     fork,
                     params,
+                    cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                     controls: _,
                 } = node.into_parts();
@@ -767,8 +773,10 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     controls: None,
                     fork,
                     params,
+                    cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                 }
             }

@@ -65,8 +65,7 @@ const POOL_CAPACITY: usize = super::channels::COMMAND_QUEUE_SIZE + 2;
 /// a queue's full room and one more, `ParameterQueue::chunk_room(chunk) + 1`
 /// points; the one more point of each is kept for the carried value the
 /// bridge prepends (`ParameterChanges::prepend_carried`), so nothing grows.
-/// The room is design doc 014 §9 requirement 6's, `ceil(chunk / 32) + 1 +
-/// 256`: 273 at a 512-frame chunk, 385 at 4096. A queue is 64 bytes besides
+/// The room is `ceil(chunk / 32) + 1 + 256`: 273 at a 512-frame chunk, 385 at 4096. A queue is 64 bytes besides
 /// (its slot in the queue list and among the spares). With the node's own
 /// buffer that is `(PARAM_BUFFERS + 1) × (queues × 112 + 256 × 16 × (room +
 /// 1))` bytes per plugin (`ParameterChanges::point_budget` points, plus
@@ -92,8 +91,6 @@ const POOL_CAPACITY: usize = super::channels::COMMAND_QUEUE_SIZE + 2;
 ///   parameters and the 64 spare queues): an input list storing its points
 ///   the same way, about 1.68 MB of points for 2 000 parameters and
 ///   2.37 MB for 16 384 at 4096 frames (1.22 MB and 1.91 MB at 512).
-///
-/// Design doc 014 §9 and §12 give the budget's derivation.
 pub const PARAM_BUFFERS: usize = 8;
 
 /// The free list's capacity: twice the buffers in circulation, so a buffer

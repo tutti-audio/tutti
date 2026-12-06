@@ -13,7 +13,7 @@
 use dpi::{PhysicalSize, Size};
 use keyboard_types::{Code, Key as KeyboardKey, KeyState, Modifiers, NamedKey};
 use tutti_fixtures::{StandInWindow, main_thread};
-use tutti_plugin_types::{Control, EditorWindow, KeyEvent, KeyUse, ModifierConvention};
+use tutti_plugin_types::{Control, EditorWindow, KeyEvent, KeyUse, ModifierConvention, Writes};
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_vst3_host::{ContentScale, LoadOptions, Vst3Loaded};
 

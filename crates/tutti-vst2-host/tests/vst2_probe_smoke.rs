@@ -9,7 +9,7 @@ use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::Control;
+use tutti_plugin_types::{Driven, Wraps};
 use tutti_vst2_host::{Samples, TransportInfo, Vst2ProcessContext};
 // From the probe's rlib, not a hand-written mirror that can drift out of
 // layout agreement with the cdylib the host loads.
@@ -126,7 +126,7 @@ fn host_loads_probe_and_reports_declared_metadata() {
     assert_eq!(instance.loaded().pins().1.count(), 2);
     assert_eq!(instance.loaded().parameter_count(), 4);
     assert_eq!(
-        instance.wiring(main_thread()).latency_samples,
+        instance.plugin().wiring(main_thread()).latency_samples,
         Samples::ZERO
     );
 }

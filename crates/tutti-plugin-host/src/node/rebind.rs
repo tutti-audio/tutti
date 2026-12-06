@@ -21,6 +21,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::Float;
+use tutti_derive::OpaqueDebug;
 
 use tutti_plugin_types::{Features, Loaded, MainThreadMarker, PluginDescriptor, Successor};
 use tutti_rt::Mutex;
@@ -243,6 +244,7 @@ where
 /// Dropping it without [`commit`](Self::commit) changes nothing: the node it
 /// came with stays empty and silent.
 #[must_use = "a node renders nothing until its move is committed"]
+#[derive(OpaqueDebug)]
 pub struct Pending<L: Loaded> {
     inner: Arc<Mutex<Instance<L>>>,
     successor: Successor<L::Processor>,
@@ -252,12 +254,6 @@ pub struct Pending<L: Loaded> {
     delivery: Arc<Mutex<Arc<DeliveryCounters>>>,
     /// The node's own, which `delivery` holds once it is committed.
     counters: Arc<DeliveryCounters>,
-}
-
-impl<L: Loaded> std::fmt::Debug for Pending<L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pending").finish_non_exhaustive()
-    }
 }
 
 impl<L: Loaded> Pending<L> {
@@ -277,8 +273,10 @@ impl<L: Loaded> Pending<L> {
     /// A second node's commit before the first one's Processor has moved
     /// replaces the first: its node never receives a Processor.
     pub fn commit(self, main: MainThreadMarker) {
-        *self.delivery.lock() = self.counters;
-        self.inner.lock().commit(main, self.successor, self.wake);
+        *self.delivery.lock() = Arc::clone(&self.counters);
+        self.inner
+            .lock()
+            .commit(main, self.successor, self.wake, &self.counters);
     }
 }
 
@@ -349,6 +347,7 @@ mod tests {
     use tutti_graph::{
         Env, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges, TransportPosition,
     };
+    use tutti_plugin_types::Driven as _;
     use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
     use tutti_plugin_types::{Control, Layout, Loaded, PluginInvalidation, Prepare, Request};
     use tutti_tempo::TempoMap;
@@ -422,11 +421,11 @@ mod tests {
         }
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(4096)).expect("a block"));
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
         let client = client_over::<FakeLoaded, f32>(
-            processor, controller, prepare, descriptor, &wiring, parameters, 0, None,
+            activation, prepare, descriptor, &wiring, parameters, 0, None,
         )
         .expect("the fake is narrow");
         let inner = Arc::clone(&client.inner);
@@ -449,12 +448,11 @@ mod tests {
         let wiring = loaded.wiring(main);
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
         let mut client = client_over::<FakeLoaded, f32>(
-            processor,
-            controller,
+            activation,
             prepare,
             descriptor,
             &wiring,
@@ -929,7 +927,7 @@ mod tests {
         let reporting = Reporting {
             invalidate: crate::InvalidateSink::new(),
             transport: crate::TransportSink::new(),
-            rates_only: false,
+            settings_only: false,
         };
         let sink = Arc::clone(&heard);
         let _hearing = reporting.invalidate.subscribe(move |e| sink.lock().push(e));

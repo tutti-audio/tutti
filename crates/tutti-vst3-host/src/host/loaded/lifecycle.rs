@@ -28,7 +28,8 @@ impl Vst3Loaded {
     pub fn probe(path: impl AsRef<Path>) -> Result<PluginInfo> {
         let path = path.as_ref();
         check_exists(path)?;
-        let library = Library::load(path)?;
+        // A probe answers metadata, so its panic count has no reader.
+        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
         ensure_has_classes(&library, path)?;
 
         let class = find_audio_class(&library, path)?;
@@ -53,7 +54,8 @@ impl Vst3Loaded {
     pub fn probe_all(path: impl AsRef<Path>) -> Result<Vec<PluginInfo>> {
         let path = path.as_ref();
         check_exists(path)?;
-        let library = Library::load(path)?;
+        // A probe answers metadata, so its panic count has no reader.
+        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
         ensure_has_classes(&library, path)?;
 
         let classes = audio_classes(&library);
@@ -105,7 +107,8 @@ impl Vst3Loaded {
         let path = path.as_ref();
         let class_id = options.class_id;
         check_exists(path)?;
-        let library = Library::load(path)?;
+        let panicked_callbacks = tutti_rt::tally();
+        let library = Library::load(path, tutti_rt::PanicTally::new(panicked_callbacks.writer()))?;
         ensure_has_classes(&library, path)?;
 
         let class = match class_id {
@@ -114,7 +117,12 @@ impl Vst3Loaded {
         };
         let plugin = library
             .module()
-            .create_plugin(main, work, &class.cid)
+            .create_plugin(
+                main,
+                work,
+                &class.cid,
+                tutti_rt::PanicTally::new(panicked_callbacks.writer()),
+            )
             .map_err(|e| match e {
                 CreateError::NoAudioProcessor => Vst3Error::LoadFailed {
                     path: path.to_path_buf(),
@@ -137,7 +145,14 @@ impl Vst3Loaded {
         // The plugin chosen by id even when the load named none, so a reopen
         // takes the same class.
         let origin = PluginRef::new(path, PluginId::Vst3(id_of(&class.cid)));
-        let mut loaded = Self::assemble(library, plugin, info, origin, work.clone());
+        let mut loaded = Self::assemble(
+            library,
+            plugin,
+            info,
+            origin,
+            work.clone(),
+            panicked_callbacks,
+        );
         loaded.initialize(main)?;
         // Whether there is an editor is asked of the plugin here, on the main
         // thread; `Control::info` has no token and reads the answer.
@@ -154,6 +169,7 @@ impl Vst3Loaded {
         info: PluginInfo,
         origin: PluginRef,
         work: MainWorkHandle,
+        panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     ) -> Self {
         Self {
             _library: library,
@@ -165,7 +181,9 @@ impl Vst3Loaded {
             descriptor: OnceLock::new(),
             active: Activation::default(),
             carried: Vec::new(),
+            host_edits: Arc::new(tutti_plugin_types::HostEdits::new()),
             refused: tutti_rt::tally(),
+            panicked_callbacks,
             declared: None,
             assignments: Vec::new(),
             dropped_seen: 0,
@@ -188,7 +206,7 @@ impl Vst3Loaded {
     ///   `kIoChanged` and `kLatencyChanged` both need a deactivate/reactivate
     ///   cycle this `&mut Vst3Loaded` cannot run, so the caller does it (the
     ///   core plans it from the same flags, as
-    ///   [`Control::take_requests`](tutti_plugin_types::Control::take_requests) gives them), then reads
+    ///   [`Driven::take_requests`](tutti_plugin_types::Driven::take_requests) gives them), then reads
     ///   [`latency_samples`](Self::latency_samples).
     /// - **`on_event`** — each [`PluginNotification`] in arrival order across
     ///   all three kinds: `BeginEdit`/`PerformEdit`/`EndEdit`/… edits, `IProgress`
@@ -211,7 +229,7 @@ impl Vst3Loaded {
     /// Also forwards any MIDI-learn CCs the audio thread captured to the
     /// plugin's `IMidiLearn`, which the SDK requires on this thread.
     ///
-    /// This and [`Control::take_reported_edits`](tutti_plugin_types::Control::take_reported_edits)
+    /// This and [`EditPasses::take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)
     /// pop the same queue: a notification one takes, the other never sees.
     ///
     /// Must be called on the main thread; not while inside
@@ -378,7 +396,7 @@ impl Vst3Loaded {
     /// says how many. A Processor does not tear a plugin down on the thread it
     /// renders on; it retires the plugin here instead. [`load`](Self::load),
     /// [`activate_typed`](Self::activate_typed) and the Controller's
-    /// [`flush_edits`](tutti_plugin_types::Control::flush_edits) reap too, so a
+    /// [`flush_edits`](tutti_plugin_types::EditPasses::flush_edits) reap too, so a
     /// host that ticks never needs to call it.
     ///
     /// Control thread.
@@ -404,7 +422,7 @@ impl Vst3Loaded {
 
     /// Re-queries the `IMidiMapping` CC to parameter table from the controller
     /// and keeps the assignments it declares for
-    /// [`wiring`](tutti_plugin_types::Control::wiring), which the plugin node
+    /// [`wiring`](tutti_plugin_types::Driven::wiring), which the plugin node
     /// translates by. Call it when the plugin raised
     /// [`Request::MidiCcAssignmentChanged`](tutti_plugin_types::Request::MidiCcAssignmentChanged). Allocates.
     pub(crate) fn rebuild_midi_cc_mapping(&mut self, main: MainThreadMarker) {

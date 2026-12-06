@@ -864,6 +864,17 @@ where
 
 impl<K: Kernel, const P: u16> HasParams<P> for KernelNode<K> where K::Set: HasControls<P> {}
 
+/// A kernel's config has the params its [`ControlSet`] declares, in the units its controls
+/// hold them in: the node's, stated without a float.
+impl<K: Kernel, const P: u16> HasParam<P> for KernelConfig<K>
+where
+    K::Set: HasControl<P>,
+{
+    type Unit = <K::Set as HasControl<P>>::Unit;
+}
+
+impl<K: Kernel, const P: u16> HasParams<P> for KernelConfig<K> where K::Set: HasControls<P> {}
+
 /// A kernel node has the settings its [`ControlSet`] declares.
 impl<K: Kernel, S: Setting> HasSetting<S> for KernelNode<K>
 where
@@ -892,7 +903,22 @@ mod tests {
     use tutti_buffers::ChannelTopology;
     use tutti_graph::contract::{drive_input, prepared};
     use tutti_graph::{Env, PlayClock, Status, TransportChanges, TransportPosition};
-    use tutti_units::{Frame, Hz, Q};
+    use tutti_units::{Db, Frame, Hz, Q};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Gain {
+        gain: Db,
+    }
+    #[derive(Clone, Copy, Debug)]
+    struct GainSet;
+    control_set! {
+        GainSet(_s): Gain = Gain { gain: Db::new(0.0) };
+        live: (all);
+        GainDb => Db = gain { whole };
+        fn defaults(&self) -> Gain {
+            Gain { gain: Db::new(0.0) }
+        }
+    }
 
     /// The earliest frame wins across channels, the lowest channel on a tie, and channels of
     /// unequal length are each read to their own end.
@@ -966,22 +992,7 @@ mod tests {
         use tutti_buffers::ChannelTopology;
         use tutti_graph::contract::Direct;
         use tutti_graph::{Bus, BusRole, Buses};
-        use tutti_units::Db;
 
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        struct Gain {
-            gain: Db,
-        }
-        #[derive(Clone, Copy, Debug)]
-        struct GainSet;
-        control_set! {
-            GainSet(_s): Gain = Gain { gain: Db::new(0.0) };
-            live: (all);
-            GainDb => Db = gain { whole };
-            fn defaults(&self) -> Gain {
-                Gain { gain: Db::new(0.0) }
-            }
-        }
         /// Never asked to render: the node refuses each block it is declared empty for.
         #[derive(Clone)]
         struct Keyed {
@@ -1044,22 +1055,7 @@ mod tests {
     fn a_refused_block_renders_as_silence() {
         use tutti_buffers::BlockSide;
         use tutti_graph::contract::Direct;
-        use tutti_units::Db;
 
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        struct Gain {
-            gain: Db,
-        }
-        #[derive(Clone, Copy, Debug)]
-        struct GainSet;
-        control_set! {
-            GainSet(_s): Gain = Gain { gain: Db::new(0.0) };
-            live: (all);
-            GainDb => Db = gain { whole };
-            fn defaults(&self) -> Gain {
-                Gain { gain: Db::new(0.0) }
-            }
-        }
         /// Writes the first sample, then refuses the block.
         #[derive(Clone)]
         struct Refuses;
@@ -1238,7 +1234,7 @@ mod tests {
 
         let (l, r) = ([1.0f32; 64], [-1.0f32; 64]);
         let set = |n: &StereoWidthNode<f32>, w: f64| {
-            assert!(n.param_set().set(UnitParam::StereoWidth, w))
+            assert_eq!(n.param_set().set(UnitParam::StereoWidth, w), Ok(()))
         };
         let lands = |n: &mut dyn Node, what: &str| {
             let out = drive_block(n, &[&l, &r]);

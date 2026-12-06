@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 70;
+pub const PROTOCOL_VERSION: u32 = 86;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -54,9 +54,13 @@ pub const AUDIO_REQUEST_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Largest frame body the audio connection takes from the server, in bytes: a
 /// block's reply with its MIDI at the cap, each event at the most its varints
-/// take. The host reads no more than this from the audio connection, so a
+/// take, and its log lines at the cap (a count byte, then for each line a level
+/// byte, a length byte and the text at its capacity). The host reads no more than this from the audio connection, so a
 /// server cannot make it allocate for a reply bigger than a block's.
-pub const AUDIO_REPLY_FRAME_BYTES: usize = tutti_plugin_types::MIDI_STACK_CAPACITY * 32 + 256;
+pub const AUDIO_REPLY_FRAME_BYTES: usize = tutti_plugin_types::MIDI_STACK_CAPACITY * 32
+    + 256
+    + 1
+    + tutti_plugin_types::MAX_LINES * (2 + tutti_plugin_types::TEXT_CAPACITY);
 
 /// Validate a subprocess-reported protocol version against [`PROTOCOL_VERSION`].
 /// Called at each handshake consumer so a version skew fails loudly instead of
@@ -79,19 +83,22 @@ pub(crate) fn check_protocol_version(got: u32) -> tutti_plugin_types::IpcResult<
 
 pub(crate) use envelope::default_format;
 pub use envelope::{
-    AppMidiMapApplied, ApplyOutcome, ArmPluginMidiLearn, AudioReply, AudioRequest, BlockWrites,
+    ApplyOutcome, ArmPluginMidiLearn, AttachedRequest, AudioReply, AudioRequest, BlockWrites,
     CloseEditor, ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened,
     EditorSized, GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized,
-    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring, Lane,
+    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, HostEdit, Lane,
     LaneOpened, LoadPlugin, LoadPreset, LoadState, ModeOutcome, News, OpenEditor, OpenLane,
     ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
-    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet,
-    ReqId, Request, SampleRateSet, SaveState, SetAppMidiMap, SetAutomationState, SetEditorSize,
+    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, Refusals,
+    RenderModeSet, ReqId, Request, SampleRateSet, SaveState, SetAutomationState, SetEditorSize,
     SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
-    StageState, StagedState, StateLoaded, StateReady, StateStaged, Wiring, Working, serve,
+    StageState, StagedState, StateLoaded, StateReady, StateStaged, Working, serve,
 };
 pub use frame::Framed;
-pub use message::{Answered, Handle, Handling, Message, Reaction, SavedState, Stop, Unanswered};
+pub(crate) use message::{Alone, ReturnsState};
+pub use message::{
+    Answered, Handle, HandleAttached, Handling, Message, Reaction, SavedState, Stop, Unanswered,
+};
 pub use process::ProcessAudioData;
 pub use shm::SlabLayout;
 
@@ -104,8 +111,8 @@ mod tests {
 
     use tutti_plugin_types::{
         ChordValue, MidiEventVec, NoteExpressionIntValue, NoteExpressionTextValue, ParameterInfo,
-        PluginFormat, PluginId, PluginPreset, PluginTail, PresetId, Samples, ScaleValue,
-        TransportInfo, Uid, WireMidi,
+        PluginFormat, PluginId, PluginPreset, PluginTail, PresetError, PresetId, Samples,
+        ScaleValue, TransportInfo, Uid, WireMidi,
     };
     use tutti_ump::{CCNumber, ControlValue, Message, MidiChannel, NoteVelocity, U7, Ump, Voice2};
     use tutti_units::{Normalized, ParamId, SampleRate};
@@ -138,7 +145,7 @@ mod tests {
     /// be listed and never loaded.
     #[test]
     fn every_preset_frame_round_trips() {
-        let requests = [
+        let requests: [ControlRequest; 5] = [
             ControlRequest::GetPresetList,
             ControlRequest::LoadPreset {
                 id: PresetId::Number(9000),
@@ -178,8 +185,16 @@ mod tests {
                     ),
                 ],
             },
-            ControlReply::PresetLoaded { ok: true },
-            ControlReply::PresetLoaded { ok: false },
+            ControlReply::PresetLoaded { result: Ok(()) },
+            ControlReply::PresetLoaded {
+                result: Err(PresetError::Unsupported),
+            },
+            ControlReply::PresetLoaded {
+                result: Err(PresetError::Unlisted),
+            },
+            ControlReply::PresetLoaded {
+                result: Err(PresetError::Refused),
+            },
             ControlReply::CurrentPreset {
                 id: Some(PresetId::Number(4)),
             },
@@ -205,7 +220,7 @@ mod tests {
     /// empty label.
     #[test]
     fn every_parameter_display_frame_round_trips() {
-        let requests = [
+        let requests: [ControlRequest; 4] = [
             ControlRequest::GetParameterText {
                 param_id: ParamId::new(0x8000_0001),
                 value: Normalized::of(0.375),
@@ -271,7 +286,7 @@ mod tests {
     /// 632.4555320336758 into 632.4555053710938).
     #[test]
     fn every_parameter_conversion_frame_round_trips() {
-        let requests = [
+        let requests: [ControlRequest; 2] = [
             ControlRequest::GetParameterPlain {
                 param_id: ParamId::new(3),
                 value: Normalized::of(0.375),
@@ -301,6 +316,34 @@ mod tests {
             let back: ControlReply = postcard::from_bytes(&bytes).expect("deserialize");
             assert_eq!(format!("{back:?}"), format!("{msg:?}"), "{msg:?}");
         }
+    }
+
+    /// **A block's refusals narrow to the wire without wrapping**: a count past
+    /// `u16::MAX` is `u16::MAX`, and adding them to a `ProcessOutput` yields the
+    /// counts the output had.
+    #[test]
+    fn refusals_saturate_and_return_to_a_process_output() {
+        let mut out = tutti_plugin_types::ProcessOutput::default();
+        out.count_input_refused(70_000);
+        out.count_params_refused(3);
+        out.fault(tutti_plugin_types::PluginFault::OutputListBusy, 2);
+        out.fault(tutti_plugin_types::PluginFault::UndeclaredParam, 1);
+        let wire = crate::Refusals::of(&out);
+        assert_eq!(
+            wire,
+            crate::Refusals {
+                inputs: u16::MAX,
+                params: 3,
+                faults: out.faults().clone(),
+            }
+        );
+        let mut host = tutti_plugin_types::ProcessOutput::default();
+        wire.count_in(&mut host);
+        assert_eq!(
+            (host.input_refused(), host.params_refused()),
+            (usize::from(u16::MAX), 3)
+        );
+        assert_eq!(host.faults(), out.faults(), "the faults come back whole");
     }
 
     /// **The audio, news and frame enums' tags are their declaration order, pinned
@@ -334,6 +377,8 @@ mod tests {
                 status: Default::default(),
                 refused: false,
                 writes: crate::BlockWrites::Handed,
+                refusals: Default::default(),
+                lines: Default::default(),
             })
             .unwrap()),
             0
@@ -367,11 +412,26 @@ mod tests {
             news(News::ServerLosses {
                 commands_refused: 0,
                 edits_refused: 0,
-                refused_off_thread_calls: tutti_units::Calls::ZERO
+                refused_off_thread_calls: tutti_units::Calls::ZERO,
+                detached_tasks: 0,
+                lanes_lost: 0,
+                nonfinite_blocks: tutti_units::Blocks::ZERO,
+                flushes_failed: tutti_units::Calls::ZERO,
+                panicked_callbacks: tutti_units::Calls::ZERO,
+                log_lines_lost: 0
             }),
             13
         );
         assert_eq!(news(News::ProcessRequested), 9);
+        assert_eq!(
+            postcard::to_allocvec(&News::PluginMidiMapChanged {
+                assignments: Vec::new(),
+                applied: tutti_plugin_types::MidiMapApplied::Host,
+            })
+            .unwrap(),
+            [14, 0, 1],
+            "row 14: the entries' count, then who applies them (`Host` is variant 1)"
+        );
 
         let frame = |m: ControlFrame| tag(postcard::to_allocvec(&m).unwrap());
         assert_eq!(
@@ -454,21 +514,6 @@ mod tests {
                     state_use: StateUse::Project,
                 },
             ),
-            (
-                "LoadState",
-                ControlRequest::LoadState {
-                    state_use: StateUse::Project,
-                    len: 0,
-                    blob: blob(),
-                },
-            ),
-            (
-                "SetupSharedMemory",
-                ControlRequest::SetupSharedMemory {
-                    slab: handle.wire(),
-                    layout,
-                },
-            ),
             ("Shutdown", ControlRequest::Shutdown),
             ("GetPresetList", ControlRequest::GetPresetList),
             (
@@ -487,13 +532,6 @@ mod tests {
                 ControlRequest::GetParameterValueFromText {
                     param_id,
                     text: String::new(),
-                },
-            ),
-            (
-                "StageState",
-                ControlRequest::StageState {
-                    len: 0,
-                    blob: blob(),
                 },
             ),
             (
@@ -528,26 +566,49 @@ mod tests {
                 },
             ),
             (
-                "OpenLane",
-                ControlRequest::OpenLane {
-                    lane: Lane::Audio,
-                    wire: LaneWire::fresh().unwrap(),
-                },
-            ),
-            (
-                "SetAppMidiMap",
-                ControlRequest::SetAppMidiMap { app: vec![] },
-            ),
-            (
                 "ArmPluginMidiLearn",
                 ControlRequest::ArmPluginMidiLearn { armed: true },
             ),
-            ("GetWiring", ControlRequest::GetWiring),
             (
                 "SetRenderMode",
                 ControlRequest::SetRenderMode {
                     mode: RenderMode::Realtime,
                 },
+            ),
+            (
+                "HostEdit",
+                ControlRequest::HostEdit {
+                    edit: tutti_plugin_types::ParamEdit::Begin(param_id),
+                },
+            ),
+            (
+                "SetupSharedMemory",
+                ControlRequest::Attached(AttachedRequest::SetupSharedMemory {
+                    slab: handle.wire(),
+                    layout,
+                }),
+            ),
+            (
+                "OpenLane",
+                ControlRequest::Attached(AttachedRequest::OpenLane {
+                    lane: Lane::Audio,
+                    wire: LaneWire::fresh().unwrap(),
+                }),
+            ),
+            (
+                "LoadState",
+                ControlRequest::Attached(AttachedRequest::LoadState {
+                    state_use: StateUse::Project,
+                    len: 0,
+                    blob: blob(),
+                }),
+            ),
+            (
+                "StageState",
+                ControlRequest::Attached(AttachedRequest::StageState {
+                    len: 0,
+                    blob: blob(),
+                }),
             ),
         ]
     }
@@ -557,9 +618,7 @@ mod tests {
     fn control_replies() -> Vec<(&'static str, ControlReply)> {
         use dpi::{LogicalSize, Size};
         use tutti_plugin_ipc_ffi::Blob;
-        use tutti_plugin_types::{
-            MidiMapApplied, PluginClass, PluginDescriptor, PluginWiring, ServerError,
-        };
+        use tutti_plugin_types::{PluginClass, PluginDescriptor, ServerError};
 
         let value = Some(Normalized::of(0.5));
         vec![
@@ -590,15 +649,14 @@ mod tests {
                 ControlReply::StateReady {
                     len: 0,
                     blob: Blob::create(&[]).unwrap().wire(),
+                    pending: vec![],
                 },
             ),
-            ("LoadState", ControlReply::StateLoaded { error: None }),
-            ("SetupSharedMemory", ControlReply::SharedMemoryReady),
             (
                 "GetPresetList",
                 ControlReply::PresetList { presets: vec![] },
             ),
-            ("LoadPreset", ControlReply::PresetLoaded { ok: true }),
+            ("LoadPreset", ControlReply::PresetLoaded { result: Ok(()) }),
             ("GetCurrentPreset", ControlReply::CurrentPreset { id: None }),
             (
                 "GetParameterText",
@@ -608,7 +666,6 @@ mod tests {
                 "GetParameterValueFromText",
                 ControlReply::ParameterValueFromText { value },
             ),
-            ("StageState", ControlReply::StateStaged { error: None }),
             (
                 "GetParameterPlain",
                 ControlReply::ParameterPlain { plain: None },
@@ -627,22 +684,9 @@ mod tests {
                     result: Ok(Size::Logical(LogicalSize::new(1.0, 1.0))),
                 },
             ),
-            ("OpenLane", ControlReply::LaneOpened),
-            (
-                "SetAppMidiMap",
-                ControlReply::AppMidiMapApplied {
-                    applied: MidiMapApplied::Host,
-                },
-            ),
             (
                 "ArmPluginMidiLearn",
                 ControlReply::PluginMidiLearn { result: Ok(()) },
-            ),
-            (
-                "GetWiring",
-                ControlReply::Wiring {
-                    wiring: PluginWiring::default(),
-                },
             ),
             (
                 "SetRenderMode",
@@ -651,30 +695,48 @@ mod tests {
                     outcome: ModeOutcome::Took,
                 },
             ),
+            ("SetupSharedMemory", ControlReply::SharedMemoryReady),
+            ("OpenLane", ControlReply::LaneOpened),
+            ("LoadState", ControlReply::StateLoaded { error: None }),
+            ("StageState", ControlReply::StateStaged { error: None }),
             (
                 "Error",
                 ControlReply::Error {
-                    error: ServerError::StateWithoutObject,
+                    error: ServerError::LaneAlreadyOpen,
                 },
             ),
         ]
     }
 
-    /// **A control request's tag is its row's place in the message table, and
-    /// every row is pinned here.** postcard writes a varint over declaration
-    /// order, so a reordered or inserted row renumbers every later request,
-    /// and a round trip cannot see it because both ends move together. The list
-    /// above is the expected order as literals; a row added to the table fails
-    /// the count until it is added to the list.
+    /// **A control request's tag is its row's place among the plain rows, and an
+    /// attached request is the tag after them all followed by its own place among
+    /// the attached rows; every row is pinned here.** postcard writes a varint over
+    /// declaration order, so a reordered or inserted row renumbers every later
+    /// request, and a round trip cannot see it because both ends move together.
+    /// The list above is the expected order as literals; a row added to the table
+    /// fails the count until it is added to the list.
     #[test]
     fn every_control_request_is_pinned_to_its_row() {
         let requests = control_requests();
         assert_eq!(requests.len(), ControlRequest::VARIANTS, "a row has no pin");
+        let plain = requests
+            .iter()
+            .position(|(_, msg)| matches!(msg, ControlRequest::Attached(_)))
+            .expect("an attached row");
         for (row, (name, msg)) in requests.iter().enumerate() {
             let bytes = postcard::to_allocvec(msg).expect("serialize");
-            assert_eq!(usize::from(bytes[0]), row, "{name}");
             assert!(bytes[0] < 0x80, "{name}: a one-byte varint tag");
-            assert!(format!("{msg:?}").starts_with(name), "{name}: {msg:?}");
+            if row < plain {
+                assert_eq!(usize::from(bytes[0]), row, "{name}");
+                assert!(format!("{msg:?}").starts_with(name), "{name}: {msg:?}");
+            } else {
+                assert_eq!(usize::from(bytes[0]), plain, "{name}: after the plain rows");
+                assert_eq!(usize::from(bytes[1]), row - plain, "{name}");
+                assert!(
+                    format!("{msg:?}").starts_with(&format!("Attached({name}")),
+                    "{name}: {msg:?}"
+                );
+            }
         }
     }
 
@@ -727,23 +789,22 @@ mod tests {
                 param_id,
                 text: "ab".into(),
             }),
-            [13, 3, 2, b'a', b'b'],
-            "row 13: `param_id`, `text`"
+            [11, 3, 2, b'a', b'b'],
+            "row 11: `param_id`, `text`"
         );
         assert_eq!(
             bytes(ControlRequest::GetParameterNormalized {
                 param_id,
                 plain: 0.5,
             }),
-            [16, 3, 0, 0, 0, 0, 0, 0, 0xE0, 0x3F],
-            "row 16: `param_id`, `plain`"
+            [13, 3, 0, 0, 0, 0, 0, 0, 0xE0, 0x3F],
+            "row 13: `param_id`, `plain`"
         );
         assert_eq!(
             bytes(ControlRequest::ArmPluginMidiLearn { armed: true }),
-            [23, 1],
-            "row 23: `armed`"
+            [18, 1],
+            "row 18: `armed`"
         );
-        assert_eq!(bytes(ControlRequest::GetWiring), [24], "row 24: no fields");
     }
 
     fn is_note_on(ev: &WireMidi) -> bool {
@@ -796,6 +857,8 @@ mod tests {
             status: tutti_plugin_types::BlockStatus::Sleep,
             refused: true,
             writes: crate::BlockWrites::Handed,
+            refusals: Default::default(),
+            lines: Default::default(),
         };
         let bytes = postcard::to_allocvec(&msg).unwrap();
         let back: AudioReply = postcard::from_bytes(&bytes).unwrap();
@@ -807,6 +870,7 @@ mod tests {
                 status,
                 refused,
                 writes,
+                ..
             } => {
                 assert!(refused);
                 assert_eq!(writes, crate::BlockWrites::Handed);
@@ -862,13 +926,15 @@ mod tests {
     /// index, `latency_us`, `seq`, then a length and each event as
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
-    /// `BlockStatus` variant index: 2 is *sleep*) and `refused`. The bytes are
+    /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
+    /// two `refusals` counts, its fault list (a length, then a cause index and a count each), then
+    /// the block's log lines (a length, then a level byte, a length and the text's bytes each). The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 28] = [
+        const BYTES: [u8; 46] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -878,6 +944,9 @@ mod tests {
             2, // status: sleep
             1, // refused
             1, // writes: handed
+            2, 0xAC, 0x02, // refusals: inputs 2, params 300
+            3, 0, 5, 1, 0x82, 0x01, 2, 7, // faults: three, (output list busy, 5), (offline gave up, 130), (undeclared param, 7)
+            2, 2, 2, b'h', b'i', 5, 0, // lines: two, (warn, "hi"), (trace, "")
         ];
         let midi_out: MidiEventVec = [
             WireMidi {
@@ -898,6 +967,31 @@ mod tests {
             status: tutti_plugin_types::BlockStatus::Sleep,
             refused: true,
             writes: crate::BlockWrites::Handed,
+            refusals: crate::Refusals {
+                inputs: 2,
+                params: 300,
+                faults: {
+                    let mut faults = tutti_plugin_types::Faults::default();
+                    faults.push(tutti_plugin_types::PluginFault::OutputListBusy, 5);
+                    faults.push(tutti_plugin_types::PluginFault::OfflineGaveUp, 130);
+                    faults.push(tutti_plugin_types::PluginFault::UndeclaredParam, 7);
+                    faults
+                },
+            },
+            lines: [
+                tutti_plugin_types::RtRecord::line(
+                    tutti_plugin_types::RtLevel::Warn,
+                    tutti_plugin_types::RtTarget::Plugin,
+                    "hi",
+                ),
+                tutti_plugin_types::RtRecord::line(
+                    tutti_plugin_types::RtLevel::Trace,
+                    tutti_plugin_types::RtTarget::Plugin,
+                    "",
+                ),
+            ]
+            .into_iter()
+            .collect(),
         };
         assert_eq!(postcard::to_allocvec(&msg).unwrap(), BYTES);
         let back: AudioReply = postcard::from_bytes(&BYTES).unwrap();
@@ -967,7 +1061,7 @@ mod tests {
 
     #[test]
     fn test_load_plugin_f64_serialization() {
-        let msg = ControlRequest::LoadPlugin {
+        let msg: ControlRequest = ControlRequest::LoadPlugin {
             path: PathBuf::from("/test/reverb.so"),
             format: PluginFormat::Vst3,
             plugin: Some(PluginId::Vst3(Uid::new([

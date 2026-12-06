@@ -3,14 +3,54 @@
 
 use std::sync::Arc;
 
-use tutti_graph::NodeKey;
 use tutti_platform::monotonic_ns;
 use tutti_timeline::{FadeOut, MotionCommand, TimedError};
 use tutti_units::{At, Beat, SampleRate, Samples};
 
-use crate::{AppKey, Clock, Playhead, PrerollTable, Session};
+use crate::{AppKey, Clock, Offline, Playhead, PrerollTable, Session, SessionFloat, SetRateError};
+
+impl<K: AppKey, F: SessionFloat> Session<K, Offline<F>> {
+    /// Re-prepares the graph for `rate`, and the rest of the session with it:
+    /// the transport converts frame-timed commands in the new rate's frames,
+    /// MIDI's outputs and every open sampler stream follow, and the figures of
+    /// the plan sent are published. An open event tap needs nothing: each of
+    /// its events names the rate it was due at. The re-prepare's second half lands once
+    /// a block has rendered and an update has collected, and that update
+    /// publishes the resumed plan's figures at its commit (until then they are
+    /// the old plan's, and a commit is [`Retry`](crate::Committed::Retry)). A
+    /// session on a device re-rates with its restart.
+    ///
+    /// # Errors
+    ///
+    /// [`SetRateError::RateUnsupported`] naming a node that does not run at
+    /// `rate` ([`Shape::with_rates`](tutti_graph::Shape::with_rates)), or
+    /// [`SetRateError::Commit`] when the graph would not re-prepare; the
+    /// session keeps its rate.
+    pub fn set_sample_rate(&mut self, rate: SampleRate) -> Result<(), SetRateError> {
+        self.graph.set_sample_rate(rate)?;
+        self.transport.set_sample_rate(rate);
+        self.follow_rerate(rate, |_| {});
+        Ok(())
+    }
+}
 
 impl<K: AppKey, C: Clock> Session<K, C> {
+    /// What the session follows once the graph has re-prepared for `rate` and
+    /// the transport was moved to it: MIDI's outputs' JR streams carry on at
+    /// it, then `resume` runs (a restart's reattempt and the executor's adoption of
+    /// the plan), then the figures of the plan sent are published and every
+    /// open sampler stream's ratio is re-derived. The one routine behind
+    /// [`set_sample_rate`](Session::set_sample_rate) and a device restart.
+    pub(crate) fn follow_rerate(&mut self, rate: SampleRate, resume: impl FnOnce(&mut Self)) {
+        self.midi.follow_rate(rate);
+        resume(self);
+        // The figures the first block runs at, published before it.
+        self.graph.publish_sent();
+        // Every open stream's ratio (file rate / session rate) is
+        // re-derived, so it plays on at its pitch.
+        self.sampler.set_sample_rate(rate);
+    }
+
     /// The rate the graph is prepared at; it follows the device's.
     #[must_use]
     pub fn sample_rate(&self) -> SampleRate {
@@ -25,8 +65,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// It moves in block steps; [`beat_now`](Self::beat_now) (or
     /// [`Playhead::beat_now`] on a snapshot already held) is the beat
-    /// extrapolated to the moment a UI draws. A session with no engine
-    /// rendering (detached, or before the first block) reads
+    /// extrapolated to the moment a UI draws. A session before its first
+    /// block reads
     /// [`Playhead::default`]: stopped at the origin, with no clock reading
     /// ([`Playhead::at`] is `None`). An offline bounce renders a fork on
     /// its own timeline and never moves this one.
@@ -120,12 +160,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.graph.latency()
     }
 
-    /// The metronome's node (unwired: the host declares where it lands),
-    /// when the builder inserted one.
-    pub fn click_node(&self) -> Option<NodeKey> {
-        self.transport.click
-    }
-
     /// The session's MPE mode as a target, written with [`set`](Self::set)
     /// and read with [`get`](Self::get).
     #[cfg(feature = "midi")]
@@ -135,7 +169,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// The metronome's targets: its level and when it sounds, written with
-    /// [`set`](Self::set) and read with [`get`](Self::get).
+    /// [`set`](Self::set) and read with [`get`](Self::get). Where it lands is a
+    /// patch's wire from [`Click`](crate::Click).
     #[must_use]
     pub const fn click(&self) -> crate::ClickTargets {
         crate::ClickTargets::new()

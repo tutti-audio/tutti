@@ -7,11 +7,12 @@
 //! the reference plugin in process (a count that is the same figure in both
 //! hostings: lost MIDI).
 
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::OpenPlugin as _;
+use crate::loading::Spec;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin_types::PluginRef;
-use tutti_session::{MainOutput, Session};
+use tutti_session::{MainOutput, Mention, PluginDecl, Session, WireStart as _};
 use tutti_units::{SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -36,23 +37,41 @@ mod clap {
     use crate::support::clap_probe;
     use tutti_graph::{BusError, ForkByClone};
     use tutti_nodes::testing::Const;
-    use tutti_session::ConnectError;
-    use tutti_session::{AnyPlugin, Key};
+    use tutti_session::{AnyPlugin, Key, LoadedPlugin, NodeDecl};
+    use tutti_session::{ConnectError, PatchError, SessionEvent};
 
-    fn loaded(layout: Option<&str>) -> (Session, Key<AnyPlugin>) {
+    /// The reference plugin loaded in a session, declared nowhere.
+    fn open(layout: Option<&str>) -> (Session, LoadedPlugin) {
         // The plugin's file is probed before its variables are set.
         crate::loading::prime(&PluginRef::file(clap_probe()));
         tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
         if let Some(layout) = layout {
             tutti_fixtures::set_env("TUTTI_CLAP_PROBE_PORT_LAYOUT", layout);
         }
-        let mut s = offline();
-        let node = s
-            .load_plugin_blocking(
+        let s = offline();
+        let loaded = s
+            .open_plugin(
                 tutti_fixtures::main_thread(),
                 Spec::new(PluginRef::file(clap_probe())),
             )
             .expect("the reference CLAP plugin loads");
+        (s, loaded)
+    }
+
+    /// The plugin declared under `"plugin"` and wired to the main output.
+    fn on_main(s: &mut Session, loaded: &LoadedPlugin) -> Key<AnyPlugin> {
+        s.patch((
+            PluginDecl::new("plugin", loaded.clone()),
+            Mention::new("plugin").connect(MainOutput),
+        ))
+        .expect("declares");
+        let _ = s.update();
+        s.plugin_key(&"plugin").expect("declared")
+    }
+
+    fn loaded(layout: Option<&str>) -> (Session, Key<AnyPlugin>) {
+        let (mut s, loaded) = open(layout);
+        let node = on_main(&mut s, &loaded);
         (s, node)
     }
 
@@ -60,14 +79,45 @@ mod clap {
     /// input beside its stereo main: `main_input` is bus 0 and the aux input is
     /// bus 1 through `input(1)`,
     /// the same handle `key.bus_input(1)` names; the output buses likewise; a
-    /// source's bus connects into it and the graph says what feeds it; a bus
-    /// the plugin lacks is not a handle and the graph refuses it as a bus the
-    /// node does not declare.
+    /// source's bus connects into it and the commit is accepted; a bus the
+    /// plugin lacks is not a handle and the patch refuses it as a bus the node
+    /// does not declare. (The edge itself is pinned in-crate by
+    /// `wiring_tests`.)
     #[test]
-    fn an_aux_input_wires_through_the_buses_handle() {
-        let (mut s, node) = loaded(Some("1"));
-        let key = node;
-        let buses = s.plugin_view(node).unwrap().buses();
+    fn the_buses_handle_names_the_bus_a_wire_reached() {
+        let (mut s, loaded) = open(Some("1"));
+        let kick_into = |bus: u8| {
+            (
+                PluginDecl::new("plugin", loaded.clone()),
+                NodeDecl::new("kick", ForkByClone(Const::mono(0.5))),
+                Mention::new("kick")
+                    .bus_output(0)
+                    .connect(Mention::new("plugin").bus_input(bus)),
+            )
+        };
+        let refused = s.patch(kick_into(2)).unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                PatchError::Wire {
+                    cause: ConnectError::Bus(BusError::NoSuchBus { .. }),
+                    ..
+                }
+            ),
+            "a bus past the plugin's own is no input: {refused:?}"
+        );
+        s.patch(kick_into(1))
+            .expect("a mono source feeds the mono aux input");
+        let events = s.update();
+        assert!(
+            events.iter().any(|e| matches!(e, SessionEvent::Committed))
+                && !events
+                    .iter()
+                    .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+            "the aux wire commits: {events:?}"
+        );
+        let key = s.plugin_key(&"plugin").expect("declared");
+        let buses = s.plugin_view(key).unwrap().buses();
         assert_eq!(buses.main_input(), Some(key.bus_input(0)));
         assert_eq!(buses.input(1), Some(key.bus_input(1)));
         assert_eq!(buses.output(0), Some(key.bus_output(0)));
@@ -75,21 +125,6 @@ mod clap {
         assert_eq!((buses.input_count(), buses.output_count()), (2, 2));
         assert_eq!(buses.output(2), None);
         assert_eq!(buses.input(2), None);
-
-        let aux = buses.input(1).expect("the probe has an aux input");
-        let kick = s.graph().add(ForkByClone(Const::mono(0.5)));
-        s.graph()
-            .connect(kick.bus_output(0), aux)
-            .expect("a mono source feeds the mono aux input");
-        assert_eq!(s.graph().bus_sources(aux).unwrap(), [kick.bus_output(0)]);
-        let _ = s.update();
-
-        let refused = s.graph().connect(kick.bus_output(0), key.bus_input(2));
-        assert!(
-            matches!(refused, Err(ConnectError::Bus(BusError::NoSuchBus { .. }))),
-            "a bus past the plugin's own is no input: {:?}",
-            refused.map(|_| ())
-        );
     }
 
     /// A plugin with one bus per side has no second input, and its main bus is 0.
@@ -112,8 +147,6 @@ mod clap {
         use tutti_session::PluginHealth;
 
         let (mut s, node) = loaded(None);
-        s.graph().connect(node, MainOutput).unwrap();
-        let _ = s.update();
         let pid = s
             .plugin_view(node)
             .unwrap()
@@ -164,9 +197,7 @@ mod clap {
     /// that moves is `plugin_latency.rs`'s.)
     #[test]
     fn the_diagnostics_latency_is_the_report_plus_the_pipeline() {
-        let (mut s, node) = loaded(None);
-        s.graph().connect(node, MainOutput).unwrap();
-        let _ = s.update();
+        let (s, node) = loaded(None);
         let diag = s.plugin_view(node).unwrap().diagnostics();
         let own = tutti_clap_test_plugin::REPORTED_LATENCY_SAMPLES as usize;
         assert_eq!(diag.reported_latency(), Samples::new(own));
@@ -185,6 +216,7 @@ mod vst2 {
 
     use tutti_fixtures::midi;
     use tutti_graph::EventCapacity;
+    use tutti_session::EventInletDecl;
     use tutti_ump::MidiChannel;
     use tutti_units::Losses;
 
@@ -199,17 +231,23 @@ mod vst2 {
     fn midi_past_the_nodes_input_bound_is_reported_as_dropped_events() {
         use tutti_session::SessionEvent;
         let mut s = offline();
-        let node = s
-            .load_plugin_blocking(
+        let loaded = s
+            .open_plugin(
                 tutti_fixtures::main_thread(),
                 Spec::new(PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf())),
             )
             .expect("the in-process VST2 loads");
-        s.graph().connect(node, MainOutput).unwrap();
-        let (inlet, mut writer) = s.graph().open_event_inlet(EventCapacity::of(512));
-        s.graph()
-            .connect(inlet.event_output(0), node.event_input(0))
-            .unwrap();
+        s.patch((
+            PluginDecl::new("vst2", loaded),
+            Mention::new("vst2").connect(MainOutput),
+            EventInletDecl::new("inlet", EventCapacity::of(512)),
+            Mention::new("inlet")
+                .event_output(0)
+                .connect(Mention::new("vst2").event_input(0)),
+        ))
+        .expect("declares");
+        let node = s.plugin_key(&"vst2").expect("declared");
+        let mut writer = s.event_inlet_writer(&"inlet").expect("an event inlet");
         let _ = s.update();
 
         let diag = || s.plugin_view(node).unwrap().diagnostics();
@@ -236,11 +274,11 @@ mod vst2 {
                 .into_iter()
                 .filter_map(|e| match e {
                     SessionEvent::EventsDropped {
-                        node: n,
+                        key: "vst2",
                         port: None,
                         count,
                         ..
-                    } if n == node.into() => Some(count),
+                    } => Some(count),
                     _ => None,
                 })
                 .sum::<u64>()

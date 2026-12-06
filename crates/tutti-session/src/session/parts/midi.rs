@@ -6,7 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
-use std::sync::Arc;
+use crate::SessionEvent;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -16,13 +16,15 @@ use tutti_timeline::MotionCommand;
 use tutti_units::{Losses, SampleRate, Samples};
 
 use super::TransportPart;
+use crate::AppKey;
 use crate::Key;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
-use crate::midi::MidiState;
+use crate::midi::{Feeds, KeyNodes, Midi, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
+use crate::patch::{PatchFloat, RouteDecls};
 use crate::value::{SlotCell, SlotId, ValueTable};
-use crate::{Playhead, SessionEvent, TransportHandle};
+use crate::{Playhead, TransportHandle};
 
 #[cfg(feature = "midi-hardware")]
 mod hardware;
@@ -32,60 +34,63 @@ mod hardware;
 
 use hardware::Hardware;
 
-/// The engine's MIDI, as graph nodes the builder inserts: the sync node (Beat
-/// Clock, MTC and Machine Control, sending nothing until a host sets its
-/// messages), with its controls. An input port's input node is not here: each
-/// input port makes its own (`MidiInput::node`), and each output its own
-/// (`MidiSink::node`, `MidiOutput::node`), fed by the sync node.
-#[derive(Clone, Debug)]
-pub struct MidiNodes {
-    /// Which of an input port's event outputs carries which Group and channel
-    /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
-    pub input_ports: tutti_midi_runtime::MidiInputPorts,
-    /// The sync node, on Group 1.
-    pub sync: NodeKey,
-    /// What the sync node sends (`messages()`) and could not send (`losses()`).
-    pub sync_controls: Arc<tutti_midi_runtime::SyncOutControls>,
-}
-
 /// The session's MIDI: what it declared, and the OS layer under it.
 #[derive(Debug)]
-pub(crate) struct MidiPart {
-    /// The engine's MIDI nodes, when the builder inserted them.
-    pub(crate) nodes: Option<MidiNodes>,
+pub(crate) struct MidiPart<K> {
     /// Clips, live inputs, routes and the outputs.
     pub(crate) state: MidiState,
+    /// What the session feeds into the app's nodes, by key.
+    pub(crate) feeds: Feeds<K>,
     /// The OS MIDI layer and who the session is on the wire.
     pub(crate) hardware: Hardware,
 }
 
-/// What the followed clock and Machine Control asked of the transport in one
-/// poll, and whether following edited the graph.
-#[derive(Debug, Default)]
-pub(crate) struct Followed {
-    actions: Vec<Placed>,
-    edited: bool,
-}
+impl<K> MidiPart<K> {
+    /// The node `end` names, `None` for one that is closed, retired or not
+    /// established, and for an end that is not the MIDI's.
+    pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
+        self.state.end_node(end)
+    }
 
-impl Followed {
-    /// Whether the graph was edited, which the caller commits.
-    pub(crate) fn edited(&self) -> bool {
-        self.edited
+    /// The node `end` names, a peer's also while it is away.
+    pub(crate) fn held_end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
+        self.state.held_end_node(end)
     }
 }
 
-impl MidiPart {
-    pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
-        let (hardware, state) = Hardware::new(parts);
-        Self {
-            nodes: parts.midi.take(),
-            state: state.with_mpe(options.mpe_mode),
+impl<K: Ord + Clone> MidiPart<K> {
+    /// The MIDI part, its cells registered in `table`.
+    pub(crate) fn new<F: Float>(
+        parts: &mut Parts<F>,
+        options: &Options,
+        table: &ValueTable,
+    ) -> Self {
+        // The engine's MIDI as graph nodes: the sync node sends nothing until a
+        // host sets its messages. An input port's input node and an output's node
+        // are made when their ports open, and the sync node feeds each output.
+        let sync = parts.graph.add(tutti_midi_runtime::SyncOut::from(
+            tutti_midi_runtime::SyncOutConfig::new(tutti_ump::MidiGroup::FIRST),
+        ));
+        let controls = parts
+            .graph
+            .controls(&sync)
+            .cloned()
+            .expect("the sync node was added a moment ago");
+        let state =
+            MidiState::new(sync.erase(), controls, options.midi_ports).with_mpe(options.mpe_mode);
+        let (hardware, state) = Hardware::new(parts, state);
+        parts.adopt(state.mpe());
+        let part = Self {
+            state,
+            feeds: Feeds::default(),
             hardware,
-        }
+        };
+        part.provide_values(table);
+        part
     }
 
     /// Registers the MIDI cells in `table`.
-    pub(crate) fn provide_values(&self, table: &ValueTable) {
+    fn provide_values(&self, table: &ValueTable) {
         self.hardware.provide_values(table);
         table.provide(
             SlotId::OutputLatency,
@@ -95,20 +100,6 @@ impl MidiPart {
             SlotId::MpeMode,
             crate::value::PublishedSlot::new(self.state.mpe().clone()),
         );
-    }
-
-    /// The cells the audio thread published to, scanned and what no block holds
-    /// freed: how many retired values are still held.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.hardware.reclaim() + self.state.mpe().reclaim()
-    }
-
-    /// `node` left the graph: what the session held of it goes. A clip's
-    /// transform, or a transform's clip, is the other node of the pair, which
-    /// the caller takes out of the graph too.
-    #[must_use = "the clip's other node is still in the graph"]
-    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
-        self.state.forget_node(node)
     }
 
     /// Each of `gained` that is a clip player node sends its new receiver the
@@ -130,61 +121,99 @@ impl MidiPart {
     /// force, then the devices are stepped. Whether the graph was edited.
     pub(crate) fn poll_devices<F: Float>(
         &mut self,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        let networks = self
-            .state
-            .midi_network_phase(self.nodes.as_ref(), graph, out);
-        let devices = self
-            .hardware
-            .poll(&mut self.state, self.nodes.as_ref(), graph, now, out);
+        let networks = self.state.midi_network_phase(graph, out);
+        let devices = self.hardware.poll(&mut self.state, graph, now, out);
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
-            self.state.compile_feeds_for(self.nodes.as_ref(), graph);
+            self.state.compile_feeds_for(&self.feeds, node_of, graph);
         }
         networks || devices
     }
 
-    /// The tempo, the MIDI clock and Machine Control the session follows, read
-    /// after the devices: what a device sent in the block before is in its tap.
-    pub(crate) fn poll_follow<F: Float>(
+    /// A patch was applied: `routes` are the session's route sets, and every
+    /// clip and live input follows the node its key names now, the routes
+    /// compiling onto them with a session end read through `end_of`.
+    pub(crate) fn follow_declared<F: Float>(
         &mut self,
-        transport: &TransportPart,
-        playhead: Playhead,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
+        end_of: impl Fn(&crate::SessionEnd) -> Option<NodeKey>,
+        routes: RouteDecls<K>,
         graph: &mut Graph<F>,
-        out: &mut Vec<SessionEvent>,
-    ) -> Followed {
-        let follow = FollowCx {
+    ) {
+        self.feeds.declare_routes(routes.into_sets());
+        self.state
+            .follow_declared(&mut self.feeds, node_of, end_of, graph);
+    }
+
+    /// `node` left the graph: the clip or live input of the session's own it
+    /// was a node of is forgotten, and the clip's other node is returned for the
+    /// caller to take out of the graph.
+    #[must_use = "the clip's other node is still in the graph"]
+    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
+        self.feeds.forget_node(node)
+    }
+
+    /// The session's MIDI calls over `graph` and the nodes `kept` declared.
+    pub(crate) fn open<'a, F: PatchFloat>(
+        &'a mut self,
+        graph: &'a mut Graph<F>,
+        kept: &'a dyn KeyNodes<K>,
+        transport: &'a TransportPart,
+        executor: tutti_platform::WeakExecutor,
+    ) -> Midi<'a, K, F>
+    where
+        K: AppKey,
+    {
+        Midi {
+            graph,
+            state: &mut self.state,
+            feeds: &mut self.feeds,
+            kept,
             settings: transport.settings(),
-            meter: transport.settings().project_meter(),
-            bases: &transport.bases,
-            playhead,
-        };
-        let tempo_edited = self.state.follow_phase(&follow, graph, out);
-        let (clock_actions, clock_edited) = self.state.clock_phase(&follow, graph, out);
-        let (machine_actions, machine_edited) = self.state.machine_phase(&follow, graph, out);
-        Followed {
-            actions: clock_actions.into_iter().chain(machine_actions).collect(),
-            edited: tempo_edited || clock_edited || machine_edited,
+            meter: transport.settings().project_meter().clone(),
+            bases: transport.bases.clone(),
+            executor,
+            #[cfg(feature = "midi-hardware")]
+            io: self.hardware.locked(),
+            #[cfg(feature = "midi-hardware")]
+            link: self.hardware.link(),
         }
     }
 
-    /// Sends what a followed MIDI clock asked of the transport, each command at
-    /// the frame it was placed on (`At::NextBlock` for Machine Control). A command
-    /// the transport's list has no room for is dropped and logged, and counted
+    /// The tempo, the MIDI clock and Machine Control the session follows, read
+    /// after the devices: what a device sent in the block before is in its tap.
+    ///
+    /// Sends what a followed MIDI clock and Machine Control asked of the
+    /// transport, each command at the frame it was placed on (`At::NextBlock`
+    /// for Machine Control). A command the transport's list has no room for is
+    /// dropped and logged, and counted
     /// ([`MidiEvent::ClockCommandsRefused`](crate::MidiEvent::ClockCommandsRefused)):
     /// the source says its position again with the next message.
-    pub(crate) fn send_follow(
-        followed: Followed,
-        handle: &TransportHandle,
-        out: &mut Vec<SessionEvent>,
+    pub(crate) fn poll_follow(
+        &mut self,
+        transport: &TransportPart,
+        playhead: Playhead,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
-        let refused: Losses = followed
-            .actions
+        let follow = FollowCx {
+            settings: transport.settings(),
+            meter: transport.settings().project_meter().clone(),
+            bases: &transport.bases,
+            playhead,
+            output_delay: self.state.output_delay(),
+        };
+        self.state.follow_phase(&follow, out);
+        let clock_actions = self.state.clock_phase(&follow, out);
+        let machine_actions = self.state.machine_phase(&follow, out);
+        let refused: Losses = clock_actions
             .into_iter()
-            .map(|placed| Losses::refused(u64::from(!Self::send_action(placed, handle))))
+            .chain(machine_actions)
+            .map(|placed| Losses::refused(u64::from(!Self::send_action(placed, &transport.handle))))
             .sum();
         if refused != Losses::NONE {
             out.push(crate::MidiEvent::ClockCommandsRefused(refused).into());
@@ -213,10 +242,9 @@ impl MidiPart {
         self.hardware.set_block(block, rate);
     }
 
-    /// The outputs' taps are on one scale of frames, the rate they were opened
-    /// at: reopens those of a graph re-prepared at another rate. Whether the
-    /// graph was edited.
-    pub(crate) fn follow_rate<F: Float>(&mut self, graph: &mut Graph<F>, now: Instant) -> bool {
-        self.state.follow_rate(graph, now)
+    /// The outputs' JR Timestamp streams carry on at `rate`, the graph's after
+    /// a re-prepare.
+    pub(crate) fn follow_rate(&mut self, rate: SampleRate) {
+        self.state.follow_rate(rate);
     }
 }

@@ -9,7 +9,7 @@ use dpi::Size;
 use tutti_plugin_types::{
     AutomationMode, ContentScale, Control, Editor, EditorCapabilities, EditorError, EditorOpened,
     EditorWindow, InProcess, KeyEvent, KeyUse, MainThreadMarker, MainWorkHandle, ParamEdit,
-    PluginError, PluginRef, PluginResult, WindowHandle,
+    PluginError, PluginRef, PluginResult, WindowHandle, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -104,8 +104,11 @@ impl Editor for Vst3Editor {
     fn set_parameter(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
         // VST3's `setParamNormalized` takes the host domain unchanged. The
         // mirror follows the host's write policy: a write the plugin refuses
-        // (undeclared or read-only) is not mirrored either.
-        let _ = Control::set_parameter(&mut self.inner, main, id, value);
+        // (undeclared or read-only) is not mirrored either. The bridge's
+        // `set_parameter_value` answers the app that refusal at the call
+        // (`ParamWriteError`), so an `Err` here is that one write and is not
+        // counted again.
+        let _ = Writes::set_parameter(&mut self.inner, main, id, value);
     }
 
     fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
@@ -113,11 +116,11 @@ impl Editor for Vst3Editor {
         // is the instance whose editor shows the knob-glow feedback. The host
         // crate encodes the format-neutral mode onto the VST3 `IAutomationState`
         // bitmask.
-        let _ = Control::set_automation_state(&mut self.inner, main, mode);
+        Control::set_automation_state(&mut self.inner, main, mode);
     }
 
     fn set_state(&mut self, main: MainThreadMarker, data: &[u8]) -> PluginResult<()> {
-        Control::load_state(
+        Writes::load_state(
             &mut self.inner,
             main,
             data,

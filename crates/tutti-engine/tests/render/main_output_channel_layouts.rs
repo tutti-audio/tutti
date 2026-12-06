@@ -7,7 +7,7 @@
 //! inside the CPAL callback, so the engine refuses such a main output on the control
 //! thread instead; these run in both profiles on purpose.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::{declare_outputs, feed_output};
 
 use crate::support;
 
@@ -31,14 +31,14 @@ fn main_output(outputs: usize, wire: &[usize]) -> (Editor, tutti_graph::Executor
         MaxBlock::of(Samples::new(256)),
     ));
     ed.insert(NodeKey(1), "sine", ForkByClone(Sine::new(Hz::new(440.0))));
-    ed.wire_declared_outputs((0..outputs).map(|ch| {
-        if wire.contains(&ch) {
-            PortSource::Node(OutputPort::new(NodeKey(1), 0))
-        } else {
-            PortSource::Zero
-        }
-    }))
-    .unwrap();
+    declare_outputs(&mut ed, ChannelLayout::clamped(outputs));
+    for &ch in wire.iter().filter(|&&ch| ch < outputs) {
+        feed_output(
+            &mut ed,
+            ch as u16,
+            [PortSource::Node(OutputPort::new(NodeKey(1), 0))],
+        );
+    }
     ed.commit().expect("commits");
     (ed, exec)
 }

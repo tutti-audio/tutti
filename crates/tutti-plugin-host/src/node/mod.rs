@@ -1,6 +1,6 @@
 //! The plugin node, over any [`Loaded`](tutti_plugin_types::Loaded) hosting: an
-//! [`InProcess`](tutti_plugin_types::InProcess) format ([`load_client`]), or a
-//! plugin hosted by another process ([`client_over`]: built over an
+//! [`InProcess`](tutti_plugin_types::InProcess) format ([`load_client`](crate::load_client)), or a
+//! plugin hosted by another process ([`client_over`](crate::client_over): built over an
 //! already-activated plugin, with no main thread).
 //!
 //! The plugin's `Lifecycle` runs on the control side; its
@@ -12,27 +12,28 @@
 //! ([`BlockLosses::failed`](crate::BlockLosses::failed)). The handle's control surface is the plugin's
 //! [`Control`](tutti_plugin_types::Control).
 //!
-//! Nothing here names a format: [`load_client`] takes any `InProcess` format the
+//! Nothing here names a format: [`load_client`](crate::load_client) takes any `InProcess` format the
 //! caller names.
 
+mod causes;
 mod client;
 mod control_backend;
 mod fork;
 mod graph;
 mod host_edits;
 mod instance;
-mod loader;
 #[cfg(test)]
 mod midi_map_tests;
 #[cfg(test)]
 mod mute_tests;
-mod off_main_wait;
 mod rebind;
 mod width_error;
+mod wire;
 
-pub use client::{InProcessClient, LiveView, PluginNode};
-pub use loader::{
-    ClientOverError, LoadClientError, client_over, load_client, load_client_restoring,
-};
+pub(crate) use client::Declared;
+pub use client::{InProcessClient, LiveView, ModeAnnouncer, PluginNode, declared_shape};
+pub(crate) use control_backend::{ControlBackend, Reporting};
+pub(crate) use instance::Instance;
 pub use rebind::{Pending, RebindError, Rebinder, Settlement};
 pub use width_error::WidthError;
+pub(crate) use wire::{Wired, Wiring, load_wired};

@@ -184,7 +184,8 @@ midi-hardware = ["midi", "dep:tutti-midi-hardware", "dep:tutti-midi-device", "de
 # The OS MIDI backend of `midi-hardware`, one per OS and a no-op off it (and without
 # `midi-hardware`); all on by default but `winmm`, which replaces `midi-services` on
 # Windows (with both on the backend is winmm), so only the app turns it on.
-# `default-features = false` leaves the stub, which lists no device.
+# `default-features = false` leaves the stub, which lists no device (on wasm32 the backend is
+# Web MIDI, which has no feature).
 alsa = ["tutti-midi-hardware?/alsa", "tutti-session?/alsa"]
 coremidi = ["tutti-midi-hardware?/coremidi", "tutti-session?/coremidi"]
 midi-services = ["tutti-midi-hardware?/midi-services", "tutti-session?/midi-services"]
@@ -201,7 +202,7 @@ soundfont = ["midi", "dep:tutti-soundfont", "dep:tutti-sf2", "tutti-session?/sou
 sampler = ["dep:tutti-sampler", "tutti-session?/sampler"]
 # `Session::analyze` and `tutti::measure`.
 analyze = ["session", "dep:tutti-measure", "tutti-session?/analyze"]
-# Live audio input from the sound card: `Session::add_input`, takes, mic capture;
+# Live audio input from the sound card: `Session::open_input`, takes, mic capture;
 # implies `device` and `record`.
 capture = ["record", "device", "tutti-cpal/capture", "tutti-session/capture"]
 # Export. `export` is the offline renderer and WAV, which is pure Rust; FLAC and

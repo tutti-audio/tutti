@@ -275,7 +275,7 @@ fn a_profile_not_offered_at_that_address_is_nakked_with_its_id() {
         };
         assert_eq!(*to, Muid::of(PEER));
         assert_eq!(header.device_id, message.header().device_id);
-        assert_eq!(nak.nak_sub_id2.get(), sub);
+        assert_eq!(nak.original_sub_id2.get(), sub);
         assert_eq!(nak.status, NakStatus::ProfileNotSupported);
         let wanted = match &message {
             CiMessage::SetProfileOn { profile, .. } | CiMessage::SetProfileOff { profile, .. } => {

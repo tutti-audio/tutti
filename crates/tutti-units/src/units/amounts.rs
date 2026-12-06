@@ -26,7 +26,7 @@ unit! {
     ///
     /// What the graph holds per node is this blend of the node's output with
     /// its own input delayed by the node's declared latency
-    /// (`Editor::set_mix` of `tutti-graph`, doc 013).
+    /// (`Editor::set_mix` of `tutti-graph`).
     ///
     /// A *position on a scale*, not a magnitude — which is why it does not
     /// scale: half of a 50% blend is not a meaningful quantity, and
@@ -216,41 +216,37 @@ impl Feedback {
     }
 }
 
-// `Bipolar` is a `Unit` (below), which is already a `Quantity`, so it takes the
-// type and its error without the macro's own `Quantity` impl.
-crate::ranged! {
-    @items []
-    /// A signed amount, `-1..=1`: the depth of a modulation route, a pitch
-    /// bend, or the value of a control with no target of its own, such as a
-    /// macro's position.
-    ///
-    /// Signed on purpose: a negative amount inverts, so an LFO at a depth of
-    /// [`MIN`](Self::MIN) is the same shape phase-flipped. That is the whole
-    /// reason this is not just an [`Amplitude`], and the reason it has a sign
-    /// where `Mix` and `Feedback` do not. It negates (`-x` is the same amount
-    /// the other way) and orders.
-    ///
-    /// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
-    /// anything outside `-1..=1`, and so do `TryFrom<f64>` and serde.
-    /// [`of`](Self::of) is for a literal. [`clamped`](Self::clamped) is the one
-    /// saturating constructor; [`Unit::from_raw`] is it too, since a parameter
-    /// cell holds any float.
-    ///
-    /// ```
-    /// use tutti_units::Bipolar;
-    ///
-    /// assert_eq!(Bipolar::new(0.25).map(Bipolar::get), Some(0.25));
-    /// assert_eq!(Bipolar::new(1.5), None);
-    /// assert_eq!(-Bipolar::MAX, Bipolar::MIN);
-    /// assert_eq!(Bipolar::clamped(1.5), Bipolar::MAX);
-    /// ```
-    #[repr(transparent)]
-    #[derive(Default)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    Bipolar(f64), BipolarOutOfRange, "within -1..=1",
-    |raw| raw >= -1.0 && raw <= 1.0
-}
+/// A signed amount, `-1..=1`: the depth of a modulation route, a pitch
+/// bend, or the value of a control with no target of its own, such as a
+/// macro's position.
+///
+/// Signed on purpose: a negative amount inverts, so an LFO at a depth of
+/// [`MIN`](Self::MIN) is the same shape phase-flipped. That is the whole
+/// reason this is not just an [`Amplitude`], and the reason it has a sign
+/// where `Mix` and `Feedback` do not. It negates (`-x` is the same amount
+/// the other way) and orders.
+///
+/// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
+/// anything outside `-1..=1`, and so do `TryFrom<f64>` and serde.
+/// [`of`](Self::of) is for a literal. [`clamped`](Self::clamped) is the one
+/// saturating constructor; [`Unit::from_raw`] is it too, since a parameter
+/// cell holds any float.
+///
+/// ```
+/// use tutti_units::Bipolar;
+///
+/// assert_eq!(Bipolar::new(0.25).map(Bipolar::get), Some(0.25));
+/// assert_eq!(Bipolar::new(1.5), None);
+/// assert_eq!(-Bipolar::MAX, Bipolar::MIN);
+/// assert_eq!(Bipolar::clamped(1.5), Bipolar::MAX);
+/// ```
+#[repr(transparent)]
+#[derive(Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = BipolarOutOfRange, what = "within -1..=1", valid = |raw| raw >= -1.0 && raw <= 1.0, no_quantity)]
+pub struct Bipolar(f64);
 
 // NOT `Additive` and NOT `Scalable`: a sum or a scaled amount can leave
 // `-1..=1`. Do the arithmetic on the raw number and call `new` (or

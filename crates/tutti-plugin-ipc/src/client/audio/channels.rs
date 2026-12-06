@@ -21,15 +21,15 @@ use super::messages::{AudioCommand, AudioResponse, ControlCommand, Setting};
 use crate::transport::control::{ControlUnparker, ControlWait, control_unparker};
 use crossbeam_queue::ArrayQueue;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tutti_plugin_types::EditReader;
 use tutti_plugin_types::PipelineCounts;
-use tutti_rt::AudioThreadCell;
 use tutti_rt::{
-    AtomicCell, Counter, Generation, Mutex, Overflow, Parker, RingReader, RingWriter, Tally,
-    TallyWriter, Unparker, parker, ring, tally,
+    AtomicCell, Counter, Generation, Mutex, Overflow, Parker, PushError, RingReader, RingWriter,
+    Tally, TallyWriter, Unparker, parker, ring, tally,
 };
+use tutti_rt::{AudioThreadCell, WriteHold, WriteHolds};
 use tutti_units::{Chunks, Normalized, ParamId, SampleRate};
 
 /// How many commands each lane's queue holds before a push fails. The block
@@ -110,6 +110,15 @@ pub(super) struct Channels {
     /// claim drains at the next), and a control thread that installs a reader or
     /// flushes claims it waiting.
     host_edits: Arc<AudioThreadCell<Option<HostSlots>>>,
+    /// A flush for the host's writes with no block to carry them is queued and
+    /// the lane has not yet dequeued it: a write made meanwhile rides it
+    /// ([`AudioBridge::flush_idle_writes`](super::AudioBridge::flush_idle_writes)).
+    idle_flush_queued: Arc<AtomicBool>,
+    /// The fork saves in flight ([`SaveHold`]): while it is not 0 the audio lane
+    /// keeps every write it drains owed and sends none
+    /// ([`Drain::held`]). One count for any number of forks gathered close
+    /// together, so the hold lasts until the last of their saves ends.
+    save_holds: WriteHolds,
     /// How many chunks the bridge thread abandoned on a missed budget, ever:
     /// a loss, and with [`replies`](Self::replies) the hang verdict's input.
     abandoned: TallyWriter<Chunks>,
@@ -159,15 +168,6 @@ pub(super) struct Channels {
     /// What became of each of the last [`BATCH_OUTCOMES`] chunks the bridge thread
     /// dealt with, for the batcher to look up.
     fates: Arc<BatchOutcomes>,
-    /// The control thread is reading the control connection for news: set when
-    /// its wait ended on the stream, cleared after the lane is read dry and
-    /// the events are delivered.
-    news: Arc<std::sync::atomic::AtomicBool>,
-    /// A watch on the control connection, kept while the control thread runs:
-    /// [`bytes_waiting`](Self::bytes_waiting) asks it whether bytes the thread
-    /// has not read are there, which `news` alone misses before the thread's
-    /// wait has returned.
-    probe: Arc<Mutex<Option<Arc<crate::transport::control::Watch>>>>,
     /// Notified on a lane's thread when a response is queued and when it has
     /// finished a turn (a lane read dry, a command answered): what a control or
     /// worker thread waiting on the bridge sleeps on. The server's watch
@@ -306,11 +306,18 @@ struct HostSlots {
 }
 
 impl HostSlots {
-    fn drain(&self) -> Drain {
+    /// Drains the slots into `apply` and says where the drain stood. The holds
+    /// are read after the drain's reads ([`EditReader::drain_held`]): a write
+    /// made after a hold began was made after its begin (the writer takes the
+    /// lock the begin was made under), and the drain that read it sees the
+    /// hold, so the write is never sent past a hold it followed.
+    fn drain(&mut self, holds: &WriteHolds, apply: impl FnMut(ParamId, Normalized, u32)) -> Drain {
+        let held = self.reader.drain_held(holds, apply);
         Drain {
             table: self.table,
             epoch: self.reader.epoch(),
             swept: self.reader.swept(),
+            held,
         }
     }
 }
@@ -326,6 +333,45 @@ pub(super) struct Drain {
     /// The generation the drain swept: the request that carries its values
     /// publishes it as applied once the server's answer says they were.
     pub(super) swept: Generation,
+    /// A fork's save is in flight: the writes this drain took are kept owed,
+    /// sent by the first drain after the hold ends, and the drain's `swept` is
+    /// published for none of them.
+    pub(super) held: bool,
+}
+
+/// The host's writes made after a fork's save was asked for, kept out of the
+/// plugin until the save's answer arrives or is lost: what the host can still
+/// change after the gather does not reach the fork's state. Dropped with the
+/// save's answer (or the ask, if its lane ends), which ends the hold and
+/// owes the writes a flush.
+///
+/// The slots keep one value per parameter and no write's number, so the hold
+/// is the whole drain: every write the lane drains while any hold lasts stays
+/// owed, the ones made before the save was asked for included (those are stated
+/// beside the state as pending and are sent after it).
+pub(super) struct SaveHold {
+    /// Taken on drop, so the hold ends before `release` is told.
+    hold: Option<WriteHold>,
+    /// Told on release that writes wait for a flush no block may carry.
+    release: Box<dyn Fn() + Send + Sync>,
+}
+
+impl SaveHold {
+    pub(super) fn new(holds: &WriteHolds, release: impl Fn() + Send + Sync + 'static) -> Self {
+        // Under the lock the writes are made under, so a write after it is
+        // after this begin.
+        Self {
+            hold: Some(holds.begin()),
+            release: Box::new(release),
+        }
+    }
+}
+
+impl Drop for SaveHold {
+    fn drop(&mut self) {
+        drop(self.hold.take());
+        (self.release)();
+    }
 }
 
 impl Channels {
@@ -359,6 +405,8 @@ impl Channels {
             sample_rate: Arc::new(AtomicCell::new(sample_rate)),
             reply_wait_ns: Arc::new(AtomicU64::new(0)),
             host_edits: Arc::new(AudioThreadCell::new(None)),
+            idle_flush_queued: Arc::new(AtomicBool::new(false)),
+            save_holds: WriteHolds::default(),
             abandoned: abandoned.writer(),
             late: late.writer(),
             commands_refused: commands_refused.writer(),
@@ -370,8 +418,6 @@ impl Channels {
             dropped_midi: dropped_midi.writer(),
             skipped: skipped.writer(),
             fates: Arc::new(BatchOutcomes::new()),
-            news: Arc::default(),
-            probe: Arc::default(),
             progress,
         };
         Ok((
@@ -394,6 +440,25 @@ impl Channels {
         *cell = Some(HostSlots { table, reader });
     }
 
+    /// Begins a hold on the host's writes ([`SaveHold`]). Call it holding the
+    /// lock the writes are made under, so every write after it follows the
+    /// count.
+    pub(super) fn hold_writes(&self, release: impl Fn() + Send + Sync + 'static) -> SaveHold {
+        SaveHold::new(&self.save_holds, release)
+    }
+
+    /// Claims the right to queue the idle flush: `false` when one is queued
+    /// and not yet dequeued.
+    pub(super) fn claim_idle_flush(&self) -> bool {
+        !self.idle_flush_queued.swap(true, Ordering::AcqRel)
+    }
+
+    /// The idle flush was dequeued, or never queued: the next write asks again.
+    /// Before the lane drains the slots, so a write after this is not missed.
+    pub(super) fn release_idle_flush(&self) {
+        self.idle_flush_queued.store(false, Ordering::Release);
+    }
+
     /// Takes the cell, waiting while the audio lane drains. Control side.
     fn claim_host_edits(&self) -> tutti_rt::BorrowGuard<'_, Option<HostSlots>> {
         loop {
@@ -414,8 +479,7 @@ impl Channels {
     ) -> Option<Drain> {
         let mut cell = self.host_edits.try_borrow_mut()?;
         let slots = cell.as_mut()?;
-        slots.reader.drain_in_epoch(apply);
-        Some(slots.drain())
+        Some(slots.drain(&self.save_holds, apply))
     }
 
     /// What no block has taken, claiming the cell, and the [`Drain`] that took
@@ -424,10 +488,10 @@ impl Channels {
         let mut cell = self.claim_host_edits();
         let slots = cell.as_mut()?;
         let mut taken = Vec::new();
-        slots
-            .reader
-            .drain_in_epoch(|id, value, epoch| taken.push((id, value, epoch)));
-        Some((taken, slots.drain()))
+        let drain = slots.drain(&self.save_holds, |id, value, epoch| {
+            taken.push((id, value, epoch));
+        });
+        Some((taken, drain))
     }
 
     /// Tells the host's writer the server applied the writes of `table` up to
@@ -439,7 +503,7 @@ impl Channels {
         if let Some(slots) = self.claim_host_edits().as_mut()
             && slots.table == table
         {
-            slots.reader.publish_applied_through(through);
+            slots.reader.publish_applied(through);
         }
     }
 
@@ -524,51 +588,6 @@ impl Channels {
             return Some(Setting::RenderMode(mode));
         }
         None
-    }
-
-    /// The control thread is reading the control connection for news.
-    pub(super) fn set_news(&self) {
-        self.news.store(true, Ordering::Release);
-        // Pairs with the fence after `bytes_waiting`'s poll: this flag is
-        // visible before the bytes it covers are taken off the connection, so
-        // a checker that saw the bytes gone and then fenced reads it set.
-        std::sync::atomic::fence(Ordering::SeqCst);
-    }
-
-    /// Whether [`set_news`](Self::set_news) was called since the last
-    /// [`clear_news`](Self::clear_news).
-    pub(super) fn news_pending(&self) -> bool {
-        self.news.load(Ordering::Acquire)
-    }
-
-    /// Keeps `watch` as the probe [`bytes_waiting`](Self::bytes_waiting) asks.
-    pub(super) fn set_probe(&self, watch: Arc<crate::transport::control::Watch>) {
-        *self.probe.lock() = Some(watch);
-    }
-
-    /// Lets the connection's duplicate go once nothing watches it.
-    pub(super) fn clear_probe(&self) {
-        *self.probe.lock() = None;
-    }
-
-    /// Whether the control connection has bytes the control thread has not read
-    /// (one `poll`, no wait). `false` with no probe. A fence follows the poll,
-    /// so a [`news_pending`](Self::news_pending) read after this sees a flag
-    /// the control thread set before it took the bytes.
-    pub(super) fn bytes_waiting(&self) -> bool {
-        let waiting = self
-            .probe
-            .lock()
-            .as_ref()
-            .is_some_and(|watch| watch.wait_readable(Duration::ZERO));
-        std::sync::atomic::fence(Ordering::SeqCst);
-        waiting
-    }
-
-    /// The control thread has read the control connection dry and delivered
-    /// what it said.
-    pub(super) fn clear_news(&self) {
-        self.news.store(false, Ordering::Release);
     }
 
     /// Wake both lanes' threads to re-check their stop condition (shutdown, a
@@ -764,8 +783,14 @@ impl Channels {
     /// with that block. A command pushed before a block may still reach the
     /// server after it: holding the block for the command would let a stuck
     /// control request stall audio.
-    pub(super) fn push_control(&self, cmd: ControlCommand) -> bool {
-        self.push_control_back(cmd).is_ok()
+    ///
+    /// # Errors
+    ///
+    /// [`PushError::Full`] when the queue refused it. The queue's reading end is
+    /// held by this struct, so it is never gone: a gone plugin is the bridge's
+    /// crashed flag, which a caller checks.
+    pub(super) fn push_control(&self, cmd: ControlCommand) -> Result<(), PushError> {
+        self.push_control_back(cmd).map_err(|_| PushError::Full)
     }
 
     /// [`push_control`](Self::push_control), giving the command back when the
@@ -869,8 +894,7 @@ impl Channels {
         slots.fence.take().map(|applied| (Setting::Fence, applied))
     }
 
-    /// Record a render-mode or rate change the audio lane gave up on. Audio
-    /// lane's thread only.
+    /// Record a render-mode or rate change the audio lane gave up on.
     pub(super) fn note_unapplied(&self) {
         self.unapplied.add(1);
     }
@@ -1002,10 +1026,16 @@ mod tests {
     fn a_control_command_is_stamped_with_the_newest_block_pushed() {
         let (c, _parker) = channels();
         c.note_submitted(5);
-        assert!(c.push_control(ControlCommand::tell(crate::CloseEditor)));
+        assert!(
+            c.push_control(ControlCommand::tell(crate::CloseEditor))
+                .is_ok()
+        );
         assert_eq!(c.pop_control().map(|s| s.after), Some(0), "5 is not queued");
         c.note_pushed(5);
-        assert!(c.push_control(ControlCommand::tell(crate::CloseEditor)));
+        assert!(
+            c.push_control(ControlCommand::tell(crate::CloseEditor))
+                .is_ok()
+        );
         assert_eq!(c.pop_control().map(|s| s.after), Some(5));
     }
 

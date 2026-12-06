@@ -18,7 +18,7 @@
 //! listing produced.
 
 use std::path::PathBuf;
-use tutti_fixtures::main_thread;
+use tutti_fixtures::{block_on, main_thread};
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
@@ -87,8 +87,8 @@ fn a_listed_preset_loads_the_program_it_names() {
     // from the listing is what a caller does.
     let wanted = presets[2].id.clone();
     assert_eq!(
-        handle.load_preset(main_thread(), &wanted),
-        std::task::Poll::Ready(Ok(())),
+        block_on(handle.load_preset(&wanted)),
+        Some(Ok(())),
         "loading a preset the plugin listed must be accepted"
     );
     assert_eq!(
@@ -98,39 +98,41 @@ fn a_listed_preset_loads_the_program_it_names() {
     );
 }
 
-/// An id from another format is refused rather than coerced.
+/// An id from another format is `Unsupported` rather than coerced, and an index
+/// the plugin does not list is `Unlisted`.
 ///
 /// `Program` and `Location` name nothing in VST2's index space. Refusing is the
 /// point: coercing either into an index — by taking the `index` field, say —
 /// would load a real program that the caller never asked for, which is silent
-/// and worse than a `false`.
+/// and worse than an error. A `Number` past `numPrograms` is VST2's own shape, so
+/// it is not unsupported but unlisted.
 #[test]
-fn an_id_from_another_format_is_refused() {
+fn an_id_from_another_format_is_unsupported_and_an_index_past_the_list_is_unlisted() {
     let _guard = PROBE_LOCK.lock();
     let handle = load_handle(&[("TUTTI_VST2_PROBE_PROGRAMS", "3")]);
 
-    // `Refused`, not "not Ok": a lost route answers another error, which would
+    // The variant, not "not Ok": a lost route answers another error, which would
     // otherwise read as a refusal and pass this test rather than fail it.
     let before = handle.current_preset(main_thread());
 
     assert_eq!(
-        handle.load_preset(
-            main_thread(),
-            &PresetId::Program {
-                list_id: 0,
-                index: 1
-            }
-        ),
-        std::task::Poll::Ready(Err(PresetError::Refused)),
+        block_on(handle.load_preset(&PresetId::Program {
+            list_id: 0,
+            index: 1
+        })),
+        Some(Err(PresetError::Unsupported)),
         "a VST3 program id addresses no VST2 program"
     );
     assert_eq!(
-        handle.load_preset(
-            main_thread(),
-            &PresetId::Location(PathBuf::from("/x.clap-preset"))
-        ),
-        std::task::Poll::Ready(Err(PresetError::Refused)),
+        block_on(handle.load_preset(&PresetId::Location(PathBuf::from("/x.clap-preset")))),
+        Some(Err(PresetError::Unsupported)),
         "a CLAP preset path addresses no VST2 program"
+    );
+
+    assert_eq!(
+        block_on(handle.load_preset(&PresetId::Number(3))),
+        Some(Err(PresetError::Unlisted)),
+        "the probe has programs 0 to 2"
     );
 
     assert_eq!(
@@ -188,4 +190,18 @@ fn a_plugin_with_programs_answers_both_preset_bits() {
     let report = FeatureReport::new(loaded.probed, loaded.features);
     assert_eq!(report.get(Features::PRESET_LIST), Some(true));
     assert_eq!(report.get(Features::PRESET_LOAD), Some(true));
+}
+
+/// Two loads of one plugin are two instances, and a clone of a handle is the
+/// instance it was cloned from.
+///
+/// Spec: tutti.fund.identity#2
+#[test]
+fn two_loads_are_two_instances_and_a_clone_keeps_its_instance() {
+    let _guard = PROBE_LOCK.lock();
+    let first = load_handle(&[]);
+    let second = load_handle(&[]);
+
+    assert_ne!(first.instance(), second.instance());
+    assert_eq!(first.clone().instance(), first.instance());
 }

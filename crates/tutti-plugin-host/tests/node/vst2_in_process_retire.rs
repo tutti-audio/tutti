@@ -13,7 +13,7 @@
 //! nothing closed on the audio side), then collects on the control thread and reads it again
 //! (1).
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::{WireDeclared, declare_outputs};
 
 use std::path::PathBuf;
 use tutti_buffers::MaxBlock;
@@ -86,9 +86,7 @@ fn a_removed_vst2_node_is_dropped_on_the_control_side() {
     let before = close_count(&path);
 
     editor.remove(key);
-    editor
-        .wire_declared_outputs(vec![PortSource::Zero, PortSource::Zero])
-        .unwrap();
+    declare_outputs(&mut editor, tutti_buffers::ChannelLayout::clamped(2));
     editor.commit().expect("the removal commits");
     // The executor applies the removal under `RtScope`: the unit moves into the commit box (a
     // drop here would abort the test binary); the blocks that follow render under it too.

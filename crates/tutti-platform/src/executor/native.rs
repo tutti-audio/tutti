@@ -21,9 +21,9 @@ use std::thread::{self, Thread, ThreadId};
 use std::time::Duration;
 
 use super::{Executor, Handle, Shared, Task, Timers, Unjoined, lock};
-use crate::Instant;
 use crate::priority::{PriorityOutcome, PriorityRequest};
 use crate::thread::{ThreadHandle, spawn_named};
+use crate::{Deadline, Instant};
 
 #[path = "native/blocking.rs"]
 mod blocking;
@@ -84,7 +84,7 @@ pub(super) fn unblock<T: Send + 'static>(
     handle: &Handle,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<Task<T>> {
-    handle.own.blocking.unblock(f)
+    handle.own.blocking.unblock(f).map(Task::new)
 }
 
 thread_local! {
@@ -249,23 +249,6 @@ impl Queue for async_executor::LocalExecutor<'static> {
 /// running then (a future wedged in an OS call its wake cannot reach) is detached.
 pub(super) const STOP_BOUND: Duration = Duration::from_secs(1);
 
-/// One deadline for every join of a stop: each join waits only what is left of it, so
-/// stopping `n` threads waits [`STOP_BOUND`] in all, not `n` times it.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct StopDeadline(Instant);
-
-impl StopDeadline {
-    /// The deadline [`STOP_BOUND`] after `now`.
-    pub(super) fn after(now: Instant) -> Self {
-        Self(now + STOP_BOUND)
-    }
-
-    /// What is left of the deadline at `now`: zero once it has passed.
-    pub(super) fn left(self, now: Instant) -> Duration {
-        self.0.saturating_duration_since(now)
-    }
-}
-
 /// Requests every thread's stop, wakes them and joins them within [`STOP_BOUND`] in all,
 /// except the calling thread, which a drop on one of them leaves to end by itself. A
 /// thread still running at the bound is detached, named in a warning: it holds only the
@@ -276,13 +259,16 @@ fn stop_and_join(threads: Vec<Worker>, timers: &Timers) {
     }
     timers.parked.unpark_all();
     let current = thread::current().id();
-    let deadline = StopDeadline::after(Instant::now());
+    let deadline = Deadline::after(Instant::now(), STOP_BOUND);
     for worker in threads {
         if worker.id.get() == Some(&current) {
             worker.handle.detach();
             continue;
         }
-        if let Err(running) = worker.handle.stop_within(deadline.left(Instant::now())) {
+        if let Err(running) = worker
+            .handle
+            .stop_within(deadline.left(Instant::now()).unwrap_or(Duration::ZERO))
+        {
             // Teardown: no caller is left to tell, so the overrun is logged.
             tracing::warn!(
                 thread = running.name(),
@@ -394,7 +380,7 @@ pub(super) fn spawn_dedicated<T: Send + 'static>(
             drive(&*queue, &shared.timers, stopped);
         },
     )?;
-    Ok(task)
+    Ok(Task::new(task))
 }
 
 /// Starts a thread named `name` that builds `make`'s future on itself and drives only
@@ -432,6 +418,7 @@ where
     // The thread sends the task before it drives: a thread that ends before sending has
     // panicked, which the dedicated set already records.
     task.recv()
+        .map(Task::new)
         .map_err(|_| io::Error::other("the dedicated thread ended before its task"))
 }
 

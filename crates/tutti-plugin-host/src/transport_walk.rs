@@ -52,7 +52,9 @@ use tutti_music::LoopRange;
 use tutti_tempo::TempoView;
 use tutti_units::{Beat, Samples, Seconds};
 
-use crate::transport_source::{ProjectTime, Snapshot, SteadyTime, slope, transport_info};
+use crate::transport_source::{
+    BlockTransport, ProjectTime, Snapshot, SteadyTime, slope, transport_info,
+};
 use tutti_music::MeterMap;
 use tutti_plugin_types::{TransportChange, TransportChanges, TransportInfo};
 
@@ -107,10 +109,10 @@ struct Open {
 }
 
 /// What a predicted change is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
-    /// The map point at this index of `TempoMap::points`.
-    Point(usize),
+    /// The map point at this beat.
+    Point(Beat),
     Wrap,
 }
 
@@ -140,13 +142,11 @@ impl Stretch {
             // onto the start was taken into it ([`Snapshot::settle`]).
             usize::try_from(view.frames_between(start, beat).max(1)).ok()
         };
-        let points = view.map().points();
-        let past = self.beat.get().max(self.told.get());
-        let next = points.partition_point(|p| p.beat.get() <= past);
-        let point = points
-            .get(next)
-            .and_then(|p| frames_to(p.beat, view))
-            .map(|f| (self.frame + f, Kind::Point(next)));
+        let past = self.beat.max(self.told);
+        let point = view
+            .map()
+            .point_after(past)
+            .and_then(|beat| frames_to(beat, view).map(|f| (self.frame + f, Kind::Point(beat))));
         let wrap = self
             .looping
             .filter(|l| l.end().get() > self.beat.get())
@@ -213,6 +213,62 @@ impl TransportWalk {
             start,
             tainted: false,
         });
+    }
+
+    /// One piece of a chunk of `chunk` frames: the call's frames
+    /// `from..from + n` (of its `frames`) go into the chunk at frame `phase`.
+    /// The piece at `phase == 0` reads the chunk's transport at its first
+    /// frame ([`begin`](Self::begin)) into `chunk_transport`, every piece is
+    /// [`scan`](Self::scan)ned, and the one that completes the chunk
+    /// [`finish`](Self::finish)es it. Returns how many changes did not fit.
+    /// `from < frames`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the piece is the call, the project and the chunk"
+    )]
+    pub(crate) fn piece(
+        &mut self,
+        cx: &Cx<'_>,
+        block: &mut BlockTransport<'_>,
+        view: &mut TempoView<'_>,
+        chunk_transport: &mut TransportInfo,
+        changes: &mut TransportChanges,
+        frames: usize,
+        from: usize,
+        n: usize,
+        phase: usize,
+        chunk: usize,
+    ) -> u64 {
+        let (meter, steady, project, block_ns) = block.parts();
+        if phase == 0 {
+            let start = Offset::new(Samples::new(from), Samples::new(frames))
+                .expect("a piece starts inside its call");
+            let mut s = Snapshot::at(cx, start, steady.at(from), project, block_ns);
+            let settled = s.settle(view);
+            self.begin(&s, settled);
+            *chunk_transport = transport_info(&s, meter);
+        }
+        let call = Call {
+            cx,
+            frames,
+            steady,
+            block_ns,
+            meter,
+        };
+        let over = self.scan(
+            &call,
+            view,
+            project,
+            chunk_transport,
+            changes,
+            from,
+            n,
+            phase,
+        );
+        if phase + n == chunk {
+            self.finish(view, chunk, chunk_transport, changes);
+        }
+        over
     }
 
     /// No transport for this chunk.
@@ -312,10 +368,8 @@ impl TransportWalk {
             let mut s = Snapshot::at(call.cx, offset, call.steady.at(p), project, call.block_ns);
             let settled = s.settle(view);
             let mut next = Stretch::of(&s, settled, frame);
-            if let Source::Predicted(Kind::Point(i)) = source
-                && let Some(point) = view.map().points().get(i)
-            {
-                next.told = point.beat;
+            if let Source::Predicted(Kind::Point(beat)) = source {
+                next.told = beat;
             }
             if changes.is_full() {
                 dropped += 1;

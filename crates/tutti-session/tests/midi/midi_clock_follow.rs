@@ -7,20 +7,21 @@
 //! beat through the tempo map (2 s at 120 bpm is beat 4).
 
 use crate::common::OpenPorts as _;
-use crate::common::{Keyed, blocks};
+use crate::common::{Keyed, SyncLoop, blocks};
 use std::time::Duration;
 use tutti_platform::Instant;
 
+use tutti_graph::TapEvent;
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
-use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder};
+use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder, SyncMessages};
 use tutti_session::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowTempo, MidiError, MidiEvent, Session,
     SessionEvent, UnfollowCause,
 };
 use tutti_timeline::MotionCommand;
 use tutti_ump::{Message, MidiGroup, Sysex7Packets, System, U7, U14, Ump};
-use tutti_units::{At, Bpm, Losses, SampleRate};
+use tutti_units::{At, Bpm, Frame, Losses, SampleRate};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: f64 = 512.0;
@@ -51,9 +52,9 @@ fn rig_hearing(last: MidiGroup) -> (Keyed, FakeCounters) {
 }
 
 fn follow(s: &mut Keyed, kind: ClockKind) {
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
-        .follow_clock(FollowClock::new(input, G, kind))
+        .follow_clock(FollowClock::new(&input, G, kind))
         .expect("follows");
     let _ = s.update();
 }
@@ -142,9 +143,9 @@ fn start_plays_from_zero_and_stop_stops() {
 fn the_clock_of_the_chosen_group_is_followed_and_no_other() {
     let second = MidiGroup::of(1);
     let (mut s, fake) = rig_hearing(second);
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
-        .follow_clock(FollowClock::new(input, second, ClockKind::BeatClock))
+        .follow_clock(FollowClock::new(&input, second, ClockKind::BeatClock))
         .expect("follows");
     let _ = s.update();
     send(&fake, system(System::Start), Instant::now());
@@ -306,15 +307,15 @@ fn a_beat_clock_follower_is_the_tempo_source_and_mtc_is_not() {
     let (mut s, _fake) = rig();
     follow(&mut s, ClockKind::Mtc);
     assert!(crate::tempo::set_tempo(&mut s, Bpm::of(100.0)).is_ok());
-    let node = s.input();
+    let node = s.port().clone();
     s.midi()
-        .follow_tempo(FollowTempo::new(node, G))
+        .follow_tempo(FollowTempo::new(&node, G))
         .expect("MTC takes no tempo");
     s.midi().unfollow_tempo().unwrap();
 
     follow(&mut s, ClockKind::BeatClock);
     assert!(crate::tempo::set_tempo(&mut s, Bpm::of(100.0)).is_ok());
-    let taken = s.midi().follow_tempo(FollowTempo::new(node, G));
+    let taken = s.midi().follow_tempo(FollowTempo::new(&node, G));
     assert!(matches!(taken, Err(MidiError::TempoSourceTaken)));
 
     s.midi().unfollow_clock().expect("was following");
@@ -450,4 +451,196 @@ fn mtc_running_backward_is_reported_and_stops_the_transport() {
         .count();
     assert_eq!(reversed, 1, "{events:?}");
     until_rolling(&mut s, false, 100);
+}
+
+/// The frames of every Timing Clock the sync node sent, and of every other
+/// System message, drained from `tap` in order.
+fn drain_sync(
+    tap: &mut tutti_graph::EventTapReader,
+    ticks: &mut Vec<u64>,
+    others: &mut Vec<System>,
+) {
+    let mut chunk = [TapEvent {
+        at: tutti_units::Moment::new(Frame::ZERO, tutti_units::SampleRate::SR_48K),
+        ump: Ump([0; 4]),
+    }; 256];
+    loop {
+        let n = tap.pop_into(&mut chunk);
+        for e in &chunk[..n] {
+            match e.ump.decode() {
+                Ok(Message::System(_, System::TimingClock)) => ticks.push(e.at.frame().get()),
+                Ok(Message::System(_, other)) => others.push(other),
+                _ => {}
+            }
+        }
+        if n < chunk.len() {
+            break;
+        }
+    }
+}
+
+/// **A followed tempo reaches the output ticks on the played map.** The master
+/// plays at the base 120 bpm (a tick every 1/48 s, 1 000 frames at 48 kHz)
+/// while a Beat Clock at 150 bpm is followed. The step is placed at the beat
+/// `TempoFollowed` reports; a tick is due every `60 / (24 T)` s = `120 000 / T`
+/// frames after it, `T` the tempo reported, and every 1 000 before it. The step
+/// is no locate: the one Start of the play edge is the only transport message
+/// the output carries.
+#[test]
+fn a_followed_tempo_is_the_one_the_master_sends() {
+    let (mut s, fake) = rig();
+    follow(&mut s, ClockKind::BeatClock);
+    s.midi().sync_controls().messages().store(SyncMessages {
+        clock: true,
+        ..SyncMessages::OFF
+    });
+    let mut tap = s
+        .open_event_tap(
+            tutti_session::MidiSync.event_output(),
+            tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
+                .align(tutti_graph::TapAlign::Raw),
+        )
+        .expect("the sync node is in the graph");
+    let _ = s.update();
+    s.play().expect("room");
+    let (mut ticks, mut others) = (Vec::new(), Vec::new());
+    for _ in 0..8 {
+        pump(&mut s);
+    }
+    send_ticks(
+        &fake,
+        Instant::now(),
+        Duration::from_secs_f64(60.0 / (150.0 * 24.0)),
+        96,
+    );
+    let mut followed = None;
+    for _ in 0..600 {
+        for e in pump(&mut s) {
+            if let MidiEvent::TempoFollowed { tempo, beat } = e {
+                let (first, _) = *followed.get_or_insert((tempo, beat));
+                assert_eq!(tempo, first, "one step, not a second tempo");
+            }
+        }
+        drain_sync(&mut tap, &mut ticks, &mut others);
+        if followed.is_some() && ticks.len() > 24 * 12 {
+            break;
+        }
+    }
+    let (tempo, beat) = followed.expect("the clock was followed");
+    assert!(
+        !tempo.differs_from(Bpm::of(150.0), Bpm::of(0.5)),
+        "{tempo:?} for ticks at 150 bpm"
+    );
+    assert_eq!(tap.take_lost(), 0, "the tap held every event");
+    assert_eq!(others, [System::Start], "a step is no locate");
+
+    let after = 120_000.0 / tempo.get();
+    let first = (beat.get() * 24.0).ceil() as usize;
+    assert!(
+        first > 2 && first + 24 < ticks.len(),
+        "{first} of {}",
+        ticks.len()
+    );
+    for k in 0..ticks.len() - 1 {
+        let gap = (ticks[k + 1] - ticks[k]) as f64;
+        if (k + 1) as f64 / 24.0 < beat.get() {
+            assert_eq!(gap, 1_000.0, "tick {k} is before the step at beat {beat:?}");
+        } else if k >= first {
+            assert!(
+                (gap - after).abs() <= 1.0,
+                "tick {k}: {gap} frames, {after} at {tempo:?}"
+            );
+        }
+    }
+}
+
+/// A session whose clock output (`messages`) is wired back to the input it
+/// follows as a `kind` of clock: the follower ends with `UnfollowCause::Loop`,
+/// the tempo in force is the base's, and the echo does not locate the
+/// transport (an unguarded echo makes a locate each, forever, and trims the
+/// tempo down by the wire's lag each beat). The wire sends what a block sent
+/// as the next block starts, with a latency of 5 ms.
+fn a_wired_back_clock_ends_the_follower(
+    kind: ClockKind,
+    messages: tutti_midi_runtime::SyncMessages,
+) {
+    let (mut s, fake) = rig();
+    follow(&mut s, kind);
+    s.midi().sync_controls().messages().store(messages);
+    let mut wire = SyncLoop::new(&mut s, 0.005);
+    let _ = s.update();
+    s.play().expect("room");
+    let mut events = Vec::new();
+    let mut locates = 0;
+    for _ in 0..400 {
+        events.extend(pump(&mut s));
+        locates += wire
+            .carry(&s, &fake, KEYS)
+            .iter()
+            .filter(|ump| {
+                matches!(
+                    ump.decode(),
+                    Ok(Message::System(
+                        _,
+                        System::Start | System::Continue | System::SongPosition(_)
+                    ))
+                )
+            })
+            .count();
+        if events
+            .iter()
+            .any(|e| matches!(e, MidiEvent::Unfollowed { .. }))
+        {
+            break;
+        }
+    }
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            MidiEvent::Unfollowed {
+                follower: FollowKind::Clock(k),
+                cause: UnfollowCause::Loop
+            } if *k == kind
+        )),
+        "the loop was not found after {locates} Starts, Continues and Song Positions \
+         sent (a master that is not echoed sends one Start): {events:?}"
+    );
+    assert!(
+        locates <= 2,
+        "the echo located the transport {locates} times"
+    );
+    assert_eq!(s.playhead().tempo(), Bpm::of(120.0), "the base tempo");
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            MidiEvent::TempoFollowed { .. } | MidiEvent::ClockSlipped { .. }
+        )),
+        "the echo moved the tempo or the position: {events:?}"
+    );
+}
+
+/// **Beat Clock output wired back to the followed Beat Clock input ends the
+/// follower.** The Start the session sends comes back.
+#[test]
+fn a_beat_clock_output_wired_back_to_the_followed_input_ends_the_follower() {
+    a_wired_back_clock_ends_the_follower(
+        ClockKind::BeatClock,
+        tutti_midi_runtime::SyncMessages {
+            clock: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        },
+    );
+}
+
+/// **MTC output wired back to the followed MTC input ends the follower.** The
+/// Full Message the session sends when it starts comes back.
+#[test]
+fn an_mtc_output_wired_back_to_the_followed_input_ends_the_follower() {
+    a_wired_back_clock_ends_the_follower(
+        ClockKind::Mtc,
+        tutti_midi_runtime::SyncMessages {
+            mtc: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        },
+    );
 }

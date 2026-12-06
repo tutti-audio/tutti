@@ -17,7 +17,9 @@ use tutti_fixtures::main_thread;
 use tutti_graph::UmpAt;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::{ContentScale, Control, EditorWindow, ParamWriteError};
+use tutti_plugin_types::{
+    ContentScale, Control, Controller, EditorWindow, ParamWriteError, Wraps, Writes,
+};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_vst2_host::Vst2ProcessContext;
@@ -601,6 +603,7 @@ fn chunk_state_round_trips() {
         .expect("probe accepts any chunk");
 
     let saved = instance
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("get_state should succeed");
     assert_eq!(
@@ -634,6 +637,7 @@ fn a_chunkless_plugin_falls_back_to_a_parameter_snapshot() {
     let mut instance = load_probe_with(&[("TUTTI_VST2_PROBE_NO_CHUNKS", "1")]);
 
     let saved = instance
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("no chunk support is not a failure — fall back, don't error");
     assert_eq!(
@@ -684,6 +688,7 @@ fn parameter_state_round_trips() {
     );
 
     let state = instance
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("get_state should succeed");
     assert_eq!(&state[..4], b"PRM\x01");
@@ -705,6 +710,7 @@ fn parameter_state_round_trips() {
 
     assert!(
         (instance
+            .plugin()
             .parameter(main_thread(), pid(0))
             .map(|n| n.get() as f32)
             .unwrap()
@@ -714,6 +720,7 @@ fn parameter_state_round_trips() {
     );
     assert!(
         (instance
+            .plugin()
             .parameter(main_thread(), pid(1))
             .map(|n| n.get() as f32)
             .unwrap()
@@ -796,6 +803,7 @@ fn a_negative_parameter_count_does_not_abort_the_save() {
     ]);
 
     let state = instance
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("a negative numParams should produce an empty snapshot, not an abort");
 
@@ -856,8 +864,9 @@ fn a_program_switch_is_bracketed_in_order() {
     reset_switches(&path);
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
-    assert!(
+    assert_eq!(
         instance.loaded_mut().set_program(main_thread(), 1),
+        Ok(()),
         "program 1 is in range"
     );
 
@@ -886,16 +895,22 @@ fn a_program_switch_raises_a_values_rescan() {
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     let taken = |instance: &mut Active| {
         let mut asked = Vec::new();
-        instance.take_requests(main_thread(), &mut asked);
+        instance
+            .controller_mut()
+            .driven()
+            .take_requests(main_thread(), &mut asked);
         asked
     };
     let _ = taken(&mut instance);
-    assert!(!instance.loaded_mut().set_program(main_thread(), 999));
+    assert_eq!(
+        instance.loaded_mut().set_program(main_thread(), 999),
+        Err(tutti_plugin_types::PresetError::Unlisted)
+    );
     assert!(
         !taken(&mut instance).contains(&Request::RescanParams(RescanScope::Values)),
         "a refused switch moved nothing"
     );
-    assert!(instance.loaded_mut().set_program(main_thread(), 1));
+    assert_eq!(instance.loaded_mut().set_program(main_thread(), 1), Ok(()));
     assert!(taken(&mut instance).contains(&Request::RescanParams(RescanScope::Values)));
 
     drop(instance);
@@ -904,7 +919,7 @@ fn a_program_switch_raises_a_values_rescan() {
 
 /// An out-of-range program dispatches nothing at all.
 ///
-/// Not merely "returns false": a rejected switch must not open a bracket it
+/// Not merely "refuses": a rejected switch must not open a bracket it
 /// never closes around a change that never happened. An empty trace is the
 /// assertion.
 #[test]
@@ -914,12 +929,14 @@ fn an_out_of_range_program_dispatches_nothing() {
     reset_switches(&path);
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
-    assert!(
-        !instance.loaded_mut().set_program(main_thread(), 999),
+    assert_eq!(
+        instance.loaded_mut().set_program(main_thread(), 999),
+        Err(tutti_plugin_types::PresetError::Unlisted),
         "999 is past numPrograms"
     );
-    assert!(
-        !instance.loaded_mut().set_program(main_thread(), -1),
+    assert_eq!(
+        instance.loaded_mut().set_program(main_thread(), -1),
+        Err(tutti_plugin_types::PresetError::Unlisted),
         "a negative index is not a program"
     );
 
@@ -1179,6 +1196,7 @@ fn default_value_is_the_load_time_state_not_the_live_value() {
     // passing because the writes were dropped.
     assert!(
         (instance
+            .plugin()
             .parameter(main_thread(), pid(0))
             .map(|n| n.get() as f32)
             .unwrap()
@@ -1218,7 +1236,7 @@ fn a_plugin_with_no_set_parameter_refuses_the_write() {
         Err(ParamWriteError::ReadOnly(id))
     );
     assert_eq!(
-        Control::set_parameter(bare.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
+        Writes::set_parameter(bare.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
         Err(ParamWriteError::ReadOnly(id))
     );
     assert_eq!(
@@ -1231,7 +1249,7 @@ fn a_plugin_with_no_set_parameter_refuses_the_write() {
     // An id the plugin does not declare is still undeclared.
     let past = pid(1_000);
     assert_eq!(
-        Control::set_parameter(bare.loaded_mut(), main_thread(), past, Normalized::of(0.5)),
+        Writes::set_parameter(bare.loaded_mut(), main_thread(), past, Normalized::of(0.5)),
         Err(ParamWriteError::Undeclared(past))
     );
     drop(bare);
@@ -1246,7 +1264,7 @@ fn a_plugin_with_no_set_parameter_refuses_the_write() {
         "a plugin with a setter reports no read-only bit"
     );
     assert_eq!(
-        Control::set_parameter(whole.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
+        Writes::set_parameter(whole.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
         Ok(())
     );
 }
@@ -1259,6 +1277,7 @@ fn parameter_set_get_roundtrip() {
 
     let read = |i| {
         instance
+            .plugin()
             .parameter(main_thread(), pid(i))
             .map(|n| n.get() as f32)
             .expect("the probe must expose getParameter")

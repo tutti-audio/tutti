@@ -74,6 +74,9 @@ pub struct ParamBounds {
     /// `CLAP_PARAM_IS_READONLY`: "the parameter can't be changed by the host",
     /// so no value is ever written to it.
     pub read_only: bool,
+    /// `CLAP_PARAM_REQUIRES_PROCESS`: while the plugin is active a change is
+    /// delivered through `process`, in event order, never out of band.
+    pub requires_process: bool,
 }
 
 impl ParamBounds {
@@ -86,6 +89,7 @@ impl ParamBounds {
             max,
             stepped: false,
             read_only: false,
+            requires_process: false,
         }
     }
 
@@ -98,6 +102,7 @@ impl ParamBounds {
             max,
             stepped: true,
             read_only: false,
+            requires_process: false,
         }
     }
 
@@ -327,7 +332,8 @@ impl ClapEvent {
     /// `CLAP_EVENT_PARAM_VALUE` is a change, in the plugin's own units, so it is
     /// normalized against `ranges` (a parameter absent from it passes through
     /// unconverted: nothing was declared to convert against, and inventing
-    /// `0..=1` would rescale it); `CLAP_EVENT_PARAM_GESTURE_BEGIN` and `_END`
+    /// `0..=1` would rescale it, and the edit lane then refuses the undeclared
+    /// id); `CLAP_EVENT_PARAM_GESTURE_BEGIN` and `_END`
     /// are a gesture's ends and carry no value. A value flagged
     /// `CLAP_EVENT_DONT_RECORD` is still the parameter's value, so it is
     /// reported, flagged ([`ParamEdit::unrecorded`]): events.h says only that such an
@@ -923,6 +929,9 @@ pub struct InputEventList {
     /// Edits, note expressions and transport changes refused for want of
     /// their source's room: see [`refused`](Self::refused).
     refused: u64,
+    /// Writes to a parameter the plugin does not take (read-only, or missing from
+    /// a table the plugin claims): see [`params_refused`](Self::params_refused).
+    params_refused: u64,
     /// Parameter points not handed on whole since the list was built: see
     /// [`param_points_dropped`](Self::param_points_dropped). A tally, so an
     /// app reads it from any thread.
@@ -976,6 +985,7 @@ impl InputEventList {
             param_points_dropped: tally::<u64>().writer(),
             midi_dropped: 0,
             refused: 0,
+            params_refused: 0,
             notes: Self::per_note_state(tutti_ump::GroupSpan::of(1)),
             midi1_translator: Midi1Translator::new(),
             ports: 0,
@@ -1095,6 +1105,25 @@ impl InputEventList {
     /// was built, each past the room its source was given at activation.
     pub fn refused(&self) -> u64 {
         self.refused
+    }
+
+    /// Parameter writes refused since the list was built, one per queue of
+    /// [`add_param_changes`](Self::add_param_changes) and one per edit of
+    /// [`add_param_edit`](Self::add_param_edit): a parameter the plugin declares
+    /// read-only (`params.h`: "can't be changed by the host"), or one its table
+    /// lacks while the plugin claims parameters.
+    pub(crate) fn params_refused(&self) -> u64 {
+        self.params_refused
+    }
+
+    /// Input messages the list did not hand the plugin since it was built: those
+    /// counted by [`refused`](Self::refused), [`midi_dropped`](Self::midi_dropped),
+    /// [`groups_dropped`](Self::groups_dropped) and
+    /// [`sysex_dropped`](Self::sysex_dropped). Each is counted by one of the four:
+    /// the list refuses an event only past the room of its source, which the
+    /// MIDI paths check first.
+    pub(crate) fn inputs_refused(&self) -> u64 {
+        self.refused + self.midi_dropped + self.groups_dropped + self.sysex.dropped()
     }
 
     /// MIDI events refused since the list was built, for lack of MIDI
@@ -1543,15 +1572,32 @@ impl InputEventList {
         ranges: &[ParamBounds],
         plugin_claims_params: bool,
     ) -> &mut Self {
+        self.add_param_changes_where(changes, ranges, plugin_claims_params, |_| true)
+    }
+
+    /// [`add_param_changes`](Self::add_param_changes) for the queues whose
+    /// parameter's bounds `take` accepts (`None` for one the table lacks).
+    pub(crate) fn add_param_changes_where(
+        &mut self,
+        changes: &ParameterChanges,
+        ranges: &[ParamBounds],
+        plugin_claims_params: bool,
+        take: impl Fn(Option<&ParamBounds>) -> bool,
+    ) -> &mut Self {
         let mut pushed = 0usize;
         for queue in &changes.queues {
             let param_id = queue.param_id;
             let range = ParamBounds::find(ranges, param_id);
+            if !take(range) {
+                continue;
+            }
             if range.is_none() && plugin_claims_params {
+                self.params_refused += 1;
                 continue;
             }
             // `params.h`: a read-only parameter "can't be changed by the host".
             if range.is_some_and(|b| b.read_only) {
+                self.params_refused += 1;
                 continue;
             }
             let mut pushed_here = false;
@@ -1624,13 +1670,17 @@ impl InputEventList {
     ) -> &mut Self {
         let range = ParamBounds::find(ranges, param_id);
         if range.is_some_and(|b| b.read_only) {
+            self.params_refused += 1;
             return self;
         }
         let plain = match range {
             Some(bounds) => bounds.plain(Normalized::clamped(value)),
             // No table entry and the plugin claims parameters: the table is
             // short, and raw `0..1` into an unknown range is silent and audible.
-            None if plugin_claims_params => return self,
+            None if plugin_claims_params => {
+                self.params_refused += 1;
+                return self;
+            }
             None => value,
         };
         if self.edits_pushed >= self.edit_room {
@@ -4408,8 +4458,7 @@ mod tests {
                 }
                 assert!(changes.make_room(i), "within the budget");
                 // A frame a point: a full room (273 at 512 frames) fits the
-                // block. (Changed in doc 014 §12.2: every third frame, which
-                // put a 273-point room's points past a 512-frame block.)
+                // block.
                 changes.queues[i].add_point(at_frame(k as i32), unit_value(pooled_value(id, k)));
             }
         }

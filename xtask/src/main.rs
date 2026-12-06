@@ -163,6 +163,16 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 Err(1)
             }
         },
+        Step::Find(args) => match gates::find(&ctx.root, args) {
+            Ok(text) => {
+                print!("{text}");
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("xtask: find: {e}");
+                Err(2)
+            }
+        },
         Step::Package => package(ctx),
         Step::FuzzList => {
             for t in fuzz_targets(ctx)? {
@@ -232,6 +242,41 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 Err(1)
             }
         }
+        Step::LibtestJunit {
+            cmd,
+            classname,
+            path,
+        } => {
+            let out = command(cmd, ctx)
+                .stdout(process::Stdio::piped())
+                .stderr(process::Stdio::inherit())
+                .output()
+                .map_err(|e| spawn_failed(cmd, &e))?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            print!("{text}");
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| {
+                    std::fs::write(
+                        path,
+                        gates::libtest_junit(&text, classname, out.status.success()),
+                    )
+                });
+            if let Err(e) = written {
+                eprintln!("xtask: cannot write {}: {e}", path.display());
+                return Err(1);
+            }
+            if out.status.success() {
+                return Ok(());
+            }
+            eprintln!("xtask: `{}` failed ({})", cmd.display(), out.status);
+            Err(out
+                .status
+                .code()
+                .and_then(|n| u8::try_from(n).ok())
+                .unwrap_or(1))
+        }
         Step::RequireWasmRunner => {
             let lock = std::fs::read_to_string(ctx.root.join("Cargo.lock")).map_err(|e| {
                 eprintln!("xtask: cannot read Cargo.lock: {e}");
@@ -264,6 +309,16 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 eprintln!(
                     "deslop-please is not installed; run: cargo install deslop-please --version 0.1.4 --locked"
                 );
+                Err(1)
+            }
+        }
+        Step::RequireJscpd => {
+            let out = process::Command::new("jscpd").arg("--version").output();
+            let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            if version.is_ok_and(|v| v.lines().next() == Some("jscpd 5.4.3")) {
+                Ok(())
+            } else {
+                eprintln!("jscpd 5.4.3 is not installed; run: npm install --global jscpd@5.4.3");
                 Err(1)
             }
         }

@@ -22,8 +22,14 @@
 //! The served control is **thread-agnostic**: the bridge answers a parameter
 //! read, a state save or a render-mode write from any thread. [`Control`](tutti_plugin_types::Control)'s
 //! methods take a [`MainThreadMarker`] because the
-//! trait is the in-process one, and here the token is ignored, never required:
-//! a caller with no token reaches the same bridge through
+//! trait is the in-process one, and here the token is ignored, never required;
+//! [`IpcController`]'s own methods take one only where the in-process arm of the
+//! handle does. `presets`, `current_preset`, `editor_key`, `set_track_info` and
+//! `arm_plugin_midi_learn` ignore it. The editor methods (`open_editor`,
+//! `open_floating_editor`, `set_editor_scale`, `close_editor`, `editor_idle`,
+//! `editor_wakeups`, `editor_wake`, `set_editor_size`, `editor_capabilities`,
+//! `poll_editor_resize_request`) and `mirror_state` (served only) pass it to the
+//! bridge, which does not hop. A caller with no token reaches the same bridge through
 //! [`Ipc::bridge`] / [`IpcController::bridge`]. Nothing in this module hops to
 //! the main thread. A rate, a block ceiling and a quantum are taken without a
 //! restart through [`Processor::RETUNE`](tutti_plugin_types::Processor::RETUNE), which is what lets a graph node
@@ -53,15 +59,16 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
-    ChunkCounters, Controller, IpcError, IpcResult, Loaded, MainThreadMarker, ParamAccess,
-    ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor, PluginError, PluginFormat,
-    PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, PresetId, ProcessWake, Refused,
+    Activation, ChunkCounters, Controller, Driven, Features, IpcError, IpcResult, Loaded,
+    MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ParameterChanges, ParameterInfo,
+    ParameterQueue, PluginDescriptor, PluginError, PluginFormat, PluginPreset, PluginRef,
+    PluginResult, PluginTail, PluginWiring, Prepare, PresetId, ProcessWake, Refused, RenderMode,
     Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples, StateError, StateUse, Stuck,
     Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
-use tutti_units::ParamId;
 
+use crate::client::audio::{waited_preset, waited_state};
 use crate::subprocess::swap_slab;
 use crate::{
     AudioSlab, Batcher, EditorLoader, IpcConfig, IpcEvent, IpcListener, LoadRequest, OfflineWait,
@@ -146,9 +153,12 @@ pub struct IpcParts {
     pub replies: Replies,
     /// The rate the server was launched at.
     pub rate: SampleRate,
-    /// How many parameters the plugin lists: what the bridge's parameter
-    /// buffers are sized by.
-    pub parameters: usize,
+    /// The parameters the plugin lists, as it listed them at load: the
+    /// bridge's table of the host's writes is declared from them, and its
+    /// parameter buffers are sized by their count.
+    pub parameters: Vec<ParameterInfo>,
+    /// The presets the plugin lists, read once at load.
+    pub presets: Vec<PluginPreset>,
     /// The per-chunk wait of an offline fork (`Timeouts::call`).
     pub timeout: Duration,
     /// Where it came from, or `None` for one that cannot be reopened.
@@ -172,66 +182,22 @@ struct Events {
     requests: Mutex<Vec<Request>>,
     /// What the server answered to the rate and render mode the host told it,
     /// oldest first, until the control side takes them
-    /// ([`Control::take_answers`](tutti_plugin_types::Control::take_answers)).
+    /// ([`Driven::take_answers`]).
     told: Mutex<Vec<Told>>,
     forward: Mutex<Option<IpcListener>>,
     /// What the plugin's request to be processed again raises, from the
-    /// bridge's thread ([`Control::bind_wake`](tutti_plugin_types::Control::bind_wake)).
+    /// bridge's thread ([`Driven::bind_wake`]).
     wake: OnceLock<ProcessWake>,
-    /// The parameters the plugin declares: see [`DeclaredCache`].
-    declared: DeclaredCache,
     /// The bridge whose table of the host's parameter slots follows the same
     /// word: the plugin saying its declarations changed.
     audio: crate::AudioBridge,
     /// The buses the plugin last announced (`PluginIoChanged`); `None` until it
     /// announces any, when the buses it had at load stand.
     layout: Mutex<Option<tutti_plugin_types::Layout>>,
-}
-
-/// The parameters the plugin declares and whether each is read-only, sorted by
-/// id: asked of the server once, then kept, and forgotten when the plugin says
-/// its declarations may have changed (a `Resync` of its parameter titles, a
-/// reload or its buses) or dies. The write policy reads it, so a write does not
-/// cost a round trip.
-///
-/// `generation` counts the times it was forgotten, changed under the same lock
-/// as the list: a refill that began before a forgetting does not store its
-/// (older) answer. A change the plugin makes before its notice reaches the
-/// client is not seen until the notice arrives; that window is inherent to
-/// asking once.
-#[derive(Default)]
-struct DeclaredCache {
-    state: Mutex<DeclaredState>,
-}
-
-#[derive(Default)]
-struct DeclaredState {
-    list: Option<Arc<[(ParamId, ParamAccess)]>>,
-    generation: u64,
-}
-
-impl DeclaredCache {
-    /// The kept list, or the generation a refill must pass to [`store`](Self::store).
-    fn get(&self) -> Result<Arc<[(ParamId, ParamAccess)]>, u64> {
-        let state = self.state.lock();
-        state.list.clone().ok_or(state.generation)
-    }
-
-    /// Keeps `list`, read when the generation was `started`, unless a forgetting
-    /// has made it older than the plugin's word.
-    fn store(&self, started: u64, list: &Arc<[(ParamId, ParamAccess)]>) {
-        let mut state = self.state.lock();
-        if state.generation == started {
-            state.list = Some(Arc::clone(list));
-        }
-    }
-
-    /// Forgets the list, and makes a refill that is under way not store.
-    fn forget(&self) {
-        let mut state = self.state.lock();
-        state.list = None;
-        state.generation += 1;
-    }
+    /// The controller table the plugin last declared (`PluginMidiMapChanged`)
+    /// and who applies it; `None` until it declares one, when the table it had
+    /// at load stands.
+    midi_map: Mutex<Option<(Vec<MidiAssignment>, MidiMapApplied)>>,
 }
 
 impl Events {
@@ -255,13 +221,20 @@ impl Events {
             // A bus change also changes what the plugin declares (its
             // parameters may follow its buses).
             IpcEvent::Resync(ResyncKind::Io) => {
-                self.declared.forget();
-                self.audio.invalidate_host_edits();
+                self.audio.refresh_host_edits();
                 self.ask(Request::IoChanged);
             }
-            // The declared controller table is read again, through the request
-            // the plugin raises for it in process: the pump re-reads the wiring.
-            IpcEvent::MidiMapChanged => self.ask(Request::MidiCcAssignmentChanged),
+            // The table the news carries is stored before the request, so the
+            // pump that takes it reads the new one through `Driven::wiring`.
+            // The event moves on to `forward` afterwards, so the stored table
+            // is the one copy this makes.
+            IpcEvent::MidiMapChanged {
+                assignments,
+                applied,
+            } => {
+                *self.midi_map.lock() = Some((assignments.clone(), *applied));
+                self.ask(Request::MidiCcAssignmentChanged);
+            }
             IpcEvent::ProcessRequested => {
                 if let Some(wake) = self.wake.get() {
                     wake.raise();
@@ -271,10 +244,12 @@ impl Events {
             // rebuilt instance, a bus change (a plugin's parameters may follow
             // its buses), and death (a dead plugin has none). Not `ParamValues`,
             // which every dropped parameter event raises and which says nothing
-            // of the list: a forget on it would make the next write a round trip.
-            IpcEvent::Resync(ResyncKind::ParamTitles | ResyncKind::Reloaded)
-            | IpcEvent::Crashed { .. } => {
-                self.declared.forget();
+            // of the list: a refresh on it would ask for a list that did not change.
+            // The table is rebuilt from a fresh list; a dead plugin has none.
+            IpcEvent::Resync(ResyncKind::ParamTitles | ResyncKind::Reloaded) => {
+                self.audio.refresh_host_edits();
+            }
+            IpcEvent::Crashed { .. } => {
                 self.audio.invalidate_host_edits();
             }
             // A transport request reaches the application through the
@@ -300,7 +275,8 @@ pub(crate) struct Link {
     pub(crate) loaded: PluginWiring,
     pub(crate) format: FloatWidth,
     pub(crate) ceiling: usize,
-    pub(crate) parameters: usize,
+    pub(crate) parameters: Vec<ParameterInfo>,
+    pub(crate) presets: Vec<PluginPreset>,
     pub(crate) timeout: Duration,
     pub(crate) origin: Option<LaunchSpec>,
     pub(crate) counters: Arc<ChunkCounters>,
@@ -317,15 +293,26 @@ pub(crate) struct Link {
 
 impl Link {
     /// The plugin as the host knows it now: what it reported at load, with the
-    /// buses it announced since. An activation reads it once and lays out the
-    /// slab, the pipeline and the node's ports from that one value.
+    /// buses and the controller table it announced since. An activation reads
+    /// it once and lays out the slab, the pipeline and the node's ports from
+    /// that one value.
     pub(crate) fn current(&self) -> PluginWiring {
         let mut loaded = self.loaded.clone();
         if let Some(layout) = self.layout() {
             loaded.inputs = layout.inputs;
             loaded.outputs = layout.outputs;
         }
+        self.declared_table(&mut loaded);
         loaded
+    }
+
+    /// Lays the controller table the plugin last declared over `wiring`'s: the
+    /// one table's single reading, which the load reply seeds.
+    pub(crate) fn declared_table(&self, wiring: &mut PluginWiring) {
+        if let Some((assignments, applied)) = self.events.midi_map.lock().clone() {
+            wiring.assignments = assignments;
+            wiring.assignments_applied = applied;
+        }
     }
 
     /// The buses the plugin last announced, if it announced any.
@@ -338,62 +325,15 @@ impl Link {
         Samples::new(self.events.latency.load(Ordering::Acquire))
     }
 
-    /// The plugin's declared parameters, sorted by id, from the cache the server's
-    /// last answer filled; asks the server only when there is none (the first
-    /// write, or the first after a resync). News the plugin sent that the bridge
-    /// has not yet processed is settled first, so a resync the bridge is about to
-    /// deliver is not missed (`AudioBridge::news_settled`; news not yet read off the
-    /// connection is the one window left, as for any asked-once list). Checked in
-    /// this order: a crashed plugin is [`Lost`](ParamWriteError::Lost) (and its
-    /// cache is forgotten); one that does not settle or answer in time is
-    /// [`Unanswered`](ParamWriteError::Unanswered).
-    ///
-    /// **It waits**: the settle sleep-polls for as long as the bridge has news
-    /// pending, up to the link's timeout, and a bridge wedged inside its listener
-    /// makes the write fail `Unanswered` after that. Control thread only; the
-    /// realtime path reads no cache.
-    ///
-    /// # Errors
-    ///
-    /// As above, naming `id`, the parameter the caller was writing.
-    pub(crate) fn declared(
-        &self,
-        id: ParamId,
-    ) -> Result<Arc<[(ParamId, ParamAccess)]>, ParamWriteError> {
-        if self.bridge.audio().is_crashed() {
-            self.events.declared.forget();
-            return Err(ParamWriteError::Lost(id));
-        }
-        if !self.bridge.audio().news_settled(self.timeout) {
-            return Err(if self.bridge.audio().is_crashed() {
-                ParamWriteError::Lost(id)
-            } else {
-                ParamWriteError::Unanswered(id)
-            });
-        }
-        let started = match self.events.declared.get() {
-            Ok(kept) => return Ok(kept),
-            Err(generation) => generation,
-        };
-        let Some(infos) = self.bridge.audio().parameters() else {
-            return Err(if self.bridge.audio().is_crashed() {
-                ParamWriteError::Lost(id)
-            } else {
-                ParamWriteError::Unanswered(id)
-            });
-        };
-        let mut sorted: Vec<(ParamId, ParamAccess)> = infos
-            .iter()
-            .map(|info| (info.id(), ParamAccess::of(info)))
-            .collect();
-        sorted.sort_unstable_by_key(|&(id, _)| id);
-        let list: Arc<[(ParamId, ParamAccess)]> = sorted.into();
-        self.events.declared.store(started, &list);
-        // The host's parameter slots are built from the list the policy asked for.
-        self.bridge
-            .audio()
-            .declare_host_edits(list.iter().map(|&(id, _)| id));
-        Ok(list)
+    /// Queued on the command bus as the blocks around it are, so the change
+    /// lands between two blocks, and never needs a restart. `true` when
+    /// queued: the plugin's answer reaches the host as [`Told`]. A plugin
+    /// without `Features::RENDER_MODE` is not asked, as one in process is not:
+    /// it has no mode to take.
+    pub(crate) fn set_render_mode(&self, mode: RenderMode) -> bool {
+        self.loaded.features.contains(Features::RENDER_MODE)
+            && !self.bridge.audio().is_crashed()
+            && self.bridge.audio().set_render_mode(mode)
     }
 
     pub(crate) fn tail(&self) -> PluginTail {
@@ -417,7 +357,7 @@ impl Link {
     /// node's delivery may learn an address into.
     pub(crate) fn param_room(&self, chunk: usize) -> (usize, usize) {
         (
-            self.parameters + ParameterChanges::SPARE_QUEUES,
+            self.parameters.len() + ParameterChanges::SPARE_QUEUES,
             ParameterQueue::chunk_room(chunk),
         )
     }
@@ -445,9 +385,8 @@ pub struct Ipc {
     slab: SlabWriter,
     /// The consuming end of the bridge's response ring, handed to each
     /// activation's pipeline and back.
-    /// An [`Exclusive`] for `Ipc: Sync`, which `impl AnyThread for Ipc` (`Send + Sync`)
-    /// and the contract tests that call `Control` on an `Ipc` require, and a
-    /// ring reader is not `Sync`: an activation takes it by value (`into_inner`).
+    /// An [`Exclusive`] for `Ipc: Sync`, which the contract tests that call
+    /// `Control` on an `Ipc` require, and a ring reader is not `Sync`: an activation takes it by value (`into_inner`).
     /// Boxed, the one box of the reader: its cached indices are large, and an
     /// `Ipc` is the `Ok` and `Err` payload of an activation
     /// (`result_large_err`).
@@ -479,20 +418,6 @@ pub struct Launched {
     pub restored: Option<std::result::Result<(), StateError>>,
 }
 
-/// How many parameters the server lists for the plugin `bridge` serves.
-///
-/// # Errors
-///
-/// [`IpcError::ParametersUnlisted`] when the server gives no list. A plugin with
-/// no parameters lists none, which is an answer.
-fn listed_parameters(bridge: &PluginBridge) -> IpcResult<usize> {
-    bridge
-        .audio()
-        .parameters()
-        .map(|list| list.len())
-        .ok_or(IpcError::ParametersUnlisted)
-}
-
 impl Ipc {
     /// A served plugin over a running server. Installs the bridge's listener
     /// (the figures the plugin re-reports); a host that wants the events too
@@ -509,6 +434,7 @@ impl Ipc {
             replies,
             rate,
             parameters,
+            presets,
             timeout,
             origin,
         } = parts;
@@ -523,6 +449,7 @@ impl Ipc {
             counters.attach_commands_refused(bridge.audio().commands_refused_cell());
             counters.attach_responses_lost(bridge.audio().responses_lost_cell());
             counters.attach_leaked_buffers(bridge.audio().leaked_buffers_cell());
+            counters.attach_unapplied_settings(bridge.audio().unapplied_settings_cell());
             counters.attach_detached(guard.watch().detached_cell());
             if let Some(refused) = bridge.editor().mirror_transfers_refused_cell() {
                 counters.attach_mirror_transfers_refused(refused);
@@ -531,6 +458,11 @@ impl Ipc {
                 counters.attach_editor_requests_dropped(dropped);
             }
         }
+        // The table of the host's writes stands from the launch: no write asks
+        // the plugin for its list.
+        bridge
+            .audio()
+            .declare_host_edits(parameters.iter().map(ParameterInfo::id));
         let events = Arc::new(Events {
             latency: AtomicUsize::new(loaded.latency_samples.get()),
             tail: Mutex::new(loaded.tail),
@@ -538,9 +470,9 @@ impl Ipc {
             told: Mutex::new(Vec::new()),
             forward: Mutex::new(None),
             wake: OnceLock::new(),
-            declared: DeclaredCache::default(),
             audio: bridge.audio().clone(),
             layout: Mutex::new(None),
+            midi_map: Mutex::new(None),
         });
         let listening = Arc::clone(&events);
         bridge
@@ -554,6 +486,7 @@ impl Ipc {
             format,
             ceiling,
             parameters,
+            presets,
             timeout,
             origin,
             counters,
@@ -590,8 +523,7 @@ impl Ipc {
     ///
     /// The server cannot be found or spawned, the handshake fails or times
     /// out, the plugin fails to load, the bridge cannot be set up, or the server
-    /// does not list the plugin's parameters
-    /// ([`IpcError::ParametersUnlisted`]).
+    /// does not answer the lists it is asked at the launch.
     pub fn launch(
         config: IpcConfig,
         request: &LoadRequest<'_>,
@@ -614,16 +546,13 @@ impl Ipc {
             server.control,
             origin.clone(),
             format,
+            server.loaded.features.contains(Features::EDITOR),
             load_editor.clone(),
             rate,
             Arc::clone(guard.watch()),
             config.timeouts,
         )?;
         guard.attach(thread);
-        // The parameter list, asked here and by `over`, while loading blocks
-        // anyway: the bridge's buffers are sized by it at activation, which
-        // may not make the trip.
-        let parameters = listed_parameters(&bridge)?;
         let ceiling = config.max_buffer_size.min(tutti_plugin_types::MAX_CHUNK);
         let timeout = config.timeouts.call;
         let ipc = Self::new(IpcParts {
@@ -636,7 +565,8 @@ impl Ipc {
             slab: server.slab,
             replies,
             rate,
-            parameters,
+            parameters: server.parameters,
+            presets: server.presets,
             timeout,
             origin: Some(LaunchSpec {
                 config,
@@ -673,12 +603,17 @@ impl Ipc {
         origin.reopen(self.link.rate(), state)
     }
 
-    /// Loads the preset `id` into this plugin: `false` when it refused it. No
-    /// main thread: the served control is thread-agnostic. A served fork
-    /// restores with this, then [`load_state`](Self::load_state), after the
-    /// server has loaded the state and activated the plugin at launch.
-    pub fn load_preset(&self, id: &PresetId) -> bool {
-        self.link.bridge.audio().load_preset(id.clone())
+    /// Loads the preset `id` into this plugin, answering what the served
+    /// control answered. No main thread: the served control is thread-agnostic.
+    /// A served fork restores with this, then [`load_state`](Self::load_state),
+    /// after the server has loaded the state and activated the plugin at launch.
+    ///
+    /// # Errors
+    ///
+    /// The plugin's own [`PresetError`](tutti_plugin_types::PresetError), or
+    /// `Lost`, `Busy` or `Stalled` when the bridge has no answer.
+    pub fn load_preset(&self, id: &PresetId) -> Result<(), tutti_plugin_types::PresetError> {
+        waited_preset(self.link.bridge.audio().load_preset(id.clone()))
     }
 
     /// Loads `state` into this plugin, into its audio instance alone (an
@@ -689,7 +624,7 @@ impl Ipc {
     ///
     /// The plugin is dead, refused the state, or the transfer stalled.
     pub fn load_state(&self, state: &[u8], state_use: StateUse) -> Result<(), StateError> {
-        self.link.bridge.audio().load_state(state, state_use)
+        waited_state(self.link.bridge.audio().load_state(state, state_use))
     }
 
     /// Watches this plugin as a fork: the returned [`OfflineWait`] holds what
@@ -746,6 +681,19 @@ impl Ipc {
         &self.link.loaded
     }
 
+    /// The parameters the plugin listed at load, in its own order. Never read
+    /// again after a change of the list: the bridge's table of the host's
+    /// writes is what follows changes.
+    pub fn parameters(&self) -> &[ParameterInfo] {
+        &self.link.parameters
+    }
+
+    /// The presets the plugin listed at load, in its own order: read once, and
+    /// no host reports a change of them.
+    pub fn presets(&self) -> &[PluginPreset] {
+        &self.link.presets
+    }
+
     /// Where it came from, for a fork to reopen (`None`: built by
     /// [`Ipc::new`] with none).
     pub fn origin(&self) -> Option<&LaunchSpec> {
@@ -768,14 +716,9 @@ impl Ipc {
         self.link.rate()
     }
 
-    /// The server's lifetime guard.
-    pub fn guard(&self) -> &Arc<ProcessGuard> {
-        &self.link.guard
-    }
-
     /// Another view of this plugin's control side, for a handle: it shares the
     /// link, so it answers from the same bridge and ends the same server
-    /// ([`Health::terminate`](tutti_plugin_types::Health::terminate)).
+    /// ([`IpcController::terminate`]).
     pub fn controller(&self) -> IpcController {
         IpcController {
             link: Arc::clone(&self.link),
@@ -797,7 +740,7 @@ impl Ipc {
 pub struct IpcController {
     pub(crate) link: Arc<Link>,
     /// The buses the activation this controller belongs to was laid out for:
-    /// what its [`wiring`](tutti_plugin_types::Control::wiring) answers, whatever the plugin has announced
+    /// what its [`wiring`](tutti_plugin_types::Driven::wiring) answers, whatever the plugin has announced
     /// since. `None` for a view that belongs to no activation, which answers
     /// the buses announced last.
     activated: Option<Arc<PluginWiring>>,
@@ -812,38 +755,32 @@ impl std::fmt::Debug for IpcController {
 }
 
 impl Ipc {
-    /// What `Control::wiring` answers: the buses announced last.
+    /// What `Driven::wiring` answers: the buses and the table announced last.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
         self.link.current()
     }
 }
 
 impl IpcController {
-    /// Hands the server's plugin the app's controller entries and returns who
-    /// applies them ([`Control::set_app_midi_map`](tutti_plugin_types::Control::set_app_midi_map)
-    /// with no main-thread marker, which the wire does not need): for a fork
-    /// built off the main thread.
-    pub fn hand_app_midi_map(
-        &self,
-        app: &[tutti_plugin_types::MidiAssignment],
-    ) -> tutti_plugin_types::MidiMapApplied {
-        self.link.bridge.audio().set_app_midi_map(app)
-    }
-
-    /// What `Control::wiring` answers: the buses of the activation this
-    /// controller belongs to, or the ones announced last for a view of none.
+    /// What `Driven::wiring` answers: the buses of the activation this
+    /// controller belongs to, or the ones announced last for a view of none,
+    /// with the table announced last.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
-        self.activated
-            .as_deref()
-            .cloned()
-            .unwrap_or_else(|| self.link.current())
+        match self.activated.as_deref() {
+            Some(activated) => {
+                let mut wiring = activated.clone();
+                self.link.declared_table(&mut wiring);
+                wiring
+            }
+            None => self.link.current(),
+        }
     }
 
     /// The buses the plugin has now: those it last announced
     /// (`PluginIoChanged`), else those it reported at load: the trigger for a
     /// restart, not the buses of an activation. The slab, the pipeline and the
     /// node's ports are laid out from the one reading an activation takes
-    /// (`Control::wiring` of its controller).
+    /// (`Driven::wiring` of its controller).
     #[must_use]
     pub fn layout(&self) -> tutti_plugin_types::Layout {
         let loaded = self.link.current();
@@ -868,16 +805,8 @@ impl Controller for IpcController {
     type Loaded = Ipc;
     type Processor = IpcProcessor;
 
-    /// The plugin's own latency as it reports it now. The pipeline's chunk,
-    /// which out-of-process audio adds (it is submitted now and collected a
-    /// chunk later), is the Processor's ([`Processor::latency`](tutti_plugin_types::Processor::latency)): the node
-    /// declares both, and that is what turns the chunk into compensated delay.
-    fn latency(&self, _main: MainThreadMarker) -> Samples {
-        self.link.latency()
-    }
-
-    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
-        self.link.tail()
+    fn driven(&mut self) -> &mut dyn Driven {
+        self
     }
 }
 
@@ -890,10 +819,7 @@ impl Ipc {
     ///
     /// The server refused the rate: the plugin comes back loaded, still at the
     /// rate it ran at.
-    pub fn activate_anywhere(
-        self,
-        prepare: Prepare,
-    ) -> Result<(IpcProcessor, IpcController), Refused<Self>> {
+    pub fn activate_anywhere(self, prepare: Prepare) -> Result<Activation<Self>, Refused<Self>> {
         let Self {
             link,
             slab,
@@ -903,7 +829,7 @@ impl Ipc {
         } = self;
         let replies = (*replies).into_inner();
         // The one reading of the buses this activation lays out: the slab, the
-        // pipeline's widths and (through `Control::wiring` at the same restart)
+        // pipeline's widths and (through `Driven::wiring` at the same restart)
         // the node's ports follow it. A change after it is the next restart's.
         let snapshot = link.current();
         let slab = match swap_slab(
@@ -985,20 +911,40 @@ impl Ipc {
             link.bridge.audio().set_reply_wait(None);
         }
         link.reserve(batcher.chunk());
+        // The server renders in the mode the activation asks: told on the
+        // command bus, which the blocks of this activation wait behind, and
+        // answered later as any live tell is.
+        let mode = if link.loaded.features.contains(Features::RENDER_MODE) {
+            // `false` only for a crashed bridge, reached here when neither the
+            // slab nor the rate needed the server. Nothing was refused: the
+            // death is the answer, and recovery replaces this plugin.
+            let _ = link.bridge.audio().set_render_mode(prepare.mode());
+            Err(AnswerLater)
+        } else {
+            Ok(ModeAnswer::Unsupported)
+        };
         let processor = IpcProcessor::new(Arc::clone(&link), batcher);
-        Ok((
+        Ok(Activation {
             processor,
-            IpcController {
+            controller: IpcController {
                 link,
                 activated: Some(Arc::new(snapshot)),
             },
-        ))
+            mode,
+        })
     }
 }
+
+/// A served activation's render mode: told to the server, whose answer comes
+/// later as a [`Told`] through
+/// [`Driven::take_answers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnswerLater;
 
 impl Loaded for Ipc {
     type Processor = IpcProcessor;
     type Controller = IpcController;
+    type Later = AnswerLater;
 
     /// A change of the plugin's buses restarts it: the activation lays out a
     /// slab, a pipeline and a node for the new ones. A rate, a block and a
@@ -1026,7 +972,7 @@ impl Loaded for Ipc {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(IpcProcessor, IpcController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.activate_anywhere(prepare)
     }
 

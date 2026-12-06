@@ -12,6 +12,8 @@
 //! the rate it had, silent, reported, and retried; a rate it takes clears it**,
 //! and **a render mode it refuses is reported and leaves a muted node muted,
 //! while one it takes is applied where it runs, with no restart.**
+//! A plugin's `has_editor` is what it answered when it loaded: present with a
+//! `clap.gui`, absent without one.
 //!
 //! Needs `cargo build -p tutti-plugin-server` first.
 
@@ -27,7 +29,7 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_clap_host::ClapLoaded;
-use tutti_clap_test_plugin::{ClapProbe, ClapSwitch};
+use tutti_clap_test_plugin::{ClapProbe, ClapSwitch, GuiMode};
 use tutti_graph::{GraphBuilder, Prepare, Renderer};
 use tutti_plugin_host::{PluginHandle, PluginSignal, PluginStatus, Subscription};
 use tutti_plugin_types::RenderMode;
@@ -62,6 +64,8 @@ pub(crate) enum Render {
     RefusesOffline,
     /// It has no `clap.render`: its rendering does not depend on the mode.
     Absent,
+    /// It takes the mode and has no automatable parameter.
+    NoAutomatable,
 }
 
 /// What each hosting holds to render and to tear down.
@@ -70,6 +74,7 @@ enum Stage {
     Local {
         renderer: Renderer,
         probe: ClapProbe,
+        controls: tutti_plugin_host::NodeControls,
     },
     /// The served node in a rig; the environment ends with it.
     Served { rig: Rig, _env: ProbeEnv },
@@ -112,7 +117,9 @@ impl Drop for HostedProbe {
         if let Stage::Local { probe, .. } = &self.stage {
             probe.set_activate_refusal(u64::MAX);
             probe.set(ClapSwitch::RefuseOffline, 0);
+            probe.set(ClapSwitch::NoAutomatable, 0);
             probe.set(ClapSwitch::RenderExtension, 1);
+            probe.set_gui_mode(GuiMode::Absent);
         }
     }
 }
@@ -122,7 +129,13 @@ impl HostedProbe {
     /// at `refused_hz`, taking the render mode as `render` says, and writing its
     /// tag to every output. The caller holds `machine_lock`: the
     /// refusal is process-wide, and the served one rides in the environment.
-    pub(crate) fn load(hosting: Hosting, rate: f64, refused_hz: f64, render: Render) -> Self {
+    pub(crate) fn load(
+        hosting: Hosting,
+        rate: f64,
+        refused_hz: f64,
+        render: Render,
+        gui: GuiMode,
+    ) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = {
             let seen = Arc::clone(&seen);
@@ -139,10 +152,16 @@ impl HostedProbe {
                     tutti_fixtures::clap_probe(),
                 );
                 probe.set(ClapSwitch::RenderMode, render::TAG_ONLY);
+                // Read once, when the plugin loads.
+                probe.set_gui_mode(gui);
                 probe.set_activate_refusal(refused_hz.to_bits());
                 probe.set(
                     ClapSwitch::RefuseOffline,
                     u32::from(render == Render::RefusesOffline),
+                );
+                probe.set(
+                    ClapSwitch::NoAutomatable,
+                    u32::from(render == Render::NoAutomatable),
                 );
                 // Read once, when the plugin loads.
                 probe.set(
@@ -160,19 +179,30 @@ impl HostedProbe {
                 let pump = Pump::of(client.rebinder(tempo()));
                 let mut graph =
                     GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::from_count(2));
-                let key = graph.add_with_controls(client.bind(tempo())).0;
+                let (key, controls) = graph.add_with_controls(client.bind(tempo()));
                 graph.pipe_output(key);
                 let renderer = graph
                     .renderer(prepare(rate))
                     .expect("a one-plugin graph compiles");
-                (Stage::Local { renderer, probe }, pump, handle, subscription)
+                (
+                    Stage::Local {
+                        renderer,
+                        probe,
+                        controls,
+                    },
+                    pump,
+                    handle,
+                    subscription,
+                )
             }
             Hosting::OutOfProcess => {
                 let mut env = ProbeEnv::new()
                     .render_mode(render::TAG_ONLY)
+                    .gui_mode(gui)
                     .refuse_rate(refused_hz);
                 match render {
                     Render::Takes => {}
+                    Render::NoAutomatable => env = env.no_automatable(),
                     Render::RefusesOffline => env = env.refuse_offline(),
                     Render::Absent => env = env.without_render(),
                 }
@@ -321,12 +351,30 @@ impl HostedProbe {
         self.handle.announce_render_mode(mode)
     }
 
+    /// The `param-indication.set_automation` calls the plugin has received: in
+    /// process only (a served plugin counts in its own process).
+    fn indication_calls(&self) -> Option<u32> {
+        match &self.stage {
+            Stage::Local { probe, .. } => Some(probe.indication_calls()),
+            Stage::Served { .. } => None,
+        }
+    }
+
     /// How many times the plugin accepted an activation: in process only (a
     /// served plugin counts in its own process).
     fn activations(&self) -> Option<u32> {
         match &self.stage {
             Stage::Local { probe, .. } => Some(probe.activation_count()),
             Stage::Served { .. } => None,
+        }
+    }
+
+    /// The changes of rate and render mode the plugin has refused, as the
+    /// node's controls count them: the same figure in either hosting.
+    fn refused_settings(&self) -> u64 {
+        match &self.stage {
+            Stage::Local { controls, .. } => controls.refused_settings(),
+            Stage::Served { rig, .. } => rig.controls.refused_settings(),
         }
     }
 
@@ -365,13 +413,31 @@ fn tempo() -> tutti_timeline::TempoReader {
 /// `plugin-server`: a test for each, named `<case>::in_process` and
 /// `<case>::out_of_process`, with the body's `$probe` a [`HostedProbe`] loaded
 /// at `$rate` that refuses an activation at `$refused`, taking the render mode
-/// as `$render` says.
+/// as `$render` says and presenting the `clap.gui` shape `$gui` (the plugin has
+/// none when a case names no `gui`).
 macro_rules! in_both_hostings {
     (
         $case:ident,
         rate = $rate:expr,
         refusing = $refused:expr,
         render = $render:expr,
+        |$probe:ident| $body:block
+    ) => {
+        in_both_hostings! {
+            $case,
+            rate = $rate,
+            refusing = $refused,
+            render = $render,
+            gui = GuiMode::Absent,
+            |$probe| $body
+        }
+    };
+    (
+        $case:ident,
+        rate = $rate:expr,
+        refusing = $refused:expr,
+        render = $render:expr,
+        gui = $gui:expr,
         |$probe:ident| $body:block
     ) => {
         mod $case {
@@ -382,7 +448,7 @@ macro_rules! in_both_hostings {
             #[test]
             fn in_process() {
                 let _lock = tutti_fixtures::machine_lock();
-                let mut probe = HostedProbe::load(Hosting::InProcess, $rate, $refused, $render);
+                let mut probe = HostedProbe::load(Hosting::InProcess, $rate, $refused, $render, $gui);
                 run(&mut probe);
                 probe.dropped();
             }
@@ -390,7 +456,7 @@ macro_rules! in_both_hostings {
             #[test]
             fn out_of_process() {
                 let _lock = tutti_fixtures::machine_lock();
-                let mut probe = HostedProbe::load(Hosting::OutOfProcess, $rate, $refused, $render);
+                let mut probe = HostedProbe::load(Hosting::OutOfProcess, $rate, $refused, $render, $gui);
                 run(&mut probe);
                 probe.dropped();
             }
@@ -469,6 +535,8 @@ in_both_hostings! {
         }
         let reports = probe.invalidations();
         assert_eq!(reports.iter().filter(|e| is_restored(e)).count(), 1, "{reports:?}");
+        // Each of the three refusals the handle reported is one refused setting.
+        assert_eq!(probe.refused_settings(), 3, "rate refusals counted");
     }
 }
 
@@ -492,8 +560,9 @@ in_both_hostings! {
 
         // The app asks for a mode the plugin refuses: told, and the node is
         // no more rendering than it was.
-        // Whether it took the mode is what the report says.
-        let _ = probe.announce(RenderMode::Offline);
+        // The ask is accepted at once, off the main thread, in either hosting;
+        // whether the plugin took the mode is what the report says.
+        assert!(probe.announce(RenderMode::Offline), "the ask is accepted");
         let refused = probe.wait_for("refused mode", 1, is_mode_refused);
         assert!(
             matches!(refused[0], PluginInvalidation::RenderModeNotApplied { mode: RenderMode::Offline }),
@@ -501,6 +570,11 @@ in_both_hostings! {
         );
         probe.assert_silent("a mode the plugin refused");
         assert!(!probe.rebindable(), "the mode left the refusal in place");
+        // Reported once, by the node's lifecycle, in either hosting: the
+        // passes after it report nothing more of it.
+        let reports = probe.invalidations();
+        assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
+        assert_eq!(probe.refused_settings(), 2, "the mode counted where it was reported");
 
         // A rate it takes brings it back, once, in the mode it had.
         probe.reprepare(OTHER_RATE);
@@ -510,6 +584,28 @@ in_both_hostings! {
         let reports = probe.invalidations();
         assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
         assert_eq!(reports.iter().filter(|e| is_restored(e)).count(), 1, "{reports:?}");
+        // The refused rate and the refused mode: one setting each.
+        assert_eq!(probe.refused_settings(), 2, "rate and mode refusals counted");
+    }
+}
+
+in_both_hostings! {
+    a_declined_mode_asked_off_the_main_thread_before_any_pump_is_accepted_and_reported_once,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::RefusesOffline,
+    |probe| {
+        // Nothing has pumped the plugin yet: the ask returns on its own, in
+        // either hosting, and the report comes with the pumps that follow.
+        assert!(probe.announce(RenderMode::Offline), "accepted before any pump");
+        let refused = probe.wait_for("refused mode", 1, is_mode_refused);
+        assert!(
+            matches!(refused[0], PluginInvalidation::RenderModeNotApplied { mode: RenderMode::Offline }),
+            "{refused:?}"
+        );
+        let reports = probe.invalidations();
+        assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
+        assert_eq!(probe.refused_settings(), 1, "the mode counted once");
     }
 }
 
@@ -562,5 +658,110 @@ in_both_hostings! {
             "{reports:?}"
         );
         assert_eq!(probe.activations(), activations, "the plugin was not restarted");
+    }
+}
+
+in_both_hostings! {
+    a_plugin_with_no_automatable_parameter_accepts_an_automation_mode_and_is_told_nothing,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::NoAutomatable,
+    |probe| {
+        use tutti_plugin_types::AutomationMode;
+        let before = probe.indication_calls();
+        // CLAP names the level per parameter, so a plugin with the channel and
+        // nothing to indicate has nothing to refuse: the handle accepts, in
+        // either hosting. The in-process plugin's capture is the plugin's own
+        // process; a served plugin's is across the process boundary.
+        assert_eq!(probe.handle.set_automation_mode(AutomationMode::Writing), Ok(()));
+        probe.idle();
+        assert_eq!(probe.indication_calls(), before, "no parameter was told");
+    }
+}
+
+in_both_hostings! {
+    a_plugin_with_a_gui_reports_an_editor_as_it_answered_at_load,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    gui = GuiMode::Embeddable,
+    |probe| {
+        assert!(probe.handle.has_editor(), "`clap.gui` is present and embeddable");
+    }
+}
+
+in_both_hostings! {
+    a_plugin_without_a_gui_reports_no_editor,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    |probe| {
+        assert!(!probe.handle.has_editor(), "`get_extension(\"clap.gui\")` is null");
+    }
+}
+
+/// The probe's gain parameter (`GAIN_PARAM_ID` in the plugin), in decibels over
+/// `-60..=12`.
+const GAIN: tutti_units::ParamId = tutti_units::ParamId::new(77);
+
+in_both_hostings! {
+    a_read_after_a_write_sees_the_write_before_any_block_applies_it,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    |probe| {
+        use crate::param_reads::ParamReads as _;
+        use tutti_units::Normalized;
+        // No block has run since the write: the plugin holds its own value
+        // still, and the read states what the host wrote.
+        probe.handle.send_parameter(GAIN, Normalized::of(0.25)).expect("a declared parameter");
+        assert_eq!(probe.handle.parameter_value(GAIN), Some(Normalized::of(0.25)));
+        probe.handle.send_parameter(GAIN, Normalized::of(0.75)).expect("a declared parameter");
+        assert_eq!(
+            probe.handle.parameter_value(GAIN),
+            Some(Normalized::of(0.75)),
+            "the newest write"
+        );
+    }
+}
+
+in_both_hostings! {
+    the_plugins_own_text_and_plain_value_answer_alike_in_both_hostings,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    |probe| {
+        use tutti_fixtures::block_on;
+        use tutti_plugin_types::ParamAskError;
+        use tutti_units::{Normalized, ParamId};
+        let middle = Normalized::of(0.5);
+        // The declared range is -60..=12 dB, so the middle is -24 dB, in the
+        // plugin's own units, and its text names the parameter and the value.
+        assert_eq!(
+            block_on(probe.handle.parameter_plain(GAIN, middle)),
+            Some(Ok(-24.0))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_normalized(GAIN, -24.0)),
+            Some(Ok(middle))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_text(GAIN, middle)),
+            Some(Ok("77:-24.000".to_owned()))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_value_from_text(GAIN, "77:-24.000")),
+            Some(Ok(middle))
+        );
+        // A parameter the plugin does not declare has no answer to give.
+        let unlisted = ParamId::new(9_999);
+        assert_eq!(
+            block_on(probe.handle.parameter_plain(unlisted, middle)),
+            Some(Err(ParamAskError::Unsupported))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_text(unlisted, middle)),
+            Some(Err(ParamAskError::Unsupported))
+        );
     }
 }

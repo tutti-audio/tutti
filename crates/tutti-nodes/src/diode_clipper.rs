@@ -1,7 +1,7 @@
 //! [`DiodeClipperNode`]: the RC-loaded antiparallel diode pair, oversampled.
 
 use tutti_buffers::Float;
-use tutti_buffers::{ChannelLayout, ChannelTopology, InputOutput, MaxBlock, Mono};
+use tutti_buffers::{ChannelLayout, ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, ClipperDrive, DiodeClipper, DiodeClipperControls, Lerp,
     OversamplingFactor,
@@ -84,12 +84,15 @@ impl DiodeClipperConfig {
 /// `F` is the float of the graph it runs in, and of the solve.
 pub type DiodeClipperNode<F> = KernelNode<DiodeClipperKernel<F>>;
 
+kernel_config!(DiodeClipperConfig => DiodeClipperNode<F> where [F: Float + Lerp],
+    set(_): DiodeClipperSet = DiodeClipperSet);
+
 impl<F: Float + Lerp> From<DiodeClipperConfig> for DiodeClipperNode<F> {
     fn from(config: DiodeClipperConfig) -> Self {
         let input = unassigned_bus(config.width, "a diode clipper");
         Self::with_kernel(
             DiodeClipperKernel::<F>::new(&config, input),
-            DiodeClipperSet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -156,19 +159,13 @@ impl<F: Float + Lerp> Kernel for DiodeClipperKernel<F> {
 
     fn prepare(&mut self, rate: SampleRate, max_block: MaxBlock) {
         let width = usize::from(self.input.width().count());
-        self.oversampled = Oversampled::new(self.factor, rate, max_block, width);
-        self.rate = self
-            .oversampled
-            .as_ref()
-            .map_or(rate, |o| o.plan.high_rate());
+        (self.oversampled, self.rate) = Oversampled::open(self.factor, rate, max_block, width);
         self.clipper = DiodeClipper::<F>::new(self.input.width(), self.rate);
     }
 
     fn reset(&mut self) {
         self.clipper.reset();
-        for state in self.oversampled.iter_mut().flat_map(|o| &mut o.channels) {
-            state.reset();
-        }
+        Oversampled::reset(&mut self.oversampled);
     }
 
     fn retarget(&mut self, controls: &DiodeClipperControls) {
@@ -184,18 +181,13 @@ impl<F: Float + Lerp> Kernel for DiodeClipperKernel<F> {
         block: &mut InputOutput<'_, F>,
         _: ControlSignals<'_, F>,
     ) -> Result<(), BlockMismatch> {
-        match &mut self.oversampled {
-            Some(oversampled) => oversampled.render(None::<Mono<'_, F>>, block, |_, wide| {
-                self.clipper.process(wide)
-            }),
-            None => self.clipper.process(block),
-        }
+        Oversampled::render_stage(&mut self.oversampled, block, |stage| {
+            self.clipper.process(stage)
+        })
     }
 
     fn latency(&self) -> Samples {
-        self.oversampled
-            .as_ref()
-            .map_or(Samples::ZERO, |o| o.plan.latency())
+        Oversampled::latency(&self.oversampled)
     }
 
     /// The ring-out at the lowest cutoff: the longest over every control.
@@ -214,7 +206,9 @@ impl<F: Float + Lerp> Kernel for DiodeClipperKernel<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{drive_block, prepared, render_chunked, sine};
+    use crate::test_support::{
+        drive_step_amplitudes, impulse_peak, prepared, render_chunked, sine,
+    };
     use tutti_fixtures::signal::amplitude_at;
     use tutti_graph::{Node, ParamNode};
     use tutti_units::UnitParam;
@@ -270,12 +264,7 @@ mod tests {
                 panic!("{factor:?}: no finite tail");
             };
             assert!(latency > 0, "{factor:?}");
-            let mut x = vec![0.0f32; 40_000];
-            x[0] = 0.5;
-            let y = render_chunked(&mut n, &[x], 100).remove(0);
-            let peak = (0..y.len())
-                .max_by(|&a, &b| y[a].abs().total_cmp(&y[b].abs()))
-                .unwrap();
+            let (peak, y) = impulse_peak(&mut n, 40_000);
             assert_eq!(peak, latency, "{factor:?}");
             assert!(
                 y[latency + tail.get() + 1..]
@@ -291,7 +280,7 @@ mod tests {
     #[test]
     fn the_cutoff_is_settable_by_unit_param_and_lands_on_the_new_corner() {
         let mut n = node(4_000.0, 0.0);
-        assert!(n.param_set().set(UnitParam::Cutoff, 500.0));
+        assert_eq!(n.param_set().set(UnitParam::Cutoff, 500.0), Ok(()));
         let f = 2_000.0;
         let x: Vec<f32> = sine::<f32>(f, RATE, 9_600)
             .iter()
@@ -301,7 +290,10 @@ mod tests {
         let gain = amplitude_at(&y[4_800..], Hz::new(f), SampleRate::of(RATE)) / 1e-4;
         let analog = 1.0 / (1.0 + (f / 500.0f64).powi(2)).sqrt();
         assert!((gain - analog).abs() <= 1e-3, "{gain} vs {analog}");
-        assert!(!n.param_set().set(UnitParam::Drive, 2.0));
+        assert_eq!(
+            n.param_set().set(UnitParam::Drive, 2.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Drive.into()))
+        );
     }
 
     /// A drive step of +20 dB raises a clipped output by less than the 10 times it raises the
@@ -309,18 +301,7 @@ mod tests {
     #[test]
     fn the_drive_is_settable_by_unit_param_and_the_pair_clips() {
         let mut n = node(5_000.0, 0.0);
-        let x: Vec<f32> = sine::<f32>(1_000.0, RATE, 4_800)
-            .iter()
-            .map(|v| v * 0.5)
-            .collect();
-        let before = render_chunked(&mut n, std::slice::from_ref(&x), 256).remove(0);
-        assert!(n.param_set().set(UnitParam::GainDb, 20.0));
-        let _ = drive_block(&mut n, &[&x[..64]]);
-        let after = render_chunked(&mut n, &[x], 256).remove(0);
-        let (a, b) = (
-            amplitude_at(&before[2_400..], Hz::new(1_000.0), SampleRate::of(RATE)),
-            amplitude_at(&after[2_400..], Hz::new(1_000.0), SampleRate::of(RATE)),
-        );
+        let (a, b, _) = drive_step_amplitudes(&mut n, Db::new(20.0));
         assert!(b > a && b < 2.0 * a, "{a} -> {b}");
     }
 }

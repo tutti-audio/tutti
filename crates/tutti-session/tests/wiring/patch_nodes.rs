@@ -2,24 +2,23 @@
 //! declared. A key kept with an equal declaration is untouched, a changed
 //! initial is written (and a later `set` wins over it), a changed structure
 //! swaps the node under its key, a changed config type removes and adds, and a
-//! key left out is removed while a node `Graph::add` made is never touched.
+//! key left out is removed.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Fade, Io, Node, Prepare, Shape, Status, declare_params};
-use tutti_rt::atomic_word;
+use tutti_graph::{Cx, Fade, Io, Node, Params, Prepare, Shape, Status, declare_params};
+use tutti_rt::AtomicWord;
 use tutti_session::{
-    ChangedBy, Declarations, DetachedSession, Graph, KeyError, NodeDecl, PatchError,
-    ReplaceRefused, Session,
+    ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,
+    ValueErrorKind,
 };
 use tutti_units::{Hz, SampleRate, Samples, SyncSetting};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 pub enum Mode {
     Off,
     On,
 }
-atomic_word!(Mode { Off, On });
 
 /// A silent source with a cutoff, a kinded setting, and an option and a width
 /// that are structure.
@@ -66,9 +65,12 @@ pub struct Hum {
     cells: HumCells,
 }
 
-declare_params!([] Hum, HumConfig, HumCells {
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Hum, cells = HumCells)]
+pub struct HumConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl From<HumConfig> for Hum {
     fn from(config: HumConfig) -> Self {
@@ -93,10 +95,13 @@ impl Node for Hum {
     }
 }
 
-fn session() -> DetachedSession {
+fn session() -> Session {
     Session::builder()
         .outputs_floor(ChannelLayout::MONO)
-        .build_detached(SampleRate::SR_48K)
+        .outputs(ChannelLayout::MONO)
+        .sample_rate(SampleRate::SR_48K)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
         .expect("builds")
 }
 
@@ -104,7 +109,7 @@ fn tone() -> ToneConfig {
     ToneConfig::new(ChannelLayout::MONO)
 }
 
-fn declare(s: &mut DetachedSession, config: ToneConfig) -> tutti_session::Patched<&'static str> {
+fn declare(s: &mut Session, config: ToneConfig) -> tutti_session::Patched<&'static str> {
     s.patch(NodeDecl::new("a", config)).expect("patches")
 }
 
@@ -221,7 +226,7 @@ fn a_shape_change_is_unconverged_under_a_fade_and_rebuilt_unfaded() {
 fn a_type_change_removes_and_adds() {
     let mut s = session();
     declare(&mut s, tone());
-    let before = s.key::<ToneConfig>(&"a").unwrap().erase();
+    let before = s.key::<ToneConfig>(&"a").unwrap();
 
     let patched = s.patch(NodeDecl::new("a", HumConfig::new())).unwrap();
 
@@ -229,8 +234,12 @@ fn a_type_change_removes_and_adds() {
     assert!(patched.rebuilt.is_empty());
     assert!(s.key::<ToneConfig>(&"a").is_err());
     let after = s.key::<HumConfig>(&"a").unwrap().erase();
-    assert_ne!(after, before);
-    assert!(!s.graph_ref().contains(before));
+    assert_ne!(after, before.erase());
+    assert_eq!(
+        s.get(before.cutoff()).unwrap_err().kind,
+        ValueErrorKind::NoSuchTarget,
+        "the old node is gone"
+    );
 }
 
 /// **A key dropped from the patch is removed**, in `removed`.
@@ -239,31 +248,19 @@ fn a_key_dropped_from_the_patch_is_removed() {
     let mut s = session();
     s.patch((NodeDecl::new("a", tone()), NodeDecl::new("b", tone())))
         .unwrap();
-    let a = s.key::<ToneConfig>(&"a").unwrap().erase();
-    let b = s.key::<ToneConfig>(&"b").unwrap().erase();
+    let a = s.key::<ToneConfig>(&"a").unwrap();
+    let b = s.key::<ToneConfig>(&"b").unwrap();
 
     let patched = s.patch(NodeDecl::new("b", tone())).unwrap();
 
     assert_eq!(patched.removed, ["a"]);
-    assert!(!s.graph_ref().contains(a));
-    assert!(s.graph_ref().contains(b));
+    assert_eq!(
+        s.get(a.cutoff()).unwrap_err().kind,
+        ValueErrorKind::NoSuchTarget,
+        "the dropped node is gone"
+    );
+    assert!(s.get(b.cutoff()).is_ok(), "the kept node stays");
     assert!(s.key::<ToneConfig>(&"a").is_err());
-}
-
-/// **A node `Graph::add` made is not declared**: a patch that declares other
-/// keys, or none, leaves it.
-#[test]
-fn a_node_added_by_the_graph_survives_a_patch() {
-    let mut s = session();
-    let by_hand = s.graph().add(Tone::from(tone())).erase();
-    declare(&mut s, tone());
-
-    let patched = s
-        .patch(Declarations::<&'static str, Graph>::default())
-        .unwrap();
-
-    assert_eq!(patched.removed, ["a"]);
-    assert!(s.graph_ref().contains(by_hand));
 }
 
 /// **A key declared twice in one patch is refused, naming it**, and nothing
@@ -272,7 +269,6 @@ fn a_node_added_by_the_graph_survives_a_patch() {
 fn a_duplicate_key_is_a_patch_error_naming_it() {
     let mut s = session();
     declare(&mut s, tone());
-    let nodes = s.graph_ref().node_count();
 
     let refused = s.patch((
         NodeDecl::new("b", tone()),
@@ -281,8 +277,9 @@ fn a_duplicate_key_is_a_patch_error_naming_it() {
     ));
 
     assert_eq!(refused.unwrap_err(), PatchError::DuplicateKey("b"));
-    assert_eq!(s.graph_ref().node_count(), nodes);
+    assert!(s.key::<ToneConfig>(&"a").is_ok(), "the declared node stays");
     assert!(s.key::<ToneConfig>(&"b").is_err());
+    assert!(s.key::<ToneConfig>(&"c").is_err());
 }
 
 /// **Every container declares its parts**: a tuple, an array, a `Vec`, an
@@ -380,7 +377,7 @@ fn a_key_error_names_its_cause() {
     declare(&mut s, tone());
     assert_eq!(
         s.key::<HumConfig>(&"a").unwrap_err(),
-        KeyError::OtherConfig("a")
+        KeyError::OtherKind("a")
     );
     let key = s.key::<ToneConfig>(&"a").unwrap();
     let _ = s.remove(key).unwrap();
@@ -392,7 +389,6 @@ fn a_key_error_names_its_cause() {
 #[test]
 fn a_non_finite_initial_is_a_patch_error_naming_its_key() {
     let mut s = session();
-    let nodes = s.graph_ref().node_count();
 
     let refused = s.patch((
         NodeDecl::new("ok", tone()),
@@ -400,5 +396,5 @@ fn a_non_finite_initial_is_a_patch_error_naming_its_key() {
     ));
 
     assert_eq!(refused.unwrap_err(), PatchError::NotFinite("bad"));
-    assert_eq!(s.graph_ref().node_count(), nodes);
+    assert!(s.key::<ToneConfig>(&"ok").is_err(), "nothing was added");
 }

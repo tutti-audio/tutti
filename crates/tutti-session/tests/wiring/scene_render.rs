@@ -1,10 +1,10 @@
 //! One scene, rendered through the session and pinned to independent
 //! reference renders.
 //!
-//! The wiring is each node's input 0 from the previous node, output
-//! channels 0 and 1 from the named nodes, and nothing else is spliced into
-//! it: the nodes are added in order, a detached session two outputs wide, the rate set to 48 kHz before
-//! the audio side is taken, and the audio side played in device-sized blocks.
+//! The wiring is each node's input 0 from the previous node, and a stereo join
+//! of the named nodes on output channels 0 and 1: the nodes are declared in
+//! order, an offline session two outputs wide, the rate 48 kHz, and the session
+//! rendered in device-sized blocks.
 //!
 //! # The oracles
 //!
@@ -22,18 +22,17 @@
 //!   law, and ends on the new filter as if it had run from the fade's start:
 //!   a hand-wired graph whose filter hears silence until then.
 
+use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
-use tutti_buffers::PlanesMut;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::NodeKey;
 use tutti_graph::{Cx, ForkByClone, GraphBuilder, Io, Node, Prepare, Shape, Status, Unforkable};
-use tutti_nodes::testing::Osc;
+use tutti_nodes::testing::{Osc, Through};
 use tutti_nodes::{
     DistortionConfig, DistortionNode, LimiterConfig, LimiterControls, LimiterNode, ShapeKind,
     SvfFilterConfig, SvfFilterNode, SvfType, Waveshape,
 };
 use tutti_session::{
-    AudioSide, DetachedSession, InputPort, Key, MainOutput, OutputPort, Replacement, Session,
+    Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
 };
 use tutti_units::{Db, Drive, Hz, Q, SampleRate, Samples};
 
@@ -43,27 +42,28 @@ const RATE: f64 = 48_000.0;
 fn saw() -> ForkByClone<Osc> {
     ForkByClone(Osc::saw(Hz::new(110.0)))
 }
-fn low_pass(cutoff: f64) -> SvfFilterNode<f32> {
-    SvfFilterNode::from(
-        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-            .freq(Hz::new(cutoff))
-            .q(Q::new(0.9)),
-    )
+fn filter_of(kind: SvfType, cutoff: f64) -> SvfFilterConfig {
+    SvfFilterConfig::new(ChannelLayout::MONO, kind)
+        .freq(Hz::new(cutoff))
+        .q(Q::new(0.9))
 }
-fn shaper(drive: f64) -> DistortionNode<f32> {
-    DistortionNode::from(
-        DistortionConfig::new(ChannelLayout::STEREO, Waveshape::new(ShapeKind::Tanh))
-            .drive(Drive::new(drive)),
-    )
+fn low_pass(cutoff: f64) -> SvfFilterConfig {
+    filter_of(SvfType::LowPass, cutoff)
 }
-fn limiter() -> LimiterNode<f32> {
-    LimiterNode::from(
-        LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
-            threshold: Db::new(-12.0),
-            ceiling: Db::new(-1.0),
-            ..LimiterControls::DEFAULT
-        }),
-    )
+/// The filter a crossfade swaps to: another response is another node.
+fn high_pass(cutoff: f64) -> SvfFilterConfig {
+    filter_of(SvfType::HighPass, cutoff)
+}
+fn shaper(drive: f64) -> DistortionConfig {
+    DistortionConfig::new(ChannelLayout::STEREO, Waveshape::new(ShapeKind::Tanh))
+        .drive(Drive::new(drive))
+}
+fn limiter() -> LimiterConfig {
+    LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
+        threshold: Db::new(-12.0),
+        ceiling: Db::new(-1.0),
+        ..LimiterControls::DEFAULT
+    })
 }
 
 /// The scene's waveshaper drive, unless a test says otherwise.
@@ -71,10 +71,10 @@ const DRIVE: f64 = 1.5;
 
 /// The nodes a scene declares, for the tests that edit it.
 struct Scene {
-    session: DetachedSession,
-    side: AudioSide,
-    filter: NodeKey,
+    session: Session,
     drive: Key<DistortionNode<f32>>,
+    /// Whether the scene has the limiter on the right channel.
+    limiter: bool,
 }
 
 /// A saw through a low-pass and a waveshaper on the left channel, the same
@@ -85,56 +85,80 @@ fn scene(with_limiter: bool) -> Scene {
     scene_driven(with_limiter, DRIVE)
 }
 
+/// The scene's declarations: `filter` between the saw and the waveshaper at
+/// `drive`, the limiter when `with_limiter`, and a stereo join of the left and
+/// right channels on the main output.
+fn declared(
+    with_limiter: bool,
+    drive: f64,
+    filter: SvfFilterConfig,
+) -> Declarations<&'static str, Graph> {
+    let wire = |from: &'static str, to: &'static str| {
+        Mention::new(from)
+            .output(0)
+            .connect(Mention::new(to).input(0))
+            .unfaded()
+    };
+    let right = if with_limiter { "lim" } else { "osc" };
+    let mut d = Declarations::default();
+    d.extend([NodeDecl::new("osc", saw())]);
+    d.extend([NodeDecl::new(
+        "ears",
+        ForkByClone(Through::new(ChannelLayout::STEREO)),
+    )]);
+    d.extend([NodeDecl::new("filter", filter)]);
+    d.extend([NodeDecl::new("drive", shaper(drive))]);
+    d.extend(with_limiter.then(|| NodeDecl::new("lim", limiter())));
+    d.extend([
+        wire("osc", "filter"),
+        wire("filter", "drive"),
+        wire("drive", "ears"),
+        Mention::new(right)
+            .output(0)
+            .connect(Mention::new("ears").input(1))
+            .unfaded(),
+    ]);
+    d.extend([Mention::new("ears").connect(MainOutput).unfaded()]);
+    d.extend(with_limiter.then(|| wire("osc", "lim")));
+    d
+}
+
 /// [`scene`], with the waveshaper at `drive`.
 fn scene_driven(with_limiter: bool, drive: f64) -> Scene {
     let mut session = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
+        .sample_rate(SampleRate::of(RATE))
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
         .expect("builds");
     session
-        .graph()
-        .set_sample_rate(SampleRate::of(RATE))
-        .unwrap();
-    let side = session.graph().take_audio_side();
-
-    let g = session.graph();
-    let osc = g.add(saw());
-    let filter = g.add(low_pass(1_200.0));
-    g.set_sources(InputPort::new(filter, 0), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-    let drive = g.add(shaper(drive));
-    g.set_sources(InputPort::new(drive, 0), [OutputPort::new(filter, 0)])
-        .unwrap()
-        .unfaded();
-    let right = if with_limiter {
-        let lim = g.add(limiter());
-        g.set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
-            .unwrap()
-            .unfaded();
-        lim.erase()
-    } else {
-        osc.erase()
-    };
-    g.set_sources(MainOutput::channel(0), [OutputPort::new(drive, 0)])
-        .unwrap()
-        .unfaded();
-    g.set_sources(MainOutput::channel(1), [OutputPort::new(right, 0)])
-        .unwrap()
-        .unfaded();
+        .patch(declared(with_limiter, drive, low_pass(1_200.0)))
+        .expect("patches");
     let _ = session.update();
+    let drive = session.key::<DistortionConfig>(&"drive").expect("declared");
     Scene {
         session,
-        side,
-        filter: filter.erase(),
         drive,
+        limiter: with_limiter,
     }
 }
 
-/// `frames` stereo frames from `side`, in `block`-frame device blocks.
-fn render(side: &mut AudioSide, frames: usize, block: usize) -> Vec<Vec<f32>> {
-    let mut out = vec![vec![0.0; frames]; 2];
-    side.render(block, PlanesMut::from_vecs(&mut out).unwrap());
+/// `frames` stereo frames from `session`, in `block`-frame device blocks.
+fn render(session: &mut Session, frames: usize, block: usize) -> Vec<Vec<f32>> {
+    let mut out = vec![Vec::new(); 2];
+    let mut interleaved = vec![0.0f32; block * 2];
+    let mut done = 0;
+    while done < frames {
+        let len = block.min(frames - done);
+        session.render(
+            &mut InterleavedMut::new(&mut interleaved[..len * 2], ChannelLayout::STEREO).unwrap(),
+        );
+        for frame in interleaved[..len * 2].as_chunks::<2>().0 {
+            out[0].push(frame[0]);
+            out[1].push(frame[1]);
+        }
+        done += len;
+    }
     out
 }
 
@@ -176,13 +200,14 @@ fn assert_sounds(out: &[Vec<f32>], what: &str) {
 #[test]
 fn a_compensated_scene_delays_its_dry_channel_by_the_lookahead() {
     let mut s = scene(true);
-    let lookahead = s.session.graph_ref().testing().latency_plan().total().get();
+    assert!(s.limiter, "a limiter");
+    let lookahead = s.session.node(&"lim").unwrap().latency().get();
     // The limiter's default lookahead, in frames at `RATE`.
     assert!(lookahead > 0, "the limiter reports its lookahead");
-    let b = render(&mut s.side, 9_600, 256);
+    let b = render(&mut s.session, 9_600, 256);
     assert_sounds(&b, "compensated");
 
-    let dry = render(&mut scene(false).side, 9_600, 256);
+    let dry = render(&mut scene(false).session, 9_600, 256);
     let mut delayed = vec![0.0f32; lookahead];
     delayed.extend_from_slice(&dry[0][..9_600 - lookahead]);
     assert_eq!(
@@ -193,7 +218,7 @@ fn a_compensated_scene_delays_its_dry_channel_by_the_lookahead() {
 
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
     let osc = g.add(saw());
-    let lim = g.add_with_controls(limiter()).0;
+    let lim = g.add_with_controls(LimiterNode::from(limiter())).0;
     g.connect(osc, 0, lim, 0).connect_output(lim, 0, 0);
     let latent = render_builder(g, 9_600);
     assert_eq!(
@@ -210,8 +235,8 @@ fn a_compensated_scene_delays_its_dry_channel_by_the_lookahead() {
 fn unaligned_blocks_render_per_sample_units_identically() {
     // 4 850 = 48 × 100 + 50; the reference covers it in whole 64-frame
     // blocks (76 × 64 = 4 864), so it has no partial block of its own.
-    let b = render(&mut scene(false).side, 4_850, 100);
-    let a: Vec<Vec<f32>> = render(&mut scene(false).side, 4_864, 64)
+    let b = render(&mut scene(false).session, 4_850, 100);
+    let a: Vec<Vec<f32>> = render(&mut scene(false).session, 4_864, 64)
         .into_iter()
         .map(|mut c| {
             c.truncate(4_850);
@@ -231,17 +256,17 @@ fn unaligned_blocks_render_per_sample_units_identically() {
 #[test]
 fn a_param_write_lands_on_the_next_blocks_first_frame() {
     let mut s = scene(false);
-    let before = render(&mut s.side, 2_048, 256);
+    let before = render(&mut s.session, 2_048, 256);
     s.session.set(s.drive.drive().to(Drive::new(6.0))).unwrap();
     let _ = s.session.update();
-    let after = render(&mut s.side, 2_048, 256);
+    let after = render(&mut s.session, 2_048, 256);
 
     let mut old = scene(false);
-    let old_before = render(&mut old.side, 2_048, 256);
-    let old_after = render(&mut old.side, 2_048, 256);
+    let old_before = render(&mut old.session, 2_048, 256);
+    let old_after = render(&mut old.session, 2_048, 256);
     let mut new = scene_driven(false, 6.0);
-    render(&mut new.side, 2_048, 256);
-    let new_after = render(&mut new.side, 2_048, 256);
+    render(&mut new.session, 2_048, 256);
+    let new_after = render(&mut new.session, 2_048, 256);
 
     assert_eq!(first_difference(&before, &old_before), None, "before");
     let settled = |planes: &[Vec<f32>]| -> Vec<Vec<f32>> {
@@ -288,8 +313,8 @@ impl Node for From {
     fn reset(&mut self) {}
 }
 
-/// **A crossfade follows its law to the new filter.** `Graph::replace`
-/// fades the filter to one with another cutoff over 5 ms (240 frames),
+/// **A crossfade follows its law to the new filter.** A patch that declares the
+/// filter with another response fades it to the new one over 5 ms (240 frames),
 /// starting on the first frame of the next block (1 024), along
 /// `FadeLaw::EqualAmplitude`:
 ///
@@ -307,28 +332,32 @@ fn a_crossfade_follows_its_law_to_the_new_filter() {
     const FADE_AT: usize = 1_024;
     const FADE: usize = 240;
     let mut s = scene(false);
-    let mut b = render(&mut s.side, FADE_AT, 256);
+    let mut b = render(&mut s.session, FADE_AT, 256);
     s.session
-        .graph()
-        .replace(s.filter, Replacement::new(low_pass(300.0)))
+        .patch(declared(false, DRIVE, high_pass(300.0)))
         .expect("the crossfade starts");
     let _ = s.session.update();
-    for (c, rest) in b.iter_mut().zip(render(&mut s.side, 3_072 - FADE_AT, 256)) {
+    for (c, rest) in b
+        .iter_mut()
+        .zip(render(&mut s.session, 3_072 - FADE_AT, 256))
+    {
         c.extend(rest);
     }
 
-    let old = render(&mut scene(false).side, 3_072, 256);
+    let old = render(&mut scene(false).session, 3_072, 256);
     // The shaper's input on both sides of the fade, and its output after it:
     // the old filter, the new one heard from the fade's start, and the new
     // one shaped.
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::from_count(3));
     let osc = g.add(saw());
-    let old_filter = g.add_with_controls(low_pass(1_200.0)).0;
+    let old_filter = g
+        .add_with_controls(SvfFilterNode::from(low_pass(1_200.0)))
+        .0;
     let gate = g.add(Unforkable(From {
         from: FADE_AT as u64,
     }));
-    let filter = g.add_with_controls(low_pass(300.0)).0;
-    let drive = g.add_with_controls(shaper(DRIVE)).0;
+    let filter = g.add_with_controls(SvfFilterNode::from(high_pass(300.0))).0;
+    let drive = g.add_with_controls(DistortionNode::from(shaper(DRIVE))).0;
     g.connect(osc, 0, old_filter, 0)
         .connect(osc, 0, gate, 0)
         .connect(gate, 0, filter, 0)
@@ -369,25 +398,5 @@ fn a_crossfade_follows_its_law_to_the_new_filter() {
     assert!(
         (FADE_AT..FADE_AT + FADE).any(|f| (old_in[f] - new_in[f]).abs() > 1e-2),
         "the filters differ inside the fade"
-    );
-}
-
-/// **PDC is the compiler's: nothing is spliced into the wiring.** The
-/// compensated scene's dry left channel still reads the waveshaper itself,
-/// and the plan carries the delay (it renders the delayed dry channel:
-/// [`a_compensated_scene_delays_its_dry_channel_by_the_lookahead`]).
-///
-/// This is what tells a compiled compensation from a spliced one.
-#[test]
-fn pdc_is_the_compilers() {
-    let mut s = scene(true);
-    assert_eq!(
-        s.session.graph().sources(MainOutput::channel(0)).unwrap(),
-        [s.drive.output(0)],
-        "nothing is spliced in; the plan delays the channel"
-    );
-    assert!(
-        s.session.graph_ref().testing().latency_plan().total().get() > 0,
-        "the limiter reports its lookahead"
     );
 }

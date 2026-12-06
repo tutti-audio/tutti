@@ -24,6 +24,7 @@ use tutti_buffers::Interleaved;
 use tutti_buffers::Planes;
 
 use crate::testing::loop_frames;
+use tutti_fixtures::signal::{ramp_value, write_period_sine, write_ramp};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -33,8 +34,15 @@ use tutti_graph::{Node, Offset, Prepare, TransportChanges};
 use tutti_units::{Beat, Bpm, PlaybackRate, SamplePosition, SampleRate, Samples};
 
 use super::DiskVoice;
-use crate::testing::{MockTransport, block, block_in};
-use crate::{DiskStreamer, DiskStreamerConfig, Loop, Manual, MemorySource, StreamHandle};
+use crate::testing::{MockTransport, controlled_pool, placed_source};
+use crate::{
+    DiskStreamer, DiskStreamerConfig, Loop, Manual, MemorySource, StreamHandle, Streamed,
+    VoiceNodeConfig, VoicePool, VoicePoolConfig,
+};
+use tutti_buffers::ChannelLayout;
+use tutti_graph::Published;
+use tutti_graph::contract;
+use tutti_units::{Amplitude, Cents, StretchFactor};
 
 const SR: f64 = 48_000.0;
 const BLOCK: usize = 64;
@@ -43,56 +51,18 @@ const LEN: usize = 40_000;
 /// The streamer's default seek crossfade, in output frames.
 const FADE: usize = 512;
 
-/// Frame `i` of every ramp file: distinct per frame, and exactly what an f32
-/// WAV hands back.
-fn value(i: usize) -> f32 {
-    (i as f32 + 1.0) * 1e-5
-}
-
-/// A stereo f32 WAV of `frames` at `rate`: `value(i)` left, `-value(i)` right.
-fn write_ramp(path: &Path, rate: u32, frames: usize) {
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: rate,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(path, spec).expect("writes");
-    for i in 0..frames {
-        w.write_sample(value(i)).expect("writes");
-        w.write_sample(-value(i)).expect("writes");
-    }
-    w.finalize().expect("writes");
-}
-
 /// The same ramp, resident, for the memory tier.
-fn ramp_wave(rate: u32, frames: usize) -> Arc<tutti_buffers::Wave> {
-    let mut wave = tutti_buffers::Wave::new(2, SampleRate::of(rate as f64));
+fn ramp_wave(rate: SampleRate, frames: usize) -> Arc<tutti_buffers::Wave> {
+    let mut wave = tutti_buffers::Wave::new(2, rate);
     for i in 0..frames {
-        wave.append(Interleaved::new(&[value(i), -value(i)], wave.layout()).unwrap())
+        wave.append(Interleaved::new(&[ramp_value(i), -ramp_value(i)], wave.layout()).unwrap())
             .unwrap();
     }
     Arc::new(wave)
 }
 
-/// The period of [`write_sine`]'s sine, in frames.
+/// The period of the sine [`write_period_sine`] writes, in frames.
 const PERIOD: usize = 100;
-
-/// A mono f32 WAV of `frames` at [`SR`]: a sine of period [`PERIOD`] frames.
-fn write_sine(path: &Path, frames: usize) {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: SR as u32,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(path, spec).expect("writes");
-    for i in 0..frames {
-        let v = (std::f64::consts::TAU * i as f64 / PERIOD as f64).sin() as f32;
-        w.write_sample(v).expect("writes");
-    }
-    w.finalize().expect("writes");
-}
 
 fn loop_on(start: f64, end: f64, fade: usize) -> Option<Loop> {
     Some(loop_frames(start as usize, end as usize, fade))
@@ -184,7 +154,11 @@ impl Live {
     /// One block of the voice, channel 0; then the clock moves and the
     /// streamer runs a cycle, as the thread would before the next callback.
     fn block(&mut self) -> Vec<f32> {
-        let left = block(&mut self.voice, &self.clock, SampleRate::of(SR), BLOCK).swap_remove(0);
+        let left = tutti_fixtures::render_block(
+            &mut self.voice,
+            &self.clock.env(BLOCK, SampleRate::of(SR)),
+        )
+        .swap_remove(0);
         self.clock.advance(BLOCK as i64, SampleRate::of(SR));
         let _ = self.streamer.step();
         left
@@ -231,9 +205,7 @@ fn seeking(node: &mut dyn Node, clock: &MockTransport, at: usize, beat: f64) -> 
         )
         .expect("one change");
     env.changes = changes;
-    let left = tutti_graph::contract::drive_input(node, &env, Planes::default(), &[], &[])
-        .audio
-        .swap_remove(0);
+    let left = tutti_fixtures::render_block(node, &env).swap_remove(0);
     clock.set_beat(Beat::new(beat));
     clock.advance((BLOCK - at) as i64, SampleRate::of(SR));
     left
@@ -249,8 +221,7 @@ struct Memory {
 impl Memory {
     fn new(wave: Arc<tutti_buffers::Wave>, loop_: Option<Loop>, speed: f64, from: f64) -> Self {
         let clock = MockTransport::rolling(Beat::new(from), Bpm::of(120.0));
-        let mut source = MemorySource::placed(wave, VoiceWindow::from(Beat::new(0.0)))
-            .expect("a placeable wave");
+        let mut source = placed_source(wave, VoiceWindow::from(Beat::new(0.0)));
         source.set_speed(PlaybackRate::of(speed));
         source.set_loop(loop_);
         source.prepare(&Prepare::new(
@@ -261,7 +232,11 @@ impl Memory {
     }
 
     fn block(&mut self) -> Vec<f32> {
-        let left = block(&mut self.source, &self.clock, SampleRate::of(SR), BLOCK).swap_remove(0);
+        let left = tutti_fixtures::render_block(
+            &mut self.source,
+            &self.clock.env(BLOCK, SampleRate::of(SR)),
+        )
+        .swap_remove(0);
         self.clock.advance(BLOCK as i64, SampleRate::of(SR));
         left
     }
@@ -352,7 +327,7 @@ fn a_live_looped_voice_plays_the_memory_tiers_loop_bit_for_bit() {
     let dir = tempfile::tempdir().expect("a temp dir");
     for case in cases {
         let path = dir.path().join(format!("ramp{}.wav", case.file_rate));
-        write_ramp(&path, case.file_rate, LEN);
+        write_ramp(&path, SampleRate::of(f64::from(case.file_rate)), LEN);
         let mut live = Live::new(&path, case.loop_, case.speed);
         let moves = live.moves();
         const BLOCKS: usize = 900;
@@ -364,8 +339,13 @@ fn a_live_looped_voice_plays_the_memory_tiers_loop_bit_for_bit() {
             case.what
         );
         assert_eq!(live.underruns(), 0, "{}: frames went unread", case.what);
-        let want =
-            Memory::new(ramp_wave(case.file_rate, LEN), case.loop_, case.speed, 0.0).render(BLOCKS);
+        let want = Memory::new(
+            ramp_wave(SampleRate::of(f64::from(case.file_rate)), LEN),
+            case.loop_,
+            case.speed,
+            0.0,
+        )
+        .render(BLOCKS);
         let rate = case.speed * case.file_rate as f64 / SR;
         let Some(looped) = case.loop_ else {
             unreachable!()
@@ -387,7 +367,7 @@ fn a_live_looped_voice_plays_the_memory_tiers_loop_bit_for_bit() {
 fn a_live_crossfaded_loop_is_continuous_at_its_wrap() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("sine.wav");
-    write_sine(&path, 4_000);
+    write_period_sine(&path, SampleRate::of(SR), PERIOD, 4_000);
     let own = (2.0 * (std::f64::consts::PI / PERIOD as f64).sin()) as f32 + 1e-5;
     for (start, end, fade, clicks) in [
         (1_000.0, 3_025.0, 0usize, true),
@@ -425,7 +405,7 @@ fn a_live_crossfaded_loop_is_continuous_at_its_wrap() {
 fn an_entry_past_the_loop_lands_where_the_memory_tier_plays() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let loop_ = loop_on(3_000.0, 7_001.0, 700);
     let mut live = Live::with(
         &path,
@@ -436,7 +416,7 @@ fn an_entry_past_the_loop_lands_where_the_memory_tier_plays() {
     );
     let got = live.render(300);
     assert_eq!(live.underruns(), 0, "frames went unread");
-    let want = Memory::new(ramp_wave(SR as u32, LEN), loop_, 1.0, 1.0).render(300);
+    let want = Memory::new(ramp_wave(SampleRate::of(SR), LEN), loop_, 1.0, 1.0).render(300);
     assert_same_outside("entry past the loop", &got, &want, &[]);
 }
 
@@ -451,7 +431,7 @@ fn an_entry_past_the_loop_lands_where_the_memory_tier_plays() {
 fn a_reversed_voice_ignores_its_loop_and_mirrors_the_file() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let reversed = |loop_| {
         let mut live = Live::with(
             &path,
@@ -484,7 +464,11 @@ fn a_reversed_voice_ignores_its_loop_and_mirrors_the_file() {
     // From there on, the memory tier's mirror (exact: whole positions).
     for (k, &v) in got.iter().enumerate().skip(settled) {
         let p = 24_000 + k;
-        let want = if p < LEN { value(LEN - 1 - p) } else { 0.0 };
+        let want = if p < LEN {
+            ramp_value(LEN - 1 - p)
+        } else {
+            0.0
+        };
         assert_eq!(v, want, "reversed, frame {k} (position {p})");
     }
 }
@@ -503,10 +487,10 @@ fn a_reversed_voice_ignores_its_loop_and_mirrors_the_file() {
 fn a_loop_change_takes_effect_on_the_clock_with_no_frame_lost() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let (a, b) = (loop_on(1_000.0, 3_000.0, 300), loop_on(200.0, 1_400.0, 0));
     let mut live = Live::new(&path, a, 1.0);
-    let mut memory = Memory::new(ramp_wave(SR as u32, LEN), a, 1.0, 0.0);
+    let mut memory = Memory::new(ramp_wave(SampleRate::of(SR), LEN), a, 1.0, 0.0);
     let mut got = live.render(81);
     let mut want = memory.render(81);
     let edit = got.len();
@@ -544,7 +528,7 @@ fn a_loop_change_takes_effect_on_the_clock_with_no_frame_lost() {
 fn edits_and_jumps_leave_the_live_voice_on_the_clock() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     enum Event {
         Loop(Option<Loop>),
         Jump(f64),
@@ -562,7 +546,7 @@ fn edits_and_jumps_leave_the_live_voice_on_the_clock() {
     ];
     let first = loop_on(3_000.0, 7_001.0, 700);
     let mut live = Live::new(&path, first, 1.0);
-    let mut memory = Memory::new(ramp_wave(SR as u32, LEN), first, 1.0, 0.0);
+    let mut memory = Memory::new(ramp_wave(SampleRate::of(SR), LEN), first, 1.0, 0.0);
     let (mut got, mut want, mut allowed) = (Vec::new(), Vec::new(), Vec::new());
     let mut at = 0;
     for (block, event) in &events {
@@ -602,11 +586,11 @@ fn edits_and_jumps_leave_the_live_voice_on_the_clock() {
 fn two_changes_in_one_cycle_settle_to_the_last() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let first = loop_on(1_000.0, 3_000.0, 0);
     for jump in [false, true] {
         let mut live = Live::new(&path, first, 1.0);
-        let mut memory = Memory::new(ramp_wave(SR as u32, LEN), first, 1.0, 0.0);
+        let mut memory = Memory::new(ramp_wave(SampleRate::of(SR), LEN), first, 1.0, 0.0);
         let mut got = live.render(81);
         let mut want = memory.render(81);
         let edit = got.len();
@@ -636,7 +620,7 @@ fn two_changes_in_one_cycle_settle_to_the_last() {
 fn an_edit_that_changes_nothing_near_the_playhead_is_not_heard() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let near = loop_on(3_000.0, 30_000.0, 0);
     let far = loop_on(3_000.0, 31_000.0, 0);
 
@@ -647,11 +631,11 @@ fn an_edit_that_changes_nothing_near_the_playhead_is_not_heard() {
     let mut got = before;
     got.extend(same.render(100));
     assert_eq!(same.moves(), moves, "setting the same loop moved the ring");
-    let unedited = Memory::new(ramp_wave(SR as u32, LEN), near, 1.0, 0.0).render(110);
+    let unedited = Memory::new(ramp_wave(SampleRate::of(SR), LEN), near, 1.0, 0.0).render(110);
     assert_same_outside("the same loop again", &got, &unedited, &[]);
 
     let mut moved = Live::new(&path, near, 1.0);
-    let mut memory = Memory::new(ramp_wave(SR as u32, LEN), near, 1.0, 0.0);
+    let mut memory = Memory::new(ramp_wave(SampleRate::of(SR), LEN), near, 1.0, 0.0);
     let mut got = moved.render(10);
     let mut want = memory.render(10);
     moved.loop_(far);
@@ -663,7 +647,7 @@ fn an_edit_that_changes_nothing_near_the_playhead_is_not_heard() {
     want.extend(memory.render(600));
     assert_eq!(moved.underruns(), 0, "frames went unread");
     assert_same_outside("a loop end moved far ahead", &got, &want, &[]);
-    let unedited = Memory::new(ramp_wave(SR as u32, LEN), near, 1.0, 0.0).render(610);
+    let unedited = Memory::new(ramp_wave(SampleRate::of(SR), LEN), near, 1.0, 0.0).render(610);
     assert_same_outside(
         "until the old end",
         &got[..30_000],
@@ -683,7 +667,7 @@ fn an_edit_that_changes_nothing_near_the_playhead_is_not_heard() {
 fn a_looped_stream_refilled_in_parallel_plays_the_memory_tiers_loop() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let loop_ = loop_on(3_000.0, 7_001.0, 700);
     let mut live = Live::with(
         &path,
@@ -694,7 +678,7 @@ fn a_looped_stream_refilled_in_parallel_plays_the_memory_tiers_loop() {
     );
     let got = live.render(600);
     assert_eq!(live.underruns(), 0, "frames went unread");
-    let want = Memory::new(ramp_wave(SR as u32, LEN), loop_, 1.5, 0.0).render(600);
+    let want = Memory::new(ramp_wave(SampleRate::of(SR), LEN), loop_, 1.5, 0.0).render(600);
     assert_same_outside("parallel refill", &got, &want, &[]);
 }
 
@@ -708,7 +692,7 @@ fn a_looped_stream_refilled_in_parallel_plays_the_memory_tiers_loop() {
 fn a_fork_after_a_loop_edit_renders_the_edited_loop() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let (a, b) = (loop_on(1_000.0, 3_000.0, 300), loop_on(200.0, 1_400.0, 100));
     let mut live = Live::new(&path, a, 1.0);
     let mut got = live.render(81);
@@ -723,10 +707,21 @@ fn a_fork_after_a_loop_edit_renders_the_edited_loop() {
     fork.prepare(&offline);
     let mut forked = Vec::new();
     for _ in 0..81 + 150 {
-        forked.extend(block_in(&mut fork, &offline, &clock, BLOCK).swap_remove(0));
+        forked.extend(
+            contract::drive_input_in(
+                &mut fork,
+                &offline,
+                &clock.env(BLOCK, offline.sample_rate()),
+                Planes::default(),
+                &[],
+                &[],
+            )
+            .audio
+            .swap_remove(0),
+        );
         clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
-    let want = Memory::new(ramp_wave(SR as u32, LEN), b, 1.0, 0.0).render(81 + 150);
+    let want = Memory::new(ramp_wave(SampleRate::of(SR), LEN), b, 1.0, 0.0).render(81 + 150);
     assert_same_outside("the fork against the edited loop", &forked, &want, &[]);
     let settled = edit + BLOCK * 2 + crate::streamer::GUARD_FRAMES.get() + FADE + 8;
     assert_same_outside(
@@ -756,10 +751,10 @@ fn max_step(v: &[f32]) -> (f32, usize) {
 fn a_jump_back_behind_a_loop_edit_plays_the_new_loop() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let (a, b) = (loop_on(1_000.0, 3_000.0, 0), loop_on(200.0, 1_400.0, 0));
     let mut live = Live::new(&path, a, 1.0);
-    let mut memory = Memory::new(ramp_wave(SR as u32, LEN), a, 1.0, 0.0);
+    let mut memory = Memory::new(ramp_wave(SampleRate::of(SR), LEN), a, 1.0, 0.0);
     let span = BLOCK * 3 + crate::streamer::GUARD_FRAMES.get() * 2 + FADE * 2;
     let mut got = live.render(81);
     let mut want = memory.render(81);
@@ -801,7 +796,7 @@ fn sine_bound() -> f32 {
 fn fades_chain_without_a_step() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("sine.wav");
-    write_sine(&path, 8_000);
+    write_period_sine(&path, SampleRate::of(SR), PERIOD, 8_000);
     let (a, b, c) = (
         loop_on(1_000.0, 3_025.0, 256),
         loop_on(1_500.0, 2_537.0, 256),
@@ -856,13 +851,19 @@ fn a_starved_reader_ramps_out_and_back_in() {
     let path = dir.path().join("sine.wav");
     // Longer than the ring's 30 s cap, so a jump near its end is outside
     // the window.
-    write_sine(&path, 31 * SR as usize);
+    write_period_sine(&path, SampleRate::of(SR), PERIOD, 31 * SR as usize);
     let mut live = Live::new(&path, None, 1.0);
     let mut got = live.render(20);
     // Far outside the window, and the streamer stalls for 50 blocks.
     live.clock.set_beat(Beat::new(beats(1_450_000.0)));
     for _ in 0..50 {
-        got.extend(block(&mut live.voice, &live.clock, SampleRate::of(SR), BLOCK).swap_remove(0));
+        got.extend(
+            tutti_fixtures::render_block(
+                &mut live.voice,
+                &live.clock.env(BLOCK, SampleRate::of(SR)),
+            )
+            .swap_remove(0),
+        );
         live.clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
     assert!(
@@ -900,9 +901,9 @@ fn a_starved_reader_ramps_out_and_back_in() {
 fn a_seek_inside_a_block_is_a_jump_on_its_frame() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let mut live = Live::new(&path, None, 1.0);
-    let mut memory = Memory::new(ramp_wave(SR as u32, LEN), None, 1.0, 0.0);
+    let mut memory = Memory::new(ramp_wave(SampleRate::of(SR), LEN), None, 1.0, 0.0);
     let mut got = live.render(100);
     let mut want = memory.render(100);
     assert!(!live.voice.live().fading(), "a fade before any seek");
@@ -928,22 +929,26 @@ fn a_seek_inside_a_block_is_a_jump_on_its_frame() {
     assert_same_outside("across a seek inside a block", &got, &want, &[fade]);
 }
 
-/// A pool, prepared, holding `voice` (a streaming voice) at `id` with its
-/// `stream`; and its handle.
-fn pool_with(
-    id: crate::SlotId,
-    voice: DiskVoice<f32>,
-    stream: StreamHandle<f32>,
-) -> (crate::VoicePool<f32>, crate::VoicePoolHandle<f32>) {
-    let (mut pool, handle) = crate::VoicePool::new().with_handle();
-    pool.prepare(&Prepare::new(
-        SampleRate::of(SR),
-        MaxBlock::of(Samples::new(BLOCK)),
-    ));
-    handle
-        .add_streaming(id, voice, stream, crate::Playback::default())
-        .expect("the command queue has room in a test");
-    (pool, handle)
+/// The streamed config over `voice` and its `stream`, at unity gain.
+fn streamed(voice: DiskVoice<f32>, stream: StreamHandle<f32>) -> VoiceNodeConfig<f32, Streamed> {
+    VoiceNodeConfig::streaming(
+        voice,
+        stream,
+        Amplitude::UNITY,
+        StretchFactor::UNITY,
+        Cents::new(0.0),
+    )
+    .expect("a stereo voice at unity gain")
+}
+
+/// A pool config of `rows`.
+fn config_of(rows: Vec<(crate::SlotId, VoiceNodeConfig<f32, Streamed>)>) -> VoicePoolConfig<f32> {
+    rows.into_iter()
+        .try_fold(
+            VoicePoolConfig::<f32>::new(ChannelLayout::STEREO).expect("stereo"),
+            |config, (id, row)| config.row(id, row),
+        )
+        .expect("distinct keys")
 }
 
 /// Streams `path` on a fresh hand-stepped streamer from frame 0, primed, and
@@ -964,9 +969,9 @@ fn streaming(
     (streamer, stream, reader)
 }
 
-/// A loop set through a pool's handle on a live streaming voice reaches
-/// the streamer, and the voice loops. The handle forwards it on the
-/// control thread; the pool only records it. On a ramp whose every frame
+/// A loop written to a pool's table for a live streaming row reaches the
+/// streamer, and the voice loops. The controls write it to the stream's cell on
+/// the control thread; the pool never touches it. On a ramp whose every frame
 /// is distinct, a hard loop `[1000, 3001)` played at unity: once the
 /// first wrap and its fades are behind it, every frame the pool puts out
 /// is a frame of the loop, and the loop's head comes round again.
@@ -974,20 +979,23 @@ fn streaming(
 fn a_loop_set_through_a_pool_reaches_the_streamer_and_the_voice_loops() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let (mut streamer, stream, reader) = streaming(&path);
     let voice = DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0)));
     let id = crate::SlotId(1);
-    let (mut pool, handle) = pool_with(id, voice, stream);
-    handle
-        .set_loop(id, Some(loop_frames(1_000, 3_001, 0)))
-        .expect("the command queue has room in a test");
+    let row = streamed(voice, stream);
+    let (pool, controls) = controlled_pool(VoicePool::from(config_of(vec![(id, row.clone())])));
+    let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    controls.replace(config_of(vec![(id, row.looped(loop_frames(1_000, 3_001, 0)))]).table());
     assert!(streamer.step_until_idle(1_000) < 1_000, "the loop lands");
 
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut left = Vec::new();
     for _ in 0..200 {
-        left.extend(block(&mut pool, &clock, SampleRate::of(SR), BLOCK).swap_remove(0));
+        left.extend(
+            tutti_fixtures::render_block(&mut pool, &clock.env(BLOCK, SampleRate::of(SR)))
+                .swap_remove(0),
+        );
         clock.advance(BLOCK as i64, SampleRate::of(SR));
         let _ = streamer.step();
     }
@@ -1004,8 +1012,8 @@ fn a_loop_set_through_a_pool_reaches_the_streamer_and_the_voice_loops() {
     );
 }
 
-/// A loop set through a pool on one voice reaches that voice's stream and no
-/// other: two streaming voices in one pool, each with its own stream, and a
+/// A loop written to the table for one row reaches that row's stream and no
+/// other: two streaming rows in one pool, each with its own stream, and a
 /// loop for the first leaves the second's stream as it was (and the reverse).
 /// The loop is the stream's, applied by the streamer, which the ring's
 /// published control says.
@@ -1013,8 +1021,8 @@ fn a_loop_set_through_a_pool_reaches_the_streamer_and_the_voice_loops() {
 fn a_loop_set_on_one_pool_voice_leaves_the_other_voices_stream_alone() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let (first, second) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
-    write_ramp(&first, SR as u32, 10_000);
-    write_ramp(&second, SR as u32, 12_000);
+    write_ramp(&first, SampleRate::of(SR), 10_000);
+    write_ramp(&second, SampleRate::of(SR), 12_000);
     let mut streamer =
         DiskStreamer::manual(SampleRate::of(SR), DiskStreamerConfig::default()).expect("builds");
     let mut open = |path: &Path| {
@@ -1024,35 +1032,37 @@ fn a_loop_set_on_one_pool_voice_leaves_the_other_voices_stream_alone() {
     let (stream_a, reader_a) = open(&first);
     let (stream_b, reader_b) = open(&second);
     let (ring_a, ring_b) = (Arc::clone(&reader_a.ring), Arc::clone(&reader_b.ring));
-    let (ids, mut pool_handle) = (
-        [crate::SlotId(1), crate::SlotId(2)],
-        crate::VoicePool::new().with_handle(),
-    );
-    for (id, reader, stream) in [(ids[0], reader_a, stream_a), (ids[1], reader_b, stream_b)] {
-        pool_handle
-            .1
-            .add_streaming(
-                id,
-                DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
-                stream,
-                crate::Playback::default(),
-            )
-            .expect("the command queue has room in a test");
-    }
-    let handle = &mut pool_handle.1;
+    let ids = [crate::SlotId(1), crate::SlotId(2)];
+    let voice = |reader| DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0)));
+    let rows = [
+        streamed(voice(reader_a), stream_a),
+        streamed(voice(reader_b), stream_b),
+    ];
+    let (_pool, controls) = controlled_pool(VoicePool::from(config_of(
+        ids.into_iter().zip(rows.clone()).collect(),
+    )));
     let applied = |ring: &crate::streamer::SharedReader<f32>| ring.applied().loop_;
-    let send = |id, setting| {
-        handle
-            .set_loop(id, setting)
-            .expect("the command queue has room in a test");
+    let send = |looped: [Option<Loop>; 2]| {
+        let [a, b] = looped;
+        let with = |row: VoiceNodeConfig<f32, Streamed>, looped: Option<Loop>| match looped {
+            Some(looped) => row.looped(looped),
+            None => row,
+        };
+        controls.replace(
+            config_of(vec![
+                (ids[0], with(rows[0].clone(), a)),
+                (ids[1], with(rows[1].clone(), b)),
+            ])
+            .table(),
+        );
     };
 
-    send(ids[0], loop_on(1_000.0, 3_001.0, 0));
+    send([loop_on(1_000.0, 3_001.0, 0), None]);
     assert!(streamer.step_until_idle(1_000) < 1_000);
     assert_eq!(applied(&ring_a), loop_on(1_000.0, 3_001.0, 0));
     assert_eq!(applied(&ring_b), None, "B was not asked");
 
-    send(ids[1], loop_on(500.0, 900.0, 0));
+    send([loop_on(1_000.0, 3_001.0, 0), loop_on(500.0, 900.0, 0)]);
     assert!(streamer.step_until_idle(1_000) < 1_000);
     assert_eq!(applied(&ring_b), loop_on(500.0, 900.0, 0));
     assert_eq!(
@@ -1072,7 +1082,7 @@ fn a_loop_set_on_one_pool_voice_leaves_the_other_voices_stream_alone() {
 fn two_voices_opened_in_sequence_on_one_file_share_no_cell() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, 10_000);
+    write_ramp(&path, SampleRate::of(SR), 10_000);
     let mut streamer =
         DiskStreamer::manual(SampleRate::of(SR), DiskStreamerConfig::default()).expect("builds");
     let open = |streamer: &mut DiskStreamer<Manual<f32>, f32>| {
@@ -1129,7 +1139,7 @@ fn two_voices_opened_in_sequence_on_one_file_share_no_cell() {
 fn direction_is_published_once_and_read_from_the_lent_control() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, SR as u32, LEN);
+    write_ramp(&path, SampleRate::of(SR), LEN);
     let mut live = Live::new(&path, None, 1.0);
     let lent = |live: &mut Live| live.voice.live_mut().lent_control();
 

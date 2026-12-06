@@ -3,6 +3,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - crates/tutti-rt/**
+          - crates/tutti-derive/**
           - crates/tutti-graph/**
           - crates/tutti-engine/**
           - crates/tutti-units/**

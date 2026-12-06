@@ -15,19 +15,19 @@
 //! The wiring says who applies the plugin's declared table
 //! ([`PluginWiring::assignments_applied`]): the host for VST3 (and for the formats
 //! that declare none), the unit for an AU, so the node translates it from its
-//! first block with no call to the plugin. [`Control::set_app_midi_map`] answers
-//! who applies the app's entries. The map is the declared table the host applies
-//! and the app's entries the host applies, together, the app's replacing a
-//! declared entry for the same channel and message. What the plugin applies
-//! (an AU's unit applies both its tables) is left out, because a second
-//! application would be audible.
+//! first block with no call to the plugin. The app's entries are the host's to
+//! translate for every format ([`MidiTranslation::write_app`]), and one table is
+//! compiled over the declared entries and the app's, the app's replacing a
+//! declared entry for the same channel and message. Where the winner of a
+//! channel and message is a declared entry the unit applies (an AU's), the table
+//! leaves it out: the message passes through to the unit and is applied once.
 //!
 //! The table holds Control Changes 0 to 127, channel pressure and pitch bend,
 //! the controllers VST3 can drive a parameter with. A program change or polyphonic
 //! pressure has no such slot (VST3 defines those two numbers for its legacy
 //! output event only, and a polyphonic pressure names a key as well): an entry
 //! naming one is not translatable, is left out of the table, and is counted by
-//! [`MidiMapSlot::untranslatable`]; the message itself reaches the plugin as
+//! [`MidiTranslation::untranslatable`]; the message itself reaches the plugin as
 //! MIDI. Only UMP Group 0 maps, as the declared table is the plugin's answer
 //! for its first event bus.
 //!
@@ -42,19 +42,20 @@
 //! # Threads
 //!
 //! The control side compiles the map into a [`MidiTable`] and publishes it
-//! through a [`Publisher`]; the node's [`MidiTranslator`] holds the one
+//! through a [`Publisher`], on the thread that wrote the app's entries or read
+//! the declared table; the node's [`MidiTranslator`] holds the one
 //! [`Reader`], lent once per block (once per piece of a chunked block) and
-//! never kept across blocks. [`MidiMapSlot::reclaim`] runs on the instance's
+//! never kept across blocks, so a block sees a write at once, with no tick. The
+//! instance's collector adopts the cell and frees the retired tables on its
 //! control tick. The audio side never allocates, locks or logs: a point that
 //! does not fit is counted by the node's [`ParamDelivery`].
-//!
-//! [`Control::set_app_midi_map`]: tutti_plugin_types::Control::set_app_midi_map
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use tutti_midi_protocol::channel_voice;
 use tutti_plugin_types::{
-    MidiAssignment, MidiMapApplied, MidiSource, PluginWiring, effective_midi_map,
+    MidiAssignment, MidiMapApplied, MidiSource, PluginWiring, unshadowed_declared,
 };
 use tutti_rt::{Loan, Mutex, Publisher, Reader};
 use tutti_ump::{Address, MidiChannel, MidiGroup, U7, Ump, Voice2};
@@ -102,20 +103,34 @@ impl MidiTable {
         }
     }
 
-    /// The table of [`effective_midi_map`]`(declared, app)`, and how many of its
-    /// entries have no row in it ([`MidiMapSlot::untranslatable`]).
+    /// The one table of the declared entries and the app's, and how many of the
+    /// entries the host applies have no row in it
+    /// ([`MidiTranslation::untranslatable`]).
     ///
-    /// **Channel precedence**: an entry naming a channel wins on that channel over
-    /// an any-channel entry for the same message, so the any-channel entries are
+    /// **Precedence** is `tutti_plugin_types::effective_midi_map`'s: an app entry
+    /// replaces a declared one for the same channel and message. **Channel
+    /// precedence**: an entry naming a channel wins on that channel over an
+    /// any-channel entry for the same message, so the any-channel entries are
     /// written first and the named ones over them; among entries of one kind the
-    /// later one wins. Allocates: control side.
-    fn effective(declared: &[MidiAssignment], app: &[MidiAssignment]) -> (Self, usize) {
+    /// later one wins. A row won by a declared entry the unit applies
+    /// (`declared_applied` is [`Plugin`](MidiMapApplied::Plugin)) is cleared once
+    /// the winners are known, and those entries are not counted. Allocates:
+    /// control side.
+    fn effective(
+        declared: &[MidiAssignment],
+        declared_applied: MidiMapApplied,
+        app: &[MidiAssignment],
+    ) -> (Self, usize) {
+        let by_unit = declared_applied == MidiMapApplied::Plugin;
         let mut table = Self::empty();
+        let mut unit_rows = vec![false; table.slots.len()];
         let mut untranslatable = 0;
         for any_channel in [true, false] {
-            for entry in effective_midi_map(declared, app)
-                .filter(|entry| entry.channel.is_none() == any_channel)
-            {
+            let entries = unshadowed_declared(declared, app)
+                .map(|entry| (entry, by_unit))
+                .chain(app.iter().map(|entry| (*entry, false)))
+                .filter(|(entry, _)| entry.channel.is_none() == any_channel);
+            for (entry, unit_applies) in entries {
                 let mut translatable = false;
                 for channel in MidiChannel::all() {
                     if entry.channel.is_some_and(|only| only != channel) {
@@ -123,13 +138,19 @@ impl MidiTable {
                     }
                     if let Some(i) = index(channel, entry.source) {
                         table.slots[i] = Some(entry.param);
-                        table.empty = false;
+                        unit_rows[i] = unit_applies;
                         translatable = true;
                     }
                 }
-                untranslatable += usize::from(!translatable);
+                untranslatable += usize::from(!translatable && !unit_applies);
             }
         }
+        for (slot, unit_row) in table.slots.iter_mut().zip(unit_rows) {
+            if unit_row {
+                *slot = None;
+            }
+        }
+        table.empty = table.slots.iter().all(Option::is_none);
         (table, untranslatable)
     }
 
@@ -185,11 +206,10 @@ struct State {
     declared: Vec<MidiAssignment>,
     /// Who applies `declared` ([`PluginWiring::assignments_applied`]).
     declared_applied: MidiMapApplied,
-    /// The app's entries, as last set.
+    /// The app's entries, as last written: the compiler's input beside
+    /// `declared`, which the table is recompiled over when the plugin re-declares
+    /// its own. The session's slot is the wanted record.
     app: Vec<MidiAssignment>,
-    /// Who applies `app`; `None` until the app sets some (the plugin is asked
-    /// then, with them).
-    app_applied: Option<MidiMapApplied>,
     /// Entries of the translated tables the table has no row for.
     untranslatable: usize,
 }
@@ -200,33 +220,35 @@ struct Shared {
 }
 
 /// The control side of a plugin node's controller map: what the plugin
-/// declares and what the app entered, compiled and published to the node's
-/// translator. Cheap to clone; every clone is the same map.
-#[derive(Clone)]
-pub struct MidiMapSlot {
+/// declares and what the app entered, compiled into one table and published to
+/// the node's translator. Cheap to clone; every clone is the same map.
+#[derive(Clone, OpaqueDebug)]
+pub struct MidiTranslation {
     shared: Arc<Shared>,
 }
 
-impl std::fmt::Debug for MidiMapSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MidiMapSlot").finish_non_exhaustive()
+impl tutti_rt::Adopt for MidiTranslation {
+    /// Adopts the table's cell, which every clone shares: the instance does,
+    /// where it builds the translation, and its control tick frees the tables the
+    /// node no longer reads. A translation nothing adopts has no reader, so a
+    /// publish frees the table it retires on the publishing thread.
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.shared.cell.adopt(collector);
     }
 }
 
-impl MidiMapSlot {
-    /// A slot over the table `wiring` declares, translated from the first block
-    /// when the host applies it. Allocates.
+impl MidiTranslation {
+    /// A translation over the table `wiring` declares, translated from the first
+    /// block when the host applies it, with no app entries. Allocates.
     #[must_use]
     pub fn new(wiring: &PluginWiring) -> Self {
-        let state = State {
+        let mut state = State {
             declared: wiring.assignments.clone(),
             declared_applied: wiring.assignments_applied,
             app: Vec::new(),
-            app_applied: None,
             untranslatable: 0,
         };
         let (table, untranslatable) = Self::compile(&state);
-        let mut state = state;
         state.untranslatable = untranslatable;
         Self {
             shared: Arc::new(Shared {
@@ -253,60 +275,33 @@ impl MidiMapSlot {
         self.publish(&mut state);
     }
 
-    /// Hands the app's entries, replacing the last set, to the plugin through
-    /// `ask`, which answers who applies them, and publishes the entries the host
-    /// applies to the node. The one place the plugin's answer and the node's
-    /// table are paired: the handle and each fork call it with their own
-    /// plugin's ask, never another's answer. Returns the answer. Control side.
-    /// Public for `tutti-plugin`'s fork of an out-of-process node.
-    pub fn hand_app(
-        &self,
-        app: &[MidiAssignment],
-        ask: impl FnOnce(&[MidiAssignment]) -> MidiMapApplied,
-    ) -> MidiMapApplied {
-        let applied = ask(app);
+    /// Takes the app's entries, replacing the last set, and publishes the table
+    /// the host applies: the node translates them from its next block, with no
+    /// tick between. Compiles and publishes on the calling thread, which any
+    /// control thread may be.
+    pub fn write_app(&self, app: &[MidiAssignment]) {
         let mut state = self.shared.state.lock();
         state.app = app.to_vec();
-        state.app_applied = Some(applied);
         self.publish(&mut state);
-        applied
     }
 
-    /// The app's entries, as last set; `None` before the app set any. Control
-    /// side. Public for `tutti-plugin`'s fork of an out-of-process node.
+    /// The app's entries, as last written: what a fork of the node replays.
     #[must_use]
-    pub fn app(&self) -> Option<Vec<MidiAssignment>> {
-        let state = self.shared.state.lock();
-        state.app_applied.map(|_| state.app.clone())
+    pub fn app(&self) -> Vec<MidiAssignment> {
+        self.shared.state.lock().app.clone()
     }
 
     /// Entries of the declared table and the app's that no controller of the
     /// table carries (a program change, polyphonic pressure): not translated,
-    /// the message reaches the plugin as MIDI. Zero while the map is empty.
+    /// the message reaches the plugin as MIDI. A declared entry the unit applies
+    /// is not counted. Zero while the map is empty.
     #[must_use]
     pub fn untranslatable(&self) -> usize {
         self.shared.state.lock().untranslatable
     }
 
-    /// Lets the tables the node no longer reads go. The instance's control tick.
-    pub(crate) fn reclaim(&self) {
-        self.shared.cell.reclaim();
-    }
-
-    /// The table the entries the host applies make: the declared ones when the
-    /// host applies them, the app's when the plugin answered `Host` to them.
     fn compile(state: &State) -> (MidiTable, usize) {
-        let declared: &[MidiAssignment] = if state.declared_applied == MidiMapApplied::Host {
-            &state.declared
-        } else {
-            &[]
-        };
-        let app: &[MidiAssignment] = if state.app_applied == Some(MidiMapApplied::Host) {
-            &state.app
-        } else {
-            &[]
-        };
-        MidiTable::effective(declared, app)
+        MidiTable::effective(&state.declared, state.declared_applied, &state.app)
     }
 
     fn publish(&self, state: &mut State) {
@@ -349,8 +344,16 @@ mod tests {
         MidiSource::ControlChange(U7::of(n))
     }
 
+    fn table_applied(
+        declared: &[MidiAssignment],
+        applied: MidiMapApplied,
+        app: &[MidiAssignment],
+    ) -> MidiTable {
+        MidiTable::effective(declared, applied, app).0
+    }
+
     fn table(declared: &[MidiAssignment], app: &[MidiAssignment]) -> MidiTable {
-        MidiTable::effective(declared, app).0
+        MidiTable::effective(declared, MidiMapApplied::Host, app).0
     }
 
     /// A delivery with parameters 1 and 2, closed, and its counters.
@@ -446,7 +449,7 @@ mod tests {
             assign(Some(2), MidiSource::PolyPressure, 1),
             assign(Some(2), cc(7), 2),
         ];
-        let (t, untranslatable) = MidiTable::effective(&entries, &[]);
+        let (t, untranslatable) = MidiTable::effective(&entries, MidiMapApplied::Host, &[]);
         assert_eq!(untranslatable, 2);
         assert_eq!(t.lookup(MidiChannel::of(2), cc(7)), Some(ParamId::new(2)));
         let (mut d, _) = delivery();
@@ -546,40 +549,92 @@ mod tests {
         assert_eq!(counters.snapshot().points_dropped, 1);
     }
 
-    /// **The slot translates what the host applies**: the declared table from the
-    /// first block, the app's entries over it, and neither where the plugin applies it.
+    /// **The translation publishes what the host applies**: the declared table
+    /// from the first block, the app's entries over it from the write on, and the
+    /// declared table again once the app's are emptied.
     #[test]
-    fn the_slot_translates_what_the_host_applies() {
-        let wiring = |applied| PluginWiring {
+    fn the_translation_publishes_the_declared_table_and_the_apps_over_it() {
+        let wiring = PluginWiring {
             assignments: vec![assign(Some(0), cc(74), 1)],
-            assignments_applied: applied,
+            assignments_applied: MidiMapApplied::Host,
             ..PluginWiring::default()
         };
-        let slot = MidiMapSlot::new(&wiring(MidiMapApplied::Host));
-        let mut translator = slot.translator();
+        let translation = MidiTranslation::new(&wiring);
+        let mut translator = translation.translator();
         assert_eq!(
             translator.lend().lookup(MidiChannel::of(0), cc(74)),
             Some(ParamId::new(1)),
             "the declared table from the first block"
         );
-        slot.hand_app(&[assign(Some(0), cc(74), 2)], |_| MidiMapApplied::Host);
+        translation.write_app(&[assign(Some(0), cc(74), 2)]);
         assert_eq!(
             translator.lend().lookup(MidiChannel::of(0), cc(74)),
-            Some(ParamId::new(2))
+            Some(ParamId::new(2)),
+            "the next lend sees the write, with no tick"
         );
-        slot.hand_app(&[], |_| MidiMapApplied::Host);
+        assert_eq!(translation.app(), [assign(Some(0), cc(74), 2)]);
+        translation.write_app(&[]);
         assert_eq!(
             translator.lend().lookup(MidiChannel::of(0), cc(74)),
             Some(ParamId::new(1))
         );
-        slot.hand_app(&[assign(Some(0), cc(1), 2)], |_| MidiMapApplied::Plugin);
+    }
+
+    /// **tutti.midimap.model#3: one table, the unit's declared winner left to the
+    /// unit.** Declared (channel 0, CC74) to p1, applied by the plugin, and the
+    /// app's (any channel, CC74) to p2: on channel 0 the host takes nothing and
+    /// the message reaches the unit, on channel 1 the host drives p2; with the
+    /// declared table host-applied, channel 0 drives p1.
+    ///
+    /// Spec: tutti.midimap.model#3
+    #[test]
+    fn a_declared_winner_the_unit_applies_is_left_to_the_unit() {
+        let declared = [assign(Some(0), cc(74), 1)];
+        let app = [assign(None, cc(74), 2)];
+        let by_unit = table_applied(&declared, MidiMapApplied::Plugin, &app);
+        let (mut d, _) = delivery();
+        let word = ControlValue::from(U7::of(100)).get();
+        assert!(!by_unit.take(&mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
+        assert!(d.chunk().queues.is_empty(), "the unit gets the message");
+        assert!(by_unit.take(&mut d, 0, ump_cc(1, CCNumber::BRIGHTNESS, word)));
+        assert_eq!(points(&d, 2).len(), 1);
+        assert!(points(&d, 1).is_empty());
+
+        let by_host = table_applied(&declared, MidiMapApplied::Host, &app);
+        let (mut d, _) = delivery();
+        assert!(by_host.take(&mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
+        assert_eq!(points(&d, 1).len(), 1);
+    }
+
+    /// **A declared entry the unit applies is not counted untranslatable; an app
+    /// entry is counted by its own translatability.**
+    #[test]
+    fn untranslatable_leaves_out_the_declared_entries_the_unit_applies() {
+        let declared = [assign(None, MidiSource::ProgramChange, 1)];
+        let app = [assign(None, MidiSource::PolyPressure, 2)];
+        let (_, by_unit) = MidiTable::effective(&declared, MidiMapApplied::Plugin, &app);
+        assert_eq!(by_unit, 1, "the app's entry only");
+        let (_, by_host) = MidiTable::effective(&declared, MidiMapApplied::Host, &app);
+        assert_eq!(by_host, 2);
+    }
+
+    /// **A re-declared table replaces the declared one and keeps the app's.**
+    #[test]
+    fn a_redeclared_table_keeps_the_apps_entries() {
+        let wiring = |applied, param| PluginWiring {
+            assignments: vec![assign(Some(0), cc(74), param)],
+            assignments_applied: applied,
+            ..PluginWiring::default()
+        };
+        let translation = MidiTranslation::new(&wiring(MidiMapApplied::Host, 1));
+        translation.write_app(&[assign(Some(2), cc(1), 2)]);
+        let mut translator = translation.translator();
+        translation.declare(&wiring(MidiMapApplied::Plugin, 1));
+        let lent = translator.lend();
+        assert_eq!(lent.lookup(MidiChannel::of(0), cc(74)), None);
         assert_eq!(
-            translator.lend().lookup(MidiChannel::of(0), cc(1)),
-            None,
-            "an entry the plugin applies is not translated"
+            lent.lookup(MidiChannel::of(2), cc(1)),
+            Some(ParamId::new(2))
         );
-        slot.declare(&wiring(MidiMapApplied::Plugin));
-        assert!(translator.lend().empty, "an AU applies its own table");
-        slot.reclaim();
     }
 }

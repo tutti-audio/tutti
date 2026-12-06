@@ -71,12 +71,9 @@
 //! [`PluginHandle`].
 
 pub(crate) mod fork;
-mod served_handle;
 
 #[cfg(test)]
 mod ipc_node_tests;
-#[cfg(test)]
-mod mock_server;
 #[cfg(test)]
 mod param_delivery_tests;
 // The block-budget suite driven by a REAL plugin subprocess, as opposed to
@@ -87,6 +84,9 @@ mod param_delivery_tests;
 mod fork_late_rate_tests;
 #[cfg(all(test, feature = "clap"))]
 mod real_stall_tests;
+// The plugin handle over a served plugin, against a hand-written mock server.
+#[cfg(test)]
+mod served_handle_tests;
 // `IpcController`'s two surfaces against the real plugin, which answers every
 // call (`tutti-plugin-ipc`'s mock server answers a few).
 #[cfg(all(test, feature = "clap"))]
@@ -99,16 +99,17 @@ use tutti_graph::{IntoNode, Node, NodeParts, Shape};
 use tutti_platform::Executor;
 use tutti_plugin_db::Loadable;
 use tutti_plugin_host::{
-    InProcessClient, InvalidateSink, MidiMapSlot, ParameterChangeSink, PluginControls,
-    PluginHandle, PluginNode, Rebinder, RefreshSink, TransportSink, client_over,
+    InProcessClient, InvalidateSink, ParameterChangeSink, PluginControls, PluginHandle, PluginNode,
+    Rebinder, RefreshSink, TransportSink, client_over,
 };
 use tutti_plugin_ipc::{
     Ipc, IpcConfig, IpcController, IpcEvent, LaunchSpec, Launched, LoadRequest, PluginBridge,
     Restore,
 };
 use tutti_plugin_types::{
-    Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, PluginDescriptor,
-    PluginInvalidation, PluginRef, PluginWiring, Prepare, ResyncClass, Told,
+    Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, ParameterInfo,
+    PluginDescriptor, PluginInvalidation, PluginPreset, PluginRef, PluginWiring, Prepare,
+    ResyncClass,
 };
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -200,8 +201,6 @@ pub struct PluginClient<S = Unbound> {
     refresh_sink: RefreshSink,
     invalidate_sink: InvalidateSink,
     transport_sink: TransportSink,
-    /// The node's controller map, which the handle publishes the app's entries to.
-    midi_map: MidiMapSlot,
     /// The out-of-process plugin's control side (its bridge and the server's lifetime
     /// guard), shared with `PluginClient::handle`.
     served: IpcController,
@@ -209,6 +208,8 @@ pub struct PluginClient<S = Unbound> {
     origin: LaunchSpec,
     /// The plugin this is, with the id it reports.
     plugin: PluginRef,
+    /// The presets the plugin listed at load.
+    presets: Vec<PluginPreset>,
     /// The plugin's lifecycle, which a fork reads the live render mode from.
     live: tutti_plugin_host::LiveView<Ipc>,
     /// On a **fork** only: whether it has failed while rendering
@@ -264,12 +265,15 @@ impl EventRoute {
                 ResyncClass::Invalidate(i) => self.invalidate.fire(i),
             },
             IpcEvent::ServerLosses(losses) => self.chunks.note_server_losses(losses),
-            IpcEvent::Told(told) => self.tell(told),
-            // The wake it raises is bound through `Control::bind_wake` and
+            // A rate's or a mode's answer is the lifecycle's: the node's pump
+            // reports it.
+            IpcEvent::Told(_) => {}
+            // The wake it raises is bound through `Driven::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
-            // Asked for again by the node's pump (`Request::MidiCcAssignmentChanged`).
-            IpcEvent::MidiMapChanged => {}
+            // The table arrived in the news: `Ipc` already stored it and raised
+            // `Request::MidiCcAssignmentChanged`.
+            IpcEvent::MidiMapChanged { .. } => {}
             // Fired above.
             IpcEvent::StateNotRestored { .. }
             | IpcEvent::WouldNotStop { .. }
@@ -277,22 +281,6 @@ impl EventRoute {
             // The layout is read from the link when the `Io` resync that follows it lands.
             IpcEvent::IoLayout(_) => {}
             IpcEvent::Transport { request } => self.transport.fire(request),
-        }
-    }
-}
-
-impl EventRoute {
-    /// What the plugin answered to a rate or a render mode, as the handle's
-    /// subscribers hear it: a refusal, a rate taken after one, a mode not taken.
-    fn tell(&self, told: Told) {
-        match told {
-            // A rate's answer is the lifecycle's: the node's pump reports it.
-            Told::RateRefused(_) | Told::RateTook(_) => {}
-            Told::ModeRefused(mode) => {
-                self.invalidate
-                    .fire(PluginInvalidation::RenderModeNotApplied { mode });
-            }
-            Told::ModeTook(_) => {}
         }
     }
 }
@@ -335,8 +323,7 @@ impl PluginClient<Unbound> {
     /// plugin-server cannot be found or spawned, the handshake fails or times out, the
     /// plugin fails to load (a ref's id that names no plugin of the file is the
     /// format's own load failure), the IPC bridge cannot be set up, or the
-    /// server does not list the plugin's parameters
-    /// ([`IpcError::ParametersUnlisted`]).
+    /// server does not answer the lists the launch asks.
     pub fn new(
         config: IpcConfig,
         executor: &Executor,
@@ -408,8 +395,7 @@ impl PluginClient<Unbound> {
     ///
     /// # Errors
     ///
-    /// [`IpcError::ParametersUnlisted`] when the server does not list the
-    /// plugin's parameters, and the other failures of setting up the node.
+    /// The failures of setting up the node.
     fn over(ipc: Ipc) -> IpcResult<Self> {
         let bridge = Arc::clone(ipc.bridge());
         let descriptor = ipc.descriptor().clone();
@@ -457,16 +443,10 @@ impl PluginClient<Unbound> {
         };
         ipc.forward_events(Some(Arc::new(move |ev| route.hear(ev))));
 
-        // The parameter list, once, while loading blocks anyway: the node's
-        // per-parameter delivery is sized from it. A `prepare` may not make
-        // this round trip; a load already has.
-        let params: Vec<ParamId> = bridge
-            .audio()
-            .parameters()
-            .ok_or(IpcError::ParametersUnlisted)?
-            .into_iter()
-            .map(|p| p.id())
-            .collect();
+        // The parameter list the launch read: the node's per-parameter delivery
+        // is sized from it.
+        let params: Vec<ParamId> = ipc.parameters().iter().map(ParameterInfo::id).collect();
+        let presets = ipc.presets().to_vec();
 
         let origin = ipc.origin().cloned().ok_or(IpcError::NoOrigin)?;
         // The ref carries the id the server loaded, so a state it saves and a
@@ -477,12 +457,11 @@ impl PluginClient<Unbound> {
         // Report the FULL input width (main + sidechain/aux input buses) so a
         // graph edge into port 1 lands on a real sidechain port.
         let (inputs, outputs) = (loaded.total_inputs(), loaded.total_outputs());
-        let (processor, controller) = ipc
+        let activation = ipc
             .activate_anywhere(prepare)
             .map_err(|refused| IpcError::from(refused.reason))?;
         let mut client = client_over::<Ipc, f32>(
-            processor,
-            controller,
+            activation,
             prepare,
             descriptor.clone(),
             &loaded,
@@ -491,10 +470,10 @@ impl PluginClient<Unbound> {
             Some(controls.clone()),
         )
         .map_err(tutti_plugin_host::ClientOverError::into_bridge)?;
-        // What the lifecycle finds of a rate (its refusal and restoring) is the
-        // handle's through the node's pump, as in process; the bridge's
-        // listener does not report it.
-        client.report_rates_to(invalidate_sink.clone());
+        // What the lifecycle finds of a rate or a render mode (a refusal, a
+        // rate's restoring) is the handle's through the node's pump, as in
+        // process; the bridge's listener does not report it.
+        client.report_settings_to(invalidate_sink.clone());
         Ok(Self {
             bridge,
             descriptor,
@@ -507,10 +486,10 @@ impl PluginClient<Unbound> {
             refresh_sink,
             invalidate_sink,
             transport_sink,
-            midi_map: client.midi_map(),
             served,
             origin,
             plugin,
+            presets,
             live: client.live_view(),
             fork_watch: None,
             state: Unbound {
@@ -548,10 +527,10 @@ impl PluginClient<Unbound> {
             refresh_sink,
             invalidate_sink,
             transport_sink,
-            midi_map,
             served,
             origin,
             plugin,
+            presets,
             live,
             fork_watch,
             state: Unbound { client },
@@ -569,10 +548,10 @@ impl PluginClient<Unbound> {
             refresh_sink,
             invalidate_sink,
             transport_sink,
-            midi_map,
             served,
             origin,
             plugin,
+            presets,
             live,
             fork_watch,
             state: Bound {
@@ -627,20 +606,11 @@ impl<S> PluginClient<S> {
             .tail(self.controls.tail())
     }
 
-    /// The presets the plugin lists, asked of its server: a round trip that
-    /// takes no main thread, bounded by the parameter wait. `None` when the
-    /// server is gone or did not answer.
+    /// The presets the plugin listed at load, in its own order: read once, and
+    /// no host reports a change of them.
     #[must_use]
-    pub fn presets(&self) -> Option<Vec<tutti_plugin_types::PluginPreset>> {
-        self.bridge.audio().presets()
-    }
-
-    /// The state and preset requests of this plugin, as [`PluginAnswers`]: a
-    /// cloneable, `Send` handle that outlives the client's move into a graph.
-    pub fn answers(&self) -> PluginAnswers {
-        PluginAnswers {
-            bridge: Arc::clone(&self.bridge),
-        }
+    pub fn presets(&self) -> &[PluginPreset] {
+        &self.presets
     }
 
     /// The main-thread control handle for this plugin: editor, parameters,
@@ -650,23 +620,18 @@ impl<S> PluginClient<S> {
     /// subprocess's lifetime with the client, and the subprocess backend
     /// honors every capability, including the editor.
     pub fn handle(&self) -> PluginHandle {
-        let served = Arc::new(self.served.clone());
+        let served = self.served.clone();
         let pid = served.server_pid();
-        let backend = Arc::new(served_handle::ServedHandle::new(
-            self.served.clone(),
-            self.live.clone(),
-        ));
-        let handle = PluginHandle::from_backend(
-            backend,
-            Some(served),
+        let handle = PluginHandle::out_of_process(
+            served,
+            Arc::new(self.live.clone()),
             self.descriptor().clone(),
             self.loaded().clone(),
             self.param_sink().clone(),
         )
         .refresh_sink(self.refresh_sink().clone())
         .invalidate_sink(self.invalidate_sink().clone())
-        .transport_sink(self.transport_sink().clone())
-        .midi_map(self.midi_map.clone());
+        .transport_sink(self.transport_sink().clone());
         match pid {
             Some(pid) => handle.with_server_pid(pid),
             None => handle,
@@ -759,67 +724,6 @@ impl IntoNode for PluginClient<Bound> {
     }
 }
 
-/// An out-of-process plugin's state and preset requests, each answered into a oneshot
-/// receiver: a request is queued with the plugin's bridge and the call returns,
-/// with no wait and no main thread. **The bridge's IPC reader thread fills the
-/// sender** with the server's reply, and **its `plugin-control` lane thread
-/// fires the deadline**: a server that never answers is cut off there, and the
-/// lane sends [`StateError::Stalled`] (or [`PresetError::Stalled`]) into the
-/// sender. A sender dropped unanswered (the bridge ended or the server died)
-/// cancels the receiver.
-///
-/// Made by [`PluginClient::answers`]. Cheap to clone; it keeps the bridge, not
-/// the plugin's server, alive.
-///
-/// [`StateError::Stalled`]: tutti_plugin_types::StateError::Stalled
-/// [`PresetError::Stalled`]: tutti_plugin_types::PresetError::Stalled
-#[derive(Clone)]
-pub struct PluginAnswers {
-    bridge: Arc<PluginBridge>,
-}
-
-impl std::fmt::Debug for PluginAnswers {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PluginAnswers").finish_non_exhaustive()
-    }
-}
-
-pub use tutti_plugin_types::Answer;
-
-impl PluginAnswers {
-    /// Queues the save of the plugin's state for `state_use`.
-    pub fn save_state(
-        &self,
-        state_use: tutti_plugin_types::StateUse,
-    ) -> Answer<Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError>> {
-        self.bridge.audio().save_state_answer(state_use)
-    }
-
-    /// Queues the restore of `data`, a project's state. The server may apply it
-    /// after its answer is no longer awaited.
-    pub fn load_state(&self, data: &[u8]) -> Answer<Result<(), tutti_plugin_types::StateError>> {
-        self.bridge
-            .audio()
-            .load_state_answer(data, tutti_plugin_types::StateUse::Project)
-    }
-
-    /// Queues the load of the preset `id`. The server may load it after its
-    /// answer is no longer awaited.
-    pub fn load_preset(
-        &self,
-        id: &tutti_plugin_types::PresetId,
-    ) -> Answer<Result<(), tutti_plugin_types::PresetError>> {
-        self.bridge.audio().load_preset_answer(id.clone())
-    }
-
-    /// Loads `data` into the plugin's in-process editor instance, the one an
-    /// Audio Unit's editor runs in, so its display follows a state the server
-    /// took ([`load_state`](Self::load_state)). On the main thread.
-    pub fn mirror_state(&self, main: tutti_plugin_types::MainThreadMarker, data: &[u8]) {
-        self.bridge.mirror_state(main, data);
-    }
-}
-
 #[cfg(test)]
 mod event_route_tests {
     use super::*;
@@ -864,6 +768,12 @@ mod event_route_tests {
             commands_refused: 2,
             edits_refused: 1,
             refused_off_thread_calls: tutti_units::Calls::new(4),
+            detached_tasks: 3,
+            lanes_lost: 1,
+            nonfinite_blocks: tutti_units::Blocks::new(6),
+            flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
+            log_lines_lost: tutti_units::Losses::lost(9),
         }));
         assert_eq!(
             controls.server_losses(),
@@ -871,13 +781,30 @@ mod event_route_tests {
                 commands_refused: 2,
                 edits_refused: 1,
                 refused_off_thread_calls: tutti_units::Calls::new(4),
+                detached_tasks: 3,
+                lanes_lost: 1,
+                nonfinite_blocks: tutti_units::Blocks::new(6),
+                flushes_failed: tutti_units::Calls::new(7),
+                panicked_callbacks: tutti_units::Calls::new(2),
+                log_lines_lost: tutti_units::Losses::lost(9),
             }
         );
         route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
             commands_refused: 5,
             edits_refused: 1,
             refused_off_thread_calls: tutti_units::Calls::new(4),
+            detached_tasks: 3,
+            lanes_lost: 1,
+            nonfinite_blocks: tutti_units::Blocks::new(6),
+            flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
+            log_lines_lost: tutti_units::Losses::lost(9),
         }));
         assert_eq!(controls.server_losses().commands_refused, 5);
+        // The server's sanitized blocks are blocks the node's own count adds to.
+        assert_eq!(
+            controls.block_losses().nonfinite,
+            tutti_units::Blocks::new(6)
+        );
     }
 }

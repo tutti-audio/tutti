@@ -8,7 +8,7 @@
 
 use crate::common::OpenPorts as _;
 use crate::common::Wire;
-use crate::common::{Keyed, blocks, next_block};
+use crate::common::{Keyed, SyncLoop, blocks, next_block};
 use std::sync::Arc;
 
 use tutti_midi_device::EndpointId;
@@ -43,9 +43,9 @@ fn rig() -> (Keyed, FakeCounters) {
 }
 
 fn follow(s: &mut Keyed) {
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
-        .follow_machine_control(FollowMachineControl::new(input, G, OURS))
+        .follow_machine_control(FollowMachineControl::new(&input, G, OURS))
         .expect("follows");
     let _ = s.update();
 }
@@ -281,9 +281,9 @@ fn segmented_commands_act_whole_and_a_stray_segment_is_reported() {
 #[test]
 fn machine_control_follows_beside_a_beat_clock_and_owns_no_tempo() {
     let (mut s, fake) = rig();
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
-        .follow_clock(FollowClock::new(input, G, ClockKind::BeatClock))
+        .follow_clock(FollowClock::new(&input, G, ClockKind::BeatClock))
         .expect("follows the clock");
     follow(&mut s);
     command(&fake, 5, &[0x02]);
@@ -319,9 +319,9 @@ fn unfollowing_is_reported_and_refused_when_not_following() {
 fn a_group_the_input_does_not_hear_is_refused() {
     let (mut s, _fake) = rig();
     let far = MidiGroup::of(9);
-    let input = s.input();
+    let input = s.port().clone();
     assert!(matches!(
-        s.midi().follow_machine_control(FollowMachineControl::new(input, far, OURS)),
+        s.midi().follow_machine_control(FollowMachineControl::new(&input, far, OURS)),
         Err(MidiError::GroupNotHeard(g)) if g == far
     ));
 }
@@ -355,15 +355,11 @@ fn sender(wire: &Wire, to: Recipient) -> (Session, tutti_session::MidiSink) {
     let _ = s.update();
     let sink = s.open_midi_sink(Arc::new(wire.clone())).open();
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
-        .messages()
-        .store(SyncMessages {
-            mmc: Some(to),
-            rate: MtcRate::Fps30,
-            ..SyncMessages::OFF
-        });
+    s.midi().sync_controls().messages().store(SyncMessages {
+        mmc: Some(to),
+        rate: MtcRate::Fps30,
+        ..SyncMessages::OFF
+    });
     blocks(&mut s, 1);
     let _ = s.update();
     (s, sink)
@@ -429,16 +425,16 @@ fn a_locate_while_stopped_sends_a_locate_and_no_play() {
 fn a_locate_no_time_code_names_is_counted_and_sends_nothing() {
     let wire = Wire::default();
     let (mut s, _sink) = sender(&wire, Recipient::AllCall);
-    let refused = |s: &Session| s.midi_nodes().unwrap().sync_controls.losses().refused;
-    let before = refused(&s);
+    let refused = |s: &mut Session| s.midi().sync_controls().losses().refused;
+    let before = refused(&mut s);
     s.locate(Beat::new(4_000_000.0)).unwrap();
     blocks(&mut s, 1);
     let _ = s.update();
     assert!(messages(&wire).is_empty());
-    assert_eq!(refused(&s), before + 1);
+    assert_eq!(refused(&mut s), before + 1);
     blocks(&mut s, 1);
     let _ = s.update();
-    assert_eq!(refused(&s), before + 1);
+    assert_eq!(refused(&mut s), before + 1);
 }
 
 /// **Off by default and stoppable**: with nothing set nothing is sent; set back
@@ -447,13 +443,72 @@ fn a_locate_no_time_code_names_is_counted_and_sends_nothing() {
 fn nothing_is_sent_unless_asked_and_it_can_be_stopped() {
     let wire = Wire::default();
     let (mut s, _sink) = sender(&wire, Recipient::AllCall);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
-        .messages()
-        .store(SyncMessages::OFF);
+    s.midi().sync_controls().messages().store(SyncMessages::OFF);
     s.play().unwrap();
     blocks(&mut s, 2);
     let _ = s.update();
     assert!(messages(&wire).is_empty());
+}
+
+/// **A Machine Control output wired back to the followed input ends the
+/// follower and moves nothing.** The session sends PLAY, and LOCATE with DEFERRED
+/// PLAY for a locate while it rolls, and hears each of them again 5 ms on: the
+/// follower is ended with `UnfollowCause::Loop`, and the commands it would
+/// have made are not made (an echoed LOCATE locates the transport, which the
+/// sender states as a LOCATE again, at the message rate).
+#[test]
+fn a_machine_control_output_wired_back_to_the_followed_input_ends_the_follower() {
+    let (mut s, fake) = rig();
+    follow(&mut s);
+    s.midi().sync_controls().messages().store(SyncMessages {
+        mmc: Some(Recipient::AllCall),
+        rate: MtcRate::Fps30,
+        ..SyncMessages::OFF
+    });
+    let mut wire = SyncLoop::new(&mut s, 0.005);
+    // The first block after the setting only looks.
+    blocks(&mut s, 1);
+    let _ = s.update();
+    s.play().expect("room");
+    let mut events = Vec::new();
+    let mut sent = 0;
+    for block in 0..400 {
+        events.extend(pump(&mut s));
+        if block == 20 {
+            s.locate(Beat::new(8.0)).expect("room");
+        }
+        sent += wire
+            .carry(&s, &fake, KEYS)
+            .iter()
+            .filter(|ump| {
+                matches!(
+                    ump.decode(),
+                    Ok(Message::Sysex7(_, packet))
+                        if matches!(
+                            packet.status(),
+                            tutti_ump::SysexStatus::Complete | tutti_ump::SysexStatus::Start
+                        )
+                )
+            })
+            .count();
+        if block > 40
+            && events
+                .iter()
+                .any(|e| matches!(e, MidiEvent::Unfollowed { .. }))
+        {
+            break;
+        }
+    }
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            MidiEvent::Unfollowed {
+                follower: FollowKind::MachineControl,
+                cause: UnfollowCause::Loop
+            }
+        )),
+        "the loop was not found after {sent} commands sent (a master that is not \
+         echoed sends PLAY, then LOCATE and DEFERRED PLAY for the one locate): {events:?}"
+    );
+    assert!(sent <= 3, "the echo made the sender state {sent} commands");
 }

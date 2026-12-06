@@ -5,16 +5,16 @@
 //! distinction from [`MotionFsm`](super::MotionFsm), where the state machine
 //! decides whether a transition happens at all.
 //!
-//! Fields are public because there is nothing to encapsulate — each one is a
-//! lock-free cell shared between the UI thread and the audio thread, and a
-//! forwarding method would only rename it.
+//! Each field is a lock-free cell shared between the UI thread and the audio
+//! thread.
 
 use super::ProjectMeter;
 use super::TempoReader;
-use super::state::AtomicBpm;
+use super::state::{AtomicBpm, ClockLinks, PendingSeek};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use tutti_rt::Publisher;
+use tutti_music::MeterMap;
+use tutti_rt::{Adopt, Collector, Publisher, Reader};
 use tutti_tempo::TempoMap;
 
 use atomic_float::AtomicF64;
@@ -30,7 +30,7 @@ pub struct TransportSettings {
     /// ([`set_tempo_map`](Self::set_tempo_map), [`set_tempo`](Self::set_tempo))
     /// and lent to the engine's clock once per block through the one `Reader`
     /// its [`TransportAudio`](super::TransportAudio) registers. The session's
-    /// `Reclaim` phase sweeps it ([`reclaim_tempo`](Self::reclaim_tempo)).
+    /// owner's collector adopts it ([`Adopt`]).
     pub(crate) tempo_map: Publisher<TempoMap>,
     /// Moves on after every publish to [`tempo_map`](Self::tempo_map), which is
     /// stored first: a clock that sees a new count lends the new map or a later
@@ -118,6 +118,20 @@ impl TransportSettings {
         &self.meter
     }
 
+    /// The meter as published now. Control thread: an owning handle, as
+    /// [`ProjectMeter::current`] gives.
+    #[must_use]
+    pub fn meter_map(&self) -> Arc<MeterMap> {
+        self.meter.current()
+    }
+
+    /// A reader of the project's meter, registered here on the control side
+    /// ([`ProjectMeter::reader`]), for the one engine that lends it once per
+    /// block.
+    pub(crate) fn meter_reader(&self) -> Reader<MeterMap> {
+        self.meter.reader()
+    }
+
     /// The tempo the clock is actually running at (see the field).
     #[must_use]
     pub fn current_tempo(&self) -> Bpm {
@@ -163,13 +177,6 @@ impl TransportSettings {
         self.tempo_map.current()
     }
 
-    /// Frees the maps no block holds any more, and returns how many are still
-    /// held. Control thread, on a tick it already has: the session's `Reclaim`
-    /// phase.
-    pub fn reclaim_tempo(&self) -> usize {
-        self.tempo_map.reclaim()
-    }
-
     fn default_map() -> TempoMap {
         TempoMap::constant(Bpm::default()).expect("120 BPM is a map")
     }
@@ -195,12 +202,37 @@ impl TransportSettings {
         self.segment_generation.load(Ordering::Acquire)
     }
 
-    /// Overwrite the published playhead: this crate's tests, which stand in
-    /// for the clock. Outside it, the writer is
+    /// A locate moves the published playhead at once, ahead of the clock's
+    /// own writeback. Outside this crate, the writer is
     /// [`TransportAudio::set_playhead`](super::TransportAudio::set_playhead).
-    #[cfg(test)]
-    pub(crate) fn set_beat(&self, beat: impl Into<Beat>) {
+    pub(crate) fn locate(&self, beat: impl Into<Beat>) {
         self.beat.store(beat.into().get(), Ordering::Release);
+    }
+
+    /// The clock holds position. Called by the motion machine, the one writer
+    /// of the flag.
+    pub(crate) fn pause(&self) {
+        self.paused.store(true, Ordering::Release);
+    }
+
+    /// The clock advances. Called by the motion machine, the one writer of
+    /// the flag.
+    pub(crate) fn resume(&self) {
+        self.paused.store(false, Ordering::Release);
+    }
+
+    /// The links a clock over these settings shares, writer half included,
+    /// with `seek` as the pending jump it consumes. Crate-private: the
+    /// transport's one audio side is the only caller.
+    pub(crate) fn clock_links(&self, seek: PendingSeek) -> ClockLinks {
+        ClockLinks {
+            paused: Arc::clone(&self.paused),
+            seek,
+            position_writeback: Some(Arc::clone(&self.beat)),
+            segment_generation: Some(Arc::clone(&self.segment_generation)),
+            steady_time: Some(Arc::clone(&self.steady_time)),
+            current_tempo: Some(Arc::clone(&self.current_tempo)),
+        }
     }
 
     /// Whether the clock is holding position.
@@ -210,6 +242,16 @@ impl TransportSettings {
     #[must_use]
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Acquire)
+    }
+}
+
+impl Adopt for TransportSettings {
+    /// Adopts the tempo map and the project meter's cell, which every clone of
+    /// the settings shares: the session does, once, where it builds the
+    /// transport. A following slot's cell is its node owner's.
+    fn adopt(&self, collector: &mut Collector) {
+        self.tempo_map.adopt(collector);
+        self.meter.adopt(collector);
     }
 }
 
@@ -300,18 +342,20 @@ mod tests {
     }
 
     /// A map a block holds when it is replaced stays retired until the sweep
-    /// after the block, then is freed: `reclaim_tempo` is that sweep.
+    /// after the block, then is freed by the collector's tick.
     #[test]
-    fn the_tempo_map_is_swept_by_reclaim_tempo() {
+    fn the_tempo_map_is_freed_by_the_collector_tick() {
         let s = TransportSettings::new();
+        let mut collector = Collector::new();
+        s.adopt(&mut collector);
         let mut reader = s.tempo_reader();
         let held = reader.lend();
         let old = Arc::downgrade(&s.tempo_map());
         s.set_tempo(Bpm::of(90.0));
         assert!(old.upgrade().is_some(), "a block still reads it");
-        assert_eq!(s.reclaim_tempo(), 1, "pinned by the loan");
+        assert_eq!(collector.tick().total(), 1, "pinned by the loan");
         drop(held);
-        assert_eq!(s.reclaim_tempo(), 0);
+        assert_eq!(collector.tick().total(), 0);
         assert!(old.upgrade().is_none(), "freed on the control side");
     }
 }

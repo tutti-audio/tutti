@@ -26,10 +26,11 @@
 //! # One value per param
 //!
 //! Each param is one cell: the knob. The node reads it once per block, and
-//! the host's [`set`](ParamSet::set) is its one writer. A modulation lane
-//! does not write it (it sends `knob + Σ offsets` into the param's event
-//! port instead), so the cell holds what the user set, and a fork of the
-//! node starts from it ([`ParamFork`]) without a second, "authored" copy.
+//! the host's [`set`](ParamSet::set) is its one writer, and it refuses a value
+//! the param's unit refuses. A modulation lane does not write it (it sends
+//! `knob + Σ offsets` into the param's event port instead), so the cell holds
+//! what the user set, and a fork of the node starts from it ([`ParamFork`])
+//! without a second, "authored" copy.
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;
@@ -62,6 +63,8 @@ struct Slot {
 #[derive(Clone, Copy)]
 pub struct DeclaredUnit {
     value: fn(f64) -> Arc<dyn Any + Send + Sync>,
+    /// Whether the unit accepts a cell's `f64` as a write.
+    accepts: fn(f64) -> bool,
     /// The unit's type, as a function so `of` stays `const`.
     type_id: fn() -> TypeId,
 }
@@ -72,6 +75,7 @@ impl DeclaredUnit {
     pub const fn of<U: ParamValue>() -> Self {
         Self {
             value: |cell| Arc::new(U::from_cell(cell)),
+            accepts: |cell| U::from_cell_checked(cell).is_some(),
             type_id: TypeId::of::<U>,
         }
     }
@@ -80,6 +84,11 @@ impl DeclaredUnit {
     #[must_use]
     pub fn value(self, cell: f64) -> Arc<dyn Any + Send + Sync> {
         (self.value)(cell)
+    }
+
+    /// Whether the unit accepts `cell` as a write: what [`ParamSet::set`] asks.
+    pub(crate) fn accepts(self, cell: f64) -> bool {
+        (self.accepts)(cell)
     }
 }
 
@@ -95,6 +104,23 @@ impl std::fmt::Debug for DeclaredUnit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeclaredUnit").finish_non_exhaustive()
     }
+}
+
+/// Why [`ParamSet::set`] wrote nothing.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SetError {
+    /// The node has no param at the address.
+    #[error("the node has no param {0:?}")]
+    NoSuchParam(UnitAddr),
+    /// The param's unit refuses the value.
+    #[error("{param:?} refuses {value}")]
+    Refused {
+        /// The param written.
+        param: UnitAddr,
+        /// The refused value: the `ParamCell` raw, an `f64` at this seam.
+        value: f64,
+    },
 }
 
 /// A node's params by [`UnitAddr`]: the cells the running node reads, once
@@ -124,15 +150,27 @@ impl ParamSet {
         self.slots.iter().find(|s| s.param == param)
     }
 
-    /// Sets `param` to `value`: the cell the node reads on its next block,
-    /// and a fork taken after this starts from. `false` if the node has no
-    /// such param; nothing is written then.
-    pub fn set(&self, param: impl Into<UnitAddr>, value: f64) -> bool {
-        let Some(slot) = self.slot(param.into()) else {
-            return false;
-        };
+    /// Sets `param` to `value`, the cell's raw (an `f64`, the raw of every
+    /// unit): the cell the node reads on its next block, and a fork taken
+    /// after this starts from.
+    ///
+    /// A value the param's declared unit refuses (NaN, an infinity, or a
+    /// number outside a ranged unit's range) is refused whole and never
+    /// clamped: the cell keeps its value.
+    ///
+    /// # Errors
+    ///
+    /// [`SetError::NoSuchParam`] if the node has no such param,
+    /// [`SetError::Refused`] if its unit refuses `value`; nothing is written
+    /// then.
+    pub fn set(&self, param: impl Into<UnitAddr>, value: f64) -> Result<(), SetError> {
+        let param = param.into();
+        let slot = self.slot(param).ok_or(SetError::NoSuchParam(param))?;
+        if !slot.unit.accepts(value) {
+            return Err(SetError::Refused { param, value });
+        }
         slot.live.store(value, Ordering::Release);
-        true
+        Ok(())
     }
 
     /// `param`'s live value: what the node reads on its next block.
@@ -338,14 +376,15 @@ pub fn param_parts<F: Float, N: ParamNode<F> + Clone>(node: N) -> NodeParts<Para
 /// `IntoNode`:
 ///
 /// ```ignore
-/// let key = session.graph().add(Params(MyFilter::new()));
+/// session.patch(NodeDecl::new("filter", Params(MyFilter::new())))?;
 /// ```
 ///
 /// The crate's guide ("Writing a node", "A node with params") has a whole
 /// param'd node as a running example.
 ///
 /// Its params are declared once, next to its cells, with
-/// [`declare_params!`](crate::declare_params): the macro writes the
+/// [`declare_params!`](crate::declare_params) (or `#[derive(Params)]`, which also
+/// writes the node's own `IntoNode`, so a derived node is added bare): the macro writes the
 /// [`ParamSet`], the shape's ports and the typed [`HasParam`](crate::HasParam)
 /// impls a session key's methods come from.
 ///
@@ -410,18 +449,9 @@ mod tests {
     #[test]
     fn set_writes_the_cell_the_node_reads() {
         let (cutoff, _q, set) = set();
-        assert!(set.set(UnitParam::Cutoff, 250.0));
+        assert_eq!(set.set(UnitParam::Cutoff, 250.0), Ok(()));
         assert_eq!(cutoff.load(), Hz::new(250.0));
         assert_eq!(set.get(UnitParam::Cutoff), Some(250.0));
-    }
-
-    /// An address the node does not have is refused, and writes nothing.
-    #[test]
-    fn an_unknown_param_is_refused() {
-        let (cutoff, q, set) = set();
-        assert!(!set.set(UnitParam::GainDb, 3.0));
-        assert_eq!(set.get(UnitParam::GainDb), None);
-        assert_eq!((cutoff.load(), q.load()), (Hz::new(1000.0), Q::new(0.7)));
     }
 
     /// Adding one address twice is a bug in the node, caught at build.

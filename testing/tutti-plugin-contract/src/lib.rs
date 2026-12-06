@@ -3,7 +3,9 @@
 //! real host and the one test plugin (`tutti-shared-plugin`).
 //!
 //! A format is a [`Format`] and a test file,
-//! `contract!(Format, gaps = N, hostings = [InProcess, OutOfProcess])`. The
+//! `contract!(Format, gaps = N, hostings = [InProcess, OutOfProcess])`, with
+//! `only = [case, ..]` after it for a case only that format can run (a flag no
+//! other format has). The
 //! expected figures are in [`spec`], not imported from the plugin. A case a
 //! format cannot pass is a [`Gap`]: it must fail with the stated text, and `N`
 //! must equal the number of gaps, so none is added unnoticed. `hostings` names
@@ -33,9 +35,9 @@ pub use formats::{Clap, Vst2, Vst3, Vst3Cpp};
 pub use plugin::au_bundle;
 pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_module};
 pub use transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, Told, Transcript, close_record_path, find_blob, patch_level,
-    patch_mode, replace_blob, select, set_level, set_mode, state_with_fault, state_with_rings,
-    transcript,
+    CLOSED_ON_CREATOR, Kind, Logged, Shell, ThroughController, Told, Transcript, close_record_path,
+    find_blob, patch_level, patch_lines, patch_mode, replace_blob, select, select_table, set_level,
+    set_mode, state_with_fault, state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 pub use tutti_plugin_types::{InProcess, OutOfProcess};
@@ -43,14 +45,15 @@ pub use tutti_plugin_types::{InProcess, OutOfProcess};
 /// The case list, once: a test per case, and the names a [`Gap`] may use.
 #[macro_export]
 macro_rules! contract {
-    ($fmt:ty, gaps = $gaps:expr, hostings = [$($hosting:ident),+ $(,)?]) => {
+    ($fmt:ty, gaps = $gaps:expr, hostings = [$($hosting:ident),+ $(,)?]
+     $(, only = [$($only:ident),+ $(,)?])?) => {
         const _: fn() = || {
             $({
                 fn hosted<T: $crate::$hosting>() {}
                 hosted::<<$fmt as $crate::Format>::L>();
             })+
         };
-        $crate::contract!(@each $fmt, $gaps,
+        $crate::contract!(@each $fmt, $gaps, [$($($only),+)?],
             routing_tag_oracle,
             reconfigure_keeps_rendering,
             buses_reported,
@@ -61,13 +64,15 @@ macro_rules! contract {
             tail_markers_reported,
             the_control_surface_answers_alike_loaded_and_active,
             a_gesture_is_reported_in_order,
+            a_host_gesture_reaches_the_plugin_as_the_format_defines,
             parameters_listed,
             presets_listed_in_order,
+            an_unlisted_preset_is_answered_as_the_format_defines,
             own_bypass_is_declared_and_written,
             the_bypass_parameter_is_not_a_listed_control,
             a_control_carries_what_the_plugin_declares_of_it,
             the_plugins_declared_tables_are_listed,
-            an_app_midi_map_is_applied_by_who_the_format_says,
+            a_changed_controller_table_reaches_the_app_unasked,
             the_plugins_own_midi_learn_is_armed_or_refused,
             parameter_conversion_is_the_formats_own,
             parameter_round_trip,
@@ -84,6 +89,9 @@ macro_rules! contract {
             transport_reaches_the_plugin,
             the_automation_mode_reaches_the_plugin,
             transport_change_is_told_at_its_frame,
+            a_seek_inside_a_block_is_told_at_its_frame,
+            a_loop_wrap_inside_a_block_is_told_at_its_frame,
+            events_after_a_transport_change_keep_their_frames,
             state_round_trip,
             loaded_write_reaches_the_audio,
             loaded_write_survives_a_save,
@@ -96,17 +104,18 @@ macro_rules! contract {
             the_last_handle_dropped_off_the_main_thread_closes_on_the_main_thread,
             process_does_not_allocate);
     };
-    (@each $fmt:ty, $gaps:expr, $($case:ident),*) => {
+    (@each $fmt:ty, $gaps:expr, [$($only:ident),*], $($case:ident),*) => {
         // One allocator per test binary, for `process_does_not_allocate`.
         #[global_allocator]
         static ALLOCATOR: $crate::RtAllocCheck = $crate::RtAllocCheck;
 
         $( #[test] fn $case() { $crate::run::<$fmt>(stringify!($case), $crate::$case::<$fmt>) } )*
+        $( #[test] fn $only() { $crate::run::<$fmt>(stringify!($only), $crate::$only::<$fmt>) } )*
 
         #[test]
         fn the_gaps_are_the_declared_ones() {
             use $crate::Format as _;
-            let cases = [$(stringify!($case)),*];
+            let cases = [$(stringify!($case),)* $(stringify!($only)),*];
             assert_eq!(<$fmt>::GAPS.len(), $gaps, "the number of declared gaps");
             for (name, gap) in <$fmt>::GAPS {
                 assert!(cases.contains(name), "gap `{name}` ({}) names no case", gap.why);

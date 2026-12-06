@@ -480,7 +480,7 @@ fn a_signal_drives_each_param_as_its_cell_would() {
         let at_default = settle(&mut default, None);
 
         let mut cell = fresh();
-        assert!(cell.param_set().set(param, f64::from(value)));
+        assert_eq!(cell.param_set().set(param, f64::from(value)), Ok(()));
         Node::reset(&mut cell);
         let at_cell = settle(&mut cell, None);
         assert!(
@@ -605,12 +605,12 @@ fn a_bearing_step_across_the_seam_ramps_along_the_short_arc() {
     for rate in [SampleRate::SR_48K, SampleRate::SR_44K1, SampleRate::SR_96K] {
         let mut node = prepared(vbap::<f32>(tutti_buffers::Bed::Quad), rate, GRID);
         let params = node.param_set();
-        params.set(UnitParam::StereoWidth, 0.0);
-        params.set(UnitParam::Azimuth, 170.0);
+        assert_eq!(params.set(UnitParam::StereoWidth, 0.0), Ok(()));
+        assert_eq!(params.set(UnitParam::Azimuth, 170.0), Ok(()));
         let ones = [1.0f32; GRID];
         // Seated on 170 by the first segment, then the step.
         drive(&mut node, rate, Planes::new(&[&ones, &ones]).unwrap(), &[]);
-        params.set(UnitParam::Azimuth, -170.0);
+        assert_eq!(params.set(UnitParam::Azimuth, -170.0), Ok(()));
 
         let n = ramp_steps(rate);
         let (a, b) = (
@@ -648,7 +648,7 @@ fn a_bearing_step_across_the_seam_ramps_along_the_short_arc() {
 fn a_move_between_grid_points_starts_at_the_next_one() {
     let ones = [1.0f32; 24];
     let mut node = prep(vbap::<f32>(tutti_buffers::Bed::Surround51));
-    node.param_set().set(UnitParam::StereoWidth, 0.0);
+    assert_eq!(node.param_set().set(UnitParam::StereoWidth, 0.0), Ok(()));
     // Frames 0..8 of the first segment, then the write, then the rest.
     let head = drive(
         &mut node,
@@ -694,7 +694,7 @@ fn a_move_between_grid_points_starts_at_the_next_one() {
 #[test]
 fn a_signal_driven_bearing_is_followed_to_the_grid_period() {
     let mut node = prep(vbap::<f32>(tutti_buffers::Bed::Quad));
-    node.param_set().set(UnitParam::StereoWidth, 0.0);
+    assert_eq!(node.param_set().set(UnitParam::StereoWidth, 0.0), Ok(()));
     let ones = [1.0f32; GRID];
     // The control signal is the graph's `f32`: the bearing narrows into it.
     let signal_at = |frame: usize| Azimuth::new(100.0 + 0.3 * frame as f64).wrap().get() as f32;
@@ -735,6 +735,6 @@ fn in_an_f64_graph_the_panner_is_linear_on_wide_signals() {
 
 /// A panner over `bed`.
 fn vbap<F: tutti_buffers::Float>(bed: tutti_buffers::Bed) -> crate::VbapPannerNode<F> {
-    crate::VbapPannerNode::try_from(crate::VbapPannerConfig::new(bed.into()))
-        .expect("a bed with speakers to pan between")
+    let bed = tutti_dsp::BedLayout::try_from(bed).expect("a bed with speakers to pan between");
+    crate::VbapPannerNode::from(crate::VbapPannerConfig::new(bed))
 }

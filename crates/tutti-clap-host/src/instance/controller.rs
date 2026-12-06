@@ -4,12 +4,11 @@
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use tutti_plugin_types::MainThreadMarker;
 
 use tutti_plugin_types::{
-    Control, Controller, EditWriter, Loaded, PluginError, PluginTail, Prepare, Refused,
-    ReportDrain, RestartRules, Samples, Stuck, Widths,
+    Activation, Controller, Driven, EditDrain, EditWriter, Loaded, PluginError, Prepare, Refused,
+    RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_rt::Publisher;
 use tutti_units::Normalized;
@@ -21,7 +20,7 @@ use super::processor::ClapProcessor;
 use super::thread_pool::PoolCell;
 
 /// The main-thread half of an activation: the control surface of a
-/// [`ClapLoaded`] (the [`Control`] trait and the methods
+/// [`ClapLoaded`] (the [`tutti_plugin_types::Control`] trait and the methods
 /// below), with parameter writes redirected to the Processor. It does not
 /// `Deref` to the loaded plugin; a caller that needs the format's own surface
 /// (the editor, ports, parameter indication) asks for
@@ -49,10 +48,12 @@ pub struct ClapController {
     /// The pool the Processor serves `clap.thread-pool` requests on.
     pools: Publisher<PoolCell>,
     /// The plugin's own parameter edits, which the Processor queued from its
-    /// output events ([`take_reported_edits`](Control::take_reported_edits)).
-    pub(crate) reported: ReportDrain,
-    /// What the ring refused, counted by the Processor.
-    pub(crate) reports_dropped: Arc<AtomicU64>,
+    /// output events ([`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)).
+    pub(crate) reported: EditDrain,
+    /// Adopts the ranges' and the pool's cells where the Controller is built;
+    /// [`reclaim`](Self::reclaim) is its tick. Last, so it drops after the
+    /// plugin.
+    collector: tutti_rt::Collector,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -70,20 +71,23 @@ impl ClapController {
         edits: EditWriter,
         ranges: Publisher<RangeTable>,
         pools: Publisher<PoolCell>,
-        (reported, reports_dropped): (ReportDrain, Arc<AtomicU64>),
+        reported: EditDrain,
     ) -> Self {
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&ranges, &mut collector);
+        tutti_rt::Adopt::adopt(&pools, &mut collector);
         Self {
             loaded: Some(loaded),
             edits,
             ranges,
             pools,
             reported,
-            reports_dropped,
+            collector,
             _not_sync: PhantomData,
         }
     }
 
-    /// The loaded plugin, for the surface the [`Control`] impl
+    /// The loaded plugin, for the surface the [`tutti_plugin_types::Control`] impl
     /// and this type's own methods do not cover. The Controller does not
     /// `Deref` to it: a call that must also tell the
     /// Processor is a method here, not one reached through the loaded type.
@@ -158,14 +162,8 @@ impl Controller for ClapController {
     type Loaded = ClapLoaded;
     type Processor = ClapProcessor;
 
-    fn latency(&self, main: MainThreadMarker) -> Samples {
-        self.loaded().latency_samples(main)
-    }
-
-    fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        self.loaded()
-            .tail_samples(main)
-            .map_or(PluginTail::Unknown, PluginTail::from_clap_samples)
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
     }
 }
 
@@ -192,8 +190,7 @@ impl ClapController {
 
     /// Lets the parameter ranges' and the pool's retired values go.
     pub(crate) fn reclaim(&mut self) {
-        self.ranges.reclaim();
-        self.pools.reclaim();
+        let _ = self.collector.tick();
     }
 }
 
@@ -227,18 +224,23 @@ impl ClapLoaded {
         // once, nothing is rendering, so none is contended.
         let mut pending = Vec::new();
         processor.take_edits(&mut pending);
-        drop(processor);
+        // The Processor goes, and its reader returns to the plugin.
+        let ClapProcessor { lines, .. } = processor;
         let mut loaded = controller
             .loaded
             .take()
             .expect("a Controller holds its plugin until it is consumed");
+        loaded.lines = Some(lines);
         loaded.deactivate_plugin(main);
+        loaded.drain_lines();
         // An inactive plugin takes a `params.flush` on the main thread, so the
         // writes land now and the next activation starts from them.
         for (id, value) in pending {
             // A write the plugin refuses (a parameter it no longer declares)
-            // was refused at the call that queued it too, so none is owed.
-            let _ = Control::set_parameter(&mut loaded, main, id, value);
+            // was checked at the call that queued it (`Wraps::set_parameter`
+            // answers the app a `ParamWriteError` before it queues), so the
+            // refusal was reported there and none is counted again.
+            let _ = Writes::set_parameter(&mut loaded, main, id, value);
         }
         Ok(loaded)
     }
@@ -247,6 +249,7 @@ impl ClapLoaded {
 impl Loaded for ClapLoaded {
     type Processor = ClapProcessor;
     type Controller = ClapController;
+    type Later = std::convert::Infallible;
 
     /// CLAP restarts for latency and for the audio ports.
     const RESTARTS: RestartRules = RestartRules::CLAP;
@@ -274,7 +277,7 @@ impl Loaded for ClapLoaded {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(ClapProcessor, ClapController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.activate_now(main, prepare)
     }
 

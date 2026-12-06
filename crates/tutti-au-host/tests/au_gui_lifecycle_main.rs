@@ -41,20 +41,6 @@
 // on **every** platform — a file-level cfg deletes `main` along with everything
 // else, and the target then fails to compile elsewhere. `main` is unconditional and lists and runs no case there.
 
-/// The main-thread build of each shared test: a plain function, so `main` can
-/// call it.
-///
-/// The macro has to wrap the *whole* function rather than emit attributes
-/// beside it: rustc strips `#[test]`/`#[ignore]` out of a `harness = false`
-/// binary, so a function defined with them would not exist for `main` to call.
-#[cfg(target_os = "macos")]
-macro_rules! gui_test {
-    ($(#[$doc:meta])* fn $name:ident() $body:block) => {
-        $(#[$doc])*
-        fn $name() $body
-    };
-}
-
 #[cfg(target_os = "macos")]
 mod support;
 

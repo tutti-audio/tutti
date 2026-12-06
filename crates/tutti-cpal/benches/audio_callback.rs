@@ -23,7 +23,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_engine::{AudioCallbackState, Engine, OutputBlock, process_audio};
-use tutti_graph::{Editor, Prepare, TapReader};
+use tutti_graph::{Editor, PlanTap, Prepare};
 use tutti_graph::{NodeKey, TapId, TapOptions};
 use tutti_graph::{OutputPort, PortSource};
 use tutti_nodes::testing::Osc;
@@ -33,7 +33,7 @@ use tutti_units::{Hz, Samples};
 
 const SR: f64 = 48_000.0;
 
-fn state(outputs: usize, tap_open: bool) -> (Arc<AudioCallbackState>, Option<TapReader>) {
+fn state(outputs: usize, tap_open: bool) -> (Arc<AudioCallbackState>, Option<PlanTap>) {
     let (mut ed, exec) = Editor::new(Prepare::new(
         SampleRate::of(SR),
         MaxBlock::of(Samples::new(512)),
@@ -52,6 +52,7 @@ fn state(outputs: usize, tap_open: bool) -> (Arc<AudioCallbackState>, Option<Tap
             .iter()
             .flatten()
             .copied()
+            .map(Some)
             .collect();
         ed.open_tap(TapId::of(1), sources, TapOptions::new(Samples::new(8192)))
             .expect("the sources exist")

@@ -1,15 +1,14 @@
 //! The realtime half of an activation: [`ClapProcessor`], whose sample format
 //! is a value chosen at activation, and the trait's `Processor` impl on it.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
+use tutti_graph::RtRecord;
 use tutti_plugin_types::{
-    EditReader, NoteExpressionChanges, PluginError, PluginIo, PluginResult, Processor, ReportSink,
+    EditReader, EditSink, Flushed, NoteExpressionChanges, PluginError, PluginFault, PluginIo,
+    PluginResult, Processor,
 };
-use tutti_rt::Reader;
+use tutti_rt::{Reader, RingReader};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -18,6 +17,7 @@ use tutti_clap_ffi::AudioSide;
 use super::ClapProcessContext;
 use super::audio::ProcessOutputRef;
 use super::config::{AudioScratch, RangeTable};
+use super::held::HeldWrites;
 use super::thread_pool::PoolCell;
 use crate::types::ClapNoteExpression;
 
@@ -31,8 +31,8 @@ pub(crate) struct ProcessorParts {
     pub scratch: Box<AudioScratch>,
     pub ranges: Reader<RangeTable>,
     pub drain: EditReader,
-    pub reports: ReportSink,
-    pub reports_dropped: Arc<AtomicU64>,
+    pub reports: EditSink,
+    pub lines: RingReader<RtRecord>,
 }
 
 /// The realtime half of an activation: it renders blocks and nothing else. Its
@@ -53,16 +53,32 @@ pub struct ClapProcessor {
     pub(crate) scratch: Box<AudioScratch>,
     pub(crate) ranges: Reader<RangeTable>,
     pub(crate) drain: EditReader,
+    /// The writes a flush kept for the next block's `process`: a parameter
+    /// flagged `REQUIRES_PROCESS` is never delivered out of band while the
+    /// plugin is active.
+    pub(crate) held: HeldWrites,
     /// The plugin's own parameter edits (its output `PARAM_VALUE` and gesture
-    /// events), on their way to the Controller's `take_reported_edits`.
-    pub(crate) reports: ReportSink,
-    /// What `reports` refused for want of room, which the Controller counts.
-    pub(crate) reports_dropped: Arc<AtomicU64>,
+    /// events), on their way to the Controller's `take_reported_edits`. It counts
+    /// the changes it refused for want of room, which the Controller reads.
+    pub(crate) reports: EditSink,
+    /// The plugin's own log lines, queued by `clap.log` from the threads that
+    /// hold the audio claim, on their way to the block's `ProcessOutput`.
+    pub(crate) lines: RingReader<RtRecord>,
     pub(crate) audio_side: AudioSide,
     pub(crate) pool: Reader<PoolCell>,
     pub(crate) input_ports: Vec<u32>,
     pub(crate) output_ports: Vec<u32>,
     pub(crate) max_frames: u32,
+    /// What the input list and the note-expression conversion had refused as of
+    /// the last block: a block reports what it added.
+    told: RefusalsTold,
+}
+
+/// The refusals the blocks have already put in their `ProcessOutput`.
+#[derive(Clone, Copy, Default)]
+struct RefusalsTold {
+    params: u64,
+    inputs: u64,
 }
 
 impl std::fmt::Debug for ClapProcessor {
@@ -85,22 +101,25 @@ impl ClapProcessor {
             output_ports,
             max_frames,
             scratch,
-            ranges,
+            mut ranges,
             drain,
             reports,
-            reports_dropped,
+            lines,
         } = parts;
+        let held = HeldWrites::with_room(ranges.lend().ranges.len());
         Self {
             scratch,
             ranges,
             drain,
+            held,
             reports,
-            reports_dropped,
+            lines,
             audio_side,
             pool,
             input_ports,
             output_ports,
             max_frames,
+            told: RefusalsTold::default(),
         }
     }
 
@@ -151,11 +170,14 @@ impl ClapProcessor {
         self.scratch.out_translator.reset();
     }
 
-    /// Takes the parameter writes the Controller made that no block has
-    /// taken, latest per parameter, into `out`, skipping the stale. Main
+    /// Takes the parameter writes no block has delivered, into `out`, skipping
+    /// the stale: what a flush kept for the next block, then the Controller's
+    /// own, so a later write of a parameter follows its earlier one. Main
     /// thread, with the Processor held (nothing is rendering): for a caller
     /// that must not lose them, as a rejoin must not.
     pub fn take_edits(&mut self, out: &mut Vec<(ParamId, Normalized)>) {
+        self.held
+            .take(self.drain.epoch(), |id, value| out.push((id, value)));
         self.drain.drain(|id, value| out.push((id, value)));
     }
 
@@ -243,8 +265,15 @@ impl ClapProcessor {
             .map(|output| copy_process_output(output, out))
             .map_err(|e| PluginError::Block(block_reason(&e)));
         self.scratch.in_note_expressions = expressions;
+        // Whether the block ran or failed: a failing plugin's lines are the
+        // ones its reader wants.
+        self.carry_lines(out);
         if result.is_ok() {
+            self.count_refusals(out);
             self.report_edits();
+            // The edits of parameters the activation never declared: the ones a
+            // flush refused since the last block are reported with this one's.
+            out.fault(PluginFault::UndeclaredParam, self.reports.take_undeclared());
             // The plugin's own word on the block. CLAP's
             // *continue* and *continue if not quiet* say nothing the graph can
             // use; *tail* and *sleep* are the two it narrows on.
@@ -259,6 +288,33 @@ impl ClapProcessor {
         result
     }
 
+    /// Moves the plugin's queued log lines into `out`, oldest first, until its
+    /// room is taken; a line that does not fit waits in the ring for the next
+    /// block, so the ring's own loss count is the only one. Nothing here
+    /// allocates.
+    fn carry_lines(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
+        while let Some(&line) = self.lines.peek() {
+            if out.lines.try_push(line).is_err() {
+                break;
+            }
+            let _ = self.lines.pop();
+        }
+    }
+
+    /// Puts what the host refused since the last block in `out`: the writes to a
+    /// parameter the plugin does not take, and the input messages not handed to
+    /// it (past a room, of a Group with no note port, a SysEx dropped whole, a
+    /// note expression past its room).
+    fn count_refusals(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
+        let list = &self.scratch.input_events;
+        let params = list.params_refused();
+        let inputs = list.inputs_refused() + self.scratch.in_note_expressions_dropped;
+        let narrow = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        out.count_params_refused(narrow(params.saturating_sub(self.told.params)));
+        out.count_input_refused(narrow(inputs.saturating_sub(self.told.inputs)));
+        self.told = RefusalsTold { params, inputs };
+    }
+
     /// Queues the parameter edits the block's output events carried, in the
     /// order the plugin pushed them, for the Controller's `take_reported_edits`.
     ///
@@ -268,16 +324,16 @@ impl ClapProcessor {
     /// `CLAP_EVENT_DONT_RECORD` is reported, since a host that shows the value
     /// follows it, with the flag, since one that records automation must not
     /// (events.h: "should not be recorded"; the example is a value moved by a
-    /// MIDI CC that is itself recorded). Nothing here allocates.
+    /// MIDI CC that is itself recorded). An edit of an undeclared parameter is
+    /// refused by the lane and tallied there; the next block's `process` reports
+    /// it (a flush has no output to carry it). Nothing here allocates.
     pub(super) fn report_edits(&mut self) {
         let table = self.ranges.lend();
         for event in self.scratch.output_events.events() {
             let Some(heard) = event.heard(&table.ranges) else {
                 continue;
             };
-            if self.reports.send(heard).is_err() {
-                self.reports_dropped.fetch_add(1, Ordering::Relaxed);
-            }
+            let _ = self.reports.send(heard);
         }
     }
 }
@@ -374,12 +430,8 @@ impl Processor for ClapProcessor {
     fn flush_parameters(
         &mut self,
         changes: &tutti_plugin_types::ParameterChanges,
-    ) -> PluginResult<()> {
-        if ClapProcessor::flush_parameters(self, changes) {
-            Ok(())
-        } else {
-            Err(PluginError::Block("the plugin has no params.flush to call"))
-        }
+    ) -> PluginResult<Flushed> {
+        ClapProcessor::flush_parameters(self, changes)
     }
 
     fn reset(&mut self) {

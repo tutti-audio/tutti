@@ -59,7 +59,7 @@ pub enum InstanceIdError {
 /// loosely). The length bound is on the composed bytes.
 ///
 /// With the `serde` feature it is its text, read back through [`FromStr`].
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
 pub struct Name<const N: usize>(Text<0, N>);

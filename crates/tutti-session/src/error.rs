@@ -2,38 +2,17 @@
 
 use thiserror::Error;
 
-/// Why [`Session::open_heard_tap`](crate::Session::open_heard_tap) or
-/// [`Session::close_heard_tap`](crate::Session::close_heard_tap) refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Error)]
-#[non_exhaustive]
-pub enum SessionHeardTapError {
-    /// The session has no engine, so nothing renders to tap (a detached
-    /// session; a plan tap, [`Taps::open_ports`](crate::Taps::open_ports), is
-    /// fed by its `render_frame`).
-    #[error("this session has no engine to tap")]
-    Detached,
-}
-
-/// Why a declaration was refused: a value declared with a wire or a target
-/// ([`Connection::gain`](crate::Connection::gain),
-/// [`Mods::range`](crate::Mods::range)). Nothing is declared. The value
-/// declared is the declaration's initial one, and later changes to it are
-/// writes to its target.
+/// Why a declaration was refused: a value declared with a wire
+/// (`initial_gain`). Nothing is declared. The
+/// value declared is the declaration's initial one, and later changes to it
+/// are writes to its target.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
 #[non_exhaustive]
 pub enum DeclarationError {
-    /// A declared number is NaN or infinite: a weight or a bound must be a
-    /// number the lane can multiply by.
+    /// A declared number is NaN or infinite: a weight must be a number the
+    /// lane can multiply by.
     #[error("a declared value must be finite")]
     NotFinite,
-    /// A range's start is above its end.
-    #[error("the range is backwards: min {min} is above max {max}")]
-    Backwards {
-        /// The lower bound given.
-        min: f64,
-        /// The upper bound given.
-        max: f64,
-    },
 }
 
 /// Why [`Session::remove`](crate::Session::remove) refused: what was not there.
@@ -86,7 +65,7 @@ impl From<NoSuchNode> for ConnectError {
     }
 }
 
-/// Why [`Graph::add_inlet`](crate::Graph::add_inlet) refused.
+/// Why a capture input's ring was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
 #[non_exhaustive]
 pub enum InletError {
@@ -105,8 +84,8 @@ pub enum InletError {
     },
 }
 
-/// Why [`Graph::set_sample_rate`](crate::Graph::set_sample_rate) refused.
-/// The graph keeps its rate.
+/// Why [`Session::set_sample_rate`](crate::Session::set_sample_rate) refused.
+/// The session keeps its rate.
 #[derive(Clone, Debug, PartialEq, Error)]
 #[non_exhaustive]
 pub enum SetRateError {
@@ -126,9 +105,8 @@ pub enum SetRateError {
     Commit(#[from] tutti_graph::CommitError),
 }
 
-/// Why [`Graph::connect`](crate::Graph::connect),
-/// [`Graph::set_sources`](crate::Graph::set_sources) or
-/// [`Graph::disconnect`](crate::Graph::disconnect) refused; nothing is stored.
+/// Why a wire was refused, by a declaration in [`Session::patch`](crate::Session::patch) or
+/// a mention's connection; nothing is stored.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum ConnectError {
@@ -147,6 +125,12 @@ pub enum ConnectError {
     /// An event input that the node does not have.
     #[error("no such event input: {0:?}")]
     NoSuchEventIn(crate::EventInputPort),
+    /// A wire ends at a node that takes no audio there: a declared
+    /// instrument is played through its events, and its audio is its strip's.
+    #[error(
+        "{0:?} is a declared instrument and takes no audio input: wire its event input, or wire from its strip"
+    )]
+    NotAnInput(tutti_graph::NodeKey),
     /// A node feeds itself: a node cannot be its own source.
     #[error("{0:?} cannot feed itself")]
     Itself(tutti_graph::NodeKey),
@@ -156,7 +140,7 @@ pub enum ConnectError {
     NoMainBus(tutti_graph::NodeKey),
     /// The two main buses are not the same width. A connection never
     /// truncates or zero-fills: a width change is a bus edge
-    /// ([`Graph::connect`](crate::Graph::connect)).
+    /// (declare a bus wire).
     #[error(
         "{from:?}'s main output is {from_width} wide and {to:?}'s main input {to_width}; \
          a width change is a bus edge"
@@ -209,51 +193,40 @@ pub enum ConnectError {
 }
 
 /// Why a MIDI call of the session failed: one error for the area, each cause
-/// carried as its source. `tutti::midi::MidiError` in the umbrella; the session's
-/// own [`Error::Midi`] holds it, and every cause below converts into both with
-/// `?`.
+/// carried as its source. `tutti::midi::MidiError` in the umbrella. `K` is the
+/// app's key, which the variants that name a target carry.
 #[cfg(feature = "midi")]
 #[derive(Error, Debug)]
 #[non_exhaustive]
-pub enum MidiError {
-    /// There is no route rule with this id ([`Midi::unroute`](crate::Midi::unroute)):
-    /// removed already, or never added.
-    #[error("no MIDI route {0:?}")]
-    NoSuchRoute(crate::MidiRouteId),
-
-    /// A MIDI call named a target that is not in the graph, or takes no
-    /// MIDI (it has no event input): `Midi::play_clip`, `Midi::input`,
-    /// `Midi::retarget`, `Midi::tap`.
-    #[error("{0:?} takes no MIDI: it is not in the graph, or has no event input")]
-    NoEventInput(tutti_graph::NodeKey),
+pub enum MidiError<K> {
+    /// A MIDI call named a key that is not declared, or whose node takes no
+    /// MIDI (it has no event input): any `Midi` call that names a target.
+    #[error("{0:?} takes no MIDI: it is not declared, or has no event input")]
+    NoEventInput(K),
 
     /// A tap on a MIDI port could not be opened: the port is not in the graph.
     #[error("MIDI tap")]
     Tap(#[source] tutti_graph::MissingSource),
 
-    /// A follower named a node that is not the input node of an input port
-    /// (`MidiInput::node`).
-    #[error("{0:?} is not the input node of a MIDI input port")]
-    NotAnInput(tutti_graph::NodeKey),
-
-    /// `Midi::retarget` named a node that is not a clip of the session's.
-    #[error("{0:?} is not a clip of this session's")]
-    NotSessionMidi(tutti_graph::NodeKey),
+    /// A follower's input names no node of the session: the port is closed, or the
+    /// peer is not established.
+    #[error("{0:?} names no node of the session: it is closed, retired or not established")]
+    NoSuchEnd(crate::SessionEnd),
 
     /// `Midi::input` found the keys of the target's live input handed out
     /// already: they are the inlet's one producer.
     #[error("the live input of {0:?} has been taken")]
-    InputTaken(tutti_graph::NodeKey),
+    InputTaken(K),
 
-    /// `Midi::input` was asked for the live input of an instrument made by
-    /// `Session::add_instrument` (or `Session::instrument`): it is played
-    /// through its [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
-    #[error("{0:?} is an instrument: play it through its handle's keys")]
-    InstrumentKeys(tutti_graph::NodeKey),
+    /// `Midi::input` was asked for the live input of a declared instrument: it is
+    /// played through the keys [`Session::take_keys`](crate::Session::take_keys)
+    /// lends.
+    #[error("{0:?} is an instrument: play it through its keys")]
+    InstrumentKeys(K),
 
-    /// `Midi::stop_clip` named a target with no clip.
+    /// `Midi::stop_clip` or `Midi::retarget` named a target with no clip.
     #[error("{0:?} has no clip")]
-    NoClip(tutti_graph::NodeKey),
+    NoClip(K),
 
     /// A clip's events could not be written through its target: the clip's
     /// node was removed ([`Session::remove`](crate::Session::remove)), or the call
@@ -269,7 +242,7 @@ pub enum MidiError {
     /// `Midi::retarget_input` or `Midi::tap` named a target with no live
     /// input; `Midi::input` opens one.
     #[error("{0:?} has no live input")]
-    NoLiveInput(tutti_graph::NodeKey),
+    NoLiveInput(K),
 
     /// `Midi::follow_tempo` named a Group the MIDI input does not hear
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
@@ -305,36 +278,6 @@ pub enum MidiError {
     #[cfg(feature = "midi-network")]
     #[error("the network socket")]
     NetworkSocket(#[from] std::io::Error),
-
-    /// The hardware input's routes have one declarer: the session's own
-    /// (`Midi::route`, `Midi::set_route_fallback`) or a host's
-    /// (`Midi::set_routes`), not both at once.
-    #[error(
-        "the MIDI routes are declared by {0}; clear those before declaring \
-         them the other way"
-    )]
-    TwoRouteDeclarers(RouteDeclarer),
-}
-
-/// Who holds the hardware input's routes when the other declarer is refused
-/// ([`MidiError::TwoRouteDeclarers`]).
-#[cfg(feature = "midi")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RouteDeclarer {
-    /// The session's own rules: `Midi::route` and `Midi::set_route_fallback`.
-    Session,
-    /// A host's whole table: `Midi::set_routes`.
-    Host,
-}
-
-#[cfg(feature = "midi")]
-impl std::fmt::Display for RouteDeclarer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Session => "the session's own `route`",
-            Self::Host => "a host's `set_routes`",
-        })
-    }
 }
 
 /// The work tutti keeps pace with on its own thread, which a target that starts none
@@ -440,12 +383,12 @@ pub enum Error {
         undo: Box<Error>,
     },
 
-    /// An inlet refused its producer's ring ([`Graph::add_inlet`](crate::Graph::add_inlet)).
+    /// A capture input's ring was refused.
     #[error(transparent)]
     Inlet(#[from] InletError),
 
     /// A swap of one node for another was refused
-    /// ([`Graph::replace`](crate::Graph::replace)).
+    /// (a plugin swap or a patch that replaces a node's type).
     #[error(transparent)]
     Replace(#[from] crate::ReplaceRefused),
 
@@ -455,11 +398,6 @@ pub enum Error {
     /// Wraps `tutti_graph::CommitError`.
     #[error("graph re-prepare: {0}")]
     Reprepare(#[from] tutti_graph::CommitError),
-
-    /// A modulation declaration refused when it was made: wraps
-    /// [`RouteError`](crate::RouteError).
-    #[error(transparent)]
-    Modulation(#[from] crate::RouteError),
 
     /// The block the system clock's stream renders is longer than a device
     /// callback can be ([`MAX_FRAMES`](tutti_engine::MAX_FRAMES)): the timer
@@ -478,31 +416,12 @@ pub enum Error {
     #[error(transparent)]
     Device(#[from] tutti_cpal::DeviceError),
 
-    /// A MIDI failure of any kind: the OS port layer, a file, a send, a
-    /// route, or a target that takes no MIDI. One variant for the area;
-    /// [`MidiError`] says which, each with its own error as the source.
-    #[cfg(feature = "midi")]
-    #[error(transparent)]
-    Midi(#[from] MidiError),
-
     /// The OS MIDI layer could not start
     /// ([`SessionBuilder::midi_hardware`](crate::SessionBuilder::midi_hardware)):
     /// enumeration or the device watch failed.
     #[cfg(feature = "midi-hardware")]
     #[error("MIDI hardware: {0}")]
     MidiHardware(tutti_midi_hardware::MidiHardwareError),
-
-    /// [`Session::instrument`](crate::Session::instrument) (or
-    /// `add_instrument`) was given a node that cannot be played as an
-    /// instrument.
-    #[cfg(feature = "midi")]
-    #[error("{node:?} is not an instrument: {why}")]
-    NotInstrument {
-        /// The node.
-        node: tutti_graph::NodeKey,
-        /// Why not.
-        why: crate::NotInstrument,
-    },
 
     /// A sampler call or open did not go through ([`SamplerError`](crate::SamplerError)).
     #[cfg(feature = "sampler")]
@@ -515,16 +434,16 @@ pub enum Error {
     #[error("Plugin: {0}")]
     Plugin(#[from] tutti_plugin_types::IpcError),
 
-    /// A whole-bus connection was refused ([`Graph::connect`](crate::Graph::connect)).
+    /// A whole-bus connection was refused.
     #[error(transparent)]
     Connect(#[from] ConnectError),
 
-    /// A declaration was refused ([`Mods::range`](crate::Mods::range),
-    /// [`Connection::gain`](crate::Connection::gain)).
+    /// A declaration was refused ([`RangeDecl::new`](crate::RangeDecl::new), a wire's
+    /// `initial_gain`).
     #[error(transparent)]
     Declaration(#[from] DeclarationError),
 
-    /// A bus edge was refused ([`Graph::connect`](crate::Graph::connect)).
+    /// A bus edge was refused.
     #[error(transparent)]
     Bus(#[from] tutti_graph::BusError),
 

@@ -28,8 +28,9 @@
 //! the moment it is sent until it has drained the box back, and refuses a
 //! commit ([`CommitError::Backpressure`](crate::CommitError)) with
 //! [`QUEUE_CAPACITY`] out — so at most that many boxes are ever in the
-//! return ring, whose capacity is one more. (Were it ever full regardless,
-//! the executor would leak the box rather than free it on the audio thread.)
+//! return ring, whose capacity is one more. A refused return push therefore
+//! means the editor is gone: nothing can collect the box, so the executor
+//! leaks it rather than free it on the audio thread.
 //!
 //! **Where boxes are freed.** Drained boxes are dropped by the editor, on the
 //! control thread. If the executor is dropped with commits still queued (or
@@ -252,6 +253,7 @@ mod mode_op;
 mod node_op;
 mod ops;
 pub(crate) mod par;
+pub(crate) mod param_state;
 pub(crate) mod pool;
 pub(crate) mod published;
 mod render;
@@ -289,6 +291,9 @@ pub const DEFAULT_EVENT_CAPACITY: usize = 512;
 /// Commits that may be out at once: sent and not yet drained back. The
 /// queue holds this many; the return ring one more.
 pub const QUEUE_CAPACITY: usize = 4;
+
+/// The commit return ring's length: every box that may be out, and one more.
+pub(crate) const RETURN_CAPACITY: usize = QUEUE_CAPACITY + 1;
 
 /// Crossfades that may be in flight at once — started or waiting, and not
 /// yet drained back by `Editor::collect` — across the whole graph. The
@@ -943,10 +948,10 @@ mod tests {
     #[test]
     fn an_f64_executor_sums_and_scales_in_f64() {
         use crate::edit::editor::link::link;
+        use crate::exec::param_state::ParamState;
         use crate::model::graph::{Edge, InputPort, NodeSpec, OutputPort, PortSource, Topology};
         use crate::model::mode::{ModeCell, ModeState, NodeMode};
         use crate::model::spec::GraphSpec;
-        use crate::node::param::ParamState;
         use std::collections::BTreeMap;
         use tutti_units::Mix;
 
@@ -966,7 +971,7 @@ mod tests {
                 NodeSpec::new("node", shape.audio_in(), shape.audio_out()).tail(shape.tail),
             );
         }
-        topology.set_outputs(vec![PortSource::Node(OutputPort::new(g, 0))]);
+        topology.set_outputs(vec![Some(PortSource::Node(OutputPort::new(g, 0)))]);
         let mut spec = GraphSpec::new(topology);
         for from in [a, b] {
             let edge = Edge::Direct(PortSource::Node(OutputPort::new(from, 0)));
@@ -988,7 +993,8 @@ mod tests {
             units,
             |_, ports, max| ParamState::new(ports, max, Vec::new(), Vec::new()),
             |key| {
-                let cell = ModeCell::new(NodeMode::Active, Mix::WET);
+                let cell =
+                    ModeCell::new(NodeMode::Active, Mix::WET, &mut tutti_rt::Collector::new());
                 let shape = &plan.unit(key).expect("placed").shape;
                 ModeState::new(cell, shape, 64)
             },

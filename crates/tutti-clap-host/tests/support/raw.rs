@@ -24,7 +24,7 @@ impl InputListRaw for InputEventList {
         let source: *const dyn EventSource = self;
         // SAFETY: the test keeps the list alive and in place while it uses the
         // pointer.
-        unsafe { input_raw_for_test(source) }
+        unsafe { input_raw_for_test(source, &tutti_fixtures::panic_tally()) }
     }
 }
 
@@ -39,7 +39,7 @@ impl OutputListRaw for OutputEventList {
         let sink: *mut dyn EventSink = self;
         // SAFETY: as `InputListRaw::as_raw`, and the test touches the list only
         // between calls through the pointer.
-        unsafe { output_raw_for_test(sink) }
+        unsafe { output_raw_for_test(sink, &tutti_fixtures::panic_tally()) }
     }
 }
 

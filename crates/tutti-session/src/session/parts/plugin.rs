@@ -46,6 +46,9 @@ pub(crate) enum Loop {
     ParamRead,
     /// A state snapshot.
     Snapshot,
+    /// What follows a state restore or a preset load the plugin took, which waits
+    /// for the plugin's answer whatever became of the app's future.
+    Followup,
 }
 
 impl Loop {
@@ -54,6 +57,7 @@ impl Loop {
             Self::Reload => "reload",
             Self::ParamRead => "parameter read",
             Self::Snapshot => "state snapshot",
+            Self::Followup => "state or preset follow-up",
         }
     }
 
@@ -63,7 +67,7 @@ impl Loop {
         match self {
             Self::Reload => timeouts.load,
             Self::ParamRead => timeouts.param,
-            Self::Snapshot => timeouts.state,
+            Self::Snapshot | Self::Followup => timeouts.state,
         }
     }
 }
@@ -202,8 +206,8 @@ impl Drop for TaskGuard {
 pub(crate) struct PluginPart {
     /// How often a healthy plugin's state is captured.
     pub(crate) snapshot_interval: Duration,
-    /// What a hosted plugin's death or hang does; `None`: a loaded plugin's
-    /// node stays silent at its key, a host-inserted plugin's is removed.
+    /// What a hosted plugin's death or hang does; `None`: the
+    /// node stays silent at its key.
     pub(crate) recovery: Option<RecoveryPolicy>,
     /// When a hosted plugin's unanswered blocks are a hang.
     pub(crate) hang: HangPolicy,
@@ -218,6 +222,9 @@ pub(crate) struct PluginPart {
     /// The session's executor, reached by the loads and loops this session queues
     /// without keeping it alive: a task upgrades it only to spawn.
     pub(crate) executor: WeakExecutor,
+    /// The session executor's deadlines, which bound a question asked of a plugin in
+    /// this process (`ParamAnswer`); it keeps nothing of the executor alive.
+    pub(crate) timer: tutti_platform::Timer,
     /// What the plugin loops sent back, drained by `Phase::Plugins`.
     pub(crate) inbox: Inbox,
     /// The loops' tasks in flight, which a close waits for.
@@ -249,6 +256,7 @@ impl PluginPart {
                 render_mode: RenderModeState::default(),
                 work,
                 executor: executor.downgrade(),
+                timer: executor.timer(),
                 inbox: Inbox::new(),
                 tasks,
                 main_work,
@@ -362,6 +370,11 @@ impl PluginPart {
         }
     }
 
+    /// [`MainWork::deferred_drops`] of the session's collector.
+    pub(crate) fn deferred_drops(&self) -> u64 {
+        self.main_work.deferred_drops()
+    }
+
     /// Runs the work other threads handed to the main thread, when `main` is the
     /// calling thread's proof.
     pub(crate) fn run_main_work(&self, main: Option<MainThreadMarker>) {
@@ -402,9 +415,7 @@ impl PluginPart {
 ///
 /// End a session that hosted an in-process plugin with `close` on the main
 /// thread; dropped elsewhere, it leaks those plugins and counts them in
-/// `tutti_plugin_types::MainWork::stranded()`; `MainWork::deferred_drops()` and
-/// `contained_panics()`, both in `tutti_plugin_types`, are the other
-/// process-wide readings. It is a field,
+/// `tutti_plugin_types::MainWork::stranded()`. It is a field,
 /// not a `Drop` of the session, so a session moves to another clock field by field.
 #[derive(Debug)]
 pub(crate) struct EarlyWork(SharedWork, Tasks);
@@ -444,6 +455,11 @@ pub(crate) struct SharedWork(Arc<Mutex<MainWork>>);
 impl SharedWork {
     fn new(work: MainWork) -> Self {
         Self(Arc::new(Mutex::new(work)))
+    }
+
+    /// [`MainWork::deferred_drops`].
+    pub(crate) fn deferred_drops(&self) -> u64 {
+        self.0.lock().deferred_drops()
     }
 
     /// [`MainWork::run`].

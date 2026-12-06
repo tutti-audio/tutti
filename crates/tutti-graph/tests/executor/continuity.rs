@@ -32,9 +32,9 @@ use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_graph::testing::{self as common, Harness, Kind, TestNode, input_signal, prepare};
 use tutti_graph::{
     Cx, Edge, EdgeId, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor,
-    Fade, FadeLaw, FeedbackFrom, InEvents, InputPort, Io, MeterId, MeterSpec, Node, NodeKey,
-    OutputPort, PortSource, Prepare, Shape, Status, TapAlign, TapId, TapOptions, TransportPosition,
-    Unforkable,
+    Fade, FadeLaw, FeedbackFrom, InEvents, InputPort, Io, LaneSources, MeterId, MeterSpec, Node,
+    NodeKey, OutputPort, PortSource, Prepare, Shape, Status, TapAlign, TapId, TapOptions,
+    TransportPosition, Unforkable,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, Gain, Latency, SampleRate, Samples, Tail};
@@ -973,13 +973,17 @@ fn a_rate_change(workers: usize) {
         .editor
         .open_tap(
             TapId::of(1),
-            vec![audio(GAIN_NODE)],
+            vec![Some(audio(GAIN_NODE))],
             TapOptions::new(Samples::new(1 << 14)).align(TapAlign::Raw),
         )
-        .expect("the source exists");
+        .expect("the source exists")
+        .into_reader();
     let mut meter = harness
         .editor
-        .open_meter(MeterId::of(1), MeterSpec::raw(vec![audio(GAIN_NODE)]))
+        .open_meter(
+            MeterId::of(1),
+            MeterSpec::Ports(LaneSources::raw(vec![Some(audio(GAIN_NODE))])),
+        )
         .expect("the source exists");
     meter.enable();
     land(&mut harness);

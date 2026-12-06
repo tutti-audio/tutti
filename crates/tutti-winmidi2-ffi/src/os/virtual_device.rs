@@ -55,8 +55,9 @@ pub struct VirtualDevice {
 impl Session {
     /// Publishes the virtual device `spec` describes and connects to it. `on_message`
     /// receives each message another application sends to the endpoint, as
-    /// [`connect`](Self::connect)'s does: on a thread of the service, one at a time, behind a
-    /// panic guard.
+    /// [`connect`](Self::connect)'s does: on a thread of the service, one at a time, and a
+    /// panic out of it aborts the process at the handler's `extern` boundary, so it contains
+    /// its own panics.
     ///
     /// # Errors
     ///
@@ -88,7 +89,7 @@ impl Session {
         let plugin: IMidiEndpointMessageProcessingPlugin = device
             .cast()
             .map_err(super::error::call("QueryInterface"))?;
-        let connection = Connection::open(
+        let connection = Connection::open_receiving(
             &self.session,
             self.clock,
             &endpoint,

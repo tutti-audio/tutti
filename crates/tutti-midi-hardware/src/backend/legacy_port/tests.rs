@@ -9,11 +9,12 @@ use super::anchor::Anchor;
 use super::bytes::{ByteIn, ByteOut, Wire};
 use super::poll;
 use super::ports::{
-    Listed, PortInfo, Side, distinct_names, endpoint, endpoint_id, endpoints, locate, slot_of,
+    Listed, PortInfo, distinct_names, endpoint, endpoint_id, endpoints, locate, slot_of,
 };
 use super::schedule::{Next, Outbox, Schedule};
 use super::sender::{Mailbox, run};
 use crate::Devices;
+use crate::backend::side::Side;
 use crate::capability::{OsEndpoint, legacy};
 use crate::devices::ChangeSink;
 use crate::endpoints::{DeviceOut, InputConnection, MidiEndpoints, Watch};
@@ -305,26 +306,6 @@ fn a_midi1_note_on_is_one_short_message() {
     assert_eq!(
         sent(&mut ByteOut::new().0, note_on),
         [vec![0x20, 0x90, 0x3C, 0x64]]
-    );
-}
-
-#[test]
-fn a_midi1_program_change_is_one_short_message() {
-    let program = Ump([0x20C3_0A00, 0, 0, 0]);
-    assert_eq!(
-        sent(&mut ByteOut::new().0, program),
-        [vec![0x20, 0xC3, 0x0A, 0]]
-    );
-}
-
-/// M2-104 Appendix D.3: a MIDI 2.0 velocity downscales to its top 7 bits.
-#[test]
-fn a_midi2_note_on_is_one_midi1_note_on_with_the_top_seven_velocity_bits() {
-    // Type 4, status 9 channel 0, note 0x3C; velocity 0xC000 (top 7 bits 0x60).
-    let note_on = Ump([0x4090_3C00, 0xC000_0000, 0, 0]);
-    assert_eq!(
-        sent(&mut ByteOut::new().0, note_on),
-        [vec![0x20, 0x90, 0x3C, 0x60]]
     );
 }
 

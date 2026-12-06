@@ -15,15 +15,16 @@ static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 mod loading;
 
 use crate::bounced::bounced;
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin, Spec};
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
+use tutti_fixtures::WavePlanes;
 use tutti_plugin_db::Hosting;
 use tutti_plugin_types::PluginRef;
 use tutti_session::ToMemory;
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, PeerState, Range, Session, Stem,
-    StemKey,
+    Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, Mention, PeerState, PluginDecl,
+    Range, Session, Stem, StemKey, WireStart,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
@@ -63,10 +64,15 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
         .hosting(Hosting::InProcess)
         .restoring(PeerState::of_plugin(plugin, notes_state()));
     let main = tutti_fixtures::main_thread();
-    let node = session
-        .load_plugin_blocking(main, request)
+    let opened = session
+        .open_plugin(main, request)
         .expect("the shared plugin loads in process");
-    session.graph().connect(node, MainOutput).unwrap();
+    session
+        .patch((
+            PluginDecl::new("fx", opened),
+            Mention::new("fx").connect(MainOutput),
+        ))
+        .expect("the plugin declares");
     let on = tutti_midi_runtime::TimedMidiEvent::new(
         Beat::new(1.0),
         Message::midi2(
@@ -77,7 +83,7 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
     .unwrap();
     session
         .midi()
-        .play_clip(node, Beat::new(0.0), vec![on])
+        .play_clip(&"fx", Beat::new(0.0), vec![on])
         .expect("the plugin takes a clip");
     let _ = session.update();
     // 90 BPM: beat 1 is 2/3 s in, inside the 1.5 s bounced.
@@ -98,14 +104,14 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
         .clock(ExportClock::timeline(timeline))
         .latency(BounceLatency::Keep)
         .tail(BounceTail::None)
-        .stem_with(Stem::new(node.erase()));
+        .stem_with(Stem::new(
+            session.plugin_key(&"fx").expect("declared").erase(),
+        ));
     let planes = match bounced(&mut session, bounce) {
         Ok(out) => {
             let (_, mut done, keys) = out.into_parts();
             match keys.as_slice() {
-                [StemKey::Buffers(key)] => {
-                    done.take_buffers(key).expect("its own key").into_planes()
-                }
+                [StemKey::Buffers(key)] => done.take_buffers(key).expect("its own key").to_planes(),
                 other => panic!("expected one stem held in memory, got {other:?}"),
             }
         }

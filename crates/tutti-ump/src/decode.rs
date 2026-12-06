@@ -610,12 +610,7 @@ pub(crate) fn function_block_info(w0: u32, w1: u32) -> FunctionBlockInfo {
         active: flag(w0, 15),
         id: Field::from_raw(byte(w0, 1) & 0x7f),
         direction: BlockDirection::from_raw((w0 & 0x3) as u8),
-        ui_hint: match (w0 >> 4) & 0x3 {
-            0 => UiHint::Unknown,
-            1 => UiHint::Receiver,
-            2 => UiHint::Sender,
-            _ => UiHint::Both,
-        },
+        ui_hint: UiHint::masked(w0 >> 4),
         midi1: Midi1Port::from_raw(((w0 >> 2) & 0x3) as u8),
         first_group: Field::from_raw(byte(w1, 3)),
         groups_spanned: Field::from_raw(byte(w1, 2)),

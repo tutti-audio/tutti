@@ -3,7 +3,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_midi_device::{EndpointId, PortDirection};
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-use tutti_units::{Frame, SampleRate};
+use tutti_units::{Frame, Moment, SampleRate};
 
 /// What `wait` resolved to on its first poll: a fake backend has nothing to start.
 fn ready<T, E: std::fmt::Debug>(wait: impl Future<Output = Result<T, E>>) -> T {
@@ -18,6 +18,51 @@ fn render(s: &mut Session, blocks: usize) {
     for _ in 0..blocks {
         s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
     }
+}
+
+/// A session over a fake backend with one device, "Synth" (endpoint 10), whose
+/// output is open; the backend's handle and the output's handle come with it.
+fn synth_output_open() -> (
+    Session,
+    tutti_midi_hardware::test_support::FakeCounters,
+    impl Sized,
+) {
+    let (backend, fake) =
+        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
+    let mut s = Session::builder()
+        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
+        .build()
+        .expect("builds");
+    let _ = s.update();
+    let synth = s.midi().devices().remove(0);
+    let opened = ready(s.open_midi_output(synth).expect("begins"));
+    let out = s.apply(opened).expect("opens");
+    let _ = s.update();
+    (s, fake, out)
+}
+
+/// A session at 48 kHz whose synth output was opened while its device was
+/// unplugged, and the device's fake.
+fn away_output() -> (
+    Session,
+    tutti_midi_hardware::test_support::FakeCounters,
+    impl Sized,
+) {
+    let (backend, fake) =
+        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
+    let mut s = Session::builder()
+        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
+        .sample_rate(SampleRate::of(48_000.0))
+        .build()
+        .expect("builds");
+    let _ = s.update();
+    let synth = s.midi().devices().remove(0);
+    fake.unplug(EndpointId::from_raw(10));
+    let _ = s.update();
+    let opened = ready(s.open_midi_output(synth).expect("begins"));
+    let out = s.apply(opened).expect("opens with no device");
+    let _ = s.update();
+    (s, fake, out)
 }
 
 impl Ports {
@@ -52,17 +97,7 @@ impl Ports {
 /// zero, so the stamps the device is sent stay monotonic.
 #[test]
 fn the_stamp_stream_is_carried_across_a_closed_output() {
-    let (backend, fake) =
-        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
-    let mut s = Session::builder()
-        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
-        .build()
-        .expect("builds");
-    let _ = s.update();
-    let synth = s.midi().devices().remove(0);
-    let opened = ready(s.open_midi_output(synth).expect("begins"));
-    let _out = s.apply(opened).expect("opens");
-    let _ = s.update();
+    let (mut s, fake, _out) = synth_output_open();
     // The device receives JR Timestamps, so the output stamps and its stream moves.
     s.midi
         .state
@@ -74,9 +109,8 @@ fn the_stamp_stream_is_carried_across_a_closed_output() {
             rx_jr: true,
             tx_jr: false,
         });
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -104,25 +138,19 @@ fn the_stamp_stream_is_carried_across_a_closed_output() {
     );
 }
 
+/// The same note on two frames counted at `rate`.
+fn notes_at(frames: [u64; 2], rate: SampleRate) -> [(Moment, tutti_ump::Ump); 2] {
+    let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
+    frames.map(|frame| (Moment::new(Frame::new(frame), rate), note))
+}
+
 /// **An output opened with its device absent stamps from zero when the device
 /// appears**: its first stamp is 0 ticks (M2-104-UM §7.2.3.1: the first message of
 /// a stream has no earlier message to be spaced from), the next the 625 ticks of
 /// 20 ms, as an output that was opened with its device.
 #[test]
 fn a_never_opened_output_stamps_from_zero() {
-    let (backend, fake) =
-        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
-    let mut s = Session::builder()
-        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
-        .build()
-        .expect("builds");
-    let _ = s.update();
-    let synth = s.midi().devices().remove(0);
-    fake.unplug(EndpointId::from_raw(10));
-    let _ = s.update();
-    let opened = ready(s.open_midi_output(synth).expect("begins"));
-    let _out = s.apply(opened).expect("opens with no device");
-    let _ = s.update();
+    let (mut s, fake, _out) = away_output();
     fake.plug(persistent_endpoint(10, "Synth"), PortDirection::Output);
     let _ = s.update();
     assert_eq!(s.midi.state.ports.stream_origin(), Frame::ZERO);
@@ -132,9 +160,8 @@ fn a_never_opened_output_stamps_from_zero() {
         rx_jr: true,
         tx_jr: false,
     });
-    let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
     let _ = fake.take_sent(EndpointId::from_raw(10));
-    out.send_frames(&[(Frame::new(0), note), (Frame::new(960), note)], None);
+    out.send_frames(&notes_at([0, 960], SampleRate::SR_48K), None);
     let stamps: Vec<u32> = fake
         .take_sent(EndpointId::from_raw(10))
         .iter()
@@ -151,21 +178,8 @@ fn a_never_opened_output_stamps_from_zero() {
 /// the same gap would be 651 ticks.
 #[test]
 fn a_never_opened_output_re_rated_before_its_open_stamps_at_the_new_rate() {
-    let (backend, fake) =
-        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
-    let mut s = Session::builder()
-        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
-        .sample_rate(SampleRate::of(48_000.0))
-        .build()
-        .expect("builds");
-    let _ = s.update();
-    let synth = s.midi().devices().remove(0);
-    fake.unplug(EndpointId::from_raw(10));
-    let _ = s.update();
-    let opened = ready(s.open_midi_output(synth).expect("begins"));
-    let _out = s.apply(opened).expect("opens with no device");
-    let _ = s.update();
-    s.graph().set_sample_rate(SampleRate::of(31_250.0)).unwrap();
+    let (mut s, fake, _out) = away_output();
+    s.set_sample_rate(SampleRate::of(31_250.0)).unwrap();
     let _ = s.update();
     render(&mut s, 8);
     let _ = s.update();
@@ -180,9 +194,8 @@ fn a_never_opened_output_re_rated_before_its_open_stamps_at_the_new_rate() {
         rx_jr: true,
         tx_jr: false,
     });
-    let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
     let _ = fake.take_sent(EndpointId::from_raw(10));
-    out.send_frames(&[(Frame::new(0), note), (Frame::new(1_000), note)], None);
+    out.send_frames(&notes_at([0, 1_000], SampleRate::of(31_250.0)), None);
     let stamps: Vec<u32> = fake
         .take_sent(EndpointId::from_raw(10))
         .iter()
@@ -209,9 +222,8 @@ fn device_losses_count_from_zero_after_a_replug() {
     let opened = ready(s.open_midi_output(synth).expect("begins"));
     let _out = s.apply(opened).expect("opens");
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -254,26 +266,15 @@ fn device_losses_count_from_zero_after_a_replug() {
 #[test]
 fn an_output_stamps_iff_its_configuration_receives_jr_timestamps() {
     let sent = |rx_jr: bool| {
-        let (backend, fake) =
-            FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
-        let mut s = Session::builder()
-            .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
-            .build()
-            .expect("builds");
-        let _ = s.update();
-        let synth = s.midi().devices().remove(0);
-        let opened = ready(s.open_midi_output(synth).expect("begins"));
-        let _out = s.apply(opened).expect("opens");
-        let _ = s.update();
+        let (mut s, fake, _out) = synth_output_open();
         let out = s.midi.state.ports.open_output();
         out.destination_mut().set_config(tutti_ump::StreamConfig {
             protocol: tutti_ump::Protocol::Midi2,
             rx_jr,
             tx_jr: false,
         });
-        let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
         let _ = fake.take_sent(EndpointId::from_raw(10));
-        out.send_frames(&[(Frame::new(0), note), (Frame::new(960), note)], None);
+        out.send_frames(&notes_at([0, 960], SampleRate::SR_48K), None);
         let sent = fake.take_sent(EndpointId::from_raw(10));
         // The JR Timestamp messages: utility status 0x2, a 20-bit time.
         let stamps: Vec<u32> = sent
@@ -281,6 +282,7 @@ fn an_output_stamps_iff_its_configuration_receives_jr_timestamps() {
             .map(|ump| ump.0[0])
             .filter(|word| word >> 20 == 0x002)
             .collect();
+        let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
         let notes = sent.iter().filter(|ump| **ump == note).count();
         (stamps, notes)
     };
@@ -317,11 +319,28 @@ fn a_host_removed_input_node_does_not_keep_its_retiring_entry() {
     let opened = ready(s.open_midi_input(keys).expect("begins"));
     let port = s.apply(opened).expect("opens");
     let _ = s.update();
-    s.graph().remove(port.node()).expect("the node is there");
+    s.graph.remove(port.claim.node).expect("the node is there");
     drop(port);
     let _ = s.update();
     let _ = s.update();
     assert!(s.midi.state.ports.retiring.is_empty());
+}
+
+/// **An output node the host removed itself is not kept waiting**: the node
+/// never runs its release block, so the retiring output ends at once and its
+/// device closes.
+#[test]
+fn a_host_removed_output_node_ends_its_retiring_entry() {
+    let (mut s, fake, _ids, mut handles) = two_outputs();
+    let out = handles.remove(0);
+    let node = out.node();
+    drop(out);
+    let _ = s.update();
+    assert_eq!(fake.connected_outputs().len(), 2, "it is retiring");
+    s.graph.remove(node).expect("the node is there");
+    let _ = s.update();
+    let _ = s.update();
+    assert_eq!(fake.connected_outputs().len(), 1, "the device closed");
 }
 
 /// A session with output ports on `Synth` (device 10) and `Pad` (device 11), their

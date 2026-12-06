@@ -2,11 +2,11 @@
 //! target with no UDP sockets (the web). None is ever opened, so each step over
 //! them does nothing. `midi_network` is this module's twin where they are built.
 
+use crate::SessionEvent;
 use tutti_buffers::Float;
 use tutti_graph::NodeKey;
 use tutti_midi_runtime::MidiInputPorts;
 
-use crate::SessionEvent;
 use crate::graph::Graph;
 
 /// What a network reports where there is none: nothing, so no value of it exists.
@@ -22,6 +22,23 @@ use crate::graph::Graph;
 )]
 #[derive(Debug)]
 pub enum NetworkEvent {}
+
+/// The identity of a network's peer, where none opens: no value of it exists.
+#[cfg_attr(
+    not(feature = "midi-network"),
+    expect(
+        dead_code,
+        unreachable_pub,
+        reason = "named by `SessionEnd::Peer`, a feature `midi-network` variant"
+    )
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EndpointIdentity {}
+
+tutti_rt::id! {
+    /// The identity of a network, where none opens: no value of it exists.
+    pub struct NetworkId;
+}
 
 /// A peer that joined a network's output: none does.
 pub(crate) enum Joined {}
@@ -43,14 +60,33 @@ impl Joined {
 pub(crate) struct Networks;
 
 impl Networks {
+    /// No network has a peer.
+    #[cfg_attr(
+        not(feature = "midi-network"),
+        expect(
+            dead_code,
+            reason = "named by `SessionEnd::Peer`, a feature `midi-network` variant"
+        )
+    )]
+    pub(crate) fn peer_node(&self, _: NetworkId, _: &EndpointIdentity) -> Option<NodeKey> {
+        None
+    }
+
+    /// No network has a peer.
+    #[cfg_attr(
+        not(feature = "midi-network"),
+        expect(
+            dead_code,
+            reason = "named by `SessionEnd::Peer`, a feature `midi-network` variant"
+        )
+    )]
+    pub(crate) fn held_peer_node(&self, _: NetworkId, _: &EndpointIdentity) -> Option<NodeKey> {
+        None
+    }
+
     /// No network has an input node.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
         Vec::new()
-    }
-
-    /// No node is a network peer's input node.
-    pub(crate) fn is_input_node(&self, _node: NodeKey) -> bool {
-        false
     }
 
     /// No peer joins.
@@ -67,9 +103,9 @@ impl Networks {
     pub(crate) fn poll<F: Float>(
         &mut self,
         _: &mut Graph<F>,
-        _: &tutti_rt::Publisher<tutti_midi_protocol::MpeMode>,
+        _: &tutti_graph::HostValues,
         _: MidiInputPorts,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }

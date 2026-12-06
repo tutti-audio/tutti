@@ -25,11 +25,11 @@
 //!
 //! Both are wrapped by `Voice` and played by one of two graph nodes:
 //!
-//! - `VoicePool`: every voice on a track in one node, controlled from the control
-//!   thread through a `VoicePoolHandle` (add, remove, re-place, respeed, stretch).
-//!   Adding or removing a voice is a queued command, not a graph edit.
+//! - `VoicePool`: every voice on a track in one node, made from a `VoicePoolConfig`
+//!   whose voices are the rows of a published table (`VoiceTable`). Adding, removing or
+//!   moving a voice is a write of the table, not a graph edit.
 //! - `VoiceNode`: a single voice as its own node, for previews and single clips,
-//!   controlled through a `VoiceNodeHandle`.
+//!   controlled through a `VoiceNodeControls`.
 //!
 //! A voice placed on the transport (a start beat and an optional duration)
 //! derives its read position from the playhead in its block's `Env`, so it enters,
@@ -50,7 +50,7 @@
 //! (21 ms at 48 kHz) and then sound on the timeline; a clip placed ahead of the playhead,
 //! or at a position the transport has stood at, primes before it plays and is on time. A
 //! loop wrap does not go silent for a memory voice under the loop: a second vocoder, which a
-//! pool's handle sends it, primes for it ahead (unless the loop was set less than 1 024
+//! pool's controls send it, primes for it ahead (unless the loop was set less than 1 024
 //! frames before its first wrap). A voice without one, a disk voice included, reseats at the
 //! wrap. Nothing ties the stretch to the tempo.
 //! All three are `tutti-units` types.
@@ -66,7 +66,8 @@
 //! use tutti_units::{SampleRate, Samples};
 //! use tutti_graph::{Prepare, Renderer};
 //! use tutti_buffers::Interleaved;
-//! use tutti_sampler::{MemorySource, Wave};
+//! use tutti_buffers::ChannelLayout;
+//! use tutti_sampler::{MemorySource, MemorySourceConfig, Wave};
 //!
 //! // 100 stereo frames; `append` takes one frame, not one sample.
 //! let mut wave = Wave::new(2, SampleRate::SR_44K1);
@@ -75,7 +76,9 @@
 //! }
 //!
 //! // Free-running (not placed on the transport), so it plays once started.
-//! let source = MemorySource::new(Arc::new(wave)).expect("a stereo wave places");
+//! let config = MemorySourceConfig::new(Arc::new(wave), ChannelLayout::STEREO)
+//!     .expect("a stereo wave places");
+//! let source = MemorySource::from(config);
 //! source.play();
 //!
 //! // No audio input: the voice is the source. Stereo out.
@@ -95,8 +98,8 @@
 //! ## Sample format
 //!
 //! Every voice type is generic over the graph's float format, `f32` by default
-//! (`MemorySource<F>`, `DiskVoice<F>`, `Voice<F>`, `VoicePool<F>`, `VoiceNode<F>`,
-//! `Clip<F>`), and plays in a graph of that format; a disk voice's stream is
+//! (`MemorySource<F>`, `DiskVoice<F>`, `Voice<F>`, `VoicePool<F>`, `VoiceNode<F>`),
+//! and plays in a graph of that format; a disk voice's stream is
 //! opened by a [`DiskStreamer`] of the same format. Playback controls (speed,
 //! stretch factor, gain) are `f64` units whatever the format; a stretched
 //! voice's vocoder runs in the graph's format too.
@@ -106,7 +109,7 @@
 //! `tutti_buffers::MAX_CHANNELS` is the widest frame a voice reads or emits, the
 //! same cap as a bus and the graph's main output: a voice wider than the main output could
 //! render would be truncated downstream, so the sampler refuses it here instead
-//! (`VoicePool::with_channels` returns `PlaceError::WidthTooWide`).
+//! (`VoicePoolConfig::new` returns `PlaceError::WidthTooWide`).
 //!
 //! ## Features
 //!
@@ -116,8 +119,8 @@
 //!   app turns on there. With none on, `probe` and `SampleFacts` are absent: no
 //!   header can be read.
 //! - `testing`: `DiskStreamer::manual` and `step`, which run the
-//!   streamer's cycle by hand instead of as a future on an executor, and the `testing` module (a
-//!   mock transport and block driver). For tests; a host has no use for it.
+//!   streamer's cycle by hand instead of as a future on an executor, and the `testing` module (the
+//!   builders for a test's nodes and a mock transport). For tests; a host has no use for it.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 //!
@@ -132,11 +135,10 @@
 //!   [`StreamReader`] (the voice's).
 //! - [`Voice`], [`VoiceSource`], [`Playback`]: a voice of either tier and its
 //!   control state.
-//! - [`VoicePool`] with [`VoicePoolHandle`], and [`VoiceNode`] with
-//!   [`VoiceNodeHandle`]: the graph nodes that play voices, and their
-//!   control-thread handles (add, steer and remove voices; a node's handle
-//!   owns the disk stream that feeds it).
-//! - [`Clip`]: one sample placed on the timeline, resident or streamed.
+//! - [`VoicePool`] with [`VoicePoolControls`], and [`VoiceNode`] with
+//!   [`VoiceNodeControls`]: the graph nodes that play voices, and their
+//!   control-thread handles (a pool's controls are the table's published entry; a
+//!   node's controls own the disk stream that feeds it).
 //! - [`Loop`]: the one checked loop every tier takes.
 //! - `probe`: the header probe that informs a caller's tier choice (the
 //!   sampler never decides the tier on its own).
@@ -152,8 +154,6 @@
     )
 )]
 
-mod clip;
-pub use clip::Clip;
 mod error;
 pub use error::{PlaceError, StreamerStartError};
 
@@ -185,7 +185,7 @@ pub(crate) fn nonempty(layout: tutti_buffers::ChannelLayout) -> tutti_buffers::C
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-// The resident buffer every voice constructor takes (`MemorySource::new`,
+// The resident buffer every voice constructor takes (`MemorySourceConfig::new`,
 // `Voice`'s memory tier) is a `tutti-buffers` type. Re-exported so a consumer building
 // a voice needs no direct `tutti-buffers` dependency.
 pub use tutti_buffers::Wave;
@@ -213,10 +213,12 @@ impl<F: tutti_rt::RingFloat + tutti_dsp::FftFloat> SamplerFloat for F {}
 // crate constructs it.
 //
 pub use voice::{
-    DirectionKind, DiskVoice, DiskVoiceControls, GainError, Loop, LoopError, LoopingKind,
-    MemorySource, MemorySourceConfig, PlayDirection, PlayError, Playback, PoolDrops, SendError,
-    SlotId, SpeedKind, StreamingAddError, Voice, VoiceNode, VoiceNodeError, VoiceNodeHandle,
-    VoicePool, VoicePoolHandle, VoiceSource, VoiceWindow, WindowKind, memory_voice, voice_width,
+    DirectionKind, DiskVoice, DiskVoiceControls, Free, FreeRunning, GainError, Loop, LoopError,
+    LoopingKind, MemorySource, MemorySourceConfig, Placed, PlayDirection, Playback, PoolDrops, Row,
+    SlotId, SpeedKind, StreamHold, Streamed, TableError, Voice, VoiceCount, VoiceCountOutOfRange,
+    VoiceDrive, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceNodeError, VoicePool,
+    VoicePoolConfig, VoicePoolControls, VoiceSource, VoiceTable, VoiceTableKind, VoiceWindow,
+    WindowKind, memory_voice, voice_width,
 };
 // The async disk-streaming engine (streamer future + the `DiskStreamer` handle).
 pub(crate) mod streamer;

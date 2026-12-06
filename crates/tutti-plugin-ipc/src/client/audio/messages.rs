@@ -3,18 +3,18 @@
 
 use super::ask::{Ask, Reply};
 use crate::transport::control::{Announced, Announces, Detached};
-use crate::{Answered, ControlReply, ControlRequest, Unanswered};
+use crate::{Alone, Answered, ControlReply, ControlRequest, Refusals, ReturnsState, Unanswered};
 use dpi::Size;
 use std::time::Duration;
 use tutti_plugin_types::{
     BlockStatus, PluginFailure, ResyncKind, ServerError, ServerLosses, StateError,
 };
 use tutti_plugin_types::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
-    NoteExpressionTextChanges, ParamEdit, ParameterChanges, PluginTail, Samples, ScaleChanges,
+    Changes, ChordValue, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParamEdit, ParameterChanges, PluginTail, Samples, ScaleValue,
     TransportChanges, TransportInfo,
 };
-use tutti_plugin_types::{RateRefusalCause, Told};
+use tutti_plugin_types::{MidiAssignment, MidiMapApplied, RateRefusalCause, Told};
 use tutti_units::SampleRate;
 
 /// Audio-thread bulk payload for one `Process` command. Heap-boxed and
@@ -30,10 +30,10 @@ pub(super) struct ProcessPayload {
     pub param_changes: ParameterChanges,
     pub note_expression: NoteExpressionChanges,
     /// VST3 sequencer-context inputs. Empty until a host produces them.
-    pub chords: ChordChanges,
-    pub scales: ScaleChanges,
-    pub expr_texts: NoteExpressionTextChanges,
-    pub expr_ints: NoteExpressionIntChanges,
+    pub chords: Changes<ChordValue>,
+    pub scales: Changes<ScaleValue>,
+    pub expr_texts: Changes<NoteExpressionTextValue>,
+    pub expr_ints: Changes<NoteExpressionIntValue>,
     pub transport: TransportInfo,
     /// The transport changes inside the block (never at frame 0).
     pub transport_changes: TransportChanges,
@@ -47,10 +47,10 @@ impl ProcessPayload {
             midi_events: MidiEventVec::new(),
             param_changes: ParameterChanges::new(),
             note_expression: NoteExpressionChanges::new(),
-            chords: ChordChanges::new(),
-            scales: ScaleChanges::new(),
-            expr_texts: NoteExpressionTextChanges::new(),
-            expr_ints: NoteExpressionIntChanges::new(),
+            chords: Changes::new(),
+            scales: Changes::new(),
+            expr_texts: Changes::new(),
+            expr_ints: Changes::new(),
             transport: TransportInfo::new(sample_rate),
             transport_changes: TransportChanges::new(),
         }
@@ -102,13 +102,75 @@ pub(super) enum Setting {
 /// message table, and what an answered one waits on.
 ///
 /// A tell is the request alone, built without an allocation, so the audio thread
-/// can queue one. An answered request carries its [`Call`], boxed so the slot
-/// stays the request's size: the lane sends it, waits for the one reply and
-/// hands it to the call. There is no shared response queue: a reply cannot be
-/// misrouted between requests.
-pub(super) struct ControlCommand {
-    request: ControlRequest,
-    call: Option<Box<Call>>,
+/// can queue one. An answered request is boxed so the slot stays the request's
+/// size: the lane sends it, waits for the one reply and hands it to the call.
+/// There is no shared response queue: a reply cannot be misrouted between
+/// requests.
+pub(super) enum ControlCommand {
+    /// A request nothing answers.
+    Tell(ControlRequest),
+    /// An answered request.
+    Ask(Box<Asked>),
+}
+
+/// An answered request: how it travels, and what the lane does for it besides
+/// sending it.
+pub(super) struct Asked {
+    pub(super) carriage: Carriage,
+    pub(super) call: Call,
+    /// An answered request the lane runs straight after this one, before it
+    /// takes another command: the two are one fact on the queue, with nothing
+    /// another producer pushed handled between them.
+    pub(super) then: Option<Box<Asked>>,
+}
+
+impl Asked {
+    /// A request that is one frame each way, answered into `call`.
+    pub(super) fn alone(msg: impl Alone, call: Call) -> Self {
+        Self {
+            carriage: Carriage::Alone(msg.into()),
+            call,
+            then: None,
+        }
+    }
+
+    /// A request whose reply a state's object follows, answered into `call`.
+    pub(super) fn returning_state(msg: impl ReturnsState, call: Call) -> Self {
+        Self {
+            carriage: Carriage::ReturningState(msg.into()),
+            call,
+            then: None,
+        }
+    }
+
+    /// This request, then `next`, run in a row by the lane.
+    pub(super) fn then(self, next: Self) -> Self {
+        Self {
+            then: Some(Box::new(next)),
+            ..self
+        }
+    }
+
+    /// Answers the request and the ones chained after it [`Lost::Busy`].
+    fn refuse(self) {
+        (self.call.done)(Err(Lost::Busy));
+        if let Some(next) = self.then {
+            next.refuse();
+        }
+    }
+}
+
+/// A request with what travels with it or comes with its reply, bound when the
+/// command is built: only [`ControlCommand`]'s constructors make one, each from
+/// the marker its row's kind carries, so a request has no way to go with an
+/// object its row does not take.
+pub(super) enum Carriage {
+    /// One frame out and one back ([`Alone`]).
+    Alone(ControlRequest),
+    /// The request, then the object it announces.
+    Announcing(ControlRequest, Detached),
+    /// One frame out; a state's object follows the reply ([`ReturnsState`]).
+    ReturningState(ControlRequest),
 }
 
 /// What the lane does for an answered request besides sending it.
@@ -118,17 +180,16 @@ pub(super) struct Call {
     /// wait) before it sends, so the answer holds the writes made before.
     pub(super) flush: Option<Ask<bool>>,
     /// The request's wait.
-    pub(super) deadline: Deadline,
-    /// What travels with the request or comes with its reply.
-    pub(super) object: Object,
+    pub(super) allowance: Allowance,
     /// Given what the lane heard, on the lane's thread. Dropped unanswered when
     /// the lane ends, which cancels what waits on it.
     pub(super) done: Box<dyn FnOnce(Outcome) + Send>,
 }
 
-/// How long the server has to answer a request, and how long a caller waits.
+/// Which of the [`Timeouts`](tutti_plugin_types::Timeouts) rows a request's wait runs
+/// under: the window the server has to answer, and how long a caller waits.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Deadline {
+pub(super) enum Allowance {
     /// A question the plugin answers from memory ([`Timeouts::param`]).
     ///
     /// [`Timeouts::param`]: tutti_plugin_types::Timeouts::param
@@ -148,7 +209,7 @@ pub(super) enum Deadline {
     Rate,
 }
 
-impl Deadline {
+impl Allowance {
     /// The window the server has to answer, and the ceiling it may be renewed
     /// to.
     pub(super) fn window(self, timeouts: &tutti_plugin_types::Timeouts) -> (Duration, Duration) {
@@ -172,30 +233,8 @@ impl Deadline {
     }
 }
 
-/// An object that goes with a request, or comes with its reply.
-pub(super) enum Object {
-    /// None: the request is one frame.
-    None,
-    /// What the request announces, sent after it.
-    Detached(Detached),
-    /// A state's blob the server sends after its reply, read on the lane.
-    State,
-}
-
-impl Object {
-    /// The request of `announced` and the object it announces, queued together:
-    /// the pair is the one the announcement made.
-    pub(super) fn announced<M: Announces>(announced: Announced<M>) -> (M, Self)
-    where
-        M::Object: Into<Detached>,
-    {
-        let (msg, object) = announced.detach();
-        (msg, Self::Detached(object))
-    }
-}
-
 /// What the lane heard of an answered request: the reply, and the object that
-/// followed it when it was an [`Object::State`].
+/// followed it when its row [`ReturnsState`].
 pub(super) struct Received {
     pub(super) reply: ControlReply,
     pub(super) object: Vec<u8>,
@@ -217,7 +256,8 @@ pub(crate) enum Lost {
     Server(ServerError),
     /// The server answered with another kind of reply than the request's.
     Wrong,
-    /// The object that followed the reply was refused.
+    /// The state was refused: the object that followed the reply, or the
+    /// plugin's own failure to save it.
     Object(StateError),
 }
 
@@ -227,6 +267,7 @@ impl Lost {
     pub(super) fn of(reply: ControlReply) -> Self {
         match reply {
             ControlReply::Error { error } => Self::Server(error),
+            ControlReply::StateRefused { error } => Self::Object(error),
             _ => Self::Wrong,
         }
     }
@@ -238,36 +279,50 @@ pub(super) type Outcome = Result<Received, Lost>;
 impl ControlCommand {
     /// A request nothing answers.
     pub(super) fn tell(msg: impl Unanswered) -> Self {
-        Self {
-            request: msg.into(),
-            call: None,
-        }
+        Self::Tell(msg.into())
     }
 
-    /// A request answered into `done`.
-    pub(super) fn ask(msg: impl Answered, call: Call) -> Self {
-        Self {
-            request: msg.into(),
-            call: Some(Box::new(call)),
-        }
+    /// A request that is one frame each way, answered into `call`.
+    pub(super) fn ask(msg: impl Alone, call: Call) -> Self {
+        Self::Ask(Box::new(Asked::alone(msg, call)))
     }
 
-    /// The request, and what the lane does for it.
-    pub(super) fn into_parts(self) -> (ControlRequest, Option<Box<Call>>) {
-        (self.request, self.call)
+    /// A request that announces an object, sent with it, answered into `call`.
+    pub(super) fn ask_announcing<M: Announces + Answered>(
+        announced: Announced<M>,
+        call: Call,
+    ) -> Self
+    where
+        M::Object: Into<Detached>,
+    {
+        let (msg, object) = announced.detach();
+        Self::asked(Carriage::Announcing(msg.into(), object), call)
+    }
+
+    /// A request whose reply a state's object follows, answered into `call`.
+    pub(super) fn ask_state(msg: impl ReturnsState, call: Call) -> Self {
+        Self::Ask(Box::new(Asked::returning_state(msg, call)))
+    }
+
+    fn asked(carriage: Carriage, call: Call) -> Self {
+        Self::Ask(Box::new(Asked {
+            carriage,
+            call,
+            then: None,
+        }))
     }
 
     /// Whether the command has no reply: its caller learns nothing of its fate
     /// but from the counts.
     pub(super) fn is_fire_and_forget(&self) -> bool {
-        self.call.is_none()
+        matches!(self, Self::Tell(_))
     }
 
     /// Answers a request the queue refused with [`Lost::Busy`], so an awaiting
     /// caller is told it was not sent and not that the plugin died.
     pub(super) fn refuse(self) {
-        if let Some(call) = self.call {
-            (call.done)(Err(Lost::Busy));
+        if let Self::Ask(asked) = self {
+            asked.refuse();
         }
     }
 }
@@ -301,6 +356,10 @@ pub(super) enum AudioResponse {
         midi_out: MidiEventVec,
         /// What the plugin said of itself at the end of the block.
         status: BlockStatus,
+        /// What the plugin's host refused while it ran the block.
+        refusals: Refusals,
+        /// The plugin's own log lines from the block.
+        lines: tutti_plugin_types::LineVec,
     },
     /// A block failed. `seq` is `Some` when the failure is attributable to one
     /// request (the server replied `Error` to it) and `None` for a
@@ -341,9 +400,14 @@ pub enum IpcEvent {
     /// (preset load, param-title change, IO change, full reload). Carries no
     /// payload — the host re-reads from the plugin in response.
     Resync(ResyncKind),
-    /// The plugin re-declared its controller table: the host asks for the wiring
-    /// again. Carries no payload.
-    MidiMapChanged,
+    /// The plugin re-declared its controller table: the table it declares now
+    /// and who applies it, as the server read them at the notice.
+    MidiMapChanged {
+        /// The declared entries.
+        assignments: Vec<MidiAssignment>,
+        /// Who applies them.
+        applied: MidiMapApplied,
+    },
     /// The plugin asked to be processed again (CLAP's `request_process`, after
     /// it slept). Carries no payload: the host wakes the node it parked.
     ProcessRequested,
@@ -443,8 +507,11 @@ impl<T> Latest<T> {
 ///
 /// **Delivery order** ([`drain`](Self::drain)), per command:
 ///
+/// 0. `MidiMapChanged`, ahead of every resync: the pump's re-read of the
+///    wiring after a `Reloaded` or `Io` resync finds the pushed table
+///    already stored and its request raised.
 /// 1. `Resync(Reloaded)`, then `Resync(Io)`, then `StateNotRestored`:
-///    structural changes first. A
+///    structural changes next. A
 ///    plugin that rebuilds itself or its buses and then reports parameters
 ///    reports them against the new table, so the host must rebuild before
 ///    it applies them.
@@ -487,7 +554,10 @@ pub(super) struct Unsolicited {
     io_layout: Option<tutti_plugin_types::Layout>,
     param_titles: bool,
     param_values: bool,
-    midi_map: bool,
+    /// The controller table the last `PluginMidiMapChanged` carried, until
+    /// drained: a level, so a later one replaces an earlier one. Drained
+    /// before the structural resyncs.
+    midi_map: Option<(Vec<MidiAssignment>, MidiMapApplied)>,
     process_requested: bool,
     /// Transport requests, oldest first. Every one counts, so none is merged:
     /// past [`UNSOLICITED_TRANSPORT`] the oldest is dropped.
@@ -514,7 +584,7 @@ impl Unsolicited {
             io_layout: None,
             param_titles: false,
             param_values: false,
-            midi_map: false,
+            midi_map: None,
             process_requested: false,
             transport: std::collections::VecDeque::with_capacity(UNSOLICITED_TRANSPORT),
             dropped: 0,
@@ -629,9 +699,14 @@ impl Unsolicited {
         self.server_losses = Some(losses);
     }
 
-    /// The plugin re-declared its controller table; a second adds nothing.
-    pub(super) fn midi_map_changed(&mut self) {
-        self.midi_map = true;
+    /// The plugin re-declared its controller table: the latest table replaces
+    /// one not yet drained.
+    pub(super) fn midi_map_changed(
+        &mut self,
+        assignments: Vec<MidiAssignment>,
+        applied: MidiMapApplied,
+    ) {
+        self.midi_map = Some((assignments, applied));
     }
 
     /// A resync request; a second of the same kind adds nothing.
@@ -645,8 +720,8 @@ impl Unsolicited {
     }
 
     /// The held events, leaving the buffer empty, in the order the type
-    /// documents: structural resyncs, parameters, latency, tail, refresh
-    /// resyncs.
+    /// documents: the controller table, structural resyncs, parameters,
+    /// latency, tail, refresh resyncs.
     pub(super) fn drain(&mut self) -> impl Iterator<Item = IpcEvent> + '_ {
         let raised = |flag: &mut bool, kind| std::mem::take(flag).then_some(IpcEvent::Resync(kind));
         let layout = self.io_layout.take().map(IpcEvent::IoLayout);
@@ -677,7 +752,13 @@ impl Unsolicited {
             .map(IpcEvent::Told);
         let process =
             std::mem::take(&mut self.process_requested).then_some(IpcEvent::ProcessRequested);
-        let midi_map = std::mem::take(&mut self.midi_map).then_some(IpcEvent::MidiMapChanged);
+        let midi_map =
+            self.midi_map
+                .take()
+                .map(|(assignments, applied)| IpcEvent::MidiMapChanged {
+                    assignments,
+                    applied,
+                });
         let unrestored = self
             .state_not_restored
             .take()
@@ -689,6 +770,7 @@ impl Unsolicited {
         let losses = self.server_losses.take().map(IpcEvent::ServerLosses);
         layout
             .into_iter()
+            .chain(midi_map)
             .chain(structural.into_iter().flatten())
             .chain(unrestored)
             .chain(stuck)
@@ -700,7 +782,6 @@ impl Unsolicited {
             .chain(rate)
             .chain(modes)
             .chain(refresh.into_iter().flatten())
-            .chain(midi_map)
             .chain(process)
     }
 
@@ -727,6 +808,56 @@ mod tests {
         let heard: Vec<_> = inbox.drain().collect();
         assert!(
             matches!(heard.as_slice(), [IpcEvent::StateNotRestored { reason }] if reason == "second"),
+            "{heard:?}"
+        );
+    }
+
+    /// **A controller table is a level**: a second push before the drain
+    /// replaces the first, and the drain delivers the later table only.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    fn a_later_controller_table_replaces_one_not_yet_drained() {
+        let entry = MidiAssignment {
+            channel: None,
+            source: tutti_plugin_types::MidiSource::PitchBend,
+            param: ParamId::new(1),
+        };
+        let mut inbox = Unsolicited::new();
+        inbox.midi_map_changed(vec![entry], MidiMapApplied::Host);
+        inbox.midi_map_changed(Vec::new(), MidiMapApplied::Plugin);
+        let heard: Vec<_> = inbox.drain().collect();
+        assert!(
+            matches!(
+                heard.as_slice(),
+                [IpcEvent::MidiMapChanged { assignments, applied: MidiMapApplied::Plugin }]
+                    if assignments.is_empty()
+            ),
+            "{heard:?}"
+        );
+    }
+
+    /// **A pushed controller table is delivered before the structural
+    /// resyncs**: a resync makes the pump re-read the wiring, which must find
+    /// the table already stored.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    fn the_controller_table_drains_before_the_structural_resyncs() {
+        let mut inbox = Unsolicited::new();
+        inbox.resync(ResyncKind::Io);
+        inbox.resync(ResyncKind::Reloaded);
+        inbox.midi_map_changed(Vec::new(), MidiMapApplied::Plugin);
+        let heard: Vec<_> = inbox.drain().collect();
+        assert!(
+            matches!(
+                heard.as_slice(),
+                [
+                    IpcEvent::MidiMapChanged { .. },
+                    IpcEvent::Resync(ResyncKind::Reloaded),
+                    IpcEvent::Resync(ResyncKind::Io)
+                ]
+            ),
             "{heard:?}"
         );
     }
@@ -758,14 +889,14 @@ mod tests {
         );
     }
 
-    /// **A queued command is one request and a pointer**, the slot size the audio
-    /// thread's push path was built for: an answered request's state travels
-    /// boxed, and a tell is the request alone.
+    /// **A queued command is the size of one request**, the slot the audio
+    /// thread's push path was built for: an answered request's carriage and call
+    /// travel boxed, and a tell is the request alone.
     #[test]
-    fn a_queued_command_is_a_request_and_a_pointer() {
+    fn a_queued_command_is_the_size_of_a_request() {
         assert_eq!(
             std::mem::size_of::<ControlCommand>(),
-            std::mem::size_of::<ControlRequest>() + std::mem::size_of::<usize>()
+            std::mem::size_of::<ControlRequest>()
         );
         assert!(std::mem::size_of::<ControlCommand>() <= 96);
     }
@@ -779,8 +910,7 @@ mod tests {
             crate::GetParameterList,
             Call {
                 flush: None,
-                deadline: Deadline::Query,
-                object: Object::None,
+                allowance: Allowance::Query,
                 done: Box::new(move |outcome| reply.send(matches!(outcome, Err(Lost::Busy)))),
             },
         )

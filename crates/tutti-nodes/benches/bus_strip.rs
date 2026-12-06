@@ -101,7 +101,10 @@ fn strip(c: &mut Criterion) {
         );
         fill_noise(&mut d);
         d.node.volume().store(Amplitude::new(0.5));
-        assert!(ParamNode::<f32>::param_set(&*d.node).set(tutti_units::UnitParam::Balance, 0.25));
+        assert_eq!(
+            ParamNode::<f32>::param_set(&*d.node).set(tutti_units::UnitParam::Balance, 0.25),
+            Ok(())
+        );
         d.block();
         g.bench_with_input(BenchmarkId::new("steady", width), &width, |b, _| {
             b.iter(|| {

@@ -31,11 +31,11 @@
 use std::path::Path;
 use std::time::Duration;
 use tutti_buffers::InputOutput;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 use tutti_graph::{MAX_NODE_TAIL, Offset, UmpAt};
 use tutti_plugin_types::{
-    Controller, Deadline, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock, MeasureFailure,
+    Activation, Controller, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock, MeasureFailure,
     Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef, PluginTail,
     Prepare, ProbeConfig, ProcessContext, ProcessOutput, Processor, StateHash, TailVerdict,
     Verdict,
@@ -444,7 +444,11 @@ pub(crate) fn measure<L: InProcess>(
     let instrument = wiring.total_inputs() == 0;
     let mut record: Option<Measured> = None;
     for (rate, block) in CONFIGS {
-        let (mut processor, controller) = loaded
+        let Activation {
+            mut processor,
+            mut controller,
+            ..
+        } = loaded
             .activate(main, Prepare::new(rate, block))
             .map_err(|refused| MeasureFailure::Activate {
                 rate,
@@ -455,8 +459,8 @@ pub(crate) fn measure<L: InProcess>(
             inputs: wiring.total_inputs(),
             outputs: wiring.total_outputs(),
             instrument,
-            tail: controller.tail(main),
-            latency: controller.latency(main),
+            tail: controller.driven().tail(main),
+            latency: controller.driven().latency(main),
         };
         let config = ProbeConfig {
             rate,

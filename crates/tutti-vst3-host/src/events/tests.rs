@@ -3,6 +3,7 @@ use tutti_fixtures::midi;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_midi_protocol::channel_voice;
+use tutti_plugin_types::Window;
 
 use tutti_plugin_types::{NoteExpressionType, NoteExpressionValue};
 use tutti_ump::RegisteredPerNoteController;
@@ -792,7 +793,7 @@ fn harmony_values_round_trip_through_a_list() {
         text: event_text("staccato"),
     };
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stage = list.begin();
     for event in [
         chord.to_event(&mut stage),
@@ -1544,17 +1545,18 @@ mod message {
                 .expect("7-bit bytes")
                 .map(|ump| (at(7), ump))
                 .collect();
-            let list = EventList::input();
+            let list = EventList::input(tutti_fixtures::panic_tally());
             assert!(Stager::default().stage(
                 &list,
                 &InputEvents {
                     midi: &events,
                     ..Default::default()
                 },
+                Window::default(),
             ));
             let mut stream = OutputStream::new();
             let mut out = tutti_plugin_types::RtMidiEvents::new();
-            drain_midi(&list, &mut stream, &mut out);
+            drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
             (out.len(), stream.lost_total(), stream.sysex_dropped())
         };
         let (emitted, lost, sysex) = drain(6 * 64);
@@ -1568,16 +1570,16 @@ mod message {
     /// event for it (the least it holds), which is what `midi_dropped` reports.
     #[test]
     fn an_output_list_the_plugin_holds_is_counted_lost() {
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut stream = OutputStream::new();
         let mut out = tutti_plugin_types::RtMidiEvents::new();
         {
             let _plugin_writing = list.begin();
-            drain_midi(&list, &mut stream, &mut out);
+            drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
         }
         assert!(out.is_empty());
         assert_eq!((stream.lists_busy(), stream.lost_total()), (1, 1));
-        drain_midi(&list, &mut stream, &mut out);
+        drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
         assert_eq!(stream.lost_total(), 1, "a free list costs nothing");
     }
 
@@ -1597,7 +1599,7 @@ mod message {
                 ))
             })
             .collect();
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut stager = Stager::default();
         assert!(stager.stage(
             &list,
@@ -1605,6 +1607,7 @@ mod message {
                 midi: &events,
                 ..Default::default()
             },
+            Window::default(),
         ));
         let seen: Vec<(i16, f32, i32)> = list.with_events(|staged| {
             staged
@@ -1768,7 +1771,7 @@ fn events_with_no_ump_form_are_counted_lost() {
 #[test]
 fn a_plugins_parameter_run_assembles_across_blocks() {
     let drain = |translator: &mut OutputStream, controls: &[(u8, i8)]| {
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut staging = list.begin();
         for &(control, value) in controls {
             let event = Event::at(0, Payload::LegacyCcOut(legacy_cc(control, 0, value, 0)));
@@ -1776,7 +1779,7 @@ fn a_plugins_parameter_run_assembles_across_blocks() {
         }
         staging.finish();
         let mut out = tutti_plugin_types::RtMidiEvents::new();
-        drain_midi(&list, translator, &mut out);
+        drain_midi(&list, translator, &mut out, Samples::ZERO);
         out.iter().map(|m| m.ump.decode()).collect::<Vec<_>>()
     };
     let mut translator = OutputStream::new();
@@ -1903,14 +1906,14 @@ fn a_run_and_a_note_through_a_full_list_are_still_read() {
     use vst3::Steinberg::Vst::NoteExpressionTypeIDs_ as Ids;
 
     let drain = |stream: &mut OutputStream, events: Vec<Event>| {
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut staging = list.begin();
         for event in events {
             assert!(staging.push(event));
         }
         staging.finish();
         let mut out = tutti_plugin_types::RtMidiEvents::new();
-        drain_midi(&list, stream, &mut out);
+        drain_midi(&list, stream, &mut out, Samples::ZERO);
         (
             out.iter().map(|m| m.ump.decode()).collect::<Vec<_>>(),
             out.is_overflowed(),

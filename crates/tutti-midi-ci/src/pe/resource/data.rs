@@ -3,18 +3,20 @@
 use super::super::limits::MediaType;
 use super::super::tree::PeJson;
 use super::super::value::PeExtra;
-use super::channels::PeChannelList;
-use super::controllers::{PeAllCtrlList, PeChCtrlList, PeCtrlMapList};
 use super::entry::PeResourceList;
 use super::fields::{InvalidValue, PeDataError, PeDataFault};
 use super::info::{PeDeviceInfo, PeJsonSchema};
 use super::kind::{PeResource, StandardResource, UntypedResource};
 use super::link::PeLink;
-use super::programs::{PeModeList, PeProgramList};
+use super::list::EntryList;
 use super::simple::{
     PeBasicChannelRx, PeBasicChannelTx, PeChannelMode, PeCurrentMode, PeExternalSync, PeLocalOn,
 };
-use super::state::{PeState, PeStateList};
+use super::state::PeState;
+use crate::{
+    PeAllCtrlEntry, PeChCtrlEntry, PeChannelEntry, PeCtrlMapEntry, PeModeEntry, PeProgramEntry,
+    PeStateEntry,
+};
 
 /// What the Property Data of a Resource without a type holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -155,11 +157,11 @@ pub enum PeData {
     /// DeviceInfo.
     DeviceInfo(PeDeviceInfo),
     /// ChannelList.
-    ChannelList(PeChannelList),
+    ChannelList(EntryList<PeChannelEntry>),
     /// JSONSchema.
     JsonSchema(PeJsonSchema),
     /// ModeList.
-    ModeList(PeModeList),
+    ModeList(EntryList<PeModeEntry>),
     /// CurrentMode.
     CurrentMode(PeCurrentMode),
     /// ChannelMode.
@@ -169,19 +171,19 @@ pub enum PeData {
     /// BasicChannelTx.
     BasicChannelTx(PeBasicChannelTx),
     /// ProgramList.
-    ProgramList(PeProgramList),
+    ProgramList(EntryList<PeProgramEntry>),
     /// LocalOn.
     LocalOn(PeLocalOn),
     /// ExternalSync.
     ExternalSync(PeExternalSync),
     /// AllCtrlList.
-    AllCtrlList(PeAllCtrlList),
+    AllCtrlList(EntryList<PeAllCtrlEntry>),
     /// ChCtrlList.
-    ChCtrlList(PeChCtrlList),
+    ChCtrlList(EntryList<PeChCtrlEntry>),
     /// CtrlMapList.
-    CtrlMapList(PeCtrlMapList),
+    CtrlMapList(EntryList<PeCtrlMapEntry>),
     /// StateList.
-    StateList(PeStateList),
+    StateList(EntryList<PeStateEntry>),
     /// State.
     State(PeState),
     /// A Resource with no type here.
@@ -319,11 +321,11 @@ impl PeData {
             }
             StandardResource::DeviceInfo => Self::DeviceInfo(PeDeviceInfo::from_json(json)?),
             StandardResource::ChannelList => {
-                Self::ChannelList(PeChannelList::from_items(items(resource, json)?)?)
+                Self::ChannelList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::JsonSchema => Self::JsonSchema(PeJsonSchema::from_json(json)?),
             StandardResource::ModeList => {
-                Self::ModeList(PeModeList::from_items(items(resource, json)?)?)
+                Self::ModeList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::CurrentMode => Self::CurrentMode(PeCurrentMode::from_json(json)?),
             StandardResource::ChannelMode => Self::ChannelMode(PeChannelMode::from_json(json)?),
@@ -334,21 +336,21 @@ impl PeData {
                 Self::BasicChannelTx(PeBasicChannelTx::from_json(json)?)
             }
             StandardResource::ProgramList => {
-                Self::ProgramList(PeProgramList::from_items(items(resource, json)?)?)
+                Self::ProgramList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::LocalOn => Self::LocalOn(PeLocalOn::from_json(json)?),
             StandardResource::ExternalSync => Self::ExternalSync(PeExternalSync::from_json(json)?),
             StandardResource::AllCtrlList => {
-                Self::AllCtrlList(PeAllCtrlList::from_items(items(resource, json)?)?)
+                Self::AllCtrlList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::ChCtrlList => {
-                Self::ChCtrlList(PeChCtrlList::from_items(items(resource, json)?)?)
+                Self::ChCtrlList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::CtrlMapList => {
-                Self::CtrlMapList(PeCtrlMapList::from_items(items(resource, json)?)?)
+                Self::CtrlMapList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::StateList => {
-                Self::StateList(PeStateList::from_items(items(resource, json)?)?)
+                Self::StateList(EntryList::from_items(items(resource, json)?)?)
             }
             StandardResource::State => Self::State(PeState::json(json.clone())),
         })
@@ -429,7 +431,7 @@ impl PeData {
 }
 
 macro_rules! convert {
-    ($($variant:ident($ty:ty)),+ $(,)?) => {
+    ($($variant:ident => $ty:ty),+ $(,)?) => {
         $(
             impl From<$ty> for PeData {
                 fn from(value: $ty) -> Self {
@@ -452,22 +454,22 @@ macro_rules! convert {
 }
 
 convert! {
-    ResourceList(PeResourceList),
-    DeviceInfo(PeDeviceInfo),
-    ChannelList(PeChannelList),
-    JsonSchema(PeJsonSchema),
-    ModeList(PeModeList),
-    CurrentMode(PeCurrentMode),
-    ChannelMode(PeChannelMode),
-    BasicChannelRx(PeBasicChannelRx),
-    BasicChannelTx(PeBasicChannelTx),
-    ProgramList(PeProgramList),
-    LocalOn(PeLocalOn),
-    ExternalSync(PeExternalSync),
-    AllCtrlList(PeAllCtrlList),
-    ChCtrlList(PeChCtrlList),
-    CtrlMapList(PeCtrlMapList),
-    StateList(PeStateList),
-    State(PeState),
-    Opaque(PeOpaque),
+    ResourceList => PeResourceList,
+    DeviceInfo => PeDeviceInfo,
+    ChannelList => EntryList<PeChannelEntry>,
+    JsonSchema => PeJsonSchema,
+    ModeList => EntryList<PeModeEntry>,
+    CurrentMode => PeCurrentMode,
+    ChannelMode => PeChannelMode,
+    BasicChannelRx => PeBasicChannelRx,
+    BasicChannelTx => PeBasicChannelTx,
+    ProgramList => EntryList<PeProgramEntry>,
+    LocalOn => PeLocalOn,
+    ExternalSync => PeExternalSync,
+    AllCtrlList => EntryList<PeAllCtrlEntry>,
+    ChCtrlList => EntryList<PeChCtrlEntry>,
+    CtrlMapList => EntryList<PeCtrlMapEntry>,
+    StateList => EntryList<PeStateEntry>,
+    State => PeState,
+    Opaque => PeOpaque,
 }

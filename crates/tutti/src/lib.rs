@@ -21,21 +21,23 @@
 //!
 //! ```rust
 //! use tutti::modulation::LfoShape;
-//! use tutti::nodes::{LfoConfig, LfoNode};
-//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, SampleRate, Session};
+//! use tutti::nodes::LfoConfig;
+//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, Mention, NodeDecl, SampleRate, Session, SessionEvent, WireStart};
 //!
 //! let mut session = Session::builder().sample_rate(SampleRate::SR_48K).build().expect("a session builds");
 //!
-//! // A 440 Hz sine into the session's output. The node's own controls come back
-//! // with its key; they set its parameters live.
-//! let tone = session
-//!     .graph()
-//!     .add(LfoNode::from(LfoConfig::new(LfoShape::Sine).rate(Hz::new(440.0))));
-//! session.graph().connect(tone, MainOutput).expect("both ends exist");
+//! // A 440 Hz sine into the session's output, declared as one patch.
+//! session
+//!     .patch((
+//!         NodeDecl::new("tone", LfoConfig::new(LfoShape::Sine).rate(Hz::new(440.0))),
+//!         Mention::new("tone").connect(MainOutput),
+//!     ))
+//!     .expect("both ends exist");
 //!
-//! // An update commits the edit; it lands at the start of the next block, and
-//! // reports a fault or a dropout as an event.
-//! assert!(session.update().is_empty(), "the commit raised no event");
+//! // An update commits the patch; it lands at the start of the next block, and
+//! // reports the plan it sent, and a fault or a dropout, as events.
+//! let events = session.update();
+//! assert!(matches!(events.as_slice(), [SessionEvent::Committed]), "one plan sent");
 //!
 //! // One interleaved stereo block.
 //! let mut out = vec![0.0f32; 256 * 2];
@@ -51,7 +53,7 @@
 //! file instead, turn on `export` and bounce the session: a `Bounce` names a
 //! range and a main output, and optionally stems, and `Session::bounce` renders it
 //! (`examples/headless_export.rs`). `examples/song_bounce.rs` is the whole common
-//! path from one `use tutti::{..}`: a sampler `Clip` into a filter into a
+//! path from one `use tutti::{..}`: a placed sample into a filter into a
 //! reverb, an LFO on the cutoff, `Session::play`, and eight beats bounced to a
 //! WAV, with `?` through the one `tutti::Error`.
 //!
@@ -102,11 +104,11 @@
 //!   a `Format` names (each implies `codec`; none implies `export`).
 //! - `codec` — `tutti::codec`, `Wave`. Implied by every decode and encode feature.
 //! - `record` — the session's pump loop, device-free. Implied by `capture`.
-//! - `capture` — live audio input from the sound card: `Session::add_input`, takes, mic capture
+//! - `capture` — live audio input from the sound card: `Session::open_input`, `InputDecl`, takes, mic capture
 //!   (implies `device` and `record`).
 //! - `export` — `Bounce` and its results (implies `encode-wav`).
 //! - `midi` — `tutti::midi`. `crates/tutti/examples/midi_all.rs` uses every piece together, offline.
-//! - `midi-hardware` — OS MIDI I/O in `tutti::midi` (implies `midi`).
+//! - `midi-hardware` — OS MIDI I/O in `tutti::midi`, Web MIDI in the browser (implies `midi`).
 //! - `midi-network` — Network MIDI 2.0 in `tutti::midi::network` (implies `midi`; not on the web).
 //! - `synth`, `soundfont`, `sampler` — the matching module.
 //!   `synth` and `soundfont` imply `midi`; `sampler` implies no decoder.
@@ -143,8 +145,8 @@ pub use tutti_session::Error;
 pub use tutti_curve::DECLICK;
 pub use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, Stamp, TapAlign, TapEvent,
-    TapId, TapOptions, TapReader, TapWriter,
+    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, PlanTap, ReaderGone, Stamp,
+    TapAlign, TapEvent, TapId, TapOptions, TapReader, TapWriter,
 };
 pub use tutti_rt::PushError;
 // The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.
@@ -168,17 +170,13 @@ pub use tutti_units::{
 #[cfg(feature = "device")]
 pub use tutti_cpal::{AudioHost, DeviceId};
 
-// The sampler's clip.
-#[cfg(feature = "sampler")]
-pub use tutti_sampler::Clip;
-
-// The sampler nodes `Graph::handle` reaches by key.
+// The sampler nodes `Session::handle` reaches by key.
 #[cfg(feature = "sampler")]
 pub use tutti_session::Handled;
 
 // A decoded wave, and what a bounce writes.
 #[cfg(feature = "codec")]
-pub use tutti_buffers::Wave;
+pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, Wave, WrongFormat};
 #[cfg(feature = "codec")]
 pub use tutti_codec::{Format, Pcm};
 
@@ -199,17 +197,6 @@ pub use tutti_plugin_types::{
 pub use tutti_session::PluginParams;
 #[cfg(all(feature = "session", feature = "analyze", feature = "sampler"))]
 pub use tutti_session::windows_from_signal;
-#[cfg(all(feature = "session", feature = "plugin"))]
-pub use tutti_session::{
-    AddPluginError, AnyPlugin, AwaitingOp, Diagnostics, InProcessOp, ListedPreset, LoadInProcess,
-    LoadOutOfProcess, LoadPlugin, LoadPreset, LoadPresetInProcess, LoadPresetOp,
-    LoadPresetOutOfProcess, LoadedPlugin, LoadedPreset, LoadingPlugin, Op, Opened, OutOfProcessOp,
-    Plugin, PluginApplyError, PluginBuses, PluginChange, PluginEvent, PluginHealth, PluginInfo,
-    PluginInstance, PluginOp, PluginPresets, PortCounts, PresetStartError, RestoreState,
-    RestoreStateInProcess, RestoreStateOp, RestoreStateOutOfProcess, RestoredState, SaveState,
-    SaveStateInProcess, SaveStateOp, SaveStateOutOfProcess, Saved, StateStartError,
-    SwapPluginError,
-};
 #[cfg(all(feature = "session", feature = "analyze"))]
 pub use tutti_session::{
     Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
@@ -218,28 +205,43 @@ pub use tutti_session::{
 #[cfg(feature = "session")]
 pub use tutti_session::{
     AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeTarget, CurveTarget,
-    DepthKey, DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead,
-    LoopTarget, MacroTarget, MeterTarget, MixTarget, ModeTarget, Modify, Modulatable,
-    OutputPolicyTarget, ParamTarget, PolarityTarget, RangeTarget, RateTarget, ScalarTarget,
-    SetRefusal, SettingTarget, Target, TargetInfo, TempoTarget, ValueError, ValueErrorKind, Values,
+    DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead, LoopTarget,
+    MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, OutputPolicyTarget, ParamTarget,
+    PolarityTarget, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo,
+    TempoTarget, ValueError, ValueErrorKind, Values,
+};
+#[cfg(all(feature = "session", feature = "plugin"))]
+pub use tutti_session::{
+    AnyPlugin, Diagnostics, ListedPreset, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset,
+    LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginChange, PluginDecl,
+    PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd, PluginPatchError,
+    PluginPresets, PortCounts, PresetStartError, RestoreState, SaveState, Saved, StateStartError,
+    SwapPluginError,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AppKey, BlockDates, Chain, ChannelEdge, Clock, ConnectError, Connected, Declarations, InputEnd,
-    InputPort, IntoPatch, Key, KeyError, MainOutput, Mention, NoSuchNode, NodeDecl, Offline,
-    OfflineSession, OutputEnd, OutputPort, PatchError, PatchTarget, Patched, Playhead, RealTime,
-    Session, SessionBuilder, SessionEvent, SessionFloat, SystemClock, SystemSession, ToNode,
-    ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
+    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Click, Clock,
+    ConnectError, Connected, Declarations, End, Ends, EventInletDecl, EventTapEnd, FeedbackWires,
+    GainEnd, InletDecl, InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError,
+    MainChannel, MainOutput, Mention, MixEnd, ModEnd, ModProblem, ModTargetError, Modulation,
+    ModulatorDecl, NoSuchNode, NodeDecl, NodeFacts, Offline, OfflineSession, OutputEnd, OutputPort,
+    Owner, ParamEnd, PatchError, PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section,
+    Session, SessionBuilder, SessionEnd, SessionEvent, SessionFloat, SystemClock, SystemSession,
+    TapEndError, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Wires, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{
     Bounce, BounceError, BounceLatency, BounceTail, Bounced, Range, Stem, StemGain, ToMemory,
     ToSink, Written,
 };
+#[cfg(all(feature = "session", feature = "capture"))]
+pub use tutti_session::{
+    Capture, Finishing, Input, InputConfig, InputDecl, Punch, Record, Recorded, Take, TakeError,
+};
 #[cfg(feature = "session")]
 pub use tutti_session::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,
-    SavedValues, Watchable, Watcher,
+    IntoWatched, SavedValues, Watchable, Watcher,
 };
 #[cfg(all(feature = "session", feature = "midi"))]
 pub use tutti_session::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLatencyTarget};
@@ -247,8 +249,6 @@ pub use tutti_session::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLa
 pub use tutti_session::{Device, DeviceClock, DeviceEvent, LiveSession};
 #[cfg(all(feature = "session", feature = "sampler"))]
 pub use tutti_session::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
-#[cfg(all(feature = "session", feature = "capture"))]
-pub use tutti_session::{Finishing, Input, InputConfig, Punch, Record, Recorded, Take, TakeError};
 #[cfg(all(feature = "session", feature = "midi", feature = "analyze"))]
 pub use tutti_session::{
     LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords,
@@ -264,14 +264,12 @@ pub use tutti_session::{MidiPolicyTarget, Mpe11Target};
 pub use tutti_session::{OpenStream, OpenStreamError, OpenedStream, OpeningStream};
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{OtherPeer, PeerState, SavedPeer};
-#[cfg(feature = "session")]
-pub use tutti_session::{ParamRef, RouteSpec};
 
 // --- the modules ------------------------------------------------------------
 
 /// The node catalogue (`tutti-nodes`) an application names: each node's `*Config`
 /// and `*Node`, the value, range and enum types a config takes, and each config's
-/// `*Error`. A node is inserted with `Session::graph().add(node)`. The algorithms
+/// `*Error`. A node is declared with a `NodeDecl` and inserted by `Session::patch`. The algorithms
 /// behind the nodes are in `tutti::dsp`, and what a node author writes a node over is
 /// in `tutti::nodes::kernel`.
 ///
@@ -288,9 +286,11 @@ pub use tutti_session::{ParamRef, RouteSpec};
 ///     Tilt::new(Db::new(-3.0)).design(Hz::new(4_000.0), rate).unwrap(),
 /// ];
 /// let fir = LinearPhaseDesign::new(Hz::new(100.0)).design(rate, &bands).unwrap();
-/// let node = ConvolverNode::<f32>::try_from(FirConvolverConfig::new(ChannelTopology::STEREO, &fir))
-///     .unwrap();
-/// assert_eq!(node.latency_samples().get(), 512 + (fir.len().get() - 1) / 2);
+/// let latency = 512 + (fir.len().get() - 1) / 2;
+/// let node = ConvolverNode::<f32>::from(
+///     FirConvolverConfig::new(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
+/// );
+/// assert_eq!(node.latency_samples().get(), latency);
 /// ```
 pub mod nodes {
     pub use tutti_nodes::automation::{
@@ -300,28 +300,28 @@ pub mod nodes {
     };
     pub use tutti_nodes::{
         AdditiveConfig, AdditiveNode, AmbisonicDecoderConfig, AmbisonicDecoderNode,
-        AmbisonicEncoderConfig, AmbisonicEncoderNode, AmbisonicError, AmbisonicRotatorConfig,
-        AmbisonicRotatorNode, Antialiasing, AutoPanConfig, AutoPanNode, BAND_PARAMS,
-        BellFilterConfig, BellFilterNode, BitCrusherConfig, BitCrusherNode, BrickwallLimiterConfig,
-        BrickwallLimiterNode, BusStripConfig, BusStripNode, ChannelOutOfRange, ChannelTimes,
-        ChannelTimesError, ClickConfig, ClickLevel, ClickLevelError, ClickNodeConfig,
-        ClickSettings, ClickState, CombFilterConfig, CombFilterNode, CompressorConfig,
-        CompressorNode, ConvolverConfig, ConvolverError, ConvolverNode, CrossoverConfig,
-        CrossoverError, CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode,
-        DcBlockerConfig, DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode,
-        DelayConfig, DelayLayout, DelayLayoutBuilder, DelayLayoutError, DelayNode, DelaySync,
-        DiodeClipperConfig, DiodeClipperNode, DistanceConfig, DistanceNode, DistortionConfig,
-        DistortionNode, DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig,
-        EarlyReflectionsNode, EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig,
-        EnvelopeFollowerNode, EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode,
-        FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError, FirConvolverConfig,
-        FmConfig, FmNode, FreeverbConfig, FreeverbNode, FrequencyShifterConfig,
-        FrequencyShifterNode, GateConfig, GateNode, GranularConfig, GranularError, GranularNode,
-        GraphicBands, GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode,
-        HysteresisConfig, HysteresisNode, InterpolationMode, IrLayout, KarplusStrongConfig,
+        AmbisonicEncoderConfig, AmbisonicEncoderNode, AmbisonicRotatorConfig, AmbisonicRotatorNode,
+        Antialiasing, AutoPanConfig, AutoPanNode, BAND_PARAMS, BellFilterConfig, BellFilterNode,
+        BitCrusherConfig, BitCrusherNode, BrickwallLimiterConfig, BrickwallLimiterNode,
+        BusStripConfig, BusStripNode, ChannelOutOfRange, ChannelTimes, ChannelTimesError,
+        ClickConfig, ClickLevel, ClickLevelError, ClickNode, ClickNodeConfig, ClickSettings,
+        ClickState, CombFilterConfig, CombFilterNode, CompressorConfig, CompressorNode,
+        ConvolverConfig, ConvolverError, ConvolverNode, CrossoverConfig, CrossoverError,
+        CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode, DcBlockerConfig,
+        DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode, DelayConfig, DelayLayout,
+        DelayLayoutBuilder, DelayLayoutError, DelayNode, DelaySync, DiodeClipperConfig,
+        DiodeClipperNode, DistanceConfig, DistanceNode, DistortionConfig, DistortionNode,
+        DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
+        EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig, EnvelopeFollowerNode,
+        EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode, FeedbackRouting,
+        FeedbackRoutingBuilder, FeedbackRoutingError, FirConvolverConfig, FmConfig, FmNode,
+        FreeverbConfig, FreeverbNode, FrequencyShifterConfig, FrequencyShifterNode, GateConfig,
+        GateNode, GranularConfig, GranularError, GranularNode, GranularSource, GraphicBands,
+        GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode, HysteresisConfig,
+        HysteresisNode, ImpulseResponses, InterpolationMode, IrLayout, KarplusStrongConfig,
         KarplusStrongNode, KeyFilter, KeySource, LadderFilterConfig, LadderFilterNode, LadderType,
         LevellerConfig, LevellerNode, LfoConfig, LfoNode, LfoSync, LimiterConfig, LimiterNode,
-        MetronomeMode, MidSideConfig, MidSideNode, ModDelayConfig, ModDelayLayout,
+        MatrixLayout, MetronomeMode, MidSideConfig, MidSideNode, ModDelayConfig, ModDelayLayout,
         ModDelayLayoutBuilder, ModDelayNode, ModalBankConfig, ModalBankNode, MultibandBands,
         MultibandCompressorConfig, MultibandCompressorNode, NoiseColour, NoiseConfig, NoiseNode,
         NoteEnvelopeConfig, NoteEnvelopeNode, NoteTimes, NoteTimesError, OscillatorConfig,
@@ -333,7 +333,7 @@ pub mod nodes {
         Stages, StagesError, Stagger, StaggerError, StereoWidthConfig, StereoWidthNode,
         SvfFilterConfig, SvfFilterNode, SvfType, Sweep, SweepBuilder, SweepError, SweepRange,
         SweepRangeError, TiltFilterConfig, TiltFilterNode, TransientShaperConfig,
-        TransientShaperNode, TremoloConfig, TremoloNode, TubeStageConfig, TubeStageNode, VbapError,
+        TransientShaperNode, TremoloConfig, TremoloNode, TubeStageConfig, TubeStageNode,
         VbapPannerConfig, VbapPannerNode, WaveguideStringConfig, WaveguideStringNode, Waveshape,
         WavetableConfig, WavetableNode,
     };
@@ -385,39 +385,39 @@ pub mod dsp {
     pub use tutti_dsp::{
         Absorption, AdditiveBank, AdditiveControls, Algorithm, AlgorithmError, AllPass,
         AllPassFilter, AllPassForm, AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Band,
-        BandAbsorption, Biquad, BlockMismatch, BlockTooLong, BrickwallControls, Butterworth,
-        ButterworthOrder, ButterworthOrderError, ChebyshevI, ChebyshevII, ChunkSize, ClipperDrive,
-        ClipperDriveError, CombBank, CombControls, CombDelay, CombDelayError, CombFilter, CombForm,
-        Cookbook, CutResponse, DISTANCE_GLIDE, DecayTime, Decorrelator, Distance, DistanceControls,
-        DistanceSpec, EarlyReflections, EarlyReflectionsError, Elliptic, EllipticTolerances,
-        Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeLeg, EnvelopePace, EnvelopeStage,
-        EnvelopeStages, EnvelopeStep, Fdn, FillController, Fir, FirError, FirSummary, FmControls,
-        FmPatch, FmVoice, FrequencyShifterBank, FrequencyShifterControls, Full, Gains,
-        GainsLengthMismatch, GrainScheduler, GrainSettings, GrainStart, Granular,
-        HarmonicNormalization, Harmonics, HrirMeasurement, HrirSphere, HrtfBinauralError,
-        HysteresisDrive, HysteresisDriveError, Inline, KarplusStrong, KarplusStrongBank,
-        KarplusStrongControls, LadderSaturation, Lerp, Line, LineModulation, LinearPhaseDesign,
-        LinkwitzRiley, Lookahead, LookaheadError, LoopBandwidth, LoopBandwidthError, LowestPitch,
-        LowestPitchError, Lti, MAX_GRID, MAX_MODES, MAX_OPERATORS, MAX_PARTIALS, MAX_TAP_DELAY,
-        MatchedBell, Matrix, MatrixConvolver, MatrixConvolverConfig, MatrixConvolverError,
-        MaxDecay, MaxDecayError, MaxDelay, MaxDelayError, MaxGrains, MaxGrainsError, ModalBank,
-        ModalControls, Mode, ModeCount, ModeCountError, Modes, ModulationRate, ModulationRateError,
-        Network, NetworkOutputMap, NetworkStage, Operator, OperatorCount, OperatorCountError,
-        OperatorError, OperatorFrequency, OperatorSpec, Oversampler, Oversampling,
-        OversamplingFactor, OversamplingPlan, Partial, PartialCount, PartialCountError, Partials,
-        Passband, PassbandError, PassbandRipple, PassbandRippleError, PeakDetection, PhaseVocoder,
-        PhaseVocoderControls, QUADRATURE_ERROR, ReferenceDistance, ReferenceDistanceError,
-        ReflectionOrder, ResampleError, Rotation, Route, ShoeboxConfig, ShoeboxError, ShoeboxRoom,
-        SimdLanes, Sos, SosError, SpeakerGeometryError, SpeakerLayout, SpringLength,
-        SpringLengthError, StopbandAttenuation, StopbandAttenuationError, StreamCounts, System,
-        TableSize, TableSizeError, Tap, TapSet, Tilt, TransientDetector, TransientThreshold,
-        TransientThresholdError, TransientTime, TransientTimeError, TransientTimes,
-        TransientTimesError, TubeDrive, TubeDriveError, VariableRate, VariableRateError,
-        VariableResampler, VelvetDensity, VelvetDensityError, VelvetLength, VelvetLengthError,
-        VelvetNoise, VelvetNoiseError, VelvetPulse, Wall, WaveguideBank, WaveguideControls,
-        WaveguidePositions, WaveguideString, WaveshaperControls, Wavetable, WavetableError,
-        WavetableOscillator, WavetableStep, quadrature_band, spectral_bandwidth, spectral_crest,
-        spectral_slope,
+        BandAbsorption, BedLayout, Biquad, BlockMismatch, BlockTooLong, BrickwallControls,
+        Butterworth, ButterworthOrder, ButterworthOrderError, ChebyshevI, ChebyshevII, ChunkSize,
+        ClipperDrive, ClipperDriveError, CombBank, CombControls, CombDelay, CombDelayError,
+        CombFilter, CombForm, Cookbook, CutResponse, DISTANCE_GLIDE, DecayTime, Decorrelator,
+        Distance, DistanceControls, DistanceSpec, EarlyReflections, EarlyReflectionsError,
+        Elliptic, EllipticTolerances, Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeLeg,
+        EnvelopePace, EnvelopeStage, EnvelopeStages, EnvelopeStep, Fdn, FillController, Fir,
+        FirError, FirSummary, FmControls, FmPatch, FmVoice, FrequencyShifterBank,
+        FrequencyShifterControls, Full, Gains, GainsLengthMismatch, GrainScheduler, GrainSettings,
+        GrainStart, Granular, HarmonicNormalization, Harmonics, HrirMeasurement, HrirSphere,
+        HrtfBinauralError, HysteresisDrive, HysteresisDriveError, Inline, KarplusStrong,
+        KarplusStrongBank, KarplusStrongControls, LadderSaturation, Lerp, Line, LineModulation,
+        LinearPhaseDesign, LinkwitzRiley, Lookahead, LookaheadError, LoopBandwidth,
+        LoopBandwidthError, LowestPitch, LowestPitchError, Lti, MAX_GRID, MAX_MODES, MAX_OPERATORS,
+        MAX_PARTIALS, MAX_TAP_DELAY, MatchedBell, Matrix, MatrixConvolver, MatrixConvolverConfig,
+        MatrixConvolverError, MatrixResponses, MaxDecay, MaxDecayError, MaxDelay, MaxDelayError,
+        MaxGrains, MaxGrainsError, ModalBank, ModalControls, Mode, ModeCount, ModeCountError,
+        Modes, ModulationRate, ModulationRateError, Network, NetworkOutputMap, NetworkStage,
+        Operator, OperatorCount, OperatorCountError, OperatorError, OperatorFrequency,
+        OperatorSpec, Oversampler, Oversampling, OversamplingFactor, OversamplingPlan, Partial,
+        PartialCount, PartialCountError, Partials, Passband, PassbandError, PassbandRipple,
+        PassbandRippleError, PeakDetection, PhaseVocoder, PhaseVocoderControls, QUADRATURE_ERROR,
+        ReferenceDistance, ReferenceDistanceError, ReflectionOrder, ResampleError, Rotation, Route,
+        SectionDesign, ShoeboxConfig, ShoeboxError, ShoeboxRoom, SimdLanes, Sos, SosError,
+        SpeakerGeometryError, SpeakerLayout, SpringLength, SpringLengthError, StopbandAttenuation,
+        StopbandAttenuationError, StreamCounts, System, TableSize, TableSizeError, Tap, TapSet,
+        Tilt, TransientDetector, TransientThreshold, TransientThresholdError, TransientTime,
+        TransientTimeError, TransientTimes, TransientTimesError, TubeDrive, TubeDriveError,
+        VariableRate, VariableRateError, VariableResampler, VelvetDensity, VelvetDensityError,
+        VelvetLength, VelvetLengthError, VelvetNoise, VelvetNoiseError, VelvetPulse, Wall,
+        WaveguideBank, WaveguideControls, WaveguidePositions, WaveguideString, WaveshaperControls,
+        Wavetable, WavetableError, WavetableOscillator, WavetableStep, quadrature_band,
+        spectral_bandwidth, spectral_crest, spectral_slope,
     };
 }
 
@@ -438,8 +438,8 @@ pub mod types {
     };
     pub use tutti_buffers::{
         BufferError, Float, FloatWidth, Fold, FoldEnd, FoldError, FoldLevel, FoldLevels, FoldSpec,
-        NotAFloat, OverFloat, Pull, Sample, SampleFormat, Sink, SinkFailed, Source, StereoPlanes,
-        Stop,
+        NotAFloat, OverFloat, Pull, ReadsAs, Sample, SampleFormat, Sink, SinkFailed, Source,
+        StereoPlanes, Stop,
     };
     pub use tutti_curve::Breakpoint;
     pub use tutti_curve::{
@@ -452,27 +452,28 @@ pub mod types {
         beats_per_sample, first_frame_at_or_after, snap_to_whole_frame,
     };
     pub use tutti_platform::{
-        Asset, FileStamp, Identity, Open, Panicked, PriorityRequest, ReadSeek, Staged,
+        Asset, FileStamp, Identity, Instant, Open, Panicked, PriorityRequest, ReadSeek, Staged,
         StagedCommitError, StagedFile, StagedKeep, WriteTarget,
     };
     pub use tutti_rt::{
-        AtomicCell, AtomicWord, Count, Counter, CounterWriter, Drained, Gauge, GaugeWriter,
-        LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally, TallyWriter, Words,
+        Adopt, AtomicCell, AtomicWord, Collector, Count, Counter, CounterWriter, Drained, Gauge,
+        GaugeWriter, LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally,
+        TallyWriter, Words,
     };
-    pub use tutti_rt::{Mint, Param, Param64, ParamCell};
+    pub use tutti_rt::{Mint, Param, ParamCell};
     pub use tutti_units::{
-        ArcDegrees, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
+        ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
         CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, Direction, Drive,
         Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, Metres,
-        MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, PhaseIncrement, PhaseStep, PlayReading,
-        PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate, Resonance,
-        RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan, SampleSpanOutOfRange,
-        Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
-        StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam,
-        UnitParamOutOfRange, Velocity,
+        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, LineBounds,
+        LineRange, Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange,
+        Moment, NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
+        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
+        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
+        StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
+        UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
     };
     pub use tutti_units::{Blocks, Calls, Chunks, Phase, Quantity, Real, Resyncs, UndoSteps};
 }
@@ -499,16 +500,17 @@ pub mod graph {
         Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
         ParamNode, ParamSet, ParamSetBuilder, ParamValue, Params, Prepare, Published,
         PublishedCell, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget, RtValue,
-        SampleRates, Scalar, SettingCell, Shape, Status, Unforkable, declare_params, param_parts,
+        SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
+        declare_params, param_parts,
     };
     pub use tutti_graph::{
         BusInput, BusOutput, Channel, Chase, CompileError, ConstantMask, Continuity, CycleEdge,
         Due, Edge, EffectiveCell, Event, EventKind, EventOrderError, EventRejected, EventWriter,
         ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, GraphInvalid, Harmony,
         HarmonyKind, InPlaceMask, NodeParts, Offset, ParamEvent, ParamInput, ParamKind, ParamPorts,
-        ParamPortsError, ParamRamp, ParamRange, ParamRangeCell, ParamRangeReader, ParamSegment,
-        Pass, PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
-        SubBlocks, TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
+        ParamPortsError, ParamRamp, ParamRangeCell, ParamRangeReader, ParamSegment, Pass,
+        PlayClock, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents, SubBlocks,
+        TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
         TransportPosition, UmpAt, VerifyError, Wake, WiredMask,
     };
     pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix, RangeView};
@@ -543,12 +545,12 @@ pub mod session {
     };
     #[cfg(feature = "export")]
     pub use tutti_export::{
-        ConfigError, DoneError, JobError, RenderError, Rendered, RenderedError, TargetError,
-        Unmeasured,
+        ConfigError, DoneError, JobError, RenderError, TargetError, Unmeasured,
     };
     pub use tutti_graph::{
         BusError, BusOutputPort, CloseError, CommitError, EdgeGainError, Inserted, MissingSource,
-        MixError, ModeError, ParamRangeError, PassError, Rewired, Unwired, Wired,
+        MixError, ModeError, NotEditable, ParamRangeError, PassError, ReplaceError, Rewired,
+        Unwired, Wired,
     };
     pub use tutti_graph::{
         BusFeed, BusFold, BusSide, EdgeFade, EdgeId, EventCapacityError, ForkError, InletCounts,
@@ -565,14 +567,13 @@ pub mod session {
     pub use tutti_session::LoadError;
     pub use tutti_session::{Apply, PrerollTable};
     pub use tutti_session::{
-        BackgroundWork, BlockConfig, BusInputPort, BusWire, ChannelWire, Committed, Connection,
-        DeclarationError, Disconnection, EventEdge, EventTapPort, EventWire, Fanin, Feeder, Graph,
-        Inlet, InletError, LIVE_MAX_BLOCK, MainBusWire, MainOutputDeclaration, MainOutputReader,
-        MainOutputTopologyStatus, MainSink, Meters, NotReopened, Outlet, OutputPlacement,
-        OutputPolicy, OutputPolicyError, PHASES, Peer, PeerError, PeerEvent, PeerResourceId,
-        Phase as UpdatePhase, PhaseCx, Policy, Presence, Removal, RemoveError, Reopened,
-        ReplaceRefused, Replacement, Resource, ResourceFact, SessionHeardTapError, SetRateError,
-        SetSources, Taps, Weighted, Wire, main_output_width,
+        BackgroundWork, BlockConfig, BusInputPort, BusWire, ChannelWire, Committed,
+        DeclarationError, EventEdge, EventTapPort, EventWire, Graph, InletError, LIVE_MAX_BLOCK,
+        MainBusWire, MainOutputDeclaration, MainOutputReader, MainOutputTopologyStatus,
+        NotReopened, OutputPlacement, OutputPolicy, OutputPolicyError, PHASES, Peer, PeerError,
+        PeerEvent, PeerResourceId, Phase as UpdatePhase, PhaseCx, Policy, Presence, Removal,
+        RemoveError, Reopened, ReplaceRefused, Resource, ResourceFact, SetRateError, Weighted,
+        Wire, main_output_width,
     };
     pub use tutti_timeline::{
         AudioTaken, LoopEdit, OfflineTimeline, OfflineTimelineConfig, OfflineTransport, TimedError,
@@ -607,8 +608,6 @@ pub mod session {
     #[cfg(feature = "capture")]
     pub use tutti_timeline::TakeId;
     // `load_audio` decodes a file, so it needs a decoder.
-    #[cfg(feature = "midi")]
-    pub use tutti_session::MidiNodes;
     #[cfg(all(
         feature = "sampler",
         any(
@@ -620,11 +619,7 @@ pub mod session {
         )
     ))]
     pub use tutti_session::{AudioData, LoadAudio, LoadedAudio, LoadingAudio, Tier};
-    pub use tutti_session::{
-        AutomationTake, MixRef, ModRouteId, ModSourceId, ModState, ModTarget, Mods, ModsView,
-        NoAutomation, NoSuchModRoute, NoSuchModSource, Problem, Ranged, RouteError, RouteInfo,
-        Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
-    };
+    pub use tutti_session::{AutomationTake, ModState, Problem};
     #[cfg(feature = "device")]
     pub use tutti_session::{
         Backoff, DeviceLatency, DevicePolicy, DeviceRestart, DeviceRestarted, DeviceWatch, Follow,
@@ -632,7 +627,7 @@ pub mod session {
     };
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
-        Editor, EditorCallError, GiveUp, HangPolicy, ParamGesture, PluginCause, PluginParam,
+        Editor, EditorCallError, GiveUp, HangPolicy, ParamAnswer, PluginCause, PluginParam,
         PluginPorts, PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure,
         RecoveryPolicy, ReloadCause, StateRestore, StateView,
     };
@@ -666,25 +661,30 @@ pub mod codec {
         feature = "decode-mp3",
         feature = "decode-ogg"
     ))]
-    pub use tutti_codec::{WaveMetadata, read_wave, read_wave_metadata};
+    pub use tutti_codec::{WaveMetadata, read_any, read_wave, read_wave_metadata};
     pub use tutti_dsp::DitherShape;
 }
 
 /// Sample playback (`tutti-sampler`): voices and their loops, the placement
-/// and send errors. The `Clip` an application loads is at the root. Feature
-/// `sampler`.
+/// and send errors. Feature `sampler`.
 #[cfg(feature = "sampler")]
 pub mod sampler {
     pub use tutti_sampler::{
-        Block, GUARD_FRAMES, OpenError, PlayDirection, RefusedStreamStart, SamplerFloat,
-        StreamFailure, StreamFile, StreamHandle, StreamId, StreamPhase, StreamReader, StreamStart,
-        StreamStatus, VoiceNodeHandle,
+        Block, FreeRunning, GUARD_FRAMES, OpenError, PlayDirection, RefusedStreamStart,
+        SamplerFloat, StreamFailure, StreamFile, StreamHandle, StreamHold, StreamId, StreamPhase,
+        StreamReader, StreamStart, StreamStatus, VoiceNodeControls,
     };
+    // The pool a `Session` reading (`Session::pool_drops`, `Session::stream_hold`) is keyed by, and what it reads.
     pub use tutti_sampler::{DirectionKind, LoopingKind, SpeedKind, WindowKind};
+    pub use tutti_sampler::{
+        DiskVoice, DiskVoiceControls, Free, MemorySource, MemorySourceConfig, Placed, PoolDrops,
+        Row, Streamed, TableError, VoiceCount, VoiceCountOutOfRange, VoiceDrive, VoiceNodeConfig,
+        VoicePool, VoicePoolConfig, VoicePoolControls, VoiceTable,
+    };
     // A file's probe needs a decoder.
     pub use tutti_sampler::{
-        ControlCell, GainError, Loop, LoopError, PlaceError, PlayError, Playback, SendError,
-        SlotId, StreamerStartError, StreamingAddError, VoiceNodeError, VoiceWindow,
+        ControlCell, GainError, Loop, LoopError, PlaceError, Playback, SlotId, StreamerStartError,
+        VoiceNodeError, VoiceWindow,
     };
     #[cfg(any(
         feature = "decode-wav",
@@ -770,19 +770,20 @@ pub mod measure {
 }
 
 /// Modulation (`tutti-modulation`): the sources and curves an application
-/// declares, and the `Lfo` and `Follower` that read them.
+/// declares, and the `Lfo` and `LevelFollower` that read them.
 pub mod modulation {
     pub use tutti_modulation::{
-        Amount, ControlSource, Corners, Curve, CurveSegment, DepthBy, Follower, LevelFollower, Lfo,
-        LfoRate, Macro, NoteAdsr, NoteEnvelope, Polarity, ProgramCompileError, ProgramError,
-        SignalKind, TargetDecl,
+        Amount, ControlSource, Corners, Curve, CurveSegment, DepthBy, LevelFollower, Lfo, LfoRate,
+        Macro, NoteAdsr, NoteEnvelope, Polarity, ProgramCompileError, ProgramError, SignalKind,
+        TargetDecl, TimeSource,
     };
     pub use tutti_modulation::{
-        ControlProgram, InputLayer, Layer, LfoShape, PeriodPoint, SignalSource, SourceId, Waveform,
+        ControlProgram, InputLayer, Layer, LfoShape, Parts, PeriodPoint, SignalSource, SourceId,
+        Waveform,
     };
     pub use tutti_modulation::{
         DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,
-        SourceKey, TargetKey,
+        SignalKey, TargetKey, TimeKey,
     };
 }
 
@@ -853,23 +854,25 @@ pub mod plugin {
     pub use tutti_plugin_types::features::{FeatureReport, Features};
     pub use tutti_plugin_types::{
         AuComponentType, AutomationModeError, Axis, BridgeLosses, ChunkOutcomes, ClapFeature,
-        ContentScale, ControlRole, EditorPresence, EmptyVersionText, Helper, InvalidContentScale,
-        IpcError, IpcResult, KeyEvent, KeyUse, LatencyVerdict, LinearRange, Locator, Measured,
-        NotChecked, ParamFlags, ParamSteps, ParamUnit, ParameterInfo, PipelineCounts, PlainMap,
-        PlainUnit, PluginClass, PluginError, PluginFormat, PluginParamRange, PluginTooWide,
-        PluginVersion, ProbeConfig, ServerLosses, StateError, StateHash, TailVerdict,
-        UnknownExtension, Verdict, VersionText, Vst2Category, Vst3PlugType, Vst3SubCategories,
+        ContentScale, ControlRole, EditOutcome, EditorPresence, EmptyVersionText, Helper,
+        InvalidContentScale, IpcError, IpcResult, KeyEvent, KeyUse, LatencyVerdict, LinearRange,
+        Locator, Measured, NotChecked, ParamFlags, ParamRole, ParamSteps, ParamUnit, ParameterInfo,
+        PipelineCounts, PlainMap, PlainUnit, PluginClass, PluginError, PluginFormat,
+        PluginParamRange, PluginTooWide, PluginVersion, ProbeConfig, ServerLosses, StateError,
+        StateHash, TailVerdict, UnknownExtension, Verdict, VersionText, Vst2Category, Vst3PlugType,
+        Vst3SubCategories,
     };
     pub use tutti_plugin_types::{
         AutomationMode, MainThreadMarker, MainWork, MainWorkHandle, MidiAssignment, MidiSource,
         NoteName, ParamGroup, PluginPreset, TrackInfo, TrackKind,
     };
     pub use tutti_plugin_types::{
-        EditorError, EditorMirrorError, EditorOpened, LoadStage, NoEditorHost, RateRefusal,
-        RateRefusalCause, ServerError, TerminationReason,
+        EditorError, EditorMirrorError, EditorOpened, EditorSize, LoadStage, NoEditorHost,
+        NotAnEditorSize, RateRefusal, RateRefusalCause, ServerError, TerminationReason,
     };
     pub use tutti_plugin_types::{
-        FrameTooLarge, ResultError, SlabAccessError, SlabError, SlabLayoutError,
+        FrameTooLarge, ResultError, SampleWidthMismatch, SlabAccessError, SlabError,
+        SlabLayoutError,
     };
     // What a `ProbeFailure` holds.
     pub use tutti_plugin_types::{MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal};
@@ -893,14 +896,14 @@ pub mod plugin {
 /// a file (`MidiFile`, which is a `StandardMidiFile` or a `ClipFile`; `Track`, `Tick`), a message (`Message`, `Ump`,
 /// `MidiChannel`, `MidiGroup`, `NoteNumber`, `NoteVelocity`, `Voice1`, `SysexAssembler`, `Midi1Parser`), a timed event, the keys
 /// that play an instrument or a live input (`MidiKeys`),
-/// the session's MIDI (`Midi`, `InstrumentHandle`), its route rule, events and
-/// errors (`MidiRouteRule`, `MidiRouteId`, `MidiEvent`, `MidiError`), its
+/// the session's MIDI (`Midi`, `InstrumentDecl` and its `LeaseError`), its route rule, events and
+/// errors (`MidiRoutes`, `MidiRouteRule`, `MidiEvent`, `MidiError`), its
 /// followers (`FollowTempo`, `FollowClock`, `FollowMachineControl`), the
 /// sync node that sends the transport (`SyncOut`, `SyncMessages`), a host's own output (`MidiSink`, `OpenMidiSink`, `Stamping`), and under `midi-hardware` a device (`MidiDeviceId`,
 /// `DeviceInfo`), the ports a session opens for them
 /// (`MidiInput`, `MidiOutput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
 /// its MIDI-CI peers support and how to switch one (`PeerProfiles`,
-/// `ListedProfile`, `SwitchProfile`, `ProfilesChange`). The translation layer
+/// `ListedProfile`, `SwitchRefusal`, `ProfilesChange`). The translation layer
 /// (`Midi2Translator`, `Midi1Translator`), the runtime's clock sync and the MIDI-CI codec
 /// belong to `tutti-midi-protocol`, `tutti-midi-runtime` and `tutti-midi-device`.
 /// Feature `midi`.
@@ -909,13 +912,13 @@ pub mod midi {
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_ci::{
         ChannelControllers, ChannelsDetail, CiCategories, CiDeviceId, CiPeer, DataControl,
-        DetailsData, DeviceBody, DiscoveryData, EnabledMpeZones, InquiryTarget,
-        ManufacturerProfile, MaxSysexSize, MessageText, Nak, NakStatus, NotADataControl,
-        NotADeviceId, NotASysexSize, NotProfileChannels, NoteData, OfferError, ProcessError,
-        ProcessFeatures, ProfileChange, ProfileDataError, ProfileEntry, ProfileOffer,
-        ProfileOfferEntry, ProfileOutcome, ProfileRequest, ProfileRequestError, ProfileState,
-        ProfileTable, ReplyData, ReplyVersion2, ReportRequest, ReportScope, SpecificData,
-        StandardProfile, SystemMessages,
+        DeviceBody, DiscoveryData, EnabledMpeZones, InquiryTarget, LengthField,
+        ManufacturerProfile, MaxSysexSize, MessageText, NakStatus, NotADataControl, NotADeviceId,
+        NotASysexSize, NotProfileChannels, NoteData, OfferError, ProcessError, ProcessFeatures,
+        ProfileChange, ProfileDataError, ProfileEntry, ProfileOffer, ProfileOfferEntry,
+        ProfileOutcome, ProfileRequest, ProfileRequestError, ProfileState, ProfileTable, ReplyData,
+        ReplyVersion2, ReportRequest, ReportScope, SevenBitData, StandardProfile, StatusCode,
+        StatusMessage, SystemMessages,
     };
     pub use tutti_midi_ci::{
         CountedVersion, NotCountedVersion, NotSetProfileOn, ProfileChannels, ProfileFormat,
@@ -979,16 +982,16 @@ pub mod midi {
         MdsIdentity, MessageType, Metronome, Midi1Bytes, Midi1Port, MixedDataHeader, MpeChannels,
         MpeOverlap, MpeZoneSet, MpeZoneSpan, NotChunkSize, NotManufacturerId, NoteKey,
         NoteKeyEvent, PerNoteManagement, Pitch, RegisteredData, RegisteredPerNoteController,
-        Reserved, ReservedAccents, ReservedAttribute, Rpn, SharpsFlats, Stream, SyllableError,
-        Sysex7Packet, Sysex7Packets, Sysex8Packet, Sysex8Packets, Sysex8Stream, Sysex8StreamCount,
-        Sysex8StreamId, Sysex8StreamIds, SysexError, SysexMessage, SysexPart, SysexRef,
-        SysexStatus, SysexStep, System, U4, UiHint, UmpVersion, Unknown, Utility, Voice2,
+        Reserved, ReservedAccents, ReservedAttribute, Rpn, SharpsFlats, StateValue, Stream,
+        SyllableError, Sysex7Packet, Sysex7Packets, Sysex8Packet, Sysex8Packets, Sysex8Stream,
+        Sysex8StreamCount, Sysex8StreamId, Sysex8StreamIds, SysexError, SysexMessage, SysexPart,
+        SysexRef, SysexStatus, SysexStep, System, U4, UiHint, UmpVersion, Unknown, Utility, Voice2,
     };
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,
         Message, Midi1Parser, MidiChannel, MidiChannelSet, MidiGroup, MidiGroupSet, NoteNumber,
-        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, Ump,
-        Voice1,
+        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28,
+        Ump, Voice1,
     };
     pub use tutti_ump::{
         Articulation, ArticulationError, Classification, ColorSound, CoreSound,
@@ -1002,7 +1005,7 @@ pub mod midi {
         FunctionBlockCountOutOfRange, FunctionBlockIdOutOfRange, GroupChannelIndexOutOfRange,
         GroupSpanOutOfRange, MidiChannelOutOfRange, MidiGroupOutOfRange, MpeChannelsOutOfRange,
         NotOnMidiScale, NoteNumberOutOfRange, SharpsFlatsOutOfRange, TicksPerQuarterNoteOutOfRange,
-        U4OutOfRange, U7OutOfRange, U14OutOfRange,
+        U4OutOfRange, U7OutOfRange, U14OutOfRange, U28OutOfRange,
     };
     pub use tutti_ump::{CiVersion, FlexTempo, JrTicks, NotAVersion};
     pub use tutti_ump::{
@@ -1011,18 +1014,17 @@ pub mod midi {
     pub use tutti_ump::{Held, HeldControllers, KeyBitset};
     pub use tutti_ump::{Join, PacketSpan, Spans};
 
-    /// The session's one MIDI error: each cause (hardware, send, route) is its
+    /// The session's one MIDI error: each cause (hardware, send) is its
     /// source.
     #[cfg(feature = "session")]
     pub use tutti_session::MidiError;
     #[cfg(feature = "session")]
-    pub use tutti_session::RouteDeclarer;
-    #[cfg(feature = "session")]
     pub use tutti_session::{
-        AnyNode, ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl,
-        FollowTempo, HeldReader, InstrumentHandle, LoadMidi, LoadReport, LoadedMidi, LoadedTrack,
-        LoadingMidi, Midi, MidiEvent, MidiRouteId, MidiRouteRule, MidiSink, NoCommonTimelineError,
-        NotInstrument, OpenMidiSink, Stamping, TrackError, UnfollowCause, Unplayed,
+        ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl, FollowTempo,
+        FollowedInput, HeldReader, InstrumentDecl, LeaseError, LoadMidi, LoadReport, LoadedMidi,
+        LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteRule, MidiRoutes, MidiSink, MidiSync,
+        NoCommonTimelineError, OpenMidiSink, RouteSource, SinkId, Stamping, TrackError,
+        UnfollowCause, Unplayed,
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
@@ -1045,8 +1047,8 @@ pub mod midi {
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
         ChannelProfile, ListedPeer, ListedProfile, MidiInputInfo, MidiOutputInfo, MidiPolicy,
-        MidiPolicyError, MidiPortError, NoHardware, PortCause, ProfilePeer, ReportPeer,
-        RequestReport, RestorePeerState, SavePeerState, SwitchProfile, SwitchRefusal, WholeProfile,
+        MidiPolicyError, MidiPortError, NoHardware, PeerReply, PortCause, ProfilePeer, ReportPeer,
+        RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
     };
     #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
     pub use tutti_ump::{EndpointName, InstanceIdError, Name, NameError, ProductInstanceId};
@@ -1074,7 +1076,10 @@ pub mod midi {
             PendingHosts, Requests, Retransmit, SessionConfig, Timer, TimerOutOfRange, Username,
         };
         #[cfg(feature = "session")]
-        pub use tutti_session::{MidiNetwork, NetworkError, NetworkEvent, OpenClient, OpenHost};
+        pub use tutti_session::{
+            MidiNetwork, NetworkError, NetworkEvent, NetworkId, OpenClient, OpenHost, PeerEnd,
+            PeerSource,
+        };
     }
 
     /// Universal System Exclusive messages: what `Universal` reads and `Addressed`
@@ -1121,8 +1126,7 @@ pub mod midi {
 
     /// The typed data of the MIDI-CI Profiles: the Profile definitions an app
     /// reads from a peer's Profile Details reply and the controllers a Profile
-    /// enables. `DetailsData::decode` reads a reply by its Profile Id and Inquiry
-    /// Target.
+    /// enables. `SevenBitData::as_channels` reads a Number of MIDI Channels reply.
     pub mod profile {
         pub use tutti_midi_ci::{
             ArticulationDetails, ArticulationDetailsError, ArticulationFeatures, ArticulationLevel,
@@ -1146,25 +1150,24 @@ pub mod midi {
         pub use tutti_midi_ci::mcoded7::Mcoded7Error;
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_ci::{
-            Ack, AckStatus, ActionError, BodyLimit, BufferLimit, CallError, CallId, CanSet,
-            CcIndex, ChunkNo, ClusterKind, ColumnSource, ConfirmIcon, ConfirmType, Confirmation,
+            AckStatus, ActionError, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex,
+            ChunkNo, ClusterKind, ColumnSource, ConfirmIcon, ConfirmType, Confirmation,
             ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind, CustomResource,
-            EntryError, ExtensionError, InvalidValue, JsonPointer, LinkRole, ListedTwice, ModeId,
-            NotABodyLimit, NotABufferLimit, NotAChunkNo, NotAPeChannel, NotAPeMidiMode,
-            NotAPriority, NotARequestId, NotASimultaneousRequests, NotAStateSize, NotAStepCount,
-            NotAStreamLimit, NotATimeoutWait, NotSignificantBits, NotUnixSeconds, OpaqueBody,
-            PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate, PartialValue,
-            PeAllCtrlEntry, PeAllCtrlList, PeAnswer, PeBankProgram, PeBasicChannelRx,
+            EntryError, EntryList, ExtensionError, InvalidValue, JsonPointer, LinkRole,
+            ListedTwice, ModeId, NotABodyLimit, NotABufferLimit, NotAChunkNo, NotAPeChannel,
+            NotAPeMidiMode, NotAPriority, NotARequestId, NotASimultaneousRequests, NotAStateSize,
+            NotAStepCount, NotAStreamLimit, NotATimeoutWait, NotSignificantBits, NotUnixSeconds,
+            OpaqueBody, PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate,
+            PartialValue, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx,
             PeBasicChannelTx, PeBinary, PeBodyError, PeCacheTime, PeCapabilities,
-            PeCapabilitiesFailure, PeChCtrlEntry, PeChCtrlList, PeChannel, PeChannelEntry,
-            PeChannelList, PeChannelMode, PeChunkError, PeCluster, PeColumn, PeController, PeCtrl,
-            PeCtrlMapEntry, PeCtrlMapList, PeCurrentMode, PeData, PeDataError, PeDataFault,
-            PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError, PeExtensions, PeExternalSync,
-            PeExtra, PeExtraError, PeFlowControl, PeHeaderError, PeHeaderTooLong, PeJson,
-            PeJsonError, PeJsonSchema, PeLink, PeLocalOn, PeMessage, PeMidiMode, PeModeEntry,
-            PeModeList, PeObject, PeOpaque, PeOutcome, PePage, PeProgramEntry, PeProgramList,
-            PeReassemblyError, PeReply, PeRequestId, PeResource, PeResourceList, PeResponse,
-            PeSetScope, PeSignal, PeState, PeStateEntry, PeStateList, PeStatus, PeStatusClass,
+            PeCapabilitiesFailure, PeChCtrlEntry, PeChannel, PeChannelEntry, PeChannelMode,
+            PeChunkError, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode,
+            PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy,
+            PeError, PeExtensions, PeExternalSync, PeExtra, PeExtraError, PeFlowControl,
+            PeHeaderError, PeHeaderTooLong, PeJson, PeJsonError, PeJsonSchema, PeLink, PeLocalOn,
+            PeMessage, PeMidiMode, PeModeEntry, PeObject, PeOpaque, PeOutcome, PePage,
+            PeProgramEntry, PeReassemblyError, PeReply, PeRequestId, PeResource, PeResourceList,
+            PeResponse, PeSetScope, PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass,
             PeTerminator, PeText, PeTextError, PeTransaction, PeUnreadable, PeVersion, Place,
             Priority, PropertyName, PropertyNameError, RefusedAt, RequestRefused, ResIdUse,
             ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure,
@@ -1178,8 +1181,7 @@ pub mod midi {
         pub use tutti_midi_hardware::{PropertyAsk, PropertyCall, PropertyChange, PropertyPeer};
         #[cfg(all(feature = "session", feature = "midi-hardware"))]
         pub use tutti_session::{
-            GetProperty, ListedResource, PeFailure, ResourcePeer, SetProperty, Subscribe,
-            Subscription, SubscriptionCause,
+            ListedResource, PeFailure, ResourcePeer, Subscription, SubscriptionCause,
         };
     }
 }

@@ -30,10 +30,6 @@ use crate::{AppKey, Clock, Session, SessionFloat};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SamplerError {
-    /// The session holds no disk streamer: it was built without one (a
-    /// detached session, which only the `testing` feature builds).
-    #[error("the session has no disk streamer")]
-    NoStreamer,
     /// The streamer is thread work of tutti's, and this target starts none (the web):
     /// only an offline session that opens no stream runs there.
     #[error("{0} needs a thread of tutti's, and this target starts none")]
@@ -140,9 +136,8 @@ pub type OpeningStream<F> = Unblocked<OpenStream<F>, OpenedStream<F>, LoadError>
 /// back with [`Session::apply`](crate::Session::apply): the stream's control
 /// side and the reader its voice is built from, in the session's float. The
 /// reader is the voice's (`DiskVoice::from_reader`); the stream is the control
-/// side, which a `VoiceNode::streaming` or a pool's `add_streaming` takes, so
-/// the voice sounds for as long as the node or the pool slot lives. Dropping
-/// the stream ends it.
+/// side, which a streamed `VoiceNodeConfig` takes, so the voice sounds for as long as
+/// the node or the pool row lives. Dropping the stream ends it.
 ///
 /// A session applies only what was read in its own float; the other is a type
 /// error:
@@ -194,7 +189,6 @@ impl<F: SessionFloat> Sealed<F> for OpenedStream<F> {
         let (stream, reader) = streamer
             .adopt(opened)
             .map_err(|error| adopt_refusal(cut, error))?;
-        session.sampler.keep(stream.reclaimer());
         Ok((stream, reader))
     }
 }
@@ -210,7 +204,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// # Errors
     ///
-    /// [`SamplerError::NoStreamer`] when the session holds no disk streamer, and
     /// [`SamplerError::NeedsThreads`] where the target starts no thread to run it.
     pub fn open_stream(
         &self,
@@ -221,11 +214,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .sampler
             .streamer
             .as_ref()
-            .ok_or(if crate::background::THREADS {
-                SamplerError::NoStreamer
-            } else {
-                SamplerError::NeedsThreads(crate::BackgroundWork::Streamer)
-            })?;
+            .ok_or(SamplerError::NeedsThreads(crate::BackgroundWork::Streamer))?;
         Ok(OpenStream {
             cut: Cut::of(self),
             read: streamer.open_stream(asset, start),

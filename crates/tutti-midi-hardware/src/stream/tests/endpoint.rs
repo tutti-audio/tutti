@@ -5,8 +5,8 @@
 use super::ci::{GROUP_0, ci_sent, peer, peer_declaring, polled};
 use super::*;
 use crate::{CiChange, Polled, ProfilesChange};
-use tutti_midi_ci::CiCategories;
 use tutti_midi_ci::CiMessage;
+use tutti_midi_ci::{CI_VERSION, CiCategories};
 use tutti_midi_device::MidiIdentity;
 use tutti_ump::ProductInstanceId;
 use tutti_ump::{
@@ -121,30 +121,6 @@ fn a_peers_endpoint_discovery_is_answered_with_the_presented_endpoint() {
     assert!(!config.rx_jr && !config.tx_jr);
 }
 
-/// A Product Instance Id the identity carries is answered when asked for.
-#[test]
-fn the_product_instance_id_is_answered_when_the_identity_has_one() {
-    let id = ProductInstanceId::new("SN-0042").unwrap();
-    let mut who = presented(identity());
-    who.identity.instance = Some(id);
-    let mut wire = presenting(Some(who));
-    let ask = Stream::EndpointDiscovery {
-        version: ASKING,
-        filter: DiscoveryFilter {
-            endpoint_info: false,
-            device_identity: false,
-            endpoint_name: false,
-            product_instance_id: true,
-            stream_configuration: false,
-        },
-    };
-    let sent = answered(&mut wire, ask, 100);
-    let [Stream::ProductInstanceId(_, text)] = sent.as_slice() else {
-        panic!("only the Product Instance Id: {sent:?}");
-    };
-    assert_eq!(&text[..7], b"SN-0042");
-}
-
 fn ask_instance_id() -> Stream {
     Stream::EndpointDiscovery {
         version: ASKING,
@@ -242,8 +218,11 @@ fn the_session_reports_the_product_instance_id_in_force() {
 
 /// M2-104 §7.1.8: a Function Block Discovery for block 0 is answered with its
 /// Function Block Info: the one block, bidirectional, active, over the Groups
-/// the session was given from the first, MIDI-CI not declared.
-/// Spec: m2-104/7.1.8#1
+/// the session was given from the first, declaring the MIDI-CI Message
+/// Version/Format the session runs on it: UMP 1.1 requires version 1 or higher
+/// when MIDI-CI is supported, and the declared one is the one `tutti-midi-ci`
+/// sends.
+/// Spec: m2-104/7.1.8#1, m2-104/7.1.8#9
 #[test]
 fn a_function_block_discovery_is_answered_with_the_one_block_over_the_sessions_groups() {
     let mut wire = presenting(Some(presented_over(4)));
@@ -263,7 +242,7 @@ fn a_function_block_discovery_is_answered_with_the_one_block_over_the_sessions_g
     assert_eq!(block.direction, BlockDirection::Bidirectional);
     assert_eq!(block.first_group.value(), FirstGroup::new(0));
     assert_eq!(block.groups_spanned.value(), GroupSpan::new(4));
-    assert_eq!(block.midi_ci_version, None);
+    assert_eq!(block.midi_ci_version, Some(CI_VERSION.into()));
 }
 
 /// A session that presents nothing is not an Endpoint to its peers: a

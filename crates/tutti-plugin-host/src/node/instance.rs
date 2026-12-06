@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use tutti_plugin_types::{MainThreadMarker, MainWorkHandle};
+use tutti_plugin_types::{Activation, MainThreadMarker, MainWorkHandle};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
@@ -25,7 +25,7 @@ use tutti_rt::Mutex;
 use tutti_rt::Rt;
 
 use super::rebind::{RebindError, Settlement};
-use crate::MidiMapSlot;
+use crate::MidiTranslation;
 
 use tutti_plugin_types::ParamEdit;
 use tutti_plugin_types::PluginTail;
@@ -35,7 +35,7 @@ use tutti_plugin_types::{IpcResult, StateError};
 /// [`Instance::pump`]: each field is a re-read the core did after the
 /// plugin's own request.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Changes {
+pub(crate) struct Changes {
     /// The new latency, when it moved.
     pub(super) latency: Option<Samples>,
     /// The new tail, when it moved.
@@ -203,11 +203,11 @@ impl Silenced {
 
 /// Whether the plugin is lost, and why: set once, by the instance, when its
 /// lifecycle poisons, and readable with no lock by the nodes over the
-/// instance and the handle's [`Health`](tutti_plugin_types::Health). A latch:
+/// instance and the handle's liveness. A latch:
 /// nothing else is published through it, so a node dropped while the control
 /// side holds the instance reads it directly.
 #[derive(Debug, Default)]
-pub(super) struct Lost(OnceLock<PluginFailure>);
+pub(crate) struct Lost(OnceLock<PluginFailure>);
 
 impl Lost {
     /// Whether the plugin is lost.
@@ -244,7 +244,7 @@ impl Figures {
 }
 
 /// A plugin of hosting `L` and where it is in its life.
-pub(super) struct Instance<L: Loaded> {
+pub(crate) struct Instance<L: Loaded> {
     lifecycle: Lifecycle<L>,
     state: State,
     /// The Processor's way to the node's realtime end.
@@ -291,10 +291,18 @@ pub(super) struct Instance<L: Loaded> {
     figures: Arc<Figures>,
     /// The controller map the node translates by: the plugin's declared table
     /// and the app's entries, published to every node over this instance.
-    midi_map: MidiMapSlot,
+    midi_map: MidiTranslation,
     /// The plugin re-read its declared table (or was rebuilt) since the map
     /// last took it.
     midi_map_stale: bool,
+    /// Adopts the controller map's cell where the instance builds it; the main
+    /// thread's [`pump`](Self::pump) ticks it. Dropped with the instance.
+    collector: tutti_rt::Collector,
+    /// Counts the rates and render modes the plugin refused, as the lifecycle
+    /// reports them: one count per reported refusal, in either hosting. The
+    /// node's controls own the cell it adds to
+    /// ([`count_refused_into`](Self::count_refused_into)).
+    refused: Option<tutti_rt::TallyWriter<u64>>,
 }
 
 impl<L: InProcess> Instance<L> {
@@ -333,6 +341,18 @@ impl<L: InProcess> Instance<L> {
         let (this, rt) = Self::start(main, loaded, Some(origin), sample_rate, block_size, width)?;
         Ok((this, rt, restored))
     }
+
+    /// The plugin's `Control` surface (parameters, state, presets), wherever
+    /// it is in its life. `None` once it is lost.
+    pub(crate) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
+        self.lifecycle.control()
+    }
+
+    /// The plugin's [`Writes`](tutti_plugin_types::Writes) wherever it is in
+    /// its life: the controller's while it is active. `None` once it is lost.
+    pub(super) fn writes(&mut self) -> Option<&mut dyn tutti_plugin_types::Writes> {
+        self.lifecycle.writes()
+    }
 }
 
 impl<L: Loaded> Instance<L> {
@@ -354,7 +374,7 @@ impl<L: Loaded> Instance<L> {
         width: FloatWidth,
     ) -> IpcResult<(Self, Rt<L::Processor>)> {
         let widths = loaded.widths(main);
-        let wiring = tutti_plugin_types::Control::wiring(&loaded, main);
+        let wiring = tutti_plugin_types::Driven::wiring(&loaded, main);
         let prepare = MaxBlock::new(Samples::new(block_size))
             .map(|block| Prepare::new(sample_rate, block).with_format(widths.negotiate(width)))
             .ok_or(IpcError::BlockUnsupported { frames: block_size })?;
@@ -376,9 +396,12 @@ impl<L: Loaded> Instance<L> {
             committed: false,
             lost: Arc::default(),
             figures: Arc::default(),
-            midi_map: MidiMapSlot::new(&wiring),
+            midi_map: MidiTranslation::new(&wiring),
             midi_map_stale: false,
+            collector: tutti_rt::Collector::new(),
+            refused: None,
         };
+        tutti_rt::Adopt::adopt(&this.midi_map, &mut this.collector);
         this.bind_process_request();
         let refused = this.drive(main, Event::Op(HostOp::Activate(prepare)));
         if let Some(trouble) = refused {
@@ -392,20 +415,22 @@ impl<L: Loaded> Instance<L> {
 
     /// A plugin its shell activated itself, on any thread, at `prepare`
     /// (`Lifecycle::adopt`): the Processor is lent to the realtime end this
-    /// returns. For a hosting whose activation needs no main thread.
+    /// returns. For a hosting whose activation needs no main thread. `midi_map`
+    /// is the translation the node's controls already carry, which takes the
+    /// table `wiring` declares.
     ///
     /// The [`widths`](Self::widths) of an adopted instance are the width it
     /// runs at, not the plugin's capability: an out-of-process plugin's capability is
     /// the server's `Loaded::widths`, which this side is not told.
-    pub(super) fn adopt(
-        processor: L::Processor,
-        controller: L::Controller,
+    pub(crate) fn adopt(
+        activation: Activation<L>,
         prepare: Prepare,
         wiring: &tutti_plugin_types::PluginWiring,
+        midi_map: MidiTranslation,
     ) -> (Self, Rt<L::Processor>) {
+        midi_map.declare(wiring);
         let (mut hand, rt) = Hand::threaded();
-        let (lifecycle, state) =
-            Lifecycle::adopt(processor, controller, prepare, wiring, &mut hand);
+        let (lifecycle, state) = Lifecycle::adopt(activation, prepare, wiring, &mut hand);
         let mut this = Self {
             lifecycle,
             state,
@@ -423,20 +448,29 @@ impl<L: Loaded> Instance<L> {
             committed: false,
             lost: Arc::default(),
             figures: Arc::default(),
-            midi_map: MidiMapSlot::new(wiring),
+            midi_map,
             midi_map_stale: false,
+            collector: tutti_rt::Collector::new(),
+            refused: None,
         };
+        tutti_rt::Adopt::adopt(&this.midi_map, &mut this.collector);
         this.bind_process_request();
         this.publish_figures();
         (this, rt)
+    }
+
+    /// Counts the rates and render modes the plugin refuses into `counters`'
+    /// cell from now on, in place of the cell held.
+    pub(super) fn count_refused_into(&mut self, counters: &crate::DeliveryCounters) {
+        self.refused = Some(counters.losses.settings_refused.writer());
     }
 
     /// Binds the plugin's request to be processed to this instance's flag, once
     /// and for the plugin's life (a format host keeps its first binding).
     fn bind_process_request(&mut self) {
         let requested = Arc::clone(&self.requested);
-        if let Some(control) = self.lifecycle.control() {
-            control.bind_wake(ProcessWake::new(move || requested.raise()));
+        if let Some(driven) = self.lifecycle.driven() {
+            driven.bind_wake(ProcessWake::new(move || requested.raise()));
         }
     }
 
@@ -471,6 +505,12 @@ impl<L: Loaded> Instance<L> {
         let changes = &mut self.changes;
         let reports = &mut self.reports;
         let midi_map_stale = &mut self.midi_map_stale;
+        let refused = &self.refused;
+        let count = || {
+            if let Some(cell) = refused {
+                cell.add(1);
+            }
+        };
         // The lifecycle takes the state by value and hands the next back; a
         // fresh state is no allocation, so the one held is moved, not cloned.
         let state = std::mem::replace(&mut self.state, Lifecycle::<L>::initial_state());
@@ -486,6 +526,7 @@ impl<L: Loaded> Instance<L> {
                         reason,
                         recovery,
                     } => {
+                        count();
                         trouble = Some(Trouble::Refused {
                             rate,
                             reason,
@@ -503,6 +544,7 @@ impl<L: Loaded> Instance<L> {
                         });
                     }
                     Notice::ModeRefused { mode } => {
+                        count();
                         reports.push(PluginInvalidation::RenderModeNotApplied { mode });
                     }
                     Notice::Lost { reason } => {
@@ -554,21 +596,28 @@ impl<L: Loaded> Instance<L> {
         self.figures.publish(latency, tail);
     }
 
-    /// The plugin's `Control` surface (parameters, state, presets), wherever
-    /// it is in its life. `None` once it is lost.
-    pub(super) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
-        self.lifecycle.control()
+    /// The plugin's [`EditPasses`](tutti_plugin_types::EditPasses) wherever it
+    /// is in its life: the controller's while it is active. `None` once it is
+    /// lost.
+    pub(super) fn edit_passes(&mut self) -> Option<&mut dyn tutti_plugin_types::EditPasses> {
+        self.lifecycle.edit_passes()
+    }
+
+    /// Hands `cell` to this instance's collector, whose pump frees what the
+    /// cell retires. Control thread.
+    pub(super) fn adopt_cell(&mut self, cell: &impl tutti_rt::Adopt) {
+        cell.adopt(&mut self.collector);
     }
 
     /// The controller map the nodes over this instance translate by.
-    pub(super) fn midi_map(&self) -> MidiMapSlot {
+    pub(super) fn midi_map(&self) -> MidiTranslation {
         self.midi_map.clone()
     }
 
     /// Takes the table the plugin declares now. Main thread.
     fn declare_midi_map(&mut self, main: MainThreadMarker) {
-        if let Some(control) = self.lifecycle.control() {
-            self.midi_map.declare(&control.wiring(main));
+        if let Some(driven) = self.lifecycle.driven() {
+            self.midi_map.declare(&driven.wiring(main));
         }
     }
 
@@ -647,7 +696,13 @@ impl<L: Loaded> Instance<L> {
         main: MainThreadMarker,
         successor: Successor<L::Processor>,
         wake: Arc<WakeSlot>,
+        counters: &crate::DeliveryCounters,
     ) {
+        // The node that takes the Processor is the one whose controls count the
+        // changes the plugin refuses from here on.
+        if self.refused.is_some() {
+            self.count_refused_into(counters);
+        }
         self.hand.install(successor);
         self.incoming_wake = Some(wake);
         if let Some(trouble) = self.drive(main, Event::Op(HostOp::Relend)) {
@@ -671,7 +726,7 @@ impl<L: Loaded> Instance<L> {
 
     /// The latch set when the lifecycle poisons, shared with the nodes over
     /// this instance and the handle's health.
-    pub(super) fn lost_latch(&self) -> Arc<Lost> {
+    pub(crate) fn lost_latch(&self) -> Arc<Lost> {
         Arc::clone(&self.lost)
     }
 
@@ -737,7 +792,7 @@ impl<L: Loaded> Instance<L> {
     /// Asks for the plugin to run in `mode`. Main thread.
     ///
     /// What happens is the plugin's
-    /// [`render_mode_support`](tutti_plugin_types::Control::render_mode_support)
+    /// [`render_mode_support`](tutti_plugin_types::Driven::render_mode_support)
     /// ([`reconcile`](Self::reconcile)): a `Live` plugin is told and answers in
     /// the call, a `Served` one is told and answers later (`pump`), an
     /// `OnActivation` one is reconfigured through the lifecycle, the
@@ -767,6 +822,24 @@ impl<L: Loaded> Instance<L> {
         reconciled
             && self.mode_support(Some(main)) != Some(RenderModeSupport::Unsupported)
             && self.render_mode() == mode
+    }
+
+    /// [`set_render_mode`](Self::set_render_mode) for a mode the host owes the
+    /// plugin, no node's Processor in hand: a refusal that raised no notice
+    /// raises [`PluginInvalidation::RenderModeNotApplied`], so the app reads
+    /// every given-up mode from one notice (a refusal the lifecycle reported is
+    /// not reported again). A plugin with no render mode
+    /// ([`RenderModeSupport::Unsupported`]) is told nothing and refuses nothing,
+    /// and a lost plugin has its own report.
+    pub(super) fn tell_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) {
+        let reported = self.reports.len();
+        let accepted = self.set_render_mode(main, mode, None);
+        let declined = !accepted
+            && !self.lifecycle.is_poisoned()
+            && self.mode_support(Some(main)) != Some(RenderModeSupport::Unsupported);
+        if declined && self.reports.len() == reported {
+            self.note_mode_not_applied(mode);
+        }
     }
 
     /// The render mode a prepare of the graph carries, told to the plugin when
@@ -811,8 +884,8 @@ impl<L: Loaded> Instance<L> {
     fn mode_support(&mut self, main: Option<MainThreadMarker>) -> Option<RenderModeSupport> {
         let main = main?;
         self.lifecycle
-            .control()
-            .map(|c| c.render_mode_support(main))
+            .driven()
+            .map(|driven| driven.render_mode_support(main))
     }
 
     /// How far the plugin is from what the host wants ([`State::behind`]); the
@@ -1037,12 +1110,12 @@ impl<L: Loaded> Instance<L> {
     /// counts and latency may both have moved), and reports what an activation
     /// read. Main thread: a re-read dispatches `effGetTailSize`.
     pub(super) fn pump(&mut self, main: MainThreadMarker) -> Changes {
-        self.midi_map.reclaim();
+        let _ = self.collector.tick();
         let mut asked = Vec::new();
         let mut told = Vec::new();
-        if let Some(control) = self.lifecycle.control() {
-            control.take_requests(main, &mut asked);
-            control.take_answers(main, &mut told);
+        if let Some(driven) = self.lifecycle.driven() {
+            driven.take_requests(main, &mut asked);
+            driven.take_answers(main, &mut told);
         }
         for answer in told {
             if let Some(trouble) = self.drive(main, Event::Answered(answer)) {
@@ -1103,8 +1176,8 @@ impl<L: Loaded> Instance<L> {
     /// The plugin's parameter edits since the last call.
     pub(super) fn drain_param_changes(&mut self, main: MainThreadMarker) -> Vec<ParamEdit> {
         let mut edits = Vec::new();
-        if let Some(control) = self.lifecycle.control() {
-            control.take_reported_edits(main, &mut edits);
+        if let Some(passes) = self.lifecycle.edit_passes() {
+            passes.take_reported_edits(main, &mut edits);
         }
         edits
     }
@@ -1375,7 +1448,7 @@ mod tests {
         Rt<tutti_plugin_types::fake::FakeProcessor>,
         tutti_plugin_types::fake::FakePlugin,
     ) {
-        use tutti_plugin_types::{Control, Loaded};
+        use tutti_plugin_types::{Driven, Loaded};
         let (fake, loaded) = tutti_plugin_types::fake::FakePlugin::new();
         fake.take_render_mode(support);
         let main = main_thread();
@@ -1384,10 +1457,11 @@ mod tests {
             SampleRate::SR_48K,
             tutti_buffers::MaxBlock::new(Samples::new(64)).expect("a block"),
         );
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
-        let (instance, rt) = Instance::adopt(processor, controller, prepare, &wiring);
+        let (instance, rt) =
+            Instance::adopt(activation, prepare, &wiring, MidiTranslation::new(&wiring));
         fake.clear_calls();
         (instance, rt, fake)
     }
@@ -1423,6 +1497,35 @@ mod tests {
         assert!(!cycled(&fake), "{:?}", fake.calls());
         assert_eq!(instance.render_mode(), RenderMode::Offline, "kept");
         assert!(instance.renders());
+    }
+
+    /// **A plugin with no render mode is told nothing and raises no notice**:
+    /// the owed mode is kept for its next activation, and `RenderModeNotApplied`
+    /// is for a decline only.
+    #[test]
+    fn telling_a_plugin_without_a_render_mode_raises_no_notice() {
+        let (mut instance, _rt, _fake) = adopted(RenderModeSupport::Unsupported);
+        instance.tell_render_mode(main_thread(), RenderMode::Offline);
+        assert!(instance.reports.is_empty(), "{:?}", instance.reports);
+    }
+
+    /// **A plugin that takes the mode raises no notice.**
+    #[test]
+    fn telling_a_plugin_that_takes_the_mode_raises_no_notice() {
+        let (mut instance, _rt, fake) = adopted(RenderModeSupport::Live);
+        instance.tell_render_mode(main_thread(), RenderMode::Offline);
+        assert_eq!(fake.told_render_mode(), Some(RenderMode::Offline));
+        assert!(instance.reports.is_empty(), "{:?}", instance.reports);
+    }
+
+    /// **A refusal the lifecycle already reported is reported once**: the
+    /// instance adds no second notice for the mode it was refused.
+    #[test]
+    fn a_refusal_the_lifecycle_reported_is_not_reported_again() {
+        let (mut instance, _rt, fake) = adopted(RenderModeSupport::OnActivation);
+        fake.refuse_rate(Some(SampleRate::SR_48K));
+        instance.tell_render_mode(main_thread(), RenderMode::Offline);
+        assert_eq!(instance.reports.len(), 1, "{:?}", instance.reports);
     }
 
     /// **A live plugin is told the mode where it runs**, and is neither

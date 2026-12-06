@@ -34,6 +34,15 @@ au = ["dep:tutti-au-host"]
 # instance for the host to load.
 vst2 = ["dep:tutti-vst2-host"]
 
+# `testing`: the mock `plugin-server` rig (`tutti_plugin::testing`), for the
+# tests of this crate and of the session over a served plugin. A test turns it
+# on through its dev-dependency; never on in a shipping build.
+testing = [
+    "dep:interprocess",
+    "tutti-plugin-ipc/testing",
+    "tutti-plugin-types/testing",
+]
+
 [dependencies]
 # The format-generic half of hosting: the handle, the node's controls, the
 # transport and parameter delivery, and the in-process node.
@@ -64,6 +73,10 @@ tutti-plugin-db = { version = "0.0.1", path = "../tutti-plugin-db" }
 # Logging
 tracing.workspace = true
 
+# A served fork captures its state on its own thread, which waits for the
+# bridge's answer.
+futures-lite.workspace = true
+
 thiserror = { workspace = true, features = ["std"] }
 
 serde = { version = "1", features = ["derive"], optional = true }
@@ -82,6 +95,9 @@ tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
 # `PriorityRequest` for the pressure suite's priority probe.
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 
+# The mock plugin-server speaks the wire by hand.
+interprocess = { version = "2", optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Audio Unit hosting (optional, macOS only): `au` enables nothing elsewhere.
 tutti-au-host = { version = "0.0.1", path = "../tutti-au-host", optional = true }
@@ -89,8 +105,6 @@ tutti-au-host = { version = "0.0.1", path = "../tutti-au-host", optional = true 
 [dev-dependencies]
 # `at_frame` and `unit_value`: the parameter points the tests build.
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
-# Test reads block on a `ParamRead` (a test may block).
-futures-lite.workspace = true
 tutti-midi-runtime = { path = "../tutti-midi-runtime" }
 # The tests' tempo maps and note timing.
 tutti-tempo = { path = "../tutti-tempo" }
@@ -98,12 +112,8 @@ tutti-music = { path = "../tutti-music" }
 # A size for `set_editor_size`.
 dpi.workspace = true
 tutti-ump = { path = "../tutti-ump", default-features = false }
-# The tests' mock listeners.
-# The node tests' mock plugin-server speaks the wire by hand.
-interprocess = { version = "2" }
-postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
-# The client's test-only knobs (`process_guard`).
-tutti-plugin-ipc = { path = "../tutti-plugin-ipc", features = ["testing"] }
+# The mock plugin-server this crate's tests run against.
+tutti-plugin = { path = ".", features = ["testing"] }
 tutti-engine = { path = "../tutti-engine" }
 # `contract::{drive_input, Direct}`: the in-process VST2 node driven by hand, as
 # a graph drives it, in its tests, allocation gate and bench.

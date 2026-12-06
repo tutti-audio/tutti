@@ -13,14 +13,15 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Weak};
 
 use tutti_buffers::Float;
-use tutti_graph::{EventInletWriter, NodeKey, Stamp};
+use tutti_graph::{EventInletWriter, HostValues, NodeConfig, NodeKey, Stamp};
 use tutti_midi_device::{Capabilities, Endpoint, EndpointReply, Supports};
+pub use tutti_midi_network::EndpointIdentity;
 use tutti_midi_network::{
-    Admission, AuthFailure, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event,
-    FoundHost, Host, HostConfig, NetworkEndpoint, NetworkLink, SessionConfig,
+    Admission, AuthFailure, ByeReason, Client, Credentials, EndedBy, Event, FoundHost, Host,
+    HostConfig, NetworkEndpoint, NetworkLink, SessionConfig,
 };
 use tutti_midi_runtime::{
-    LIVE_INLET_CAPACITY, MidiInputNode, MidiInputPorts, MidiOut, Outgoing, Taken,
+    LIVE_INLET_CAPACITY, MidiInputConfig, MidiInputPorts, MidiOut, Outgoing, Taken,
 };
 use tutti_platform::{Executor, Instant};
 use tutti_rt::Mutex;
@@ -237,21 +238,20 @@ pub enum NetworkEvent {
         /// Who invited.
         identity: EndpointIdentity,
     },
-    /// A Session is established with the peer: its input node is in the graph
-    /// ([`MidiNetwork::input_node`]).
+    /// A Session is established with the peer ([`MidiNetwork::peers`] lists it).
     Connected {
         /// The peer.
         identity: EndpointIdentity,
     },
     /// A new Session took the place of the peer's: it came back from another
-    /// address, or another peer took its address. Its input entry is retired, and
-    /// no Bye was sent. Reported before the new one's [`Connected`](Self::Connected).
+    /// address, or another peer took its address. What the old Session's input held
+    /// is released, and no Bye was sent. Reported before the new one's [`Connected`](Self::Connected).
     Replaced {
         /// The peer whose Session was replaced.
         identity: EndpointIdentity,
     },
-    /// The Session, or the Invitation still waiting, ended: the peer's input
-    /// entry is retired.
+    /// The Session, or the Invitation still waiting, ended: what the peer's input
+    /// held is released. The input stays for the peer's next Session.
     Ended {
         /// The peer.
         identity: EndpointIdentity,
@@ -269,7 +269,7 @@ pub enum NetworkEvent {
     },
 }
 
-impl From<NetworkEvent> for SessionEvent {
+impl<K> From<NetworkEvent> for SessionEvent<K> {
     fn from(event: NetworkEvent) -> Self {
         MidiEvent::Network(event).into()
     }
@@ -287,17 +287,26 @@ pub enum NetworkError {
     NoInvitation,
 }
 
+tutti_rt::id! {
+    /// A network's identity in one session: unique among the networks the
+    /// session has opened, and never reused. A [`SessionEnd::Peer`](crate::SessionEnd::Peer)
+    /// names the network by it.
+    pub struct NetworkId;
+}
+
 /// A peer the network knows: invited, or established.
 #[derive(Clone, Copy, Debug)]
 struct Peer {
     addr: SocketAddr,
     identity: EndpointIdentity,
-    /// The input node of an established peer; `None` while it is only invited.
-    input: Option<NodeKey>,
+    /// Whether its Session is established; a peer only invited is not. The one
+    /// reading of a peer's standing: an [`Entry`] asks the shared list, it keeps none.
+    established: bool,
 }
 
 /// What the session and the handles of one network share.
 struct NetShared {
+    id: NetworkId,
     link: Box<dyn Wire>,
     peers: Mutex<Vec<Peer>>,
 }
@@ -315,9 +324,26 @@ impl NetShared {
         self.peers
             .lock()
             .iter()
-            .filter(|peer| peer.input.is_some())
+            .filter(|peer| peer.established)
             .map(|peer| peer.addr)
             .collect()
+    }
+
+    /// Whether the peer `identity` has a Session now.
+    fn is_established(&self, identity: &EndpointIdentity) -> bool {
+        self.peers
+            .lock()
+            .iter()
+            .any(|peer| peer.established && peer.identity == *identity)
+    }
+
+    /// The identity of the peer whose Session at `addr` is established.
+    fn established_at(&self, addr: SocketAddr) -> Option<EndpointIdentity> {
+        self.peers
+            .lock()
+            .iter()
+            .find(|peer| peer.established && peer.addr == addr)
+            .map(|peer| peer.identity)
     }
 }
 
@@ -374,35 +400,93 @@ impl<R> std::fmt::Debug for MidiNetwork<R> {
     }
 }
 
+/// A peer of a network, as a start of wires: what the peer sends, by Group and
+/// channel ([`channel`](Self::channel), [`channelless`](Self::channelless)).
+/// [`MidiNetwork::peer`] makes it, for a peer established or not.
+///
+/// A wire from it carries what the peer's input node renders. The network makes
+/// the node when the peer first connects and keeps it until the network closes,
+/// so a wire from the peer carries its notes again after it connects again; it
+/// reads silence while the peer is away. The patch refuses a new wire from it
+/// with [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd) while the peer is
+/// not established, and a tap on it with
+/// [`TapEndError::NoSuchEnd`](crate::TapEndError::NoSuchEnd).
+///
+/// A patch that still declares a wire from a peer that is away is refused whole
+/// with [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd), so the app drops
+/// that wire or waits for the peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PeerSource {
+    net: NetworkId,
+    identity: EndpointIdentity,
+}
+
+impl PeerSource {
+    /// The start of the events of `channel` in `group` this peer sends.
+    #[must_use]
+    pub fn channel<K>(
+        &self,
+        group: tutti_ump::MidiGroup,
+        channel: tutti_ump::MidiChannel,
+    ) -> crate::OutputEnd<K, crate::EventWire> {
+        crate::wire_ends::midi::heard(
+            crate::midi_follow::sealed::FollowedInput::end(self),
+            group,
+            Some(channel),
+        )
+    }
+
+    /// The start of the messages of `group` this peer sends that have no
+    /// channel.
+    #[must_use]
+    pub fn channelless<K>(
+        &self,
+        group: tutti_ump::MidiGroup,
+    ) -> crate::OutputEnd<K, crate::EventWire> {
+        crate::wire_ends::midi::heard(
+            crate::midi_follow::sealed::FollowedInput::end(self),
+            group,
+            None,
+        )
+    }
+}
+
+impl crate::midi_follow::sealed::FollowedInput for PeerSource {
+    fn end(&self) -> crate::SessionEnd {
+        crate::SessionEnd::Peer(Box::new(crate::PeerEnd {
+            network: self.net,
+            identity: self.identity,
+        }))
+    }
+}
+
+impl<R> crate::wire_ends::midi::EventSink for MidiNetwork<R> {
+    fn end(&self) -> crate::SessionEnd {
+        crate::SessionEnd::MidiSink(self.sink.id())
+    }
+}
+
 impl<R> MidiNetwork<R> {
-    /// The output node: wire to its event input what should be sent to the peers
-    /// ([`MidiSink::node`]). Each established peer is sent every event.
+    /// The peer `identity` of this network, as a start of wires.
     #[must_use]
-    pub fn output_node(&self) -> NodeKey {
-        self.sink.node()
+    pub fn peer(&self, identity: EndpointIdentity) -> PeerSource {
+        PeerSource {
+            net: self.claim.shared.id,
+            identity,
+        }
     }
 
-    /// The input node of the established peer `identity`, whose event outputs carry
-    /// what it sent as a hardware input's do. A query of the state now: `None` for
-    /// a peer not established (not yet, no longer, or never).
+    /// The peers whose Session is established now: not those only invited, nor
+    /// those that left.
     #[must_use]
-    pub fn input_node(&self, identity: EndpointIdentity) -> Option<NodeKey> {
-        let inputs = self.inputs();
-        inputs
-            .iter()
-            .find(|(peer, _)| *peer == identity)
-            .map(|&(_, node)| node)
-    }
-
-    /// The established peers and their input nodes.
-    #[must_use]
-    pub fn inputs(&self) -> Vec<(EndpointIdentity, NodeKey)> {
+    pub fn peers(&self) -> Vec<EndpointIdentity> {
         self.claim
             .shared
             .peers
             .lock()
             .iter()
-            .filter_map(|peer| peer.input.map(|node| (peer.identity, node)))
+            .filter(|peer| peer.established)
+            .map(|peer| peer.identity)
             .collect()
     }
 
@@ -455,7 +539,7 @@ impl MidiNetwork<Host> {
                 .iter()
                 .find(|peer| peer.identity == identity)
                 .ok_or(NetworkError::UnknownPeer)?;
-            if peer.input.is_some() {
+            if peer.established {
                 return Err(NetworkError::NoInvitation);
             }
             peer.addr
@@ -479,12 +563,14 @@ const SUPPORTS: Supports = Supports::of(Capabilities {
 /// session's inputs hear. It has no Device Identity, so it sends no Device
 /// Identity Notification.
 fn endpoint(identity: &EndpointIdentity, groups: tutti_ump::GroupSpan) -> Endpoint {
-    Endpoint::local(SUPPORTS, groups)
+    Endpoint::local(SUPPORTS, groups, None)
         .named(*identity.name())
         .instanced(*identity.instance_id())
 }
 
-/// One peer's input as the session keeps it.
+/// One peer's input as the session keeps it: made at the peer's first Session and
+/// kept until the network closes, with or without a Session: whether it has one
+/// is the shared peer list's.
 struct Entry {
     addr: SocketAddr,
     identity: EndpointIdentity,
@@ -496,7 +582,11 @@ struct Entry {
     /// The event inlet feeding the node, and its one writer.
     inlet: NodeKey,
     writer: EventInletWriter,
-    /// Moves the node's generation on when the entry retires.
+    /// How many events the inlet's ring takes when it is empty: while the
+    /// writer finds fewer vacant, the ring holds what no block has taken.
+    empty: usize,
+    /// Moves the node's generation on when the peer leaves, and again when it
+    /// returns.
     departure: Departure,
 }
 
@@ -569,7 +659,7 @@ impl std::fmt::Debug for Networks {
 /// an input hears.
 #[derive(Clone, Copy)]
 struct InputCx<'a> {
-    mpe: &'a tutti_rt::Publisher<tutti_midi_protocol::MpeMode>,
+    host: &'a HostValues,
     layout: MidiInputPorts,
 }
 
@@ -585,24 +675,14 @@ impl Entry {
     ) -> Self {
         let (departure, generation) = Departure::new();
         let node = graph
-            .add(
-                MidiInputNode::new()
+            .add(NodeConfig::<F>::build(
+                &MidiInputConfig::new()
                     .hearing(cx.layout)
-                    .mpe(cx.mpe)
                     .following(&generation),
-            )
+                cx.host,
+            ))
             .erase();
-        let (inlet, writer) = graph.open_event_inlet(LIVE_INLET_CAPACITY);
-        let inlet = inlet.erase();
-        // Both were added a moment ago, so both are in the graph.
-        let wired = graph.set_sources(
-            EventInputPort::new(node, 0),
-            [EventOutputPort::new(inlet, 0)],
-        );
-        debug_assert!(
-            wired.is_ok(),
-            "the input node and its inlet were just added"
-        );
+        let (inlet, writer, empty) = Self::open_inlet(graph, node);
         Self {
             addr,
             identity,
@@ -610,26 +690,99 @@ impl Entry {
             node,
             inlet,
             writer,
+            empty,
             departure,
         }
+    }
+
+    /// A new event inlet feeding `node`, and its writer.
+    fn open_inlet<F: Float>(
+        graph: &mut Graph<F>,
+        node: NodeKey,
+    ) -> (NodeKey, EventInletWriter, usize) {
+        let (inlet, writer) = graph.open_event_inlet(LIVE_INLET_CAPACITY);
+        let inlet = inlet.erase();
+        // Both are in the graph: the inlet was just added and the node is the entry's.
+        let wired = graph.set_event_sources_of(
+            EventInputPort::new(node, 0),
+            &[EventOutputPort::new(inlet, 0)],
+        );
+        debug_assert!(
+            wired.is_ok(),
+            "the input node and its inlet are in the graph"
+        );
+        let empty = writer.vacant();
+        (inlet, writer, empty)
+    }
+
+    /// The peer's Session ended: the node releases what the peer held and hears
+    /// nothing until the peer returns. What the Session queued and no block has
+    /// read leaves with its inlet, which a new one replaces, so the next Session
+    /// never plays it. The edit is whether the inlet was replaced.
+    fn leave<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
+        let _ = self.departure.depart();
+        // The ring is the one record of what no block has taken: a block takes
+        // its events off it as it starts, so a push after that start is still
+        // there. A count read mid-take is low, and the inlet is then replaced.
+        let unread = self.writer.vacant() < self.empty;
+        // An inlet a host removed is replaced too, or the peer is deaf when it
+        // returns.
+        let replace = unread || !graph.contains(self.inlet);
+        if replace {
+            // A host that removed the inlet itself leaves nothing to take.
+            let _ = graph.remove(self.inlet);
+            (self.inlet, self.writer, self.empty) = Self::open_inlet(graph, self.node);
+        }
+        replace
+    }
+
+    /// The peer has a Session at `addr`: the node starts empty, with what an
+    /// earlier Session held released.
+    fn rejoin(&mut self, addr: SocketAddr, endpoint: Endpoint) {
+        self.addr = addr;
+        self.endpoint = endpoint;
+        self.departure.arrive();
     }
 }
 
 impl Networks {
-    /// The input nodes of the peers, and of those going, for the routes to read.
+    /// The input node of the established peer `identity` of the open network
+    /// `id`: `None` for a peer not established now, and for a network whose
+    /// handles were all dropped.
+    pub(crate) fn peer_node(&self, id: NetworkId, identity: &EndpointIdentity) -> Option<NodeKey> {
+        self.held_peer_node(id, identity).filter(|_| {
+            self.nets
+                .iter()
+                .find(|net| net.shared.id == id)
+                .is_some_and(|net| net.shared.is_established(identity))
+        })
+    }
+
+    /// The input node of the peer `identity` of the open network `id`, away or
+    /// not: the node the wires already made to it end at.
+    pub(crate) fn held_peer_node(
+        &self,
+        id: NetworkId,
+        identity: &EndpointIdentity,
+    ) -> Option<NodeKey> {
+        let net = self
+            .nets
+            .iter()
+            .find(|net| net.shared.id == id && net.claim.is_held())?;
+        net.entries
+            .iter()
+            .find(|entry| entry.identity == *identity)
+            .map(|entry| entry.node)
+    }
+
+    /// The input nodes of the peers, away or not, and of those going, for the routes
+    /// to read.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
         self.nets
             .iter()
             .flat_map(|net| net.entries.iter().map(|entry| entry.node))
             .chain(self.retiring.iter().map(|going| going.node))
             .collect()
-    }
-
-    /// Whether `node` is the input node of a peer.
-    pub(crate) fn is_input_node(&self, node: NodeKey) -> bool {
-        self.nets
-            .iter()
-            .any(|net| net.entries.iter().any(|entry| entry.node == node))
     }
 
     /// Retires `entry`, the one way a peer's input leaves: its inlet leaves the
@@ -671,16 +824,16 @@ impl Networks {
     pub(crate) fn poll<F: Float>(
         &mut self,
         graph: &mut Graph<F>,
-        mpe: &tutti_rt::Publisher<tutti_midi_protocol::MpeMode>,
+        host: &HostValues,
         layout: MidiInputPorts,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        let cx = InputCx { mpe, layout };
+        let cx = InputCx { host, layout };
         let mut edited = false;
         let mut at = 0;
         while at < self.nets.len() {
             if self.nets[at].claim.is_held() {
-                edited |= self.nets[at].step(&mut self.retiring, graph, &cx, out);
+                edited |= self.nets[at].step(graph, &cx, out);
                 at += 1;
                 continue;
             }
@@ -701,10 +854,9 @@ impl Net {
     /// Reads what the link queued. Whether the graph was edited.
     fn step<F: Float>(
         &mut self,
-        retiring: &mut Vec<Retiring<()>>,
         graph: &mut Graph<F>,
         cx: &InputCx<'_>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let mut edited = false;
         let shared = Arc::clone(&self.shared);
@@ -716,49 +868,57 @@ impl Net {
                     peers.push(Peer {
                         addr: peer,
                         identity: remote,
-                        input: None,
+                        established: false,
                     });
                     drop(peers);
                     out.push(NetworkEvent::Invited { identity: remote }.into());
                 }
                 Event::Established { peer, remote } => {
                     // A peer that comes back under its identity from another address,
-                    // or another that takes its address, replaces the old entry,
-                    // which ends first.
-                    for at in (0..self.entries.len()).rev() {
-                        if self.entries[at].identity == remote || self.entries[at].addr == peer {
-                            let old = self.entries.remove(at);
+                    // or another that takes its address, replaces the old Session,
+                    // which ends first; the peer's input is the one it had.
+                    for entry in &mut self.entries {
+                        let standing = shared.is_established(&entry.identity);
+                        if standing && (entry.identity == remote || entry.addr == peer) {
                             out.push(
                                 NetworkEvent::Replaced {
-                                    identity: old.identity,
+                                    identity: entry.identity,
                                 }
                                 .into(),
                             );
-                            Networks::retire(retiring, graph, old);
+                            edited |= entry.leave(graph);
                         }
                     }
                     let endpoint = endpoint(&self.identity, cx.layout.groups());
-                    let entry = Entry::open(graph, cx, peer, remote, endpoint);
+                    if let Some(entry) = self.entries.iter_mut().find(|e| e.identity == remote) {
+                        entry.rejoin(peer, endpoint);
+                    } else {
+                        let entry = Entry::open(graph, cx, peer, remote, endpoint);
+                        self.entries.push(entry);
+                        edited = true;
+                    }
                     let mut peers = shared.peers.lock();
                     peers.retain(|known| known.addr != peer && known.identity != remote);
                     peers.push(Peer {
                         addr: peer,
                         identity: remote,
-                        input: Some(entry.node),
+                        established: true,
                     });
                     drop(peers);
-                    self.entries.push(entry);
                     self.joined.push(Joined {
                         sink: self.sink,
                         peer,
                         shared: Arc::clone(&shared),
                     });
                     out.push(NetworkEvent::Connected { identity: remote }.into());
-                    edited = true;
                 }
                 Event::Ump { peer, packet } => {
                     // A peer with no Session has no input: its UMP goes nowhere.
-                    let Some(entry) = self.entries.iter_mut().find(|e| e.addr == peer) else {
+                    let Some(identity) = shared.established_at(peer) else {
+                        continue;
+                    };
+                    let Some(entry) = self.entries.iter_mut().find(|e| e.identity == identity)
+                    else {
                         continue;
                     };
                     // The Endpoint answers a Stream request and the replies go
@@ -790,9 +950,12 @@ impl Net {
                         let at = peers.iter().position(|known| known.addr == peer);
                         at.map(|at| peers.remove(at))
                     };
-                    if let Some(at) = self.entries.iter().position(|e| e.addr == peer) {
-                        Networks::retire(retiring, graph, self.entries.remove(at));
-                        edited = true;
+                    if let Some(entry) = known.filter(|known| known.established).and_then(|known| {
+                        self.entries
+                            .iter_mut()
+                            .find(|e| e.identity == known.identity)
+                    }) {
+                        edited |= entry.leave(graph);
                     }
                     if let Some(known) = known {
                         out.push(
@@ -821,7 +984,7 @@ impl Net {
     }
 }
 
-impl<F: Float> crate::Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the Client `request`: binds its socket, sends its Invitation and
     /// returns at once. The Host's answer, and who joins, leaves or fails, are
     /// [`NetworkEvent`]s of the next updates.
@@ -837,7 +1000,7 @@ impl<F: Float> crate::Midi<'_, F> {
     pub fn open_network_client(
         &mut self,
         request: OpenClient,
-    ) -> Result<MidiNetwork<Client>, MidiError> {
+    ) -> Result<MidiNetwork<Client>, MidiError<K>> {
         let executor = self.executor.upgrade().ok_or(MidiError::NetworkShutDown)?;
         let identity = request.identity;
         Ok(self.adopt(request.spawn(&executor)?, identity))
@@ -849,7 +1012,10 @@ impl<F: Float> crate::Midi<'_, F> {
     /// # Errors
     ///
     /// As [`open_network_client`](Self::open_network_client).
-    pub fn open_network_host(&mut self, request: OpenHost) -> Result<MidiNetwork<Host>, MidiError> {
+    pub fn open_network_host(
+        &mut self,
+        request: OpenHost,
+    ) -> Result<MidiNetwork<Host>, MidiError<K>> {
         let executor = self.executor.upgrade().ok_or(MidiError::NetworkShutDown)?;
         let identity = request.identity;
         Ok(self.adopt(request.spawn(&executor)?, identity))
@@ -862,15 +1028,17 @@ impl<F: Float> crate::Midi<'_, F> {
         identity: EndpointIdentity,
     ) -> MidiNetwork<E> {
         let shared = Arc::new(NetShared {
+            id: NetworkId::mint(&self.state.minted),
             link: Box::new(link),
             peers: Mutex::new(Vec::new()),
         });
         // The output drain reaches the link while the network lives and no longer.
-        let sink = self.open_sink(Arc::new(NetworkOut(Arc::downgrade(&shared))), Stamping::Off);
-        let (claim, held) = Held::new(Arc::clone(&shared), sink.node());
+        let (sink, node) =
+            self.open_sink(Arc::new(NetworkOut(Arc::downgrade(&shared))), Stamping::Off);
+        let (claim, held) = Held::new(Arc::clone(&shared), node);
         self.state.networks.nets.push(Net {
             shared,
-            sink: sink.node(),
+            sink: node,
             claim: held,
             identity,
             entries: Vec::new(),
@@ -884,3 +1052,7 @@ impl<F: Float> crate::Midi<'_, F> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "midi_network/tests.rs"]
+mod tests;

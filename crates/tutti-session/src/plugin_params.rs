@@ -1,5 +1,5 @@
 //! A hosted plugin's parameters as views:
-//! [`PluginParams`], [`PluginParam`] and [`ParamGesture`].
+//! [`PluginParams`] and [`PluginParam`].
 //!
 //! Every one of them borrows the session through [`Plugin`](crate::Plugin), so
 //! none can outlive what it names. The descriptors a [`PluginParams`] shows are the
@@ -46,40 +46,39 @@
 //! its handle's token-free calls (a parameter set goes to the plugin's edit ring
 //! from any thread), so the views belong on the read-only `Plugin<'_>`, which
 //! `Session::plugin_view` lends. A call that asks the plugin something
-//! (`text`, `plain`) may be a round trip to the
+//! (`text`, `plain`) is a [`ParamAnswer`]: a round trip to the
 //! plugin, and for an in-process plugin an answer from its main thread, so a
 //! host does not make one per frame per parameter.
 //!
 //! What the host sets reads back at once (`normalized` answers the value just
-//! set) and is not reported as a [`PluginChange`](crate::PluginChange) unless it
-//! is made inside a [`ParamGesture`]: a gesture is what a host that records
-//! automation touches a parameter with, so the session reports the host's own
-//! begin, changes and end in the one stream with the plugin's, in order.
+//! set) and is not reported as a [`PluginChange`](crate::PluginChange): the
+//! changes a session reports are the plugin's own.
 //!
-//! The gesture is the one owned handle ([`ParamGesture`]): a drag spans frames,
-//! each of which calls `update` under `&mut Session`, so it cannot borrow. A
-//! shared gate stands in for the borrow and refuses a `set` once the plugin is
-//! gone.
-//!
-//! The gesture is the host's own. No hosted format has a call that tells a plugin
-//! the host holds a parameter (CLAP's and VST3's gesture events go from the
-//! plugin to the host, VST2 has none, AU's are notifications to listeners), so a
-//! plugin hears only the values.
+//! A drag is a [`Gesture`](crate::Gesture) over `key.param(id)`: the plugin is
+//! told the host holds the parameter where its format has a call for it (VST3's
+//! `IEditControllerHostEditing`, AU's gesture notifications), and the values
+//! follow through the one write path.
+
+use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use tutti_platform::{Instant, Timer};
 
 use tutti_graph::NodeKey;
 
-use tutti_plugin_host::{ParamReporter, PluginHandle, PluginSignal};
-use tutti_plugin_types::{ParamEdit, ParamWriteError, ParameterInfo};
+use tutti_plugin_types::{Answer, ParamAskError, ParameterInfo};
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
-use crate::plugin::{Gate, HostedPlugin, Signals, queue};
-use crate::{PluginParamRefusal, PluginParamTarget, PluginUnit, UnitError};
+use crate::plugin::{Awaiting, HostedPlugin, Race};
+use crate::{PeerError, PluginParamRefusal, PluginParamTarget, PluginUnit, UnitError};
 
 /// The lane knobs of a plugin's driven parameters: where a set of one goes,
 /// whether the host made it or the plugin reported it. The modulation apply
-/// replaces it (`Graph::refresh_driven`) after every lane it built or dropped,
+/// replaces it after every lane it built or dropped,
 /// so within one update a parameter without a lane, or whose lane was removed,
 /// is absent and a set of it goes to the plugin.
 #[derive(Clone, Debug, Default)]
@@ -128,17 +127,22 @@ impl Driven {
 pub struct PluginParams<'a> {
     node: NodeKey,
     hosted: &'a HostedPlugin,
+    /// The session's deadlines, which bound a question asked of a plugin in this
+    /// process.
+    timer: &'a Timer,
 }
 
 impl<'a> PluginParams<'a> {
-    pub(crate) fn new(node: NodeKey, hosted: &'a HostedPlugin) -> Self {
-        Self { node, hosted }
+    pub(crate) fn new(node: NodeKey, hosted: &'a HostedPlugin, timer: &'a Timer) -> Self {
+        Self {
+            node,
+            hosted,
+            timer,
+        }
     }
 
-    /// Whether the plugin's parameters have been read. A plugin loaded through
-    /// the session is read at load; one the host inserted itself
-    /// ([`Graph::add_plugin`](crate::Graph::add_plugin)) is read by the
-    /// plugin host and answered in [`Session::update`](crate::Session::update).
+    /// Whether the plugin's parameters have been read: a read lands through
+    /// [`Session::update`](crate::Session::update).
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.hosted.mirror.is_ready()
@@ -182,6 +186,13 @@ impl<'a> PluginParams<'a> {
             params: *self,
             position,
         })
+    }
+
+    /// What a question asked now races: the record's gate, and for a plugin in
+    /// this process the deadline of the question.
+    fn race(&self) -> Race {
+        let hosted = self.hosted;
+        Race::of(hosted, self.timer, Instant::now(), hosted.timeouts().param)
     }
 
     /// The plugin's node.
@@ -256,157 +267,67 @@ impl<'a> PluginParam<'a> {
         PluginParamTarget::declared(self.params.node, self.info())
     }
 
-    /// The write policy every format answers
-    /// ([`ParamWriteError`]), on what the
-    /// mirror holds of this parameter's declaration.
-    fn writable(&self) -> Result<(), PluginParamRefusal> {
-        use tutti_plugin_types::{ParamAccess, ParamWriteError};
-        // The mirror holds a declaration, so the policy can only refuse as
-        // read-only; any other refusal is reported as an unknown parameter.
-        ParamWriteError::check(self.id(), Some(ParamAccess::of(self.info()))).map_err(|refused| {
-            match refused {
-                ParamWriteError::ReadOnly(id) => PluginParamRefusal::ReadOnly(id),
-                other => PluginParamRefusal::UnknownParam(other.id()),
-            }
-        })
-    }
-
-    /// The plugin's own text for the value now ("-6.0 dB"); `None` when the
+    /// The plugin's own text for the value now ("-6.0 dB"): a question to the
+    /// plugin, answered when it replies. [`PeerError::Unsupported`] when the
     /// plugin (or its format) has none.
-    #[must_use]
-    pub fn text(&self) -> Option<String> {
-        self.params
-            .hosted
-            .handle
-            .parameter_text(self.id(), self.normalized())
+    pub fn text(&self) -> ParamAnswer<String> {
+        let hosted = self.params.hosted;
+        ParamAnswer::new(
+            hosted.handle.parameter_text(self.id(), self.normalized()),
+            self.params.race(),
+        )
     }
 
-    /// The value now in the plugin's own units, through the format's own map;
-    /// `None` where the format has none.
+    /// The value now in the plugin's own units, through the format's own map:
+    /// a question to the plugin, answered as [`text`](Self::text) is.
+    /// [`PeerError::Unsupported`] where the format has none.
     ///
     /// A bare `f64`, on purpose: a plugin's plain value has no tutti unit unless
     /// the plugin declares one, and [`PluginParam::unit`] is the typed door for that.
-    #[must_use]
-    pub fn plain(&self) -> Option<f64> {
-        self.params
-            .hosted
-            .handle
-            .parameter_plain(self.id(), self.normalized())
-    }
-
-    /// Takes hold of the parameter: the session reports the host's gesture
-    /// (a [`PluginChange::GestureBegan`](crate::PluginChange::GestureBegan) now,
-    /// each [`set`](ParamGesture::set) as a
-    /// [`ParamChanged`](crate::PluginChange::ParamChanged), and a
-    /// [`GestureEnded`](crate::PluginChange::GestureEnded) when the guard
-    /// drops, a drop in the middle of a drag included).
-    ///
-    /// # Errors
-    ///
-    /// [`PluginParamRefusal::ReadOnly`]: a gesture on a parameter that cannot be
-    /// set is refused before it begins, so the guard's `set` cannot fail.
-    pub fn edit(&self) -> Result<ParamGesture, PluginParamRefusal> {
-        self.writable()?;
+    pub fn plain(&self) -> ParamAnswer<f64> {
         let hosted = self.params.hosted;
-        hosted.hear(ParamEdit::Begin(self.id()));
-        Ok(ParamGesture {
-            node: self.params.node,
-            id: self.id(),
-            gate: hosted.gate.clone(),
-            driven: hosted.driven.clone(),
-            handle: hosted.handle.clone(),
-            notices: std::sync::Arc::clone(&hosted.notices),
-            reporter: hosted.mirror.reporter(),
-        })
+        ParamAnswer::new(
+            hosted.handle.parameter_plain(self.id(), self.normalized()),
+            self.params.race(),
+        )
     }
 }
 
-/// A host's hold on a parameter: made by [`PluginParam::edit`], which begins the
-/// gesture, and ended when it drops.
+/// A plugin's answer to a question about one parameter ([`PluginParam::text`],
+/// [`PluginParam::plain`]): a future that resolves when the plugin replies, with
+/// no [`Session::update`](crate::Session::update). A plugin in this process
+/// answers on its main thread, at once when the question is asked there; one in a
+/// plugin server answers at its reply or at the query deadline. The answer is the
+/// same in both: only when it comes differs.
 ///
-/// **It is the one handle that is owned, with no borrow of the session.** A drag
-/// is a mouse down, many frames each calling [`Session::update`](crate::Session::update)
-/// (which takes `&mut Session`), and a mouse up, so the guard has to live across
-/// them; the other handles stay borrowed because a stale one is then a compile
-/// error. What stands in for the borrow is a shared gate the session ends when
-/// the plugin is removed, replaced (a crossfade, a reload) or stops declaring the
-/// parameter (a rescan landed): [`set`](Self::set) then refuses with
-/// [`PluginParamRefusal::UnknownParam`] and nothing is sent, and the drop sends nothing.
-/// The notices go through the plugin's own queue, so the begin, the changes and
-/// the end are reported in the order they were made, with the plugin's.
+/// Dropping it drops the answer.
 ///
-/// There is no way to end it but to drop it, so a drag that is cut short (an
-/// early return, a panic unwinding) still lets go.
-#[must_use = "the gesture ends when this drops: keep it for as long as the hand is down"]
+/// # Errors
+///
+/// [`PeerError::Unsupported`] when the plugin has no answer to give;
+/// [`PeerError::Disconnected`] when it is lost or its hosting ended;
+/// [`PeerError::TimedOut`] when it did not answer in time;
+/// [`PeerError::Released`] when its node was removed or its plugin replaced
+/// before the answer, whichever of the node's and the plugin's teardown came
+/// first.
+#[must_use = "a question is answered only when the future is awaited"]
 #[derive(Debug)]
-pub struct ParamGesture {
-    node: NodeKey,
-    id: ParamId,
-    gate: Gate,
-    driven: Driven,
-    handle: PluginHandle,
-    notices: Signals,
-    reporter: ParamReporter,
+pub struct ParamAnswer<T> {
+    call: Awaiting<T, ParamAskError>,
 }
 
-impl ParamGesture {
-    /// The plugin's node.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
-        self.node
-    }
-
-    /// The parameter held.
-    #[must_use]
-    pub fn id(&self) -> ParamId {
-        self.id
-    }
-
-    /// Moves the parameter to `value`, inside the gesture: the plugin takes the
-    /// value, and the session reports a
-    /// [`ParamChanged`](crate::PluginChange::ParamChanged) for it.
-    ///
-    /// # Errors
-    ///
-    /// [`PluginParamRefusal::UnknownParam`] once the plugin was removed or replaced, or no
-    /// longer declares the parameter, including when the write finds it
-    /// undeclared; [`PluginParamRefusal::Lost`] when the plugin is lost;
-    /// [`PluginParamRefusal::Unanswered`] when it is alive and did not answer.
-    pub fn set(&self, value: Normalized) -> Result<(), PluginParamRefusal> {
-        if !self.gate.holds(self.id) {
-            return Err(PluginParamRefusal::UnknownParam(self.id));
-        }
-        if !self.driven.write(self.id, value) {
-            self.handle
-                .send_parameter(self.id, value)
-                .map_err(|refused| match refused {
-                    ParamWriteError::Undeclared(id) => PluginParamRefusal::UnknownParam(id),
-                    ParamWriteError::ReadOnly(id) => PluginParamRefusal::ReadOnly(id),
-                    ParamWriteError::Lost(id) => PluginParamRefusal::Lost(id),
-                    ParamWriteError::Unanswered(id) => PluginParamRefusal::Unanswered(id),
-                })?;
-        }
-        self.reporter.report(self.id, value);
-        queue(
-            &self.notices,
-            PluginSignal::Param(ParamEdit::change(self.id, value)),
-        );
-        Ok(())
-    }
-}
-
-impl Drop for ParamGesture {
-    fn drop(&mut self) {
-        if self.gate.holds(self.id) {
-            queue(&self.notices, PluginSignal::Param(ParamEdit::End(self.id)));
+impl<T> ParamAnswer<T> {
+    fn new(answer: Answer<Result<T, ParamAskError>>, race: Race) -> Self {
+        Self {
+            call: Awaiting::new(answer, race),
         }
     }
 }
 
-impl HostedPlugin {
-    /// Queues an edit the host made as if the plugin had reported it, for the
-    /// next `Phase::Plugins`'s event, in the order it was made.
-    pub(crate) fn hear(&self, edit: ParamEdit) {
-        crate::plugin::queue(&self.notices, PluginSignal::Param(edit));
+impl<T> Future for ParamAnswer<T> {
+    type Output = Result<T, PeerError<Infallible>>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.call).poll(cx)
     }
 }

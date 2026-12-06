@@ -24,8 +24,8 @@ use proptest::prelude::*;
 use tutti_buffers::{Float, InterleavedMut};
 use tutti_graph::testing::{self as common, Harness, Word, bits, input_signal};
 use tutti_graph::{
-    Edge, EventEdge, EventInputPort, NodeKey, PortSource, ScheduleError, TapId, TapOptions,
-    TapSpec, TransportChanges, Unforkable, compile, graph_tail,
+    Edge, EventEdge, EventInputPort, LaneSources, NodeKey, PortSource, ScheduleError, TapId,
+    TapOptions, TapSpec, TransportChanges, Unforkable, compile, graph_tail,
 };
 use tutti_units::{At, Beat, Frame, SampleRate, Samples, Tail};
 
@@ -312,20 +312,20 @@ proptest! {
         let mut traces = Vec::new();
         for workers in [1, workers] {
             let desc = random_graph(seed);
-            let outputs: Vec<PortSource> = desc
+            let outputs: Vec<Option<PortSource>> = desc
                 .spec
                 .topology
                 .outputs
                 .iter()
                 .map(|s| match s[..] {
-                    [one] => one,
-                    _ => PortSource::Zero,
+                    [one] => Some(one),
+                    _ => None,
                 })
                 .collect();
             let summed: Vec<bool> = desc.spec.topology.outputs.iter().map(|s| s.len() > 1).collect();
             let channels = outputs.len();
             let mut spec = desc.spec.clone();
-            spec.topology.taps.insert(TapId::of(1), TapSpec::aligned(outputs.clone()));
+            spec.topology.taps.insert(TapId::of(1), TapSpec::Ports(LaneSources::aligned(outputs.clone())));
             spec.topology.taps.insert(TapId::of(2), TapSpec::Outputs { width: channels });
             let valid = spec.validate().expect("generated graphs are valid");
             let mut harness = Harness::with_workers(MAX_BLOCK, workers);
@@ -337,8 +337,8 @@ proptest! {
                     .insert(k, "test", Unforkable(common::TestNode::new(kind.clone())));
             }
             harness.editor.resize_inputs(spec.topology.inputs);
-            let mut tap = harness.editor.open_tap(TapId::of(1), outputs, TapOptions::new(Samples::new(1 << 16))).expect("the sources exist");
-            let mut heard = harness.editor.open_heard_tap(TapId::of(2), channels, Samples::new(1 << 16)).expect("the sources exist");
+            let mut tap = harness.editor.open_tap(TapId::of(1), outputs, TapOptions::new(Samples::new(1 << 16))).expect("the sources exist").into_reader();
+            let mut heard = harness.editor.open_heard_tap(TapId::of(2), channels, Samples::new(1 << 16)).expect("the sources exist").into_reader();
             harness.switch(&valid, &desc.kinds);
             let width = tap.width();
             prop_assert_eq!(heard.width(), channels);
@@ -346,13 +346,15 @@ proptest! {
             for n in schedule(which, seed, 700) {
                 let out = harness.block(n, &input_signal(frame, n));
                 let mut got = vec![0.0f32; n * width];
-                prop_assert_eq!(tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap()).unwrap().get(), n);
+                let layout = tap.layout();
+                prop_assert_eq!(tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap()).unwrap().get(), n);
                 for (c, channel) in out.iter().enumerate().filter(|(c, _)| !summed[*c]) {
                     let lane: Vec<f32> = got.iter().skip(c).step_by(width).copied().collect();
                     prop_assert_eq!(bits(&[lane]), bits(std::slice::from_ref(channel)), "tap lane {} at frame {}", c, frame);
                 }
                 let mut got = vec![0.0f32; n * channels];
-                prop_assert_eq!(heard.pop_into(InterleavedMut::new(&mut got, heard.layout()).unwrap()).unwrap().get(), n);
+                let layout = heard.layout();
+                prop_assert_eq!(heard.pop_into(InterleavedMut::new(&mut got, layout).unwrap()).unwrap().get(), n);
                 for (c, channel) in out.iter().enumerate() {
                     let lane: Vec<f32> = got.iter().skip(c).step_by(channels).copied().collect();
                     prop_assert_eq!(bits(&[lane]), bits(std::slice::from_ref(channel)), "outputs tap lane {} at frame {}", c, frame);

@@ -4,13 +4,14 @@
 //! (`tutti-vst2-host`'s `IntegerRange`), so `Hz::new(31.75)` is position `0.25`
 //! (the figures are the range's, written here, not read from the host).
 
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin as _, Spec};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_plugin_types::ParamUnit;
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    DetachedSession, MainOutput, Session, SetRefusal, UnitError, ValueError, ValueErrorKind,
+    MainOutput, Mention, PluginDecl, Session, SetRefusal, UnitError, ValueError, ValueErrorKind,
+    WireStart as _, Wires,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -37,21 +38,28 @@ fn probe_answering_properties() -> (libloading::Library, std::path::PathBuf) {
     (lib, path.to_path_buf())
 }
 
-fn session_with_probe() -> (DetachedSession, NodeKey, libloading::Library) {
+fn session_with_probe() -> (Session, NodeKey, libloading::Library) {
     let (image, probe) = probe_answering_properties();
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    let node = s
-        .load_plugin_blocking(
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds");
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(probe)),
         )
         .expect("the in-process VST2 loads");
-    s.graph().connect(node, MainOutput).unwrap();
+    s.patch((
+        PluginDecl::new("fx", loaded),
+        Mention::new("fx").connect(MainOutput).unfaded(),
+    ))
+    .expect("declares");
+    let node = s.plugins().next().expect("a plugin is hosted").node();
     let _ = s.update();
-    (s, node.erase(), image)
+    (s, node, image)
 }
 
 /// **A unit target round-trips plain values through VST2's own map**, and

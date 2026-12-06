@@ -19,8 +19,25 @@ use super::command::StreamId;
 use super::decode::Seams;
 use super::status::{StreamFailure, StreamPhase};
 use super::*;
-use crate::testing::{MockTransport, play, prepared, wait_for_open, wait_for_open_threaded};
+use crate::testing::{MockTransport, wait_for_open, wait_for_open_threaded};
 use crate::{DiskStreamerConfig, DiskVoice, OpenError};
+use tutti_fixtures::render_blocks;
+use tutti_graph::contract;
+
+/// Seams whose read hook panics where stream 1 reads its file once the returned flag is set.
+fn panicking_seams() -> (Arc<AtomicBool>, Seams) {
+    let armed = Arc::new(AtomicBool::new(false));
+    let hook_armed = Arc::clone(&armed);
+    let seams = Seams {
+        read_hook: Some(Arc::new(move |id, _at| {
+            if id == StreamId::of(1) && hook_armed.load(Ordering::SeqCst) {
+                panic!("test hook: the decoder panicked");
+            }
+        })),
+        ..Seams::default()
+    };
+    (armed, seams)
+}
 
 /// The frames `a..e`, as a block's claimed range.
 fn span(a: u64, e: u64) -> std::ops::Range<Samples> {
@@ -158,13 +175,15 @@ fn a_decode_fault_is_faulted_and_the_voice_reads_silence() {
         StreamPhase::Faulted(StreamFailure::Decode)
     );
 
-    let mut voice = prepared(
+    let mut voice = contract::prepared(
         DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
         SampleRate::of(rate),
         512,
     );
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
-    let out = play(&mut voice, &clock, SampleRate::of(rate), total, 512);
+    let out = render_blocks(&mut voice, total, 512, |n| {
+        clock.next_block(n, SampleRate::of(rate))
+    });
     let kept = out[0].iter().rposition(|&s| s != 0.0).map_or(0, |i| i + 1);
     assert!(
         kept > 1_000 && kept < total,
@@ -315,16 +334,7 @@ fn a_panicking_decode_faults_only_its_stream(threaded: bool) {
     let near_end = u64::from(RATE) * 38;
 
     for streams in [2usize, 3] {
-        let armed = Arc::new(AtomicBool::new(false));
-        let hook_armed = Arc::clone(&armed);
-        let seams = Seams {
-            read_hook: Some(Arc::new(move |id, _at| {
-                if id == StreamId::of(1) && hook_armed.load(Ordering::SeqCst) {
-                    panic!("test hook: the decoder panicked");
-                }
-            })),
-            ..Seams::default()
-        };
+        let (armed, seams) = panicking_seams();
         let mut driver = Driver::start(f64::from(RATE), threaded, seams);
         let mut open: Vec<_> = (0..streams).map(|_| driver.open(&path)).collect();
         assert_eq!(
@@ -385,16 +395,7 @@ fn a_panicking_decode_faults_only_its_stream_threaded() {
 fn a_panic_while_a_loop_is_captured_faults_that_stream() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = constant_file(dir.path(), "a.wav", 8_000, 2, 0.25);
-    let armed = Arc::new(AtomicBool::new(false));
-    let hook_armed = Arc::clone(&armed);
-    let seams = Seams {
-        read_hook: Some(Arc::new(move |id, _at| {
-            if id == StreamId::of(1) && hook_armed.load(Ordering::SeqCst) {
-                panic!("test hook: the decoder panicked");
-            }
-        })),
-        ..Seams::default()
-    };
+    let (armed, seams) = panicking_seams();
     let mut driver = Driver::start(8_000.0, false, seams);
     let (first, _r1) = driver.open(&path);
     let (second, _r2) = driver.open(&path);

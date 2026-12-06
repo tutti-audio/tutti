@@ -15,6 +15,7 @@ use tutti_fixtures::{Activation, main_thread};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Control, MainThreadMarker, MaxBlock, PluginError, Prepare, RenderMode, SampleRate, Samples,
+    Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -23,6 +24,11 @@ use tutti_vst3_host::{
     ProcessOutputRef, TransportInfo, Vst3Controller, Vst3Error, Vst3Loaded, Vst3Processor,
     Vst3Sample, class_id,
 };
+
+/// A fresh panic guard for a module a test opens; nothing reads its count.
+pub(crate) fn panics() -> tutti_rt::PanicTally {
+    tutti_rt::PanicTally::new(tutti_rt::tally().writer())
+}
 
 /// VST3's activation at the width `T`: `activate_typed`, whose Processor is
 /// typed by it.
@@ -210,7 +216,7 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
     }
 
     fn load_class(path: &Path, name: &str, rate: f64, frames: usize) -> Result<Self, LoadError> {
-        let library = Library::load(path).expect("the bundle opens");
+        let library = Library::load(path, panics()).expect("the bundle opens");
         let id = (0..library.count_classes())
             .filter_map(|i| library.class_info(i).ok())
             .find(|info| info.name == name)
@@ -248,7 +254,7 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
         transport: &TransportInfo,
     ) -> Result<ProcessOutputRef<'_>, ProcessFailed> {
         self.processor()
-            .process(buffer, events, param_changes, transport)
+            .process(buffer, events, param_changes, transport, &[])
     }
 
     fn set_prefetch(&mut self, prefetch: bool) -> bool {
@@ -313,7 +319,7 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
 }
 
 /// The normalized read and write the suites were written against, as bare
-/// `f64`s: `Control::parameter` and `Control::set_parameter` without the
+/// `f64`s: `Control::parameter` and `Writes::set_parameter` without the
 /// newtypes. On an [`Active`] they go through the Controller, so a write is
 /// queued to the Processor too.
 pub(crate) trait ParamExt {
@@ -329,7 +335,7 @@ impl ParamExt for Vst3Loaded {
     }
 
     fn set_parameter(&mut self, id: u32, value: f64) {
-        Control::set_parameter(
+        Writes::set_parameter(
             self,
             main_thread(),
             ParamId::new(id),
@@ -341,11 +347,12 @@ impl ParamExt for Vst3Loaded {
 
 impl ParamExt for Vst3Controller {
     fn get_parameter(&self, id: u32) -> f64 {
-        Control::parameter(self, main_thread(), ParamId::new(id)).map_or(0.0, Normalized::get)
+        Control::parameter(self.plugin(), main_thread(), ParamId::new(id))
+            .map_or(0.0, Normalized::get)
     }
 
     fn set_parameter(&mut self, id: u32, value: f64) {
-        Control::set_parameter(
+        Writes::set_parameter(
             self,
             main_thread(),
             ParamId::new(id),
@@ -366,7 +373,7 @@ impl<T: Vst3Sample> ParamExt for Active<T> {
 }
 
 /// State in and out as the suites were written against it, with the shared
-/// vocabulary's error: `Control::save_state` and `Control::load_state`.
+/// vocabulary's error: `Control::save_state` and `Writes::load_state`.
 pub(crate) trait StateExt {
     /// The plugin's state as bytes.
     fn get_state(&mut self) -> Result<Vec<u8>, PluginError>;
@@ -380,7 +387,7 @@ impl StateExt for Vst3Loaded {
     }
 
     fn set_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
-        Control::load_state(
+        Writes::load_state(
             self,
             main_thread(),
             bytes,
@@ -391,11 +398,15 @@ impl StateExt for Vst3Loaded {
 
 impl StateExt for Vst3Controller {
     fn get_state(&mut self) -> Result<Vec<u8>, PluginError> {
-        Control::save_state(self, main_thread(), tutti_plugin_types::StateUse::Project)
+        Control::save_state(
+            self.plugin_mut(),
+            main_thread(),
+            tutti_plugin_types::StateUse::Project,
+        )
     }
 
     fn set_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
-        Control::load_state(
+        Writes::load_state(
             self,
             main_thread(),
             bytes,

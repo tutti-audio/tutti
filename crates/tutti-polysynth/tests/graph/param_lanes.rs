@@ -10,7 +10,7 @@ use tutti_buffers::MaxBlock;
 
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, ParamIn, ParamRange, Prepare, Renderer,
+    Editor, EventEdge, EventInputPort, EventOutputPort, ParamIn, Prepare, Renderer,
     TransportPosition,
 };
 use tutti_graph::{OutputPort, PortSource};
@@ -22,6 +22,7 @@ use tutti_modulation::{
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig, UnisonConfig, UnisonVoices};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Voice2};
+use tutti_units::ParamRange;
 use tutti_units::{
     Beat, BeatsPerCycle, Bipolar, Bpm, CentsSpan, PhaseIncrement, SampleRate, Samples, Seconds,
     Spread, UnitParam,
@@ -48,7 +49,7 @@ fn synth_at(unison: bool, detune: f64, volume: tutti_units::Amplitude) -> PolySy
             attack: Seconds::new(0.0),
             ..Default::default()
         });
-    PolySynth::<f32>::new(if unison {
+    PolySynth::<f32>::from(if unison {
         config.unison(
             UnisonConfig::new()
                 .voice_count(UnisonVoices::of(3))
@@ -178,7 +179,7 @@ fn a_lane_drives_the_master_volume_around_its_cell() {
         driven_synth,
         Some(Drive {
             param: UnitParam::Volume,
-            range: ParamRange::of(0.0, 1.0),
+            range: tutti_graph::testing::line(0.0, 1.0),
             depth: 0.25,
         }),
     );
@@ -206,7 +207,7 @@ fn a_lane_drives_the_unison_spread() {
         synth(true, 10.0),
         Some(Drive {
             param: UnitParam::StereoSpread,
-            range: ParamRange::of(0.0, 1.0),
+            range: tutti_graph::testing::line(0.0, 1.0),
             depth: 1.0,
         }),
     );
@@ -229,7 +230,7 @@ fn a_lane_drives_the_unison_detune() {
         synth(true, 0.0),
         Some(Drive {
             param: UnitParam::Detune,
-            range: ParamRange::of(0.0, 100.0),
+            range: tutti_graph::testing::line(0.0, 100.0),
             depth: 0.2,
         }),
     );

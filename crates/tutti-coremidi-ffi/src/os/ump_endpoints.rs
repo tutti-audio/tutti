@@ -120,18 +120,6 @@ fn byte(value: i32) -> u8 {
     u8::try_from(value).unwrap_or(u8::MAX)
 }
 
-/// The UI hint CoreMIDI's `UIHint` names (`kMIDIUMPFunctionBlockUIHint*`: 0
-/// unknown, 1 receiver, 2 sender, 3 both). It is the two bits the wire carries,
-/// so the bits above them are not part of it.
-fn ui_hint_of(raw: i32) -> UiHint {
-    match raw & 0x3 {
-        0 => UiHint::Unknown,
-        1 => UiHint::Receiver,
-        2 => UiHint::Sender,
-        _ => UiHint::Both,
-    }
-}
-
 fn endpoint_info(endpoint: &MIDIUMPEndpoint) -> UmpEndpointInfo {
     // SAFETY: plain getters on a live endpoint object.
     let (
@@ -234,7 +222,8 @@ fn block_info(block: &MIDIUMPFunctionBlock) -> UmpBlockInfo {
             active,
             id,
             direction: byte(direction),
-            ui_hint: ui_hint_of(ui_hint),
+            // CoreMIDI's `UIHint` (`kMIDIUMPFunctionBlockUIHint*`) is the two bits the wire carries.
+            ui_hint: UiHint::masked(ui_hint.cast_unsigned()),
             midi1: byte(midi1),
             first_group,
             groups_spanned: groups,

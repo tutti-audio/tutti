@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::transport::broker_pair;
-use crate::{ControlRequest, Request};
+use crate::{AttachedRequest, ControlRequest, Request};
 
 /// The host's `Launch` over the host end of a broker pair, and the server's end.
 fn broker(t: &Timeouts) -> (Launch<'_>, ControlStream) {
@@ -17,7 +17,7 @@ fn take_open_lane(server: &mut ControlStream) -> (ReqId, std::os::fd::OwnedFd) {
     use std::os::fd::AsFd as _;
     let Request { id, body } =
         ipc::recv_within(server, Duration::from_secs(60)).expect("the OpenLane frame arrives");
-    let ControlRequest::OpenLane { lane, wire } = body else {
+    let ControlRequest::Attached(AttachedRequest::OpenLane { lane, wire }) = body else {
         panic!("expected OpenLane, got {body:?}");
     };
     assert_eq!(lane, Lane::Audio);
@@ -116,6 +116,112 @@ fn a_lane_answered_with_another_reply_is_refused() {
                 ..
             }
         ),
+        "{err}"
+    );
+    let _server = mock.join().expect("the mock server ends");
+}
+
+/// A mock server: the next request, which must be the one `want` accepts,
+/// answered with `reply`.
+fn answer(server: &mut ControlStream, want: fn(&ControlRequest) -> bool, reply: ControlReply) {
+    let Request { id, body } =
+        ipc::recv_within(server, Duration::from_secs(60)).expect("a request arrives");
+    assert!(want(&body), "unexpected {body:?}");
+    ipc::send(server, &ControlFrame::Reply { id, reply }).expect("the reply");
+}
+
+/// The wiring of a plugin whose format lists presets, or does not.
+fn wiring(presets: bool) -> PluginWiring {
+    let mut loaded = PluginWiring::default();
+    loaded.features.set(Features::PRESET_LIST, presets);
+    loaded
+}
+
+/// **The launch reads the lists the plugin has, and asks for no more**: the
+/// parameters always, the presets only of a format that lists them. The
+/// server's own order is kept, and an empty list is an answer.
+#[test]
+fn the_launch_reads_the_parameter_list_and_the_preset_list_a_format_lists() {
+    let t = Timeouts::default();
+    let config = IpcConfig::new();
+    let parameters = vec![
+        ParameterInfo::new(tutti_units::ParamId::new(7), "Cutoff"),
+        ParameterInfo::new(tutti_units::ParamId::new(2), "Mix"),
+    ];
+    let presets = vec![PluginPreset::new(
+        tutti_plugin_types::PresetId::Number(3),
+        "Warm",
+    )];
+
+    let (mut launch, mut server) = broker(&t);
+    let (listed, served) = (parameters.clone(), presets.clone());
+    let mock = std::thread::spawn(move || {
+        answer(
+            &mut server,
+            |r| matches!(r, ControlRequest::GetParameterList),
+            ControlReply::ParameterList { parameters: listed },
+        );
+        answer(
+            &mut server,
+            |r| matches!(r, ControlRequest::GetPresetList),
+            ControlReply::PresetList { presets: served },
+        );
+    });
+    let (got_parameters, got_presets) =
+        list_plugin(&mut launch, &config, &wiring(true)).expect("both lists");
+    let named = |list: &[ParameterInfo]| -> Vec<_> {
+        list.iter().map(|p| (p.id(), p.name().to_owned())).collect()
+    };
+    assert_eq!(
+        named(&got_parameters),
+        named(&parameters),
+        "in the server's order"
+    );
+    assert_eq!(got_presets, presets);
+    mock.join().expect("the mock server ends");
+
+    let (mut launch, mut server) = broker(&t);
+    let mock = std::thread::spawn(move || {
+        answer(
+            &mut server,
+            |r| matches!(r, ControlRequest::GetParameterList),
+            ControlReply::ParameterList {
+                parameters: Vec::new(),
+            },
+        );
+        server
+    });
+    let (got_parameters, got_presets) =
+        list_plugin(&mut launch, &config, &wiring(false)).expect("the parameter list");
+    assert!(got_parameters.is_empty() && got_presets.is_empty());
+    let mut server = mock.join().expect("the mock server ends");
+    drop(launch);
+    assert!(
+        ipc::recv_within::<Request>(&mut server, Duration::from_secs(60)).is_err(),
+        "no preset list was asked for: the host's end closed with nothing more sent"
+    );
+}
+
+/// **A server that answers the parameter list with another reply fails the
+/// launch**, rather than a plugin with an empty list.
+#[test]
+fn a_parameter_list_answered_with_another_reply_fails_the_launch() {
+    let t = Timeouts::default();
+    let (mut launch, mut server) = broker(&t);
+    let config = IpcConfig::new();
+    let mock = std::thread::spawn(move || {
+        answer(
+            &mut server,
+            |r| matches!(r, ControlRequest::GetParameterList),
+            ControlReply::Error {
+                error: ServerError::LaneAlreadyOpen,
+            },
+        );
+        server
+    });
+    let err = list_plugin(&mut launch, &config, &wiring(false)).expect_err("no list");
+    assert!(
+        matches!(err, IpcError::Server(ServerError::LaneAlreadyOpen)),
         "{err}"
     );
     let _server = mock.join().expect("the mock server ends");

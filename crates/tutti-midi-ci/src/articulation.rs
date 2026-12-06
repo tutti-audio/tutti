@@ -22,8 +22,8 @@ use tutti_ump::{
 };
 
 use super::{
-    CiDeviceId, DetailsData, InquiryTarget, ProfileDataError, ProfileId, ProfileState,
-    ProfileTable, StandardProfile,
+    CiDeviceId, InquiryTarget, ProfileDataError, ProfileId, ProfileState, ProfileTable,
+    SevenBitData, StandardProfile,
 };
 
 /// The Level of the Profile (M2-123 §3.2.2): `0x01`, with `0x02` to `0x7F`
@@ -202,8 +202,8 @@ fn write_counts(classes: &[SubclassCounts], out: &mut Vec<u8>) {
 }
 
 /// The data, whose bytes are 7-bit by construction.
-fn data(bytes: Vec<u8>) -> DetailsData {
-    match DetailsData::new(bytes) {
+fn data(bytes: Vec<u8>) -> SevenBitData<U14> {
+    match SevenBitData::<U14>::try_from(bytes) {
         Ok(data) => data,
         Err(ProfileDataError::NotSevenBit | ProfileDataError::TooLong) => {
             unreachable!("the bitmap bytes are 7-bit and the counts at most 16, 130 bytes long")
@@ -211,7 +211,7 @@ fn data(bytes: Vec<u8>) -> DetailsData {
     }
 }
 
-impl TryFrom<&DetailsData> for ArticulationDetails {
+impl TryFrom<&SevenBitData<U14>> for ArticulationDetails {
     type Error = ArticulationDetailsError;
 
     /// The reply to Inquiry Target `0x01` in `data`.
@@ -220,7 +220,7 @@ impl TryFrom<&DetailsData> for ArticulationDetails {
     ///
     /// [`ArticulationDetailsError`] for data that is not [`LEN`](Self::LEN)
     /// bytes, sets a reserved feature bit, or has a count above 16.
-    fn try_from(data: &DetailsData) -> Result<Self, ArticulationDetailsError> {
+    fn try_from(data: &SevenBitData<U14>) -> Result<Self, ArticulationDetailsError> {
         let bytes = data.as_bytes();
         if bytes.len() != Self::LEN {
             return Err(ArticulationDetailsError::Length {
@@ -228,7 +228,7 @@ impl TryFrom<&DetailsData> for ArticulationDetails {
                 got: bytes.len(),
             });
         }
-        // The bytes are 7-bit: `DetailsData::new` refused any other.
+        // The bytes are 7-bit: `SevenBitData::<U14>::try_from` refused any other.
         let bits = U14::from_halves(U7::masked(bytes[1]), U7::masked(bytes[0])).get();
         if bits & ArticulationFeatures::RESERVED != 0 {
             return Err(ArticulationDetailsError::ReservedFeatures(
@@ -285,7 +285,7 @@ impl ArticulationDetails {
     /// assert_eq!(ArticulationDetails::LEN, 130);
     /// ```
     #[must_use]
-    pub fn to_data(&self) -> DetailsData {
+    pub fn to_data(&self) -> SevenBitData<U14> {
         let bits = self.features.bits();
         let mut out = Vec::with_capacity(Self::LEN);
         out.extend(U14::masked(bits).to_le7());
@@ -300,7 +300,7 @@ impl ArticulationDetails {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CustomSounds([SubclassCounts; 6]);
 
-impl TryFrom<&DetailsData> for CustomSounds {
+impl TryFrom<&SevenBitData<U14>> for CustomSounds {
     type Error = ArticulationDetailsError;
 
     /// The reply to Inquiry Target `0x40` in `data`.
@@ -309,7 +309,7 @@ impl TryFrom<&DetailsData> for CustomSounds {
     ///
     /// [`ArticulationDetailsError`] for data that is not [`LEN`](Self::LEN)
     /// bytes or has a count above 16.
-    fn try_from(data: &DetailsData) -> Result<Self, ArticulationDetailsError> {
+    fn try_from(data: &SevenBitData<U14>) -> Result<Self, ArticulationDetailsError> {
         let bytes = data.as_bytes();
         if bytes.len() != Self::LEN {
             return Err(ArticulationDetailsError::Length {
@@ -343,7 +343,7 @@ impl CustomSounds {
 
     /// The Target Data of the reply (§9.2.2, Tables 24 and 25).
     #[must_use]
-    pub fn to_data(&self) -> DetailsData {
+    pub fn to_data(&self) -> SevenBitData<U14> {
         let mut out = Vec::with_capacity(Self::LEN);
         write_counts(&self.0, &mut out);
         data(out)

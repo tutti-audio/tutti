@@ -15,9 +15,9 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, Controller, Loaded, MaxBlock, ParameterChanges, PluginError, PluginIo, PluginTail,
-    Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode, Request, RescanScope,
-    SampleRate, Samples, Wraps,
+    Activation, Control, Controller, Driven, Loaded, MaxBlock, ParamEdit, ParameterChanges,
+    PluginError, PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor,
+    RenderMode, Request, RescanScope, SampleRate, Samples, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -182,6 +182,10 @@ fn render_last_f32(processor: &mut ProcessorAny, ctx: &ProcessContext<'_>) -> f6
     f64::from(o[0][FRAMES - 1])
 }
 
+fn render_f32_result(processor: &mut ProcessorAny) -> Result<f64, PluginError> {
+    render(processor, FloatWidth::F32, &ProcessContext::new())
+}
+
 fn render_f32(processor: &mut ProcessorAny) -> f64 {
     render(processor, FloatWidth::F32, &ProcessContext::new()).expect("a block renders")
 }
@@ -197,17 +201,21 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
         loaded.plugin_info().supports_f64,
         "the probe advertises 64-bit"
     );
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates");
     assert!(!processor.is_f64());
     assert_eq!(
-        controller.latency(main_thread()),
+        controller.driven().latency(main_thread()),
         Samples::new(controller.loaded().latency_samples(main_thread()) as usize),
         "the trait's figure is the plugin's"
     );
     assert_eq!(
-        controller.tail(main_thread()),
+        controller.driven().tail(main_thread()),
         PluginTail::from_vst3_samples(controller.loaded().tail_samples(main_thread()))
     );
     render_f32(&mut processor);
@@ -221,7 +229,11 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     assert!(!loaded.is_active());
 
     let wide = prepare().with_format(FloatWidth::F64);
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), wide)
         .expect("activates at 64-bit");
     assert!(processor.is_f64());
@@ -286,7 +298,11 @@ fn a_block_past_i32_max_is_refused() {
 #[test]
 fn a_controller_write_reaches_the_plugin_in_the_next_block() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -302,6 +318,7 @@ fn a_controller_write_reaches_the_plugin_in_the_next_block() {
         .expect("a declared, writable parameter");
     assert_eq!(
         controller
+            .plugin()
             .parameter(main_thread(), id(PARAM_RAMP))
             .map(Normalized::get),
         Some(0.25),
@@ -316,7 +333,11 @@ fn a_controller_write_reaches_the_plugin_in_the_next_block() {
 #[test]
 fn automation_in_the_block_overrides_a_queued_write() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -345,7 +366,11 @@ fn automation_in_the_block_overrides_a_queued_write() {
 #[test]
 fn a_flood_of_writes_reaches_the_plugin_as_the_latest_value() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -379,7 +404,11 @@ fn a_flood_of_writes_reaches_the_plugin_as_the_latest_value() {
 #[test]
 fn a_write_survives_a_rejoin() {
     let probe = Probe::behaving();
-    let (processor, mut controller) = probe
+    let Activation {
+        processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -395,7 +424,11 @@ fn a_write_survives_a_rejoin() {
         .expect("a declared, writable parameter");
     // No block has run: both writes are still in their slots.
     let loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates again");
     let rendered = render_f32(&mut processor);
@@ -450,7 +483,11 @@ impl Block {
 #[test]
 fn an_erroring_block_does_not_allocate() {
     let probe = Probe::misbehaving(PROCESS_FAILS);
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -462,13 +499,48 @@ fn an_erroring_block_does_not_allocate() {
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
 }
 
+/// **A block that finds the input list held by a plugin thread fails with the
+/// cause "event list busy"**, which the node counts in `BlockLosses.failed` and
+/// logs; the next block, with the list free, renders.
+#[cfg(feature = "conformance")]
+#[test]
+fn a_held_event_list_fails_the_block_with_its_cause() {
+    let probe = Probe::behaving();
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
+        .load()
+        .activate(main_thread(), prepare())
+        .expect("activates");
+    let ProcessorAny::F32(inner) = &processor else {
+        panic!("activated at 32-bit");
+    };
+    let list = inner.input_event_list();
+    let held = {
+        let _plugin_inside_get_event = list.hold_as_plugin();
+        render_f32_result(&mut processor)
+    };
+    assert!(
+        matches!(held, Err(PluginError::Block("event list busy"))),
+        "{held:?}"
+    );
+    render_f32(&mut processor);
+    Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
+}
+
 /// **A block that drains the ring does not allocate**, with the Controller's
 /// writes waiting for it: the drain merges them into scratch reserved at
 /// activation.
 #[test]
 fn draining_the_ring_does_not_allocate() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -543,11 +615,19 @@ fn a_restart_flag_is_the_request_the_core_plans_from() {
 #[test]
 fn halves_of_two_activations_are_stuck() {
     let probe = Probe::behaving();
-    let (p1, c1) = probe
+    let Activation {
+        processor: p1,
+        controller: c1,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("first");
-    let (p2, c2) = probe
+    let Activation {
+        processor: p2,
+        controller: c2,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("second");
@@ -572,7 +652,7 @@ fn halves_of_two_activations_are_stuck() {
 fn a_rebuild_keeps_the_state() {
     let probe = Probe::behaving();
     let mut loaded = probe.load();
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_UI_STATE),
@@ -600,7 +680,7 @@ fn a_rebuild_keeps_the_state() {
 fn a_rebuild_reports_a_plugin_that_refuses_its_saved_state() {
     let probe = Probe::behaving();
     let mut loaded = probe.load();
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_UI_STATE),
@@ -624,7 +704,11 @@ fn a_rebuild_reports_a_plugin_that_refuses_its_saved_state() {
 #[test]
 fn a_write_is_in_the_state_saved_before_any_block() {
     let probe = Probe::behaving();
-    let (processor, mut controller) = probe
+    let Activation {
+        processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -632,9 +716,14 @@ fn a_write_is_in_the_state_saved_before_any_block() {
         .set_parameter(main_thread(), id(PARAM_UI_STATE), Normalized::of(0.375))
         .expect("a declared, writable parameter");
     let saved = controller
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("the probe saves");
-    let (processor2, mut fresh) = probe
+    let Activation {
+        processor: processor2,
+        controller: mut fresh,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("a second instance");
@@ -643,6 +732,7 @@ fn a_write_is_in_the_state_saved_before_any_block() {
         .expect("restores");
     assert_eq!(
         fresh
+            .plugin()
             .parameter(main_thread(), id(PARAM_UI_STATE))
             .map(Normalized::get),
         Some(0.375)
@@ -657,7 +747,11 @@ fn a_write_is_in_the_state_saved_before_any_block() {
 fn the_render_mode_is_the_activations() {
     let probe = Probe::misbehaving(REFUSES_OFFLINE);
     let loaded = probe.load();
-    let (processor, controller) = loaded
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("realtime is accepted");
     let loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
@@ -666,7 +760,11 @@ fn the_render_mode_is_the_activations() {
         .activate(main_thread(), offline)
         .expect_err("offline is refused");
     assert!(refused.plugin.is_some(), "the plugin comes back");
-    let (processor, controller) = refused
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = refused
         .plugin
         .expect("the plugin comes back")
         .activate(main_thread(), prepare())
@@ -679,7 +777,11 @@ fn the_render_mode_is_the_activations() {
 #[test]
 fn a_refused_rate_leaves_the_plugin_loaded() {
     let probe = Probe::misbehaving(REFUSES_HIGH_RATES);
-    let (processor, controller) = probe
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("48 kHz");
@@ -690,7 +792,11 @@ fn a_refused_rate_leaves_the_plugin_loaded() {
         .expect_err("96 kHz is refused");
     let plugin = refused.plugin.expect("the plugin comes back");
     assert!(!plugin.is_active());
-    let (processor, controller) = plugin
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = plugin
         .activate(main_thread(), prepare())
         .expect("48 kHz again");
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
@@ -706,7 +812,11 @@ fn a_refused_rate_leaves_the_plugin_loaded() {
 #[test]
 fn the_processor_renders_on_after_the_controller_is_dropped() {
     let probe = Probe::behaving();
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -724,15 +834,21 @@ fn the_control_surface_is_the_same_loaded_and_active() {
     let listed = Control::parameters(&loaded, main_thread());
     assert!(listed.len() >= 5, "{listed:?}");
     assert!(!Control::info(&loaded).name.is_empty());
-    let (processor, controller) = loaded
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates");
     assert_eq!(
-        Control::parameters(&controller, main_thread()).len(),
+        Control::parameters(controller.plugin(), main_thread()).len(),
         listed.len()
     );
     assert_eq!(
-        Control::wiring(&controller, main_thread()).inputs.len(),
+        Driven::wiring(controller.plugin(), main_thread())
+            .inputs
+            .len(),
         2,
         "the probe's [2, 1] input buses"
     );
@@ -760,7 +876,11 @@ const PASSTHROUGH: f64 = 1.0;
 #[test]
 fn a_write_on_a_loaded_plugin_overrides_a_carried_one() {
     let probe = Probe::behaving();
-    let (processor, mut controller) = probe
+    let Activation {
+        processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -775,14 +895,18 @@ fn a_write_on_a_loaded_plugin_overrides_a_carried_one() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     let mut loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_RAMP),
         Normalized::of(0.9),
     )
     .expect("a declared, writable parameter");
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates again");
     let rendered = render_f32(&mut processor);
@@ -796,7 +920,11 @@ fn a_write_on_a_loaded_plugin_overrides_a_carried_one() {
 fn a_state_load_on_a_loaded_plugin_drops_the_carried_writes() {
     let probe = Probe::behaving();
     let state = default_state(&probe);
-    let (processor, mut controller) = probe
+    let Activation {
+        processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -811,14 +939,18 @@ fn a_state_load_on_a_loaded_plugin_drops_the_carried_writes() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     let mut loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &state,
         tutti_plugin_types::StateUse::Project,
     )
     .expect("restores");
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates again");
     assert_eq!(render_f32(&mut processor), PASSTHROUGH);
@@ -831,7 +963,11 @@ fn a_state_load_on_a_loaded_plugin_drops_the_carried_writes() {
 fn a_state_load_makes_the_queued_writes_stale() {
     let probe = Probe::behaving();
     let state = default_state(&probe);
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -869,13 +1005,17 @@ fn a_state_load_makes_the_queued_writes_stale() {
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
 }
 
-/// **A preset the format refuses up front voids no write, and keeps what a save
+/// **A preset the format cannot address voids no write, and keeps what a save
 /// adds.** A `Number` id is no VST3 program; the write queued before it still
 /// reaches the plugin.
 #[test]
 fn a_refused_preset_keeps_the_queued_writes() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -889,11 +1029,10 @@ fn a_refused_preset_keeps_the_queued_writes() {
     controller
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
-    assert!(!Control::load_preset(
-        &mut controller,
-        main_thread(),
-        &PresetId::Number(3)
-    ));
+    assert_eq!(
+        Writes::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
+        Err(tutti_plugin_types::PresetError::Unsupported)
+    );
     let rendered = render_f32(&mut processor);
     assert!((rendered - 0.3).abs() < 1e-6, "{rendered}");
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
@@ -905,7 +1044,11 @@ fn a_refused_preset_keeps_the_queued_writes() {
 #[test]
 fn the_reset_is_in_before_restore_not_after() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -945,7 +1088,11 @@ fn the_reset_is_in_before_restore_not_after() {
 #[test]
 fn informing_the_controller_sets_it_and_queues_nothing_to_the_processor() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -957,7 +1104,7 @@ fn informing_the_controller_sets_it_and_queues_nothing_to_the_processor() {
         Normalized::of(0.4),
     );
     assert_eq!(
-        controller.parameter(main_thread(), id(PARAM_RAMP)),
+        controller.plugin().parameter(main_thread(), id(PARAM_RAMP)),
         Some(Normalized::of(0.4)),
         "the controller follows the host's write"
     );
@@ -977,7 +1124,11 @@ fn informing_the_controller_sets_it_and_queues_nothing_to_the_processor() {
 #[test]
 fn a_write_after_a_flush_is_the_blocks_last_word() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -1009,7 +1160,11 @@ fn a_write_after_a_flush_is_the_blocks_last_word() {
 #[test]
 fn a_flush_between_blocks_reaches_a_processing_plugin() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -1023,7 +1178,10 @@ fn a_flush_between_blocks_reaches_a_processing_plugin() {
     render_f32(&mut processor);
     let mut changes = ParameterChanges::reserved(1, 1);
     assert!(changes.add_change(id(PARAM_RAMP), at_frame(0), unit_value(0.4)));
-    Processor::flush_parameters(&mut processor, &changes).expect("the plugin takes the flush");
+    assert_eq!(
+        Processor::flush_parameters(&mut processor, &changes).expect("the plugin takes the flush"),
+        tutti_plugin_types::Flushed::Applied
+    );
     let rendered = render_f32(&mut processor);
     assert!((rendered - 0.4).abs() < 1e-6, "{rendered}");
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
@@ -1036,7 +1194,11 @@ fn a_flush_between_blocks_reaches_a_processing_plugin() {
 #[test]
 fn a_flush_while_the_plugin_is_not_processing_is_staged_for_the_next_block_and_starts_nothing() {
     let probe = Probe::behaving();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -1051,7 +1213,10 @@ fn a_flush_while_the_plugin_is_not_processing_is_staged_for_the_next_block_and_s
     Processor::stop(&mut processor);
     let mut changes = ParameterChanges::reserved(1, 1);
     assert!(changes.add_change(id(PARAM_RAMP), at_frame(0), unit_value(0.4)));
-    Processor::flush_parameters(&mut processor, &changes).expect("staged");
+    assert_eq!(
+        Processor::flush_parameters(&mut processor, &changes).expect("staged"),
+        tutti_plugin_types::Flushed::Applied
+    );
     let ProcessorAny::F32(inner) = &processor else {
         panic!("activated at f32");
     };
@@ -1068,7 +1233,11 @@ fn a_flush_while_the_plugin_is_not_processing_is_staged_for_the_next_block_and_s
 #[test]
 fn a_processor_dropped_last_leaves_the_teardown_to_the_control_side() {
     let probe = Probe::behaving();
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -1095,7 +1264,11 @@ fn a_retirement_past_the_queue_is_leaked_and_counted() {
     let probe = Probe::behaving();
     let mut processors = Vec::with_capacity(PAIRS);
     for _ in 0..PAIRS {
-        let (mut processor, controller) = probe
+        let Activation {
+            mut processor,
+            controller,
+            ..
+        } = probe
             .load()
             .activate(main_thread(), prepare())
             .expect("activates");
@@ -1109,4 +1282,35 @@ fn a_retirement_past_the_queue_is_leaked_and_counted() {
         .expect("the drops do not panic");
     assert_eq!(Vst3Loaded::leaked_retirements(), leaked + 1, "one leaked");
     assert_eq!(Vst3Loaded::reap_retired(), PAIRS - 1, "the queue's 64");
+}
+
+/// **A host gesture value the controller refuses is counted on the plugin's
+/// refused edits**: the gesture list queues a value whatever its id, so the
+/// write at the flush is the first place its refusal is known
+/// (`setParamNormalized` answers `kResultFalse` for a parameter the controller
+/// does not list). A value it takes counts nothing.
+#[test]
+fn a_host_gesture_value_the_controller_refuses_is_counted() {
+    let probe = Probe::behaving();
+    let mut plugin = probe.load();
+    let refused = Control::refused_edits(&plugin);
+    let change = |raw: u32| ParamEdit::Change {
+        id: id(raw),
+        value: Normalized::of(0.5),
+        record: true,
+    };
+
+    Driven::apply_host_edit(&mut plugin, main_thread(), change(PARAM_RAMP));
+    assert_eq!(
+        refused.get(),
+        0,
+        "a value the controller takes is not counted"
+    );
+
+    Driven::apply_host_edit(&mut plugin, main_thread(), change(9_999));
+    assert_eq!(
+        refused.get(),
+        1,
+        "a value for an id the controller does not list is counted once"
+    );
 }

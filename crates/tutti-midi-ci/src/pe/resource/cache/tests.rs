@@ -14,8 +14,8 @@ use super::super::exchange::{
     program_page, sent_gets, subscribed_script, target, update,
 };
 use super::super::{
-    CanSet, PeCacheScope, PeData, PeLocalOn, PeOpaque, PeProgramList, PeResourceList,
-    ResourceEntry, ResourceEvent, ResourceGet, ResourceSet, StandardResource,
+    CanSet, EntryList, PeCacheScope, PeData, PeLocalOn, PeOpaque, PeResourceList, ResourceEntry,
+    ResourceEvent, ResourceGet, ResourceSet, StandardResource,
 };
 
 fn page(offset: u32) -> ResourceGet {
@@ -75,7 +75,7 @@ fn a_get_within_the_cache_time_is_answered_from_the_cache() {
     script.events.clear();
     let before = Duration::from_millis(29_999);
     assert!(!get_at(&mut script, &page(0), before, Some(30)));
-    let want = PeData::ProgramList(PeProgramList::new((0..3).map(program).collect()));
+    let want = PeData::ProgramList(EntryList::new((0..3).map(program).collect()));
     assert!(
         matches!(script.events.as_slice(), [ResourceEvent::Got { result: Ok(data), .. }] if *data == want),
         "{:?}",
@@ -237,7 +237,7 @@ fn walk_at(script: &mut Script, at: Duration, asked: &[(u8, Option<u32>)]) -> bo
         answer_page(script, *offset, *time);
     }
     assert_eq!(sent_gets(script) - sent, asked.len(), "{:?}", script.events);
-    let want = PeData::ProgramList(PeProgramList::new((0..6).map(program).collect()));
+    let want = PeData::ProgramList(EntryList::new((0..6).map(program).collect()));
     matches!(script.events.as_slice(), [ResourceEvent::Got { result: Ok(data), .. }] if *data == want)
 }
 

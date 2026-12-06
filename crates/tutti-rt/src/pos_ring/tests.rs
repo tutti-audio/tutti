@@ -1,4 +1,5 @@
 use super::*;
+use tutti_buffers::I24;
 
 fn indexed(frames: usize, channels: usize) -> Vec<f32> {
     (0..frames * channels).map(|i| i as f32).collect()

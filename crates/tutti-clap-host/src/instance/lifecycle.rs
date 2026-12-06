@@ -7,8 +7,6 @@
 //! express: the FFI ordering. A plugin that refuses `activate` comes back whole
 //! in [`Refused`].
 
-use std::sync::atomic::AtomicU64;
-
 use super::ClapLoaded;
 use super::config::{AudioScratch, INPUT_NOTE_EXPRESSIONS, RangeTable};
 use super::controller::ClapController;
@@ -18,14 +16,14 @@ use crate::error::{ClapError, LoadStage, Result};
 use crate::events::{InputRooms, OutputRooms};
 use crate::types::{ParameterChanges, ParameterQueue, PluginInfo};
 use std::path::PathBuf;
-use std::sync::Arc;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::MaxBlock;
 use tutti_clap_ffi::ActivateError;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, MIDI_STACK_BOUND, PluginError, Prepare, Refused, Request, taken,
+    Activation, MIDI_STACK_BOUND, ModeAnswer, PluginError, Prepare, Refused, RenderMode, Request,
+    taken,
 };
 use tutti_plugin_types::{MainThreadMarker, SampleRate};
 use tutti_rt::Publisher;
@@ -39,9 +37,9 @@ const OUTPUT_EVENT_CAPACITY: usize = 256;
 /// output fills (one per distinct param_id it emits in a block). The
 /// reservation is the plugin's parameter count when that is larger.
 const PARAM_QUEUE_CAPACITY: usize = 16;
-/// How many of the plugin's own parameter edits (its output events) the ring
+/// How many of the plugin's own parameter changes (its output events) the lane
 /// to the Controller holds between two drains: a preset that touches every
-/// parameter, with a gesture's two ends around each, in one burst.
+/// parameter in one burst. A gesture's ends have a reserve beside it.
 pub(crate) const REPORT_CAPACITY: usize = 2048;
 
 /// A `ClapError` as the shared vocabulary's error.
@@ -60,6 +58,18 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
 }
 
 impl ClapLoaded {
+    /// Tells the plugin `mode` through `clap.render`: what it answered, which
+    /// [`Driven::set_render_mode`](tutti_plugin_types::Driven::set_render_mode) and an activation both report.
+    pub(super) fn tell_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeAnswer {
+        if !self.plugin.supports_render() {
+            ModeAnswer::Unsupported
+        } else if self.plugin.set_render_offline(main, mode.is_offline()) {
+            ModeAnswer::Took
+        } else {
+            ModeAnswer::Refused
+        }
+    }
+
     /// Whether every one of the plugin's audio ports, inputs and outputs,
     /// advertised 64-bit support at the last port read (and it has at least
     /// one). Activating as `f64` requires this, because the host hands one
@@ -101,7 +111,7 @@ impl ClapLoaded {
         mut self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> std::result::Result<(ClapProcessor, ClapController), Refused<Self>> {
+    ) -> std::result::Result<Activation<Self>, Refused<Self>> {
         let wide = prepare.format() == FloatWidth::F64;
         let refuse = |plugin: Self, error: ClapError| Refused {
             plugin: Some(plugin),
@@ -110,9 +120,10 @@ impl ClapLoaded {
 
         let max_block = prepare.max_block();
         // CLAP's render mode is `[main-thread]` and carries no activation
-        // constraint; a plugin without the extension has declined, which is
-        // not a failure.
-        let _ = Control::set_render_mode(&mut self, main, prepare.mode());
+        // constraint; a plugin without the extension has no mode, and one that
+        // refuses runs in the mode it had. Neither fails the activation: the
+        // answer is the activation's.
+        let mode = self.tell_mode(main, prepare.mode());
 
         // The plugin may have changed its ports since it was loaded or last
         // deactivated, and the 64-bit flag is part of them.
@@ -200,8 +211,12 @@ impl ClapLoaded {
         // One slot per declared parameter: the list changes only across a
         // reactivation, so the table cannot go stale while this activation lasts.
         let (sink, drain) = tutti_plugin_types::edit_slots(declared);
-        let (reports, reported) = tutti_plugin_types::reports(REPORT_CAPACITY);
-        let reports_dropped = Arc::new(AtomicU64::new(0));
+        let (reports, reported) = tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY);
+        // Past every refusal: a refused activation keeps the reader.
+        let lines = self
+            .lines
+            .take()
+            .expect("a plugin that is not active holds its log reader");
         let processor = ClapProcessor::new(ProcessorParts {
             audio_side,
             pool: pools.reader(),
@@ -212,11 +227,14 @@ impl ClapLoaded {
             ranges: ranges.reader(),
             drain,
             reports,
-            reports_dropped: Arc::clone(&reports_dropped),
+            lines,
         });
-        let controller =
-            ClapController::new(self, sink, ranges, pools, (reported, reports_dropped));
-        Ok((processor, controller))
+        let controller = ClapController::new(self, sink, ranges, pools, reported);
+        Ok(Activation {
+            processor,
+            controller,
+            mode: Ok(mode),
+        })
     }
 
     /// Calls the plugin's `activate` FFI. Shared by `activate_now` and the
@@ -252,6 +270,20 @@ impl ClapLoaded {
             }
         }
         Ok(())
+    }
+
+    /// Emits the log lines the plugin queued that no block carried, as `tracing`
+    /// events (as a main-thread line is), so a line from `stop_processing` or a
+    /// block that never ran does not wait for an activation that may not come.
+    /// Main thread, with the plugin deactivated and the reader back.
+    pub(crate) fn drain_lines(&mut self) {
+        let Some(reader) = self.lines.as_mut() else {
+            return;
+        };
+        while let Some(line) = reader.pop() {
+            self.host_state
+                .emit(line.level(), None, line.text().unwrap_or(""));
+        }
     }
 
     /// Whether the plugin is active.

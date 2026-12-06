@@ -1,5 +1,5 @@
-//! A sampler node the session's graph adds reads the session's tempo map
-//! (doc 020, stage 5), through the builder's engine. Needs the `sampler`
+//! A sampler node a patch declares reads the session's tempo map,
+//! through the builder's engine. Needs the `sampler`
 //! feature.
 
 use crate::offline::offline_48k;
@@ -8,7 +8,7 @@ use tutti_buffers::Interleaved;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_session::{MainOutput, OutputPort, Session};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 use tutti_units::SampleRate;
 
 const RATE: f64 = 48_000.0;
@@ -28,7 +28,7 @@ fn run(s: &mut Session, frames: usize, block: usize) -> Vec<f32> {
     out
 }
 
-/// **A sampler node the graph adds reads the session's tempo map**: the engine
+/// **A sampler node a patch declares reads the session's tempo map**: the engine
 /// lends the map with each block (`Cx::tempo`), so
 /// a clip placed at beat 0 plays its samples one a frame through a step in
 /// the map instead of being re-seated at the new tempo. The wave is a ramp
@@ -38,7 +38,8 @@ fn run(s: &mut Session, frames: usize, block: usize) -> Vec<f32> {
 /// jump from source frame 23 999 to 48 000.
 #[test]
 fn a_sampler_node_added_to_the_graph_follows_the_sessions_tempo_map() {
-    use tutti_sampler::{MemorySource, Playback, SlotId, VoicePool, VoiceWindow};
+    use tutti_sampler::testing::placed_config;
+    use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
     use tutti_tempo::{TempoMap, TempoPoint, Transition};
     use tutti_units::{Beat, Bpm};
 
@@ -47,11 +48,10 @@ fn a_sampler_node_added_to_the_graph_follows_the_sessions_tempo_map() {
         wave.append(Interleaved::new(&[i as f32 / 131_072.0], wave.layout()).unwrap())
             .unwrap();
     }
-    let source = MemorySource::placed(Arc::new(wave), VoiceWindow::from(Beat::new(0.0)))
-        .expect("a placeable wave");
-    let mut pool = VoicePool::new();
-    pool.insert(SlotId(1), source, Playback::default())
-        .expect("a finite gain and a nonempty width");
+    let source = placed_config(Arc::new(wave), VoiceWindow::from(Beat::new(0.0)));
+    let row = VoiceNodeConfig::placed(source).expect("a finite gain and a nonempty width");
+    let config = VoicePoolConfig::new(ChannelLayout::STEREO).expect("a stereo pool");
+    let pool = config.row(SlotId(1), row).expect("a row in the table");
     let mut s = offline_48k();
     let map =
         TempoMap::new(
@@ -66,13 +66,11 @@ fn a_sampler_node_added_to_the_graph_follows_the_sessions_tempo_map() {
         .expect("a map");
     s.set(s.transport_handle().tempo().to(map))
         .expect("not following");
-    let voice = s.graph().add(pool);
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(voice, port)])
-            .unwrap()
-            .unfaded();
-    }
+    s.patch((
+        NodeDecl::new("pool", pool),
+        Mention::new("pool").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
     let _ = s.update();
     let out = run(&mut s, 60_000, 512);
     for f in 0..60_000 {
@@ -81,15 +79,16 @@ fn a_sampler_node_added_to_the_graph_follows_the_sessions_tempo_map() {
     }
 }
 
-/// **A sampler pool the graph adds follows the transport's loop**: the pool's block carries
+/// **A sampler pool a patch declares follows the transport's loop**: the pool's block carries
 /// the loop in its transport, so after a block renders with the loop armed over a stretched
 /// voice's window and a control tick, the voice carries a spare vocoder, and after a block
-/// renders with the loop disarmed and a tick it does not.
+/// renders with the loop disarmed and a tick it does not. Read through the graph's
+/// `pool_spares`, which hands out no controls.
 #[test]
 fn a_sampler_pool_added_to_the_graph_carries_a_spare_under_the_transports_loop() {
     use tutti_music::LoopRange;
-    use tutti_sampler::testing::spares_sent;
-    use tutti_sampler::{MemorySource, Playback, SlotId, VoicePool, VoiceWindow};
+    use tutti_sampler::testing::placed_config;
+    use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
     use tutti_timeline::LoopRegion;
     use tutti_units::{Beat, StretchFactor};
 
@@ -98,27 +97,24 @@ fn a_sampler_pool_added_to_the_graph_carries_a_spare_under_the_transports_loop()
         wave.append(Interleaved::new(&[0.0], wave.layout()).unwrap())
             .unwrap();
     }
-    let source = MemorySource::placed(Arc::new(wave), VoiceWindow::from(Beat::new(0.0)))
-        .expect("a placeable wave");
+    let row = VoiceNodeConfig::placed(placed_config(
+        Arc::new(wave),
+        VoiceWindow::from(Beat::new(0.0)),
+    ))
+    .expect("a placed source")
+    .stretch(StretchFactor::new(1.5));
+    let config = VoicePoolConfig::new(ChannelLayout::STEREO)
+        .expect("a stereo pool")
+        .row(SlotId(1), row)
+        .expect("a row in the table");
     let mut s = offline_48k();
-    let pool = s.graph().add(VoicePool::new());
-    let handle = s
-        .graph_ref()
-        .handle(&pool)
-        .expect("the pool is in the graph")
-        .clone();
-    handle
-        .add(
-            SlotId(1),
-            source,
-            Playback {
-                stretch: StretchFactor::new(1.5),
-                ..Playback::default()
-            },
-        )
-        .expect("queued");
+    s.patch(NodeDecl::new("pool", config)).expect("patches");
     let _ = s.update();
-    assert_eq!(spares_sent(&handle), 0, "no loop yet");
+    let spares = |s: &Session| {
+        s.pool_spares::<VoicePoolConfig<f32>>(&"pool")
+            .expect("declared")
+    };
+    assert_eq!(spares(&s), 0, "no loop yet");
 
     let range = LoopRange::try_from(Beat::new(0.5)..Beat::new(1.5)).unwrap();
     let looping = s.transport_handle().looping();
@@ -131,9 +127,9 @@ fn a_sampler_pool_added_to_the_graph_carries_a_spare_under_the_transports_loop()
     s.set(looping.to(LoopRegion::new(range, true))).unwrap();
     tick(&mut s);
     tick(&mut s);
-    assert_eq!(spares_sent(&handle), 1, "armed over the voice's window");
+    assert_eq!(spares(&s), 1, "armed over the voice's window");
     s.set(looping.to(LoopRegion::new(range, false))).unwrap();
     tick(&mut s);
     tick(&mut s);
-    assert_eq!(spares_sent(&handle), 0, "disarmed");
+    assert_eq!(spares(&s), 0, "disarmed");
 }

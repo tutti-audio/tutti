@@ -1,6 +1,6 @@
 use tutti_ump::{
     Articulation, Classification, CoreSound, CustomClassification, MidiChannel, NoteArticulation,
-    NoteNumber, NoteVelocity, ShortSound, U4, Voice2,
+    NoteNumber, NoteVelocity, ShortSound, U4, U14, Voice2,
 };
 
 use super::super::testing::{self, channel, header_on};
@@ -154,7 +154,7 @@ fn a_reserved_feature_bit_is_refused() {
         ([0x00, 0x01], 0x80),
         ([0, 0x40], 0x2000),
     ] {
-        let data = DetailsData::new(standard_bytes(bytes)).unwrap();
+        let data = SevenBitData::<U14>::try_from(standard_bytes(bytes)).unwrap();
         assert_eq!(
             ArticulationDetails::try_from(&data),
             Err(ArticulationDetailsError::ReservedFeatures(bits))
@@ -165,7 +165,7 @@ fn a_reserved_feature_bit_is_refused() {
 #[test]
 fn the_counts_are_read_by_classification_and_subclass() {
     // M2-123 Tables 22 and 23.
-    let data = DetailsData::new(standard_bytes([0, 0])).unwrap();
+    let data = SevenBitData::<U14>::try_from(standard_bytes([0, 0])).unwrap();
     let read = ArticulationDetails::try_from(&data).unwrap();
     let at = |class, subclass| read.counts(class).unwrap().get(u4(subclass)).get();
     assert_eq!(at(Classification::Core, 0), 16);
@@ -190,7 +190,7 @@ fn the_counts_are_read_by_classification_and_subclass() {
 
 #[test]
 fn a_details_reply_of_the_wrong_length_or_with_a_count_above_16_is_refused() {
-    let short = DetailsData::new(vec![0; 129]).unwrap();
+    let short = SevenBitData::<U14>::try_from(vec![0; 129]).unwrap();
     assert_eq!(
         ArticulationDetails::try_from(&short),
         Err(ArticulationDetailsError::Length {
@@ -202,7 +202,7 @@ fn a_details_reply_of_the_wrong_length_or_with_a_count_above_16_is_refused() {
     let mut bytes = standard_bytes([0, 0]);
     bytes[2 + 16 + 3] = 17;
     assert_eq!(
-        ArticulationDetails::try_from(&DetailsData::new(bytes).unwrap()),
+        ArticulationDetails::try_from(&SevenBitData::<U14>::try_from(bytes).unwrap()),
         Err(ArticulationDetailsError::Count {
             index: 21,
             value: 17
@@ -237,7 +237,7 @@ fn the_custom_reply_is_96_bytes_one_declaration_per_custom_classification() {
 #[test]
 fn a_custom_reply_of_the_wrong_length_or_with_a_count_above_16_is_refused() {
     assert_eq!(
-        CustomSounds::try_from(&DetailsData::new(vec![0; 130]).unwrap()),
+        CustomSounds::try_from(&SevenBitData::<U14>::try_from(vec![0; 130]).unwrap()),
         Err(ArticulationDetailsError::Length {
             expected: 96,
             got: 130
@@ -246,7 +246,7 @@ fn a_custom_reply_of_the_wrong_length_or_with_a_count_above_16_is_refused() {
     let mut bytes = vec![0u8; 96];
     bytes[40] = 100;
     assert_eq!(
-        CustomSounds::try_from(&DetailsData::new(bytes).unwrap()),
+        CustomSounds::try_from(&SevenBitData::<U14>::try_from(bytes).unwrap()),
         Err(ArticulationDetailsError::Count {
             index: 40,
             value: 100

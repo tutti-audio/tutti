@@ -35,28 +35,57 @@ pub enum AutomationMode {
     ReadWriting,
 }
 
-/// Why [`AnyThread::set_automation_mode`](crate::AnyThread::set_automation_mode)
-/// did not reach the plugin. The mode is an advisory, so none of these is a
+/// Why the host's automation-mode announcement did not reach the plugin. The mode is an advisory, so none of these is a
 /// failure of the plugin's audio; they differ in what the caller does next.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AutomationModeError {
-    /// This plugin carries no automation-state channel (a VST3 controller
+    /// This plugin carries no automation-state channel
+    /// ([`Features::AUTOMATION_STATE`](crate::Features) clear: a VST3 controller
     /// without `IAutomationState`, a CLAP plugin without `param-indication`, an
-    /// Audio Unit, which has none). Permanent: do not retry.
+    /// Audio Unit, which has none). A plugin with the channel never answers it,
+    /// whether or not it has a parameter to tell. Permanent: do not retry.
     #[error("this {format} plugin takes no automation-state advisory")]
     Unsupported {
         /// The plugin's format.
         format: String,
     },
-    /// The advisory did not go: the command queue is full, or an in-process
-    /// plugin's main thread did not run the call. Transient: the next change
-    /// lands.
-    #[error(
-        "the automation-state advisory was dropped: the queue is full or the main thread did not run it"
-    )]
+    /// The advisory did not go: the command queue is full. Transient: the next
+    /// change lands.
+    #[error("the automation-state advisory was dropped: the queue is full")]
     Dropped,
     /// The plugin is gone. Permanent.
     #[error("the plugin is gone")]
     PluginDead,
+}
+
+impl From<tutti_rt::PushError> for AutomationModeError {
+    /// A full queue is [`Dropped`](Self::Dropped), transient; a gone reader is
+    /// [`PluginDead`](Self::PluginDead), permanent.
+    fn from(error: tutti_rt::PushError) -> Self {
+        match error {
+            tutti_rt::PushError::Full => Self::Dropped,
+            tutti_rt::PushError::Disconnected => Self::PluginDead,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_rt::PushError;
+
+    /// A full queue and a gone plugin are two different errors: one is worth
+    /// retrying, the other permanent.
+    #[test]
+    fn a_full_queue_is_dropped_and_a_gone_reader_is_plugin_dead() {
+        assert_eq!(
+            AutomationModeError::from(PushError::Full),
+            AutomationModeError::Dropped
+        );
+        assert_eq!(
+            AutomationModeError::from(PushError::Disconnected),
+            AutomationModeError::PluginDead
+        );
+    }
 }

@@ -3,7 +3,7 @@
 //! side (the executor hands the old unit back; `Editor::collect` drops it), as
 //! a tap's lanes are.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::{WireDeclared, declare_outputs};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Interleaved;
@@ -47,7 +47,8 @@ fn replacing_and_removing_an_inlet_drops_it_on_the_control_side() {
     outputs(&mut ed);
     ed.commit().expect("compiles");
     exec.apply_pending();
-    w1.push_interleaved(Interleaved::new(&[0.5; 128], w1.layout()).unwrap());
+    w1.push_interleaved(Interleaved::new(&[0.5; 128], w1.layout()).unwrap())
+        .expect("the reader is held");
     render(&mut exec, 2);
     ed.collect();
 
@@ -57,14 +58,14 @@ fn replacing_and_removing_an_inlet_drops_it_on_the_control_side() {
         ed.replace(KEY, next, fade).expect("replaces");
         ed.commit().expect("compiles");
         exec.apply_pending();
-        w.push_interleaved(Interleaved::new(&[0.25; 128], w.layout()).unwrap());
+        w.push_interleaved(Interleaved::new(&[0.25; 128], w.layout()).unwrap())
+            .expect("the reader is held");
         render(&mut exec, 4);
         ed.collect();
     }
 
     ed.remove(KEY);
-    ed.wire_declared_outputs([PortSource::Zero, PortSource::Zero])
-        .unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     ed.commit().expect("compiles");
     exec.apply_pending();
     render(&mut exec, 2);

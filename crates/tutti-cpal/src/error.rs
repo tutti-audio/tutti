@@ -45,7 +45,7 @@ pub enum DeviceError {
     #[error("audio host {host} unavailable: {reason}")]
     HostUnavailable {
         /// The host that was asked for.
-        host: crate::host::AudioHost,
+        host: crate::AudioHost,
         /// Why it cannot be opened, as the backend or this crate put it.
         reason: String,
     },
@@ -80,7 +80,8 @@ pub enum DeviceError {
     RateChanged {
         /// The rate the output device now reports.
         device: tutti_units::SampleRate,
-        /// The rate the graph runs at ([`TuttiDriver::graph_rate`](crate::TuttiDriver::graph_rate)).
+        /// The rate the graph runs at: the rate of the driver's stream spec
+        /// ([`TuttiDriver::stream`](crate::TuttiDriver::stream)).
         graph: tutti_units::SampleRate,
     },
 

@@ -19,19 +19,20 @@
 //! block. A block is allocation-free in steady state (verified by the
 //! `assert_no_alloc` test in `tests/`).
 
-use crate::MidiMapSlot;
+use crate::MidiTranslation;
 use crate::midi_map::MidiTranslator;
 use crate::node_losses::LossCounts;
 use crate::param_delivery::chunk_offset;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::Float;
+use tutti_derive::OpaqueDebug;
 use tutti_graph::UmpAt;
 use tutti_plugin_types::{
     Loaded, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginError, PluginRef,
     ProcessContext, ProcessOutput, Processor, process_block, sanitize,
 };
-use tutti_rt::Rt;
+use tutti_rt::{Generation, Rt};
 
 use arrayvec::ArrayVec;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
@@ -42,6 +43,7 @@ use tutti_tempo::TempoView;
 use tutti_timeline::TempoReader;
 use tutti_units::{SampleRate, Samples};
 
+use super::causes::Causes;
 use super::control_backend::Reporting;
 use super::host_edits::EditPort;
 use super::instance::{Figures, Instance, Lost, ProcessRequest, Silenced, WakeSlot};
@@ -49,8 +51,8 @@ use crate::{BlockTransport, TransportSource, TransportWalk};
 use crate::{ParamDelivery, PluginControls, PluginTimeSignature, SegmentPoints};
 use tutti_plugin_types::MidiIntake;
 use tutti_plugin_types::{
-    ChordChanges, ExpressiveContext, Features, MIDI_STACK_CAPACITY, MidiEventVec, ParameterChanges,
-    PluginTooWide, ScaleChanges, TransportChange, TransportChanges, TransportInfo,
+    Changes, ChordValue, ExpressiveContext, Features, MIDI_STACK_CAPACITY, MidiEventVec,
+    ParameterChanges, PluginTooWide, ScaleValue, TransportChange, TransportChanges, TransportInfo,
 };
 use tutti_units::ParamId;
 
@@ -100,13 +102,17 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) figures: Arc<Figures>,
     /// Where a pump of the instance delivers what it finds, for a node whose
     /// plugin has a handle to hear it; the successor a [`Rebinder`](super::Rebinder) builds
-    /// delivers through the same. An out-of-process plugin's delivers the rates
-    /// only ([`report_rates_to`](Self::report_rates_to)): its own listener reports the rest.
-    pub(super) reporting: Option<Reporting>,
+    /// delivers through the same. An out-of-process plugin's delivers its
+    /// settings' answers only ([`report_settings_to`](Self::report_settings_to)):
+    /// its own listener reports the rest.
+    pub(crate) reporting: Option<Reporting>,
     /// The host's parameter writes (`host_edits`), drained at the head of each
     /// block a Processor renders. `None` for a plugin whose writes do not come
     /// through this node (an out-of-process one's go to its bridge).
     pub(super) edits: Option<EditPort>,
+    /// The generation the last drain of `edits` swept: published once the
+    /// call that took its writes returns.
+    pub(super) drained: Generation,
     pub(super) descriptor: PluginDescriptor,
     /// Where the plugin came from, for an in-process one: what a fork loads
     /// again. `None` for a hosting that reopens another way.
@@ -150,6 +156,8 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// What the plugin emits in a block: owned here and cleared at the head of
     /// each block, so its storage is the one allocation, made at construction.
     pub(super) out: ProcessOutput,
+    /// The causes the blocks' faults and failures give the log.
+    pub(super) causes: Causes,
     /// The block's transport, read from the graph's [`Cx`] (live and in a
     /// fork alike), with the project meter installed through
     /// [`NodeControls::set_meter`](crate::NodeControls::set_meter).
@@ -205,8 +213,8 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) owed_lost: u64,
     /// The chords and scales in the piece being rendered, for a plugin that
     /// takes sequencer context.
-    pub(super) chords: ChordChanges,
-    pub(super) scales: ScaleChanges,
+    pub(super) chords: Changes<ChordValue>,
+    pub(super) scales: Changes<ScaleValue>,
     /// The MIDI-out of the pieces rendered so far in this block, on the
     /// block's frames.
     pub(super) out_events: MidiEventVec,
@@ -247,10 +255,10 @@ impl<L: Loaded, F: Float> std::fmt::Debug for InProcessClient<L, F> {
 
 /// What the plugin declared when the node was built.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Declared {
+pub(crate) struct Declared {
     /// The plugin's channels as the node's ports: its buses as the node's
     /// buses, in bus order, and the channels past them as ports.
-    pub(super) ports: Shape,
+    pub(crate) ports: Shape,
 }
 
 impl Declared {
@@ -268,7 +276,7 @@ impl Declared {
     ///
     /// [`PluginTooWide`] when the plugin has more channels in a direction than
     /// a block serves.
-    pub(super) fn of(loaded: &PluginWiring) -> Result<Self, PluginTooWide> {
+    pub(crate) fn of(loaded: &PluginWiring) -> Result<Self, PluginTooWide> {
         let mut declared = Self::from_layout(&Layout::from(loaded))?;
         // A plugin with a bypass of its own keeps running in
         // `NodeMode::Bypassed`: the host writes that bypass
@@ -298,6 +306,20 @@ impl Declared {
     }
 }
 
+/// The shape a node over a plugin that reports `wiring` declares: its buses
+/// and channels as the node's, one event input (MIDI and parameter events) and
+/// an event output for a plugin with MIDI out. What a host checks a wire
+/// against before the node is bound; the bound node adds the plugin's latency
+/// and tail.
+///
+/// # Errors
+///
+/// [`PluginTooWide`] when the plugin has more channels in a direction than a
+/// block serves, which no node is built over.
+pub fn declared_shape(wiring: &PluginWiring) -> Result<Shape, PluginTooWide> {
+    Ok(Declared::of(wiring)?.event_shape(wiring.features))
+}
+
 /// The node's buses for a plugin's, in bus order, each with the role the
 /// format gave it.
 ///
@@ -310,6 +332,7 @@ fn buses_of(plugin: &[PluginBus]) -> Buses {
     let mut buses = Buses::NONE;
     for bus in plugin {
         let placed = bus.placement().copied();
+        // Never `None` for a width the plugin passed `check_width` with.
         let Some(topology) = placed.or_else(|| ChannelTopology::unassigned(bus.channels)) else {
             break;
         };
@@ -327,7 +350,7 @@ fn buses_of(plugin: &[PluginBus]) -> Buses {
 /// One path for the live node and its fork: the transport the block's input
 /// was rendered at ([`Cx::transport_at`] at its first frame, the node's
 /// compiled arrival latency earlier), mapped the way the out-of-process
-/// plugin node maps it (`from_cx`), with the project
+/// plugin node maps it (`TransportSource`), with the project
 /// meter for the signature and bar. For an offline fork the `Cx` is the
 /// render's. The snapshot is built in `process` before the plugin is
 /// entered: the Processor publishes it where the plugin reads it (VST2:
@@ -404,31 +427,46 @@ impl TransportFeed {
         self.source.advance(frames);
     }
 
-    /// The snapshot for a block of `frames`, then count them. A plugin that
-    /// did not declare [`Features::TRANSPORT`] is handed a stopped snapshot at
-    /// the block's rate; an empty block, which has no frame to read the
-    /// transport at, repeats the last one (a stopped one before any). Audio thread: one wait-free
-    /// borrow (the node's meter cell), no allocation and no free.
+    /// The snapshot for a block of `frames`, then count them, and the
+    /// changes inside the block: the block is a chunk of its own length, read
+    /// at its first frame and walked as the chunked path walks one
+    /// ([`TransportWalk`]). Returns the snapshot and how many changes did not
+    /// fit in `changes` (the caller counts them). A plugin that did not declare
+    /// [`Features::TRANSPORT`] is handed a stopped snapshot at the block's rate
+    /// and no changes; an empty block, which has no frame to read the transport
+    /// at, repeats the last snapshot (a stopped one before any) and has none.
+    /// Audio thread: one wait-free borrow (the node's meter cell), no
+    /// allocation and no free.
     pub(super) fn block(
         &mut self,
         cx: &Cx<'_>,
         frames: usize,
         features: Features,
         tempo: &mut TempoView<'_>,
-    ) -> TransportInfo {
+        walk: &mut TransportWalk,
+        changes: &mut TransportChanges,
+    ) -> (TransportInfo, u64) {
+        changes.clear();
+        walk.clear();
         if !features.contains(Features::TRANSPORT) {
             self.source.advance(frames);
-            return TransportInfo::new(cx.env.sample_rate);
+            return (TransportInfo::new(cx.env.sample_rate), 0);
         }
-        let Some(at) = Offset::new(Samples::new(0), Samples::new(frames)) else {
-            return self
+        if frames == 0 {
+            let last = self
                 .last
                 .unwrap_or_else(|| TransportInfo::new(cx.env.sample_rate));
-        };
-        let info = self.source.block(features).at(cx, at, frames, tempo);
+            return (last, 0);
+        }
+        let mut block = self.source.block(features);
+        let mut info = TransportInfo::new(cx.env.sample_rate);
+        let over = walk.piece(
+            cx, &mut block, tempo, &mut info, changes, frames, 0, frames, 0, frames,
+        );
+        drop(block);
         self.source.advance(frames);
         self.last = Some(info);
-        info
+        (info, over)
     }
 }
 
@@ -443,15 +481,10 @@ impl TransportFeed {
 ///
 /// The default `F = f32` is the common width and converts nothing; it is
 /// staging until every caller names its graph's float.
+#[derive(OpaqueDebug)]
 pub struct PluginNode<L: Loaded, F: Float = f32> {
     pub(super) client: InProcessClient<L, F>,
     pub(super) tempo: TempoReader,
-}
-
-impl<L: Loaded, F: Float> std::fmt::Debug for PluginNode<L, F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PluginNode").finish_non_exhaustive()
-    }
 }
 
 impl<L: Loaded, F: Float> std::ops::Deref for PluginNode<L, F> {
@@ -470,7 +503,7 @@ impl<L: Loaded, F: Float> std::ops::DerefMut for PluginNode<L, F> {
 /// What a fork loads a plugin again from: where it came from, and the collector
 /// of its owner, which the new instance hands its close to.
 #[derive(Clone)]
-pub(super) struct Reload {
+pub(crate) struct Reload {
     pub(super) origin: PluginRef,
     pub(super) work: MainWorkHandle,
 }
@@ -478,7 +511,7 @@ pub(super) struct Reload {
 impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// A client over `inner`, which it locks once for the plugin's lost flag:
     /// a caller must not hold that lock.
-    pub(super) fn new(
+    pub(crate) fn new(
         inner: Arc<Mutex<Instance<L>>>,
         rt: Rt<L::Processor>,
         descriptor: PluginDescriptor,
@@ -556,6 +589,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             figures,
             reporting: None,
             edits: None,
+            drained: Generation::new(0),
             midi_map,
             descriptor,
             reload,
@@ -566,6 +600,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             midi: MidiEventVec::new(),
             intake: MidiIntake::default(),
             out: ProcessOutput::default(),
+            causes: Causes::new(),
             transport,
             controls,
             wait_switch: None,
@@ -584,11 +619,20 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             chunk_midi: 0,
             owed_lost: 0,
             idled: false,
-            chords: ChordChanges::default(),
-            scales: ScaleChanges::default(),
+            chords: Changes::default(),
+            scales: Changes::default(),
             out_events: MidiEventVec::new(),
             width: PhantomData,
         }
+    }
+
+    /// Makes this node's controls the ones that count the rates and render
+    /// modes the plugin refused: the node the plugin starts with, as
+    /// [`Pending::commit`](crate::Pending::commit) does for a successor.
+    pub(crate) fn count_refused(&self) {
+        self.inner
+            .lock()
+            .count_refused_into(&self.params.counters());
     }
 
     /// Binds the client to the reader of the project's tempo map it tells the
@@ -606,31 +650,14 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         }
     }
 
-    /// Sets the render mode the plugin runs in, as its
-    /// [`render_mode_support`](tutti_plugin_types::Control::render_mode_support)
-    /// says: told live, or a reconfiguration through the lifecycle whose
-    /// activation carries the mode, or (where the plugin has no mode) kept for
-    /// its next activation with the plugin left running.
-    ///
-    /// `false` off the main thread, where the plugin cannot be told, for a
-    /// plugin with no mode, and when the plugin refuses the mode or the
-    /// reconfiguration. Takes the instance lock, so call it from a control
-    /// thread, not the audio thread.
-    pub fn set_render_mode(&self, mode: tutti_plugin_types::RenderMode) -> bool {
-        match MainThreadMarker::new() {
-            Some(main) => self.inner.lock().set_render_mode(main, mode, None),
-            None => false,
-        }
-    }
-
-    /// Where the node's pump delivers what it finds of a rate, for an
-    /// out-of-process plugin: the refusal its activation or a tell met and its
-    /// restoring, which no listener of the bridge reports.
-    pub fn report_rates_to(&mut self, invalidate: crate::InvalidateSink) {
+    /// Where the node's pump delivers what it finds of a rate or a render
+    /// mode, for an out-of-process plugin: the refusal its activation or a
+    /// tell met, a rate's restoring, which no listener of the bridge reports.
+    pub fn report_settings_to(&mut self, invalidate: crate::InvalidateSink) {
         self.reporting = Some(Reporting {
             invalidate,
             transport: crate::TransportSink::new(),
-            rates_only: true,
+            settings_only: true,
         });
     }
 
@@ -641,10 +668,10 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     }
 
     /// The control side of this node's controller map: what the plugin declares
-    /// and the app entered, shared by every node over the instance and by the
-    /// handle ([`PluginHandle::midi_map`](crate::PluginHandle::midi_map)).
+    /// and the app entered, shared by every node over the instance and carried
+    /// by its [`NodeControls`](crate::NodeControls).
     #[must_use]
-    pub fn midi_map(&self) -> MidiMapSlot {
+    pub fn midi_translation(&self) -> MidiTranslation {
         self.inner.lock().midi_map()
     }
 
@@ -668,17 +695,12 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
 /// A view of a plugin's lifecycle that holds no strong reference
 /// ([`InProcessClient::live_view`]): once every node and handle on the plugin is
 /// gone, it reads nothing.
+#[derive(OpaqueDebug)]
 pub struct LiveView<L: Loaded>(std::sync::Weak<Mutex<Instance<L>>>);
 
 impl<L: Loaded> Clone for LiveView<L> {
     fn clone(&self) -> Self {
         Self(std::sync::Weak::clone(&self.0))
-    }
-}
-
-impl<L: Loaded> std::fmt::Debug for LiveView<L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LiveView").finish_non_exhaustive()
     }
 }
 
@@ -707,18 +729,45 @@ impl<L: Loaded> LiveView<L> {
     }
 }
 
+/// The plugin's lifecycle, which a handle over a plugin in a plugin server
+/// announces a render mode through ([`PluginHandle::out_of_process`](crate::PluginHandle::out_of_process)).
+pub trait ModeAnnouncer: Send + Sync {
+    /// Records that the plugin is to run in `mode` and tells it with `tell`
+    /// (the lifecycle's `LiveView::announce_render_mode` does); `false` once the
+    /// plugin is gone or lost, or when `tell` queues nothing.
+    fn announce(
+        &self,
+        mode: tutti_plugin_types::RenderMode,
+        tell: &dyn Fn(tutti_plugin_types::RenderMode) -> bool,
+    ) -> bool;
+}
+
+impl<L: Loaded + 'static> ModeAnnouncer for LiveView<L> {
+    fn announce(
+        &self,
+        mode: tutti_plugin_types::RenderMode,
+        tell: &dyn Fn(tutti_plugin_types::RenderMode) -> bool,
+    ) -> bool {
+        self.announce_render_mode(mode, tell)
+    }
+}
+
 /// Moves the host's parameter writes since the last call into the block's
 /// changes, at chunk frame `at`: each is sent though the plugin has the value
 /// from this node already, since the write says where it stands, and carries
-/// the epoch it was drained in. Allocation-free, and takes no lock.
-pub(super) fn take_edits(edits: Option<&EditPort>, params: &mut ParamDelivery, at: usize) {
-    let Some(edits) = edits else {
-        return;
-    };
+/// the epoch it was drained in. Returns the generation the drain swept (`None`
+/// when it took nothing: no port, a refused claim or a load in progress), which
+/// is what [`EditPort::publish_applied`] takes once the plugin's call returns.
+/// Allocation-free, and takes no lock.
+pub(super) fn take_edits(
+    edits: Option<&EditPort>,
+    params: &mut ParamDelivery,
+    at: usize,
+) -> Option<Generation> {
     let offset = chunk_offset(at);
-    edits.drain(|id, value, epoch| {
+    edits?.drain(|id, value, epoch| {
         params.write(id, offset, value.get(), epoch);
-    });
+    })
 }
 
 /// Drops the host writes a state or preset load made stale since they were
@@ -1045,15 +1094,19 @@ mod transport_tests {
     /// from its `Cx`: the only thing that gives `audioMasterGetTime`
     /// something to read. With no meter installed it is 4/4.
     #[test]
-    fn the_block_context_carries_the_transport_from_cx() {
+    fn the_block_context_carries_the_blocks_transport_and_the_4_4_default_meter() {
         let e = env();
         let mut feed = feed();
-        let snapshot = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let snapshot = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         let params = ParameterChanges::default();
         let ctx = block_context(&[], &params, &snapshot);
         let delivered = ctx.transport.expect("a transport snapshot");
@@ -1073,12 +1126,16 @@ mod transport_tests {
     fn a_plugin_not_declaring_transport_is_handed_the_default() {
         let e = env();
         let mut feed = feed();
-        let got = feed.block(
-            &cx(&e),
-            64,
-            Features::empty(),
-            &mut map().view(e.sample_rate),
-        );
+        let got = feed
+            .block(
+                &cx(&e),
+                64,
+                Features::empty(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         let default = TransportInfo::new(e.sample_rate);
         assert_eq!(got.timing.tempo.get(), default.timing.tempo.get());
         assert_eq!(got.state.playing, default.state.playing);
@@ -1094,12 +1151,16 @@ mod transport_tests {
         let held = feed();
         let mut running = held.clone();
         held.meter.set_meter(seven_eight_meter());
-        let got = running.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let got = running
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(got.timing.signature, seven_eight());
     }
 
@@ -1110,20 +1171,28 @@ mod transport_tests {
         let e = env();
         let mut live = feed();
         live.meter.set_meter(seven_eight_meter());
-        let _ = live.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let _ = live
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         let mut fork = live.forked(false);
         live.meter.clear_meter();
-        let got = fork.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let got = fork
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(got.timing.signature, seven_eight());
         assert_eq!(got.position.continuous_samples, 0);
     }
@@ -1134,18 +1203,26 @@ mod transport_tests {
     fn the_counter_counts_the_frames_rendered() {
         let e = env();
         let mut feed = feed();
-        let _ = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
-        let second = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let _ = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
+        let second = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(second.position.continuous_samples, 64);
     }
 
@@ -1155,18 +1232,26 @@ mod transport_tests {
     fn an_empty_block_repeats_the_last_snapshot() {
         let e = env();
         let mut feed = feed();
-        let _ = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
-        let empty = feed.block(
-            &cx(&e),
-            0,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let _ = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
+        let empty = feed
+            .block(
+                &cx(&e),
+                0,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(empty.timing.tempo.get(), 132.0);
         assert!(empty.state.playing);
         assert_eq!(empty.position.continuous_samples, 0);
@@ -1185,7 +1270,10 @@ mod transport_tests {
                 64,
                 loader_features(),
                 &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default()
             )
+            .0
             .system_time_ns
             .is_some()
         );
@@ -1197,7 +1285,10 @@ mod transport_tests {
                     64,
                     loader_features(),
                     &mut map().view(e.sample_rate),
+                    &mut TransportWalk::default(),
+                    &mut tutti_plugin_types::TransportChanges::default()
                 )
+                .0
                 .system_time_ns
                 .is_some()
         );
@@ -1209,7 +1300,10 @@ mod transport_tests {
                     64,
                     loader_features(),
                     &mut map().view(e.sample_rate),
+                    &mut TransportWalk::default(),
+                    &mut tutti_plugin_types::TransportChanges::default()
                 )
+                .0
                 .system_time_ns,
             None
         );
@@ -1222,7 +1316,14 @@ mod transport_tests {
         let e = env();
         let mut live = feed();
         let map = TempoMap::constant(Bpm::of(100.0)).expect("a tempo");
-        let got = live.block(&cx(&e), 64, loader_features(), &mut map.view(e.sample_rate));
+        let (got, _) = live.block(
+            &cx(&e),
+            64,
+            loader_features(),
+            &mut map.view(e.sample_rate),
+            &mut TransportWalk::default(),
+            &mut tutti_plugin_types::TransportChanges::default(),
+        );
         assert_eq!(got.timing.tempo.get(), 100.0);
     }
 }

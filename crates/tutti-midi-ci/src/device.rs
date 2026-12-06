@@ -324,7 +324,7 @@ impl<R: FnMut() -> u32> CiDevice<R> {
             // A NAK of the Endpoint Inquiry ends it: the peer has no id to give.
             CiMessage::Nak { header, to, nak } => {
                 if *to == self.muid
-                    && nak.nak_sub_id2.get() == SUB_ID2_ENDPOINT_INQUIRY
+                    && nak.original_sub_id2.get() == SUB_ID2_ENDPOINT_INQUIRY
                     && let Some(peer) = self.peers.get_mut(&header.source)
                 {
                     peer.asked = false;

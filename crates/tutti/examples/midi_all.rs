@@ -1,6 +1,6 @@
 //! Every piece of the session's MIDI in one program, offline and with no device.
 //!
-//! It builds a session, adds a synth as an instrument, sets MPE once, builds a
+//! It builds a session, declares a synth as an instrument, sets MPE once, builds a
 //! MIDI file and plays it as a clip, sends live notes, routes the hardware
 //! input by Group, records a take from the live input and drains it, reads the
 //! session's MIDI events, lists the devices, and opens an input port for the
@@ -18,15 +18,16 @@
 //! [`MidiInput`](tutti::midi::MidiInput) lists), which needs a peer device.
 
 use tutti::midi::{
-    Layout, LeadTrack, MemberCount, Message, MidiChannel, MidiGroup, MidiHardwareConfig,
-    MidiRouteRule, Mpe11Zone, Mpe11Zones, MpeMode, NoteNumber, NoteVelocity, PitchBendSensitivity,
-    SmfDivision, SmfEvent, StandardMidiFile, Tick, TicksPerQuarterNote, Track, U7, Voice1,
+    InstrumentDecl, Layout, LeadTrack, MemberCount, Message, MidiChannel, MidiGroup,
+    MidiHardwareConfig, MidiRouteRule, MidiRoutes, Mpe11Zone, Mpe11Zones, MpeMode, NoteNumber,
+    NoteVelocity, PitchBendSensitivity, SmfDivision, SmfEvent, StandardMidiFile, Tick,
+    TicksPerQuarterNote, Track, U7, Voice1,
 };
-use tutti::polysynth::{PolySynth, SynthConfig};
+use tutti::polysynth::SynthConfig;
 use tutti::session::{Start, TakeLatency, Trim};
 use tutti::{
-    ChannelLayout, Error, EventCapacity, Frame, InterleavedMut, MaxBlock, SampleRate, Samples,
-    Session, SessionEvent, Stamp,
+    ChannelLayout, Error, EventCapacity, Frame, InterleavedMut, MainOutput, MaxBlock, SampleRate,
+    Samples, Session, SessionEvent, Stamp, WireStart,
 };
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -113,11 +114,23 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     ));
     s.set(s.mpe().to(MpeMode::Zones(zone)))?;
 
-    // A synth as an instrument: its strip is wired to the main output.
-    let mut synth = s.add_instrument(PolySynth::new(SynthConfig::new()))?;
+    // A synth as an instrument: its strip is wired to the main output. The
+    // hardware inputs are routed by Group, in the same patch: Group 2's
+    // channel 3 to the synth. Nothing arrives with no device.
+    let synth = InstrumentDecl::new("synth", SynthConfig::new());
+    let wire = (&synth).connect(MainOutput);
+    let routes = MidiRoutes::every_input().rule(
+        MidiRouteRule::new()
+            .channel(MidiChannel::of(3))
+            .in_group(MidiGroup::of(1))
+            .to("synth"),
+    );
+    s.patch((synth, wire, routes))
+        .map_err(|refused| refused.to_string())?;
+    let mut keys = s.take_keys(&"synth")?;
 
-    // A tap on what the instrument's handle plays, read with `drain`.
-    let mut take = s.midi().tap(synth.node(), EventCapacity::of(256))?;
+    // A tap on what the instrument's keys play, read with `drain`.
+    let mut take = s.midi().tap(&"synth", EventCapacity::of(256))?;
 
     // A clip from a file's timeline: the packets it holds at their beats.
     // The load is a value the app awaits: it reads the file and converts each
@@ -127,34 +140,24 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     let loaded = tutti_fixtures::block_on(s.midi().load_midi(&path));
     std::fs::remove_file(&path)?;
     let loaded = loaded?;
-    s.midi().play_track(synth.node(), loaded.track(0)?)?;
+    s.midi().play_track(&"synth", loaded.track(0)?)?;
 
-    // Live notes, through the handle's keys: a MIDI 2.0 note with its
+    // Live notes, through the instrument's keys: a MIDI 2.0 note with its
     // 16-bit velocity, and a decoded `Message`, which `push` takes as it takes
     // a packet.
-    let live = synth.keys_mut();
-    live.note_on(
+    keys.note_on(
         Stamp::NextBlock,
         MidiChannel::of(1),
         NoteNumber::of(72),
         NoteVelocity::new(0xC000),
     )?;
-    live.push(
+    keys.push(
         Stamp::NextBlock,
         Message::midi1(
             MidiChannel::of(1),
             Voice1::note_on(NoteNumber::of(76), U7::of(90)),
         ),
     )?;
-
-    // The hardware input, routed by Group: Group 2's channel 3 to the synth. A
-    // rule is an id for `unroute`; nothing arrives with no device, and the
-    // call refuses only on a session built with no input node.
-    let rule = MidiRouteRule::new()
-        .channel(MidiChannel::of(3))
-        .in_group(MidiGroup::of(1))
-        .to(synth.node());
-    let route = s.midi().route(rule)?;
 
     // Devices, behind a check that there are any. A saved device, a `DeviceInfo`
     // listed or kept from an earlier run, is opened as an input port: it opens
@@ -180,7 +183,6 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
         None => None,
     };
     let opened = keys.is_some();
-    s.midi().unroute(route)?;
 
     // Play, render, and read what the session reports.
     s.play()?;
@@ -206,13 +208,14 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     let take = take
         .drain()
         .map(|e| {
-            let placed = match latency.place(e.frame) {
+            let frame = e.at.frame().rescaled(e.at.rate(), RATE);
+            let placed = match latency.place(frame) {
                 Start::At(frame) => frame,
                 // `place` never clamps; a start before the clock's origin
                 // is clamped to the first frame here.
                 Start::BeforeOrigin(_) => Frame::new(0),
             };
-            (e.frame, placed)
+            (frame, placed)
         })
         .collect();
     Ok(Outcome {

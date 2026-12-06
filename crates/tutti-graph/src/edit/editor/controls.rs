@@ -5,16 +5,17 @@ use std::collections::BTreeMap;
 
 use tutti_buffers::Float;
 use tutti_rt::ParamCell;
-use tutti_units::{Gain, Mix};
+use tutti_units::{Gain, LineRange, Mix, ParamRange};
 
 use super::{CommitError, Editor, write};
+use crate::EdgeId;
 use crate::NodeKey;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
+use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRangeError};
 use crate::model::pass::Pass;
-use crate::node::param::{EffectiveCell, ParamIn, ParamRange, ParamRangeCell, ParamRangeError};
-use crate::{Edge, EdgeId, PortSink};
+use crate::node::param::{ParamRangeCell, RangeView};
 
 impl<F: Float> Editor<F> {
     /// Sets param port `at`'s range — what its driven value is clamped
@@ -50,29 +51,29 @@ impl<F: Float> Editor<F> {
     ///
     /// # Errors
     ///
-    /// Refused, changing nothing: [`ParamRangeError::InvalidRange`] for crossed
-    /// bounds on a circular param (`ParamRange::arc` writes one), and
+    /// Refused, changing nothing: [`ParamRangeError::InvalidRange`] for an arc
+    /// on a param that is not circular, and
     /// [`ParamRangeError::NoSuchNode`] for a key with no node.
     pub fn set_param_range(
         &mut self,
         at: ParamIn,
         range: ParamRange,
     ) -> Result<(), ParamRangeError> {
-        if !range.fits(at.param.param) {
+        let Some(view) = RangeView::resolve(range, at.param.param) else {
             return Err(ParamRangeError::InvalidRange { at });
-        }
+        };
         if !self.spec.topology.nodes.contains_key(&at.node) {
             return Err(ParamRangeError::NoSuchNode { node: at.node });
         }
         self.touch();
-        self.values.set_range(at, range);
+        self.values.set_range(at, view);
         if at.param == NodeMix::ADDR {
             // The node's mix: its range is the mode cell's.
             if let Some(cell) = self.entries.mode(at.node) {
-                cell.store_range(range);
+                cell.store_range(view);
             }
         } else {
-            self.entries.store_range(at, range);
+            self.entries.store_range(at, view);
         }
         Ok(())
     }
@@ -116,11 +117,12 @@ impl<F: Float> Editor<F> {
 
     /// Frees the ranges [`set_param_range`](Self::set_param_range),
     /// [`set_edge_gain_range`](Self::set_edge_gain_range) and a commit
-    /// replaced, once no block holds them; how many are still held by one.
-    /// Control side, and cheap when nothing is retired: call it on a tick
-    /// the owner already has (the session's reclaim phase).
-    pub fn reclaim(&self) -> usize {
-        self.entries.reclaim() + self.gains.reclaim()
+    /// replaced, once no block holds them (the editor's collector ticks); how
+    /// many are still held by one. Control side, and cheap when nothing is
+    /// retired: call it on a tick the owner already has (the session's
+    /// reclaim phase).
+    pub fn reclaim(&mut self) -> usize {
+        self.collector.get_mut().tick().total()
     }
 
     /// Moves edge `id`'s weight to `base` from the next block on, without a
@@ -162,9 +164,11 @@ impl<F: Float> Editor<F> {
         if !self.spec.gains.contains_key(&id) {
             self.values.forget_edge(id);
             self.spec_mut().set_edge_gain(id, EdgeGain::default());
-            self.gains.declare(id, &self.values);
+            self.gains
+                .declare(id, &self.values, self.collector.get_mut());
         } else if !self.gains.has(id) {
-            self.gains.declare(id, &self.values);
+            self.gains
+                .declare(id, &self.values, self.collector.get_mut());
         }
     }
 
@@ -181,7 +185,8 @@ impl<F: Float> Editor<F> {
         spec.gains.retain(|id, _| entries.contains_key(id));
         for (id, entry) in entries {
             if spec.gains.insert(id, entry).is_none() {
-                self.gains.declare(id, &self.values);
+                self.gains
+                    .declare(id, &self.values, self.collector.get_mut());
             }
         }
     }
@@ -289,6 +294,7 @@ impl<F: Float> Editor<F> {
         changed |= self.main_output.finish(ended);
         if changed {
             self.touch();
+            self.structure.edited = true;
         }
         changed
     }
@@ -305,17 +311,11 @@ impl<F: Float> Editor<F> {
                 return false;
             };
             return match kind {
-                EdgeFade::Out => match (id.sink, id.from) {
-                    (PortSink::Port(at), from) => self.spec_mut().disconnect(at, from),
-                    (PortSink::Output(c), Edge::Direct(s)) => {
-                        self.spec_mut().disconnect_output(usize::from(c), s)
-                    }
-                    (PortSink::Output(_), Edge::Feedback(_)) => false,
-                },
+                EdgeFade::Out => self.spec_mut().disconnect_edge(id),
                 EdgeFade::In => {
                     let plain = g.source.is_none()
                         && self.values.base(id) == Gain::UNITY
-                        && self.values.gain_range(id) == EdgeGain::DEFAULT_RANGE;
+                        && self.values.gain_range(id) == EdgeGain::default_range();
                     if plain {
                         self.spec_mut().clear_edge_gain(id);
                         self.values.forget_edge(id);
@@ -378,7 +378,7 @@ impl<F: Float> Editor<F> {
     pub fn set_edge_gain_range(
         &mut self,
         id: EdgeId,
-        range: ParamRange,
+        range: LineRange<Gain>,
     ) -> Result<(), EdgeGainError> {
         self.check_gain_edge(id)?;
         self.touch();
@@ -598,7 +598,7 @@ impl<F: Float> Editor<F> {
     /// Edge `id`'s range, if the edge has an entry: what
     /// [`set_edge_gain_range`](Self::set_edge_gain_range) set, the default
     /// before.
-    pub fn edge_gain_range(&self, id: EdgeId) -> Option<ParamRange> {
+    pub fn edge_gain_range(&self, id: EdgeId) -> Option<LineRange<Gain>> {
         self.spec.gains.get(&id)?;
         Some(self.values.gain_range(id))
     }

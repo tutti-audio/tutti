@@ -9,13 +9,13 @@ use crate::{
     InProcessClient, NodeControls, PluginNode, PluginTimeSignature, RebindError, Rebinder,
     Settlement,
 };
+use tutti_derive::OpaqueDebug;
 use tutti_graph::{IntoNode, NodeParts};
-use tutti_plugin_types::{InProcess, Layout, MainThreadMarker, RenderMode};
+use tutti_plugin_types::{InProcess, Layout, MainThreadMarker};
 use tutti_timeline::TempoReader;
 
 /// What a loaded in-process client offers a host, whatever its format.
 trait ClientOps: Send {
-    fn set_render_mode(&self, mode: RenderMode) -> bool;
     fn controls(&self) -> NodeControls;
     fn bind(self: Box<Self>, tempo: TempoReader) -> (InProcessNode, InProcessRebinder);
 }
@@ -25,10 +25,6 @@ where
     L: InProcess + 'static,
     L::Processor: 'static,
 {
-    fn set_render_mode(&self, mode: RenderMode) -> bool {
-        InProcessClient::set_render_mode(self, mode)
-    }
-
     fn controls(&self) -> NodeControls {
         InProcessClient::controls(self)
     }
@@ -40,6 +36,7 @@ where
 }
 
 /// An in-process plugin's loaded client, whatever its format.
+#[derive(OpaqueDebug)]
 pub struct AnyInProcessClient(Box<dyn ClientOps>);
 
 impl AnyInProcessClient {
@@ -51,11 +48,6 @@ impl AnyInProcessClient {
         L::Processor: 'static,
     {
         Self(Box::new(client))
-    }
-
-    /// As [`InProcessClient::set_render_mode`].
-    pub fn set_render_mode(&self, mode: RenderMode) -> bool {
-        self.0.set_render_mode(mode)
     }
 
     /// As [`InProcessClient::controls`].
@@ -95,6 +87,7 @@ where
 
 /// A bound in-process plugin: the graph node of [`AnyInProcessClient::bind`], or
 /// one a rebinder built.
+#[derive(OpaqueDebug)]
 pub struct InProcessNode(Box<dyn NodeOps>);
 
 impl InProcessNode {
@@ -109,6 +102,7 @@ impl InProcessNode {
 /// The move of a plugin's Processor to a node a rebinder built: see
 /// [`Pending::commit`](crate::Pending::commit). Dropping it changes nothing.
 #[must_use = "a node renders nothing until its move is committed"]
+#[derive(OpaqueDebug)]
 pub struct Commit(Box<dyn FnOnce(MainThreadMarker) + Send>);
 
 impl Commit {
@@ -125,14 +119,9 @@ impl Commit {
     }
 }
 
-impl std::fmt::Debug for Commit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Commit").finish_non_exhaustive()
-    }
-}
-
 /// What [`InProcessRebinder::prepare`] built: the node, its controls and the
 /// commit.
+#[derive(OpaqueDebug)]
 pub struct InProcessRebuilt {
     /// The node over the plugin's new ports.
     pub node: InProcessNode,
@@ -173,6 +162,7 @@ where
 }
 
 /// An in-process plugin's [`Rebinder`], whatever its format.
+#[derive(OpaqueDebug)]
 pub struct InProcessRebinder(Box<dyn RebinderOps>);
 
 impl InProcessRebinder {
@@ -197,20 +187,3 @@ impl InProcessRebinder {
         self.0.prepare()
     }
 }
-
-macro_rules! opaque_debug {
-    ($($name:ident),+) => {$(
-        impl std::fmt::Debug for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_struct(stringify!($name)).finish_non_exhaustive()
-            }
-        }
-    )+};
-}
-
-opaque_debug!(
-    AnyInProcessClient,
-    InProcessNode,
-    InProcessRebinder,
-    InProcessRebuilt
-);

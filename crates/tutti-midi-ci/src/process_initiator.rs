@@ -43,6 +43,7 @@
 //! starts the wait again, for the End; so the time a report takes is bounded by
 //! the peer's silence, not by how much it has to say.
 
+use crate::NakStatus;
 use std::vec::Vec;
 use tutti_platform::Instant;
 
@@ -50,11 +51,11 @@ use super::Initiator;
 use super::handshake::Handshake;
 use super::link::Link;
 use super::{PEER_REPLY_TIMEOUT, TimeoutWait};
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 use super::{
-    CiDeviceId, CiHeader, CiMessage, DataControl, Decoded, Muid, Nak, ProcessFeatures, ReportScope,
-    SUB_ID2_MESSAGE_REPORT_INQUIRY, SUB_ID2_PROCESS_CAPABILITIES_INQUIRY,
+    CiDeviceId, CiHeader, CiMessage, DataControl, Decoded, Muid, ProcessFeatures, ReportScope,
+    SUB_ID2_MESSAGE_REPORT_INQUIRY, SUB_ID2_PROCESS_CAPABILITIES_INQUIRY, StatusMessage,
 };
 
 /// What a MIDI Message Report asks (§9.5): how much, and of what.
@@ -84,7 +85,7 @@ pub enum ProcessAction {
     Capabilities(ProcessFeatures),
     /// The peer NAKed the capabilities inquiry: it has no Process Inquiry to
     /// ask about.
-    CapabilitiesRefused(Nak),
+    CapabilitiesRefused(StatusMessage<NakStatus>),
     /// [`PEER_REPLY_TIMEOUT`] passed with no reply to the capabilities inquiry.
     CapabilitiesTimedOut,
     /// The peer's Reply to MIDI Message Report arrived: it is about to send the
@@ -97,7 +98,7 @@ pub enum ProcessAction {
     /// The End of MIDI Message Report arrived: the report is complete.
     ReportEnded,
     /// The peer NAKed the report, which ends it with whatever it had sent.
-    ReportRefused(Nak),
+    ReportRefused(StatusMessage<NakStatus>),
     /// [`PEER_REPLY_TIMEOUT`] passed with no Reply, or after the Reply with no End:
     /// the report is over, complete or not.
     ReportTimedOut,
@@ -245,8 +246,13 @@ impl ProcessInitiator {
         }
     }
 
-    fn on_nak(&mut self, address: CiDeviceId, nak: &Nak, actions: &mut Vec<ProcessAction>) {
-        match nak.nak_sub_id2.get() {
+    fn on_nak(
+        &mut self,
+        address: CiDeviceId,
+        nak: &StatusMessage<NakStatus>,
+        actions: &mut Vec<ProcessAction>,
+    ) {
+        match nak.original_sub_id2.get() {
             SUB_ID2_PROCESS_CAPABILITIES_INQUIRY
                 if address == CiDeviceId::FunctionBlock && self.capabilities.refuse() =>
             {
@@ -277,12 +283,12 @@ impl Initiator for ProcessInitiator {
     type Action = ProcessAction;
 
     fn deadline(&self) -> Option<Instant> {
-        Deadline::earliest(
-            self.capabilities
-                .wait()
-                .into_iter()
-                .chain(self.report.map(|report| report.wait)),
-        )
+        self.capabilities
+            .wait()
+            .into_iter()
+            .chain(self.report.map(|report| report.wait))
+            .fold(Deadline::never(), Deadline::sooner)
+            .instant()
     }
 
     fn on_message(&mut self, decoded: &Decoded, now: Instant) -> Vec<ProcessAction> {
@@ -324,7 +330,7 @@ impl Initiator for ProcessInitiator {
             }
             CiMessage::Ack { ack, .. } => {
                 if let Some(wait) = TimeoutWait::from_ack(ack) {
-                    self.on_wait(address, ack.ack_sub_id2.get(), wait);
+                    self.on_wait(address, ack.original_sub_id2.get(), wait);
                 }
             }
             CiMessage::Nak { nak, .. } => self.on_nak(address, nak, &mut actions),
@@ -338,7 +344,7 @@ impl Initiator for ProcessInitiator {
         if self.capabilities.expire(now) {
             actions.push(ProcessAction::CapabilitiesTimedOut);
         }
-        if self.report.is_some_and(|report| report.wait.expired(now)) {
+        if self.report.is_some_and(|report| report.wait.passed(now)) {
             self.report = None;
             actions.push(ProcessAction::ReportTimedOut);
         }

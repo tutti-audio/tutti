@@ -7,11 +7,33 @@
 use tutti_fixtures::midi;
 use tutti_graph::{
     Editor, EventEdge, EventInputPort, EventOutputPort, EventTapId, EventTapOptions,
-    EventTapReader, NodeKey, TapAlign, TapEvent, TransportPosition,
+    EventTapReader, HostValues, NodeConfig, NodeKey, TapAlign, TapEvent, TransportPosition,
 };
-use tutti_midi_runtime::TimedMidiEvent;
+use tutti_midi_protocol::MpeMode;
+use tutti_midi_runtime::{
+    HostedMpeTransform, MidiInputConfig, MidiInputNode, MpeTransformConfig, TimedMidiEvent,
+};
+use tutti_rt::Publisher;
 use tutti_ump::{MidiChannel, Ump};
 use tutti_units::{Beat, Bpm};
+
+/// A host that lends `mode` as its MPE mode, or lends none.
+pub(crate) fn host(mode: Option<&Publisher<MpeMode>>) -> HostValues {
+    mode.map_or_else(HostValues::new, |mode| HostValues::new().provide(mode))
+}
+
+/// The input node of `config` over a host that lends `mode`, or none.
+pub(crate) fn input_node(
+    config: MidiInputConfig,
+    mode: Option<&Publisher<MpeMode>>,
+) -> MidiInputNode {
+    NodeConfig::<f32>::build(&config, &host(mode))
+}
+
+/// The MPE transform over a host that lends `mode`, or none.
+pub(crate) fn mpe_transform(mode: Option<&Publisher<MpeMode>>) -> HostedMpeTransform {
+    NodeConfig::<f32>::build(&MpeTransformConfig::new(), &host(mode))
+}
 
 /// Frames in a beat at 120 BPM and 48 kHz, so a frame is exact in beats.
 const FRAMES_PER_BEAT: f64 = 24_000.0;
@@ -85,7 +107,7 @@ impl Sink {
     pub(crate) fn poll_into(&mut self, out: &mut [(u32, Ump)]) -> usize {
         let mut n = 0;
         let mut chunk = [TapEvent {
-            frame: tutti_units::Frame::ZERO,
+            at: tutti_units::Moment::new(tutti_units::Frame::ZERO, tutti_units::SampleRate::SR_48K),
             ump: Ump([0; 4]),
         }; 64];
         for tap in &mut self.taps {
@@ -93,7 +115,7 @@ impl Sink {
                 let want = chunk.len().min(out.len() - n);
                 let got = tap.pop_into(&mut chunk[..want]);
                 for e in &chunk[..got] {
-                    out[n] = (e.frame.get() as u32, e.ump);
+                    out[n] = (e.at.frame().get() as u32, e.ump);
                     n += 1;
                 }
                 if got < want {

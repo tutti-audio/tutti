@@ -37,6 +37,8 @@ tutti-engine = { version = "0.0.1", path = "../tutti-engine" }
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 # `Publisher` for the tests that publish.
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
+# `#[derive(OpaqueDebug)]`.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 tutti-nodes = { version = "0.0.1", path = "../tutti-nodes", default-features = false }
 thiserror = { workspace = true, features = ["std"] }
 # `oneshot`: the reply of a file load, an out-of-process plugin load, and a MIDI-CI peer request;
@@ -97,7 +99,7 @@ device = ["dep:tutti-cpal"]
 # The pump loop, device-free: a host that records files or
 # taps without a microphone takes it alone.
 record = ["dep:tutti-dsp"]
-# Live audio input from the sound card: `Session::add_input`, takes, mic capture;
+# Live audio input from the sound card: `Session::open_input`, takes, mic capture;
 # implies `device` and `record`.
 capture = ["device", "record", "export", "tutti-cpal/capture", "encode-wav", "dep:futures-lite"]
 midi = [
@@ -158,9 +160,9 @@ vst2 = ["plugin", "tutti-plugin/vst2"]
 vst3 = ["plugin", "tutti-plugin/vst3"]
 clap = ["plugin", "tutti-plugin/clap"]
 au = ["plugin", "tutti-plugin/au"]
-# What a test reads of the graph's plumbing (`Graph::testing`, `take_audio_side`,
-# `AudioSide`). Off by default; this crate's own tests turn it on through the
-# dev-dependency on itself below, as `tutti-graph` does.
+# `build_device_on` and `ManualStreamDriver`, a device a test steps by hand. Off
+# by default; this crate's own tests turn it on through the dev-dependency on
+# itself below, as `tutti-graph` does.
 testing = ["tutti-cpal?/testing"]
 
 [dev-dependencies]
@@ -207,6 +209,15 @@ tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["plugin"] 
 # `FakePlugin` and its `FakeLoaded` control: a hosted plugin whose editor a test
 # scripts (`src/plugin/fake_hosting/main_view.rs`).
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
+# `contract::Direct`, which drives a node by hand: the session's plugin tests
+# (`src/plugin.rs`, `src/bypass.rs`, `src/plugin/fake_hosting.rs` and the
+# `losses`, `plugin_health`, `plugin_params` and `plugin_state` files under
+# `src/plugin/fake_hosting/`) and `tests/export/export_fork_synth.rs`.
+tutti-graph = { path = "../tutti-graph", features = ["contract"] }
+# The mock `plugin-server` (`tutti_plugin::testing`): a served plugin the
+# session tests drive without a subprocess, for what only a served plugin does
+# (an unanswered write, a closed stream, a held round trip).
+tutti-plugin = { path = "../tutti-plugin", features = ["testing"] }
 # The shared test plugin the instrument contract hosts in `Notes` mode, and
 # the font its SoundFont subject plays.
 tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }
@@ -225,6 +236,14 @@ name = "main_thread"
 harness = false
 required-features = ["plugin"]
 
+# The shared plugin's VST3, hosted in this process and in a plugin server, whose
+# controller is told what the plugin runs with: the in-process half is on the
+# process's main thread, so the target owns `main()` (`harness = false`).
+[[test]]
+name = "inform"
+harness = false
+required-features = ["vst3"]
+
 # The shared plugin hosted in this process and bounced: a fork of an in-process plugin is
 # made on the process's main thread, so the target owns `main()` (`harness = false`).
 [[test]]
@@ -237,7 +256,7 @@ required-features = ["clap", "export"]
 # needs a built `plugin-server`, and fails without it.
 [[test]]
 name = "instrument"
-required-features = ["synth", "soundfont", "clap"]
+required-features = ["synth", "soundfont", "clap", "export"]
 
 # Each block's load against its deadline, on a heavy scene of the engine's
 # own nodes, serial and on the pool: a percentile harness, not criterion.
@@ -253,4 +272,10 @@ required-features = ["synth", "sampler", "midi"]
 # harness, not criterion (`benches/mod_update.rs`).
 [[bench]]
 name = "mod_update"
+harness = false
+
+# What a patch that changes a big session costs the control thread per frame,
+# patch and update apart: a percentile harness (`benches/big_session.rs`).
+[[bench]]
+name = "big_session"
 harness = false

@@ -25,7 +25,7 @@ use tutti_graph::testing::WireDeclared;
 use crate::param_reads::ParamReads as _;
 use std::sync::MutexGuard;
 use tutti_buffers::MaxBlock;
-use tutti_fixtures::main_thread;
+use tutti_fixtures::{block_on, main_thread};
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
@@ -204,11 +204,10 @@ fn a_chunk_plugin_forks_with_the_live_chunk_and_renders_offline() {
     reset_probe();
     let _env = ProbeEnv::new(true);
     let (client, handle) = load();
-    assert!(
-        handle
-            .load_state(main_thread(), &chunk_state(&[7, 1, 2]))
-            .map(|loaded| loaded.expect("the probe takes a chunk"))
-            .is_ready()
+    assert_eq!(
+        block_on(handle.load_state(&chunk_state(&[7, 1, 2]))),
+        Some(Ok(())),
+        "the probe takes a chunk"
     );
 
     let key = NodeKey(1);
@@ -249,10 +248,7 @@ fn a_plugin_without_chunks_forks_with_its_program_and_parameters() {
         .map(|p| p.id)
         .find(|id| *id == PresetId::Number(1))
         .expect("the probe declares two programs");
-    assert_eq!(
-        handle.load_preset(main_thread(), &program_1),
-        std::task::Poll::Ready(Ok(()))
-    );
+    assert_eq!(block_on(handle.load_preset(&program_1)), Some(Ok(())));
     handle
         .send_parameter(ParamId::new(0), Normalized::of(0.75))
         .expect("a declared parameter");
@@ -366,11 +362,10 @@ fn a_plugin_handed_back_by_into_client_forks() {
     )
     .expect("the probe opens");
     let handle = plugin.handle().clone();
-    assert!(
-        handle
-            .load_state(main_thread(), &chunk_state(&[5]))
-            .map(|loaded| loaded.expect("the probe takes a chunk"))
-            .is_ready()
+    assert_eq!(
+        block_on(handle.load_state(&chunk_state(&[5]))),
+        Some(Ok(())),
+        "the probe takes a chunk"
     );
     let Err(plugin) = plugin.into_client() else {
         panic!("an in-process VST2 plugin is not a PluginClient");
@@ -474,7 +469,7 @@ fn a_live_fork_keeps_the_live_render_mode() {
         (RenderMode::Realtime, LEVEL_REALTIME),
         (RenderMode::Offline, LEVEL_OFFLINE),
     ] {
-        assert!(client.set_render_mode(mode));
+        assert!(handle.announce_render_mode(mode));
         let fork = client
             .fork_instance(main_thread(), RenderMode::Realtime)
             .expect("forks");
@@ -530,8 +525,8 @@ fn a_live_program_out_of_the_second_instances_range_is_a_named_error() {
     let mut env = ProbeEnv::new(true);
     let (client, handle) = load();
     assert_eq!(
-        handle.load_preset(main_thread(), &PresetId::Number(1)),
-        std::task::Poll::Ready(Ok(()))
+        block_on(handle.load_preset(&PresetId::Number(1))),
+        Some(Ok(()))
     );
     env.set("TUTTI_VST2_PROBE_PROGRAMS", "1");
     let err = client

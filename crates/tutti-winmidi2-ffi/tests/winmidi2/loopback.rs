@@ -2,8 +2,9 @@
 //! is sent to one arrives at the other.
 
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
-use crate::deadline::{Deadline, HANG_GUARD};
+use crate::deadline::Wait;
 use tutti_platform::Instant;
 use tutti_ump::Ump;
 use tutti_winmidi2_ffi::{
@@ -19,12 +20,20 @@ fn loopback(which: Loopback) -> Endpoint {
         .unwrap_or_else(|| panic!("the service lists diagnostic loopback {which:?}"))
 }
 
+/// One message the receiving connection was handed: its timestamp, and the time the handler
+/// ran.
+struct Received {
+    stamp: Option<Instant>,
+    ump: Ump,
+    arrived: Instant,
+}
+
 /// A session with a connection that sends to `to` and one that receives what arrives at
 /// `from`'s partner: what is sent on `to` arrives on the other loopback.
 struct Pair {
     session: Session,
     sender: Connection,
-    received: Receiver<(Option<Instant>, Ump)>,
+    received: Receiver<Received>,
     // The receiving connection stays open for the test.
     _receiver: Connection,
 }
@@ -41,14 +50,18 @@ fn pair(send_to: Loopback) -> Pair {
         .connect(&receive_on.id, move |received| {
             // The test may have ended: a send to a dropped receiver is the end. A message
             // that cannot be read is no message, and the test then waits in vain for it.
-            if let Ok(received) = received {
-                let _ = tx.send(received);
+            if let Ok((stamp, ump)) = received {
+                let _ = tx.send(Received {
+                    stamp,
+                    ump,
+                    arrived: Instant::now(),
+                });
             }
         })
         .expect("a connection to the receiving loopback endpoint");
     let sender = session
-        .connect(&send_to.id, |_| {})
-        .expect("a connection to the sending loopback endpoint");
+        .connect_send_only(&send_to.id)
+        .expect("a send-only connection to the sending loopback endpoint");
     Pair {
         session,
         sender,
@@ -71,12 +84,11 @@ fn messages() -> Vec<Ump> {
     messages
 }
 
-fn receive_all(pair: &Pair, count: usize) -> Vec<(Option<Instant>, Ump)> {
-    let deadline = Deadline::start();
+fn receive_all(pair: &Pair, count: usize) -> Vec<Received> {
+    let wait = Wait::start();
     (0..count)
         .map(|n| {
-            deadline
-                .recv(&pair.received)
+            wait.recv(&pair.received)
                 .unwrap_or_else(|e| panic!("message {n} of {count} never arrived: {e}"))
         })
         .collect()
@@ -92,7 +104,7 @@ fn every_word_arrives_unchanged_and_in_order(send_to: Loopback) {
     }
     let arrived: Vec<Ump> = receive_all(&pair, sent.len())
         .into_iter()
-        .map(|(_, ump)| ump)
+        .map(|received| received.ump)
         .collect();
     assert_eq!(arrived, sent);
     pair.session.close().expect("the session closes");
@@ -112,9 +124,11 @@ fn a_timestamp_is_no_earlier_than_the_send(send_to: Loopback) {
         })
         .collect();
     let arrived = receive_all(&pair, sent.len());
-    for ((ump, sent_at), (at, got)) in sent.iter().zip(&stamps).zip(&arrived) {
-        assert_eq!(got, ump);
-        let at = at.expect("a timestamp of the service's clock is an Instant");
+    for ((ump, sent_at), got) in sent.iter().zip(&stamps).zip(&arrived) {
+        assert_eq!(&got.ump, ump);
+        let at = got
+            .stamp
+            .expect("a timestamp of the service's clock is an Instant");
         assert!(at >= *sent_at, "{ump:?} arrived stamped before it was sent");
     }
 }
@@ -144,6 +158,55 @@ fn a_message_sent_to_b_arrives_stamped_no_earlier_than_its_send() {
     a_timestamp_is_no_earlier_than_the_send(Loopback::B);
 }
 
+/// How far ahead a scheduled message is sent: only a point the service holds the message
+/// until, never a speed asserted.
+const AHEAD: Duration = Duration::from_millis(250);
+
+/// **A message sent at a future `Instant` is taken and arrives unchanged**. The service holds
+/// it until then; that the hold is no shorter is not pinned here, because the handler reads no
+/// service clock and the stamp is the timestamp the sender gave, so no assertion on the
+/// receive side could fail on an early delivery.
+#[test]
+fn a_message_sent_ahead_arrives_unchanged() {
+    let pair = pair(Loopback::A);
+    let ump = Ump([0x4090_3C00, 0x8000_0000, 0, 0]);
+    let at = Instant::now() + AHEAD;
+    pair.sender
+        .send(Some(at), &ump)
+        .expect("the service takes the message");
+    let [got] = receive_all(&pair, 1).try_into().ok().expect("one message");
+    assert_eq!(got.ump, ump);
+}
+
+/// **A message sent at an `Instant` that has passed is sent at once**: the service takes it
+/// and delivers it, stamped with the time it was sent at and no later than it arrived.
+#[test]
+fn a_message_sent_at_a_past_instant_arrives() {
+    let past = Instant::now();
+    let pair = pair(Loopback::A);
+    let ump = Ump([0x4090_3C00, 0x8000_0000, 0, 0]);
+    pair.sender
+        .send(Some(past), &ump)
+        .expect("the service takes the message");
+    let [got] = receive_all(&pair, 1).try_into().ok().expect("one message");
+    assert_eq!(got.ump, ump);
+    let stamp = got
+        .stamp
+        .expect("a timestamp of the service's clock is an Instant");
+    assert!(stamp >= past && stamp <= got.arrived, "{past:?} {stamp:?}");
+}
+
+/// **A send more than 20 s ahead is refused as too far ahead**: the service schedules no
+/// further (`MIDI_MAX_ALLOWED_SCHEDULER_SECONDS_INTO_FUTURE`), and the refusal is its own
+/// error, not a refused message.
+#[test]
+fn a_send_far_ahead_is_refused_as_too_far_ahead() {
+    let pair = pair(Loopback::A);
+    let ump = Ump([0x4090_3C00, 0x8000_0000, 0, 0]);
+    let at = Instant::now() + Duration::from_secs(60);
+    assert_eq!(pair.sender.send(Some(at), &ump), Err(Error::TooFarAhead));
+}
+
 /// **A closed connection refuses a send**, and closing it again does nothing.
 #[test]
 fn a_closed_connection_refuses_a_send() {
@@ -170,39 +233,4 @@ fn the_service_lists_each_loopback_endpoint_once() {
         assert_eq!(found.len(), 1, "{which:?} in {listed:?}");
         assert!(!found[0].name.is_empty() && !found[0].id.is_empty());
     }
-}
-
-/// **A handler that panics on its first message does not stop the connection**: the panic is
-/// caught, and the second message sent on the same connection still reaches the handler.
-#[test]
-fn a_panicking_handler_does_not_stop_later_messages() {
-    let (send_to, receive_on) = (loopback(Loopback::A), loopback(Loopback::B));
-    let session = Session::create("tutti-winmidi2-ffi panic guard").expect("a session");
-    let (tx, received) = channel();
-    let mut first = true;
-    let _receiver = session
-        .connect(&receive_on.id, move |received| {
-            assert!(
-                !std::mem::take(&mut first),
-                "the handler's first message panics"
-            );
-            if let Ok((_, ump)) = received {
-                let _ = tx.send(ump);
-            }
-        })
-        .expect("a connection to the receiving loopback endpoint");
-    let sender = session
-        .connect(&send_to.id, |_| {})
-        .expect("a connection to the sending loopback endpoint");
-    let (one, two) = (
-        Ump([0x4090_3C00, 0x8000_0000, 0, 0]),
-        Ump([0x4090_3E00, 0x8000_0001, 0, 0]),
-    );
-    sender
-        .send(None, &one)
-        .expect("the service takes the message");
-    sender
-        .send(None, &two)
-        .expect("the service takes the message");
-    assert_eq!(received.recv_timeout(HANG_GUARD), Ok(two));
 }

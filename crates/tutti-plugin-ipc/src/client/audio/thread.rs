@@ -28,7 +28,7 @@ use super::lifecycle::Lifecycle;
 use super::messages::{AudioCommand, AudioResponse, ControlCommand, IpcEvent, Unsolicited};
 use super::payload_pool::PayloadPool;
 use crate::ControlRequest;
-use crate::transport::control::{self as ipc, ControlStream, ControlWait};
+use crate::transport::control::{ControlStream, ControlWait};
 use futures_lite::future::yield_now;
 use std::sync::Arc;
 use std::time::Duration;
@@ -475,16 +475,6 @@ async fn control_loop(
     // Unsolicited events read while a request waited for its reply. One
     // buffer for the connection, handed to the listener after each turn.
     let mut inbox = Unsolicited::with_lifecycle(lifecycle.clone());
-    // A bridge that cannot watch its connection does not run: it is declared
-    // failed here, before any request is sent.
-    match ipc::Watch::of(&lane.stream) {
-        Ok(watch) => channels.set_probe(Arc::new(watch)),
-        Err(e) => crash(
-            lifecycle,
-            listener,
-            PluginFailure::from_stream(IpcError::ConnectionUnwatched(e)),
-        ),
-    }
     // The control command taken off its queue and not yet sent, with the end of
     // its wait for the blocks before it.
     let mut held: Option<(Sequenced<ControlCommand>, tutti_platform::Instant)> = None;
@@ -498,8 +488,6 @@ async fn control_loop(
         }
         // A setting first: the audio lane's blocks wait for it.
         let result = if let Some((setting, applied)) = channels.take_setting() {
-            // A command's turn reads the news that comes during it too.
-            channels.set_news();
             handle_setting(setting, applied, &mut lane, &mut inbox, lifecycle)
         } else if let Some((stamped, deadline)) =
             held.take_if(|(c, _)| channels.handled() >= c.after)
@@ -508,7 +496,6 @@ async fn control_loop(
             // the one thread used to do: the audio lane has sent or skipped the
             // block it follows.
             let _ = deadline;
-            channels.set_news();
             handle_control(stamped.cmd, &mut lane, &mut inbox, lifecycle)
         } else if let Some((stamped, deadline)) = &held {
             // Not yet: wait for the audio lane (or a setting it is holding the
@@ -535,17 +522,13 @@ async fn control_loop(
             continue;
         } else {
             match wait.wait(&lane.stream, Some(LANE_SLICE)) {
-                Ok(woken) if woken.stream => {
-                    channels.set_news();
-                    read_news(&mut lane, &mut inbox)
-                }
+                Ok(woken) if woken.stream => read_news(&mut lane, &mut inbox),
                 // A ring: look at the queue and the stop condition again.
                 Ok(_) => continue,
                 Err(e) => Err(IpcError::Io(e)),
             }
         };
         drain_unsolicited(&mut inbox, channels, listener);
-        channels.clear_news();
         channels.turn_done();
 
         if let Err(e) = result {
@@ -557,7 +540,6 @@ async fn control_loop(
     }
     notify_external_crash(lifecycle, listener);
     say_shutdown(lifecycle, &mut lane);
-    channels.clear_probe();
     drop_controls(channels);
 }
 
@@ -788,6 +770,9 @@ mod tests {
     #[test]
     fn a_crash_drains_the_queued_blocks() {
         let mut rig = rig(tutti_fixtures::executor());
+        // The lane waits on the first block until the server's end, never
+        // giving it up first: the next two stay queued behind it.
+        rig.channels.set_reply_wait(Some(HANG_GUARD));
         assert!(rig.channels.push_block(payload_with_midi(0)));
         // The lane has sent the first block, so it is waiting on it: the next two
         // queue behind it.
@@ -1050,6 +1035,8 @@ mod tests {
             status: Default::default(),
             refused: false,
             writes: crate::BlockWrites::Handed,
+            refusals: Default::default(),
+            lines: Default::default(),
         };
         let block = |seq| {
             let AudioCommand::Process(mut payload) = payload_with_midi(0) else {
@@ -1199,6 +1186,8 @@ mod tests {
                     status: Default::default(),
                     refused: false,
                     writes: crate::BlockWrites::Handed,
+                    refusals: Default::default(),
+                    lines: Default::default(),
                 };
                 if crate::write_frame(&mut &*peer, &reply).is_err() {
                     break;

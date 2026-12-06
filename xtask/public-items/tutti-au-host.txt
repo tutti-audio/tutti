@@ -158,7 +158,6 @@ fn macos::processor::AuProcessor::input_callback_installs
 fn macos::processor::AuProcessor::midi_out_overflow
 fn macos::processor::AuProcessor::midi_out_refusal
 fn macos::processor::AuProcessor::midi_protocol
-fn macos::processor::AuProcessor::param_points_dropped
 fn macos::processor::AuProcessor::render
 fn macos::processor::AuProcessor::render_planes
 fn macos::processor::AuProcessor::send_midi

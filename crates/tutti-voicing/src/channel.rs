@@ -19,6 +19,8 @@ use tutti_ump::{BendValue, ControlValue};
 use tutti_ump::{CCNumber, NoteNumber, RegisteredData, Rpn, U7, U14, Voice2};
 use tutti_units::{Bipolar, Cents, Normalized, Pan, Seconds, Semitones};
 
+use crate::Controller;
+
 /// What a full Modulation Wheel spans until RPN 5 says otherwise: General MIDI
 /// 2 section 3.4.4, default 00H/40H (+/-50 cents) (MSB semitones, LSB
 /// 100/128 cent: 64 of them).
@@ -130,24 +132,8 @@ impl ChannelState {
         }
     }
 
-    /// Reset All Controllers (RP-015) for the controllers this value holds:
-    /// Expression (#11) to 127, Modulation (#1) to 0, the pedals (#64, #65,
-    /// #66, #67) to 0 and channel pressure to 0, and nothing else: not Volume
-    /// (#7), Pan (#10), the sound controllers, nor the registered or
-    /// non-registered parameters (the sensitivity, the tuning and the
-    /// Modulation Depth Range stay), nor the Legato Footswitch (#68), which the
-    /// list does not name. The pitch wheel centres ([`VoiceAllocator`](crate::VoiceAllocator)
-    /// does it, for it tells the instrument), and the pedals #64 and #66 are
-    /// the note logic's.
-    pub(crate) fn reset_controllers(&mut self) {
-        self.modulation = U14::of(0);
-        self.expression = with_msb(U7::of(127));
-        self.pressure = Normalized::of(0.0);
-        self.portamento = false;
-    }
-
     /// Sets what Control Change `controller` at `value` sets in the value, if
-    /// it is one of the 14-bit controllers or Portamento Time. A Note On or the
+    /// it is one of the 14-bit controllers, Portamento On/Off or Portamento Time. A Note On or the
     /// notes are never its business.
     pub(crate) fn control(&mut self, controller: CCNumber, value: U7) {
         match controller {
@@ -159,6 +145,7 @@ impl ChannelState {
             PAN_LSB => self.pan = with_lsb(self.pan, value),
             CCNumber::EXPRESSION => self.expression = with_msb(value),
             EXPRESSION_LSB => self.expression = with_lsb(self.expression, value),
+            CCNumber::PORTAMENTO_SWITCH => self.portamento = Controller::pedal(value),
             CCNumber::PORTAMENTO_TIME => self.portamento_time = with_msb(value),
             PORTAMENTO_TIME_LSB => {
                 self.portamento_time = with_lsb(self.portamento_time, value);

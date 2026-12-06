@@ -1,6 +1,6 @@
 //! Live analysis: an [`Analyzer`] is a tap with a meter's state.
 //!
-//! [`Taps::open_analyzer`](crate::Taps::open_analyzer) opens a tap on the graph and binds
+//! [`Session::open_analyzer`](crate::Session::open_analyzer) opens a tap on the graph and binds
 //! the analysis to the graph's rate and the tap's width, through the same
 //! [`AudioContext`] and [`AudioInput`]
 //! the offline [`Session::analyze`](crate::Session::analyze) binds a wave
@@ -8,12 +8,13 @@
 //! session starts none.
 
 use tutti_buffers::{ChannelLayout, ChannelSet, Float, Pull, Source};
-use tutti_graph::{MissingSource, TapReader};
+use tutti_graph::TapReader;
 use tutti_measure::{Measure, StreamMeter};
 use tutti_units::{SampleRate, Samples};
 
 use super::feed::{Bind, Chunk, View};
 use super::{AudioContext, AudioInput, MeterBindError};
+use crate::TapEndError;
 
 /// Frames shown to the meter at a time.
 const CHUNK_FRAMES: Samples = Samples::new(16_384);
@@ -21,10 +22,11 @@ const CHUNK_FRAMES: Samples = Samples::new(16_384);
 /// Why an [`Analyzer`] was not opened. Nothing is opened on any of them.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
-pub enum AnalyzerError {
-    /// A source is not in the graph.
+pub enum AnalyzerError<K> {
+    /// A source cannot be tapped: its key names no node, or its port is not
+    /// in the graph.
     #[error(transparent)]
-    MissingSource(#[from] MissingSource),
+    End(#[from] TapEndError<K>),
     /// The analysis cannot be bound to the graph's rate and the tap's width
     /// (a band above the Nyquist rate, say).
     #[error("the analysis refused the graph's rate and the tap's width: {0}")]
@@ -38,7 +40,7 @@ pub enum AnalyzerError {
 
 /// A tap with a meter's state: the app drains it with
 /// [`pending`](Self::pending) and reads what the tap lost
-/// ([`lost`](Self::lost)). Opened by [`Taps::open_analyzer`](crate::Taps::open_analyzer).
+/// ([`lost`](Self::lost)). Opened by [`Session::open_analyzer`](crate::Session::open_analyzer).
 ///
 /// Generic over the analysis `A`, never boxed: [`StreamMeter`] is not object-safe.
 /// Drain it from a thread of your own, never the audio thread. Dropping it
@@ -80,12 +82,12 @@ where
 {
     /// Opens the tap `open` makes, once `analysis` is bound to `rate` and to
     /// `width` channels and its view of them is known to exist.
-    pub(crate) fn open(
+    pub(crate) fn open<K>(
         rate: SampleRate,
         width: u16,
         analysis: &A,
-        open: impl FnOnce() -> Result<TapReader<F>, MissingSource>,
-    ) -> Result<Self, AnalyzerError> {
+        open: impl FnOnce() -> Result<TapReader<F>, TapEndError<K>>,
+    ) -> Result<Self, AnalyzerError<K>> {
         let layout = ChannelLayout::from_count(width);
         let meter = analysis.measure(A::Context::from_audio(rate, layout))?;
         let mut chunk = Chunk::new(&ChannelSet::default_for(layout));

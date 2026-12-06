@@ -66,9 +66,9 @@ fn a_blocks_fields_become_the_services_numbers_of_the_same_spec_values() {
             number: 9,
             name: "Keys".into(),
             active: false,
-            direction: DIRECTION_OUTPUT,
-            ui_hint: UI_HINT_SENDER,
-            midi1: MIDI1_RESTRICTED,
+            direction: 2,
+            ui_hint: 2,
+            midi1: 2,
             first_group: 5,
             groups: 3,
             ci_version: 2,
@@ -88,7 +88,7 @@ fn each_defined_enumeration_value_has_its_own_number() {
             ..os_block(0)
         })
         .direction),
-        [DIRECTION_INPUT, DIRECTION_OUTPUT, DIRECTION_BIDIRECTIONAL]
+        [1, 2, 3]
     );
     assert_eq!(
         [0, 1, 2].map(|midi1| map(OsFunctionBlock {
@@ -96,7 +96,7 @@ fn each_defined_enumeration_value_has_its_own_number() {
             ..os_block(0)
         })
         .midi1),
-        [MIDI1_NOT_A_PORT, MIDI1_UNRESTRICTED, MIDI1_RESTRICTED]
+        [0, 1, 2]
     );
     let hints = [
         UiHint::Unknown,
@@ -111,15 +111,7 @@ fn each_defined_enumeration_value_has_its_own_number() {
         })
         .ui_hint
     });
-    assert_eq!(
-        hints,
-        [
-            UI_HINT_UNKNOWN,
-            UI_HINT_RECEIVER,
-            UI_HINT_SENDER,
-            UI_HINT_BOTH
-        ]
-    );
+    assert_eq!(hints, [0, 1, 2, 3]);
 }
 
 /// A block with no name and none of MIDI-CI declares an empty name and version 0.

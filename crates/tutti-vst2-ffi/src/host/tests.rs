@@ -603,7 +603,10 @@ fn loader(id: i32) -> (PluginLoader<IdHost>, Arc<IdHost>) {
     let loader = PluginLoader {
         main: probing_main,
         lib: Arc::new(lib),
-        host: Arc::clone(&host),
+        link: Link {
+            host: Arc::clone(&host),
+            panics: tutti_fixtures::panic_tally(),
+        },
     };
     (loader, host)
 }
@@ -659,7 +662,10 @@ fn nested_load_restores_the_outer_pointer() {
         let mut inner = PluginLoader {
             main: inner_main,
             lib: Arc::new(lib),
-            host,
+            link: Link {
+                host,
+                panics: tutti_fixtures::panic_tally(),
+            },
         };
         inner.call_main();
         AFTER_INNER.set(LOAD_HOST.get());
@@ -670,7 +676,10 @@ fn nested_load_restores_the_outer_pointer() {
     let mut outer = PluginLoader {
         main: outer_main,
         lib: Arc::new(lib),
-        host: Arc::new(IdHost(1)),
+        link: Link {
+            host: Arc::new(IdHost(1)),
+            panics: tutti_fixtures::panic_tally(),
+        },
     };
     outer.call_main();
     assert!(!OUTER.get().is_null());
@@ -696,11 +705,55 @@ fn load_host_is_null_after_main() {
     assert_eq!(answer, 0);
 }
 
+/// `Host` whose `audioMasterCurrentId` answer panics.
+#[cfg(unix)]
+struct PanickingHost;
+
+#[cfg(unix)]
+impl Host for PanickingHost {
+    fn get_plugin_id(&self) -> i32 {
+        panic!("a host callback body");
+    }
+}
+
+/// **A panic in a host callback is contained by its loader's guard**: the plugin is answered
+/// `0` and the loader's tally counts exactly one.
+#[cfg(unix)]
+#[test]
+fn a_panicking_host_callback_answers_zero_and_counts_one() {
+    thread_local! {
+        static ANSWERED_PANIC: Cell<isize> = const { Cell::new(-1) };
+    }
+    extern "C" fn calling_main(callback: crate::api::HostCallbackProc) -> *mut AEffect {
+        // SAFETY: `callback` is `callback_wrapper`, which accepts a null effect while loading;
+        // opcode 2 is `audioMasterCurrentId`.
+        let answer = unsafe { callback(ptr::null_mut(), 2, 0, 0, ptr::null_mut(), 0.0) };
+        ANSWERED_PANIC.set(answer);
+        ptr::null_mut()
+    }
+    let panicked = tutti_rt::tally::<tutti_units::Calls>();
+    let lib: Library = libloading::os::unix::Library::this().into();
+    let mut loader = PluginLoader {
+        main: calling_main,
+        lib: Arc::new(lib),
+        link: Link {
+            host: Arc::new(PanickingHost),
+            panics: PanicTally::new(panicked.writer()),
+        },
+    };
+    assert!(loader.call_main().is_null());
+    assert_eq!(ANSWERED_PANIC.get(), 0);
+    assert_eq!(panicked.get().get(), 1);
+}
+
 /// The box `reserved1` points at is freed with its owner.
 #[test]
 fn host_ref_releases_its_arc() {
     let host = Arc::new(IdHost(3));
-    let held = HostRef::new(Arc::clone(&host));
+    let held = HostRef::new(Link {
+        host: Arc::clone(&host),
+        panics: tutti_fixtures::panic_tally(),
+    });
     assert_eq!(Arc::strong_count(&host), 2);
     drop(held);
     assert_eq!(Arc::strong_count(&host), 1);
@@ -911,7 +964,7 @@ fn a_drop_off_the_main_thread_is_closed_on_the_main_threads_next_tick() {
     }
     let (instance, main, work) = collected_instance_over(effect);
     let mut render = instance.render_handle(main);
-    let deferred = tutti_plugin_types::MainWork::deferred_drops();
+    let deferred = work.deferred_drops();
 
     std::thread::spawn(move || drop(instance))
         .join()
@@ -922,7 +975,7 @@ fn a_drop_off_the_main_thread_is_closed_on_the_main_threads_next_tick() {
         "effClose ran on a thread that is not the instance's"
     );
     assert_eq!(
-        tutti_plugin_types::MainWork::deferred_drops(),
+        work.deferred_drops(),
         deferred + 1,
         "the off-thread drop is counted"
     );
@@ -966,7 +1019,10 @@ fn the_last_render_handle_dropped_off_the_main_thread_frees_nothing_there() {
     let instance = PluginInstance::new(
         effect,
         this_library(),
-        Some(HostRef::new(Arc::clone(&host))),
+        Some(HostRef::new(Link {
+            host: Arc::clone(&host),
+            panics: tutti_fixtures::panic_tally(),
+        })),
         main,
         handle,
     );
@@ -1526,7 +1582,10 @@ fn loader_over(main: PluginMain, id: i32) -> PluginLoader<IdHost> {
     PluginLoader {
         main,
         lib: Arc::new(lib),
-        host: Arc::new(IdHost(id)),
+        link: Link {
+            host: Arc::new(IdHost(id)),
+            panics: tutti_fixtures::panic_tally(),
+        },
     }
 }
 

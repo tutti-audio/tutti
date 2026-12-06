@@ -27,7 +27,7 @@
 use loom::sync::Arc;
 use loom::sync::atomic::{AtomicBool, Ordering};
 use loom::thread;
-use tutti_rt::{Generation, generation_watch, seq_slots};
+use tutti_rt::{Generation, WriteHolds, generation_watch, seq_slots};
 
 #[test]
 fn a_value_before_an_observed_epoch_is_never_yielded_and_a_later_write_never_dropped() {
@@ -96,5 +96,35 @@ fn a_watch_that_reached_a_write_shows_it_applied() {
             assert_eq!(applied.load(Ordering::Relaxed), 7, "swept, not applied");
         }
         drainer.join().unwrap();
+    });
+}
+
+/// **A drain that yields a write made after a hold began sees the hold.** The
+/// plugin bridge keeps the host's writes owed while a fork's save is in flight:
+/// the control side begins a hold and then writes; the audio lane drains and
+/// only then reads whether a hold is in force ([`SeqSlotsReader::drain_held`]).
+/// Whatever the drain yields of the write, the hold it reports includes the
+/// begin, so the write is kept and never sent past the save. A count read before
+/// the drain would miss it: the model fails with the load moved ahead of the
+/// drain, or the begin's release weakened.
+#[test]
+fn a_drained_write_made_after_a_hold_is_seen_under_the_hold() {
+    loom::model(|| {
+        let (mut writer, mut reader) = seq_slots::<u32>(1);
+        let holds = WriteHolds::default();
+        let control_holds = holds.clone();
+        let control = thread::spawn(move || {
+            let hold = control_holds.begin();
+            writer.write(0, 7);
+            hold
+        });
+
+        let mut yielded = Vec::new();
+        let held = reader.drain_held(&holds, |_, value, _| yielded.push(value));
+        if yielded.contains(&7) {
+            assert!(held, "a write after the hold was sent past it");
+        }
+        // The hold ends only once the drain is done.
+        drop(control.join().unwrap());
     });
 }

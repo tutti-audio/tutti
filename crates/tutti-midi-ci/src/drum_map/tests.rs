@@ -1,5 +1,5 @@
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_ump::{CCNumber, MidiChannel, RegisteredPerNoteController, U7};
+use tutti_ump::{CCNumber, MidiChannel, RegisteredPerNoteController, U7, U14};
 use tutti_units::Pan;
 
 use super::super::testing::{channel, profile_table};
@@ -321,7 +321,7 @@ fn the_details_messages_are_tables_9_and_10_with_the_drum_profile_id() {
         key_based_controllers: true,
         sounds: DrumInstrument::all().collect(),
     };
-    let data = DetailsData::new(features.to_data().to_vec()).unwrap();
+    let data = SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap();
     let reply = CiMessage::ProfileDetailsReply {
         header: header_on(channel(1)),
         to: Muid::of(DST),

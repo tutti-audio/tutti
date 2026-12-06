@@ -2,27 +2,26 @@
 //! rendered, unless the bounce replaces it.
 
 use crate::bounced::bounced;
+use crate::declared::to_main;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::FloatWidth;
 use tutti_codec::Encoding;
 use tutti_codec::{Format, Pcm};
-use tutti_graph::ForkByClone;
 use tutti_nodes::testing::Const;
-use tutti_session::{
-    Bounce, BounceError, BounceLatency, BounceTail, DetachedSession, ExportClock, MainOutput,
-    Range, Session,
-};
+use tutti_session::{Bounce, BounceError, BounceLatency, BounceTail, ExportClock, Range, Session};
 use tutti_units::{SampleRate, Seconds};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 /// 10 ms at 48 kHz.
 const FRAMES: usize = 480;
 
-fn session() -> DetachedSession {
+fn session() -> Session {
     Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(RATE)
-        .expect("a detached session builds")
+        .sample_rate(RATE)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds")
 }
 
 fn float_wav() -> Format {
@@ -54,8 +53,7 @@ fn a_bounce_onto_an_existing_main_output_is_refused_and_leaves_the_path() {
     let main_output = dir.path().join("main_output.wav");
     std::fs::write(&main_output, b"old bytes").unwrap();
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap();
+    to_main(&mut session, "node", Const::mono(0.5));
     let error = bounced(
         &mut session,
         bounce().main_output(tutti_codec::ToFile::new(
@@ -86,8 +84,7 @@ fn a_replacing_bounce_replaces_an_existing_main_output_and_leaves_nothing_beside
     let main_output = dir.path().join("main_output.wav");
     std::fs::write(&main_output, b"old bytes").unwrap();
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap();
+    to_main(&mut session, "node", Const::mono(0.5));
     bounced(
         &mut session,
         bounce().main_output(

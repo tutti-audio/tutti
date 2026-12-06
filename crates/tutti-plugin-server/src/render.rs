@@ -41,21 +41,21 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 use tutti_platform::{Executor, PriorityRequest, Task, Unjoined, WeakExecutor, join_within};
 use tutti_rt::Mutex;
 
 use tutti_buffers::Float;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{
-    ApplyOutcome, AudioReply, AudioRequest, BlockWrites, SlabLayout, SlabWriter,
+    ApplyOutcome, AudioReply, AudioRequest, BlockWrites, Refusals, SlabLayout, SlabWriter,
 };
-use tutti_plugin_types::Samples;
 use tutti_plugin_types::{
     BlockStatus, Features, IpcError, IpcResult, MidiEventVec, PluginIo, PluginResult,
     ProcessOutput, Processor,
 };
 use tutti_plugin_types::{EditWriter, ParameterChanges};
+use tutti_plugin_types::{Flushed, Samples};
 use tutti_rt::{
     Overflow, PushError, Returned, RingReader, RingWriter, Rt, Tally, TallyWriter, ring, tally,
 };
@@ -65,7 +65,7 @@ use crate::audio_pipeline::{
 };
 use crate::main_loop::Bell;
 use crate::served::Render;
-use crate::ties::{Notify, Patience, Ties, ties};
+use crate::ties::{Notify, Ties, ties};
 use crate::transport::AudioTransport;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
@@ -129,14 +129,17 @@ pub(crate) trait RenderEnd: Render + Send {
     fn reset(&mut self);
     /// What the plugin consumes, as it reports now.
     fn set_features(&mut self, features: Features);
-    /// Whether the Processor is here: a block rendered now reaches the plugin
-    /// (and drains the writes queued to it).
-    fn has_processor(&mut self) -> bool;
     /// Delivers parameter changes between blocks by the format's own route
     /// ([`Processor::flush_parameters`]), and says what became of them: a
     /// plugin whose Processor is not here has nothing to deliver them to
-    /// ([`Unseated`](ApplyOutcome::Unseated)).
-    fn flush_parameters(&mut self, changes: &ParameterChanges) -> ApplyOutcome;
+    /// ([`Unseated`](ApplyOutcome::Unseated)), and one that keeps writes for
+    /// the next block ([`Flushed::Held`]) has not delivered them
+    /// ([`Held`](ApplyOutcome::Held)).
+    ///
+    /// # Errors
+    ///
+    /// Why the plugin failed the flush: the writes were refused.
+    fn flush_parameters(&mut self, changes: &ParameterChanges) -> Result<ApplyOutcome, BlockFault>;
 }
 
 /// [`RenderEnd`] over the format's Processor, in a handoff.
@@ -196,17 +199,14 @@ impl<P: Processor + 'static> RenderEnd for End<P> {
         self.features = features;
     }
 
-    fn has_processor(&mut self) -> bool {
-        self.rt.held().is_some()
-    }
-
-    fn flush_parameters(&mut self, changes: &ParameterChanges) -> ApplyOutcome {
+    fn flush_parameters(&mut self, changes: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
         match self.rt.held() {
             Some(processor) => match processor.flush_parameters(changes) {
-                Ok(()) => ApplyOutcome::Applied,
-                Err(_) => ApplyOutcome::Refused,
+                Ok(Flushed::Held) => Ok(ApplyOutcome::Held),
+                Ok(Flushed::Applied) => Ok(ApplyOutcome::Applied),
+                Err(error) => Err(BlockFault::of(error)),
             },
-            None => ApplyOutcome::Unseated,
+            None => Ok(ApplyOutcome::Unseated),
         }
     }
 }
@@ -237,11 +237,6 @@ pub(crate) enum ToRender {
     Config(RenderConfig),
     /// The plugin's end: its Processor arrives in it.
     Seat(Box<dyn RenderEnd>),
-    /// A write was queued to the Processor before this: the next block that
-    /// reaches the plugin applies it (the Processor drains its edit ring at the
-    /// head of a block, after this command was taken), and is answered with
-    /// [`Back::Ack`]. See [`RenderLink::barrier`].
-    Barrier(u64),
     /// Stop rendering with the seat and give it back. The Processor has been
     /// recalled by now.
     Unseat,
@@ -269,9 +264,9 @@ pub(crate) enum Back {
     Informs(EditWriter),
     /// Why the plugin failed a block, for the main thread to log.
     Failure(BlockFault),
-    /// A block that reached the plugin after the [`ToRender::Barrier`] of this
-    /// number was taken.
-    Ack(u64),
+    /// Why the plugin failed a parameter flush, on the same schedule as a
+    /// block's failure.
+    FlushFailure(BlockFault),
 }
 
 /// What the render thread lost, counted since the session began.
@@ -290,8 +285,8 @@ pub(crate) struct Losses {
     /// dropped them itself (an abandoned session).
     pub back_refused: u64,
     /// Commands the main thread could not queue for the render thread (it had
-    /// ended, or took none within its patience): an unseat, a mode, a rate or a
-    /// barrier that never reached it.
+    /// ended, or took none within its patience): an unseat, a mode or a rate that
+    /// never reached it.
     pub commands_refused: u64,
     /// One-way edits the plugin refused: an automation state, a track's info
     /// or a parameter write.
@@ -357,9 +352,6 @@ pub(crate) struct RenderLink {
     /// The parameter queues and the points each holds that the plugin's output
     /// was last built for.
     params: (usize, usize),
-    /// The number of the last barrier sent, and of the last one acknowledged.
-    barrier_sent: u64,
-    barrier_acked: u64,
     /// Counts the loads: what the render thread left for the edit controller
     /// before one is stale ([`Informs`]). One writer, the main thread.
     informs_loads: TallyWriter<u64>,
@@ -485,7 +477,7 @@ impl RenderLink {
     pub(crate) fn send(&mut self, command: ToRender) -> Result<(), RenderStalled> {
         self.reap();
         let mut command = command;
-        let patience = Patience::new(Instant::now(), SEND_PATIENCE);
+        let deadline = Deadline::after(Instant::now(), SEND_PATIENCE);
         loop {
             let seen = self.ties.settle.seen();
             match self.to.push(command) {
@@ -499,11 +491,11 @@ impl RenderLink {
                 }) => return Err(RenderStalled::Gone),
                 Err(Returned { value, .. }) => command = value,
             }
-            if patience.left(Instant::now()).is_none() {
+            if deadline.passed(Instant::now()) {
                 return Err(RenderStalled::Full);
             }
             // Room is made when the render thread takes a command.
-            self.ties.settle.wait_past(seen, patience);
+            self.ties.settle.wait_past(seen, deadline);
         }
     }
 
@@ -516,54 +508,18 @@ impl RenderLink {
         }
     }
 
-    /// Drops what the render thread handed back, noting the barriers it
-    /// acknowledged.
+    /// Drops what the render thread handed back, logging a block's failure.
     pub(crate) fn reap(&mut self) {
         while let Some(back) = self.back.pop() {
             match back {
-                Back::Ack(id) => self.barrier_acked = self.barrier_acked.max(id),
                 Back::Failure(BlockFault(reason)) => {
                     tracing::warn!("the plugin failed a block: {reason}");
                 }
+                Back::FlushFailure(BlockFault(reason)) => {
+                    tracing::warn!("the plugin failed a parameter flush: {reason}");
+                }
                 _ => {}
             }
-        }
-    }
-
-    /// Asks to be told when a block that reached the plugin has run **after**
-    /// the writes queued to its Processor so far; the number to
-    /// [`wait_applied`](Self::wait_applied) for.
-    ///
-    /// The order is the queue's. The writes were pushed (release) before this
-    /// command was, the render thread takes the command (acquire) before it
-    /// serves the next block, and the Processor drains its edit ring at the head
-    /// of that block, so the block sees every write that preceded the barrier.
-    /// The acknowledgement comes back through [`Back`] after that block: no
-    /// block that began before the command was taken can answer it. No atomic
-    /// of its own: the two queues carry the order.
-    pub(crate) fn barrier(&mut self) -> u64 {
-        self.barrier_sent += 1;
-        let id = self.barrier_sent;
-        self.tell(ToRender::Barrier(id));
-        id
-    }
-
-    /// Whether the barrier `id` has been acknowledged, waiting up to `within`
-    /// for the next block to do it. `false` when no block reached the plugin
-    /// in that time (the host is quiet).
-    pub(crate) fn wait_applied(&mut self, id: u64, within: Duration) -> bool {
-        let patience = Patience::new(Instant::now(), within);
-        loop {
-            let seen = self.ties.settle.seen();
-            self.reap();
-            if self.barrier_acked >= id {
-                return true;
-            }
-            if patience.left(Instant::now()).is_none() {
-                return false;
-            }
-            // The acknowledgement is handed back by the render thread.
-            self.ties.settle.wait_past(seen, patience);
         }
     }
 }
@@ -628,8 +584,6 @@ pub(crate) struct RenderSide {
     pipeline: AudioPipeline,
     config: RenderConfig,
     seat: Option<Box<dyn RenderEnd>>,
-    /// The barrier the next block that reaches the plugin acknowledges.
-    barrier: Option<u64>,
     /// Where each block leaves the last value it carried for each parameter,
     /// for the edit controller.
     informs: Informs,
@@ -637,10 +591,14 @@ pub(crate) struct RenderSide {
     wake: Bell,
     /// How the thread tells the main thread it has made progress.
     notify: Notify,
+    /// Adds to [`Ties::detached`], for the thread that stops the lane.
+    detached: TallyWriter<u64>,
     losses: LossWriters,
     /// Blocks the plugin has failed: the cause of the first, and of each
     /// that makes a power of two, goes home ([`Back::Failure`]).
     failures: u64,
+    /// Adds to [`Ties::flushes_failed`].
+    flushes_failed: TallyWriter<u64>,
 }
 
 /// A session's two halves: the control side the main thread drives, and the
@@ -662,7 +620,7 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
         midi_dropped: midi_dropped.writer(),
         back_refused: back_refused.writer(),
     };
-    let pipeline = AudioPipeline::new(failed_blocks.writer());
+    let pipeline = AudioPipeline::new(failed_blocks.writer(), render_ties.nonfinite_blocks);
     let loads = tally();
     Ok((
         RenderLink {
@@ -680,8 +638,6 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
             format: config.clock.format,
             slab_layout: None,
             params: (0, 0),
-            barrier_sent: 0,
-            barrier_acked: 0,
             informs_loads: loads.writer(),
         },
         RenderSide {
@@ -691,12 +647,13 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
             pipeline,
             config,
             seat: None,
-            barrier: None,
             informs: Informs::new(loads),
             wake: render_ties.wake,
             notify: render_ties.notify,
+            detached: render_ties.detached,
             losses: writers,
             failures: 0,
+            flushes_failed: render_ties.flushes_failed,
         },
     ))
 }
@@ -742,7 +699,6 @@ impl RenderSide {
                         self.give_back(Back::Seat(old));
                     }
                 }
-                ToRender::Barrier(id) => self.barrier = Some(id),
                 ToRender::Unseat => {
                     if let Some(old) = self.seat.take() {
                         self.give_back(Back::Seat(old));
@@ -841,13 +797,26 @@ impl RenderSide {
             // route for parameters outside a block, before the answer.
             AudioRequest::ApplyParameters { id, param_changes } => {
                 let began = self.informs.begin();
-                let outcome = match self.seat.as_mut() {
-                    Some(seat) => seat.flush_parameters(&param_changes),
+                let outcome = match self
+                    .seat
+                    .as_mut()
+                    .map(|seat| seat.flush_parameters(&param_changes))
+                {
+                    Some(Ok(outcome)) => outcome,
+                    Some(Err(fault)) => {
+                        self.flushes_failed.add(1);
+                        // The cause goes home on a doubling schedule of its own:
+                        // a flush failure is not a block failure.
+                        let failed = self.flushes_failed.get();
+                        if failed.is_power_of_two()
+                            && self.back.push(Back::FlushFailure(fault)).is_err()
+                        {
+                            self.losses.back_refused.add(1);
+                        }
+                        ApplyOutcome::Refused
+                    }
                     None => ApplyOutcome::Unseated,
                 };
-                if outcome == ApplyOutcome::Refused {
-                    self.failures += 1;
-                }
                 self.informs.note(&param_changes, began);
                 Ok(Some(AudioReply::ParametersApplied { id, outcome }))
             }
@@ -913,6 +882,8 @@ impl RenderSide {
             // reach no plugin.
             refused: true,
             writes: BlockWrites::Dropped,
+            refusals: Refusals::default(),
+            lines: Default::default(),
         };
 
         // NOTE: every early return below replies WITHOUT publishing to the slab,
@@ -950,7 +921,6 @@ impl RenderSide {
             slab,
             pipeline,
             seat,
-            barrier,
             back,
             losses,
             failures,
@@ -963,19 +933,12 @@ impl RenderSide {
             return Ok(silent());
         };
 
-        let reaches = seat.has_processor();
         let mut output = pipeline.process(seat.as_mut(), slab, block);
         if let Some(fault) = output.failure.take() {
             *failures += 1;
             // A plugin failing every block is logged on a doubling schedule,
             // not on every block; the others are counted only.
             if failures.is_power_of_two() && back.push(Back::Failure(fault)).is_err() {
-                losses.back_refused.add(1);
-            }
-        }
-        if reaches && let Some(id) = barrier.take() {
-            // This block ran the Processor after the barrier was taken.
-            if back.push(Back::Ack(id)).is_err() {
                 losses.back_refused.add(1);
             }
         }
@@ -992,6 +955,9 @@ impl RenderSide {
             status: pipeline.status(),
             refused: output.refused,
             writes: output.writes,
+            refusals: pipeline.refusals(),
+            // An allocation-free copy of the inline list, as the MIDI's.
+            lines: pipeline.lines().clone(),
         })
     }
 
@@ -1040,6 +1006,8 @@ pub(crate) struct RenderThread {
     lane: Option<Lane>,
     /// Rung to end the lane's wait when it is stopped.
     wake: Bell,
+    /// Counts a lane left running when it is stopped.
+    detached: TallyWriter<u64>,
     /// Why the audio connection ended, if it did: the lane then only trades
     /// the Processor, until it is stopped.
     ended: Arc<OnceLock<Arc<IpcError>>>,
@@ -1073,6 +1041,7 @@ impl RenderThread {
     ) -> Result<Self, Box<SpawnFailed>> {
         let ended = Arc::new(OnceLock::new());
         let wake = side.wake.clone();
+        let detached = side.detached.clone();
         let slot = Arc::new(Mutex::new(Some(side)));
         let stop = Arc::new(AtomicBool::new(false));
         let lane = render_lane(Parts {
@@ -1086,6 +1055,7 @@ impl RenderThread {
             Ok(task) => Ok(Self {
                 lane: Some(Lane { task, stop }),
                 wake,
+                detached,
                 ended,
             }),
             Err(error) => Err(Box::new(SpawnFailed {
@@ -1173,7 +1143,7 @@ impl Drop for RenderThread {
                 Ok(_) => {}
                 Err(Unjoined::TimedOut(task)) => {
                     tracing::warn!("plugin-server: the render lane did not stop; leaving it");
-                    crate::leak::note_detached();
+                    self.detached.add(1);
                     task.detach();
                 }
                 Err(Unjoined::Driving(task)) => task.detach(),
@@ -1553,7 +1523,7 @@ mod tests {
         let settle = link.ties().settle.clone();
         let seen = settle.seen();
         link.attach_slab(slab).unwrap();
-        settle.wait_past(seen, Patience::new(Instant::now(), HANG_GUARD));
+        settle.wait_past(seen, Deadline::after(Instant::now(), HANG_GUARD));
         drop(executor);
         ends_by_itself(&thread);
         let home = thread.stop_within(HANG_GUARD);
@@ -1683,7 +1653,7 @@ mod tests {
             link.attach_slab(slab).unwrap();
             settle.wait_past(
                 seen,
-                Patience::new(Instant::now(), Duration::from_secs(600)),
+                Deadline::after(Instant::now(), Duration::from_secs(600)),
             );
 
             let side = thread
@@ -1741,6 +1711,9 @@ mod tests {
         /// Fails every block with the next of these, built beforehand: errors
         /// that own memory, as a Processor breaking its contract returns.
         Owned(Vec<PluginError>),
+        /// Runs every block, refusing two inputs and three
+        /// parameter writes.
+        Refuse,
     }
 
     /// A stand-in plugin.
@@ -1776,6 +1749,11 @@ mod tests {
             let fails = match &mut self.mode {
                 Mode::Fail => true,
                 Mode::Flood => false,
+                Mode::Refuse => {
+                    out.count_input_refused(2);
+                    out.count_params_refused(3);
+                    return Ok(());
+                }
                 Mode::Alternate => self.blocks % 2 == 1,
                 Mode::Owned(errors) => {
                     return Err(errors.pop().expect("an error for every block"));
@@ -1799,13 +1777,10 @@ mod tests {
         }
         fn reset(&mut self) {}
         fn set_features(&mut self, _: Features) {}
-        fn has_processor(&mut self) -> bool {
-            true
-        }
-        fn flush_parameters(&mut self, _: &ParameterChanges) -> ApplyOutcome {
+        fn flush_parameters(&mut self, _: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
             match self.mode {
-                Mode::Fail => ApplyOutcome::Refused,
-                _ => ApplyOutcome::Applied,
+                Mode::Fail => Err(BlockFault("the stand-in fails")),
+                _ => Ok(ApplyOutcome::Applied),
             }
         }
     }
@@ -1867,6 +1842,28 @@ mod tests {
         assert_eq!(applied_as(&mut side), ApplyOutcome::Applied);
     }
 
+    /// **A failed flush is counted on its own and its cause goes home**: the
+    /// flush count rises, the failed-block count does not, and the cause of the
+    /// first failure and of each that makes a power of two comes back as a
+    /// flush failure, not a block's.
+    #[test]
+    fn a_failed_flush_counts_apart_from_a_failed_block_and_its_cause_goes_home() {
+        let (mut link, mut side, _host) = seated(Faulty::new(Mode::Fail));
+        while link.back.pop().is_some() {}
+        for _ in 0..9 {
+            assert_eq!(applied_as(&mut side), ApplyOutcome::Refused);
+        }
+        assert_eq!(link.ties.flushes_failed.get(), 9, "flushes");
+        assert_eq!(link.losses().failed_blocks, 0, "blocks");
+        let mut causes = 0;
+        while let Some(back) = link.back.pop() {
+            assert!(matches!(back, Back::FlushFailure(BlockFault(_))));
+            causes += 1;
+        }
+        // Failures 1, 2, 4 and 8.
+        assert_eq!(causes, 4);
+    }
+
     /// **A block's reply says whether its parameter changes reached the plugin,
     /// apart from whether its audio was published**: with no seat they are
     /// dropped; handed to a plugin whose `process` then fails, they are handed
@@ -1889,6 +1886,27 @@ mod tests {
         );
     }
 
+    /// **A block's reply carries what the plugin's host refused in that block**,
+    /// as the in-process node reads it from its `ProcessOutput`: the counts of
+    /// one block, not a running total, and none for a block that was never run.
+    #[test]
+    fn a_block_reply_carries_the_blocks_refusals() {
+        let refusals = |side: &mut RenderSide, seq| match side.handle(block(seq)).unwrap() {
+            Some(AudioReply::AudioProcessed { refusals, .. }) => refusals,
+            other => panic!("not a block's answer: {other:?}"),
+        };
+        let (_link, mut side, _host) = seated(Faulty::new(Mode::Refuse));
+        let one_block = Refusals {
+            inputs: 2,
+            params: 3,
+            faults: tutti_plugin_types::Faults::default(),
+        };
+        assert_eq!(refusals(&mut side, 1), one_block);
+        assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");
+        let (_link, mut side) = link().expect("bells");
+        assert_eq!(refusals(&mut side, 1), Refusals::default(), "no seat");
+    }
+
     fn block(seq: u64) -> AudioRequest {
         AudioRequest::ProcessAudio(ProcessAudioData {
             seq,
@@ -1901,7 +1919,7 @@ mod tests {
     /// returns what it refused doing so.
     fn fill_back_queue(side: &mut RenderSide, link: &RenderLink) -> u64 {
         for _ in 0..=COMMANDS {
-            side.give_back(Back::Ack(0));
+            side.give_back(Back::Seat(Box::new(Faulty::new(Mode::Fail))));
         }
         let refused = link.losses().back_refused;
         assert!(refused > 0, "the queue took more than it holds");
@@ -2163,7 +2181,7 @@ mod tests {
     /// a decode of points still allocates (see `PointBuf`'s `Deserialize`).
     #[test]
     fn a_step_with_extras_reads_decodes_renders_and_answers_without_allocating() {
-        let (mut link, mut side, _host) = seated(Faulty::new(Mode::Alternate));
+        let (link, mut side, _host) = seated(Faulty::new(Mode::Alternate));
         let mut block = ProcessAudioData {
             seq: 1,
             num_samples: FRAMES,
@@ -2193,19 +2211,14 @@ mod tests {
             sink: vec![0; AUDIO_REPLY_BYTES + 4].into_boxed_slice(),
             replies: 0,
         });
-        // Half the blocks fail and half flood, so the failure causes and the
-        // barrier's acknowledgement are pushed home inside the gate too.
+        // Half the blocks fail and half flood, so the failure causes are pushed
+        // home inside the gate too.
         const STEPS: usize = 16;
-        let barrier = link.barrier();
         assert_no_alloc::assert_no_alloc(|| {
             for _ in 0..STEPS {
                 side.step(Some(&mut io), Duration::ZERO).unwrap();
             }
         });
-        assert!(
-            link.wait_applied(barrier, Duration::ZERO),
-            "the ack came home"
-        );
         let losses = link.losses();
         assert_eq!(losses.midi_dropped, 7 * (STEPS as u64 / 2));
         assert_eq!(losses.failed_blocks, STEPS as u64 / 2);
@@ -2220,8 +2233,8 @@ mod tests {
         let (mut link, side) = link().expect("bells");
         assert_eq!(link.losses().commands_refused, 0);
         drop(side);
-        link.tell(ToRender::Barrier(0));
-        link.tell(ToRender::Barrier(0));
+        link.tell(ToRender::Unseat);
+        link.tell(ToRender::Unseat);
         assert_eq!(link.losses().commands_refused, 2);
         assert_eq!(link.losses().edits_refused, 0, "another count");
     }

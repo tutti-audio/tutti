@@ -13,10 +13,10 @@ use std::sync::Arc;
 use tutti_buffers::Wave;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::{Prepare, Renderer, TransportPosition};
-use tutti_sampler::testing::wait_for_open;
+use tutti_sampler::testing::{free_source, voice_node, wait_for_open};
 use tutti_sampler::{
-    DiskStreamer, DiskVoice, Manual, MemorySource, MemorySourceConfig, PlayDirection, Playback,
-    SlotId, StreamStart, VoiceNode, VoicePool, VoiceWindow,
+    DiskStreamer, DiskVoice, Manual, MemorySourceConfig, PlayDirection, Playback, SlotId,
+    StreamStart, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig, VoiceWindow,
 };
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
@@ -103,17 +103,11 @@ fn assert_plays(got: &[Vec<f64>], skip: usize, file: impl Fn(usize) -> usize, wh
 }
 
 /// A memory source over the file, read as `f64`.
-fn memory(path: &Path) -> MemorySource<f64> {
+fn memory_config(path: &Path) -> MemorySourceConfig<f64> {
     let wave = tutti_codec::read_wave::<f64>(path).expect("the file decodes");
-    MemorySource::<f64>::with_config(
-        Arc::new(wave),
-        MemorySourceConfig {
-            channels: ChannelLayout::STEREO,
-            placement: Some(VoiceWindow::from(Beat::new(0.0))),
-            ..Default::default()
-        },
-    )
-    .expect("a stereo wave places")
+    MemorySourceConfig::new(Arc::new(wave), ChannelLayout::STEREO)
+        .expect("a stereo wave places")
+        .window(VoiceWindow::from(Beat::new(0.0)))
 }
 
 /// **A free-running `MemorySource<f64>` is a node of an `f64` graph and plays
@@ -123,7 +117,7 @@ fn memory(path: &Path) -> MemorySource<f64> {
 fn a_memory_source_in_an_f64_graph_plays_the_files_values_exactly() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let wave: Wave<f64> = tutti_codec::read_wave(write_file(dir.path())).expect("decodes");
-    let source = MemorySource::<f64>::new(Arc::new(wave)).expect("a stereo wave places");
+    let source = free_source::<f64, _>(Arc::new(wave));
     source.play();
     let (mut solo, ..) = Renderer::<f64>::alone(source, prepare());
     let out = solo.render(RENDERED);
@@ -145,8 +139,7 @@ fn a_memory_source_in_an_f64_graph_plays_the_files_values_exactly() {
 #[test]
 fn a_placed_memory_voice_in_an_f64_graph_plays_forward() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let node = VoiceNode::new(memory(&write_file(dir.path())), Playback::default())
-        .expect("a finite gain and a nonempty width");
+    let node = voice_node(memory_config(&write_file(dir.path())), Playback::default());
     let (mut solo, ..) = Renderer::<f64>::alone(node, prepare());
     roll(&mut solo);
     assert_plays(&solo.render(RENDERED), 0, |i| i, "forward");
@@ -157,14 +150,13 @@ fn a_placed_memory_voice_in_an_f64_graph_plays_forward() {
 #[test]
 fn a_reversed_memory_voice_in_an_f64_graph_reads_the_mirrored_frames() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let node = VoiceNode::new(
-        memory(&write_file(dir.path())),
+    let node = voice_node(
+        memory_config(&write_file(dir.path())),
         Playback {
             direction: PlayDirection::Reverse,
             ..Playback::default()
         },
-    )
-    .expect("a finite gain and a nonempty width");
+    );
     let (mut solo, ..) = Renderer::<f64>::alone(node, prepare());
     roll(&mut solo);
     assert_plays(&solo.render(RENDERED), 0, |i| FRAMES - 1 - i, "reverse");
@@ -237,19 +229,18 @@ fn a_reversed_disk_voice_in_an_f64_graph_reads_the_mirrored_frames() {
     assert_plays(&got, TURNED, |i| FRAMES - 1 - i, "disk reverse");
 }
 
-/// **A `VoicePool<f64>` adds a memory voice through its handle, and plays the
-/// file's values** in an `f64` graph.
+/// **A `VoicePool<f64>` plays a memory row, the file's values** in an `f64`
+/// graph.
 #[test]
-fn a_pool_in_an_f64_graph_plays_a_voice_added_through_its_handle() {
+fn a_pool_in_an_f64_graph_plays_a_memory_row() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let (mut solo, _, controls) = Renderer::<f64>::alone(VoicePool::<f64>::new(), prepare());
-    controls
-        .add(
-            SlotId(1),
-            memory(&write_file(dir.path())),
-            Playback::default(),
-        )
-        .expect("the add queues");
+    let row =
+        VoiceNodeConfig::placed(memory_config(&write_file(dir.path()))).expect("a finite gain");
+    let config = VoicePoolConfig::<f64>::new(ChannelLayout::STEREO)
+        .expect("stereo is a width a pool runs")
+        .row(SlotId(1), row)
+        .expect("one row in a free key");
+    let (mut solo, ..) = Renderer::<f64>::alone(VoicePool::from(config), prepare());
     roll(&mut solo);
     assert_plays(&solo.render(RENDERED), 0, |i| i, "pool");
 }
@@ -266,8 +257,16 @@ fn a_streamed_node_in_an_f64_graph_plays_the_files_values() {
     let opening = streamer.open_stream(&path, StreamStart::HEAD);
     let (stream, reader) = wait_for_open(&mut streamer, opening).expect("the file opens");
     let voice = DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0)));
-    let node = VoiceNode::streaming(voice, stream, Playback::default())
-        .expect("a finite gain and a nonempty width");
+    let node = VoiceNode::from(
+        VoiceNodeConfig::streaming(
+            voice,
+            stream,
+            tutti_units::Amplitude::new(1.0),
+            tutti_units::StretchFactor::UNITY,
+            tutti_units::Cents::new(0.0),
+        )
+        .expect("a finite gain and a nonempty width"),
+    );
     let (mut solo, ..) = Renderer::<f64>::alone(node, prepare());
     roll(&mut solo);
     let got = render_stepped(&mut solo, &mut streamer, RENDERED);

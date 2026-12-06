@@ -1,55 +1,50 @@
 // Distance and the speed of sound.
 
-// `Metres` is a `Unit` (below), which is already a `Quantity`, so it takes the type and its
-// error without the macro's own `Quantity` impl.
-crate::ranged! {
-    @items []
-    /// A distance in metres: finite and at least zero.
-    ///
-    /// [`new`](Self::new) refuses NaN, the infinities and anything negative, and so
-    /// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. A
-    /// separation between two points has no direction, so there is no signed
-    /// distance type: [`abs_diff`](Self::abs_diff) is the gap between two
-    /// distances.
-    ///
-    /// ```
-    /// use tutti_units::{Metres, Seconds, Speed};
-    ///
-    /// let delay = Metres::of(343.0) / Speed::SOUND_IN_AIR_20C;
-    /// assert_eq!(delay, Seconds::new(1.0));
-    /// assert_eq!(Metres::of(2.0) / Metres::of(4.0), 0.5);
-    /// assert_eq!(Metres::new(-1.0), None);
-    /// ```
-    #[repr(transparent)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    Metres(f64), MetresOutOfRange, "finite and at least zero",
-    |raw| raw >= 0.0 && raw <= f64::MAX
-}
+/// A distance in metres: finite and at least zero.
+///
+/// [`new`](Self::new) refuses NaN, the infinities and anything negative, and so
+/// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. A
+/// separation between two points has no direction, so there is no signed
+/// distance type: [`abs_diff`](Self::abs_diff) is the gap between two
+/// distances.
+///
+/// ```
+/// use tutti_units::{Metres, Seconds, Speed};
+///
+/// let delay = Metres::of(343.0) / Speed::SOUND_IN_AIR_20C;
+/// assert_eq!(delay, Seconds::new(1.0));
+/// assert_eq!(Metres::of(2.0) / Metres::of(4.0), 0.5);
+/// assert_eq!(Metres::new(-1.0), None);
+/// ```
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = MetresOutOfRange, what = "finite and at least zero", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+pub struct Metres(f64);
 
-crate::ranged! {
-    /// A speed in metres per second: finite and above zero. It is the speed of
-    /// a wave in a medium, so [`SOUND_IN_AIR_20C`](Self::SOUND_IN_AIR_20C) is
-    /// the constant a delay is computed from; there is no signed velocity type.
-    ///
-    /// [`new`](Self::new) refuses NaN, the infinities, zero and anything
-    /// negative, and so do `TryFrom<f64>` and serde; [`of`](Self::of) is for a
-    /// literal.
-    ///
-    /// ```
-    /// use tutti_units::Speed;
-    ///
-    /// assert_eq!(Speed::new(343.0), Some(Speed::SOUND_IN_AIR_20C));
-    /// assert_eq!(Speed::new(0.0), None);
-    /// ```
-    #[repr(transparent)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    Speed(f64), SpeedOutOfRange, "finite and above zero",
-    |raw| raw > 0.0 && raw <= f64::MAX
-}
+/// A speed in metres per second: finite and above zero. It is the speed of
+/// a wave in a medium, so [`SOUND_IN_AIR_20C`](Self::SOUND_IN_AIR_20C) is
+/// the constant a delay is computed from; there is no signed velocity type.
+///
+/// [`new`](Self::new) refuses NaN, the infinities, zero and anything
+/// negative, and so do `TryFrom<f64>` and serde; [`of`](Self::of) is for a
+/// literal.
+///
+/// ```
+/// use tutti_units::Speed;
+///
+/// assert_eq!(Speed::new(343.0), Some(Speed::SOUND_IN_AIR_20C));
+/// assert_eq!(Speed::new(0.0), None);
+/// ```
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = SpeedOutOfRange, what = "finite and above zero", valid = |raw| raw > 0.0 && raw <= f64::MAX)]
+pub struct Speed(f64);
 
-use crate::{Seconds, Unit};
+use crate::{Ranged, Seconds, Unit};
 
 // Deliberately absent, and the omissions are load-bearing:
 //

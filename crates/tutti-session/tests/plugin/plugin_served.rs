@@ -9,22 +9,21 @@
 
 use std::time::Duration;
 
-use tutti_buffers::PlanesMut;
 use tutti_platform::Instant;
 
 use crate::loading::Perform as _;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::{CommitError, Cx, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_graph::{CommitError, Cx, ForkByClone, Io, Node, NotEditable, Prepare, Shape, Status};
 use tutti_plugin_db::Catalog;
-use tutti_plugin_types::StateError;
 use tutti_plugin_types::StateUse;
 use tutti_plugin_types::{PluginFailure, TerminationReason};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    DetachedSession, LoadPreset, LoadedPlugin, OtherPeer, Peer, PeerState, PluginCause,
-    PluginHealth, PluginInstance, Presence, RecoveryPolicy, ReplaceRefused, Resource, RestoreState,
-    SaveState, Session, SessionEvent, SetRateError, StateStartError, SwapPluginError,
+    Committed, LoadedPlugin, MainOutput, Mention, NodeDecl, OtherPeer, Peer, PeerError, PeerState,
+    PluginCause, PluginDecl, PluginHealth, PluginInstance, Presence, RecoveryPolicy,
+    ReplaceRefused, Resource, SaveState, Session, SessionEvent, SetRateError, StateStartError,
+    SwapPluginError, WireStart as _, Wires,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -158,14 +157,8 @@ fn a_dead_server_with_recovery_off_is_lost_and_a_new_plugin_swaps_in() {
     let (before, node) = in_a_node(&mut s, &catalog, &first_id());
     assert!(matches!(before.presence(), Presence::Live));
 
-    let latency = s
-        .graph_ref()
-        .node_latency(node)
-        .expect("the node is in the graph");
-    let tail = s
-        .graph_ref()
-        .node_tail(node)
-        .expect("the node is in the graph");
+    let latency = s.node(&"node").expect("the node is declared").latency();
+    let tail = s.node(&"node").expect("the node is declared").tail();
     assert!(
         matches!(tail, Tail::Finite(_)),
         "the live plugin declares a tail: {tail:?}"
@@ -204,7 +197,7 @@ fn a_dead_server_with_recovery_off_is_lost_and_a_new_plugin_swaps_in() {
     // The stand-in takes the plugin's place: it has no tail (the dead plugin's
     // node still declared one), which is what tells the swap was made.
     pump_until(&mut s, "the stand-in", |s| {
-        s.graph_ref().node_tail(node) == Ok(Tail::None)
+        s.node(&"node").is_ok_and(|n| n.tail() == Tail::None)
     });
     assert!(
         matches!(
@@ -214,8 +207,8 @@ fn a_dead_server_with_recovery_off_is_lost_and_a_new_plugin_swaps_in() {
         "the node reads Died after the swap"
     );
     assert_eq!(
-        s.graph_ref().node_latency(node),
-        Ok(latency),
+        s.node(&"node").map(|n| n.latency()).ok(),
+        Some(latency),
         "the node stays at its key, with the plugin's last latency"
     );
     assert!(
@@ -235,7 +228,7 @@ fn a_dead_server_with_recovery_off_is_lost_and_a_new_plugin_swaps_in() {
         s.plugin_view(node)
             .is_ok_and(|view| view.diagnostics().server_pid() != Some(dead_pid))
     });
-    assert_eq!(s.graph_ref().node_tail(node), Ok(tail));
+    assert_eq!(s.node(&"node").map(|n| n.tail()).ok(), Some(tail));
     assert!(matches!(after.presence(), Presence::Live));
     assert!(
         matches!(before.presence(), Presence::Closed),
@@ -310,7 +303,7 @@ fn a_reload_awaited_on_a_spawned_thread_is_swapped_in_with_its_state() {
     let main = tutti_fixtures::main_thread();
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (handle, node) = in_a_node(&mut s, &catalog, &first_id());
+    let (handle, node) = declared_node(&mut s, &catalog, &first_id());
     let set = Normalized::of(0.9);
     let target = s
         .plugin_view(node)
@@ -321,9 +314,9 @@ fn a_reload_awaited_on_a_spawned_thread_is_swapped_in_with_its_state() {
         .target();
     s.set(target.to(set)).unwrap();
     let state = s
-        .save_state(&node, StateUse::Project)
+        .save_state(&"n0", StateUse::Project)
         .unwrap()
-        .perform(main)
+        .perform()
         .expect("a state");
 
     let info = handle.info();
@@ -367,18 +360,28 @@ fn a_reload_awaited_on_a_spawned_thread_is_swapped_in_with_its_state() {
 #[test]
 fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
     const CUTOFF: ParamId = ParamId::new(101);
-    let main = tutti_fixtures::main_thread();
     let (catalog, _dir) = catalog();
     let mut s = session(true);
-    let (first, a) = in_a_node(&mut s, &catalog, &first_id());
-    let (_, gone) = in_a_node(&mut s, &catalog, &first_id());
+    // Both declared in one patch, which declares every key it keeps.
+    let (first, gone) = (
+        load(&s, &catalog, &first_id()),
+        load(&s, &catalog, &first_id()),
+    );
+    let first_instance = first.instance();
+    let kept = first.clone();
+    let mut declared = tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+    declared.extend([
+        tutti_session::PluginDecl::new("n0", first),
+        tutti_session::PluginDecl::new("n1", gone),
+    ]);
+    s.patch(declared).unwrap();
+    let (a, gone) = (s.plugin_key(&"n0").unwrap(), s.plugin_key(&"n1").unwrap());
     s.remove(gone).unwrap();
 
     assert_eq!(
-        s.save_state(&gone, StateUse::Project)
-            .expect_err("the node is gone")
-            .node(),
-        gone.erase()
+        s.save_state(&"n1", StateUse::Project)
+            .expect_err("the node is gone"),
+        tutti_session::KeyError::Gone("n1")
     );
     let foreign = {
         let entry = catalog
@@ -388,11 +391,11 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
         PeerState::of_plugin(entry.plugin_ref(), Vec::new())
     };
     assert!(matches!(
-        s.restore_state(&gone, tutti_session::Saved::new(foreign.clone())),
-        Err(StateStartError::NoNode(_))
+        s.restore_state(&"n1", tutti_session::Saved::new(foreign.clone())),
+        Err(StateStartError::Key(tutti_session::KeyError::Gone("n1")))
     ));
     assert!(matches!(
-        s.restore_state(&a, tutti_session::Saved::new(foreign)),
+        s.restore_state(&"n0", tutti_session::Saved::new(foreign)),
         Err(StateStartError::OtherPeer(OtherPeer { .. }))
     ));
 
@@ -407,9 +410,9 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
 
     s.set(target.to(set)).unwrap();
     let state = s
-        .save_state(&a, StateUse::Project)
+        .save_state(&"n0", StateUse::Project)
         .expect("a node holds the plugin")
-        .perform(main)
+        .perform()
         .expect("a state");
     assert_eq!(
         state.media_type().as_str(),
@@ -426,9 +429,9 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
         "a project save is FOR_PROJECT"
     );
     let duplicate = s
-        .save_state(&a, StateUse::Duplicate)
+        .save_state(&"n0", StateUse::Duplicate)
         .expect("a node holds the plugin")
-        .perform(main)
+        .perform()
         .expect("a duplicate state");
     assert_eq!(
         duplicate.bytes()[CONTEXT_BYTE],
@@ -441,7 +444,7 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
         .expect("its own plugin's state");
     let second = load.block().expect("the plugin loads");
     let second_handle = second.instance();
-    let b = s.apply(second).unwrap();
+    let b = declare_beside(&mut s, &kept, second);
     let read = s
         .plugin_view(b)
         .unwrap()
@@ -456,53 +459,17 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
     // Two loads of one id are two plugins, in two servers.
     let pid = |node| s.plugin_view(node).unwrap().diagnostics().server_pid();
     assert_ne!(pid(a), pid(b), "two plugins, two servers");
-    assert_ne!(first.id(), second_handle.id());
+    assert_ne!(first_instance.id(), second_handle.id());
 }
 
-/// **A restored state applied after crash recovery replaced the node's plugin is
-/// refused `Stale`**: the server that took the state is gone, and the plugin
-/// now at the node is a new instance.
-#[test]
-fn a_restore_applied_after_a_recovery_replaced_the_plugin_is_stale() {
-    let (catalog, _dir) = catalog();
-    let main = tutti_fixtures::main_thread();
-    let mut s = session(true);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
-    let state = s
-        .save_state(&node, StateUse::Project)
-        .unwrap()
-        .perform(main)
-        .expect("a state");
-    let restored = s
-        .restore_state(&node, tutti_session::Saved::new(state))
-        .unwrap()
-        .perform(main)
-        .expect("the plugin takes it");
-    let before = pid_of(&s, node);
-    s.plugin_view(node)
-        .unwrap()
-        .diagnostics()
-        .terminate(TerminationReason::Hung {
-            blocks: 16,
-            held: Duration::from_secs(5),
-        });
-    pump_until(&mut s, "the recovered plugin", |s| {
-        pid_of(s, node).is_some() && pid_of(s, node) != before
-    });
-    assert_eq!(
-        s.apply(restored).unwrap_err(),
-        tutti_session::PluginApplyError::Stale
-    );
-}
-
-/// **A save of a plugin whose server was terminated ends as the crash, not a
-/// state:** the run is `StateError::PluginCrashed`, and no empty state is saved
-/// as the real thing.
+/// **A save of a plugin whose server was terminated ends as the plugin gone,
+/// not a state:** the future is `PeerError::Disconnected`, and no empty state
+/// is saved as the real thing.
 #[test]
 fn a_save_of_a_dead_plugin_is_the_plugins_refusal() {
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
+    let (_, node) = declared_node(&mut s, &catalog, &first_id());
     s.plugin_view(node)
         .unwrap()
         .diagnostics()
@@ -511,12 +478,12 @@ fn a_save_of_a_dead_plugin_is_the_plugins_refusal() {
             held: Duration::from_secs(5),
         });
     let saved = s
-        .save_state(&node, StateUse::Project)
+        .save_state(&"n0", StateUse::Project)
         .expect("the node is still there")
-        .perform(tutti_fixtures::main_thread());
+        .perform();
     assert!(
-        matches!(saved, Err(StateError::PluginCrashed)),
-        "the plugin's refusal: {saved:?}"
+        matches!(saved, Err(PeerError::Disconnected)),
+        "the plugin is gone: {saved:?}"
     );
 }
 
@@ -528,7 +495,7 @@ fn a_save_of_a_dead_plugin_is_the_plugins_refusal() {
 fn a_swap_to_a_plugin_with_other_ports_is_refused() {
     let (catalog, _dir) = catalog();
     let mut s = session(true);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
+    let (_, node, kept) = in_a_node_kept(&mut s, &catalog, &first_id());
     let first = tutti_clap_test_plugin::PLUGIN_ID.to_str().unwrap();
 
     // The next server starts with the probe's aux-bus layout.
@@ -555,7 +522,16 @@ fn a_swap_to_a_plugin_with_other_ports_is_refused() {
         "the graph still commits"
     );
     // The node comes back whole: it has a node of its own to add.
-    let own = s.apply(returned).expect("the returned node adds");
+    let own = {
+        let mut declared =
+            tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+        declared.extend([
+            tutti_session::PluginDecl::new("node", kept.clone()),
+            tutti_session::PluginDecl::new("own", returned),
+        ]);
+        s.patch(declared).expect("the returned node adds");
+        s.plugin_key(&"own").unwrap()
+    };
     assert_ne!(own, node);
     assert!(matches!(handle.presence(), Presence::Live));
 
@@ -605,6 +581,7 @@ fn a_swap_replaces_the_plugin_at_the_node() {
 
 /// A node that cannot run above 90 kHz: its `prepare` panics there, which
 /// poisons the graph's editor.
+#[derive(Clone, PartialEq)]
 struct Grenade;
 
 impl Node for Grenade {
@@ -621,33 +598,15 @@ impl Node for Grenade {
     fn reset(&mut self) {}
 }
 
-/// A session with no output, whose audio side a test can take (a re-prepare
-/// then waits for it).
-fn detached() -> DetachedSession {
-    detached_with(Some(RecoveryPolicy::default()))
-}
-
-/// [`detached`] with `recovery` as its policy (`None`: recovery off).
-fn detached_with(recovery: Option<RecoveryPolicy>) -> DetachedSession {
-    servers();
-    let builder = Session::builder().max_block(MaxBlock::of(Samples::new(BLOCK)));
-    match recovery {
-        Some(policy) => builder.plugin_recovery(policy),
-        None => builder.no_plugin_recovery(),
-    }
-    .build_detached(SampleRate::SR_48K)
-    .expect("a detached session builds")
-}
-
 /// One session with the first plugin loaded and in a node.
 fn with_node(catalog: &Catalog) -> (Session, tutti_session::Key<tutti_session::AnyPlugin>) {
     with_node_in(session(true), catalog)
 }
 
-fn with_node_in<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
-    mut s: Session<K, C>,
+fn with_node_in(
+    mut s: Session,
     catalog: &Catalog,
-) -> (Session<K, C>, tutti_session::Key<tutti_session::AnyPlugin>) {
+) -> (Session, tutti_session::Key<tutti_session::AnyPlugin>) {
     let (_, node) = in_a_node(&mut s, catalog, &first_id());
     (s, node)
 }
@@ -664,15 +623,90 @@ fn load<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
 }
 
 /// `id` loaded and in a node: the handle, and the node's key.
-fn in_a_node<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
-    s: &mut Session<K, C>,
+fn in_a_node<C: tutti_session::Clock<Float = f32>>(
+    s: &mut Session<&'static str, C>,
     catalog: &Catalog,
     id: &PluginId,
 ) -> (PluginInstance, tutti_session::Key<tutti_session::AnyPlugin>) {
+    let (plugin, node, _) = in_a_node_kept(s, catalog, id);
+    (plugin, node)
+}
+
+/// [`in_a_node`], with the load that is in the node, for a patch that declares
+/// the node again beside another.
+fn in_a_node_kept<C: tutti_session::Clock<Float = f32>>(
+    s: &mut Session<&'static str, C>,
+    catalog: &Catalog,
+    id: &PluginId,
+) -> (
+    PluginInstance,
+    tutti_session::Key<tutti_session::AnyPlugin>,
+    LoadedPlugin,
+) {
     let opened = load(s, catalog, id);
     let plugin = opened.instance();
-    let node = s.apply(opened).expect("the plugin enters");
+    s.patch(tutti_session::PluginDecl::new("node", opened.clone()))
+        .expect("the plugin enters");
+    let node = s.plugin_key(&"node").expect("the plugin was declared");
+    (plugin, node, opened)
+}
+
+/// `id` loaded, declared under the app key `"n0"` and in a node: the handle,
+/// and the node's key. The calls that ask a plugin something take the app key.
+/// A patch declares every key it keeps, so a session declares its plugin once.
+fn declared_node(
+    s: &mut Session,
+    catalog: &Catalog,
+    id: &PluginId,
+) -> (PluginInstance, tutti_session::Key<tutti_session::AnyPlugin>) {
+    let (plugin, node, _) = declared_node_kept(s, catalog, id);
     (plugin, node)
+}
+
+/// [`declared_node`], with the load that is in the node, for a patch that
+/// declares the node again beside another.
+fn declared_node_kept(
+    s: &mut Session,
+    catalog: &Catalog,
+    id: &PluginId,
+) -> (
+    PluginInstance,
+    tutti_session::Key<tutti_session::AnyPlugin>,
+    LoadedPlugin,
+) {
+    let opened = load(s, catalog, id);
+    let plugin = opened.instance();
+    s.patch(tutti_session::PluginDecl::new("n0", opened.clone()))
+        .expect("the plugin is declared");
+    let node = s.plugin_key(&"n0").expect("the plugin was declared");
+    (plugin, node, opened)
+}
+
+/// Declares `kept` (the load in the node under `"n0"`) again and `added` under
+/// `"added"`, in one patch: a patch declares every key it keeps. Returns the
+/// added node's key.
+fn declare_beside(
+    s: &mut Session,
+    kept: &LoadedPlugin,
+    added: LoadedPlugin,
+) -> tutti_session::Key<tutti_session::AnyPlugin> {
+    let mut declared = tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+    declared.extend([
+        tutti_session::PluginDecl::new("n0", kept.clone()),
+        tutti_session::PluginDecl::new("added", added),
+    ]);
+    s.patch(declared).expect("both plugins are declared");
+    s.plugin_key(&"added").expect("the plugin was declared")
+}
+
+/// The load `kept` (declared under `"n0"`) declared again and wired to the main
+/// output with no fade: a patch declares every key it keeps.
+fn wired_to_main(s: &mut Session, kept: &LoadedPlugin) {
+    s.patch((
+        PluginDecl::new("n0", kept.clone()),
+        Mention::new("n0").connect(MainOutput).unfaded(),
+    ))
+    .expect("the plugin is wired");
 }
 
 fn pid_of<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
@@ -708,15 +742,17 @@ fn a_swap_to_the_same_totals_in_other_buses_is_refused() {
     );
 }
 
-/// What a graph that re-prepares does to a swap: it waits, with the executor
-/// taken, until the audio side has run and an update has collected.
-fn repreparing<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
-    s: &mut Session<K, C>,
-) -> tutti_session::AudioSide {
-    let side = s.graph().take_audio_side();
-    s.graph().set_sample_rate(SampleRate::SR_44K1).unwrap();
-    assert!(s.graph_ref().testing().is_repreparing(), "mid re-prepare");
-    side
+/// What a graph that re-prepares does to a swap: it waits until a block has
+/// run and an update has collected.
+fn repreparing(s: &mut Session) {
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+    assert_eq!(s.commit(), Committed::Retry, "mid re-prepare");
+}
+
+/// One block rendered into nothing: what the re-prepare waits for.
+fn block(s: &mut Session) {
+    let mut out = vec![0.0f32; BLOCK * 2];
+    s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
 }
 
 /// **A swap is `Busy` while the graph is re-preparing, and the plugin it
@@ -725,10 +761,10 @@ fn repreparing<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
 #[test]
 fn a_swap_is_busy_while_the_graph_re_prepares_and_succeeds_after() {
     let (catalog, _dir) = catalog();
-    let (mut s, node) = with_node_in(detached(), &catalog);
+    let (mut s, node) = with_node_in(session(true), &catalog);
     let main = tutti_fixtures::main_thread();
     let first = pid_of(&s, node);
-    let mut side = repreparing(&mut s);
+    repreparing(&mut s);
 
     let second = load(&s, &catalog, &second_id());
     let Err(SwapPluginError::Busy(second)) = s.swap_plugin(node, second, main) else {
@@ -740,13 +776,23 @@ fn a_swap_is_busy_while_the_graph_re_prepares_and_succeeds_after() {
         "the graph is re-preparing: the node keeps its plugin"
     );
 
-    let mut out = vec![vec![0.0; BLOCK]; 2];
+    let mut waiting = Some(second);
     settle_until(&mut s, "the re-prepare to resume", |s| {
-        side.render(BLOCK, PlanesMut::from_vecs(&mut out).unwrap());
-        !s.graph_ref().testing().is_repreparing()
+        block(s);
+        let Some(plugin) = waiting.take() else {
+            return true;
+        };
+        match s.swap_plugin(node, plugin, main) {
+            Err(SwapPluginError::Busy(back)) => {
+                waiting = Some(back);
+                false
+            }
+            swapped => {
+                swapped.expect("the node the busy graph refused swaps in once it resumes");
+                true
+            }
+        }
     });
-    s.swap_plugin(node, second, main)
-        .expect("the node the busy graph refused swaps in once it resumes");
     assert_eq!(
         crate::loading::clap_id(s.plugin_view(node).unwrap().plugin()),
         tutti_clap_test_plugin::SECOND_PLUGIN_ID.to_str().unwrap(),
@@ -767,9 +813,9 @@ fn a_swap_into_a_removed_node_is_refused_and_hands_the_node_back() {
     let Err(SwapPluginError::NoSuchNode(_, second)) = s.swap_plugin(node, second, main) else {
         panic!("a removed node is refused by name");
     };
-    let next = s
-        .apply(second)
+    s.patch(tutti_session::PluginDecl::new("next", second))
         .expect("the refused plugin is the next node's");
+    let next = s.plugin_key(&"next").unwrap();
     assert_eq!(
         crate::loading::clap_id(s.plugin_view(next).unwrap().plugin()),
         tutti_clap_test_plugin::SECOND_PLUGIN_ID.to_str().unwrap()
@@ -781,16 +827,26 @@ fn a_swap_into_a_removed_node_is_refused_and_hands_the_node_back() {
 #[test]
 fn a_graph_that_refuses_the_swap_is_named_and_the_node_keeps_its_plugin() {
     let (catalog, _dir) = catalog();
-    let (mut s, node) = with_node(&catalog);
-    s.graph().add(Unforkable(Grenade));
-    // The session's executor is local, so both halves of the re-prepare run
-    // here and the grenade's panic has poisoned the editor when this returns,
-    // with the poisoning as the refusal.
-    let poisoned = s.graph().set_sample_rate(SampleRate::SR_96K);
+    let mut s = session(true);
+    let (_, node, kept) = in_a_node_kept(&mut s, &catalog, &first_id());
+    s.patch((
+        PluginDecl::new("node", kept),
+        // `NodeDecl` takes a config (`ForkByClone` or `Params`), never an
+        // `Unforkable` node; the grenade's state is fieldless, so a fork of it
+        // is harmless to this test.
+        NodeDecl::new("grenade", ForkByClone(Grenade)),
+    ))
+    .expect("the grenade is declared beside the plugin");
+    // The grenade is staged and not yet sent, so the re-prepare's first half
+    // prepares it: its panic has poisoned the editor when this returns, with
+    // the poisoning as the refusal.
+    let poisoned = s.set_sample_rate(SampleRate::SR_96K);
     assert!(
         matches!(
             poisoned,
-            Err(SetRateError::Commit(CommitError::Poisoned { .. }))
+            Err(SetRateError::Commit(CommitError::NotEditable(
+                NotEditable::Poisoned { .. }
+            )))
         ),
         "{poisoned:?}"
     );
@@ -821,13 +877,10 @@ fn a_graph_that_refuses_the_swap_is_named_and_the_node_keeps_its_plugin() {
 #[test]
 fn a_plugin_that_dies_during_a_re_prepare_is_silenced_when_it_resumes() {
     let (catalog, _dir) = catalog();
-    let (mut s, node) = with_node_in(detached_with(None), &catalog);
-    let tail = s
-        .graph_ref()
-        .node_tail(node)
-        .expect("the node is in the graph");
+    let (mut s, node) = with_node_in(session(false), &catalog);
+    let tail = s.node(&"node").expect("the node is declared").tail();
     assert!(matches!(tail, Tail::Finite(_)), "{tail:?}");
-    let mut side = repreparing(&mut s);
+    repreparing(&mut s);
 
     s.plugin_view(node)
         .unwrap()
@@ -846,16 +899,14 @@ fn a_plugin_that_dies_during_a_re_prepare_is_silenced_when_it_resumes() {
         let _ = s.update();
     }
     assert_eq!(
-        s.graph_ref().node_tail(node),
-        Ok(tail),
+        s.node(&"node").map(|n| n.tail()).ok(),
+        Some(tail),
         "the graph is re-preparing: the swap waits"
     );
-    assert!(s.graph_ref().contains(node));
 
-    let mut out = vec![vec![0.0; BLOCK]; 2];
     settle_until(&mut s, "the stand-in", |s| {
-        side.render(BLOCK, PlanesMut::from_vecs(&mut out).unwrap());
-        s.graph_ref().node_tail(node) == Ok(Tail::None)
+        block(s);
+        s.node(&"node").is_ok_and(|n| n.tail() == Tail::None)
     });
 }
 
@@ -903,32 +954,39 @@ mod process {
 fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     use tutti_fixtures::midi;
     use tutti_graph::EventCapacity;
-    use tutti_session::{MainOutput, Stamp};
+    use tutti_session::{EventInletDecl, Stamp};
     use tutti_ump::MidiChannel;
     use tutti_units::Losses;
 
     let cut = 300 - u64::from(tutti_plugin_types::MIDI_STACK_BOUND.get());
-    let dropped_at = |events: Vec<SessionEvent>, node: tutti_graph::NodeKey| -> u64 {
+    let dropped_at = |events: Vec<SessionEvent>| -> u64 {
         events
             .into_iter()
             .filter_map(|e| match e {
                 SessionEvent::EventsDropped {
-                    node: n,
+                    key: "plugin",
                     port: None,
                     count,
                     ..
-                } if n == node => Some(count),
+                } => Some(count),
                 _ => None,
             })
             .sum()
     };
     let (catalog, _dir) = catalog();
-    let (mut s, node) = with_node(&catalog);
-    s.graph().connect(node, MainOutput).unwrap();
-    let (inlet, mut writer) = s.graph().open_event_inlet(EventCapacity::of(512));
-    s.graph()
-        .connect(inlet.event_output(0), node.event_input(0))
-        .unwrap();
+    let mut s = session(true);
+    let opened = load(&s, &catalog, &first_id());
+    s.patch((
+        PluginDecl::new("plugin", opened),
+        Mention::new("plugin").connect(MainOutput),
+        EventInletDecl::new("inlet", EventCapacity::of(512)),
+        Mention::new("inlet")
+            .event_output(0)
+            .connect(Mention::new("plugin").event_input(0)),
+    ))
+    .expect("the plugin is declared");
+    let node = s.plugin_key(&"plugin").expect("declared");
+    let mut writer = s.event_inlet_writer(&"inlet").expect("an event inlet");
     let notes = || (0..300).map(|i| midi::note_on(MidiChannel::FIRST, (i % 128) as u8, 0xFFFF));
     let losses = |s: &Session| s.plugin_view(node).unwrap().losses();
     let answered = |s: &Session| {
@@ -950,7 +1008,7 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     writer.push_all(notes().map(|n| (Stamp::NextBlock, n)));
     let _ = pump(&mut s);
     answered(&s);
-    assert_eq!(dropped_at(pump(&mut s), node.into()), cut);
+    assert_eq!(dropped_at(pump(&mut s)), cut);
     assert_eq!(
         losses(&s),
         Losses::NONE,
@@ -973,7 +1031,7 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
             && matches!(s.plugin_view(node).unwrap().health(), PluginHealth::Running)
     });
     assert_eq!(
-        dropped_at(pump(&mut s), node.into()),
+        dropped_at(pump(&mut s)),
         0,
         "the reload reports no cut of its own"
     );
@@ -983,7 +1041,7 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     let _ = pump(&mut s);
     answered(&s);
     assert_eq!(
-        dropped_at(pump(&mut s), node.into()),
+        dropped_at(pump(&mut s)),
         cut,
         "the reloaded plugin's node is cut to the same bound"
     );
@@ -992,9 +1050,6 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
 }
 
 fn block_on_save(save: SaveState) -> PeerState {
-    let SaveState::OutOfProcess(save) = save else {
-        panic!("a served plugin's save is awaited");
-    };
     tutti_fixtures::block_on(save)
         .expect("a state")
         .into_state()
@@ -1015,12 +1070,9 @@ fn a_served_save_states_a_pending_write_and_a_restore_replays_it() {
     };
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
+    let (_, node, kept) = declared_node_kept(&mut s, &catalog, &first_id());
     let save = |s: &Session| {
-        let SaveState::OutOfProcess(save) = s.save_state(&node, StateUse::Project).unwrap() else {
-            panic!("a served plugin's save is awaited");
-        };
-        tutti_fixtures::block_on(save).expect("a state")
+        tutti_fixtures::block_on(s.save_state(&"n0", StateUse::Project).unwrap()).expect("a state")
     };
     let target = s
         .plugin_view(node)
@@ -1039,7 +1091,7 @@ fn a_served_save_states_a_pending_write_and_a_restore_replays_it() {
     );
 
     // A state that holds the plugin's own value, with another write pending.
-    s.graph().connect(node, tutti_session::MainOutput).unwrap();
+    wired_to_main(&mut s, &kept);
     pump_until(&mut s, "blocks apply the write", |s| {
         (own(&save(s)) - 0.9).abs() < 1e-4
     });
@@ -1047,16 +1099,70 @@ fn a_served_save_states_a_pending_write_and_a_restore_replays_it() {
     assert!(held.pending().is_empty(), "so nothing is pending");
     let stated =
         tutti_session::Saved::with_pending(held.into_state(), vec![(CUTOFF, Normalized::of(0.2))]);
-    let RestoreState::OutOfProcess(restore) = s.restore_state(&node, stated).unwrap() else {
-        panic!("a served plugin's restore is awaited");
-    };
-    let restored = tutti_fixtures::block_on(restore).expect("the plugin takes the state");
-    s.apply(restored).expect("the node hosts the plugin");
+    tutti_fixtures::block_on(s.restore_state(&"n0", stated).unwrap())
+        .expect("the plugin takes the state");
     pump_until(&mut s, "the replayed write reaches the plugin", |s| {
         for _ in 0..2 {
             let _ = pump(s);
         }
         (own(&save(s)) - 0.2).abs() < 1e-4
+    });
+}
+
+/// **A served write of a `REQUIRES_PROCESS` parameter waits for a block, and
+/// every save until then states it pending**: the server's flush keeps the
+/// value for the next block, never handing it to `params.flush`, and answers
+/// that it did, so the client publishes no applied mark for it. A write of
+/// another parameter in the same flush reaches the plugin at the flush. Once a
+/// block has run the plugin holds both and nothing is pending.
+#[test]
+fn a_served_requires_process_write_waits_for_a_block() {
+    const CUTOFF: ParamId = ParamId::new(101);
+    const MANUAL: ParamId = ParamId::new(tutti_clap_test_plugin::params_state::MANUAL_PARAM_ID);
+    let own = |saved: &tutti_session::Saved, id: ParamId| {
+        tutti_clap_test_plugin::saved_normalized(saved.state().bytes(), id.get())
+            .expect("the state holds the parameter")
+    };
+    let (catalog, _dir) = catalog();
+    let mut s = session(false);
+    let (_, node, kept) = declared_node_kept(&mut s, &catalog, &first_id());
+    let save = |s: &Session| {
+        tutti_fixtures::block_on(s.save_state(&"n0", StateUse::Project).unwrap()).expect("a state")
+    };
+    let target = |s: &Session, id: ParamId| {
+        s.plugin_view(node)
+            .unwrap()
+            .params()
+            .get(id)
+            .expect("the plugin declares the parameter")
+            .target()
+    };
+    let (cutoff, manual) = (target(&s, CUTOFF), target(&s, MANUAL));
+    s.set(manual.to(Normalized::of(1.0))).unwrap();
+    s.set(cutoff.to(Normalized::of(0.9))).unwrap();
+
+    // The first save's flush is answered before its state is read, so the
+    // second save is made after the flush that a wrong answer would publish.
+    let _ = save(&s);
+    let held = save(&s);
+    assert!(
+        own(&held, MANUAL).abs() < 1e-4,
+        "the plugin lacks the write that needs a block"
+    );
+    assert!(
+        (own(&held, CUTOFF) - 0.9).abs() < 1e-4,
+        "the flush delivered the other write"
+    );
+    assert!(
+        held.pending().contains(&(MANUAL, Normalized::of(1.0))),
+        "no block has applied it: {:?}",
+        held.pending()
+    );
+
+    wired_to_main(&mut s, &kept);
+    pump_until(&mut s, "a block applies the write", |s| {
+        let saved = save(s);
+        (own(&saved, MANUAL) - 1.0).abs() < 1e-4 && saved.pending().is_empty()
     });
 }
 
@@ -1066,7 +1172,7 @@ fn a_served_save_states_a_pending_write_and_a_restore_replays_it() {
 fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, a) = in_a_node(&mut s, &catalog, &first_id());
+    let (_, a, kept) = declared_node_kept(&mut s, &catalog, &first_id());
     let set = Normalized::of(0.9);
     let target = s
         .plugin_view(a)
@@ -1077,9 +1183,7 @@ fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
         .target();
     s.set(target.to(set)).unwrap();
 
-    let SaveState::OutOfProcess(save) = s.save_state(&a, StateUse::Project).unwrap() else {
-        panic!("a served plugin's save is awaited");
-    };
+    let save = s.save_state(&"n0", StateUse::Project).unwrap();
     let state = std::thread::spawn(move || tutti_fixtures::block_on(save))
         .join()
         .expect("the awaiting thread ends")
@@ -1087,7 +1191,7 @@ fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
 
     let mut load = s.load_out_of_process(&first_id(), &catalog);
     load.initial_state(state).expect("its own plugin's state");
-    let b = s.apply(load.block().expect("the plugin loads")).unwrap();
+    let b = declare_beside(&mut s, &kept, load.block().expect("the plugin loads"));
     let read = s
         .plugin_view(b)
         .unwrap()
@@ -1099,25 +1203,19 @@ fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
         (read.get() - set.get()).abs() < 1e-6,
         "the saved value, not the default: {read:?}"
     );
-
-    let preset = s.load_preset_file(&a, "/x.tutti-preset").unwrap();
-    assert!(
-        matches!(preset, LoadPreset::OutOfProcess(_)),
-        "a served plugin's preset load is awaited: {preset:?}"
-    );
 }
 
 /// **A restore awaited off the main thread has its effect once the main thread
-/// applies it**: the plugin holds 0.3 when its state is saved, is moved to 0.9,
+/// updates**: the plugin holds 0.3 when its state is saved, is moved to 0.9,
 /// and the saved state goes back from a spawned thread: the mirror reads 0.3
-/// again after `apply`.
+/// again after the updates that follow.
 #[test]
-fn a_restore_awaited_off_main_takes_effect_when_applied() {
+fn a_restore_awaited_off_main_takes_effect_at_the_next_update() {
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
+    let (_, node, kept) = declared_node_kept(&mut s, &catalog, &first_id());
     // Rendered, so a host write reaches the plugin with a block.
-    s.graph().connect(node, tutti_session::MainOutput).unwrap();
+    wired_to_main(&mut s, &kept);
     let cutoff = |s: &Session| {
         s.plugin_view(node)
             .unwrap()
@@ -1135,39 +1233,37 @@ fn a_restore_awaited_off_main_takes_effect_when_applied() {
         .unwrap()
         .target();
     s.set(target.to(Normalized::of(0.3))).unwrap();
-    let saved = block_on_save(s.save_state(&node, StateUse::Project).unwrap());
+    let saved = block_on_save(s.save_state(&"n0", StateUse::Project).unwrap());
     s.set(target.to(Normalized::of(0.9))).unwrap();
     // The write reaches the plugin with a block: a state saved now holds it.
     for _ in 0..4 {
         let _ = pump(&mut s);
     }
-    let held = block_on_save(s.save_state(&node, StateUse::Project).unwrap());
+    let held = block_on_save(s.save_state(&"n0", StateUse::Project).unwrap());
     assert_ne!(held.bytes(), saved.bytes(), "the plugin holds 0.9, not 0.3");
 
-    let RestoreState::OutOfProcess(restore) = s
-        .restore_state(&node, tutti_session::Saved::new(saved))
-        .unwrap()
-    else {
-        panic!("a served plugin's restore is awaited");
-    };
-    let restored = std::thread::spawn(move || tutti_fixtures::block_on(restore))
+    let restore = s
+        .restore_state(&"n0", tutti_session::Saved::new(saved))
+        .unwrap();
+    std::thread::spawn(move || tutti_fixtures::block_on(restore))
         .join()
         .expect("the awaiting thread ends")
         .expect("the plugin takes the state");
-    s.apply(restored).expect("the node hosts the plugin");
     pump_until(&mut s, "the mirror reads the restored value", |s| {
         (cutoff(s) - 0.3).abs() < 1e-6
     });
 }
 
-/// **A restore or a save dropped before its first poll asks the plugin
-/// nothing**, and no `RestoredState` exists for it: the plugin keeps its value.
+/// **A restore dropped once asked is not recalled**: the call went to the
+/// plugin when it was made, the bridge sends in order, so a save asked after it
+/// reads the plugin as the state left it, and the host write made before the
+/// restore is stale.
 #[test]
-fn a_restore_dropped_before_it_is_awaited_sends_nothing() {
+fn a_restore_dropped_once_asked_still_reaches_the_plugin() {
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
-    let default = block_on_save(s.save_state(&node, StateUse::Project).unwrap());
+    let (_, node, kept) = declared_node_kept(&mut s, &catalog, &first_id());
+    let default = block_on_save(s.save_state(&"n0", StateUse::Project).unwrap());
     let target = s
         .plugin_view(node)
         .unwrap()
@@ -1177,15 +1273,20 @@ fn a_restore_dropped_before_it_is_awaited_sends_nothing() {
         .target();
     s.set(target.to(Normalized::of(0.9))).unwrap();
     drop(
-        s.restore_state(&node, tutti_session::Saved::new(default))
+        s.restore_state(&"n0", tutti_session::Saved::new(default))
             .unwrap(),
     );
-    let after = block_on_save(s.save_state(&node, StateUse::Project).unwrap());
+    let after =
+        tutti_fixtures::block_on(s.save_state(&"n0", StateUse::Project).unwrap()).expect("a state");
+    assert!(
+        after.pending().is_empty(),
+        "the restore made the write before it stale"
+    );
     let mut loaded = s.load_out_of_process(&first_id(), &catalog);
     loaded
-        .initial_state(tutti_session::Saved::new(after))
+        .initial_state(tutti_session::Saved::new(after.into_state()))
         .unwrap();
-    let c = s.apply(loaded.block().unwrap()).unwrap();
+    let c = declare_beside(&mut s, &kept, loaded.block().unwrap());
     let held = s
         .plugin_view(c)
         .unwrap()
@@ -1194,8 +1295,8 @@ fn a_restore_dropped_before_it_is_awaited_sends_nothing() {
         .unwrap()
         .normalized();
     assert!(
-        (held.get() - 0.9).abs() < 1e-6,
-        "a dropped restore never reached the plugin: {held:?}"
+        (held.get() - 0.9).abs() > 1e-6,
+        "a dropped restore still reached the plugin: {held:?}"
     );
 }
 
@@ -1207,20 +1308,16 @@ fn a_restore_the_server_dies_in_ends_as_the_dead_plugin() {
     let (catalog, _dir) = catalog();
     tutti_fixtures::set_env("TUTTI_CLAP_PROBE_CRASH_ON_STATE_LOAD", "1");
     let mut s = session(false);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
-    let state = block_on_save(s.save_state(&node, StateUse::Project).unwrap());
-    let RestoreState::OutOfProcess(restore) = s
-        .restore_state(&node, tutti_session::Saved::new(state))
-        .unwrap()
-    else {
-        panic!("a served plugin's restore is awaited");
-    };
+    let _ = declared_node(&mut s, &catalog, &first_id());
+    let state = block_on_save(s.save_state(&"n0", StateUse::Project).unwrap());
+    let restore = s
+        .restore_state(&"n0", tutti_session::Saved::new(state))
+        .unwrap();
     let ended = std::thread::spawn(move || tutti_fixtures::block_on(restore))
         .join()
         .expect("the awaiting thread ends");
     assert!(
-        matches!(ended, Err(StateError::PluginCrashed)),
-        "the plugin died in the restore: {:?}",
-        ended.map(|_| ())
+        matches!(ended, Err(PeerError::Disconnected)),
+        "the plugin died in the restore: {ended:?}"
     );
 }

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tutti_derive::OpaqueDebug;
 
 use tutti_rt::{Claim, ClaimGuard};
 use vst3::Steinberg::Vst::{
@@ -195,11 +196,10 @@ impl Shared {
 /// (on any thread) destroys nothing. Each entry runs under the instance's
 /// claim and is refused with [`Vst3Error::NotInitialized`], without reaching
 /// the plugin, once the plugin has been torn down or deactivated.
+#[derive(OpaqueDebug)]
 pub struct AudioSide {
     shared: Arc<Shared>,
 }
-
-opaque_debug!(AudioSide);
 
 impl Drop for AudioSide {
     fn drop(&mut self) {
@@ -549,10 +549,20 @@ mod tests {
             side,
             input: BusBuffers::new(width, &[2], ChannelLayout::from(2u16), BLOCK).unwrap(),
             output: BusBuffers::new(width, &[2], ChannelLayout::from(2u16), BLOCK).unwrap(),
-            in_events: EventList::input(),
-            out_events: EventList::output(),
-            in_params: ParameterChangesImpl::with_queues(1, 16, PointPool::default()),
-            out_params: ParameterChangesImpl::with_queues(1, 16, PointPool::default()),
+            in_events: EventList::input(tutti_fixtures::panic_tally()),
+            out_events: EventList::output(tutti_fixtures::panic_tally()),
+            in_params: ParameterChangesImpl::with_queues(
+                1,
+                16,
+                PointPool::default(),
+                tutti_fixtures::panic_tally(),
+            ),
+            out_params: ParameterChangesImpl::with_queues(
+                1,
+                16,
+                PointPool::default(),
+                tutti_fixtures::panic_tally(),
+            ),
         }
     }
 

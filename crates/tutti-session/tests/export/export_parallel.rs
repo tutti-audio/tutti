@@ -1,5 +1,5 @@
 //! An export on a worker pool renders bit for bit what the one-participant export
-//! does (doc 013, "The parallel executor").
+//! does.
 //!
 //! The graph is a fan-out: eight independent branches (each a sine of its own
 //! frequency with its own phase, Heavy because they declare no cost) summed in
@@ -8,8 +8,8 @@
 //! (the export's own pool), the planes must be the same bits.
 //!
 //! The no-allocation gate of the parallel path is not applied here, on
-//! purpose: the export builds its pool inside the session (`Graph::render_pool`
-//! from `render_workers`), so a test cannot hand it a gated one, and
+//! purpose: the export builds its pool inside the session (its pool from
+//! `render_workers`), so a test cannot hand it a gated one, and
 //! `GraphSource::fill` allocates its slice lists every block by design (the
 //! executor's own walk inside `render_graph` is what stays allocation-free).
 //! The gate that runs every participant inside `assert_no_alloc`, helpers
@@ -17,16 +17,16 @@
 //! same executor.
 
 use crate::bounced::bounced;
+use crate::declared::node_key;
 use std::collections::HashSet;
 use std::thread::ThreadId;
-use tutti_session::MainOutput;
 use tutti_session::ToMemory;
 
-use tutti_buffers::ChannelLayout;
-use tutti_export::Rendered;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_buffers::{ChannelLayout, Wave};
+use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_session::{
-    Bounce, BounceTail, ExportClock, InputPort, OutputPort, Range, Session, Stem, StemKey, Workers,
+    Bounce, BounceTail, ExportClock, MainOutput, Mention, NodeDecl, Range, Session, Stem, StemKey,
+    WireStart, Workers,
 };
 use tutti_units::{SampleRate, Samples, Seconds};
 
@@ -50,6 +50,18 @@ struct Branch {
     threads: Threads,
     spread: bool,
 }
+
+/// Two branches are the same node when their settings are: `threads` is the
+/// record every branch writes, not structure.
+impl PartialEq for Branch {
+    fn eq(&self, other: &Self) -> bool {
+        (self.hz, self.phase, self.dt, self.spread)
+            == (other.hz, other.phase, other.dt, other.spread)
+    }
+}
+
+/// The branches' keys, in input order.
+const NAMES: [&str; BRANCHES] = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"];
 
 impl Node for Branch {
     fn shape(&self) -> Shape {
@@ -86,7 +98,7 @@ impl Node for Branch {
 }
 
 /// The inputs summed in index order: `((a + b) + c) + ...`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Sum;
 
 impl Node for Sum {
@@ -115,7 +127,7 @@ impl Node for Sum {
 
 /// The fan-out exported to memory on a session with `workers`, and the number
 /// of distinct threads that ran a branch.
-fn export(workers: Workers) -> (Rendered, usize) {
+fn export(workers: Workers) -> (Wave, usize) {
     let (mut targets, ran_on) = export_with(workers, &[]);
     (targets.swap_remove(0), ran_on)
 }
@@ -123,30 +135,47 @@ fn export(workers: Workers) -> (Rendered, usize) {
 /// [`export`] with a stem for each of `stems` (indices into the branches, and
 /// `BRANCHES` for the sum): the main output's planes first and then each stem's,
 /// and the number of distinct threads that ran a branch.
-fn export_with(workers: Workers, stems: &[usize]) -> (Vec<Rendered>, usize) {
+fn export_with(workers: Workers, stems: &[usize]) -> (Vec<Wave>, usize) {
     let mut session = Session::builder()
         .render_workers(workers)
-        .build_detached(RATE)
+        .sample_rate(RATE)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
         .unwrap();
     let threads = Threads::new(HashSet::with_capacity(64));
-    let sum = session.graph().add(ForkByClone(Sum));
-    let mut named = Vec::new();
-    for i in 0..BRANCHES {
-        let branch = session.graph().add(ForkByClone(Branch {
-            hz: 110.0 * (i + 1) as f32 + 0.37 * i as f32,
-            phase: 0.0,
-            dt: 0.0,
-            threads: threads.clone(),
-            spread: workers != Workers::SERIAL,
-        }));
-        session
-            .graph()
-            .set_sources(InputPort::new(sum, i), [OutputPort::new(branch, 0)])
-            .unwrap();
-        named.push(branch.erase());
-    }
-    named.push(sum.erase());
-    session.graph().connect(sum, MainOutput).unwrap();
+    let branches: Vec<_> = NAMES
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            (
+                NodeDecl::new(
+                    name,
+                    ForkByClone(Branch {
+                        hz: 110.0 * (i + 1) as f32 + 0.37 * i as f32,
+                        phase: 0.0,
+                        dt: 0.0,
+                        threads: threads.clone(),
+                        spread: workers != Workers::SERIAL,
+                    }),
+                ),
+                Mention::new(name)
+                    .output(0)
+                    .connect(Mention::new("sum").input(i)),
+            )
+        })
+        .collect();
+    session
+        .patch((
+            NodeDecl::new("sum", ForkByClone(Sum)),
+            branches,
+            Mention::new("sum").connect(MainOutput),
+        ))
+        .expect("patches");
+    let named: Vec<NodeKey> = NAMES
+        .into_iter()
+        .map(|name| node_key::<_, Branch>(&session, name))
+        .chain([node_key::<_, Sum>(&session, "sum")])
+        .collect();
 
     let mut bounce = Bounce::new()
         .main_output(
@@ -188,15 +217,15 @@ fn a_parallel_export_is_bit_identical_to_the_serial_one() {
         "four workers must spread the branches over threads, ran on {parallel_threads}"
     );
 
-    assert_eq!(serial.frames(), parallel.frames());
-    assert_eq!(serial.frames().get(), 24_000);
+    assert_eq!(serial.len(), parallel.len());
+    assert_eq!(serial.len().get(), 24_000);
     assert_eq!(serial.channels(), 2);
-    let silent = serial.planes()[0].iter().all(|s| *s == 0.0);
+    let silent = serial.channel(0).samples().iter().all(|s| *s == 0.0);
     assert!(!silent, "the fan-out is audible");
     for (c, (a, b)) in serial.planes().iter().zip(parallel.planes()).enumerate() {
         let (a, b): (Vec<u32>, Vec<u32>) = (
-            a.iter().map(|s| s.to_bits()).collect(),
-            b.iter().map(|s| s.to_bits()).collect(),
+            a.samples().iter().map(|s| s.to_bits()).collect(),
+            b.samples().iter().map(|s| s.to_bits()).collect(),
         );
         assert!(
             a == b,
@@ -224,14 +253,15 @@ fn the_stems_of_a_parallel_export_are_bit_identical_to_the_serial_ones() {
     assert_eq!(serial.len(), 1 + stems.len());
     assert_eq!(parallel.len(), serial.len());
     for (i, (a, b)) in serial.iter().zip(&parallel).enumerate() {
-        assert_eq!(a.frames(), Samples::new(24_000), "target {i}");
-        assert_eq!(a.frames(), b.frames(), "target {i}");
+        assert_eq!(a.len(), Samples::new(24_000), "target {i}");
+        assert_eq!(a.len(), b.len(), "target {i}");
         assert!(
-            a.planes()[0].iter().any(|s| *s != 0.0),
+            a.channel(0).samples().iter().any(|s| *s != 0.0),
             "target {i} is audible"
         );
         for (c, (x, y)) in a.planes().iter().zip(b.planes()).enumerate() {
-            let same = x.iter().zip(y).all(|(x, y)| x.to_bits() == y.to_bits());
+            let same =
+                (x.samples().iter().zip(y.samples())).all(|(x, y)| x.to_bits() == y.to_bits());
             assert!(
                 same,
                 "target {i} channel {c} differs from the serial render"
@@ -240,6 +270,6 @@ fn the_stems_of_a_parallel_export_are_bit_identical_to_the_serial_ones() {
     }
     // The sum's stem is the main output's first channel, and a branch's stem is
     // one channel the width of the branch.
-    assert_eq!(serial[3].planes()[0], serial[0].planes()[0]);
+    assert_eq!(serial[3].channel(0), serial[0].channel(0));
     assert_eq!(serial[1].channels(), 1);
 }

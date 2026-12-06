@@ -84,8 +84,7 @@ pub enum UnitParam {
     /// Distinct from [`StereoSpread`](Self::StereoSpread), which widens a source
     /// about its centre; this moves the centre.
     Pan = 20,
-    // 21 was `Mute`, deleted with the strip's mute (doc 013, "Bypass and mute
-    // are graph state"): a node-wide mute is `NodeMode::Muted`. The id is
+    // 21 was `Mute`: a node-wide mute is `NodeMode::Muted`. The id is
     // retired, not reused, and decodes as unknown.
     /// Compressor knee width (dB, `>= 0`): the span about the threshold over
     /// which the ratio eases in. `0` is a hard knee.
@@ -217,23 +216,20 @@ pub trait Setting: sealed::Sealed + 'static {
     const KIND: SettingKind;
 }
 
-macro_rules! setting_markers {
-    ($($(#[$doc:meta])* $marker:ident => $kind:ident;)+) => {$(
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy)]
-        pub enum $marker {}
-        impl sealed::Sealed for $marker {}
-        impl Setting for $marker {
-            const KIND: SettingKind = SettingKind::$kind;
-        }
-    )+};
+/// [`SettingKind::Sync`] as a type.
+#[derive(Debug, Clone, Copy)]
+pub enum SyncSetting {}
+impl sealed::Sealed for SyncSetting {}
+impl Setting for SyncSetting {
+    const KIND: SettingKind = SettingKind::Sync;
 }
 
-setting_markers! {
-    /// [`SettingKind::Sync`] as a type.
-    SyncSetting => Sync;
-    /// [`SettingKind::KeyFilter`] as a type.
-    KeyFilterSetting => KeyFilter;
+/// [`SettingKind::KeyFilter`] as a type.
+#[derive(Debug, Clone, Copy)]
+pub enum KeyFilterSetting {}
+impl sealed::Sealed for KeyFilterSetting {}
+impl Setting for KeyFilterSetting {
+    const KIND: SettingKind = SettingKind::KeyFilter;
 }
 
 /// The error converting a `u16` that is not a known [`UnitParam`]
@@ -858,6 +854,12 @@ impl ParamKey<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_setting_marker_stands_for_its_kind() {
+        assert_eq!(SyncSetting::KIND, SettingKind::Sync);
+        assert_eq!(KeyFilterSetting::KIND, SettingKind::KeyFilter);
+    }
+
     /// Each typed key names the param its unit belongs to — a key is only as
     /// good as the pairing, and a swapped pair still compiles.
     #[test]
@@ -977,7 +979,7 @@ mod tests {
     fn appended_params_keep_their_ids() {
         assert_eq!(u16::from(UnitParam::Pan), 20);
         assert_eq!(UnitParam::try_from(20), Ok(UnitParam::Pan));
-        // 21 was `Mute` (deleted, doc 013): retired, so it decodes as nothing
+        // 21 was `Mute`: retired, so it decodes as nothing
         // and nothing after it moved.
         assert_eq!(UnitParam::try_from(21), Err(UnitParamOutOfRange(21)));
         assert_eq!(u16::from(UnitParam::Knee), 22);

@@ -3,8 +3,8 @@
 use tutti_ump::{MidiChannel, U7};
 
 use super::{
-    Ack, AckStatus, CiAction, CiDeviceId, CiHeader, CiMessage, Decoded, Muid, Nak, NakStatus,
-    ProcessAction, ProfileAction, ProfileChannels, ProfileFormat, ProfileTarget, TimeoutWait,
+    AckStatus, CiAction, CiDeviceId, CiHeader, CiMessage, Decoded, Muid, NakStatus, ProcessAction,
+    ProfileAction, ProfileChannels, ProfileFormat, ProfileTarget, StatusMessage, TimeoutWait,
     Unread,
 };
 
@@ -96,7 +96,7 @@ pub(super) fn nak_with(
     Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, address),
         to: Muid::of(OURS),
-        nak: Nak::new(U7::of(original), status).with_details(details.map(U7::of)),
+        nak: StatusMessage::new(U7::of(original), status).details(details.map(U7::of)),
     })
 }
 
@@ -116,11 +116,11 @@ pub(super) fn wait_with(
     Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, address),
         to: Muid::of(OURS),
-        ack: Ack::new(
+        ack: StatusMessage::new(
             U7::of(original),
             AckStatus::TimeoutWait(TimeoutWait::of(tenths)),
         )
-        .with_details(details.map(U7::of)),
+        .details(details.map(U7::of)),
     })
 }
 

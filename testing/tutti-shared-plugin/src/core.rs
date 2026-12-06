@@ -46,6 +46,8 @@
 //!   all in the root unit, and the X pan position is `aux` in the `Filter` unit
 //!   (`FUNCTION_NAMES`). No other format declares one.
 //! - **Overview** (AU's `ParametersForOverview`): `level` and `tone`.
+//! - **Process.** CLAP declares `aux` `REQUIRES_PROCESS`: a host's write of it
+//!   takes effect in a block, never at a `params.flush`. No other format has the flag.
 //! - **Shape.** `mode` is a five-position selector: VST3 `stepCount` 4, CLAP
 //!   stepped over `0..=4`, AU indexed over `0..=4`, VST2 says nothing. The
 //!   others are continuous.
@@ -108,8 +110,8 @@
 //!
 //! Only the VST3 Rust shell has an editor, on every platform (it draws nothing
 //! and ignores its parent; only the run-loop registrations are Linux's), and its behaviour is the second
-//! byte of the state's mode word (`mode | editor << 8`; 0 when a blob leaves it
-//! out): `EDITOR_NONE` offers no view; `EDITOR_TIDY` registers one run-loop
+//! nibble of the state's mode word (`mode | editor << 8`, the nibble at bit 8; 0
+//! when a blob leaves it out): `EDITOR_NONE` offers no view; `EDITOR_TIDY` registers one run-loop
 //! timer and one file descriptor when the view is attached, as VSTGUI does on
 //! Linux, and unregisters both when it is removed; `EDITOR_LEAKY` registers the
 //! same and never unregisters them. The host's run-loop bookkeeping is the
@@ -119,9 +121,17 @@
 //! constant). The view also aborts the
 //! process if `removed` runs on a thread other than the one `attached` did.
 //!
+//! # Lines
+//!
+//! The nibble at bit 12 of the mode word (`mode | editor << 8 | lines << 12`) is
+//! the number of log lines the plugin writes in every `process` call and every
+//! parameter flush: 0 (the default) to 15. A line is `LOG_LINE`, whatever the
+//! count, at the format's warning severity. Only the CLAP shell has a host log
+//! to write to; the other shells keep the number and write nothing.
+//!
 //! # Notice
 //!
-//! The third byte of the mode word (`mode | editor << 8 | notice << 16`) is the
+//! The low nibble of the third byte of the mode word (`mode | editor << 8 | notice << 16`) is the
 //! notice behaviour: `NOTICE_NONE`, or `NOTICE_ON_LOAD`, which makes every
 //! shell but the AU tell the host something on every state load, so a host's
 //! read of what a plugin asked for has a witness in either state: CLAP a
@@ -143,11 +153,23 @@
 //! or `params.flush` after the load, since CLAP has no other way for a plugin
 //! to say it. The plugin's own `aux` does not move: the report is the witness.
 //!
+//! # Controller tables
+//!
+//! The high nibble of the third byte (`notice | table << 4`, bits 20 to 23 of the
+//! mode word) selects which of the two controller tables, [`MIDI_TABLES`], the
+//! VST3 shells and the AU declare: 0 (the default) is CC 74 driving `level`, 1 is
+//! CC 71 driving `aux`. A state load that changes the selection tells the host
+//! the table changed ([`Core::take_table_change`]): VST3 `restartComponent` with
+//! `kMidiCCAssignmentChanged` through the host's component handler, the AU its
+//! listeners of `kAudioUnitProperty_AllParameterMIDIMappings`. No other state load
+//! does; CLAP and VST2 declare no table and keep the number only.
+//!
 //! # VST3 controllers and flushes
 //!
 //! Only the VST3 shells do these, and both cores must (one spec):
 //!
-//! - **`IMidiMapping`**, event bus 0, channel 0: controller 74 drives `level`;
+//! - **`IMidiMapping`**, event bus 0, channel 0: the selected controller table
+//!   (above; by default controller 74 drives `level`);
 //!   every other (bus, channel, controller) is unmapped (`kResultFalse`). The
 //!   mapped controller reaches the plugin as a parameter point, the unmapped
 //!   ones are not heard (VST3 has no event for them).
@@ -220,6 +242,11 @@
 //! the end over the duration, `aux` takes the end value at the start, and a
 //! later parameter point on `level` cancels the ramp.
 //!
+//! A host gesture the VST3 controller was told is an event of kind 13
+//! (`beginEditFromHost`), 14 (a `setParamNormalized` of `helper`) or 15
+//! (`endEditFromHost`): its `id` is the parameter, its `value` the value (0 for
+//! 13 and 15), at offset 0, in the order the calls came.
+//!
 //! An event is `kind << 32 | offset` (u64; kind 1 parameter, 2 note on, 3 note
 //! off, 4 control change, 5 data event, 6 null parameter list, 7 flush), the
 //! parameter id, key or controller number (u64; a data event's first byte, 0
@@ -259,6 +286,10 @@ pub const BYPASS: u32 = 5;
 /// a host loads a program by writing it. It is not in [`Core::param`]'s set; the
 /// program is [`Core::program`].
 pub const PROGRAM: u32 = 6;
+/// The helper parameter only VST3 lists: not automatable, not read-only, not
+/// hidden, so a host's edit of it from outside the plugin is bracketed by
+/// `IEditControllerHostEditing`. It holds a value and does nothing with it.
+pub const HELPER: u32 = 7;
 /// The module CLAP puts `aux` in: the path of the `Filter` unit VST3 puts it in
 /// ("Voices" > `Oscillator` > `Filter`).
 pub const AUX_MODULE: &str = "Voices/Oscillator/Filter";
@@ -288,14 +319,17 @@ pub const PARAMS: u32 = 5;
 pub const LISTED_IDS: [u32; 6] = [LEVEL, AUX, MODE, TONE, METER, BYPASS];
 /// Number of parameters CLAP lists.
 pub const LISTED: u32 = LISTED_IDS.len() as u32;
-/// The ids VST3 lists, in list order: [`LISTED_IDS`] and [`PROGRAM`].
-pub const VST3_LISTED_IDS: [u32; 7] = [LEVEL, AUX, MODE, TONE, METER, BYPASS, PROGRAM];
+/// The ids VST3 lists, in list order: [`LISTED_IDS`], [`PROGRAM`] and
+/// [`HELPER`].
+pub const VST3_LISTED_IDS: [u32; 8] = [LEVEL, AUX, MODE, TONE, METER, BYPASS, PROGRAM, HELPER];
 /// The keys the plugin names, `(key, name)`: a drum kit's two pads.
 pub const NOTE_NAMES: [(u8, &str); 2] = [(36, "Kick"), (38, "Snare")];
 /// Parameter short names, by id, where the format has one.
-pub const SHORT_NAMES: [&str; 7] = ["lvl", "aux", "mod", "tne", "mtr", "byp", "prg"];
+pub const SHORT_NAMES: [&str; 8] = ["lvl", "aux", "mod", "tne", "mtr", "byp", "prg", "hlp"];
 /// Parameter names, by id.
-pub const NAMES: [&str; 7] = ["level", "aux", "mode", "tone", "meter", "bypass", "program"];
+pub const NAMES: [&str; 8] = [
+    "level", "aux", "mode", "tone", "meter", "bypass", "program", "helper",
+];
 /// The plain value of `TONE` at its normalized minimum, its largest.
 pub const TONE_PLAIN_MAX: f64 = 20_000.0;
 /// The plain value of `TONE` at its normalized maximum, its smallest.
@@ -335,6 +369,10 @@ pub const EDITOR_LATE: u32 = 4;
 pub const EDITOR_LIVE: u32 = 5;
 /// Number of editor behaviours.
 pub const EDITORS: u32 = 6;
+/// Most log lines a state can ask for in every `process` or flush (see "Lines").
+pub const MAX_LOG_LINES: u32 = 15;
+/// The text of every log line the plugin writes (see "Lines").
+pub const LOG_LINE: &std::ffi::CStr = c"shared plugin log line";
 /// The plugin raises nothing of its own accord.
 pub const NOTICE_NONE: u32 = 0;
 /// Every state load raises one notice to the host, from the control thread:
@@ -349,6 +387,9 @@ pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
 pub const GESTURE_VALUES: [f64; 2] = [0.375, 0.625];
 /// Number of notice behaviours.
 pub const NOTICES: u32 = 3;
+/// The controller tables a state selects between (core, "Controller tables"), each
+/// the one `(controller, parameter)` the plugin maps on event bus 0, channel 0.
+pub const MIDI_TABLES: [(u8, u32); 2] = [(74, LEVEL), (71, AUX)];
 /// Latency of the Delay mode, in frames.
 pub const LATENCY: u32 = 137;
 /// Reported tail, in frames, by default ([`TAIL_DEFAULT`]).
@@ -439,6 +480,7 @@ pub fn default_of(id: u32) -> Option<f64> {
         TONE => Some(0.5),
         METER => Some(0.0),
         BYPASS => Some(0.0),
+        HELPER => Some(0.0),
         _ => None,
     }
 }
@@ -451,6 +493,17 @@ pub fn mode_of(value: f64) -> u32 {
 /// A state blob the plugin refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BadState;
+
+/// A step of a host gesture ([`Core::log_host_edit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostEdit {
+    /// `beginEditFromHost`.
+    Begin,
+    /// A controller value written between the two.
+    Value,
+    /// `endEditFromHost`.
+    End,
+}
 
 /// What the host sent inside a block.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -599,11 +652,15 @@ pub struct Core {
     aux: AtomicU64,
     tone: AtomicU64,
     bypass: AtomicU64,
+    helper: AtomicU64,
     program: AtomicU32,
     mode: AtomicU32,
     fault: AtomicU32,
     editor: AtomicU32,
+    lines: AtomicU32,
     notice: AtomicU32,
+    table: AtomicU32,
+    table_changed: AtomicU32,
     tail: AtomicU32,
     rings: AtomicU32,
     gesture_due: AtomicU32,
@@ -736,11 +793,15 @@ impl Core {
             aux: AtomicU64::new(0.25f64.to_bits()),
             tone: AtomicU64::new(0.5f64.to_bits()),
             bypass: AtomicU64::new(0),
+            helper: AtomicU64::new(0),
             program: AtomicU32::new(0),
             mode: z(),
             fault: z(),
             editor: z(),
+            lines: z(),
             notice: z(),
+            table: z(),
+            table_changed: z(),
             tail: z(),
             rings: z(),
             gesture_due: z(),
@@ -767,6 +828,12 @@ impl Core {
         self.editor.load(Relaxed)
     }
 
+    /// The log lines a state load selected for every `process` and flush
+    /// (see "Lines").
+    pub fn lines(&self) -> u32 {
+        self.lines.load(Relaxed)
+    }
+
     /// The tail the plugin reports, in the formats' raw frames: [`TAIL`], the
     /// infinite marker or [`TAIL_PAST_CAP_FRAMES`], as the state's tail byte
     /// selected (`TAIL_*`).
@@ -788,6 +855,18 @@ impl Core {
         self.notice.load(Relaxed)
     }
 
+    /// The controller table the state selected: its one `(controller, parameter)`
+    /// (`MIDI_TABLES`).
+    pub fn midi_table(&self) -> (u8, u32) {
+        MIDI_TABLES[self.table.load(Relaxed) as usize]
+    }
+
+    /// Whether a state load changed the selected controller table since the last
+    /// call; takes the change, so one change is one notice to the host.
+    pub fn take_table_change(&self) -> bool {
+        self.table_changed.swap(0, Relaxed) != 0
+    }
+
     /// Whether a state load selected [`NOTICE_GESTURE_ON_LOAD`] and its gesture
     /// has not been reported yet; takes the report, so one load is one gesture.
     /// For a shell (CLAP) that can say it only from `process` or a flush.
@@ -802,6 +881,7 @@ impl Core {
             AUX => Some(f64::from_bits(self.aux.load(Relaxed))),
             TONE => Some(f64::from_bits(self.tone.load(Relaxed))),
             BYPASS => Some(f64::from_bits(self.bypass.load(Relaxed))),
+            HELPER => Some(f64::from_bits(self.helper.load(Relaxed))),
             MODE => Some(f64::from(self.mode.load(Relaxed)) / f64::from(MODES - 1)),
             METER => Some(0.0),
             _ => None,
@@ -845,6 +925,7 @@ impl Core {
             AUX => self.aux.store(v.to_bits(), Relaxed),
             TONE => self.tone.store(v.to_bits(), Relaxed),
             BYPASS => self.bypass.store(v.to_bits(), Relaxed),
+            HELPER => self.helper.store(v.to_bits(), Relaxed),
             MODE => self.mode.store(mode_of(v), Relaxed),
             _ => {}
         }
@@ -948,7 +1029,7 @@ impl Core {
     /// forgets the points. No block is counted and nothing is rendered. Never
     /// allocates.
     pub fn flush(&self, dsp: &mut Dsp) {
-        self.log(7, 0, 0, 0.0);
+        self.log_flush();
         dsp.events.retain(|ev| match *ev {
             Ev::Param { id, value, .. } => {
                 self.apply(id, value);
@@ -958,12 +1039,34 @@ impl Core {
         });
     }
 
+    /// Records a parameter flush (kind 7, offset 0): a CLAP `params.flush` that carries a value or a
+    /// VST3 process call with no samples.
+    pub fn log_flush(&self) {
+        self.log(7, 0, 0, 0.0);
+    }
+
     /// Records a parameter value the host set outside a block's event list, at
     /// offset 0: VST2 has no parameter events, so the host's `setParameter`
     /// calls are what it sent. The log has one writer; a call from another
     /// thread while blocks run can lose an entry.
     pub fn log_set_param(&self, id: u32, value: f64) {
         self.log(1, 0, id, value);
+    }
+
+    /// Records a step of a host gesture the controller was told, in arrival
+    /// order and before anything is applied: kind 13 `beginEditFromHost`, 14 a
+    /// `setParamNormalized` of the helper parameter, 15 `endEditFromHost`.
+    pub fn log_host_edit(&self, step: HostEdit, id: u32, value: f64) {
+        self.log(
+            match step {
+                HostEdit::Begin => 13,
+                HostEdit::Value => 14,
+                HostEdit::End => 15,
+            },
+            0,
+            id,
+            value,
+        );
     }
 
     /// Records a key the host forwarded to the editor: `down` is a press, `character`
@@ -1236,7 +1339,9 @@ impl Core {
         let word = self.mode.load(Relaxed)
             | self.fault.load(Relaxed) << 4
             | self.editor.load(Relaxed) << 8
+            | self.lines.load(Relaxed) << 12
             | self.notice.load(Relaxed) << 16
+            | self.table.load(Relaxed) << 20
             | (self.tail.load(Relaxed) | self.rings.load(Relaxed) << 4) << 24;
         b.extend_from_slice(&word.to_le_bytes());
         b.extend_from_slice(&self.level.load(Relaxed).to_le_bytes());
@@ -1299,10 +1404,12 @@ impl Core {
         if word(0) != MAGIC {
             return Err(BadState);
         }
-        let (mode, editor, notice, tail, rings, fault) = (
+        let (mode, editor, lines, notice, table, tail, rings, fault) = (
             word(4) & 0xF,
-            (word(4) >> 8) & 0xFF,
-            (word(4) >> 16) & 0xFF,
+            (word(4) >> 8) & 0xF,
+            (word(4) >> 12) & 0xF,
+            (word(4) >> 16) & 0xF,
+            (word(4) >> 20) & 0xF,
             (word(4) >> 24) & 0xF,
             word(4) >> 28,
             (word(4) >> 4) & 0xF,
@@ -1311,6 +1418,7 @@ impl Core {
         if mode >= MODES
             || editor >= EDITORS
             || notice >= NOTICES
+            || table as usize >= MIDI_TABLES.len()
             || tail >= TAILS
             || rings >= RINGS
             || fault >= FAULTS
@@ -1321,7 +1429,11 @@ impl Core {
         }
         self.mode.store(mode, Relaxed);
         self.editor.store(editor, Relaxed);
+        self.lines.store(lines, Relaxed);
         self.notice.store(notice, Relaxed);
+        if self.table.swap(table, Relaxed) != table {
+            self.table_changed.store(1, Relaxed);
+        }
         self.tail.store(tail, Relaxed);
         self.rings.store(rings, Relaxed);
         self.fault.store(fault, Relaxed);
@@ -1406,6 +1518,22 @@ mod tests {
     }
 
     #[test]
+    fn the_lines_nibble_round_trips_beside_the_editor() {
+        let core = Core::new();
+        let mut blob = core.save();
+        blob[4..8].copy_from_slice(&(3 | EDITOR_LEAKY << 8 | MAX_LOG_LINES << 12).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!((core.editor(), core.lines()), (EDITOR_LEAKY, MAX_LOG_LINES));
+        assert_eq!(
+            &core.save()[4..8],
+            &(3 | EDITOR_LEAKY << 8 | MAX_LOG_LINES << 12).to_le_bytes()
+        );
+        // An editor past the last behaviour is refused, not read as lines.
+        blob[4..8].copy_from_slice(&(EDITORS << 8).to_le_bytes());
+        assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
     fn the_notice_byte_round_trips_beside_the_editor() {
         let core = Core::new();
         let mut blob = core.save();
@@ -1418,6 +1546,27 @@ mod tests {
             &(2 | EDITOR_TIDY << 8 | NOTICE_ON_LOAD << 16).to_le_bytes()
         );
         blob[4..8].copy_from_slice(&(NOTICES << 16).to_le_bytes());
+        assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
+    fn the_table_nibble_round_trips_beside_the_notice_and_a_change_is_taken_once() {
+        let core = Core::new();
+        let mut blob = core.save();
+        assert_eq!(core.midi_table(), MIDI_TABLES[0]);
+        blob[4..8].copy_from_slice(&(2 | NOTICE_ON_LOAD << 16 | 1 << 20).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!(core.midi_table(), MIDI_TABLES[1]);
+        assert_eq!(core.notice(), NOTICE_ON_LOAD);
+        assert_eq!(
+            &core.save()[4..8],
+            &(2 | NOTICE_ON_LOAD << 16 | 1 << 20).to_le_bytes()
+        );
+        assert!(core.take_table_change());
+        assert!(!core.take_table_change());
+        core.load(&blob).unwrap();
+        assert!(!core.take_table_change(), "the same selection is no change");
+        blob[4..8].copy_from_slice(&(MIDI_TABLES.len() as u32 * 0x10_0000).to_le_bytes());
         assert!(core.load(&blob).is_err());
     }
 

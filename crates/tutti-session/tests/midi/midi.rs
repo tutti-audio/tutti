@@ -3,23 +3,23 @@
 //! renders. A [`Tap`] stands in for a synth: it logs every MIDI event its
 //! event input receives with its absolute frame.
 
+use crate::committed::committed;
 #[cfg(feature = "midi-hardware")]
 use crate::common::OpenPorts as _;
-use crate::common::{MF, Seen, blocks, note, offline, play, tap};
 #[cfg(feature = "midi-hardware")]
-use crate::common::{every_input_port, input_ports, next_block, with_input};
+use crate::common::next_block;
+#[cfg(feature = "midi-hardware")]
+use crate::common::routed_tap;
+use crate::common::{MF, Seen, Tap, blocks, note, offline, play, tap, tap_key, taps};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tutti_graph::ForkByClone;
 use tutti_session::Stamp;
 
 #[cfg(feature = "midi-hardware")]
 use std::time::Duration;
 #[cfg(feature = "midi-hardware")]
-use tutti_graph::NodeKey;
-#[cfg(feature = "midi-hardware")]
 use tutti_midi_device::{EndpointId, PortDirection};
-#[cfg(feature = "midi-hardware")]
-use tutti_midi_runtime::MidiInputPorts;
 use tutti_midi_runtime::{LIVE_INLET_CAPACITY, TimedMidiEvent};
 #[cfg(feature = "midi-hardware")]
 use tutti_platform::Instant;
@@ -37,11 +37,12 @@ use tutti_units::Losses;
 use tutti_units::{Beat, BeatDuration, Frame, SampleRate};
 
 use tutti_fixtures::midi;
-use tutti_session::{EventInputPort, EventOutputPort, Feeder, MidiError, Session, SessionEvent};
+use tutti_session::{
+    Declarations, KeyError, Mention, MidiError, NodeDecl, Offline, Session, SessionEvent,
+    WireStart as _,
+};
 #[cfg(feature = "midi-hardware")]
 use tutti_session::{MidiEvent, PHASES, PeerEvent, PhaseCx};
-#[cfg(feature = "midi-hardware")]
-use tutti_session::{MidiRouteRule, RouteDeclarer};
 #[cfg(feature = "midi-hardware")]
 use tutti_session::{Peer as _, Resource as _};
 use tutti_ump::{Message, Voice2};
@@ -104,16 +105,6 @@ pub(crate) fn note_ons(seen: &Seen) -> Vec<(u64, u8)> {
         .collect()
 }
 
-/// The nodes the last plan sent holds.
-fn plan_nodes(s: &Session) -> usize {
-    s.graph_ref()
-        .testing()
-        .sent_plan()
-        .expect("a plan")
-        .units()
-        .len()
-}
-
 /// **A clip lands its note on its frame**: a third of a beat in at 120 BPM
 /// / 48 kHz is frame 8 000, inside a block.
 #[test]
@@ -122,7 +113,7 @@ fn a_clip_plays_its_note_on_its_frame() {
     let (synth, seen) = tap(&mut s);
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
@@ -141,7 +132,7 @@ fn playing_a_clip_leaves_the_edit_log_empty() {
     let mut log = s.edit_log().expect("a log");
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
@@ -152,39 +143,65 @@ fn playing_a_clip_leaves_the_edit_log_empty() {
 
 /// **A clip edit updates in place**: a second `play_clip` on one target
 /// replaces its clip's events, and the graph's node count stays the same.
-/// `stop_clip` empties it and keeps it.
+/// `stop_clip` empties the clip and keeps it for the next `play_clip`.
 #[test]
 fn a_clip_edit_updates_in_place() {
     let mut s = offline();
     let (synth, seen) = tap(&mut s);
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)),
         )
         .unwrap();
-    let clip = s.midi().clip(synth).expect("the target's clip");
     let _ = s.update();
-    let nodes = plan_nodes(&s);
 
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(64, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
         .unwrap();
-    let _ = s.update();
-    assert_eq!(s.midi().clip(synth), Some(clip), "the same clip");
-    assert_eq!(plan_nodes(&s), nodes, "and no node more");
+    assert_eq!(committed(&s.update()), 0, "and no node more: no plan sent");
     roll(&mut s, 9_000);
     assert_eq!(note_ons(&seen), vec![(8_000, 64)], "playing the new events");
 
-    s.midi().stop_clip(synth).expect("the target has a clip");
+    s.midi().stop_clip(&synth).expect("the target has a clip");
+    assert_eq!(
+        committed(&s.update()),
+        0,
+        "the clip and its transform stay: no plan sent"
+    );
+}
+
+/// **`stop_clip` ends the notes the clip left sounding**: a note held across
+/// the stop gets its Note Off at the next block.
+#[test]
+fn a_stopped_clip_ends_the_note_it_held() {
+    let mut s = offline();
+    let (synth, seen) = tap(&mut s);
+    s.midi()
+        .play_clip(
+            &synth,
+            Beat::new(0.0),
+            note(60, MF, Beat::new(0.0), BeatDuration::new(4.0)),
+        )
+        .unwrap();
     let _ = s.update();
-    assert_eq!(s.midi().clip(synth), Some(clip), "the emptied clip stays");
-    assert!(s.graph_ref().contains(clip));
+    roll(&mut s, 2_048);
+    assert_eq!(note_ons(&seen), vec![(0, 60)]);
+    s.midi().stop_clip(&synth).unwrap();
+    let _ = s.update();
+    roll(&mut s, 1_024);
+    let offs = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, e)| matches!(e.note_key_event(), Some(NoteKeyEvent::Off(_))))
+        .count();
+    assert_eq!(offs, 1, "the stop ended the note");
 }
 
 /// **A clip's events land `at` beats later**: a third of a beat into the
@@ -196,7 +213,7 @@ fn a_clip_starts_at_the_beat_it_is_given() {
     let (synth, seen) = tap(&mut s);
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(1.0),
             note(60, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
@@ -215,14 +232,17 @@ fn a_clip_start_that_is_not_finite_is_refused() {
     for bad in [nan, Beat::new(f64::INFINITY)] {
         assert!(matches!(
             s.midi().play_clip(
-                synth,
+                &synth,
                 bad,
                 note(60, MF, Beat::new(0.0), BeatDuration::new(1.0))
             ),
             Err(MidiError::BeatNotFinite(_))
         ));
     }
-    assert_eq!(s.midi().clip(synth), None, "no clip was made");
+    assert!(
+        matches!(s.midi().stop_clip(&synth), Err(MidiError::NoClip(_))),
+        "no clip was made"
+    );
 }
 
 /// **Stopping a clip a target does not have names the target.**
@@ -231,8 +251,8 @@ fn stopping_a_clip_that_is_not_there_names_the_target() {
     let mut s = offline();
     let (synth, _) = tap(&mut s);
     assert!(matches!(
-        s.midi().stop_clip(synth),
-        Err(MidiError::NoClip(n)) if n == synth
+        s.midi().stop_clip(&synth),
+        Err(MidiError::NoClip("tap"))
     ));
 }
 
@@ -262,7 +282,7 @@ fn a_loaded_track_plays_its_events_at_their_beats() {
     let (synth, seen) = tap(&mut s);
     let loaded = tutti_fixtures::block_on(s.midi().load_midi(path)).unwrap();
     s.midi()
-        .play_track(synth, loaded.track(0).unwrap())
+        .play_track(&synth, loaded.track(0).unwrap())
         .unwrap();
     let _ = s.update();
     roll(&mut s, 49_000);
@@ -274,66 +294,49 @@ fn a_loaded_track_plays_its_events_at_their_beats() {
 #[test]
 fn a_target_without_an_event_input_takes_no_clip() {
     let mut s = offline();
-    let dc = s
-        .graph()
-        .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
-            0.5,
-        )));
+    s.patch(NodeDecl::new(
+        "dc",
+        tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
+    ))
+    .expect("patches");
     assert!(matches!(
-        s.midi().play_clip(dc, Beat::new(0.0), std::iter::empty::<TimedMidiEvent>()),
-        Err(MidiError::NoEventInput(n)) if n == dc.erase()
+        s.midi()
+            .play_clip(&"dc", Beat::new(0.0), std::iter::empty::<TimedMidiEvent>()),
+        Err(MidiError::NoEventInput("dc"))
     ));
-    s.remove(dc).unwrap();
+    s.patch(Declarations::default()).expect("patches");
     assert!(matches!(
-        s.midi().input(dc),
-        Err(MidiError::NoEventInput(_))
+        s.midi().input(&"dc"),
+        Err(MidiError::NoEventInput("dc"))
     ));
 }
 
-/// **A clip and a live input survive their target's re-bind** (a past
-/// regression, at the session): the target is removed, a new node takes
-/// its place, and the host re-aims both at it. The same clip and queue
-/// nodes play the new node, and the removed one hears nothing.
+/// **A clip and a live input move between two keys**: `retarget` and
+/// `retarget_input` aim them at another declared node, which hears both while
+/// the first hears nothing more.
 #[test]
-fn a_clip_and_a_live_input_survive_a_re_bind() {
+fn a_clip_and_a_live_input_move_to_another_key() {
     let mut s = offline();
-    let (old, old_seen) = tap(&mut s);
+    let [(old, old_seen), (new, new_seen)] = taps(&mut s, ["old", "new"]);
     s.midi()
         .play_clip(
-            old,
+            &old,
             Beat::new(0.0),
             note(60, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
         .unwrap();
-    let clip = s.midi().clip(old).expect("the target's clip");
-    let mut live = s.midi().input(old).unwrap();
-    let inlet = s.graph_ref().feed(old, Feeder::LiveInput).unwrap()[0].node();
+    let mut live = s.midi().input(&old).unwrap();
     let _ = s.update();
 
-    s.remove(old).unwrap();
-    let (new, new_seen) = tap(&mut s);
-    s.midi().retarget(clip, new).expect("the clip re-aims");
+    s.midi().retarget(&old, &new).expect("the clip re-aims");
     s.midi()
-        .retarget_input(old, new)
+        .retarget_input(&old, &new)
         .expect("the queue re-aims");
     let _ = s.update();
-    assert_eq!(s.midi().clip(new), Some(clip), "the same clip");
-    assert_eq!(
-        s.graph_ref().feed(new, Feeder::LiveInput).unwrap()[0].node(),
-        inlet,
-        "the same inlet"
-    );
     assert!(
-        matches!(s.midi().input(new), Err(MidiError::InputTaken(n)) if n == new),
+        matches!(s.midi().input(&new), Err(MidiError::InputTaken("new"))),
         "its keys were handed out once"
     );
-    let mut fed = s.graph_ref().sources(EventInputPort::new(new, 0)).unwrap();
-    fed.sort_by_key(|e| e.node());
-    // The clip feeds the target through its MPE transform.
-    let transform = s.graph_ref().feed(new, Feeder::Sequencer).unwrap()[0];
-    let mut want = vec![transform, EventOutputPort::new(inlet, 0)];
-    want.sort_by_key(|e| e.node());
-    assert_eq!(fed, want);
 
     live.push(Stamp::NextBlock, midi::note_on(MidiChannel::FIRST, 72, MF))
         .unwrap();
@@ -346,8 +349,124 @@ fn a_clip_and_a_live_input_survive_a_re_bind() {
     );
     assert!(
         note_ons(&old_seen).is_empty(),
-        "the removed node hears nothing"
+        "the first key hears nothing"
     );
+}
+
+/// **A clip and a live input follow their key when a patch declares it as
+/// another node type**: the key's node is replaced, and what was played into
+/// the key still arrives.
+#[test]
+fn a_clip_and_a_live_input_follow_a_key_declared_again_as_another_node() {
+    let mut s = offline();
+    let (target, first_seen) = tap(&mut s);
+    s.midi()
+        .play_clip(
+            &target,
+            Beat::new(0.0),
+            note(60, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
+        )
+        .unwrap();
+    let mut live = s.midi().input(&target).unwrap();
+    let _ = s.update();
+    let before = tap_key(&s, target);
+
+    // Another node type under the same key: a new node, which the session's
+    // feeds follow.
+    let second = Seen::new();
+    s.patch(NodeDecl::new(target, ForkByClone(Other(second.clone()))))
+        .expect("patches");
+    assert_ne!(
+        crate::declared::node_key::<Offline, Other>(&s, target),
+        before,
+        "the key names a new node"
+    );
+    let _ = s.update();
+
+    live.push(Stamp::NextBlock, midi::note_on(MidiChannel::FIRST, 72, MF))
+        .unwrap();
+    roll(&mut s, 9_000);
+    let heard = note_ons(&second);
+    assert!(heard.contains(&(8_000, 60)), "the clip plays it: {heard:?}");
+    assert!(
+        heard.iter().any(|&(_, n)| n == 72),
+        "the keyboard plays it: {heard:?}"
+    );
+    assert!(
+        note_ons(&first_seen).is_empty(),
+        "the replaced node hears nothing"
+    );
+}
+
+/// **A clip and a live input go with a key the patch drops**: the key is
+/// undeclared, the live keys the app held have nowhere to go, and the key has no
+/// clip to stop. (That no clip, transform or inlet node is left behind is
+/// `session::misc_tests::parts`'.)
+#[test]
+fn a_clip_and_a_live_input_go_with_a_key_the_patch_drops() {
+    let mut s = offline();
+    let (target, _) = tap(&mut s);
+    s.midi()
+        .play_clip(
+            &target,
+            Beat::new(0.0),
+            note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)),
+        )
+        .unwrap();
+    let mut live = s.midi().input(&target).unwrap();
+    let _ = s.update();
+    let push = |live: &mut tutti_midi_runtime::MidiKeys| {
+        live.note_on(
+            Stamp::NextBlock,
+            MidiChannel::FIRST,
+            NoteNumber::of(60),
+            NoteVelocity::new(0x8000),
+        )
+    };
+    assert_eq!(push(&mut live), Ok(()), "the live input is open");
+
+    // A patch that declares another key in its place drops `target`.
+    let _ = taps(&mut s, ["other"]);
+    let _ = s.update();
+    blocks(&mut s, 2);
+    let _ = s.update();
+    assert_eq!(s.node(&target).err(), Some(KeyError::Undeclared(target)));
+    assert_eq!(
+        push(&mut live),
+        Err(PushError::Disconnected),
+        "the live input left with the key"
+    );
+    assert!(
+        matches!(s.midi().stop_clip(&target), Err(MidiError::NoClip(k)) if k == target),
+        "the dropped key has no clip"
+    );
+}
+
+/// A node of another type than [`Tap`], logging as it does.
+#[derive(Clone)]
+struct Other(Seen);
+
+impl PartialEq for Other {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl tutti_graph::Node for Other {
+    fn shape(&self) -> tutti_graph::Shape {
+        Tap(self.0.clone()).shape()
+    }
+    fn prepare(&mut self, prepare: &tutti_graph::Prepare) {
+        Tap(self.0.clone()).prepare(prepare);
+    }
+    fn process(
+        &mut self,
+        cx: &tutti_graph::Cx<'_>,
+        io: tutti_graph::Io<'_>,
+    ) -> tutti_graph::Status {
+        Tap(self.0.clone()).process(cx, io)
+    }
+    fn reset(&mut self) {}
 }
 
 /// **A live input's keys are the inlet's one producer and send in order**:
@@ -358,9 +477,9 @@ fn a_clip_and_a_live_input_survive_a_re_bind() {
 fn a_live_inputs_keys_send_in_order_and_are_handed_out_once() {
     let mut s = offline();
     let (target, seen) = tap(&mut s);
-    let mut keys = s.midi().input(target).unwrap();
+    let mut keys = s.midi().input(&target).unwrap();
     assert!(
-        matches!(s.midi().input(target), Err(MidiError::InputTaken(n)) if n == target),
+        matches!(s.midi().input(&target), Err(MidiError::InputTaken(n)) if n == target),
         "one producer"
     );
     let _ = s.update();
@@ -395,156 +514,6 @@ fn a_live_inputs_keys_send_in_order_and_are_handed_out_once() {
     );
 }
 
-/// **A route rule feeds its targets the hardware input's ports**: an
-/// any-channel rule all of them, a channel rule its channel's and the
-/// channelless one; the fallback the ports no rule covers; unrouting
-/// unwires.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn route_rules_wire_the_hardware_input() {
-    let (mut s, input) = with_input(None);
-    let (a, _) = tap(&mut s);
-    let (b, _) = tap(&mut s);
-    let ports = |s: &Session, n: NodeKey| -> Vec<tutti_graph::EventOutputPort> {
-        let mut p: Vec<_> = s
-            .graph_ref()
-            .feed(n, Feeder::Routes)
-            .unwrap()
-            .iter()
-            .map(|e| {
-                assert_eq!(e.node(), input);
-                *e
-            })
-            .collect();
-        p.sort();
-        p
-    };
-
-    let all = s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    let first = MidiInputPorts::FIRST_GROUP;
-    let sorted = |set: std::collections::BTreeSet<_>| set.into_iter().collect::<Vec<_>>();
-    assert_eq!(ports(&s, a), sorted(every_input_port(first, input)));
-
-    let ch2 = MidiChannel::of(2);
-    s.midi()
-        .route(MidiRouteRule::new().channel(ch2).to(b))
-        .unwrap();
-    assert_eq!(ports(&s, b), sorted(input_ports(first, input, 0, &[2])));
-
-    s.midi().unroute(all).unwrap();
-    assert!(
-        matches!(
-            s.midi().unroute(all),
-            Err(MidiError::NoSuchRoute(id)) if id == all
-        ),
-        "a removed rule is not there"
-    );
-    assert!(ports(&s, a).is_empty(), "unrouted");
-
-    s.midi().set_route_fallback(Some(a)).unwrap();
-    let taken = input_ports(first, input, 0, &[2]);
-    let rest: Vec<_> = every_input_port(first, input)
-        .into_iter()
-        .filter(|p| !taken.contains(p))
-        .collect();
-    assert_eq!(ports(&s, a), rest, "the fallback takes what no rule covers");
-}
-
-/// **A route rule names a Group, and the engine's input hears the Groups the
-/// builder asks for** (M2-104 Appendix B.1): channel 2 of Group 2 reaches its
-/// own listener through Group 2's ports, not Group 1's channel 2, and a rule
-/// for a Group the input does not hear wires nothing.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn a_route_rule_names_a_group() {
-    let (mut s, input) = with_input(Some(MidiGroup::of(1)));
-    let (a, _) = tap(&mut s);
-    let (b, _) = tap(&mut s);
-    let (c, _) = tap(&mut s);
-    let ports = |s: &Session, n: NodeKey| -> Vec<tutti_graph::EventOutputPort> {
-        let mut p: Vec<_> = s
-            .graph_ref()
-            .feed(n, Feeder::Routes)
-            .unwrap()
-            .iter()
-            .map(|e| {
-                assert_eq!(e.node(), input);
-                *e
-            })
-            .collect();
-        p.sort();
-        p
-    };
-    let ch2 = MidiChannel::of(2);
-    let two = MidiInputPorts::through(MidiGroup::of(1));
-    let sorted = |set: std::collections::BTreeSet<_>| set.into_iter().collect::<Vec<_>>();
-    s.midi()
-        .route(
-            MidiRouteRule::new()
-                .channel(ch2)
-                .in_group(MidiGroup::of(1))
-                .to(a),
-        )
-        .unwrap();
-    assert_eq!(ports(&s, a), sorted(input_ports(two, input, 1, &[2])));
-    s.midi()
-        .route(MidiRouteRule::new().channel(ch2).to(b))
-        .unwrap();
-    assert_eq!(ports(&s, b), sorted(input_ports(two, input, 0, &[2])));
-    s.midi()
-        .route(
-            MidiRouteRule::new()
-                .channel(ch2)
-                .in_group(MidiGroup::of(2))
-                .to(c),
-        )
-        .unwrap();
-    assert!(ports(&s, c).is_empty(), "a Group not heard");
-}
-
-/// **The routes have one declarer.** While the session's own rules are
-/// declared, a host's `set_routes` is refused and changes nothing; once
-/// they are unrouted it applies, and then the session's own `route` and
-/// `set_route_fallback` are refused, until a `set_routes` with no rule and
-/// no fallback hands the routes back.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn the_routes_have_one_declarer() {
-    let (mut s, input) = with_input(None);
-    let (a, _) = tap(&mut s);
-    let (b, _) = tap(&mut s);
-    let fed = |s: &Session, n: NodeKey| !s.graph_ref().feed(n, Feeder::Routes).unwrap().is_empty();
-
-    let own = s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    let host = [MidiRouteRule::<u8>::new().to(1)];
-    let resolve = |k: u8| (k == 1).then_some(b);
-    assert!(matches!(
-        s.midi().set_routes(input, &host, None, resolve),
-        Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Session))
-    ));
-    assert!(fed(&s, a) && !fed(&s, b), "the refusal changed nothing");
-
-    s.midi().unroute(own).unwrap();
-    s.midi().set_routes(input, &host, None, resolve).unwrap();
-    assert!(fed(&s, b), "the host's routes apply");
-    assert!(matches!(
-        s.midi().route(MidiRouteRule::new().to(a)),
-        Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
-    ));
-    assert!(matches!(
-        s.midi().set_route_fallback(Some(a)),
-        Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
-    ));
-    assert!(!fed(&s, a) && fed(&s, b), "the refusals changed nothing");
-
-    s.midi()
-        .set_routes(input, &[] as &[MidiRouteRule<u8>], None, resolve)
-        .unwrap();
-    assert!(!fed(&s, b), "handed back: nothing routed");
-    s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    assert!(fed(&s, a), "the session declares again");
-}
-
 /// Counts what reached the wire.
 struct CountingSink(Arc<AtomicUsize>);
 impl tutti_midi_runtime::MidiOut for CountingSink {
@@ -570,9 +539,8 @@ fn clocked(sink: Arc<dyn tutti_midi_runtime::MidiOut>) -> (Session, tutti_sessio
     let mut s = offline();
     let out = s.open_midi_sink(sink).open();
     let _ = s.update(); // the sink's node, committed
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -612,26 +580,6 @@ fn a_refusing_sink_counts_what_it_refused() {
     roll(&mut s, 24_000);
     let _ = s.update();
     assert!(sink.losses().refused > before, "and the count only rises");
-}
-
-/// **The session's own input node goes in through `add` with a reclaimer**
-/// (its MPE request cell is no published entry), and a tap has none. A clip
-/// `play_clip` made is swept as a published entry: what the entries and the
-/// reclaimers free is pinned in `tests/wiring/cells_node.rs` and
-/// `tests/wiring/graph.rs`, and the clip's cell in `tutti-midi-runtime`.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn the_sessions_input_node_keeps_a_reclaimer_and_a_tap_none() {
-    let (mut s, input) = with_input(None);
-    let (synth, _) = tap(&mut s);
-    assert!(
-        s.graph_ref().testing().keeps_reclaimer(input),
-        "the input node's"
-    );
-    assert!(
-        !s.graph_ref().testing().keeps_reclaimer(synth),
-        "a tap publishes nothing"
-    );
 }
 
 /// A session over a fake OS with no devices, and the handle that plugs some.
@@ -733,10 +681,7 @@ fn keyboards() -> (
         .sample_rate(SampleRate::of(RATE))
         .build()
         .expect("builds");
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let _ = s.update();
     (s, fake, seen)
 }
@@ -791,15 +736,9 @@ fn a_connected_devices_note_reaches_the_synth_through_its_inlet() {
 #[test]
 fn two_devices_are_two_ports_and_one_leaving_takes_only_its_own() {
     let (mut s, fake, seen) = keyboards();
-    let before = plan_nodes(&s);
     let [keys, _pads] = connect(&mut s, &["keys", "pads"])
         .try_into()
         .expect("two ports");
-    assert_eq!(
-        plan_nodes(&s),
-        before + 4,
-        "an input node and an inlet each"
-    );
     roll(&mut s, 1_024);
     // Both arrive at one instant, the second device's first: the merged order
     // is the graph's `(offset, source)` and not the order of arrival.
@@ -819,14 +758,15 @@ fn two_devices_are_two_ports_and_one_leaving_takes_only_its_own() {
     let _ = s.update();
     blocks(&mut s, 2);
     let _ = s.update();
-    assert_eq!(
-        plan_nodes(&s),
-        before + 2,
-        "only the removed port's input node and inlet left"
-    );
     assert!(
-        fake.send_input(EndpointId::from_raw(2), key(0, 65), Instant::now()),
+        fake.send_input(EndpointId::from_raw(2), key(0, 65), next_block()),
         "the other device is still connected"
+    );
+    roll(&mut s, 8_192);
+    assert_eq!(
+        note_ons(&seen).iter().map(|n| n.1).collect::<Vec<_>>(),
+        vec![60, 64, 65],
+        "only the removed port's input node and inlet left: the other's note arrives"
     );
 }
 
@@ -935,76 +875,86 @@ fn a_remembered_device_resolves_through_the_session() {
     assert_eq!(port.presence(), Presence::Lost(PortCause::Unplugged));
 }
 
-/// **The feeds are partial, as audio's declarations are: an edge a host
-/// wired on a fed event input stays.** A host wires its own clip into the
-/// tap's event input 0 by hand; the session's sequencer then feeds the tap
-/// too, and both notes play. A host's later `set_sources` on that
-/// input sets its own edges beside the sequencer's; the sequencer's clip
-/// re-aimed elsewhere leaves the host's edges where they are.
+/// **An app's event wire into a node beside the sequencer's feed**: a host
+/// declares its own clip's wire into the tap's event input 0; the session's
+/// sequencer then feeds the tap too, and both notes play. A host that declares
+/// another clip's wire sets its own edge beside the sequencer's: the first
+/// clip's note is gone and the feed's stays. The sequencer's clip re-aimed
+/// elsewhere leaves the host's edge where it is.
 #[test]
-fn a_hand_wired_event_edge_survives_the_sequencers_feed() {
-    use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode};
+fn a_declared_event_wire_coexists_with_the_sequencers_feed() {
+    use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
 
-    let sorted = |mut v: Vec<EventOutputPort>| {
-        v.sort();
-        v
+    let clip_of = |n: u8| {
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            n,
+            MF,
+            Beat::new(1.0 / 3.0),
+            BeatDuration::new(1.0),
+        )))
     };
-    let input = |synth| EventInputPort::new(synth, 0);
     let mut s = offline();
-    let (synth, seen) = tap(&mut s);
-    let (other, _) = tap(&mut s);
-    let hand = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(62, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_sources(input(synth), [hand.event_output(0)])
-        .unwrap();
+    let (seen, other_seen) = (Seen::new(), Seen::new());
+    // The host's clip `hand`, playing `n`, wired into the synth.
+    let declare = |s: &mut Session, hand: &'static str, n: u8| {
+        s.patch((
+            NodeDecl::new("synth", ForkByClone(Tap(seen.clone()))),
+            NodeDecl::new("other", ForkByClone(Tap(other_seen.clone()))),
+            NodeDecl::new(hand, clip_of(n)),
+            Mention::new(hand)
+                .event_output(0)
+                .connect(Mention::new("synth").event_input(0)),
+        ))
+        .expect("patches");
+    };
+    declare(&mut s, "hand", 62);
+    let synth = "synth";
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
         .unwrap();
-    let clip = s.midi().clip(synth).expect("the target's clip");
     let _ = s.update();
-    // The clip feeds the target through its MPE transform.
-    let transform = s.graph_ref().feed(synth, Feeder::Sequencer).unwrap()[0];
-    assert_eq!(
-        sorted(s.graph_ref().sources(input(synth)).unwrap()),
-        sorted(vec![hand.event_output(0), transform]),
-        "the sequencer's clip joins the hand-wired one"
-    );
     roll(&mut s, 9_000);
     let mut ons = note_ons(&seen);
     ons.sort_unstable();
     assert_eq!(ons, vec![(8_000, 60), (8_000, 62)], "both play");
 
-    let hand2 = s.graph().add(MidiClipNode::from(MidiClipConfig::default()));
-    s.graph()
-        .set_sources(input(synth), [hand2.event_output(0)])
-        .unwrap();
+    // The host's other clip takes the first one's wire; the pass restarts.
+    declare(&mut s, "hand2", 63);
+    let _ = s.update();
+    let mark = note_ons(&seen).len();
+    s.locate(Beat::new(0.0)).expect("room");
+    blocks(&mut s, 18);
+    let mut again: Vec<u8> = note_ons(&seen)[mark..].iter().map(|&(_, n)| n).collect();
+    again.sort_unstable();
     assert_eq!(
-        sorted(s.graph_ref().sources(input(synth)).unwrap()),
-        sorted(vec![hand2.event_output(0), transform]),
-        "the host's call sets its own edges, beside the feed's"
+        again,
+        vec![60, 63],
+        "the host's call sets its own edge, beside the feed's"
     );
 
-    s.midi().retarget(clip, other).unwrap();
-    assert_eq!(
-        s.graph_ref().sources(input(synth)).unwrap(),
-        vec![hand2.event_output(0)],
-        "the feed's edge goes, the host's stays"
-    );
+    s.midi().retarget(&synth, &"other").unwrap();
+    let _ = s.update();
+    let (mark, other_mark) = (note_ons(&seen).len(), note_ons(&other_seen).len());
+    s.locate(Beat::new(0.0)).expect("room");
+    blocks(&mut s, 18);
+    let kept: Vec<u8> = note_ons(&seen)[mark..].iter().map(|&(_, n)| n).collect();
+    let moved: Vec<u8> = note_ons(&other_seen)[other_mark..]
+        .iter()
+        .map(|&(_, n)| n)
+        .collect();
+    assert_eq!(kept, vec![63], "the feed's edge goes, the host's stays");
+    assert_eq!(moved, vec![60], "and the clip plays at its new target");
 }
 
 /// **A port that loses events says so, as a session event**: a chord of 1,100
 /// notes on beat 0 against a port of 1,024 (the session's block) has its last
-/// 76 note-ons refused. The next update reports `EventsDropped` once, for the
-/// clip's port 0, with count 76; a second update with no further loss reports
-/// nothing.
+/// 76 note-ons refused. The clip's node is the session's own, which no key
+/// names, so the next update reports `EventsDroppedElsewhere(76)` once and no
+/// `EventsDropped`; a second update with no further loss reports nothing.
 #[test]
 fn a_port_that_loses_events_is_reported() {
     let mut s = offline();
@@ -1020,24 +970,29 @@ fn a_port_that_loses_events_is_reported() {
         .unwrap()
     });
     s.midi()
-        .play_clip(synth, Beat::new(0.0), chord)
+        .play_clip(&synth, Beat::new(0.0), chord)
         .expect("takes MIDI");
     let _ = s.update();
     roll(&mut s, 512);
-    let lost: Vec<_> = s
-        .update()
-        .into_iter()
+    let events = s.update();
+    let lost: Vec<_> = events
+        .iter()
         .filter_map(|e| match e {
-            SessionEvent::EventsDropped { port, count, .. } => Some((port, count)),
+            SessionEvent::EventsDroppedElsewhere(count) => Some(*count),
             _ => None,
         })
         .collect();
-    assert_eq!(lost, vec![(Some(0), 76)]);
+    assert_eq!(lost, vec![76], "{events:?}");
     assert!(
-        s.update()
+        !events
             .iter()
-            .all(|e| !matches!(e, SessionEvent::EventsDropped { .. }))
+            .any(|e| matches!(e, SessionEvent::EventsDropped { .. })),
+        "a node no key names is never the subject of an event: {events:?}"
     );
+    assert!(s.update().iter().all(|e| !matches!(
+        e,
+        SessionEvent::EventsDropped { .. } | SessionEvent::EventsDroppedElsewhere(_)
+    )));
 }
 
 /// **A MIDI-CI peer of an input port is in the port's info** (M2-101 §5.5 and
@@ -1541,9 +1496,9 @@ impl MpePeer {
     ) {
         use tutti_midi_ci::{
             CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, DeviceBody,
-            MaxSysexSize, Nak, NakStatus, PeTerminator, ProfileFormat, ProfileId, ProfileList,
+            MaxSysexSize, NakStatus, PeTerminator, ProfileFormat, ProfileId, ProfileList,
             ProfileLists, ProfileTarget, ReplyData, SUB_ID2_MESSAGE_REPORT_INQUIRY,
-            SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON,
+            SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON, StatusMessage,
         };
         use tutti_ump::{DeviceIdentity, ManufacturerId, SysexStep, U7};
         let at = |device_id| CiHeader {
@@ -1657,7 +1612,7 @@ impl MpePeer {
                             CiMessage::Nak {
                                 header: at(format.address()),
                                 to: source,
-                                nak: Nak::new(
+                                nak: StatusMessage::new(
                                     U7::of(SUB_ID2_SET_PROFILE_ON),
                                     NakStatus::ProfileNotSupported,
                                 ),
@@ -1689,7 +1644,7 @@ impl MpePeer {
                         CiMessage::Nak {
                             header: at(header.device_id),
                             to: header.source,
-                            nak: Nak::new(
+                            nak: StatusMessage::new(
                                 U7::of(SUB_ID2_SET_PROFILE_OFF),
                                 NakStatus::ProfileNotSupported,
                             ),
@@ -1742,7 +1697,7 @@ impl MpePeer {
                             CiMessage::Nak {
                                 header: at(header.device_id),
                                 to: header.source,
-                                nak: Nak::new(
+                                nak: StatusMessage::new(
                                     U7::of(SUB_ID2_MESSAGE_REPORT_INQUIRY),
                                     NakStatus::Terminate(PeTerminator::Responder),
                                 ),
@@ -1786,10 +1741,7 @@ fn a_devices_enabling_the_mpe_profile_switches_its_inputs_rules() {
         model: [tutti_ump::U7::of(2); 2],
         revision: tutti_ump::SoftwareRevision::from([tutti_ump::U7::of(3); 4]),
     });
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     plug(&fake, MpePeer::RAW, "Wire", PortDirection::Duplex);
     let _ = s.update();
     let port = connect(&mut s, &["wire"]).remove(0);
@@ -1943,10 +1895,7 @@ fn an_mpe_profile_the_app_offers_and_withdraws_switches_its_inputs_rules() {
         revision: tutti_ump::SoftwareRevision::from([tutti_ump::U7::of(3); 4]),
     };
     let (mut s, fake) = hot_plug_session_ci(identity);
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     plug(&fake, MpePeer::RAW, "Wire", PortDirection::Duplex);
     let _ = s.update();
     let _port = connect(&mut s, &["wire"]).remove(0);
@@ -2313,9 +2262,8 @@ fn an_output_port_stamps_as_the_devices_configuration_says() {
     let _ = s.update();
     let raw = EndpointId::from_raw(7);
     let (input, out) = open_dev(&mut s);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -2370,9 +2318,8 @@ fn a_device_that_receives_jr_has_every_message_prefixed_by_a_timestamp() {
     let _ = s.update();
     let raw = EndpointId::from_raw(7);
     let (input, _out) = open_dev(&mut s);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

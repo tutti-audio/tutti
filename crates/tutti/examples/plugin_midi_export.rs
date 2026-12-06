@@ -1,6 +1,6 @@
 //! Load a plugin, play a MIDI file, export to WAV.
 //!
-//! The plugin is loaded as a value the app runs and added to an offline session; the file's
+//! The plugin is loaded as a value the app runs and declared in an offline session; the file's
 //! events become a clip on the plugin's event input; the project adopts the
 //! file's tempo map, and the bounce renders the file's beats (so their length
 //! is the map's, steps included), trims the latency the plan compensated, and
@@ -37,8 +37,9 @@ use tutti::codec::Encoding;
 
 use tutti::midi::{MidiChannel, MidiFile, NoteNumber, StandardMidiFile, Tick, Timebase, Track};
 use tutti::{
-    Beat, Bounce, Bpm, Format, LoadPlugin, MainOutput, MaxBlock, Pcm, PeerState, Range, SampleRate,
-    Samples, Saved, Session, SessionEvent, Written,
+    Beat, Bounce, Bpm, Declarations, Format, LoadPlugin, MainOutput, MaxBlock, Mention, Pcm,
+    PeerState, PluginDecl, Range, SampleRate, Samples, Saved, Session, SessionEvent, WireStart,
+    Written,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
@@ -54,14 +55,14 @@ fn report(events: Vec<SessionEvent>) {
 }
 
 /// Probes `plugin` into a catalog, loads it on the main thread (its state
-/// given to the load, restored before the plugin is activated), and adds its
-/// node.
+/// given to the load, restored before the plugin is activated), and returns
+/// it for a patch to declare.
 fn load(
-    s: &mut Session,
+    s: &Session,
     main: tutti::plugin::MainThreadMarker,
     plugin: &Path,
     state: Option<Vec<u8>>,
-) -> Result<tutti::Key<tutti::AnyPlugin>, Box<dyn std::error::Error>> {
+) -> Result<tutti::LoadedPlugin, Box<dyn std::error::Error>> {
     use tutti::plugin::catalog::{CatalogConfig, PluginDb};
     let dir = tempfile::TempDir::new()?;
     let mut catalog =
@@ -93,7 +94,7 @@ fn load(
             tutti_fixtures::block_on(load)?
         }
     };
-    Ok(s.apply(loaded)?)
+    Ok(loaded)
 }
 
 /// A session that plays `plugin` (restored from `state`, if any) `midi`, and the bounce of
@@ -109,8 +110,11 @@ fn play(
         .max_block(MaxBlock::of(Samples::new(512)))
         .build()?;
 
-    let synth = load(&mut s, main, plugin, state)?;
-    s.graph().connect(synth, MainOutput).unwrap();
+    let loaded = load(&s, main, plugin, state)?;
+    let mut declared = Declarations::default();
+    declared.extend([Mention::new("synth").connect(MainOutput)]);
+    declared.extend([PluginDecl::new("synth", loaded)]);
+    s.patch(declared)?;
 
     // The load is a value the app awaits: it reads the file (an SMF or a Clip
     // File) and converts its tracks to clips. A file in SMPTE time or of format 2 has no
@@ -129,7 +133,7 @@ fn play(
     // A file's tempo track is the file's data, not the project's: the project
     // adopts it on import, here, by an explicit call (a shared map, no copy).
     s.set(s.transport_handle().tempo().to(tempo_map))?;
-    s.midi().play_track(synth, loaded.track(0)?)?;
+    s.midi().play_track(&"synth", loaded.track(0)?)?;
     report(s.update());
 
     // Everything else is derived: the clock is the project's tempo map from
@@ -291,7 +295,12 @@ mod tests {
             .apply(tutti_fixtures::block_on(job))
             .unwrap()
             .into_main_output();
-        let left: Vec<i32> = rendered.planes()[0].iter().map(|&s| s as i32).collect();
+        let left: Vec<i32> = rendered
+            .channel(0)
+            .samples()
+            .iter()
+            .map(|&s| s as i32)
+            .collect();
 
         let onsets: Vec<(usize, i32)> = (0..left.len())
             .filter(|&f| left[f] != 0 && (f == 0 || left[f] != left[f - 1]))

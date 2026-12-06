@@ -1,0 +1,83 @@
+//! A placed voice declared in a patch: where it starts, how loud and how wide.
+
+use crate::offline::offline_48k;
+use std::sync::Arc;
+use tutti_buffers::ChannelLayout;
+use tutti_buffers::Interleaved;
+use tutti_buffers::InterleavedMut;
+use tutti_sampler::{MemorySourceConfig, VoiceNodeConfig, VoiceWindow};
+use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart as _};
+use tutti_units::{Amplitude, Beat, SampleRate};
+
+const RATE: f64 = 48_000.0;
+
+/// One second of a constant mono wave.
+fn level(value: f32) -> tutti_buffers::Wave {
+    let mut wave = tutti_buffers::Wave::new(1, SampleRate::of(RATE));
+    for _ in 0..RATE as usize {
+        wave.append(Interleaved::new(&[value], wave.layout()).unwrap())
+            .unwrap();
+    }
+    wave
+}
+
+/// `frames` stereo frames of the session, the transport rolling.
+fn run(s: &mut Session, frames: usize) -> Vec<f32> {
+    s.play().expect("room");
+    let mut out = Vec::new();
+    let mut buf = vec![0.0f32; 512 * 2];
+    while out.len() < frames * 2 {
+        s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
+        out.extend_from_slice(&buf);
+    }
+    out.truncate(frames * 2);
+    out
+}
+
+/// A placed voice of the mono level wave from beat `at`, `gain` loud, `channels` wide,
+/// declared in `s`, its first `heard` outputs wired to the main channel of their index.
+fn declare(s: &mut Session, at: f64, gain: f64, channels: ChannelLayout, heard: usize) {
+    let source = MemorySourceConfig::new(Arc::new(level(0.5)), channels)
+        .expect("a placeable wave")
+        .window(VoiceWindow::from(Beat::new(at)))
+        .gain(Amplitude::new(gain));
+    let config = VoiceNodeConfig::placed(source).expect("a finite gain");
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("voice", config)]);
+    for port in 0..heard {
+        d.extend([Mention::new("voice")
+            .output(port)
+            .connect(MainOutput::input(port))]);
+    }
+    s.patch(d).expect("declares");
+}
+
+/// **A placed voice is silent until its beat and plays its wave from it.** At 120 BPM
+/// beat 1 is frame 24 000: the output is exactly zero before it, and holds
+/// the wave's level (scaled by the voice's gain) on both channels from it.
+#[test]
+fn a_placed_voice_starts_on_its_beat_at_its_gain() {
+    let mut s = offline_48k();
+    declare(&mut s, 1.0, 0.5, ChannelLayout::STEREO, 2);
+    let _ = s.update();
+    let out = run(&mut s, 40_000);
+    assert!(out[..2 * 24_000].iter().all(|&x| x == 0.0), "silent before");
+    let after = out[2 * 24_000 + 2];
+    assert!(after > 0.0, "audible from the beat");
+    let first = out.iter().position(|&x| x != 0.0).expect("it plays") / 2;
+    assert_eq!(first, 24_000, "on the frame of beat 1");
+    // The gain is a scalar on the wave's constant level of 0.5.
+    assert!((after - 0.25).abs() < 1e-6, "{after}");
+}
+
+/// **A placed voice is as wide as its config's width**: a mono wave placed at mono is a
+/// one-output node, the same wave placed at stereo a two-output one.
+#[test]
+fn a_placed_voice_is_as_wide_as_its_config() {
+    for (channels, outputs) in [(ChannelLayout::MONO, 1), (ChannelLayout::STEREO, 2)] {
+        let mut s = offline_48k();
+        declare(&mut s, 0.0, 1.0, channels, 0);
+        let facts = s.node(&"voice").expect("declared");
+        assert_eq!(facts.outputs(), outputs);
+    }
+}

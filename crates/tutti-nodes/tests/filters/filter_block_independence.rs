@@ -145,8 +145,8 @@ fn blocks_of_any_length_render_alike_with_signals_and_moved_cells() {
                 |set| {
                     // Before the first block: nothing to ramp from, so the cells
                     // are the controls of the first solve at every block length.
-                    assert!(set.set(UnitParam::GainDb, -5.0));
-                    assert!(set.set(UnitParam::Q, 2.5));
+                    assert_eq!(set.set(UnitParam::GainDb, -5.0), Ok(()));
+                    assert_eq!(set.set(UnitParam::Q, 2.5), Ok(()));
                 },
             )
         })
@@ -202,7 +202,7 @@ fn the_ladder_renders_alike_at_every_block_length_with_signals() {
                 &inputs[..1],
                 &[Some(sweep(500.0, 6_000.0)), None, None],
                 |set| {
-                    assert!(set.set(UnitParam::Drive, 4.0));
+                    assert_eq!(set.set(UnitParam::Drive, 4.0), Ok(()));
                 },
             )
         })
@@ -320,7 +320,7 @@ fn held_cells_render_alike_at_every_block_length() {
                 &inputs,
                 &[None, None, None],
                 |set| {
-                    assert!(set.set(UnitParam::Cutoff, 3_000.0));
+                    assert_eq!(set.set(UnitParam::Cutoff, 3_000.0), Ok(()));
                 },
             )
         })
@@ -411,7 +411,7 @@ fn the_crossover_renders_alike_at_every_block_length_with_signals() {
                 &[None, Some(sweep(2_500.0, 9_000.0))],
                 |set| {
                     // Before the first block: nothing to ramp from.
-                    assert!(set.set(UnitAddr::new(UnitParam::Cutoff, 0), 900.0));
+                    assert_eq!(set.set(UnitAddr::new(UnitParam::Cutoff, 0), 900.0), Ok(()));
                 },
             )
         })

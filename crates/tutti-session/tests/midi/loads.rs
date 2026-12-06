@@ -15,9 +15,7 @@ use tutti_midi_file::{
     ClipFile, ClipHeader, ClipSequence, MidiFile, ReadRepair, StandardMidiFile, Tick, TimelineDrop,
 };
 use tutti_music::TimeSignature;
-use tutti_session::{
-    DetachedSession, LoadError, LoadedMidi, NoCommonTimelineError, Session, TrackError, Unplayed,
-};
+use tutti_session::{LoadError, LoadedMidi, NoCommonTimelineError, Session, TrackError, Unplayed};
 use tutti_tempo::TempoMap;
 use tutti_ump::{
     Address, Flex, FlexTempo, FlexTimeSignature, Message, MidiChannel, MidiGroup, NoteNumber,
@@ -33,9 +31,11 @@ fn standard(loaded: &LoadedMidi) -> &StandardMidiFile {
     file
 }
 
-fn session() -> DetachedSession {
+fn session() -> Session {
     Session::builder()
-        .build_detached(SampleRate::SR_48K)
+        .sample_rate(SampleRate::SR_48K)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
         .expect("builds")
 }
 
@@ -102,7 +102,7 @@ fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 }
 
 /// Loads the file at `path`.
-fn load(s: &mut DetachedSession, path: PathBuf) -> Result<LoadedMidi, LoadError> {
+fn load(s: &mut Session, path: PathBuf) -> Result<LoadedMidi, LoadError> {
     tutti_fixtures::block_on(s.midi().load_midi(path))
 }
 
@@ -264,7 +264,7 @@ fn a_clip_file_loads_as_its_notes_and_its_header_tempo() {
     // note-ons land on the frames of beats 0 and 2.
     played
         .midi()
-        .play_track(target, loaded.track(0).unwrap())
+        .play_track(&target, loaded.track(0).unwrap())
         .unwrap();
     let _ = played.update();
     roll(&mut played, 49_000);
@@ -583,10 +583,9 @@ mod soundfont {
         assert!(declared > 0);
         let font = tutti_fixtures::block_on(session().load_soundfont(path)).unwrap();
         assert_eq!(font.font().presets().len(), declared);
-        let unit = SoundFontUnit::<f32>::try_from(SoundFontConfig::new(std::sync::Arc::clone(
-            font.font(),
-        )));
-        assert!(unit.is_ok(), "{:?}", unit.err());
+        let config = SoundFontConfig::new(std::sync::Arc::clone(font.font()))
+            .expect("a font with a playable preset");
+        let _unit = SoundFontUnit::<f32>::from(config);
     }
 
     #[test]

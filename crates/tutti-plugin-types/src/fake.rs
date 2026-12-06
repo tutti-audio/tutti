@@ -16,18 +16,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use tutti_rt::Mutex;
 
-use dpi::{PhysicalSize, Size};
+use dpi::PhysicalSize;
+pub use dpi::Size;
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_rt::AtomicRequestFlags;
 
 use crate::PluginClass;
 use crate::{
-    ChannelLayout, ContentScale, Control, Controller, EditReader, EditWriter, EditorError,
-    EditorWindow, Layout, Loaded, MainThreadMarker, MidiAssignment, MidiMapApplied, ParamEdit,
-    ParamFlags, ParameterInfo, PluginBus, PluginDescriptor, PluginError, PluginIo, PluginResult,
+    Activation, BypassWrite, ChannelLayout, ContentScale, Control, Controller, Driven, EditPasses,
+    EditReader, EditWriter, EditorError, EditorWindow, InProcess, Layout, Loaded, MainThreadMarker,
+    MainWork, MainWorkHandle, MidiAssignment, MidiMapApplied, ModeAnswer, ParamEdit, ParamFlags,
+    ParameterInfo, PluginBus, PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult,
     PluginTail, PluginWiring, Prepare, Processor, Rebuilt, Refused, RenderMode, RenderModeSupport,
     Request, RescanScope, RestartRules, SampleRate, Samples, Stuck, TimerId, Widths, WindowHandle,
-    edit_slots,
+    Wraps, Writes, edit_slots, write_bypass_parameter,
 };
 use tutti_buffers::{Float, FloatWidth};
 use tutti_graph::Offset;
@@ -51,27 +53,27 @@ pub enum Call {
     Reset,
     /// An edit the Processor applied at the head of a block.
     Edit(ParamId, Normalized),
-    /// `Controller::latency`.
+    /// `Driven::latency`.
     Latency,
-    /// `Controller::tail`.
+    /// `Driven::tail`.
     Tail,
-    /// `Control::wiring`.
+    /// `Driven::wiring`.
     Wiring,
-    /// `Control::set_parameter` on the Controller or the loaded plugin.
+    /// `Writes::set_parameter` on the Controller or the loaded plugin.
     SetParameter(ParamId),
     /// `Control::save_state`.
     SaveState,
-    /// `Control::load_state`, with this many bytes.
+    /// `Writes::load_state`, with this many bytes.
     LoadState(usize),
-    /// `Control::rescan_parameters`.
+    /// `EditPasses::rescan_parameters`.
     RescanParameters(RescanScope),
-    /// `Control::rebuild_midi_mapping`.
+    /// `Driven::rebuild_midi_mapping`.
     RebuildMidiMapping,
-    /// `Control::run_main_thread`.
+    /// `Driven::run_main_thread`.
     RunMainThread,
-    /// `Control::run_timer`.
+    /// `Driven::run_timer`.
     RunTimer(TimerId),
-    /// `Control::service_fd`.
+    /// `Driven::service_fd`.
     ServiceFd(FdId),
     /// `EditorWindow::open_editor`.
     OpenEditor,
@@ -81,7 +83,7 @@ pub enum Call {
     EditorIdle,
     /// `EditorWindow::set_editor_scale`, with the factor's bits.
     SetEditorScale(u64),
-    /// `Control::inform_controller`: the plugin's edit controller was told of a
+    /// `Writes::inform_controller`: the plugin's edit controller was told of a
     /// host write.
     InformController(ParamId, Normalized),
     /// A parameter value a block's context carried: the last point of a queue.
@@ -294,22 +296,42 @@ struct Shared {
     /// (`FakePlugin::drop_reported_edits`).
     dropped_edits: AtomicU64,
     refused_off_thread: AtomicU64,
+    panicked_callbacks: AtomicU64,
     /// The parameters the fake declares and whether each is read-only. None
     /// until [`FakePlugin::declare`]: the fake refuses a write to an id it does
     /// not declare, as every format does.
-    declared: Mutex<Vec<(ParamId, bool)>>,
+    declared: Mutex<Vec<ParameterInfo>>,
+    /// The value the plugin holds of each parameter it was given or took a
+    /// write of ([`FakePlugin::set_value`]).
+    values: ValueTable,
+    /// The presets the fake lists and what a preset load answers
+    /// ([`FakePlugin::with_presets`], [`FakePlugin::answer_preset_load`]).
+    presets: Mutex<Vec<crate::PluginPreset>>,
+    preset_answer: Mutex<Result<(), crate::PresetError>>,
+    /// The edits the plugin reported outside a block and the host has not
+    /// taken ([`FakePlugin::report_edit`]).
+    reported: Mutex<Vec<ParamEdit>>,
     /// The failure the fake's editor reports for its state mirror at each open
     /// (`FakePlugin::with_editor_mirror_failure`).
     mirror_failure: Mutex<Option<crate::EditorMirrorError>>,
     /// What `set_track_info` was handed, in order, and the answer it gives
     /// (`FakePlugin::answer_track_info`).
     track_infos: Mutex<Vec<crate::TrackInfo>>,
-    track_answer: Mutex<crate::Delivered>,
-    /// What `set_app_midi_map` was handed, in order.
-    app_midi_maps: Mutex<Vec<Vec<crate::MidiAssignment>>>,
-    /// The controller table the fake declares and who applies it and the app's
-    /// entries (`FakePlugin::declare_midi_map`).
+    track_answer: Mutex<Result<(), tutti_rt::PushError>>,
+    /// The controller table the fake declares and who applies it
+    /// (`FakePlugin::declare_midi_map`).
     midi_map: Mutex<FakeMidiMap>,
+    /// The failure a save answers with ([`FakePlugin::refuse_saves`]).
+    save_refusal: Mutex<Option<crate::StateError>>,
+    /// The parameters the plugin has no plain map of.
+    unmapped: Mutex<Vec<ParamId>>,
+    /// Whether the fake is an Audio Unit that takes the host's gestures, and
+    /// the gestures it was applied (`FakePlugin::with_host_gestures`).
+    host_gestures: AtomicBool,
+    host_edits: Arc<crate::HostEdits>,
+    gestures: Mutex<Vec<ParamEdit>>,
+    /// The threads the fake's loads were dropped on (`FakePlugin::dropped_on`).
+    dropped_on: Mutex<Vec<std::thread::ThreadId>>,
 }
 
 #[derive(Debug)]
@@ -320,8 +342,21 @@ struct FakeMidiMap {
 
 impl Shared {
     /// The declared parameters, if the fake declares any.
-    fn declared(&self) -> Vec<(ParamId, bool)> {
+    fn declared(&self) -> Vec<ParameterInfo> {
         self.declared.lock().clone()
+    }
+
+    /// The range the fake converts `id`'s values over, when it declares one.
+    fn bounds(&self, id: ParamId) -> Option<(f64, f64)> {
+        self.declared
+            .lock()
+            .iter()
+            .find(|info| info.id() == id)
+            .and_then(ParameterInfo::bounds)
+    }
+
+    fn set_value(&self, id: ParamId, value: Normalized) {
+        self.values.set(id, value);
     }
 
     fn wiring(&self) -> PluginWiring {
@@ -339,6 +374,12 @@ impl Shared {
             tail: self.tail(),
             assignments,
             assignments_applied,
+            own_bypass: None,
+            features: if self.editor.load(Ordering::Relaxed) {
+                crate::Features::EDITOR
+            } else {
+                crate::Features::empty()
+            },
             ..PluginWiring::default()
         }
     }
@@ -350,8 +391,15 @@ impl Shared {
         }
     }
 
-    fn descriptor() -> PluginDescriptor {
-        PluginDescriptor::new("Fake", PluginClass::Unknown)
+    fn descriptor(&self) -> PluginDescriptor {
+        let class = if self.host_gestures.load(Ordering::Relaxed) {
+            PluginClass::Au {
+                component_type: crate::AuComponentType::Effect,
+            }
+        } else {
+            PluginClass::Unknown
+        };
+        PluginDescriptor::new("Fake", class)
     }
 }
 
@@ -398,22 +446,35 @@ impl FakePlugin {
             process_wake: std::sync::OnceLock::new(),
             dropped_edits: AtomicU64::new(0),
             refused_off_thread: AtomicU64::new(0),
+            panicked_callbacks: AtomicU64::new(0),
             declared: Mutex::new(Vec::new()),
+            values: ValueTable::new(),
+            reported: Mutex::new(Vec::new()),
+            presets: Mutex::new(Vec::new()),
+            preset_answer: Mutex::new(Err(crate::PresetError::Unsupported)),
             mirror_failure: Mutex::new(None),
             track_infos: Mutex::new(Vec::new()),
-            app_midi_maps: Mutex::new(Vec::new()),
-            track_answer: Mutex::new(crate::Delivered::Yes),
+            track_answer: Mutex::new(Ok(())),
             midi_map: Mutex::new(FakeMidiMap {
                 declared: Vec::new(),
                 applied: MidiMapApplied::Host,
             }),
+            save_refusal: Mutex::new(None),
+            unmapped: Mutex::new(Vec::new()),
+            host_gestures: AtomicBool::new(false),
+            host_edits: Arc::default(),
+            gestures: Mutex::new(Vec::new()),
+            dropped_on: Mutex::new(Vec::new()),
         });
+        let origin = open_as(&shared);
         (
             Self(shared.clone()),
             FakeLoaded {
+                descriptor: shared.descriptor(),
                 shared,
-                descriptor: Shared::descriptor(),
-                values: Vec::new(),
+                origin,
+                work: MainWork::new().1,
+                traced: false,
             },
         )
     }
@@ -426,8 +487,7 @@ impl FakePlugin {
     }
 
     /// Makes the fake say `applied` applies its declared table
-    /// ([`PluginWiring::assignments_applied`]) and answer it to
-    /// `Control::set_app_midi_map`, as an AU does with `Plugin`.
+    /// ([`PluginWiring::assignments_applied`]), as an AU does with `Plugin`.
     pub fn apply_midi_map(&self, applied: MidiMapApplied) {
         self.0.midi_map.lock().applied = applied;
     }
@@ -490,7 +550,7 @@ impl FakePlugin {
         self.0.process_fails.store(fail, Ordering::Relaxed);
     }
 
-    /// Makes `Controller::latency` panic.
+    /// Makes `Driven::latency` panic.
     pub fn panic_in_latency(&self, panic: bool) {
         self.0.panic_in_latency.store(panic, Ordering::Relaxed);
     }
@@ -581,7 +641,7 @@ impl FakePlugin {
     }
 
     /// The mode the fake was last told live, through
-    /// [`Control::set_render_mode`]; `None` before any.
+    /// [`Driven::set_render_mode`]; `None` before any.
     #[must_use]
     pub fn told_render_mode(&self) -> Option<RenderMode> {
         match self.0.told_mode.load(Ordering::Relaxed) {
@@ -592,13 +652,13 @@ impl FakePlugin {
     }
 
     /// The plugin reports `n` more parameter edits the host did not hear
-    /// ([`Control::dropped_reported_edits`]).
+    /// ([`EditPasses::dropped_reported_edits`]).
     pub fn drop_reported_edits(&self, n: u64) {
         self.0.dropped_edits.fetch_add(n, Ordering::Relaxed);
     }
 
     /// The plugin asks to be processed again, as CLAP's `request_process`: raises
-    /// the wake the host bound ([`Control::bind_wake`]), and nothing before one is.
+    /// the wake the host bound ([`Driven::bind_wake`]), and nothing before one is.
     pub fn request_process(&self) {
         if let Some(wake) = self.0.process_wake.get() {
             wake.raise();
@@ -609,6 +669,12 @@ impl FakePlugin {
     /// ([`Control::refused_off_thread_calls`]).
     pub fn refuse_off_thread_calls(&self, n: u64) {
         self.0.refused_off_thread.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// The plugin reports `n` more callbacks that panicked
+    /// ([`Control::panicked_callbacks`]).
+    pub fn panic_callbacks(&self, n: u64) {
+        self.0.panicked_callbacks.fetch_add(n, Ordering::Relaxed);
     }
 
     /// The output channel count the plugin reports from now on.
@@ -622,7 +688,98 @@ impl FakePlugin {
     /// parameter is [`ReadOnly`](crate::ParamWriteError::ReadOnly). It declares
     /// nothing until this is called.
     pub fn declare(&self, parameters: &[(ParamId, bool)]) {
-        *self.0.declared.lock() = parameters.to_vec();
+        self.declare_infos(
+            parameters
+                .iter()
+                .map(|&(id, read_only)| {
+                    let flags = if read_only {
+                        ParamFlags::READ_ONLY
+                    } else {
+                        ParamFlags::empty()
+                    };
+                    ParameterInfo::new(id, "p").with_flags(ParamFlags::READ_ONLY, flags)
+                })
+                .collect(),
+        );
+    }
+
+    /// Declares the fake's parameters as `infos` say (name, range, unit,
+    /// flags), under the write policy of [`declare`](Self::declare). The fake
+    /// converts a value between normalized and plain linearly over a declared
+    /// range, and gives a parameter with none the identity.
+    pub fn declare_infos(&self, infos: Vec<ParameterInfo>) {
+        *self.0.declared.lock() = infos;
+    }
+
+    /// Makes the plugin hold `value` for `id`: the plugin changed it itself, or
+    /// it was loaded with it. A parameter the plugin was never given a value of
+    /// reads none.
+    pub fn set_value(&self, id: ParamId, value: Normalized) {
+        self.0.set_value(id, value);
+    }
+
+    /// The value the plugin holds for `id` now: what it was given or took of
+    /// the host's writes ([`set_value`](Self::set_value)). `None` for a
+    /// parameter it holds no value of.
+    #[must_use]
+    pub fn value(&self, id: ParamId) -> Option<Normalized> {
+        self.0.values.get(id)
+    }
+
+    /// Makes the plugin report `edit` as one made in its editor: the host takes
+    /// it at its next main-thread tick. The fake reports no edit otherwise.
+    pub fn report_edit(&self, edit: ParamEdit) {
+        self.0.reported.lock().push(edit);
+    }
+
+    /// Makes the plugin save `state` from now on: what a save answers, and what
+    /// a restore left it holding.
+    pub fn with_state(&self, state: Vec<u8>) {
+        *self.0.state.lock() = state;
+    }
+
+    /// Makes every save fail with `error`: the plugin declines to give its state.
+    pub fn refuse_saves(&self, error: crate::StateError) {
+        *self.0.save_refusal.lock() = Some(error);
+    }
+
+    /// Makes the plugin answer no plain value, and no normalized value of a plain
+    /// one, for `id`: it has no map between the two, as a format whose plugin
+    /// does not define one answers.
+    pub fn without_plain_map(&self, id: ParamId) {
+        self.0.unmapped.lock().push(id);
+    }
+
+    /// Makes the fake take the host's gestures over a parameter, as an Audio
+    /// Unit does: the plugin is of that class, and each step the host posts is
+    /// applied on the main thread and kept for [`gestures`](Self::gestures). A
+    /// load opened after this call is the one that takes them.
+    pub fn with_host_gestures(&self) {
+        self.0.host_gestures.store(true, Ordering::Relaxed);
+    }
+
+    /// The host's gestures the plugin applied, in order.
+    #[must_use]
+    pub fn gestures(&self) -> Vec<ParamEdit> {
+        self.0.gestures.lock().clone()
+    }
+
+    /// The threads the loads a host opened ([`InProcess::load_in_process`])
+    /// were dropped on, in order: where the last owner of a plugin let go.
+    #[must_use]
+    pub fn dropped_on(&self) -> Vec<std::thread::ThreadId> {
+        self.0.dropped_on.lock().clone()
+    }
+
+    /// Makes the fake list `presets`, in this order: none by default.
+    pub fn with_presets(&self, presets: Vec<crate::PluginPreset>) {
+        *self.0.presets.lock() = presets;
+    }
+
+    /// Makes a preset load answer `answer`: [`Unsupported`](crate::PresetError::Unsupported)
+    /// by default.
+    pub fn answer_preset_load(&self, answer: Result<(), crate::PresetError>) {
+        *self.0.preset_answer.lock() = answer;
     }
 
     /// Gives the fake an editor: `open_editor` answers 640 by 480 and the
@@ -643,16 +800,8 @@ impl FakePlugin {
         self.0.track_infos.lock().clone()
     }
 
-    /// Every set of the app's controller entries the plugin was handed, in
-    /// order.
-    #[must_use]
-    pub fn app_midi_maps(&self) -> Vec<Vec<crate::MidiAssignment>> {
-        self.0.app_midi_maps.lock().clone()
-    }
-
-    /// Makes `set_track_info` answer `answer`; the default is
-    /// [`Delivered::Yes`](crate::Delivered::Yes).
-    pub fn answer_track_info(&self, answer: crate::Delivered) {
+    /// Makes `set_track_info` answer `answer`; the default is `Ok`.
+    pub fn answer_track_info(&self, answer: Result<(), tutti_rt::PushError>) {
         *self.0.track_answer.lock() = answer;
     }
 
@@ -679,13 +828,27 @@ impl FakePlugin {
 
 /// The fake, loaded.
 ///
-/// `Clone`, so a test can lend it as a `MainThreadControl`: a clone shares the
-/// fake's state and call log, and copies its parameter values.
+/// `Clone`: a clone shares the fake's state, parameter values and call log.
 #[derive(Debug, Clone)]
 pub struct FakeLoaded {
     shared: Arc<Shared>,
     descriptor: PluginDescriptor,
-    values: Vec<(ParamId, Normalized)>,
+    origin: PluginRef,
+    work: MainWorkHandle,
+    /// Whether dropping this load is recorded ([`FakePlugin::dropped_on`]): the
+    /// loads a host opened, not the one a test holds.
+    traced: bool,
+}
+
+impl Drop for FakeLoaded {
+    fn drop(&mut self) {
+        if self.traced {
+            self.shared
+                .dropped_on
+                .lock()
+                .push(std::thread::current().id());
+        }
+    }
 }
 
 /// The realtime half of an active fake.
@@ -702,10 +865,8 @@ pub struct FakeProcessor {
 #[derive(Debug)]
 pub struct FakeController {
     shell: Arc<ActivationShell>,
-    shared: Arc<Shared>,
-    descriptor: PluginDescriptor,
+    plugin: FakeLoaded,
     sink: EditWriter,
-    values: Vec<(ParamId, Normalized)>,
 }
 
 /// What the two halves of one activation share, so a pair from two activations
@@ -713,304 +874,382 @@ pub struct FakeController {
 #[derive(Debug)]
 struct ActivationShell;
 
-fn set_value(values: &mut Vec<(ParamId, Normalized)>, id: ParamId, value: Normalized) {
-    match values.iter_mut().find(|(known, _)| *known == id) {
-        Some(slot) => slot.1 = value,
-        None => values.push((id, value)),
+/// The values a fake holds of its parameters: a fixed table the Processor
+/// writes without a lock, one slot per parameter, `FAKE_PARAMETERS` at most.
+#[derive(Debug)]
+struct ValueTable(Box<[(AtomicU64, AtomicU64)]>);
+
+/// How many parameters a fake holds a value of.
+const FAKE_PARAMETERS: usize = 64;
+
+impl ValueTable {
+    fn new() -> Self {
+        Self(
+            (0..FAKE_PARAMETERS)
+                .map(|_| (AtomicU64::new(0), AtomicU64::new(0)))
+                .collect(),
+        )
+    }
+
+    /// A slot's owner is `id + 1`, so a free slot reads `0`.
+    fn owner(id: ParamId) -> u64 {
+        u64::from(id.get()) + 1
+    }
+
+    fn set(&self, id: ParamId, value: Normalized) {
+        let owner = Self::owner(id);
+        for (slot_owner, slot_value) in &self.0 {
+            let held = slot_owner
+                .compare_exchange(0, owner, Ordering::AcqRel, Ordering::Acquire)
+                .unwrap_or_else(|held| held);
+            if held == 0 || held == owner {
+                slot_value.store(value.get().to_bits(), Ordering::Release);
+                return;
+            }
+        }
+        panic!("a fake holds the value of at most {FAKE_PARAMETERS} parameters");
+    }
+
+    fn get(&self, id: ParamId) -> Option<Normalized> {
+        let owner = Self::owner(id);
+        self.0
+            .iter()
+            .find(|(slot_owner, _)| slot_owner.load(Ordering::Acquire) == owner)
+            .map(|(_, value)| Normalized::clamped(f64::from_bits(value.load(Ordering::Acquire))))
     }
 }
 
-macro_rules! fake_control {
-    ($ty:ty, $set:expr, $flush:expr, $pending:expr) => {
-        impl Control for $ty {
-            /// A count that never moves: The fake refuses no write at the drain.
-            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-                tutti_rt::tally()
-            }
+impl Driven for FakeLoaded {
+    fn host_edits(&self) -> Option<&Arc<crate::HostEdits>> {
+        self.shared
+            .host_gestures
+            .load(Ordering::Relaxed)
+            .then_some(&self.shared.host_edits)
+    }
 
-            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-                let pending: fn(&mut Self) -> Vec<(ParamId, Normalized)> = $pending;
-                pending(self)
-            }
+    fn apply_host_edit(&mut self, _main: MainThreadMarker, edit: ParamEdit) {
+        self.shared.gestures.lock().push(edit);
+    }
 
-            fn info(&self) -> &PluginDescriptor {
-                &self.descriptor
-            }
+    fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
+        self.shared.wiring()
+    }
 
-            fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
-                self.shared.wiring()
-            }
+    fn rebuild_midi_mapping(&mut self, _main: MainThreadMarker) {
+        self.shared.log.push(Call::RebuildMidiMapping);
+    }
 
-            fn set_track_info(
-                &mut self,
-                _main: MainThreadMarker,
-                info: &crate::TrackInfo,
-            ) -> crate::Delivered {
-                self.shared.track_infos.lock().push(info.clone());
-                *self.shared.track_answer.lock()
-            }
+    fn run_main_thread(&mut self, _main: MainThreadMarker) {
+        self.shared.log.push(Call::RunMainThread);
+    }
 
-            fn set_app_midi_map(
-                &mut self,
-                _main: MainThreadMarker,
-                app: &[crate::MidiAssignment],
-            ) -> crate::MidiMapApplied {
-                self.shared.app_midi_maps.lock().push(app.to_vec());
-                self.shared.midi_map.lock().applied
-            }
+    fn run_timer(&mut self, _main: MainThreadMarker, id: TimerId) {
+        self.shared.log.push(Call::RunTimer(id));
+    }
 
-            fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
-                self.shared
-                    .declared()
-                    .into_iter()
-                    .map(|(id, read_only)| {
-                        let flags = if read_only {
-                            ParamFlags::READ_ONLY
-                        } else {
-                            ParamFlags::empty()
-                        };
-                        ParameterInfo::new(id, "p").with_flags(ParamFlags::READ_ONLY, flags)
-                    })
-                    .collect()
-            }
+    fn service_fd(&mut self, _main: MainThreadMarker, id: FdId) {
+        self.shared.log.push(Call::ServiceFd(id));
+    }
 
-            fn parameter(&self, _main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
-                self.values.iter().find(|(k, _)| *k == id).map(|&(_, v)| v)
-            }
+    /// What a test raised on [`FakePlugin::request_flags`], taken once.
+    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
+        out.extend(crate::taken(&self.shared.requests));
+    }
 
-            fn parameter_plain(
-                &self,
-                _main: MainThreadMarker,
-                _id: ParamId,
-                value: Normalized,
-            ) -> Option<f64> {
-                Some(value.get())
-            }
-
-            fn parameter_normalized(
-                &self,
-                _main: MainThreadMarker,
-                _id: ParamId,
-                plain: f64,
-            ) -> Option<Normalized> {
-                Normalized::new(plain)
-            }
-
-            fn inform_controller(
-                &mut self,
-                _main: MainThreadMarker,
-                id: ParamId,
-                value: Normalized,
-            ) {
-                self.shared.log.push(Call::InformController(id, value));
-            }
-
-            /// Follows the write policy: only a parameter the fake declares
-            /// ([`FakePlugin::declare`]) is written.
-            fn set_parameter(
-                &mut self,
-                main: MainThreadMarker,
-                id: ParamId,
-                value: Normalized,
-            ) -> Result<(), $crate::ParamWriteError> {
-                self.parameter_writable(main, id)?;
-                self.shared.log.push(Call::SetParameter(id));
-                set_value(&mut self.values, id, value);
-                let set: fn(&mut Self, ParamId, Normalized) = $set;
-                set(self, id, value);
-                Ok(())
-            }
-
-            fn save_state(
-                &mut self,
-                _main: MainThreadMarker,
-                _: $crate::StateUse,
-            ) -> PluginResult<Vec<u8>> {
-                self.shared.log.push(Call::SaveState);
-                Ok(self.shared.state.lock().clone())
-            }
-
-            fn load_state(
-                &mut self,
-                _main: MainThreadMarker,
-                bytes: &[u8],
-                _: $crate::StateUse,
-            ) -> PluginResult<()> {
-                self.shared.log.push(Call::LoadState(bytes.len()));
-                *self.shared.state.lock() = bytes.to_vec();
-                Ok(())
-            }
-
-            fn flush_edits(&mut self, main: MainThreadMarker) {
-                let flush: fn(&mut Self, MainThreadMarker) = $flush;
-                flush(self, main);
-            }
-
-            fn rebuild_midi_mapping(&mut self, _main: MainThreadMarker) {
-                self.shared.log.push(Call::RebuildMidiMapping);
-            }
-
-            fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
-                self.shared.log.push(Call::RescanParameters(scope));
-            }
-
-            fn run_main_thread(&mut self, _main: MainThreadMarker) {
-                self.shared.log.push(Call::RunMainThread);
-            }
-
-            fn run_timer(&mut self, _main: MainThreadMarker, id: TimerId) {
-                self.shared.log.push(Call::RunTimer(id));
-            }
-
-            fn service_fd(&mut self, _main: MainThreadMarker, id: FdId) {
-                self.shared.log.push(Call::ServiceFd(id));
-            }
-
-            /// What a test raised on [`FakePlugin::request_flags`], taken once.
-            fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
-                out.extend(crate::taken(&self.shared.requests));
-            }
-
-            /// As [`FakePlugin::take_render_mode`] set it; at activation by
-            /// default, as VST3 takes it.
-            fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-                match self.shared.render_mode_support.load(Ordering::Relaxed) {
-                    1 => RenderModeSupport::Live,
-                    2 => RenderModeSupport::Unsupported,
-                    _ => RenderModeSupport::OnActivation,
-                }
-            }
-
-            /// Takes the mode where the fake is [`RenderModeSupport::Live`],
-            /// recording it for [`FakePlugin::told_render_mode`].
-            fn set_render_mode(
-                &mut self,
-                main: MainThreadMarker,
-                mode: RenderMode,
-            ) -> $crate::ModeTold {
-                if self.render_mode_support(main) != RenderModeSupport::Live {
-                    return $crate::ModeTold::Unsupported;
-                }
-                let code = if mode.is_offline() { 2 } else { 1 };
-                self.shared.told_mode.store(code, Ordering::Relaxed);
-                $crate::ModeTold::Took
-            }
-
-            /// The fake reports no edits outside a block.
-            fn take_reported_edits(&mut self, _main: MainThreadMarker, _out: &mut Vec<ParamEdit>) {}
-
-            /// As [`FakePlugin::drop_reported_edits`] counted them: none until a
-            /// test says so (the fake reports edits in `ProcessOutput`, like
-            /// CLAP and VST3).
-            fn dropped_reported_edits(&self) -> u64 {
-                self.shared.dropped_edits.load(Ordering::Relaxed)
-            }
-
-            /// As [`FakePlugin::refuse_off_thread_calls`] counted them.
-            fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-                tutti_units::Calls::new(self.shared.refused_off_thread.load(Ordering::Relaxed))
-            }
-
-            /// The first binding stands, as in a format host.
-            fn bind_wake(&self, wake: crate::ProcessWake) {
-                let _ = self.shared.process_wake.set(wake);
-            }
+    /// As [`FakePlugin::take_render_mode`] set it; at activation by
+    /// default, as VST3 takes it.
+    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+        match self.shared.render_mode_support.load(Ordering::Relaxed) {
+            1 => RenderModeSupport::Live,
+            2 => RenderModeSupport::Unsupported,
+            _ => RenderModeSupport::OnActivation,
         }
+    }
 
-        /// The fake has an editor only when the test gave it one.
-        impl EditorWindow for $ty {
-            fn has_editor(&self, _main: MainThreadMarker) -> bool {
-                self.shared.editor.load(Ordering::Relaxed)
-            }
-
-            fn open_editor(
-                &mut self,
-                _main: MainThreadMarker,
-                _parent: WindowHandle,
-                _scale: ContentScale,
-            ) -> PluginResult<crate::EditorOpened<Size>> {
-                if !self.shared.editor.load(Ordering::Relaxed) {
-                    return Err(PluginError::Editor(EditorError::PluginError(
-                        "the fake plugin has no editor".into(),
-                    )));
-                }
-                self.shared.log.push(Call::OpenEditor);
-                let opened = crate::EditorOpened::new(PhysicalSize::new(640, 480).into());
-                Ok(match self.shared.mirror_failure.lock().clone() {
-                    Some(error) => opened.mirror_failed(error),
-                    None => opened,
-                })
-            }
-
-            fn set_editor_scale(
-                &mut self,
-                _main: MainThreadMarker,
-                scale: ContentScale,
-            ) -> PluginResult<()> {
-                if !self.shared.takes_scale.load(Ordering::Relaxed) {
-                    return Err(PluginError::Editor(EditorError::ScaleUnsupported));
-                }
-                self.shared
-                    .log
-                    .push(Call::SetEditorScale(scale.get().to_bits()));
-                Ok(())
-            }
-
-            fn close_editor(&mut self, _main: MainThreadMarker) {
-                self.shared.log.push(Call::CloseEditor);
-            }
-
-            fn editor_idle(&mut self, _main: MainThreadMarker) {
-                self.shared.log.push(Call::EditorIdle);
-            }
-
-            /// The default capabilities: this surface reports no resize support.
-            fn editor_capabilities(
-                &mut self,
-                _main: MainThreadMarker,
-            ) -> crate::EditorCapabilities {
-                crate::EditorCapabilities::default()
-            }
-
-            /// Not supported here.
-            fn set_editor_size(
-                &mut self,
-                _main: MainThreadMarker,
-                _requested: dpi::Size,
-            ) -> crate::PluginResult<dpi::Size> {
-                Err(crate::PluginError::Editor(crate::EditorError::PluginError(
-                    "set_editor_size not supported".into(),
-                )))
-            }
-
-            /// What the test asked the plugin to request, once.
-            fn poll_editor_resize_request(&mut self, _main: MainThreadMarker) -> Option<dpi::Size> {
-                match self.shared.resize_request.swap(0, Ordering::Relaxed) {
-                    0 => None,
-                    packed => {
-                        Some(dpi::PhysicalSize::new((packed >> 32) as u32, packed as u32).into())
-                    }
-                }
-            }
+    /// Takes the mode where the fake is [`RenderModeSupport::Live`],
+    /// recording it for [`FakePlugin::told_render_mode`].
+    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> crate::ModeTold {
+        if self.render_mode_support(main) != RenderModeSupport::Live {
+            return crate::ModeTold::Answered(crate::ModeAnswer::Unsupported);
         }
-    };
+        let code = if mode.is_offline() { 2 } else { 1 };
+        self.shared.told_mode.store(code, Ordering::Relaxed);
+        crate::ModeTold::Answered(crate::ModeAnswer::Took)
+    }
+
+    /// The first binding stands, as in a format host.
+    fn bind_wake(&self, wake: crate::ProcessWake) {
+        let _ = self.shared.process_wake.set(wake);
+    }
+
+    fn latency(&self, _main: MainThreadMarker) -> Samples {
+        self.shared.log.push(Call::Latency);
+        assert!(
+            !self.shared.panic_in_latency.load(Ordering::Relaxed),
+            "the fake was told to panic in latency"
+        );
+        Samples::new(self.shared.latency.load(Ordering::Relaxed))
+    }
+
+    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
+        self.shared.log.push(Call::Tail);
+        self.shared.tail()
+    }
 }
 
-fake_control!(FakeLoaded, |_, _, _| {}, |_, _| {}, |_| Vec::new());
-fake_control!(
-    FakeController,
-    |this, id, value| {
-        // The edit reaches the Processor at the head of its next block. The
-        // write policy refused an undeclared id before this call.
-        let _ = this.sink.write(id, value);
-    },
-    |_, _| {},
-    |this| this.sink.pending()
-);
+impl EditPasses for FakeLoaded {
+    fn flush_edits(&mut self, main: MainThreadMarker) {
+        let _ = main;
+    }
+
+    fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
+        self.shared.log.push(Call::RescanParameters(scope));
+    }
+
+    /// What a test made the plugin report ([`FakePlugin::report_edit`]).
+    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        out.append(&mut self.shared.reported.lock());
+    }
+
+    /// As [`FakePlugin::drop_reported_edits`] counted them: none until a
+    /// test says so (the fake reports edits in `ProcessOutput`, like
+    /// CLAP and VST3).
+    fn dropped_reported_edits(&self) -> u64 {
+        self.shared.dropped_edits.load(Ordering::Relaxed)
+    }
+}
+
+impl Writes for FakeLoaded {
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
+    }
+
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
+    }
+
+    fn inform_controller(&mut self, _main: MainThreadMarker, id: ParamId, value: Normalized) {
+        self.shared.log.push(Call::InformController(id, value));
+    }
+
+    /// Follows the write policy: only a parameter the fake declares
+    /// ([`FakePlugin::declare`]) is written.
+    fn set_parameter(
+        &mut self,
+        main: MainThreadMarker,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), crate::ParamWriteError> {
+        self.parameter_writable(main, id)?;
+        self.shared.log.push(Call::SetParameter(id));
+        self.shared.set_value(id, value);
+        Ok(())
+    }
+
+    fn load_preset(
+        &mut self,
+        _main: MainThreadMarker,
+        _id: &crate::PresetId,
+    ) -> Result<(), crate::PresetError> {
+        self.shared.preset_answer.lock().clone()
+    }
+
+    fn load_state(
+        &mut self,
+        _main: MainThreadMarker,
+        bytes: &[u8],
+        _: crate::StateUse,
+    ) -> PluginResult<()> {
+        self.shared.log.push(Call::LoadState(bytes.len()));
+        *self.shared.state.lock() = bytes.to_vec();
+        Ok(())
+    }
+}
+
+impl Control for FakeLoaded {
+    /// A count that never moves: The fake refuses no write at the drain.
+    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+        tutti_rt::tally()
+    }
+
+    fn info(&self) -> &PluginDescriptor {
+        &self.descriptor
+    }
+
+    fn set_track_info(
+        &mut self,
+        _main: MainThreadMarker,
+        info: &crate::TrackInfo,
+    ) -> Result<(), tutti_rt::PushError> {
+        self.shared.track_infos.lock().push(info.clone());
+        *self.shared.track_answer.lock()
+    }
+
+    fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
+        self.shared.declared()
+    }
+
+    fn parameter(&self, _main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
+        self.shared.values.get(id)
+    }
+
+    fn parameter_plain(
+        &self,
+        _main: MainThreadMarker,
+        id: ParamId,
+        value: Normalized,
+    ) -> Option<f64> {
+        if self.shared.unmapped.lock().contains(&id) {
+            return None;
+        }
+        Some(match self.shared.bounds(id) {
+            Some((min, max)) => min + (max - min) * value.get(),
+            None => value.get(),
+        })
+    }
+
+    fn parameter_normalized(
+        &self,
+        _main: MainThreadMarker,
+        id: ParamId,
+        plain: f64,
+    ) -> Option<Normalized> {
+        if self.shared.unmapped.lock().contains(&id) {
+            return None;
+        }
+        match self.shared.bounds(id) {
+            Some((min, max)) => Normalized::new((plain - min) / (max - min)),
+            None => Normalized::new(plain),
+        }
+    }
+
+    /// `"0.25 units"` for a quarter: the figure to two places.
+    fn parameter_text(
+        &self,
+        _main: MainThreadMarker,
+        _id: ParamId,
+        value: Normalized,
+    ) -> Option<String> {
+        Some(format!("{:.2} units", value.get()))
+    }
+
+    /// The figure of a text [`parameter_text`](Self::parameter_text) wrote.
+    fn parameter_value_from_text(
+        &self,
+        _main: MainThreadMarker,
+        _id: ParamId,
+        text: &str,
+    ) -> Option<Normalized> {
+        text.strip_suffix(" units")
+            .and_then(|figure| figure.parse().ok())
+            .and_then(Normalized::new)
+    }
+
+    fn presets(&mut self, _main: MainThreadMarker) -> Vec<crate::PluginPreset> {
+        self.shared.presets.lock().clone()
+    }
+
+    fn save_state(&mut self, _main: MainThreadMarker, _: crate::StateUse) -> PluginResult<Vec<u8>> {
+        self.shared.log.push(Call::SaveState);
+        if let Some(error) = self.shared.save_refusal.lock().clone() {
+            return Err(PluginError::StateFailed(error));
+        }
+        Ok(self.shared.state.lock().clone())
+    }
+
+    /// As [`FakePlugin::refuse_off_thread_calls`] counted them.
+    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+        tutti_units::Calls::new(self.shared.refused_off_thread.load(Ordering::Relaxed))
+    }
+
+    /// As [`FakePlugin::panic_callbacks`] counted them.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        tutti_units::Calls::new(self.shared.panicked_callbacks.load(Ordering::Relaxed))
+    }
+
+    /// The fake carries no log line.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
+    }
+}
+
+/// The fake has an editor only when the test gave it one.
+impl EditorWindow for FakeLoaded {
+    fn has_editor(&self, _main: MainThreadMarker) -> bool {
+        self.shared.editor.load(Ordering::Relaxed)
+    }
+
+    fn open_editor(
+        &mut self,
+        _main: MainThreadMarker,
+        _parent: WindowHandle,
+        _scale: ContentScale,
+    ) -> PluginResult<crate::EditorOpened<Size>> {
+        if !self.shared.editor.load(Ordering::Relaxed) {
+            return Err(PluginError::Editor(EditorError::PluginError(
+                "the fake plugin has no editor".into(),
+            )));
+        }
+        self.shared.log.push(Call::OpenEditor);
+        let opened = crate::EditorOpened::new(PhysicalSize::new(640, 480).into());
+        Ok(match self.shared.mirror_failure.lock().clone() {
+            Some(error) => opened.mirror_failed(error),
+            None => opened,
+        })
+    }
+
+    fn set_editor_scale(
+        &mut self,
+        _main: MainThreadMarker,
+        scale: ContentScale,
+    ) -> PluginResult<()> {
+        if !self.shared.takes_scale.load(Ordering::Relaxed) {
+            return Err(PluginError::Editor(EditorError::ScaleUnsupported));
+        }
+        self.shared
+            .log
+            .push(Call::SetEditorScale(scale.get().to_bits()));
+        Ok(())
+    }
+
+    fn close_editor(&mut self, _main: MainThreadMarker) {
+        self.shared.log.push(Call::CloseEditor);
+    }
+
+    fn editor_idle(&mut self, _main: MainThreadMarker) {
+        self.shared.log.push(Call::EditorIdle);
+    }
+
+    /// The default capabilities: this surface reports no resize support.
+    fn editor_capabilities(&mut self, _main: MainThreadMarker) -> crate::EditorCapabilities {
+        crate::EditorCapabilities::default()
+    }
+
+    /// Not supported here.
+    fn set_editor_size(
+        &mut self,
+        _main: MainThreadMarker,
+        _requested: dpi::Size,
+    ) -> crate::PluginResult<dpi::Size> {
+        Err(crate::PluginError::Editor(crate::EditorError::PluginError(
+            "set_editor_size not supported".into(),
+        )))
+    }
+
+    /// What the test asked the plugin to request, once.
+    fn poll_editor_resize_request(&mut self, _main: MainThreadMarker) -> Option<dpi::Size> {
+        match self.shared.resize_request.swap(0, Ordering::Relaxed) {
+            0 => None,
+            packed => Some(dpi::PhysicalSize::new((packed >> 32) as u32, packed as u32).into()),
+        }
+    }
+}
 
 impl Loaded for FakeLoaded {
     type Processor = FakeProcessor;
     type Controller = FakeController;
+    type Later = std::convert::Infallible;
 
     const RESTARTS: RestartRules = RestartRules::CLAP;
 
@@ -1022,7 +1261,7 @@ impl Loaded for FakeLoaded {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(FakeProcessor, FakeController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         let shared = self.shared.clone();
         shared.activated.store(
             match prepare.format() {
@@ -1056,22 +1295,21 @@ impl Loaded for FakeLoaded {
             });
         }
         let shell = Arc::new(ActivationShell);
-        let (sink, drain) = edit_slots(shared.declared().into_iter().map(|(id, _)| id));
-        Ok((
-            FakeProcessor {
+        let (sink, drain) = edit_slots(shared.declared().iter().map(ParameterInfo::id));
+        Ok(Activation {
+            processor: FakeProcessor {
                 shell: shell.clone(),
                 shared: shared.clone(),
                 drain,
                 sounding: 0,
             },
-            FakeController {
+            controller: FakeController {
                 shell,
-                shared,
-                descriptor: self.descriptor,
+                plugin: self,
                 sink,
-                values: self.values,
             },
-        ))
+            mode: Ok(ModeAnswer::Took),
+        })
     }
 
     fn deactivate(
@@ -1086,7 +1324,7 @@ impl Loaded for FakeLoaded {
                 reason: PluginError::Other("the halves are of two activations".into()),
             });
         }
-        let shared = controller.shared.clone();
+        let shared = controller.plugin.shared.clone();
         assert!(
             !shared.panic_in_deactivate.load(Ordering::Relaxed),
             "the fake was told to panic in deactivate"
@@ -1103,11 +1341,7 @@ impl Loaded for FakeLoaded {
             });
         }
         shared.log.push(Call::Deactivate);
-        Ok(FakeLoaded {
-            shared,
-            descriptor: controller.descriptor,
-            values: controller.values,
-        })
+        Ok(controller.plugin)
     }
 
     fn rebuild(self, _main: MainThreadMarker) -> Result<Rebuilt<Self>, Refused<Self>> {
@@ -1126,22 +1360,91 @@ impl Loaded for FakeLoaded {
     }
 }
 
+impl Wraps for FakeController {
+    type Plugin = FakeLoaded;
+
+    fn plugin(&self) -> &FakeLoaded {
+        &self.plugin
+    }
+
+    fn plugin_mut(&mut self) -> &mut FakeLoaded {
+        &mut self.plugin
+    }
+
+    fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
+        Writes::inform_controller(&mut self.plugin, main, id, value);
+    }
+
+    /// The edits written through the controller that no block has applied.
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        self.sink.pending()
+    }
+
+    /// The edit reaches the Processor at the head of its next block. The write
+    /// policy refused an undeclared id before this call.
+    fn queue_write(&mut self, _main: MainThreadMarker, id: ParamId, value: Normalized) {
+        let _ = self.sink.write(id, value);
+    }
+}
+
 impl Controller for FakeController {
     type Loaded = FakeLoaded;
     type Processor = FakeProcessor;
 
-    fn latency(&self, _main: MainThreadMarker) -> Samples {
-        self.shared.log.push(Call::Latency);
-        assert!(
-            !self.shared.panic_in_latency.load(Ordering::Relaxed),
-            "the fake was told to panic in latency"
-        );
-        Samples::new(self.shared.latency.load(Ordering::Relaxed))
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
+    }
+}
+
+/// The fakes [`InProcess::load_in_process`] can open, by the path
+/// [`FakePlugin::new`] named each (its [`origin`](InProcess::origin)): an open
+/// is a new [`FakeLoaded`] over the same [`FakePlugin`], so a load through
+/// `load_client` and a reload of it answer the test's knobs.
+static OPENABLE: Mutex<Vec<(PluginRef, std::sync::Weak<Shared>)>> = Mutex::new(Vec::new());
+
+/// Names `shared` as a file [`InProcess::load_in_process`] opens.
+fn open_as(shared: &Arc<Shared>) -> PluginRef {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = PluginRef::file(format!("fake-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut openable = OPENABLE.lock();
+    openable.retain(|(_, shared)| shared.strong_count() > 0);
+    openable.push((name.clone(), Arc::downgrade(shared)));
+    name
+}
+
+impl InProcess for FakeLoaded {
+    /// Opens the fake [`FakePlugin::new`] named `plugin`, loaded afresh: no
+    /// parameter value written yet, the call log and the knobs shared.
+    fn load_in_process(
+        _main: MainThreadMarker,
+        work: &MainWorkHandle,
+        plugin: &PluginRef,
+    ) -> PluginResult<Self> {
+        let shared = OPENABLE
+            .lock()
+            .iter()
+            .find(|(name, _)| name == plugin)
+            .and_then(|(_, shared)| shared.upgrade());
+        shared
+            .map(|shared| Self {
+                descriptor: shared.descriptor(),
+                shared,
+                origin: plugin.clone(),
+                work: work.clone(),
+                traced: true,
+            })
+            .ok_or_else(|| PluginError::Load {
+                stage: crate::LoadStage::Opening,
+                reason: format!("{} names no fake plugin", plugin.path().display()),
+            })
     }
 
-    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
-        self.shared.log.push(Call::Tail);
-        self.shared.tail()
+    fn origin(&self) -> &PluginRef {
+        &self.origin
+    }
+
+    fn main_work(&self) -> &MainWorkHandle {
+        &self.work
     }
 }
 
@@ -1158,9 +1461,13 @@ impl Processor for FakeProcessor {
             FloatWidth::F64 => &self.shared.blocks_64,
         }
         .fetch_add(1, Ordering::Relaxed);
-        self.drain
-            .drain(|id, value| log.push(Call::Edit(id, value)));
-        self.drain.publish_applied();
+        let shared = &self.shared;
+        self.drain.drain(|id, value| {
+            log.push(Call::Edit(id, value));
+            shared.set_value(id, value);
+        });
+        let drained = self.drain.swept();
+        self.drain.publish_applied(drained);
         if self.shared.process_fails.load(Ordering::Relaxed) {
             return Err(PluginError::Block("the fake fails its blocks"));
         }
@@ -1171,6 +1478,7 @@ impl Processor for FakeProcessor {
             for queue in &changes.queues {
                 if let Some(point) = queue.points.last() {
                     log.push(Call::BlockParam(queue.param_id, point.value));
+                    self.shared.set_value(queue.param_id, point.value);
                 }
             }
         }
@@ -1213,13 +1521,20 @@ impl Processor for FakeProcessor {
         Ok(())
     }
 
-    fn flush_parameters(&mut self, changes: &crate::ParameterChanges) -> PluginResult<()> {
+    fn flush_parameters(
+        &mut self,
+        changes: &crate::ParameterChanges,
+    ) -> PluginResult<crate::Flushed> {
         let log = &self.shared.log;
-        self.drain
-            .drain(|id, value| log.push(Call::Edit(id, value)));
-        self.drain.publish_applied();
+        let shared = &self.shared;
+        self.drain.drain(|id, value| {
+            log.push(Call::Edit(id, value));
+            shared.set_value(id, value);
+        });
+        let drained = self.drain.swept();
+        self.drain.publish_applied(drained);
         log.push(Call::FlushParameters(changes.queues.len()));
-        Ok(())
+        Ok(crate::Flushed::Applied)
     }
 
     fn stop(&mut self) {

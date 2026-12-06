@@ -1,11 +1,13 @@
-//! The config the cells form of `declare_params!` writes: generic over the
-//! graph float, plain `options` with a default, and the derives an author
-//! passes through.
+//! The config `#[derive(Params)]` writes: generic over the graph float, plain
+//! `options` with a default, and the derives an author puts beside it.
 
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float};
-use tutti_graph::{Cx, Io, Node, ParamNode, Prepare, Shape, Status, declare_params};
+use tutti_graph::{
+    Cx, HasParam, Io, Node, ParamNode, Params, Prepare, Shape, Status, declare_params,
+};
+use tutti_rt::Param;
 use tutti_units::{Hz, Mix, UnitParam};
 
 /// A node holding a table of the graph float, so its config and its cells
@@ -16,12 +18,14 @@ pub struct Table<F: Float> {
     cells: TableCells<F>,
 }
 
-declare_params!([F: Float] Table<F>, TableConfig<F: Float>, TableCells<F: Float> {
-    required { table: Arc<[F]> }
-    params {
-        Cutoff => cutoff: Hz = Hz::new(1_000.0),
-    }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Table<F>, cells = TableCells)]
+pub struct TableConfig<F: Float> {
+    #[required]
+    table: Arc<[F]>,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl<F: Float> From<TableConfig<F>> for Table<F> {
     fn from(config: TableConfig<F>) -> Self {
@@ -67,15 +71,16 @@ pub struct Seeded {
     cells: SeededCells,
 }
 
-declare_params!([] Seeded, SeededConfig, SeededCells {
-    params {
-        Wet => wet: Mix = Mix::DRY,
-    }
-    options {
-        seed: u64 = 0,
-        voices: u8 = 32,
-    }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Seeded, cells = SeededCells)]
+pub struct SeededConfig {
+    #[param(Wet, default = Mix::DRY)]
+    wet: Mix,
+    #[option(default = 0)]
+    seed: u64,
+    #[option(default = 32)]
+    voices: u8,
+}
 
 impl From<SeededConfig> for Seeded {
     fn from(config: SeededConfig) -> Self {
@@ -126,13 +131,16 @@ pub struct Plain {
     cells: PlainCells,
 }
 
-declare_params!([] Plain, #[derive(Copy, PartialEq)] PlainConfig, PlainCells {
-    params {
-        Cutoff => cutoff: Hz = Hz::new(1_000.0),
-        Wet => wet: Option<Mix> = None,
-    }
-    options { seed: u64 = 0 }
-});
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = Plain, cells = PlainCells)]
+pub struct PlainConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Wet)]
+    wet: Option<Mix>,
+    #[option(default = 0)]
+    seed: u64,
+}
 
 /// A derive written on the config reaches the struct: `Copy` copies it and
 /// `PartialEq` tells two configs apart by every entry.
@@ -145,4 +153,45 @@ fn a_derive_passed_to_the_config_makes_it_copy_and_comparable() {
     assert!(PlainConfig::new() == PlainConfig::new());
     assert!(PlainConfig::new().seed(1) != PlainConfig::new());
     assert!(PlainConfig::new().wet(Some(Mix::WET)) != PlainConfig::new());
+}
+
+/// The unit a config states for the param kind `P`, which only compiles when the config
+/// has that param.
+fn unit_of<C: HasParam<P>, const P: u16>() -> std::any::TypeId
+where
+    C::Unit: 'static,
+{
+    std::any::TypeId::of::<C::Unit>()
+}
+
+/// A cells-form config states its node's params in the node's units, with no float to name:
+/// `TableConfig` is generic over one, and `Cutoff` is `Hz` for every `F`.
+#[test]
+fn a_cells_config_states_its_params_unit_at_every_float() {
+    const CUTOFF: u16 = UnitParam::Cutoff as u16;
+    let hz = std::any::TypeId::of::<Hz>();
+    assert_eq!(unit_of::<TableConfig<f32>, CUTOFF>(), hz);
+    assert_eq!(unit_of::<TableConfig<f64>, CUTOFF>(), hz);
+    assert_eq!(unit_of::<Table<f32>, CUTOFF>(), hz);
+}
+
+/// A node with rows and a hand-written config.
+struct Tuned {
+    cutoff: Param<Hz>,
+}
+
+#[derive(Clone)]
+struct TunedConfig;
+
+declare_params!([] Tuned, n {
+    Cutoff => Hz = &n.cutoff,
+} config [] TunedConfig);
+
+/// A hand-written config named after the rows states the same param as the node.
+#[test]
+fn a_hand_written_config_states_the_params_its_nodes_rows_declare() {
+    const CUTOFF: u16 = UnitParam::Cutoff as u16;
+    let hz = std::any::TypeId::of::<Hz>();
+    assert_eq!(unit_of::<TunedConfig, CUTOFF>(), hz);
+    assert_eq!(unit_of::<Tuned, CUTOFF>(), hz);
 }

@@ -60,6 +60,7 @@
 extern crate alloc;
 
 mod ambisonic;
+mod any_wave;
 mod bed;
 mod bounds;
 mod channel_set;
@@ -74,6 +75,7 @@ mod interleaved;
 mod max_block;
 mod mono;
 mod planes;
+mod reads_as;
 mod sample;
 mod stereo;
 mod topology;
@@ -83,6 +85,7 @@ pub use ambisonic::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrderOutOfRange,
     AmbisonicOrdering,
 };
+pub use any_wave::{AnyWave, WrongFormat};
 pub use bed::Bed;
 pub use channel_set::ChannelSet;
 pub use channels::{
@@ -92,17 +95,20 @@ pub use convert::{
     convert, convert_counting_clips, convert_mono, convert_planes, deinterleave, interleave,
 };
 pub use edge::{Pull, Sink, SinkFailed, Source, Stop};
-pub use error::BufferError;
+pub use error::{BlockSide, BufferError};
 pub use fold::{Fold, FoldEnd, FoldError, FoldLevel, FoldLevels, FoldSpec};
 pub use i24::{I24, I24OutOfRange};
-pub use input_output::{BlockMut, BlockSide, InputOutput};
+pub use input_output::{BlockMut, InputOutput};
 pub use interleaved::{Frames, FramesMut, Interleaved, InterleavedMut};
 pub use max_block::{InvalidMaxBlock, MaxBlock};
 pub use mono::{Mono, MonoMut};
 pub use planes::{PlaneIter, PlaneIterMut, Planes, PlanesMut};
+pub use reads_as::ReadsAs;
 pub use sample::{ByWidth, Float, FloatWidth, NotAFloat, OverFloat, Sample, SampleFormat};
 pub use stereo::StereoPlanes;
 pub use topology::{ChannelTopology, Placement, Speaker, Speakers, TopologyError};
+// `Float` requires `bytemuck::Pod`, so a user's float type names it.
+pub use bytemuck::Pod;
 pub use wave::Wave;
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ mod config;
 mod control;
 mod controller;
 mod editor_instance;
+mod held;
 mod hosting;
 mod lifecycle;
 mod load;
@@ -90,8 +91,13 @@ pub struct ClapLoaded {
     pub(crate) work: tutti_plugin_types::MainWorkHandle,
     /// The events this instance's [`flush_params`](ClapLoaded::flush_params)
     /// calls output past their room, summed: what
-    /// [`dropped_reported_edits`](tutti_plugin_types::Control::dropped_reported_edits) reads.
+    /// [`dropped_reported_edits`](tutti_plugin_types::EditPasses::dropped_reported_edits) reads.
     pub(crate) flush_lost: u64,
+    /// The reading end of the plugin's `clap.log` lines from the audio claim's
+    /// threads. It belongs to the instance: a Processor holds it while the
+    /// plugin is active, and it is back here once the plugin is deactivated.
+    /// `None` only while an activation holds it.
+    pub(crate) lines: Option<tutti_rt::RingReader<tutti_graph::RtRecord>>,
 }
 
 impl std::fmt::Debug for ClapLoaded {

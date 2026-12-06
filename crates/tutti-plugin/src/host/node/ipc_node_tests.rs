@@ -10,21 +10,50 @@
 //! of the input and not of scheduling.
 
 use tutti_fixtures::machine_lock;
+use tutti_graph::contract::Direct;
 use tutti_graph::{
-    Env, Event, Harmony, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges,
-    TransportPosition,
+    Env, Event, Harmony, Node, Offset, ParamEvent, ParamRamp, PlayClock, RenderMode,
+    TransportChanges, TransportPosition,
 };
-use tutti_plugin_ipc::{AudioRequest, ControlRequest, ProcessAudioData};
+use tutti_plugin_host::PluginNode;
+use tutti_plugin_ipc::{AudioRequest, ControlRequest, Ipc, ProcessAudioData};
 use tutti_ump::MidiChannel;
 use tutti_units::ParamId;
 use tutti_units::{Beat, Bpm, Frame, Samples};
 
-use super::mock_server::{
-    BEATS_PER_FRAME_120, CHUNK, PARAMS, Record, ReplyGate, SR, STEP_BEAT, STEP_FRAME, Said, at,
-    beat_at, fork_node, new_node, rig, rig_gated, rig_unlisted, served, tempo,
+use crate::testing::{
+    BEATS_PER_FRAME_120, CHUNK, PARAMS, Record, ReplyGate, Rig, SR, STEP_BEAT, STEP_FRAME, Said,
+    Threads, at, beat_at, fork_node, rig, rig_gated,
 };
 
 use tutti_ump::{Message, NoteNumber, NoteVelocity, U7, Voice2};
+
+/// The node of a served fork prepared offline, driven by hand, with what the
+/// server was sent and the threads that serve it.
+fn new_node(
+    rig: Rig,
+    tempo: tutti_timeline::TempoReader,
+) -> (Direct<PluginNode<Ipc>>, Record, Threads) {
+    let fork = fork_node(rig, tempo, RenderMode::Offline);
+    (
+        Direct::with_prepare(fork.node, &fork.prepare),
+        fork.record,
+        fork.threads,
+    )
+}
+
+/// A map at 120 BPM that steps to 90 at `beat`.
+pub(super) fn tempo(beat: f64) -> tutti_timeline::TempoReader {
+    use tutti_tempo::{TempoMap, TempoPoint, Transition};
+    let point = |beat: f64, bpm: f64| TempoPoint {
+        beat: Beat::new(beat),
+        tempo: Bpm::of(bpm),
+        transition: Transition::Step,
+    };
+    tutti_timeline::TempoReader::fixed(std::sync::Arc::new(
+        TempoMap::new(vec![point(0.0, 120.0), point(beat, 90.0)]).expect("a map"),
+    ))
+}
 
 /// What the server was sent, in order.
 enum Sent {
@@ -455,18 +484,23 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
     )
     .expect("the reference plugin loads in a real server")
     .ipc;
-    let state = first
-        .bridge()
-        .audio()
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("the state saves");
-    let first_pid = first.guard().pid();
+    let state = tutti_fixtures::block_on(
+        first
+            .bridge()
+            .audio()
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect("answered")
+    .expect("the state saves");
+    let first_pid = first.controller().server_pid();
     let reopened = std::thread::spawn(move || {
         assert!(
             tutti_plugin_types::MainThreadMarker::new().is_none(),
             "no main thread here"
         );
-        first.reopen_restoring(Some(&state)).map(|r| (first, r))
+        first
+            .reopen_restoring(Some(&state.bytes))
+            .map(|r| (first, r))
     })
     .join()
     .expect("the worker returns")
@@ -474,8 +508,8 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
     let (first, second) = reopened;
     assert_eq!(second.restored, Some(Ok(())), "the state was taken");
     assert_ne!(
-        second.ipc.guard().pid(),
-        first.guard().pid(),
+        second.ipc.controller().server_pid(),
+        first.controller().server_pid(),
         "a server of its own"
     );
     assert_ne!(first_pid, None);
@@ -657,20 +691,6 @@ fn a_tempo_ramp_across_a_block_boundary_reaches_the_server_as_its_slope() {
     );
 }
 
-/// **A server that does not list the plugin's parameters fails the load**,
-/// with the error that says so, rather than loading with an empty list. (A
-/// plugin with no parameters lists none: that is an answer, not this.)
-#[test]
-fn a_server_that_does_not_list_its_parameters_fails_the_load() {
-    let _machine = machine_lock();
-    let (ipc, _record, _threads) = served(rig_unlisted());
-    let err = super::PluginClient::over(ipc).expect_err("the load has no parameter list");
-    assert!(
-        matches!(err, tutti_plugin_types::IpcError::ParametersUnlisted),
-        "got {err:?}"
-    );
-}
-
 /// **A served fork's wait is its node's prepare and nothing else.** A fork
 /// prepared realtime does not wait. The plugin told offline through the handle
 /// (its own render mode) does not make the wait arm, in a realtime graph or
@@ -680,24 +700,25 @@ fn a_server_that_does_not_list_its_parameters_fails_the_load() {
 /// realtime prepare disarms it again.
 #[test]
 fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
-    use tutti_graph::{Prepare, RenderMode};
+    use tutti_graph::Prepare;
     let _machine = machine_lock();
-    let mut fork = fork_node(rig(), tempo(STEP_BEAT), RenderMode::Realtime);
+    let fork = fork_node(rig(), tempo(STEP_BEAT), RenderMode::Realtime);
+    let mut unit = Direct::with_prepare(fork.node, &fork.prepare);
     let prepare = |mode| {
         Prepare::new(SR, tutti_buffers::MaxBlock::of(Samples::new(CHUNK))).with_render_mode(mode)
     };
     assert!(!fork.wait.armed(), "a realtime prepare does not arm it");
 
-    assert!(fork.any_thread.set_render_mode(RenderMode::Offline));
+    assert!(fork.calls.set_render_mode(RenderMode::Offline));
     assert!(
         !fork.wait.armed(),
         "telling the plugin offline is not the wait"
     );
-    fork.unit.node.prepare(&prepare(RenderMode::Realtime));
+    unit.node.prepare(&prepare(RenderMode::Realtime));
     assert!(!fork.wait.armed(), "nor does a realtime re-prepare arm it");
 
-    fork.unit.node.prepare(&prepare(RenderMode::Offline));
+    unit.node.prepare(&prepare(RenderMode::Offline));
     assert!(fork.wait.armed(), "an offline prepare arms it");
-    fork.unit.node.prepare(&prepare(RenderMode::Realtime));
+    unit.node.prepare(&prepare(RenderMode::Realtime));
     assert!(!fork.wait.armed(), "and a realtime one disarms it");
 }

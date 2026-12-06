@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use tutti_au_ffi::{RenderNotify, Renderer};
 use tutti_plugin_types::{
-    Loaded, MainThreadMarker, PluginError, Prepare, Refused, RestartRules, Stuck, Widths,
-    sysex_assembler,
+    Activation, Loaded, MainThreadMarker, ModeAnswer, PluginError, Prepare, Refused, RestartRules,
+    Stuck, Widths, sysex_assembler,
 };
 use tutti_rt::Publisher;
 
@@ -30,6 +30,7 @@ pub(super) const WIDTHS: Widths = Widths::F32;
 impl Loaded for AuLoaded {
     type Processor = AuProcessor;
     type Controller = AuController;
+    type Later = std::convert::Infallible;
 
     /// AU re-reads: latency and tail are plain property reads with no documented
     /// requirement that the unit be uninitialized, and the property listener
@@ -46,7 +47,9 @@ impl Loaded for AuLoaded {
     ///
     /// The stream is configured at `prepare`'s rate and block ceiling first
     /// (rolled back if the unit refuses), the render mode is written (the
-    /// property is only honoured at `AudioUnitInitialize`), and the input render
+    /// property is only honoured at `AudioUnitInitialize`; the activation
+    /// answers whether the unit took it, refused it, or has no such property),
+    /// and the input render
     /// callback is installed ONCE, off the renderer's heap-pinned scratch, never
     /// per block on the render thread. The callback is gated on `has_input`, the
     /// AU's own answer to "is there an input bus": setting a render callback on
@@ -61,7 +64,7 @@ impl Loaded for AuLoaded {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(AuProcessor, AuController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.initialize(prepare).map_err(|(plugin, error)| Refused {
             plugin,
             reason: plugin_error(error),
@@ -120,7 +123,7 @@ impl AuLoaded {
     pub fn initialize(
         mut self,
         prepare: Prepare,
-    ) -> Result<(AuProcessor, AuController), (Option<Self>, AuError)> {
+    ) -> Result<Activation<Self>, (Option<Self>, AuError)> {
         // The unit's frame count is a `u32`, the bound `MaxBlock` holds, and a
         // `MaxBlock` is never zero.
         let block_size = prepare.max_block().get_u32();
@@ -131,9 +134,17 @@ impl AuLoaded {
         // Written only when it changes, and before `initialize`: a unit that
         // sizes an oversampling or look-ahead buffer from the flag does so there.
         let offline = prepare.mode().is_offline();
-        if offline != self.wrote_offline() {
-            self.write_render_mode(offline);
-        }
+        // A unit that never took the property has no render mode (it renders
+        // the same either way); one that did and refuses this write runs in the
+        // mode it had.
+        let had_mode = self.render_mode_accepted();
+        let mode = if offline == self.wrote_offline() || self.write_render_mode(offline) {
+            ModeAnswer::Took
+        } else if had_mode {
+            ModeAnswer::Refused
+        } else {
+            ModeAnswer::Unsupported
+        };
 
         // The unit's own protocol, read before `AudioUnitInitialize` (the
         // header: it should not change after). It is what `send_midi` delivers
@@ -151,7 +162,7 @@ impl AuLoaded {
         // callback is installed on the main thread, before `AudioUnitInitialize`
         // as the host's own tests do, and held for the activation. A failed
         // initialize drops it, which withdraws it.
-        let (midi_out, midi_out_refusal) = match MidiOut::install(self.unit()) {
+        let (midi_out, midi_out_refusal) = match MidiOut::install(self.unit(), self.panics()) {
             Ok(installed) => (installed, None),
             Err(refused) => (None, Some(refused.to_string())),
         };
@@ -163,7 +174,12 @@ impl AuLoaded {
         let unit = self.unit().clone();
         // The renderer owns the heap-pinned scratch the input callback reads,
         // and withdraws that callback before freeing it.
-        let renderer = Renderer::new(&unit, self.config().channels, self.config().block_size);
+        let renderer = Renderer::new(
+            &unit,
+            self.config().channels,
+            self.config().block_size,
+            self.panics(),
+        );
         // The pre-render notify that schedules a block's automation at its
         // frames. A unit that refuses it still renders; its points are then
         // written at the block head.
@@ -171,7 +187,7 @@ impl AuLoaded {
         let notify = {
             let stage = Arc::clone(&stage);
             let render_unit = unit.render_unit();
-            RenderNotify::new(&unit, move |notification| {
+            RenderNotify::new(&unit, self.panics(), move |notification| {
                 schedule_pending(&stage, &render_unit, &notification);
             })
             .ok()
@@ -224,6 +240,10 @@ impl AuLoaded {
             block_size: self.config().block_size,
             stage,
         });
-        Ok((processor, AuController::new(self, ranges)))
+        Ok(Activation {
+            processor,
+            controller: AuController::new(self, ranges),
+            mode: Ok(mode),
+        })
     }
 }

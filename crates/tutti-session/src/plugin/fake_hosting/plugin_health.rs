@@ -4,143 +4,86 @@
 //! record, a live plugin is never written off, and a graph with no hosted
 //! plugin is never marked edited by the phase.
 //!
-//! The plugin is a fake backend (`PluginHandle::from_backend`) hosted at a
-//! node over `host`, so no `plugin-server` is needed; what the
-//! plugin reports (`SessionEvent::Plugin`'s `ParamChanged` and the rest) is driven through the same fake's listeners. The real
-//! plugin's death is `plugin.rs`'s
-//! `a_plugin_dead_for_the_window_is_removed_and_reported_once`.
+//! A plugin whose death the engine latches is served over the mock
+//! `plugin-server` (`tutti_plugin::testing`), whose watch a test declares the
+//! cause on; one that runs in this process is a
+//! [`FakePlugin`](tutti_plugin_types::fake::FakePlugin) hosted at a node over
+//! `host`, so no `plugin-server` is needed. What the plugin reports
+//! (`SessionEvent::Plugin`'s `ParamChanged` and the rest) is driven through the
+//! fake's own reports and the handle's listeners. The real plugin's death is
+//! `plugin.rs`'s `a_plugin_dead_for_the_window_is_removed_and_reported_once`.
 
-use super::host;
+use super::{Served, host, host_served, load_fake_node};
 use std::sync::Arc;
 use std::time::Duration;
 use tutti_buffers::ChannelLayout;
 use tutti_platform::Instant;
 use tutti_units::Calls;
 
-use crate::{DetachedSession, Phase, PhaseCx, PluginHealth, Session, SessionEvent};
+use crate::{Phase, PhaseCx, PluginHealth, Session, SessionEvent};
 use crate::{PluginChange, PluginEvent};
-use tutti_graph::ForkByClone;
-use tutti_graph::NodeKey;
+use tutti_graph::contract::Direct;
+use tutti_graph::{ForkByClone, Node, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::Liveness;
-use tutti_plugin_host::PluginHandle;
-use tutti_plugin_types::{IpcError, ParameterInfo, PluginFailure};
+use tutti_plugin_types::fake::FakePlugin;
+use tutti_plugin_types::{IpcError, PluginFailure};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::SampleRate;
 
-/// A backend whose liveness is whatever the test says it is.
-struct FakeBackend {
-    cause: Option<PluginFailure>,
-}
-
-impl tutti_plugin_types::AnyThread for FakeBackend {
-    fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_value(
-        &self,
-        _id: ParamId,
-    ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-
-    fn set_parameter_value(
-        &self,
-        _id: ParamId,
-        _value: Normalized,
-    ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-        Ok(())
-    }
-    fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-        None
-    }
-    fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-        None
-    }
-    fn parameter_normalized(
-        &self,
-        _id: ParamId,
-        _plain: f64,
-    ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-        None
-    }
-    fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-        None
-    }
-    fn save_state(
-        &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
-    }
-    fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-        false
-    }
-    fn set_automation_mode(
-        &self,
-        _mode: tutti_plugin_types::AutomationMode,
-    ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-        Err(tutti_plugin_types::AutomationModeError::PluginDead)
-    }
-}
-
-impl tutti_plugin_types::Health for FakeBackend {
-    fn is_crashed(&self) -> bool {
-        self.cause.is_some()
-    }
-    fn crash_cause(&self) -> Option<PluginFailure> {
-        self.cause.clone()
-    }
-    fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-        None
-    }
-    fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-        tutti_plugin_types::PipelineCounts::default()
-    }
-    fn refused_edits(&self) -> u64 {
-        0
-    }
-
-    fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
-}
-
-fn handle_with(cause: Option<PluginFailure>) -> PluginHandle {
-    PluginHandle::from_backend(
-        Arc::new(FakeBackend { cause }),
-        None,
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    )
-}
-
-/// A detached session with a fake plugin (reporting `cause`) hosted at a dc
-/// node.
-fn session_with(cause: Option<PluginFailure>) -> (DetachedSession, NodeKey) {
-    let mut s = Session::builder()
+fn session() -> Session {
+    Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    host(
+        .outputs(ChannelLayout::STEREO)
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds")
+}
+
+/// An offline session with a plugin served by the mock server, whose engine
+/// has latched `cause` when it is given, hosted at a dc node.
+fn session_with(cause: Option<PluginFailure>) -> (Session, NodeKey, Served) {
+    let rig = tutti_plugin::testing::rig();
+    if let Some(cause) = cause {
+        assert!(rig.watch.declare(cause), "the first cause is latched");
+    }
+    let served = Served::over(rig);
+    let mut s = session();
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    host_served(
         &mut s,
         node,
-        handle_with(cause),
+        served.handle.clone(),
         tutti_plugin_types::PluginRef::file("fake.clap"),
     );
     // The insert is an edit: send it, so the flag starts clear.
     s.commit();
-    (s, node.erase())
+    (s, node.erase(), served)
+}
+
+/// An offline session with a fake plugin running in this process, hosted at a
+/// dc node, and the node that renders it.
+fn session_in_process() -> (Session, NodeKey, FakePlugin, Direct<dyn Node>) {
+    let (fake, loaded) = FakePlugin::new();
+    let mut s = session();
+    let (handle, unit) = load_fake_node(&s, &loaded);
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    host(
+        &mut s,
+        node,
+        handle,
+        tutti_plugin_types::PluginRef::file("fake.clap"),
+    );
+    s.commit();
+    (s, node.erase(), fake, unit)
 }
 
 /// `Phase::Plugins` at `t0 + ms`: the deaths it reported.
-fn deaths_at(s: &mut DetachedSession, t0: Instant, ms: u64) -> Vec<(NodeKey, PluginFailure)> {
+fn deaths_at(s: &mut Session, t0: Instant, ms: u64) -> Vec<(NodeKey, PluginFailure)> {
     let mut out = Vec::new();
-    s.run_phase(
+    s.run_phase_raw(
         Phase::Plugins,
         PhaseCx::at(t0 + Duration::from_millis(ms)),
         &mut out,
@@ -148,7 +91,7 @@ fn deaths_at(s: &mut DetachedSession, t0: Instant, ms: u64) -> Vec<(NodeKey, Plu
     out.into_iter()
         .filter_map(|e| match e {
             SessionEvent::Plugin(PluginEvent {
-                node,
+                key: node,
                 change: PluginChange::Died { cause },
                 ..
             }) => Some((node, cause)),
@@ -159,7 +102,7 @@ fn deaths_at(s: &mut DetachedSession, t0: Instant, ms: u64) -> Vec<(NodeKey, Plu
 
 /// One observation every half window, as frames at 60 Hz span it: `frames`
 /// of them. The deaths each reported.
-fn observe(s: &mut DetachedSession, frames: usize) -> Vec<(NodeKey, PluginFailure)> {
+fn observe(s: &mut Session, frames: usize) -> Vec<(NodeKey, PluginFailure)> {
     let _ = tutti_fixtures::main_thread();
     let t0 = Instant::now();
     let half = Liveness::DEFAULT_WINDOW.as_millis() as u64 / 2;
@@ -180,20 +123,20 @@ fn a_non_plugin_node_never_marks_the_graph_edited() {
     let _ = tutti_fixtures::main_thread();
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    s.graph().add(ForkByClone(Const::mono(0.0)));
+        .outputs(ChannelLayout::STEREO)
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds");
+    s.graph.add(ForkByClone(Const::mono(0.0)));
     s.commit();
-    assert!(
-        !s.graph_ref().has_uncommitted_edits(),
-        "precondition: committed"
-    );
+    assert!(!s.graph.has_uncommitted_edits(), "precondition: committed");
     let t0 = Instant::now();
     for ms in [0, 10, 20] {
         deaths_at(&mut s, t0, ms);
     }
     assert!(
-        !s.graph_ref().has_uncommitted_edits(),
+        !s.graph.has_uncommitted_edits(),
         "a dc node is not a plugin and has no latency to compensate"
     );
 }
@@ -210,7 +153,7 @@ fn a_dead_plugin_reports_the_engines_cause_not_a_placeholder() {
             "No such file or directory",
         ))),
     };
-    let (mut s, node) = session_with(Some(latched));
+    let (mut s, node, _served) = session_with(Some(latched));
     let died = observe(&mut s, Liveness::DEATHS as usize);
     assert_eq!(died.len(), 1, "{died:?}");
     assert_eq!(died[0].0, node);
@@ -232,16 +175,13 @@ fn a_dead_plugin_reports_the_engines_cause_not_a_placeholder() {
 /// the `Panicked` cause its lifecycle latched.** The handle half (a panic
 /// out of a call makes the in-process handle read `Dead { Panicked }`) is
 /// `tutti-plugin-host`'s `a_panicked_in_process_plugin_reads_dead_with_a_panicked_cause`;
-/// this is the session's half, with a backend that reads dead the way that
-/// handle does: the phase reports the death once, carrying the cause as it is.
+/// this is the session's half, with a fake plugin that panics in a call: the
+/// phase reports the death once, carrying the cause as it is.
 #[test]
 fn a_panicked_in_process_plugin_is_reported_died_with_its_panicked_cause() {
-    let latched = PluginFailure::Panicked {
-        source: Arc::new(tutti_plugin_types::PluginError::Other(
-            "a call into the plugin panicked".into(),
-        )),
-    };
-    let (mut s, node) = session_with(Some(latched));
+    let (mut s, node, fake, mut unit) = session_in_process();
+    let handle = s.graph.plugins[&node].handle.clone();
+    super::lose(&handle, &fake, &mut unit);
     let died = observe(&mut s, Liveness::DEATHS as usize);
     assert_eq!(died.len(), 1, "{died:?}");
     assert_eq!(died[0].0, node);
@@ -263,7 +203,7 @@ fn a_panicked_in_process_plugin_is_reported_died_with_its_panicked_cause() {
 #[test]
 fn a_crash_is_not_declared_until_the_debounce_elapses() {
     for frames in 1..Liveness::DEATHS as usize {
-        let (mut s, node) = session_with(Some(PluginFailure::StreamClosed));
+        let (mut s, node, _served) = session_with(Some(PluginFailure::StreamClosed));
         let died = observe(&mut s, frames);
         assert!(died.is_empty(), "at {frames} observation(s): {died:?}");
         assert!(
@@ -274,7 +214,7 @@ fn a_crash_is_not_declared_until_the_debounce_elapses() {
             "at {frames} observation(s) the plugin is failing, not dead"
         );
         assert!(
-            s.graph_ref().contains(node),
+            s.graph.contains(node),
             "a failing plugin must stay wired: unwiring it early silences a live plugin"
         );
     }
@@ -283,13 +223,10 @@ fn a_crash_is_not_declared_until_the_debounce_elapses() {
 /// **Declaring a plugin dead removes its node and its record.**
 #[test]
 fn declaring_death_removes_the_node_and_the_record() {
-    let (mut s, node) = session_with(Some(PluginFailure::StreamClosed));
+    let (mut s, node, _served) = session_with(Some(PluginFailure::StreamClosed));
     let died = observe(&mut s, Liveness::DEATHS as usize);
     assert_eq!(died.len(), 1, "{died:?}");
-    assert!(
-        !s.graph_ref().contains(node),
-        "a dead plugin's node is removed"
-    );
+    assert!(!s.graph.contains(node), "a dead plugin's node is removed");
     assert_eq!(s.plugins().count(), 0, "and the session no longer hosts it");
 }
 
@@ -298,45 +235,35 @@ fn declaring_death_removes_the_node_and_the_record() {
 /// phase declaring death unconditionally fail.
 #[test]
 fn a_live_plugin_is_never_declared_dead() {
-    let (mut s, node) = session_with(None);
+    let (mut s, node, _fake, _unit) = session_in_process();
     let died = observe(&mut s, Liveness::DEATHS as usize + 5);
     assert!(died.is_empty(), "{died:?}");
     assert!(matches!(
         s.plugin_view(node).expect("hosted").health(),
         PluginHealth::Running
     ));
-    assert!(s.graph_ref().contains(node), "a healthy plugin stays wired");
+    assert!(s.graph.contains(node), "a healthy plugin stays wired");
 }
 
-/// A detached session with a fake plugin hosted at a dc node, and the
-/// listeners its backend reports through (firing one is the plugin
-/// reporting).
+/// An offline session with a fake plugin hosted at a dc node, the fake, and the
+/// listeners the handle reports through (firing one is the plugin reporting).
 fn session_reporting() -> (
-    DetachedSession,
+    Session,
     NodeKey,
-    tutti_plugin_host::ParameterChangeSink,
+    FakePlugin,
     tutti_plugin_host::RefreshSink,
     tutti_plugin_host::InvalidateSink,
 ) {
-    let (params, refresh, invalidate) = (
-        tutti_plugin_host::ParameterChangeSink::new(),
+    let (refresh, invalidate) = (
         tutti_plugin_host::RefreshSink::new(),
         tutti_plugin_host::InvalidateSink::new(),
     );
-    let handle = PluginHandle::from_backend(
-        Arc::new(FakeBackend { cause: None }),
-        None,
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        params.clone(),
-    )
-    .refresh_sink(refresh.clone())
-    .invalidate_sink(invalidate.clone());
-    let mut s = Session::builder()
-        .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let (fake, loaded) = FakePlugin::new();
+    let mut s = session();
+    let handle = super::load_fake(&s, &loaded)
+        .refresh_sink(refresh.clone())
+        .invalidate_sink(invalidate.clone());
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -344,13 +271,15 @@ fn session_reporting() -> (
         tutti_plugin_types::PluginRef::file("fake.clap"),
     );
     s.commit();
-    (s, node.erase(), params, refresh, invalidate)
+    (s, node.erase(), fake, refresh, invalidate)
 }
 
 /// The plugin events one `Phase::Plugins` reported.
-fn plugin_events(s: &mut DetachedSession) -> Vec<PluginEvent> {
+fn plugin_events(s: &mut Session) -> Vec<PluginEvent<NodeKey>> {
     let mut out = Vec::new();
-    s.run_phase(Phase::Plugins, PhaseCx::at(Instant::now()), &mut out);
+    let mut cx = PhaseCx::at(Instant::now());
+    cx.main = Some(tutti_fixtures::main_thread());
+    s.run_phase_raw(Phase::Plugins, cx, &mut out);
     out.into_iter()
         .filter_map(|e| match e {
             SessionEvent::Plugin(event) => Some(event),
@@ -367,17 +296,25 @@ fn plugin_events(s: &mut DetachedSession) -> Vec<PluginEvent> {
 fn a_plugins_own_edit_arrives_as_param_changed() {
     use tutti_plugin_types::ParamEdit;
     let _ = tutti_fixtures::main_thread();
-    let (mut s, node, params, _, _) = session_reporting();
+    let (mut s, node, fake, _, _) = session_reporting();
     let id = ParamId::new(7);
     let value = Normalized::clamped(0.25);
-    params.fire(ParamEdit::Begin(id));
-    params.fire(ParamEdit::change(id, value));
-    params.fire(ParamEdit::change(id, value).unrecorded());
-    params.fire(ParamEdit::End(id));
+    for edit in [
+        ParamEdit::Begin(id),
+        ParamEdit::change(id, value),
+        ParamEdit::change(id, value).unrecorded(),
+        ParamEdit::End(id),
+    ] {
+        fake.report_edit(edit);
+    }
+    // The main thread's idle takes what the plugin reported.
+    s.graph.plugins[&node]
+        .handle
+        .editor_idle(tutti_fixtures::main_thread());
     let events = plugin_events(&mut s);
     let changes: Vec<_> = events
         .iter()
-        .inspect(|e| assert_eq!(e.node, node))
+        .inspect(|e| assert_eq!(e.key, node))
         .map(|e| e.change.clone())
         .collect();
     assert!(
@@ -476,7 +413,7 @@ fn a_render_mode_not_applied_arrives_in_the_stream() {
         matches!(
             events.as_slice(),
             [PluginEvent {
-                node: at,
+                key: at,
                 change: PluginChange::RenderModeNotApplied {
                     mode: RenderMode::Offline
                 }
@@ -497,13 +434,15 @@ fn a_graph_that_refuses_the_silent_stand_in_is_reported_and_the_node_is_not_sile
     use crate::ReplaceRefused;
     use crate::plugin::Silence;
 
-    let (mut s, _hosted) = session_with(None);
-    let gone = s.graph().add(ForkByClone(Const::mono(0.0))).erase();
+    let (mut s, _hosted, _fake, _unit) = session_in_process();
+    let gone = s.graph.add(ForkByClone(Const::mono(0.0))).erase();
     s.remove(gone).expect("a plain node is removed");
+    let (_gone_fake, loaded) = FakePlugin::new();
+    let handle = super::load_fake(&s, &loaded);
     host(
         &mut s,
         gone,
-        handle_with(None),
+        handle,
         tutti_plugin_types::PluginRef::file("fake.clap"),
     );
 
@@ -514,7 +453,7 @@ fn a_graph_that_refuses_the_silent_stand_in_is_reported_and_the_node_is_not_sile
         matches!(
             out.as_slice(),
             [SessionEvent::Plugin(PluginEvent {
-                node,
+                key: node,
                 change: PluginChange::NodeNotSilenced { why: ReplaceRefused::NoSuchNode(missing) },
                 ..
             })] if *node == gone && *missing == gone
@@ -533,9 +472,9 @@ fn a_graph_that_refuses_the_silent_stand_in_is_reported_and_the_node_is_not_sile
 /// it took is not.
 #[test]
 fn a_failed_periodic_snapshot_is_counted() {
-    let (mut s, node) = session_with(None);
+    let (mut s, node, _fake, _unit) = session_in_process();
     let token = Arc::clone(&s.graph.plugins[&node].snapshot_token);
-    let diagnostics = |s: &DetachedSession| {
+    let diagnostics = |s: &Session| {
         s.plugin_view(node)
             .expect("hosted")
             .diagnostics()
@@ -557,31 +496,7 @@ fn a_failed_periodic_snapshot_is_counted() {
         node,
         &token,
         Instant::now(),
-        Err(tutti_plugin_types::StateError::Lost),
+        Err(tutti_plugin_types::StateError::PluginCrashed),
     ));
     assert_eq!(diagnostics(&s), Calls::new(1));
-}
-
-/// **A round trip that panicked is counted for the app**
-/// ([`Diagnostics::panicked_round_trips`](crate::Diagnostics::panicked_round_trips)),
-/// and the round trip that did not panic is not.
-#[test]
-fn a_panicked_round_trip_is_counted() {
-    let (s, node) = session_with(None);
-    let panics = s.graph.plugins[&node].panicked_round_trips.writer();
-    let count = |s: &DetachedSession| {
-        s.plugin_view(node)
-            .expect("hosted")
-            .diagnostics()
-            .panicked_round_trips()
-    };
-    assert_eq!(
-        super::super::contained("fine", node, &panics, || 7),
-        Some(7)
-    );
-    assert_eq!(count(&s), Calls::ZERO);
-    let lost: Option<()> =
-        super::super::contained("state snapshot", node, &panics, || panic!("a plugin panic"));
-    assert!(lost.is_none());
-    assert_eq!(count(&s), Calls::new(1));
 }

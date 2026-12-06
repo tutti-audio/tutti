@@ -357,7 +357,7 @@ mod tests {
         );
         let set = node.param_set();
         let mut node = prepared(node);
-        assert!(set.set(Splits::addr(0), 2_000.0));
+        assert_eq!(set.set(Splits::addr(0), 2_000.0), Ok(()));
         let x = sine(2_000.0, RATE, SETTLE + WINDOW);
         let out = render(&mut node, &[x]);
         let low = amplitude_at(&out[0][SETTLE..], Hz::new(2_000.0), SampleRate::of(RATE));
@@ -483,7 +483,7 @@ mod tests {
         let set = node.param_set();
         let rate = 22_050.0;
         let mut node = tutti_graph::contract::prepared(node, SampleRate::of(rate), 1024);
-        set.set(Splits::addr(0), 300.0);
+        assert_eq!(set.set(Splits::addr(0), 300.0), Ok(()));
         // 9 555 frames are 130 whole periods of 300 Hz at 22.05 kHz.
         let len = 9_555 + 12_000;
         let out = render(&mut node, &[sine(300.0, rate, len)]);
@@ -517,7 +517,7 @@ mod tests {
             )
             .unwrap(),
         );
-        node.param_set().set(Splits::addr(0), 2_000.0);
+        assert_eq!(node.param_set().set(Splits::addr(0), 2_000.0), Ok(()));
         let mut node = prepared(node);
         let out = render(&mut node, &[sine(200.0, RATE, 480)]);
         let low = amplitude_at(&out[0], Hz::new(200.0), SampleRate::of(RATE));

@@ -29,7 +29,7 @@ use tutti_curve::Law;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Editor, EventOutputPort, GraphBuilder, IntoNode, NodeMix, NodeParts, ParamIn, ParamNode,
-    ParamRange, Prepare, Renderer, declick_frames,
+    Prepare, Renderer, declick_frames,
 };
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, Polarity, Waveform,
@@ -347,7 +347,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = svf(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Cutoff, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Cutoff, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -361,7 +361,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = svf(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Q, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Q, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -375,7 +375,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = ladder(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Cutoff, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Cutoff, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -389,7 +389,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = ladder(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Q, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Q, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -403,7 +403,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = ladder(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Drive, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Drive, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -417,7 +417,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = delay(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Feedback, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Feedback, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -431,7 +431,10 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = delay(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::DelayTime, f64::from(v)));
+                    assert_eq!(
+                        n.param_set().set(UnitParam::DelayTime, f64::from(v)),
+                        Ok(())
+                    );
                 }
                 parts_of(n)
             },
@@ -451,7 +454,7 @@ fn cases() -> Vec<Case> {
                     .drive(Drive::new(1.0)),
                 );
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Drive, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Drive, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -465,7 +468,10 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = comp(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Threshold, f64::from(v)));
+                    assert_eq!(
+                        n.param_set().set(UnitParam::Threshold, f64::from(v)),
+                        Ok(())
+                    );
                 }
                 parts_of(n)
             },
@@ -479,7 +485,10 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = gate(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Threshold, f64::from(v)));
+                    assert_eq!(
+                        n.param_set().set(UnitParam::Threshold, f64::from(v)),
+                        Ok(())
+                    );
                 }
                 parts_of(n)
             },
@@ -494,7 +503,7 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = lim(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Ceiling, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Ceiling, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -508,7 +517,10 @@ fn cases() -> Vec<Case> {
             make: |w, v| {
                 let n = lim(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Threshold, f64::from(v)));
+                    assert_eq!(
+                        n.param_set().set(UnitParam::Threshold, f64::from(v)),
+                        Ok(())
+                    );
                 }
                 parts_of(n)
             },
@@ -563,7 +575,10 @@ fn cases() -> Vec<Case> {
                         .expect("a test width fits a bus"),
                 ));
                 if let Some(v) = v {
-                    assert!(ParamNode::<f32>::param_set(&n).set(UnitParam::Balance, f64::from(v)));
+                    assert_eq!(
+                        ParamNode::<f32>::param_set(&n).set(UnitParam::Balance, f64::from(v)),
+                        Ok(())
+                    );
                 }
                 parts_of(n)
             },
@@ -644,7 +659,7 @@ fn block_rate_cases() -> Vec<Case> {
                     .q(Q::new(0.707)),
                 );
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::GainDb, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::GainDb, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -658,7 +673,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = comp(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Ratio, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Ratio, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -672,7 +687,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = comp(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Attack, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Attack, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -686,7 +701,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = comp(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Release, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Release, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -700,7 +715,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = comp(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::GainDb, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::GainDb, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -714,7 +729,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = gate(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Attack, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Attack, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -728,7 +743,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = gate(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Release, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Release, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -756,7 +771,7 @@ fn block_rate_cases() -> Vec<Case> {
                     }),
                 );
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Release, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Release, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -770,7 +785,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = chorus(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Rate, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Rate, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -784,7 +799,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = chorus(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Depth, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Depth, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -798,7 +813,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = chorus(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Feedback, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Feedback, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -817,7 +832,7 @@ fn block_rate_cases() -> Vec<Case> {
                     .expect("at most one bus wide"),
                 ));
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Depth, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Depth, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -831,7 +846,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = phaser(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Rate, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Rate, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -845,7 +860,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = phaser(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Depth, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Depth, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -859,7 +874,7 @@ fn block_rate_cases() -> Vec<Case> {
             make: |w, v| {
                 let n = phaser(w);
                 if let Some(v) = v {
-                    assert!(n.param_set().set(UnitParam::Feedback, f64::from(v)));
+                    assert_eq!(n.param_set().set(UnitParam::Feedback, f64::from(v)), Ok(()));
                 }
                 parts_of(n)
             },
@@ -1000,7 +1015,7 @@ fn mix_cases() -> Vec<MixCase> {
 }
 
 /// **A node's mix is the graph's, and a route onto it is the one a node's own
-/// mix param was**: driving the mix port (`ModTarget::Mix`'s lane) to `v`
+/// mix param was**: driving the mix port (a mix end's lane) to `v`
 /// sounds like the graph's mix set to `v` (within the few ulps a per-frame
 /// path and a held one differ by), for two values that sound different from
 /// each other. These nodes had a `Wet` param of their own, whose port this
@@ -1072,13 +1087,15 @@ fn an_authored_write_moves_the_base_under_modulation() {
         node: n,
         param: UnitParam::Drive.into(),
     };
-    g.param_range(at, ParamRange::of(0.0, 10.0));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(100)),
         ))
         .expect("builds");
+    r.editor_mut()
+        .set_param_range(at, tutti_graph::testing::line(0.0, 10.0))
+        .expect("a range");
     drive(r.editor_mut(), at, Arc::clone(&cell), vec![konst(0.05)]);
     let x = noise(7);
     let before = r
@@ -1104,35 +1121,6 @@ fn an_authored_write_moves_the_base_under_modulation() {
             "frame {}: the written 3.0 + 0.5 is drive 3.5",
             1_000 + i
         );
-    }
-}
-
-/// A crossed range (its min above its max) is ordered, never a panic: a
-/// value past it clamps to the higher bound.
-#[test]
-fn a_crossed_range_is_survivable() {
-    let node = DistortionNode::<f32>::from(
-        DistortionConfig::new(1u16, Waveshape::new(ShapeKind::Tanh)).drive(Drive::new(1.0)),
-    );
-    let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
-    let (n, _) = g.add_with_controls(node);
-    g.connect_input(0, n, 0).connect_output(n, 0, 0);
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::Drive.into(),
-    };
-    g.param_range(at, ParamRange::of(4.0, 2.0));
-    let mut r = g
-        .renderer(Prepare::new(
-            SampleRate::SR_48K,
-            MaxBlock::of(Samples::new(100)),
-        ))
-        .expect("builds");
-    drive(r.editor_mut(), at, Arc::new(AtomicF64::new(100.0)), vec![]);
-    let out = r.render_input(Planes::new(&[&noise(7)]).unwrap()).remove(0);
-    let at_4 = plain_distortion(4.0);
-    for i in declick_frames(SampleRate::SR_48K).get()..FRAMES {
-        assert!((out[i] - at_4[i]).abs() < 1e-6, "frame {i}: clamped at 4");
     }
 }
 
@@ -1257,7 +1245,10 @@ fn shared_ir_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sa
     ir: tutti_buffers::Mono<'_, S>,
     block_size: tutti_units::Samples,
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
-    tutti_nodes::ConvolverNode::try_from(
-        tutti_nodes::ConvolverConfig::new(unassigned_bus(width), &[ir]).block_size(block_size),
+    tutti_nodes::ConvolverConfig::new(
+        unassigned_bus(width),
+        tutti_nodes::IrLayout::PerChannel,
+        std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
     )
+    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
 }

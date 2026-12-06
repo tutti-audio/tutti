@@ -15,12 +15,13 @@
 //! | | |
 //! |---|---|
 //! | `ensure_service_available` | starts the MIDI service if it is stopped and answers whether it is running: `Error::ServiceUnavailable` when it is not, `Error::ApiMissing` when the API itself is not present |
-//! | `endpoints`, `Endpoint`, `Loopback` | the endpoints the service lists now with their device id and name, and which of the two diagnostic loopback endpoints (A, B) one is |
+//! | `endpoints`, `Endpoint`, `Loopback` | the endpoints the service lists now with their device id and name, which of the two diagnostic loopback endpoints (A, B) one is, and what each declares |
+//! | `Declared`, `Block` | what an endpoint declares: its Endpoint Info, its Function Blocks and the protocol the service and the endpoint agreed on, read as `tutti-ump`'s fields; a number outside a field's table is kept as the reserved raw |
 //! | `Session` | the app's session with the service, closed by `close` or by dropping it |
-//! | `Connection` | an open connection to an endpoint, made by `Session::connect`: `send` a `Ump` now or at an `Instant`, and a callback that receives each `Ump` with its `Instant`, or the `Error` that kept a message from being read, on the service's thread behind a panic guard; `close`, or dropping it, removes the handler and disconnects it, and a closed connection refuses a send with `Error::Closed` |
-//! | `Watcher`, `Change` | the service's endpoint list followed: each endpoint added, removed or updated, on the service's thread behind a panic guard, and the watcher stopping on its own as an `Error`; dropping it removes its handlers and stops it |
-//! | `VirtualDeviceSpec`, `Block`, `VirtualDevice` | a virtual device the app publishes: `Session::publish` declares the endpoint (its name, Device Identity, Product Instance Id, Endpoint Info) and its Function Blocks as `tutti-ump`'s types, and connects to the device's side of it, where `send` goes to the peers and the handler receives what they send; dropping it closes the connection, which removes the endpoint |
-//! | `Error` | the named causes: the API missing, the service unavailable, a call that failed or was refused, a closed connection, a full buffer, a time that is not a timestamp, a message that is not whole, a watcher that stopped, a declaration the service has no number for (`Refusal`) |
+//! | `Connection` | an open connection to an endpoint, made by `Session::connect` (or `Session::connect_send_only`, which registers no handler): `send` a `Ump` now or at an `Instant`, and a callback that receives each `Ump` with its `Instant`, or the `Error` that kept a message from being read, on the service's thread; `close`, or dropping it, removes the handler and disconnects it, and a closed connection refuses a send with `Error::Closed` |
+//! | `Watcher`, `Change` | the service's endpoint list followed: each endpoint added, removed or updated, on the service's thread, and the watcher stopping on its own as an `Error`; dropping it removes its handlers and stops it |
+//! | `VirtualDeviceSpec`, `VirtualDevice` | a virtual device the app publishes: `Session::publish` declares the endpoint (its name, Device Identity, Product Instance Id, Endpoint Info) and its Function Blocks as `tutti-ump`'s types, and connects to the device's side of it, where `send` goes to the peers and the handler receives what they send; dropping it closes the connection, which removes the endpoint |
+//! | `Error` | the named causes: the API missing, the service unavailable, a call that failed or was refused, a closed connection, a full buffer, a time that is not a timestamp or is further ahead than the service schedules, a message that is not whole, a watcher that stopped, a declaration the service has no number for (`Refusal`) |
 //!
 //! The bindings in `bindings.rs` are generated from the API's metadata by
 //! `cargo xtask winmidi2-bindings`. Each `unsafe` block here carries one `// SAFETY:`
@@ -56,7 +57,8 @@ mod bindings;
 
 // The OS-free arithmetic: tested everywhere, and used by `os`.
 #[cfg(any(windows, test))]
-// Off Windows only the tests reach it: the `os` half that uses and exports it is absent.
+// Off Windows only the tests reach it: the `os` half that uses it and exports its public
+// types is absent.
 #[cfg_attr(not(windows), allow(dead_code, unreachable_pub))]
 mod checks;
 

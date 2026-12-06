@@ -51,6 +51,7 @@
 //! The `loom` model in `tests/seq_slots_loom.rs` runs this code.
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use crate::sync::{AtomicU32, Ordering, fence};
 use bytemuck::{Pod, Zeroable};
@@ -180,7 +181,7 @@ impl<T: Pod> SeqSlotsWriter<T> {
 }
 
 /// Reads the epoch of a slot array from any thread ([`SeqSlotsReader::epoch_watch`]).
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub struct EpochWatch(Arc<AtomicU32>);
 
 impl EpochWatch {
@@ -188,12 +189,6 @@ impl EpochWatch {
     #[must_use]
     pub fn get(&self) -> u32 {
         self.0.load(Ordering::Acquire)
-    }
-}
-
-impl std::fmt::Debug for EpochWatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EpochWatch").finish_non_exhaustive()
     }
 }
 
@@ -254,6 +249,39 @@ impl GenerationWatch {
     }
 }
 
+/// A count of holds on a slot array's writes, shared by the thread that begins
+/// and ends holds and the one that drains: [`SeqSlotsReader::drain_held`] says
+/// whether any hold is in force once the drain's reads are done.
+#[derive(Clone, Debug, Default)]
+pub struct WriteHolds(Arc<AtomicU32>);
+
+impl WriteHolds {
+    /// Begins a hold, which lasts until the returned guard is dropped. Call it
+    /// before the writes it must cover are made, with the writer ordered after
+    /// it (under a lock, say): the release makes the count visible to a drain
+    /// that yields any of those writes.
+    pub fn begin(&self) -> WriteHold {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        WriteHold(Arc::clone(&self.0))
+    }
+
+    fn in_force(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+}
+
+/// A hold [`WriteHolds::begin`] began: it ends when this is dropped, so a hold
+/// never outlives its owner.
+#[derive(Debug)]
+#[must_use = "a hold ends when its guard is dropped"]
+pub struct WriteHold(Arc<AtomicU32>);
+
+impl Drop for WriteHold {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// The one reader of an array of sequence slots.
 pub struct SeqSlotsReader<T: Pod> {
     cells: Vec<SeqReader<Stamped<T>>>,
@@ -280,6 +308,16 @@ impl<T: Pod> SeqSlotsReader<T> {
     pub fn drain_in_epoch(&mut self, apply: impl FnMut(usize, T, u32)) {
         self.collect();
         self.finish(apply);
+    }
+
+    /// [`drain_in_epoch`](Self::drain_in_epoch), then whether a hold of `holds`
+    /// is in force **after** the drain's reads: a write the drain yields that
+    /// was made after a hold began ([`WriteHolds::begin`], then the write) finds
+    /// the hold in force here, so the caller keeps it rather than sending it
+    /// past the hold.
+    pub fn drain_held(&mut self, holds: &WriteHolds, apply: impl FnMut(usize, T, u32)) -> bool {
+        self.drain_in_epoch(apply);
+        holds.in_force()
     }
 
     /// The generation of the last drain no write overlapped. Once it

@@ -15,10 +15,7 @@ use super::state::Params;
 use super::target::{Info, Modulatable, ScalarTarget, Target, TargetId, sealed, target_builders};
 
 /// One native param of a node in the session's graph, with the unit its value
-/// is in: what `key.cutoff()` returns. The typed sibling of
-/// [`ParamRef`](crate::ParamRef), which it converts into, so
-/// `mods.route(src, lp.cutoff(), depth)` takes it as it takes the untyped
-/// one; a plugin's param stays a `ParamRef`.
+/// is in: what `key.cutoff()` returns.
 ///
 /// It is written and read with the session's verbs:
 /// `session.set(lp.cutoff().to(Hz::new(800.0)))`. The write goes to the
@@ -38,7 +35,7 @@ impl<U> ParamTarget<U> {
     /// `addr` on `node` of the type `owner`, whose value is in `U`. Only a
     /// [`Key`](crate::Key)'s param methods make one, so the unit is always the
     /// one the node type declares; the target is `NoSuchTarget` once the node
-    /// is another type (`Graph::replace`).
+    /// is another type (a node swap).
     #[must_use]
     pub(crate) fn new(node: impl Into<NodeKey>, addr: UnitAddr, owner: TypeId) -> Self {
         Self {
@@ -100,12 +97,6 @@ impl<U> From<ParamTarget<U>> for ParamAddr {
     }
 }
 
-impl<U> From<ParamTarget<U>> for crate::ParamRef {
-    fn from(param: ParamTarget<U>) -> Self {
-        Self::new(param.node, ParamAddr::unit(param.addr))
-    }
-}
-
 impl<U: ParamValue> sealed::Sealed for ParamTarget<U> {
     fn id(self) -> TargetId {
         TargetId::Param(self.node, self.addr, self.owner)
@@ -121,6 +112,8 @@ impl<U: crate::Scalar> ScalarTarget for ParamTarget<U> {
 
 impl<U: ParamValue> sealed::Store for ParamTarget<U> {
     type Cell = ParamCell;
+
+    crate::value::no_host_gesture!();
 
     fn resolve(self, params: &Params) -> Option<(ParamCell, U)> {
         let cell = params.cell(self.node, self.addr, self.owner)?;

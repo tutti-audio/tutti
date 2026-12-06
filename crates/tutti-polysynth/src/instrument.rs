@@ -25,7 +25,7 @@ use core::fmt::Debug;
 use core::marker::PhantomData;
 
 use tutti_buffers::{ChannelTopology, Float};
-use tutti_graph::{Chase, Cx, EventKind, InEvents, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Chase, Cx, EventKind, InEvents, Io, Node, Params, Prepare, Shape, Status};
 use tutti_midi_protocol::{SysexDeviceId, UniversalReader, channel_voice};
 use tutti_ump::{MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump};
 use tutti_units::{Amplitude, Real, SampleRate, Samples, Semitones, Tail, UnitParam};
@@ -38,7 +38,7 @@ pub trait InstrumentVoice: NoteVoice<Context = ()> + Clone + Debug + Send + 'sta
     type Float: Float;
 
     /// What the voice is made from.
-    type Config: Clone + Debug + Send + 'static;
+    type Config: Clone + Debug + PartialEq + Send + 'static;
 
     /// An idle voice for `rate`. Allocates: it is called when the instrument is built and when
     /// the graph's rate is not the one it was built for.
@@ -74,12 +74,25 @@ impl Patch for OneVoice {
     }
 }
 
-tutti_graph::declare_params!([V: InstrumentVoice] NoteInstrument<V>,
-    InstrumentConfig<V: InstrumentVoice>, InstrumentCells<V: InstrumentVoice> {
-    required { voice: V::Config, rules: VoiceConfig }
-    params { Volume => gain: Amplitude { whole } = Amplitude::UNITY }
-    options { group: MidiGroup = MidiGroup::FIRST, device: SysexDeviceId = SysexDeviceId::DEFAULT }
-});
+/// What a [`NoteInstrument`] is built from: the voice's config and the [`VoiceConfig`] that
+/// sets its polyphony and steal rule, with the master volume, the MIDI Group it listens on and
+/// the Device ID its Universal System Exclusive answers to.
+///
+/// The volume is a param the node smooths itself, so the graph does not smooth its base.
+#[derive(Clone, Debug, Params)]
+#[params(node = NoteInstrument<V>, cells = InstrumentCells)]
+pub struct InstrumentConfig<V: InstrumentVoice> {
+    #[required]
+    voice: V::Config,
+    #[required]
+    rules: VoiceConfig,
+    #[param(Volume, default = Amplitude::UNITY, whole)]
+    gain: Amplitude,
+    #[option(default = MidiGroup::FIRST)]
+    group: MidiGroup,
+    #[option(default = SysexDeviceId::DEFAULT)]
+    device: SysexDeviceId,
+}
 
 /// A polyphonic instrument of `V`'s voices, played by MIDI.
 ///
@@ -88,7 +101,7 @@ tutti_graph::declare_params!([V: InstrumentVoice] NoteInstrument<V>,
 /// one MIDI event input, each event applied on its frame. MIDI 1.0 and 2.0 channel voice
 /// messages and the Universal System Exclusive of its Group are read; the master volume is its
 /// `Volume` param. A stolen voice is cut at once. It is an instrument for
-/// `Session::add_instrument`.
+/// an `InstrumentDecl` of `tutti-session`.
 ///
 /// ```
 /// use std::num::NonZeroUsize;
@@ -98,7 +111,7 @@ tutti_graph::declare_params!([V: InstrumentVoice] NoteInstrument<V>,
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_voicing::VoiceConfig;
 ///
-/// let instrument = NoteInstrument::<KarplusVoice<f32>>::new(InstrumentConfig::new(
+/// let instrument = NoteInstrument::<KarplusVoice<f32>>::from(InstrumentConfig::new(
 ///     KarplusVoiceConfig::new(),
 ///     VoiceConfig::poly(NonZeroUsize::new(8).unwrap()),
 /// ));
@@ -129,24 +142,6 @@ impl<V: InstrumentVoice> NoteInstrument<V> {
     const EVENTS: InEvents = Self::PORTS
         .event_input(0)
         .expect("declared one event input");
-
-    /// An instrument of `config.rules.polyphony` idle voices. Allocates.
-    #[must_use]
-    pub fn new(config: InstrumentConfig<V>) -> Self {
-        let rate = Self::INITIAL_RATE;
-        let voices = VoiceTable::new(config.rules, || V::new(&config.voice, rate));
-        Self {
-            cells: InstrumentCells::from_config(&config),
-            rate,
-            voices,
-            universal: UniversalReader::new(config.group, config.device),
-            group: config.group,
-            last_gain: config.gain,
-            applied: None,
-            voice: config.voice,
-            float: PhantomData,
-        }
-    }
 
     /// How many voices are sounding, those in their release among them: a meter an app reads
     /// for a voice-count display.
@@ -185,6 +180,25 @@ impl<V: InstrumentVoice> NoteInstrument<V> {
         ramp(left, from[0], to[0]);
         ramp(right, from[1], to[1]);
         self.applied = Some(to);
+    }
+}
+
+impl<V: InstrumentVoice> From<InstrumentConfig<V>> for NoteInstrument<V> {
+    /// An instrument of `config.rules.polyphony` idle voices. Allocates.
+    fn from(config: InstrumentConfig<V>) -> Self {
+        let rate = Self::INITIAL_RATE;
+        let voices = VoiceTable::new(config.rules, || V::new(&config.voice, rate));
+        Self {
+            cells: InstrumentCells::from_config(&config),
+            rate,
+            voices,
+            universal: UniversalReader::new(config.group, config.device),
+            group: config.group,
+            last_gain: config.gain,
+            applied: None,
+            voice: config.voice,
+            float: PhantomData,
+        }
     }
 }
 

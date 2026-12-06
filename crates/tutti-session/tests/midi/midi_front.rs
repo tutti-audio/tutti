@@ -2,20 +2,24 @@
 //! one MPE mode, a take recorded with `s.midi().record`, its placement, and a
 //! saved route rule.
 
+use crate::committed::committed;
 #[cfg(feature = "midi-hardware")]
 use crate::common::OpenPorts as _;
-use crate::common::{Seen, Tap, blocks, offline};
+use crate::common::{Seen, blocks, offline, tap, tap_decls, taps};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
 use tutti_graph::{
-    Cx, EventCapacity, ForkByClone, InstrumentNode, IntoNode, Io, Node, NodeParts, Prepare, Shape,
-    Status,
+    Cx, EventCapacity, EventKind, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io,
+    Node, NodeConfig, NodeParts, Prepare, Shape, Status,
 };
 use tutti_midi_runtime::TimedMidiEvent;
-use tutti_session::{MidiError, Session};
+use tutti_session::{
+    EventInletDecl, InstrumentDecl, MainOutput, Mention, MidiError, NodeDecl, Session, Stamp,
+    WireStart, Wires,
+};
 #[cfg(feature = "serde")]
 use tutti_ump::MidiGroup;
-use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Voice2};
+use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Beat, Frame, SampleRate, Samples};
 
 /// Plays as an instrument (five outputs and an event input).
@@ -40,11 +44,76 @@ impl IntoNode for Probe {
     }
 }
 impl InstrumentNode<f32> for Probe {}
+
+/// What makes a [`Probe`]: it has no value or structure to compare.
+#[derive(Clone)]
+struct ProbeConfig;
+impl NodeConfig<f32> for ProbeConfig {
+    type Node = Probe;
+    fn build(&self, _: &HostValues) -> Probe {
+        Probe(ForkByClone(Five))
+    }
+    fn same_structure(&self, _: &Self) -> bool {
+        true
+    }
+    fn initials(&self) -> Initials {
+        Initials::default()
+    }
+}
+
+/// A stereo instrument that logs the MIDI at its event input.
+#[derive(Clone)]
+struct Hears(Seen);
+impl Node for Hears {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::STEREO).events(1, 0)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, cx: &Cx<'_>, io: Io<'_>) -> Status {
+        let port = Shape::EMPTY
+            .events(1, 0)
+            .event_input(0)
+            .expect("one event input");
+        let mut seen = self.0.lock().unwrap();
+        for e in io.events(port) {
+            if let EventKind::Midi(ump) = e.kind {
+                seen.push((cx.env.frame.get() + u64::from(e.offset.get()), ump));
+            }
+        }
+        Status::Silent
+    }
+    fn reset(&mut self) {}
+}
+
+/// `Hears` as an instrument node: what `HeardConfig` builds.
+struct Heard(ForkByClone<Hears>);
+impl IntoNode for Heard {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        self.0.into_parts()
+    }
+}
+impl InstrumentNode<f32> for Heard {}
+
+#[derive(Clone)]
+struct HeardConfig(Seen);
+impl NodeConfig<f32> for HeardConfig {
+    type Node = Heard;
+    fn build(&self, _: &HostValues) -> Heard {
+        Heard(ForkByClone(Hears(self.0.clone())))
+    }
+    fn same_structure(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+    fn initials(&self) -> Initials {
+        Initials::default()
+    }
+}
 // --- Recording a take --------------------------------------------------------
 
 /// A silent stereo source that declares 256 frames of latency, so the graph's
 /// output time is 256 frames behind its nodes: what an aligned tap would delay by.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Latent;
 impl Node for Latent {
     fn shape(&self) -> Shape {
@@ -67,16 +136,15 @@ impl Node for Latent {
 #[test]
 fn a_take_records_the_live_input_on_its_frames_and_the_target_still_hears_it() {
     let mut s = offline();
-    let seen = tutti_fixtures::Record::new();
-    let target = s.graph().add(Tap(seen.clone()));
-    let latent = s.graph().add(ForkByClone(Latent));
-    s.graph()
-        .connect(latent, tutti_session::MainOutput)
-        .unwrap();
-    let mut live = s.midi().input(target).expect("a live input");
+    let (mut d, [seen]) = tap_decls(["target"]);
+    d.extend([NodeDecl::new("latent", ForkByClone(Latent))]);
+    d.extend([Mention::new("latent").connect(MainOutput).unfaded()]);
+    s.patch(d).expect("patches");
+    let target = "target";
+    let mut live = s.midi().input(&target).expect("a live input");
     let mut take = s
         .midi()
-        .tap(target, EventCapacity::of(64))
+        .tap(&target, EventCapacity::of(64))
         .expect("the tap takes MIDI");
     let _ = s.update();
     let (c, k) = (MidiChannel::of(2), NoteNumber::of(60));
@@ -85,7 +153,7 @@ fn a_take_records_the_live_input_on_its_frames_and_the_target_still_hears_it() {
     live.note_off(Frame::new(900), c, k).unwrap();
     blocks(&mut s, 3);
 
-    let got: Vec<_> = take.drain().map(|e| (e.frame, e.ump)).collect();
+    let got: Vec<_> = take.drain().map(|e| (e.at.frame(), e.ump)).collect();
     assert_eq!(
         got,
         [
@@ -105,22 +173,20 @@ fn a_take_records_the_live_input_on_its_frames_and_the_target_still_hears_it() {
 #[test]
 fn a_take_of_an_instrument_records_what_its_handle_plays() {
     let mut s = offline();
-    let mut synth = s
-        .add_instrument(Probe(ForkByClone(Five)))
+    s.patch(InstrumentDecl::new("synth", ProbeConfig))
         .expect("an instrument");
+    let mut keys = s.take_keys(&"synth").expect("an instrument has keys");
     let mut take = s
         .midi()
-        .tap(synth.node(), EventCapacity::of(64))
+        .tap(&"synth", EventCapacity::of(64))
         .expect("an instrument takes MIDI");
     let _ = s.update();
     let (c, k) = (MidiChannel::of(2), NoteNumber::of(60));
-    synth
-        .keys_mut()
-        .note_on(Frame::new(600), c, k, NoteVelocity::CENTER)
+    keys.note_on(Frame::new(600), c, k, NoteVelocity::CENTER)
         .unwrap();
-    synth.keys_mut().note_off(Frame::new(900), c, k).unwrap();
+    keys.note_off(Frame::new(900), c, k).unwrap();
     blocks(&mut s, 3);
-    let got: Vec<_> = take.drain().map(|e| (e.frame, e.ump)).collect();
+    let got: Vec<_> = take.drain().map(|e| (e.at.frame(), e.ump)).collect();
     assert_eq!(
         got,
         [
@@ -130,84 +196,75 @@ fn a_take_of_an_instrument_records_what_its_handle_plays() {
     );
 }
 
-/// **An instrument has one live input, its handle's**: asking `Midi::input`
-/// for a second is refused by name, and nothing is opened.
+/// **An instrument has one set of keys, its queue's**: asking `Midi::input` for
+/// a second is refused by name, and nothing is opened.
 #[test]
-fn an_instrument_has_its_handles_keys_and_no_second_live_input() {
+fn an_instrument_has_its_queues_keys_and_no_second_live_input() {
     let mut s = offline();
-    let synth = s
-        .add_instrument(Probe(ForkByClone(Five)))
+    s.patch(InstrumentDecl::new("synth", ProbeConfig))
         .expect("an instrument");
-    let key = synth.node().erase();
+    let _ = s.update();
     assert!(matches!(
-        s.midi().input(key),
-        Err(MidiError::InstrumentKeys(n)) if n == key
+        s.midi().input(&"synth"),
+        Err(MidiError::InstrumentKeys("synth"))
     ));
-    assert!(
-        s.graph_ref()
-            .feed(key, tutti_session::Feeder::LiveInput)
-            .unwrap()
-            .is_empty(),
-        "no second inlet was opened"
+    assert_eq!(
+        committed(&s.update()),
+        0,
+        "no second inlet was opened: the plan is as it was"
     );
 }
 
-/// **A node's keys have one owner, whichever was asked first**: a node whose
-/// live input handed out its keys ([`Midi::input`](tutti_session::Midi::input))
-/// is not made an instrument with a second pair, and an instrument's node
-/// hands out no live keys (the test above). Nothing is opened by the refusal.
+/// **A source of the patch's own wires into the instrument's event input**
+/// (`InstrumentDecl::event_input`), beside the queue its keys fill: the node
+/// hears the queue's note and the inlet's, each once.
 #[test]
-fn a_node_whose_live_input_has_its_keys_is_not_made_an_instrument() {
+fn an_instruments_event_input_takes_a_wire_of_the_patchs_own() {
     let mut s = offline();
-    let node = s.graph().add(Probe(ForkByClone(Five)));
-    let key = node.erase();
-    let _keys = s.midi().input(key).expect("the live input's keys");
-    assert!(matches!(
-        s.instrument(key),
-        Err(tutti_session::Error::NotInstrument {
-            why: tutti_session::NotInstrument::LiveInput,
-            ..
-        })
-    ));
-    assert!(
-        s.graph_ref()
-            .feed(key, tutti_session::Feeder::Instrument)
-            .unwrap()
-            .is_empty(),
-        "no instrument queue was opened"
-    );
-}
-
-/// **The instrument's key is typed, so a source of the caller's own wires into
-/// its event input** (`event_input` is a method of `Key`, which an erased
-/// `NodeKey` has not).
-#[test]
-fn an_instruments_typed_key_takes_a_wire_of_the_callers_own() {
-    let mut s = offline();
-    let synth = s
-        .add_instrument(Probe(ForkByClone(Five)))
-        .expect("an instrument");
-    let (inlet, _writer) = s.graph().open_event_inlet(EventCapacity::of(8));
-    s.graph()
-        .connect(inlet.event_output(0), synth.node().event_input(0))
+    let seen = Seen::default();
+    let synth = InstrumentDecl::new("synth", HeardConfig(seen.clone()));
+    let wire = Mention::new("inlet")
+        .event_output(0)
+        .connect(synth.event_input(0))
+        .unfaded();
+    let patched = s
+        .patch((
+            synth,
+            EventInletDecl::new("inlet", EventCapacity::of(8)),
+            wire,
+        ))
         .expect("the instrument's main event input takes a second source");
-    assert!(
-        s.graph_ref()
-            .sources(synth.node().event_input(0))
-            .unwrap()
-            .contains(&inlet.event_output(0)),
-        "the caller's wire is one of the input's sources"
-    );
+    assert!(patched.dormant.is_empty(), "{:?}", patched.dormant);
+    let c = MidiChannel::of(1);
+    let mut keys = s.take_keys(&"synth").expect("the instrument's keys");
+    let mut inlet = s.event_inlet_writer(&"inlet").expect("declared");
+    let _ = s.update();
+    keys.note_on(
+        Stamp::NextBlock,
+        c,
+        NoteNumber::of(60),
+        NoteVelocity::new(0x8000),
+    )
+    .expect("the queue takes it");
+    inlet
+        .push(Stamp::NextBlock, midi::note_on(c, 64, 0x8000))
+        .expect("the inlet takes it");
+    blocks(&mut s, 1);
+    let mut heard: Vec<Ump> = seen.lock().unwrap().iter().map(|&(_, e)| e).collect();
+    heard.sort_by_key(|e| e.0);
+    let mut want = [midi::note_on(c, 60, 0x8000), midi::note_on(c, 64, 0x8000)];
+    want.sort_by_key(|e| e.0);
+    assert_eq!(heard, want, "the queue and the inlet both reach the node");
 }
 
 /// **A target with no live input is refused, never given one.**
 #[test]
 fn tapping_a_target_with_no_live_input_is_refused() {
     let mut s = offline();
-    let target = s.graph().add(Tap(tutti_fixtures::Record::new()));
+    let (target, _) = tap(&mut s);
     assert!(matches!(
-        s.midi().tap(target, EventCapacity::of(8)),
-        Err(MidiError::NoLiveInput(n)) if n == target.erase()
+        s.midi().tap(&target, EventCapacity::of(8)),
+        Err(MidiError::NoLiveInput(n)) if n == target
     ));
 }
 
@@ -215,12 +272,14 @@ fn tapping_a_target_with_no_live_input_is_refused() {
 #[test]
 fn recording_a_target_with_no_event_input_is_refused() {
     let mut s = offline();
-    let dc = s
-        .graph()
-        .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
+    s.patch(NodeDecl::new(
+        "dc",
+        ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
+    ))
+    .expect("patches");
     assert!(matches!(
-        s.midi().tap(dc, EventCapacity::of(8)),
-        Err(MidiError::NoEventInput(n)) if n == dc.erase()
+        s.midi().tap(&"dc", EventCapacity::of(8)),
+        Err(MidiError::NoEventInput("dc"))
     ));
 }
 
@@ -279,9 +338,9 @@ fn a_clip_plays_through_the_sessions_mpe_mode() {
         .build()
         .expect("builds");
     assert_eq!(s.get(s.mpe()).unwrap(), midi::lower_zone(3));
-    let (target, seen) = crate::common::tap(&mut s);
+    let (target, seen) = tap(&mut s);
     s.midi()
-        .play_clip(target, Beat::new(0.0), mpe_clip())
+        .play_clip(&target, Beat::new(0.0), mpe_clip())
         .unwrap();
     play_for(&mut s, 40);
     let got = voices(&seen);
@@ -309,9 +368,9 @@ fn a_clip_plays_through_the_sessions_mpe_mode() {
 #[test]
 fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
     let mut s = crate::common::offline();
-    let (target, seen) = crate::common::tap(&mut s);
+    let (target, seen) = tap(&mut s);
     s.midi()
-        .play_clip(target, Beat::new(0.0), mpe_clip())
+        .play_clip(&target, Beat::new(0.0), mpe_clip())
         .unwrap();
     let _ = s.update();
     s.set(s.mpe().to(midi::lower_zone(3))).unwrap();
@@ -333,36 +392,49 @@ fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
     );
 }
 
-/// **The transform is the clip's wiring**: removing the clip takes its
-/// transform out of the graph, and `retarget` moves both to the new target (the
-/// transform still feeds it).
+/// **The transform is the clip's wiring**: `retarget` moves the clip with its
+/// MPE transform to the new target, which hears the transformed clip while the
+/// first hears nothing; `stop_clip` empties the clip, which then plays no note
+/// over the same beats, and a later `play_clip` plays again.
 #[test]
-fn a_clips_transform_goes_with_the_clip_and_follows_a_retarget() {
+fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
     let mut s = crate::common::offline();
-    let (first, _) = crate::common::tap(&mut s);
-    let (second, seen) = crate::common::tap(&mut s);
-    let before = s.graph().node_count();
+    let [(first, first_seen), (second, second_seen)] = taps(&mut s, ["a", "b"]);
     s.midi()
-        .play_clip(first, Beat::new(0.0), mpe_clip())
+        .play_clip(&first, Beat::new(0.0), mpe_clip())
         .unwrap();
-    assert_eq!(
-        s.graph().node_count(),
-        before + 2,
-        "the clip and its transform"
-    );
-    let clip = s.midi().clip(first).expect("the clip").erase();
-    s.midi().retarget(clip, second).unwrap();
-    assert!(s.midi().clip(first).is_none());
-    assert_eq!(s.midi().clip(second).map(|k| k.erase()), Some(clip));
+    s.midi().retarget(&first, &second).unwrap();
     s.set(s.mpe().to(midi::lower_zone(3))).unwrap();
     play_for(&mut s, 40);
     assert!(
-        !voices(&seen).is_empty(),
-        "the second target hears the clip"
+        !voices(&second_seen).is_empty(),
+        "the second target hears the transformed clip"
+    );
+    assert!(
+        first_seen.lock().unwrap().is_empty(),
+        "the first target hears nothing"
     );
 
-    s.remove(clip).unwrap();
-    assert_eq!(s.graph().node_count(), before, "the transform went too");
+    s.midi().stop_clip(&second).unwrap();
+    let stopped = voices(&second_seen).len();
+    s.locate(Beat::new(0.0)).unwrap();
+    play_for(&mut s, 40);
+    assert!(
+        voices(&second_seen)[stopped..]
+            .iter()
+            .all(|(_, v)| !matches!(v, Voice2::NoteOn { .. })),
+        "a stopped clip plays no note"
+    );
+    let heard = second_seen.lock().unwrap().len();
+    s.midi()
+        .play_clip(&second, Beat::new(0.0), mpe_clip())
+        .unwrap();
+    s.locate(Beat::new(0.0)).unwrap();
+    play_for(&mut s, 40);
+    assert!(
+        second_seen.lock().unwrap().len() > heard,
+        "a later clip plays again"
+    );
 }
 
 // --- A saved route rule ------------------------------------------------------
@@ -441,7 +513,11 @@ mod hardware {
         let out = s.open_output(all[1].clone()).expect("opens");
         assert_eq!(fake.connected_inputs(), [EndpointId::from_raw(1)], "Keys");
         assert_eq!(out.presence(), Presence::Live);
-        assert!(s.graph_ref().contains(out.node()), "the output's node");
+        assert_eq!(
+            fake.connected_outputs(),
+            [EndpointId::from_raw(10)],
+            "Synth"
+        );
         assert_eq!(out.info().device(), &all[1]);
 
         drop(keys);

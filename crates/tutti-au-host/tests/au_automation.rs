@@ -41,6 +41,7 @@ fn delay_loaded() -> AuLoaded {
 fn activate(au: AuLoaded) -> (AuProcessor, AuController) {
     let prepare = Prepare::new(RATE, MaxBlock::of(tutti_units::Samples::new(BLOCK as _)));
     au.activate(tutti_fixtures::main_thread(), prepare)
+        .map(|activation| (activation.processor, activation.controller))
         .unwrap_or_else(|e| panic!("AUDelay activates: {}", e.reason))
 }
 
@@ -109,7 +110,7 @@ fn the_non_realtime_flag_is_read_from_the_unit() {
 /// parameter in the same block lands in the block.
 #[test]
 fn a_non_realtime_parameter_is_written_between_blocks_not_by_the_render() {
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::EditPasses;
     let main = tutti_fixtures::main_thread();
     let (mut processor, mut controller) = activate(delay_loaded());
     let delay_before = plain(&controller, DELAY_TIME);
@@ -131,7 +132,7 @@ fn a_non_realtime_parameter_is_written_between_blocks_not_by_the_render() {
         "the fixture moves the ordinary parameter"
     );
 
-    Control::flush_edits(&mut controller, main);
+    EditPasses::flush_edits(&mut controller, main);
     assert_eq!(
         plain(&controller, DELAY_TIME),
         2.0,
@@ -150,18 +151,22 @@ fn a_non_realtime_parameter_is_written_between_blocks_not_by_the_render() {
 fn the_blocks_last_value_reaches_other_listeners_at_the_tick_not_the_render() {
     use std::sync::Arc;
     use tutti_au_ffi::{AuEvent, AuParameterListener, EventAddress};
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::EditPasses;
     use tutti_rt::Mutex;
 
     let main = tutti_fixtures::main_thread();
     let (mut processor, mut controller) = activate(delay_loaded());
     let heard: Arc<Mutex<Vec<(u32, f32)>>> = Arc::default();
     let sink = Arc::clone(&heard);
-    let editor = AuParameterListener::new(controller.unit(), move |event| {
-        if let AuEvent::ParameterChanged { id, value, .. } = event {
-            sink.lock().push((id, value));
-        }
-    })
+    let editor = AuParameterListener::new(
+        controller.unit(),
+        tutti_fixtures::panic_tally(),
+        move |event| {
+            if let AuEvent::ParameterChanged { id, value, .. } = event {
+                sink.lock().push((id, value));
+            }
+        },
+    )
     .expect("a listener registers");
     for id in [DRY_WET, CUTOFF] {
         editor.watch_parameter(id, EventAddress::GLOBAL).unwrap();
@@ -182,7 +187,7 @@ fn the_blocks_last_value_reaches_other_listeners_at_the_tick_not_the_render() {
         heard.lock()
     );
 
-    Control::flush_edits(&mut controller, main);
+    EditPasses::flush_edits(&mut controller, main);
     wait_until(|| heard.lock().iter().any(|(id, _)| *id == DRY_WET));
     let heard = heard.lock();
     assert_eq!(
@@ -198,7 +203,7 @@ fn the_blocks_last_value_reaches_other_listeners_at_the_tick_not_the_render() {
 /// would undo it. So the unit still holds the later value after the tick.
 #[test]
 fn the_tick_does_not_write_the_value_back_over_a_later_one() {
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::EditPasses;
 
     let main = tutti_fixtures::main_thread();
     let (mut processor, mut controller) = activate(delay_loaded());
@@ -210,7 +215,7 @@ fn the_tick_does_not_write_the_value_back_over_a_later_one() {
 
     // As if a later block had moved the parameter on.
     tutti_au_host::parameters::set(controller.unit(), DRY_WET, 10.0).unwrap();
-    Control::flush_edits(&mut controller, main);
+    EditPasses::flush_edits(&mut controller, main);
     assert_eq!(
         plain(&controller, DRY_WET),
         10.0,
@@ -225,18 +230,22 @@ fn the_tick_does_not_write_the_value_back_over_a_later_one() {
 fn many_blocks_between_ticks_tell_each_parameter_once() {
     use std::sync::Arc;
     use tutti_au_ffi::{AuEvent, AuParameterListener, EventAddress};
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::EditPasses;
     use tutti_rt::Mutex;
 
     let main = tutti_fixtures::main_thread();
     let (mut processor, mut controller) = activate(delay_loaded());
     let heard: Arc<Mutex<Vec<(u32, f32)>>> = Arc::default();
     let sink = Arc::clone(&heard);
-    let editor = AuParameterListener::new(controller.unit(), move |event| {
-        if let AuEvent::ParameterChanged { id, value, .. } = event {
-            sink.lock().push((id, value));
-        }
-    })
+    let editor = AuParameterListener::new(
+        controller.unit(),
+        tutti_fixtures::panic_tally(),
+        move |event| {
+            if let AuEvent::ParameterChanged { id, value, .. } = event {
+                sink.lock().push((id, value));
+            }
+        },
+    )
     .expect("a listener registers");
     for id in [DRY_WET, DELAY_TIME, CUTOFF] {
         editor.watch_parameter(id, EventAddress::GLOBAL).unwrap();
@@ -263,7 +272,7 @@ fn many_blocks_between_ticks_tell_each_parameter_once() {
         "the render notified a listener"
     );
 
-    Control::flush_edits(&mut controller, main);
+    EditPasses::flush_edits(&mut controller, main);
     wait_until(|| {
         let heard = heard.lock();
         [DRY_WET, DELAY_TIME]
@@ -305,12 +314,12 @@ fn wait_until(holds: impl Fn() -> bool) {
 
 /// What a listener on another queue is given a moment to deliver.
 fn wait_for_edits(controller: &mut AuController, want: usize) -> Vec<ParamEdit> {
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::EditPasses;
     let main = tutti_fixtures::main_thread();
     let mut heard = Vec::new();
     let until = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
     while heard.len() < want && tutti_platform::Instant::now() < until {
-        Control::take_reported_edits(controller, main, &mut heard);
+        EditPasses::take_reported_edits(controller, main, &mut heard);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     heard

@@ -12,6 +12,9 @@ mod bounced;
 #[cfg(feature = "midi")]
 mod common;
 #[cfg(feature = "midi")]
+#[path = "../support/declared.rs"]
+mod declared;
+#[cfg(feature = "midi")]
 mod held_keys;
 #[cfg(feature = "midi")]
 mod held_reader;
@@ -54,12 +57,15 @@ mod midi_velocity;
 // beside it, a routed hardware note.
 #[cfg(feature = "soundfont")]
 mod midi_soundfont;
-// The General MIDI setup of a SoundFont unit (`Session::add_general_midi`).
+// The General MIDI setup of a SoundFont unit (`GeneralMidi`).
 #[cfg(feature = "soundfont")]
 mod general_midi;
 // A network endpoint as the session's MIDI: a Host's peers and a Client's Host, over loopback.
 #[cfg(feature = "midi-network")]
 mod midi_network;
+// The session's own MIDI nodes as the ends of a patch's wires.
+#[cfg(feature = "midi")]
+mod midi_ends;
 // A sink as an output node read through an event tap.
 #[cfg(feature = "midi")]
 mod midi_out_tap;
@@ -100,3 +106,8 @@ mod system_clock;
 // A session's input and output ports render a block without allocating.
 #[cfg(feature = "midi-hardware")]
 mod ports_no_alloc;
+
+// What an `update`'s events say it sent.
+#[cfg(feature = "midi")]
+#[path = "../support/committed.rs"]
+mod committed;

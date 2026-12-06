@@ -1,5 +1,4 @@
-//! The session's node mixes (doc 013, "Bypass and mute are graph state", M4's
-//! session half): `Graph::set_mix` and `Graph::mix` over the executor's blend
+//! The session's node mixes: `MixTarget` over the executor's blend
 //! of a node's output with its aligned input (`tutti-graph/tests/mixing/mix.rs` pins
 //! the formula, the ramp, the ends and the composition with modes; this suite
 //! pins what the session adds: the call reaches the running unit, is a
@@ -11,80 +10,11 @@
 //! so its aligned input is its input) and a mix of one half is
 //! `A / 2 * 0.5 + A * 0.5`, each exact in `f32`.
 
-use tutti_buffers::ChannelLayout;
-use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_nodes::testing::Const;
-use tutti_session::{
-    InputPort, Key, MainOutput, NodeMode, OutputPort, Replacement, Session, SetRefusal,
-    ValueErrorKind,
-};
+use crate::committed::committed;
+use crate::halve_rig::{A, Stage, all_are, chain, rig};
+use tutti_graph::{Fade, ForkByClone};
+use tutti_session::{NodeDecl, NodeMode, Session, SessionEvent, SetRefusal, ValueErrorKind};
 use tutti_units::{Mix, Samples};
-
-const A: f32 = 0.25;
-const BLOCK: usize = 64;
-/// Blocks after a mix set: its ramp (one block) is over by the last.
-const SETTLE_BLOCKS: usize = 3;
-
-/// `out = in * 0.5`: a node whose output differs from its input, so the
-/// blend is audible.
-#[derive(Clone)]
-struct Halve;
-
-impl Node for Halve {
-    fn shape(&self) -> Shape {
-        Shape::through_unassigned(ChannelLayout::MONO)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let (ins, mut outs) = io.split();
-        for (o, &x) in outs.get(0).iter_mut().zip(ins.get(0)) {
-            *o = x * 0.5;
-        }
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
-struct Rig {
-    s: Session,
-    halve: Key<ForkByClone<Halve>>,
-}
-
-/// `Const(A) -> Halve -> output 0`, committed once.
-fn rig() -> Rig {
-    let mut s = Session::builder().build().expect("builds");
-    let g = s.graph();
-    let a = g.add(ForkByClone(Const::mono(A)));
-    let halve = g.add(ForkByClone(Halve));
-    g.set_sources(InputPort::new(halve, 0), [OutputPort::new(a, 0)])
-        .unwrap()
-        .unfaded();
-    g.set_sources(MainOutput::channel(0), [OutputPort::new(halve, 0)])
-        .unwrap()
-        .unfaded();
-    let _ = s.update();
-    assert!(!s.graph_ref().has_uncommitted_edits());
-    Rig { s, halve }
-}
-
-impl Rig {
-    /// Runs `update` and enough blocks for a ramp to finish; returns the last
-    /// block's channel 0.
-    fn settled(&mut self) -> Vec<f32> {
-        let _ = self.s.update();
-        let mut block = vec![f32::NAN; BLOCK * 2];
-        for _ in 0..SETTLE_BLOCKS {
-            self.s
-                .render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
-        }
-        block.iter().step_by(2).copied().collect()
-    }
-}
-
-fn all_are(block: &[f32], want: f32) -> bool {
-    block.iter().all(|x| x.to_bits() == want.to_bits())
-}
 
 /// Each mix's steady output, through the session: WET `A / 2`, DRY `A`, one
 /// half `A / 2 * 0.5 + A * 0.5`, and WET again.
@@ -139,29 +69,17 @@ fn mix_reads_back_what_was_set() {
     assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::DRY);
 }
 
-/// A mix is a control: setting one marks nothing edited, and the next update
-/// sends no commit (the plan last sent is the same `Arc`).
+/// A mix is a control: setting one marks nothing edited.
 #[test]
 fn a_mix_is_not_an_edit() {
     let mut r = rig();
-    let plan = r.s.graph_ref().testing().sent_plan().expect("a plan");
-    let sent = r.s.graph_ref().testing().commits_sent();
-
     r.s.set(r.halve.mix().to(Mix::DRY)).unwrap();
-    let _ = r.s.update();
-    assert!(
-        !r.s.graph_ref().has_uncommitted_edits(),
-        "a mix marks nothing edited"
+    assert_eq!(
+        committed(&r.s.update()),
+        0,
+        "a mix marks nothing edited, so no plan is sent"
     );
     let _ = r.settled();
-
-    assert_eq!(
-        r.s.graph_ref().testing().commits_sent(),
-        sent,
-        "no commit was sent"
-    );
-    let now = r.s.graph_ref().testing().sent_plan().expect("a plan");
-    assert!(std::sync::Arc::ptr_eq(&plan, &now), "the same plan");
 }
 
 /// A node that is no longer in the graph is refused (set and read alike); a
@@ -187,38 +105,10 @@ fn a_removed_node_and_a_bad_mix_are_refused() {
     assert_eq!(refused.kind, ValueErrorKind::NoSuchTarget);
 }
 
-/// `out = (in * 0.25, in * 0.25)`: one input, two outputs that name no
-/// placement, so it has no pass (`PassError::Unplaced`) and nothing may bypass
-/// or mix it: by index its input would be heard on the left alone.
-#[derive(Clone)]
-struct Quarter;
-
-impl Node for Quarter {
-    fn shape(&self) -> Shape {
-        Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
-        )
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let (ins, mut outs) = io.split();
-        for c in 0..2 {
-            for (o, &x) in outs.get(c).iter_mut().zip(ins.get(0)) {
-                *o = x * 0.25;
-            }
-        }
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
-/// **A replace the graph refuses leaves the last plan sounding, and setting the
-/// node's mix or mode back lets the next commit through** (doc 013, "As built
-/// (B3)", reversed by #570). A node at a mix of one half, or bypassed, replaced
-/// by one with no pass: the commit is refused (`CommitError::Unplaced`), so the
-/// old node's figure goes on (`A/2 * 0.5 + A * 0.5`, or `A`), the graph stays
-/// edited, and once the host sets the mix to WET or the mode to Active the next
+/// **A swap the commit refuses leaves the last plan sounding, and setting the
+/// node's mix or mode back lets the next commit through**. A node at a mix
+/// of one half, or bypassed, redeclared as one with no pass: the commit is refused (`CommitError::Unplaced`), so the
+/// old node's figure goes on (`A/2 * 0.5 + A * 0.5`, or `A`), and once the host sets the mix to WET or the mode to Active the next
 /// update commits and the new node is heard alone (`A / 4`).
 #[test]
 fn a_refused_replace_keeps_the_last_plan_until_the_mix_or_mode_is_set_back() {
@@ -236,14 +126,18 @@ fn a_refused_replace_keeps_the_last_plan_until_the_mix_or_mode_is_set_back() {
         }
         assert!(all_are(&r.settled(), before), "bypass {bypass}: before");
 
+        r.s.patch(chain(
+            NodeDecl::new("stage", ForkByClone(Stage::Quarter)).fade(Fade::new(Samples::new(0))),
+        ))
+        .expect("patches");
+        let first = r.s.update();
         assert!(
-            r.s.graph()
-                .replace(
-                    r.halve,
-                    Replacement::new(ForkByClone(Quarter)).fade(Fade::new(Samples::new(0)))
-                )
-                .is_ok()
+            first
+                .iter()
+                .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+            "bypass {bypass}: the commit is refused"
         );
+        assert_eq!(committed(&first), 0, "bypass {bypass}: no plan is sent");
         for _ in 0..6 {
             r.settled();
         }
@@ -253,26 +147,25 @@ fn a_refused_replace_keeps_the_last_plan_until_the_mix_or_mode_is_set_back() {
             "bypass {bypass}: the refused commit leaves the last plan: {} want {before}",
             got[0]
         );
-        assert!(
-            r.s.graph_ref().has_uncommitted_edits(),
-            "bypass {bypass}: still to commit"
-        );
-
         if bypass {
             r.s.set(r.halve.mode().to(NodeMode::Active)).unwrap();
         } else {
             r.s.set(r.halve.mix().to(Mix::WET)).unwrap();
         }
+        let last = r.s.update();
+        assert!(
+            !last
+                .iter()
+                .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+            "bypass {bypass}: the commit goes through"
+        );
+        assert_eq!(committed(&last), 1, "bypass {bypass}: the plan is sent");
         for _ in 0..6 {
             r.settled();
         }
         assert!(
             all_are(&r.settled(), A * 0.25),
             "bypass {bypass}: set back, the next commit places the new node"
-        );
-        assert!(
-            !r.s.graph_ref().has_uncommitted_edits(),
-            "bypass {bypass}: committed"
         );
     }
 }
@@ -284,15 +177,9 @@ fn a_refused_replace_keeps_the_last_plan_until_the_mix_or_mode_is_set_back() {
 #[test]
 fn a_node_with_no_pass_refuses_a_bypass_and_a_blend_and_lands_nothing() {
     let mut s = Session::builder().build().expect("builds");
-    let g = s.graph();
-    let a = g.add(ForkByClone(Const::mono(A)));
-    let q = g.add(ForkByClone(Quarter));
-    g.set_sources(InputPort::new(q, 0), [OutputPort::new(a, 0)])
-        .unwrap()
-        .unfaded();
-    g.set_sources(MainOutput::channel(0), [OutputPort::new(q, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(chain(NodeDecl::new("stage", ForkByClone(Stage::Quarter))))
+        .expect("patches");
+    let q = s.key::<ForkByClone<Stage>>(&"stage").expect("declared");
     let _ = s.update();
 
     let refused = s.set(q.mode().to(NodeMode::Bypassed)).unwrap_err();

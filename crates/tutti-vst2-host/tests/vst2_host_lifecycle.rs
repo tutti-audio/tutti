@@ -28,8 +28,8 @@ use keyboard_types::{Code, Key, KeyState, Modifiers, NamedKey};
 use tutti_buffers::{Bed, ChannelTopology, Speaker};
 use tutti_graph::Offset;
 use tutti_plugin_types::{
-    ContentScale, Control, Controller, EditorWindow, KeyEvent, KeyUse, ModifierConvention,
-    ParamEdit, Request,
+    ContentScale, Controller, Driven, EditPasses, EditorWindow, KeyEvent, KeyUse,
+    ModifierConvention, ParamEdit, Request, TransportChange, Wraps,
 };
 use tutti_ump::MidiChannel;
 use tutti_units::Normalized;
@@ -288,7 +288,10 @@ fn drop_stops_then_suspends_only_a_resumed_plugin() {
 /// The requests the plugin has raised since the last call.
 fn requests(instance: &mut Active) -> Vec<Request> {
     let mut asked = Vec::new();
-    instance.take_requests(main_thread(), &mut asked);
+    instance
+        .controller_mut()
+        .driven()
+        .take_requests(main_thread(), &mut asked);
     asked
 }
 
@@ -319,7 +322,7 @@ fn an_io_change_is_answered_and_re_read() {
         "the plugin reported an I/O change"
     );
     assert_eq!(
-        instance.wiring(main_thread()).latency_samples,
+        instance.plugin().wiring(main_thread()).latency_samples,
         Samples::new(2048)
     );
     assert_eq!(
@@ -343,18 +346,18 @@ fn a_rate_change_that_moves_latency_is_read() {
     set_late_latency(0);
     let mut instance = load(512);
     assert_eq!(
-        Controller::latency(instance.controller(), main_thread()),
+        instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
     set_late_latency(1537);
     instance.set_sample_rate(96_000.0);
 
     assert_eq!(
-        Controller::latency(instance.controller(), main_thread()),
+        instance.controller_mut().driven().latency(main_thread()),
         Samples::new(1537)
     );
     assert_eq!(
-        instance.wiring(main_thread()).latency_samples,
+        instance.plugin().wiring(main_thread()).latency_samples,
         Samples::new(1537)
     );
     assert_eq!(
@@ -366,7 +369,7 @@ fn a_rate_change_that_moves_latency_is_read() {
     set_late_latency(0);
     instance.set_sample_rate(44_100.0);
     assert_eq!(
-        Controller::latency(instance.controller(), main_thread()),
+        instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
     set_late_latency(0);
@@ -1142,15 +1145,71 @@ fn a_later_piece_sees_the_transport_advanced() {
         .time_signature(TimeSignature::default());
     render_f32(&mut instance, 200, &[], Some(&transport), 0.0);
 
-    // The capture is the last piece's, which starts 192 frames in.
+    // Each piece starts the frames before it on: 0, 64, 128 and 192.
     let cap = read_capture();
     assert!(cap.time_info_present);
-    assert_eq!(cap.time_sample_pos, 1_000.0 + 192.0);
-    let expected_ppq = 4.0 + 192.0 / SAMPLE_RATE * 120.0 / 60.0;
-    assert!(
-        (cap.time_ppq_pos - expected_ppq).abs() < 1e-9,
-        "ppq {} expected {expected_ppq}",
-        cap.time_ppq_pos
+    let calls = cap.calls();
+    assert_eq!(calls.len(), 4, "64 + 64 + 64 + 8");
+    for (call, start) in calls.iter().zip([0.0, 64.0, 128.0, 192.0]) {
+        assert_eq!(call.sample_pos, 1_000.0 + start);
+        let expected_ppq = 4.0 + start / SAMPLE_RATE * 120.0 / 60.0;
+        assert!(
+            (call.ppq_pos - expected_ppq).abs() < 1e-9,
+            "ppq {} expected {expected_ppq}",
+            call.ppq_pos
+        );
+    }
+}
+
+/// **A transport change cuts the block, and a piece after it advances from the
+/// change's transport**, not the block's. A 200-frame block with a change at
+/// frame 70 is 64, 6, 64, 64 and 2 frames: the call at 70 is told the change's
+/// sample position (5 000), and the last call, 128 frames after it, 5 128, where
+/// the block's own position would have put it at 1 192.
+#[test]
+fn a_change_cuts_the_block_and_later_pieces_advance_from_it() {
+    let _guard = lock_probe();
+    let mut instance = load(BLOCK);
+    let rate = tutti_plugin_types::SampleRate::SR_48K;
+    let head = TransportInfo::new(rate)
+        .playing(true)
+        .position_samples(1_000)
+        .tempo(tutti_units::Bpm::of(120.0));
+    let changes = [TransportChange {
+        offset: 70,
+        transport: head.position_samples(5_000),
+    }];
+    let (n_in, n_out) = {
+        let (i, o) = instance.loaded().pins();
+        (i.count() as usize, o.count() as usize)
+    };
+    let (ins, mut outs) = (
+        vec![vec![0.0f32; 200]; n_in],
+        vec![vec![0.0f32; 200]; n_out],
+    );
+    let in_refs: Vec<&[f32]> = ins.iter().map(Vec::as_slice).collect();
+    let mut out_refs: Vec<&mut [f32]> = outs.iter_mut().map(Vec::as_mut_slice).collect();
+    let ctx = Vst2ProcessContext::new(tutti_plugin_types::SampleRate::of(SAMPLE_RATE))
+        .transport(&head)
+        .transport_changes(&changes);
+    instance.process_f32(&in_refs, &mut out_refs, 200, &ctx);
+
+    let cap = read_capture();
+    let told: Vec<(i32, f64)> = cap
+        .calls()
+        .iter()
+        .map(|c| (c.frames, c.sample_pos))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (64, 1_000.0),
+            (6, 1_064.0),
+            (64, 5_000.0),
+            (64, 5_064.0),
+            (2, 5_128.0)
+        ],
+        "64 + 6 from the head, then 64 + 64 + 2 from the change"
     );
 }
 

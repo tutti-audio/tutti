@@ -1,4 +1,4 @@
-//! The inputs a session adds, and what a restart does to them: reopened at
+//! The inputs a session declares, and what a restart does to them: reopened at
 //! the new rate into the same node, with a failure reported typed. Device-free:
 //! the session's inputs open through a test's own capture
 //! (`SessionBuilder::input_opener`) and its output on a `ManualStreamDriver`.
@@ -14,8 +14,9 @@ use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec, StreamLatency};
 use tutti_graph::{InletRing, TapAlign, TapOptions, TapWriter};
 use tutti_session::{
-    DeviceEvent, Error, InputConfig, InputOpener, LiveSession, MainOutput, OpenedInput, Phase,
-    PhaseCx, Session, SessionEvent,
+    DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, KeyError, LiveSession,
+    MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, WireStart,
+    Wires,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -111,6 +112,22 @@ fn poll(session: &mut LiveSession) -> Vec<SessionEvent> {
     out
 }
 
+/// Opens an input and declares it under `key`, its node wired to the main
+/// output when `monitored`.
+fn declare(
+    session: &mut LiveSession,
+    config: InputConfig,
+    key: &'static str,
+    monitored: bool,
+) -> Input {
+    let capture = session.open_input(config).expect("opens");
+    let wire = monitored.then(|| Mention::new(key).connect(MainOutput).unfaded());
+    session
+        .patch((InputDecl::new(key, capture), wire))
+        .expect("declares");
+    session.input(&key).expect("declared")
+}
+
 /// One block rendered, its first stereo frame.
 fn first_frame(session: &mut LiveSession, stream: &ManualStream) -> [f32; 2] {
     let _ = session.update();
@@ -120,33 +137,30 @@ fn first_frame(session: &mut LiveSession, stream: &ManualStream) -> [f32; 2] {
     [block[0], block[1]]
 }
 
-/// **A restart onto another rate reopens an added input at that rate into the
+/// **A restart onto another rate reopens a declared input at that rate into the
 /// same node.** The input is monitored (wired to the main output); after a restart from
 /// 48 kHz to 44.1 kHz the capture was closed first, opened again at 44.1 kHz,
 /// and what its new callback pushes is heard through the node the host holds,
 /// which was never rewired. The old ring is no longer read.
 #[test]
-fn a_restart_reopens_an_added_input_into_the_same_node() {
+fn a_restart_reopens_a_declared_input_into_the_same_node() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (live, stream) = live(&record);
     let mut session = live;
 
-    let input = session
-        .add_input(InputConfig::default().channels(&[0, 1]))
-        .expect("opens");
-    session
-        .graph()
-        .connect(input.node(), MainOutput)
-        .unwrap()
-        .unfaded();
-    // The wire as the host declared it; the render below needs it in force.
-    let wired = session.graph_ref().sources(MainOutput::channel(0)).unwrap();
-    assert_eq!(wired.len(), 1, "monitored");
+    let input = declare(
+        &mut session,
+        InputConfig::default().channels(&[0, 1]),
+        "in",
+        true,
+    );
 
     let block = [0.25, -0.25].repeat(16);
     let mut rec = record.lock();
     let view = Interleaved::new(&block, ChannelLayout::STEREO).unwrap();
-    rec.writers[0].push_interleaved(view);
+    rec.writers[0]
+        .push_interleaved(view)
+        .expect("the reader is held");
     drop(rec);
     assert_eq!(first_frame(&mut session, &stream), [0.25, -0.25]);
 
@@ -166,18 +180,18 @@ fn a_restart_reopens_an_added_input_into_the_same_node() {
     );
 
     // The same node, the same wire: nothing was done to the graph but the swap.
-    assert_eq!(
-        session.graph_ref().sources(MainOutput::channel(0)).unwrap(),
-        wired
-    );
     {
         let mut rec = record.lock();
-        rec.writers[0].push_interleaved(
-            Interleaved::new(&[0.9, 0.9].repeat(16), ChannelLayout::STEREO).unwrap(),
-        );
-        rec.writers[1].push_interleaved(
-            Interleaved::new(&[0.5, -0.5].repeat(16), ChannelLayout::STEREO).unwrap(),
-        );
+        rec.writers[0]
+            .push_interleaved(
+                Interleaved::new(&[0.9, 0.9].repeat(16), ChannelLayout::STEREO).unwrap(),
+            )
+            .expect("the reader is held");
+        rec.writers[1]
+            .push_interleaved(
+                Interleaved::new(&[0.5, -0.5].repeat(16), ChannelLayout::STEREO).unwrap(),
+            )
+            .expect("the reader is held");
     }
     // The swap crossfades in over 10 ms; give it its blocks.
     let mut last = [0.0; 2];
@@ -186,7 +200,9 @@ fn a_restart_reopens_an_added_input_into_the_same_node() {
         let block = [0.5, -0.5].repeat(16);
         let mut rec = record.lock();
         let view = Interleaved::new(&block, ChannelLayout::STEREO).unwrap();
-        rec.writers[1].push_interleaved(view);
+        rec.writers[1]
+            .push_interleaved(view)
+            .expect("the reader is held");
     }
     assert_eq!(
         last,
@@ -198,27 +214,21 @@ fn a_restart_reopens_an_added_input_into_the_same_node() {
 
 /// **A tap on a monitored input's node reads exactly the frames the capture
 /// pushed**, in order and at the capture's width: recording a monitored input
-/// is a raw tap on [`Input::node`](tutti_session::Input::node), beside the wire
+/// is a raw tap on the input's end, beside the wire
 /// that monitors it. Frames the capture had not yet pushed read as silence.
 #[test]
 fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (mut session, stream) = live(&record);
-    let input = session.add_input(InputConfig::default()).expect("opens");
-    session
-        .graph()
-        .connect(input.node(), MainOutput)
-        .unwrap()
-        .unfaded();
-    let ports = [input.node().output(0), input.node().output(1)];
+    declare(&mut session, InputConfig::default(), "in", true);
+    let ends = [Mention::new("in").output(0), Mention::new("in").output(1)];
     let mut tap = session
-        .graph()
-        .taps()
-        .open_ports(
-            &ports,
+        .open_tap(
+            &ends,
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
-        .expect("the input's node exists");
+        .expect("the input's node exists")
+        .into_reader();
 
     // Ten distinct stereo frames, pushed in two pieces.
     let pushed: Vec<f32> = (0..10)
@@ -228,7 +238,8 @@ fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
         let mut rec = record.lock();
         for piece in pushed.chunks(2 * 5) {
             rec.writers[0]
-                .push_interleaved(Interleaved::new(piece, ChannelLayout::STEREO).unwrap());
+                .push_interleaved(Interleaved::new(piece, ChannelLayout::STEREO).unwrap())
+                .expect("the reader is held");
         }
     }
     let _ = session.update();
@@ -237,8 +248,9 @@ fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
         .expect("the stream is open");
 
     let mut got = vec![f32::NAN; 16 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(16)
     );
@@ -257,7 +269,7 @@ fn an_input_that_cannot_be_reopened_is_reported_with_its_error() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (live, _stream) = live(&record);
     let mut session = live;
-    let input = session.add_input(InputConfig::default()).expect("opens");
+    declare(&mut session, InputConfig::default(), "in", false);
     record.lock().fail_from = Some(1);
 
     let (driver, _new) = ManualStreamDriver::new();
@@ -275,7 +287,7 @@ fn an_input_that_cannot_be_reopened_is_reported_with_its_error() {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no InputReopenFailed in {events:?}"));
-    assert_eq!(*failed.0, input.node().erase());
+    assert_eq!(*failed.0, "in");
     assert!(
         matches!(failed.1, Error::Device(tutti_cpal::DeviceError::InvalidDevice(why)) if why == "unplugged"),
         "{:?}",
@@ -330,7 +342,7 @@ fn device_latency_is_the_reported_delay_in_frames_and_none_before_a_report() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (live, stream) = live(&record);
     let mut session = live;
-    let _input = session.add_input(InputConfig::default()).expect("opens");
+    let _input = declare(&mut session, InputConfig::default(), "in", false);
 
     let none = session.device().latency();
     assert_eq!((none.input, none.output), (None, None), "nothing reported");
@@ -366,8 +378,10 @@ fn removing_an_inputs_node_closes_the_capture_and_a_restart_does_not_reopen_it()
     let record = Arc::new(Mutex::new(Record::default()));
     let (live, _stream) = live(&record);
     let mut session = live;
-    let input = session.add_input(InputConfig::default()).expect("opens");
-    session.remove(input.node()).unwrap();
+    declare(&mut session, InputConfig::default(), "in", false);
+    session
+        .patch(Vec::<InputDecl<&'static str>>::new())
+        .expect("a patch without the input removes it");
     for _ in 0..4 {
         let _ = session.update();
     }
@@ -395,9 +409,15 @@ fn a_switch_to_the_timer_ends_every_capture_and_reports_each_once() {
     let (live, _stream) = live(&record);
     let mut session = live;
     let first = session
-        .add_input(InputConfig::default().channels(&[0, 1]))
+        .open_input(InputConfig::default().channels(&[0, 1]))
         .expect("opens");
-    let second = session.add_input(InputConfig::default()).expect("opens");
+    let second = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch((
+            InputDecl::new("first", first),
+            InputDecl::new("second", second),
+        ))
+        .expect("declares");
     let mut system = session
         .into_system_clock()
         .unwrap_or_else(|e| panic!("switches: {}", e.error()));
@@ -414,11 +434,7 @@ fn a_switch_to_the_timer_ends_every_capture_and_reports_each_once() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        closed,
-        [first.node().erase(), second.node().erase()],
-        "{events:?}"
-    );
+    assert_eq!(closed, ["first", "second"], "{events:?}");
     let again = system.update();
     assert!(
         !again
@@ -426,15 +442,15 @@ fn a_switch_to_the_timer_ends_every_capture_and_reports_each_once() {
             .any(|e| matches!(e, SessionEvent::Device(DeviceEvent::InputClosed { .. }))),
         "reported once"
     );
-    assert!(system.graph_ref().contains(first.node()), "the node stays");
+    assert!(system.node(&"first").is_ok(), "the node stays");
 }
 
 /// **A capture that serves one width refuses a session of the other at the call
 /// that opens the input.** An `f32` capture on an `f64` device session: the
-/// build succeeds and `add_input` returns the capture's own refusal, with no
+/// build succeeds and `open_input` returns the capture's own refusal, with no
 /// writer handed out.
 #[test]
-fn a_capture_refusing_the_sessions_width_fails_the_add_input_call() {
+fn a_capture_refusing_the_sessions_width_fails_the_open_input_call() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (driver, _stream): (_, ManualStream<f64>) = ManualStreamDriver::<f64>::new();
     let spec = OutputSpec::new(
@@ -449,7 +465,7 @@ fn a_capture_refusing_the_sessions_width_fails_the_add_input_call() {
         .build_device_on(spec, driver)
         .expect("builds with no device");
 
-    let refused = session.add_input(InputConfig::default());
+    let refused = session.open_input(InputConfig::default());
 
     assert!(
         matches!(
@@ -459,4 +475,99 @@ fn a_capture_refusing_the_sessions_width_fails_the_add_input_call() {
         "{refused:?}"
     );
     assert!(record.lock().writers.is_empty());
+}
+
+/// **One capture declared under two keys in one patch is refused, naming the
+/// second key, and nothing changes**: the ring goes to one node only.
+#[test]
+fn a_capture_declared_under_two_keys_is_refused_and_changes_nothing() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, _stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    let refused = session.patch((
+        InputDecl::new("a", capture.clone()),
+        InputDecl::new("b", capture),
+    ));
+    assert_eq!(refused.map(drop), Err(PatchError::SpentCapture("b")));
+    assert!(matches!(
+        session.input(&"a"),
+        Err(KeyError::Undeclared("a"))
+    ));
+    assert!(matches!(
+        session.input(&"b"),
+        Err(KeyError::Undeclared("b"))
+    ));
+}
+
+/// **A capture a key keeps across patches is accepted each time and stays
+/// live**: the second patch declares the same capture under the same key, takes
+/// nothing, and the input still renders what its ring is fed.
+#[test]
+fn a_capture_kept_under_its_key_is_accepted_again_and_stays_live() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    let declare = |session: &mut LiveSession| {
+        let wire = Mention::new("in").connect(MainOutput).unfaded();
+        session
+            .patch((InputDecl::new("in", capture.clone()), wire))
+            .expect("declares")
+    };
+    declare(&mut session);
+    let patched = declare(&mut session);
+    assert!(
+        patched.rebuilt.is_empty() && patched.readded.is_empty(),
+        "{patched:?}"
+    );
+    let block = [0.25, -0.25].repeat(16);
+    record.lock().writers[0]
+        .push_interleaved(Interleaved::new(&block, ChannelLayout::STEREO).unwrap())
+        .expect("the reader is held");
+    assert_eq!(first_frame(&mut session, &stream), [0.25, -0.25]);
+}
+
+/// **A capture whose key a patch removed is spent**: declaring it again under
+/// that key is refused, and it is opened again to be declared again.
+#[test]
+fn a_capture_whose_key_was_removed_cannot_be_declared_again() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, _stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", capture.clone()))
+        .expect("declares");
+    session
+        .patch(Vec::<InputDecl<&'static str>>::new())
+        .expect("a patch without the input removes it");
+    let again = session.patch(InputDecl::new("in", capture));
+    assert_eq!(again.map(drop), Err(PatchError::SpentCapture("in")));
+    let fresh = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", fresh))
+        .expect("a capture opened again declares");
+}
+
+/// **A capture opened before a restart onto another rate, and declared after
+/// it, is refused, naming its key**: a restart reopens only the
+/// declared inputs, so its ring is still filled at the old rate, and an inlet
+/// never resamples. Nothing changes, and the capture opened again declares.
+#[test]
+fn a_capture_opened_before_a_restart_to_another_rate_is_refused() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, _stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    let (driver, _new) = ManualStreamDriver::new();
+    session
+        .restart_on(spec_at(44_100.0), driver, None, None)
+        .expect("restarts");
+    let refused = session.patch(InputDecl::new("in", capture));
+    assert_eq!(refused.map(drop), Err(PatchError::CaptureRate("in")));
+    assert!(matches!(
+        session.input(&"in"),
+        Err(KeyError::Undeclared("in"))
+    ));
+    let fresh = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", fresh))
+        .expect("a capture opened at the new rate declares");
 }

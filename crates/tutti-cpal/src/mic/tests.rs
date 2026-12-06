@@ -70,26 +70,24 @@ fn a_chosen_i16_input_is_taken_over_f32() {
     assert_eq!(chosen.sample_format(), cpal::SampleFormat::I16);
 }
 
-/// **A chosen I16 on a device that offers only U16 opens the U16 type**, which
-/// the callback decodes as I16 with the sign bit flipped; with both offered the
-/// signed one wins.
+/// **A format opens as exactly itself**: U16 as U16, never as I16, and an I16
+/// choice on a device that offers only U16 is the named error.
 #[test]
-fn a_chosen_i16_input_on_a_u16_only_device_opens_u16() {
-    let only = choose_wanting(
-        &[range(44_100, 48_000, cpal::SampleFormat::U16)],
-        Some(SampleFormat::I16),
-    )
-    .unwrap();
-    assert_eq!(only.sample_format(), cpal::SampleFormat::U16);
-    let both = choose_wanting(
-        &[
-            range(44_100, 48_000, cpal::SampleFormat::U16),
-            range(44_100, 48_000, cpal::SampleFormat::I16),
-        ],
-        Some(SampleFormat::I16),
-    )
-    .unwrap();
-    assert_eq!(both.sample_format(), cpal::SampleFormat::I16);
+fn a_chosen_input_format_opens_as_exactly_that_format() {
+    let ranges = [
+        range(44_100, 48_000, cpal::SampleFormat::U16),
+        range(44_100, 48_000, cpal::SampleFormat::I16),
+    ];
+    let u16s = choose_wanting(&ranges, Some(SampleFormat::U16)).unwrap();
+    assert_eq!(u16s.sample_format(), cpal::SampleFormat::U16);
+    let i16s = choose_wanting(&ranges, Some(SampleFormat::I16)).unwrap();
+    assert_eq!(i16s.sample_format(), cpal::SampleFormat::I16);
+    let err =
+        choose_wanting(&ranges[..1], Some(SampleFormat::I16)).expect_err("only U16 is offered");
+    assert!(
+        matches!(err, DeviceError::InputFormatUnavailable { .. }),
+        "{err:?}"
+    );
 }
 
 /// **A chosen format the device lacks at the rate is the named error**, with
@@ -259,7 +257,9 @@ fn mic_with_ring(width: u16, frames: usize) -> (MicIn, TapWriter) {
 fn a_full_ring_counts_the_frames_the_callback_dropped() {
     let (mut mic, mut writer) = mic_with_ring(2, 2);
     for i in 0..5 {
-        writer.push_interleaved(Interleaved::new(&[i as f32, 0.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[i as f32, 0.0], writer.layout()).unwrap())
+            .expect("the reader is held");
     }
     assert_eq!(Source::take_lost(&mut mic), Samples::new(3));
     assert_eq!(
@@ -307,7 +307,7 @@ fn monitor_capture<F: Float>(
 }
 
 /// A monitor capture, whose only consumer is the graph's inlet draining the
-/// ring (the `Session::add_input` path), loses no frames however many blocks
+/// ring (the `Session::open_input` path), loses no frames however many blocks
 /// run: no recording ring fills with nobody to pull it.
 #[test]
 fn a_monitor_only_capture_never_counts_a_loss() {
@@ -496,7 +496,8 @@ fn a_disconnected_mic_hands_over_its_buffered_frames_then_reads_failed() {
             .unwrap(),
     );
 
-    prod.push_interleaved(Interleaved::new(&[0.5, -0.5], prod.layout()).unwrap());
+    prod.push_interleaved(Interleaved::new(&[0.5, -0.5], prod.layout()).unwrap())
+        .expect("the reader is held");
     faults.record(
         BackendErrorKind::DeviceGone,
         &"device not available",
@@ -577,18 +578,17 @@ fn ring_depths_follow_the_stream_rate() {
     }
 }
 
-/// An offset-binary device reads by the rule in `Sample` on the signed format
-/// of its width, after the sign bit flips back: mid-scale is silence, `3 * 2^14`
-/// is 0.5 and 0 is -1.
+/// An offset-binary device reads by the rule in `Sample`: mid-scale is silence,
+/// `3 * 2^14` is 0.5 and 0 is -1.
 #[test]
 fn an_offset_binary_input_reads_mid_scale_as_silence() {
     let (mut cap, mut mic) = capture(1, &[0], 64);
-    cap.block(&[32768u16, 49152, 0], edge::from_offset::<u16, f32>);
+    cap.block(&[32768u16, 49152, 0], edge::from_native::<u16, f32>);
     let mut out = vec![9.0f32; 8];
     assert_eq!(pull_into(&mut mic, &mut out), Pull::Frames(Samples::new(3)));
     assert_eq!(out[..3], [0.0, 0.5, -1.0]);
-    assert_eq!(edge::from_offset::<u8, f32>(128), 0.0);
-    assert_eq!(edge::from_offset::<u32, f32>(2_147_483_648), 0.0);
+    assert_eq!(edge::from_native::<u8, f32>(128), 0.0);
+    assert_eq!(edge::from_native::<u32, f32>(2_147_483_648), 0.0);
 }
 
 /// An `i32` device keeps its 31 bits in an `f64` graph: `0x4000_0001` is
@@ -609,36 +609,6 @@ fn an_i32_capture_in_an_f64_graph_keeps_more_than_24_bits() {
     let mut out = [9.0f64; 4];
     assert_eq!(pull_into(&mut mic, &mut out), Pull::Frames(Samples::new(3)));
     assert_eq!(out[..3], [want, -1.0, 0.0]);
-}
-
-/// Offset-binary `u8`, `u16` and `u32` read by the rule in `Sample` on the
-/// signed format of their width, in either float: mid-scale is silence, the
-/// top code is `(2^(n-1) - 1) / 2^(n-1)` and zero is -1.
-fn offset_binary_reads_by_the_sample_rule<F: Float + PartialEq + std::fmt::Debug>() {
-    let f = |x: f64| F::from_f64(x);
-    assert_eq!(edge::from_offset::<u8, F>(128), f(0.0));
-    assert_eq!(edge::from_offset::<u8, F>(255), f(127.0 / 128.0));
-    assert_eq!(edge::from_offset::<u8, F>(0), f(-1.0));
-    assert_eq!(edge::from_offset::<u16, F>(32768), f(0.0));
-    assert_eq!(edge::from_offset::<u16, F>(49152), f(0.5));
-    assert_eq!(edge::from_offset::<u16, F>(65535), f(32767.0 / 32768.0));
-    assert_eq!(edge::from_offset::<u32, F>(2_147_483_648), f(0.0));
-    assert_eq!(edge::from_offset::<u32, F>(0), f(-1.0));
-}
-
-#[test]
-fn offset_binary_reads_by_the_sample_rule_in_f32() {
-    offset_binary_reads_by_the_sample_rule::<f32>();
-}
-
-/// In `f64` the `u32` code `0xC000_0001` (signed `0x4000_0001`) keeps its last
-/// bit, which `f32` rounds away.
-#[test]
-fn offset_binary_reads_by_the_sample_rule_in_f64() {
-    offset_binary_reads_by_the_sample_rule::<f64>();
-    let want = f64::from((1u32 << 30) + 1) / f64::from(1u32 << 31);
-    assert_eq!(edge::from_offset::<u32, f64>(0xC000_0001), want);
-    assert_ne!(f64::from(edge::from_offset::<u32, f32>(0xC000_0001)), want);
 }
 
 /// The capture callback of an `f64` graph does not allocate either: `i32` and

@@ -62,6 +62,126 @@ pub(crate) mod midi {
     }
 }
 
+/// A block's log lines on the wire: a sequence of `(level, text)`, the level a
+/// byte (`RtLevel`'s own numbering, 1 `Error` to 5 `Trace`) and the text at
+/// most [`TEXT_CAPACITY`](tutti_plugin_types::TEXT_CAPACITY) bytes of UTF-8.
+///
+/// [`RtRecord`](tutti_plugin_types::RtRecord) is not serde, and its other fields are
+/// the executor's to fill, so the wire carries only what a plugin's line is: a
+/// level and a text, and the types stop at the IPC boundary. Used as
+/// `#[serde(with = "wire::lines")]`. A decoded line is a plugin's
+/// ([`RtTarget::Plugin`](tutti_plugin_types::RtTarget::Plugin)).
+///
+/// Encoding walks the list in place and allocates nothing. Decoding builds the
+/// inline [`LineVec`](tutti_plugin_types::LineVec) with the text in a fixed
+/// buffer, and refuses what it would have to repair: more than
+/// [`MAX_LINES`](tutti_plugin_types::MAX_LINES) lines, a level that is none, a
+/// text past the capacity, or bytes that are not UTF-8.
+pub(crate) mod lines {
+    use std::fmt;
+
+    use serde::de::{self, SeqAccess, Visitor};
+    use serde::{Deserialize, Deserializer, Serializer};
+    use tutti_plugin_types::{LineVec, MAX_LINES, RtLevel, RtRecord, RtTarget, TEXT_CAPACITY};
+
+    /// A line's text, in a fixed buffer.
+    struct Text {
+        bytes: [u8; TEXT_CAPACITY],
+        len: usize,
+    }
+
+    impl Text {
+        fn as_str(&self) -> &str {
+            // Filled from a `&str` by `visit_str`: valid UTF-8.
+            std::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Text {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Bytes;
+
+            impl Visitor<'_> for Bytes {
+                type Value = Text;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    write!(f, "UTF-8 text of at most {TEXT_CAPACITY} bytes")
+                }
+
+                fn visit_str<E: de::Error>(self, text: &str) -> Result<Text, E> {
+                    if text.len() > TEXT_CAPACITY {
+                        return Err(de::Error::invalid_length(text.len(), &self));
+                    }
+                    let mut out = Text {
+                        bytes: [0; TEXT_CAPACITY],
+                        len: text.len(),
+                    };
+                    out.bytes[..text.len()].copy_from_slice(text.as_bytes());
+                    Ok(out)
+                }
+            }
+
+            d.deserialize_str(Bytes)
+        }
+    }
+
+    /// The levels, in the order of their byte minus one.
+    const LEVELS: [RtLevel; 5] = [
+        RtLevel::Error,
+        RtLevel::Warn,
+        RtLevel::Info,
+        RtLevel::Debug,
+        RtLevel::Trace,
+    ];
+
+    /// Encodes each line as `(level, text)`.
+    pub(crate) fn serialize<S: Serializer>(lines: &LineVec, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(
+            lines
+                .iter()
+                .map(|l| (l.level() as u8, l.text().unwrap_or(""))),
+        )
+    }
+
+    /// Decodes a list of at most [`MAX_LINES`] lines.
+    ///
+    /// # Errors
+    ///
+    /// A longer list, a level that is none, a text past the capacity, and a text
+    /// that is not UTF-8 are decode errors.
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<LineVec, D::Error> {
+        struct Lines;
+
+        impl<'de> Visitor<'de> for Lines {
+            type Value = LineVec;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "at most {MAX_LINES} log lines")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                if let Some(len) = seq.size_hint()
+                    && len > MAX_LINES
+                {
+                    return Err(de::Error::invalid_length(len, &self));
+                }
+                let mut out = LineVec::new();
+                while let Some((level, text)) = seq.next_element::<(u8, Text)>()? {
+                    let level = usize::from(level)
+                        .checked_sub(1)
+                        .and_then(|i| LEVELS.get(i))
+                        .ok_or_else(|| de::Error::custom("a log line's level is none"))?;
+                    out.try_push(RtRecord::line(*level, RtTarget::Plugin, text.as_str()))
+                        .map_err(|_| de::Error::invalid_length(MAX_LINES + 1, &self))?;
+                }
+                Ok(out)
+            }
+        }
+
+        d.deserialize_seq(Lines)
+    }
+}
+
 /// An editor size as a [`dpi::Size`], in the encoding `dpi`'s `serde` feature gives it.
 ///
 /// A logical extent is an `f64`, so on decode one that is not finite or is
@@ -160,9 +280,83 @@ pub(crate) mod size_opt_result {
 
 #[cfg(test)]
 mod tests {
+    use crate::AttachedRequest;
     use serde::{Deserialize, Serialize};
-    use tutti_plugin_types::{EditorError, MIDI_STACK_CAPACITY, MidiEventVec, WireMidi};
+    use tutti_plugin_types::{
+        EditorError, LineVec, MAX_LINES, MIDI_STACK_CAPACITY, MidiEventVec, RtLevel, RtRecord,
+        RtTarget, TEXT_CAPACITY, WireMidi,
+    };
     use tutti_ump::Ump;
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Lines {
+        #[serde(with = "super::lines")]
+        pub lines: LineVec,
+    }
+
+    /// The bytes of a line list as a peer writes it: the count, then each line's
+    /// level byte, length and text bytes. Built by hand, since no `LineVec` can
+    /// hold what the tests below refuse.
+    fn lines_bytes(lines: &[(u8, &[u8])]) -> Vec<u8> {
+        let mut bytes = postcard::to_allocvec(&(lines.len() as u64)).unwrap();
+        for (level, text) in lines {
+            bytes.push(*level);
+            bytes.extend(postcard::to_allocvec(&(text.len() as u64)).unwrap());
+            bytes.extend_from_slice(text);
+        }
+        bytes
+    }
+
+    /// **Decoding a block's lines allocates nothing**: the text lands in a fixed
+    /// buffer and the list is inline, so a reply with lines costs the lane
+    /// thread no allocation.
+    #[test]
+    fn decoding_lines_does_not_allocate() {
+        let bytes = lines_bytes(&[
+            (2, &b"one"[..]),
+            (3, &b"two"[..]),
+            (5, &b""[..]),
+            (1, &b"four"[..]),
+        ]);
+        let mut decoded = 0;
+        assert_no_alloc::assert_no_alloc(|| {
+            if let Ok(lines) = postcard::from_bytes::<Lines>(&bytes) {
+                decoded = lines.lines.len();
+            }
+        });
+        assert_eq!(decoded, MAX_LINES);
+    }
+
+    /// **A line list decodes as written and refuses what it would have to
+    /// repair**: more than `MAX_LINES` lines, a level that is none (0 and 6), a
+    /// text past the capacity, and text that is not UTF-8 each fail the frame,
+    /// where a list at the cap and a text at the capacity are taken whole.
+    #[test]
+    fn a_line_list_is_taken_whole_or_refused() {
+        let text = "x".repeat(TEXT_CAPACITY);
+        let whole = Lines {
+            lines: (0..MAX_LINES)
+                .map(|_| RtRecord::line(RtLevel::Warn, RtTarget::Plugin, &text))
+                .collect(),
+        };
+        let bytes = postcard::to_allocvec(&whole).unwrap();
+        assert_eq!(postcard::from_bytes::<Lines>(&bytes).unwrap(), whole);
+
+        let refused =
+            |lines: &[(u8, &[u8])]| postcard::from_bytes::<Lines>(&lines_bytes(lines)).is_err();
+        assert!(refused(&[(2, &b"a"[..]); MAX_LINES + 1]), "past the cap");
+        assert!(refused(&[(0, &b"a"[..])]), "level 0");
+        assert!(refused(&[(6, &b"a"[..])]), "level 6");
+        assert!(
+            refused(&[(2, &[b'x'; TEXT_CAPACITY + 1])]),
+            "past the capacity"
+        );
+        assert!(refused(&[(2, &[0xFF, 0xFE])]), "not UTF-8");
+        assert!(
+            !refused(&[(1, &b"a"[..]), (5, &b""[..])]),
+            "the same list, whole"
+        );
+    }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Holder {
@@ -211,17 +405,17 @@ mod tests {
         use tutti_units::ParamId;
         use tutti_units::SampleRate;
 
-        let text = ControlRequest::GetParameterText {
+        let text: ControlRequest = ControlRequest::GetParameterText {
             param_id: ParamId::new(0x0102_0304),
             value: Normalized::of(0.25),
         };
-        // variant 12, id 0x0102_0304 as a varint, 0.25f64
+        // variant 10, id 0x0102_0304 as a varint, 0.25f64
         assert_eq!(
             postcard::to_allocvec(&text).unwrap(),
-            [12, 0x84, 0x86, 0x88, 0x08, 0, 0, 0, 0, 0, 0, 208, 63]
+            [10, 0x84, 0x86, 0x88, 0x08, 0, 0, 0, 0, 0, 0, 208, 63]
         );
 
-        let rate = ControlRequest::SetSampleRate {
+        let rate: ControlRequest = ControlRequest::SetSampleRate {
             rate: SampleRate::SR_48K,
         };
         // variant 4, 48000.0f64
@@ -308,8 +502,8 @@ mod tests {
     }
 
     /// **The editor messages are written in the widths the spec's rules give.** A
-    /// variant tag is a varint over declaration order (`OpenEditor` is 17 of the
-    /// control requests, `EditorOpened` 15 of the replies); a size is a unit tag then two varints (physical) or two `f64`
+    /// variant tag is a varint over declaration order (`OpenEditor` is 14 of the
+    /// control requests, `EditorOpened` 12 of the replies); a size is a unit tag then two varints (physical) or two `f64`
     /// (logical), a scale an `f64`, a parent an `Option<u64>`.
     #[test]
     fn the_editor_messages_are_written_in_the_specs_widths() {
@@ -326,34 +520,35 @@ mod tests {
             postcard::to_allocvec(&Size::Logical(LogicalSize::new(1.0, 2.0))).unwrap(),
             [1, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x40]
         );
-        let open = ControlRequest::OpenEditor {
+        let open: ControlRequest = ControlRequest::OpenEditor {
             parent: None,
             scale: ContentScale::IDENTITY,
         };
         assert_eq!(
             postcard::to_allocvec(&open).unwrap(),
-            [17, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
+            [14, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
         );
-        let embedded = ControlRequest::OpenEditor {
+        let embedded: ControlRequest = ControlRequest::OpenEditor {
             parent: Some(300),
             scale: ContentScale::IDENTITY,
         };
         assert_eq!(
             postcard::to_allocvec(&embedded).unwrap(),
-            [17, 1, 0xac, 0x02, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
+            [14, 1, 0xac, 0x02, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
         );
         assert_eq!(
-            postcard::to_allocvec(&ControlRequest::CloseEditor).unwrap(),
-            [18]
+            postcard::to_allocvec(&ControlRequest::<AttachedRequest>::CloseEditor).unwrap(),
+            [15]
         );
-        let mut resize = vec![19];
+        let mut resize = vec![16];
         resize.extend(size_bytes);
         assert_eq!(
-            postcard::to_allocvec(&ControlRequest::SetEditorSize { size }).unwrap(),
+            postcard::to_allocvec(&ControlRequest::<AttachedRequest>::SetEditorSize { size })
+                .unwrap(),
             resize
         );
 
-        let mut opened = vec![15, 0, 1];
+        let mut opened = vec![12, 0, 1];
         opened.extend(size_bytes);
         assert_eq!(
             postcard::to_allocvec(&ControlReply::EditorOpened {
@@ -367,9 +562,9 @@ mod tests {
                 result: Err(EditorError::NoPlugin)
             })
             .unwrap(),
-            [15, 1, 4]
+            [12, 1, 4]
         );
-        let mut sized = vec![16, 0];
+        let mut sized = vec![13, 0];
         sized.extend(size_bytes);
         assert_eq!(
             postcard::to_allocvec(&ControlReply::EditorSized { result: Ok(size) }).unwrap(),
@@ -380,10 +575,10 @@ mod tests {
                 result: Err(EditorError::FloatingEditor)
             })
             .unwrap(),
-            [16, 1, 14]
+            [13, 1, 14]
         );
         assert!(matches!(
-            postcard::from_bytes::<ControlReply>(&[16, 1, 14]),
+            postcard::from_bytes::<ControlReply>(&[13, 1, 14]),
             Ok(ControlReply::EditorSized {
                 result: Err(EditorError::FloatingEditor)
             })
@@ -396,7 +591,7 @@ mod tests {
         );
         assert_eq!(postcard::to_allocvec(&News::EditorClosed).unwrap(), [8]);
         // The scale is a checked value on the wire: a NaN is refused.
-        let mut nan = vec![17, 0];
+        let mut nan = vec![14, 0];
         nan.extend(f64::NAN.to_le_bytes());
         assert!(postcard::from_bytes::<ControlRequest>(&nan).is_err());
     }
@@ -417,7 +612,9 @@ mod tests {
             logical(1.0, f64::NEG_INFINITY),
         ];
         let roundtrips = |size: Size| {
-            let host = postcard::to_allocvec(&ControlRequest::SetEditorSize { size }).unwrap();
+            let host =
+                postcard::to_allocvec(&ControlRequest::<AttachedRequest>::SetEditorSize { size })
+                    .unwrap();
             let wants = postcard::to_allocvec(&News::EditorWantsSize { size }).unwrap();
             let sized =
                 postcard::to_allocvec(&ControlReply::EditorSized { result: Ok(size) }).unwrap();
@@ -457,7 +654,7 @@ mod tests {
             bytes
         };
         let get_text = || {
-            postcard::to_allocvec(&ControlRequest::GetParameterText {
+            postcard::to_allocvec(&ControlRequest::<AttachedRequest>::GetParameterText {
                 param_id: ParamId::new(1),
                 value: Normalized::of(0.5),
             })

@@ -195,6 +195,8 @@ mod tests {
     use crate::header::SLAB_HEADER_BYTES;
     use rustix::fs::fstat;
     use rustix::io::Errno;
+    use tutti_buffers::FloatWidth;
+    use tutti_rt::{load_samples, store_samples};
 
     /// Deliberately not a page multiple.
     const SIZE: usize = SLAB_HEADER_BYTES + 64;
@@ -213,7 +215,7 @@ mod tests {
     /// it up to a page).
     #[test]
     fn the_object_is_at_least_the_size_it_was_made_with() {
-        let (_w, handle) = MappingWriter::create(SIZE).unwrap();
+        let (_w, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
         assert!(fstat(&handle.0).unwrap().st_size >= SIZE as i64);
     }
 
@@ -224,7 +226,7 @@ mod tests {
     fn a_second_ftruncate_is_refused_to_every_holder() {
         use std::os::fd::AsFd;
         use std::os::unix::net::UnixStream;
-        let (host, handle) = MappingWriter::create(SIZE).unwrap();
+        let (host, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
         let (a, b) = UnixStream::pair().unwrap();
         handle.send(a.as_fd()).unwrap();
         let received = SlabHandle::receive(b.as_fd(), handle.wire()).unwrap();
@@ -242,7 +244,14 @@ mod tests {
             }
         }
         // The host's mapping still reads what it holds.
-        let mut back = [0u8; 8];
-        host.mapping().read(SLAB_HEADER_BYTES, &mut back);
+        let mut back = [0.0f32; 2];
+        load_samples(
+            host.mapping()
+                .region(SLAB_HEADER_BYTES, 2)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &mut back,
+        );
     }
 }

@@ -28,7 +28,9 @@ atomic_float = { version = "1.1", default-features = false, features = ["atomic_
 # `Publisher`/`Loan`/`Reader`, re-exported at the root: the cell non-scalar state
 # reaches the audio thread through. A general-purpose crate that names no tutti
 # crate; it comes from crates.io.
-arc-lend = "0.2.1"
+arc-lend = "0.2.4"
+# `Queue<T>`'s storage: the one place crossbeam's `ArrayQueue` is named.
+crossbeam-queue = { version = "0.3", default-features = false, features = ["alloc"] }
 # The byte views behind `SeqWriter<T>`: a `NoUninit +
 # AnyBitPattern` value to and from its bytes with no `unsafe`.
 bytemuck = { version = "1.16", features = ["derive"] }
@@ -46,6 +48,8 @@ bytemuck = { version = "1.16", features = ["derive"] }
 thiserror = { workspace = true, features = ["std"] }
 # `Instant`, the clock the waits and `BlockWaits` read (the web's `performance.now()` there).
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
+# `#[derive(AtomicWord)]`, re-exported at the root beside the trait, and `#[derive(OpaqueDebug)]`.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 # The bells' tick yields to its drive between passes.
 futures-lite.workspace = true
 # `tracing::warn!` when the bells' tick task does not end at the drop.
@@ -53,7 +57,7 @@ tracing.workspace = true
 # `Sample`, the formats `PosRing` is generic over, and `ChannelLayout`, the width it is written in.
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
 # `Reading` for every `Unit`: a `Gauge<Db>` holds a unit, and the unit vocabulary is below this crate.
-# `ranged!`, which writes `RequestFlag`.
+# `#[derive(Ranged)]`, which writes `RequestFlag`, reached through this crate's re-export.
 tutti-units = { version = "0.0.1", path = "../tutti-units", default-features = false }
 
 # `RtScope`'s sanitizer region (the `rtsan` feature): a runtime of libc interceptors that

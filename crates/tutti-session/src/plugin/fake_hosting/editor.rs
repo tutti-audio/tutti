@@ -8,54 +8,43 @@
 //! node over `host`, so no `plugin-server` and no display is
 //! needed.
 
-use super::{Inert, host, host_served};
-use std::sync::Arc;
+use super::{Served, host, host_served, load_fake};
 
 use dpi::PhysicalSize;
 
-use crate::{DetachedSession, EditorCallError, Opened, Session};
+use crate::{EditorCallError, Opened, Session};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::StandInWindow;
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
-use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::fake::{Call, FakePlugin};
-use tutti_plugin_types::{ContentScale, EditorError};
+use tutti_plugin_types::{ContentScale, EditorError, EditorSize};
 use tutti_units::SampleRate;
 
-/// A detached session with a fake plugin (with an editor) at a node.
-fn session_with_editor() -> (DetachedSession, NodeKey, FakePlugin) {
-    hosting(Inert::default())
+/// An offline session.
+fn session() -> Session {
+    Session::builder()
+        .outputs_floor(ChannelLayout::STEREO)
+        .outputs(ChannelLayout::STEREO)
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds")
 }
 
-/// [`session_with_editor`] over `backend`.
-fn hosting(backend: Inert) -> (DetachedSession, NodeKey, FakePlugin) {
-    hosting_as(backend, false)
-}
-
-/// [`hosting`], the plugin served from a plugin server or in process.
-fn hosting_as(backend: Inert, served: bool) -> (DetachedSession, NodeKey, FakePlugin) {
+/// An offline session with a fake plugin (with an editor) at a node.
+fn session_with_editor() -> (Session, NodeKey, FakePlugin) {
     let (fake, loaded) = FakePlugin::new();
     fake.with_editor(true);
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    let handle = PluginHandle::from_backend(
-        Arc::new(backend),
-        Some(control),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
+    let mut s = session();
+    let handle = load_fake(&s, &loaded);
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    host(
+        &mut s,
+        node,
+        handle,
+        tutti_plugin_types::PluginRef::file("fake.clap"),
     );
-    let mut s = Session::builder()
-        .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    let plugin = tutti_plugin_types::PluginRef::file("fake.clap");
-    if served {
-        host_served(&mut s, node, handle, plugin);
-    } else {
-        host(&mut s, node, handle, plugin);
-    }
     s.commit();
     (s, node.erase(), fake)
 }
@@ -252,27 +241,29 @@ fn a_removed_plugin_is_dropped_by_the_main_threads_update_not_by_another() {
 /// update**: nothing of it waits in the graveyard.
 #[test]
 fn a_removed_served_plugin_drops_at_once() {
-    let backend = Inert::default();
-    let dropped_on = Arc::clone(&backend.dropped_on);
-    let (mut s, node, _fake) = hosting_as(backend, true);
+    let served = Served::new();
+    let mut s = session();
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    host_served(
+        &mut s,
+        node,
+        served.handle.clone(),
+        tutti_plugin_types::PluginRef::file("fake.clap"),
+    );
+    s.commit();
+    drop(served);
     s.remove(node).unwrap();
     assert_eq!(s.retired_plugins(), 0, "nothing is parked");
-    assert_eq!(
-        *dropped_on.lock(),
-        Some(std::thread::current().id()),
-        "the removing thread dropped it"
-    );
 }
 
 /// **An in-process plugin's record drops on the main thread, whichever thread
-/// removed it:** the removal on another thread leaves the backend alive, and
+/// removed it:** the removal on another thread leaves the plugin alive, and
 /// the main thread's update is where its last owner lets go.
 #[test]
 fn a_removed_in_process_plugin_drops_on_the_main_thread() {
-    let backend = Inert::default();
-    let dropped_on = Arc::clone(&backend.dropped_on);
-    let (mut s, node, _fake) = hosting(backend);
+    let (s, node, fake) = session_with_editor();
     let remover = std::thread::spawn(move || {
+        let mut s = s;
         s.remove(node).unwrap();
         s
     })
@@ -280,11 +271,11 @@ fn a_removed_in_process_plugin_drops_on_the_main_thread() {
     .unwrap();
     let mut s = remover;
     assert_eq!(s.retired_plugins(), 1, "the record is parked");
-    assert_eq!(*dropped_on.lock(), None, "nothing dropped yet");
+    assert!(fake.dropped_on().is_empty(), "nothing dropped yet");
     let _ = s.update_on(tutti_fixtures::main_thread());
     assert_eq!(
-        *dropped_on.lock(),
-        Some(std::thread::current().id()),
+        fake.dropped_on(),
+        [std::thread::current().id()],
         "the main thread dropped it"
     );
 }
@@ -309,7 +300,7 @@ fn a_removal_ends_the_editor() {
         Err(EditorCallError::Ended)
     ));
     assert!(matches!(
-        editor.resize(PhysicalSize::new(2, 2).into()),
+        editor.resize(EditorSize::of(PhysicalSize::new(2, 2).into())),
         Err(EditorCallError::Ended)
     ));
     assert_eq!(editor.requested_size(), None);

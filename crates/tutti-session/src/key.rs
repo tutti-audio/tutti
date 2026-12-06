@@ -1,7 +1,6 @@
-//! Typed keys, ports and the one wiring vocabulary of the session's
-//! [`Graph`].
+//! Typed keys, ports and the wiring vocabulary of the session's graph.
 //!
-//! - [`Key<N>`] is a node's identity with its type: [`Graph::add`] returns one, and every call that takes a node takes
+//! - [`Key<N>`] is a node's identity with its type: a patch's declaration yields one, and every call that takes a node takes
 //!   `impl Into<NodeKey>`, so a [`Key`] and an erased [`NodeKey`] both work.
 //! - [`OutputPort`] and [`InputPort`] name one channel: a node's output or input
 //!   port (`key.output(0)`, `key.input(1)`) or a main output channel
@@ -9,7 +8,7 @@
 //! - [`EventOutputPort`] and [`EventInputPort`] name one event port
 //!   (`key.event_output(0)`, `key.event_input(1)`); **event input 0 is the
 //!   node's main event input**, where the chase (`Node::chase`) delivers.
-//! - [`Graph::connect`] takes an [`Outlet`] and an [`Inlet`] of the same kind
+//! - A wire joins an [`Outlet`] and an [`Inlet`] of the same kind
 //!   of wire: one channel, a node's whole main bus, a bus edge, or an event
 //!   edge (never faded: a note-off is a message, not a level).
 
@@ -18,17 +17,44 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 use tutti_buffers::Float;
-use tutti_graph::{BusOutputPort, EdgeId, EventInputPort, EventOutputPort, NodeBus, NodeKey};
-use tutti_units::Gain;
+use tutti_graph::{BusOutputPort, EventInputPort, EventOutputPort, NodeBus, NodeKey};
 
-use crate::{ConnectError, DeclarationError, Graph};
+use crate::patch::{ChannelEnds, Owner, WireEnds};
+use crate::{ConnectError, Graph};
 
 mod sealed {
     pub trait Sealed {}
-}
-use sealed::Sealed;
 
-/// A node's key, with the node's type: the handle [`Graph::add`] returns.
+    /// Where a channel wire leaves from: a channel of a node's strip, or of
+    /// an instrument's own node (its sends, which have no strip).
+    #[derive(Clone, Copy, Debug)]
+    pub enum ChannelStart {
+        Strip(usize),
+        Node(usize),
+    }
+
+    pub(super) mod wire {
+        /// The ends of a declared wire of one kind, crate-internal.
+        pub trait Sealed: super::Sealed {
+            /// Where a declared wire of this kind leaves from, at its start's node.
+            type Start: Copy + std::fmt::Debug;
+            /// Where a declared wire of this kind arrives, at its end's node.
+            type End: Copy + std::fmt::Debug;
+            /// The declared wire between a start and an end.
+            fn join<K>(
+                source: crate::patch::Owner<K>,
+                from: Self::Start,
+                sink: crate::patch::Owner<K>,
+                to: Self::End,
+            ) -> crate::patch::WireEnds<K>;
+        }
+    }
+}
+pub(crate) use sealed::ChannelStart;
+use sealed::Sealed;
+pub(crate) use sealed::wire::Sealed as WireJoin;
+
+/// A node's key, with the node's type: the handle a declared node yields.
 ///
 /// It is a [`NodeKey`] and nothing more at run time (`Copy`, `Eq`, `Hash`),
 /// so a key can be kept, compared and sent anywhere a node is taken
@@ -137,7 +163,7 @@ impl<N: ?Sized> From<Key<N>> for NodeKey {
 }
 
 /// One channel a signal leaves from: an output port of a node. Made by
-/// [`Key::out`] and [`OutputPort::new`].
+/// [`Key::output`] and [`OutputPort::new`].
 ///
 /// The index is a port number of the node's declared ports, a count and not
 /// a unit.
@@ -169,11 +195,11 @@ impl OutputPort {
         self.index
     }
 
-    /// The port the graph's `source` names, `None` for explicit silence.
+    /// The port the graph's `source` names, `None` for a main input.
     pub(crate) fn of_source(source: tutti_graph::PortSource) -> Option<Self> {
         match source {
             tutti_graph::PortSource::Node(p) => Some(Self::new(p.node(), usize::from(p.port()))),
-            tutti_graph::PortSource::MainInput(_) | tutti_graph::PortSource::Zero => None,
+            tutti_graph::PortSource::MainInput(_) => None,
         }
     }
 }
@@ -221,27 +247,30 @@ impl InputPort {
         self.0
     }
 
-    /// The port the graph's `sink` names.
-    pub(crate) fn of_sink(sink: tutti_graph::PortSink) -> Self {
-        match sink {
-            tutti_graph::PortSink::Port(p) => Self::new(p.node(), usize::from(p.port())),
-            tutti_graph::PortSink::Output(c) => MainOutput::channel(usize::from(c)),
+    /// The port the graph's edge `id` arrives at.
+    pub(crate) fn of_edge(id: tutti_graph::EdgeId) -> Self {
+        match id {
+            tutti_graph::EdgeId::Port { at, .. } => Self::new(at.node(), usize::from(at.port())),
+            tutti_graph::EdgeId::Output { channel, .. } => {
+                MainOutput::channel(usize::from(channel))
+            }
         }
     }
 }
 
 /// The graph's main output: the channels the device or the render reads.
 ///
-/// A value of its own rather than a method of [`Graph`], so naming a channel
-/// borrows nothing: `s.graph().connect(osc.output(0), MainOutput::channel(0))`
-/// is one borrow of the session. As an [`Inlet`] it is the sink of a node's
-/// main bus ([`Graph::connect`] channel by channel onto the outputs) and of a
-/// bus edge (folded to the topology the main output was declared with).
+/// A value of its own, so naming a channel borrows nothing:
+/// `MainOutput::channel(0)` is one channel of it. As the end of a declared
+/// wire it is the sink of a node's main bus (connected channel by channel onto
+/// the outputs) and of a bus edge (folded to the topology the main output was
+/// declared with).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MainOutput;
 
 impl MainOutput {
-    /// Main output channel `index`, as a sink.
+    /// Main output channel `index`, as a sink of the graph's own wires. A
+    /// declared wire ends at [`input`](Self::input).
     #[must_use]
     pub const fn channel(index: usize) -> InputPort {
         InputPort(InEnd::Output(index))
@@ -249,9 +278,8 @@ impl MainOutput {
 }
 
 /// One event edge, named: what feeds which event input. What
-/// [`Graph::connect`] adds between an [`EventOutputPort`] and an
-/// [`EventInputPort`], and what [`SessionEvent::Unwired`](crate::SessionEvent::Unwired)
-/// lists for a node that lost an event port.
+/// a connection adds between an [`EventOutputPort`] and an
+/// [`EventInputPort`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventEdge {
     from: EventOutputPort,
@@ -279,8 +307,7 @@ impl EventEdge {
 }
 
 /// One audio edge, named: what feeds which channel. What
-/// [`Graph::connect`] adds and a modulation route onto its gain
-/// (`ModTarget`) drives: the
+/// a connection adds and a modulation route onto its gain drives: the
 /// **gain** of an edge is a weight of the sum its sink holds. The edge must
 /// exist; a target whose edge is not in the graph yet
 /// is unresolved until it is.
@@ -324,9 +351,9 @@ impl ChannelEdge {
     }
 }
 
-/// The kinds of wire [`Graph::connect`] makes. Sealed: a source and a sink
+/// The kinds of wire a connection makes. Sealed: a source and a sink
 /// connect when they are the same kind.
-pub trait Wire: Sealed {
+pub trait Wire: sealed::wire::Sealed {
     #[doc(hidden)]
     type Out: Copy;
     #[doc(hidden)]
@@ -371,8 +398,8 @@ pub struct BusWire;
 
 /// An event edge: an [`EventOutputPort`] into an [`EventInputPort`]. Events merge by
 /// offset at the sink, the graph ordering ties by source, and an event edge is
-/// **never faded**: a note-off is a message, not a level (doc 030, section 4),
-/// so [`Connection::unfaded`] and [`Disconnection::unfaded`] change nothing here.
+/// **never faded**: a note-off is a message, not a level,
+/// so declaring it `unfaded` changes nothing here.
 #[derive(Clone, Copy, Debug)]
 pub struct EventWire;
 
@@ -383,7 +410,7 @@ impl Weighted for MainBusWire {}
 
 /// Something a signal leaves from: [`OutputPort`] (one channel), a [`Key`] or
 /// [`NodeKey`] (the node's whole main bus) or a [`BusOutputPort`]. Sealed.
-pub trait Outlet: Sealed {
+pub(crate) trait Outlet: Sealed {
     /// The kind of wire it starts.
     type Wire: Wire;
     #[doc(hidden)]
@@ -393,7 +420,7 @@ pub trait Outlet: Sealed {
 /// Something a signal arrives at, for a wire of kind `W`: [`InputPort`] (one
 /// channel), a [`Key`] or [`NodeKey`] (the node's whole main bus), a
 /// [`BusInputPort`], or the [`MainOutput`]. Sealed.
-pub trait Inlet<W: Wire>: Sealed {
+pub(crate) trait Inlet<W: Wire>: Sealed {
     #[doc(hidden)]
     fn sink(self) -> W::In;
 }
@@ -444,6 +471,23 @@ impl Sealed for EventWire {}
 impl Sealed for EventOutputPort {}
 impl Sealed for EventInputPort {}
 
+impl sealed::wire::Sealed for ChannelWire {
+    type Start = ChannelStart;
+    type End = usize;
+    fn join<K>(source: Owner<K>, from: ChannelStart, sink: Owner<K>, input: usize) -> WireEnds<K> {
+        let ends = |output| ChannelEnds {
+            source,
+            output,
+            sink,
+            input,
+        };
+        match from {
+            ChannelStart::Strip(output) => WireEnds::Channel(ends(output)),
+            ChannelStart::Node(output) => WireEnds::InstrumentNode(ends(output)),
+        }
+    }
+}
+
 impl Wire for ChannelWire {
     type Out = OutputPort;
     type In = InputPort;
@@ -472,6 +516,14 @@ impl Wire for ChannelWire {
         for (edge, _) in edges {
             graph.harden_edge(*edge);
         }
+    }
+}
+
+impl sealed::wire::Sealed for MainBusWire {
+    type Start = ();
+    type End = ();
+    fn join<K>(source: Owner<K>, (): (), sink: Owner<K>, (): ()) -> WireEnds<K> {
+        WireEnds::Main(source, sink)
     }
 }
 
@@ -516,6 +568,14 @@ impl Wire for MainBusWire {
     }
 }
 
+impl sealed::wire::Sealed for BusWire {
+    type Start = u8;
+    type End = u8;
+    fn join<K>(source: Owner<K>, output: u8, sink: Owner<K>, input: u8) -> WireEnds<K> {
+        WireEnds::Bus(source, output, sink, input)
+    }
+}
+
 impl Wire for BusWire {
     type Out = BusOutputPort;
     type In = BusInputPort;
@@ -543,6 +603,14 @@ impl Wire for BusWire {
         _: &[(ChannelEdge, bool)],
     ) {
         graph.harden_bus_edge(from, to);
+    }
+}
+
+impl sealed::wire::Sealed for EventWire {
+    type Start = u16;
+    type End = u16;
+    fn join<K>(source: Owner<K>, output: u16, sink: Owner<K>, input: u16) -> WireEnds<K> {
+        WireEnds::Event(source, output, sink, input)
     }
 }
 
@@ -585,57 +653,6 @@ impl Outlet for EventOutputPort {
 impl Inlet<EventWire> for EventInputPort {
     fn sink(self) -> EventInputPort {
         self
-    }
-}
-
-/// A port with a set of sources: what [`Graph::sources`],
-/// [`Graph::set_sources`] takes, so one
-/// vocabulary covers an audio [`InputPort`] (its sources sum) and an
-/// [`EventInputPort`] (its sources merge). Sealed.
-pub trait Fanin: Sealed + Copy {
-    /// What feeds it.
-    type Source: Copy;
-    #[doc(hidden)]
-    fn sources<F: Float>(self, graph: &Graph<F>) -> Result<Vec<Self::Source>, ConnectError>;
-    #[doc(hidden)]
-    fn set_sources<F: Float>(
-        self,
-        graph: &mut Graph<F>,
-        from: Vec<Self::Source>,
-        hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError>;
-}
-
-impl Fanin for InputPort {
-    type Source = OutputPort;
-    fn sources<F: Float>(self, graph: &Graph<F>) -> Result<Vec<OutputPort>, ConnectError> {
-        graph.check_in(None, self)?;
-        Ok(graph.channel_sources(self))
-    }
-    fn set_sources<F: Float>(
-        self,
-        graph: &mut Graph<F>,
-        from: Vec<OutputPort>,
-        hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError> {
-        graph.set_channel_sources(self, from, hard)
-    }
-}
-
-impl Fanin for EventInputPort {
-    type Source = EventOutputPort;
-    fn sources<F: Float>(self, graph: &Graph<F>) -> Result<Vec<EventOutputPort>, ConnectError> {
-        graph.check_event_in(None, self)?;
-        Ok(graph.event_sources_of(self))
-    }
-    fn set_sources<F: Float>(
-        self,
-        graph: &mut Graph<F>,
-        from: Vec<EventOutputPort>,
-        _hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError> {
-        graph.set_event_sources_of(self, &from)?;
-        Ok(Vec::new())
     }
 }
 
@@ -719,28 +736,20 @@ impl<F: Float> MainOutputDeclaration<'_, F> {
     }
 }
 
-/// What a [`Graph::disconnect`] did: whether the edge was connected, and the
-/// step that makes the cut land at the next block boundary instead of fading
-/// out.
+/// What a disconnection did: the step that makes the cut land at the next
+/// block boundary instead of fading out.
 ///
 /// Dropping it keeps the edge fading out, as the call left it.
 #[derive(Debug)]
-pub struct Disconnection<'g, W: Wire, F: Float = f32> {
+pub(crate) struct Disconnection<'g, W: Wire, F: Float = f32> {
     graph: &'g mut Graph<F>,
-    was_connected: bool,
     ends: (W::Out, W::In),
 }
 
 impl<'g, W: Wire, F: Float> Disconnection<'g, W, F> {
-    pub(crate) fn new(
-        graph: &'g mut Graph<F>,
-        was_connected: bool,
-        from: W::Out,
-        to: W::In,
-    ) -> Self {
+    pub(crate) fn new(graph: &'g mut Graph<F>, from: W::Out, to: W::In) -> Self {
         Self {
             graph,
-            was_connected,
             ends: (from, to),
         }
     }
@@ -750,18 +759,12 @@ impl<'g, W: Wire, F: Float> Disconnection<'g, W, F> {
     /// never steps out of a running sum; `unfaded` is for a test, an analysis
     /// graph or a wire nobody is listening to. An event edge is never faded,
     /// so it changes nothing there.
-    pub fn unfaded(self) -> Self {
+    pub(crate) fn unfaded(self) -> Self {
         // The call that made this value found both ends, and the edge's
         // fade is all that is left of it: cutting it again cannot refuse.
         let recut = W::disconnect(self.graph, self.ends.0, self.ends.1, true);
         debug_assert!(recut.is_ok(), "re-cutting a disconnected edge refused");
         self
-    }
-
-    /// Whether the edge was connected (and so was taken out).
-    #[must_use]
-    pub fn was_connected(&self) -> bool {
-        self.was_connected
     }
 }
 
@@ -792,57 +795,14 @@ impl<'g, F: Float> Removal<'g, F> {
     }
 }
 
-/// What a [`Graph::set_sources`] did, and the step that makes it land at the
-/// next block boundary instead of fading.
-///
-/// Dropping it keeps the change as the call left it: what was added fading
-/// in, what was taken out fading out.
-#[derive(Debug)]
-pub struct SetSources<'g, P: Fanin, F: Float = f32> {
-    graph: &'g mut Graph<F>,
-    to: P,
-    from: Vec<P::Source>,
-    cut: Vec<EdgeId>,
-}
-
-impl<'g, P: Fanin, F: Float> SetSources<'g, P, F> {
-    pub(crate) fn new(
-        graph: &'g mut Graph<F>,
-        to: P,
-        from: Vec<P::Source>,
-        cut: Vec<EdgeId>,
-    ) -> Self {
-        Self {
-            graph,
-            to,
-            from,
-            cut,
-        }
-    }
-
-    /// Steps the change at the next block boundary: what was added is at
-    /// full weight at once, and what was taken out is cut. The default fades
-    /// both over [`DECLICK`](tutti_graph::DECLICK) (5 ms); `unfaded` is for a
-    /// test, an analysis graph or a sink nobody is listening to. An event
-    /// sink is never faded, so it changes nothing there.
-    pub fn unfaded(self) -> Self {
-        self.graph.cut_edges(&self.cut);
-        // The call that made this value found the sink and every source:
-        // setting the same sources again cannot refuse.
-        let reset = self.to.set_sources(self.graph, self.from.clone(), true);
-        debug_assert!(reset.is_ok(), "setting the same sources again refused");
-        self
-    }
-}
-
-/// The edges a [`Graph::connect`] just made, borrowing the graph so a gain
-/// can be set on them: `g.connect(a.output(0), b.input(0))?.gain(half)?`.
+/// The edges a connection just made, borrowing the graph so a gain
+/// can be set on them.
 ///
 /// Dropping it keeps the edges as they are. Get the [`ChannelEdge`]s with
 /// [`edges`](Self::edges) to keep a handle (a modulation target, a later
 /// gain).
 #[derive(Debug)]
-pub struct Connection<'g, W: Wire, F: Float = f32> {
+pub(crate) struct Connection<'g, W: Wire, F: Float = f32> {
     graph: &'g mut Graph<F>,
     edges: Vec<(ChannelEdge, bool)>,
     ends: (W::Out, W::In),
@@ -867,7 +827,7 @@ impl<'g, W: Wire, F: Float> Connection<'g, W, F> {
     /// wire never steps into a running sum; `unfaded` is for a test, an analysis
     /// graph or a wire made before anything is listening. It also stops a
     /// fade-out of an edge this call brought back.
-    pub fn unfaded(self) -> Self {
+    pub(crate) fn unfaded(self) -> Self {
         W::harden(self.graph, self.ends.0, self.ends.1, &self.edges);
         self
     }
@@ -876,36 +836,7 @@ impl<'g, W: Wire, F: Float> Connection<'g, W, F> {
     /// for a [`MainBusWire`], none for a [`BusWire`] (its lanes are the fold's). An
     /// edge the graph already held is listed too.
     #[must_use]
-    pub fn edges(&self) -> Vec<ChannelEdge> {
+    pub(crate) fn edges(&self) -> Vec<ChannelEdge> {
         self.edges.iter().map(|(edge, _)| *edge).collect()
-    }
-}
-
-impl<W: Weighted, F: Float> Connection<'_, W, F> {
-    /// Declares a gain lane on every edge of the connection, at `gain`: the
-    /// edges enter the sum at `gain` rather than unity. Adding the lane is
-    /// structural (the next [`update`](crate::Session::update) commits a
-    /// weighted sum, as adding a source does), and it comes only from here:
-    /// later changes to the weight are writes to the edge's
-    /// [`GainTarget`](crate::GainTarget). An edge the graph already held
-    /// keeps its lane at `gain`.
-    ///
-    /// # Errors
-    ///
-    /// [`DeclarationError::NotFinite`]; the edges this call added are taken
-    /// out again, so nothing is added.
-    pub fn gain(self, gain: Gain) -> Result<Self, DeclarationError> {
-        if !gain.get().is_finite() {
-            for (edge, added) in &self.edges {
-                if *added {
-                    self.graph.remove_edge(edge.from, edge.to, true);
-                }
-            }
-            return Err(DeclarationError::NotFinite);
-        }
-        for (edge, _) in &self.edges {
-            self.graph.declare_edge_gain(*edge, gain)?;
-        }
-        Ok(self)
     }
 }

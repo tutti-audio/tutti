@@ -54,7 +54,7 @@
 //! no main output ([`NoMainOutput`]) into one with a [`Destination`] ([`ToFile`] or
 //! [`ToMemory`]), and only one with a main output starts: a bounce with no main output is not
 //! writable. The destination rides through [`BounceJob`] and [`BounceRendered`] to
-//! [`Bounced`], whose main output is a [`Written`] for a file and a [`Rendered`] for planes,
+//! [`Bounced`], whose main output is a [`Written`] for a file and a [`Wave`] for planes,
 //! with no `Option` to unwrap. A cancelled bounce is [`BounceError::Cancelled`].
 
 use std::future::{Future, IntoFuture};
@@ -67,11 +67,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 use tutti_platform::{Instant, WeakExecutor};
 
-use tutti_buffers::{ChannelLayout, ChannelTopology, Float, Sink};
+use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Float, Sink, Wave};
 use tutti_export::{
     BufferKey, BufferTarget, CancelToken, Control, Done, DoneError, EventLossPolicy, FileKey,
     FileTarget, GRAPH_MAX_BLOCK, Gain, Job, JobError, Normalize, Outcome, Output, Outputs,
-    Placement, Progress, Rendered, SinkTarget, TailPolicy, Written,
+    Progress, SinkTarget, TailPolicy, Written,
 };
 use tutti_graph::{CommitError, Editor, MissingSource, NodeKey, OutputPort, TapId, TapOptions};
 use tutti_rt::Mutex;
@@ -98,7 +98,7 @@ use tutti_rt::SplitMix64;
 /// The span of the project a bounce renders, in the unit the caller thinks in.
 ///
 /// Beats go to frames through the project's tempo map at the render's rate
-/// (doc 020, section 6: the first frame at or after each beat, so a step or a
+/// (the first frame at or after each beat, so a step or a
 /// ramp is followed); the span's length is the difference of the two frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -207,12 +207,10 @@ impl Default for BounceTail {
 pub struct NoMainOutput;
 
 pub(crate) mod render_output {
-    use super::{BounceConfigError, StemGain, StemKey};
-    use tutti_buffers::ChannelLayout;
+    use super::{StemGain, StemKey};
+    use tutti_buffers::{ChannelLayout, ChannelSet};
     use tutti_dsp::FftFloat;
-    use tutti_export::{
-        BufferTarget, Done, DoneError, FileKey, FileTarget, Gain, Output, Outputs, Placement,
-    };
+    use tutti_export::{BufferTarget, Done, DoneError, FileKey, FileTarget, Gain, Output, Outputs};
     use tutti_graph::TapReader;
 
     /// What a main output is built from: the bounce's figures that a destination turns into
@@ -251,18 +249,13 @@ pub(crate) mod render_output {
 
         /// Adds the stem, reading `reader` placed as `placement`, to the render; `main` is
         /// the main output's file key, when it is a file.
-        ///
-        /// # Errors
-        ///
-        /// [`BounceConfigError::SharedGainWithoutMainOutput`] for a shared gain with no file
-        /// main output to take it from.
         fn add(
             self: Box<Self>,
             outputs: &mut Outputs<F>,
             reader: TapReader<F>,
-            placement: Placement,
+            placement: ChannelSet,
             main: Option<&FileKey>,
-        ) -> Result<StemKey, BounceConfigError>;
+        ) -> StemKey;
     }
 
     /// What turns a destination into the output of a render or the writer of a take, at the
@@ -321,11 +314,15 @@ pub(crate) type OutputOf<D, F> = <D as render_output::Sealed<F>>::Output;
 /// Where a bounce's output or a take goes: a [`tutti_codec::ToFile`], a [`ToMemory`] or a
 /// [`ToSink`] (sealed). `F` is the graph's float. Its `Output` is what the finished bounce or take
 /// holds for that output, so the caller who chose a file is handed a [`Written`], one who
-/// chose memory a [`Rendered`], and one who chose a sink of their own `()` (the sink has what
+/// chose memory a [`Wave`], and one who chose a sink of their own `()` (the sink has what
 /// it was given).
 ///
-/// A file is written beside its path and put in place when the bounce finishes, so a
-/// cancelled or failed bounce leaves what was at the path as it was, and nothing beside it.
+/// A bounce's file is written beside its path and put in place when the bounce finishes, so a
+/// cancelled or failed bounce leaves what was at the path as it was, and nothing beside it. A
+/// take's file is written at its path from the start, so a take cut short by a crash is there
+/// to keep: a WAV's or AIFF's header describes the frames up to the last 2 s of audio written.
+/// A take that states `replace` truncates what was at its path when it is armed, not when it
+/// ends.
 /// The encoding's channels are the width of the file, and without them the output's own (a
 /// main output's, or the width of the tapped channels of a stem, or a take's input). The
 /// dither seed of an encoding that states none is mixed from the output's index (a take's
@@ -382,12 +379,13 @@ fn file_target(to: ToFile, index: usize, width: ChannelLayout) -> FileTarget {
     }))
 }
 
-/// A file stem: its target, and whether it takes the main output's gain, which is known once
-/// the main output has its key.
+/// A file stem: its target, and how it is normalized, which [`add`](StemOutput::add)
+/// resolves: a [`StemGain::Shared`] gain names the main output's file, known once the main
+/// output has its key.
 #[derive(Debug)]
 struct FileStem {
     target: FileTarget,
-    shared: bool,
+    gain: StemGain,
 }
 
 impl<F: FftFloat> StemOutput<F> for FileStem {
@@ -399,21 +397,21 @@ impl<F: FftFloat> StemOutput<F> for FileStem {
         self: Box<Self>,
         outputs: &mut Outputs<F>,
         reader: tutti_graph::TapReader<F>,
-        placement: Placement,
+        placement: ChannelSet,
         main: Option<&FileKey>,
-    ) -> Result<StemKey, BounceConfigError> {
-        let Self { target, shared } = *self;
-        let target = if shared {
-            // Only a file main output is normalized, which is what the start checked a
-            // shared gain against.
-            let main = main.ok_or(BounceConfigError::SharedGainWithoutMainOutput)?;
-            target.normalize(Gain::Of(main.clone()))
-        } else {
-            target
+    ) -> StemKey {
+        let Self { target, gain } = *self;
+        let target = match gain {
+            StemGain::None => target,
+            StemGain::Each(normalize) => target.normalize(Gain::Own(normalize)),
+            StemGain::Shared => {
+                // The start refuses a shared gain unless the bounce normalizes its main
+                // output, and only a `ToFile` main output takes `normalize`.
+                let main = main.expect("a shared gain's bounce has a file main output");
+                target.normalize(Gain::Of(main.clone()))
+            }
         };
-        Ok(StemKey::File(
-            outputs.file(Output::tap(reader, placement, target)),
-        ))
+        StemKey::File(outputs.file(Output::tap(reader, placement, target)))
     }
 }
 
@@ -430,12 +428,10 @@ impl<F: FftFloat> StemOutput<F> for MemoryStem {
         self: Box<Self>,
         outputs: &mut Outputs<F>,
         reader: tutti_graph::TapReader<F>,
-        placement: Placement,
+        placement: ChannelSet,
         _main: Option<&FileKey>,
-    ) -> Result<StemKey, BounceConfigError> {
-        Ok(StemKey::Buffers(
-            outputs.buffers(Output::tap(reader, placement, self.0)),
-        ))
+    ) -> StemKey {
+        StemKey::Buffers(outputs.buffers(Output::tap(reader, placement, self.0)))
     }
 }
 
@@ -470,19 +466,9 @@ impl<F: FftFloat> render_output::Sealed<F> for ToFile {
 
     fn stem(self, shape: StemShape) -> Box<dyn StemOutput<F>> {
         let target = file_target(self, shape.index, shape.lanes);
-        Box::new(match shape.gain {
-            StemGain::None => FileStem {
-                target,
-                shared: false,
-            },
-            StemGain::Shared => FileStem {
-                target,
-                shared: true,
-            },
-            StemGain::Each(normalize) => FileStem {
-                target: target.normalize(Gain::Own(normalize)),
-                shared: false,
-            },
+        Box::new(FileStem {
+            target,
+            gain: shape.gain,
         })
     }
 
@@ -496,12 +482,12 @@ impl<F: FftFloat> render_output::Sealed<F> for ToFile {
         rate: SampleRate,
         seed: u64,
     ) -> Result<FileWriter<F>, TakeError> {
-        FileWriter::open(seeded(self, seed), layout, rate)
+        FileWriter::open(seeded(self, seed).in_place(), layout, rate)
     }
 }
 
 impl<F: FftFloat> render_output::Sealed<F> for ToMemory {
-    type Output = Rendered<F>;
+    type Output = Wave<F>;
     type Target = BufferTarget;
     type Key = BufferKey;
 
@@ -521,7 +507,7 @@ impl<F: FftFloat> render_output::Sealed<F> for ToMemory {
         None
     }
 
-    fn take(done: &mut Done<F>, key: &BufferKey) -> Result<Rendered<F>, DoneError> {
+    fn take(done: &mut Done<F>, key: &BufferKey) -> Result<Wave<F>, DoneError> {
         done.take_buffers(key)
     }
 
@@ -556,11 +542,11 @@ impl<F: FftFloat> StemOutput<F> for SinkStem<F> {
         self: Box<Self>,
         outputs: &mut Outputs<F>,
         reader: tutti_graph::TapReader<F>,
-        placement: Placement,
+        placement: ChannelSet,
         _main: Option<&FileKey>,
-    ) -> Result<StemKey, BounceConfigError> {
+    ) -> StemKey {
         outputs.sink(Output::tap(reader, placement, self.0));
-        Ok(StemKey::Sink)
+        StemKey::Sink
     }
 }
 
@@ -859,11 +845,18 @@ impl<N, F: FftFloat> Bounce<N, ToFile, F> {
     /// main output (what a bus or the main output applies downstream is not in it), at
     /// the node's own width.
     ///
-    /// The stem's file takes only the main output's format: not its `replace`, its
-    /// resample or its seed. A re-bounce over an existing stem file needs
-    /// [`stem_with`](Self::stem_with) and a `ToFile` that states `replace`.
+    /// The stem's file takes the main output's format, resample and `replace`; its
+    /// channels are the node's, its noise is seeded per file, and it is staged
+    /// beside its path, a `ToFile`'s default.
     pub fn stem(self, node: N, path: impl Into<PathBuf>) -> Self {
-        let to = ToFile::new(path, Encoding::new(self.main_output.format()));
+        let main = &self.main_output;
+        let encoding = Encoding::new(main.format());
+        let encoding = match main.resampling() {
+            Some(resample) => encoding.resample(resample),
+            None => encoding,
+        };
+        let to = ToFile::new(path, encoding);
+        let to = if main.replaces() { to.replace() } else { to };
         self.stem_with(Stem::new(node).to(to))
     }
 
@@ -1114,7 +1107,7 @@ pub enum StemGain {
 pub enum StemKey {
     /// A file stem: read its [`Written`] with [`Done::file`].
     File(FileKey),
-    /// A stem in memory: read its [`Rendered`] with [`Done::buffers`].
+    /// A stem in memory: read its [`Wave`] with [`Done::buffers`].
     Buffers(BufferKey),
     /// A stem streamed into a caller's sink ([`ToSink`]): the sink has what it was given, and
     /// there is no result to read.
@@ -1123,7 +1116,7 @@ pub enum StemKey {
 
 /// What a finished bounce produced: the main output's result, which is what the
 /// bounce's main output destination says it is ([`Written`] for a [`ToFile`],
-/// [`Rendered`] for a [`ToMemory`]), and the stems' results, read from
+/// [`Wave`] for a [`ToMemory`]), and the stems' results, read from
 /// [`stem_results`](Self::stem_results) by the [`StemKey`] each stem has, in the
 /// order the bounce named them.
 #[derive(Debug)]
@@ -1871,13 +1864,10 @@ impl<D: Destination<F>, F: FftFloat> BounceJob<D, F> {
         let mut stem_keys = Vec::with_capacity(stems.len());
         let main_file = D::file_key(&main_key);
         for (reader, stem) in readers.into_iter().zip(stems) {
-            match stem
-                .output
-                .add(&mut outputs, reader, stem.placement, main_file)
-            {
-                Ok(key) => stem_keys.push(key),
-                Err(e) => return BounceRendered::failed(e.into(), Some(graph.erase()), token),
-            }
+            stem_keys.push(
+                stem.output
+                    .add(&mut outputs, reader, stem.placement, main_file),
+            );
         }
         let result = tutti_export::render(&mut graph, &job, clock.as_ref(), outputs, &mut control)
             .map_err(BounceError::from)
@@ -1999,7 +1989,7 @@ struct StemTap<F: Float> {
     node: NodeKey,
     /// The node's output ports, one lane each.
     ports: Vec<u16>,
-    placement: Placement,
+    placement: ChannelSet,
     output: Box<dyn StemOutput<F>>,
 }
 
@@ -2030,12 +2020,17 @@ fn open_stem_taps<F: Float>(
             let sources = stem
                 .ports
                 .iter()
-                .map(|&port| tutti_graph::PortSource::Node(OutputPort::new(stem.node, port)))
+                .map(|&port| {
+                    Some(tutti_graph::PortSource::Node(OutputPort::new(
+                        stem.node, port,
+                    )))
+                })
                 .collect();
             let id = TapId::of(next);
             next += 1;
             editor
                 .open_tap(id, sources, TapOptions::new(capacity))
+                .map(tutti_graph::PlanTap::into_reader)
                 .map_err(|missing| match missing {
                     MissingSource::Port { node, port, .. } => {
                         BounceConfigError::StemChannelMissing {
@@ -2151,7 +2146,7 @@ fn chosen(
 /// in frames at `rate`.
 ///
 /// Beats go through the map's `frame_at_or_after`, as the walker places
-/// them (doc 020, section 6), so a step or a ramp inside the span is the
+/// them, so a step or a ramp inside the span is the
 /// length it has in playback.
 fn span(
     range: Range,
@@ -2208,13 +2203,16 @@ where
     /// [`apply`](Self::apply) the [`BounceRendered`] it resolves to.
     ///
     /// **What a fork keeps of the live inputs.** A live audio input (an inlet,
-    /// `add_input`) cannot be copied: its frames come
+    /// an [`InputDecl`](crate::InputDecl)) cannot be copied: its frames come
     /// from a thread of its own, so a bounce whose outputs hear one is refused,
     /// naming its node ([`BounceError::NotForkable`]). Live keys, hardware MIDI
     /// and the clock out fork silent: the render is driven from its clock, which
     /// has no events waiting. A `VoicePool` forks
-    /// only while its handle has queued nothing, and is refused otherwise
-    /// ([`BounceError::Fork`], naming its node).
+    /// with the voices of its table.
+    ///
+    /// **The bounce renders the base tempo and meter**, the maps the app set, so
+    /// the live steps of a follow mode ([`Midi::follow_tempo`](crate::Midi::follow_tempo))
+    /// are not in it.
     ///
     /// **No `update` is needed first.** The fork is the graph's spec as it
     /// stands at this call, so an insert, a wire or a mode set since the last
@@ -2261,9 +2259,6 @@ where
             normalize,
             edit,
         } = bounce;
-        if self.graph.outputs() == 0 {
-            return Err(BounceConfigError::GraphHasNoOutputs.into());
-        }
         // The width the main output has without being told: the graph's.
         let outputs = self.graph.outputs();
         let rate = sample_rate.unwrap_or_else(|| self.transport.sample_rate());
@@ -2315,8 +2310,8 @@ where
             }
             let lanes = ChannelLayout::from_count(ports.len().try_into().unwrap_or(u16::MAX));
             let placement = match topology {
-                Some(topology) => Placement::new(topology),
-                None => Placement::of_width(lanes),
+                Some(topology) => ChannelSet::from(topology),
+                None => ChannelSet::default_for(lanes),
             };
             if gain == StemGain::Shared && normalize.is_none() {
                 return Err(BounceConfigError::SharedGainWithoutMainOutput.into());
@@ -2435,7 +2430,7 @@ mod tests {
     use super::*;
     use crate::{InputPort, MainOutput, Phase, PhaseCx};
     use tutti_export::Stage;
-    use tutti_fixtures::block_on;
+    use tutti_fixtures::{WavePlanes, block_on};
     use tutti_graph::ForkByClone;
     use tutti_tempo::{TempoPoint, Transition};
     use tutti_units::{Bpm, SampleRate};
@@ -2449,19 +2444,23 @@ mod tests {
             .range(Range::Seconds(Seconds::new(0.0), Seconds::new(0.01)))
     }
 
-    /// A detached session whose outputs hear a dc node: something to bounce.
-    fn session() -> crate::DetachedSession {
-        let mut session = Session::builder().build_detached(RATE).unwrap();
+    /// An offline session whose outputs hear a dc node: something to bounce.
+    fn session() -> crate::Session {
+        let mut session = Session::builder()
+            .sample_rate(RATE)
+            .block_dates(crate::BlockDates::Frames)
+            .build()
+            .unwrap();
         let dc = session
-            .graph()
+            .graph
             .add(ForkByClone(tutti_nodes::testing::Const::mono(0.0)));
-        session.graph().connect(dc, MainOutput).unwrap();
+        session.graph.connect(dc, MainOutput).unwrap();
         session
     }
 
     /// Starts `bounce`, awaits it and applies the render.
     fn bounced<M: Destination<f32>>(
-        session: &mut crate::DetachedSession,
+        session: &mut crate::Session,
         bounce: Bounce<NodeKey, M, f32>,
     ) -> Result<Bounced<M>, BounceError> {
         let rendered = block_on(session.bounce(bounce)?);
@@ -2470,7 +2469,7 @@ mod tests {
 
     /// The planes of a finished buffers bounce.
     fn planes(out: Result<Bounced<ToMemory>, BounceError>) -> Vec<Vec<f32>> {
-        out.expect("renders").into_main_output().into_planes()
+        out.expect("renders").into_main_output().to_planes()
     }
 
     /// **A bounce renders what was edited, with no `update` between.** A node
@@ -2480,10 +2479,10 @@ mod tests {
     fn a_bounce_renders_an_edit_no_update_has_committed() {
         let mut session = session();
         let half = session
-            .graph()
+            .graph
             .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
-        session.graph().connect(half, MainOutput).unwrap();
-        assert!(session.graph().has_uncommitted_edits(), "no update has run");
+        session.graph.connect(half, MainOutput).unwrap();
+        assert!(session.graph.has_uncommitted_edits(), "no update has run");
         let out = planes(bounced(&mut session, short()));
         assert!(out[0].iter().all(|&s| s == 0.5), "the edit is heard");
     }
@@ -2637,7 +2636,7 @@ mod tests {
     fn a_bounce_that_misses_what_it_needs_is_refused_before_it_forks() {
         let mut session = session();
         fn refused<M: Destination<f32>>(
-            session: &mut crate::DetachedSession,
+            session: &mut crate::Session,
             b: Bounce<NodeKey, M, f32>,
         ) -> BounceConfigError {
             match session.bounce(b) {
@@ -2745,9 +2744,9 @@ mod tests {
         const LATENCY: usize = 240;
         let mut session = session();
         let dc = session
-            .graph()
+            .graph
             .add(ForkByClone(tutti_nodes::testing::Const::mono(0.25)));
-        let lim = session.graph().add(tutti_nodes::LimiterNode::<f32>::from(
+        let lim = session.graph.add(tutti_nodes::LimiterNode::<f32>::from(
             tutti_nodes::LimiterConfig::new(tutti_buffers::ChannelTopology::MONO).controls(
                 tutti_nodes::LimiterControls {
                     threshold: Db::new(-6.0),
@@ -2757,14 +2756,11 @@ mod tests {
             ),
         ));
         session
-            .graph()
-            .set_sources(InputPort::new(lim, 0), [crate::OutputPort::new(dc, 0)])
+            .graph
+            .connect(crate::OutputPort::new(dc, 0), InputPort::new(lim, 0))
             .unwrap();
-        session.graph().connect(lim, MainOutput).unwrap();
-        assert_eq!(
-            session.graph_ref().node_latency(lim),
-            Ok(Samples::new(LATENCY))
-        );
+        session.graph.connect(lim, MainOutput).unwrap();
+        assert_eq!(session.graph.node_latency(lim), Ok(Samples::new(LATENCY)));
 
         let request = || {
             Bounce::new()
@@ -2900,7 +2896,7 @@ mod tests {
             .unwrap();
         let bounced = bounced(&mut session, Bounce::new().main_output(ToMemory::new()))
             .expect("the loop is the range");
-        let frames = bounced.main_output().frames();
+        let frames = bounced.main_output().len();
         assert_eq!(frames.get(), 48_000, "two beats at 120 BPM and 48 kHz");
     }
 
@@ -2915,7 +2911,7 @@ mod tests {
     #[test]
     fn a_leaked_bounce_is_warned_about_once() {
         let mut session = session();
-        let collect = |session: &mut crate::DetachedSession, at: Instant| {
+        let collect = |session: &mut crate::Session, at: Instant| {
             session.run_phase(Phase::Collect, PhaseCx::at(at), &mut Vec::new());
             session.bounce.stall_warnings
         };
@@ -2953,9 +2949,8 @@ mod tests {
         // Back to back, with no collect between: 50 minutes, then 59.
         let t2 = t1 + 4 * BOUNCE_STALL_WARNING;
         assert_eq!(collect(&mut session, t2), 2, "nothing in flight");
-        let start = |session: &mut crate::DetachedSession| {
-            session.bounce(short()).expect("a bounce starts")
-        };
+        let start =
+            |session: &mut crate::Session| session.bounce(short()).expect("a bounce starts");
         let first = start(&mut session);
         assert_eq!(collect(&mut session, t2), 2);
         assert_eq!(collect(&mut session, t2 + 50 * minute), 2);

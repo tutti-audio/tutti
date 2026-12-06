@@ -2,42 +2,38 @@
 
 use super::*;
 
-// `SampleSpan` is a `Unit` (below), which is already a `Quantity`, so it takes
-// the type and its error without the macro's own `Quantity` impl.
-crate::ranged! {
-    @items []
-    /// A non-integer length in frames: a delay time, a delay line's length, an
-    /// all-pass's delay.
-    ///
-    /// Distinct from [`Samples`], an integer count of frames, and from
-    /// [`SamplePosition`], an absolute offset: a span is how far apart two
-    /// positions are, as [`BeatDuration`] is to [`Beat`]. It stays in frames
-    /// because the read interpolates between two of them, and `f64`-backed like
-    /// [`SamplePosition`] and [`Seconds`], so a span survives being added to a
-    /// position far into a long buffer.
-    ///
-    /// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
-    /// anything below zero (negative zero included), and so do `TryFrom<f64>`
-    /// and serde. [`of`](Self::of) is for a literal. [`clamped`](Self::clamped)
-    /// is the one saturating constructor; [`Unit::from_raw`] is it too, since a
-    /// parameter cell holds any float.
-    ///
-    /// ```
-    /// use tutti_units::{SamplePosition, SampleRate, SampleSpan, Seconds};
-    ///
-    /// let rate = SampleRate::of(48_000.0);
-    /// let delay = SampleSpan::from_seconds(Seconds::new(0.25), rate).unwrap();
-    /// assert_eq!(delay.get(), 12_000.0);
-    /// assert_eq!(SamplePosition::new(20_000.0) - delay, SamplePosition::new(8_000.0));
-    /// assert_eq!(SampleSpan::new(-1.0), None);
-    /// ```
-    #[repr(transparent)]
-    #[derive(PartialOrd, Default)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    SampleSpan(f64), SampleSpanOutOfRange, "a span of frames, finite and not below zero",
-    |raw| raw.is_sign_positive() && raw <= f64::MAX
-}
+/// A non-integer length in frames: a delay time, a delay line's length, an
+/// all-pass's delay.
+///
+/// Distinct from [`Samples`], an integer count of frames, and from
+/// [`SamplePosition`], an absolute offset: a span is how far apart two
+/// positions are, as [`BeatDuration`] is to [`Beat`]. It stays in frames
+/// because the read interpolates between two of them, and `f64`-backed like
+/// [`SamplePosition`] and [`Seconds`], so a span survives being added to a
+/// position far into a long buffer.
+///
+/// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
+/// anything below zero (negative zero included), and so do `TryFrom<f64>`
+/// and serde. [`of`](Self::of) is for a literal. [`clamped`](Self::clamped)
+/// is the one saturating constructor; [`Unit::from_raw`] is it too, since a
+/// parameter cell holds any float.
+///
+/// ```
+/// use tutti_units::{SamplePosition, SampleRate, SampleSpan, Seconds};
+///
+/// let rate = SampleRate::of(48_000.0);
+/// let delay = SampleSpan::from_seconds(Seconds::new(0.25), rate).unwrap();
+/// assert_eq!(delay.get(), 12_000.0);
+/// assert_eq!(SamplePosition::new(20_000.0) - delay, SamplePosition::new(8_000.0));
+/// assert_eq!(SampleSpan::new(-1.0), None);
+/// ```
+#[repr(transparent)]
+#[derive(PartialOrd, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = SampleSpanOutOfRange, what = "a span of frames, finite and not below zero", valid = |raw| raw.is_sign_positive() && raw <= f64::MAX, no_quantity)]
+pub struct SampleSpan(f64);
 
 // NOT `Sub`, `Neg`, `Mul<f64>`, `Div<f64>`: each can leave the range. The
 // replacements are `checked_sub`, `saturating_sub` and `scaled`.

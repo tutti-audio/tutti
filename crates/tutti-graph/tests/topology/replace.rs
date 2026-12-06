@@ -17,7 +17,7 @@ use tutti_fixtures::midi;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     CommitError, Cx, Editor, EventInputPort, EventKind, Executor, Fade, FadeLaw, Io, Node, Prepare,
-    Shape, Status, TransportPosition, Unforkable, compile,
+    ReplaceError, Shape, Status, TransportPosition, Unforkable, compile,
 };
 use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_rt::RtScope;
@@ -277,18 +277,18 @@ fn a_shape_mismatch_is_refused() {
     assert!(
         ed.replace(NODE, Unforkable(wider), fade)
             .map(|placed| placed.controls)
-            .is_err_and(|e| matches!(e, CommitError::FadeShape { node, .. } if node == NODE))
+            .is_err_and(|e| matches!(e, ReplaceError::FadeShape { node, .. } if node == NODE))
     );
     let not_in_place = TestNode::new(Kind::Thru { width: 1 });
     assert!(
         ed.replace(NODE, Unforkable(not_in_place), fade)
             .map(|placed| placed.controls)
-            .is_err_and(|e| matches!(e, CommitError::FadeShape { node, .. } if node == NODE))
+            .is_err_and(|e| matches!(e, ReplaceError::FadeShape { node, .. } if node == NODE))
     );
     assert_eq!(
         ed.replace(NodeKey(9), Unforkable(gain(1.0)), fade)
             .map(|placed| placed.controls),
-        Err(CommitError::NoSuchNode { node: NodeKey(9) })
+        Err(ReplaceError::NoSuchNode { node: NodeKey(9) })
     );
     ed.commit().expect("nothing changed");
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_shape_mismatch_is_refused() {
             fade
         )
         .map(|placed| placed.controls)
-        .is_err_and(|e| matches!(e, CommitError::FadeShape { node, .. } if node == lagged))
+        .is_err_and(|e| matches!(e, ReplaceError::FadeShape { node, .. } if node == lagged))
     );
     ed.replace(
         lagged,
@@ -352,7 +352,7 @@ fn a_shape_mismatch_is_refused() {
     assert!(
         ed.replace(bursting, Unforkable(burst(3)), fade)
             .map(|placed| placed.controls)
-            .is_err_and(|e| matches!(e, CommitError::FadeShape { node, .. } if node == bursting))
+            .is_err_and(|e| matches!(e, ReplaceError::FadeShape { node, .. } if node == bursting))
     );
     ed.replace(bursting, Unforkable(burst(2)), fade)
         .expect("the same capacity fades");
@@ -679,7 +679,7 @@ fn replace_fades_when_it_fits_and_swaps_when_it_does_not() {
     let lagged = || Unforkable(TestNode::new(Kind::Lag { latency: 3 }));
     assert!(
         ed.replace(NODE, lagged(), fade)
-            .is_err_and(|e| matches!(e, CommitError::FadeShape { node, .. } if node == NODE)),
+            .is_err_and(|e| matches!(e, ReplaceError::FadeShape { node, .. } if node == NODE)),
         "a fade over a shape change is refused"
     );
     assert_eq!(

@@ -7,12 +7,14 @@ use crate::offline::offline_48k;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::streamed_patch::{declared, streamed_config};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_sampler::{OpenError, StreamPhase, StreamStart};
-use tutti_session::{
-    AudioData, LoadError, MainOutput, OpenStreamError, OutputPort, SamplerError, Session, Tier,
+use tutti_sampler::{
+    MemorySourceConfig, OpenError, StreamPhase, StreamStart, Streamed, VoiceNode, VoiceNodeConfig,
+    VoiceWindow,
 };
+use tutti_session::{AudioData, Key, LoadError, OpenStreamError, Session, Tier};
 use tutti_units::{Beat, SampleRate};
 
 const RATE: f64 = 48_000.0;
@@ -111,24 +113,23 @@ fn a_file_read_for_another_session_is_stale() {
     ));
 }
 
-/// A session with no disk streamer refuses an open at the call.
-#[test]
-fn a_session_without_a_streamer_refuses_an_open_at_the_call() {
-    let s = Session::builder()
-        .build_detached(SampleRate::of(RATE))
-        .expect("builds");
-    let dir = tempfile::tempdir().expect("a temp dir");
-    assert!(matches!(
-        s.open_stream(dir.path().join("a.wav"), StreamStart::HEAD),
-        Err(SamplerError::NoStreamer)
-    ));
+/// Whether the voice declared under `"voice"` has its stream's ring primed: a voice that is
+/// not streamed has none to wait for.
+fn primed(s: &Session) -> bool {
+    s.handle::<VoiceNodeConfig<f32, Streamed>>(&"voice")
+        .ok()
+        .and_then(|h| h.status())
+        .is_none_or(|status| status.phase != StreamPhase::Opening)
 }
 
-/// The clip over the file's `load_audio` handle, loaded in the tier `streamed`
-/// names: the wave of a resident load, the stream a streamed load's path opens.
-/// The session is returned with the clip: it owns the streamer that feeds a
-/// streamed clip's ring, which ends with it.
-fn clip_of(path: &Path, streamed: bool) -> (Session, tutti_sampler::Clip<f32>) {
+/// A voice declared in a session, and the node's key.
+type Declare = Box<dyn FnOnce(&mut Session) -> Key<VoiceNode<f32>>>;
+
+/// The voice over the file's `load_audio` handle at beat 0, loaded in the tier
+/// `streamed` names: the wave of a resident load, the stream a streamed load's
+/// path opens. The session is returned with it: it owns the streamer that feeds
+/// a streamed voice's ring, which ends with it.
+fn voice_of(path: &Path, streamed: bool) -> (Session, Declare) {
     let mut s = offline_48k();
     let audio = tutti_fixtures::block_on(s.load_audio(path).tier(if streamed {
         Tier::Streamed
@@ -136,9 +137,14 @@ fn clip_of(path: &Path, streamed: bool) -> (Session, tutti_sampler::Clip<f32>) {
         Tier::Resident
     }))
     .expect("loads");
-    let clip = match audio.data() {
+    let window = VoiceWindow::from(Beat::new(0.0));
+    let voice: Declare = match audio.data() {
         AudioData::Resident(wave) => {
-            tutti_sampler::Clip::new(Arc::clone(wave)).expect("a placeable wave")
+            let source = MemorySourceConfig::try_from(Arc::clone(wave))
+                .expect("a placeable wave")
+                .window(window);
+            let config = VoiceNodeConfig::placed(source).expect("a windowed source");
+            Box::new(move |s| declared(s, config, &[(0, 0)], false))
         }
         AudioData::Streamed(_) => {
             let opened = tutti_fixtures::block_on(
@@ -147,21 +153,23 @@ fn clip_of(path: &Path, streamed: bool) -> (Session, tutti_sampler::Clip<f32>) {
             )
             .expect("the file reads");
             let (stream, reader) = s.apply(opened).expect("the session serves it");
-            tutti_sampler::Clip::streaming(reader, stream)
+            let config = streamed_config(reader, stream, window);
+            Box::new(move |s| declared(s, config, &[(0, 0)], false))
         }
         other => panic!("unexpected load {other:?}"),
     };
-    (s, clip)
+    (s, voice)
 }
 
-/// Renders `clip` at beat 0 on a rolling session for `frames` frames,
-/// waiting first for a streamed clip's ring to prime.
-fn play(clip: tutti_sampler::Clip<f32>, frames: usize) -> Vec<f32> {
-    let mut s = offline_48k();
-    let key = s.graph().add(clip);
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the clip's channel into the main output's");
+/// Renders `voice` on a rolling session for `frames` frames,
+/// waiting first for a streamed voice's ring to prime.
+fn play(voice: Declare, frames: usize) -> Vec<f32> {
+    play_in(&mut offline_48k(), voice, frames)
+}
+
+/// [`play`] in `s`.
+fn play_in(s: &mut Session, voice: Declare, frames: usize) -> Vec<f32> {
+    let _ = voice(s);
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread, and an
     // offline render does not wait for it: wait for the stream to say it is
@@ -169,12 +177,7 @@ fn play(clip: tutti_sampler::Clip<f32>, frames: usize) -> Vec<f32> {
     tutti_fixtures::wait_until(
         "the stream to be primed",
         tutti_fixtures::HANG_GUARD,
-        || {
-            s.graph_ref()
-                .handle(&key)
-                .and_then(|h| h.status())
-                .is_none_or(|status| status.phase != StreamPhase::Opening)
-        },
+        || primed(s),
     );
     s.play().expect("room");
     let mut out = Vec::new();
@@ -196,9 +199,8 @@ fn a_clip_of_either_tier_plays_the_files_samples() {
     let path = dir.path().join("ramp.wav");
     write_ramp(&path);
     for residency in [false, true] {
-        let (_origin, clip) = clip_of(&path, residency);
-        assert_eq!(clip.is_streamed(), residency);
-        let heard = play(clip.at(Beat::new(0.0)), 3_000);
+        let (_origin, voice) = voice_of(&path, residency);
+        let heard = play(voice, 3_000);
         // The transport starts on the render's next block, so the file begins
         // a block or so in, under the engine's start fade: over
         // `n = declick_frames(rate)` frames, frame `k` scales the output by the
@@ -240,6 +242,71 @@ fn a_clip_of_either_tier_plays_the_files_samples() {
                 first + k
             );
         }
+    }
+}
+
+/// **A stream plays on at its pitch after a re-rate**: a 48 kHz ramp file
+/// streams in a session at 48 kHz, which then re-rates to 44.1 kHz. Each output
+/// frame advances the file by `48 000 / 44 100` of its frames, so the ramp, which
+/// is linear, steps by that much of its own step on the frames after the
+/// re-rate.
+#[test]
+fn a_stream_plays_on_at_its_pitch_after_a_rerate() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("ramp.wav");
+    write_ramp(&path);
+    let (mut s, voice) = voice_of(&path, true);
+    let _ = voice(&mut s);
+    let _ = s.update();
+    // A streamed clip's ring is filled on the streamer's thread: wait for it.
+    tutti_fixtures::wait_until(
+        "the stream to be primed",
+        tutti_fixtures::HANG_GUARD,
+        || primed(&s),
+    );
+    s.play().expect("room");
+    let mut block = vec![0.0f32; BLOCK * 2];
+    let mut render = |s: &mut Session, heard: &mut Vec<f32>| {
+        s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
+        heard.extend(block.as_chunks::<2>().0.iter().map(|frame| frame[0]));
+    };
+    // Sounding at 48 kHz, past the start fade.
+    let mut before = Vec::new();
+    while before.len() < 1_024 {
+        render(&mut s, &mut before);
+    }
+    let first = before.iter().position(|&x| x != 0.0).expect("it sounds");
+    assert_eq!(
+        before[first + 900],
+        value(900),
+        "the file's own frames at 48 kHz"
+    );
+
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+    // The re-prepare's second half lands once a block has run and an update
+    // has collected; the blocks rendered meanwhile are not pinned.
+    let mut meanwhile = Vec::new();
+    for _ in 0..16 {
+        render(&mut s, &mut meanwhile);
+        let _ = s.update();
+        if s.commit() != tutti_session::Committed::Retry {
+            break;
+        }
+    }
+    assert_eq!(s.sample_rate(), SampleRate::SR_44K1);
+    // Past any fade of the re-prepare and the ring's refill: the file has
+    // 4 800 frames, 4 410 output frames at the new rate.
+    let mut after = Vec::new();
+    while after.len() < 1_024 {
+        render(&mut s, &mut after);
+    }
+    let step = f64::from(value(1) - value(0)) * RATE / 44_100.0;
+    for k in 300..700 {
+        let got = f64::from(after[k + 1] - after[k]);
+        assert!(
+            (got - step).abs() <= step * 1e-3,
+            "output frame {k} after the re-rate: a step of {got}, want {step}"
+        );
     }
 }
 

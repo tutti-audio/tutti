@@ -26,9 +26,8 @@ fn the_midi_clock_reaches_the_output_on_the_timers_blocks() {
         .expect("builds");
     let s = &mut system;
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

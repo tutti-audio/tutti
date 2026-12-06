@@ -252,7 +252,10 @@ impl<'a, F: Float> Io<'a, F> {
             "a block of {frames} frames against a prepared maximum of {}",
             max.get()
         );
-        debug_assert!(outputs.iter().all(|o| o.len() == frames));
+        if cfg!(debug_assertions) {
+            let outputs_sized = outputs.iter().all(|o| o.len() == frames);
+            debug_assert!(outputs_sized);
+        }
         debug_assert!(
             inputs
                 .iter()
@@ -419,6 +422,17 @@ impl<'a, F: Float> Io<'a, F> {
     pub fn log_line(&self, record: &RtRecord, offset: Offset) {
         if let Some(log) = self.log {
             log.push(*record, offset.get());
+        }
+    }
+
+    /// Counts `n` lines of `level` for `target` in this call's log loss, the
+    /// count a record past the call's slots goes to: lines the node held no
+    /// room to [`log_line`](Self::log_line). Lines the block's filter would
+    /// not take are not counted. Audio thread: one add.
+    #[inline]
+    pub fn count_lost_lines(&self, target: RtTarget, level: RtLevel, n: u64) {
+        if let Some(log) = self.log {
+            log.lose(target, level, n);
         }
     }
 

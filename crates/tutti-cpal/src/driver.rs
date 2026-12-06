@@ -20,7 +20,7 @@ use tutti_engine::{
 use crate::Result;
 use crate::driver_seam::CpalDriver;
 use crate::host::DeviceSelector;
-use crate::output::{AudioEngine, Origin};
+use crate::output::{AudioEngine, Origin, Resolved};
 
 /// The output device lifecycle a host holds: start, restart on another device
 /// or rate, stop.
@@ -68,15 +68,6 @@ where
         }
     }
 
-    /// Returns the rate the graph runs at, as far as this driver knows.
-    ///
-    /// This is the device's rate at [`new`](Self::new), then the
-    /// rate of the last restart whose hook returned `Ok`. A plain
-    /// [`restart`](Self::restart) compares the new device against it.
-    pub fn graph_rate(&self) -> tutti_units::SampleRate {
-        self.host.graph_rate()
-    }
-
     /// Restarts the stream on a (possibly different) output device, which
     /// must run at the rate the graph was built at.
     ///
@@ -98,7 +89,10 @@ where
     /// [`restart_with`](Self::restart_with) to re-rate the graph between
     /// the stop and the start. Otherwise what [`AudioEngine::start`] reports.
     pub fn restart(&mut self, device: impl Into<DeviceSelector>) -> Result<()> {
-        self.restart_with(device, refuse_rate_change(self.host.graph_rate()))
+        self.restart_with(
+            device,
+            refuse_rate_change(self.host.stream().spec().sample_rate),
+        )
     }
 
     /// Restarts like [`restart`](Self::restart), running `rerate` between the
@@ -110,9 +104,9 @@ where
     /// returned `Ok`, so the first block at the new rate renders the
     /// re-rated graph. A hook that fails leaves the stream **stopped** and
     /// its error returned: nothing plays at a rate the graph was not moved
-    /// to. Its `Ok` is the claim that the graph now runs at the spec's rate
-    /// ([`graph_rate`](Self::graph_rate)); after a failure the driver keeps
-    /// the previous rate and [`spec`](OutputStream::spec), so a plain `restart`
+    /// to. Its `Ok` is the claim that the graph now runs at the spec's rate;
+    /// after a failure the driver keeps the previous
+    /// [`spec`](OutputStream::spec), rate included, so a plain `restart`
     /// onto the previous device recovers.
     ///
     /// The hook is also handed a [`Stopped`]: the engine, reachable from the
@@ -345,6 +339,40 @@ impl<E: From<crate::DeviceError>> Restart<E> {
         match self {
             Self::Device(err) => E::from(err),
             Self::Hook(err) => err,
+        }
+    }
+}
+
+impl AudioEngine {
+    /// Starts `resolved` (this engine's device, found by
+    /// [`resolve_device`](Self::resolve_device), or a
+    /// [`supplied`](Resolved::supplied) driver, which opens no device) on `host`,
+    /// a host whose stream another driver ran (a timer): the driver takes over
+    /// the stream, `rerate` runs between the stop and the start as in
+    /// [`TuttiDriver::restart_with`], and the
+    /// host's stream, fault record and latency cell are the same ones.
+    ///
+    /// # Errors
+    /// The hook's error, or what the driver's `open` reports, as `E`, **with
+    /// the host back** and its stream stopped at its old spec: nothing plays,
+    /// and the driver the host ran is to be started again by the caller.
+    pub fn start_resolved<F: Float, D: StreamDriver<F>, E: From<crate::DeviceError>>(
+        self,
+        host: StreamHost<F>,
+        resolved: Resolved<D>,
+        rerate: impl FnOnce(&OutputSpec, &Stopped<'_, F>) -> core::result::Result<(), E>,
+    ) -> core::result::Result<TuttiDriver<F>, (StreamHost<F>, E)>
+    where
+        D::Error: Into<crate::DeviceError>,
+    {
+        let Resolved {
+            spec,
+            driver,
+            opened,
+        } = resolved;
+        match self.origin.started(opened) {
+            Ok(origin) => TuttiDriver::take_over(host, spec, driver, rerate, origin),
+            Err(e) => Err((host, e.into())),
         }
     }
 }

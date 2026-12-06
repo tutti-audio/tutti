@@ -2,20 +2,22 @@
 //! and the handle reads whether it is there. A fake OS plugs and unplugs the
 //! devices.
 
-use std::collections::BTreeSet;
 use tutti_platform::Instant;
 
 use crate::common::OpenPorts as _;
-use crate::common::{MF, Seen, blocks, headed_clip, note, play, program, tap, volume};
+use crate::common::{
+    MF, Seen, blocks, clip_into, clip_out, headed_clip, keys_into, next_block, note, play, program,
+    raw_tap, relay_out, routed_tap, volume,
+};
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
 use tutti_midi_device::{Capabilities, DeviceInfo, Endpoint, EndpointId, PortDirection, Supports};
 use tutti_midi_hardware::InputFault;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint, persistent_endpoint};
-use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode};
+use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
+use tutti_session::WireStart as _;
 use tutti_session::{
-    EventInputPort, MidiInput, MidiOutput, MidiPortError, MidiRouteRule, Peer, PeerEvent,
-    PortCause, Presence, Resource, ResourceFact, Session, SessionEvent, Stamp,
+    MidiInput, MidiOutput, MidiPortError, NodeDecl, Peer, PeerEvent, PortCause, Presence, Resource,
+    ResourceFact, Session, SessionEvent, Stamp,
 };
 use tutti_ump::{
     Address, CCNumber, Message, MidiChannel, MidiGroup, NoteKeyEvent, NoteNumber, NoteVelocity, U7,
@@ -26,7 +28,7 @@ use tutti_units::{Beat, BeatDuration, SampleRate};
 const RATE: f64 = 48_000.0;
 
 /// A session over a fake OS with no devices, and the handle that plugs some.
-fn session() -> (Session, FakeCounters) {
+pub(crate) fn session() -> (Session, FakeCounters) {
     let (backend, fake) = FakeBackend::build_with(vec![], vec![], usize::MAX);
     let s = Session::builder()
         .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
@@ -38,7 +40,7 @@ fn session() -> (Session, FakeCounters) {
 
 /// Plugs a device the OS tells for certain across a replug, as CoreMIDI does:
 /// what a returning device must be to be opened again unasked.
-fn plug(fake: &FakeCounters, raw: u32, name: &str, direction: PortDirection) {
+pub(crate) fn plug(fake: &FakeCounters, raw: u32, name: &str, direction: PortDirection) {
     fake.plug(persistent_endpoint(raw, name), direction);
 }
 
@@ -47,7 +49,7 @@ fn unplug(fake: &FakeCounters, raw: u32) {
 }
 
 /// The listing of the device `name`, as the session read it.
-fn device(s: &mut Session, name: &str) -> DeviceInfo {
+pub(crate) fn device(s: &mut Session, name: &str) -> DeviceInfo {
     s.midi()
         .devices()
         .into_iter()
@@ -56,14 +58,14 @@ fn device(s: &mut Session, name: &str) -> DeviceInfo {
 }
 
 /// Opens the input port of `info`, and updates: the port's nodes are committed.
-fn input(s: &mut Session, info: &DeviceInfo) -> MidiInput {
+pub(crate) fn input(s: &mut Session, info: &DeviceInfo) -> MidiInput {
     let port = s.open_input(info.clone()).expect("opens");
     let _ = s.update();
     port
 }
 
 /// Opens the output port of `info`, and updates.
-fn output(s: &mut Session, info: &DeviceInfo) -> MidiOutput {
+pub(crate) fn output(s: &mut Session, info: &DeviceInfo) -> MidiOutput {
     let port = s.open_output(info.clone()).expect("opens");
     let _ = s.update();
     port
@@ -87,7 +89,29 @@ fn roll(s: &mut Session, frames: usize) {
     blocks(s, frames.div_ceil(512));
 }
 
-fn key(channel: u8, n: u8) -> tutti_ump::Ump {
+/// The 512-frame blocks in ten seconds at [`RATE`]: how long [`roll_until_heard`] renders
+/// before it gives up, a guard against a hang only.
+const HANG_GUARD_BLOCKS: usize = 10 * 48_000 / 512;
+
+/// Plays and renders blocks until the synth has heard the Note Ons `want`, failing with
+/// `what` if [`HANG_GUARD_BLOCKS`] go by first, then renders 4,096 frames more and fails if
+/// anything else was heard. A device's event is put on the frame its arrival's wall-clock
+/// time maps to, and blocks render faster than real time, so how many frames pass before it
+/// plays grows with the time the test spent since its last block.
+pub(crate) fn roll_until_heard(s: &mut Session, seen: &Seen, want: &[u8], what: &str) {
+    play(s);
+    for _ in 0..HANG_GUARD_BLOCKS {
+        if note_ons(seen) == want {
+            break;
+        }
+        blocks(s, 1);
+    }
+    assert_eq!(note_ons(seen), want, "{what}");
+    roll(s, 4_096);
+    assert_eq!(note_ons(seen), want, "{what}, once");
+}
+
+pub(crate) fn key(channel: u8, n: u8) -> tutti_ump::Ump {
     midi::note_on(MidiChannel::of(channel), n, MF)
 }
 
@@ -131,7 +155,8 @@ fn an_absent_device_opens_lost_unplugged() {
 
 /// **A device that is unplugged and plugged again goes `Lost` and `Live` behind
 /// the same handle**: each change is one `PeerEvent::ResourceChanged` of presence, and the
-/// same input node serves the port.
+/// same input node serves the port: a tap on it opened before the unplug hears the
+/// device after the replug.
 #[test]
 fn a_replug_goes_live_on_the_same_handle_and_node() {
     let (mut s, fake) = session();
@@ -139,7 +164,9 @@ fn a_replug_goes_live_on_the_same_handle_and_node() {
     let _ = s.update();
     let keys = device(&mut s, "Keys");
     let port = input(&mut s, &keys);
-    let node = port.node();
+    let mut tapped = s
+        .open_event_tap(port.channelless(MidiGroup::FIRST), raw_tap())
+        .expect("the port's node is in the graph");
     assert_eq!(port.presence(), Presence::Live);
 
     unplug(&fake, 1);
@@ -162,9 +189,22 @@ fn a_replug_goes_live_on_the_same_handle_and_node() {
         Presence::Live,
         "the handle read before follows"
     );
-    assert_eq!(port.node(), node, "wired to the same input node");
-    assert!(s.graph_ref().contains(node));
     assert!(!fake.connected_inputs().is_empty());
+    roll(&mut s, 1_024);
+    let _ = s.update();
+    roll(&mut s, 1_024);
+    assert!(fake.send_input(
+        EndpointId::from_raw(1),
+        Message::System(MidiGroup::FIRST, tutti_ump::System::Start).into(),
+        next_block()
+    ));
+    roll(&mut s, 2_048);
+    let _ = s.update();
+    assert_eq!(
+        tapped.drain().count(),
+        1,
+        "a tap opened before the unplug hears the replugged device: the same node serves the port"
+    );
 }
 
 /// **A returning device known only by its name is opened when it is the only
@@ -334,24 +374,18 @@ fn an_unrouted_port_that_is_removed_leaves_the_graph() {
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
     let keys = device(&mut s, "Keys");
-    let before = s.graph_ref().testing().sent_plan().map(|p| p.units().len());
-    let mut nodes = Vec::new();
     for _ in 0..3 {
         let port = input(&mut s, &keys);
         let _ = s.update();
         blocks(&mut s, 1);
-        nodes.push(port.node());
         drop(port);
         let _ = s.update();
-        assert!(s.graph_ref().contains(*nodes.last().unwrap()));
+        assert_eq!(fake.connected_inputs().len(), 0, "the OS port is closed");
         blocks(&mut s, 2);
         let _ = s.update();
     }
-    for node in nodes {
-        assert!(!s.graph_ref().contains(node), "{node:?} left");
-    }
-    let after = s.graph_ref().testing().sent_plan().map(|p| p.units().len());
-    assert_eq!(before, after, "nothing was left in the plan");
+    assert_eq!(fake.opens(), 3, "each open was a port of its own");
+    assert!(fake.connected_inputs().is_empty(), "no port is left open");
 }
 
 /// **An ambiguous saved device fails the open with its candidates, and opens
@@ -406,9 +440,8 @@ fn a_dropped_output_sends_what_its_node_held() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -437,8 +470,7 @@ fn a_note_off_sent_just_before_the_last_handle_drops_reaches_the_device() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let node = out.node();
-    let mut keys = s.midi().input(node).expect("the node takes events");
+    let mut keys = keys_into(&mut s, relay_out().connect(&out));
     let _ = s.update();
     let _ = fake.take_sent(EndpointId::from_raw(10));
 
@@ -446,10 +478,14 @@ fn a_note_off_sent_just_before_the_last_handle_drops_reaches_the_device() {
         .expect("queued");
     drop(out);
     let _ = s.update();
-    assert!(s.graph_ref().contains(node), "no block has rendered it yet");
+    assert_eq!(
+        fake.connected_outputs().len(),
+        1,
+        "no block has rendered it yet: the port stays open"
+    );
     blocks(&mut s, 3);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the output retired");
+    assert!(fake.connected_outputs().is_empty(), "the output retired");
     let sent = fake.take_sent(EndpointId::from_raw(10));
     assert!(
         sent.iter().any(
@@ -472,7 +508,7 @@ fn retiring_rig() -> (
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let keys = s.midi().input(out.node()).expect("the node takes events");
+    let keys = keys_into(&mut s, relay_out().connect(&out));
     let _ = s.update();
     let _ = fake.take_sent(EndpointId::from_raw(10));
     (s, fake, out, keys, synth)
@@ -496,12 +532,10 @@ fn a_device_opens_again_while_its_dropped_output_is_retiring() {
     keys.note_off(Stamp::NextBlock, MidiChannel::FIRST, NoteNumber::of(60))
         .expect("queued");
     blocks(&mut s, 1);
-    let node = out.node();
     drop(out);
     let _ = s.update();
-    assert!(s.graph_ref().contains(node), "it is retiring");
+    assert_eq!(fake.connected_outputs().len(), 1, "it is retiring");
     let again = s.open_output(synth).expect("opens at once");
-    assert!(!s.graph_ref().contains(node), "the retiring output ended");
     assert_eq!(again.presence(), Presence::Live);
     assert_eq!(fake.most_output_connections(), 1, "never two connections");
     assert_eq!(fake.connected_outputs().len(), 1, "one connection now");
@@ -538,7 +572,6 @@ fn reopening_a_device_loses_what_its_retiring_output_had_not_rendered() {
 #[test]
 fn a_note_on_sent_after_the_drop_is_ended_before_the_device_closes() {
     let (mut s, fake, out, mut keys, _) = retiring_rig();
-    let node = out.node();
     drop(out);
     let _ = s.update();
     keys.note_on(
@@ -550,7 +583,6 @@ fn a_note_on_sent_after_the_drop_is_ended_before_the_device_closes() {
     .expect("queued");
     blocks(&mut s, 3);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the output retired");
     let sent = fake.take_sent(EndpointId::from_raw(10));
     let on = sent.iter().position(|u| is_on(u, 64)).expect("the note on");
     let off = sent
@@ -566,7 +598,6 @@ fn a_note_on_sent_after_the_drop_is_ended_before_the_device_closes() {
 #[test]
 fn an_event_queued_in_the_update_of_the_drop_reaches_the_device() {
     let (mut s, fake, out, mut keys, _) = retiring_rig();
-    let node = out.node();
     keys.note_off(Stamp::NextBlock, MidiChannel::FIRST, NoteNumber::of(61))
         .expect("queued");
     drop(out);
@@ -574,7 +605,7 @@ fn an_event_queued_in_the_update_of_the_drop_reaches_the_device() {
     let _ = s.update();
     blocks(&mut s, 3);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the output retired");
+    assert!(fake.connected_outputs().is_empty(), "the output retired");
     let sent = fake.take_sent(EndpointId::from_raw(10));
     assert!(sent.iter().any(|u| is_off(u, 61)), "{sent:?}");
 }
@@ -586,11 +617,9 @@ fn an_event_queued_in_the_update_of_the_drop_reaches_the_device() {
 #[test]
 fn a_retiring_output_stays_open_while_no_block_renders_and_closes_with_the_session() {
     let (mut s, fake, out, _keys, _) = retiring_rig();
-    let node = out.node();
     drop(out);
     for _ in 0..3 {
         let _ = s.update();
-        assert!(s.graph_ref().contains(node), "the node stays");
         assert_eq!(fake.connected_outputs().len(), 1, "the connection stays");
     }
     drop(s);
@@ -603,7 +632,6 @@ fn a_retiring_output_stays_open_while_no_block_renders_and_closes_with_the_sessi
 #[test]
 fn a_retiring_output_lets_go_of_a_device_that_unplugs() {
     let (mut s, fake, out, _keys, _) = retiring_rig();
-    let node = out.node();
     drop(out);
     let _ = s.update();
     unplug(&fake, 10);
@@ -614,21 +642,7 @@ fn a_retiring_output_lets_go_of_a_device_that_unplugs() {
     assert!(fake.connected_outputs().is_empty(), "it did not reopen");
     blocks(&mut s, 3);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "it ended");
-}
-
-/// **A host that removes a retiring output's node ends the port**: there is no
-/// block left to wait for, and the device closes.
-#[test]
-fn a_host_removed_node_ends_a_retiring_output() {
-    let (mut s, fake, out, _keys, _) = retiring_rig();
-    let node = out.node();
-    drop(out);
-    let _ = s.update();
-    assert_eq!(fake.connected_outputs().len(), 1, "it is retiring");
-    let _ = s.remove(node);
-    let _ = s.update();
-    assert!(fake.connected_outputs().is_empty(), "the device closed");
+    assert!(fake.connected_outputs().is_empty(), "it ended");
 }
 
 /// **A retiring output follows the graph across a re-rate**: its tap is
@@ -637,19 +651,17 @@ fn a_host_removed_node_ends_a_retiring_output() {
 #[test]
 fn a_retiring_output_survives_a_re_rate() {
     let (mut s, fake, out, mut keys, _) = retiring_rig();
-    let node = out.node();
     keys.note_off(Stamp::NextBlock, MidiChannel::FIRST, NoteNumber::of(62))
         .expect("queued");
     drop(out);
     let _ = s.update();
-    s.graph().set_sample_rate(SampleRate::SR_44K1).unwrap();
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     let _ = s.update();
     // The re-prepare's second half lands on a render, then the commit.
     blocks(&mut s, 8);
     let _ = s.update();
     blocks(&mut s, 4);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the output ended");
     assert!(fake.connected_outputs().is_empty(), "the device closed");
     let sent = fake.take_sent(EndpointId::from_raw(10));
     assert!(sent.iter().any(|u| is_off(u, 62)), "{sent:?}");
@@ -670,8 +682,8 @@ fn a_dropped_input_can_be_opened_again_at_once() {
     assert_eq!(fake.connected_inputs().len(), 1, "one connection");
 }
 
-/// **An output opened again sweeps the dropped one**: its node is out of the
-/// graph before the new port's is added, with no update between.
+/// **An output opened again sweeps the dropped one**: the device has one
+/// connection of the session after the open, with no update between.
 #[test]
 fn a_dropped_output_is_closed_by_the_next_open() {
     let (mut s, fake) = session();
@@ -679,10 +691,14 @@ fn a_dropped_output_is_closed_by_the_next_open() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let first = output(&mut s, &synth);
-    let node = first.node();
     drop(first);
     let _second = s.open_output(synth).expect("opens");
-    assert!(!s.graph_ref().contains(node), "the dropped output closed");
+    assert_eq!(
+        fake.most_output_connections(),
+        1,
+        "the dropped output closed"
+    );
+    assert_eq!(fake.connected_outputs().len(), 1);
 }
 
 /// **A port closes when its last handle is dropped, and not before**: a clone
@@ -696,15 +712,16 @@ fn a_port_closes_when_its_last_handle_is_dropped() {
     let keys = device(&mut s, "Keys");
     let port = input(&mut s, &keys);
     let clone = port.clone();
-    let node = port.node();
-    assert!(s.graph_ref().contains(node));
+    let tapped = s
+        .open_event_tap(port.channelless(MidiGroup::FIRST), raw_tap())
+        .expect("the port's node is in the graph");
     assert_eq!(fake.connected_inputs().len(), 1);
 
     drop(port);
     let _ = s.update();
     assert_eq!(clone.presence(), Presence::Live, "a clone holds the port");
     assert_eq!(fake.connected_inputs().len(), 1);
-    assert!(s.graph_ref().contains(node));
+    assert!(!tapped.source_gone(), "the node stays");
 
     drop(clone);
     let _ = s.update();
@@ -715,7 +732,9 @@ fn a_port_closes_when_its_last_handle_is_dropped() {
     // The node leaves once it has released what its device held: after a block.
     blocks(&mut s, 2);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the input node went");
+    blocks(&mut s, 1);
+    let _ = s.update();
+    assert!(tapped.source_gone(), "the input node went");
 }
 
 /// **An output port closes with its last handle**: the node leaves the graph
@@ -727,25 +746,24 @@ fn an_output_port_closes_when_its_last_handle_is_dropped() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let node = out.node();
-    assert!(s.graph_ref().contains(node));
+    assert_eq!(fake.connected_outputs().len(), 1);
 
     drop(out);
     let _ = s.update();
-    assert!(
-        s.graph_ref().contains(node),
-        "the node stays until the graph has rendered past the drop"
+    assert_eq!(
+        fake.connected_outputs().len(),
+        1,
+        "the port stays until the graph has rendered past the drop"
     );
     blocks(&mut s, 3);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the output node went");
+    assert!(fake.connected_outputs().is_empty(), "the output port went");
     unplug(&fake, 10);
     let _ = s.update();
     plug(&fake, 10, "Synth", PortDirection::Output);
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -786,16 +804,12 @@ fn the_same_handle_hears_a_device_that_returns() {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
     let port = input(&mut s, &keys);
     roll(&mut s, 1_024);
     assert!(fake.send_input(EndpointId::from_raw(1), key(0, 60), Instant::now()));
-    roll(&mut s, 4_096);
-    assert_eq!(note_ons(&seen), [60]);
+    roll_until_heard(&mut s, &seen, &[60], "the device is heard");
 
     unplug(&fake, 1);
     let _ = s.update();
@@ -804,8 +818,7 @@ fn the_same_handle_hears_a_device_that_returns() {
     let _ = s.update();
     assert_eq!(port.presence(), Presence::Live);
     assert!(fake.send_input(EndpointId::from_raw(1), key(0, 62), Instant::now()));
-    roll(&mut s, 4_096);
-    assert_eq!(note_ons(&seen), [60, 62], "the returned device is heard");
+    roll_until_heard(&mut s, &seen, &[60, 62], "the returned device is heard");
 }
 
 /// How many times the sustain pedal went up (a controller 64 of value 0) in what
@@ -852,6 +865,28 @@ fn centred_bends(seen: &Seen) -> usize {
         .count()
 }
 
+/// A session with the device "Keys" plugged and its input port open, every
+/// input routed to a tap that reads raw events, and the port's node tapped.
+fn keys_port_tapped() -> (
+    Session,
+    FakeCounters,
+    Seen,
+    MidiInput,
+    tutti_graph::EventTapReader,
+) {
+    let (mut s, fake) = session();
+    plug(&fake, 1, "Keys", PortDirection::Input);
+    let _ = s.update();
+    let seen = routed_tap(&mut s);
+    let keys = device(&mut s, "Keys");
+    let port = input(&mut s, &keys);
+    let tapped = s
+        .open_event_tap(port.channelless(MidiGroup::FIRST), raw_tap())
+        .expect("the port's node is in the graph");
+    roll(&mut s, 1_024);
+    (s, fake, seen, port, tapped)
+}
+
 /// **What a device holds is released when its port goes**: a key, the sustain
 /// pedal and a bend off centre on the device sound on the synth the route feeds,
 /// and dropping the port ends them with a note off, a pedal up and a centred
@@ -860,16 +895,7 @@ fn centred_bends(seen: &Seen) -> usize {
 /// release alone.)
 #[test]
 fn held_notes_are_released_when_the_port_is_dropped() {
-    let (mut s, fake) = session();
-    plug(&fake, 1, "Keys", PortDirection::Input);
-    let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
-    let keys = device(&mut s, "Keys");
-    let port = input(&mut s, &keys);
-    roll(&mut s, 1_024);
+    let (mut s, fake, seen, port, tapped) = keys_port_tapped();
     assert!(fake.send_input(EndpointId::from_raw(1), key(2, 60), Instant::now()));
     let pedal = midi::m1_cc(MidiChannel::of(2), CCNumber::SUSTAIN, U7::of(127));
     assert!(fake.send_input(EndpointId::from_raw(1), pedal, Instant::now()));
@@ -883,12 +909,11 @@ fn held_notes_are_released_when_the_port_is_dropped() {
     assert!(note_offs(&seen).is_empty(), "the key is still down");
     assert_eq!(pedal_ups(&seen), 0, "the pedal is still down");
     assert_eq!(centred_bends(&seen), 0, "the bend is still off centre");
-    let node = port.node();
 
     drop(port);
     let _ = s.update();
     assert!(
-        s.graph_ref().contains(node),
+        !tapped.source_gone(),
         "the node stays until its release has gone out"
     );
     blocks(&mut s, 2);
@@ -900,7 +925,9 @@ fn held_notes_are_released_when_the_port_is_dropped() {
     assert_eq!(pedal_ups(&seen), 1, "and the pedal");
     assert_eq!(centred_bends(&seen), 1, "and the bend");
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "and the node went after");
+    blocks(&mut s, 1);
+    let _ = s.update();
+    assert!(tapped.source_gone(), "and the node went after");
 }
 
 /// **A device that is unplugged has what it held released too**: the key, the
@@ -908,17 +935,7 @@ fn held_notes_are_released_when_the_port_is_dropped() {
 /// the replug; and the replug does not bring them back.
 #[test]
 fn held_notes_are_released_when_the_device_is_unplugged() {
-    let (mut s, fake) = session();
-    plug(&fake, 1, "Keys", PortDirection::Input);
-    let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
-    let keys = device(&mut s, "Keys");
-    let port = input(&mut s, &keys);
-    let node = port.node();
-    roll(&mut s, 1_024);
+    let (mut s, fake, seen, port, tapped) = keys_port_tapped();
     hold(&fake, 1, 0, 64);
     roll(&mut s, 8_192);
     assert_eq!(note_ons(&seen), [64]);
@@ -930,10 +947,7 @@ fn held_notes_are_released_when_the_device_is_unplugged() {
     assert_eq!(note_offs(&seen), [64]);
     assert_eq!(pedal_ups(&seen), 1, "the pedal");
     assert_eq!(centred_bends(&seen), 1, "the bend");
-    assert!(
-        s.graph_ref().contains(node),
-        "the node waits for the replug"
-    );
+    assert!(!tapped.source_gone(), "the node waits for the replug");
 
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
@@ -954,10 +968,7 @@ fn every_input_port_has_its_own_input_node() {
         plug(&fake, n as u32 + 1, name, PortDirection::Input);
     }
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let devices: Vec<DeviceInfo> = names.iter().map(|name| device(&mut s, name)).collect();
     let ports: Vec<_> = devices
         .iter()
@@ -966,8 +977,14 @@ fn every_input_port_has_its_own_input_node() {
     let _ = s.update();
     roll(&mut s, 1_024);
     assert!(ports.iter().all(|p| p.presence() == Presence::Live));
-    let nodes: BTreeSet<NodeKey> = ports.iter().map(|p| p.node()).collect();
-    assert_eq!(nodes.len(), 10, "one node each");
+    let mut taps: Vec<_> = ports
+        .iter()
+        .map(|p| {
+            s.open_event_tap(p.channel(MidiGroup::FIRST, MidiChannel::FIRST), raw_tap())
+                .expect("the port's node is in the graph")
+        })
+        .collect();
+    let _ = s.update();
     for n in 0..10u64 {
         assert!(fake.send_input(
             EndpointId::from_raw(n + 1),
@@ -979,6 +996,16 @@ fn every_input_port_has_its_own_input_node() {
     let mut heard = note_ons(&seen);
     heard.sort_unstable();
     assert_eq!(heard, (40..50).collect::<Vec<u8>>(), "each device once");
+    for (n, tapped) in taps.iter_mut().enumerate() {
+        let notes: Vec<u8> = tapped
+            .drain()
+            .filter_map(|e| match e.ump.note_key_event() {
+                Some(NoteKeyEvent::On(k)) => Some(k.note().get()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes, [40 + n as u8], "a port's node hears its own device");
+    }
 }
 
 /// **One device going leaves another's port alone.**
@@ -1049,14 +1076,16 @@ fn an_output_port_sends_what_its_node_is_fed_to_the_device() {
     let out = output(&mut s, &synth);
     assert_eq!(out.presence(), Presence::Live);
 
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(0.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [clip.event_output(0)])
-        .expect("the port's node takes events");
+    clip_into(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(0.0),
+            BeatDuration::new(1.0),
+        ))),
+        clip_out().connect(&out),
+    );
     let _ = s.update();
     roll(&mut s, 1_024);
     let _ = s.update();
@@ -1079,9 +1108,8 @@ fn an_output_port_follows_its_device_through_an_unplug() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -1127,11 +1155,8 @@ fn clip_into_synth() -> (Session, FakeCounters, MidiOutput) {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let clip = s.graph().add(MidiClipNode::from(MidiClipConfig::default()));
+    let clip = clip_into(&mut s, MidiClipConfig::default(), clip_out().connect(&out));
     s.set(clip.events().to(headed_clip())).expect("sets");
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [clip.event_output(0)])
-        .expect("the port's node takes events");
     let _ = s.update();
     blocks(&mut s, 1);
     let _ = s.update();
@@ -1195,7 +1220,7 @@ fn a_returned_output_device_hears_what_a_live_source_sent_through_the_port() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let mut keys = s.midi().input(out.node()).expect("the output takes MIDI");
+    let mut keys = keys_into(&mut s, relay_out().connect(&out));
     let _ = s.update();
     let note: Ump = Message::midi2(
         MidiChannel::FIRST,
@@ -1357,18 +1382,19 @@ fn an_idle_output_port_active_sensing_sends_it_with_no_update_to_drive_it() {
         !sent.is_empty()
     });
     assert!(first.iter().all(is_active_sensing), "{first:?}");
-    // The node's sources are replaced, and no update runs while it goes on.
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(0.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [clip.event_output(0)])
-        .expect("the port's node takes events");
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [])
-        .expect("and drops them");
+    // The wire is replaced, and no update runs while it goes on.
+    clip_into(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(0.0),
+            BeatDuration::new(1.0),
+        ))),
+        clip_out().connect(&out),
+    );
+    s.patch(NodeDecl::new("clip", MidiClipConfig::default()))
+        .expect("and drops the wire");
     let later = sent_until(&fake, SYNTH, "it did not go on", |sent| sent.len() >= 2);
     assert!(
         later.iter().all(is_active_sensing),
@@ -1412,7 +1438,7 @@ fn closing_an_output_port_stops_its_active_sensing() {
 #[test]
 fn a_retiring_output_ends_a_held_note_on_a_midi1_device_with_a_midi1_off() {
     let (mut s, fake, out) = sensing_session(false);
-    let mut keys = s.midi().input(out.node()).expect("the node takes events");
+    let mut keys = keys_into(&mut s, relay_out().connect(&out));
     let _ = s.update();
     keys.note_on(
         Stamp::NextBlock,
@@ -1489,9 +1515,8 @@ fn an_output_port_counts_what_its_device_refused() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -1513,9 +1538,8 @@ fn an_output_port_counts_the_events_its_tap_had_no_room_for() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -1545,10 +1569,7 @@ fn the_sessions_mpe_mode_reaches_a_ports_input_node() {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
     let _port = input(&mut s, &keys);
     roll(&mut s, 1_024);
@@ -1581,10 +1602,7 @@ fn a_session_with_keys_and_synth() -> (Session, FakeCounters) {
 #[test]
 fn an_open_is_ready_on_the_first_poll_and_its_apply_installs_a_live_input() {
     let (mut s, fake) = a_session_with_keys_and_synth();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
 
     let opening = s.open_midi_input(keys).expect("the device binds");
@@ -1601,8 +1619,7 @@ fn an_open_is_ready_on_the_first_poll_and_its_apply_installs_a_live_input() {
 
     roll(&mut s, 1_024);
     assert!(fake.send_input(EndpointId::from_raw(1), key(0, 60), Instant::now()));
-    roll(&mut s, 4_096);
-    assert_eq!(note_ons(&seen), [60], "the installed port hears its device");
+    roll_until_heard(&mut s, &seen, &[60], "the installed port hears its device");
 }
 
 /// **A call that cannot bind fails at the call, with a named error and no
@@ -1759,7 +1776,7 @@ fn an_mpe11_zone_written_for_an_output_is_sent_as_its_configuration_message() {
     let synth = device(&mut s, "Synth");
     let port = output(&mut s, &synth);
     let _ = fake.take_sent(EndpointId::from_raw(1));
-    let target = Mpe11Target::of(port.node(), MidiGroup::of(1));
+    let target = Mpe11Target::of(&port, MidiGroup::of(1));
 
     s.set(target.to(Some(lower_zone(7)))).expect("an output");
     assert_eq!(s.get(target), Ok(Some(lower_zone(7))));
@@ -1794,8 +1811,8 @@ fn an_mpe11_zone_is_sent_again_to_a_device_that_returns() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let port = output(&mut s, &synth);
-    let first = Mpe11Target::of(port.node(), MidiGroup::FIRST);
-    let second = Mpe11Target::of(port.node(), MidiGroup::of(2));
+    let first = Mpe11Target::of(&port, MidiGroup::FIRST);
+    let second = Mpe11Target::of(&port, MidiGroup::of(2));
     s.set(first.to(Some(lower_zone(7)))).expect("an output");
     let _ = s.update();
 
@@ -1814,34 +1831,27 @@ fn an_mpe11_zone_is_sent_again_to_a_device_that_returns() {
     );
 }
 
-/// **Only a MIDI output port of the session has the target**: a write that names
-/// the node of an input port, or of a node that is no port, fails at the call.
+/// **A write for an output port that has left fails at the call**: the target
+/// names the port, and once the port has retired nothing answers to it. (An
+/// input port or another node cannot name the target: `Mpe11Target::of` takes a
+/// `&MidiOutput`.)
 #[test]
-fn an_mpe11_write_for_a_node_that_is_not_an_output_fails_at_the_call() {
+fn an_mpe11_write_for_a_port_that_has_left_fails_at_the_call() {
     use tutti_session::{Mpe11Target, ValueErrorKind};
     let (mut s, fake) = session();
     plug(&fake, 1, "Synth", PortDirection::Duplex);
     let _ = s.update();
     let synth = device(&mut s, "Synth");
-    let keys = input(&mut s, &synth);
-    let clip = s.graph().add(MidiClipNode::from(MidiClipConfig::default()));
-    for node in [keys.node(), clip.erase()] {
-        let target = Mpe11Target::of(node, MidiGroup::FIRST);
-        assert_eq!(
-            s.set(target.to(Some(lower_zone(7)))).unwrap_err().kind,
-            ValueErrorKind::NoSuchTarget
-        );
-    }
     let port = output(&mut s, &synth);
-    let node = port.node();
+    let target = Mpe11Target::of(&port, MidiGroup::FIRST);
+    s.set(target.to(Some(lower_zone(7))))
+        .expect("the port is open");
     drop(port);
     let _ = s.update();
-    let _ = s.remove(node);
+    blocks(&mut s, 3);
     let _ = s.update();
     assert_eq!(
-        s.set(Mpe11Target::of(node, MidiGroup::FIRST).to(None))
-            .unwrap_err()
-            .kind,
+        s.set(target.to(None)).unwrap_err().kind,
         ValueErrorKind::NoSuchTarget
     );
 }
@@ -1945,10 +1955,7 @@ fn two_identities_for_one_arriving_device_open_the_first_and_the_second_when_it_
         assert_eq!(fake.connected_outputs().len(), 1, "update {updates}");
     }
     assert_eq!(fake.connected_outputs().len(), 1, "one connection");
-    let mut keys = s
-        .midi()
-        .input(second.node())
-        .expect("the node takes events");
+    let mut keys = keys_into(&mut s, relay_out().connect(&second));
     let _ = s.update();
     let _ = fake.take_sent(EndpointId::from_raw(12));
     keys.note_on(

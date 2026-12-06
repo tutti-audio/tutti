@@ -86,7 +86,7 @@ pub type ModDelayNode<F> = KernelNode<ModDelayKernel<F>>;
 /// [`chorus`](Self::chorus), [`flanger`](Self::flanger) and
 /// [`general_midi_chorus`](Self::general_midi_chorus) take the layout and the controls
 /// together, as [`ModDelayLayout`]'s presets and [`ModDelayControls`]' constants have them.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModDelayConfig {
     layout: ModDelayLayout,
     controls: ModDelayControls,
@@ -150,6 +150,9 @@ impl ModDelayConfig {
     }
 }
 
+kernel_config!(ModDelayConfig => ModDelayNode<F> where [F: Float + Lerp],
+    set(_): ModDelaySet = ModDelaySet);
+
 impl<F: Float + Lerp> From<ModDelayConfig> for ModDelayNode<F> {
     /// The lines are sized at the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it,
     /// which is what makes the longest delay hold at whatever rate the graph runs at.
@@ -157,7 +160,7 @@ impl<F: Float + Lerp> From<ModDelayConfig> for ModDelayNode<F> {
     fn from(config: ModDelayConfig) -> Self {
         Self::with_kernel(
             ModDelayKernel::new(config.layout),
-            ModDelaySet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -354,7 +357,7 @@ mod tests {
     // The tests other than the `f64` ones pin the `f32` instantiation, the session's audio
     // format, so their tolerances are `f32`'s.
     use super::*;
-    use crate::test_support::drive_kernel;
+    use crate::test_support::{assert_modulated_shape, drive_kernel, render_driven_in_blocks};
     use tutti_buffers::{ChannelLayout, MaxBlock};
     use tutti_dsp::{MaxDelay, Stagger};
     use tutti_graph::contract::{assert_declared_tail, assert_param_fork, drive, prepared};
@@ -400,16 +403,7 @@ mod tests {
     fn the_shape_declares_the_three_controls_no_latency_and_its_tail() {
         let chorus = ModDelayNode::<f32>::from(ModDelayConfig::chorus(bus(3)));
         let shape = chorus.shape();
-        assert_eq!(
-            shape.params.as_slice(),
-            &[UnitParam::Rate, UnitParam::Depth, UnitParam::Feedback][..]
-        );
-        assert_eq!(
-            (shape.audio_in().count(), shape.audio_out().count()),
-            (3, 3)
-        );
-        assert_eq!(shape.latency, Latency::new(Samples::new(0)));
-        assert_eq!(shape.tail, Tail::Unknown);
+        assert_modulated_shape(&shape);
         assert_eq!(
             chorus.param_base(0),
             Some(1.0),
@@ -794,7 +788,7 @@ mod tests {
             RATE,
             128,
         );
-        assert!(node.param_set().set(UnitParam::Feedback, 0.0));
+        assert_eq!(node.param_set().set(UnitParam::Feedback, 0.0), Ok(()));
         let len = 4_096usize;
         let ramp: Vec<f32> = (0..len).map(|n| n as f32).collect();
         let silent = vec![0.0f32; len];
@@ -905,9 +899,9 @@ mod tests {
             let mut out = Vec::new();
             for (chunk, from) in [(&x[..at], 0), (&x[at..], at)] {
                 if from == at {
-                    assert!(set.set(UnitParam::Rate, 8.0));
-                    assert!(set.set(UnitParam::Depth, 0.002));
-                    assert!(set.set(UnitParam::Feedback, 0.6));
+                    assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
+                    assert_eq!(set.set(UnitParam::Depth, 0.002), Ok(()));
+                    assert_eq!(set.set(UnitParam::Feedback, 0.6), Ok(()));
                 }
                 out.extend(drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &[]).remove(0));
             }
@@ -937,7 +931,7 @@ mod tests {
         assert!(out[0].iter().any(|&s| s != 0.0), "the original rings on");
         // The cells are shared by a clone (it is the same param set) but a fork is not.
         let fork = a.fork_fresh();
-        assert!(set.set(UnitParam::Feedback, 0.1));
+        assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));
         assert_eq!(fork.param_set().get(UnitParam::Feedback), Some(0.7));
     }
 
@@ -964,12 +958,12 @@ mod tests {
         };
         let chorus = || {
             let node = ModDelayNode::<f32>::from(ModDelayConfig::chorus(ChannelTopology::MONO));
-            assert!(node.param_set().set(UnitParam::Feedback, 0.0));
+            assert_eq!(node.param_set().set(UnitParam::Feedback, 0.0), Ok(()));
             node
         };
         let on_cell = {
             let node = chorus();
-            assert!(node.param_set().set(UnitParam::Rate, -3.0));
+            assert_eq!(node.param_set().set(UnitParam::Rate, -3.0), Ok(()));
             delays(node, None)
         };
         let on_signal = delays(chorus(), Some(-3.0));
@@ -995,22 +989,14 @@ mod tests {
         let x: Vec<f32> = (0..len)
             .map(|n| ((n * 7 + 3) % 100) as f32 / 50.0 - 1.0)
             .collect();
-        let render = |block: usize, driven: bool| -> Vec<f32> {
-            let mut node = prepared(
+        let render = |block: usize, driven: bool| {
+            render_driven_in_blocks(
                 ModDelayNode::<f32>::from(ModDelayConfig::chorus(ChannelTopology::MONO)),
-                RATE,
-                1_024,
-            );
-            let mut out = Vec::new();
-            for (n, chunk) in x.chunks(block).enumerate() {
-                let at = n * block;
-                let l = &signal[at..at + chunk.len()];
-                let params = [None, driven.then_some(l), None];
-                out.extend(
-                    drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &params).remove(0),
-                );
-            }
-            out
+                &x,
+                &signal,
+                block,
+                driven,
+            )
         };
         let whole = render(1_024, true);
         assert_ne!(whole, render(1_024, false), "the signal is heard");
@@ -1059,7 +1045,7 @@ mod tests {
             drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &[]);
         }
         let mut fork = node.clone();
-        assert!(set.set(UnitParam::Depth, depth));
+        assert_eq!(set.set(UnitParam::Depth, depth), Ok(()));
         let len = 1_800;
         let ramp: Vec<f32> = (0..len).map(|n| n as f32).collect();
         let out: Vec<f32> = ramp
@@ -1088,9 +1074,9 @@ mod tests {
             .collect();
         let moved = |node: &ModDelayNode<f32>| {
             let set = node.param_set();
-            assert!(set.set(UnitParam::Feedback, 0.9));
-            assert!(set.set(UnitParam::Depth, 0.004));
-            assert!(set.set(UnitParam::Rate, 5.0));
+            assert_eq!(set.set(UnitParam::Feedback, 0.9), Ok(()));
+            assert_eq!(set.set(UnitParam::Depth, 0.004), Ok(()));
+            assert_eq!(set.set(UnitParam::Rate, 5.0), Ok(()));
         };
         let blocks = |node: &mut ModDelayNode<f32>| -> Vec<f32> {
             x.chunks(64)

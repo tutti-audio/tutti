@@ -72,17 +72,14 @@ pub use param::{ParamTarget, TargetInfo};
 #[cfg(feature = "plugin")]
 pub(crate) use plugin::{
     AutomationModeSlot, CarriedParam, MidiMapSlot, PluginEntry, TrackInfoSlot, WriteLedger,
-    WriteRefusal,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
     MidiMap, PluginAutomationModeTarget, PluginMidiMapTarget, PluginParamTarget,
     PluginTrackInfoTarget, PluginUnit,
 };
-pub(crate) use program::{
-    Automation, AutomationCell, AutomationField, Declared, Edited, Field, MacroField, RateField,
-};
-pub use program::{AutomationTarget, CurveTarget, MacroTarget, PolarityTarget, RateTarget};
+pub(crate) use program::{Automation, AutomationCell, AutomationField, Declared, Edited, Field};
+pub use program::{AutomationTarget, CurveTarget, PolarityTarget};
 pub use range::RangeTarget;
 pub(crate) use range::{Bounds, RangeSlot};
 pub use saved::SavedValues;
@@ -91,22 +88,25 @@ pub(crate) use saved::{declared_param, declared_published, declared_setting};
 pub use slot::MidiPolicyTarget;
 #[cfg(feature = "midi-hardware")]
 pub use slot::Mpe11Target;
+pub(crate) use slot::Redeclared;
 pub(crate) use slot::{
-    Cell, ClickVolumeSlot, LoopCell, PublishedSlot, SettingSlot, SettingWord, SlotCell, SlotId,
-    TempoCell, WordSlot,
+    Cell, ClickVolumeSlot, DepthKey, LoopCell, PublishedSlot, SettingSlot, SettingWord, ShapeKey,
+    SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
 };
 pub use slot::{
-    ClickTargets, ClickVolumeTarget, DepthKey, LoopTarget, MeterTarget, OutputPolicyTarget,
-    SettingTarget, ShapeKey, TempoTarget,
+    ClickTargets, ClickVolumeTarget, LoopTarget, MeterTarget, OutputPolicyTarget, SettingTarget,
+    TempoTarget,
 };
 #[cfg(feature = "midi")]
 pub use slot::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLatencyTarget};
 #[cfg(feature = "sampler")]
 pub use slot::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
 pub use state::Values;
-pub(crate) use state::{Outgoing, ValueState, ValueTable};
-pub(crate) use target::target_builders;
+pub(crate) use state::{Outgoing, Params, ValueState, ValueTable};
 pub use target::{
     AnyAssign, AnyTarget, Assign, Effective, Info, Modify, Modulatable, ScalarTarget, Target,
 };
-pub use watcher::{Change, ChangedBy, GestureId, GestureState, IntoTargets, Watchable, Watcher};
+pub(crate) use target::{no_host_gesture, sealed::GestureStep, target_builders};
+pub use watcher::{
+    Change, ChangedBy, GestureId, GestureState, IntoTargets, IntoWatched, Watchable, Watcher,
+};

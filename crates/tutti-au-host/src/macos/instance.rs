@@ -17,7 +17,7 @@
 //! quality. A few names are the plain-unit forms of the normalized
 //! [`Control`](tutti_plugin_types::Control) calls (`set_parameter`,
 //! `get_parameter`, `parameters`): reach those through the trait
-//! (`Control::set_parameter(&mut au, ..)`) when the normalized one is meant.
+//! (`Writes::set_parameter(&mut au, ..)`) when the normalized one is meant.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -25,8 +25,8 @@ use std::sync::Arc;
 use tutti_au_ffi::property::{BypassEffect, ClassInfo, ClassInfoFromDocument, Latency};
 use tutti_au_ffi::{AuEditor, Element, HostCallbacks, Scope, TransportState, Unit};
 use tutti_plugin_types::{
-    AtomicRequestFlags, ChannelLayout, MainThreadMarker, MainWorkHandle, MidiAssignment,
-    PluginDescriptor, TransportInfo,
+    AtomicRequestFlags, ChannelLayout, MainThreadMarker, MainWorkHandle, PluginDescriptor,
+    TransportInfo,
 };
 use tutti_units::Seconds;
 use tutti_units::{SampleRate, Samples};
@@ -74,10 +74,10 @@ pub struct AuLoaded {
     /// [`AuEditor`].
     editor: Option<AuEditor>,
     /// What the property listener raised since the last
-    /// [`take_requests`](tutti_plugin_types::Control::take_requests).
+    /// [`take_requests`](tutti_plugin_types::Driven::take_requests).
     pub(crate) requests: Arc<AtomicRequestFlags>,
     /// The edits the plugin's own editor made, as the listener heard them: what
-    /// [`take_reported_edits`](tutti_plugin_types::Control::take_reported_edits)
+    /// [`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)
     /// hands out.
     pub(crate) edits: Arc<ReportedEdits>,
     /// The declared plain range of every parameter, read at load and again when
@@ -86,6 +86,14 @@ pub struct AuLoaded {
     /// Marks of earlier tables that the render may still be setting bits in,
     /// drained each tick until it has let go of them.
     pub(crate) retired_marks: Vec<Arc<Marks>>,
+    /// The host gesture values the unit refused ([`Control::refused_edits`](tutti_plugin_types::Control::refused_edits)).
+    pub(crate) refused: tutti_rt::Tally<u64>,
+    /// The plugin's calls into a host callback that panicked, each contained
+    /// ([`panics`](Self::panics)). Added to from the unit's render thread.
+    pub(crate) panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
+    /// The host's gestures toward the unit, drained on
+    /// [`flush_edits`](tutti_plugin_types::EditPasses::flush_edits).
+    pub(crate) host_edits: Arc<tutti_plugin_types::HostEdits>,
     /// The plugin's identity, with the editor measured at construction: a Cocoa
     /// view is a property of the instance, readable before `initialize`.
     descriptor: PluginDescriptor,
@@ -95,9 +103,6 @@ pub struct AuLoaded {
     /// written at construction on: behind `Features::RENDER_MODE` and
     /// `render_mode_support`, since the property is optional.
     mode_accepted: bool,
-    /// The app's entries in the unit's mapping table
-    /// ([`Control::set_app_midi_map`](tutti_plugin_types::Control::set_app_midi_map)).
-    pub(crate) app_midi_map: midi_map::AppMap,
     /// The last latency read that succeeded: what a refusal answers, since a
     /// unit that stops answering keeps what it last reported rather than being
     /// silently recompensated to zero, which would move audio.
@@ -121,6 +126,12 @@ impl std::fmt::Debug for AuLoaded {
 }
 
 impl AuLoaded {
+    /// The guard a callback of this unit runs in: a panic in it counts in
+    /// [`panicked_callbacks`](Self::panicked_callbacks).
+    pub(crate) fn panics(&self) -> tutti_rt::PanicTally {
+        tutti_rt::PanicTally::new(self.panicked_callbacks.writer())
+    }
+
     /// Instantiates and applies the initial stream configuration. `work` is where
     /// the unit's drop off the main thread hands its close.
     ///
@@ -224,10 +235,12 @@ impl AuLoaded {
             edits: Arc::new(ReportedEdits::default()),
             ranges,
             retired_marks: Vec::new(),
+            refused: tutti_rt::tally(),
+            panicked_callbacks: tutti_rt::tally(),
+            host_edits: std::sync::Arc::new(tutti_plugin_types::HostEdits::new()),
             descriptor,
             offline: false,
             mode_accepted,
-            app_midi_map: midi_map::AppMap::default(),
             last_latency: Cell::new(Samples::ZERO),
             origin: tutti_plugin_types::PluginRef::file(""),
             work: work.clone(),
@@ -251,9 +264,9 @@ impl AuLoaded {
 
     /// Starts watching the properties whose load-time values would otherwise go
     /// stale (latency, tail and the parameter list): a change raises a request,
-    /// which [`take_requests`](tutti_plugin_types::Control::take_requests) hands out.
+    /// which [`take_requests`](tutti_plugin_types::Driven::take_requests) hands out.
     /// It also hears the plugin's own parameter edits, which
-    /// [`take_reported_edits`](tutti_plugin_types::Control::take_reported_edits)
+    /// [`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)
     /// hands out. Idempotent.
     ///
     /// `false` when AudioToolbox refuses the listener, which leaves the figures
@@ -262,6 +275,7 @@ impl AuLoaded {
         if self.watch.is_none() {
             self.watch = PropertyWatch::install(
                 self.handle.unit(),
+                self.panics(),
                 Arc::clone(&self.requests),
                 Arc::clone(&self.edits),
                 self.ranges.ids(),
@@ -378,7 +392,7 @@ impl AuLoaded {
         let callbacks = self
             .transport
             .take()
-            .unwrap_or_else(|| HostCallbacks::new(self.handle.unit()));
+            .unwrap_or_else(|| HostCallbacks::new(self.handle.unit(), self.panics()));
         // A refusal drops what was made, so nothing is kept for a unit that did
         // not take the callbacks, and a re-install after one starts afresh.
         callbacks.install()?;
@@ -571,6 +585,7 @@ impl AuLoaded {
     {
         Ok(crate::render_notify::RenderNotify::new(
             self.unit(),
+            self.panics(),
             callback,
         )?)
     }
@@ -775,7 +790,7 @@ impl AuLoaded {
     /// either: a panic escaping `sink` is caught and reported as a render error
     /// rather than unwinding into AudioToolbox.
     pub fn install_midi_output(&mut self, sink: MidiOutSink) -> Result<AuMidiOutput> {
-        Ok(midi_out::install(self.unit(), sink)?)
+        Ok(midi_out::install(self.unit(), sink, self.panics())?)
     }
 
     /// Tells the AU where it sits in the host's project — `"track 3"`.
@@ -901,26 +916,6 @@ impl AuLoaded {
     /// than by this call's status.
     pub fn add_parameter_midi_mapping(&mut self, mappings: &[AuMidiMapping]) -> Result<()> {
         midi_map::add(self.unit(), mappings)
-    }
-
-    /// Writes the app's controller entries into the unit's table in place of the
-    /// last set, keeping the plugin's own entries
-    /// ([`AppMap::set`](midi_map::AppMap::set)); whether the unit took them. A
-    /// refusal leaves its table as it was; one whose undo failed too is logged,
-    /// since the table then holds part of the set until the next call converges
-    /// it (see [`AppMap::set`](midi_map::AppMap::set)).
-    pub(crate) fn write_app_midi_map(&mut self, app: &[MidiAssignment]) -> bool {
-        match self.app_midi_map.set(self.handle.unit(), app) {
-            midi_map::Written::Applied => true,
-            midi_map::Written::Refused => false,
-            midi_map::Written::Unrestored => {
-                tracing::warn!(
-                    target: "tutti::plugin",
-                    "an AU refused an app MIDI mapping write and its undo: its table holds part of the set"
-                );
-                false
-            }
-        }
     }
 
     /// Removes the mappings targeting each argument's
@@ -1344,7 +1339,7 @@ impl AuLoaded {
     ///
     /// A successful load is followed by
     /// [`notify_all_parameters`](crate::notify_all_parameters), for the
-    /// reason [`load_state`](tutti_plugin_types::Control::load_state) documents: setting `ClassInfo`
+    /// reason [`load_state`](tutti_plugin_types::Writes::load_state) documents: setting `ClassInfo`
     /// rewrites every parameter inside the AU without notifying a single listener,
     /// so an open editor would keep displaying the pre-load values.
     ///

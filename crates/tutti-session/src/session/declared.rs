@@ -1,41 +1,67 @@
 //! What [`Session::patch`] does with the declarations of [`crate::patch`]:
 //! the session keeps the last patch's declarations by app key, and a patch is
-//! diffed against them, never against the graph. A node `Graph::add` made is
-//! not in them: a patch neither keeps nor removes it.
+//! diffed against them, never against the graph. A node the session made for
+//! itself is not in them: a patch neither keeps nor removes it.
 
-use std::any::TypeId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::any::{Any, TypeId};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use thiserror::Error;
-use tutti_buffers::Float;
+#[cfg(feature = "midi")]
+use tutti_graph::InstrumentNode;
 use tutti_graph::{
-    BusOutputPort, CycleEdge, Edge, EdgeId, GraphSpec, HostValues, Initials, IntoNode, NodeConfig,
-    NodeKey, NodeSpec, PortSink, PortSource, Shape, Shapes,
+    EventInletNode, EventInletWriter, HostValues, Initials, InletNode, InletRing, IntoNode,
+    NodeConfig, NodeKey, Shape, Shapes, TapWriter,
 };
-use tutti_units::{Gain, Samples};
+use tutti_units::{Gain, SampleRate, Samples};
 
+#[cfg(feature = "capture")]
+use crate::Capture;
 use crate::graph::Split;
-use crate::key::BusEnd;
+#[cfg(feature = "plugin")]
+use crate::patch::HoldsPlugin;
 use crate::patch::{
-    Built, Declaration, Declarations, Fading, IntoPatch, KeyError, PatchTarget, Place, WireEnds,
-    WireId,
+    Body, Built, Declaration, Declarations, Declared, End, EventInletDecl, EventInletSpec, Fading,
+    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
+    WireDecl, WireEnds, WireId,
 };
-use crate::value::{declared_param, declared_published, declared_setting};
-use crate::{
-    AnyAssign, AppKey, BusInputPort, Clock, ConnectError, Graph, Key, ReplaceRefused, Session,
-};
+use crate::value::{Redeclared, declared_param, declared_published, declared_setting};
+use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
 
+mod check;
+#[cfg(feature = "midi")]
+mod instrument;
+#[cfg(not(feature = "midi"))]
+#[path = "declared/instrument_none.rs"]
+mod instrument;
+mod modulation;
+#[cfg(feature = "plugin")]
+mod plugin;
+mod section;
+mod swaps;
 mod wire;
-use wire::{KeptWire, Ports, Resolved};
+use check::check;
+#[cfg(feature = "midi")]
+pub use instrument::LeaseError;
+use instrument::{NewParts, Parts};
+pub use modulation::ModTargetError;
+use modulation::{KeptMods, check_mods};
+#[cfg(feature = "plugin")]
+pub use plugin::PluginPatchError;
+use section::{Decided, KeptSection, Kind, decide};
+use wire::{KeptWire, Resolved};
+pub(crate) use wire::{Role, SessionNodes, UNPINNED};
 
 /// The session's graph is where declarations go: a config is built at the
 /// graph's float.
-impl<F: Float> PatchTarget for Graph<F> {
+impl<F: PatchFloat> PatchTarget for Graph<F> {
     type Refused = ReplaceRefused;
+    #[cfg(feature = "plugin")]
+    type Plugin = F::Plugin;
 }
 
-impl<F: Float, C> Place<C> for Graph<F>
+impl<F: PatchFloat, C> Place<C> for Graph<F>
 where
     C: NodeConfig<F>,
     C::Node: IntoNode<F, Controls: Send + 'static>,
@@ -52,17 +78,12 @@ where
         a.same_structure(b)
     }
 
-    fn build(config: &C, host: &HostValues) -> Built {
-        let split = Split::<C::Node, F>::of(config.build(host));
-        let shape: Shape = split.shape();
-        Built {
-            node: Box::new(split),
-            shape,
-        }
+    fn build(config: &C, host: &HostValues, _: SampleRate) -> Built {
+        built(Split::<C::Node, F>::of(config.build(host)), None)
     }
 
     fn add(&mut self, id: NodeKey, built: Built) {
-        self.add_split(id, split_of::<C, F>(built));
+        self.add_split(id, split_of::<C::Node, F>(built));
     }
 
     fn swap(
@@ -70,21 +91,177 @@ where
         key: NodeKey,
         built: Built,
         fade: Option<tutti_graph::Fade>,
+        redeclared: &Redeclared,
     ) -> Result<(), ReplaceRefused> {
-        self.replace_split(key, split_of::<C, F>(built), fade)
+        self.replace_split(key, split_of::<C::Node, F>(built), fade, redeclared)
             .map(drop)
     }
 }
 
-/// The node `C` built, out of its erased form.
-fn split_of<C, F: Float>(built: Built) -> Split<C::Node, F>
+/// What an inlet declaration makes at the graph's rate: the node and the writer
+/// of its ring, which the session lends.
+pub(crate) trait Lends<F: PatchFloat>: Copy + PartialEq + Send + 'static {
+    /// The node over the ring.
+    type Node: IntoNode<F, Controls: Send + 'static> + Send + 'static;
+
+    /// A new ring at `rate`: its node and the producer's writer.
+    fn make(self, rate: SampleRate) -> (Self::Node, Box<dyn Any + Send>);
+}
+
+impl<F: PatchFloat> Lends<F> for InletSpec {
+    type Node = InletNode<F>;
+
+    fn make(self, rate: SampleRate) -> (InletNode<F>, Box<dyn Any + Send>) {
+        let (ring, writer) = InletRing::pair(self.layout, self.capacity, rate);
+        (InletNode::new(ring), Box::new(writer))
+    }
+}
+
+impl<F: PatchFloat> Lends<F> for EventInletSpec {
+    type Node = EventInletNode;
+
+    fn make(self, _: SampleRate) -> (EventInletNode, Box<dyn Any + Send>) {
+        let (node, writer) = EventInletNode::pair(self.capacity);
+        (node, Box::new(writer))
+    }
+}
+
+/// An inlet's spec held as declared. Its node is built over a ring made at the
+/// graph's rate, and two specs are the same structure when they are equal.
+struct Lent<S>(S);
+
+impl<F: PatchFloat, S: Lends<F>> Declared<Graph<F>> for Lent<S> {
+    fn config_type(&self) -> TypeId {
+        TypeId::of::<S>()
+    }
+
+    fn node_type(&self) -> TypeId {
+        TypeId::of::<S::Node>()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn same_structure(&self, other: &dyn Declared<Graph<F>>) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|other| self.0 == other.0)
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::default()
+    }
+
+    fn build(&self, _: &HostValues, rate: SampleRate) -> Built {
+        let (node, writer) = self.0.make(rate);
+        built(Split::<S::Node, F>::of(node), Some(writer))
+    }
+
+    fn add(&self, target: &mut Graph<F>, id: NodeKey, built: Built) {
+        target.add_split(id, split_of::<S::Node, F>(built));
+    }
+
+    fn replace(
+        &self,
+        target: &mut Graph<F>,
+        built: Built,
+        node: NodeKey,
+        fading: Fading,
+        redeclared: &Redeclared,
+    ) -> Result<(), ReplaceRefused> {
+        target
+            .replace_split(
+                node,
+                split_of::<S::Node, F>(built),
+                fading.fade(),
+                redeclared,
+            )
+            .map(drop)
+    }
+}
+
+/// The declaration of an inlet node under `key`.
+fn lent<K, F: PatchFloat, S: Lends<F>>(key: K, spec: S) -> (K, Declaration<Graph<F>>) {
+    let declaration = Declaration {
+        body: Body::Node(Box::new(Lent(spec))),
+        fading: Fading::default(),
+        played: None,
+    };
+    (key, declaration)
+}
+
+/// A declared audio inlet is part of a patch over the session's graph.
+impl<K, F: PatchFloat> IntoPatch<K, Graph<F>> for InletDecl<K> {
+    fn add_to(self, patch: &mut Declarations<K, Graph<F>>, _: Sealed) {
+        let (key, spec) = self.into_parts();
+        patch.nodes.push(lent(key, spec));
+    }
+}
+
+/// A declared event inlet is part of a patch over the session's graph.
+impl<K, F: PatchFloat> IntoPatch<K, Graph<F>> for EventInletDecl<K> {
+    fn add_to(self, patch: &mut Declarations<K, Graph<F>>, _: Sealed) {
+        let (key, spec) = self.into_parts();
+        patch.nodes.push(lent(key, spec));
+    }
+}
+
+/// `split`, erased as a plain node's `Built`, with the writer it lends.
+fn built<N, F>(split: Split<N, F>, lend: Option<Box<dyn Any + Send>>) -> Built
+where
+    N: IntoNode<F, Controls: Send + 'static> + Send + 'static,
+    F: PatchFloat,
+{
+    let shape: Shape = split.shape();
+    Built {
+        node: Box::new(split),
+        shape,
+        main: None,
+        lend,
+    }
+}
+
+/// The node `config` builds, with the main pair it names.
+#[cfg(feature = "midi")]
+fn build_instrument<F: PatchFloat, C>(config: &C, host: &HostValues) -> Built
 where
     C: NodeConfig<F>,
-    C::Node: IntoNode<F, Controls: Send + 'static>,
+    C::Node: InstrumentNode<F> + IntoNode<F, Controls: Send + 'static>,
+{
+    let node = config.build(host);
+    let main = node.main_outputs();
+    let split = Split::<C::Node, F>::of(node);
+    let shape: Shape = split.shape();
+    Built {
+        node: Box::new(split),
+        shape,
+        main: Some(main),
+        lend: None,
+    }
+}
+
+/// A declared instrument is part of a patch over the session's graph.
+#[cfg(feature = "midi")]
+impl<K, F: PatchFloat, C> IntoPatch<K, Graph<F>> for crate::InstrumentDecl<K, C>
+where
+    C: NodeConfig<F>,
+    C::Node: InstrumentNode<F> + IntoNode<F, Controls: Send + 'static>,
+{
+    fn add_to(self, patch: &mut Declarations<K, Graph<F>>, _: crate::patch::Sealed) {
+        patch.nodes.push(self.declaration(build_instrument::<F, C>));
+    }
+}
+
+/// The node `N` built, out of its erased form.
+fn split_of<N, F: PatchFloat>(built: Built) -> Split<N, F>
+where
+    N: IntoNode<F, Controls: Send + 'static> + Send + 'static,
 {
     *built
         .node
-        .downcast::<Split<C::Node, F>>()
+        .downcast::<Split<N, F>>()
         .expect("a node is placed by the config that built it")
 }
 
@@ -96,12 +273,63 @@ pub enum PatchError<K> {
     /// The key is declared twice in one patch.
     #[error("{0:?} is declared twice in one patch")]
     DuplicateKey(K),
+    /// The key names two sections in one patch.
+    #[error("{0:?} names two sections in one patch")]
+    DuplicateSection(K),
     /// The key's config gives an initial value that is NaN or infinite.
     #[error("{0:?} declares an initial value that is not finite")]
     NotFinite(K),
-    /// A wire names a key that no part of the patch declares.
-    #[error("{0:?} is mentioned by a wire but not declared in the patch")]
+    /// The wire declares an initial gain that is NaN or infinite.
+    #[error("the wire {0:?} declares an initial gain that is not finite")]
+    NotFiniteGain(WireEnds<K>),
+    /// The key's config is not the same structure as itself (a NaN field in a
+    /// `ForkByClone` node's `PartialEq`): every patch would rebuild it.
+    #[error("{0:?} declares a config that is not equal to itself")]
+    UnequalToItself(K),
+    /// The key's node has more ports on one side than a node can have
+    /// ([`MAX_PORTS`](tutti_graph::MAX_PORTS)): audio channels or event ports,
+    /// in or out. The graph could not compile it.
+    #[error(
+        "{key:?} has {count} ports on one side; the limit is {}",
+        tutti_graph::MAX_PORTS
+    )]
+    TooManyPorts {
+        /// The key.
+        key: K,
+        /// The widest side's count.
+        count: usize,
+    },
+    /// The key declares a [`Capture`] that is spent: another
+    /// node took its ring, or the patch declares it under two keys. It is
+    /// opened again ([`Session::open_input`](crate::Session::open_input)).
+    #[cfg(feature = "capture")]
+    #[error("{0:?} declares a capture that is spent")]
+    SpentCapture(K),
+    /// The key declares a [`Capture`] opened at another rate than the graph's:
+    /// a restart changed the rate before any patch declared it. It is opened
+    /// again ([`Session::open_input`](crate::Session::open_input)).
+    #[cfg(feature = "capture")]
+    #[error("{0:?} declares a capture filled at another rate than the graph's")]
+    CaptureRate(K),
+    /// A wire or a MIDI route names a key that no part of the patch declares.
+    #[error("{0:?} is mentioned by a wire or a route but not declared in the patch")]
     Undeclared(K),
+    /// A source of MIDI routes has two fallbacks, the second named: its
+    /// [`MidiRoutes`](crate::MidiRoutes) hand an unrouted port to two nodes.
+    #[cfg(feature = "midi")]
+    #[error("a route source has two fallbacks, the second {0:?}")]
+    TwoFallbacks(K),
+    /// A wire or a route names an end of the session that names no node: a port or a sink
+    /// that is closed or has retired, or a peer that is not established. A wire
+    /// declared before the end went stays declared until the next patch, which
+    /// refuses it.
+    #[error("{0:?} names no node of the session: it is closed, retired or not established")]
+    NoSuchEnd(SessionEnd),
+    /// A scaled route names a key the patch declares a signal source, as the
+    /// scale's source or as the route's own: a scale takes a time source on
+    /// both sides.
+    #[error("{0:?} scales or is scaled, but the patch declares it a signal source")]
+    NotATimeSource(K),
     /// A wire closes a cycle the graph would not compile, with the edges the
     /// graph holds and the wires declared: audio, event and bus. A feedback
     /// edge is not one.
@@ -135,8 +363,47 @@ pub enum PatchError<K> {
     Wire {
         /// The wire.
         ends: WireEnds<K>,
-        /// What [`Graph::connect`](crate::Graph::connect) would refuse with.
+        /// What the connection would refuse with.
         cause: ConnectError,
+    },
+    /// A [`PluginDecl`](crate::PluginDecl) the session cannot make a node of.
+    #[cfg(feature = "plugin")]
+    #[error(transparent)]
+    Plugin(PluginPatchError<K>),
+    /// A route is declared twice from one source into one end: a route is
+    /// named by the two.
+    #[error("{from:?} has two routes into {end:?}")]
+    DuplicateRoute {
+        /// The route's source.
+        from: K,
+        /// The route's end.
+        end: End<K>,
+    },
+    /// An end has two ranges.
+    #[error("{0:?} has two ranges")]
+    DuplicateRange(End<K>),
+    /// An end has two automations.
+    #[error("{0:?} has two automations")]
+    DuplicateAutomation(End<K>),
+    /// A gain end names a wire the patch does not declare.
+    #[error("{0:?} is not a wire this patch declares")]
+    NoSuchWire(End<K>),
+    /// A param end is not a param of the node declared under its key: the node
+    /// is not of the type the end was named through.
+    #[error("{0:?} is not a param of the node declared under its key")]
+    NoSuchParam(End<K>),
+    /// A route into a param, or its automation, has no range to take its depth
+    /// of: a param's range is declared with a [`RangeDecl`](crate::RangeDecl).
+    #[error("{0:?} has no declared range")]
+    NoRange(End<K>),
+    /// A route from a signal source whose input is downstream of the route's
+    /// own end closes a cycle the graph would not compile.
+    #[error("the route from {from:?} into {end:?} closes a cycle")]
+    ModulationCycle {
+        /// The route's source.
+        from: K,
+        /// The route's end.
+        end: End<K>,
     },
 }
 
@@ -169,57 +436,290 @@ pub struct Patched<K> {
 
 /// One declaration with what the plan decided: its fate, and the key its node
 /// has (a new key for a new node).
-struct PlannedNode<K, F: Float> {
+struct PlannedNode<K, F: PatchFloat, P = Fate> {
     key: K,
     declaration: Declaration<Graph<F>>,
-    fate: Fate,
+    plan: P,
     id: NodeKey,
+    /// The queue and strip an instrument's new node gets.
+    parts: Option<NewParts>,
 }
 
 /// A patch's declarations planned: the shapes of the nodes it builds, and the
 /// node each key names once it is applied.
-struct Planned<K, F: Float> {
+struct Planned<K, F: PatchFloat> {
     nodes: Vec<PlannedNode<K, F>>,
     shapes: Shapes,
     at: BTreeMap<K, NodeKey>,
+    /// The strip of each instrument key once the patch is applied.
+    strips: BTreeMap<K, NodeKey>,
 }
 
-/// What a patch declared of one key, and the node it made.
-pub(crate) struct Stored<F: Float> {
-    pub(crate) node: NodeKey,
-    pub(crate) declaration: Declaration<Graph<F>>,
-}
-
-/// The declarations of the last patch, by app key. Control side only.
-pub(crate) struct Kept<K, F: Float> {
-    nodes: BTreeMap<K, Stored<F>>,
-    /// The wires the last patch made, by their ends and delay.
-    wires: BTreeMap<WireId<K>, KeptWire>,
-}
-
-impl<K, F: Float> Default for Kept<K, F> {
-    fn default() -> Self {
-        Self {
-            nodes: BTreeMap::new(),
-            wires: BTreeMap::new(),
+impl<K: Ord, F: PatchFloat> Planned<K, F> {
+    /// The node `key` names at a wire's end.
+    fn of(&self, key: &K, role: Role) -> NodeKey {
+        match (role, self.strips.get(key)) {
+            (Role::Strip, Some(&strip)) => strip,
+            _ => self.at[key],
         }
     }
 }
 
-/// What a declaration does to the node under its key, with the node it builds
-/// (built once, in the plan).
-enum Fate {
+/// What a patch declared of one key, and the node it made.
+pub(crate) struct Stored<F: PatchFloat> {
+    pub(crate) node: NodeKey,
+    pub(crate) declaration: Declaration<Graph<F>>,
+    /// The declaration each swap of the node that waits out a re-prepare
+    /// replaced, in request order: the one that runs once the swap is refused
+    /// when it lands.
+    pub(crate) waiting: VecDeque<Declaration<Graph<F>>>,
+}
+
+impl<F: PatchFloat> Stored<F> {
+    fn new(node: NodeKey, declaration: Declaration<Graph<F>>) -> Self {
+        Self {
+            node,
+            declaration,
+            waiting: VecDeque::new(),
+        }
+    }
+}
+
+/// The declarations of the last patch, by app key. Control side only.
+pub(crate) struct Kept<K, F: PatchFloat> {
+    nodes: BTreeMap<K, Stored<F>>,
+    /// The wires the last patch made, by their ends and delay.
+    wires: BTreeMap<WireId<K>, KeptWire>,
+    /// The sections the last patch evaluated or carried, by their keys.
+    sections: BTreeMap<K, KeptSection<K>>,
+    /// The queue and strip of each key declared as an instrument; its node is
+    /// in `nodes`.
+    instruments: BTreeMap<K, Parts>,
+    /// The writer each inlet key lends, until it is taken.
+    lends: BTreeMap<K, Lend>,
+    /// The modulation the last patch declared.
+    mods: KeptMods<K>,
+    /// The key of each node of `nodes` and of each part of `instruments`: the
+    /// reverse of `nodes`, written and removed with it.
+    pub(crate) names: crate::session::names::Names<K>,
+}
+
+/// Why [`Session::inlet_writer`] or [`Session::event_inlet_writer`] lent no
+/// writer.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum InletLeaseError<K> {
+    /// The key names no inlet node in the graph.
+    #[error(transparent)]
+    Key(#[from] KeyError<K>),
+    /// The graph refused the node over the new ring; the inlet keeps the ring
+    /// it had, and the writer before keeps writing into it.
+    #[error("{key:?}'s new ring was refused: {refused}")]
+    Refused {
+        /// The inlet's key.
+        key: K,
+        /// Why the graph refused it.
+        refused: ReplaceRefused,
+    },
+}
+
+/// The writer of the ring an inlet node reads: the type it is, and the writer
+/// until a lease takes it.
+struct Lend {
+    kind: TypeId,
+    writer: Option<Box<dyn Any + Send>>,
+}
+
+impl Lend {
+    fn of(writer: Box<dyn Any + Send>) -> Self {
+        Self {
+            kind: (*writer).type_id(),
+            writer: Some(writer),
+        }
+    }
+}
+
+impl<K, F: PatchFloat> Kept<K, F> {
+    /// Finishes the recording takes that are finished.
+    pub(crate) fn close_takes(&mut self) {
+        self.mods.close_takes();
+    }
+}
+
+impl<K: Ord, F: PatchFloat> Kept<K, F> {
+    /// The node `key` names at a wire's end: the one place a key becomes a
+    /// node, read each time a wire is made, so a key declared again as another
+    /// node type names the new one.
+    pub(crate) fn at(&self, key: &K, role: Role) -> NodeKey {
+        self.get(key, role)
+            .expect("a wire's key is declared in the patch")
+    }
+
+    /// The node `key` names now, if the last patch declared it: the lookup a
+    /// session feed (a clip, a live input) resolves at each compile, so it
+    /// follows a key declared again as another node.
+    pub(crate) fn get(&self, key: &K, role: Role) -> Option<NodeKey> {
+        let stored = self.nodes.get(key)?;
+        Some(match (role, self.instruments.get(key)) {
+            (Role::Strip, Some(parts)) => parts.strip(),
+            _ => stored.node,
+        })
+    }
+}
+
+impl<K, F: PatchFloat> Default for Kept<K, F> {
+    fn default() -> Self {
+        Self {
+            instruments: BTreeMap::new(),
+            lends: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+            wires: BTreeMap::new(),
+            sections: BTreeMap::new(),
+            mods: KeptMods::default(),
+            names: crate::session::names::Names::default(),
+        }
+    }
+}
+
+/// What a declaration does to the node under its key, with what the plan made
+/// for it.
+enum Fate<B = Made> {
     /// The key is new.
-    Add(Built),
+    Add(B),
     /// The node is gone or the config is of another type: a new node.
-    Readd(Built),
+    Readd(B),
     /// The structure is the same: the differing values are written.
     Values,
     /// Another structure: the node is swapped.
-    Swap(Built),
+    Swap(B),
 }
 
-impl<K: fmt::Debug, F: Float> fmt::Debug for Kept<K, F> {
+/// What the plan made for a node that is added, readded or swapped, by what
+/// its body is a node of.
+enum Made {
+    /// The node a value builds (built once, in the plan).
+    Node(Built),
+    /// The shape of the node over a loaded plugin, whose install is taken at
+    /// the commit.
+    #[cfg(feature = "plugin")]
+    Plugin(Shape),
+}
+
+impl<B> Fate<B> {
+    /// What `kind` does, with `made` giving the node it adds or swaps in.
+    fn of(kind: Kind, made: impl FnOnce() -> B) -> Self {
+        match kind {
+            Kind::Add => Self::Add(made()),
+            Kind::Readd => Self::Readd(made()),
+            Kind::Values => Self::Values,
+            Kind::Swap => Self::Swap(made()),
+        }
+    }
+
+    /// Whether the key gets a new node.
+    fn is_new(&self) -> bool {
+        matches!(self, Self::Add(_) | Self::Readd(_))
+    }
+
+    /// Whether the key keeps its node, with its queue and strip.
+    fn keeps_node(&self) -> bool {
+        matches!(self, Self::Values | Self::Swap(_))
+    }
+
+    /// Whether the key's old node goes and a new one comes.
+    fn is_readd(&self) -> bool {
+        matches!(self, Self::Readd(_))
+    }
+
+    /// What the plan made for a node that is added, readded or swapped.
+    fn made(&self) -> Option<&B> {
+        match self {
+            Self::Add(made) | Self::Readd(made) | Self::Swap(made) => Some(made),
+            Self::Values => None,
+        }
+    }
+
+    /// The same fate over what `f` makes of what was made.
+    fn map<T>(self, f: impl FnOnce(B) -> T) -> Fate<T> {
+        match self {
+            Self::Add(made) => Fate::Add(f(made)),
+            Self::Readd(made) => Fate::Readd(f(made)),
+            Self::Values => Fate::Values,
+            Self::Swap(made) => Fate::Swap(f(made)),
+        }
+    }
+}
+
+impl Fate<Made> {
+    /// The shape of the node a patch adds or swaps in, as its wires are
+    /// checked against it.
+    fn shape(&self) -> Option<Shape> {
+        self.made().map(|made| match made {
+            Made::Node(built) => built.shape,
+            #[cfg(feature = "plugin")]
+            Made::Plugin(shape) => *shape,
+        })
+    }
+
+    /// The node built from a value, when the plan built one.
+    fn built(&self) -> Option<&Built> {
+        match self.made()? {
+            Made::Node(built) => Some(built),
+            #[cfg(feature = "plugin")]
+            Made::Plugin(_) => None,
+        }
+    }
+
+    /// The fate of a node built from a value.
+    fn into_node(self) -> Fate<Built> {
+        self.map(|made| match made {
+            Made::Node(built) => built,
+            #[cfg(feature = "plugin")]
+            Made::Plugin(_) => unreachable!("a value-built declaration is planned with its node"),
+        })
+    }
+
+    /// The fate of a node over a plugin.
+    #[cfg(feature = "plugin")]
+    fn into_plugin(self) -> Fate<Shape> {
+        self.map(|made| match made {
+            Made::Plugin(shape) => shape,
+            Made::Node(_) => unreachable!("a plugin declaration is planned with its shape"),
+        })
+    }
+}
+
+/// Accepts the end of a wire's take-out: whatever a disconnect refuses, the
+/// wire it names is already gone, which is what the take-out wants.
+///
+/// A port or node a swap dropped is no longer there. A main bus wire whose
+/// bus a swap removed, resized or refolded is reported as not wired by the
+/// graph itself (`NoMainBus`, `Width`, `MainOutputNarrow`, `MainOutputFold`,
+/// `MainOutputWeighted`), and the variants that say so are named in case that
+/// changes. A wire that exists passed the checks of its connect (`Itself`,
+/// `NotAnInput`), and a disconnect builds no bus edge (`Bus`).
+fn settled(result: Result<(), ConnectError>) {
+    match result {
+        Ok(())
+        | Err(
+            ConnectError::NoSuchNode(_)
+            | ConnectError::NoSuchOutPort(_)
+            | ConnectError::NoSuchInPort(_)
+            | ConnectError::NoSuchEventOut(_)
+            | ConnectError::NoSuchEventIn(_)
+            | ConnectError::NoMainBus(_)
+            | ConnectError::Width { .. }
+            | ConnectError::MainOutputNarrow { .. }
+            | ConnectError::MainOutputFold { .. }
+            | ConnectError::MainOutputWeighted { .. }
+            | ConnectError::Itself(_)
+            | ConnectError::NotAnInput(_)
+            | ConnectError::Bus(_),
+        ) => {}
+    }
+}
+
+impl<K: fmt::Debug, F: PatchFloat> fmt::Debug for Kept<K, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map()
             .entries(self.nodes.iter().map(|(key, s)| (key, s.node)))
@@ -227,55 +727,9 @@ impl<K: fmt::Debug, F: Float> fmt::Debug for Kept<K, F> {
     }
 }
 
-/// Takes `gone` out of `spec`: the nodes, and every edge into or out of them
-/// (audio, event, param, gain and bus).
-fn forget_nodes(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
-    let from_gone =
-        |source: PortSource| matches!(source, PortSource::Node(p) if gone.contains(&p.node()));
-    let edge_gone = |edge: &Edge| match *edge {
-        Edge::Direct(source) => from_gone(source),
-        Edge::Feedback(f) => gone.contains(&f.from.node()),
-    };
-    for node in gone {
-        spec.topology.nodes.remove(node);
-    }
-    spec.topology.edges.retain(|at, edges| {
-        edges.retain(|e| !edge_gone(e));
-        !gone.contains(&at.node()) && !edges.is_empty()
-    });
-    for sources in &mut spec.topology.outputs {
-        sources.retain(|source| !from_gone(*source));
-    }
-    spec.events.retain(|at, edges| {
-        edges.retain(|e| !gone.contains(&e.from().node()));
-        !gone.contains(&at.node()) && !edges.is_empty()
-    });
-    spec.params
-        .retain(|at, from| !gone.contains(&at.node) && !gone.contains(&from.node()));
-    spec.gains.retain(|id, _| {
-        let sink = matches!(id.sink, PortSink::Port(at) if gone.contains(&at.node()));
-        !sink && !edge_gone(&id.from)
-    });
-    let bus_gone = |source: &BusOutputPort| matches!(source, BusOutputPort::Node(bus) if gone.contains(&bus.node()));
-    spec.bus_edges.retain(|at, feeds| {
-        feeds.retain(|feed| !bus_gone(&feed.source));
-        !gone.contains(&at.node()) && !feeds.is_empty()
-    });
-    spec.main_output_sources
-        .retain(|feed| !bus_gone(&feed.source));
-}
-
-/// The edges leaving the graph that would close a cycle with the patch's
-/// wiring: cut at the patch, not faded.
-#[derive(Default)]
-struct Cuts {
-    edges: Vec<EdgeId>,
-    buses: Vec<(BusOutputPort, BusInputPort)>,
-}
-
 /// The assignments of what `new` gives that `old` did not give or gave
 /// another value, to the node at `node`, of the node type `owner`.
-fn declared_writes<F: Float>(
+fn declared_writes<F: PatchFloat>(
     graph: &Graph<F>,
     node: NodeKey,
     owner: TypeId,
@@ -322,19 +776,43 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// kept one changes only in its initial gain. A wire is checked against
     /// the shapes of the nodes as declared, before anything changes.
     ///
-    /// A node or an edge that [`Graph::add`](crate::Graph::add) or
-    /// [`Graph::connect`](crate::Graph::connect) made is not declared: a patch
-    /// never removes or changes it. Declaring a wire that `connect` already made
-    /// adopts that edge: it is kept once, and a later patch that drops the wire
-    /// disconnects it. A wire declared and removed by hand is made again.
+    /// A [`Section`](crate::Section) whose deps equal the last patch's, whose
+    /// keys converged and whose nodes and wires the graph still holds, is
+    /// carried: its body is not run, nothing of it is compared or written, and
+    /// the node and wires it made stay. A section whose wires mention a key
+    /// outside it that the patch no longer declares, or declares with another
+    /// structure or config type, runs.
+    ///
+    /// An [`InstrumentDecl`](crate::InstrumentDecl), or a
+    /// `PluginDecl` (feature `plugin`) declared with `instrument`, also makes
+    /// the instrument's event queue and bus strip, which have no app key: they
+    /// go with the node, and [`take_keys`](Self::take_keys) lends the keys that
+    /// fill the queue.
+    ///
+    /// A node the session made for itself is not declared: a patch never
+    /// removes or changes it. Declaring a wire the graph already holds keeps
+    /// that edge once, and a later patch that drops the wire disconnects it. A
+    /// node removed with [`Session::remove`] is made again by the next patch
+    /// that declares its key, and its wires with it.
     ///
     /// # Errors
     ///
     /// [`PatchError::DuplicateKey`] when a key is declared twice in `patch`,
-    /// [`PatchError::NotFinite`] when a config or a wire gives an initial that
-    /// is NaN or infinite, [`PatchError::Undeclared`] for a wire that names a
-    /// key `patch` does not declare, and [`PatchError::Wire`] for a wire the
-    /// declared nodes cannot make; nothing changes.
+    /// [`PatchError::DuplicateSection`] when a key names two sections,
+    /// [`PatchError::NotFinite`] when a config gives an initial that is NaN or
+    /// infinite ([`PatchError::NotFiniteGain`] for a wire's), [`PatchError::UnequalToItself`] for a config whose
+    /// [`same_structure`](NodeConfig::same_structure) with itself is false (it
+    /// would rebuild on every patch), [`PatchError::Undeclared`] for a wire that names a
+    /// key `patch` does not declare (a MIDI route's target or source too),
+    /// [`PatchError::NoSuchEnd`] for a wire or a route that names an end of the
+    /// session that names no node, [`PatchError::TwoFallbacks`] for a route source
+    /// with two fallbacks, and [`PatchError::Wire`] for a wire the declared nodes
+    /// cannot make (a route's target without an event input included); nothing changes. The modulation it declares
+    /// ([`ModulatorDecl`](crate::ModulatorDecl), [`Modulation`](crate::Modulation),
+    /// [`RangeDecl`](crate::RangeDecl), [`AutomateDecl`](crate::AutomateDecl)) is
+    /// refused the same way: a key no part declares, a second route, range or
+    /// automation on one end, a param the node is not the type of, a route with
+    /// no range, and a route that closes a cycle.
     ///
     /// # Panics
     ///
@@ -344,36 +822,109 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         &mut self,
         patch: impl IntoPatch<K, Graph<C::Float>>,
     ) -> Result<Patched<K>, PatchError<K>> {
-        let patch = Declarations::of(patch);
+        let Decided {
+            nodes,
+            wires: declared,
+            carried,
+            carried_nodes,
+            carried_wires,
+            evaluated,
+            mods,
+            routes,
+            ..
+        } = decide(
+            &self.graph,
+            &self.declared,
+            &self.session_nodes(),
+            Declarations::of(patch),
+        )?;
         let mut seen = BTreeSet::new();
-        if let Some((key, _)) = patch
-            .nodes
+        let again = nodes
             .iter()
-            .find(|(key, _)| !seen.insert(key.clone()))
-        {
+            .map(|(key, ..)| key)
+            .chain(&carried_nodes)
+            .find(|key| !seen.insert((*key).clone()));
+        if let Some(key) = again {
             return Err(PatchError::DuplicateKey(key.clone()));
         }
+        // A modulator is keyed in the one index the nodes are, and a session has
+        // one modulation declarer.
+        if let Some(m) = mods.modulators.iter().find(|m| seen.contains(&m.key)) {
+            return Err(PatchError::DuplicateKey(m.key.clone()));
+        }
+        // A plugin's initials are `Normalized`: finite by their type.
         let finite = |declaration: &Declaration<Graph<C::Float>>| {
-            declaration
-                .config
-                .initials()
-                .params()
-                .iter()
-                .all(|(_, raw)| raw.is_finite())
+            declaration.body.node().is_none_or(|config| {
+                config
+                    .initials()
+                    .params()
+                    .iter()
+                    .all(|(_, raw)| raw.is_finite())
+            })
         };
-        if let Some((key, _)) = patch.nodes.iter().find(|(_, d)| !finite(d)) {
+        if let Some((key, ..)) = nodes.iter().find(|(_, d, _)| !finite(d)) {
             return Err(PatchError::NotFinite(key.clone()));
         }
-        let wires = Self::declared_wires(&patch, &seen)?;
+        let reflexive = |declaration: &Declaration<Graph<C::Float>>| {
+            declaration
+                .body
+                .node()
+                .is_none_or(|config| config.same_structure(config))
+        };
+        if let Some((key, ..)) = nodes.iter().find(|(_, d, _)| !reflexive(d)) {
+            return Err(PatchError::UnequalToItself(key.clone()));
+        }
+        #[cfg(feature = "capture")]
+        Self::check_captures(&nodes, self.graph.prepared().sample_rate())?;
+        #[cfg(feature = "plugin")]
+        self.check_plugins(&nodes, &mods)?;
+        let mut wires = Self::declared_wires(&declared, &seen)?;
+        // A carried wire is kept as it was made: a carried section converged,
+        // so none of its wires was left dormant out of the kept ones.
+        for id in carried_wires {
+            let kept = self.declared.wires[&id];
+            wires.entry(id).or_insert(kept);
+        }
         let host = self.host_values();
         let mut kept = std::mem::take(&mut self.declared);
-        let planned = self.plan(&kept, patch.nodes, &host);
-        let checked = self
-            .check_wires(&planned, &wires)
-            .and_then(|()| self.check_feedback(&planned, &wires, &kept))
-            .and_then(|()| self.check_acyclic(&planned, &wires, &kept));
-        let cuts = match checked {
-            Ok(cuts) => cuts,
+        let planned = self.plan(&kept, nodes, &carried_nodes, &host);
+        let derived = self.mods.state.derived_nodes();
+        // The nodes the session ends of this patch's wires and the kept ones
+        // name now: what the patch resolves them to from here on, whatever
+        // handle drops meanwhile.
+        let now = self.session_nodes();
+        // A kept wire's end that no wire of this patch names resolves to its
+        // node while its peer is away, so the wire is taken out with the edge
+        // it left; a wire this patch makes to an away peer is refused.
+        let mut pinned: BTreeMap<SessionEnd, NodeKey> = wires
+            .keys()
+            .flat_map(|id| id.ends.session_ends())
+            .chain(routes.session_ends())
+            .filter_map(|end| Some((end.clone(), now.node(end)?)))
+            .collect();
+        let named: BTreeSet<SessionEnd> = wires
+            .keys()
+            .flat_map(|id| id.ends.session_ends())
+            .chain(routes.session_ends())
+            .cloned()
+            .collect();
+        pinned.extend(kept.held_pins(&now, &named));
+        let session = SessionNodes::new(self.transport.click, &self.midi, &pinned);
+        let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
+            check(
+                &self.graph,
+                &planned,
+                &session,
+                &wires,
+                &kept,
+                &mods,
+                &routes,
+                &derived,
+            )
+            .map(|cuts| (resolved, cuts))
+        });
+        let (resolved, cuts) = match checked {
+            Ok(checked) => checked,
             Err(refused) => {
                 self.declared = kept;
                 return Err(refused);
@@ -386,7 +937,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             readded: Vec::new(),
             dormant: Vec::new(),
         };
-        self.unwire(&kept, &wires);
+        self.unwire(&kept, &wires, &pinned, &planned.strips);
         // What would close a cycle beside the new wiring goes at once, not
         // over a fade.
         self.graph.cut_edges(&cuts.edges);
@@ -401,22 +952,60 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .collect();
         drop(seen);
         for key in gone {
-            let removed = kept.nodes.remove(&key).is_some_and(|s| self.take_out(&s));
-            if removed {
+            let Some(stored) = kept.nodes.remove(&key) else {
+                continue;
+            };
+            if let Some(parts) = kept.instruments.remove(&key) {
+                self.take_out_parts(&parts, stored.declaration.fading);
+            }
+            kept.lends.remove(&key);
+            if self.take_out(&stored) {
                 patched.removed.push(key);
             }
         }
         let mut writes = Vec::new();
         let mut fresh = BTreeSet::new();
         for planned in planned.nodes {
-            if matches!(planned.fate, Fate::Add(_) | Fate::Readd(_)) {
+            if planned.plan.is_new() {
                 fresh.insert(planned.key.clone());
             }
             self.declare(&mut kept, planned, &mut patched, &mut writes);
         }
         let old = std::mem::take(&mut kept.wires);
-        kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
+        kept.wires = self.wire(
+            &kept,
+            old,
+            wires,
+            &pinned,
+            &fresh,
+            &mut patched,
+            &mut writes,
+        );
+        kept.keep_sections(&carried, evaluated, &patched);
+        if let Some(modulation) = kept.keep_mods(mods, &resolved, &self.mods.table, &|| {
+            self.mods.minted.mint().get()
+        }) {
+            self.mods.patched = modulation;
+        }
+        kept.names.sync(
+            kept.nodes
+                .iter()
+                .map(|(key, stored)| (stored.node, key))
+                .chain(
+                    kept.instruments
+                        .iter()
+                        .flat_map(|(key, parts)| parts.nodes().map(move |node| (node, key))),
+                ),
+        );
         self.declared = kept;
+        // The session's feeds and route rules are keyed too: each key resolves to
+        // the node it names now.
+        self.midi.follow_declared(
+            |key| self.declared.get(key, Role::Node),
+            |end| pinned.get(end).copied(),
+            routes,
+            &mut self.graph,
+        );
         // One call, one gesture: every changed initial lands in one batch.
         self.values
             .set(writes)
@@ -424,19 +1013,46 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(patched)
     }
 
+    /// Refuses a capture a node would take that is spent, that the patch
+    /// declares under two keys, or whose ring is not filled at `graph`, the
+    /// graph's rate. A capture a key keeps is not taken again.
+    #[cfg(feature = "capture")]
+    fn check_captures(
+        nodes: &[(K, Declaration<Graph<C::Float>>, Kind)],
+        graph: SampleRate,
+    ) -> Result<(), PatchError<K>> {
+        let mut taking: Vec<&Capture<C::Float>> = Vec::new();
+        for (key, declaration, kind) in nodes {
+            let capture = declaration
+                .body
+                .node()
+                .and_then(|config| config.as_any().downcast_ref::<Capture<C::Float>>());
+            let Some(capture) = capture.filter(|_| *kind != Kind::Values) else {
+                continue;
+            };
+            if capture.is_spent() || taking.iter().any(|&other| capture.is(other)) {
+                return Err(PatchError::SpentCapture(key.clone()));
+            }
+            if capture.rate() != graph {
+                return Err(PatchError::CaptureRate(key.clone()));
+            }
+            taking.push(capture);
+        }
+        Ok(())
+    }
+
     /// The wires `patch` declares by their ends, each once.
     fn declared_wires(
-        patch: &Declarations<K, Graph<C::Float>>,
+        declarations: &[WireDecl<K>],
         declared: &BTreeSet<K>,
     ) -> Result<BTreeMap<WireId<K>, KeptWire>, PatchError<K>> {
         let mut wires = BTreeMap::new();
-        for wire in &patch.wires {
-            let ends = [Some(wire.ends.source()), wire.ends.sink()];
-            if let Some(key) = ends.into_iter().flatten().find(|k| !declared.contains(k)) {
+        for wire in declarations {
+            if let Some(key) = wire.ends.keys().find(|k| !declared.contains(k)) {
                 return Err(PatchError::Undeclared(key.clone()));
             }
             if wire.initial.is_some_and(|gain| !gain.get().is_finite()) {
-                return Err(PatchError::NotFinite(wire.ends.source().clone()));
+                return Err(PatchError::NotFiniteGain(wire.ends.clone()));
             }
             wires.insert(wire.id(), KeptWire::of(wire));
         }
@@ -444,298 +1060,119 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// What each declaration does, with its node built once when it makes a
-    /// new one.
+    /// new one; a carried key names the node it had.
     fn plan(
         &self,
         kept: &Kept<K, C::Float>,
-        nodes: Vec<(K, Declaration<Graph<C::Float>>)>,
+        nodes: Vec<(K, Declaration<Graph<C::Float>>, Kind)>,
+        carried: &[K],
         host: &HostValues,
     ) -> Planned<K, C::Float> {
+        let rate = self.graph.prepared().sample_rate();
         let mut planned = Planned {
             nodes: Vec::with_capacity(nodes.len()),
             shapes: Shapes::new(),
             at: BTreeMap::new(),
+            strips: BTreeMap::new(),
         };
-        for (key, declaration) in nodes {
-            let fate = self.fate(kept, &key, &declaration, host);
-            let id = match &fate {
-                Fate::Add(_) | Fate::Readd(_) => NodeKey::fresh(),
-                Fate::Values | Fate::Swap(_) => kept.nodes[&key].node,
+        for key in carried {
+            planned.at.insert(key.clone(), kept.nodes[key].node);
+            if let Some(parts) = kept.instruments.get(key) {
+                planned.strips.insert(key.clone(), parts.strip());
+            }
+        }
+        for (key, declaration, kind) in nodes {
+            let plan = Self::plan_of(kind, &declaration, host, rate);
+            let id = if plan.is_new() {
+                NodeKey::fresh()
+            } else {
+                kept.nodes[&key].node
             };
-            if let Fate::Add(built) | Fate::Readd(built) | Fate::Swap(built) = &fate {
-                planned.shapes.insert(id, built.shape);
+            if let Some(shape) = plan.shape() {
+                planned.shapes.insert(id, shape);
+            }
+            // A played key gets a queue and strip with a new node, or beside a
+            // node it keeps that has none; a kept node keeps the ones it has
+            // while it is played, and a key that is no longer played loses them.
+            let kept_parts = plan
+                .keeps_node()
+                .then(|| kept.instruments.get(&key))
+                .flatten();
+            let new_parts = declaration
+                .played
+                .filter(|_| plan.is_new() || (plan.keeps_node() && kept_parts.is_none()))
+                .map(|gain| NewParts::new::<C::Float>(gain, rate));
+            let strip = new_parts.as_ref().map(NewParts::strip).or_else(|| {
+                kept_parts
+                    .filter(|_| declaration.played.is_some())
+                    .map(Parts::strip)
+            });
+            if let Some(parts) = &new_parts {
+                planned.shapes.insert(parts.strip(), parts.shape());
+            }
+            if let Some(strip) = strip {
+                planned.strips.insert(key.clone(), strip);
             }
             planned.at.insert(key.clone(), id);
             planned.nodes.push(PlannedNode {
                 key,
                 declaration,
-                fate,
+                plan,
                 id,
+                parts: new_parts,
             });
         }
         planned
     }
 
-    fn fate(
-        &self,
-        kept: &Kept<K, C::Float>,
-        key: &K,
+    /// What `declaration` does to its key's node: a value's node is built
+    /// here, and a plugin's is not (its install is taken at the commit).
+    fn plan_of(
+        kind: Kind,
         declaration: &Declaration<Graph<C::Float>>,
         host: &HostValues,
+        rate: SampleRate,
     ) -> Fate {
-        let new = &declaration.config;
-        let Some(old) = kept.nodes.get(key) else {
-            return Fate::Add(new.build(host));
-        };
-        let same_type = old.declaration.config.config_type() == new.config_type();
-        if !self.graph.contains(old.node) || !same_type {
-            Fate::Readd(new.build(host))
-        } else if old.declaration.config.same_structure(&**new) {
-            Fate::Values
-        } else {
-            Fate::Swap(new.build(host))
-        }
-    }
-
-    /// Refuses a wire the declared nodes cannot make, with nothing changed.
-    fn check_wires(
-        &self,
-        planned: &Planned<K, C::Float>,
-        wires: &BTreeMap<WireId<K>, KeptWire>,
-    ) -> Result<(), PatchError<K>> {
-        let pending = Some(&planned.shapes);
-        let mut buses = Vec::new();
-        let mut bus_ends = Vec::new();
-        for id in wires.keys() {
-            let resolved = Resolved::of(id, |key| planned.at[key]);
-            resolved
-                .check(&self.graph, pending)
-                .map_err(|cause| PatchError::Wire {
-                    ends: id.ends.clone(),
-                    cause,
-                })?;
-            if let Resolved::Bus(from, to) = resolved {
-                buses.push((from, to));
-                bus_ends.push(&id.ends);
-            }
-        }
-        if let Some((at, cause)) = self.graph.first_unlowered(pending, &buses) {
-            return Err(PatchError::Wire {
-                ends: bus_ends[at].clone(),
-                cause: ConnectError::Bus(cause),
-            });
-        }
-        Ok(())
-    }
-
-    /// Refuses a feedback wire the graph would not compile, and a wire that
-    /// puts a second edge on ports that hold one, with nothing changed.
-    fn check_feedback(
-        &self,
-        planned: &Planned<K, C::Float>,
-        wires: &BTreeMap<WireId<K>, KeptWire>,
-        kept: &Kept<K, C::Float>,
-    ) -> Result<(), PatchError<K>> {
-        let pending = Some(&planned.shapes);
-        let max_block = self.graph.max_block_samples();
-        // What the patch takes out leaves its ports free for another kind.
-        let mut leaving = BTreeSet::new();
-        for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-            let held = [Some(id.source()), id.sink()]
-                .into_iter()
-                .flatten()
-                .all(|key| kept.nodes.contains_key(key));
-            if held {
-                let resolved = Resolved::of(id, |key| kept.nodes[key].node);
-                leaving.extend(
-                    Ports::of(resolved, &self.graph, None)
-                        .into_iter()
-                        .map(|ports| (ports, id.delay)),
-                );
-            }
-        }
-        let mut declared: BTreeMap<Ports, Option<Samples>> = BTreeMap::new();
-        for id in wires.keys() {
-            if let Some(delay) = id.delay
-                && delay < max_block
-            {
-                return Err(PatchError::FeedbackTooShort {
-                    ends: id.ends.clone(),
-                    delay,
-                    max_block,
-                });
-            }
-            let resolved = Resolved::of(id, |key| planned.at[key]);
-            for ports in Ports::of(resolved, &self.graph, pending) {
-                let twice = declared
-                    .insert(ports, id.delay)
-                    .is_some_and(|other| other != id.delay);
-                let held = ports
-                    .held_delay(&self.graph)
-                    .is_some_and(|held| held != id.delay && !leaving.contains(&(ports, held)));
-                if twice || held {
-                    return Err(PatchError::TwoEdges {
-                        ends: id.ends.clone(),
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Refuses a wire that closes a cycle the graph would not compile, and
-    /// names the edges leaving the graph that must be cut for it not to: the
-    /// graph's own search ([`GraphSpec::cycle`](tutti_graph::GraphSpec::cycle))
-    /// over its whole wiring, the edges it only fades out included (the compile
-    /// counts them), plus the declared wires. A feedback edge is cut by the
-    /// search. An edge that leaves (dropped by this patch, or still fading)
-    /// and closes a cycle is cut; a cycle left through live wires is the
-    /// patch's.
-    fn check_acyclic(
-        &self,
-        planned: &Planned<K, C::Float>,
-        wires: &BTreeMap<WireId<K>, KeptWire>,
-        kept: &Kept<K, C::Float>,
-    ) -> Result<Cuts, PatchError<K>> {
-        let pending = Some(&planned.shapes);
-        let mut spec = self.graph.whole_spec();
-        // The nodes this patch takes out are not in the graph it makes, nor
-        // are the edges into or out of them, hand-made ones included.
-        let gone: BTreeSet<NodeKey> = kept
-            .nodes
-            .iter()
-            .filter(|(key, _)| !planned.at.contains_key(*key))
-            .map(|(_, stored)| stored.node)
-            .chain(
-                planned
-                    .nodes
-                    .iter()
-                    .filter(|p| matches!(p.fate, Fate::Readd(_)))
-                    .filter_map(|p| kept.nodes.get(&p.key).map(|stored| stored.node)),
-            )
-            .collect();
-        forget_nodes(&mut spec, &gone);
-        for (&node, shape) in &planned.shapes {
-            let declared = NodeSpec::new("declared", shape.audio_in(), shape.audio_out());
-            spec.topology.nodes.insert(node, declared);
-        }
-        let (mut leaving, mut leaving_buses) = self.graph.fading_edges();
-        for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-            let held = [Some(id.source()), id.sink()]
-                .into_iter()
-                .flatten()
-                .all(|key| kept.nodes.contains_key(key));
-            if !held {
-                continue;
-            }
-            let resolved = Resolved::of(id, |key| kept.nodes[key].node);
-            match resolved {
-                // An event edge is never faded: it goes at once.
-                Resolved::Event(..) => {
-                    resolved.in_spec(&mut spec, &self.graph, None, false);
-                }
-                Resolved::Bus(from, to) => {
-                    leaving_buses.insert((from, to));
-                }
-                Resolved::Channel(..) | Resolved::Main(..) => {
-                    for ports in Ports::of(resolved, &self.graph, None) {
-                        if let Ports::Audio(edge) = ports
-                            && let Some(edge) = Graph::<C::Float>::edge_id(edge, id.delay)
-                        {
-                            leaving.insert(edge);
-                        }
-                    }
-                }
-            }
-        }
-        let named: Vec<_> = wires
-            .keys()
-            .map(|id| {
-                let resolved = Resolved::of(id, |key| planned.at[key]);
-                // A declared wire is not leaving, whatever the graph fades.
-                for ports in Ports::of(resolved, &self.graph, pending) {
-                    if let Ports::Audio(edge) = ports
-                        && let Some(edge) = Graph::<C::Float>::edge_id(edge, id.delay)
-                    {
-                        leaving.remove(&edge);
-                    }
-                }
-                if let Resolved::Bus(from, to) = resolved {
-                    leaving_buses.remove(&(from, to));
-                }
-                (id, resolved.in_spec(&mut spec, &self.graph, pending, true))
-            })
-            .collect();
-        let mut cuts = Cuts::default();
-        let cycle = loop {
-            let Some(cycle) = spec.cycle() else {
-                break None;
-            };
-            let audio = cycle.iter().find_map(|edge| match edge {
-                CycleEdge::Audio(at) => leaving
-                    .iter()
-                    .find(|id| id.sink == PortSink::Port(*at))
-                    .copied(),
-                _ => None,
-            });
-            if let Some(id) = audio {
-                leaving.remove(&id);
-                if let PortSink::Port(at) = id.sink {
-                    spec.disconnect(at, id.from);
-                }
-                cuts.edges.push(id);
-                continue;
-            }
-            let bus = cycle.iter().find_map(|edge| match edge {
-                CycleEdge::Bus { at, from } => leaving_buses
-                    .iter()
-                    .find(|(f, t)| f == from && t.0 == BusEnd::Node(*at))
-                    .copied(),
-                _ => None,
-            });
-            if let Some((from, to)) = bus {
-                leaving_buses.remove(&(from, to));
-                if let BusEnd::Node(at) = to.0 {
-                    spec.disconnect_bus(from, at);
-                }
-                cuts.buses.push((from, to));
-                continue;
-            }
-            break Some(cycle);
-        };
-        let Some(cycle) = cycle else {
-            return Ok(cuts);
-        };
-        // Only a cycle through a declared wire is the patch's; any other the
-        // commit reports.
-        match named
-            .into_iter()
-            .find(|(_, edges)| edges.iter().any(|edge| cycle.contains(edge)))
-        {
-            Some((id, _)) => Err(PatchError::Cycle {
-                ends: id.ends.clone(),
-            }),
-            None => Ok(cuts),
+        match &declaration.body {
+            Body::Node(new) => Fate::of(kind, || Made::Node(new.build(host, rate))),
+            #[cfg(feature = "plugin")]
+            Body::Plugin(held) => Fate::of(kind, || Made::Plugin(held.held().shape())),
         }
     }
 
     /// Disconnects the wires the last patch made and this one does not.
-    fn unwire(&mut self, kept: &Kept<K, C::Float>, wires: &BTreeMap<WireId<K>, KeptWire>) {
+    fn unwire(
+        &mut self,
+        kept: &Kept<K, C::Float>,
+        wires: &BTreeMap<WireId<K>, KeptWire>,
+        pinned: &BTreeMap<SessionEnd, NodeKey>,
+        strips: &BTreeMap<K, NodeKey>,
+    ) {
         for (id, old) in &kept.wires {
             if wires.contains_key(id) {
+                // A key played for the first time: the wires that leave it leave
+                // from its strip now, so the edge from its node goes.
+                let played_now = id.ends.strip_source().is_some_and(|key| {
+                    strips.contains_key(key) && !kept.instruments.contains_key(key)
+                });
+                if played_now
+                    && let Some(resolved) = kept.resolve(
+                        id,
+                        &SessionNodes::new(self.transport.click, &self.midi, pinned),
+                    )
+                {
+                    settled(resolved.disconnect(&mut self.graph, old.unfaded));
+                }
                 continue;
             }
             // A node that is not kept took its wires with it, and a wire the
             // graph no longer has (its node was removed by hand) has nothing
             // to take out.
-            let nodes = [Some(id.source()), id.sink()];
-            if nodes
-                .into_iter()
-                .flatten()
-                .all(|key| kept.nodes.contains_key(key))
-            {
-                let resolved = Resolved::of(id, |key| kept.nodes[key].node);
-                let _ = resolved.disconnect(&mut self.graph, old.unfaded);
+            if let Some(resolved) = kept.resolve(
+                id,
+                &SessionNodes::new(self.transport.click, &self.midi, pinned),
+            ) {
+                settled(resolved.disconnect(&mut self.graph, old.unfaded));
             }
         }
     }
@@ -747,21 +1184,26 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         kept: &Kept<K, C::Float>,
         old: BTreeMap<WireId<K>, KeptWire>,
         wires: BTreeMap<WireId<K>, KeptWire>,
+        pinned: &BTreeMap<SessionEnd, NodeKey>,
         fresh: &BTreeSet<K>,
         patched: &mut Patched<K>,
         writes: &mut Vec<AnyAssign>,
     ) -> BTreeMap<WireId<K>, KeptWire> {
         let mut made = BTreeMap::new();
         for (id, options) in wires {
-            let resolved = Resolved::of(&id, |key| kept.nodes[key].node);
+            // The plan checked every end of the wire against `pinned`, which
+            // the resolution here reads too.
+            let Some(resolved) = kept.resolve(
+                &id,
+                &SessionNodes::new(self.transport.click, &self.midi, pinned),
+            ) else {
+                continue;
+            };
             if let Err(cause) = resolved.check(&self.graph, None) {
                 patched.dormant.push((id.ends, cause));
                 continue;
             }
-            let touches_fresh = [Some(id.source()), id.sink()]
-                .into_iter()
-                .flatten()
-                .any(|key| fresh.contains(key));
+            let touches_fresh = id.keys().any(|key| fresh.contains(key));
             match old.get(&id) {
                 Some(before) if !touches_fresh && resolved.held(&self.graph) => {
                     self.regain(resolved, before.initial, options.initial, writes);
@@ -823,62 +1265,159 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let PlannedNode {
             key,
             declaration,
-            fate,
+            plan,
             id,
+            parts,
         } = planned;
-        let new = &declaration.config;
-        match fate {
-            Fate::Add(built) => {
-                new.add(&mut self.graph, id, built);
-                kept.nodes.insert(
+        match &declaration.body {
+            Body::Node(_) => {
+                let planned = PlannedNode {
                     key,
-                    Stored {
-                        node: id,
-                        declaration,
-                    },
-                );
+                    declaration,
+                    plan: plan.into_node(),
+                    id,
+                    parts,
+                };
+                self.declare_node(kept, planned, patched, writes);
             }
-            Fate::Readd(built) => {
-                // Taking out a node that is gone finds nothing.
-                if let Some(old) = kept.nodes.get(&key) {
-                    self.take_out(old);
+            #[cfg(feature = "plugin")]
+            Body::Plugin(_) => {
+                let planned = PlannedNode {
+                    key,
+                    declaration,
+                    plan: plan.into_plugin(),
+                    id,
+                    parts,
+                };
+                self.declare_plugin(kept, planned, patched, writes);
+            }
+        }
+    }
+
+    /// Makes `key`'s node, built from a value, match its declaration.
+    fn declare_node(
+        &mut self,
+        kept: &mut Kept<K, C::Float>,
+        planned: PlannedNode<K, C::Float, Fate<Built>>,
+        patched: &mut Patched<K>,
+        writes: &mut Vec<AnyAssign>,
+    ) {
+        let PlannedNode {
+            key,
+            declaration,
+            plan: fate,
+            id,
+            parts,
+        } = planned;
+        let new = declaration
+            .body
+            .node()
+            .expect("a node is declared by a value-built declaration");
+        match fate {
+            Fate::Add(mut built) => {
+                let main = built.main;
+                if let Some(writer) = built.lend.take() {
+                    kept.lends.insert(key.clone(), Lend::of(writer));
                 }
                 new.add(&mut self.graph, id, built);
-                patched.readded.push(key.clone());
-                kept.nodes.insert(
-                    key,
-                    Stored {
-                        node: id,
-                        declaration,
-                    },
-                );
+                self.hold(new, id);
+                if let (Some(parts), Some(main)) = (parts, main) {
+                    self.add_parts(kept, key.clone(), id, main, parts);
+                }
+                kept.nodes.insert(key, Stored::new(id, declaration));
             }
-            Fate::Swap(built) => {
+            Fate::Readd(mut built) => {
+                // Taking out a node that is gone finds nothing.
+                if let Some(old) = kept.nodes.get(&key) {
+                    if let Some(parts) = kept.instruments.remove(&key) {
+                        self.take_out_parts(&parts, old.declaration.fading);
+                    }
+                    self.take_out(old);
+                }
+                kept.lends.remove(&key);
+                if let Some(writer) = built.lend.take() {
+                    kept.lends.insert(key.clone(), Lend::of(writer));
+                }
+                let main = built.main;
+                new.add(&mut self.graph, id, built);
+                self.hold(new, id);
+                if let (Some(parts), Some(main)) = (parts, main) {
+                    self.add_parts(kept, key.clone(), id, main, parts);
+                }
+                patched.readded.push(key.clone());
+                kept.nodes.insert(key, Stored::new(id, declaration));
+            }
+            Fate::Swap(mut built) => {
                 let old = kept.nodes.get_mut(&key).expect("a swap has its old node");
+                let main = built.main;
+                let writer = built.lend.take();
                 // A replace seeds each param from the outgoing node only where
-                // both declared one initial (`ValueTable::address`), so an
-                // initial this patch changed is already the incoming node's.
-                match new.replace(&mut self.graph, built, old.node, declaration.fading) {
+                // both declared one initial (`ValueTable::address`), and each
+                // slot but those this patch redeclares.
+                let redeclared = Redeclared::between(
+                    old.node,
+                    &old.declaration
+                        .body
+                        .node()
+                        .expect("a swapped value-built node is declared by a value")
+                        .initials(),
+                    &new.initials(),
+                );
+                match new.replace(
+                    &mut self.graph,
+                    built,
+                    old.node,
+                    declaration.fading,
+                    &redeclared,
+                ) {
                     Ok(()) => {
+                        let (node, was) = (old.node, old.declaration.played);
+                        self.hold(new, node);
+                        self.keep_parts(kept, &key, node, main, parts, was, &declaration, writes);
+                        if let Some(writer) = writer {
+                            kept.lends.insert(key.clone(), Lend::of(writer));
+                        }
+                        let waits = self.graph.is_parked(node);
+                        kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
-                        old.declaration = declaration;
                     }
                     Err(refused) => patched.unconverged.push((key, refused)),
                 }
             }
             Fate::Values => {
                 let old = kept.nodes.get_mut(&key).expect("a kept key has its node");
+                let old_node = old
+                    .declaration
+                    .body
+                    .node()
+                    .expect("a kept value-built node is declared by a value");
                 declared_writes(
                     &self.graph,
                     old.node,
                     new.node_type(),
-                    &old.declaration.config.initials(),
-                    &declaration.config.initials(),
+                    &old_node.initials(),
+                    &new.initials(),
                     writes,
                 );
-                old.declaration = declaration;
+                let (node, was) = (old.node, old.declaration.played);
+                self.keep_parts(kept, &key, node, None, parts, was, &declaration, writes);
+                kept.nodes
+                    .get_mut(&key)
+                    .expect("a kept key has its node")
+                    .declaration = declaration;
             }
         }
+    }
+
+    /// Hands a capture's stream to the session's inputs once its node is placed
+    /// as `node`.
+    fn hold(&mut self, declared: &dyn Declared<Graph<C::Float>>, node: NodeKey) {
+        #[cfg(feature = "capture")]
+        if let Some(capture) = declared.as_any().downcast_ref::<Capture<C::Float>>() {
+            self.inputs.hold(node, capture);
+        }
+        #[cfg(not(feature = "capture"))]
+        let _ = (declared, node);
     }
 
     /// Takes the node of `stored` out of the session over the fade its
@@ -898,27 +1437,136 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// # Errors
     ///
-    /// [`KeyError`]: `Undeclared`, `OtherConfig` (declared with a config of
-    /// another type) or `Gone` (its node was removed by hand).
+    /// [`KeyError`]: `Undeclared`, `OtherKind` (declared with a config of
+    /// another type, or as a plugin, whose key is
+    /// [`plugin_key`](Self::plugin_key)'s) or `Gone` (its node was removed by
+    /// hand).
     pub fn key<Cfg: NodeConfig<C::Float>>(&self, key: &K) -> Result<Key<Cfg::Node>, KeyError<K>> {
+        self.declared_node::<Cfg>(key).map(Key::new)
+    }
+
+    /// The nodes the session owns, which a patch's wires name by a
+    /// [`SessionEnd`].
+    pub(crate) fn session_nodes(&self) -> SessionNodes<'_, K> {
+        SessionNodes::new(self.transport.click, &self.midi, &UNPINNED)
+    }
+
+    /// The node declared under `key`, of whatever kind, and still in the graph.
+    pub(crate) fn declared_any(&self, key: &K) -> Result<NodeKey, KeyError<K>> {
         let Some(stored) = self.declared.nodes.get(key) else {
             return Err(KeyError::Undeclared(key.clone()));
         };
-        if stored.declaration.config.config_type() != TypeId::of::<Cfg>() {
-            return Err(KeyError::OtherConfig(key.clone()));
-        }
         if !self.graph.contains(stored.node) {
             return Err(KeyError::Gone(key.clone()));
         }
-        Ok(Key::new(stored.node))
+        Ok(stored.node)
+    }
+
+    /// The node declared under `key` by a config of type `D`.
+    pub(crate) fn declared_node<D: 'static>(&self, key: &K) -> Result<NodeKey, KeyError<K>> {
+        let Some(stored) = self.declared.nodes.get(key) else {
+            return Err(KeyError::Undeclared(key.clone()));
+        };
+        let of_type = stored
+            .declaration
+            .body
+            .node()
+            .is_some_and(|config| config.config_type() == TypeId::of::<D>());
+        if !of_type {
+            return Err(KeyError::OtherKind(key.clone()));
+        }
+        self.declared_any(key)
+    }
+
+    /// Lends the writer of the audio inlet declared as [`InletDecl`]
+    /// under `key`: the producer's end of its ring, which a thread of the
+    /// app's own fills with
+    /// [`push_interleaved`](TapWriter::push_interleaved). The first call takes
+    /// the writer the patch made; every later one opens a new ring into the same
+    /// node, wired as it was, and the writer before it answers
+    /// [`ReaderGone`](tutti_graph::ReaderGone) once the old ring has left the graph.
+    ///
+    /// # Errors
+    ///
+    /// [`InletLeaseError::Key`] for a key that no patch declares as an audio inlet
+    /// or whose node is not in the graph, and [`InletLeaseError::Refused`] when the
+    /// graph refused the new ring (it is poisoned or re-preparing); the writer
+    /// before it keeps its ring.
+    pub fn inlet_writer(&mut self, key: &K) -> Result<TapWriter<C::Float>, InletLeaseError<K>> {
+        self.lease(key)
+    }
+
+    /// Lends the writer of the event inlet declared as
+    /// [`EventInletDecl`] under `key`, as
+    /// [`inlet_writer`](Self::inlet_writer) lends an audio inlet's: a later call
+    /// opens a new ring, and a push through the writer before it answers
+    /// [`PushError::Disconnected`](tutti_rt::PushError::Disconnected) once the
+    /// old node has left the graph.
+    ///
+    /// # Errors
+    ///
+    /// As [`inlet_writer`](Self::inlet_writer).
+    pub fn event_inlet_writer(&mut self, key: &K) -> Result<EventInletWriter, InletLeaseError<K>> {
+        self.lease(key)
+    }
+
+    /// The writer of type `W` of the inlet declared under `key`: the one the
+    /// patch made, or one of a new ring in the node's place.
+    fn lease<W: Send + 'static>(&mut self, key: &K) -> Result<W, InletLeaseError<K>> {
+        let Some(stored) = self.declared.nodes.get(key) else {
+            return Err(KeyError::Undeclared(key.clone()).into());
+        };
+        let Some(lend) = self
+            .declared
+            .lends
+            .get_mut(key)
+            .filter(|lend| lend.kind == TypeId::of::<W>())
+        else {
+            return Err(KeyError::OtherKind(key.clone()).into());
+        };
+        if !self.graph.contains(stored.node) {
+            return Err(KeyError::Gone(key.clone()).into());
+        }
+        if let Some(writer) = lend.writer.take() {
+            return Ok(*writer
+                .downcast::<W>()
+                .expect("a lend holds the writer type it names"));
+        }
+        let config = stored
+            .declaration
+            .body
+            .node()
+            .expect("an inlet is declared by a value");
+        let rate = self.graph.prepared().sample_rate();
+        let mut built = config.build(&self.host_values(), rate);
+        let writer = built
+            .lend
+            .take()
+            .expect("an inlet's build lends its writer");
+        config
+            .replace(
+                &mut self.graph,
+                built,
+                stored.node,
+                Fading::Declick,
+                &Redeclared::default(),
+            )
+            .map_err(|refused| InletLeaseError::Refused {
+                key: key.clone(),
+                refused,
+            })?;
+        Ok(*writer
+            .downcast::<W>()
+            .expect("a lend holds the writer type it names"))
     }
 
     /// The values the session holds once for many nodes: what a node reads
     /// through a reader registered as it is built.
     fn host_values(&self) -> HostValues {
-        let host = HostValues::new();
         #[cfg(feature = "midi")]
-        let host = host.provide(self.midi.state.mpe());
+        let host = self.midi.state.host_values().clone();
+        #[cfg(not(feature = "midi"))]
+        let host = HostValues::new();
         host
     }
 }

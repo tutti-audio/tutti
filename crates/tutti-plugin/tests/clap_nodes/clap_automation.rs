@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Editor, EventEdge, EventInputPort, EventOutputPort, ForkTarget, Law, ParamKind, ParamRamp,
-    ParamRange, ParamSegment, Prepare, RenderMode,
+    ParamSegment, Prepare, RenderMode,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::ControlProgram;
@@ -31,6 +31,7 @@ use tutti_nodes::automation::{
     Breakpoint, ControlLaneNode, Curve, ForeignLane, ForeignLaneConfig, Trajectory,
 };
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
+use tutti_units::LineRange;
 use tutti_units::{At, Beat, Frame, SampleRate, Samples};
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -72,7 +73,11 @@ fn automation_reaches_the_plugin_through_its_event_input() {
     let automation = ForeignLaneConfig::new(
         GAIN,
         ControlProgram::from_curve(Arc::new(Constant(0.75))),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .build()
     .0;
@@ -218,16 +223,14 @@ fn is_gain(got: f32, v: f64) -> bool {
 /// `piece` is 1 where every point is the curve's own value at its frame
 /// (a scheduled segment), so a frame's gain is at most the curve's there.
 /// A control lane sends the curve as `Linear` pieces between its 32-frame
-/// grid frames (doc 014 §5.3), and a chunk's last frame carries the piece's
+/// grid frames, and a chunk's last frame carries the piece's
 /// value there: a point on the chord from `curve(g)` to `curve(g + 32)`,
 /// which on a convex rising curve lies above the curve but, the curve
 /// being monotone, never above `curve(g + 32)`. So for a lane `piece` is
 /// 32 and the upper bound is the curve at the next grid frame.
 ///
-/// Changed in doc 014 §12.2: the upper bound was `curve(f)` for both
-/// tests; the lane's chunk-edge point at frame 255 (on its 224..256 piece)
-/// is the chord's value, 2.9e-5 relative above `curve(255)` and below
-/// `curve(256)`.
+/// The lane's chunk-edge point at frame 255 (on its 224..256 piece) is the
+/// chord's value, 2.9e-5 relative above `curve(255)` and below `curve(256)`.
 fn follows(
     out: &[f32],
     latency: usize,
@@ -237,7 +240,7 @@ fn follows(
     curve: impl Fn(usize) -> f64,
     to: f64,
 ) {
-    // The play clock's grid (doc 014 §5.3): a point at least every 32
+    // The play clock's grid: a point at least every 32
     // frames, plus the chunk's last frame.
     const SPACING: usize = 32;
     let mut distinct = 0;
@@ -359,7 +362,11 @@ fn a_lane_drives_a_plugin_parameter_along_its_curve() {
     let lane = ForeignLaneConfig::new(
         GAIN,
         ControlProgram::from_curve(Arc::new(env.clone())),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .build()
     .0;

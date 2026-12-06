@@ -1,7 +1,7 @@
 # The conformance dashboard, its badges, the coverage report, the book and the
 # API reference it links, published to GitHub Pages from main, nightly. Each OS
 # runs the spec-tagged test tiers with nextest's
-# `conformance` profile (JUnit), `cargo xtask conformance` joins the three
+# `conformance` profile (JUnit), `cargo xtask conformance` joins their
 # files to the spec inventories, and `cargo xtask coverage` adds the line
 # coverage. The tiers run here, not downloaded from CI: a CI run is per pull
 # request and per changed path, so a push to main has no complete set of
@@ -9,9 +9,9 @@
 
 name: Pages
 
-# Nightly and on demand, not per push: a run takes four jobs across three
-# OSes, longer than the gap between merges, so a per-push run is cancelled by
-# the next merge before it publishes.
+# Nightly and on demand, not per push: a run tests on three OSes, which takes
+# longer than the gap between merges, so a per-push run is cancelled by the
+# next merge before it publishes.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -72,16 +72,53 @@ jobs:
             -p tutti-au-ffi -p tutti-au-host \
             -p tutti-plugin-server \
             -p tutti-ump -p tutti-midi-protocol -p tutti-midi-ci -p tutti-midi-device \
-            -p tutti-midi-file -p tutti-midi-runtime -p tutti-voicing || echo "some tests failed; the dashboard shows them"
+            -p tutti-midi-file -p tutti-midi-runtime -p tutti-midi-hardware -p tutti-voicing \
+            -p tutti-winmidi2-ffi || echo "some tests failed; the dashboard shows them"
       - name: Name the file by OS
         shell: bash
         run: |
           mkdir junit
           cp target/nextest/conformance/junit.xml "junit/${{ matrix.name }}.xml"
-      - uses: actions/upload-artifact@v4
+      # The web suite's results do not depend on the OS: the Linux leg runs it, and its JUnit
+      # is `linux-wasm.xml`, read with `linux.xml` as the same OS's results. The runner writes
+      # no JUnit; `--junit` writes its output as one. As the nextest step, a failing test is a
+      # red cell, not a failed publish.
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Linux'
+        with:
+          # `cargo xtask test-wasm` refuses a runner that does not match Cargo.lock's wasm-bindgen.
+          tool: wasm-bindgen@0.2.130
+      - name: Web suite (wasm32, node)
+        if: runner.os == 'Linux'
+        run: cargo xtask test-wasm --junit junit/linux-wasm.xml || echo "some tests failed; the dashboard shows them"
+      # What only a browser can show (`requestMIDIAccess`, the ports Chrome lists, open, close,
+      # send and the loopback) runs on the macOS leg, in the runner's headless Chrome against
+      # the CoreMIDI port `virtual_loopback` publishes, as CI's `test (wasm32, chrome)` job
+      # does. Its JUnit is `macos-browser.xml`, read as macOS results. As the steps above, a
+      # failing test is a red cell, not a failed publish; a missing Chrome, chromedriver or
+      # port fails an earlier step or the port read.
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'macOS'
+        with:
+          tool: wasm-bindgen@0.2.130
+      - uses: ./.github/actions/chrome-driver
+        if: runner.os == 'macOS'
+      - name: Web MIDI suite (wasm32, chrome)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked -p tutti-web-test --example virtual_loopback
+          exec 3< <(target/debug/examples/virtual_loopback)
+          read -r -t 120 -u 3 ready
+          test "$ready" = ready
+          cargo xtask test-web-browser --junit junit/macos-browser.xml || echo "some tests failed; the dashboard shows them"
+      - uses: actions/upload-artifact@v7
         with:
           name: junit-${{ matrix.name }}
-          path: junit/${{ matrix.name }}.xml
+          path: junit/*.xml
           if-no-files-found: error
 
   coverage:
@@ -102,23 +139,16 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo xtask coverage --out site/coverage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: site-coverage
           path: site/coverage
           if-no-files-found: error
 
-  deploy:
-    name: publish
+  site:
+    name: site
     needs: [results, coverage]
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux audio deps
@@ -130,12 +160,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: mdbook@0.5.3
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: junit-*
           path: junit
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: site-coverage
           path: site/coverage
@@ -147,9 +177,23 @@ jobs:
       - run: cargo doc --locked --no-deps -p tutti --features export,encode-flac,device
       - run: cp -r target/doc site/api
       - run: cargo xtask conformance --results junit --out site/conformance
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+
+  # `deploy` runs after `site` has uploaded, so deploy-pages finds exactly one
+  # `github-pages` artifact; rerunning this job alone redeploys that artifact.
+  deploy:
+    name: publish
+    needs: site
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/configure-pages@v6
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

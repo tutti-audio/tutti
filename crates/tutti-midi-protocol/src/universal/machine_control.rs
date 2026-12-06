@@ -153,20 +153,6 @@ mod sealed {
 /// [`Recipient`]. Sealed.
 pub trait MmcItem: sealed::Sealed {}
 
-macro_rules! item {
-    ($ty:ty, $parse:path, $write:path) => {
-        impl sealed::Sealed for $ty {
-            fn parse(input: &mut &[u8]) -> read::Res<Self> {
-                $parse(input)
-            }
-            fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
-                $write(*self, out)
-            }
-        }
-        impl MmcItem for $ty {}
-    };
-}
-
 impl sealed::Sealed for MmcCommand {
     fn parse(input: &mut &[u8]) -> read::Res<Self> {
         read::command(input)
@@ -187,8 +173,25 @@ impl sealed::Sealed for MmcInfoField {
 }
 impl MmcItem for MmcInfoField {}
 
-item!(MmcName, read::name, write::name);
-item!(Recipient, read::recipient, write::recipient);
+impl sealed::Sealed for MmcName {
+    fn parse(input: &mut &[u8]) -> read::Res<Self> {
+        read::name(input)
+    }
+    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
+        write::name(*self, out)
+    }
+}
+impl MmcItem for MmcName {}
+
+impl sealed::Sealed for Recipient {
+    fn parse(input: &mut &[u8]) -> read::Res<Self> {
+        read::recipient(input)
+    }
+    fn write(&self, out: &mut MmcBytes) -> Result<(), MmcBytesRefused> {
+        write::recipient(*self, out)
+    }
+}
+impl MmcItem for Recipient {}
 
 /// A bounded list of `T`, held as the bytes it is on the wire: at most
 /// [`MMC_MAX_DATA`] of them. What it holds is validated when it is built or read,

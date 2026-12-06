@@ -36,8 +36,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use tutti_graph::{EventTapReader, NodeKey};
-use tutti_midi_ci::{Nak, PeData, PeStatus, ProfileState, ReportScope};
+use tutti_graph::{EventTapReader, NodeConfig, NodeKey};
+use tutti_midi_ci::{NakStatus, PeData, PeStatus, ProfileState, ReportScope, StatusMessage};
 use tutti_midi_device::{DeviceInfo, Learned, Match, MidiDeviceId, Resolved, SavedDevice};
 use tutti_midi_hardware::{
     Answer, CiPeerInfo, DeviceStream, InputFault, MidiSession, OpenOutput, PeerProfiles,
@@ -46,11 +46,10 @@ use tutti_midi_hardware::{
 use tutti_midi_protocol::Mpe11Zones;
 use tutti_midi_runtime::{
     DeviceGeneration, GenerationWriter, InputReaders, InputWriters, JrStream, MidiInputControls,
-    MidiInputPorts,
 };
 use tutti_rt::{Bell, Counter, Gauge, Mutex};
 use tutti_ump::{MidiGroup, StreamConfig};
-use tutti_units::{Frame, Losses};
+use tutti_units::{Frame, Losses, Moment};
 use tutti_units::{Resyncs, Seconds};
 
 use crate::apply::{Cut, Sealed};
@@ -286,7 +285,7 @@ pub(crate) struct InputShared {
 /// Subscription asks for no answer.
 pub(crate) enum InputRequest {
     Profile(ProfileSwitch, ReplySender<ProfileState, SwitchRefusal>),
-    Report(ReportAsk, ReplySender<(), Nak>),
+    Report(ReportAsk, ReplySender<(), StatusMessage<NakStatus>>),
     Get(PropertyAsk, ReplySender<PeData>),
     Set(PropertyAsk, ReplySender<PeStatus>),
     Subscribe(PropertyAsk, ReplySender<Subscription>),
@@ -579,22 +578,6 @@ impl std::fmt::Debug for InputShared {
 }
 
 impl MidiInput {
-    /// The port's input node: the node to wire from and to follow. Its event
-    /// outputs are one per Group and channel
-    /// ([`MidiNodes::input_ports`](crate::MidiNodes::input_ports)), which a route
-    /// rule, a follower or a tap reads. The node is in the graph while a handle of the
-    /// port lives, and the same node serves the port across an unplug and a
-    /// replug.
-    ///
-    /// Its one event input is the session's: the device's inlet is wired to it
-    /// at every open, so a host `set_sources` onto it would cut the device off
-    /// until the next replug. The graph has no way to refuse an edge into a node
-    /// by who owns it, so it is not refused; do not wire into it.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
-        self.claim.node
-    }
-
     /// The latest correction the port's clock map made to place the device's
     /// events on the graph's frames, signed in seconds: positive when a reading
     /// came late. A steady input reads a small figure, and one whose timing is
@@ -698,14 +681,8 @@ impl std::fmt::Debug for OutputShared {
 }
 
 impl MidiOutput {
-    /// The port's output node: the node to wire to. What is wired to its event
-    /// input (`Graph::set_sources`) is sent to the device each update, beside the
-    /// session's MIDI clock, which feeds it as a feed of its own
-    /// ([`Feeder::Clock`](crate::Feeder::Clock)) that a host's `set_sources` does not replace. The node is
-    /// in the graph while a handle of the port lives, and the same node serves the
-    /// port across an unplug and a replug.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
+    /// The port's output node.
+    pub(crate) fn node(&self) -> NodeKey {
         self.claim.node
     }
 
@@ -1223,7 +1200,7 @@ pub(crate) struct Ports {
     /// rendered past the drop and the tap was drained.
     retiring_outputs: Vec<Retiring<OutputPort>>,
     /// The notices of leases whose port went, for the next step to report.
-    notices: Vec<SessionEvent>,
+    notices: Vec<SessionEvent<NodeKey>>,
     /// The devices whose retiring output closed, which an away port may now take
     /// ([`reopen_released`](Self::reopen_released)).
     released: Vec<MidiDeviceId>,
@@ -1253,7 +1230,7 @@ impl std::ops::BitOrAssign for Edits {
     }
 }
 
-fn changed(out: &mut Vec<SessionEvent>, id: PeerResourceId, fact: ResourceFact) {
+fn changed(out: &mut Vec<SessionEvent<NodeKey>>, id: PeerResourceId, fact: ResourceFact) {
     out.push(SessionEvent::Peer(PeerEvent::ResourceChanged { id, fact }));
 }
 
@@ -1315,7 +1292,7 @@ impl InputPort {
 
     /// Publishes the away link: the port reads [`Presence::Lost`] for its cause,
     /// saying so when that changed.
-    fn publish_away(&self, out: &mut Vec<SessionEvent>) {
+    fn publish_away(&self, out: &mut Vec<SessionEvent<NodeKey>>) {
         if let InputLink::Away { cause } = self.link
             && self.shared.away(cause)
         {
@@ -1325,7 +1302,7 @@ impl InputPort {
 
     /// Takes in what the OS layer reads of the open device, saying so when it
     /// differs from what the handles read.
-    fn refresh(&self, io: &MidiSession, out: &mut Vec<SessionEvent>) {
+    fn refresh(&self, io: &MidiSession, out: &mut Vec<SessionEvent<NodeKey>>) {
         let Some(id) = self.shared.device() else {
             return;
         };
@@ -1378,6 +1355,22 @@ fn close_connection<F: tutti_buffers::Float>(
 }
 
 impl Ports {
+    /// The node of the open port `id`, an input port's or an output port's:
+    /// `None` once its handles were all dropped.
+    pub(crate) fn node_of(&self, id: PeerResourceId) -> Option<NodeKey> {
+        let input = self
+            .inputs
+            .iter()
+            .find(|port| port.shared.id == id && port.claim.is_held())
+            .map(|port| port.node);
+        input.or_else(|| {
+            self.outputs
+                .iter()
+                .find(|port| port.shared.id == id && port.claim.is_held())
+                .map(|port| port.node)
+        })
+    }
+
     /// The input nodes of the ports, and of those going, for the routes to read.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
         // A node going keeps its routes until it is taken out: its release goes
@@ -1387,11 +1380,6 @@ impl Ports {
             .map(|port| port.node)
             .chain(self.retiring.iter().map(|going| going.node))
             .collect()
-    }
-
-    /// Whether `node` is the input node of an input port.
-    pub(crate) fn is_input_node(&self, node: NodeKey) -> bool {
-        self.inputs.iter().any(|port| port.node == node)
     }
 
     /// Makes every open input node follow the MPE Profile zones its device reads
@@ -1443,9 +1431,9 @@ impl Ports {
                 let key = graph.add(inlet).erase();
                 // The input node has the one event input, and the inlet was just
                 // added. A host that removed the input node itself leaves it nothing to feed.
-                let _ = graph.set_sources(
+                let _ = graph.set_event_sources_of(
                     EventInputPort::new(port.node, 0),
-                    [EventOutputPort::new(key, 0)],
+                    &[EventOutputPort::new(key, 0)],
                 );
                 port.link = InputLink::Open { inlet: key };
                 port.writer.arrive();
@@ -1488,7 +1476,7 @@ impl Ports {
         graph: &mut crate::graph::Graph<F>,
         events: Vec<tutti_midi_device::DeviceEvent>,
         polled: Vec<tutti_midi_hardware::Polled>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         edits |= self.retire(io, graph);
@@ -1541,7 +1529,7 @@ impl Ports {
         io: &mut MidiSession,
         graph: &mut crate::graph::Graph<F>,
         device: &DeviceInfo,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         for at in 0..self.inputs.len() {
@@ -1581,7 +1569,7 @@ impl Ports {
         io: &mut MidiSession,
         graph: &mut crate::graph::Graph<F>,
         arrived: &DeviceInfo,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         // The matcher a load binds by: the device that is surely the saved one,
@@ -1632,7 +1620,7 @@ impl Ports {
         &mut self,
         io: &mut MidiSession,
         arrived: &DeviceInfo,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let is_arrived = |io: &MidiSession, saved: &DeviceInfo| {
             matches!(
@@ -1673,7 +1661,7 @@ impl Ports {
     /// Opens the away output ports on the devices closing output ports released
     /// since the last call: the drain of an update closes them, and the poll after it
     /// in the same update opens the next port.
-    fn reopen_released(&mut self, io: &mut MidiSession, out: &mut Vec<SessionEvent>) {
+    fn reopen_released(&mut self, io: &mut MidiSession, out: &mut Vec<SessionEvent<NodeKey>>) {
         for id in std::mem::take(&mut self.released) {
             if let Some(device) = io.devices().list().into_iter().find(|d| d.id == id) {
                 self.reopen_outputs(io, &device, out);
@@ -1739,7 +1727,7 @@ impl Ports {
         io: &mut MidiSession,
         graph: &mut crate::graph::Graph<F>,
         polled: Vec<tutti_midi_hardware::Polled>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         out.append(&mut self.notices);
@@ -1902,11 +1890,12 @@ impl OutputPort {
         let Some(out) = self.link.open_mut() else {
             return;
         };
+        let at = Moment::new(Frame::ZERO, out.stream.rate());
         let events: Vec<_> = self
             .record
             .catch_up()
             .into_iter()
-            .map(|ump| (Frame::ZERO, ump))
+            .map(|ump| (at, ump))
             .collect();
         let refused = out.send_frames(&events, None) as u64;
         self.losses.refused(refused);
@@ -1928,15 +1917,16 @@ impl OutputPort {
         let report = self.record.report(ask.control(), &ask.scope(), groups);
         // A Reply and an End encode: their fields are range-checked types, so no
         // byte is past 7 bits (`CiMessage::packets` fails only for one that is).
-        let frames = |message: tutti_midi_ci::CiMessage| -> Vec<(Frame, tutti_ump::Ump)> {
+        let at = Moment::new(Frame::ZERO, out.stream.rate());
+        let frames = |message: tutti_midi_ci::CiMessage| -> Vec<(Moment, tutti_ump::Ump)> {
             message
                 .packets(ask.group())
                 .expect("a MIDI-CI message of range-checked fields is 7-bit")
-                .map(|ump| (Frame::ZERO, ump))
+                .map(|ump| (at, ump))
                 .collect()
         };
         let mut events = frames(ask.reply(report.declared));
-        events.extend(report.messages.into_iter().map(|ump| (Frame::ZERO, ump)));
+        events.extend(report.messages.into_iter().map(|ump| (at, ump)));
         events.extend(frames(ask.end()));
         let refused = out.send_frames(&events, None) as u64;
         self.losses.refused(refused);
@@ -1964,7 +1954,7 @@ impl OutputPort {
     }
 
     /// Takes in the output's Protocol and JR Timestamps as they are now.
-    fn refresh(&self, out: &mut Vec<SessionEvent>) {
+    fn refresh(&self, out: &mut Vec<SessionEvent<NodeKey>>) {
         let Some(device) = self.link.device() else {
             return;
         };
@@ -1981,7 +1971,7 @@ impl OutputPort {
 
     /// Publishes the link: the handles read its presence, and the update says
     /// so when that changed.
-    fn publish(&self, out: &mut Vec<SessionEvent>) {
+    fn publish(&self, out: &mut Vec<SessionEvent<NodeKey>>) {
         if self.shared.publish(self.link.presence()) {
             changed(out, self.shared.id, ResourceFact::Presence);
         }
@@ -2008,7 +1998,7 @@ fn open_device_output(
     Ok(device)
 }
 
-impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the input port of `saved`, with an id from `ids`: the input node joins the graph
     /// and the device, when it is present, opens into it.
     pub(crate) fn open_input_port(
@@ -2030,14 +2020,13 @@ impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
         let id = ids.mint();
         let ids = ids.clone();
         let (writer, generation) = DeviceGeneration::new();
-        let layout = self
-            .nodes
-            .map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-        let node = tutti_midi_runtime::MidiInputNode::new()
+        let layout = self.state.input_ports;
+        let config = tutti_midi_runtime::MidiInputConfig::new()
             .hearing(layout)
-            .mpe(self.state.mpe())
             .following(&generation);
-        let key = self.graph.add(node);
+        let key = self
+            .graph
+            .add(NodeConfig::<F>::build(&config, self.state.host_values()));
         let controls = self
             .graph
             .controls(&key)
@@ -2197,36 +2186,16 @@ impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
 // --- Draining the outputs ---
 
 impl Ports {
-    /// Each output port's tap on one scale of frames, the rate it was opened
-    /// at: where the graph has been re-prepared at another, drains the old
-    /// reader and reopens that one tap. Whether any reopened.
-    pub(crate) fn reopen<F: tutti_buffers::Float>(
-        &mut self,
-        graph: &mut crate::graph::Graph<F>,
-        timing: Option<&crate::midi::OutputTiming>,
-    ) -> bool {
-        let mut edited = false;
+    /// Every output port's stamp stream carries on at `rate`, the graph's
+    /// after a re-prepare.
+    pub(crate) fn set_rate(&mut self, rate: tutti_units::SampleRate) {
         let going = self
             .retiring_outputs
             .iter_mut()
             .map(|going| &mut going.going);
         for port in self.outputs.iter_mut().chain(going) {
-            if port.tap.rate() != graph.prepared().sample_rate() {
-                crate::midi::drain_events(
-                    &mut port.tap,
-                    port.link.open_mut(),
-                    &mut port.record,
-                    &mut port.losses,
-                    timing,
-                );
-                if let Some(tap) = graph.taps().reopen_event(port.tap.id()) {
-                    port.tap = tap;
-                    port.link.set_rate(graph.prepared().sample_rate());
-                    edited = true;
-                }
-            }
+            port.link.set_rate(rate);
         }
-        edited
     }
 
     /// Each held output port's tap, read dry and routed to its device, and the

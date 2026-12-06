@@ -34,6 +34,22 @@ use tutti_units::{Frame, Latency, SampleRate, Samples, Tail};
 
 pub const RATE: SampleRate = SampleRate::SR_48K;
 
+/// The range `lo..=hi` of an edge's gain, for the editor's
+/// `set_edge_gain_range`. Panics for a NaN end or `lo > hi`.
+pub fn gain_line(lo: f64, hi: f64) -> tutti_units::LineRange<tutti_units::Gain> {
+    tutti_units::LineRange::new(tutti_units::Gain::new(lo), tutti_units::Gain::new(hi))
+        .expect("an ordered range")
+}
+
+/// The line `lo..=hi` over bare numbers, as the graph's erased API takes a
+/// range: for a probe whose param's unit does not matter to the test. Panics
+/// for a NaN end or `lo > hi`.
+pub fn line(lo: f64, hi: f64) -> tutti_units::ParamRange {
+    tutti_units::LineRange::new(tutti_units::Hz::new(lo), tutti_units::Hz::new(hi))
+        .expect("an ordered line")
+        .into()
+}
+
 /// Makes `edges` exactly the sources of audio input `at`, through the editor's
 /// wiring calls.
 pub fn feed_input<F: Float>(
@@ -79,7 +95,8 @@ pub fn declare_spec_outputs(spec: &mut crate::GraphSpec) {
 pub trait WireDeclared {
     /// Declares the main output as wide as there are `sources`
     /// ([`declare_outputs`]) and wires channel `c` to the `c`th of them, as
-    /// [`Editor::wire_outputs`] does.
+    /// [`Editor::wire_outputs`] does. A silent channel is one declared and
+    /// left unwired ([`declare_outputs`]).
     ///
     /// # Errors
     ///
@@ -97,7 +114,7 @@ impl<F: Float> WireDeclared for Editor<F> {
     ) -> Result<(), crate::WireError> {
         let sources: Vec<_> = sources.into_iter().collect();
         declare_outputs(self, ChannelLayout::clamped(sources.len()));
-        self.wire_outputs(sources)
+        self.wire_outputs(sources.into_iter().map(Some))
     }
 }
 
@@ -1001,13 +1018,19 @@ impl<F: Float> Harness<F> {
     }
 
     /// Sets the range a lane declared by the next switch starts with.
-    pub fn start_edge_gain_range(&mut self, id: crate::EdgeId, range: crate::ParamRange) {
+    pub fn start_edge_gain_range(
+        &mut self,
+        id: crate::EdgeId,
+        range: tutti_units::LineRange<tutti_units::Gain>,
+    ) {
         self.editor.values_mut().set_gain_range(id, range);
     }
 
     /// Sets the range a port of a node placed by the next switch starts with.
-    pub fn start_param_range(&mut self, at: crate::ParamIn, range: crate::ParamRange) {
-        self.editor.values_mut().set_range(at, range);
+    pub fn start_param_range(&mut self, at: crate::ParamIn, range: tutti_units::ParamRange) {
+        let view =
+            crate::RangeView::resolve(range, at.param.param).expect("the range fits the param");
+        self.editor.values_mut().set_range(at, view);
     }
 
     /// As [`start_mode`](Self::start_mode), for the mix.
@@ -1045,7 +1068,7 @@ impl<F: Float> Harness<F> {
 
     /// Move `key`'s mix range, as a host narrowing a send's knob: the
     /// editor's `set_param_range` at the mix's address (a store, no commit).
-    pub fn set_mix_range(&mut self, key: NodeKey, range: crate::ParamRange) {
+    pub fn set_mix_range(&mut self, key: NodeKey, range: tutti_units::ParamRange) {
         self.know(key);
         let at = crate::ParamIn {
             node: key,
@@ -1058,7 +1081,11 @@ impl<F: Float> Harness<F> {
 
     /// Move edge `id`'s range: the editor's `set_edge_gain_range` (a store,
     /// no commit).
-    pub fn set_edge_gain_range(&mut self, id: crate::EdgeId, range: crate::ParamRange) {
+    pub fn set_edge_gain_range(
+        &mut self,
+        id: crate::EdgeId,
+        range: tutti_units::LineRange<tutti_units::Gain>,
+    ) {
         self.editor
             .set_edge_gain_range(id, range)
             .expect("the edge has a gain entry");

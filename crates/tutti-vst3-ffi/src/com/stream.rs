@@ -3,7 +3,9 @@
 use crate::guard::Out;
 use std::ffi::c_void;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-use tutti_plugin_types::{MAX_STATE_BYTES, ffi_guard};
+use tutti_derive::OpaqueDebug;
+use tutti_plugin_types::MAX_STATE_BYTES;
+use tutti_rt::PanicTally;
 
 use tutti_rt::Mutex;
 use vst3::Steinberg::{
@@ -25,8 +27,11 @@ const MAX_STREAM_BYTES: u64 = MAX_STATE_BYTES as u64;
 /// [`ComWrapper`] is the owned reference (it holds the object's initial +1
 /// refcount) and can be converted to a raw `FUnknown`-compatible pointer
 /// via `ComWrapper::as_com_ref`.
+#[derive(OpaqueDebug)]
 pub(crate) struct BStream {
     cursor: Mutex<Cursor<Vec<u8>>>,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 impl Class for BStream {
@@ -35,16 +40,18 @@ impl Class for BStream {
 
 impl BStream {
     /// An empty stream.
-    pub(crate) fn new() -> ComWrapper<Self> {
+    pub(crate) fn new(panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             cursor: Mutex::new(Cursor::new(Vec::new())),
+            panics,
         })
     }
 
     /// A stream positioned at the start of `data`.
-    pub(crate) fn from_data(data: Vec<u8>) -> ComWrapper<Self> {
+    pub(crate) fn from_data(data: Vec<u8>, panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             cursor: Mutex::new(Cursor::new(data)),
+            panics,
         })
     }
 
@@ -64,7 +71,7 @@ impl IBStreamTrait for BStream {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let read = unsafe { Out::new(num_bytes_read) };
         read.set(0);
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Ok(len) = usize::try_from(num_bytes) else {
                 return kInvalidArgument;
             };
@@ -97,7 +104,7 @@ impl IBStreamTrait for BStream {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let written = unsafe { Out::new(num_bytes_written) };
         written.set(0);
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Ok(len) = usize::try_from(num_bytes) else {
                 return kInvalidArgument;
             };
@@ -130,7 +137,7 @@ impl IBStreamTrait for BStream {
     unsafe fn seek(&self, pos: i64, mode: i32, result: *mut i64) -> tresult {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let result = unsafe { Out::new(result) };
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let seek_from = match mode {
                 m if m == sdk_enum_i32(kIBSeekSet) => match u64::try_from(pos) {
                     Ok(start) if start <= MAX_STREAM_BYTES => SeekFrom::Start(start),
@@ -158,14 +165,12 @@ impl IBStreamTrait for BStream {
     unsafe fn tell(&self, pos: *mut i64) -> tresult {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let pos = unsafe { Out::new(pos) };
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             pos.set(self.cursor.lock().position() as i64);
             kResultOk
         })
     }
 }
-
-opaque_debug!(BStream);
 
 #[cfg(test)]
 mod tests {
@@ -179,7 +184,7 @@ mod tests {
     /// Spec: vst3.IBStream.write, vst3.IBStream.read, vst3.IBStream.tell
     #[test]
     fn test_stream_write_read() {
-        let stream = BStream::new();
+        let stream = BStream::new(tutti_fixtures::panic_tally());
         let data = b"Hello, VST3!";
         with_ptr(&stream, |ptr| {
             let mut written = 0i32;
@@ -251,7 +256,7 @@ mod tests {
     /// Spec: vst3.IBStream.seek
     #[test]
     fn test_stream_seek_set_negative_is_invalid() {
-        let stream = BStream::from_data(vec![1, 2, 3]);
+        let stream = BStream::from_data(vec![1, 2, 3], tutti_fixtures::panic_tally());
         let ptr = stream.as_com_ref::<IBStream>().unwrap();
         let mut new_pos: i64 = 7;
         // SAFETY: `new_pos` is a valid out-parameter and the stream is live.
@@ -267,13 +272,13 @@ mod tests {
     #[test]
     fn test_stream_from_data() {
         let data = vec![1, 2, 3, 4, 5];
-        let stream = BStream::from_data(data.clone());
+        let stream = BStream::from_data(data.clone(), tutti_fixtures::panic_tally());
         assert_eq!(stream.data(), data);
     }
 
     #[test]
     fn test_stream_read_negative_num_bytes() {
-        let stream = BStream::from_data(vec![1, 2, 3]);
+        let stream = BStream::from_data(vec![1, 2, 3], tutti_fixtures::panic_tally());
         with_ptr(&stream, |ptr| {
             let mut buf = [0u8; 8];
             let mut bytes_read = 99i32;
@@ -287,7 +292,7 @@ mod tests {
 
     #[test]
     fn test_stream_read_zero_num_bytes() {
-        let stream = BStream::from_data(vec![1, 2, 3]);
+        let stream = BStream::from_data(vec![1, 2, 3], tutti_fixtures::panic_tally());
         with_ptr(&stream, |ptr| {
             let mut buf = [0u8; 8];
             let mut bytes_read = 99i32;
@@ -301,7 +306,7 @@ mod tests {
 
     #[test]
     fn test_stream_read_null_buffer() {
-        let stream = BStream::from_data(vec![1, 2, 3]);
+        let stream = BStream::from_data(vec![1, 2, 3], tutti_fixtures::panic_tally());
         with_ptr(&stream, |ptr| {
             let mut bytes_read = 99i32;
             // SAFETY: the test calls a COM method on a live object it owns, with arguments
@@ -314,7 +319,7 @@ mod tests {
 
     #[test]
     fn test_stream_write_negative_num_bytes() {
-        let stream = BStream::new();
+        let stream = BStream::new(tutti_fixtures::panic_tally());
         let data = [1u8, 2, 3];
         with_ptr(&stream, |ptr| {
             let mut bytes_written = 99i32;
@@ -329,7 +334,7 @@ mod tests {
 
     #[test]
     fn test_stream_write_zero_num_bytes() {
-        let stream = BStream::new();
+        let stream = BStream::new(tutti_fixtures::panic_tally());
         let data = [1u8, 2, 3];
         with_ptr(&stream, |ptr| {
             let mut bytes_written = 99i32;
@@ -343,7 +348,7 @@ mod tests {
 
     #[test]
     fn test_stream_write_null_buffer() {
-        let stream = BStream::new();
+        let stream = BStream::new(tutti_fixtures::panic_tally());
         with_ptr(&stream, |ptr| {
             let mut bytes_written = 99i32;
             // SAFETY: the test calls a COM method on a live object it owns, with arguments
@@ -356,7 +361,7 @@ mod tests {
 
     #[test]
     fn test_stream_read_null_bytes_read_pointer() {
-        let stream = BStream::from_data(vec![1, 2, 3]);
+        let stream = BStream::from_data(vec![1, 2, 3], tutti_fixtures::panic_tally());
         with_ptr(&stream, |ptr| {
             let mut buf = [0u8; 8];
             // SAFETY: the test calls a COM method on a live object it owns, with arguments
@@ -374,7 +379,7 @@ mod tests {
     /// refused.
     #[test]
     fn a_far_seek_then_a_write_is_refused() {
-        let stream = BStream::new();
+        let stream = BStream::new(tutti_fixtures::panic_tally());
         with_ptr(&stream, |ptr| {
             let mut at = 0i64;
             // SAFETY: COM methods on a live object the test owns, with valid arguments.

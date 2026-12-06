@@ -8,17 +8,18 @@ use tutti_buffers::InterleavedMut;
 use tutti_platform::Instant;
 use tutti_rt::Mutex;
 
+use crate::declared::{left_only, to_main_hard};
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceDirection, DeviceId, DeviceSelector, Snapshot, SnapshotSource};
 use tutti_engine::{BackendErrorKind, ManualStreamDriver, OutputQuantum, OutputSpec};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_nodes::testing::Osc;
-use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
-use tutti_session::{
-    Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, InputPort, LiveSession,
-    MainOutput, OutputPort, Phase, PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
+use tutti_graph::{
+    Cx, EventCapacity, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status, TapAlign,
 };
-use tutti_units::{Db, Hz, SampleRate, Samples};
+use tutti_session::{
+    Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, LiveSession, Mention, NodeDecl,
+    Phase, PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
+};
+use tutti_units::{SampleRate, Samples};
 
 fn spec_at(rate: f64) -> OutputSpec {
     OutputSpec::new(
@@ -29,7 +30,7 @@ fn spec_at(rate: f64) -> OutputSpec {
 }
 
 /// **The session publishes the meter and the taps its callback feeds**, not
-/// disconnected ones: a host opens a tap with `Graph::open_heard_tap` and
+/// disconnected ones: a host opens a tap with `Session::open_heard_tap` and
 /// sees the frames the callback renders, and reads the level they carry from
 /// `Session::take_main_output_meter`.
 #[test]
@@ -39,19 +40,16 @@ fn the_session_publishes_the_meter_and_taps_its_callback_feeds() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_at(48_000.0), driver)
         .expect("builds with no device");
-    let dc = session
-        .graph()
-        .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
     session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+        .patch((
+            NodeDecl::new("dc", ForkByClone(tutti_nodes::testing::Const::mono(0.5))),
+            left_only("dc"),
+        ))
+        .expect("patches");
     let mut tap = session
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(1_024))
-        .expect("the sources exist");
+        .open_main_output_tap(Samples::new(1_024))
+        .expect("the sources exist")
+        .into_reader();
     let _ = session.update();
     let mut meter = session
         .take_main_output_meter()
@@ -61,8 +59,9 @@ fn the_session_publishes_the_meter_and_taps_its_callback_feeds() {
         .expect("the stream is open");
     let mut frames = 0;
     let mut one = [0.0f32; 2];
+    let layout = tap.layout();
     while tap
-        .pop_into(InterleavedMut::new(&mut one, tap.layout()).unwrap())
+        .pop_into(InterleavedMut::new(&mut one, layout).unwrap())
         .unwrap()
         .get()
         == 1
@@ -92,86 +91,8 @@ fn the_session_reads_the_load_its_callback_measures() {
             .render_block(Samples::new(64))
             .expect("the stream is open");
     }
-    let blocks = session.blocks().expect("a device's engine");
+    let blocks = session.blocks();
     assert_eq!(blocks.get().blocks, 3);
-}
-
-/// **A rerate from 48 kHz to 96 kHz keeps the published compensation in
-/// step with the plan.** A 1 kHz sine dry on output 0 and through a
-/// lookahead limiter on output 1: the dry channel pre-rolls by the
-/// limiter's latency, a time, so in samples it doubles with the rate. After
-/// the restart, before any block at the new rate, the published table and
-/// total are the figures of the plan the audio side holds (the re-prepare's
-/// resumed plan), and they are the limiter's new latency.
-#[test]
-fn a_rerate_keeps_the_published_compensation_in_step_with_the_plan() {
-    let (driver, old) = ManualStreamDriver::new();
-    let mut s = Session::builder()
-        .device(tutti_cpal::DeviceSelector::Default)
-        .build_device_on(spec_at(48_000.0), driver)
-        .expect("builds with no device");
-    let osc = s.graph().add(ForkByClone(Osc::sine(Hz::new(1_000.0))));
-    let lim = s.graph().add(LimiterNode::<f32>::from(
-        LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
-            threshold: Db::new(0.0),
-            ceiling: Db::new(0.0),
-            ..LimiterControls::DEFAULT
-        }),
-    ));
-    s.graph()
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(lim, 0)])
-        .unwrap()
-        .unfaded();
-    let _ = s.update();
-    old.render_block(Samples::new(480)).expect("open");
-    let _ = s.update();
-
-    let in_step = |s: &LiveSession, what: &str| -> Samples {
-        let sent = s.graph_ref().testing().sent_compensation().expect("a plan");
-        let (channels, total) = (sent.channels(), sent.total());
-        let lim = s.graph_ref().node_latency(lim).unwrap();
-        assert_eq!(total, lim, "{what}: the plan compensates the limiter");
-        assert_eq!(s.latency(), total, "{what}: the total is the plan's");
-        assert_eq!(
-            s.compensation().to_vec().as_slice(),
-            channels,
-            "{what}: the table is the plan's"
-        );
-        assert_eq!(
-            channels.first().copied(),
-            Some(lim),
-            "{what}: dry pre-rolls"
-        );
-        lim
-    };
-    let at48 = in_step(&s, "48 kHz");
-    assert!(at48 > Samples::new(0), "a lookahead to compensate");
-
-    let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(96_000.0), driver, None, None)
-        .expect("restarts");
-    assert!(!old.is_open() && new.is_open(), "on the new device");
-    assert_eq!(
-        s.graph_ref().testing().prepared().sample_rate(),
-        SampleRate::SR_96K
-    );
-    assert_eq!(s.sample_rate(), SampleRate::SR_96K);
-    let at96 = in_step(&s, "96 kHz, before the first block");
-    assert_eq!(at96, at48 * 2, "the lookahead is a time");
-
-    for _ in 0..4 {
-        new.render_block(Samples::new(960)).expect("open");
-        let _ = s.update();
-    }
-    in_step(&s, "96 kHz, after");
 }
 
 // ---- the device watch ----
@@ -488,7 +409,7 @@ fn a_refused_restart_keeps_the_old_spec_and_is_retried_later() {
         SampleRate::SR_48K,
         "old spec kept"
     );
-    assert_eq!(session.device().graph_rate(), SampleRate::SR_48K);
+    assert_eq!(session.device().spec().sample_rate, SampleRate::SR_48K);
     let events = poll(&mut session, base, 150);
     assert!(
         events
@@ -541,7 +462,7 @@ fn a_restart_that_stopped_the_stream_is_retried() {
         SampleRate::SR_48K,
         "old spec kept"
     );
-    assert_eq!(live.device().graph_rate(), SampleRate::SR_48K);
+    assert_eq!(live.device().spec().sample_rate, SampleRate::SR_48K);
     let events = poll(&mut live, base, 150);
     assert!(
         events
@@ -780,7 +701,7 @@ fn the_heard_tap_reopens_at_the_width_of_the_device_after_a_restart() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_at(48_000.0), driver)
         .expect("builds with no device");
-    let across = s.open_heard_tap(Samples::new(1_024)).expect("opens");
+    let across = s.open_heard_tap(Samples::new(1_024));
     assert_eq!(across.width(), 2);
 
     let six = OutputSpec::new(
@@ -803,11 +724,70 @@ fn the_heard_tap_reopens_at_the_width_of_the_device_after_a_restart() {
     );
 
     drop(across);
-    let after = s.open_heard_tap(Samples::new(1_024)).expect("reopens");
+    let after = s.open_heard_tap(Samples::new(1_024));
     assert_eq!(after.width(), 6, "the device's width now");
     new.render_block(Samples::new(64)).expect("open");
     assert_eq!(after.available(), Samples::new(64));
     assert_eq!(after.take_lost(), Samples::new(0));
+}
+
+/// A note-on at the start of every block.
+#[derive(Clone, PartialEq)]
+struct BlockStart;
+
+impl BlockStart {
+    const SHAPE: Shape = Shape::EMPTY.events(0, 1);
+    const OUT: tutti_graph::OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for BlockStart {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        let note_on = tutti_ump::Ump([0x2090_3C64, 0, 0, 0]);
+        let _ = io
+            .event_out(Self::OUT)
+            .push(tutti_graph::Event::midi(tutti_graph::Offset::ZERO, note_on));
+        Status::Silent
+    }
+    fn reset(&mut self) {}
+}
+
+/// **An event tap the app holds keeps receiving across a restart onto another
+/// rate**, with no call by the app: the events before the restart name 48 kHz,
+/// those after it 44.1 kHz, and the reader does not end.
+#[test]
+fn an_event_tap_keeps_receiving_across_a_restart_at_another_rate() {
+    let (driver, old) = ManualStreamDriver::new();
+    let mut s = Session::builder()
+        .device(tutti_cpal::DeviceSelector::Default)
+        .build_device_on(spec_at(48_000.0), driver)
+        .expect("builds with no device");
+    s.patch(NodeDecl::new("start", ForkByClone(BlockStart)))
+        .expect("patches");
+    let mut tap = s
+        .open_event_tap(
+            Mention::new("start").event_output(0),
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
+        )
+        .expect("the port exists");
+    let _ = s.update();
+    old.render_block(Samples::new(64)).expect("open");
+    let before: Vec<SampleRate> = tap.drain().map(|e| e.at.rate()).collect();
+    assert_eq!(before, vec![SampleRate::SR_48K]);
+
+    let (driver, new) = ManualStreamDriver::new();
+    s.restart_on(spec_at(44_100.0), driver, None, None)
+        .expect("restarts");
+    let _ = s.update();
+    new.render_block(Samples::new(64)).expect("open");
+    let after: Vec<SampleRate> = tap.drain().map(|e| e.at.rate()).collect();
+    assert_eq!(after, vec![SampleRate::SR_44K1]);
+    assert!(!tap.source_gone());
 }
 
 /// **A restart before the first update has no plan to resume**: the hook
@@ -820,13 +800,7 @@ fn a_restart_before_the_first_update_then_renders() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_at(48_000.0), driver)
         .expect("builds with no device");
-    let dc = s
-        .graph()
-        .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+    to_main_hard(&mut s, "dc", tutti_nodes::testing::Const::mono(0.5));
     let (driver, new) = ManualStreamDriver::new();
     s.restart_on(spec_at(48_000.0), driver, None, None)
         .expect("restarts");
@@ -910,13 +884,17 @@ fn a_restart_onto_a_device_that_cannot_place_the_declared_main_output_is_refused
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(wide(48_000.0), driver)
         .expect("four buses place on six channels");
-    assert_eq!(session.graph_ref().outputs(), 4);
+    assert_eq!(session.main_output_topology().width(), ChannelLayout::QUAD);
 
     let (driver, _new) = ManualStreamDriver::new();
     session
         .restart_on(wide(44_100.0), driver, None, None)
         .expect("another six-wide device takes it");
-    assert_eq!(session.graph_ref().outputs(), 4, "the device is no floor");
+    assert_eq!(
+        session.main_output_topology().width(),
+        ChannelLayout::QUAD,
+        "the device is no floor"
+    );
 
     let (driver, _stereo) = ManualStreamDriver::new();
     let refused = session.restart_on(spec_at(48_000.0), driver, None, None);
@@ -1015,7 +993,10 @@ fn a_refused_declaration_is_retried_on_a_restart() {
         session.main_output_topology_status(),
         MainOutputTopologyStatus::Refused(_)
     ));
-    assert_eq!(session.graph_ref().outputs(), 2);
+    assert_eq!(
+        session.main_output_topology().width(),
+        ChannelLayout::STEREO
+    );
 
     let wide = OutputSpec::new(
         SampleRate::SR_48K,
@@ -1029,7 +1010,7 @@ fn a_refused_declaration_is_retried_on_a_restart() {
         MainOutputTopologyStatus::Applied
     );
     assert_eq!(session.main_output_topology(), &buses);
-    assert_eq!(session.graph_ref().outputs(), 4);
+    assert_eq!(session.main_output_topology().width(), ChannelLayout::QUAD);
 }
 
 /// A declaration that waited for a main output crossfade and is refused when it
@@ -1052,14 +1033,7 @@ fn a_waiting_declaration_the_device_no_longer_places_is_refused_and_retried_on_a
         .unwrap();
     // Something is heard, so the old main output has outputs to fade; the main output in
     // force fits both devices, and the change to it starts a fade.
-    let dc = session
-        .graph()
-        .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+    to_main_hard(&mut session, "dc", tutti_nodes::testing::Const::mono(0.5));
     let _ = session.update();
     session.declare_main_output_topology(stereo).unwrap();
     let _ = session.update();
@@ -1106,11 +1080,11 @@ fn a_waiting_declaration_the_device_no_longer_places_is_refused_and_retried_on_a
         &buses,
         "the restart asked again"
     );
-    assert_eq!(session.graph_ref().outputs(), 4);
+    assert_eq!(session.main_output_topology().width(), ChannelLayout::QUAD);
 }
 
 /// A source whose render always panics.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct AlwaysPanics;
 
 impl Node for AlwaysPanics {
@@ -1137,12 +1111,7 @@ fn a_panic_in_the_render_is_a_device_fault_event() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_at(48_000.0), driver)
         .expect("builds with no device");
-    let node = session.graph().add(ForkByClone(AlwaysPanics));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap()
-        .unfaded();
+    to_main_hard(&mut session, "node", AlwaysPanics);
     let _ = session.update();
 
     let block = stream
@@ -1344,6 +1313,48 @@ impl tutti_engine::StreamDriver for OpensAt {
     }
 }
 
+/// A silent source that keeps the `Prepare` it was last given: what the graph
+/// prepares its nodes for.
+#[derive(Clone)]
+struct Prepared(Arc<Mutex<Option<Prepare>>>);
+
+/// Two are the same node when they share the record.
+impl PartialEq for Prepared {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Prepared {
+    /// Declares the node in `session`, which prepares it.
+    fn insert(session: &mut LiveSession) -> Self {
+        let seen = Self(Arc::new(Mutex::new(None)));
+        session
+            .patch(NodeDecl::new("prepared", ForkByClone(seen.clone())))
+            .expect("patches");
+        seen
+    }
+
+    /// The largest block the graph last prepared the node for, if it was asked.
+    fn quantum(&self) -> Option<MaxBlock> {
+        self.0.lock().as_ref().and_then(Prepare::quantum)
+    }
+}
+
+impl Node for Prepared {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::MONO)
+    }
+    fn prepare(&mut self, p: &Prepare) {
+        *self.0.lock() = Some(*p);
+    }
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        io.output(0).fill(0.0);
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
 /// **A stream that opened at another size than the graph is prepared for is
 /// still asked to move.** The device was asked for 512 frames and its stream
 /// reports, and delivers, 480: the stream's spec says 480 and the graph is
@@ -1364,13 +1375,14 @@ fn a_stream_that_opened_at_another_size_than_the_graph_is_prepared_for_is_still_
             },
         )
         .unwrap();
+    let prepared = Prepared::insert(&mut session);
     assert_eq!(
         session.device().spec().quantum,
         Some(OutputQuantum::of(480)),
         "the stream says what it opened at"
     );
     assert_eq!(
-        session.graph_ref().testing().prepared().quantum(),
+        prepared.quantum(),
         Some(MaxBlock::of(Samples::new(512))),
         "the graph is prepared for the request"
     );
@@ -1395,10 +1407,7 @@ fn a_stream_that_opened_at_another_size_than_the_graph_is_prepared_for_is_still_
     session
         .restart_on(spec_with_quantum(48_000.0, 480), driver, None, None)
         .unwrap();
-    assert_eq!(
-        session.graph_ref().testing().prepared().quantum(),
-        Some(MaxBlock::of(Samples::new(480)))
-    );
+    assert_eq!(prepared.quantum(), Some(MaxBlock::of(Samples::new(480))));
     let mut later = poll(&mut session, base, 200);
     for step in 0..50 {
         new.render_block(Samples::new(480)).expect("open");
@@ -1420,6 +1429,7 @@ fn callbacks_that_settle_at_another_size_move_the_graph_and_the_stream_to_it() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_with_quantum(48_000.0, 512), driver)
         .unwrap();
+    let prepared = Prepared::insert(&mut session);
     let base = Instant::now();
     let mut asked = Vec::new();
     let mut ms = 0;
@@ -1434,7 +1444,7 @@ fn callbacks_that_settle_at_another_size_move_the_graph_and_the_stream_to_it() {
         "asked for what it settled at"
     );
     assert_eq!(
-        session.graph_ref().testing().prepared().quantum(),
+        prepared.quantum(),
         Some(MaxBlock::of(Samples::new(512))),
         "nothing moved until the host runs the restart"
     );
@@ -1445,10 +1455,7 @@ fn callbacks_that_settle_at_another_size_move_the_graph_and_the_stream_to_it() {
     session
         .restart_on(spec_with_quantum(48_000.0, 480), driver, None, None)
         .unwrap();
-    assert_eq!(
-        session.graph_ref().testing().prepared().quantum(),
-        Some(MaxBlock::of(Samples::new(480)))
-    );
+    assert_eq!(prepared.quantum(), Some(MaxBlock::of(Samples::new(480))));
     assert_eq!(
         session.device().spec().quantum,
         Some(OutputQuantum::of(480))

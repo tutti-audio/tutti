@@ -445,13 +445,9 @@ fn const_node(value: f32) -> TestNode {
     TestNode::new(Kind::Const { value, width: 1 })
 }
 
-/// Up to `QUEUE_CAPACITY` commits may be out; one more is `Backpressure`,
-/// returned **before** anything is compiled or the plan advances. Once the
-/// executor runs a block, every queued commit is applied in the order sent
-/// and the next commit goes through.
-#[test]
-fn commits_queue_up_to_capacity_then_backpressure_without_advancing() {
-    let (mut ed, mut exec) = Editor::new(prepare(8));
+/// Wires `SRC` as the output, then commits `QUEUE_CAPACITY` generations whose
+/// constants are `1.0..=QUEUE_CAPACITY`, none of them applied yet.
+fn fill_queue(ed: &mut Editor<f32>) {
     ed.insert(SRC, "c", Unforkable(const_node(0.0)));
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(SRC, 0))])
         .unwrap();
@@ -459,6 +455,16 @@ fn commits_queue_up_to_capacity_then_backpressure_without_advancing() {
         ed.insert(SRC, "c", Unforkable(const_node(i as f32 + 1.0)));
         ed.commit().expect("room in the queue");
     }
+}
+
+/// Up to `QUEUE_CAPACITY` commits may be out; one more is `Backpressure`,
+/// returned **before** anything is compiled or the plan advances. Once the
+/// executor runs a block, every queued commit is applied in the order sent
+/// and the next commit goes through.
+#[test]
+fn commits_queue_up_to_capacity_then_backpressure_without_advancing() {
+    let (mut ed, mut exec) = Editor::new(prepare(8));
+    fill_queue(&mut ed);
     assert_eq!(ed.in_flight(), QUEUE_CAPACITY);
     let base = std::sync::Arc::clone(ed.base().unwrap());
     ed.insert(SRC, "c", Unforkable(const_node(99.0)));
@@ -483,6 +489,22 @@ fn commits_queue_up_to_capacity_then_backpressure_without_advancing() {
     assert_eq!(ed.in_flight(), 0);
     ed.commit().expect("room again");
     assert_eq!(render(&mut exec, 8, 1)[0][0], 99.0);
+}
+
+/// With the editor dropped, the return ring is refused on every applied
+/// commit; the executor still applies the queue, and the boxes are leaked, not
+/// freed on the audio thread (a render is inside an `RtScope`, so a free
+/// aborts the test).
+#[test]
+fn commits_applied_after_the_editor_is_gone_render_and_free_nothing() {
+    let (mut ed, mut exec) = Editor::new(prepare(8));
+    fill_queue(&mut ed);
+    drop(ed);
+    assert_eq!(
+        render(&mut exec, 8, 1)[0][0],
+        QUEUE_CAPACITY as f32,
+        "the last commit sent is the one applied"
+    );
 }
 
 /// Commits apply in the order they were sent, each on top of the last — a
@@ -1011,8 +1033,7 @@ impl Node for OutOfBand {
     fn reset(&mut self) {}
 }
 
-/// `node` at key 1, its inputs wired to silence (`PortSource::Zero`, which the
-/// executor knows is silent), its first output (if any) the graph's.
+/// `node` at key 1, its inputs left unwired (an unwired port reads silence), its first output (if any) the graph's.
 fn out_of_band_graph(node: OutOfBand) -> Executor {
     let (mut ed, mut exec) = Editor::new(prepare(64));
     let key = NodeKey(1);

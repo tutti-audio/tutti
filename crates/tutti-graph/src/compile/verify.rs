@@ -876,8 +876,8 @@ mod tests {
             })
             .collect();
         t.set_outputs(vec![
-            PortSource::Node(OutputPort::new(NodeKey(1), 0)),
-            PortSource::Node(OutputPort::new(NodeKey(2), 0)),
+            Some(PortSource::Node(OutputPort::new(NodeKey(1), 0))),
+            Some(PortSource::Node(OutputPort::new(NodeKey(2), 0))),
         ]);
         let valid = GraphSpec::new(t).validate().expect("valid");
         compile(
@@ -899,8 +899,8 @@ mod tests {
     /// events nothing reads, unordered with node 2. Returns the plan and
     /// node 2's op index.
     fn modulated_plan() -> (Plan, usize) {
+        use crate::model::param_cells::ParamIn;
         use crate::model::spec::EventOutputPort;
-        use crate::node::param::ParamIn;
         use tutti_units::UnitParam;
         let generator = Shape::source_unassigned(ChannelLayout::MONO);
         let sender = Shape::source_unassigned(ChannelLayout::MONO).events(0, 1);
@@ -922,8 +922,8 @@ mod tests {
             )))],
         );
         t.set_outputs(vec![
-            PortSource::Node(OutputPort::new(NodeKey(2), 0)),
-            PortSource::Node(OutputPort::new(NodeKey(4), 0)),
+            Some(PortSource::Node(OutputPort::new(NodeKey(2), 0))),
+            Some(PortSource::Node(OutputPort::new(NodeKey(4), 0))),
         ]);
         let mut spec = GraphSpec::new(t);
         let _ = spec.connect_param(
@@ -1095,8 +1095,8 @@ mod tests {
         wire(&mut t, w, b);
         wire(&mut t, c, a);
         t.set_outputs(vec![
-            PortSource::Node(OutputPort::new(w, 0)),
-            PortSource::Node(OutputPort::new(c, 0)),
+            Some(PortSource::Node(OutputPort::new(w, 0))),
+            Some(PortSource::Node(OutputPort::new(c, 0))),
         ]);
         let shapes: Shapes = t
             .nodes
@@ -1339,7 +1339,7 @@ mod tests {
             .push(crate::compile::plan::AudioDelay {
                 key: crate::compile::plan::AudioDelayKey::Output {
                     channel: 0,
-                    from: PortSource::Zero,
+                    from: PortSource::MainInput(0),
                 },
                 len: tutti_units::Samples::new(1),
             });
@@ -1580,7 +1580,7 @@ mod tests {
                     (k, s)
                 })
                 .collect();
-            t.set_outputs(vec![PortSource::Node(OutputPort::new(a, 0))]);
+            t.set_outputs(vec![Some(PortSource::Node(OutputPort::new(a, 0)))]);
             let mut spec = GraphSpec::new(t);
             spec.generations.insert(a, gen_a);
             let prepare = crate::node::Prepare::new(

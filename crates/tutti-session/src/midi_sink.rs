@@ -28,11 +28,19 @@ use crate::midi::{
 use crate::midi_network::Joined;
 use crate::midi_record::Record;
 
+tutti_rt::id! {
+    /// A sink's identity in one session: unique among the sinks the session has
+    /// opened, and never reused. A [`SessionEnd::MidiSink`](crate::SessionEnd::MidiSink)
+    /// names the sink by it.
+    pub struct SinkId;
+}
+
 // --- The shared record ---
 
 /// What the session writes and the handle reads of one sink.
 #[derive(Debug)]
 pub(crate) struct SinkShared {
+    id: SinkId,
     /// What its node's tap had no room for, and what the sink refused or was
     /// scheduled too far ahead to send.
     losses: LossReaders,
@@ -50,16 +58,6 @@ pub struct MidiSink {
 }
 
 impl MidiSink {
-    /// The sink's output node: the node to wire to. What is wired to its event
-    /// input (`Graph::set_sources`) is sent to the sink each update, beside the
-    /// session's MIDI clock, which feeds it as a feed of its own
-    /// ([`Feeder::Clock`](crate::Feeder::Clock)) that a host's `set_sources` does
-    /// not replace. The node is in the graph while a handle of the sink lives.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
-        self.claim.node
-    }
-
     /// What this sink did not get, cumulative: [`lost`](Losses::lost) are events
     /// its node's tap had no room for (1 024 between two updates), and
     /// [`refused`](Losses::refused) those the sink refused or that were
@@ -70,11 +68,16 @@ impl MidiSink {
     pub fn losses(&self) -> Losses {
         self.claim.shared.losses.get()
     }
+
+    /// The sink's identity.
+    pub(crate) fn id(&self) -> SinkId {
+        self.claim.shared.id
+    }
 }
 
 impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
     /// A request to open `sink` as an output: wire what it should receive to
-    /// its [`node`](MidiSink::node). Nothing opens until
+    /// the sink (`&sink` ends a wire). Nothing opens until
     /// [`open`](OpenMidiSink::open) is called, and the sink
     /// ends when every clone of the handle is dropped, once the graph has
     /// rendered past the drop ([`update`](Self::update) ends it).
@@ -115,7 +118,7 @@ impl<K: crate::AppKey, C: crate::Clock> OpenMidiSink<'_, K, C> {
     /// Opens the sink: its output node joins the graph (the next
     /// [`update`](Session::update) commits it).
     pub fn open(self) -> MidiSink {
-        self.session.midi().open_sink(self.sink, self.stamping)
+        self.session.midi().open_sink(self.sink, self.stamping).0
     }
 }
 
@@ -123,6 +126,7 @@ impl<K: crate::AppKey, C: crate::Clock> OpenMidiSink<'_, K, C> {
 
 /// One sink as the session keeps it.
 struct SinkPort {
+    id: SinkId,
     claim: Held<SinkShared>,
     node: NodeKey,
     tap: EventTapReader,
@@ -141,18 +145,27 @@ pub(crate) struct Sinks {
     retiring: Vec<Retiring<SinkPort>>,
 }
 
-impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the sink `sink`: its output node joins the graph, fed by the
-    /// session's clock.
-    pub(crate) fn open_sink(&mut self, sink: Arc<dyn MidiOut>, stamping: Stamping) -> MidiSink {
+    /// session's clock. The handle and the node.
+    pub(crate) fn open_sink(
+        &mut self,
+        sink: Arc<dyn MidiOut>,
+        stamping: Stamping,
+    ) -> (MidiSink, NodeKey) {
         self.close_dropped();
         let rate = self.graph.prepared().sample_rate();
         let (node, tap, departure) = self.add_output_node();
         let out = UmpOut::new(HostSink::new(sink, stamping), rate);
         let (losses, readers) = loss_cells();
-        let shared = Arc::new(SinkShared { losses: readers });
+        let id = SinkId::mint(&self.state.minted);
+        let shared = Arc::new(SinkShared {
+            id,
+            losses: readers,
+        });
         let (claim, held) = Held::new(Arc::clone(&shared), node);
         self.state.sinks.ports.push(SinkPort {
+            id,
             claim: held,
             node,
             tap,
@@ -161,11 +174,20 @@ impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
             record: Record::default(),
             losses,
         });
-        MidiSink { claim }
+        (MidiSink { claim }, node)
     }
 }
 
 impl Sinks {
+    /// The output node of the open sink `id`: `None` once its handles were all
+    /// dropped.
+    pub(crate) fn node_of(&self, id: SinkId) -> Option<NodeKey> {
+        self.ports
+            .iter()
+            .find(|port| port.id == id && port.claim.is_held())
+            .map(|port| port.node)
+    }
+
     /// Sends the peer that `joined` what the sink it listens to has been sent
     /// ([`Record::catch_up`]), and counts in the sink's `refused` the events the
     /// link did not take.
@@ -196,28 +218,13 @@ impl Sinks {
             .find(|port| port.node == node)
     }
 
-    /// Each sink's tap on one scale of frames, the rate it was opened at: where
-    /// the graph has been re-prepared at another, drains the old reader and
-    /// reopens that one tap. Whether any reopened; the graph is then edited and
-    /// the next commit compiles the new tap.
-    pub(crate) fn reopen<F: tutti_buffers::Float>(
-        &mut self,
-        graph: &mut crate::graph::Graph<F>,
-        timing: Option<&OutputTiming>,
-    ) -> bool {
-        let mut edited = false;
+    /// Every sink's stamp stream carries on at `rate`, the graph's after a
+    /// re-prepare.
+    pub(crate) fn set_rate(&mut self, rate: tutti_units::SampleRate) {
         let going = self.retiring.iter_mut().map(|going| &mut going.going);
         for port in self.ports.iter_mut().chain(going) {
-            if port.tap.rate() != graph.prepared().sample_rate() {
-                port.drain(timing);
-                if let Some(tap) = graph.taps().reopen_event(port.tap.id()) {
-                    port.tap = tap;
-                    port.out.set_rate(graph.prepared().sample_rate());
-                    edited = true;
-                }
-            }
+            port.out.set_rate(rate);
         }
-        edited
     }
 
     /// Each held sink's tap, read dry and sent to its sink, and the sinks
@@ -275,5 +282,57 @@ impl SinkPort {
             &mut self.losses,
             timing,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tutti_graph::{EventCapacity, EventTapOptions};
+    use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
+
+    use crate::wire_ends::sealed;
+    use crate::{EventWire, InputEnd, Session, SessionEnd, TapEndError};
+
+    struct Nowhere;
+
+    impl MidiOut for Nowhere {
+        fn queue_timed(&self, events: &[Outgoing]) -> Taken {
+            Taken::within(events, events.len())
+        }
+    }
+
+    /// **A tap on a sink's end names the sink while it is open, and fails with the end
+    /// once it has closed.**
+    #[test]
+    fn a_tap_on_a_closed_sink_fails_with_its_end() {
+        let mut s = Session::builder().build().expect("builds");
+        let sink = s.open_midi_sink(Arc::new(Nowhere)).open();
+        let _ = s.update();
+        let end = |sink: &super::MidiSink| -> InputEnd<&'static str, EventWire> {
+            sealed::end::Sealed::end(sink)
+        };
+        let options = || EventTapOptions::new(EventCapacity::of(8));
+        assert!(s.open_event_tap(end(&sink), options()).is_ok());
+
+        let closed = end(&sink);
+        drop(sink);
+        let _ = s.update();
+        let mut block = vec![0.0f32; 1024];
+        for _ in 0..3 {
+            s.render(
+                &mut tutti_buffers::InterleavedMut::new(
+                    &mut block,
+                    tutti_buffers::ChannelLayout::STEREO,
+                )
+                .unwrap(),
+            );
+        }
+        let _ = s.update();
+        assert!(matches!(
+            s.open_event_tap(closed, options()),
+            Err(TapEndError::NoSuchEnd(SessionEnd::MidiSink(_)))
+        ));
     }
 }

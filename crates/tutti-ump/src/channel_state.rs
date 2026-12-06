@@ -1,6 +1,6 @@
 //! What a channel voice message does to the state of its channel.
 
-use crate::{CCNumber, U7, Voice1, Voice2};
+use crate::{BendValue, CCNumber, ControlValue, U7, Voice1, Voice2};
 
 /// Which kind of parameter number a [`ChannelState::Parameter`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,6 +26,33 @@ pub enum ChannelMode {
     MonoPoly,
 }
 
+/// The value of a controller, the channel pressure or the pitch bend: what a
+/// Control Change, a Channel Pressure or a Pitch Bend sets, in MIDI 2.0 resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateValue {
+    /// A controller's value.
+    Controller {
+        /// The controller.
+        controller: CCNumber,
+        /// Its value.
+        value: ControlValue,
+    },
+    /// The channel pressure.
+    Pressure(ControlValue),
+    /// The pitch bend.
+    Bend(BendValue),
+}
+
+impl From<StateValue> for Voice2 {
+    fn from(value: StateValue) -> Self {
+        match value {
+            StateValue::Controller { controller, value } => Self::control_change(controller, value),
+            StateValue::Pressure(pressure) => Self::ChannelPressure(pressure),
+            StateValue::Bend(bend) => Self::PitchBend(bend),
+        }
+    }
+}
+
 /// One value of a channel's state: what a receiver that joins late has to be told
 /// to sound as the channel does.
 ///
@@ -45,6 +72,52 @@ pub enum ChannelState {
     Pressure,
     /// The pitch bend.
     Bend,
+}
+
+impl ChannelState {
+    /// The states Reset All Controllers (CC 121) returns to a normal position
+    /// (RP-015, Response to Reset All Controllers; M2-104 Appendix B.2 alike):
+    /// Modulation (CC 1), Expression (CC 11), the pedals (CC 64 to 67), the
+    /// channel pressure and the pitch bend. The Modulation and Expression LSBs
+    /// (CC 33, CC 43) go with their MSBs: a receiver that gets an MSB sets its
+    /// concept of the LSB to zero (M1 p.12). Not the program, the bank, Volume,
+    /// Pan, the effects and sound controllers, nor the parameters.
+    pub const RESET_ALL_CONTROLLERS: [Self; 10] = [
+        Self::Controller(CCNumber::MOD_WHEEL),
+        Self::Controller(CCNumber::MOD_WHEEL.lsb().unwrap()),
+        Self::Controller(CCNumber::EXPRESSION),
+        Self::Controller(CCNumber::EXPRESSION.lsb().unwrap()),
+        Self::Controller(CCNumber::SUSTAIN),
+        Self::Controller(CCNumber::PORTAMENTO_SWITCH),
+        Self::Controller(CCNumber::SOSTENUTO),
+        Self::Controller(CCNumber::SOFT_PEDAL),
+        Self::Pressure,
+        Self::Bend,
+    ];
+
+    /// The value that sets this state as Reset All Controllers does, or `None` for
+    /// a state it keeps (exactly those not in
+    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127
+    /// (full scale), the other controllers and the pressure 0, the bend centred.
+    #[must_use]
+    pub fn reset_value(self) -> Option<StateValue> {
+        if !Self::RESET_ALL_CONTROLLERS.contains(&self) {
+            return None;
+        }
+        match self {
+            Self::Controller(controller) => {
+                let value = if controller == CCNumber::EXPRESSION {
+                    ControlValue::MAX
+                } else {
+                    ControlValue::MIN
+                };
+                Some(StateValue::Controller { controller, value })
+            }
+            Self::Pressure => Some(StateValue::Pressure(ControlValue::MIN)),
+            Self::Bend => Some(StateValue::Bend(BendValue::CENTER)),
+            Self::Program | Self::Parameter(..) => None,
+        }
+    }
 }
 
 /// What a channel voice message does to its channel's state: the one

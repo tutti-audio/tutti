@@ -5,8 +5,7 @@
 //! it loads through [`OutOfProcess::load_served`], activates through
 //! [`Loaded::activate`](tutti_plugin_types::Loaded::activate) into the realtime [`Processor`](tutti_plugin_types::Processor) and the main-thread
 //! [`Controller`](tutti_plugin_types::Controller), and runs both through
-//! [`Lifecycle`], so a format is a type argument and a row of the
-//! `served!` table, not a loader.
+//! [`Lifecycle`], so a format is a type argument and a row of [`load()`], not a loader.
 //!
 //! What the formats still differ in, that only this process does, is
 //! [`ServerSide`]'s.
@@ -14,32 +13,29 @@
 //! What the plugin tells the host between blocks is [`Server::poll`]'s answer:
 //! each [`Notice`] of the core as the [`News`] that carries it.
 
-use crate::ties::{Patience, Ties};
+use crate::ties::Ties;
 use std::sync::Arc;
 use std::time::Duration;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{ModeOutcome, News};
 use tutti_plugin_types::{
-    AutomationMode, Control, Delivered, Effect, Event, Features, Hand, HostOp, Layout, Lifecycle,
-    LoadStage, MainThreadMarker, MainWorkHandle, MaxBlock, MidiAssignment, MidiMapApplied, Notice,
-    OutOfProcess, ParamEdit, ParameterInfo, PluginClass, PluginDescriptor, PluginError, PluginIo,
-    PluginLearnError, PluginPreset, PluginRef, PluginResult, PluginWiring, Prepare, PresetId,
-    ProcessWake, RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, Request,
-    SampleRate, Samples, Seat, ServerLosses, Stage, State, StateError, StateUse, TrackInfo, Widths,
+    Control, Event, Features, Hand, HostOp, Layout, Lifecycle, LoadStage, MainThreadMarker,
+    MainWorkHandle, MaxBlock, Notice, OutOfProcess, ParamEdit, PluginClass, PluginDescriptor,
+    PluginError, PluginIo, PluginRef, PluginResult, PluginWiring, Prepare, ProcessWake,
+    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, Request, SampleRate,
+    Samples, Seat, ServerLosses, Stage, State, StateError, StateUse, Widths, Writes,
 };
-use tutti_rt::TallyWriter;
-use tutti_units::Normalized;
-use tutti_units::ParamId;
+use tutti_units::{Blocks, Calls};
 
-mod any;
 #[cfg(served_au)]
 mod au;
 mod format;
+mod load;
 
-pub(crate) use any::AnyServer;
 pub(crate) use format::ServerSide;
+pub(crate) use load::load;
 
 #[cfg(test)]
 mod tests;
@@ -73,10 +69,11 @@ pub(crate) trait Render {
     fn render_f64(&mut self, io: &mut PluginIo<'_, f64>) -> PluginResult<()>;
 }
 
-/// What the session asks of the loaded plugin, with its format erased.
+/// The server's lifecycle of the loaded plugin, with its format erased.
 ///
-/// Object-safe, implemented by [`Server<L>`] alone; the
-/// `served!` table's enum lends it as a trait object.
+/// The plugin's own calls are the plugin traits', reached through
+/// [`control_mut`](Self::control_mut) and [`writes_mut`](Self::writes_mut).
+/// Object-safe: the session holds a [`Server<L>`] as a trait object.
 pub(crate) trait ServerPlugin {
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
@@ -96,6 +93,10 @@ pub(crate) trait ServerPlugin {
     /// served plugin opens on the instance itself.
     /// `None` when the plugin is lost.
     fn control_mut(&mut self) -> Option<&mut dyn Control>;
+    /// The plugin's writes: while the plugin renders they are its
+    /// controller's, which hands the Processor what the plugin is told.
+    /// `None` when the plugin is lost.
+    fn writes_mut(&mut self) -> Option<&mut dyn Writes>;
     /// Acts on what the plugin asked of the host since the last call, and
     /// returns what the host should be told. Between blocks, on the thread
     /// that loaded the plugin.
@@ -121,93 +122,6 @@ pub(crate) trait ServerPlugin {
     ) -> Result<(), RateRefusal>;
     /// Tells the plugin its render mode, and what it made of it.
     fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeOutcome;
-    /// How many parameters the plugin has.
-    fn parameter_count(&self, main: MainThreadMarker) -> usize;
-    /// Every parameter.
-    fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo>;
-    /// A parameter's value, normalized.
-    fn parameter(&self, main: MainThreadMarker, id: ParamId) -> Option<Normalized>;
-    /// The host's automation mode.
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode);
-    /// What the host says of the plugin's track.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo);
-    /// The plugin's wiring read now (its declared controller table included).
-    fn wiring(&mut self, main: MainThreadMarker) -> PluginWiring;
-    /// The app's controller entries; who applies them.
-    fn set_app_midi_map(
-        &mut self,
-        main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied;
-    /// Arms or disarms the plugin's own MIDI learn.
-    fn arm_plugin_midi_learn(
-        &mut self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError>;
-    /// The plain value of `value`, by the plugin's format.
-    fn parameter_plain(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<f64>;
-    /// The normalized value of a plain one, by the plugin's format.
-    fn parameter_normalized(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        plain: f64,
-    ) -> Option<Normalized>;
-    /// The plugin's own text for `value`.
-    fn parameter_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<String>;
-    /// The value the plugin parses from `text`.
-    fn parameter_value_from_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        text: &str,
-    ) -> Option<Normalized>;
-    /// The plugin's presets.
-    fn presets(&mut self, main: MainThreadMarker) -> Vec<PluginPreset>;
-    /// Loads a preset; whether the plugin took it.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool;
-    /// The preset the plugin is on.
-    fn current_preset(&mut self, main: MainThreadMarker) -> Option<PresetId>;
-    /// The plugin's state, with the writes no block has taken delivered.
-    ///
-    /// # Errors
-    ///
-    /// The plugin cannot save, or is lost.
-    fn save_state(&mut self, main: MainThreadMarker, state_use: StateUse) -> PluginResult<Vec<u8>>;
-    /// The plugin's state as it is, with no Processor brought home: for a
-    /// caller that knows no write is waiting for a block (the session's
-    /// barrier, the `SaveState` handler), so a save never silences one.
-    ///
-    /// # Errors
-    ///
-    /// The plugin cannot save, or is lost.
-    fn save_state_live(
-        &mut self,
-        main: MainThreadMarker,
-        state_use: StateUse,
-    ) -> PluginResult<Vec<u8>>;
-    /// Restores a saved state.
-    ///
-    /// # Errors
-    ///
-    /// The plugin rejects the bytes, or is lost.
-    fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        data: &[u8],
-        state_use: StateUse,
-    ) -> PluginResult<()>;
 }
 
 /// A plugin of format `L` that the server runs: its [`Lifecycle`], the
@@ -234,9 +148,6 @@ pub(crate) struct Server<L: OutOfProcess> {
     /// the plugin's request to be processed again (any thread), and taken by
     /// `poll`, which tells the host.
     ties: Ties,
-    /// Adds to [`Losses::edits_refused`](crate::render::Losses): one-way edits
-    /// the plugin refused.
-    edits_refused: TallyWriter<u64>,
     /// The loss counts last told to the host ([`News::ServerLosses`]).
     told_losses: ServerLosses,
 }
@@ -267,7 +178,7 @@ impl<L: OutOfProcess> Drop for Server<L> {
     }
 }
 
-fn lost() -> PluginError {
+pub(crate) fn lost() -> PluginError {
     PluginError::StateFailed(StateError::PluginCrashed)
 }
 
@@ -383,21 +294,20 @@ impl<L: ServerSide> Server<L> {
             edits: Vec::new(),
             events: Vec::new(),
             refused: false,
-            edits_refused: ties.edits_refused.writer(),
             told_losses: ServerLosses::default(),
             ties,
         };
         // The wake outlives every activation: the plugin's host state is the
         // loaded plugin's.
-        if let Some(control) = this.lifecycle.control() {
+        if let Some(driven) = this.lifecycle.driven() {
             let bell = this.ties.bell.clone();
-            control.bind_wake(ProcessWake::new(move || bell.ring()));
+            driven.bind_wake(ProcessWake::new(move || bell.ring()));
         }
         // Before the activation: see above.
         let state_error = state.and_then(|(data, state_use)| {
             before_restore();
-            match this.lifecycle.control() {
-                Some(control) => control.load_state(main, data, state_use).err(),
+            match this.lifecycle.writes() {
+                Some(writes) => writes.load_state(main, data, state_use).err(),
                 None => Some(lost()),
             }
         });
@@ -446,9 +356,9 @@ impl<L: ServerSide> Server<L> {
     /// inside the plugin leaves the plan parked and the refusal says so.
     fn drive_settled(&mut self, main: MainThreadMarker, event: Event) -> Option<Failure> {
         let mut refusal = self.drive(main, event);
-        let patience = Patience::new(Instant::now(), HOME_PATIENCE);
+        let deadline = Deadline::after(Instant::now(), HOME_PATIENCE);
         while self.state.is_parked() {
-            if patience.left(Instant::now()).is_none() {
+            if deadline.passed(Instant::now()) {
                 return refusal.or_else(|| {
                     Some(Failure {
                         reason: Arc::new(PluginError::Other(
@@ -464,43 +374,18 @@ impl<L: ServerSide> Server<L> {
             let ticked = self.drive(main, Event::Tick);
             refusal = refusal.or(ticked);
             if self.state.is_parked() {
-                self.ties.settle.wait_past(seen, patience);
+                self.ties.settle.wait_past(seen, deadline);
             }
         }
         refusal
     }
 
-    /// Brings the Processor home from the render thread without deactivating:
-    /// `true` once it is held here (also when it never left), `false` when the
-    /// render thread did not return it in time.
-    fn bring_home(&mut self, main: MainThreadMarker) -> bool {
-        if self.lifecycle.processor().is_some() {
-            return true;
-        }
-        if !matches!(
-            self.lifecycle,
-            Lifecycle::Active {
-                seat: Seat::Lent,
-                ..
-            }
-        ) {
-            return false;
-        }
-        self.lifecycle.apply(Effect::Recall, &mut self.hand, main);
-        self.ties.wake.ring();
-        let patience = Patience::new(Instant::now(), HOME_PATIENCE);
-        while self.lifecycle.processor().is_none() {
-            if patience.left(Instant::now()).is_none() {
-                return false;
-            }
-            let seen = self.ties.settle.seen();
-            // A tick collects what the render thread returned.
-            self.drive(main, Event::Tick);
-            if self.lifecycle.processor().is_none() {
-                self.ties.settle.wait_past(seen, patience);
-            }
-        }
-        true
+    /// Pushes the controller table the cached wiring holds.
+    fn push_midi_map(&mut self) {
+        self.events.push(News::PluginMidiMapChanged {
+            assignments: self.wiring.assignments.clone(),
+            applied: self.wiring.assignments_applied,
+        });
     }
 
     /// Turns a notice into what the host hears, keeping the cached wiring in
@@ -527,7 +412,10 @@ impl<L: ServerSide> Server<L> {
                 self.events.push(News::PluginParamTitlesChanged);
             }
             Notice::MidiMapChanged => {
-                self.events.push(News::PluginMidiMapChanged);
+                // The lifecycle rebuilt the mapping before this notice, so the
+                // wiring read now carries the table the plugin declares.
+                self.refresh_wiring(main);
+                self.push_midi_map();
             }
             Notice::Reloaded => {
                 // A reload may change the buses: the host is told them first,
@@ -537,6 +425,9 @@ impl<L: ServerSide> Server<L> {
                 if matches!(io, News::PluginIoChanged { layout: Some(_) }) {
                     self.events.push(io);
                 }
+                // The new instance declares its own table: it replaces the one
+                // the host holds, as the in-process host re-reads it on a reload.
+                self.push_midi_map();
                 self.events.push(News::PluginReloaded);
             }
             Notice::Transport(request) => {
@@ -649,8 +540,8 @@ impl<L: ServerSide> Server<L> {
         for pass in 0..MAX_PASSES {
             requests.clear();
             if pass == 0 {
-                if let Some(control) = self.lifecycle.control() {
-                    control.take_requests(main, &mut requests);
+                if let Some(driven) = self.lifecycle.driven() {
+                    driven.take_requests(main, &mut requests);
                 }
             } else {
                 L::take_raised(&mut self.lifecycle, main, &mut requests);
@@ -659,8 +550,8 @@ impl<L: ServerSide> Server<L> {
             if !asked && self.state.is_quiet() {
                 // The idle pass: all a tick would do is retry what a full edit
                 // ring refused.
-                if let Some(control) = self.lifecycle.control() {
-                    control.flush_edits(main);
+                if let Some(passes) = self.lifecycle.edit_passes() {
+                    passes.flush_edits(main);
                 }
                 break;
             }
@@ -735,6 +626,10 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
         self.lifecycle.control()
     }
 
+    fn writes_mut(&mut self) -> Option<&mut dyn Writes> {
+        self.lifecycle.writes()
+    }
+
     fn poll(&mut self, main: MainThreadMarker) -> Vec<News> {
         self.serve(main);
         self.forward_edits(main);
@@ -745,11 +640,25 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
         let losses = ServerLosses {
             commands_refused: self.ties.commands_refused.get(),
             edits_refused: self.ties.edits_refused.get(),
+            detached_tasks: self.ties.detached.get(),
+            lanes_lost: self.ties.lanes_lost.get(),
+            nonfinite_blocks: Blocks::new(self.ties.nonfinite_blocks.get()),
+            flushes_failed: Calls::new(self.ties.flushes_failed.get()),
+            log_lines_lost: self
+                .lifecycle
+                .control()
+                .map_or(self.told_losses.log_lines_lost, |c| c.log_lines_lost()),
             refused_off_thread_calls: self
                 .lifecycle
                 .control()
                 .map_or(self.told_losses.refused_off_thread_calls, |c| {
                     c.refused_off_thread_calls()
+                }),
+            panicked_callbacks: self
+                .lifecycle
+                .control()
+                .map_or(self.told_losses.panicked_callbacks, |c| {
+                    c.panicked_callbacks()
                 }),
         };
         if losses != self.told_losses {
@@ -758,6 +667,12 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 commands_refused: losses.commands_refused,
                 edits_refused: losses.edits_refused,
                 refused_off_thread_calls: losses.refused_off_thread_calls,
+                detached_tasks: losses.detached_tasks,
+                lanes_lost: losses.lanes_lost,
+                nonfinite_blocks: losses.nonfinite_blocks,
+                flushes_failed: losses.flushes_failed,
+                panicked_callbacks: losses.panicked_callbacks,
+                log_lines_lost: losses.log_lines_lost.lost,
             });
         }
         std::mem::take(&mut self.events)
@@ -816,7 +731,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             })
     }
 
-    /// What happens is the plugin's [`Control::render_mode_support`]: a `Live`
+    /// What happens is the plugin's [`tutti_plugin_types::Driven::render_mode_support`]: a `Live`
     /// plugin (CLAP's `render.set`, VST2's callback) is told; an
     /// `OnActivation` one (VST3's `setupProcessing`, AU's
     /// `AudioUnitInitialize`) is activated again in the mode, keeping its
@@ -831,10 +746,10 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             return ModeOutcome::Refused;
         };
         let unchanged = previous.mode() == mode && self.is_active();
-        let Some(control) = self.lifecycle.control() else {
+        let Some(driven) = self.lifecycle.driven() else {
             return ModeOutcome::Refused;
         };
-        match control.render_mode_support(main) {
+        match driven.render_mode_support(main) {
             RenderModeSupport::Unsupported => {
                 self.state.want(previous.with_mode(mode));
                 ModeOutcome::Unsupported
@@ -862,177 +777,5 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 }
             }
         }
-    }
-
-    fn parameter_count(&self, main: MainThreadMarker) -> usize {
-        self.lifecycle
-            .control_ref()
-            .map_or(0, |control| control.parameter_count(main))
-    }
-
-    fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.lifecycle
-            .control_ref()
-            .map(|control| control.parameters(main))
-            .unwrap_or_default()
-    }
-
-    fn parameter(&self, main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
-        self.lifecycle.control_ref()?.parameter(main, id)
-    }
-
-    /// Whether the plugin took the mode is not counted: `false` is the format
-    /// having no such call (AU's every time), not a refusal.
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
-        if let Some(control) = self.lifecycle.control() {
-            let _ = control.set_automation_state(main, mode);
-        }
-    }
-
-    /// The wire has no reply to this, so what the plugin's `Control` answers
-    /// is not sent back: a track info that did not reach the plugin is counted
-    /// ([`Losses::edits_refused`](crate::render::Losses)).
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) {
-        if let Some(control) = self.lifecycle.control() {
-            let delivered = control.set_track_info(main, info);
-            self.edits_refused
-                .add(u64::from(delivered != Delivered::Yes));
-        }
-    }
-
-    fn wiring(&mut self, main: MainThreadMarker) -> PluginWiring {
-        match self.lifecycle.control() {
-            Some(control) => control.wiring(main),
-            None => self.wiring.clone(),
-        }
-    }
-
-    fn set_app_midi_map(
-        &mut self,
-        main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        self.lifecycle
-            .control()
-            .map_or(MidiMapApplied::Host, |c| c.set_app_midi_map(main, app))
-    }
-
-    fn arm_plugin_midi_learn(
-        &mut self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        self.lifecycle
-            .control()
-            .ok_or(PluginLearnError::Lost)?
-            .arm_plugin_midi_learn(main, armed)
-    }
-
-    fn parameter_plain(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<f64> {
-        self.lifecycle
-            .control_ref()?
-            .parameter_plain(main, id, value)
-    }
-
-    fn parameter_normalized(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        plain: f64,
-    ) -> Option<Normalized> {
-        self.lifecycle
-            .control_ref()?
-            .parameter_normalized(main, id, plain)
-    }
-
-    fn parameter_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<String> {
-        self.lifecycle
-            .control_ref()?
-            .parameter_text(main, id, value)
-    }
-
-    fn parameter_value_from_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        text: &str,
-    ) -> Option<Normalized> {
-        self.lifecycle
-            .control_ref()?
-            .parameter_value_from_text(main, id, text)
-    }
-
-    fn presets(&mut self, main: MainThreadMarker) -> Vec<PluginPreset> {
-        self.lifecycle
-            .control()
-            .map(|control| control.presets(main))
-            .unwrap_or_default()
-    }
-
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
-        self.lifecycle
-            .control()
-            .is_some_and(|control| control.load_preset(main, id))
-    }
-
-    fn current_preset(&mut self, main: MainThreadMarker) -> Option<PresetId> {
-        self.lifecycle.control()?.current_preset(main)
-    }
-
-    fn save_state(&mut self, main: MainThreadMarker, state_use: StateUse) -> PluginResult<Vec<u8>> {
-        // A write waits in the Processor's ring until a block drains it, so a
-        // save right after one would read the old value. Only the Processor
-        // can deliver it, so it is brought home for the settle (the render
-        // thread hands it back at its next poll; a block meanwhile is silence)
-        // and lent again after the save. The session asks for this only when
-        // no block is draining the writes.
-        let home = self.bring_home(main);
-        if home {
-            let refused = L::settle_edits(&mut self.lifecycle, main);
-            self.edits_refused.add(refused);
-        }
-        let saved = self
-            .lifecycle
-            .control()
-            .ok_or_else(lost)?
-            .save_state(main, state_use);
-        if home {
-            // The tick lends the Processor again.
-            self.drive(main, Event::Tick);
-        }
-        saved
-    }
-
-    fn save_state_live(
-        &mut self,
-        main: MainThreadMarker,
-        state_use: StateUse,
-    ) -> PluginResult<Vec<u8>> {
-        self.lifecycle
-            .control()
-            .ok_or_else(lost)?
-            .save_state(main, state_use)
-    }
-
-    fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        data: &[u8],
-        state_use: StateUse,
-    ) -> PluginResult<()> {
-        self.lifecycle
-            .control()
-            .ok_or_else(lost)?
-            .load_state(main, data, state_use)
     }
 }

@@ -22,7 +22,7 @@ pub enum StreamerStartError {
 /// Why a wave cannot be placed into a voice's channels.
 ///
 /// Raised on the control side when a source is built over a wave
-/// ([`MemorySource::with_config`](crate::MemorySource::with_config),
+/// ([`MemorySourceConfig::new`](crate::MemorySourceConfig::new),
 /// [`memory_voice`](crate::memory_voice)), never on the audio thread: a wave
 /// that cannot be placed is refused rather than played with a channel in the
 /// wrong place or dropped.
@@ -35,11 +35,10 @@ pub enum PlaceError {
     /// [`FoldError::Unnamed`](tutti_buffers::FoldError::Unnamed).
     #[error("the wave cannot be placed: {0}")]
     Fold(#[from] tutti_buffers::FoldError),
-    /// A streamed clip's width is its stream's, chosen when the stream was
-    /// opened ([`DiskStreamer::open_stream_into`](crate::DiskStreamer::open_stream_into));
-    /// a clip cannot be placed at another.
-    #[error("a streamed clip is as wide as its stream, which was opened at that width")]
-    Streamed,
+    /// The wave's sample format is none a float reads
+    /// ([`ReadsAs`](tutti_buffers::ReadsAs)): `expected` is the voice's own float format.
+    #[error(transparent)]
+    Format(#[from] tutti_buffers::WrongFormat),
     /// The voice's width is zero: a node that reports no outputs is one
     /// nothing can be wired to.
     #[error("a voice needs at least one channel")]

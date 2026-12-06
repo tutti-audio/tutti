@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use dpi::Size;
 use vst3::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
@@ -18,15 +19,16 @@ use vst3::Steinberg::{
         IAudioPresentationLatency, IAudioPresentationLatencyTrait, IAudioProcessor,
         IAudioProcessorTrait, IAutomationState, IAutomationStateTrait, IComponent,
         IComponentHandler, IComponentTrait, IConnectionPoint, IConnectionPointTrait,
-        IEditController, IEditControllerTrait, IHostApplication, IKeyswitchController,
-        IKeyswitchControllerTrait, IMidiLearn, IMidiLearnTrait, IMidiMapping, IMidiMappingTrait,
-        INoteExpressionController, INoteExpressionControllerTrait,
-        INoteExpressionPhysicalUIMapping, INoteExpressionPhysicalUIMappingTrait,
-        IParameterFunctionName, IParameterFunctionNameTrait, IPrefetchableSupport,
-        IPrefetchableSupportTrait, IProcessContextRequirements, IProcessContextRequirementsTrait,
-        IRemapParamID, IRemapParamIDTrait, IUnitInfo, IUnitInfoTrait, IXmlRepresentationController,
-        IXmlRepresentationControllerTrait, PhysicalUIMap, PhysicalUIMapList, ProcessSetup,
-        RepresentationInfo, SpeakerArrangement, String128,
+        IEditController, IEditControllerHostEditing, IEditControllerHostEditingTrait,
+        IEditControllerTrait, IHostApplication, IKeyswitchController, IKeyswitchControllerTrait,
+        IMidiLearn, IMidiLearnTrait, IMidiMapping, IMidiMappingTrait, INoteExpressionController,
+        INoteExpressionControllerTrait, INoteExpressionPhysicalUIMapping,
+        INoteExpressionPhysicalUIMappingTrait, IParameterFunctionName, IParameterFunctionNameTrait,
+        IPrefetchableSupport, IPrefetchableSupportTrait, IProcessContextRequirements,
+        IProcessContextRequirementsTrait, IRemapParamID, IRemapParamIDTrait, IUnitInfo,
+        IUnitInfoTrait, IXmlRepresentationController, IXmlRepresentationControllerTrait,
+        PhysicalUIMap, PhysicalUIMapList, ProcessSetup, RepresentationInfo, SpeakerArrangement,
+        String128,
     },
 };
 use vst3::{ComPtr, ComWrapper};
@@ -36,6 +38,7 @@ use tutti_plugin_types::{
     ContentScale, EditorCapabilities, MainThreadMarker, MainWorkHandle, WindowHandle,
     read_utf16_str, write_c_chars, write_utf16_str,
 };
+use tutti_rt::PanicTally;
 use tutti_units::ParamId;
 
 use crate::audio::{Arrangement, AudioSide, Setup, Shared};
@@ -50,9 +53,8 @@ use crate::types::{
 use crate::view::{Editor, EditorError};
 
 /// A component created by the factory and not yet made a [`Plugin`].
+#[derive(OpaqueDebug)]
 pub(crate) struct Component(ComPtr<IComponent>);
-
-opaque_debug!(Component);
 
 impl Component {
     pub(crate) fn new(ptr: ComPtr<IComponent>) -> Self {
@@ -65,6 +67,7 @@ impl Component {
 /// `Send` so it can live in the host's instance beside the [`Plugin`] it came
 /// from, but not `Sync`: the SDK marks `onLiveMIDIControllerInput`
 /// `[UI-thread]`, so one thread at a time calls it.
+#[derive(OpaqueDebug)]
 pub struct MidiLearn {
     learn: ComPtr<IMidiLearn>,
     shared: Arc<Shared>,
@@ -72,8 +75,6 @@ pub struct MidiLearn {
     // can unload.
     _module: Arc<Module>,
 }
-
-opaque_debug!(MidiLearn);
 
 // SAFETY: the interface pointer is to an object of the same instance as the
 // `Plugin` it came from, moves with it and is used by one thread at a time. It
@@ -188,6 +189,7 @@ struct Extensions {
     physical_ui_mapping: Option<ComPtr<INoteExpressionPhysicalUIMapping>>,
     xml_representation: Option<ComPtr<IXmlRepresentationController>>,
     midi_learn: Option<ComPtr<IMidiLearn>>,
+    host_editing: Option<ComPtr<IEditControllerHostEditing>>,
     prefetchable_support: Option<ComPtr<IPrefetchableSupport>>,
     audio_presentation_latency: Option<ComPtr<IAudioPresentationLatency>>,
 }
@@ -247,6 +249,9 @@ pub struct Parts {
     process_context_requirements: u32,
     shared: Arc<Shared>,
     _not_sync: PhantomData<Cell<()>>,
+    /// Contains a panic in a callback any host object of this plugin makes:
+    /// each object holds a clone.
+    panics: PanicTally,
     module: Arc<Module>,
 }
 
@@ -295,9 +300,10 @@ impl Plugin {
         component: Component,
         main: MainThreadMarker,
         work: MainWorkHandle,
+        panics: PanicTally,
     ) -> Result<Self, CreateError> {
         Ok(Self {
-            parts: ManuallyDrop::new(Parts::assemble(module, component, main)?),
+            parts: ManuallyDrop::new(Parts::assemble(module, component, main, panics)?),
             work,
         })
     }
@@ -367,6 +373,7 @@ impl Parts {
         module: &Arc<Module>,
         component: Component,
         main: MainThreadMarker,
+        panics: PanicTally,
     ) -> Result<Self, CreateError> {
         let component = component.0;
         let processor = component
@@ -387,6 +394,7 @@ impl Parts {
             physical_ui_mapping: ctrl.as_ref().and_then(|c| c.cast()),
             xml_representation: ctrl.as_ref().and_then(|c| c.cast()),
             midi_learn: ctrl.as_ref().and_then(|c| c.cast()),
+            host_editing: ctrl.as_ref().and_then(|c| c.cast()),
             prefetchable_support: processor.cast(),
             audio_presentation_latency: processor.cast(),
         };
@@ -397,8 +405,8 @@ impl Parts {
             processor,
             controller,
             ext,
-            handler: ComponentHandler::new(),
-            application: module.new_host_application(owner),
+            handler: ComponentHandler::new(panics.clone()),
+            application: module.new_host_application(owner, panics.clone()),
             editor: None,
             home: Home::new(main),
             owner,
@@ -409,6 +417,7 @@ impl Parts {
             process_context_requirements: u32::MAX,
             shared,
             _not_sync: PhantomData,
+            panics,
             module: module.clone(),
         })
     }

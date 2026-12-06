@@ -1,16 +1,13 @@
 //! A hosted plugin's latency is the session's, and a restart onto another
-//! callback size re-declares it (design 015 §4.3), over the reference CLAP
+//! callback size re-declares it, over the reference CLAP
 //! plugin in a real `plugin-server`.
-//!
-//! `Graph::replace_plugin` installs no meter on a replacement's incoming
-//! client.
 //!
 //! **Build `plugin-server` first** (`cargo build -p tutti-plugin-server`):
 //! it is not a dev-dependency (a cycle through `tutti-plugin`), and without it
 //! every test here fails, naming that command. They must fail rather than
 //! skip.
 
-use crate::loading::{LoadPlugin, Perform, Spec};
+use crate::probe::{PROBE, declare_probe, open_probe, probe_on_main};
 use crate::support;
 use tutti_session::ToMemory;
 
@@ -20,13 +17,9 @@ use tutti_platform::Instant;
 use support::clap_probe;
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
-use tutti_graph::Fade;
-use tutti_plugin::PluginClient;
-use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, OutputPort, PHASES, Phase, PhaseCx,
-    Range, Replacement, Session, SessionEvent,
+    Bounce, BounceLatency, BounceTail, ExportClock, PHASES, PhaseCx, Range, Session, SessionEvent,
 };
 use tutti_session::{PluginChange, PluginEvent};
 use tutti_units::{SampleRate, Samples};
@@ -51,17 +44,14 @@ fn offline() -> Session {
 }
 
 fn add_probe_on_outputs(s: &mut Session) -> tutti_session::Key<tutti_session::AnyPlugin> {
-    let node = s
-        .load_plugin_blocking(
-            tutti_fixtures::main_thread(),
-            Spec::new(PluginRef::file(clap_probe())),
-        )
-        .expect("the reference CLAP plugin loads");
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap();
+    let (node, _) = declare_probe(s, probe_on_main());
     let _ = s.update();
     node
+}
+
+/// The latency the session's node facts read for the node declared under [`PROBE`].
+fn node_latency<C: tutti_session::Clock<Float = f32>>(s: &Session<&'static str, C>) -> Samples {
+    s.node(&PROBE).expect("declared").latency()
 }
 
 /// **The graph plans PDC against a plugin's declared latency, and a change
@@ -74,33 +64,31 @@ fn add_probe_on_outputs(s: &mut Session) -> tutti_session::Key<tutti_session::An
 #[test]
 fn a_plugins_latency_is_the_sessions_and_follows_the_plugin() {
     let mut s = offline();
-    let node = add_probe_on_outputs(&mut s);
+    add_probe_on_outputs(&mut s);
 
     assert_eq!(
-        s.graph_ref().node_event_inputs(node).unwrap(),
+        s.node(&PROBE).unwrap().event_inputs(),
         1,
         "a plugin takes MIDI (and automation) on its node's event input"
     );
     assert_eq!(
-        s.graph_ref().node_latency(node).unwrap(),
+        node_latency(&s),
         Samples::new(tutti_clap_test_plugin::REPORTED_LATENCY_SAMPLES as usize + BLOCK),
         "the graph plans PDC against the node's whole latency"
     );
 
-    // Idle updates leave the graph clean: observed between the plugins phase
-    // and the commit (which clears the edit flag).
+    // Idle updates leave the graph clean: the update commits iff the graph was
+    // edited, so no update commits.
     let now = Instant::now();
     for _ in 0..5 {
         let mut out = Vec::new();
         for &phase in PHASES {
             s.run_phase(phase, PhaseCx::at(now), &mut out);
-            if phase == Phase::Plugins {
-                assert!(
-                    !s.graph_ref().has_uncommitted_edits(),
-                    "an unchanged plugin latency marked the graph edited"
-                );
-            }
         }
+        assert!(
+            !out.iter().any(|e| matches!(e, SessionEvent::Committed)),
+            "an unchanged plugin latency marked the graph edited"
+        );
         assert!(
             !out.iter().any(|e| matches!(
                 e,
@@ -121,9 +109,9 @@ fn a_plugins_latency_is_the_sessions_and_follows_the_plugin() {
 #[test]
 fn a_plugins_tail_ceiling_is_the_plugins_claim() {
     let mut s = offline();
-    let node = add_probe_on_outputs(&mut s);
+    add_probe_on_outputs(&mut s);
     assert_eq!(
-        s.graph_ref().node_tail(node).unwrap(),
+        s.node(&PROBE).unwrap().tail(),
         tutti_units::Tail::Finite(Samples::new(
             tutti_clap_test_plugin::REPORTED_TAIL_SAMPLES as usize
         )),
@@ -132,13 +120,11 @@ fn a_plugins_tail_ceiling_is_the_plugins_claim() {
     let mut out = Vec::new();
     for &phase in PHASES {
         s.run_phase(phase, PhaseCx::at(now), &mut out);
-        if phase == Phase::Plugins {
-            assert!(
-                !s.graph_ref().has_uncommitted_edits(),
-                "an unchanged plugin tail marked the graph edited"
-            );
-        }
     }
+    assert!(
+        !out.iter().any(|e| matches!(e, SessionEvent::Committed)),
+        "an unchanged plugin tail marked the graph edited"
+    );
 }
 
 /// A short offline bounce into memory: the render mode a plugin is told
@@ -196,7 +182,7 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
 
     let events = s.update();
     assert_eq!(
-        s.graph_ref().node_latency(node).unwrap(),
+        node_latency(&s),
         Samples::new(own + 300 + BLOCK),
         "a changed plugin latency reaches the graph"
     );
@@ -207,8 +193,8 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            SessionEvent::Plugin(PluginEvent { node: n, change: PluginChange::LatencyChanged { latency }, .. })
-                if *n == node.erase() && *latency == Samples::new(own + 300 + BLOCK)
+            SessionEvent::Plugin(PluginEvent { key: n, change: PluginChange::LatencyChanged { latency }, .. })
+                if *n == PROBE && *latency == Samples::new(own + 300 + BLOCK)
         )),
         "{events:?}"
     );
@@ -216,7 +202,7 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
 
 /// **A plugin swapped in is the one the latency phase reads.** The outgoing
 /// plugin announces a longer latency than the incoming one's, so the figure says
-/// which plugin the session's record follows: after `replace_plugin` the graph
+/// which plugin the session's record follows: after `swap_plugin` the graph
 /// plans against the incoming plugin's figure plus the chunk, and a later change
 /// of the incoming plugin's latency is the one the phase hands the graph (its
 /// record moved to the incoming plugin). The node keeps its key.
@@ -254,62 +240,40 @@ fn a_swapped_in_plugins_latency_is_the_incoming_ones() {
             .expect("the plugin announced its latency");
     }
     let mut s = offline();
-    let outgoing = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(clap_probe())),
-        RATE,
-    )
-    .expect("load the reference plugin");
-    // The plugin's controls are captured before the graph takes it.
-    let outgoing_handle = outgoing.handle();
-    let node = s.graph().add_plugin(Box::new(outgoing));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap();
+    let (node, _) = declare_probe(&mut s, probe_on_main());
     let _ = s.update();
-    told(&outgoing_handle, tutti_plugin_types::RenderMode::Offline);
-    let _ = s.update();
-    let outgoing_latency = s.graph_ref().node_latency(node).unwrap();
-    assert_eq!(outgoing_latency, Samples::new(OWN + OFFLINE_EXTRA + BLOCK));
-
-    let incoming = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(clap_probe())),
-        RATE,
-    )
-    .expect("load a second instance of the reference plugin");
-    let incoming_handle = incoming.handle();
-    let landed = s
-        .graph()
-        .replace_plugin(
-            node,
-            // The incoming plugin's latency differs: a cut, not a fade.
-            Replacement::new(Box::new(incoming)).fade(Fade::new(Samples::ZERO)),
-        )
-        .expect("the replace is accepted");
-    assert_eq!(landed.erase(), node.erase());
-    assert_eq!(
-        s.graph_ref().testing().waiting_replacements(),
-        0,
-        "nothing waits"
+    // The plugin's controls are read off the node's view.
+    told(
+        s.plugin_view(node).expect("hosted").handle(),
+        tutti_plugin_types::RenderMode::Offline,
     );
     let _ = s.update();
+    let outgoing_latency = node_latency(&s);
+    assert_eq!(outgoing_latency, Samples::new(OWN + OFFLINE_EXTRA + BLOCK));
+
+    let incoming = open_probe(&s);
+    s.swap_plugin(node, incoming, tutti_fixtures::main_thread())
+        .expect("the swap is accepted");
+    let _ = s.update();
     let _ = s.update();
 
-    assert!(s.graph_ref().contains(node), "the node keeps its key");
     assert_eq!(
-        s.graph_ref().node_latency(node).unwrap(),
+        s.plugin_key(&PROBE).expect("the node keeps its key"),
+        node,
+        "the node keeps its key"
+    );
+    assert_eq!(
+        node_latency(&s),
         Samples::new(OWN + BLOCK),
         "the graph plans against the incoming plugin's declared latency, not the outgoing one's"
     );
-    told(&incoming_handle, tutti_plugin_types::RenderMode::Offline);
+    told(
+        s.plugin_view(node).expect("hosted").handle(),
+        tutti_plugin_types::RenderMode::Offline,
+    );
     let _ = s.update();
     assert_eq!(
-        s.graph_ref().node_latency(node).unwrap(),
+        node_latency(&s),
         Samples::new(OWN + OFFLINE_EXTRA + BLOCK),
         "the latency phase must read the incoming plugin"
     );
@@ -339,35 +303,24 @@ fn a_restart_to_another_callback_size_re_declares_a_plugins_latency() {
         .build_device_on(spec(512), driver)
         .expect("builds with no device");
 
-    let client = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(clap_probe())),
-        RATE,
-    )
-    .expect("the reference plugin loads");
-    let node = s.graph().add_plugin(Box::new(client)).erase();
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap();
+    let _ = declare_probe(&mut s, probe_on_main());
     let _ = s.update();
     let _ = stream
         .render_block(Samples::new(512))
         .expect("the stream is open");
     let _ = s.update();
     assert_eq!(
-        s.graph_ref().node_latency(node).unwrap(),
+        node_latency(&s),
         Samples::new(137 + 512),
         "one 512-frame callback"
     );
-    assert_eq!(s.latency(), s.graph_ref().node_latency(node).unwrap());
+    assert_eq!(s.latency(), node_latency(&s));
 
     let (driver, _new) = ManualStreamDriver::new();
     s.restart_on(spec(256), driver, None, None)
         .expect("restarts");
     assert_eq!(
-        s.graph_ref().node_latency(node).unwrap(),
+        node_latency(&s),
         Samples::new(137 + 256),
         "one 256-frame callback"
     );
@@ -392,24 +345,14 @@ fn a_clock_switch_re_declares_a_plugins_latency_and_keeps_its_handle() {
         .system_clock()
         .build()
         .expect("builds");
-    let client = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(clap_probe())),
-        RATE,
-    )
-    .expect("the reference plugin loads");
-    let node = s.graph().add_plugin(Box::new(client));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap();
+    let (node, _) = declare_probe(&mut s, probe_on_main());
+    let _ = s.update();
     tutti_fixtures::wait_until(
         "the node's latency to be the plugin's and one timer block",
         tutti_fixtures::HANG_GUARD,
         || {
             let _ = s.update();
-            s.graph_ref().node_latency(node).unwrap() == Samples::new(137 + 480)
+            node_latency(&s) == Samples::new(137 + 480)
         },
     );
 
@@ -430,33 +373,20 @@ fn a_clock_switch_re_declares_a_plugins_latency_and_keeps_its_handle() {
         .expect("the stream is open");
     let _ = live.update();
     assert_eq!(
-        live.graph_ref().node_latency(node).unwrap(),
+        node_latency(&live),
         Samples::new(137 + 256),
         "one 256-frame callback"
     );
     assert_eq!(live.latency(), Samples::new(137 + 256));
-    assert!(
-        live.save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
-            .is_ok(),
-        "the handle still answers"
-    );
+    assert!(answers(&live, node), "the handle still answers");
 
     let mut system = live
         .into_system_clock()
         .unwrap_or_else(|e| panic!("switches: {}", e.error()));
     let _ = system.update();
-    assert!(
-        system
-            .save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
-            .is_ok(),
-        "and on the timer"
-    );
+    assert!(answers(&system, node), "and on the timer");
     assert_eq!(
-        system.graph_ref().node_latency(node).unwrap(),
+        node_latency(&system),
         Samples::new(137 + 480),
         "one timer block again"
     );
@@ -473,8 +403,18 @@ fn diagnostics_of(
 /// `latency.changed` of a render mode after that call's reply, and the bridge
 /// thread reads it off the socket only while it waits for the next reply.
 fn round_trip(s: &Session, node: tutti_session::Key<tutti_session::AnyPlugin>) {
-    let _ = s
-        .save_state(&node, tutti_plugin_types::StateUse::Project)
+    let _ = answers(s, node);
+}
+
+/// Whether the plugin at `node` answers a control request: its preset list,
+/// asked of its server.
+fn answers<C: tutti_session::Clock<Float = f32>>(
+    s: &tutti_session::Session<&'static str, C>,
+    node: tutti_session::Key<tutti_session::AnyPlugin>,
+) -> bool {
+    s.plugin_view(node)
         .expect("hosted")
-        .perform(tutti_fixtures::main_thread());
+        .handle()
+        .presets(tutti_fixtures::main_thread())
+        .is_ok()
 }

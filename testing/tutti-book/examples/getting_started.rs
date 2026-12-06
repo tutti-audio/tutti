@@ -10,9 +10,10 @@ use tutti::codec::Encoding;
 // ANCHOR: imports
 use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
-use tutti::nodes::{OscillatorConfig, OscillatorNode, OscillatorWave};
+use tutti::nodes::{OscillatorConfig, OscillatorWave};
 use tutti::{
-    Amplitude, Bounce, ChannelLayout, Format, Hz, MainOutput, SampleRate, Seconds, Session,
+    Amplitude, Bounce, ChannelLayout, Format, Hz, MainOutput, Mention, NodeDecl, SampleRate,
+    Seconds, Session, WireStart as _,
 };
 // ANCHOR_END: imports
 
@@ -22,20 +23,20 @@ fn tone() -> Result<Session, tutti::Error> {
     // No sound card: the session renders when we ask it to.
     let mut session = Session::builder().sample_rate(SampleRate::SR_48K).build()?;
 
-    // An A at 440 Hz, a quarter of full scale.
-    let sine = session.graph().add(OscillatorNode::from(
-        OscillatorConfig::new(OscillatorWave::Sine)
-            .frequency(Hz::new(440.0))
-            .level(Amplitude::new(0.25)),
-    ));
-
-    // One mono output, heard in the left and the right channel.
     session
-        .graph()
-        .connect(sine.output(0), MainOutput::channel(0))?;
-    session
-        .graph()
-        .connect(sine.output(0), MainOutput::channel(1))?;
+        .patch((
+            // An A at 440 Hz, a quarter of full scale.
+            NodeDecl::new(
+                "sine",
+                OscillatorConfig::new(OscillatorWave::Sine)
+                    .frequency(Hz::new(440.0))
+                    .level(Amplitude::new(0.25)),
+            ),
+            // One mono output, heard in the left and the right channel.
+            Mention::new("sine").output(0).connect(MainOutput::input(0)),
+            Mention::new("sine").output(0).connect(MainOutput::input(1)),
+        ))
+        .expect("the patch declares every key it names");
     Ok(session)
 }
 // ANCHOR_END: session
@@ -91,10 +92,9 @@ mod tests {
             .apply(block_on(rendering.into_future()))
             .unwrap()
             .into_main_output();
-        let frames = rendered.interleaved();
-        let settled = &frames[frames.len() / 2..];
+        let half = rendered.len().get() / 2;
         for channel in 0..2 {
-            let x: Vec<f32> = settled.iter().skip(channel).step_by(2).copied().collect();
+            let x = &rendered.channel(channel).samples()[half..];
             let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
             let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
             assert!((peak - 0.25).abs() < 1e-3, "channel {channel} peak {peak}");

@@ -56,7 +56,7 @@ use tutti_engine::BlockDates;
 ///     .render_workers(Workers::SERIAL)
 ///     .build()
 ///     .unwrap();
-/// assert_eq!(session.graph_ref().outputs(), 6);
+/// assert_eq!(session.main_output_topology().width(), ChannelLayout::from_count(6));
 /// ```
 pub struct SessionBuilder<C: Clock = Offline> {
     opts: Options,
@@ -130,7 +130,7 @@ pub(crate) struct Options {
     #[cfg(feature = "midi")]
     pub(crate) mpe_mode: tutti_midi_protocol::MpeMode,
     #[cfg(feature = "midi")]
-    midi_ports: tutti_midi_runtime::MidiInputPorts,
+    pub(crate) midi_ports: tutti_midi_runtime::MidiInputPorts,
     unresolved_warning: std::time::Duration,
     pub(crate) plugins: crate::session::parts::PluginOptions,
 }
@@ -241,17 +241,23 @@ pub(crate) struct Parts<F: Float> {
     pub(crate) bells: tutti_rt::Bells,
     /// The thread that drives `executor`; the session's background work takes it over in `session()`.
     background: crate::background::Running,
-    graph: Graph<F>,
+    pub(crate) graph: Graph<F>,
     transport: Transport,
-    click: Option<NodeKey>,
+    click: NodeKey,
     click_settings: Arc<ClickSettings>,
-    #[cfg(feature = "midi")]
-    pub(crate) midi: Option<crate::MidiNodes>,
-    #[cfg(feature = "midi-hardware")]
     /// The OS MIDI layer, shared with the MIDI-CI task that drives it.
+    #[cfg(feature = "midi-hardware")]
     pub(crate) midi_io: Option<(Arc<crate::midi_link::MidiLink>, tutti_platform::Task<()>)>,
     #[cfg(feature = "midi-hardware")]
     pub(crate) device_events: Option<tutti_midi_hardware::DeviceEvents>,
+}
+
+impl<F: Float> Parts<F> {
+    /// Hands `cells` to the session's collector (the graph's), where the part
+    /// that makes them takes them.
+    pub(crate) fn adopt(&mut self, cells: &impl tutti_rt::Adopt) {
+        self.graph.adopt(cells);
+    }
 }
 
 impl<F: SessionFloat> SessionBuilder<Offline<F>> {
@@ -398,80 +404,17 @@ impl<F: SessionFloat> SessionBuilder<Offline<F>> {
         // The width of every block the host pulls.
         let mut engine = parts.graph.engine(&parts.transport, device, self.dates)?;
         Self::clock_midi(&parts, &engine);
-        let mut taps = fresh_heard_taps(&mut engine);
+        let taps = fresh_heard_taps(&mut engine);
         let readings = (engine.load(), engine.blocks());
         let clock = engine.block_clock();
-        let mut session = self.session(parts, crate::clock::OfflineEngine { engine }, true)?;
-        session.output.readings = Some(readings);
+        let mut session = self.session(
+            parts,
+            crate::clock::OfflineEngine { engine },
+            (taps, layout),
+            readings,
+        )?;
         session.transport.handle.set_clock(clock);
-        taps.notify_with(session.background.bells().handle());
-        session.output.taps = Some((taps, layout));
         Ok(session)
-    }
-
-    /// A session with no engine: the executor stays on this side, every
-    /// commit is applied at once, and `Session::render_frame` renders it
-    /// (or `Graph::take_audio_side` hands it to a test). No metronome and
-    /// no MIDI nodes are inserted, and no disk streamer is started: the
-    /// graph's main output is the declared
-    /// [`main_output_topology`](Self::main_output_topology), else the engine's
-    /// order for `outputs_floor` (at most [`MAX_CHANNELS`] wide), empty,
-    /// at `rate`, in blocks of [`LIVE_MAX_BLOCK`]. Behind `testing`: what a
-    /// host wants is [`build`](Self::build).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Output`](crate::Error::Output) when the declared main output topology is empty.
-    ///
-    /// # Panics
-    ///
-    /// Never: the default main output is clamped to `MAX_CHANNELS`, which has a topology.
-    #[cfg(feature = "testing")]
-    pub fn build_detached(
-        mut self,
-        rate: SampleRate,
-    ) -> Result<Session<&'static str, crate::Detached<F>>> {
-        let main_output = match self.opts.main_output {
-            Some(declared) => {
-                Graph::<F>::check_main_output(&declared, None)?;
-                declared
-            }
-            None => ChannelTopology::default_for(ChannelLayout::clamped(
-                usize::from(self.opts.outputs_floor.count()).min(MAX_CHANNELS),
-            ))
-            .expect("a width within MAX_CHANNELS has a topology"),
-        };
-        let transport = Transport::new(rate);
-        let mut graph = Graph::new(
-            main_output,
-            rate,
-            LIVE_MAX_BLOCK,
-            None,
-            #[cfg(feature = "plugin")]
-            transport.settings().tempo_reader(),
-        );
-        graph.set_render_workers(self.opts.render_workers);
-        let (executor, background) = Self::session_executor()?;
-        let bells = tutti_rt::Bells::new(&executor).map_err(crate::Error::Bells)?;
-        self.session(
-            Parts {
-                executor,
-                bells,
-                background,
-                graph,
-                transport,
-                click: None,
-                click_settings: Arc::new(ClickSettings::new()),
-                #[cfg(feature = "midi")]
-                midi: None,
-                #[cfg(feature = "midi-hardware")]
-                midi_io: None,
-                #[cfg(feature = "midi-hardware")]
-                device_events: None,
-            },
-            crate::clock::DetachedGraph,
-            false,
-        )
     }
 }
 
@@ -511,7 +454,7 @@ impl<F: SessionFloat> SessionBuilder<SystemClock<F>> {
             .engine(&parts.transport, device, BlockDates::Os)?;
         Self::clock_midi(&parts, &engine);
         let readings = (engine.load(), engine.blocks());
-        let mut taps = fresh_heard_taps(&mut engine);
+        let taps = fresh_heard_taps(&mut engine);
         let clock = engine.block_clock();
         let spec = tutti_engine::OutputSpec::new(rate, layout, F::FORMAT)
             .with_quantum(tutti_engine::OutputQuantum::try_from(max_block)?);
@@ -528,11 +471,9 @@ impl<F: SessionFloat> SessionBuilder<SystemClock<F>> {
                 #[cfg(feature = "device")]
                 audio_host: self.opts.host,
             },
-            true,
+            (taps, layout),
+            readings,
         )?;
-        session.output.readings = Some(readings);
-        taps.notify_with(session.background.bells().handle());
-        session.output.taps = Some((taps, layout));
         // The outputs are timed by the session's one clock reader and the
         // stream's latency, which the timer reports as zero.
         #[cfg(feature = "midi")]
@@ -645,15 +586,14 @@ impl<F: SessionFloat> SessionBuilder<crate::DeviceClock<F>> {
             .graph
             .engine(&parts.transport, device, BlockDates::Os)?;
         Self::clock_midi(&parts, &engine);
+        let readings = (engine.load(), engine.blocks());
+        let taps = fresh_heard_taps(&mut engine);
         let mut session: crate::LiveSession<&'static str, F> = self.session(
             parts,
             crate::device::DeviceHandle::vacant(self.opts.host),
-            true,
+            (taps, spec.channels),
+            readings,
         )?;
-        session.output.readings = Some((engine.load(), engine.blocks()));
-        let mut taps = fresh_heard_taps(&mut engine);
-        taps.notify_with(session.background.bells().handle());
-        session.output.taps = Some((taps, spec.channels));
         let clock = engine.block_clock();
         // The outputs are timed by the session's one clock reader and the
         // stream's latency, read on every drain.
@@ -689,7 +629,7 @@ impl<F: SessionFloat> SessionBuilder<crate::DeviceClock<F>> {
 
 impl<C: Clock> SessionBuilder<C> {
     /// The platform audio host the output device and every input the session
-    /// opens (`Session::add_input`, feature `capture`) go through.
+    /// opens (`Session::open_input`, feature `capture`) go through.
     /// Default [`AudioHost::Default`](tutti_cpal::AudioHost::Default); asking for
     /// one this build cannot reach (JACK without the `jack` feature, or with
     /// no server running) is refused when the device opens, as
@@ -766,12 +706,12 @@ impl<C: Clock> SessionBuilder<C> {
         self
     }
 
-    /// Opens the session's inputs ([`Session::add_input`]) through `opener`
+    /// Opens the session's inputs ([`Session::open_input`]) through `opener`
     /// instead of the sound card: a test's own capture, with no device.
     ///
     /// The opener serves both widths, so it carries over
     /// [`float`](SessionBuilder::float); the session opens its inputs at its own
-    /// width, and an opener that refuses that width fails [`Session::add_input`].
+    /// width, and an opener that refuses that width fails [`Session::open_input`].
     #[cfg(all(feature = "capture", feature = "testing"))]
     #[must_use]
     pub fn input_opener(
@@ -821,8 +761,8 @@ impl<C: Clock> SessionBuilder<C> {
     }
 
     /// The session's MPE mode to begin with: what the engine's MIDI input
-    /// reads in, and what a synth added through
-    /// [`Session::add_instrument`](crate::Session::add_instrument) is built
+    /// reads in, and what a synth declared as an
+    /// [`InstrumentDecl`](crate::InstrumentDecl) is built
     /// to follow (writing `session.mpe()` changes it later).
     /// Default `Disabled`.
     #[cfg(feature = "midi")]
@@ -873,11 +813,9 @@ impl<C: Clock> SessionBuilder<C> {
     /// [`no_plugin_recovery`](Self::no_plugin_recovery) for a host that decides itself.
     ///
     /// It covers out-of-process plugins loaded through the session's load
-    /// path ([`Session::apply`](crate::Session::apply)). It does not
-    /// cover an in-process VST2 plugin (its crash takes the process, and a
-    /// hang in it is not observed), nor one a host inserted itself with
-    /// `Graph::add_plugin` (the session does not know its path): those are
-    /// removed or left as before.
+    /// path ([`PluginDecl`](crate::PluginDecl)). It does not
+    /// cover an in-process VST2 plugin: its crash takes the process, and a
+    /// hang in it is not observed.
     #[cfg(feature = "plugin")]
     #[must_use]
     pub fn plugin_recovery(mut self, policy: crate::RecoveryPolicy) -> Self {
@@ -886,8 +824,7 @@ impl<C: Clock> SessionBuilder<C> {
     }
 
     /// A hosted plugin's death or hang is not recovered: a loaded plugin's node
-    /// stays silent at its key and its handle reads lost, and a node of a plugin
-    /// the host inserted itself is removed
+    /// stays silent at its key and its handle reads lost
     /// ([`PluginChange::Died`](crate::PluginChange::Died)); the host decides, a
     /// prompt to the user for instance. Replaces
     /// [`plugin_recovery`](Self::plugin_recovery).
@@ -981,36 +918,14 @@ impl<C: Clock> SessionBuilder<C> {
             &click_settings,
         ))));
 
-        // The engine's MIDI as graph nodes: the sync node (sends nothing until a
-        // host sets its messages). An input port's input node and an output's
-        // node are made when their ports open, and the sync node feeds
-        // each output.
-        #[cfg(feature = "midi")]
-        let midi = {
-            let sync = graph.add(tutti_midi_runtime::SyncOut::from(
-                tutti_midi_runtime::SyncOutConfig::new(tutti_ump::MidiGroup::FIRST),
-            ));
-            let sync_controls = graph
-                .controls(&sync)
-                .cloned()
-                .expect("the sync node was added a moment ago");
-            Some(crate::MidiNodes {
-                input_ports: self.opts.midi_ports,
-                sync: sync.erase(),
-                sync_controls,
-            })
-        };
-
         Ok(Parts {
             executor,
             bells,
             background,
             graph,
             transport,
-            click: Some(click.erase()),
+            click: click.erase(),
             click_settings,
-            #[cfg(feature = "midi")]
-            midi,
             #[cfg(feature = "midi-hardware")]
             midi_io,
             #[cfg(feature = "midi-hardware")]
@@ -1025,27 +940,34 @@ impl<C: Clock> SessionBuilder<C> {
         Ok((executor, background))
     }
 
-    /// The session over `parts`, `engine` its offline engine if any, with
-    /// (`sampler`) a disk streamer when `streamer`.
+    /// The session over `parts` and the `running` engine's heard tap (at the
+    /// device width it was built for) and readings, with (`sampler`) a disk
+    /// streamer.
     fn session<N: Clock<Float = C::Float>>(
         &mut self,
         mut parts: Parts<N::Float>,
         running: N::Running,
-        streamer: bool,
+        (mut taps, device_width): (tutti_engine::HeardTaps<N::Float>, ChannelLayout),
+        readings: (
+            tutti_rt::Gauge<tutti_engine::Load>,
+            tutti_rt::Counter<tutti_engine::BlockCounts>,
+        ),
     ) -> Result<Session<&'static str, N>> {
         let executor = parts.executor.clone();
-        let midi = crate::session::parts::MidiPart::new(&mut parts, &self.opts);
+        let settings = parts.transport.settings().clone();
+        parts.adopt(&settings);
+        let table = parts.graph.value_table();
+        let midi = crate::session::parts::MidiPart::new(&mut parts, &self.opts, &table);
         let bells = parts.bells;
         parts.graph.notify_with(bells.handle());
+        taps.notify_with(bells.handle());
         let sampler = crate::session::parts::SamplerPart::new(
-            streamer,
             parts.graph.prepared().sample_rate(),
             &executor,
             &bells,
         )?;
         let (plugins, _early_work) =
             crate::session::parts::PluginPart::new(&self.opts.plugins, &executor);
-        let table = parts.graph.value_table();
         let click_settings = Arc::clone(&parts.click_settings);
         let session = Session {
             id: crate::apply::SessionId::new(),
@@ -1060,6 +982,8 @@ impl<C: Clock> SessionBuilder<C> {
             output: crate::session::parts::OutputPart::new(
                 *parts.graph.main_output_topology(),
                 crate::policy::output_cell(table.output_facts()),
+                (taps, device_width),
+                readings,
             ),
             reports: Default::default(),
             midi,
@@ -1112,7 +1036,7 @@ impl<C: Clock> SessionBuilder<C> {
     /// no place for, before anything is built: the engine would render it
     /// silent, and a stated device topology of another width. Returns the
     /// device as the engine takes it. The same check
-    /// `Graph::declare_main_output` makes, made here so a refused main output
+    /// the graph's main-output declaration makes, made here so a refused main output
     /// builds nothing (no engine, no device thread).
     ///
     /// The main output is at least as wide as the device up to [`MAX_CHANNELS`],
@@ -1170,15 +1094,12 @@ mod tests {
     #[test]
     fn the_bare_builder_is_48k_stereo_at_the_live_block() {
         let session = Session::builder().build().expect("builds");
-        let prepared = session.graph_ref().prepared();
+        let prepared = session.graph.prepared();
         assert_eq!(prepared.sample_rate(), SampleRate::SR_48K);
         assert_eq!(prepared.max_block(), LIVE_MAX_BLOCK);
-        assert_eq!(session.graph_ref().outputs(), 2);
+        assert_eq!(session.graph.outputs(), 2);
         assert_eq!(session.sample_rate(), SampleRate::SR_48K);
-        assert_eq!(
-            session.output.taps.as_ref().map(|(_, layout)| *layout),
-            Some(ChannelLayout::STEREO)
-        );
+        assert_eq!(session.output.taps.1, ChannelLayout::STEREO);
     }
 
     /// **The setters are honoured, not the defaults.** A rate, a width and a
@@ -1193,10 +1114,10 @@ mod tests {
             .max_block(block)
             .build()
             .expect("builds");
-        let prepared = session.graph_ref().prepared();
+        let prepared = session.graph.prepared();
         assert_eq!(prepared.sample_rate(), SampleRate::SR_44K1);
         assert_eq!(prepared.max_block(), block);
-        assert_eq!(session.graph_ref().outputs(), 4);
-        assert_eq!(session.output.taps.as_ref().map(|(_, l)| *l), Some(quad));
+        assert_eq!(session.graph.outputs(), 4);
+        assert_eq!(session.output.taps.1, quad);
     }
 }

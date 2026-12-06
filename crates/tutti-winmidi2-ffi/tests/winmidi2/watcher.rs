@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::mpsc::channel;
 
-use crate::deadline::Deadline;
+use crate::deadline::Wait;
 use tutti_winmidi2_ffi::{Change, Watcher, endpoints, ensure_service_available};
 
 /// **A started watcher reports every endpoint the service lists as added**, so the listing
@@ -24,9 +24,9 @@ fn a_started_watcher_reports_each_listed_endpoint_as_added() {
         let _ = tx.send(change);
     })
     .expect("the watcher starts");
-    let deadline = Deadline::start();
+    let wait = Wait::start();
     while !waiting.is_empty() {
-        let change = deadline
+        let change = wait
             .recv(&changes)
             .unwrap_or_else(|e| panic!("{waiting:?} never added: {e}"))
             .expect("a change that can be read");

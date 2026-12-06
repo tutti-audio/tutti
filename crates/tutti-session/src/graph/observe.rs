@@ -7,8 +7,8 @@
 //! the next commit compiles them.
 
 use tutti_graph::{
-    CloseError, EventTapId, EventTapOptions, EventTapPort, EventTapReader, MeterId, MeterReader,
-    MeterSpec, MissingSource, TapAlign, TapId, TapOptions, TapReader,
+    CloseError, EventTapId, EventTapOptions, EventTapPort, EventTapReader, LaneSources, MeterId,
+    MeterReader, MeterSpec, MissingSource, PlanTap, TapAlign, TapId, TapOptions,
 };
 use tutti_units::Samples;
 
@@ -24,7 +24,7 @@ use crate::{Analyzer, AnalyzerError, AudioContext, AudioInput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum MainOutputReader {
-    /// A tap on the main output ([`Taps::open_main_output`]).
+    /// A tap on the main output ([`Session::open_main_output_tap`](crate::Session::open_main_output_tap)).
     Tap(TapId),
     /// The main output meter.
     Meter(MeterId),
@@ -42,7 +42,7 @@ pub enum MainOutputReader {
 #[non_exhaustive]
 pub enum Reopened<F: Float = f32> {
     /// A tap on the main output, as wide as the main output.
-    Tap(TapReader<F>),
+    Tap(PlanTap<F>),
     /// The main output meter, measuring the main output as wide as it is. It is on.
     Meter(MeterReader),
 }
@@ -62,21 +62,29 @@ pub(super) struct Held<F: Float> {
 }
 
 /// The taps of a [`Graph`]: copies of its audio and of one event port, read
-/// through a [`TapReader`] or an [`EventTapReader`]. Made by [`Graph::taps`].
+/// through a [`PlanTap`] or an [`EventTapReader`].
 ///
 /// The heard tap (what the output sounds like, after the engine's declick
 /// fader) is not here: it is a writer in the engine's output buffer, which
 /// the graph does not own, so it is
 /// [`Session::open_heard_tap`](crate::Session::open_heard_tap).
+///
+/// A node declared under an app key is tapped on its ends with
+/// [`Session::open_tap`](crate::Session::open_tap); the session's own parts
+/// tap through the graph.
 #[derive(Debug)]
-pub struct Taps<'g, F: Float = f32> {
+pub(crate) struct Taps<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
 }
 
 /// The level meters of a [`Graph`]: per-channel peak and energy readers on its
-/// outputs or on any node's ports. Made by [`Graph::meters`].
+/// outputs or on any node's ports.
+///
+/// A node declared under an app key is metered on its ends with
+/// [`Session::open_meter`](crate::Session::open_meter); the session's own
+/// parts meter through the graph.
 #[derive(Debug)]
-pub struct Meters<'g, F: Float = f32> {
+pub(crate) struct Meters<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
 }
 
@@ -84,12 +92,11 @@ impl<F: Float> Taps<'_, F> {
     /// Copies `sources`, one lane each, out of the graph into a ring the
     /// returned reader drains: a tap on any ports, at any width. The tap is
     /// compiled by the next commit and fed by every block that renders after
-    /// it (a device, [`Session::render`](crate::Session::render) and
-    /// `Session::render_frame` alike).
+    /// it (a device and [`Session::render`](crate::Session::render) alike).
     /// `options` give each lane's ring capacity in frames (what the reader does
-    /// not drain in time is counted, [`TapReader::take_lost`]) and the alignment.
+    /// not drain in time is counted, [`TapReader::take_lost`](tutti_graph::TapReader::take_lost)) and the alignment.
     /// The tap rings a bell after each block it writes and when it ends, so a
-    /// reader that awaits its frames ([`TapReader::notified`]) wakes on the audio
+    /// reader that awaits its frames ([`TapReader::notified`](tutti_graph::TapReader::notified)) wakes on the audio
     /// thread's ring.
     ///
     /// [`TapAlign::ToOutput`] delays each lane by the compensation an output
@@ -131,43 +138,27 @@ impl<F: Float> Taps<'_, F> {
     /// # Errors
     ///
     /// [`MissingSource`] for the first source that is not in the graph now.
-    pub fn open_ports(
+    pub(crate) fn open_ports(
         &mut self,
         sources: &[OutputPort],
         options: TapOptions,
-    ) -> Result<TapReader<F>, MissingSource> {
+    ) -> Result<PlanTap<F>, MissingSource> {
         let sources = self.graph.raw_sources(sources)?;
         let id = TapId::mint(&self.graph.ids);
         let reader = self.graph.editor.open_tap(id, sources, options)?;
-        self.graph.edited = true;
         Ok(reader)
     }
 
-    /// Opens a tap on `sources` ([`open_ports`](Self::open_ports)) and an [`Analyzer`] over
-    /// it: the meter `analysis` builds, bound to the graph's rate and the tap's
-    /// width, fed what the tap holds each time the app drains it
-    /// ([`Analyzer::pending`]). The analysis is bound the way
-    /// [`Session::analyze`](crate::Session::analyze) binds it to a wave
-    /// ([`AudioContext`], [`AudioInput`]).
-    ///
-    /// `options` are the tap's: its capacity and its alignment. An app that
-    /// awaits frames awaits [`Analyzer::notified`]. A rate change after the open
-    /// is not followed.
-    ///
-    /// # Errors
-    ///
-    /// [`AnalyzerError::Measure`] when the analysis cannot be bound to the
-    /// graph's rate and the tap's width, [`AnalyzerError::Bind`] when the
-    /// tap's width has no view of the kind the meter takes, and
-    /// [`AnalyzerError::MissingSource`] for a source that is not in the graph
-    /// now. Nothing is opened on an error.
+    /// An [`Analyzer`] over a tap on `sources` ([`open_ports`](Self::open_ports)):
+    /// the meter `analysis` builds, bound to the graph's rate and the tap's
+    /// width. Its open errors name keys of type `K`, the session door's.
     #[cfg(feature = "analyze")]
-    pub fn open_analyzer<A>(
+    pub(crate) fn analyzer_over<A, K>(
         &mut self,
         sources: &[OutputPort],
         analysis: A,
         options: TapOptions,
-    ) -> Result<Analyzer<A, F>, AnalyzerError>
+    ) -> Result<Analyzer<A, F>, AnalyzerError<K>>
     where
         A: tutti_measure::Measure<F>,
         A::Context: AudioContext,
@@ -175,7 +166,9 @@ impl<F: Float> Taps<'_, F> {
     {
         let rate = self.graph.editor.prepare().sample_rate();
         let width = u16::try_from(sources.len()).unwrap_or(u16::MAX);
-        Analyzer::open(rate, width, &analysis, || self.open_ports(sources, options))
+        Analyzer::open(rate, width, &analysis, || {
+            Ok(self.open_ports(sources, options)?.into_reader())
+        })
     }
 
     /// A tap on the graph's main outputs, aligned: lane `c` is output
@@ -183,8 +176,7 @@ impl<F: Float> Taps<'_, F> {
     /// sources feed is heard whole, each source delayed to the output time and
     /// added ([`TapSpec::Outputs`](tutti_graph::TapSpec::Outputs)). It follows
     /// the outputs when they are re-wired
-    /// ([`set_sources`](Graph::set_sources),
-    /// [`connect`](Graph::connect)); its width is the
+    /// (`connect`); its width is the
     /// output count when it was opened.
     ///
     /// **A declared main output reopens the tap when the widths differ.** A declaration
@@ -213,12 +205,14 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`MissingSource`] for the first output source that is not in the graph
     /// now.
-    pub fn open_main_output(&mut self, capacity: Samples) -> Result<TapReader<F>, MissingSource> {
+    pub(crate) fn open_main_output(
+        &mut self,
+        capacity: Samples,
+    ) -> Result<PlanTap<F>, MissingSource> {
         let id = TapId::mint(&self.graph.ids);
         let width = self.graph.outputs();
         let reader = self.graph.editor.open_heard_tap(id, width, capacity)?;
-        self.graph.output_taps.insert(id, (capacity, width));
-        self.graph.edited = true;
+        self.graph.output_taps.insert(id, capacity);
         Ok(reader)
     }
 
@@ -231,21 +225,19 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`CloseError::Tap`] when no tap `id` is open (closed already, or never
     /// opened); nothing changes.
-    pub fn close(&mut self, id: TapId) -> Result<(), CloseError> {
+    pub(crate) fn close(&mut self, id: TapId) -> Result<(), CloseError> {
         self.graph.editor.close_tap(id)?;
         self.graph.output_taps.remove(&id);
         self.graph.reopened.remove(&MainOutputReader::Tap(id));
-        self.graph.edited = true;
         Ok(())
     }
 
     /// Opens a tap on one event port of a node, an output
     /// ([`Key::event_output`](crate::Key::event_output)) or an input
     /// ([`Key::event_input`](crate::Key::event_input)), and returns its reader: the
-    /// MIDI events the port carries, each with the frame it was due on
-    /// ([`TapEvent`](tutti_graph::TapEvent)), on the clock of the rate the
-    /// graph is prepared at now ([`EventTapReader::rate`]). The tap is
-    /// compiled by the next commit and fed by every block that renders after
+    /// MIDI events the port carries, each with the moment it was due at
+    /// ([`TapEvent`](tutti_graph::TapEvent): a frame and the rate it is counted
+    /// at). The tap is compiled by the next commit and fed by every block that renders after
     /// it; a copy of events, the event sibling of [`open_ports`](Self::open_ports).
     ///
     /// `options` carry the ring's capacity, a count of events
@@ -274,25 +266,20 @@ impl<F: Float> Taps<'_, F> {
     /// [`close_event`](Self::close_event) or the session's next
     /// [`Reclaim`](crate::Phase::Reclaim) phase, which closes it.
     ///
-    /// **A re-prepare at another rate moves the graph's clock to a new scale,**
-    /// so a reader's frames stay on the rate it was opened at only until then;
-    /// the caller that re-rates the graph reopens its taps
-    /// ([`reopen_event`](Self::reopen_event)).
+    /// A re-prepare at another rate changes nothing for the reader: the
+    /// events after it carry the new rate.
     ///
     /// # Errors
     ///
     /// [`MissingSource`] for a port that is not in the graph now.
-    pub fn open_event(
+    pub(crate) fn open_event(
         &mut self,
         source: impl Into<EventTapPort>,
         options: EventTapOptions,
     ) -> Result<EventTapReader, MissingSource> {
         let id = EventTapId::mint(&self.graph.ids);
         let source = source.into();
-        let reader = self.graph.editor.open_event_tap(id, source, options)?;
-        self.graph.event_taps.insert(id, (source, options));
-        self.graph.edited = true;
-        Ok(reader)
+        self.graph.editor.open_event_tap(id, source, options)
     }
 
     /// Closes an event tap: its op leaves the plan at the next commit and the
@@ -304,39 +291,8 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`CloseError::EventTap`] when no event tap `id` is open; nothing
     /// changes.
-    pub fn close_event(&mut self, id: EventTapId) -> Result<(), CloseError> {
-        self.graph.editor.close_event_tap(id)?;
-        self.graph.event_taps.remove(&id);
-        self.graph.edited = true;
-        Ok(())
-    }
-
-    /// Opens the event tap `id` again, at the rate the graph is prepared at
-    /// now, and returns the new reader: it replaces the tap of the same
-    /// [`id`](EventTapReader::id), so the reader it supersedes is fed no more.
-    /// What the owner of a tap does after a re-prepare at another rate
-    /// ([`set_sample_rate`](Graph::set_sample_rate); a device session's restart
-    /// re-rates the graph too), so that one reader's frames are always on one
-    /// scale. Each owner reopens its own tap and no other (the session's
-    /// hardware MIDI out reopens its own), so another owner's reader is not
-    /// superseded and left dead. `None` for an id that is not open, and for a
-    /// tap whose node was removed since, which is dropped from the graph's
-    /// list.
-    ///
-    /// The graph cannot do this by itself: a reader belongs to the thread that
-    /// drains it, and the new one has to reach that thread.
-    pub fn reopen_event(&mut self, id: EventTapId) -> Option<EventTapReader> {
-        let &(port, options) = self.graph.event_taps.get(&id)?;
-        self.graph.edited = true;
-        match self.graph.editor.open_event_tap(id, port, options) {
-            Ok(reader) => Some(reader),
-            Err(_) => {
-                self.graph.event_taps.remove(&id);
-                // Open a moment ago, so there is a tap to close.
-                let _ = self.graph.editor.close_event_tap(id);
-                None
-            }
-        }
+    pub(crate) fn close_event(&mut self, id: EventTapId) -> Result<(), CloseError> {
+        self.graph.editor.close_event_tap(id)
     }
 }
 
@@ -344,9 +300,8 @@ impl<F: Float> Meters<'_, F> {
     /// Declares a level meter on `sources`, one channel each, any node
     /// ports, and returns its reader, **off** until
     /// [`enable`](MeterReader::enable). The meter is compiled by the next
-    /// commit and fed by every block that renders after it (a device,
-    /// [`Session::render`](crate::Session::render) and
-    /// `Session::render_frame` alike).
+    /// commit and fed by every block that renders after it (a device and
+    /// [`Session::render`](crate::Session::render) alike).
     ///
     /// A meter reads before the engine's fold to the device and its declick.
     /// It holds the peak since the last
@@ -371,19 +326,18 @@ impl<F: Float> Meters<'_, F> {
     /// # Errors
     ///
     /// [`MissingSource`] for the first source that is not in the graph now.
-    pub fn open(
+    pub(crate) fn open(
         &mut self,
         sources: &[OutputPort],
         align: TapAlign,
     ) -> Result<MeterReader, MissingSource> {
         let sources = self.graph.raw_sources(sources)?;
-        self.declare_meter(MeterSpec::Ports { sources, align })
+        self.declare_meter(MeterSpec::Ports(LaneSources { sources, align }))
     }
 
     fn declare_meter(&mut self, spec: MeterSpec) -> Result<MeterReader, MissingSource> {
         let id = MeterId::mint(&self.graph.ids);
         let reader = self.graph.editor.open_meter(id, spec)?;
-        self.graph.edited = true;
         Ok(reader)
     }
 
@@ -395,10 +349,9 @@ impl<F: Float> Meters<'_, F> {
     /// # Errors
     ///
     /// [`CloseError::Meter`] when no meter `id` is open; nothing changes.
-    pub fn close(&mut self, id: MeterId) -> Result<(), CloseError> {
+    pub(crate) fn close(&mut self, id: MeterId) -> Result<(), CloseError> {
         self.graph.editor.close_meter(id)?;
         self.graph.reopened.remove(&MainOutputReader::Meter(id));
-        self.graph.edited = true;
         Ok(())
     }
 }
@@ -429,13 +382,15 @@ impl<F: Float> Graph<F> {
         let stale: Vec<(TapId, Samples)> = self
             .output_taps
             .iter()
-            .filter(|&(_, &(_, w))| w != width)
-            .map(|(&id, &(capacity, _))| (id, capacity))
+            .filter(|&(id, _)| {
+                self.editor.spec().topology.taps.get(id)
+                    != Some(&tutti_graph::TapSpec::Outputs { width })
+            })
+            .map(|(&id, &capacity)| (id, capacity))
             .collect();
         for (id, capacity) in stale {
             match self.editor.reopen_heard_tap(id, width, capacity) {
                 Ok(reader) => {
-                    self.output_taps.insert(id, (capacity, width));
                     self.hold(MainOutputReader::Tap(id), Reopened::Tap(reader), &topology);
                 }
                 // Closed since: no reader is left to end.
@@ -505,7 +460,10 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`NotReopened`] when none is held under `id`.
-    pub fn take_reopened(&mut self, id: MainOutputReader) -> Result<Reopened<F>, NotReopened> {
+    pub(crate) fn take_reopened(
+        &mut self,
+        id: MainOutputReader,
+    ) -> Result<Reopened<F>, NotReopened> {
         self.reopened
             .remove(&id)
             .map(|held| held.reader)

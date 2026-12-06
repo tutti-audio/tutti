@@ -106,17 +106,19 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use atomic_float::AtomicF64;
-use tutti_rt::{AtomicCell, CappedVec, ParamCell, atomic_word};
+use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
 use tutti_units::{Mix, Samples, UnitAddr, UnitParam};
 
 use crate::NodeKey;
 use crate::exec::arena::Arena;
 use crate::exec::held::Held;
 use crate::exec::lane::{Progress, declick_gains, ramp_in};
+use crate::exec::param_state::ParamState;
 use crate::exec::rings::AudioRing;
+use crate::model::param_cells::ParamRanges;
 use crate::model::pass::Pass;
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{ParamPorts, ParamRange, ParamRangeCell, ParamRanges, ParamState};
+use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
 use crate::node::param_event::ParamEvent;
 use crate::node::shape::Shape;
 use tutti_buffers::Float;
@@ -137,7 +139,7 @@ use tutti_buffers::Float;
 ///
 /// Set with [`Editor::set_mode`](crate::Editor::set_mode); a node never given
 /// one is `Active`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, AtomicWord)]
 pub enum NodeMode {
     /// The node runs.
     #[default]
@@ -148,12 +150,6 @@ pub enum NodeMode {
     /// The node runs and its audio outputs are silence.
     Muted,
 }
-
-atomic_word!(NodeMode {
-    Active,
-    Bypassed,
-    Muted
-});
 
 impl NodeMode {
     /// The weights a steady mode holds, at mix `m` (only Active reads it).
@@ -208,16 +204,21 @@ impl NodeMix {
     pub const ADDR: UnitAddr = UnitAddr::new(UnitParam::Wet, u8::MAX);
 
     /// The range a mix's port gets without an entry: the whole blend.
-    pub const DEFAULT_RANGE: ParamRange = ParamRange::of(0.0, 1.0);
+    pub const DEFAULT_RANGE: RangeView = RangeView::Line { lo: 0.0, hi: 1.0 };
 
     /// `range` as the lane clamps to it: inside `0..=1` whatever was asked (a
     /// mix off the ends is not a blend), so a range a host sets wider than
     /// the blend is narrowed here, once, and the lane's step needs no second
     /// clamp.
     #[must_use]
-    pub fn lane_range(range: ParamRange) -> ParamRange {
-        let (lo, hi) = range.ordered();
-        ParamRange::of(lo.clamp(0.0, 1.0), hi.clamp(0.0, 1.0))
+    pub(crate) fn lane_range(range: RangeView) -> RangeView {
+        match range {
+            RangeView::Line { lo, hi } => RangeView::Line {
+                lo: lo.clamp(0.0, 1.0),
+                hi: hi.clamp(0.0, 1.0),
+            },
+            circular => circular,
+        }
     }
 
     /// Whether `mix` can be one: finite and in `0..=1` (what
@@ -270,9 +271,10 @@ pub(crate) struct ModeCell {
 }
 
 impl ModeCell {
-    /// A cell holding `mode` and `mix`. Control side: allocates.
-    pub(crate) fn new(mode: NodeMode, mix: Mix) -> Self {
-        let range = ParamRanges::new(ParamPorts::MIX);
+    /// A cell holding `mode` and `mix`, its range cell adopted by
+    /// `collector`. Control side: allocates.
+    pub(crate) fn new(mode: NodeMode, mix: Mix, collector: &mut Collector) -> Self {
+        let range = ParamRanges::new(ParamPorts::MIX, collector);
         range.store(NodeMix::ADDR, NodeMix::DEFAULT_RANGE);
         Self {
             mode: Arc::new(AtomicCell::new(mode)),
@@ -283,14 +285,8 @@ impl ModeCell {
 
     /// Publish the range a driven mix is clamped to (narrowed to `0..=1`).
     /// Control side.
-    pub(crate) fn store_range(&self, range: ParamRange) {
+    pub(crate) fn store_range(&self, range: RangeView) {
         self.range.store(NodeMix::ADDR, NodeMix::lane_range(range));
-    }
-
-    /// Frees the ranges the audio thread has let go of; how many are still
-    /// held. Control side.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.range.reclaim()
     }
 
     /// The mix as a width-erased cell: the very cell the executor reads and
@@ -1123,7 +1119,7 @@ mod tests {
 
     /// A unit of `shape` at `mix`, steady Active, after the block's snapshot.
     fn at(shape: &Shape, mix: f64) -> (ModeCell, ModeState<f32>) {
-        let cell = ModeCell::new(NodeMode::Active, Mix::new(mix));
+        let cell = ModeCell::new(NodeMode::Active, Mix::new(mix), &mut Collector::new());
         let mut state = ModeState::new(cell.clone(), shape, 64);
         state.snapshot();
         (cell, state)

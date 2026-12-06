@@ -3,8 +3,7 @@
 
 use std::time::Duration;
 
-use tutti_midi_ci::Deadline;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 /// A request sent `attempts` times, the last of them ending its wait at `wait`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,12 +23,12 @@ impl Retry {
 
     /// Whether the last send's wait is over at `now`.
     pub(crate) fn due(self, now: Instant) -> bool {
-        self.wait.expired(now)
+        self.wait.passed(now)
     }
 
     /// The instant the last send's wait ends.
-    pub(crate) fn deadline(self) -> Instant {
-        self.wait.deadline()
+    pub(crate) fn deadline(self) -> Option<Instant> {
+        self.wait.instant()
     }
 
     /// Whether `max` sends are made.

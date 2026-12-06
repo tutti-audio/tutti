@@ -6,7 +6,9 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use std::sync::Arc;
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -16,16 +18,14 @@ use tutti_midi_hardware::Presented;
 
 use tutti_midi_runtime::MidiInputPorts;
 use tutti_platform::Task;
-use tutti_rt::Reclaim;
 use tutti_units::{SampleRate, Samples};
 
-use super::MidiNodes;
+use crate::MidiPolicy;
 use crate::builder::Parts;
 use crate::graph::Graph;
 use crate::midi::MidiState;
 use crate::midi_link::MidiLink;
 use crate::value::{Cell, SlotCell, SlotId, ValueTable};
-use crate::{MidiPolicy, SessionEvent};
 
 /// The OS MIDI layer and the identity the session presents on it.
 #[derive(Debug)]
@@ -45,13 +45,16 @@ pub(crate) struct Hardware {
 impl Hardware {
     /// The layer the builder opened and started, the MIDI-CI task on its own
     /// thread that drives it, and the state that receives its device events.
-    pub(crate) fn new<F: Float>(parts: &mut Parts<F>) -> (Self, MidiState) {
+    pub(crate) fn new<F: Float>(parts: &mut Parts<F>, state: MidiState) -> (Self, MidiState) {
         let (task, io) = match parts.midi_io.take() {
             Some((link, task)) => (Some(task), Some(link)),
             None => (None, None),
         };
+        if let Some(link) = &io {
+            parts.adopt(&**link.lock().ports().inlets());
+        }
         let policy = crate::midi_hardware::policy_cell(io.is_some());
-        let state = MidiState::with_device_events(parts.device_events.take());
+        let state = state.with_device_events(parts.device_events.take());
         (
             Self {
                 _task: task,
@@ -84,23 +87,17 @@ impl Hardware {
         );
     }
 
-    /// The hardware inlets' clock and port set, scanned.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.locked().map_or(0, |io| io.ports().inlets().reclaim())
-    }
-
     /// Makes the OS MIDI layer present what the policy says, then steps the
     /// devices: a device that connected is heard from the plan that holds its
     /// inlet. Whether the graph was edited.
     pub(crate) fn poll<F: Float>(
         &mut self,
         state: &mut MidiState,
-        nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        self.apply_policy(nodes);
+        self.apply_policy(state.input_ports);
         state.midi_input_phase(self.link(), graph, now, out)
     }
 
@@ -111,11 +108,9 @@ impl Hardware {
     /// empty store), and the offer only when it differs by content from the one
     /// offered. A peer's switch of a Profile never comes back here: the policy is
     /// the app's alone.
-    fn apply_policy(&mut self, nodes: Option<&MidiNodes>) {
+    fn apply_policy(&mut self, input_ports: MidiInputPorts) {
         let policy = self.policy.current();
-        let groups = nodes
-            .map_or(MidiInputPorts::FIRST_GROUP, |nodes| nodes.input_ports)
-            .groups();
+        let groups = input_ports.groups();
         let wanted = policy
             .identity
             .map(|identity: MidiIdentity| Presented { identity, groups });

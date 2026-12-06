@@ -3,7 +3,8 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_graph::{
-    Cx, HasParam, IntoNode, Io, Node, NodeParts, ParamNode, ParamSet, Prepare, Shape, Status,
+    Cx, HasParam, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
+    ParamSet, Prepare, Shape, Status,
 };
 use tutti_units::{Db, Hz, Q};
 
@@ -17,7 +18,7 @@ use tutti_dsp::{SimdLanes, SvfType};
 /// [`UnitParam`](tutti_units::UnitParam) through the [`ParamSet`] it is
 /// inserted with. Stack several to build a parametric EQ, one band
 /// per [`SvfType`]. A band's bypass is not here: it is `NodeMode::Bypassed`
-/// (`Graph::set_mode`), the graph's for every node: a crossfade of
+/// (a session's `ModeTarget`), the graph's for every node: a crossfade of
 /// [`DECLICK`](tutti_graph::DECLICK), bit-exact once it is over.
 ///
 /// Made from an [`EqBandConfig`] (`EqBandNode::from`). `F` is the float of the graph it runs in.
@@ -75,6 +76,24 @@ impl<F: Float + SimdLanes> From<EqBandConfig> for EqBandNode<F> {
     }
 }
 
+/// The band's values and structure are its filter's: its controls are the filter's cells, and
+/// only the ports are left out.
+impl<F: Float + SimdLanes> NodeConfig<F> for EqBandConfig {
+    type Node = EqBandNode<F>;
+
+    fn build(&self, _: &HostValues) -> EqBandNode<F> {
+        EqBandNode::from(*self)
+    }
+
+    fn same_structure(&self, other: &Self) -> bool {
+        NodeConfig::<F>::same_structure(&self.svf, &other.svf)
+    }
+
+    fn initials(&self) -> Initials {
+        NodeConfig::<F>::initials(&self.svf)
+    }
+}
+
 impl<F: Float + SimdLanes> Node<F> for EqBandNode<F> {
     /// Mono in and out. Unlike the bare filter it declares no modulatable
     /// params: a band is set, not swept.
@@ -111,12 +130,20 @@ impl<F: Float + SimdLanes> ParamNode<F> for EqBandNode<F> {
     }
 }
 
-/// A band has the params of the filter inside it, in its units.
+/// A band has the params its config does, which are the filter's, in its units.
 impl<F: Float + SimdLanes, const P: u16> HasParam<P> for EqBandNode<F>
 where
-    SvfFilterNode<F>: HasParam<P>,
+    EqBandConfig: HasParam<P>,
 {
-    type Unit = <SvfFilterNode<F> as HasParam<P>>::Unit;
+    type Unit = <EqBandConfig as HasParam<P>>::Unit;
+}
+
+/// A band's config has the params of the filter's config inside it, in its units.
+impl<const P: u16> HasParam<P> for EqBandConfig
+where
+    SvfFilterConfig: HasParam<P>,
+{
+    type Unit = <SvfFilterConfig as HasParam<P>>::Unit;
 }
 
 /// Inserted as the inner filter is: its [`ParamSet`] as its controls, and a
@@ -223,5 +250,24 @@ mod tests {
             (settled - DC).abs() <= F64_TOLERANCE,
             "{settled} against {DC}"
         );
+    }
+
+    /// The unit a type states for the param kind `P`, which only compiles when it has the param.
+    fn unit_of<T: HasParam<P>, const P: u16>() -> std::any::TypeId
+    where
+        T::Unit: 'static,
+    {
+        std::any::TypeId::of::<T::Unit>()
+    }
+
+    /// A kernel's config, and a band's, state the cutoff of the node they build in its unit,
+    /// with no float to name.
+    #[test]
+    fn a_config_states_the_cutoff_its_node_declares_in_hz() {
+        const CUTOFF: u16 = tutti_units::UnitParam::Cutoff as u16;
+        let hz = std::any::TypeId::of::<Hz>();
+        assert_eq!(unit_of::<SvfFilterConfig, CUTOFF>(), hz);
+        assert_eq!(unit_of::<EqBandConfig, CUTOFF>(), hz);
+        assert_eq!(unit_of::<EqBandNode<f64>, CUTOFF>(), hz);
     }
 }

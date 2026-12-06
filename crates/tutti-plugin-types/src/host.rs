@@ -23,55 +23,310 @@
 //! one plugin instance at once.
 
 use std::num::{NonZeroU32, NonZeroUsize};
-use tutti_platform::Instant;
+use std::sync::Arc;
 
-use dpi::Size;
 use tutti_buffers::{Float, InputOutput};
+use tutti_rt::PushError;
 
 use crate::{
-    AutomationMode, BypassWrite, ChannelTable, ContentScale, EditorCapabilities, EditorOpened,
-    EditorWindow, KeyEvent, KeyUse, ParamWriteError, ParameterInfo, PluginDescriptor, PluginError,
-    PluginPreset, PluginResult, PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput,
-    ProcessWake, SampleRate, Samples, WindowHandle,
+    AutomationMode, BypassWrite, ChannelTable, EditorWindow, ParamWriteError, ParameterInfo,
+    PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
+    PresetError, PresetId, ProcessContext, ProcessOutput, ProcessWake, SampleRate, Samples,
 };
 use crate::{
-    Delivered, MidiAssignment, MidiMapApplied, ParamEdit, ParameterChanges, PluginLearnError,
-    bypass_parameter, bypass_value, is_bypassed,
+    HostEdits, ParamEdit, ParameterChanges, PluginLearnError, bypass_parameter, bypass_value,
+    is_bypassed,
 };
 use crate::{
-    MainThreadMarker, ModeTold, Prepare, RenderMode, RenderModeSupport, Request, RescanScope,
-    RestartRules, StateUse, TimerId, Told, TrackInfo, Wakeups, Widths,
+    MainThreadMarker, ModeAnswer, ModeTold, Prepare, RenderMode, RenderModeSupport, Request,
+    RescanScope, RestartRules, StateUse, TimerId, Told, TrackInfo, Widths,
 };
-use tutti_plugin_ipc_ffi::{FdId, Ready};
+use tutti_plugin_ipc_ffi::FdId;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
-/// Writes the plugin's bypass parameter, if it lists one: the default of
-/// [`Control::set_bypassed`] and what a wrapped plugin's write goes through, so
-/// an active plugin's reaches its Processor.
-fn write_bypass_parameter<C: Control + ?Sized>(
-    plugin: &mut C,
+/// What became of the writes a [`Processor::flush_parameters`] was given.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Flushed {
+    /// The plugin has them.
+    Applied,
+    /// The Processor keeps writes for the next block's `process` (a CLAP
+    /// parameter flagged `REQUIRES_PROCESS`, which the format takes there, in
+    /// event order, while the plugin is active): the plugin does not have them
+    /// yet, so the caller publishes no applied mark for what it handed. Also
+    /// the answer to a flush that hands nothing while the Processor still
+    /// keeps some.
+    Held,
+}
+
+/// Writes the bypass parameter `listed` names, if it lists one: what a format
+/// whose bypass is that parameter answers [`Writes::set_bypassed`] with, and
+/// what a wrapped plugin's write goes through, so an active plugin's reaches
+/// its Processor.
+pub fn write_bypass_parameter<W: Writes + ?Sized>(
+    listed: &[ParameterInfo],
+    writer: &mut W,
     main: MainThreadMarker,
     bypassed: bool,
 ) -> Option<BypassWrite> {
-    let id = bypass_parameter(&plugin.parameters(main))?;
-    Some(BypassWrite::of_write(plugin.set_parameter(
+    let id = bypass_parameter(listed)?;
+    Some(BypassWrite::of_write(writer.set_parameter(
         main,
         id,
         bypass_value(bypassed),
     )))
 }
 
-/// What the main thread asks of a plugin, in any state that has one.
+/// What the lifecycle drives on the main thread.
+pub trait Driven {
+    /// The wiring read from the plugin now, not a load-time cache.
+    fn wiring(&self, main: MainThreadMarker) -> PluginWiring;
+
+    /// Rebuilds the host's MIDI controller-to-parameter mapping from the plugin
+    /// (VST3 `kMidiCCAssignmentChanged`); [`wiring`](Self::wiring) answers the
+    /// table it read from then on. A served plugin's table is the one its server
+    /// pushed with its news, so a caller of one sees the refresh with no ask.
+    fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
+        let _ = main;
+    }
+
+    /// The list the host's gestures toward this plugin are posted to
+    /// (`PluginHandle::edit`), for a format that defines one (VST3's
+    /// `IEditControllerHostEditing`, AU's gesture notifications); `None` for a
+    /// format that does not (CLAP, VST2). The list is the plugin's for its
+    /// life: the same one answers every call.
+    fn host_edits(&self) -> Option<&Arc<HostEdits>> {
+        None
+    }
+
+    /// Makes `list` the list of a plugin that replaces the one it was posted
+    /// for (a rebuild): the handle keeps posting to the same list, and the
+    /// replacement starts with none open. A format with no list ignores it.
+    fn adopt_host_edits(&mut self, list: Arc<HostEdits>) {
+        let _ = list;
+    }
+
+    /// Applies one of the host's gestures to the plugin, on the main thread, in
+    /// the order the list holds them. Only a format with a
+    /// [`host_edits`](Self::host_edits) list is asked.
+    fn apply_host_edit(&mut self, main: MainThreadMarker, edit: ParamEdit) {
+        let _ = (main, edit);
+    }
+
+    /// Applies every gesture [`host_edits`](Self::host_edits) holds, oldest first.
+    fn drain_host_edits(&mut self, main: MainThreadMarker) {
+        if let Some(edits) = self.host_edits().cloned() {
+            edits.drain(|edit| self.apply_host_edit(main, edit));
+        }
+    }
+
+    /// The plugin's own main-thread work (CLAP `on_main_thread`).
+    fn run_main_thread(&mut self, main: MainThreadMarker) {
+        let _ = main;
+    }
+
+    /// Runs a plugin timer that is due.
+    fn run_timer(&mut self, main: MainThreadMarker, id: TimerId) {
+        let _ = (main, id);
+    }
+
+    /// Services a plugin file descriptor that is ready.
+    fn service_fd(&mut self, main: MainThreadMarker, id: FdId) {
+        let _ = (main, id);
+    }
+
+    /// The shell's one pass over what the plugin asked for since the last call,
+    /// appended to `out` in the order [`taken`](crate::taken) yields them, for
+    /// [`Lifecycle::drive`](crate::Lifecycle::drive). A format with nothing to
+    /// ask says so by pushing nothing.
+    fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
+        let _ = (main, out);
+    }
+
+    /// Returns how this plugin takes a change of render mode: told live,
+    /// read at its next activation, or not at all.
+    fn render_mode_support(&self, main: MainThreadMarker) -> RenderModeSupport;
+
+    /// Appends what the plugin answered, since the last call, to a setting it
+    /// was told without waiting (a rate its Processor retunes to, a render mode
+    /// it answers later), oldest first, to `out`.
+    fn take_answers(&mut self, main: MainThreadMarker, out: &mut Vec<Told>) {
+        let _ = (main, out);
+    }
+
+    /// Tells a [`Live`](RenderModeSupport::Live) plugin its render mode now,
+    /// and returns what it did with it. A host calls this only where
+    /// [`render_mode_support`](Self::render_mode_support) is `Live`; elsewhere
+    /// the mode reaches the plugin as the [`Prepare::mode`](crate::Prepare::mode)
+    /// of its next activation, and this answers [`ModeAnswer::Unsupported`] and
+    /// changes nothing.
+    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
+        let _ = (main, mode);
+        ModeTold::Answered(ModeAnswer::Unsupported)
+    }
+
+    /// Gives the plugin's host the [`ProcessWake`] to raise when the plugin
+    /// asks to be processed again (CLAP's `request_process`, which a plugin
+    /// that returned `CLAP_PROCESS_SLEEP` calls from any thread). Any thread;
+    /// the plugin's first binding stands, and a host binds one handle for the
+    /// plugin's life. A format with no sleep status keeps the default, which
+    /// drops it.
+    fn bind_wake(&self, wake: ProcessWake) {
+        let _ = wake;
+    }
+
+    /// The latency the plugin reports now.
+    fn latency(&self, main: MainThreadMarker) -> Samples;
+
+    /// The tail the plugin reports now.
+    fn tail(&self, main: MainThreadMarker) -> PluginTail;
+}
+
+/// The lifecycle's passes over a plugin's parameter edits.
+pub trait EditPasses {
+    /// Reads parameters again after a rescan the plugin asked for.
+    fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
+        let _ = (main, scope);
+    }
+
+    /// The control-side tick of an active plugin: applies what its Processor
+    /// reported and lets retired published values go.
+    /// [`Lifecycle::drive`](crate::Lifecycle::drive) calls it on every
+    /// [`Event::Tick`](crate::Event::Tick), so the host must keep ticking: with
+    /// no ticks a plugin's reports are never applied to its controller.
+    fn flush_edits(&mut self, main: MainThreadMarker) {
+        let _ = main;
+    }
+
+    /// Appends the parameter edits the plugin reported of its own accord (its
+    /// editor moving a knob, its own automation), oldest first, to `out`: each
+    /// a [`ParamEdit`], so a gesture's `Begin`, its changes and its `End` come
+    /// in the order the plugin made them.
+    ///
+    /// Every format reports them here: VST2's `audioMasterBeginEdit`,
+    /// `audioMasterAutomate` and `audioMasterEndEdit`, VST3's `beginEdit`,
+    /// `performEdit` and `endEdit` through the host's component handler (and
+    /// what the processor wrote to `outputParameterChanges`), CLAP's gesture
+    /// and value events from `process` or `params.flush`, AU's parameter
+    /// listener. A plugin's echo of a value the host just set is not an edit.
+    ///
+    /// A served plugin (`Ipc`) reports none here: its server forwards them over
+    /// the wire, and the bridge's listener hears each as it arrives.
+    fn take_reported_edits(&mut self, main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        let _ = (main, out);
+    }
+
+    /// How many of the edits [`take_reported_edits`](Self::take_reported_edits)
+    /// delivers the host lost, over the plugin's life: the reports a bounded
+    /// queue refused because nobody drained it. Monotonic. Required, because
+    /// zero is a claim: a format that reports edits in the block's
+    /// [`ProcessOutput`] says `0` in its own impl.
+    fn dropped_reported_edits(&self) -> u64;
+}
+
+/// The app's writes that an activation's edit pipeline must see.
+pub trait Writes {
+    /// Writes the plugin's own bypass (`true` bypassed, `false` processing).
+    /// The result says whether it has one and whether the write was handed to
+    /// it; the plugin may still refuse, and
+    /// [`PluginWiring::own_bypass`] and a read back tell.
+    ///
+    /// [`write_bypass_parameter`] writes the parameter flagged
+    /// [`BYPASS`](crate::ParamFlags::BYPASS) (VST3, CLAP) to its maximum or its
+    /// minimum; a format whose bypass is not a parameter (AU) writes its own.
+    /// The host calls it when the node's mode changes, never per block.
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite;
+
+    /// Sets a parameter. Loaded: applied now. Active: a write to the
+    /// Processor's slot for the parameter, applied at the head of its next block
+    /// ([`edit_slots`](crate::edit_slots())).
+    ///
+    /// **The value is [`Normalized`], the shared seam's domain.** The four
+    /// formats disagree on what a parameter value is: VST3 and VST2 speak
+    /// normalized `0..=1`, AU and CLAP the plugin's plain units. Each format
+    /// converts at its own edge, so a plain value such as `20_000.0` for a
+    /// cutoff is not a valid write here; convert it first with
+    /// [`parameter_normalized`](Control::parameter_normalized), and read a
+    /// value back in the plugin's units with
+    /// [`parameter_plain`](Control::parameter_plain).
+    ///
+    /// # Errors
+    ///
+    /// [`ParamWriteError`], with nothing written, for an id the plugin does
+    /// not declare and for a parameter it declares read-only: one policy for
+    /// every format ([`parameter_writable`](Control::parameter_writable)).
+    fn set_parameter(
+        &mut self,
+        main: MainThreadMarker,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), ParamWriteError>;
+
+    /// The writes made through this `Control` that the saved state does not hold
+    /// yet: the newest value of each parameter that a
+    /// [`set_parameter`](Self::set_parameter), a load or a restored state handed
+    /// the plugin or its Processor and that no block has applied. Read from the
+    /// host's own record, so it never waits for a block; empty for a format that
+    /// writes the plugin at the call. A save states them beside its bytes
+    /// ([`PluginState`](crate::PluginState)); asked before
+    /// [`save_state`](Control::save_state), so a write applied between the two is
+    /// in both rather than in neither.
+    ///
+    /// A format may instead apply what it holds, as its own tick would, and
+    /// then state none: AU's `NonRealTime` writes wait for a tick, so its answer
+    /// writes them to the unit and lists nothing. Every implementation states
+    /// its own: a format that writes the plugin at the call returns an empty
+    /// list, with its reason.
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)>;
+
+    /// Tells the plugin's edit controller of a value the host wrote and the
+    /// Processor was handed another way (in the block's parameter changes), so
+    /// the controller's own value and the plugin's editor follow it. VST3 hosts
+    /// inform both halves of a plugin on a host-side change: the component
+    /// through the block, the controller with `setParamNormalized` on the main
+    /// thread, and that is the only format that has a controller of its own to
+    /// tell (CLAP, VST2 and AU answer a read from the plugin the Processor
+    /// drives). The default does nothing, so a format with one controller
+    /// leaves it so.
+    fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
+        let _ = (main, id, value);
+    }
+
+    /// Restores state saved by [`save_state`](Control::save_state) with the same
+    /// `state_use`.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::State`] when the plugin rejects the bytes.
+    fn load_state(
+        &mut self,
+        main: MainThreadMarker,
+        bytes: &[u8],
+        state_use: StateUse,
+    ) -> PluginResult<()>;
+
+    /// Loads a preset.
+    ///
+    /// # Errors
+    ///
+    /// [`PresetError::Unsupported`] when the format cannot address the id (the
+    /// default, for a format with no preset load), [`PresetError::Unlisted`]
+    /// when it can and no listed preset has it, [`PresetError::Refused`] when
+    /// the plugin was asked and declined.
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
+        let _ = (main, id);
+        Err(PresetError::Unsupported)
+    }
+}
+
+/// The app's main-thread calls on a plugin in this process.
 ///
 /// Object-safe: [`Lifecycle::control`](crate::Lifecycle::control) lends it as
 /// `&mut dyn Control`.
-pub trait Control: EditorWindow {
+pub trait Control: Driven + EditPasses + Writes + EditorWindow {
     /// The plugin's catalog identity.
     fn info(&self) -> &PluginDescriptor;
-
-    /// The wiring read from the plugin now, not a load-time cache.
-    fn wiring(&self, main: MainThreadMarker) -> PluginWiring;
 
     /// Every parameter the plugin declares.
     fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo>;
@@ -79,25 +334,12 @@ pub trait Control: EditorWindow {
     /// The parameters a control surface lists: [`parameters`](Self::parameters)
     /// without the plugin's bypass parameter (VST3 `kIsBypass`, CLAP
     /// `CLAP_PARAM_IS_BYPASS`), which is the node's mode and is written through
-    /// [`set_bypassed`](Self::set_bypassed).
+    /// [`set_bypassed`](Writes::set_bypassed).
     fn controls(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
         let mut list = self.parameters(main);
         let bypass = bypass_parameter(&list);
         list.retain(|p| Some(p.id()) != bypass);
         list
-    }
-
-    /// Writes the plugin's own bypass (`true` bypassed, `false` processing).
-    /// The result says whether it has one and whether the write was handed to
-    /// it; the plugin may still refuse, and
-    /// [`PluginWiring::own_bypass`] and a read back tell.
-    ///
-    /// The default writes the parameter flagged
-    /// [`BYPASS`](crate::ParamFlags::BYPASS) (VST3, CLAP) to its maximum or its
-    /// minimum; a format whose bypass is not a parameter (AU, VST2) overrides
-    /// it. The host calls it when the node's mode changes, never per block.
-    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
     }
 
     /// Whether the plugin's own bypass is on now, read from the plugin: `None`
@@ -138,69 +380,18 @@ pub trait Control: EditorWindow {
         ParamWriteError::check_info(id, self.parameters(main).iter().find(|p| p.id() == id))
     }
 
-    /// Sets a parameter. Loaded: applied now. Active: a write to the
-    /// Processor's slot for the parameter, applied at the head of its next block
-    /// ([`edit_slots`](crate::edit_slots())).
-    ///
-    /// **The value is [`Normalized`], the shared seam's domain.** The four
-    /// formats disagree on what a parameter value is: VST3 and VST2 speak
-    /// normalized `0..=1`, AU and CLAP the plugin's plain units. Each format
-    /// converts at its own edge, so a plain value such as `20_000.0` for a
-    /// cutoff is not a valid write here; convert it first with
-    /// [`parameter_normalized`](Self::parameter_normalized), and read a
-    /// value back in the plugin's units with
-    /// [`parameter_plain`](Self::parameter_plain).
-    ///
-    /// # Errors
-    ///
-    /// [`ParamWriteError`], with nothing written, for an id the plugin does
-    /// not declare and for a parameter it declares read-only: one policy for
-    /// every format ([`parameter_writable`](Self::parameter_writable)).
-    fn set_parameter(
-        &mut self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Result<(), ParamWriteError>;
-
-    /// The writes the Processor refused when it took them from the host (a
-    /// parameter the activation did not declare, or declared read-only), as a
-    /// cumulative count over the plugin's life, across activations. The control
-    /// side reads it ([`Health::refused_edits`](crate::Health::refused_edits));
-    /// the Processor adds to it. A write refused at the call is not counted. A
-    /// format whose Processor refuses no write by itself answers a count that
-    /// never moves, and says why.
+    /// The writes refused off the audio path (a host gesture's value the plugin
+    /// refused when the gesture is applied, a write the controller refused
+    /// while the plugin was inactive, a carried write the activation refused),
+    /// as a cumulative count over the plugin's life, across activations. The
+    /// control side reads it (the handle's `refused_edits`).
+    /// A write refused at the call is not counted (its caller was told); a
+    /// gesture's value refused later is, because nothing told its caller. A
+    /// write the Processor refuses in a block is that block's
+    /// [`ProcessOutput::params_refused`](crate::ProcessOutput::params_refused),
+    /// not this count. A format that refuses none of these answers a count that
+    /// never moves.
     fn refused_edits(&self) -> tutti_rt::Tally<u64>;
-
-    /// The writes made through this `Control` that the saved state does not hold
-    /// yet: the newest value of each parameter that a
-    /// [`set_parameter`](Self::set_parameter), a load or a restored state handed
-    /// the plugin or its Processor and that no block has applied. Read from the
-    /// host's own record, so it never waits for a block; empty for a format that
-    /// writes the plugin at the call. A save states them beside its bytes
-    /// ([`PluginState`](crate::PluginState)); asked before
-    /// [`save_state`](Self::save_state), so a write applied between the two is
-    /// in both rather than in neither.
-    ///
-    /// A format may instead apply what it holds, as its own tick would, and
-    /// then state none: AU's `NonRealTime` writes wait for a tick, so its answer
-    /// writes them to the unit and lists nothing. Every implementation states
-    /// its own: a format that writes the plugin at the call returns an empty
-    /// list, with its reason.
-    fn pending(&mut self) -> Vec<(ParamId, Normalized)>;
-
-    /// Tells the plugin's edit controller of a value the host wrote and the
-    /// Processor was handed another way (in the block's parameter changes), so
-    /// the controller's own value and the plugin's editor follow it. VST3 hosts
-    /// inform both halves of a plugin on a host-side change: the component
-    /// through the block, the controller with `setParamNormalized` on the main
-    /// thread, and that is the only format that has a controller of its own to
-    /// tell (CLAP, VST2 and AU answer a read from the plugin the Processor
-    /// drives). The default does nothing, so a format with one controller
-    /// leaves it so.
-    fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
-        let _ = (main, id, value);
-    }
 
     /// The plain value `value` stands for, in the unit
     /// [`ParameterInfo::unit`](crate::ParameterInfo::unit) names: the
@@ -257,29 +448,10 @@ pub trait Control: EditorWindow {
     /// [`PluginError::State`] when the plugin cannot save.
     fn save_state(&mut self, main: MainThreadMarker, state_use: StateUse) -> PluginResult<Vec<u8>>;
 
-    /// Restores state saved by [`save_state`](Self::save_state) with the same
-    /// `state_use`.
-    ///
-    /// # Errors
-    ///
-    /// [`PluginError::State`] when the plugin rejects the bytes.
-    fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        bytes: &[u8],
-        state_use: StateUse,
-    ) -> PluginResult<()>;
-
     /// The plugin's factory presets. Empty when the format has none.
     fn presets(&mut self, main: MainThreadMarker) -> Vec<PluginPreset> {
         let _ = main;
         Vec::new()
-    }
-
-    /// Loads a preset; `false` when the format or the plugin cannot.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
-        let _ = (main, id);
-        false
     }
 
     /// The preset the plugin is on, if it says.
@@ -288,61 +460,50 @@ pub trait Control: EditorWindow {
         None
     }
 
-    /// Tells the plugin how the host is automating it. `true` when the format's
-    /// channel carries the mode (the plugin has it:
-    /// [`Features::AUTOMATION_STATE`](crate::Features)); `false` when it has
-    /// none, and nothing was sent. Per format:
+    /// Tells the plugin how the host is automating it, through the format's
+    /// channel when the plugin has one
+    /// ([`Features::AUTOMATION_STATE`](crate::Features)); a plugin without it
+    /// is not told, and the handle answers that at the call. A plugin with the
+    /// channel accepts the mode: a CLAP plugin with no automatable parameter
+    /// has nothing to tell, since CLAP names the level per parameter. Per
+    /// format:
     ///
-    /// - **VST3:** `IAutomationState::setAutomationState` was called on the
+    /// - **VST3:** `IAutomationState::setAutomationState` is called on the
     ///   controller.
-    /// - **CLAP:** `param-indication.set_automation` was called for at least one
+    /// - **CLAP:** `param-indication.set_automation` is called for each
     ///   automatable parameter.
     /// - **VST2:** the host answers `audioMasterGetAutomationState` with the mode
     ///   from now on; the plugin learns it only when it asks.
-    /// - **AU:** never `true`: the format has no such call.
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
+    /// - **AU:** the format has no such call; the default takes the mode and
+    ///   drops it.
+    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
         let _ = (main, mode);
-        false
     }
 
     /// Tells the plugin's host what the host says of the track the plugin sits
     /// on. A format that can answer the plugin's reads (CLAP `track-info`)
     /// keeps it and tells the plugin when it differs from the last; a format
     /// without one keeps this default, which takes it and drops it, and
-    /// answers [`Yes`](Delivered::Yes): there is nowhere it should have gone.
+    /// answers `Ok`: there is nowhere it should have gone.
     ///
-    /// [`PluginDead`](Delivered::PluginDead) when the plugin is gone,
-    /// [`Dropped`](Delivered::Dropped) when a served plugin's queue was full
-    /// and a later call may succeed.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
-        let _ = (main, info);
-        Delivered::Yes
-    }
-
-    /// Hands the plugin the app's controller entries, replacing the set given
-    /// last (an empty `app` removes them), and says who applies them.
+    /// # Errors
     ///
-    /// The default keeps nothing and answers [`Host`](MidiMapApplied::Host): the
-    /// host's node translates each mapped message. A format whose plugin routes
-    /// MIDI to its own parameters (AU) writes the entries into its table, never
-    /// touching the entries the plugin declares, and answers
-    /// [`Plugin`](MidiMapApplied::Plugin). A unit that refuses a write partway
-    /// answers `Host` after putting its table back; if that fails too it still
-    /// answers `Host`, holds part of the set until the next call converges it,
-    /// and a mapped message can be applied twice in between.
-    fn set_app_midi_map(
+    /// [`PushError::Disconnected`] when the plugin is gone,
+    /// [`PushError::Full`] when a served plugin's queue was full and a later
+    /// call may succeed.
+    fn set_track_info(
         &mut self,
         main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        let _ = (main, app);
-        MidiMapApplied::Host
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
+        let _ = (main, info);
+        Ok(())
     }
 
     /// Arms (`true`) or disarms the plugin's own MIDI learn, where the plugin
     /// picks the parameter itself (VST3 `IMidiLearn`): the next controllers
     /// reach the plugin, which rebinds and asks the host to
-    /// [`rebuild_midi_mapping`](Self::rebuild_midi_mapping).
+    /// [`rebuild_midi_mapping`](Driven::rebuild_midi_mapping).
     ///
     /// # Errors
     ///
@@ -357,98 +518,6 @@ pub trait Control: EditorWindow {
         Err(PluginLearnError::Unsupported)
     }
 
-    /// Reads parameters again after a rescan the plugin asked for.
-    fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
-        let _ = (main, scope);
-    }
-
-    /// Rebuilds the host's MIDI controller-to-parameter mapping from the plugin
-    /// (VST3 `kMidiCCAssignmentChanged`); [`wiring`](Self::wiring) answers the
-    /// table it read from then on. A served plugin's wiring is asked of its
-    /// server (`GetWiring`), so a caller of one sees the refresh.
-    fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
-        let _ = main;
-    }
-
-    /// The control-side tick of an active plugin: applies what its Processor
-    /// reported and lets retired published values go.
-    /// [`Lifecycle::drive`](crate::Lifecycle::drive) calls it on every
-    /// [`Event::Tick`](crate::Event::Tick), so the host must keep ticking: with
-    /// no ticks a plugin's reports are never applied to its controller.
-    fn flush_edits(&mut self, main: MainThreadMarker) {
-        let _ = main;
-    }
-
-    /// The plugin's own main-thread work (CLAP `on_main_thread`).
-    fn run_main_thread(&mut self, main: MainThreadMarker) {
-        let _ = main;
-    }
-
-    /// Runs a plugin timer that is due.
-    fn run_timer(&mut self, main: MainThreadMarker, id: TimerId) {
-        let _ = (main, id);
-    }
-
-    /// Services a plugin file descriptor that is ready.
-    fn service_fd(&mut self, main: MainThreadMarker, id: FdId) {
-        let _ = (main, id);
-    }
-
-    /// The shell's one pass over what the plugin asked for since the last call,
-    /// appended to `out` in the order [`taken`](crate::taken) yields them, for
-    /// [`Lifecycle::drive`](crate::Lifecycle::drive). A format with nothing to
-    /// ask says so by pushing nothing.
-    fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
-        let _ = (main, out);
-    }
-
-    /// Returns how this plugin takes a change of render mode: told live,
-    /// read at its next activation, or not at all.
-    fn render_mode_support(&self, main: MainThreadMarker) -> RenderModeSupport;
-
-    /// Appends what the plugin answered, since the last call, to a setting it
-    /// was told without waiting (a rate its Processor retunes to, a render mode
-    /// it answers later), oldest first, to `out`.
-    fn take_answers(&mut self, main: MainThreadMarker, out: &mut Vec<Told>) {
-        let _ = (main, out);
-    }
-
-    /// Tells a [`Live`](RenderModeSupport::Live) plugin its render mode now,
-    /// and returns what it did with it. A host calls this only where
-    /// [`render_mode_support`](Self::render_mode_support) is `Live`; elsewhere
-    /// the mode reaches the plugin as the [`Prepare::mode`](crate::Prepare::mode)
-    /// of its next activation, and this answers [`ModeTold::Unsupported`] and
-    /// changes nothing.
-    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-        let _ = (main, mode);
-        ModeTold::Unsupported
-    }
-
-    /// Appends the parameter edits the plugin reported of its own accord (its
-    /// editor moving a knob, its own automation), oldest first, to `out`: each
-    /// a [`ParamEdit`], so a gesture's `Begin`, its changes and its `End` come
-    /// in the order the plugin made them.
-    ///
-    /// Every format reports them here: VST2's `audioMasterBeginEdit`,
-    /// `audioMasterAutomate` and `audioMasterEndEdit`, VST3's `beginEdit`,
-    /// `performEdit` and `endEdit` through the host's component handler (and
-    /// what the processor wrote to `outputParameterChanges`), CLAP's gesture
-    /// and value events from `process` or `params.flush`, AU's parameter
-    /// listener. A plugin's echo of a value the host just set is not an edit.
-    ///
-    /// A served plugin (`Ipc`) reports none here: its server forwards them over
-    /// the wire, and the bridge's listener hears each as it arrives.
-    fn take_reported_edits(&mut self, main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
-        let _ = (main, out);
-    }
-
-    /// How many of the edits [`take_reported_edits`](Self::take_reported_edits)
-    /// delivers the host lost, over the plugin's life: the reports a bounded
-    /// queue refused because nobody drained it. Monotonic. Required, because
-    /// zero is a claim: a format that reports edits in the block's
-    /// [`ProcessOutput`] says `0` in its own impl.
-    fn dropped_reported_edits(&self) -> u64;
-
     /// How many callbacks the plugin made from a thread its format's rules
     /// forbid, which the host refused and answered with the callback's
     /// fallback, over the plugin's life. Monotonic. A nonzero count is a plugin
@@ -457,23 +526,36 @@ pub trait Control: EditorWindow {
     /// its own impl.
     fn refused_off_thread_calls(&self) -> tutti_units::Calls;
 
-    /// Gives the plugin's host the [`ProcessWake`] to raise when the plugin
-    /// asks to be processed again (CLAP's `request_process`, which a plugin
-    /// that returned `CLAP_PROCESS_SLEEP` calls from any thread). Any thread;
-    /// the plugin's first binding stands, and a host binds one handle for the
-    /// plugin's life. A format with no sleep status keeps the default, which
-    /// drops it.
-    fn bind_wake(&self, wake: ProcessWake) {
-        let _ = wake;
-    }
+    /// How many calls of the plugin into a host callback panicked, each
+    /// contained and answered with the callback's fallback, over the plugin's
+    /// life. Monotonic. A nonzero count is a bug in the host. Required,
+    /// because zero is a claim: a format with no host callback says `0` in its
+    /// own impl.
+    fn panicked_callbacks(&self) -> tutti_units::Calls;
+
+    /// How many of the plugin's own log lines the host lost before a node
+    /// could log them, over the plugin's life: [`Losses::lost`](tutti_units::Losses::lost).
+    /// Monotonic. This is the plugin's side of a line's loss (a full queue
+    /// between the plugin and the block, a line the host could not take, a
+    /// line logged where the host only counts); the node's own side, a line a
+    /// call had no record slot for, is counted by the graph at the node.
+    /// Required, because zero is a claim: a format whose host carries no line
+    /// says `0` in its own impl.
+    fn log_lines_lost(&self) -> tutti_units::Losses;
 }
 
 /// A plugin that is configured but not rendering.
-pub trait Loaded: Control + Sized + Send {
+pub trait Loaded: Driven + EditPasses + Sized + Send {
     /// The realtime half.
     type Processor: Processor;
     /// The main-thread half.
     type Controller: Controller<Loaded = Self, Processor = Self::Processor>;
+
+    /// What an activation hands back when the plugin answers its render mode
+    /// later ([`ModeTold::Asked`]): [`Infallible`](std::convert::Infallible) for
+    /// every [`InProcess`](crate::InProcess) format, which answers at once, so
+    /// the pending answer cannot be written there.
+    type Later;
 
     /// What this format needs a restart for. A reload restarts on every format.
     const RESTARTS: RestartRules;
@@ -493,7 +575,11 @@ pub trait Loaded: Control + Sized + Send {
     /// reload.
     fn widths(&mut self, main: MainThreadMarker) -> Widths;
 
-    /// Splits the plugin. On failure the whole plugin comes back in the error.
+    /// Splits the plugin, and tells it [`Prepare::mode`]: the
+    /// [`Activation::mode`] it answers is the mode the plugin then runs in.
+    /// A plugin that refuses the mode still activates and runs in the mode it
+    /// had; the activation fails only for a configuration the plugin will not
+    /// run. On failure the whole plugin comes back in the error.
     ///
     /// # Errors
     ///
@@ -502,7 +588,7 @@ pub trait Loaded: Control + Sized + Send {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(Self::Processor, Self::Controller), Refused<Self>>;
+    ) -> Result<Activation<Self>, Refused<Self>>;
 
     /// Rejoins the halves of one activation.
     ///
@@ -575,9 +661,10 @@ pub trait Processor: Send {
     /// `changes`, as at the head of a block, so a later write is the last word.
     ///
     /// Per format: CLAP `params.flush` (an audio-thread entry, never beside
-    /// `process`); VST3 `process` with `numSamples = 0`, which the SDK
-    /// allows for flushing parameters; VST2 and AU a direct set of each
-    /// parameter's last value.
+    /// `process`), except that a `REQUIRES_PROCESS` parameter's value waits for
+    /// the next block ([`Flushed::Held`]); VST3
+    /// `process` with `numSamples = 0`, which the SDK allows for flushing
+    /// parameters; VST2 and AU a direct set of each parameter's last value.
     ///
     /// The default refuses: a Processor takes parameters in a block only.
     ///
@@ -585,7 +672,7 @@ pub trait Processor: Send {
     ///
     /// [`PluginError::Block`] when the Processor has no such route, or the
     /// plugin refused the call.
-    fn flush_parameters(&mut self, changes: &ParameterChanges) -> PluginResult<()> {
+    fn flush_parameters(&mut self, changes: &ParameterChanges) -> PluginResult<Flushed> {
         let _ = changes;
         Err(PluginError::Block(
             "this Processor takes parameters in a block only",
@@ -641,7 +728,7 @@ pub trait Processor: Send {
     fn event_input(&self) -> NonZeroU32;
 
     /// The frames of latency this Processor adds to the plugin's own (the
-    /// [`Controller::latency`] figure): the served pipeline's chunk, which it
+    /// [`Driven::latency`] figure): the served pipeline's chunk, which it
     /// ships to another process and plays the one before. `0`, the default,
     /// for a Processor that renders in place. Read from the node's `prepare`,
     /// after [`RETUNE`](Self::RETUNE), so a graph compiled from the node's
@@ -672,33 +759,33 @@ pub trait Processor: Send {
 ///
 /// `Send` so a server can build it on one thread and run it on another, not
 /// `Sync`, and never used from two threads at once.
-pub trait Controller: Control + Send {
+pub trait Controller: EditPasses + Send {
     /// The loaded plugin this rejoins into.
     type Loaded: Loaded<Controller = Self, Processor = Self::Processor>;
     /// The realtime half of the same activation.
     type Processor: Processor;
 
-    /// The latency the plugin reports now.
-    fn latency(&self, main: MainThreadMarker) -> Samples;
-
-    /// The tail the plugin reports now.
-    fn tail(&self, main: MainThreadMarker) -> PluginTail;
+    /// What the lifecycle drives of the activated plugin: the plugin itself
+    /// for an in-process format, the bridge for a served one.
+    fn driven(&mut self) -> &mut dyn Driven;
 }
 
-/// A [`Control`] that is a loaded plugin's own, with what an activation adds.
+/// A [`Controller`] that holds the [`Loaded`] it was split from, with what an
+/// activation adds.
 ///
-/// An in-process format's [`Controller`] holds the [`Loaded`] it was split from
-/// and answers the whole control surface through it. What an activation adds is
+/// An in-process format's [`Controller`] hands the plugin out
+/// ([`Controller::driven`], [`Plugin`](Self::Plugin)) for the calls the
+/// activation does not touch. What an activation adds is
 /// one concern: the Controller owns the pipeline of edits to and from the
 /// Processor ([`edit_slots`](crate::edit_slots()) for host writes, a report drain for
 /// what the plugin reported, the ranges the Processor denormalizes against).
 /// This trait names the plugin and the few points where that pipeline joins the
-/// plugin's answers; [`Control`] and [`EditorWindow`] are implemented once for
+/// plugin's answers; [`EditPasses`] and [`Writes`] are implemented once for
 /// every `Wraps`, here, so a format writes only those points. Every point
 /// defaults to nothing, so a format with no such pipeline (VST2) writes none.
 ///
 /// A served controller holds no plugin (its plugin is across the wire) and does
-/// not implement this: it implements [`Control`] itself.
+/// not implement this: it implements [`EditPasses`] and [`Writes`] itself.
 pub trait Wraps {
     /// The plugin whose surface this one answers.
     type Plugin: Control;
@@ -717,12 +804,12 @@ pub trait Wraps {
 
     /// A host write the Processor was handed through a block: tells the
     /// plugin's edit controller where the format has one of its own
-    /// ([`Control::inform_controller`]).
+    /// ([`Writes::inform_controller`]).
     fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
         let _ = (main, id, value);
     }
 
-    /// What [`Control::pending`] adds to the plugin's own: the writes
+    /// What [`Writes::pending`] adds to the plugin's own: the writes
     /// [`queue_write`](Self::queue_write) handed the Processor that no block has
     /// applied.
     fn pending(&mut self) -> Vec<(ParamId, Normalized)>;
@@ -751,17 +838,26 @@ pub trait Wraps {
     /// A refusal that never reaches the plugin voids no write. A preset that
     /// reaches the plugin and then fails still voids the pending writes, since
     /// the plugin may be half-applied.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// What the plugin's [`Writes::load_preset`] answers, or a format's own
+    /// refusal ([`PresetError`]).
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
         self.restore_preset(main, id)
     }
 
     /// The generic preset load: [`before_restore`](Self::before_restore), the
     /// plugin's own load, then [`after_restore`](Self::after_restore) if it
     /// loaded.
-    fn restore_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// What the plugin's [`Writes::load_preset`] answers.
+    fn restore_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
         self.before_restore(main);
         let loaded = self.plugin_mut().load_preset(main, id);
-        if loaded {
+        if loaded.is_ok() {
             self.after_restore(main);
         }
         loaded
@@ -797,58 +893,45 @@ pub trait Wraps {
     }
 }
 
-impl<W: Wraps> Control for W {
-    fn info(&self) -> &PluginDescriptor {
-        self.plugin().info()
+impl<W: Wraps> EditPasses for W {
+    fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
+        self.plugin_mut().rescan_parameters(main, scope);
+        if matches!(scope, RescanScope::Info | RescanScope::All) {
+            self.republish_ranges(main);
+        }
     }
 
-    fn wiring(&self, main: MainThreadMarker) -> PluginWiring {
-        self.plugin().wiring(main)
+    /// The plugin's own, then what its Processor reported (`tick`), then the
+    /// host's gestures, so a gesture's values land after the reports.
+    fn flush_edits(&mut self, main: MainThreadMarker) {
+        self.plugin_mut().flush_edits(main);
+        self.tick(main);
+        self.plugin_mut().drain_host_edits(main);
     }
 
-    fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.plugin().parameters(main)
+    fn take_reported_edits(&mut self, main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        let from = out.len();
+        self.plugin_mut().take_reported_edits(main, out);
+        self.collect_reports(main, out, from);
     }
 
-    fn controls(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.plugin().controls(main)
+    fn dropped_reported_edits(&self) -> u64 {
+        self.plugin().dropped_reported_edits() + self.lost_reports()
     }
+}
 
+impl<W: Wraps> Writes for W {
     /// A bypass that is a parameter is written as every parameter is, so an
     /// active plugin's reaches its Processor
     /// ([`queue_write`](Wraps::queue_write)); one that is not (AU's unit
     /// property) is the plugin's own to write.
     fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        write_bypass_parameter(self, main, bypassed)
+        write_bypass_parameter(&self.plugin().parameters(main), self, main, bypassed)
             .unwrap_or_else(|| self.plugin_mut().set_bypassed(main, bypassed))
-    }
-
-    fn bypassed(&self, main: MainThreadMarker) -> Option<bool> {
-        self.plugin().bypassed(main)
-    }
-
-    fn parameter_count(&self, main: MainThreadMarker) -> usize {
-        self.plugin().parameter_count(main)
-    }
-
-    fn parameter(&self, main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
-        self.plugin().parameter(main, id)
-    }
-
-    fn parameter_writable(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-    ) -> Result<(), ParamWriteError> {
-        self.plugin().parameter_writable(main, id)
     }
 
     fn inform_controller(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
         Wraps::inform_controller(self, main, id, value);
-    }
-
-    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-        self.plugin().refused_edits()
     }
 
     /// The plugin's own pending writes, then the Processor's; the Processor's
@@ -876,46 +959,6 @@ impl<W: Wraps> Control for W {
         Ok(())
     }
 
-    fn parameter_plain(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<f64> {
-        self.plugin().parameter_plain(main, id, value)
-    }
-
-    fn parameter_normalized(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        plain: f64,
-    ) -> Option<Normalized> {
-        self.plugin().parameter_normalized(main, id, plain)
-    }
-
-    fn parameter_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<String> {
-        self.plugin().parameter_text(main, id, value)
-    }
-
-    fn parameter_value_from_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        text: &str,
-    ) -> Option<Normalized> {
-        self.plugin().parameter_value_from_text(main, id, text)
-    }
-
-    fn save_state(&mut self, main: MainThreadMarker, state_use: StateUse) -> PluginResult<Vec<u8>> {
-        self.plugin_mut().save_state(main, state_use)
-    }
-
     fn load_state(
         &mut self,
         main: MainThreadMarker,
@@ -928,161 +971,8 @@ impl<W: Wraps> Control for W {
         result
     }
 
-    fn presets(&mut self, main: MainThreadMarker) -> Vec<PluginPreset> {
-        self.plugin_mut().presets(main)
-    }
-
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
         Wraps::load_preset(self, main, id)
-    }
-
-    fn current_preset(&mut self, main: MainThreadMarker) -> Option<PresetId> {
-        self.plugin_mut().current_preset(main)
-    }
-
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
-        self.plugin_mut().set_automation_state(main, mode)
-    }
-
-    fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
-        self.plugin_mut().rescan_parameters(main, scope);
-        if matches!(scope, RescanScope::Info | RescanScope::All) {
-            self.republish_ranges(main);
-        }
-    }
-
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
-        self.plugin_mut().set_track_info(main, info)
-    }
-
-    fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().rebuild_midi_mapping(main);
-    }
-
-    fn set_app_midi_map(
-        &mut self,
-        main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        self.plugin_mut().set_app_midi_map(main, app)
-    }
-
-    fn arm_plugin_midi_learn(
-        &mut self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        self.plugin_mut().arm_plugin_midi_learn(main, armed)
-    }
-
-    fn flush_edits(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().flush_edits(main);
-        self.tick(main);
-    }
-
-    fn run_main_thread(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().run_main_thread(main);
-    }
-
-    fn run_timer(&mut self, main: MainThreadMarker, id: TimerId) {
-        self.plugin_mut().run_timer(main, id);
-    }
-
-    fn service_fd(&mut self, main: MainThreadMarker, id: FdId) {
-        self.plugin_mut().service_fd(main, id);
-    }
-
-    fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
-        self.plugin_mut().take_requests(main, out);
-    }
-
-    fn take_answers(&mut self, main: MainThreadMarker, out: &mut Vec<Told>) {
-        self.plugin_mut().take_answers(main, out);
-    }
-
-    fn render_mode_support(&self, main: MainThreadMarker) -> RenderModeSupport {
-        self.plugin().render_mode_support(main)
-    }
-
-    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-        self.plugin_mut().set_render_mode(main, mode)
-    }
-
-    fn take_reported_edits(&mut self, main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
-        let from = out.len();
-        self.plugin_mut().take_reported_edits(main, out);
-        self.collect_reports(main, out, from);
-    }
-
-    fn dropped_reported_edits(&self) -> u64 {
-        self.plugin().dropped_reported_edits() + self.lost_reports()
-    }
-
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.plugin().refused_off_thread_calls()
-    }
-
-    fn bind_wake(&self, wake: ProcessWake) {
-        self.plugin().bind_wake(wake);
-    }
-}
-
-impl<W: Wraps> EditorWindow for W {
-    fn has_editor(&self, main: MainThreadMarker) -> bool {
-        self.plugin().has_editor(main)
-    }
-
-    fn open_editor(
-        &mut self,
-        main: MainThreadMarker,
-        parent: WindowHandle,
-        scale: ContentScale,
-    ) -> PluginResult<EditorOpened<Size>> {
-        self.plugin_mut().open_editor(main, parent, scale)
-    }
-
-    fn open_floating_editor(&mut self, main: MainThreadMarker) -> PluginResult<EditorOpened<()>> {
-        self.plugin_mut().open_floating_editor(main)
-    }
-
-    fn set_editor_scale(
-        &mut self,
-        main: MainThreadMarker,
-        scale: ContentScale,
-    ) -> PluginResult<()> {
-        self.plugin_mut().set_editor_scale(main, scale)
-    }
-
-    fn editor_key(&mut self, main: MainThreadMarker, event: KeyEvent) -> PluginResult<KeyUse> {
-        self.plugin_mut().editor_key(main, event)
-    }
-
-    fn close_editor(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().close_editor(main);
-    }
-
-    fn editor_idle(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().editor_idle(main);
-    }
-
-    fn wakeups(&mut self, main: MainThreadMarker, out: &mut Wakeups) {
-        self.plugin_mut().wakeups(main, out);
-    }
-
-    fn wake(&mut self, main: MainThreadMarker, ready: &[Ready], now: Instant) {
-        self.plugin_mut().wake(main, ready, now);
-    }
-
-    fn editor_capabilities(&mut self, main: MainThreadMarker) -> EditorCapabilities {
-        self.plugin_mut().editor_capabilities(main)
-    }
-
-    fn set_editor_size(&mut self, main: MainThreadMarker, requested: Size) -> PluginResult<Size> {
-        self.plugin_mut().set_editor_size(main, requested)
-    }
-
-    fn poll_editor_resize_request(&mut self, main: MainThreadMarker) -> Option<Size> {
-        self.plugin_mut().poll_editor_resize_request(main)
     }
 }
 
@@ -1108,6 +998,25 @@ impl<L> Rebuilt<L> {
             plugin,
             restored: Ok(()),
         }
+    }
+}
+
+/// An activation that took: the plugin split in two, and what it answered to
+/// the render mode the activation asked.
+pub struct Activation<L: Loaded> {
+    /// The realtime half.
+    pub processor: L::Processor,
+    /// The main-thread half.
+    pub controller: L::Controller,
+    /// What the plugin answered to [`Prepare::mode`], or [`Loaded::Later`] when
+    /// it answers later. The mode the plugin runs in is this answer's, never
+    /// the mode that was asked.
+    pub mode: Result<ModeAnswer, L::Later>,
+}
+
+impl<L: Loaded> std::fmt::Debug for Activation<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Activation").finish_non_exhaustive()
     }
 }
 
@@ -1229,8 +1138,16 @@ mod tests {
             self.hooks.push(("after", loads));
         }
 
-        fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> bool {
-            self.reaches && self.restore_preset(main, id)
+        fn load_preset(
+            &mut self,
+            main: MainThreadMarker,
+            id: &PresetId,
+        ) -> Result<(), PresetError> {
+            if self.reaches {
+                self.restore_preset(main, id)
+            } else {
+                Err(PresetError::Refused)
+            }
         }
     }
 
@@ -1241,7 +1158,7 @@ mod tests {
     fn a_state_load_runs_before_restore_ahead_of_the_plugins_load() {
         let main = tutti_fixtures::main_thread();
         let mut rig = Rig::new(true);
-        Control::load_state(&mut rig, main, &[1, 2, 3], StateUse::Project).unwrap();
+        Writes::load_state(&mut rig, main, &[1, 2, 3], StateUse::Project).unwrap();
         assert_eq!(rig.hooks, [("before", 0), ("after", 1)]);
     }
 
@@ -1251,7 +1168,10 @@ mod tests {
     fn a_refused_preset_runs_no_restore_hook() {
         let main = tutti_fixtures::main_thread();
         let mut rig = Rig::new(false);
-        assert!(!Control::load_preset(&mut rig, main, &PresetId::Number(1)));
+        assert_eq!(
+            Writes::load_preset(&mut rig, main, &PresetId::Number(1)),
+            Err(PresetError::Refused)
+        );
         assert!(rig.hooks.is_empty());
     }
 }

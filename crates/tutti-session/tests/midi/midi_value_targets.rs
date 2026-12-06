@@ -6,18 +6,18 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::common::{MF, Seen, blocks, note, offline, play, tap};
+use crate::common::{MF, Seen, Tap, blocks, note, offline, play};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, EventKind, Fade, Harmony, IntoNode, Io, Node, NodeParts, Prepare, Shape};
+use tutti_graph::{Cx, EventKind, Harmony, Io, Node, Prepare, Shape};
 use tutti_graph::{ForkByClone, Status};
 use tutti_midi_runtime::{
     ClipEvents, HarmonyChanges, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode,
     TimedHarmony, TimedMidiEvent,
 };
-use tutti_session::{Feeder, Replacement, Session, ValueErrorKind};
+use tutti_session::{Declarations, Mention, NodeDecl, Session, ValueErrorKind, WireStart as _};
 use tutti_ump::NoteKeyEvent;
-use tutti_units::{Beat, BeatDuration, Samples};
+use tutti_units::{Beat, BeatDuration};
 
 /// Frames a beat takes at 120 BPM and 48 kHz.
 const BEAT: u64 = 24_000;
@@ -50,19 +50,32 @@ fn heard(seen: &Seen, pick: impl Fn(&tutti_ump::Ump) -> Option<u8>) -> Vec<(u64,
         .collect()
 }
 
+/// A clip node declared beside a tap and wired to it, with `events`: the clip's
+/// key, and what the tap hears.
+fn clip_into_tap(
+    s: &mut Session,
+    events: impl IntoIterator<Item = TimedMidiEvent>,
+) -> (tutti_session::Key<MidiClipNode>, Seen) {
+    let (mut d, [seen]) = crate::common::tap_decls(["synth"]);
+    d.extend([NodeDecl::new(
+        "clip",
+        MidiClipConfig::default().events(clip_of(events)),
+    )]);
+    d.extend([Mention::new("clip")
+        .event_output(0)
+        .connect(Mention::new("synth").event_input(0))]);
+    s.patch(d).expect("patches");
+    (s.key::<MidiClipConfig>(&"clip").expect("declared"), seen)
+}
+
 /// A clip on a tap, started and rendered a block, so its note 60 is sounding
 /// (its Note Off is far off).
 fn sounding() -> (Session, tutti_session::Key<MidiClipNode>, Seen) {
     let mut s = offline();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .play_clip(
-            synth,
-            Beat::new(0.0),
-            note(60, MF, Beat::new(0.0), BeatDuration::new(1_000.0)),
-        )
-        .expect("the tap takes MIDI");
-    let clip = s.midi().clip(synth).expect("the target's clip");
+    let (clip, seen) = clip_into_tap(
+        &mut s,
+        note(60, MF, Beat::new(0.0), BeatDuration::new(1_000.0)),
+    );
     let _ = s.update();
     play(&s);
     blocks(&mut s, 1);
@@ -76,15 +89,7 @@ fn sounding() -> (Session, tutti_session::Key<MidiClipNode>, Seen) {
 #[test]
 fn a_clip_written_through_its_target_plays_from_the_next_block() {
     let mut s = offline();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .play_clip(
-            synth,
-            Beat::new(0.0),
-            note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)),
-        )
-        .expect("the tap takes MIDI");
-    let clip = s.midi().clip(synth).expect("the target's clip");
+    let (clip, seen) = clip_into_tap(&mut s, note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)));
     s.set(clip.events().to(clip_of(note(
         64,
         MF,
@@ -166,7 +171,14 @@ fn a_removed_clips_target_is_gone() {
 
 /// A harmony node fed to a stand-in that logs the chords and scales it takes,
 /// with their absolute frames.
+#[derive(Clone)]
 struct HarmonyTap(tutti_fixtures::Record<(u64, Harmony)>);
+
+impl PartialEq for HarmonyTap {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
 
 impl HarmonyTap {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
@@ -192,13 +204,6 @@ impl Node for HarmonyTap {
     fn reset(&mut self) {}
 }
 
-impl IntoNode for HarmonyTap {
-    type Controls = ();
-    fn into_parts(self) -> NodeParts<()> {
-        IntoNode::into_parts(tutti_graph::Unforkable(self))
-    }
-}
-
 const C: Harmony = Harmony::chord(60, 60, 0b1001_0001);
 const G: Harmony = Harmony::chord(67, 67, 0b1001_0001);
 const C_MAJOR: Harmony = Harmony::scale(60, 0b1010_1011_0101);
@@ -220,11 +225,15 @@ fn harmony_session() -> (
 ) {
     let mut s = offline();
     let seen = tutti_fixtures::Record::new();
-    let tap = s.graph().add(HarmonyTap(seen.clone()));
-    let harmony = s.graph().add(HarmonyNode::from(HarmonyConfig::default()));
-    s.graph()
-        .set_feed(tap, Feeder::Declared, vec![harmony.event_output(0)])
-        .unwrap();
+    s.patch((
+        NodeDecl::new("tap", ForkByClone(HarmonyTap(seen.clone()))),
+        NodeDecl::new("harmony", HarmonyConfig::default()),
+        Mention::new("harmony")
+            .event_output(0)
+            .connect(Mention::new("tap").event_input(0)),
+    ))
+    .expect("patches");
+    let harmony = s.key::<HarmonyConfig>(&"harmony").expect("declared");
     let _ = s.update();
     play(&s);
     (s, harmony, seen)
@@ -295,6 +304,12 @@ fn a_removed_harmony_nodes_target_is_gone() {
 #[derive(Clone)]
 struct Count(Arc<AtomicUsize>);
 
+impl PartialEq for Count {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl Count {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
     const IN: tutti_graph::InEvents = Self::SHAPE
@@ -324,20 +339,29 @@ fn blocks_adopting_written_values_do_not_allocate() {
     let mut s = offline();
     let notes = Arc::new(AtomicUsize::new(0));
     let chords = Arc::new(AtomicUsize::new(0));
-    let note_sink = s.graph().add(ForkByClone(Count(Arc::clone(&notes))));
-    let chord_sink = s.graph().add(ForkByClone(Count(Arc::clone(&chords))));
-    s.midi()
-        .play_clip(
-            note_sink,
-            Beat::new(0.0),
-            note(60, MF, Beat::new(0.0), BeatDuration::new(1_000.0)),
-        )
-        .expect("the sink takes MIDI");
-    let clip = s.midi().clip(note_sink).expect("the clip");
-    let harmony = s.graph().add(HarmonyNode::from(HarmonyConfig::default()));
-    s.graph()
-        .set_feed(chord_sink, Feeder::Declared, vec![harmony.event_output(0)])
-        .unwrap();
+    s.patch((
+        NodeDecl::new("notes", ForkByClone(Count(Arc::clone(&notes)))),
+        NodeDecl::new("chords", ForkByClone(Count(Arc::clone(&chords)))),
+        NodeDecl::new("harmony", HarmonyConfig::default()),
+        NodeDecl::new(
+            "clip",
+            MidiClipConfig::default().events(clip_of(note(
+                60,
+                MF,
+                Beat::new(0.0),
+                BeatDuration::new(1_000.0),
+            ))),
+        ),
+        Mention::new("clip")
+            .event_output(0)
+            .connect(Mention::new("notes").event_input(0)),
+        Mention::new("harmony")
+            .event_output(0)
+            .connect(Mention::new("chords").event_input(0)),
+    ))
+    .expect("patches");
+    let harmony = s.key::<HarmonyConfig>(&"harmony").expect("declared");
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     let _ = s.update();
     play(&s);
     blocks(&mut s, 2);
@@ -369,41 +393,51 @@ fn blocks_adopting_written_values_do_not_allocate() {
     assert_eq!((after.0 - before.0, after.1 - before.1), (2, 1));
 }
 
-/// **A write after the clip's node is replaced reaches the new node, and the
-/// old one gets nothing**: the key names the node now at it, so the write is
-/// the new node's clip, which plays at the next block; the replaced node's
-/// clip never sounds.
+/// **A write after the clip is redeclared reaches the node at the key, and
+/// the clip it held before never sounds**: the key declares the clip with note
+/// 60, a patch declares it again empty, and a write through the key is the
+/// clip that plays at the next block.
 #[test]
-fn a_write_after_a_clip_is_replaced_reaches_the_new_node() {
+fn a_write_after_a_clip_is_redeclared_reaches_the_node_at_the_key() {
     let mut s = offline();
-    let (synth, seen) = tap(&mut s);
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(0.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_feed(synth, Feeder::Declared, vec![clip.event_output(0)])
-        .unwrap();
+    let seen = Seen::new();
+    let declare = |s: &mut Session, config: MidiClipConfig| {
+        s.patch((
+            NodeDecl::new("synth", ForkByClone(Tap(seen.clone()))),
+            NodeDecl::new("clip", config),
+            Mention::new("clip")
+                .event_output(0)
+                .connect(Mention::new("synth").event_input(0)),
+        ))
+        .expect("patches");
+    };
+    declare(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(0.0),
+            BeatDuration::new(1.0),
+        ))),
+    );
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     let _ = s.update();
-    s.graph()
-        .replace(
-            clip,
-            Replacement::new(MidiClipNode::from(MidiClipConfig::default()))
-                .fade(Fade::new(Samples::new(0))),
-        )
-        .expect("the clip is there");
+    declare(&mut s, MidiClipConfig::default());
     let _ = s.update();
+    // A pass over beat 0, where the first clip's note 60 would sound.
+    play(&s);
+    blocks(&mut s, 4);
+    assert_eq!(note_ons(&seen), vec![], "the first clip never sounds");
 
     let written = clip_of(note(64, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)));
     s.set(clip.events().to(written)).unwrap();
     let _ = s.update();
-    play(&s);
+    s.locate(Beat::new(0.0)).expect("room");
     blocks(&mut s, 18);
     assert_eq!(
         note_ons(&seen),
-        vec![(8_000, 64)],
-        "the new node plays the written clip, the replaced node's note 60 never"
+        vec![(4 * 512 + 8_000, 64)],
+        "the node at the key plays the written clip, a third of a beat after the first pass's 4 blocks"
     );
 }
 
@@ -454,11 +488,17 @@ fn a_clip_written_is_pending_until_the_update_publishes_it() {
 #[test]
 fn a_pending_clip_write_to_a_removed_node_is_freed() {
     let mut s = offline();
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(0.0), BeatDuration::new(1.0))),
-        )));
+    s.patch(NodeDecl::new(
+        "clip",
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(0.0),
+            BeatDuration::new(1.0),
+        ))),
+    ))
+    .expect("patches");
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     let _ = s.update();
     let written = Arc::new(clip_of(note(
         64,
@@ -469,7 +509,7 @@ fn a_pending_clip_write_to_a_removed_node_is_freed() {
     let gone = Arc::downgrade(&written);
 
     s.set(clip.events().to(written)).unwrap();
-    s.remove(clip).unwrap();
+    s.patch(Declarations::default()).expect("patches");
     let _ = s.update();
     let _ = s.update();
     assert!(gone.upgrade().is_none(), "the pending clip is freed");

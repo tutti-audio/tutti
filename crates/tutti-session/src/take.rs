@@ -68,7 +68,6 @@ use tutti_buffers::{ChannelLayout, Float, FoldError, Interleaved, InterleavedMut
 use tutti_dsp::FftFloat;
 use tutti_engine::StreamLatency;
 use tutti_graph::{MissingSource, NodeKey, TapAlign, TapOptions, TapReader};
-use tutti_platform::StagedCommitError;
 use tutti_rt::{Bell, Listener};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Recording, TakeId};
@@ -380,16 +379,16 @@ struct Shared {
 
 /// A recording that has ended: what it holds and where it belongs. Its
 /// [`output`](Self::output) is what the take's [`Destination`] holds: a [`Written`](tutti_export::Written) for a
-/// [`ToFile`](tutti_codec::ToFile), the [`Rendered`](tutti_export::Rendered) planes for a [`ToMemory`](crate::ToMemory),
+/// [`ToFile`](tutti_codec::ToFile), the [`Wave`](tutti_buffers::Wave) for a [`ToMemory`](crate::ToMemory),
 /// and `()` for a [`ToSink`](crate::ToSink), which has what it was given.
 ///
-/// Only a take written to a file is a clip: a take into memory or a sink has no file to
+/// Only a take written to a file is a voice: a take into memory or a sink has no file to
 /// read back.
 ///
 /// ```compile_fail,E0599
 /// # use tutti_session::{Recorded, ToMemory};
 /// fn f(done: Recorded<ToMemory>) {
-///     let _ = done.clip::<f32>();
+///     let _ = done.voice::<f32>();
 /// }
 /// ```
 ///
@@ -400,7 +399,7 @@ struct Shared {
 /// where
 ///     S::Error: Send + Sync + 'static,
 /// {
-///     let _ = done.clip::<f32>();
+///     let _ = done.voice::<f32>();
 /// }
 /// ```
 pub struct Recorded<D: Destination<F>, F: FftFloat = f32> {
@@ -488,11 +487,10 @@ impl<D: Destination<F>, F: FftFloat> Recorded<D, F> {
 
 #[cfg(all(feature = "sampler", codec))]
 impl<F: FftFloat> Recorded<tutti_codec::ToFile, F> {
-    /// The take as a clip, in the session's float, that starts where it
-    /// belongs ([`TakePlacement::start_beat`]): add it to the graph, in place of
-    /// the input if you like (`graph.replace(input.node(), done.clip()?)`), and
-    /// a bounce can fork it. Present with the `sampler` feature and a
-    /// `tutti-codec` `decode-*` feature on.
+    /// The take as a placed voice's config, in the session's float, at the wave's
+    /// own width, starting where the take belongs ([`TakePlacement::start_beat`]):
+    /// declare it as a node in a patch, and a bounce can fork it. Present with
+    /// the `sampler` feature and a `tutti-codec` `decode-*` feature on.
     ///
     /// # Errors
     ///
@@ -500,9 +498,18 @@ impl<F: FftFloat> Recorded<tutti_codec::ToFile, F> {
     /// back (a format whose decoder is not built in);
     /// [`Error::Place`](crate::Error::Place) for a wave the sampler cannot
     /// place.
-    pub fn clip<G: tutti_sampler::SamplerFloat>(&self) -> crate::Result<tutti_sampler::Clip<G>> {
+    ///
+    /// # Panics
+    ///
+    /// Never: the source has a window and unity gain, which `VoiceNodeConfig::placed` takes.
+    pub fn voice<G: tutti_sampler::SamplerFloat>(
+        &self,
+    ) -> crate::Result<tutti_sampler::VoiceNodeConfig<G, tutti_sampler::Placed>> {
         let wave = tutti_codec::read_wave::<G>(&self.output.path)?;
-        Ok(tutti_sampler::Clip::new(wave)?.at(self.placement.start_beat))
+        let source = tutti_sampler::MemorySourceConfig::try_from(std::sync::Arc::new(wave))?
+            .window(tutti_sampler::VoiceWindow::from(self.placement.start_beat));
+        Ok(tutti_sampler::VoiceNodeConfig::placed(source)
+            .expect("a source with a window and unity gain is placeable"))
     }
 }
 
@@ -552,20 +559,14 @@ pub enum TakeError {
     /// The planes' channels cannot be folded from the input's.
     #[error("the take's channels cannot be folded from the input's: {0}")]
     Fold(#[from] FoldError),
-    /// The finished file could not be put in place (a path appeared after the take was
-    /// armed, or the file system refused the move). The
-    /// whole take is kept at [`kept`](StagedCommitError::kept) and the path is
-    /// untouched; the file is the app's to move or delete.
-    #[error(transparent)]
-    Commit(#[from] StagedCommitError),
     /// The sink failed: a write, or closing it. What was written before the
     /// failure is in the sink.
     ///
-    /// A take written to a file keeps the file beside its path in `unfinished`
-    /// (a full disk on a write, a failed header or close) and leaves the path alone: the frames so far are
-    /// there, and the app owns the file, to move or delete. It is unfinished:
-    /// a FLAC file may end in a cut frame, and a WAV's or
-    /// AIFF's header states the whole frames on disk only if
+    /// A take written to a file keeps the file in `unfinished` (a full disk on a write, a
+    /// failed header, close or sync): the take is written in place, so `unfinished` names the
+    /// path itself, with the frames so far, and the app owns the file, to move or delete. It is
+    /// unfinished: a FLAC file may end in a cut frame, and a WAV's or AIFF's header states the
+    /// whole frames on disk only if
     /// [`header_describes_frames`](tutti_codec::Unfinished::header_describes_frames) says so.
     /// `unfinished` is `None` for a destination that is not a file.
     #[error("the take's sink failed")]
@@ -944,7 +945,8 @@ where
         let reader = self
             .graph
             .taps()
-            .open_ports(&ports, TapOptions::new(capacity).align(TapAlign::Raw))?;
+            .open_ports(&ports, TapOptions::new(capacity).align(TapAlign::Raw))?
+            .into_reader();
 
         // The transport records from the punch-in to the punch-out, or to the
         // take's end. A start the transport refuses fails the arm; a
@@ -1259,9 +1261,13 @@ mod tests {
     fn a_lost_gap_is_silence_in_place_and_counted() {
         let (reader, mut writer) = TapReader::pair(1, Samples::new(4096));
         let ramp = |from: usize, to: usize| (from..to).map(|i| i as f32 + 1.0).collect::<Vec<_>>();
-        writer.push_interleaved(Interleaved::new(&ramp(0, 100), writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&ramp(0, 100), writer.layout()).unwrap())
+            .expect("the reader is held");
         writer.skip(50);
-        writer.push_interleaved(Interleaved::new(&ramp(150, 250), writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&ramp(150, 250), writer.layout()).unwrap())
+            .expect("the reader is held");
 
         let kept = Arc::new(Mutex::new(Vec::new()));
         let map = Arc::new(TempoMap::constant(Bpm::of(120.0)).unwrap());

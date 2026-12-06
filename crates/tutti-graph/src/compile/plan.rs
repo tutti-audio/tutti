@@ -64,13 +64,13 @@ use crate::compile::program::{BySlot, Program};
 use crate::compile::timing::Timing;
 use crate::exec::arena::Role;
 use crate::model::fade::Fade;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
 use crate::node::io::PortKind;
-use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{InPlaceMask, Prepare, Wired};
 
-/// The audio slot every unconnected or `PortSource::Zero` input reads.
+/// The audio slot every unconnected input reads.
 pub(crate) const ZERO_SLOT: AudioSlotId = AudioSlotId::ZERO;
 /// The event slot every unconnected event input reads.
 pub(crate) const EMPTY_SLOT: EventSlotId = EventSlotId::EMPTY;
@@ -237,7 +237,9 @@ pub enum AudioDelayKey {
 /// the start of its next block if the sink survives (a dropped note-off would
 /// be a stuck note), and dropped with it otherwise; a
 /// [`ParamEvent`](Self::ParamEvent), an [`EdgeGain`](Self::EdgeGain) and an
-/// [`EventTap`](Self::EventTap) are not flushed.
+/// [`EventTap`](Self::EventTap) are not flushed: the events a tap's delay holds
+/// when the next plan does not carry it (the rate changed, or the delay or its
+/// source is gone) are counted in the lost count of the reader that tap had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EventDelayKey {
     /// One source of an event input port. Each source of a fan-in port can
@@ -1981,7 +1983,7 @@ mod tests {
             [3, 5, 7, 7, 9, 9, 9]
                 .into_iter()
                 .zip([0, 0, 0, 1, 0, 1, 2])
-                .map(|(k, p)| PortSource::Node(OutputPort::new(NodeKey(k), p)))
+                .map(|(k, p)| Some(PortSource::Node(OutputPort::new(NodeKey(k), p))))
                 .collect::<Vec<_>>(),
         );
         let mut g = GraphSpec::new(t);

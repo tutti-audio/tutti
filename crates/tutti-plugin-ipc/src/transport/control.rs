@@ -25,7 +25,7 @@ use tutti_plugin_types::StateUse;
 use tutti_plugin_types::{IpcError, IpcResult};
 
 use super::sys::Wakeup;
-pub(crate) use super::sys::{ControlUnparker, ControlWait, Watch, control_unparker};
+pub(crate) use super::sys::{ControlUnparker, ControlWait, control_unparker};
 use interprocess::local_socket::Stream;
 use std::io::Read;
 use std::thread;
@@ -265,12 +265,11 @@ pub(crate) fn send_detached(
     stream: &mut ControlStream,
     id: ReqId,
     msg: impl Into<ControlRequest>,
-    detached: Option<Detached>,
+    detached: Detached,
 ) -> IpcResult<Option<Lease>> {
     match detached {
-        Some(Detached::Blob(blob)) => send_object(stream, id, msg, blob).map(Some),
-        Some(Detached::Slab(slab)) => send_object(stream, id, msg, slab).map(|_| None),
-        None => send_object(stream, id, msg, ()).map(|()| None),
+        Detached::Blob(blob) => send_object(stream, id, msg, blob).map(Some),
+        Detached::Slab(slab) => send_object(stream, id, msg, slab).map(|_| None),
     }
 }
 
@@ -293,25 +292,40 @@ fn send_object<A: Attached>(
         .map_err(send_failed)
 }
 
-/// Writes `state` as the answer to request `id`: its `StateReady` frame and the
-/// object that follows it, for the mock servers of the tests that serve over
-/// this transport.
+/// Writes `frame` to `stream` and then `object`, which it announces, for the
+/// mock servers of the tests that serve over this transport: the server writes
+/// through its transport's writer hold, and this is the raw-stream write of a
+/// mock that has no transport. A frame with no object is written alone.
 ///
 /// # Errors
 ///
-/// The object cannot be made, or a write to the stream fails.
-#[cfg(feature = "testing")]
-pub fn send_state_reply(stream: &ControlStream, id: ReqId, state: &[u8]) -> IpcResult<()> {
-    let object = Blob::create(state)?;
-    let reply = crate::ControlReply::StateReady {
-        len: state.len() as u64,
-        blob: object.wire(),
-    };
-    write_frame(&mut &*stream, &crate::ControlFrame::Reply { id, reply })?;
-    let _lease = object
-        .send(super::sys::connection(stream))
-        .map_err(send_failed)?;
+/// A write to the stream fails.
+#[cfg(any(test, feature = "testing"))]
+pub fn send_reply(
+    stream: &ControlStream,
+    (frame, object): (crate::ControlFrame, Option<Blob>),
+) -> IpcResult<()> {
+    write_frame(&mut &*stream, &frame)?;
+    if let Some(object) = object {
+        let _lease = object
+            .send(super::sys::connection(stream))
+            .map_err(send_failed)?;
+    }
     Ok(())
+}
+
+/// Reads one request off `stream`, and takes and closes unread the object a
+/// state request announces, for the mock servers of the tests that serve over
+/// this transport: the frame after it stays in step. `None` at end of stream,
+/// or when what follows the request is not its object.
+#[cfg(any(test, feature = "testing"))]
+pub fn read_request(stream: &ControlStream) -> Option<crate::Request> {
+    use crate::protocol::frame::Framed;
+    let request: crate::Request = crate::protocol::frame::read_frame(&mut &*stream).ok()?;
+    if let Some(blob) = request.blob() {
+        Blob::receive(super::sys::connection(stream), blob.clone()).ok()?;
+    }
+    Some(request)
 }
 
 /// Wait longer each time a peeked stream comes back empty, never past `remaining`.
@@ -729,7 +743,7 @@ fn crashed_on_eof(e: std::io::Error) -> IpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AudioReply, AudioRequest, ControlFrame, News};
+    use crate::{AttachedRequest, AudioReply, AudioRequest, ControlFrame, News};
 
     /// A connected pair of local sockets.
     ///
@@ -784,7 +798,9 @@ mod tests {
 
         let Request { id, body } = read_frame(&mut server).unwrap();
         assert_eq!(id, ReqId::new(7));
-        let ControlRequest::SetupSharedMemory { slab, layout: got } = body else {
+        let ControlRequest::Attached(AttachedRequest::SetupSharedMemory { slab, layout: got }) =
+            body
+        else {
             panic!("the frame is not a setup");
         };
         assert_eq!(got, layout);
@@ -820,6 +836,8 @@ mod tests {
             status: Default::default(),
             refused: false,
             writes: crate::BlockWrites::Handed,
+            refusals: Default::default(),
+            lines: Default::default(),
         };
         let mut round = || {
             send(&mut p.host, &block).expect("send");

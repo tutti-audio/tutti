@@ -1,9 +1,10 @@
 use tutti_ump::U7;
+use tutti_ump::U14;
 
 use super::super::*;
 
-fn data(bytes: &[u8]) -> DetailsData {
-    DetailsData::new(bytes.to_vec()).unwrap()
+fn data(bytes: &[u8]) -> SevenBitData<U14> {
+    SevenBitData::<U14>::try_from(bytes.to_vec()).unwrap()
 }
 
 /// M2-121 Table 4 / M2-125 Table 4 / M2-123 Table 4 / M2-120 Table 4, typed out.

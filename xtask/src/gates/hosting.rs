@@ -11,6 +11,10 @@
 //! the contract's cases are what hold a format to it. An impl the contract
 //! does not list would be hostable without being tested in that hosting.
 //!
+//! The testing fake is the one exemption ([`NOT_FORMATS`]): it models an
+//! in-process format for host unit tests and has no plugin binary to run the
+//! contract against.
+//!
 //! Limits: a textual scan. It sees `impl [<..>] [path::]InProcess for [path::]Name`
 //! on one line in `crates/*/src`, maps `Name` to a contract format through
 //! `type L = ..::Name;` in `testing/tutti-plugin-contract/src/formats.rs`, and
@@ -24,6 +28,16 @@ use std::collections::{BTreeMap, BTreeSet};
 const MARKERS: [&str; 2] = ["InProcess", "OutOfProcess"];
 const FORMATS: &str = "testing/tutti-plugin-contract/src/formats.rs";
 const SUITES: &str = "testing/tutti-plugin-contract/tests";
+
+/// Types that implement a marker without being a format: `(file, type, reason)`.
+/// The pair is matched exactly, so the same type elsewhere, or another type in
+/// the file, is still held to the contract.
+const NOT_FORMATS: [(&str, &str, &str); 1] = [(
+    "crates/tutti-plugin-types/src/fake.rs",
+    "FakeLoaded",
+    "the testing fake stands in for an in-process format in host unit tests; \
+     no plugin binary exists to run the contract against",
+)];
 
 /// The `[\w:]*` run at the start of `s`.
 fn path_run(s: &str) -> &str {
@@ -196,6 +210,12 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
         };
         for (n, line) in text.lines().enumerate() {
             if let Some((marker, ty)) = impl_line(line) {
+                if NOT_FORMATS
+                    .iter()
+                    .any(|&(file, name, _)| file == path && name == ty)
+                {
+                    continue;
+                }
                 impls.push((marker, ty, format!("{path}:{}", n + 1)));
             }
         }
@@ -316,6 +336,27 @@ mod tests {
             r.findings[1]
                 .contains("ClapLoaded implements InProcess, but no contract format loads it")
         );
+    }
+
+    const FAKE: &str = "crates/tutti-plugin-types/src/fake.rs";
+
+    #[test]
+    fn the_testing_fake_is_not_a_format_but_nothing_else_is_exempt() {
+        let with = |path: &str, text: &str| {
+            let mut mem = tree(HOST_OK, FORMATS_OK, SUITE_OK);
+            mem.files.insert(path.to_owned(), text.to_owned());
+            check(&mem)
+        };
+        let r = with(FAKE, "impl InProcess for FakeLoaded {}\n");
+        assert_eq!(
+            r.out,
+            ["check-hosting: 2 hosting impls, each listed in the contract"]
+        );
+        let elsewhere = "crates/tutti-other/src/fake.rs";
+        let r = with(elsewhere, "impl InProcess for FakeLoaded {}\n");
+        assert!(r.findings[1].contains("FakeLoaded implements InProcess, but no contract format"));
+        let r = with(FAKE, "impl InProcess for FakeOther {}\n");
+        assert!(r.findings[1].contains("FakeOther implements InProcess, but no contract format"));
     }
 
     #[test]

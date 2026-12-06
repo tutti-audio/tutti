@@ -70,7 +70,8 @@
 
 use crate::OfflineWait;
 use crate::{
-    AudioBridge, AudioSlab, BATCH_OUTCOMES, BatchOutcome, HarmonyInputs, Replies, SlabWriter,
+    AudioBridge, AudioSlab, BATCH_OUTCOMES, BatchOutcome, HarmonyInputs, Refusals, Replies,
+    SlabWriter,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -79,9 +80,10 @@ use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 use tutti_platform::Instant;
 use tutti_plugin_types::{
-    BlockStatus, ChunkCounters, MidiEventVec, NoteExpressionChanges, ParameterChanges,
+    BlockStatus, ChunkCounters, MidiEventVec, NoteExpressionChanges, ParameterChanges, PluginFault,
     TransportChanges, TransportInfo, WireMidi,
 };
+use tutti_rt::RingFloat;
 use tutti_units::{SampleRate, Samples};
 
 /// The FIFO and the ring in one wire format `T`, each row `ceiling` frames
@@ -96,7 +98,7 @@ struct Rows<T> {
     ring: Vec<Vec<T>>,
 }
 
-impl<T: Float> Rows<T> {
+impl<T: RingFloat> Rows<T> {
     fn new(inputs: usize, outputs: usize, ceiling: usize) -> Self {
         Self {
             fifo: vec![vec![T::SILENCE; ceiling]; inputs],
@@ -276,8 +278,8 @@ pub(crate) struct BlockPayload {
     pub harmony: HarmonyInputs,
     /// The transport at the chunk's first frame.
     pub transport: TransportInfo,
-    /// The transport changes after it, each at its chunk frame (doc 020
-    /// stage 5b; `transport_walk`). Inline: nothing allocates.
+    /// The transport changes after it, each at its chunk frame
+    /// (`transport_walk`). Inline: nothing allocates.
     pub changes: TransportChanges,
 }
 
@@ -334,6 +336,17 @@ pub(crate) trait Chunks {
     /// had not arrived by the time the chunk was collected: a status that is
     /// late is not applied, and the caller errs long.
     fn status(&mut self, _status: BlockStatus) {}
+    /// What the plugin's host refused while it ran the chunks whose replies
+    /// were read since the last call, handed over with their
+    /// [`status`](Self::status).
+    fn refusals(&mut self, _refusals: Refusals) {}
+    /// One of the plugin's log lines from the chunks whose replies were read
+    /// since the last call, handed over with their [`refusals`](Self::refusals).
+    /// Returns whether the host took it: a line the host has no room for is
+    /// counted lost by the caller.
+    fn line(&mut self, _line: tutti_plugin_types::RtRecord) -> bool {
+        false
+    }
     /// One of those events, at frame `frame` of this call: where the ring
     /// plays the chunk frame it was emitted at, so it keeps its place against
     /// the plugin's audio. Called in frame order.
@@ -382,6 +395,14 @@ pub(crate) struct Batcher {
     /// What the plugin said at the end of the chunk the ring holds
     /// (`collect`): `Continue` until its reply is read.
     said: BlockStatus,
+    /// What the replies drained in `collect` said the plugin's host refused:
+    /// `None` when none was drained, which says nothing of the chunk.
+    refused: Option<Refusals>,
+    /// The plugin's log lines the replies drained in `collect` carried, on
+    /// their way to the host; inline, so the drain never allocates.
+    lines: tutti_plugin_types::LineVec,
+    /// The lines of those replies that `lines` had no room for.
+    lines_dropped: u64,
     /// What the pipeline reports to its controls.
     counters: Arc<ChunkCounters>,
     /// Chunks collected unanswered, and not yet seen answered
@@ -428,6 +449,9 @@ impl Batcher {
             reply_armed: false,
             reply: MidiEventVec::new(),
             said: BlockStatus::Continue,
+            refused: None,
+            lines: tutti_plugin_types::LineVec::new(),
+            lines_dropped: 0,
             counters: Arc::default(),
             unanswered: [0; BATCH_OUTCOMES],
         }
@@ -561,12 +585,11 @@ impl Batcher {
             // hung server must not hold the bridge thread one budget per
             // chunk the render still submits.
             bridge.set_reply_wait(watch.reply_wait());
-            tracing::warn!(
-                seq,
-                budget = ?watch.budget(),
-                "offline plugin fork: block not published in time; \
-                 rendering silence from here on"
-            );
+            // Told to the node through the chunk's refusals: the audio thread
+            // never logs, and the fork's health probe reads the latch.
+            self.refused
+                .get_or_insert_default()
+                .fault(PluginFault::OfflineGaveUp);
             return;
         }
         // The latch outlives the bridge: the health probe reads the watch, and
@@ -585,7 +608,15 @@ impl Batcher {
         // two raced. Within the same budget; a reply that never comes costs
         // its MIDI, never the audio (no `give_up`).
         progress.wait_until(deadline, || {
-            bridge.is_crashed() || self.replies.take(seq, &mut self.reply, &mut self.said)
+            bridge.is_crashed()
+                || self.replies.take(
+                    seq,
+                    &mut self.reply,
+                    &mut self.said,
+                    &mut self.refused,
+                    &mut self.lines,
+                    &mut self.lines_dropped,
+                )
         });
     }
 
@@ -641,6 +672,9 @@ impl Batcher {
     fn collect(&mut self, bridge: &AudioBridge, host: &mut impl Chunks) {
         self.reply.clear();
         self.said = BlockStatus::Continue;
+        self.refused = None;
+        self.lines.clear();
+        self.lines_dropped = 0;
         self.watch_late(bridge);
         self.await_output(bridge);
         let chunk = self.chunk;
@@ -664,6 +698,9 @@ impl Batcher {
             self.expect_seq.unwrap_or(0),
             &mut self.reply,
             &mut self.said,
+            &mut self.refused,
+            &mut self.lines,
+            &mut self.lines_dropped,
         );
         let last = u32::try_from(chunk.saturating_sub(1)).unwrap_or(u32::MAX);
         for e in self.reply.iter_mut() {
@@ -671,6 +708,17 @@ impl Batcher {
         }
         tutti_plugin_types::insertion_sort_by_key(&mut self.reply, |e| e.offset);
         host.status(self.said);
+        if let Some(refusals) = self.refused.take() {
+            host.refusals(refusals);
+        }
+        // The lines the host has no room for are lost beside the ones the
+        // replies had no room for: one count, the pipeline's.
+        for line in self.lines.drain(..) {
+            if !host.line(line) {
+                self.lines_dropped += 1;
+            }
+        }
+        self.counters.note_lines_lost(self.lines_dropped);
         self.expect_seq = None;
         self.counters.in_flight.store(0, Ordering::Release);
     }
@@ -1019,12 +1067,13 @@ mod tests {
             reason: "the plugin's own message".to_owned(),
         };
         let mock = MockServer::start("batcher_refusal", move |msg| match msg {
-            crate::ControlRequest::SetSampleRate { rate } => {
-                Action::Reply(Box::new(crate::ControlReply::SampleRateSet {
+            crate::ControlRequest::SetSampleRate { rate } => Action::Reply(Box::new(
+                crate::SampleRateSet {
                     rate,
                     refusal: Some(cause()),
-                }))
-            }
+                }
+                .into(),
+            )),
             _ => Action::Silent,
         });
         let audio = mock.bridge.audio();
@@ -1057,6 +1106,42 @@ mod tests {
         assert_eq!(
             wait.refusal(),
             Some(RateRefusal::new(SampleRate::SR_96K, cause()))
+        );
+    }
+
+    /// **An offline wait that gives up tells the chunk's refusals, and neither
+    /// logs nor allocates**: the audio thread's report is the fault the node
+    /// logs, beside the latch the fork's health probe reads.
+    #[test]
+    fn a_wait_that_gives_up_reports_its_fault_without_allocating() {
+        use crate::client::hostile_peer_tests::{Action, MockServer};
+
+        let mock = MockServer::start("batcher_give_up", |_| Action::Silent);
+        let audio = mock.bridge.audio();
+        // The budget only bounds the hang: nothing publishes, so the wait ends at it.
+        let (wait, switch) = OfflineWait::new(
+            std::time::Duration::from_millis(50),
+            Arc::clone(audio.watch()),
+        );
+        let wait = Arc::new(wait);
+        let mut b = Batcher::new(
+            2,
+            2,
+            FloatWidth::F32,
+            MAX_CHUNK,
+            slab(MAX_CHUNK),
+            response_ring().1,
+        );
+        switch.arm(true);
+        b.set_offline_wait(Arc::clone(&wait));
+        b.expect_seq = Some(1);
+        assert_no_alloc::assert_no_alloc(|| b.await_output(audio));
+        assert!(wait.stopped_waiting(), "the latch");
+        assert_eq!(
+            b.refused
+                .as_ref()
+                .map(|r| r.faults.iter().collect::<Vec<_>>()),
+            Some(vec![(PluginFault::OfflineGaveUp, 1)])
         );
     }
 

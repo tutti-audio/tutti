@@ -24,16 +24,17 @@
 //!
 //! The model in `tests/request_flags_loom.rs` runs this code.
 
+use tutti_units::Ranged;
+
 use crate::sync::{AtomicU32, Ordering};
 
 /// Flags in an [`AtomicRequestFlags`].
 pub(crate) const REQUEST_FLAGS: u8 = 32;
 
-tutti_units::ranged! {
-    /// One kind of request: a position in an [`AtomicRequestFlags`], `0..32`.
-    #[derive(Eq, Hash)]
-    RequestFlag(u8), RequestFlagOutOfRange, "a request flag below 32", |raw| raw < REQUEST_FLAGS
-}
+/// One kind of request: a position in an [`AtomicRequestFlags`], `0..32`.
+#[derive(Eq, Hash, Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = RequestFlagOutOfRange, what = "a request flag below 32", valid = |raw| raw < REQUEST_FLAGS)]
+pub struct RequestFlag(u8);
 
 impl RequestFlag {
     const fn mask(self) -> u32 {

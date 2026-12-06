@@ -5,15 +5,15 @@ use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::TransportPosition;
 use tutti_graph::UmpAt;
-use tutti_graph::{Cx, EventKind, IntoNode, Io, Node, NodeKey, NodeParts, Prepare, Shape, Status};
+use tutti_graph::{
+    Cx, Event, EventKind, ForkByClone, Io, Node, NodeKey, Offset, Prepare, Shape, Status,
+};
 use tutti_midi_runtime::{ClipEvents, MidiOut, Outgoing, Taken, TimedMidiEvent};
 use tutti_rt::Mutex;
-use tutti_session::Session;
+use tutti_session::{Declarations, Graph, NodeDecl, Offline, Session};
 use tutti_ump::{Address, CCNumber, MidiGroup};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
-use tutti_units::Bpm;
 use tutti_units::{Beat, BeatDuration};
 
 /// The mezzo-forte default: MIDI 2.0's center velocity.
@@ -33,7 +33,17 @@ pub(crate) fn next_block() -> tutti_platform::Instant {
 pub(crate) type Seen = tutti_fixtures::Record<(u64, Ump)>;
 
 /// A stand-in synth: one MIDI event input, logged with each event's absolute frame.
+/// Two taps are equal when they log into one record. As a `ForkByClone` node,
+/// a bounce's fork shares the live record, so a test that bounces a session
+/// with a tap reads both runs in one record.
+#[derive(Clone)]
 pub(crate) struct Tap(pub Seen);
+
+impl PartialEq for Tap {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
 
 impl Tap {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
@@ -59,11 +69,82 @@ impl Node for Tap {
     fn reset(&mut self) {}
 }
 
-impl IntoNode for Tap {
-    type Controls = ();
-    fn into_parts(self) -> NodeParts<()> {
-        IntoNode::into_parts(tutti_graph::Unforkable(self))
+/// Sends what it is mailed on event output 0: stands in for a source of MIDI.
+/// Two are equal when they share one mailbox.
+#[derive(Clone)]
+pub(crate) struct Src(pub Mail);
+
+/// What a [`Src`] and a group source are mailed: UMP words.
+pub(crate) type Mail = tutti_fixtures::Shared<Vec<[u32; 4]>>;
+
+impl PartialEq for Src {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
     }
+}
+
+impl Src {
+    const SHAPE: Shape = Shape::EMPTY.events(0, 1);
+    const OUT: tutti_graph::OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for Src {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        for w in self.0.lock().unwrap().drain(..) {
+            let _ = io
+                .event_out(Self::OUT)
+                .push(Event::midi(Offset::ZERO, Ump(w)));
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// Stands in for an input that hears the Groups `ports` lays out: sends each
+/// packet it is mailed out of the port its address names, as an input node's
+/// ports are.
+#[derive(Clone)]
+pub(crate) struct GroupSrc(Mail, tutti_midi_runtime::MidiInputPorts);
+
+impl PartialEq for GroupSrc {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0) && self.1 == other.1
+    }
+}
+
+impl GroupSrc {
+    pub(crate) fn new(mail: Mail, ports: tutti_midi_runtime::MidiInputPorts) -> Self {
+        Self(mail, ports)
+    }
+
+    fn declared(ports: tutti_midi_runtime::MidiInputPorts) -> Shape {
+        Shape::EMPTY.events(0, ports.count())
+    }
+}
+
+impl Node for GroupSrc {
+    fn shape(&self) -> Shape {
+        Self::declared(self.1)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        for w in self.0.lock().unwrap().drain(..) {
+            let ump = Ump(w);
+            let port = self
+                .1
+                .output_of(&Self::declared(self.1), &ump)
+                .expect("a Group the node hears");
+            let _ = io.event_out(port).push(Event::midi(Offset::ZERO, ump));
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
 }
 
 /// An offline session at 48 kHz, stereo: the builder's MIDI nodes in.
@@ -96,11 +177,140 @@ impl Wire {
     }
 }
 
-/// A tap in `s`'s graph, and what it hears.
-pub(crate) fn tap(s: &mut Session) -> (NodeKey, Seen) {
-    let seen = tutti_fixtures::Record::new();
-    let node = s.graph().add(Tap(seen.clone()));
-    (node.erase(), seen)
+/// The declarations of the taps `names`, and what each hears: a patch that
+/// declares more nodes extends them, since a patch declares the whole graph.
+pub(crate) fn tap_decls<const N: usize>(
+    names: [&'static str; N],
+) -> (Declarations<&'static str, Graph>, [Seen; N]) {
+    let seen = names.map(|_| Seen::new());
+    (tap_decls_hearing(names.iter().copied().zip(&seen)), seen)
+}
+
+/// The declarations of the taps `taps`, each hearing into the `Seen` it is paired with:
+/// a later patch declares the same taps again over what they already heard.
+pub(crate) fn tap_decls_hearing<'a>(
+    taps: impl IntoIterator<Item = (&'static str, &'a Seen)>,
+) -> Declarations<&'static str, Graph> {
+    let mut d = Declarations::default();
+    d.extend(
+        taps.into_iter()
+            .map(|(name, seen)| NodeDecl::new(name, ForkByClone(Tap(seen.clone())))),
+    );
+    d
+}
+
+/// The node key of the tap declared under `name`.
+pub(crate) fn tap_key(s: &Session, name: &'static str) -> NodeKey {
+    crate::declared::node_key::<Offline, Tap>(s, name)
+}
+
+/// The taps `names` declared in `s` in one patch, each one's key and what it hears.
+pub(crate) fn taps<const N: usize>(
+    s: &mut Session,
+    names: [&'static str; N],
+) -> [(&'static str, Seen); N] {
+    let (d, seen) = tap_decls(names);
+    s.patch(d).expect("patches");
+    std::array::from_fn(|i| (names[i], seen[i].clone()))
+}
+
+/// A tap in `s` that every input routes to, and what it hears.
+#[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
+pub(crate) fn routed_tap(s: &mut Session) -> Seen {
+    use tutti_session::{MidiRouteRule, MidiRoutes};
+    let (mut d, [seen]) = tap_decls(["tap"]);
+    d.extend([MidiRoutes::every_input().rule(MidiRouteRule::new().to("tap"))]);
+    s.patch(d).expect("patches");
+    seen
+}
+
+/// A tap in `s`, and what it hears.
+pub(crate) fn tap(s: &mut Session) -> (&'static str, Seen) {
+    let [one] = taps(s, ["tap"]);
+    one
+}
+
+/// Passes the MIDI at its event input on to its event output.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Relay;
+
+impl Relay {
+    const SHAPE: Shape = Shape::EMPTY.events(1, 1);
+    const IN: tutti_graph::InEvents = Self::SHAPE
+        .event_input(0)
+        .expect("one event input is declared");
+    const OUT: tutti_graph::OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for Relay {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        // A bounded stack copy: the node allocates nothing.
+        let mut heard = [(Offset::ZERO, Ump([0; 4])); 64];
+        let mut n = 0;
+        for e in io.events(Self::IN) {
+            if let EventKind::Midi(ump) = e.kind
+                && n < heard.len()
+            {
+                heard[n] = (e.offset, ump);
+                n += 1;
+            }
+        }
+        for &(offset, ump) in &heard[..n] {
+            let _ = io.event_out(Self::OUT).push(Event::midi(offset, ump));
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// The event output of the [`Relay`] [`keys_into`] declares, as a start of wires.
+pub(crate) fn relay_out() -> tutti_session::OutputEnd<&'static str, tutti_session::EventWire> {
+    tutti_session::Mention::new("relay").event_output(0)
+}
+
+/// A [`Relay`] declared under "relay" with `wire` out of it (into a port's or a
+/// sink's end), and the keys that play it: the way a test plays into a node the
+/// session owns. A patch after it declares what it likes.
+pub(crate) fn keys_into(
+    s: &mut Session,
+    wire: impl tutti_session::IntoPatch<&'static str, Graph>,
+) -> tutti_midi_runtime::MidiKeys {
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("relay", ForkByClone(Relay))]);
+    s.patch((d, wire)).expect("patches");
+    s.midi().input(&"relay").expect("the relay takes events")
+}
+
+/// The event output of the clip [`clip_into`] declares, as a start of wires.
+pub(crate) fn clip_out() -> tutti_session::OutputEnd<&'static str, tutti_session::EventWire> {
+    tutti_session::Mention::new("clip").event_output(0)
+}
+
+/// A clip node declared under "clip" with `config` and `wire` out of it, and its
+/// key. A patch after it declares what it likes.
+pub(crate) fn clip_into(
+    s: &mut Session,
+    config: tutti_midi_runtime::MidiClipConfig,
+    wire: impl tutti_session::IntoPatch<&'static str, Graph>,
+) -> tutti_session::Key<tutti_midi_runtime::MidiClipNode> {
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("clip", config)]);
+    s.patch((d, wire)).expect("patches");
+    s.key::<tutti_midi_runtime::MidiClipConfig>(&"clip")
+        .expect("declared")
+}
+
+/// Options of an event tap that reads every event as the port wrote it.
+#[cfg(feature = "midi-hardware")]
+pub(crate) fn raw_tap() -> tutti_graph::EventTapOptions {
+    tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(256))
+        .align(tutti_graph::TapAlign::Raw)
 }
 
 /// Renders `n` 512-frame blocks.
@@ -158,9 +368,14 @@ impl Keyed {
         Self { session, keys }
     }
 
-    /// The port's input node: what a route rule or a follower reads.
-    pub(crate) fn input(&self) -> NodeKey {
-        self.keys.node()
+    /// Closes the input port: the session without it.
+    pub(crate) fn close_port(self) -> Session {
+        self.session
+    }
+
+    /// The input port: what a follower or a wire reads.
+    pub(crate) fn port(&self) -> &tutti_session::MidiInput {
+        &self.keys
     }
 }
 
@@ -177,54 +392,6 @@ impl std::ops::DerefMut for Keyed {
     fn deref_mut(&mut self) -> &mut Session {
         &mut self.session
     }
-}
-
-/// The ports of `layout`'s input `input` that carry `channels` of `group`, and
-/// the Group's channelless port.
-#[cfg(feature = "midi-hardware")]
-pub(crate) fn input_ports(
-    layout: tutti_midi_runtime::MidiInputPorts,
-    input: NodeKey,
-    group: u8,
-    channels: &[u8],
-) -> std::collections::BTreeSet<tutti_graph::EventOutputPort> {
-    use tutti_ump::{MidiChannel, MidiGroup};
-    let group = MidiGroup::of(group);
-    channels
-        .iter()
-        .map(|&c| layout.channel(input, group, MidiChannel::of(c)).unwrap())
-        .chain(layout.channelless(input, group))
-        .collect()
-}
-
-/// Every port of `layout`'s input `input`.
-#[cfg(feature = "midi-hardware")]
-pub(crate) fn every_input_port(
-    layout: tutti_midi_runtime::MidiInputPorts,
-    input: NodeKey,
-) -> std::collections::BTreeSet<tutti_graph::EventOutputPort> {
-    layout.listening(input, None, None).collect()
-}
-
-/// A session over a fake OS with one device, `Keys`, opened as an input port
-/// (hearing Groups up to `groups`, the first alone with `None`): the port's
-/// input node, which route rules wire from.
-#[cfg(feature = "midi-hardware")]
-pub(crate) fn with_input(groups: Option<tutti_ump::MidiGroup>) -> (Keyed, NodeKey) {
-    use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-    let (backend, _fake) =
-        FakeBackend::build_with(vec![persistent_endpoint(1, "Keys")], vec![], usize::MAX);
-    let mut builder = Session::builder()
-        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new());
-    if let Some(last) = groups {
-        builder = builder.midi_groups(last);
-    }
-    let mut s = builder.build().expect("builds");
-    let _ = s.update();
-    let keys = s.midi().devices().remove(0);
-    let port = s.open_input(keys).expect("opens");
-    let node = port.node();
-    (Keyed::new(s, port), node)
 }
 
 /// Opening a port the way an app does, over a fake OS whose start is ready at
@@ -323,16 +490,75 @@ pub(crate) fn headed_clip() -> ClipEvents {
     )
 }
 
-/// One frame of the audio side, the `n`th, on a rolling transport that has
-/// run `n` frames (a beat is 24 000 frames at 120 BPM) from beat 0.01, past the
-/// clip's Program Change 5 at beat 0.001.
-pub(crate) fn tick(side: &mut tutti_session::AudioSide, n: u32) {
-    side.set_transport(TransportPosition::new(
-        true,
-        Bpm::of(120.0),
-        Beat::new(0.01 + f64::from(n) / 24_000.0),
-        None,
-    ));
+/// One frame of the session, rendered: on a transport rolling (a beat is
+/// 24 000 frames at 120 BPM and 48 kHz) from beat 0.01, past the clip's
+/// Program Change 5 at beat 0.001: the `n`th frame after a locate to 0.01
+/// and a play is at beat `0.01 + n / 24_000`.
+pub(crate) fn tick(s: &mut Session) {
     let mut out = [0.0f32; 2];
-    side.tick(InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+    s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+}
+
+/// The session's sync node wired back to the input a fake device feeds: what
+/// the node sent on frame `f` arrives on frame `f` plus the wire's latency, as
+/// an instant that places it there from where the playhead is now.
+#[cfg(feature = "midi-hardware")]
+pub(crate) struct SyncLoop {
+    tap: tutti_graph::EventTapReader,
+    latency: f64,
+}
+
+#[cfg(feature = "midi-hardware")]
+impl SyncLoop {
+    /// A wire of `latency` seconds on the session's sync node. The tap is
+    /// committed by the next update.
+    pub(crate) fn new(s: &mut Session, latency: f64) -> Self {
+        let tap = s
+            .open_event_tap(
+                tutti_session::MidiSync.event_output(),
+                tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
+                    .align(tutti_graph::TapAlign::Raw),
+            )
+            .expect("the sync node is in the graph");
+        Self { tap, latency }
+    }
+
+    /// Carries what the node sent since the last call into the device `keys`;
+    /// what it carried.
+    pub(crate) fn carry(
+        &mut self,
+        s: &Session,
+        fake: &tutti_midi_hardware::test_support::FakeCounters,
+        keys: u64,
+    ) -> Vec<Ump> {
+        let graph_rate = s.playhead().rate();
+        let rate = graph_rate.get();
+        let (now, here) = (
+            tutti_platform::Instant::now(),
+            s.playhead().frame().get() as f64,
+        );
+        let mut chunk = [tutti_graph::TapEvent {
+            at: tutti_units::Moment::new(tutti_units::Frame::ZERO, tutti_units::SampleRate::SR_48K),
+            ump: Ump([0; 4]),
+        }; 256];
+        let mut carried = Vec::new();
+        loop {
+            let n = self.tap.pop_into(&mut chunk);
+            for e in &chunk[..n] {
+                let frame = e.at.frame().rescaled(e.at.rate(), graph_rate);
+                let ahead = (frame.get() as f64 + self.latency * rate - here) / rate;
+                let at = if ahead >= 0.0 {
+                    now + std::time::Duration::from_secs_f64(ahead)
+                } else {
+                    now.checked_sub(std::time::Duration::from_secs_f64(-ahead))
+                        .expect("an instant a block back")
+                };
+                assert!(fake.send_input(tutti_midi_device::EndpointId::from_raw(keys), e.ump, at));
+                carried.push(e.ump);
+            }
+            if n < chunk.len() {
+                return carried;
+            }
+        }
+    }
 }

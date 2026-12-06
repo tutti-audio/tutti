@@ -18,6 +18,7 @@
 
 #![cfg(feature = "clap")]
 
+use tutti_fixtures::{WavePlanes, block_on};
 use tutti_graph::testing::WireDeclared;
 
 use crate::clap_probe;
@@ -209,9 +210,16 @@ fn a_fork_and_the_live_instance_do_not_reach_each_other() {
             tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
         )
         .expect("the probe forks");
-    // No block has run: the -6 dB write is the host's, stated beside the state.
-    let state_at_fork = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    // The fork's own save flushed the -6 dB write to the live plugin, as every
+    // save does. A write made after it, with no block run, is the host's alone:
+    // stated beside the state.
+    probe
+        .client
+        .handle()
+        .send_parameter(GAIN, gain_at(-6.0))
+        .expect("a declared parameter");
+    let state_at_fork = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe saves");
     assert_eq!(state_at_fork.pending.len(), 1, "the write no block applied");
 
@@ -275,20 +283,22 @@ fn a_fork_and_the_live_instance_do_not_reach_each_other() {
 
     // The live state moved only by its own parameter change: the blocks of its
     // run applied -15 dB, and put the gain back (through the handle, the path a
-    // host has once the node is in a graph) it is byte for byte what the run
-    // left, with the -6 dB write stated beside it as it was at the fork.
-    let ran = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    // host has once the node is in a graph) it is byte for byte what it was at
+    // the fork (a save flushes the host's writes to the plugin before it reads
+    // the state), with the -6 dB write stated beside it as it was at the fork.
+    let ran = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe saves");
     assert!(ran.pending.is_empty(), "the run's blocks applied its write");
     handle
         .send_parameter(GAIN, gain_at(-6.0))
         .expect("a declared parameter");
-    let back = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    let back = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe saves");
+    assert_ne!(back.bytes, ran.bytes, "the flush put the gain back");
     assert_eq!(
-        back.bytes, ran.bytes,
+        back.bytes, state_at_fork.bytes,
         "rendering the fork changed the live instance's state"
     );
     assert_eq!(back.pending, state_at_fork.pending, "the gain put back");
@@ -366,11 +376,14 @@ fn a_fork_is_saved_and_restored_as_a_duplicate_and_a_project_save_is_not() {
 
     // The probe stamps the context after its 4-byte magic.
     const CONTEXT_BYTE: usize = 4;
-    let project = probe
-        .handle
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("the project save")
-        .bytes;
+    let project = block_on(
+        probe
+            .handle
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect("answered")
+    .expect("the project save")
+    .bytes;
     assert_eq!(project[CONTEXT_BYTE], 3, "a project save is FOR_PROJECT");
 
     probe
@@ -688,10 +701,19 @@ fn fork_graph(live: &Editor, rate: SampleRate) -> tutti_export::RenderGraph {
 /// `config`'s render of `graph` into memory (a job and the planes' width) under
 /// a control nobody cancels.
 fn render_to_buffers(
+    graph: tutti_export::RenderGraph,
+    config: &(tutti_export::Job, tutti_buffers::ChannelLayout),
+    clock: &dyn tutti_timeline::RenderClock,
+) -> tutti_export::Result<tutti_export::Outcome<tutti_buffers::Wave>> {
+    render_counting_losses(graph, config, clock).map(|outcome| outcome.map(|(wave, _)| wave))
+}
+
+/// [`render_to_buffers`], with the events the render lost beside the audio.
+fn render_counting_losses(
     mut graph: tutti_export::RenderGraph,
     config: &(tutti_export::Job, tutti_buffers::ChannelLayout),
     clock: &dyn tutti_timeline::RenderClock,
-) -> tutti_export::Result<tutti_export::Outcome<tutti_export::Rendered>> {
+) -> tutti_export::Result<tutti_export::Outcome<(tutti_buffers::Wave, u64)>> {
     let mut outputs = tutti_export::Outputs::new();
     let planes = outputs.buffers(tutti_export::Output::main_output(
         tutti_export::BufferTarget::new(config.1),
@@ -704,14 +726,17 @@ fn render_to_buffers(
         &mut tutti_export::Control::none(),
     )
     .map(|outcome| {
-        outcome.map(|mut done| done.take_buffers(&planes).expect("a key of these outputs"))
+        outcome.map(|mut done| {
+            let wave = done.take_buffers(&planes).expect("a key of these outputs");
+            (wave, done.dropped_events())
+        })
     })
 }
 
 /// Export the plugin through `tutti_export` exactly as an export does: fork
 /// the live graph offline (`fork_graph`), render half a second to
 /// buffers.
-fn export_through_a_fork(live: &Editor) -> tutti_export::Result<tutti_export::Rendered> {
+fn export_through_a_fork(live: &Editor) -> tutti_export::Result<tutti_buffers::Wave> {
     let rate = SampleRate::of(SAMPLE_RATE);
     let graph = fork_graph(live, rate);
     let config = (
@@ -756,7 +781,10 @@ fn an_export_through_a_failing_fork_fails_by_name() {
     let (live, _exec) = live_graph(bound(probe.client));
 
     let healthy = export_through_a_fork(&live).expect("a healthy fork exports");
-    assert!(healthy.planes()[0].iter().any(|&s| s != 0.0), "audible");
+    assert!(
+        healthy.channel(0).samples().iter().any(|&s| s != 0.0),
+        "audible"
+    );
 
     let failed = |kind: ForkFaultKind| match export_through_a_fork(&live) {
         Err(tutti_export::RenderError::ForkFailed {
@@ -818,7 +846,7 @@ fn a_clip_note_reaches_an_exported_plugin_on_its_frame() {
         .expect("the fork exports")
         .into_finished()
         .expect("nothing cancels a control with no token");
-    let onset = rendered.planes()[0].iter().position(|&s| s != 0.0);
+    let onset = rendered.channel(0).samples().iter().position(|&s| s != 0.0);
     assert_eq!(
         onset,
         Some(NOTE_FRAME + chunk.get()),
@@ -908,7 +936,7 @@ fn a_chord_larger_than_a_chunk_ends_and_the_export_counts_the_loss() {
             .event_loss(policy),
             tutti_buffers::ChannelLayout::MONO,
         );
-        render_to_buffers(graph, &config, timeline.as_ref()).map(|outcome| {
+        render_counting_losses(graph, &config, timeline.as_ref()).map(|outcome| {
             outcome
                 .into_finished()
                 .expect("nothing cancels a control with no token")
@@ -919,9 +947,9 @@ fn a_chord_larger_than_a_chunk_ends_and_the_export_counts_the_loss() {
         matches!(err, tutti_export::RenderError::EventsDropped { count: 144 }),
         "{err:?}"
     );
-    let rendered = render(tutti_export::EventLossPolicy::Allow).expect("allowed");
-    assert_eq!(rendered.dropped_events(), 144);
-    let gate = &rendered.planes()[0];
+    let (rendered, dropped) = render(tutti_export::EventLossPolicy::Allow).expect("allowed");
+    assert_eq!(dropped, 144);
+    let gate = rendered.channel(0).samples();
     let chunk = tutti_export::GRAPH_MAX_BLOCK.get();
     assert_eq!(gate.iter().position(|&s| s != 0.0), Some(5_200 + chunk));
     assert_eq!(
@@ -1318,7 +1346,7 @@ fn an_export_is_aligned_when_the_plugin_latency_moves_offline() {
         .expect("a fork whose latency settled exports without a fault")
         .into_finished()
         .expect("nothing cancels a control with no token");
-    let plane = &rendered.planes()[0];
+    let plane = rendered.channel(0).samples();
     assert!(!plane.is_empty());
     let wrong = plane
         .iter()
@@ -1423,9 +1451,8 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
     );
     let saved = loop {
         let _ = drive_live(&mut live, 4);
-        let saved = probe
-            .handle
-            .save_state(StateUse::Duplicate)
+        let saved = block_on(probe.handle.save_state(StateUse::Duplicate))
+            .expect("answered")
             .expect("the probe saves");
         if saved.pending.is_empty() {
             break saved;
@@ -1460,11 +1487,16 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
         |(), bytes| ipc.load_state(bytes, StateUse::Duplicate),
     )
     .expect("the preset and the state load");
-    assert_eq!(ipc.bridge().audio().parameter(GAIN), Some(gain_at(-6.0)));
+    assert_eq!(
+        futures_lite::future::block_on(ipc.bridge().audio().parameter_answer(GAIN))
+            .and_then(Result::ok)
+            .map(|value| value.plugin),
+        Some(gain_at(-6.0))
+    );
 }
 
 /// **An export renders a graph of plugins the same on a worker pool as
-/// alone** (doc 013, "The parallel executor"): two out-of-process probes side by side, each
+/// alone**: two out-of-process probes side by side, each
 /// at its own gain, forked offline twice — once rendered on the export's
 /// thread, once on a four-participant `WorkerPool`, where the two plugins'
 /// blocks go to their servers from different threads at once — and the two
@@ -1535,7 +1567,7 @@ fn an_export_of_plugins_is_bit_identical_on_a_pool() {
             .expect("the fork exports")
             .into_finished()
             .expect("nothing cancels a control with no token");
-        (rendered.into_planes(), parallel)
+        (rendered.to_planes(), parallel)
     };
     let (serial, was_parallel) = export(false);
     assert!(!was_parallel);

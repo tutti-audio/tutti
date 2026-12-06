@@ -1,4 +1,4 @@
-//! A follower whose input node is removed ends: the session raises
+//! A follower whose input port is closed ends: the session raises
 //! `MidiEvent::Unfollowed`, drops the follower, and publishes the maps it stepped
 //! as the base again, so the tempo is the app's and another follower is accepted.
 //!
@@ -15,7 +15,6 @@ use tutti_graph::{EventCapacity, EventTapOptions, TapAlign};
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_protocol::SysexDeviceId;
-use tutti_midi_runtime::MidiInputPorts;
 use tutti_session::{
     ClockKind, FollowClock, FollowKind, FollowMachineControl, FollowTempo, MidiError, MidiEvent,
     MidiInput, Session, SessionEvent, UnfollowCause,
@@ -29,8 +28,15 @@ const OURS: SysexDeviceId = SysexDeviceId::of(5);
 struct Rig {
     s: Session,
     fake: FakeCounters,
-    first: MidiInput,
+    /// Dropped to close the port.
+    first: Option<MidiInput>,
     second: MidiInput,
+}
+
+impl Rig {
+    fn first(&self) -> &MidiInput {
+        self.first.as_ref().expect("the first port is open")
+    }
 }
 
 fn rig() -> Rig {
@@ -51,7 +57,7 @@ fn rig() -> Rig {
     Rig {
         s,
         fake,
-        first,
+        first: Some(first),
         second,
     }
 }
@@ -63,7 +69,7 @@ struct Follower {
     name: &'static str,
     kind: FollowKind,
     follow: fn(&mut Rig),
-    refused_meanwhile: Option<fn(&mut Rig) -> Result<(), MidiError>>,
+    refused_meanwhile: Option<fn(&mut Rig) -> Result<(), MidiError<&'static str>>>,
     still_following: fn(&mut Session) -> bool,
 }
 
@@ -72,15 +78,15 @@ const FOLLOWERS: [Follower; 3] = [
         name: "the Flex tempo follower",
         kind: FollowKind::Tempo,
         follow: |r| {
-            let node = r.first.node();
+            let input = r.first().clone();
             r.s.midi()
-                .follow_tempo(FollowTempo::new(node, G))
+                .follow_tempo(FollowTempo::new(&input, G))
                 .expect("follows");
         },
         refused_meanwhile: Some(|r| {
-            let node = r.second.node();
+            let input = r.second.clone();
             r.s.midi()
-                .follow_clock(FollowClock::new(node, G, ClockKind::BeatClock))
+                .follow_clock(FollowClock::new(&input, G, ClockKind::BeatClock))
         }),
         still_following: |s| s.midi().unfollow_tempo().is_ok(),
     },
@@ -88,14 +94,14 @@ const FOLLOWERS: [Follower; 3] = [
         name: "the Beat Clock follower",
         kind: FollowKind::Clock(ClockKind::BeatClock),
         follow: |r| {
-            let node = r.first.node();
+            let input = r.first().clone();
             r.s.midi()
-                .follow_clock(FollowClock::new(node, G, ClockKind::BeatClock))
+                .follow_clock(FollowClock::new(&input, G, ClockKind::BeatClock))
                 .expect("follows");
         },
         refused_meanwhile: Some(|r| {
-            let node = r.second.node();
-            r.s.midi().follow_tempo(FollowTempo::new(node, G))
+            let input = r.second.clone();
+            r.s.midi().follow_tempo(FollowTempo::new(&input, G))
         }),
         still_following: |s| s.midi().unfollow_clock().is_ok(),
     },
@@ -103,9 +109,9 @@ const FOLLOWERS: [Follower; 3] = [
         name: "the Machine Control follower",
         kind: FollowKind::MachineControl,
         follow: |r| {
-            let node = r.first.node();
+            let input = r.first().clone();
             r.s.midi()
-                .follow_machine_control(FollowMachineControl::new(node, G, OURS))
+                .follow_machine_control(FollowMachineControl::new(&input, G, OURS))
                 .expect("follows");
         },
         refused_meanwhile: None,
@@ -181,8 +187,7 @@ fn a_follower_whose_input_is_gone_ends_and_releases_what_it_held() {
             );
         }
 
-        let node = r.first.node();
-        let _ = r.s.remove(node);
+        drop(r.first.take());
         // The update sends the removal, the block applies it, the next update
         // finds the tap's source gone; later updates add nothing.
         let mut events = midi_events(&mut r.s);
@@ -251,10 +256,11 @@ fn an_ended_tempo_follower_publishes_the_base_again() {
         Some(Bpm::of(120.0)),
         "the follower stepped the map"
     );
-    let node = r.first.node();
-    let _ = r.s.remove(node);
-    let _ = r.s.update();
-    blocks(&mut r.s, 1);
+    drop(r.first.take());
+    for _ in 0..4 {
+        let _ = r.s.update();
+        blocks(&mut r.s, 1);
+    }
     let _ = r.s.update();
     assert_eq!(
         crate::tempo::effective(&r.s).constant_tempo(),
@@ -271,17 +277,12 @@ fn a_follower_applies_what_its_tap_held_before_it_ends() {
     let mut r = rig();
     (FOLLOWERS[0].follow)(&mut r);
     let _ = r.s.update();
-    let port = MidiInputPorts::FIRST_GROUP
-        .channelless(r.first.node(), G)
-        .expect("the group is heard");
     let mut witness =
-        r.s.graph()
-            .taps()
-            .open_event(
-                port,
-                EventTapOptions::new(EventCapacity::of(16)).align(TapAlign::Raw),
-            )
-            .expect("the port exists");
+        r.s.open_event_tap(
+            r.first().channelless(G),
+            EventTapOptions::new(EventCapacity::of(16)).align(TapAlign::Raw),
+        )
+        .expect("the port exists");
     let _ = r.s.update();
     let field = FlexTempo::new((6.0e9 / 90.0) as u32);
     assert!(r.fake.send_input(
@@ -300,11 +301,12 @@ fn a_follower_applies_what_its_tap_held_before_it_ends() {
         }
     }
     assert!(arrived, "the message reached the input");
-    let node = r.first.node();
-    let _ = r.s.remove(node);
+    drop(r.first.take());
     let mut events = midi_events(&mut r.s);
-    blocks(&mut r.s, 1);
-    events.extend(midi_events(&mut r.s));
+    for _ in 0..4 {
+        blocks(&mut r.s, 1);
+        events.extend(midi_events(&mut r.s));
+    }
     let followed = events
         .iter()
         .position(|e| matches!(e, MidiEvent::TempoFollowed { .. }));

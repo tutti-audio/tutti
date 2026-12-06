@@ -97,8 +97,7 @@ impl ParameterQueue {
 
     /// The points one parameter can carry in a chunk of `chunk` frames:
     /// one per [`POINT_SPACING`](Self::POINT_SPACING) frames, one for the
-    /// chunk's last frame, and [`CORNER_POINTS`](Self::CORNER_POINTS) more
-    /// (design doc 014 §9 requirement 6). This is each queue's **logical**
+    /// chunk's last frame, and [`CORNER_POINTS`](Self::CORNER_POINTS) more. This is each queue's **logical**
     /// room: the host's plugin node reserves its chunk with it
     /// ([`ParameterChanges::reserved_bridged`]), and a format host that hands
     /// the points on reserves for it at activation with its largest block, so
@@ -301,6 +300,10 @@ pub struct ParameterChanges {
     /// See [`points_overflowed`](Self::points_overflowed).
     #[cfg_attr(feature = "serde", serde(skip))]
     overflowed: u64,
+    /// Each queue's point count before an
+    /// [`append_all_or_none`](Self::append_all_or_none), one slot per queue.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    marks: Vec<usize>,
 }
 
 impl ParameterChanges {
@@ -308,7 +311,7 @@ impl ParameterChanges {
     /// of its own, whether or not it draws on the pool, besides the carried
     /// value's: a parameter can always take a step (or a value owed from an
     /// earlier chunk and a new one) in any chunk, so every listed parameter
-    /// can move in every chunk (design doc 014 §9, requirement 1).
+    /// can move in every chunk.
     pub const FLOOR_POINTS: usize = 2;
 
     /// The queues of a [`reserved`](Self::reserved) set that can carry their
@@ -404,6 +407,7 @@ impl ParameterChanges {
             carry_slot: 0,
             room,
             overflowed: 0,
+            marks: vec![0; queues],
         }
     }
 
@@ -494,6 +498,35 @@ impl ParameterChanges {
         queue.param_id = param_id;
         self.queues.push(queue);
         true
+    }
+
+    /// Runs `append`, which adds points to the set, and keeps them only if it
+    /// answers `Some`: on `None` every queue is cut back to the points it held
+    /// before, so a refused read leaves nothing of itself. A queue `append`
+    /// opened stays, empty (its pool block, if it borrowed one, goes back at
+    /// [`clear`](Self::clear)). A point that replaced a full queue's latest
+    /// value ([`push_point`](Self::push_point)) is not given back: that loss
+    /// is counted in [`points_overflowed`](Self::points_overflowed) as it
+    /// happened. Allocation-free for a [`reserved`](Self::reserved) set;
+    /// linear in the queues.
+    pub fn append_all_or_none<R>(
+        &mut self,
+        append: impl FnOnce(&mut Self) -> Option<R>,
+    ) -> Option<R> {
+        let before = self.queues.len();
+        self.marks.resize(before, 0);
+        for (mark, queue) in self.marks.iter_mut().zip(&self.queues) {
+            *mark = queue.points.len();
+        }
+        let appended = append(self);
+        if appended.is_none() {
+            for (i, queue) in self.queues.iter_mut().enumerate() {
+                queue
+                    .points
+                    .truncate(self.marks.get(i).copied().unwrap_or(0));
+            }
+        }
+        appended
     }
 
     /// The chunk room this set was reserved for
@@ -669,6 +702,42 @@ mod serde_tests {
         assert_eq!(offsets, (0..9).map(|i| i * 8).collect::<Vec<_>>());
     }
 
+    /// **A refused append leaves nothing of itself in a set that was not
+    /// reserved** (`new`, `Default`, deserialized): the earlier point stays,
+    /// the refused call's point and the queue it added are cut.
+    #[test]
+    fn a_refused_append_rolls_back_a_set_that_was_not_reserved() {
+        let id = ParamId::new(7);
+        let queue = |n: usize| {
+            let mut q = ParameterQueue::with_capacity(id, 4);
+            for i in 0..n {
+                q.add_point(at_frame(i), unit_value(0.5));
+            }
+            q
+        };
+        let mut seeded = ParameterChanges::new();
+        seeded.add_queue(queue(1));
+        let sets = [
+            ParameterChanges::new(),
+            ParameterChanges::default(),
+            postcard::from_bytes(&postcard::to_allocvec(&seeded).expect("serialize"))
+                .expect("deserialize"),
+        ];
+        for mut set in sets {
+            if set.is_empty() {
+                set.add_queue(queue(1));
+            }
+            let refused = set.append_all_or_none(|set| {
+                set.queues[0].add_point(at_frame(9), unit_value(0.5));
+                set.add_queue(queue(2));
+                None::<()>
+            });
+            assert_eq!(refused, None);
+            assert_eq!(set.queues[0].len(), 1, "the earlier point stays");
+            assert_eq!(set.queues[1].len(), 0, "the opened queue is cut to 0");
+        }
+    }
+
     /// A parameter id above `i32::MAX` survives the wire and still finds its
     /// queue.
     ///
@@ -824,6 +893,32 @@ mod serde_tests {
 #[cfg(test)]
 mod reserved_tests {
     use super::*;
+
+    /// **An append that answers `None` leaves the set as it was**: the points
+    /// it added to a queue that existed, and to one it opened, are gone, and
+    /// the earlier points stay; one that answers `Some` keeps them.
+    #[test]
+    fn an_undone_append_leaves_the_points_it_found() {
+        let mut changes = ParameterChanges::reserved(2, 8);
+        let (a, b) = (ParamId::new(1), ParamId::new(2));
+        changes.add_change(a, at_frame(1), unit_value(0.5));
+        let undone = changes.append_all_or_none(|set| {
+            set.add_change(a, at_frame(2), unit_value(0.5));
+            set.add_change(b, at_frame(3), unit_value(0.5));
+            None::<()>
+        });
+        assert_eq!(undone, None);
+        assert_eq!(changes.queue(a).map(ParameterQueue::len), Some(1));
+        assert_eq!(changes.queue(b).map(ParameterQueue::len), Some(0));
+        let kept = changes.append_all_or_none(|set| {
+            set.add_change(a, at_frame(2), unit_value(0.5));
+            set.add_change(b, at_frame(3), unit_value(0.5));
+            Some(())
+        });
+        assert_eq!(kept, Some(()));
+        assert_eq!(changes.queue(a).map(ParameterQueue::len), Some(2));
+        assert_eq!(changes.queue(b).map(ParameterQueue::len), Some(1));
+    }
 
     /// **A reserved set hands out queues with the reserved point room, and
     /// takes them back on `clear` with that room intact**, block after

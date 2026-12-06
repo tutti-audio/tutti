@@ -186,7 +186,7 @@
 //! ## Reading from a running graph
 //!
 //! Nothing here knows about the graph, so the seam is a tap (`tutti-graph`'s
-//! `Editor::open_tap`, or a session's `Graph::taps().open_ports`): the audio thread copies
+//! `Editor::open_tap`, or a session's `Session::open_tap`): the audio thread copies
 //! the sources into a ring a lane and a control thread drains them through the
 //! `TapReader`. What arrives on this side is an ordinary `&[f32]`, which is the
 //! whole reason these algorithms need no engine vocabulary.
@@ -227,8 +227,8 @@
 //!         editor.spec().main_output_id.next(),
 //!     )
 //!     .expect("a new id declares anything");
-//! editor.wire_outputs([out(0), out(1)]).expect("the ports exist");
-//! let mut tap = editor.open_tap(TapId::of(1), vec![out(0), out(1)], TapOptions::new(Samples::new(256))).expect("the ports exist");
+//! editor.wire_outputs([Some(out(0)), Some(out(1))]).expect("the ports exist");
+//! let mut tap = editor.open_tap(TapId::of(1), vec![Some(out(0)), Some(out(1))], TapOptions::new(Samples::new(256))).expect("the ports exist").into_reader();
 //! editor.commit().expect("compiles");
 //! executor.apply_pending();
 //! editor.collect();

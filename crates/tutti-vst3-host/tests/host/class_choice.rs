@@ -9,7 +9,7 @@ use tutti_vst3_host::{
 
 /// The audio classes of the shared test plugin's bundle, as (id, name).
 fn audio_classes(path: &std::path::Path) -> Vec<(Uid, String)> {
-    let library = Library::load(path).expect("the bundle opens");
+    let library = Library::load(path, crate::active::panics()).expect("the bundle opens");
     (0..library.count_classes())
         .filter_map(|i| library.class_info(i).ok())
         .filter(|info| info.category.contains("Audio"))

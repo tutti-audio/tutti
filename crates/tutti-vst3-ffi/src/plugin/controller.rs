@@ -62,7 +62,8 @@ impl Parts {
         Some(unsafe { controller.getParamNormalized(id.get()) })
     }
 
-    /// Sets the parameter's normalized value; `false` without a controller.
+    /// Sets the parameter's normalized value: whether the controller took it,
+    /// `false` without a controller or when it answers other than `kResultOk`.
     pub fn set_parameter_normalized(
         &self,
         main: MainThreadMarker,
@@ -74,8 +75,35 @@ impl Parts {
             return false;
         };
         // SAFETY: a plain setter on a live controller.
-        unsafe { controller.setParamNormalized(id.get(), value) };
-        true
+        is_ok(unsafe { controller.setParamNormalized(id.get(), value) })
+    }
+
+    /// Whether the controller implements `IEditControllerHostEditing`.
+    #[must_use]
+    pub fn has_host_editing(&self) -> bool {
+        self.ext.host_editing.is_some()
+    }
+
+    /// `IEditControllerHostEditing::beginEditFromHost` for `id`; `false` when
+    /// the controller does not implement the interface or refuses the call.
+    pub fn begin_edit_from_host(&self, main: MainThreadMarker, id: ParamId) -> bool {
+        let _scope = self.scoped(main);
+        let Some(editing) = &self.ext.host_editing else {
+            return false;
+        };
+        // SAFETY: a plain call on a live interface, on the main thread.
+        check(unsafe { editing.beginEditFromHost(id.get()) }).is_ok()
+    }
+
+    /// `IEditControllerHostEditing::endEditFromHost` for `id`; `false` as for
+    /// [`begin_edit_from_host`](Self::begin_edit_from_host).
+    pub fn end_edit_from_host(&self, main: MainThreadMarker, id: ParamId) -> bool {
+        let _scope = self.scoped(main);
+        let Some(editing) = &self.ext.host_editing else {
+            return false;
+        };
+        // SAFETY: a plain call on a live interface, on the main thread.
+        check(unsafe { editing.endEditFromHost(id.get()) }).is_ok()
     }
 
     /// The plugin's text for a normalized value.
@@ -217,7 +245,7 @@ impl Parts {
         let Some(listener) = &self.ext.info_listener else {
             return;
         };
-        let list = crate::com::AttributeList::channel_context(name, argb);
+        let list = crate::com::AttributeList::channel_context(name, argb, self.panics.clone());
         let Some(list) = list.to_com_ptr::<vst3::Steinberg::Vst::IAttributeList>() else {
             return;
         };
@@ -443,7 +471,7 @@ impl Parts {
         write_c_chars(&mut info.version, version);
         write_c_chars(&mut info.host, host);
 
-        let stream = BStream::new();
+        let stream = BStream::new(self.panics.clone());
         let stream_ptr = stream.as_com_ref::<IBStream>()?;
         // SAFETY: `info` and the stream are valid for the call; `stream` keeps
         // the stream alive.
@@ -459,20 +487,12 @@ impl Parts {
         self.ext.automation_state.is_some()
     }
 
-    /// `IAutomationState::setAutomationState`; `false` without the interface.
-    pub fn set_automation_state(
-        &self,
-        main: MainThreadMarker,
-        state: crate::AutomationStates,
-    ) -> bool {
+    /// `IAutomationState::setAutomationState`; nothing without the interface.
+    pub fn set_automation_state(&self, main: MainThreadMarker, state: crate::AutomationStates) {
         let _scope = self.scoped(main);
-        match &self.ext.automation_state {
-            Some(a) => {
-                // SAFETY: a plain call on a live interface.
-                unsafe { a.setAutomationState(state.bits()) };
-                true
-            }
-            None => false,
+        if let Some(a) = &self.ext.automation_state {
+            // SAFETY: a plain call on a live interface.
+            unsafe { a.setAutomationState(state.bits()) };
         }
     }
 

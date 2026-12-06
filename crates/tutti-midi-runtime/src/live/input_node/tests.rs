@@ -10,7 +10,8 @@ fn the_node_adopts_the_mode_last_published() {
     let lower = tutti_fixtures::midi::lower_zone(15);
     let upper = tutti_fixtures::midi::upper_zone(7);
     let cell = Publisher::new(MpeMode::Disabled);
-    let mut node = MidiInputNode::new().mpe(&cell);
+    let host = HostValues::new().provide(&cell);
+    let mut node = NodeConfig::<f32>::build(&MidiInputConfig::new(), &host);
     assert_eq!(node.device.mode, MpeMode::Disabled);
     cell.publish(lower);
     cell.publish(upper);
@@ -25,16 +26,32 @@ fn the_node_adopts_the_mode_last_published() {
     );
 }
 
-/// **A request the node held across the next `set_mpe_profile` is freed by
-/// the next `reclaim`**, with no further publish.
+/// **A host that lends no mode leaves the node in the default mode**, with no
+/// reader to adopt one; a host that lends a zone starts the node in it.
 #[test]
-fn reclaim_frees_a_request_a_block_held_across_the_next() {
-    let mut node = MidiInputNode::new();
+fn a_host_with_no_mode_leaves_the_default_and_a_lent_mode_starts_the_node_in_it() {
+    let none = NodeConfig::<f32>::build(&MidiInputConfig::new(), &HostValues::new());
+    assert_eq!(none.device.mode, MpeMode::default());
+    assert!(none.mpe_mode.is_none());
+
+    let zone = tutti_fixtures::midi::lower_zone(7);
+    let host = HostValues::new().provide(&Publisher::new(zone));
+    let lent = NodeConfig::<f32>::build(&MidiInputConfig::new(), &host);
+    assert_eq!(lent.device.mode, zone);
+}
+
+/// **A request the node held across the next `set_mpe_profile` is freed by
+/// the collector's next tick**, with no further publish.
+#[test]
+fn a_tick_frees_a_request_a_block_held_across_the_next() {
+    let mut node = NodeConfig::<f32>::build(&MidiInputConfig::new(), &HostValues::new());
     let controls = MidiInputControls {
         request: node.mpe_request_cell.clone(),
         serial: Arc::clone(&node.request_serial),
         dropped: node.dropped_reader.clone(),
     };
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&controls, &mut collector);
     {
         // A block in progress across the request.
         let _held = node.mpe_request.lend();
@@ -50,8 +67,8 @@ fn reclaim_frees_a_request_a_block_held_across_the_next() {
         );
     }
     assert_eq!(controls.request.retired_len(), 1, "pinned until a scan");
-    assert_eq!(tutti_rt::Reclaim::reclaim(&controls), 0);
-    assert_eq!(controls.request.retired_len(), 0, "freed by the reclaim");
+    assert_eq!(collector.tick().total(), 0);
+    assert_eq!(controls.request.retired_len(), 0, "freed by the tick");
 }
 
 const NODE: NodeKey = NodeKey(1);
@@ -187,7 +204,8 @@ fn sent_at_arrival(reset: bool) -> usize {
     use tutti_graph::Event;
     use tutti_graph::contract::Direct;
     let (mut writer, generation) = DeviceGeneration::new();
-    let node = MidiInputNode::new().following(&generation);
+    let config = MidiInputConfig::new().following(&generation);
+    let node = NodeConfig::<f32>::build(&config, &HostValues::new());
     let mut d = Direct::new(node, SampleRate::SR_48K, 64);
     let shape = tutti_graph::Node::<f32>::shape(&*d.node);
     let input = shape.event_input(0).expect("an event input");

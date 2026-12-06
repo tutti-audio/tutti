@@ -69,7 +69,7 @@ fn report_multi_class_bundle_coverage() {
     let mut multi = Vec::new();
 
     for (name, path) in sample_plugins() {
-        let Ok(library) = Library::load(&path) else {
+        let Ok(library) = Library::load(&path, crate::active::panics()) else {
             continue;
         };
         let names: Vec<String> = (0..library.count_classes())
@@ -129,7 +129,7 @@ fn every_audio_class_survives_a_block() {
     let mut failures = Vec::new();
 
     for (bundle, path) in sample_plugins() {
-        let Ok(library) = Library::load(&path) else {
+        let Ok(library) = Library::load(&path, crate::active::panics()) else {
             continue;
         };
         let names: Vec<String> = (0..library.count_classes())

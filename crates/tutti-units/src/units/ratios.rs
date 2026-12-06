@@ -172,36 +172,32 @@ impl Cents {
     }
 }
 
-// `CentsSpan` is a `Unit` (below), which is already a `Quantity`, so it takes the
-// type and its error without the macro's own `Quantity` impl.
-crate::ranged! {
-    @items []
-    /// A pitch distance in cents, never below zero: how far a unison stack spreads
-    /// its sub-voices to either side of the written pitch.
-    ///
-    /// Distinct from [`Cents`], which is a signed offset: a distance has no
-    /// direction, so a negative one is unwritable rather than clamped at each use.
-    ///
-    /// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
-    /// anything below zero, and so do `TryFrom<f64>` and serde. [`of`](Self::of)
-    /// is for a literal. [`clamped`](Self::clamped) is the one saturating
-    /// constructor, for a value that arrives from a lane or a knob;
-    /// [`Unit::from_raw`] is it too, since a cell holds any float.
-    ///
-    /// ```
-    /// use tutti_units::CentsSpan;
-    ///
-    /// assert_eq!(CentsSpan::new(12.0).map(CentsSpan::get), Some(12.0));
-    /// assert_eq!(CentsSpan::new(-1.0), None);
-    /// assert_eq!(CentsSpan::clamped(-1.0), CentsSpan::ZERO);
-    /// ```
-    #[repr(transparent)]
-    #[derive(Default)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
-    CentsSpan(f64), CentsSpanOutOfRange, "a cents span: finite and not below zero",
-    |raw| raw >= 0.0 && raw <= f64::MAX
-}
+/// A pitch distance in cents, never below zero: how far a unison stack spreads
+/// its sub-voices to either side of the written pitch.
+///
+/// Distinct from [`Cents`], which is a signed offset: a distance has no
+/// direction, so a negative one is unwritable rather than clamped at each use.
+///
+/// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
+/// anything below zero, and so do `TryFrom<f64>` and serde. [`of`](Self::of)
+/// is for a literal. [`clamped`](Self::clamped) is the one saturating
+/// constructor, for a value that arrives from a lane or a knob;
+/// [`Unit::from_raw`] is it too, since a cell holds any float.
+///
+/// ```
+/// use tutti_units::CentsSpan;
+///
+/// assert_eq!(CentsSpan::new(12.0).map(CentsSpan::get), Some(12.0));
+/// assert_eq!(CentsSpan::new(-1.0), None);
+/// assert_eq!(CentsSpan::clamped(-1.0), CentsSpan::ZERO);
+/// ```
+#[repr(transparent)]
+#[derive(Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = CentsSpanOutOfRange, what = "a cents span: finite and not below zero", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+pub struct CentsSpan(f64);
 
 // NOT `Additive` and NOT `Scalable`: a difference or a negative factor leaves
 // the range. Do the arithmetic on the raw number and call `new` (or

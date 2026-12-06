@@ -10,13 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    EdgeId, EventInputPort, EventOutputPort, NodeKey, NodeMix, ParamIn, ParamRange, PassError,
-};
+use tutti_graph::{EdgeId, EventInputPort, EventOutputPort, NodeKey, NodeMix, ParamIn, PassError};
 use tutti_modulation::{
-    Compiled, ControlProgram, Declarations, ProgramCompileError, SignalSource, SourceKey, TargetKey,
+    Compiled, ControlProgram, Declarations, ProgramCompileError, SignalKey, SignalSource, TargetKey,
 };
 use tutti_rt::ParamCell;
+use tutti_units::ParamRange;
 use tutti_units::{Normalized, ParamId};
 
 /// What a target's lane drives.
@@ -116,9 +115,9 @@ pub(crate) struct LanePlan {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Lowered {
     pub(crate) lanes: BTreeMap<TargetKey, LanePlan>,
-    pub(crate) sources: BTreeMap<SourceKey, SourcePlan>,
+    pub(crate) sources: BTreeMap<SignalKey, SourcePlan>,
     /// Event edges, a source's node into a target's lane.
-    pub(crate) edges: BTreeSet<(SourceKey, TargetKey)>,
+    pub(crate) edges: BTreeSet<(SignalKey, TargetKey)>,
 }
 
 /// Why the declarations do not lower.
@@ -129,7 +128,7 @@ pub(crate) enum Refusal {
     NoSuchParam(TargetKey),
     NoSuchEventInput(TargetKey),
     Unplaced { target: TargetKey, error: PassError },
-    WrongFeed(SourceKey),
+    WrongFeed(SignalKey),
 }
 
 /// The lanes, signal nodes and edges for `compiled`, whose targets and sources
@@ -145,7 +144,7 @@ pub(crate) fn lower(
     decl: &Declarations<'_>,
     compiled: &Compiled,
     mut targets: BTreeMap<TargetKey, Resolved>,
-    sources: BTreeMap<SourceKey, SourcePlan>,
+    sources: BTreeMap<SignalKey, SourcePlan>,
 ) -> Lowered {
     let mut lanes = BTreeMap::new();
     for (&target, program) in &compiled.programs {
@@ -157,15 +156,12 @@ pub(crate) fn lower(
             .iter()
             .find(|(k, _)| *k == target)
             .expect("a compiled target is declared: compile refuses it (UndeclaredTarget)");
-        let (min, max) = (t.min, t.max);
-        let range = ParamRange::new(min, max)
-            .expect("a compiled target has no NaN bound: compile refuses it (NanRange)");
         lanes.insert(
             target,
             LanePlan {
                 resolved,
                 program: program.clone(),
-                range,
+                range: t.range,
             },
         );
     }

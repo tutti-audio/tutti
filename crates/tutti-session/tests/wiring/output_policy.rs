@@ -4,15 +4,14 @@
 //! Every figure is analytic: a `Const` writes a known value per channel and the
 //! expected frame is written out from the ITU rules and the ramp's formula.
 
+use crate::sources::feed;
 use tutti_buffers::Float;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{Bed, ChannelLayout, MaxBlock};
 use tutti_engine::{OutputMap, OutputStrip, RoutingError};
-use tutti_graph::ForkByClone;
-use tutti_nodes::testing::Const;
 use tutti_session::{
-    MainOutput, OutputPolicy, OutputPolicyError, OutputPort, Session, SessionBuilder, SetRefusal,
-    ValueError, ValueErrorKind,
+    OutputPolicy, OutputPolicyError, Session, SessionBuilder, SetRefusal, ValueError,
+    ValueErrorKind,
 };
 use tutti_units::{Amplitude, SampleRate, Samples};
 
@@ -25,17 +24,6 @@ fn refused(result: Result<(), ValueError<&'static str>>) -> OutputPolicyError {
 }
 
 const RATE: SampleRate = SampleRate::SR_48K;
-
-fn feed(session: &mut Session, values: &[f32]) {
-    let node = session.graph().add(ForkByClone(Const::frame(values)));
-    for c in 0..values.len() {
-        session
-            .graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(node, c)])
-            .unwrap()
-            .unfaded();
-    }
-}
 
 fn offline(builder: SessionBuilder, device: u16) -> Session {
     builder
@@ -62,10 +50,9 @@ fn monitoring_changes_what_is_heard_and_never_the_main_output() {
     let mut s = offline(Session::builder(), 6);
     feed(&mut s, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4_096))
-        .expect("the sources exist");
+        .open_main_output_tap(Samples::new(4_096))
+        .expect("the sources exist")
+        .into_reader();
     assert_eq!(last_frame(&mut s, 6, 128), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
 
     let policy = OutputPolicy {
@@ -83,8 +70,9 @@ fn monitoring_changes_what_is_heard_and_never_the_main_output() {
     // The main output is as fed, every frame the tap holds.
     let mut frame = [0.0f32; 6];
     let mut seen = 0;
+    let layout = tap.layout();
     while tap
-        .pop_into(InterleavedMut::new(&mut frame, tap.layout()).unwrap())
+        .pop_into(InterleavedMut::new(&mut frame, layout).unwrap())
         .unwrap()
         .get()
         == 1
@@ -136,16 +124,6 @@ fn a_policy_that_does_not_fit_the_device_is_refused_when_set() {
     assert_eq!(
         s.get(s.policy::<OutputPolicy>()).unwrap(),
         OutputPolicy::default()
-    );
-}
-
-/// A session with no engine has no device to route to.
-#[test]
-fn a_detached_session_has_nothing_to_route() {
-    let s = Session::builder().build_detached(RATE).unwrap();
-    assert_eq!(
-        refused(s.set(s.policy::<OutputPolicy>().to(OutputPolicy::default()))),
-        OutputPolicyError::Detached
     );
 }
 

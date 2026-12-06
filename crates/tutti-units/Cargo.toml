@@ -25,8 +25,10 @@ serde = ["dep:serde"]
 # coefficient does not depend on the platform's C math library.
 libm = "0.2.15"
 serde = { version = "1", optional = true, default-features = false, features = ["derive"] }
-# The `Error` derive of the crate's error types, and of every `ranged!` type.
+# The `Error` derive of the crate's error types, and of every `Ranged` type.
 thiserror = { workspace = true }
+# `#[derive(Ranged)]`, re-exported, and used by this crate's own range-checked types.
+tutti-derive = { path = "../tutti-derive", version = "0.0.1" }
 
 [dev-dependencies]
 # The range-checked types' serde is tested against a real format.

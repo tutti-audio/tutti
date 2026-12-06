@@ -2,9 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use super::os::Deadline;
 use super::*;
-use crate::Instant;
 
 /// Dropping the handle requests the stop and joins: the body had seen the stop
 /// by the time `drop` returned. A drop that did not join returns before the
@@ -188,33 +186,6 @@ fn stop_within_returns_a_panic_as_panicked() {
             name: "panics".to_owned(),
             message: "on stop".to_owned()
         })
-    );
-}
-
-/// A deadline has the time left until it and nothing from its instant on,
-/// at constructed instants.
-#[test]
-fn a_deadline_has_the_time_left_until_its_instant() {
-    let t0 = Instant::now();
-    let deadline = Deadline::after(t0, Duration::from_secs(10));
-    assert_eq!(deadline.left(t0), Some(Duration::from_secs(10)));
-    assert_eq!(
-        deadline.left(t0 + Duration::from_secs(4)),
-        Some(Duration::from_secs(6))
-    );
-    assert_eq!(deadline.left(t0 + Duration::from_secs(10)), None);
-    assert_eq!(deadline.left(t0 + Duration::from_secs(11)), None);
-    assert_eq!(Deadline::after(t0, Duration::ZERO).left(t0), None);
-}
-
-/// A timeout the clock cannot represent never ends.
-#[test]
-fn an_overflowing_deadline_never_ends() {
-    let t0 = Instant::now();
-    let deadline = Deadline::after(t0, Duration::MAX);
-    assert_eq!(
-        deadline.left(t0 + Duration::from_secs(1_000_000)),
-        Some(Duration::MAX)
     );
 }
 

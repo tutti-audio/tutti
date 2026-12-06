@@ -19,7 +19,9 @@ use arrayvec::ArrayVec;
 use tutti_graph::MAX_TRANSPORT_CHANGES;
 use tutti_music::{LoopRange, TimeSignature};
 use tutti_ump::System;
-use tutti_units::{BarNumber, Beat, BeatDuration, Bpm, SampleRate, Seconds};
+use tutti_units::{
+    BarCount, BarNumber, Beat, BeatDuration, Bpm, SampleRate, SampleSpan, Samples, Seconds,
+};
 
 /// A transport that takes effect part-way into a chunk: from frame
 /// [`offset`](Self::offset) of the chunk on, the transport is
@@ -28,8 +30,8 @@ use tutti_units::{BarNumber, Beat, BeatDuration, Bpm, SampleRate, Seconds};
 /// A chunk's own transport ([`TransportInfo`], sent beside it) is the one at
 /// its first frame; a change is never at frame 0. A format with an
 /// inter-block transport event (CLAP's `CLAP_EVENT_TRANSPORT`) sends one
-/// event per change, at its frame. VST3, VST2 and AU read a chunk's first
-/// transport alone: none has such an event.
+/// event per change, at its frame. A format with none (VST2, VST3, AU) is told one
+/// transport per [`Pieces`](crate::Pieces) of the block, cut at each change.
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransportChange {
@@ -426,6 +428,78 @@ impl TransportInfo {
         Some(frames.clamp(0.0, f64::from(u32::MAX)) as u32)
     }
 
+    /// This snapshot `frames` later, inside the stretch over which the transport
+    /// holds: the one place a snapshot moves on by a frame count.
+    ///
+    /// The sample position, the continuous count and the host clock move by
+    /// `frames`. While playing, the beat and the seconds move too, by the
+    /// snapshot's tempo and rate, and the bar start and number move to the last
+    /// bar line the beat has passed. A stopped snapshot holds its musical
+    /// position; a playing one whose tempo has no finite frames per beat holds its
+    /// beat and bar, and its seconds still move. The cycle does not move.
+    ///
+    /// No frames is the snapshot itself, whatever its bar start. The motion is
+    /// linear, so `advanced(a).advanced(b)` is `advanced(a + b)` (the
+    /// clock to a nanosecond, the ABI's unit).
+    /// That is exact inside a piece ([`Pieces`](crate::Pieces)): a loop wrap or a
+    /// seek is a transport change, which starts a piece of its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_plugin_types::{Samples, TransportInfo};
+    /// use tutti_units::{Beat, Bpm, SampleRate};
+    ///
+    /// // 120 BPM at 48 kHz: a beat is 24 000 frames.
+    /// let t = TransportInfo::new(SampleRate::of(48_000.0))
+    ///     .tempo(Bpm::of(120.0))
+    ///     .playing(true)
+    ///     .beat(Beat::new(1.0));
+    /// assert_eq!(t.advanced(Samples::new(12_000)).position.beat, Beat::new(1.5));
+    /// ```
+    #[must_use]
+    pub fn advanced(&self, frames: Samples) -> Self {
+        if frames == Samples::ZERO {
+            return *self;
+        }
+        let mut next = *self;
+        let count = i64::try_from(frames.get()).unwrap_or(i64::MAX);
+        next.position.samples = self.position.samples.map(|at| at.saturating_add(count));
+        next.position.continuous_samples = self.position.continuous_samples.saturating_add(count);
+        let elapsed = frames.to_seconds(self.sample_rate);
+        // The ABI's integer nanoseconds, rounded from the elapsed time.
+        let elapsed_ns = (elapsed.get() * 1e9).round() as i64;
+        next.system_time_ns = self.system_time_ns.map(|ns| ns.saturating_add(elapsed_ns));
+        if !self.state.playing {
+            return next;
+        }
+        next.position.seconds = self.position.seconds + elapsed;
+        let Some(frames_per_beat) = self.timing.tempo.frames_per_beat(self.sample_rate) else {
+            return next;
+        };
+        let moved = frames_per_beat.beats_over(SampleSpan::from_samples(frames).get());
+        next.position.beat = self.position.beat + moved;
+        next.bar = self.bar_at(next.position.beat);
+        next
+    }
+
+    /// The bar that holds `beat`, when it lies at or past this snapshot's bar
+    /// start: the start moves by whole bars of the signature, the number with it.
+    /// A position before the bar start, or one that is not a number, leaves the
+    /// bar as it is.
+    fn bar_at(&self, beat: Beat) -> BarInfo {
+        let length = self.timing.signature.bar_length();
+        let passed = ((beat - self.bar.start) / length).floor();
+        // A position that is not a number is not a bar passed.
+        if passed.is_finite() && passed >= 1.0 {
+            return BarInfo {
+                start: self.bar.start + length * passed,
+                number: self.bar.number + BarCount::new(passed as i64),
+            };
+        }
+        self.bar
+    }
+
     /// Sets where the current bar starts and its number (builder).
     #[must_use]
     pub fn bar(mut self, start: Beat, number: BarNumber) -> Self {
@@ -518,6 +592,7 @@ impl PlayheadWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_music::LoopRange;
 
     fn at_48k() -> TransportInfo {
         TransportInfo::new(SampleRate::of(48_000.0))
@@ -583,6 +658,149 @@ mod tests {
         assert_eq!(at(120.0, 48_000.0, f64::NAN, true), None);
     }
 
+    /// A playing snapshot at 120 BPM and 48 kHz (24 000 frames a beat, 48 000 a
+    /// second), 4/4, at beat 3.5 of bar 1, with every position field reported.
+    fn rolling() -> TransportInfo {
+        at_48k()
+            .tempo(Bpm::of(120.0))
+            .playing(true)
+            .beat(Beat::new(3.5))
+            .seconds(Seconds::new(1.75))
+            .position_samples(84_000)
+            .continuous_samples(100_000)
+            .system_time_ns(5_000_000_000)
+    }
+
+    /// **A playing snapshot moves by the frames at its tempo and rate.** 12 000
+    /// frames at 120 BPM and 48 kHz are a quarter second and half a beat; the
+    /// counts and the clock move by the frames and the time.
+    #[test]
+    fn advanced_moves_a_playing_snapshot_by_the_frames_at_its_tempo() {
+        let t = rolling().advanced(Samples::new(12_000));
+        assert_eq!(t.position.beat, Beat::new(4.0));
+        assert_eq!(t.position.seconds, Seconds::new(2.0));
+        assert_eq!(t.position.samples, Some(96_000));
+        assert_eq!(t.position.continuous_samples, 112_000);
+        assert_eq!(t.system_time_ns, Some(5_250_000_000));
+    }
+
+    /// **Crossing a bar line moves the bar start and number by whole bars.** In
+    /// 4/4 a bar is 4 beats: 3.5 plus 0.5 is bar 2's start, and a further 4 beats
+    /// (96 000 frames) is bar 3's. In 7/8 a bar is 3.5 beats.
+    #[test]
+    fn advanced_across_a_bar_line_moves_the_bar_start_and_number() {
+        let t = rolling().bar(Beat::new(0.0), BarNumber::FIRST);
+        let held = t.advanced(Samples::new(11_999));
+        assert_eq!(
+            (held.bar.start, held.bar.number),
+            (Beat::new(0.0), BarNumber::FIRST)
+        );
+        let next = t.advanced(Samples::new(12_000));
+        assert_eq!(
+            (next.bar.start, next.bar.number),
+            (Beat::new(4.0), BarNumber::new(2))
+        );
+        let later = t.advanced(Samples::new(12_000 + 96_000));
+        assert_eq!(
+            (later.bar.start, later.bar.number),
+            (Beat::new(8.0), BarNumber::new(3))
+        );
+
+        let seven_eight = t
+            .time_signature(TimeSignature::of(7, 8))
+            .advanced(Samples::new(1));
+        assert_eq!(
+            seven_eight.bar.number,
+            BarNumber::new(2),
+            "3.5 is bar 2's start in 7/8"
+        );
+        assert_eq!(seven_eight.bar.start, Beat::new(3.5));
+    }
+
+    /// **No frames is the snapshot itself**, including a bar start that is not at
+    /// a bar line of its signature (beat 3.5 in 7/8 over a bar that starts at 0
+    /// is a whole bar late): the bar moves only with the beat.
+    #[test]
+    fn advanced_by_no_frames_is_the_snapshot() {
+        let odd = rolling()
+            .time_signature(TimeSignature::of(7, 8))
+            .bar(Beat::new(0.0), BarNumber::FIRST);
+        let same = odd.advanced(Samples::new(0));
+        assert_eq!(format!("{same:?}"), format!("{odd:?}"));
+        assert_eq!(
+            (same.bar.start, same.bar.number),
+            (Beat::new(0.0), BarNumber::FIRST)
+        );
+    }
+
+    /// **A stopped snapshot holds its musical position and moves its counts.**
+    #[test]
+    fn advanced_holds_the_musical_position_while_stopped() {
+        let t = rolling().playing(false).advanced(Samples::new(12_000));
+        assert_eq!(t.position.beat, Beat::new(3.5));
+        assert_eq!(t.position.seconds, Seconds::new(1.75));
+        assert_eq!(t.bar.number, BarNumber::FIRST);
+        assert_eq!(t.position.samples, Some(96_000));
+        assert_eq!(t.position.continuous_samples, 112_000);
+        assert_eq!(t.system_time_ns, Some(5_250_000_000));
+    }
+
+    /// **A field the producer did not report stays unreported, and the cycle does
+    /// not move.**
+    #[test]
+    fn advanced_leaves_an_unreported_field_and_the_loop_alone() {
+        let region =
+            LoopRegion::new(LoopRange::new(Beat::new(0.0), Beat::new(4.0)).expect("a loop"));
+        let t = at_48k()
+            .playing(true)
+            .loop_region(region)
+            .advanced(Samples::new(100));
+        assert_eq!(t.position.samples, None);
+        assert_eq!(t.system_time_ns, None);
+        assert_eq!(t.loop_region, Some(region));
+        assert_eq!(t.position.continuous_samples, 100);
+    }
+
+    /// **A tempo too slow to have a finite frames-per-beat holds the beat, and the
+    /// seconds still move**: 12 000 frames at 48 kHz are a quarter second.
+    #[test]
+    fn advanced_holds_the_beat_at_a_tempo_with_no_frames_per_beat() {
+        let slow = Bpm::of(f64::from_bits(1));
+        let t = rolling().tempo(slow).advanced(Samples::new(12_000));
+        assert_eq!(t.position.beat, Beat::new(3.5));
+        assert_eq!(t.position.seconds, Seconds::new(2.0));
+        assert_eq!(t.position.samples, Some(96_000));
+    }
+
+    /// **Advancing by `a` then `b` is advancing by `a + b`**, the invariant that
+    /// makes a sub-cut of a piece agree with the piece's own clock.
+    #[test]
+    fn advanced_is_linear_in_the_frames() {
+        let t = rolling().bar(Beat::new(0.0), BarNumber::FIRST);
+        for (a, b) in [
+            (1_000, 2_000),
+            (11_000, 5_000),
+            (0, 30_000),
+            (50_000, 70_000),
+        ] {
+            let (a, b) = (Samples::new(a), Samples::new(b));
+            let twice = t.advanced(a).advanced(b);
+            let once = t.advanced(a + b);
+            assert_eq!(twice.position.samples, once.position.samples);
+            assert_eq!(
+                twice.position.continuous_samples,
+                once.position.continuous_samples
+            );
+            // The host clock is whole nanoseconds, each step rounded.
+            let ns = |t: TransportInfo| t.system_time_ns.expect("a clock");
+            assert!((ns(twice) - ns(once)).abs() <= 1);
+            assert_eq!(twice.bar.number, once.bar.number);
+            assert_eq!(twice.bar.start, once.bar.start);
+            assert!((twice.position.beat - once.position.beat).get().abs() < 1e-9);
+            assert!((twice.position.seconds - once.position.seconds).get().abs() < 1e-9);
+        }
+    }
+
     fn block(playing: bool, beats: f64) -> TransportInfo {
         at_48k().playing(playing).beat(Beat::new(beats))
     }
@@ -610,6 +828,22 @@ mod tests {
         // Stopped: the playhead is expected where it is.
         assert!(!w.observe(&block(false, 8.0 + step), 512), "stopped, still");
         assert!(w.observe(&block(false, 3.0), 512), "seek while stopped");
+    }
+
+    /// **The sub-pieces of one piece read as one steady playhead**: each told the
+    /// snapshot advanced to its first frame and its own frame count, the watch
+    /// reports a change at the first and at none of the rest.
+    #[test]
+    fn a_playhead_watch_sees_no_locate_between_advanced_sub_pieces() {
+        let head = rolling();
+        let mut w = PlayheadWatch::new();
+        assert!(w.observe(&head, 1_000), "first sub-piece");
+        let mut at = 1_000;
+        for len in [2_000, 500, 12_000, 4_000] {
+            let next = head.advanced(Samples::new(at));
+            assert!(!w.observe(&next, len as u32), "sub-piece at {at}");
+            at += len;
+        }
     }
 
     /// `reset` makes the next block a change, and a position that is not a

@@ -7,35 +7,19 @@
 //! `s(x) = x^3 (6x^2 - 15x + 10)` at `x = (k + 1) / (n + 1)`, `n` the 240
 //! frames of 5 ms at 48 kHz.
 
+use super::main_output_reopen::{claim_tap, drain};
+use crate::sources::{Src, fed_session};
+use tutti_buffers::InterleavedMut;
 use tutti_buffers::Speaker;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-use tutti_buffers::{InterleavedMut, Pull, Source};
-use tutti_graph::Unforkable;
-use tutti_graph::{BusOutputPort, Cx, ForkByClone, Io, Node, NodeBus, Prepare, Shape, Status};
-use tutti_nodes::testing::Const;
-use tutti_session::{MainOutput, MainOutputReader, OutputPort, Reopened, Session, SessionEvent};
+use tutti_graph::ForkByClone;
+use tutti_session::{
+    MainOutput, MainOutputReader, Mention, NodeDecl, Session, SessionEvent, WireStart as _, Wires,
+};
 use tutti_units::{SampleRate, Samples};
 
 const BLOCK: usize = 64;
 const FADE: usize = 240;
-
-/// A stereo session whose main output is fed (0.25, 0.75), the plan installed.
-fn session() -> Session {
-    let mut s = Session::builder()
-        .sample_rate(SampleRate::SR_48K)
-        .max_block(MaxBlock::of(Samples::new(BLOCK)))
-        .build()
-        .expect("builds");
-    let node = s.graph().add(ForkByClone(Const::frame(&[0.25, 0.75])));
-    for c in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(node, c)])
-            .unwrap()
-            .unfaded();
-    }
-    let _ = s.update();
-    s
-}
 
 /// One update, then one block rendered; the update's events and the block.
 fn block(s: &mut Session) -> (Vec<SessionEvent>, Vec<[f32; 2]>) {
@@ -76,28 +60,6 @@ fn reopened(events: &[SessionEvent]) -> Vec<(MainOutputReader, ChannelTopology)>
         .collect()
 }
 
-fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
-    match s.take_reopened(id).expect("held") {
-        Reopened::Tap(tap) => tap,
-        other => panic!("a tap, not {other:?}"),
-    }
-}
-
-/// Everything `tap` holds, interleaved, and whether it ended.
-fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
-    let width = tap.width();
-    let mut all = Vec::new();
-    loop {
-        let mut chunk = vec![0.0f32; width * 16];
-        let layout = tap.layout();
-        match tap.pull(InterleavedMut::new(&mut chunk, layout).unwrap()) {
-            Pull::Frames(n) => all.extend_from_slice(&chunk[..n.get() * width]),
-            Pull::Ended => return (all, true),
-            _ => return (all, false),
-        }
-    }
-}
-
 /// The fade a mono declaration starts: the right is `0.75 (1 - s) + 0.25 s`.
 fn mono_fade_right(k: usize) -> f32 {
     let (o, n) = gains(k);
@@ -108,16 +70,15 @@ fn mono_fade_right(k: usize) -> f32 {
 /// running, 64 frames of it done.
 fn start_fade(s: &mut Session) -> tutti_graph::TapReader {
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(8192))
-        .expect("opens");
+        .open_main_output_tap(Samples::new(8192))
+        .expect("opens")
+        .into_reader();
     assert_eq!(tap.width(), 2);
     s.declare_main_output_topology(mono()).expect("mono");
     let (events, frames) = block(s);
     let mut opened = reopened(&events);
     assert_eq!(opened.len(), 1, "the mono main output reopens the tap");
-    let new = claim_tap(s, opened.remove(0).0);
+    let new = claim_tap(s, opened.remove(0).0).into_reader();
     assert_eq!(new.width(), 1);
     assert!(drain(&mut tap).1, "the stereo reader reads closed");
     for (k, f) in frames.iter().enumerate() {
@@ -134,7 +95,7 @@ fn start_fade(s: &mut Session) -> tutti_graph::TapReader {
 /// holds exactly the frames rendered since the announcement.
 #[test]
 fn a_redeclare_of_another_width_mid_fade_applies_with_everything_that_reads_the_main_output() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let mut mono_tap = start_fade(&mut s);
     s.declare_main_output_topology(main_output(4))
         .expect("quad");
@@ -153,7 +114,6 @@ fn a_redeclare_of_another_width_mid_fade_applies_with_everything_that_reads_the_
             reopened(&events).is_empty(),
             "no announcement before the end"
         );
-        assert_eq!(s.graph_ref().outputs(), 1, "the plan's width is the mono's");
         assert_eq!(s.main_output_topology(), &mono());
         for (i, f) in frames.iter().enumerate() {
             let k = played + i;
@@ -175,13 +135,8 @@ fn a_redeclare_of_another_width_mid_fade_applies_with_everything_that_reads_the_
     );
     let (id, topology) = opened.remove(0);
     assert_eq!(topology, main_output(4));
-    assert_eq!(
-        s.graph_ref().outputs(),
-        4,
-        "the width changed in that update"
-    );
     assert_eq!(s.main_output_topology(), &main_output(4));
-    let mut quad_tap = claim_tap(&mut s, id);
+    let mut quad_tap = claim_tap(&mut s, id).into_reader();
     assert_eq!(quad_tap.width(), 4);
     // The quad fade renders from this block: frame k of it.
     for (k, f) in frames.iter().enumerate() {
@@ -221,7 +176,7 @@ fn a_redeclare_of_another_width_mid_fade_applies_with_everything_that_reads_the_
 /// main output's 0.25.
 #[test]
 fn two_redeclares_mid_fade_apply_the_newest_once() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let _tap = start_fade(&mut s);
     s.declare_main_output_topology(main_output(4))
         .expect("quad");
@@ -241,7 +196,6 @@ fn two_redeclares_mid_fade_apply_the_newest_once() {
     }
     assert_eq!(announced.len(), 1, "one declaration was applied");
     assert_eq!(announced[0].1, main_output(6));
-    assert_eq!(s.graph_ref().outputs(), 6);
     for (k, f) in applied.iter().enumerate() {
         let (o, _) = gains(k);
         assert!(
@@ -256,7 +210,7 @@ fn two_redeclares_mid_fade_apply_the_newest_once() {
 #[test]
 fn a_waiting_declaration_is_pending_until_it_applies() {
     use tutti_session::MainOutputTopologyStatus;
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let _tap = start_fade(&mut s);
     assert_eq!(
         s.main_output_topology_status(),
@@ -289,7 +243,7 @@ fn a_waiting_declaration_is_pending_until_it_applies() {
 #[test]
 fn a_refused_newer_declaration_leaves_the_waiting_one_to_apply() {
     use tutti_session::MainOutputTopologyStatus;
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let _tap = start_fade(&mut s);
     s.declare_main_output_topology(main_output(4))
         .expect("quad");
@@ -310,7 +264,6 @@ fn a_refused_newer_declaration_leaves_the_waiting_one_to_apply() {
         &main_output(4),
         "the waiting one applied"
     );
-    assert_eq!(s.graph_ref().outputs(), 4);
     assert_eq!(s.requested_main_output_topology(), &buses);
 }
 
@@ -319,7 +272,7 @@ fn a_refused_newer_declaration_leaves_the_waiting_one_to_apply() {
 /// alone.
 #[test]
 fn a_hard_redeclare_mid_fade_applies_at_once_and_drops_the_waiting_one() {
-    let mut s = session();
+    let mut s = fed_session(BLOCK);
     let _tap = start_fade(&mut s);
     s.declare_main_output_topology(main_output(6)).expect("5.1");
     s.declare_main_output_topology(main_output(4))
@@ -332,7 +285,6 @@ fn a_hard_redeclare_mid_fade_applies_at_once_and_drops_the_waiting_one() {
     );
     let (events, frames) = block(&mut s);
     assert_eq!(reopened(&events).len(), 1);
-    assert_eq!(s.graph_ref().outputs(), 4);
     assert!(
         frames.iter().all(|f| f[0] == 0.25 && f[1] == 0.0),
         "the quad main output alone from the commit's block"
@@ -343,32 +295,11 @@ fn a_hard_redeclare_mid_fade_applies_at_once_and_drops_the_waiting_one() {
             "the 5.1 never applies"
         );
     }
-    assert_eq!(s.graph_ref().outputs(), 4);
 }
 
 // ---------------------------------------------------------------------------
 // A main output fed by a bus.
 // ---------------------------------------------------------------------------
-
-/// Constant `values` on unassigned output channels.
-struct Src {
-    values: Vec<f32>,
-    out: ChannelTopology,
-}
-
-impl Node for Src {
-    fn shape(&self) -> Shape {
-        Shape::source(self.out)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        for (c, &v) in self.values.iter().enumerate() {
-            io.output(c)[0] = v;
-        }
-        Status::Constant
-    }
-    fn reset(&mut self) {}
-}
 
 fn swapped() -> ChannelTopology {
     ChannelTopology::new([Speaker::FrontRight, Speaker::FrontLeft]).unwrap()
@@ -388,17 +319,20 @@ fn a_bus_fed_main_output_redeclared_mid_fade_keeps_its_fold_until_the_fade_ends(
         .main_output_topology(main_output(2))
         .build()
         .expect("builds");
-    let src = s.graph().add(Unforkable(Src {
-        values: vec![0.25, 0.75],
-        out: ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap(),
-    }));
-    s.graph()
-        .connect(
-            BusOutputPort::Node(NodeBus::new(src.erase(), 0)),
-            MainOutput,
-        )
-        .expect("folds by index")
-        .unfaded();
+    s.patch((
+        NodeDecl::new(
+            "src",
+            ForkByClone(Src {
+                values: vec![0.25, 0.75],
+                out: ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap(),
+            }),
+        ),
+        Mention::new("src")
+            .bus_output(0)
+            .connect(MainOutput)
+            .unfaded(),
+    ))
+    .expect("folds by index");
     let _ = block(&mut s);
     s.declare_main_output_topology(ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap())
         .expect("buses");

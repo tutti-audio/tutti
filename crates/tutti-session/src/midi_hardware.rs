@@ -7,7 +7,6 @@
 
 use std::sync::Arc;
 
-use tutti_buffers::Float;
 use tutti_midi_ci::{ProfileOffer, ResourceStore};
 use tutti_midi_device::DeviceInfo;
 use tutti_midi_device::MidiIdentity;
@@ -156,7 +155,7 @@ pub(crate) fn policy_cell(attached: bool) -> std::sync::Arc<crate::value::Cell<M
     })
 }
 
-impl<F: Float> Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> Midi<'_, K, F> {
     /// The MIDI devices present now, inputs and outputs, ordered by id. Empty on
     /// a session with no OS MIDI layer
     /// ([`SessionBuilder::midi_hardware`](crate::SessionBuilder::midi_hardware)).

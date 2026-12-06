@@ -126,8 +126,8 @@ use tutti_rt::{AudioThreadCell, Counter, Gauge, Reader, RtScope};
 #[cfg(doc)]
 use tutti_timeline::MotionFsm;
 use tutti_timeline::{
-    AudioTaken, FadeOut, IMMEDIATE_RESERVE, MotionCommand, SCHEDULE_CAPACITY, Scheduled,
-    TransportAudio, TransportCommand,
+    AudioTaken, FadeOut, IMMEDIATE_RESERVE, MotionCommand, SCHEDULE_CAPACITY, TransportAudio,
+    TransportCommand,
 };
 use tutti_units::{At, Frame};
 use tutti_units::{SampleRate, Samples, Seconds};
@@ -251,7 +251,7 @@ struct GraphRender<F: Float> {
     /// What dates each call the clock publishes.
     dates: DateKeeper,
     /// The main output of the plan the last block rendered, for the control side to
-    /// retire the older main outputs' folds by ([`OutputControl::reclaim`]).
+    /// retire the older main outputs' folds by ([`OutputControl::retire`]).
     installed: Arc<AtomicU64>,
     /// The width of the device the last block rendered into
     /// ([`OutputControl::set_routing`] checks the new routing against it).
@@ -262,7 +262,7 @@ struct GraphRender<F: Float> {
     routing: RoutingRun,
     /// The newest routing generation this thread has finished fading from or
     /// cut, for the control side to drop its `previous` table by
-    /// ([`OutputControl::reclaim`]).
+    /// ([`OutputControl::retire`]).
     routing_ended: Arc<AtomicU64>,
 }
 
@@ -616,13 +616,6 @@ impl<F: Float> Engine<F> {
     /// folds this engine lends.
     pub fn output_control(&self) -> OutputControl<F> {
         self.output.clone()
-    }
-
-    /// Frees the folds [`support_output`](Self::support_output) replaced that a block
-    /// held at the time, and returns how many are still pinned. Control side;
-    /// cheap when nothing is retired.
-    pub fn reclaim(&self) -> usize {
-        self.output.reclaim()
     }
 
     /// The block capacity: the largest `MaxBlock` the editor may re-prepare
@@ -1006,7 +999,7 @@ impl<F: Float> Engine<F> {
             };
             // The next declicked command ahead, within one fade of the end of
             // this block: the fade-out that ends on its frame may start here.
-            let next = lead_target(transport.pending(), &env, fade);
+            let next = lead_target(transport, &env, fade);
             if next != aim {
                 walk.gain.push(cursor, Gain::Aim(next));
                 aim = next;
@@ -1015,21 +1008,12 @@ impl<F: Float> Engine<F> {
             ph.observe(&env);
             // The earliest command due from the cursor on; send order breaks
             // ties.
-            let mut best: Option<(usize, usize, bool)> = None;
-            for (i, cmd) in transport.pending().iter().enumerate() {
-                let (k, late) = match (cmd.at(), env.due(cmd.at())) {
-                    (_, Due::In(k)) => (k.index(), false),
-                    (At::Frame(_), Due::Late) => (0, true),
-                    (At::Beat(b), _) if ph.crossed(b.get()) => (0, true),
-                    _ => continue,
-                };
-                let earlier = best.is_none_or(|(bk, bi, _)| {
-                    k < bk || (k == bk && cmd.seq() < transport.pending()[bi].seq())
-                });
-                if earlier {
-                    best = Some((k, i, late));
-                }
-            }
+            let best = transport.earliest_due(|cmd| match (cmd.at(), env.due(cmd.at())) {
+                (_, Due::In(k)) => Some((k.index(), false)),
+                (At::Frame(_), Due::Late) => Some((0, true)),
+                (At::Beat(b), _) if ph.crossed(b.get()) => Some((0, true)),
+                _ => None,
+            });
             // A tempo step comes first when it is before every command (one on
             // its frame is taken by the command's own transport).
             let step = ahead.changes.as_slice().first().map(|c| c.at.index());
@@ -1179,7 +1163,7 @@ fn declicks(command: &TransportCommand) -> bool {
 /// if playback reaches it within `env`'s block plus one fade: where a
 /// fade-out has to end. Timed commands only (`At::Frame`, `At::Beat`); one
 /// due on the first frame itself has no lead left.
-fn lead_target(pending: &[Scheduled], env: &Env, fade: usize) -> Option<Frame> {
+fn lead_target(transport: &mut TransportAudio, env: &Env, fade: usize) -> Option<Frame> {
     if !env.transport.playing {
         return None;
     }
@@ -1187,14 +1171,15 @@ fn lead_target(pending: &[Scheduled], env: &Env, fade: usize) -> Option<Frame> {
         block_len: env.block_len + Samples::new(fade),
         ..*env
     };
-    pending
-        .iter()
-        .filter(|c| declicks(&c.command()) && !matches!(c.at(), At::NextBlock))
-        .filter_map(|c| match look.due(c.at()) {
+    transport.least_pending(|c| {
+        if !declicks(&c.command()) || matches!(c.at(), At::NextBlock) {
+            return None;
+        }
+        match look.due(c.at()) {
             Due::In(k) if k.index() > 0 => Some(look.frame_at(k)),
             _ => None,
-        })
-        .min()
+        }
+    })
 }
 
 /// One change to the declick gain, at an offset of the block.
@@ -2558,7 +2543,7 @@ mod tests {
                     }
                     Err(e) => panic!("{e}"),
                 }
-                let _ = control.reclaim();
+                control.retire();
             }
             done.store(true, Ordering::Release);
             audio.join().unwrap()
@@ -2634,16 +2619,16 @@ mod tests {
         ed.declare_main_output(ed.spec().main_output, id).unwrap();
         ed.commit().unwrap();
         let _ = first_frame(&engine, 2);
-        let _ = control.reclaim();
+        control.retire();
         control
             .publish_main_output(id.next(), ChannelSet::default_for(stereo), stereo)
             .unwrap();
     }
 
-    /// An idle `reclaim` (no main output to retire) neither clones nor republishes
+    /// An idle `retire` (no main output to retire) neither clones nor republishes
     /// the fold table: the set the callback lends is the same allocation.
     #[test]
-    fn an_idle_reclaim_leaves_the_published_set_alone() {
+    fn an_idle_retire_leaves_the_published_set_alone() {
         let transport = Transport::new(SampleRate::SR_48K);
         let (mut ed, exec) = Editor::new(Prepare::new(
             SampleRate::SR_48K,
@@ -2653,7 +2638,7 @@ mod tests {
         let control = engine.output_control();
         let before = control.cell().current();
         for _ in 0..4 {
-            let _ = control.reclaim();
+            control.retire();
         }
         assert!(Arc::ptr_eq(&before, &control.cell().current()));
     }
@@ -3013,7 +2998,7 @@ mod tests {
     }
 
     /// A main output generation's folds are published until a plan of a later main output
-    /// has rendered: `reclaim` keeps the older main output while its plan is the one
+    /// has rendered: `retire` keeps the older main output while its plan is the one
     /// rendering, drops it after the new plan's first block, and frees what the
     /// replaced set held once no block holds it.
     #[test]
@@ -3031,17 +3016,19 @@ mod tests {
         let old = ed.spec().main_output_id;
         let new = declare(&mut ed, &control, ChannelSet::default_for(stereo), stereo).unwrap();
         // Committed and published, not yet rendered: both main outputs are held.
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.has_fold(old, stereo) && control.has_fold(new, stereo));
         // The new plan's first block.
         let _ = first_frame(&engine, 2);
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             !control.has_fold(old, stereo),
             "the old main output is gone"
         );
         assert!(control.has_fold(new, stereo));
-        assert_eq!(control.reclaim(), 0, "nothing is left pinned");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
+        assert_eq!(collector.tick().total(), 0, "nothing is left pinned");
     }
 
     /// One channel of constant 1.0.
@@ -3121,10 +3108,9 @@ mod tests {
     fn feed(ed: &mut Editor, width: usize, channel: usize) {
         use tutti_graph::{NodeKey, OutputPort, PortSource};
         let dc = PortSource::Node(OutputPort::new(NodeKey(1), 0));
-        ed.wire_declared_outputs(
-            (0..width).map(|c| if c == channel { dc } else { PortSource::Zero }),
-        )
-        .unwrap();
+        tutti_graph::testing::declare_outputs(ed, ChannelLayout::clamped(width));
+        ed.wire_outputs((0..width).map(|c| (c == channel).then_some(dc)))
+            .unwrap();
     }
 
     /// The smootherstep `s(x) = x³ (6x² − 15x + 10)` the equal-amplitude
@@ -3297,7 +3283,7 @@ mod tests {
                 "frame {k}: {frame:?} against {want:?}"
             );
         }
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             control.cell().current().previous().is_none(),
             "the cut table is not kept"
@@ -3320,16 +3306,18 @@ mod tests {
         };
         let n = declick_frames(SampleRate::SR_48K).get();
         let _ = render_four(&engine, n / 2);
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             control.cell().current().previous().is_some(),
             "held while the fade runs"
         );
         let _ = render_four(&engine, n);
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.cell().current().previous().is_none());
         let _ = render_four(&engine, 8);
-        assert_eq!(control.reclaim(), 0, "nothing is left pinned");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
+        assert_eq!(collector.tick().total(), 0, "nothing is left pinned");
         assert!(previous.upgrade().is_none(), "the replaced table is freed");
     }
 
@@ -3357,7 +3345,7 @@ mod tests {
             .expect("the routing places the main outputs");
         assert!(control.cell().current().previous().is_some());
         let _ = first_frame(&engine, 2);
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.cell().current().previous().is_none(), "width 0");
         // Five buses into three outputs have no fold, and a routing that
         // cannot place them is refused; a device statement fades all the same.
@@ -3384,7 +3372,7 @@ mod tests {
         assert!(!control.has_fold(MainOutputId::GENESIS, ChannelLayout::from(3u16)));
         assert!(control.cell().current().previous().is_some());
         let _ = first_frame(&engine, 3);
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.cell().current().previous().is_none(), "no fold");
     }
 
@@ -3555,20 +3543,22 @@ mod tests {
         // Frames 0..8, 8..16 and 16..24: the third ends the 20-frame fade.
         for block in 0..2 {
             let _ = block_with(&engine, 2, || {});
-            let _ = control.reclaim();
+            control.retire();
             assert!(
                 control.has_fold(old, stereo),
                 "the old main output is folded until the fade ends (block {block})"
             );
         }
         let _ = block_with(&engine, 2, || {});
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             !control.has_fold(old, stereo),
             "the old main output is gone"
         );
         assert!(control.has_fold(new, stereo));
-        assert_eq!(control.reclaim(), 0, "nothing is left pinned");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
+        assert_eq!(collector.tick().total(), 0, "nothing is left pinned");
         // The editor learns the fade is over and compiles the old channels away.
         let _ = ed.collect();
         assert!(ed.finish_fades(), "the fade's end is reported once");
@@ -3759,7 +3749,7 @@ mod tests {
             )
             .unwrap();
         ed.declare_main_output(ed.spec().main_output, id).unwrap();
-        ed.wire_declared_outputs([count, PortSource::Zero]).unwrap();
+        ed.wire_outputs([Some(count), None]).unwrap();
         ed.commit().expect("commits");
         assert_eq!(
             ed.base().map(|p| p.total_latency().samples()),
@@ -3790,7 +3780,7 @@ mod tests {
     }
 
     /// A fold set a block holds when it is replaced stays pinned until the
-    /// block ends, and `OutputControl::reclaim` frees it afterwards.
+    /// block ends, and the collector's next tick frees it afterwards.
     #[test]
     fn a_replaced_fold_set_is_reclaimed_after_the_block() {
         let transport = Transport::new(SampleRate::SR_48K);
@@ -3803,6 +3793,8 @@ mod tests {
         let loan_holder = &engine.folds;
         let mut reader = loan_holder.borrow_mut();
         let loan = reader.lend();
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
         control
             .publish_main_output(
                 ed.spec().main_output_id.next(),
@@ -3810,9 +3802,13 @@ mod tests {
                 ChannelLayout::from(6u16),
             )
             .unwrap();
-        assert_eq!(control.reclaim(), 1, "the set the block holds is pinned");
+        assert_eq!(
+            collector.tick().total(),
+            1,
+            "the set the block holds is pinned"
+        );
         drop(loan);
-        assert_eq!(control.reclaim(), 0);
+        assert_eq!(collector.tick().total(), 0);
     }
 
     /// A declaration the device cannot take is refused and publishes nothing:

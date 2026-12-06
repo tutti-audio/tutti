@@ -59,9 +59,9 @@ use tutti_midi_protocol::{
 };
 use tutti_ump::{
     Address, Attribute, CCNumber, Message, MidiChannel, MidiGroup, NoteId, NoteNumber,
-    NoteVelocity, RegisteredData, Rpn, U7, Ump, Voice2,
+    NoteVelocity, RegisteredData, Rpn, StateValue, U7, Ump, Voice2,
 };
-use tutti_units::{Amplitude, Bipolar, Losses, Seconds, Semitones};
+use tutti_units::{Amplitude, Losses, Seconds, Semitones};
 
 use crate::channel::{Bend, ChannelState};
 use crate::master::{Master, MasterGain};
@@ -789,19 +789,12 @@ impl VoiceAllocator {
                 self.note_off(channel, note, velocity, patch, levels);
             }
             Voice2::ControlChange { controller, value } => {
-                let value = value.to_u7();
-                match Controller::effect(controller, value) {
-                    Some(effect) => self.effect(channel, effect),
-                    None => self.controller(channel, controller, value),
-                }
+                self.set_state(channel, StateValue::Controller { controller, value });
             }
             Voice2::ChannelPressure(pressure) => {
-                self.channels[channel.index()].set_pressure(pressure.normalized());
+                self.set_state(channel, StateValue::Pressure(pressure));
             }
-            Voice2::PitchBend(bend) => {
-                let position = bend.bipolar();
-                self.bend(channel, |b| b.position = position);
-            }
+            Voice2::PitchBend(bend) => self.set_state(channel, StateValue::Bend(bend)),
             // The channel's registered parameters: the pitch bend sensitivity
             // (RPN 0), the Channel Fine and Coarse Tuning (RP-022: RPN 1 and 2) and
             // the Modulation Depth Range (CA-026: RPN 5). The data is the MIDI
@@ -1122,14 +1115,14 @@ impl VoiceAllocator {
     }
 
     /// A Control Change the instrument does not own: the channel's 14-bit
-    /// controllers and Portamento Time ([`ChannelState`]), and the three that
-    /// change how notes are placed: Portamento On/Off (CC 65, OFF below 64, GM2 section 3.3.8), the Legato Footswitch (CC 68, M1
+    /// controllers, Portamento On/Off (CC 65, OFF below 64, GM2 section 3.3.8) and
+    /// Portamento Time ([`ChannelState`]), and the two that
+    /// change how notes are placed: the Legato Footswitch (CC 68, M1
     /// p.14: 40 to 7F is Legato) and Portamento Control (CC 84, M1 p.16). Any
     /// other controller is the instrument's own.
     fn controller(&mut self, channel: MidiChannel, controller: CCNumber, value: U7) {
         let ch = channel.index();
         match controller {
-            CCNumber::PORTAMENTO_SWITCH => self.channels[ch].portamento = Controller::pedal(value),
             CCNumber::LEGATO => {
                 let down = Controller::pedal(value);
                 self.channels[ch].legato = down;
@@ -1642,30 +1635,50 @@ impl VoiceAllocator {
                     }
                 }
             }
-            // Reset All Controllers (RP-015) puts the pedals up, centres the
-            // wheel and returns the controllers it names ([`ChannelState`]); the
-            // sensitivity, the tuning and the parameters stay. Polyphonic pressure
-            // for all notes resets to 0 (RP-015): the per-note state
+            // Reset All Controllers (RP-015): each state of
+            // [`tutti_ump::ChannelState::RESET_ALL_CONTROLLERS`] takes its `reset_value`
+            // through the path a message setting it takes, so the pedals go
+            // up, the wheel centres and the controllers return; the
+            // sensitivity, the tuning and the parameters stay. Polyphonic
+            // pressure for all notes resets to 0 (RP-015): the per-note state
             // sets each held Polyphonic Pressure of the channel to 0 (M2-104
             // Appendix B.2 leaves the new per-note controllers alone, and Poly
             // Pressure is not one of them). The parameter numbers go null in
             // the translator, which keeps the selection.
             Effect::ResetControllers => {
+                for state in tutti_ump::ChannelState::RESET_ALL_CONTROLLERS {
+                    if let Some(value) = state.reset_value() {
+                        self.set_state(channel, value);
+                    }
+                }
                 self.each_channel(covers, |s, ch| {
-                    s.sustain[ch] = false;
                     s.held[ch] = Held::NONE;
-                    s.channels[ch].reset_controllers();
                     if let Some(c) = MidiChannel::new(ch as u8) {
                         let events = s.per_note.reset_pressure(Self::address(c));
                         s.events.extend_from_slice(events);
                     }
                 });
-                self.each_note(on_channel, |n| {
-                    let a = n.holds.sustain_up().is_now();
-                    let b = n.holds.sostenuto_up().is_now();
-                    a || b
-                });
-                self.bend(channel, |b| b.position = Bipolar::ZERO);
+            }
+        }
+    }
+
+    /// What a Control Change, Channel Pressure or Pitch Bend does to
+    /// `channel`: [`step`](Self::step)'s and a Reset All Controllers's one path.
+    fn set_state(&mut self, channel: MidiChannel, value: StateValue) {
+        match value {
+            StateValue::Controller { controller, value } => {
+                let value = value.to_u7();
+                match Controller::effect(controller, value) {
+                    Some(effect) => self.effect(channel, effect),
+                    None => self.controller(channel, controller, value),
+                }
+            }
+            StateValue::Pressure(pressure) => {
+                self.channels[channel.index()].set_pressure(pressure.normalized());
+            }
+            StateValue::Bend(bend) => {
+                let position = bend.bipolar();
+                self.bend(channel, |b| b.position = position);
             }
         }
     }
@@ -2248,7 +2261,7 @@ mod tests {
         }
     }
 
-    /// RP-015 (Est): Reset All Controllers puts the pedal up, so a note it held goes.
+    /// RP-015 (Est): Reset All Controllers puts the pedals up, so a note either held goes.
     #[test]
     fn reset_all_controllers_lifts_the_pedal() {
         let mut s = Sim::new(POLY);
@@ -2267,6 +2280,12 @@ mod tests {
         );
         s.on(0, 62);
         assert_eq!(s.off(0, 62), [release(2)], "the pedal is up now");
+        // The sostenuto pedal goes up too: a note it holds is released.
+        s.on(0, 64);
+        s.cc(0, 66, 127);
+        assert_eq!(s.off(0, 64), []);
+        let reset = s.cc(0, 121, 0);
+        assert!(reset.contains(&release(3)), "{reset:?}");
     }
 
     #[test]
@@ -3484,6 +3503,54 @@ mod tests {
         assert_eq!(other.expression(), position(30));
         assert_eq!(other.pressure(), Normalized::of(1.0));
         assert!(other.portamento());
+    }
+
+    /// RP-015: **Reset All Controllers returns every state of
+    /// `RESET_ALL_CONTROLLERS` to a fresh channel's**: each one is disturbed
+    /// by the message that sets it, and after CC 121 the channel equals a
+    /// fresh one (Volume and Pan, which the list leaves out, stay as they were)
+    /// and the pedals the list names are up, so a note released under the
+    /// sustain pedal ends at once.
+    #[test]
+    fn reset_all_controllers_returns_every_listed_state_and_keeps_the_rest() {
+        let mut s = Sim::new(POLY);
+        let fresh = *s.core.channel(MidiChannel::of(0));
+        s.cc(0, 7, 90);
+        s.cc(0, 10, 30);
+        let volume_and_pan = |s: &Sim| {
+            let c = s.core.channel(MidiChannel::of(0));
+            (c.volume(), c.pan())
+        };
+        assert_ne!(volume_and_pan(&s), (fresh.volume(), fresh.pan()));
+        for state in tutti_ump::ChannelState::RESET_ALL_CONTROLLERS {
+            let disturbed = match state {
+                tutti_ump::ChannelState::Controller(c) if c == CCNumber::EXPRESSION => {
+                    Voice2::control_change(c, ControlValue::new(0x4000_0000))
+                }
+                tutti_ump::ChannelState::Controller(c) => {
+                    Voice2::control_change(c, ControlValue::new(0xC000_0000))
+                }
+                tutti_ump::ChannelState::Pressure => Voice2::ChannelPressure(ControlValue::MAX),
+                tutti_ump::ChannelState::Bend => bend(u32::MAX),
+                other => panic!("{other:?} is not in the list"),
+            };
+            s.send(0, disturbed, &One);
+        }
+        s.on(0, 60);
+        assert_eq!(s.off(0, 60), [], "the pedal holds it");
+        assert_ne!(*s.core.channel(MidiChannel::of(0)), fresh);
+        let reset = s.cc(0, 121, 0);
+        assert!(reset.contains(&release(1)), "the pedal went up: {reset:?}");
+        // The same notes and Volume and Pan, nothing disturbed.
+        let mut untouched = Sim::new(POLY);
+        untouched.cc(0, 7, 90);
+        untouched.cc(0, 10, 30);
+        untouched.on(0, 60);
+        untouched.off(0, 60);
+        assert_eq!(
+            s.core.channel(MidiChannel::of(0)),
+            untouched.core.channel(MidiChannel::of(0))
+        );
     }
 
     /// RP-015: polyphonic pressure for all notes resets to 0. The Registered

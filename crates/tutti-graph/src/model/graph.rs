@@ -32,7 +32,7 @@
 //!     InputPort::new(gain, 0),
 //!     Edge::Direct(PortSource::Node(OutputPort::new(osc, 0))),
 //! );
-//! g.set_outputs([PortSource::Node(OutputPort::new(gain, 0))]);
+//! g.set_outputs([Some(PortSource::Node(OutputPort::new(gain, 0)))]);
 //!
 //! let valid = g.validate().expect("well formed");
 //! assert_eq!(valid.get().topo_order(), Ok(vec![osc, gain]));
@@ -129,46 +129,44 @@ impl InputPort {
     }
 }
 
-/// Where signals arrive: an input port of a node, or a main output channel.
-/// Both are sinks, and both take a set of sources.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PortSink {
-    /// An input port of a node.
-    Port(InputPort),
-    /// A main output channel.
-    Output(u16),
-}
-
-/// One audio edge, named: the sink it arrives at and the [`Edge`] that feeds
-/// it. The key of [`GraphSpec::gains`](crate::GraphSpec::gains) and of the
-/// state a weighted lane keeps across commits.
+/// One audio edge, named: where it arrives and what feeds it. The key of
+/// [`GraphSpec::gains`](crate::GraphSpec::gains) and of the state a weighted
+/// lane keeps across commits.
 ///
-/// A main output channel's source is a `Direct` edge, as
-/// [`Invalid::DuplicateEdge`] names it.
+/// An input port takes any [`Edge`], feedback included; a main output channel
+/// takes only a direct [`PortSource`], so a feedback edge into an output is
+/// not a value of this type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct EdgeId {
-    /// Where the edge arrives.
-    pub sink: PortSink,
-    /// What feeds it.
-    pub from: Edge,
+pub enum EdgeId {
+    /// An edge into an input port of a node.
+    Port {
+        /// Where the edge arrives.
+        at: InputPort,
+        /// What feeds it.
+        from: Edge,
+    },
+    /// An edge into a main output channel.
+    Output {
+        /// Which output channel.
+        channel: u16,
+        /// What feeds it.
+        from: PortSource,
+    },
 }
 
 impl EdgeId {
     /// The edge `from` into input port `at`.
     #[must_use]
     pub const fn into_port(at: InputPort, from: Edge) -> Self {
-        Self {
-            sink: PortSink::Port(at),
-            from,
-        }
+        Self::Port { at, from }
     }
 
     /// The edge from `source` into main output `channel`.
     #[must_use]
     pub const fn into_output(channel: u16, source: PortSource) -> Self {
-        Self {
-            sink: PortSink::Output(channel),
-            from: Edge::Direct(source),
+        Self::Output {
+            channel,
+            from: source,
         }
     }
 }
@@ -184,9 +182,6 @@ pub enum PortSource {
     Node(OutputPort),
     /// A channel of the topology's own main input.
     MainInput(u16),
-    /// Explicit silence. Distinct from *absent*: an author who wired a port to
-    /// nothing on purpose has said something a missing key has not.
-    Zero,
 }
 
 /// A source read through an explicit delay, closing a cycle.
@@ -325,10 +320,8 @@ pub struct Topology {
     /// Silence is the empty set: an absent key and an empty `Vec` mean the
     /// same (nothing feeds the port), and [`disconnect`](Self::disconnect)
     /// removes the key when the last edge goes, so the derived `Eq` and `Hash`
-    /// agree. `PortSource::Zero` is never stored. A raw write is legal and
-    /// [`validate`](Self::validate) checks it: the same edge twice is
-    /// [`Invalid::DuplicateEdge`], and a stored `PortSource::Zero` is
-    /// [`Invalid::StoredSilence`].
+    /// agree. A raw write is legal and [`validate`](Self::validate) checks it:
+    /// the same edge twice is [`Invalid::DuplicateEdge`].
     pub edges: BTreeMap<InputPort, Vec<Edge>>,
     /// The sources of each main output channel, in channel order, with the
     /// same rules as [`edges`](Self::edges) (a sink is a sink).
@@ -359,7 +352,78 @@ tutti_rt::id! {
     pub struct MeterId: named;
 }
 
+/// Sources copied out lane by lane: what a [`TapSpec::Ports`] tap and a
+/// [`MeterSpec::Ports`] meter read.
+///
+/// A tap's rings are fixed when it is opened (its reader is as wide as it was
+/// opened), so an outputs tap keeps its own width ([`TapSpec::Outputs`]); a
+/// meter's cells are preallocated to the channel limit, so an outputs meter
+/// follows [`Topology::outputs`] ([`MeterSpec::Outputs`]). The sources are the
+/// one shape both share.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LaneSources {
+    /// One per lane; `None` is a lane nothing feeds, silence. A lane naming a
+    /// port that does not exist (a node replaced by one with fewer outputs, a
+    /// removed node, a main input past the declared width) reads silence; it
+    /// does not fail a commit. Opening a tap or meter refuses a source that
+    /// does not exist at that moment.
+    pub sources: Vec<Option<PortSource>>,
+    /// Where the reading sits in time: as the sources leave their nodes
+    /// ([`TapAlign::Raw`]) or delayed by the compiler to the output time
+    /// ([`TapAlign::ToOutput`], with a ring per lane).
+    pub align: TapAlign,
+}
+
+impl LaneSources {
+    /// `sources` as they leave their nodes: a track's level.
+    #[must_use]
+    pub fn raw(sources: Vec<Option<PortSource>>) -> Self {
+        Self {
+            sources,
+            align: TapAlign::Raw,
+        }
+    }
+
+    /// `sources` aligned to the output time, as an output of the same sources
+    /// would carry them.
+    #[must_use]
+    pub fn aligned(sources: Vec<Option<PortSource>>) -> Self {
+        Self {
+            sources,
+            align: TapAlign::ToOutput,
+        }
+    }
+
+    /// The number of lanes.
+    #[must_use]
+    pub fn lanes(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// Silences every lane that reads a port of `node`; whether any did.
+    pub(crate) fn silence_node(&mut self, node: NodeKey) -> bool {
+        let mut rewrote = false;
+        for s in &mut self.sources {
+            if matches!(s, Some(PortSource::Node(p)) if p.node == node) {
+                *s = None;
+                rewrote = true;
+            }
+        }
+        rewrote
+    }
+
+    /// Whether no lane reads anything.
+    pub(crate) fn is_silent(&self) -> bool {
+        self.sources.iter().all(Option::is_none)
+    }
+}
+
 /// What a level meter measures: one lane per source.
+///
+/// A meter's [`Outputs`](Self::Outputs) is every output channel and follows
+/// [`Topology::outputs`], so it names no width. A [`TapSpec`] names one,
+/// because a tap's writer is built at the open with that many rings and the
+/// plan's tap op depends on it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MeterSpec {
     /// The graph's main outputs, one lane per output channel, following
@@ -368,45 +432,17 @@ pub enum MeterSpec {
     /// engine's fold and declick).
     Outputs,
     /// These sources, any ports, any number.
-    Ports {
-        /// One per lane. A lane naming a port that does not exist (a node
-        /// replaced by one with fewer outputs, a removed node) reads
-        /// silence; it does not fail a commit.
-        sources: Vec<PortSource>,
-        /// Where the reading sits in time: as the sources leave their nodes
-        /// ([`TapAlign::Raw`]) or delayed by the compiler to the output time
-        /// ([`TapAlign::ToOutput`], with a ring per lane).
-        align: TapAlign,
-    },
+    Ports(LaneSources),
 }
 
 impl MeterSpec {
-    /// A meter on `sources` as they leave their nodes: a track's level.
-    #[must_use]
-    pub fn raw(sources: Vec<PortSource>) -> Self {
-        Self::Ports {
-            sources,
-            align: TapAlign::Raw,
-        }
-    }
-
-    /// A meter on `sources` aligned to the output time, as an output of the
-    /// same sources would carry them.
-    #[must_use]
-    pub fn aligned(sources: Vec<PortSource>) -> Self {
-        Self::Ports {
-            sources,
-            align: TapAlign::ToOutput,
-        }
-    }
-
     /// The number of lanes; `outputs` is the topology's main output count
     /// (one lane per channel, whatever feeds it).
     #[must_use]
     pub fn lanes(&self, outputs: usize) -> usize {
         match self {
             Self::Outputs => outputs,
-            Self::Ports { sources, .. } => sources.len(),
+            Self::Ports(lanes) => lanes.lanes(),
         }
     }
 }
@@ -490,6 +526,12 @@ pub struct EventTapSpec {
 }
 
 /// What a tap copies out: the graph's output channels, or any sources.
+///
+/// A tap's [`Outputs { width }`](Self::Outputs) is the first `width` output
+/// channels, fixed at the open, and its [`Ports`](Self::Ports) arm is fixed
+/// at the open too, by its length. Unlike a [`MeterSpec`] the width is part of
+/// the spec: it changes the plan's tap op, and a commit recompiles only when
+/// the specs differ.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TapSpec {
     /// The graph's main outputs, one lane per output channel, following
@@ -505,34 +547,16 @@ pub enum TapSpec {
         width: usize,
     },
     /// These sources, one lane each, any ports, any number.
-    Ports {
-        /// One per lane. A lane naming a port that does not exist (a node
-        /// replaced by one with fewer outputs, a removed node, a main input
-        /// past the declared width) reads silence; it does not fail a commit.
-        /// Opening a tap refuses a source that does not exist at that moment.
-        sources: Vec<PortSource>,
-        /// Where the copy sits in time.
-        align: TapAlign,
-    },
+    Ports(LaneSources),
 }
 
 impl TapSpec {
-    /// A tap on `sources` aligned to the output time, as an output of the
-    /// same sources would carry them.
-    #[must_use]
-    pub fn aligned(sources: Vec<PortSource>) -> Self {
-        Self::Ports {
-            sources,
-            align: TapAlign::ToOutput,
-        }
-    }
-
     /// The number of lanes the tap writes.
     #[must_use]
     pub fn lanes(&self) -> usize {
         match self {
             Self::Outputs { width } => *width,
-            Self::Ports { sources, .. } => sources.len(),
+            Self::Ports(lanes) => lanes.lanes(),
         }
     }
 }
@@ -603,20 +627,8 @@ pub enum Invalid {
     /// A source wired twice is a weight of 2, and a weight is written as one;
     /// a duplicate is a mistake.
     DuplicateEdge {
-        /// The sink: an input port or a main output channel.
-        at: PortSink,
-        /// The edge listed more than once (a main output's source is a
-        /// `Direct` edge).
-        edge: Edge,
-    },
-    /// A `PortSource::Zero` stored in a sink's set, alone or beside others.
-    ///
-    /// Silence has one representation: the empty set. A `Zero` in a set would
-    /// make two equal wirings compare unequal, so every writer drops it and
-    /// `validate` refuses one a raw write left.
-    StoredSilence {
-        /// The sink: an input port or a main output channel.
-        at: PortSink,
+        /// The edge listed more than once.
+        edge: EdgeId,
     },
     /// A main output channel is sourced from a node port that does not exist.
     OutputOutOfRange {
@@ -700,16 +712,10 @@ impl Topology {
                     width: sink.inputs,
                 });
             }
-            if edges.contains(&Edge::Direct(PortSource::Zero)) {
-                errs.push(Invalid::StoredSilence {
-                    at: PortSink::Port(at),
-                });
-            }
             for (n, edge) in edges.iter().enumerate() {
                 if edges[..n].contains(edge) {
                     errs.push(Invalid::DuplicateEdge {
-                        at: PortSink::Port(at),
-                        edge: *edge,
+                        edge: EdgeId::into_port(at, *edge),
                     });
                 }
                 let from = match *edge {
@@ -725,7 +731,6 @@ impl Topology {
                         }
                         None
                     }
-                    Edge::Direct(PortSource::Zero) => None,
                 };
                 if let Some(from) = from {
                     match self.nodes.get(&from.node) {
@@ -747,16 +752,10 @@ impl Topology {
         }
 
         for (channel, sources) in self.outputs.iter().enumerate() {
-            if sources.contains(&PortSource::Zero) {
-                errs.push(Invalid::StoredSilence {
-                    at: PortSink::Output(channel as u16),
-                });
-            }
             for (n, src) in sources.iter().enumerate() {
                 if sources[..n].contains(src) {
                     errs.push(Invalid::DuplicateEdge {
-                        at: PortSink::Output(channel as u16),
-                        edge: Edge::Direct(*src),
+                        edge: EdgeId::into_output(channel as u16, *src),
                     });
                 }
                 if let PortSource::Node(from) = *src {
@@ -791,13 +790,7 @@ impl Topology {
     ///
     /// Two topologies that wire the same sources compare and hash equal
     /// whatever order they were wired in.
-    ///
-    /// `Edge::Direct(PortSource::Zero)` adds nothing: silence is the empty set and
-    /// is never stored.
     pub fn connect(&mut self, at: InputPort, edge: Edge) {
-        if edge == Edge::Direct(PortSource::Zero) {
-            return;
-        }
         let list = self.edges.entry(at).or_default();
         if let Err(i) = list.binary_search(&edge) {
             list.insert(i, edge);
@@ -824,15 +817,12 @@ impl Topology {
     /// Adds `source` to the sources of main output `channel`, keeping the
     /// list sorted and free of duplicates, as [`connect`](Self::connect) does
     /// for an input port (the output is a sink too: several sources sum).
-    /// `PortSource::Zero` adds nothing. Returns whether the set changed.
+    /// Returns whether the set changed.
     ///
     /// # Panics
     ///
     /// If `channel` is past [`outputs`](Self::outputs).
     pub fn connect_output(&mut self, channel: usize, source: PortSource) -> bool {
-        if source == PortSource::Zero {
-            return false;
-        }
         let list = &mut self.outputs[channel];
         match list.binary_search(&source) {
             Ok(_) => false,
@@ -861,18 +851,12 @@ impl Topology {
     }
 
     /// Sets the main outputs to one source per channel, in order, replacing
-    /// every channel's set: the one-source wiring. A `PortSource::Zero` is an
-    /// empty channel (silence is the empty set, never a stored `Zero`).
-    pub fn set_outputs(&mut self, sources: impl IntoIterator<Item = PortSource>) {
+    /// every channel's set: the one-source wiring. A `None` is an empty
+    /// channel, silence.
+    pub fn set_outputs(&mut self, sources: impl IntoIterator<Item = Option<PortSource>>) {
         self.outputs = sources
             .into_iter()
-            .map(|s| {
-                if s == PortSource::Zero {
-                    vec![]
-                } else {
-                    vec![s]
-                }
-            })
+            .map(|s| s.into_iter().collect())
             .collect();
     }
 
@@ -981,7 +965,6 @@ impl LatencyGraph for Topology {
             let feed = |s: &PortSource| match s {
                 PortSource::Node(p) => Feed::Node(p.node),
                 PortSource::MainInput(_) => Feed::Outside,
-                PortSource::Zero => Feed::None,
             };
             let empty = sources.is_empty().then_some(ChannelFeed {
                 channel: ch,

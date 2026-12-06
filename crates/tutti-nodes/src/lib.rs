@@ -107,7 +107,7 @@
 //!   height, spread and width, or the blend), ramped. A mix of several panned sources
 //!   is plain fan-in: wire each panner's outputs to the same graph ports.
 //! - **Param ports** — each modulatable node declares its params once, with its
-//!   cells (`tutti_graph::declare_params!`), as param ports, filled per
+//!   config (`#[derive(tutti_graph::Params)]`), as param ports, filled per
 //!   frame from one event source each (read through `Io::param`).
 //! - **Modulation** — the `automation` module's `ControlLaneNode`, which
 //!   evaluates a `tutti_modulation::ControlProgram` into a param port,
@@ -157,7 +157,7 @@
 //!
 //! // Sweeping the cutoff on the *running* node: the set writes the `Param`
 //! // cell the node reads, at the start of its next block.
-//! assert!(controls.set(UnitParam::Cutoff, 2_000.0));
+//! assert_eq!(controls.set(UnitParam::Cutoff, 2_000.0), Ok(()));
 //! let out = renderer.render_input(Planes::new(&[&[1.0; 64]]).unwrap());
 //! ```
 //!
@@ -171,10 +171,12 @@
 //! before insertion (or for a replacement node). Clones of a node share its
 //! cells, so a control handle stays valid for the node it came from.
 //!
-//! `ParamSet::set` returns `false` for a param the node was not inserted with,
-//! so a write to the wrong address is visible at the call site. A host pushing
-//! one value to many nodes can ignore the `false` from the ones that do not own
-//! it.
+//! `ParamSet::set` answers `Result<(), SetError>`. `SetError::NoSuchParam` is
+//! a param the node was not inserted with, so a write to the wrong address is
+//! visible at the call site; `SetError::Refused` is a value the param's unit
+//! refuses, and nothing is written. The `Result` is must-use, so nothing is
+//! silently ignored: a host pushing one value to many nodes handles or matches
+//! the `NoSuchParam` from the nodes that do not own it.
 //!
 //! ### Writing your own node's controls
 //!
@@ -265,15 +267,15 @@
 //! - Signal-driven modulation sources, feeding a
 //!   control lane's event input: [`EnvelopeFollowerNode`] and
 //!   [`NoteEnvelopeNode`].
-//! - Spatial: [`AmbisonicEncoderNode`], [`AmbisonicRotatorNode`] and
-//!   [`AmbisonicDecoderNode`] ([`AmbisonicError`]), [`VbapPannerNode`] ([`VbapError`]) and [`HrtfBinauralNode`],
+//! - Spatial: [`AmbisonicEncoderNode`], [`AmbisonicRotatorNode`],
+//!   [`AmbisonicDecoderNode`], [`VbapPannerNode`] and [`HrtfBinauralNode`],
 //!   steered by their params (bearing, height, and the VBAP spread and width
 //!   or the HRTF blend).
 //! - Mixing: [`BusStripNode`]. Summing is the graph's (a port or an output
 //!   channel sums its sources), not a node's, and so is folding between
 //!   channel layouts (a bus edge between declared buses).
-//! - Param ports: the params each node declares once, with its cells
-//!   (`tutti_graph::declare_params!`), which a control lane drives
+//! - Param ports: the params each node declares once, in its config
+//!   (`#[derive(tutti_graph::Params)]`), which a control lane drives
 //!   ([`ControlLaneNode`](automation::ControlLaneNode)).
 //! - Modules: [`automation`] (lanes and recording).
 //!
@@ -330,12 +332,15 @@ pub use additive::{AdditiveConfig, AdditiveKernel, AdditiveNode, AdditiveSet};
 pub use fm::{FmConfig, FmKernel, FmNode, FmSet};
 
 mod granular;
-pub use granular::{GranularConfig, GranularError, GranularNode};
+pub use granular::{GranularConfig, GranularError, GranularNode, GranularSource};
 mod noise;
 pub use noise::{NoiseConfig, NoiseNode};
 
 mod wavetable;
 pub use wavetable::{WavetableConfig, WavetableNode};
+
+mod inlet_follow;
+pub use inlet_follow::{InletFollowConfig, InletFollowControls, InletFollowNode};
 
 mod delay;
 pub use delay::{DelayConfig, DelayKernel, DelayNode, DelaySet};
@@ -541,9 +546,9 @@ pub use tutti_dsp::{
 mod spatial;
 pub use spatial::{
     AmbisonicDecoderConfig, AmbisonicDecoderKernel, AmbisonicDecoderNode, AmbisonicDecoderSet,
-    AmbisonicEncoderConfig, AmbisonicEncoderKernel, AmbisonicEncoderNode, AmbisonicError,
-    AmbisonicRotatorConfig, AmbisonicRotatorKernel, AmbisonicRotatorNode, Decoding, DirectionSet,
-    HrtfBinauralConfig, HrtfBinauralNode, VbapError, VbapPannerConfig, VbapPannerNode,
+    AmbisonicEncoderConfig, AmbisonicEncoderKernel, AmbisonicEncoderNode, AmbisonicRotatorConfig,
+    AmbisonicRotatorKernel, AmbisonicRotatorNode, Decoding, DirectionSet, HrtfBinauralConfig,
+    HrtfBinauralNode, VbapPannerConfig, VbapPannerNode,
 };
 
 mod modulation;
@@ -570,7 +575,8 @@ pub use signal::{
 
 mod convolution;
 pub use convolution::{
-    ConvolverConfig, ConvolverError, ConvolverNode, FirConvolverConfig, IrLayout,
+    ConvolverConfig, ConvolverError, ConvolverNode, FirConvolverConfig, ImpulseResponses, IrLayout,
+    MatrixLayout,
 };
 
 // Test and stimulus nodes (`Const`, `Osc`, `Through`, `Split`, `Sink`): what a

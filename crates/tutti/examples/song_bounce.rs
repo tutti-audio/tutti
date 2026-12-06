@@ -6,7 +6,7 @@
 //! cargo run -p tutti --features "export,sampler,decode-wav" --example song_bounce -- <outdir>
 //! ```
 //!
-//! `tutti`'s root carries the session, the units, the sampler's `Clip`,
+//! `tutti`'s root carries the session, the units,
 //! `Bounce` and `Format`; the `Lfo` is `tutti::modulation::Lfo`; the nodes are `tutti::nodes`; the two bus names a fold
 //! needs are `tutti::session::` paths. Every fallible call returns the one
 //! `Error`, so `?` runs the whole program.
@@ -15,14 +15,17 @@ use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::codec::Encoding;
 use tutti::modulation::Lfo;
-use tutti::nodes::{FreeverbConfig, FreeverbNode, SvfFilterConfig, SvfFilterNode, SvfType};
+use tutti::nodes::{FreeverbConfig, SvfFilterConfig, SvfType};
+use tutti::sampler::{MemorySourceConfig, VoiceNodeConfig, VoiceWindow};
 use tutti::{
-    Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Clip, Error, Format, Hz, MainOutput,
-    MaxBlock, Pcm, Q, RouteSpec, SampleRate, Samples, Session, SessionEvent, Wave, Written,
+    Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Declarations, Error, Format, Hz,
+    MainOutput, MaxBlock, Mention, ModulatorDecl, NodeDecl, Pcm, Q, RangeDecl, SampleRate, Samples,
+    Session, SessionEvent, Wave, WireStart as _, Written,
 };
 use tutti_buffers::Interleaved;
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
+use tutti_units::LineRange;
 
 const RATE: SampleRate = SampleRate::SR_48K;
 
@@ -70,47 +73,60 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
     )
     .expect("not following");
 
-    // The sampler: the same mono wave on beats 0 and 4, each a node as it
-    // stands, placed at stereo to join the stereo chain.
+    // The sampler: the same mono wave on beats 0 and 4, each a placed voice
+    // declared in the patch, at stereo to join the stereo chain.
     let wave = std::sync::Arc::new(saw());
-    let first = s.graph().add(
-        Clip::new(wave.clone())?
-            .channels(ChannelLayout::STEREO)?
-            .at(Beat::new(0.0)),
-    );
-    let second = s.graph().add(
-        Clip::new(wave)?
-            .channels(ChannelLayout::STEREO)?
-            .at(Beat::new(4.0))
-            .gain(Amplitude::new(0.8))
-            .expect("a finite gain"),
-    );
+    let voice = |start: f64, gain: f64| -> Result<_, Error> {
+        let source = MemorySourceConfig::new(wave.clone(), ChannelLayout::STEREO)?
+            .window(VoiceWindow::from(Beat::new(start)))
+            .gain(Amplitude::new(gain));
+        Ok(VoiceNodeConfig::placed(source).expect("a finite gain and a windowed source"))
+    };
 
     // A stereo low-pass, then a reverb whose input is mono: that width change
     // is a bus edge, never a truncation (`connect` would refuse it).
-    let filter = s.graph().add(SvfFilterNode::from(
+    // The filter, the LFO on its cutoff (1 Hz across 200 Hz to 3 kHz), the
+    // clips, the reverb and every wire between them are declared in one patch.
+    let filter = NodeDecl::new(
+        "filter",
         SvfFilterConfig::new(ChannelLayout::STEREO, SvfType::LowPass)
             .freq(Hz::new(1_000.0))
             .q(Q::new(0.7)),
-    ));
-    let reverb = s.graph().add(FreeverbNode::from(FreeverbConfig::new()));
-    s.graph().connect(first, filter)?;
-    s.graph().connect(second, filter)?; // adds: both clips sum into the filter
-    s.graph()
-        .connect(filter.bus_output(0), reverb.bus_input(0))?;
+    );
+    let wobble = ModulatorDecl::lfo("wobble", Lfo::sine().rate(Hz::new(1.0)));
+    let mut patch = Declarations::default();
+    patch.extend([RangeDecl::new(
+        filter.ends().cutoff(),
+        LineRange::new(Hz::new(200.0), Hz::new(3_000.0)).unwrap(),
+    )]);
+    patch.extend([wobble.modulate(filter.ends().cutoff(), Bipolar::of(0.5))]);
+    patch.extend([wobble]);
+    patch.extend([filter]);
+    patch.extend([
+        NodeDecl::new("first", voice(0.0, 1.0)?),
+        NodeDecl::new("second", voice(4.0, 0.8)?),
+    ]);
+    patch.extend([NodeDecl::new("reverb", FreeverbConfig::new())]);
+    // Both clips sum into the filter.
+    patch.extend([
+        Mention::new("first").connect(Mention::new("filter")),
+        Mention::new("second").connect(Mention::new("filter")),
+    ]);
+    patch.extend([Mention::new("filter")
+        .bus_output(0)
+        .connect(Mention::new("reverb").bus_input(0))]);
     for c in 0..2 {
-        s.graph()
-            .connect(filter.output(c), MainOutput::channel(c))?;
-        s.graph()
-            .connect(reverb.output(c), MainOutput::channel(c))?;
+        patch.extend([
+            Mention::new("filter")
+                .output(c)
+                .connect(MainOutput::input(c)),
+            Mention::new("reverb")
+                .output(c)
+                .connect(MainOutput::input(c)),
+        ]);
     }
-
-    // An LFO on the cutoff: 1 Hz across 200 Hz to 3 kHz.
-    let cutoff = filter.cutoff();
-    let mut m = s.mods_mut();
-    m.range(cutoff, Hz::new(200.0)..Hz::new(3_000.0))?;
-    let wobble = m.lfo(Lfo::sine().rate(Hz::new(1.0)));
-    m.route(RouteSpec::new(wobble, cutoff, Bipolar::of(0.5)))?;
+    s.patch(patch)
+        .expect("the patch is checked: every key it names is declared in it");
 
     // Commit the graph and the lanes, then roll the transport.
     report(s.update());

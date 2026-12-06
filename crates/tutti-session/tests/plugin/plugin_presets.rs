@@ -9,15 +9,12 @@
 
 #[cfg(feature = "clap")]
 mod clap {
-    use crate::loading::Perform as _;
-    use crate::loading::{LoadPlugin, Spec};
+    use crate::loading::{LoadKeyed as _, Perform as _, Spec};
     use crate::support::clap_probe;
     use tutti_buffers::MaxBlock;
     use tutti_plugin_types::PluginRef;
     use tutti_plugin_types::{PresetError, PresetSupport};
-    use tutti_session::{
-        AnyPlugin, Key, LoadPreset, Peer as _, PluginApplyError, PluginInstance, Session,
-    };
+    use tutti_session::{AnyPlugin, Key, Peer as _, PeerError, PluginInstance, Session};
     use tutti_units::Samples;
 
     fn loaded() -> (Session, PluginInstance, Key<AnyPlugin>) {
@@ -31,9 +28,10 @@ mod clap {
             .build()
             .expect("an offline session builds");
         let (plugin, node) = s
-            .load_plugin_handle(
+            .load_plugin_keyed(
                 tutti_fixtures::main_thread(),
                 Spec::new(PluginRef::file(clap_probe())),
+                "fx",
             )
             .expect("the reference CLAP plugin loads");
         (s, plugin, node)
@@ -41,11 +39,11 @@ mod clap {
 
     fn saved<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
         s: &Session<K, C>,
-        node: Key<AnyPlugin>,
+        key: &K,
     ) -> Vec<u8> {
-        s.save_state(&node, tutti_plugin_types::StateUse::Project)
+        s.save_state(key, tutti_plugin_types::StateUse::Project)
             .unwrap()
-            .perform(tutti_fixtures::main_thread())
+            .perform()
             .expect("the plugin saves")
             .bytes()
             .to_vec()
@@ -55,7 +53,7 @@ mod clap {
     /// `LoadByPath` with an empty list that needs no read; a file it accepts
     /// changes its state, and one it declines ends `Refused` and leaves the
     /// state alone, so the load reached the plugin and the plugin's answer
-    /// reached the run.
+    /// reached the future.
     #[test]
     fn clap_loads_a_preset_file_and_lists_nothing() {
         let (s, plugin, node) = loaded();
@@ -72,25 +70,25 @@ mod clap {
             "and has no current-preset query"
         );
 
-        let before = saved(&s, node);
-        let main = tutti_fixtures::main_thread();
+        let before = saved(&s, &"fx");
         let refused = s
-            .load_preset_file(&node, "/nowhere/not-a-preset.txt")
+            .load_preset_file(&"fx", "/nowhere/not-a-preset.txt")
             .unwrap()
-            .perform(main);
-        assert!(
-            matches!(refused, Err(PresetError::Refused)),
-            "the plugin declined a file of the wrong kind: {refused:?}"
+            .perform();
+        assert_eq!(
+            refused,
+            Err(PeerError::Refused(PresetError::Refused)),
+            "the plugin declined a file of the wrong kind"
         );
-        assert_eq!(saved(&s, node), before, "a refused load changes nothing");
+        assert_eq!(saved(&s, &"fx"), before, "a refused load changes nothing");
 
         let taken = s
-            .load_preset_file(&node, "/nowhere/bright.tutti-preset")
+            .load_preset_file(&"fx", "/nowhere/bright.tutti-preset")
             .unwrap()
-            .perform(main);
+            .perform();
         assert!(taken.is_ok(), "{taken:?}");
         assert_ne!(
-            saved(&s, node),
+            saved(&s, &"fx"),
             before,
             "an accepted preset file moved the plugin's own state"
         );
@@ -107,10 +105,11 @@ mod clap {
         params.get(first).ok().map(|p| p.normalized().get())
     }
 
-    /// **A preset the session loads moves the parameter mirror.** The plugin
-    /// reports no value change for a preset file (it only sets Cutoff), so the
-    /// mirror read at load keeps the old value unless the session reads it
-    /// again: after the load, updates bring the mirror to the plugin's new
+    /// **A preset the session loads moves the parameter mirror at the update
+    /// after the future resolved.** The plugin reports no value change for a
+    /// preset file (it only sets Cutoff), so the mirror read at load keeps the
+    /// old value unless the session reads it again: the landed load leaves a
+    /// note, and the updates after it bring the mirror to the plugin's new
     /// Cutoff.
     #[test]
     fn a_loaded_preset_file_moves_the_mirror() {
@@ -122,12 +121,10 @@ mod clap {
         let before = cutoff(&s, node).expect("Cutoff is read");
 
         let main = tutti_fixtures::main_thread();
-        let loaded = s
-            .load_preset_file(&node, "/nowhere/bright.tutti-preset")
+        s.load_preset_file(&"fx", "/nowhere/bright.tutti-preset")
             .unwrap()
-            .perform(main)
+            .perform()
             .expect("the plugin takes the preset");
-        s.apply(loaded).expect("the node hosts the plugin");
 
         tutti_fixtures::wait_until(
             "the mirror to leave the value before the preset",
@@ -140,11 +137,11 @@ mod clap {
     }
 
     /// **A preset awaited off the main thread moves the mirror once the main
-    /// thread applies it.** The load is a `Send` future a spawned thread awaits
-    /// (the bridge's reader fills it); its output comes back to the main thread,
-    /// where `apply` has the session read the plugin's parameters again.
+    /// thread updates.** The load is a `Send` future a spawned thread awaits
+    /// (the bridge's reader fills it); the landing note it leaves is read at
+    /// the next update, where the session reads the plugin's parameters again.
     #[test]
-    fn a_preset_file_awaited_off_main_moves_the_mirror_when_applied() {
+    fn a_preset_file_awaited_off_main_moves_the_mirror_at_the_next_update() {
         let (mut s, _plugin, node) = loaded();
         let main = tutti_fixtures::main_thread();
         let deadline = tutti_platform::Instant::now() + std::time::Duration::from_secs(10);
@@ -155,17 +152,13 @@ mod clap {
         }
         let before = cutoff(&s, node).expect("Cutoff is read");
 
-        let LoadPreset::OutOfProcess(load) = s
-            .load_preset_file(&node, "/nowhere/bright.tutti-preset")
-            .unwrap()
-        else {
-            panic!("a served plugin's preset is awaited");
-        };
-        let loaded = std::thread::spawn(move || tutti_fixtures::block_on(load))
+        let load = s
+            .load_preset_file(&"fx", "/nowhere/bright.tutti-preset")
+            .unwrap();
+        std::thread::spawn(move || tutti_fixtures::block_on(load))
             .join()
             .expect("the awaiting thread ends")
             .expect("the plugin takes the preset");
-        s.apply(loaded).expect("the node hosts the plugin");
 
         let deadline = tutti_platform::Instant::now() + std::time::Duration::from_secs(5);
         while cutoff(&s, node) == Some(before) {
@@ -177,52 +170,17 @@ mod clap {
             std::thread::yield_now();
         }
     }
-
-    /// **A loaded preset applied after crash recovery replaced the node's
-    /// plugin is refused `Stale`**: the server that took the preset is gone.
-    #[test]
-    fn a_preset_applied_after_a_recovery_replaced_the_plugin_is_stale() {
-        let (mut s, _plugin, node) = loaded();
-        let main = tutti_fixtures::main_thread();
-        let loaded = s
-            .load_preset_file(&node, "/nowhere/bright.tutti-preset")
-            .unwrap()
-            .perform(main)
-            .expect("the plugin takes the preset");
-        let before = s.plugin_view(node).unwrap().diagnostics().server_pid();
-        s.plugin_view(node).unwrap().diagnostics().terminate(
-            tutti_plugin_types::TerminationReason::Hung {
-                blocks: 16,
-                held: std::time::Duration::from_secs(5),
-            },
-        );
-        let deadline = tutti_platform::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let _ = s.update_on(main);
-            let now = s.plugin_view(node).unwrap().diagnostics().server_pid();
-            if now.is_some() && now != before {
-                break;
-            }
-            assert!(
-                tutti_platform::Instant::now() < deadline,
-                "the plugin never recovered"
-            );
-            std::thread::yield_now();
-        }
-        assert_eq!(s.apply(loaded).unwrap_err(), PluginApplyError::Stale);
-    }
 }
 
 #[cfg(feature = "vst3")]
 mod vst3 {
-    use crate::loading::Perform as _;
-    use crate::loading::{Block as _, Hosted as _};
-    use tutti_buffers::ChannelLayout;
-    use tutti_plugin_types::PluginRef;
+    use crate::loading::{
+        Block as _, Hosted as _, LoadFromKeyed as _, OpenFrom as _, Perform as _,
+    };
+    use tutti_plugin_db::Hosting;
     use tutti_plugin_types::PresetId;
     use tutti_session::PresetStartError;
     use tutti_session::{Peer as _, Session};
-    use tutti_units::SampleRate;
 
     /// **A served plugin's list is read by the load, which runs on the main
     /// thread.** The shared plugin's VST3 declares one program list, `Factory`,
@@ -230,19 +188,10 @@ mod vst3 {
     /// and bank, as soon as the load returns, and so does the info of a clone.
     #[test]
     fn a_served_list_is_read_at_the_load() {
-        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let plugin = PluginRef::file(bundle.to_path_buf());
-        let (catalog, id, _dir) = crate::loading::catalog_of(&plugin);
-        let s = Session::builder()
-            .outputs_floor(ChannelLayout::STEREO)
-            .build_detached(SampleRate::DEFAULT)
-            .expect("a detached session builds");
+        let (catalog, id, _dir) = crate::loading::vst3_catalog();
+        let s = crate::loading::offline_stereo()
+            .build()
+            .expect("an offline session builds");
         let opened = s
             .load_out_of_process(&id, &catalog)
             .block()
@@ -278,46 +227,39 @@ mod vst3 {
         }
     }
 
-    /// **A node inserted with `Graph::add_plugin`, no load behind it, loads
-    /// a preset its own plugin listed.** The list is read from the node's
-    /// plugin; a preset of another plugin instance is refused.
+    /// **A declared plugin loads a preset its own plugin listed.** The list is
+    /// read from the key's plugin; a preset of another plugin instance is
+    /// refused at the call.
     #[test]
-    fn a_node_inserted_by_the_host_loads_a_preset_its_plugin_listed() {
-        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let client = |rate| {
-            tutti_plugin::PluginClient::new(
-                tutti_plugin_ipc::IpcConfig::new(),
-                tutti_fixtures::executor(),
-                &tutti_fixtures::detached_work(),
-                &tutti_plugin_db::Loadable::uncatalogued(PluginRef::file(bundle.to_path_buf())),
-                rate,
-            )
-            .expect("the shared plugin loads")
-        };
+    fn a_declared_plugin_loads_a_preset_its_plugin_listed() {
+        let (catalog, id, _dir) = crate::loading::vst3_catalog();
         let main = tutti_fixtures::main_thread();
-        let mut s = Session::builder()
-            .outputs_floor(ChannelLayout::STEREO)
-            .build_detached(SampleRate::DEFAULT)
-            .expect("a detached session builds");
-        let node = s.graph().add_plugin(Box::new(client(SampleRate::DEFAULT)));
-        let other = s.graph().add_plugin(Box::new(client(SampleRate::DEFAULT)));
+        let mut s = crate::loading::offline_stereo()
+            .build()
+            .expect("an offline session builds");
+        // Both declared in one patch, which declares every key it keeps.
+        let open = |s: &Session| {
+            s.open_from(main, &catalog, &id, Hosting::OutOfProcess, None)
+                .expect("the shared plugin loads")
+        };
+        let (first, second) = (open(&s), open(&s));
+        let mut declared =
+            tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+        declared.extend([
+            tutti_session::PluginDecl::new("node", first),
+            tutti_session::PluginDecl::new("other", second),
+        ]);
+        s.patch(declared).expect("both plugins are declared");
+        let node = s.plugin_key(&"node").expect("declared");
 
         let listed = s.plugin_view(node).unwrap().presets(main);
         let preset = listed.iter().nth(1).expect("the plugin lists programs");
-        let loaded = s
-            .load_preset(&node, &preset)
-            .expect("a preset of the node's own plugin")
-            .perform(main)
+        s.load_preset(&"node", &preset)
+            .expect("a preset of the key's own plugin")
+            .perform()
             .expect("the plugin takes it");
-        s.apply(loaded).expect("the node hosts the plugin");
         assert!(matches!(
-            s.load_preset(&other, &preset),
+            s.load_preset(&"other", &preset),
             Err(PresetStartError::OtherPlugin)
         ));
     }
@@ -327,23 +269,15 @@ mod vst3 {
     /// instance, and the listing belongs to the one that died.
     #[test]
     fn a_preset_listed_before_a_crash_recovery_is_another_plugins() {
-        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let (catalog, id, _dir) =
-            crate::loading::catalog_of(&PluginRef::file(bundle.to_path_buf()));
+        let (catalog, id, _dir) = crate::loading::vst3_catalog();
         let main = tutti_fixtures::main_thread();
-        let mut s = Session::builder()
-            .outputs_floor(ChannelLayout::STEREO)
+        let mut s = crate::loading::offline_stereo()
             .plugin_recovery(tutti_session::RecoveryPolicy::default())
-            .build_detached(SampleRate::DEFAULT)
-            .expect("a detached session builds");
-        let plugin = s.load_out_of_process(&id, &catalog).block().unwrap();
-        let node = s.apply(plugin).unwrap();
+            .build()
+            .expect("an offline session builds");
+        let (_, node) = s
+            .load_from_keyed(main, &catalog, &id, Hosting::OutOfProcess, "fx")
+            .unwrap();
         let deadline = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
         let preset = s
             .plugin_view(node)
@@ -352,7 +286,7 @@ mod vst3 {
             .iter()
             .nth(1)
             .expect("the plugin lists programs");
-        assert!(s.load_preset(&node, &preset).is_ok(), "listed by this one");
+        assert!(s.load_preset(&"fx", &preset).is_ok(), "listed by this one");
 
         let before = s.plugin_view(node).unwrap().diagnostics().server_pid();
         s.plugin_view(node).unwrap().diagnostics().terminate(
@@ -374,7 +308,7 @@ mod vst3 {
             std::thread::yield_now();
         }
         assert!(matches!(
-            s.load_preset(&node, &preset),
+            s.load_preset(&"fx", &preset),
             Err(PresetStartError::OtherPlugin)
         ));
     }
@@ -382,31 +316,38 @@ mod vst3 {
 
 #[cfg(feature = "vst2")]
 mod vst2 {
-    use crate::loading::Perform as _;
-    use crate::loading::{Hosted as _, LoadFrom as _, LoadPlugin, Spec};
+    use crate::loading::{Hosted as _, LoadFromKeyed as _, LoadKeyed as _, OpenPlugin as _, Spec};
     use tutti_buffers::ChannelLayout;
     use tutti_fixtures::ScopedEnv;
     use tutti_plugin_db::Hosting;
     use tutti_plugin_types::PluginRef;
     use tutti_plugin_types::PresetId;
-    use tutti_plugin_types::{PresetError, PresetSupport};
-    use tutti_session::DetachedSession;
-    use tutti_session::{
-        AnyPlugin, Key, Peer as _, PluginApplyError, PluginInstance, PresetStartError, Session,
-    };
+    use tutti_plugin_types::PresetSupport;
+    use tutti_session::{AnyPlugin, Key, Peer as _, PluginInstance, PresetStartError, Session};
     use tutti_units::SampleRate;
 
-    fn probe_with(programs: &str) -> (DetachedSession, PluginInstance, Key<AnyPlugin>, ScopedEnv) {
+    /// Awaits `call` as a test on a thread the harness spawned does: a plugin in
+    /// this process answers at the main thread's tick, so the session ticks
+    /// first.
+    fn perform<F: std::future::IntoFuture>(s: &mut Session, call: F) -> F::Output {
+        let _ = s.update_on(tutti_fixtures::main_thread());
+        tutti_fixtures::block_on(call)
+    }
+
+    fn probe_with(programs: &str) -> (Session, PluginInstance, Key<AnyPlugin>, ScopedEnv) {
         let mut env = ScopedEnv::new();
         env.set("TUTTI_VST2_PROBE_PROGRAMS", programs);
         let mut s = Session::builder()
             .outputs_floor(ChannelLayout::STEREO)
-            .build_detached(SampleRate::DEFAULT)
-            .expect("a detached session builds");
+            .sample_rate(SampleRate::DEFAULT)
+            .block_dates(tutti_session::BlockDates::Frames)
+            .build()
+            .expect("an offline session builds");
         let (plugin, node) = s
-            .load_plugin_handle(
+            .load_plugin_keyed(
                 tutti_fixtures::main_thread(),
                 Spec::new(PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf())),
+                "fx",
             )
             .expect("the in-process VST2 loads");
         (s, plugin, node, env)
@@ -429,12 +370,8 @@ mod vst2 {
 
         let third = presets.iter().nth(2).expect("three entries");
         let id = third.id().clone();
-        let loaded = s
-            .load_preset(&node, &third)
-            .unwrap()
-            .perform(main)
-            .expect("the plugin takes it");
-        s.apply(loaded).expect("the node hosts the plugin");
+        let load = s.load_preset(&"fx", &third).unwrap();
+        perform(&mut s, load).expect("the plugin takes it");
         assert_eq!(
             s.current_preset(&node, main),
             Some(id.clone()),
@@ -443,13 +380,51 @@ mod vst2 {
 
         assert!(presets.get(&id).is_some());
         assert!(presets.get(&PresetId::Number(77)).is_none());
-        let file = s
-            .load_preset_file(&node, "/x.tutti-preset")
-            .unwrap()
-            .perform(main);
         assert!(
-            matches!(file, Err(PresetError::Unsupported)),
-            "a list-and-load format takes no file: {file:?}"
+            matches!(
+                s.load_preset_file(&"fx", "/x.tutti-preset"),
+                Err(PresetStartError::Unsupported)
+            ),
+            "a list-and-load format takes no file"
+        );
+    }
+
+    /// **A call that takes a key and finds none declared is refused by name,
+    /// and nothing is sent**: `save_state`, `restore_state`, `load_preset` and
+    /// `load_preset_file` each answer `KeyError::Undeclared` through their own
+    /// error.
+    #[test]
+    fn a_call_on_an_undeclared_key_is_refused_by_name() {
+        use tutti_session::{KeyError, StateStartError};
+        let (s, plugin, _node, _env) = probe_with("3");
+        let listed = plugin
+            .info()
+            .presets()
+            .iter()
+            .next()
+            .expect("a listed preset");
+        let undeclared = || KeyError::Undeclared("nowhere");
+        assert_eq!(
+            s.save_state(&"nowhere", tutti_plugin_types::StateUse::Project)
+                .unwrap_err(),
+            undeclared()
+        );
+        let saved = tutti_session::Saved::new(tutti_session::PeerState::of_plugin(
+            PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf()),
+            Vec::new(),
+        ));
+        assert_eq!(
+            s.restore_state(&"nowhere", saved).unwrap_err(),
+            StateStartError::Key(undeclared())
+        );
+        assert_eq!(
+            s.load_preset(&"nowhere", &listed).unwrap_err(),
+            PresetStartError::Key(undeclared())
+        );
+        assert_eq!(
+            s.load_preset_file(&"nowhere", "/x.tutti-preset")
+                .unwrap_err(),
+            PresetStartError::Key(undeclared())
         );
     }
 
@@ -458,15 +433,14 @@ mod vst2 {
     /// `Unsupported` too.
     #[test]
     fn a_plugin_with_no_programs_has_no_presets() {
-        let (s, plugin, node, _env) = probe_with("0");
+        let (s, plugin, _node, _env) = probe_with("0");
         let info = plugin.info();
         assert_eq!(info.presets().support(), PresetSupport::None);
         assert!(info.presets().is_empty());
-        let file = s
-            .load_preset_file(&node, "/x.tutti-preset")
-            .unwrap()
-            .perform(tutti_fixtures::main_thread());
-        assert!(matches!(file, Err(PresetError::Unsupported)));
+        assert!(matches!(
+            s.load_preset_file(&"fx", "/x.tutti-preset"),
+            Err(PresetStartError::Unsupported)
+        ));
     }
 
     /// **A preset listed by one plugin is not loaded into another**: the load
@@ -481,13 +455,19 @@ mod vst2 {
             .next()
             .expect("a listed preset");
         // Listed before the second plugin loads.
-        let (_, other) = s
-            .load_plugin_handle(
+        let second = s
+            .open_plugin(
                 tutti_fixtures::main_thread(),
                 Spec::new(PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf())),
             )
             .expect("a second VST2 loads");
-        let refused = s.load_preset(&other, &foreign);
+        // A patch declares every key it keeps: the second plugin takes the key
+        // `other`, and the first's `fx` goes with the patch.
+        let mut declared =
+            tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+        declared.extend([tutti_session::PluginDecl::new("other", second)]);
+        s.patch(declared).expect("the second plugin is declared");
+        let refused = s.load_preset(&"other", &foreign);
         assert!(
             matches!(refused, Err(PresetStartError::OtherPlugin)),
             "{:?}",
@@ -498,7 +478,7 @@ mod vst2 {
     /// A session with the probe's three programs loaded from a catalog the
     /// test keeps: its catalog and id stay in hand for a second load.
     fn declared() -> (
-        DetachedSession,
+        Session,
         tutti_plugin_db::Catalog,
         tutti_plugin_types::PluginId,
         PluginInstance,
@@ -510,13 +490,15 @@ mod vst2 {
         env.set("TUTTI_VST2_PROBE_PROGRAMS", "3");
         let mut s = Session::builder()
             .outputs_floor(ChannelLayout::STEREO)
-            .build_detached(SampleRate::DEFAULT)
-            .expect("a detached session builds");
+            .sample_rate(SampleRate::DEFAULT)
+            .block_dates(tutti_session::BlockDates::Frames)
+            .build()
+            .expect("an offline session builds");
         let plugin = PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf());
         let (catalog, id, dir) = crate::loading::catalog_of(&plugin);
         let main = tutti_fixtures::main_thread();
         let (plugin, node) = s
-            .load_from(main, &catalog, &id, Hosting::Auto, None)
+            .load_from_keyed(main, &catalog, &id, Hosting::Auto, "fx")
             .expect("the VST2 loads");
         (s, catalog, id, plugin, node, env, dir)
     }
@@ -540,7 +522,7 @@ mod vst2 {
         assert_ne!(new, old, "another plugin instance listed it");
 
         let before = s.current_preset(&node, main);
-        let refused = s.load_preset(&node, &new);
+        let refused = s.load_preset(&"fx", &new);
         assert!(
             matches!(refused, Err(PresetStartError::OtherPlugin)),
             "{:?}",
@@ -549,52 +531,19 @@ mod vst2 {
         let _ = s.update_on(main);
         assert_eq!(s.current_preset(&node, main), before, "nothing was sent");
 
-        let loaded = s
-            .load_preset(&node, &old)
-            .unwrap()
-            .perform(main)
-            .expect("the node's own plugin lists it");
-        s.apply(loaded).expect("the node hosts the plugin");
+        let load = s.load_preset(&"fx", &old).unwrap();
+        perform(&mut s, load).expect("the node's own plugin lists it");
 
         s.swap_plugin(node, second, main)
             .expect("the second plugin swaps in");
         assert!(
             matches!(
-                s.load_preset(&node, &old),
+                s.load_preset(&"fx", &old),
                 Err(PresetStartError::OtherPlugin)
             ),
             "the first plugin's list is another instance's now"
         );
-        let loaded = s
-            .load_preset(&node, &new)
-            .unwrap()
-            .perform(main)
-            .expect("the node's new plugin lists it");
-        s.apply(loaded).expect("the node hosts the plugin");
-    }
-
-    /// **A load for a node removed before it runs ends `Lost`**: the plugin
-    /// is gone, so nothing is asked.
-    #[test]
-    fn a_load_for_a_removed_node_is_lost() {
-        let (mut s, _catalog, _id, plugin, node, _env, _dir) = declared();
-        let third = plugin.info().presets().iter().nth(2).unwrap();
-        let load = s.load_preset(&node, &third).unwrap();
-        s.remove(node).expect("the node is removed");
-        let run = load.perform(tutti_fixtures::main_thread());
-        assert!(matches!(run, Err(PresetError::Lost)), "{run:?}");
-    }
-
-    /// **A preset loaded and then applied to a node removed since is refused
-    /// `Gone`**: the plugin took the load, and the session has no node to read
-    /// the parameters of.
-    #[test]
-    fn a_loaded_preset_applied_after_its_node_was_removed_is_gone() {
-        let (mut s, _catalog, _id, plugin, node, _env, _dir) = declared();
-        let main = tutti_fixtures::main_thread();
-        let third = plugin.info().presets().iter().nth(2).unwrap();
-        let loaded = s.load_preset(&node, &third).unwrap().perform(main).unwrap();
-        s.remove(node).expect("the node is removed");
-        assert_eq!(s.apply(loaded).unwrap_err(), PluginApplyError::Gone);
+        let load = s.load_preset(&"fx", &new).unwrap();
+        perform(&mut s, load).expect("the node's new plugin lists it");
     }
 }

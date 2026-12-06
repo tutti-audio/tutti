@@ -117,7 +117,7 @@ impl Hand {
 
 /// Build a hand-driven synth from a config, unwrapping the result.
 fn synth(config: SynthConfig) -> Hand {
-    Hand::new(PolySynth::new(config))
+    Hand::new(PolySynth::from(config))
 }
 
 /// Four poly sine voices with a 1 ms attack, full sustain and a 100 ms release.
@@ -325,8 +325,12 @@ fn unison_gives_each_voice_its_sub_voices() {
 
 /// `synth`'s param `p` set through its `ParamSet`, as a host writes a
 /// knob (`AudioParam`, `write_param`) and as a control lane's knob is
-/// the same cell: `false` for a param the set lacks.
-fn set(synth: &PolySynth, p: tutti_units::UnitParam, value: f32) -> bool {
+/// the same cell: an error for a param the set lacks.
+fn set(
+    synth: &PolySynth,
+    p: tutti_units::UnitParam,
+    value: f32,
+) -> Result<(), tutti_graph::SetError> {
     tutti_graph::ParamNode::param_set(synth).set(p, f64::from(value))
 }
 
@@ -335,7 +339,11 @@ fn a_volume_write_moves_the_master_volume() {
     use tutti_units::UnitParam;
 
     let synth = synth(SynthConfig::new().polyphony(NonZeroUsize::new(2).unwrap()));
-    assert!(set(&synth, UnitParam::Volume, 0.6), "volume is addressable");
+    assert_eq!(
+        set(&synth, UnitParam::Volume, 0.6),
+        Ok(()),
+        "volume is addressable"
+    );
     // The param word is `f32`: the write widens exactly.
     assert_eq!(
         synth.volume(),
@@ -359,11 +367,14 @@ fn detune_is_addressable_with_unison_absent_without() {
                 .phase_randomize(false),
         ),
     );
-    assert!(set(&with_unison, UnitParam::Detune, 10.0));
-    assert!(set(&with_unison, UnitParam::StereoSpread, 0.5));
+    assert_eq!(set(&with_unison, UnitParam::Detune, 10.0), Ok(()));
+    assert_eq!(set(&with_unison, UnitParam::StereoSpread, 0.5), Ok(()));
 
     let no_unison = synth(SynthConfig::new());
-    assert!(!set(&no_unison, UnitParam::Detune, 0.0));
+    assert_eq!(
+        set(&no_unison, UnitParam::Detune, 0.0),
+        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Detune.into()))
+    );
 }
 
 #[test]
@@ -391,7 +402,11 @@ fn a_detune_write_recomputes_unison_on_process() {
 
     // Write the detune cell, then run a block: `sync_from_atomics` must
     // fold it into a recompute.
-    assert!(set(&synth, UnitParam::Detune, 30.0), "detune addressable");
+    assert_eq!(
+        set(&synth, UnitParam::Detune, 30.0),
+        Ok(()),
+        "detune addressable"
+    );
 
     let mut out = [0.0f32; 64];
     synth.tick(&[], &mut out);
@@ -2228,8 +2243,9 @@ fn a_fork_renders_the_volume_and_unison_it_was_taken_with() {
         let baseline = render(source.fork_node());
         assert!(baseline.0.iter().any(|&s| s != 0.0), "the chord sounds");
         let taken = source.fork_node();
-        assert!(
+        assert_eq!(
             source.params().set(param, value),
+            Ok(()),
             "{param:?} is addressable"
         );
         assert_eq!(
@@ -2266,7 +2282,7 @@ fn sounding(synth: &PolySynth) -> usize {
 }
 
 fn poly_synth() -> PolySynth {
-    PolySynth::new(
+    PolySynth::from(
         SynthConfig::new()
             .polyphony(NonZeroUsize::new(4).unwrap())
             .voice_mode(VoiceMode::Poly),
@@ -2445,7 +2461,7 @@ fn midi1_and_midi2_controllers_reach_the_same_state() {
 }
 
 fn mpe_synth() -> PolySynth {
-    PolySynth::new(
+    PolySynth::from(
         SynthConfig::new()
             .polyphony(NonZeroUsize::new(4).unwrap())
             .voice_mode(VoiceMode::Poly),
@@ -2691,7 +2707,7 @@ fn a_mono_synth_returns_to_the_held_key_and_sounds_it() {
             },
         ))
     };
-    let mut synth = PolySynth::new(
+    let mut synth = PolySynth::from(
         SynthConfig::new()
             .polyphony(NonZeroUsize::new(4).unwrap())
             .voice_mode(VoiceMode::Mono),
@@ -3601,7 +3617,7 @@ mod fork {
 
     /// A saw with an instant attack, so a note sounds from its own frame.
     fn saw() -> PolySynth {
-        PolySynth::new(
+        PolySynth::from(
             SynthConfig::new()
                 .oscillator(OscillatorType::Saw)
                 .envelope(Adsr {
@@ -3665,11 +3681,11 @@ mod fork {
             let live = saw();
             let source = ParamFork::new(&live);
             let set = source.params().clone();
-            set.set(UnitParam::Volume, f64::from(before));
+            assert_eq!(set.set(UnitParam::Volume, f64::from(before)), Ok(()));
             // A modulation driver's composite in the live cell: not authored.
-            set.set(UnitParam::Volume, f64::from(before) * 3.0);
+            assert_eq!(set.set(UnitParam::Volume, f64::from(before) * 3.0), Ok(()));
             let fork = source.fork_node();
-            set.set(UnitParam::Volume, f64::from(after));
+            assert_eq!(set.set(UnitParam::Volume, f64::from(after)), Ok(()));
             peak(fork, 4_096)
         };
         let half = at(0.5, 0.5);

@@ -294,11 +294,14 @@ fn test_au_enumerate_and_load() {
 
 #[test]
 fn test_au_parameter_list_via_trait() {
-    let au = delay();
-    let params = au.parameters(main_thread());
+    let mut au = delay();
+    let params = au
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(
         !params.is_empty(),
-        "AUDelay should have parameters through `ServerPlugin`"
+        "AUDelay should have parameters through its control"
     );
 }
 
@@ -480,7 +483,6 @@ fn a_unit_without_the_callbacks_is_not_published_to() {
         edits: Vec::new(),
         events: Vec::new(),
         refused: false,
-        edits_refused: ties.edits_refused.writer(),
         told_losses: tutti_plugin_types::ServerLosses::default(),
         ties,
     };
@@ -507,6 +509,8 @@ fn direct_parameter_path_is_normalized_end_to_end() {
 
     // The cutoff parameter is the one whose range makes the bug audible.
     let cutoff = au
+        .control_mut()
+        .expect("not lost")
         .parameters(main)
         .into_iter()
         .find(|p| {
@@ -517,7 +521,7 @@ fn direct_parameter_path_is_normalized_end_to_end() {
     let (min, max) = cutoff.bounds().expect("a plain range");
     let addr = cutoff.id();
 
-    au.control_mut()
+    au.writes_mut()
         .expect("a live plugin")
         .set_parameter(main, addr, Normalized::of(1.0))
         .expect("a declared, writable parameter");
@@ -535,7 +539,7 @@ fn direct_parameter_path_is_normalized_end_to_end() {
     );
     assert!((au.normalized(main, addr) - 1.0).abs() < 1e-3);
 
-    au.control_mut()
+    au.writes_mut()
         .expect("a live plugin")
         .set_parameter(main, addr, Normalized::of(0.0))
         .expect("a declared, writable parameter");
@@ -547,11 +551,15 @@ fn test_au_state_roundtrip_via_trait() {
     let mut au = delay();
 
     let state = au
+        .control_mut()
+        .expect("not lost")
         .save_state(main_thread(), StateUse::Project)
         .expect("save should succeed");
     assert!(!state.is_empty(), "State should not be empty");
 
-    au.load_state(main_thread(), &state, StateUse::Project)
+    au.writes_mut()
+        .expect("not lost")
+        .load_state(main_thread(), &state, StateUse::Project)
         .expect("restore should succeed");
 }
 
@@ -570,6 +578,8 @@ fn param_automation_denormalizes_and_reads_back_normalized() {
     // Pick a writable parameter with a genuinely wide plain range: one
     // whose max is far from 1.0, so identity-vs-denormalized is decidable.
     let target = au
+        .control_mut()
+        .expect("not lost")
         .parameters(main_thread())
         .into_iter()
         .find(|p| {
@@ -642,6 +652,8 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
     let main = main_thread();
 
     let target = au
+        .control_mut()
+        .expect("not lost")
         .parameters(main)
         .into_iter()
         .find(|p| p.bounds().is_some_and(|(_, max)| max > 2.0))
@@ -649,7 +661,7 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
     let (min, max) = target.bounds().expect("AU declares a plain range");
 
     // The write path lands full scale on `max`, not on the raw `1.0`.
-    au.control_mut()
+    au.writes_mut()
         .expect("a live plugin")
         .set_parameter(main, target.id(), Normalized::of(1.0))
         .expect("a declared, writable parameter");
@@ -665,7 +677,9 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
 
     // The AU is asked, and declines.
     assert_eq!(
-        au.parameter_text(main, target.id(), Normalized::of(1.0)),
+        au.control_mut()
+            .expect("not lost")
+            .parameter_text(main, target.id(), Normalized::of(1.0)),
         None,
         "param {} ('{}'): no Apple AU implements ParameterStringFromValue. \
              A Some() here means macOS gained the property: re-measure and \
@@ -674,7 +688,9 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
         target.name(),
     );
     assert_eq!(
-        au.parameter_value_from_text(main, target.id(), "1000 Hz"),
+        au.control_mut()
+            .expect("not lost")
+            .parameter_value_from_text(main, target.id(), "1000 Hz"),
         None,
         "nor ParameterValueFromString: a fabricated number here would be \
              written into the user's preset",

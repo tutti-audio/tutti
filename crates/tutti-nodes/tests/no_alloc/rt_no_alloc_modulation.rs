@@ -399,7 +399,7 @@ fn lanes_200(
     Vec<(tutti_nodes::automation::LaneControls, tutti_rt::ParamCell)>,
 ) {
     use tutti_graph::NodeKey;
-    use tutti_graph::{EventOutputPort, ParamIn, ParamRange, Prepare, Unforkable};
+    use tutti_graph::{EventOutputPort, ParamIn, Prepare, Unforkable};
     use tutti_graph::{OutputPort, PortSource};
     use tutti_units::Samples;
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
@@ -425,7 +425,7 @@ fn lanes_200(
         }
     }
     for k in 0..200 {
-        ed.set_param_range(at(k), ParamRange::of(0.0, 1000.0))
+        ed.set_param_range(at(k), tutti_graph::testing::line(0.0, 1000.0))
             .expect("a probe");
     }
     ed.commit().expect("commits");
@@ -451,7 +451,7 @@ fn lane_moves(
     block: usize,
 ) {
     use tutti_graph::NodeKey;
-    use tutti_graph::{ParamIn, ParamRange};
+    use tutti_graph::ParamIn;
     if block % 10 == 9 {
         for (k, (c, _)) in controls.iter().enumerate() {
             c.publish(lane_program(k, block as u32));
@@ -470,7 +470,7 @@ fn lane_moves(
                 param: PROBE8[k % 8].into(),
             };
             let hi = 800.0 + ((k + block) % 5) as f32 * 100.0;
-            ed.set_param_range(at, ParamRange::of(0.0, f64::from(hi)))
+            ed.set_param_range(at, tutti_graph::testing::line(0.0, f64::from(hi)))
                 .expect("a probe");
         }
     }
@@ -685,9 +685,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use std::sync::Arc;
     use tutti_graph::NodeKey;
     use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{
-        EventEdge, EventInputPort, EventOutputPort, ForkByClone, ParamIn, ParamRange, Prepare,
-    };
+    use tutti_graph::{EventEdge, EventInputPort, EventOutputPort, ForkByClone, ParamIn, Prepare};
     use tutti_modulation::{
         Adsr, Amount, ControlProgramBuilder, InputLayer, Law, LayerId, Polarity, SourceId,
     };
@@ -717,7 +715,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
             ))
             .unwrap()
         };
-        ed.set_param_range(cutoff(k), ParamRange::of(0.0, 1.0))
+        ed.set_param_range(cutoff(k), tutti_graph::testing::line(0.0, 1.0))
             .expect("a probe");
     }
     ed.commit().expect("commits");
@@ -970,10 +968,10 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     use tutti_graph::NodeKey;
     use tutti_graph::TransportPosition;
     use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{Editor, EventOutputPort, ForkByClone, ParamIn, ParamRange, Prepare};
+    use tutti_graph::{Editor, EventOutputPort, ForkByClone, ParamIn, Prepare};
     use tutti_modulation::{
-        Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, Source as ModSource,
-        SourceKey, TargetDecl, TargetKey, Waveform, compile,
+        Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, RouteSource, TargetDecl,
+        TargetKey, TimeKey, TimeSource, Waveform, compile,
     };
     use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
     use tutti_nodes::testing::Osc;
@@ -984,26 +982,27 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     let routes = [(
         RouteKey(1),
         RouteDecl {
-            source: SourceKey(1),
+            source: RouteSource::Time {
+                key: TimeKey(1),
+                scale: None,
+            },
             to: cutoff,
             depth: tutti_rt::Param::new(Bipolar::of(0.2)),
             polarity: Polarity::Bipolar,
             curve: Law::Linear,
-            scale: None,
         },
     )];
     let targets = [(
         cutoff,
         TargetDecl {
-            min: 100.0,
-            max: 4_000.0,
+            range: tutti_graph::testing::line(100.0, 4_000.0),
             automation: None,
         },
     )];
     let lfo = |rate: f64| {
         [(
-            SourceKey(1),
-            ModSource::Lfo {
+            TimeKey(1),
+            TimeSource::Lfo {
                 wave: Waveform::Shape {
                     shape: tutti_modulation::LfoShape::Sine,
                     seed: 0,
@@ -1047,7 +1046,8 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
         .unwrap();
     let sources = lfo(2.0);
     let decl = Declarations {
-        sources: &sources,
+        time: &sources,
+        signals: &[],
         routes: &routes,
         targets: &targets,
     };
@@ -1057,7 +1057,7 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
         node: filter,
         param: UnitParam::Cutoff.into(),
     };
-    ed.set_param_range(at, ParamRange::new(100.0, 4_000.0).expect("a range"))
+    ed.set_param_range(at, tutti_graph::testing::line(100.0, 4_000.0))
         .expect("the filter's cutoff");
     let range = ed.param_range_cell(at).expect("its range cell");
     let controls = ed
@@ -1086,7 +1086,8 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     for i in 0..40 {
         let sources = lfo(if i % 2 == 0 { 3.0 } else { 2.0 });
         let decl = Declarations {
-            sources: &sources,
+            time: &sources,
+            signals: &[],
             routes: &routes,
             targets: &targets,
         };
@@ -1218,9 +1219,18 @@ fn the_delay_corners_are_allocation_free() {
                 DelayLayout::new(bus(width), max).interpolation(interpolation),
             ));
             let write = |cells: &ParamSet, i: usize| {
-                assert!(cells.set(UnitParam::DelayTime, if i & 1 == 1 { 1e9 } else { 0.0 }));
-                assert!(cells.set(UnitParam::Feedback, if i & 2 == 2 { 1.0 } else { 0.0 }));
-                assert!(cells.set(UnitParam::CrossFeedback, if i & 4 == 4 { 1.0 } else { 0.0 }));
+                assert_eq!(
+                    cells.set(UnitParam::DelayTime, if i & 1 == 1 { 1e9 } else { 0.0 }),
+                    Ok(())
+                );
+                assert_eq!(
+                    cells.set(UnitParam::Feedback, if i & 2 == 2 { 1.0 } else { 0.0 }),
+                    Ok(())
+                );
+                assert_eq!(
+                    cells.set(UnitParam::CrossFeedback, if i & 4 == 4 { 1.0 } else { 0.0 }),
+                    Ok(())
+                );
             };
             corner(node.clone(), rate, &[], loop_bound(), write);
             corner(
@@ -1246,8 +1256,14 @@ fn the_delay_corners_are_allocation_free() {
         &[Some(&time[..]), Some(&feedback[..]), Some(&cross[..])],
         loop_bound(),
         |cells, i| {
-            assert!(cells.set(UnitParam::Feedback, if i & 1 == 1 { 1.0 } else { 0.0 }));
-            assert!(cells.set(UnitParam::CrossFeedback, if i & 2 == 2 { 1.0 } else { 0.0 }));
+            assert_eq!(
+                cells.set(UnitParam::Feedback, if i & 1 == 1 { 1.0 } else { 0.0 }),
+                Ok(())
+            );
+            assert_eq!(
+                cells.set(UnitParam::CrossFeedback, if i & 2 == 2 { 1.0 } else { 0.0 }),
+                Ok(())
+            );
         },
     );
 }
@@ -1353,9 +1369,18 @@ fn the_phaser_corners_are_allocation_free() {
         );
         let rate = SampleRate::of(sample_rate);
         let write = |cells: &ParamSet, i: usize| {
-            assert!(cells.set(UnitParam::Rate, if i & 1 == 1 { 400.0 } else { 0.01 }));
-            assert!(cells.set(UnitParam::Depth, if i & 2 == 2 { 1.0 } else { -1.0 }));
-            assert!(cells.set(UnitParam::Feedback, if i & 4 == 4 { 0.99 } else { 0.0 }));
+            assert_eq!(
+                cells.set(UnitParam::Rate, if i & 1 == 1 { 400.0 } else { 0.01 }),
+                Ok(())
+            );
+            assert_eq!(
+                cells.set(UnitParam::Depth, if i & 2 == 2 { 1.0 } else { -1.0 }),
+                Ok(())
+            );
+            assert_eq!(
+                cells.set(UnitParam::Feedback, if i & 4 == 4 { 0.99 } else { 0.0 }),
+                Ok(())
+            );
         };
         corner(node.clone(), rate, &[], phaser_bound(), write);
         corner(

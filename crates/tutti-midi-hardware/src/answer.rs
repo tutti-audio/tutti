@@ -10,8 +10,8 @@
 //! [`ProcessChange`](crate::ProcessChange).
 
 use tutti_midi_ci::{
-    CallError, Nak, PeData, PeResource, PeStatus, ProfileOutcome, ProfileRequest, ResourceFailure,
-    ResourceTarget, SubscribeId,
+    CallError, NakStatus, PeData, PeResource, PeStatus, ProfileOutcome, ProfileRequest,
+    ResourceFailure, ResourceTarget, StatusMessage, SubscribeId,
 };
 
 use crate::ProfileError;
@@ -116,7 +116,7 @@ pub enum ReportEnd {
     Ended,
     /// The peer NAKed the report (§9.8.1), which ends it, complete or not. The
     /// NAK's status says whether to retry.
-    Refused(Nak),
+    Refused(StatusMessage<NakStatus>),
     /// The peer did not finish the report in time.
     TimedOut,
 }

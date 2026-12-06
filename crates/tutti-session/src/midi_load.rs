@@ -17,7 +17,6 @@
 use std::future::IntoFuture;
 use std::sync::Arc;
 
-use tutti_buffers::Float;
 use tutti_midi_file::{
     ClipFile, MidiFile, ReadRepair, RefusedTimeSignature, SmfEvent, SmfTimeline, StandardMidiFile,
     Tick, Timebase, TimelineDrop, Track,
@@ -276,7 +275,7 @@ impl LoadedMidi {
     /// let mut bytes = Vec::new();
     /// file.write(&mut bytes)?;
     ///
-    /// let mut session = Session::builder().build_detached(SampleRate::SR_48K)?;
+    /// let mut session = Session::builder().sample_rate(SampleRate::SR_48K).build()?;
     /// let loaded = tutti_fixtures::block_on(session.midi().load_midi(bytes))?;
     /// let map = loaded.tempo()?.clone();
     /// assert_eq!(map.tempo_at(Beat::new(0.0)), Bpm::of(100.0));
@@ -325,7 +324,7 @@ impl LoadedMidi {
     }
 }
 
-impl<F: Float> Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> Midi<'_, K, F> {
     /// A [`LoadMidi`] of the Standard MIDI File or Clip File `asset` (a path, or bytes);
     /// nothing is read until the app awaits it. A file that cannot be read fails with its
     /// [`tutti_midi_file::ReadError`]. The value holds the session's weak executor and nothing

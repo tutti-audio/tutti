@@ -9,9 +9,9 @@ use tutti_midi_protocol::{
     MpeLayout, PitchBendSensitivity, PitchBendSupport, ProfileZone, ProfileZones,
 };
 use tutti_ump::{
-    Address, Attribute, BendValue, CCNumber, ControlValue, GroupSpan, Message, MidiChannel,
-    MidiGroup, NoteId, NoteNumber, NoteVelocity, RegisteredData, RegisteredPerNoteController, Rpn,
-    U7, Ump, Voice2,
+    Address, Attribute, BendValue, CCNumber, ChannelState, ControlValue, GroupSpan, Message,
+    MidiChannel, MidiGroup, NoteId, NoteNumber, NoteVelocity, RegisteredData,
+    RegisteredPerNoteController, Rpn, StateValue, U7, Ump, Voice2,
 };
 use tutti_units::{Bipolar, Semitones};
 
@@ -900,8 +900,13 @@ impl Zoned {
             // The receiver reset the bend and pressure of the whole zone.
             for member in zone.layout.member_channels() {
                 let member = &mut self.members[member.index()];
-                member.bend = Some(BendValue::CENTER);
-                member.pressure = Some(ControlValue::MIN);
+                for state in ChannelState::RESET_ALL_CONTROLLERS {
+                    match state.reset_value() {
+                        Some(StateValue::Bend(bend)) => member.bend = Some(bend),
+                        Some(StateValue::Pressure(pressure)) => member.pressure = Some(pressure),
+                        Some(StateValue::Controller { .. }) | None => {}
+                    }
+                }
             }
             self.tell(zone, sources, |_| true, send);
         } else {

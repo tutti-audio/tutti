@@ -8,12 +8,12 @@ use tutti_graph::UmpAt;
 use vst3::Steinberg::Vst::ProcessSetup;
 
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::{ByWidth, Float, InputOutput};
+use tutti_buffers::{ByWidth, Float, InputOutput, Planes, PlanesMut};
 use tutti_plugin_types::{
-    ChannelTable, EditReader, ParamAccess, ParamEdit, ParamWriteError, PluginError, PluginIo,
-    PluginResult, Processor, ReportSink, RtMidiEvents,
+    ChannelTable, EditReader, EditSink, ParamAccess, ParamEdit, ParamWriteError, Piece, Pieces,
+    PluginError, PluginIo, PluginResult, Processor, RtMidiEvents, TransportChange, Window,
 };
-use tutti_rt::{TallyWriter, tally};
+use tutti_rt::{Generation, TallyWriter, tally};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -99,10 +99,41 @@ pub(super) struct OutputStaging {
     /// the block in hand (the change): the events the host reports as lost MIDI.
     pub(super) lost_told: u64,
     pub(super) emitted_lost: usize,
+    /// The output lists a plugin thread held when the host read them, in the
+    /// block just drained, and the stream's count already told.
+    pub(super) emitted_busy: usize,
+    pub(super) busy_told: u64,
     pub(super) emitted_param_changes: ParameterChanges,
 }
 
+/// What the output staging had told the host of the stream's losses: the
+/// baselines a block's reports are the change from.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Told {
+    lost: u64,
+    busy: u64,
+}
+
 impl OutputStaging {
+    /// What has been told, to hand back to [`discard_emitted`](Self::discard_emitted).
+    pub(super) fn told(&self) -> Told {
+        Told {
+            lost: self.lost_told,
+            busy: self.busy_told,
+        }
+    }
+
+    /// Empties the return pools of a block that failed, and takes back what
+    /// the block's calls told (`told`, from the block's start): what they
+    /// counted lost or busy on the stream was never reported, so the next
+    /// block reports it. A refused parameter read counts in `emitted_busy`
+    /// alone, which goes with the block: nothing carries it over.
+    pub(super) fn discard_emitted(&mut self, told: Told) {
+        self.clear_emitted();
+        self.lost_told = told.lost;
+        self.busy_told = told.busy;
+    }
+
     /// Resets the emitted-event return pools so a borrow into them reads empty.
     /// Called at the top of every `process` block: the bail-out paths return
     /// `emitted_ref()` directly, and the steady-state path then drains the
@@ -111,6 +142,7 @@ impl OutputStaging {
     pub(super) fn clear_emitted(&mut self) {
         self.emitted_midi.clear();
         self.emitted_lost = 0;
+        self.emitted_busy = 0;
         self.emitted_param_changes.clear();
     }
 
@@ -123,26 +155,35 @@ impl OutputStaging {
         }
     }
 
-    /// Drains the plugin's emitted events from the COM output lists into the
-    /// return pools. Both `fill_*` clear their destination first and reuse its
-    /// heap capacity, so this is allocation-free after warmup.
-    pub(super) fn drain_emitted(&mut self) {
+    /// Appends the plugin's emitted events from the COM output lists to the
+    /// return pools, each `start` frames later: the frames of the block before
+    /// the call that wrote them. [`clear_emitted`](Self::clear_emitted) empties
+    /// the pools once per block, so a block rendered in several calls collects
+    /// every call's events in order, and the losses of every call add up. The
+    /// pools keep their heap capacity, so this is allocation-free after warmup.
+    pub(super) fn drain_emitted(&mut self, start: Samples) {
         drain_midi(
             &self.events,
             &mut self.emitted_stream,
             &mut self.emitted_midi,
+            start,
         );
         let lost = self.emitted_stream.lost_total();
-        self.emitted_lost =
-            usize::try_from(lost.saturating_sub(self.lost_told)).unwrap_or(usize::MAX);
+        self.emitted_lost = self.emitted_lost.saturating_add(
+            usize::try_from(lost.saturating_sub(self.lost_told)).unwrap_or(usize::MAX),
+        );
         self.lost_told = lost;
-        // A refusal is counted in `lists_busy` and leaves the pool empty.
-        if !self
+        let busy = self.emitted_stream.lists_busy();
+        let mut held = busy.saturating_sub(self.busy_told);
+        self.busy_told = busy;
+        // A refused read yields nothing: it is one busy read of this block.
+        let read = self
             .param_changes
-            .fill_changes(&mut self.emitted_param_changes)
-        {
-            self.emitted_param_changes.clear();
-        }
+            .fill_changes(&mut self.emitted_param_changes, start);
+        held += u64::from(!read);
+        self.emitted_busy = self
+            .emitted_busy
+            .saturating_add(usize::try_from(held).unwrap_or(usize::MAX));
     }
 }
 
@@ -212,18 +253,22 @@ pub struct Vst3Processor<T: Vst3Sample> {
     context_requirements: Option<ProcessContextRequirements>,
     drain: EditReader,
     /// The plugin's `outputParameterChanges` on their way to the Controller:
-    /// the last point of each emitted parameter, per block.
-    reports: ReportSink,
+    /// the last point of each emitted parameter, per block. It counts the changes
+    /// it refused for want of room, which the Controller reads.
+    reports: EditSink,
     /// The writes taken for the block in hand, latest per parameter, and what
     /// a rejoin carried over from the last activation before the first block.
     /// Holds one write per declared parameter and no more: it is reserved at
     /// activation and never grows on the audio thread.
     pending: Vec<(ParamId, Normalized)>,
     /// Writes to a parameter the plugin did not declare or declared read-only,
-    /// carried into the activation, drained from the slots or named by a
-    /// block's changes: the plugin's count, which its Control reads
-    /// ([`Control::refused_edits`](tutti_plugin_types::Control::refused_edits)).
-    refused: TallyWriter<u64>,
+    /// drained from the slots, staged by a flush or named by a block's
+    /// changes, that no block has reported yet: the next block puts them in its
+    /// `ProcessOutput` ([`count_params_refused`](tutti_plugin_types::ProcessOutput::count_params_refused)).
+    refused_writes: usize,
+    /// The input events lost (`input_lost_total`) as of the last block, so a
+    /// block reports what it added.
+    input_lost_told: u64,
     /// The parameters the plugin declared at activation and what each declares
     /// of its writability, sorted by id: the write policy
     /// ([`ParamWriteError::check_sorted`]) reads it, so a Controller write or
@@ -255,10 +300,7 @@ pub(super) struct ProcessorParts {
     pub audio_side: AudioSide,
     pub context_requirements: Option<ProcessContextRequirements>,
     pub drain: EditReader,
-    pub reports: ReportSink,
-    /// The plugin's count of refused writes, which the activation already added
-    /// the carried ones it refused to.
-    pub refused: TallyWriter<u64>,
+    pub reports: EditSink,
     pub declared: Arc<[(ParamId, ParamAccess)]>,
 }
 
@@ -271,7 +313,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             context_requirements,
             drain,
             reports,
-            refused,
             declared,
         } = parts;
         let pending = Vec::with_capacity(declared.len());
@@ -285,7 +326,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             drain,
             reports,
             pending,
-            refused,
+            refused_writes: 0,
+            input_lost_told: 0,
             declared,
             processing: true,
             shell: Hold::new(shell),
@@ -345,48 +387,78 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// Moves what the slots hold into `pending`, the latest write to each
     /// parameter winning. Allocation-free: `pending` is reserved for every
     /// declared parameter.
-    fn drain_slots(&mut self) {
+    /// Returns the generation the drain swept: what the caller publishes once the
+    /// plugin's call returns.
+    fn drain_slots(&mut self) -> Generation {
         let Self {
             drain,
             pending,
-            refused,
+            refused_writes,
             declared,
             ..
         } = self;
-        drain.drain(|id, value| stage_write(pending, refused, declared, id, value));
+        drain.drain(|id, value| stage_write(pending, refused_writes, declared, id, value));
+        drain.swept()
     }
 
-    /// Runs one realtime processing block.
+    /// Runs one realtime processing block, as one `process` call per piece the
+    /// block's transport changes cut it into (one for a block with none).
     ///
     /// `events` bundles the MIDI and per-note-expressive streams staged into the
     /// plugin's input event list (sorted by `sample_offset`); chord/scale/text
     /// strings are interned into the event list's arena for the duration of the
-    /// call. `param_changes` is forwarded as `inputParameterChanges`;
-    /// `transport` populates `ProcessContext`. The returned
-    /// [`ProcessOutput`](crate::types::ProcessOutput)
-    /// carries any MIDI / parameter-change events the plugin emitted
-    /// (plugin-emitted legacy-MIDI-CC-out is decoded to MIDI).
+    /// call. `param_changes` is forwarded as `inputParameterChanges`. `transport`
+    /// is the transport at the block's first frame, and each of
+    /// `transport_changes` (at distinct, increasing frames of the block) is the
+    /// transport from its frame on: `ProcessContext` is each piece's own. The
+    /// block's events and parameter points are all offsets from its first frame;
+    /// a piece is handed those on its frames only, each counted from the piece's
+    /// first frame, so each reaches the plugin once and `numSamples` is the
+    /// piece's. A ramp of parameter points that a cut crosses is two runs, one
+    /// per piece (no point is made up at the cut): the plugin holds the last
+    /// value of the first until the second begins, as it holds a queue's last
+    /// value past its end. The Controller's writes ride the first piece, at its
+    /// first frame. The plugin is not stopped and started between pieces.
+    ///
+    /// The returned [`ProcessOutput`](crate::types::ProcessOutput) carries any
+    /// MIDI / parameter-change events the plugin emitted in any piece, each at
+    /// its frame of the block, in order (plugin-emitted legacy-MIDI-CC-out is
+    /// decoded to MIDI). A piece whose output parameter list a plugin thread
+    /// holds contributes none of its parameter changes, and the output counts
+    /// it busy; the earlier pieces' stay.
+    ///
+    /// An event or a parameter point at a frame the block does not have (past
+    /// its end, or negative) is handed to no piece and counted dropped once,
+    /// not clamped or passed through.
     ///
     /// An empty output if `buffer.frames() == Samples::new(0)`.
     ///
     /// # Errors
     ///
-    /// [`ProcessFailed`] when the plugin returns a non-OK `tresult`; the block's
-    /// outputs are cleared and what the plugin emitted is dropped.
+    /// [`ProcessFailed`] when the plugin returns a non-OK `tresult`, or
+    /// ([`Vst3Error::ListBusy`](tutti_vst3_ffi::Vst3Error::ListBusy)) when a
+    /// plugin thread holds a list a piece needs; the whole block's outputs are
+    /// cleared and what the plugin emitted is dropped, while the losses and
+    /// busy lists the pieces counted are reported by the next block. The
+    /// Controller's writes count as applied once the first piece's call
+    /// returns.
     ///
     /// Call from the audio thread. Buffers and event lists are sized at
-    /// activation, so the steady-state path does not allocate.
+    /// activation, and a block has at most one piece more than it has
+    /// transport changes, so the steady-state path does not allocate.
     pub fn process(
         &mut self,
         buffer: &mut InputOutput<'_, T>,
         events: &InputEvents,
         param_changes: Option<&ParameterChanges>,
         transport: &TransportInfo,
+        transport_changes: &[TransportChange],
     ) -> std::result::Result<ProcessOutputRef<'_>, ProcessFailed> {
         // Reset the return pools up front so the bail-out paths below return a
         // borrow into known-empty state, and the steady-state path drains the
         // plugin's fresh events into them.
         self.audio.output.clear_emitted();
+        let told = self.audio.output.told();
 
         if buffer.frames() == Samples::new(0) {
             return Ok(self.audio.output.emitted_ref());
@@ -407,7 +479,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         // The Controller's writes since the last block, put ahead of this
         // block's automation below, so where both set one parameter the
         // automation has the last word.
-        self.drain_slots();
+        let drained = self.drain_slots();
 
         // MIDI learn (IMidiLearn): when armed, capture each incoming controller
         // the plugin node did not map (a mapped one is a parameter change by
@@ -415,34 +487,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         // yet. A single relaxed atomic load when disarmed (the norm).
         self.capture_midi_learn(events.midi);
 
-        // Stage every input event source into the input list: the MIDI the
-        // node's controller map did not take, and the rest.
-        let list = &self.audio.input.events;
-        let staged = if events.is_empty() {
-            list.clear()
-        } else {
-            self.audio.input.stager.stage(list, events)
-        };
-        if !staged {
-            // A plugin thread is inside the input list, which therefore still
-            // holds the last block's events: processing now would replay them.
-            // The block is silence, nothing is emitted, and the skip is counted
-            // (`lists_busy`). The controller's writes wait in `pending`.
-            buffer.output().silence();
-            return Ok(self.audio.output.emitted_ref());
-        }
-        if !self.audio.output.events.clear() {
-            // The output list is busy the same way: the plugin would append to
-            // the last block's output, and the host would read it twice.
-            buffer.output().silence();
-            return Ok(self.audio.output.emitted_ref());
-        }
-
-        // Refill the pooled input/output ParameterChanges wrappers in
-        // place instead of building fresh ComWrappers every block. A list a
-        // plugin thread still holds is skipped like a busy event list: the
-        // block is silence, nothing is emitted, and the skip is counted
-        // (`lists_busy`). The controller's writes wait in `pending`.
         let input_params = param_changes.filter(|pc| !pc.is_empty());
         // A queue for a parameter the plugin did not declare or declared
         // read-only is a write it refuses (counted per queue; the list counts
@@ -453,22 +497,106 @@ impl<T: Vst3Sample> Vst3Processor<T> {
                 .iter()
                 .filter(|q| ParamWriteError::check_sorted(q.param_id, &self.declared).is_err())
                 .count();
-            if refused > 0 {
-                self.refused.add(refused as u64);
+            self.refused_writes += refused;
+        }
+
+        let frames = buffer.frames();
+        // The pieces tile the block, so what the block's window does not hold
+        // no piece does: counted once, here, not once per piece.
+        let block = Window {
+            start: Samples::ZERO,
+            len: frames,
+        };
+        if !events.is_empty() {
+            self.audio.input.stager.count_unheld(events, block);
+        }
+        if let Some(changes) = input_params {
+            self.audio.input.param_changes.count_unheld(changes, block);
+        }
+        let (input, mut output) = buffer.split();
+        let mut handed = false;
+        let mut outcome = Ok(());
+        for piece in Pieces::new(frames, transport, transport_changes) {
+            outcome = self.process_piece(
+                input,
+                &mut output,
+                &piece,
+                events,
+                input_params,
+                &mut handed,
+            );
+            if outcome.is_err() {
+                break;
             }
         }
+        // The plugin has the values the drain took once its first call returned,
+        // whatever it answered; a block that left before the call leaves them
+        // in `pending` for the next one.
+        if handed {
+            self.drain.publish_applied(drained);
+        }
+        if let Err(error) = outcome {
+            output.silence();
+            self.audio.output.discard_emitted(told);
+            return Err(ProcessFailed { error });
+        }
+        self.report_emitted();
+        Ok(self.audio.output.emitted_ref())
+    }
+
+    /// One `process` call: `piece`'s frames of the block, with the events and
+    /// parameter points they hold. Appends what the plugin emitted to the
+    /// return pools, at the block's frames, and sets `handed` once the plugin
+    /// has been called (so the Controller's writes reached it).
+    fn process_piece(
+        &mut self,
+        input: Planes<'_, T>,
+        output: &mut PlanesMut<'_, '_, T>,
+        piece: &Piece<'_>,
+        events: &InputEvents<'_>,
+        input_params: Option<&ParameterChanges>,
+        handed: &mut bool,
+    ) -> std::result::Result<(), tutti_vst3_ffi::Vst3Error> {
+        use tutti_vst3_ffi::Vst3Error;
+        let window = piece.window;
+        // Stage every input event source into the input list: the MIDI the
+        // node's controller map did not take, and the rest.
+        let list = &self.audio.input.events;
+        let staged = if events.is_empty() {
+            list.clear()
+        } else {
+            self.audio.input.stager.stage(list, events, window)
+        };
+        // A plugin thread inside the input list leaves it holding the last
+        // call's events: processing now would replay them. The block fails,
+        // counted in `lists_busy`. The controller's writes wait in `pending`.
+        if !staged {
+            return Err(Vst3Error::ListBusy);
+        }
+        // The output list is busy the same way: the plugin would append to
+        // the last call's output, and the host would read it twice.
+        if !self.audio.output.events.clear() {
+            return Err(Vst3Error::ListBusy);
+        }
+
+        // Refill the pooled input/output ParameterChanges wrappers in
+        // place instead of building fresh ComWrappers every call. A list a
+        // plugin thread still holds fails the block like a busy event list.
         let staged = (|| {
             let mut staging = self.audio.input.param_changes.try_begin().ok_or(Busy)?;
             if let Some(changes) = input_params {
                 // Automation never writes a parameter the plugin did not
                 // declare or declared read-only: its points are counted with
                 // the dropped ones.
-                staging.refill_where(changes, |id| {
+                staging.refill_where(changes, window, |id| {
                     ParamWriteError::check_sorted(id, &self.declared).is_ok()
                 })?;
             }
-            for &(id, value) in self.pending.iter() {
-                staging.prepend(id, value)?;
+            // The Controller's writes ride the block's first piece.
+            if window.start.is_zero() {
+                for &(id, value) in self.pending.iter() {
+                    staging.prepend(id, value)?;
+                }
             }
             // The output list must be empty before the plugin appends to it.
             drop(staging);
@@ -476,12 +604,11 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             Ok::<(), Busy>(())
         })();
         if staged.is_err() {
-            buffer.output().silence();
-            return Ok(self.audio.output.emitted_ref());
+            return Err(Vst3Error::ListBusy);
         }
 
         let mut process_context = to_process_context(
-            transport,
+            piece.transport,
             self.context_requirements
                 .unwrap_or(ProcessContextRequirements::all()),
         );
@@ -493,38 +620,37 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         // comparing the two sees the real negotiated value.
         let setup = self.audio.config.process_setup(T::VST3_SYMBOLIC_SIZE);
 
-        // Bind each direction to this block's channel slices: bus 0 maps onto
+        // Bind each direction to this piece's channel slices: bus 0 maps onto
         // the live channels, extra input buses get silence, extra output buses
         // a sink. Channels beyond the scratch's flat width are dropped.
-        let frames = buffer.frames();
-        let (input, mut output) = buffer.split();
+        // A direction with no channels has no frames to cut.
+        let frames = |channels| {
+            if channels == 0 {
+                Samples::ZERO..Samples::ZERO
+            } else {
+                window.start..window.start + window.len
+            }
+        };
+        let input = input.slice(frames(input.channels()));
+        let mut output = output.slice_mut(frames(output.channels()));
         let (Ok(input_table), Ok(mut output_table)) = (
             ChannelTable::of_planes(input),
             ChannelTable::of_planes_mut(&mut output),
         ) else {
-            buffer.output().silence();
-            return Err(ProcessFailed {
-                error: tutti_vst3_ffi::Vst3Error::InvalidArgument,
-            });
+            return Err(Vst3Error::InvalidArgument);
         };
-        let bound = T::bind_inputs(&mut self.audio.input.buses, &input_table).and_then(|inputs| {
-            T::bind_outputs(&mut self.audio.output.buses, &mut output_table)
-                .map(|outputs| (inputs, outputs))
-        });
-        let (inputs, outputs) = match bound {
-            Ok(buses) => buses,
-            Err(error) => {
-                buffer.output().silence();
-                return Err(ProcessFailed { error });
-            }
-        };
+        let (inputs, outputs) = T::bind_inputs(&mut self.audio.input.buses, &input_table)
+            .and_then(|inputs| {
+                T::bind_outputs(&mut self.audio.output.buses, &mut output_table)
+                    .map(|outputs| (inputs, outputs))
+            })?;
         // The staged writes reach the plugin only from here: every return
         // before this keeps them in `pending` for the next block, so the
-        // applied mark below never covers a write the plugin was not handed.
+        // applied mark never covers a write the plugin was not handed.
         self.pending.clear();
         let result = self.audio_side.process(ProcessIo {
             mode: self.audio.config.block_mode,
-            num_samples: frames.get(),
+            num_samples: window.len.get(),
             inputs,
             outputs,
             input_events: &self.audio.input.events,
@@ -534,38 +660,23 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             context: &mut process_context,
             setup: &setup,
         });
+        *handed = true;
+        result?;
 
-        // The plugin has the values the drain took once its call returned,
-        // whatever it answered; a block that left before the call leaves them
-        // in `pending` for the next one.
-        self.drain.publish_applied();
-        if let Err(error) = result {
-            buffer.output().silence();
-            return Err(ProcessFailed { error });
-        }
-
-        self.audio.output.drain_emitted();
-        self.report_emitted();
-        Ok(self.audio.output.emitted_ref())
+        self.audio.output.drain_emitted(window.start);
+        Ok(())
     }
 
     /// Hands the Controller what the plugin put in `outputParameterChanges`:
     /// the last value of each parameter this block, to be applied there with
     /// `setParamNormalized` on the main thread
-    /// ([`flush_edits`](tutti_plugin_types::Control::flush_edits)). The portal's
+    /// ([`flush_edits`](tutti_plugin_types::EditPasses::flush_edits)). The portal's
     /// "Processor and Controller" section has the host transmit them; a meter,
     /// a processor-driven parameter or a program change reaches the controller
-    /// no other way. A full ring drops the value; the
-    /// next block's value for the parameter replaces it. Never allocates.
+    /// no other way. A full lane counts the change in the plugin's lost reports
+    /// and delivers the parameter's latest value at the next drain. Never allocates.
     fn report_emitted(&mut self) {
-        for queue in &self.audio.output.emitted_param_changes.queues {
-            if let Some(point) = queue.points.last() {
-                let _ = self.reports.send(ParamEdit::change(
-                    queue.param_id,
-                    Normalized::clamped(point.value.get()),
-                ));
-            }
-        }
+        report_points(&self.audio.output.emitted_param_changes, &mut self.reports);
     }
 
     /// Delivers parameter changes to a plugin that is active but not
@@ -596,9 +707,9 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         if self.processing {
             return Ok(false);
         }
-        self.drain_slots();
+        let drained = self.drain_slots();
         if self.pending.is_empty() {
-            self.drain.publish_applied();
+            self.drain.publish_applied(drained);
             return Ok(false);
         }
         let Some(mut staging) = self.audio.input.param_changes.try_begin() else {
@@ -619,7 +730,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             input_params: &self.audio.input.param_changes,
             output_params: &self.audio.output.param_changes,
         });
-        self.drain.publish_applied();
+        self.drain.publish_applied(drained);
         result
             .map(|()| true)
             .map_err(|error| ProcessFailed { error })
@@ -642,7 +753,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         changes: &ParameterChanges,
     ) -> std::result::Result<(), ProcessFailed> {
         use tutti_vst3_ffi::Vst3Error;
-        self.drain_slots();
+        let drained = self.drain_slots();
         if !self.processing {
             // The SDK has the host call `setProcessing(true)` before `process`,
             // and a flush must not toggle it: the writes wait in `pending` and
@@ -650,13 +761,19 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             // the Controller queued.
             let Self {
                 pending,
-                refused,
+                refused_writes,
                 declared,
                 ..
             } = self;
             for queue in &changes.queues {
                 if let Some(point) = queue.points.last() {
-                    stage_write(pending, refused, declared, queue.param_id, point.value);
+                    stage_write(
+                        pending,
+                        refused_writes,
+                        declared,
+                        queue.param_id,
+                        point.value,
+                    );
                 }
             }
             return Ok(());
@@ -674,11 +791,9 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             .iter()
             .filter(|q| ParamWriteError::check_sorted(q.param_id, declared).is_err())
             .count();
-        if refused > 0 {
-            self.refused.add(refused as u64);
-        }
+        self.refused_writes += refused;
         let staged = staging
-            .refill_where(changes, |id| {
+            .refill_where(changes, Window::default(), |id| {
                 ParamWriteError::check_sorted(id, declared).is_ok()
             })
             .is_ok()
@@ -698,7 +813,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             input_params: &self.audio.input.param_changes,
             output_params: &self.audio.output.param_changes,
         });
-        self.drain.publish_applied();
+        self.drain.publish_applied(drained);
         result.map_err(|error| ProcessFailed { error })
     }
 
@@ -795,8 +910,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// because they were of a Group it has no event input bus for (Group `n` is
     /// event bus `n`): each is dropped whole and counted, never heard on another
     /// Group's channels. For a plugin with no event input bus at all, every
-    /// event offered (of any kind) is counted here too: both share this one
-    /// counter. Read on this instance only, like
+    /// event offered (of any kind) is counted here too, and so is every event
+    /// at a frame its block does not have: all share this one counter. Read on this instance only, like
     /// [`sysex_dropped`](Self::sysex_dropped).
     pub fn groups_dropped(&self) -> u64 {
         self.audio.input.stager.groups_dropped()
@@ -993,11 +1108,15 @@ impl Processor for ProcessorAny {
     }
 
     /// `process` with no audio ([`Vst3Processor::flush_changes`]).
-    fn flush_parameters(&mut self, changes: &ParameterChanges) -> PluginResult<()> {
+    fn flush_parameters(
+        &mut self,
+        changes: &ParameterChanges,
+    ) -> PluginResult<tutti_plugin_types::Flushed> {
         match self {
             Self::F32(p) => p.flush_changes(changes),
             Self::F64(p) => p.flush_changes(changes),
         }
+        .map(|()| tutti_plugin_types::Flushed::Applied)
         .map_err(|_| PluginError::Block("the plugin refused a parameter flush"))
     }
 
@@ -1011,6 +1130,21 @@ impl Processor for ProcessorAny {
 }
 
 impl<T: Vst3Sample> Vst3Processor<T> {
+    /// Puts what the host refused since the last block in `out`: the writes to
+    /// a parameter the plugin does not take, and the input events dropped
+    /// (past the list's room, of a Group with no event bus, with no VST3
+    /// event, a SysEx dropped whole), in events.
+    fn count_refusals(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
+        out.count_params_refused(std::mem::take(&mut self.refused_writes));
+        let lost = self.events_dropped()
+            + self.sysex_dropped()
+            + self.groups_dropped()
+            + self.unsendable_dropped();
+        let added = lost.saturating_sub(self.input_lost_told);
+        self.input_lost_told = lost;
+        out.count_input_refused(usize::try_from(added).unwrap_or(usize::MAX));
+    }
+
     /// One block from the shared vocabulary: converts the context into VST3's
     /// (the sequencer streams into scratch, transport on the stack), processes,
     /// and copies what the plugin emitted into `out`.
@@ -1060,9 +1194,26 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             expr_texts: seq.expr_texts.as_slice(),
             expr_ints: expr_ints_of(expressive),
         };
-        let result = match self.process(buffer, &events, ctx.param_changes, &transport) {
+        let result = match self.process(
+            buffer,
+            &events,
+            ctx.param_changes,
+            &transport,
+            ctx.transport_changes,
+        ) {
             Ok(output) => {
                 copy_process_output(output, out);
+                out.fault(
+                    tutti_plugin_types::PluginFault::OutputListBusy,
+                    self.audio.output.emitted_busy,
+                );
+                // Changes of parameters the activation never declared, which
+                // the lane refused (a flush's too, which has no output).
+                out.fault(
+                    tutti_plugin_types::PluginFault::UndeclaredParam,
+                    self.reports.take_undeclared(),
+                );
+                self.count_refusals(out);
                 Ok(())
             }
             Err(ProcessFailed {
@@ -1070,6 +1221,9 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             }) => Err(PluginError::Block(
                 "host code panicked while holding the plugin; no block runs on it again",
             )),
+            Err(ProcessFailed {
+                error: tutti_vst3_ffi::Vst3Error::ListBusy,
+            }) => Err(PluginError::Block("event list busy")),
             Err(_) => Err(PluginError::Block("the plugin's process returned an error")),
         };
         self.seq = Some(seq);
@@ -1083,19 +1237,19 @@ impl<T: Vst3Sample> Vst3Processor<T> {
 /// declared parameter.
 fn stage_write(
     pending: &mut Vec<(ParamId, Normalized)>,
-    dropped: &TallyWriter<u64>,
+    dropped: &mut usize,
     declared: &[(ParamId, ParamAccess)],
     id: ParamId,
     value: Normalized,
 ) {
     if ParamWriteError::check_sorted(id, declared).is_err() {
-        dropped.add(1);
+        *dropped += 1;
     } else if let Some(slot) = pending.iter_mut().find(|(waiting, _)| *waiting == id) {
         slot.1 = value;
     } else if pending.len() < declared.len() {
         pending.push((id, value));
     } else {
-        dropped.add(1);
+        *dropped += 1;
     }
 }
 
@@ -1120,9 +1274,248 @@ fn copy_process_output(output: ProcessOutputRef<'_>, out: &mut tutti_plugin_type
     }
 }
 
+/// Sends the last point of each queue of `changes` into `reports`, in queue
+/// order. The lane counts a change it has no room for and tallies one of an
+/// undeclared parameter, so nothing is counted here.
+fn report_points(changes: &tutti_plugin_types::ParameterChanges, reports: &mut EditSink) {
+    for queue in &changes.queues {
+        if let Some(point) = queue.points.last() {
+            let _ = reports.send(ParamEdit::change(
+                queue.param_id,
+                Normalized::clamped(point.value.get()),
+            ));
+        }
+    }
+}
+
 // A Processor moves by value through activation (`Staged`, `Lifecycle`, the
 // server's `Server`), and every debug frame on that path holds a copy. Its
 // large buffers are boxed, so it stays small; a new inline array that tips
 // this bound fails the build.
 const _: () = assert!(size_of::<ProcessorAny>() <= 4096);
 const _: () = assert!(size_of::<super::instance::Staged<f32>>() <= 4096);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_graph::Offset;
+    use tutti_plugin_types::{ParamIds, ParameterChanges, PluginFault, edit_lane};
+
+    fn changes_of(ids: impl IntoIterator<Item = u32>) -> ParameterChanges {
+        let ids: Vec<u32> = ids.into_iter().collect();
+        let mut changes = ParameterChanges::reserved(ids.len(), 2);
+        for n in ids {
+            assert!(changes.open_queue(ParamId::new(n)));
+            let queue = changes.queues.len() - 1;
+            assert!(changes.push_point(queue, Offset::ZERO, Normalized::of(0.5)));
+        }
+        changes
+    }
+
+    /// **A block that reports more parameters than the lane has room for counts
+    /// each change it refused and still delivers every parameter**: with the
+    /// change room at `REPORT_CAPACITY` and `REPORT_CAPACITY + 44` ids reported
+    /// in one block before a drain, the first 256 arrive in id order from the
+    /// queue, the 44 refused are counted and arrive after them, newest value
+    /// each.
+    ///
+    /// Spec: tutti.params.edit#3
+    #[test]
+    fn a_full_lane_counts_what_it_refuses_and_still_delivers_in_order() {
+        let capacity = super::super::controller::REPORT_CAPACITY;
+        let total = capacity + 44;
+        let changes = changes_of(0..total as u32);
+        let ids = ParamIds::new((0..total as u32).map(ParamId::new));
+        let (mut sink, mut drain) = edit_lane(&ids, capacity);
+        report_points(&changes, &mut sink);
+        let mut delivered = Vec::new();
+        drain.drain(|edit| delivered.push(edit.id().get()));
+        let want: Vec<u32> = (0..total as u32).collect();
+        assert_eq!(delivered, want, "queued in order, then the parked ones");
+        assert_eq!(drain.lost().dropped(), 44, "each refused change is counted");
+    }
+
+    /// **A change of a parameter the activation did not declare is refused and
+    /// tallied for the block's `UndeclaredParam` fault**, never queued or counted
+    /// as lost.
+    ///
+    /// Spec: tutti.params.edit#1
+    #[test]
+    fn an_undeclared_change_is_refused_and_tallied_for_the_block() {
+        let ids = ParamIds::new([ParamId::new(1)]);
+        let (mut sink, mut drain) = edit_lane(&ids, 4);
+        report_points(&changes_of([1, 77, 78]), &mut sink);
+        let mut delivered = Vec::new();
+        drain.drain(|edit| delivered.push(edit.id().get()));
+        assert_eq!(delivered, [1]);
+        assert_eq!(drain.lost().dropped(), 0);
+        let mut out = tutti_plugin_types::ProcessOutput::default();
+        out.fault(PluginFault::UndeclaredParam, sink.take_undeclared());
+        assert_eq!(
+            out.faults().iter().collect::<Vec<_>>(),
+            [(PluginFault::UndeclaredParam, 2)]
+        );
+        assert_eq!(sink.take_undeclared(), 0, "handed over once");
+    }
+
+    /// An output staging with no plugin behind it, whose list the test fills.
+    fn output_staging() -> OutputStaging {
+        use tutti_plugin_types::PointPool;
+        use tutti_vst3_ffi::{BusBuffers, EventList, MIN_POINT_ROOM, SampleWidth};
+        let panics = tutti_fixtures::panic_tally();
+        OutputStaging {
+            buses: BusBuffers::new(SampleWidth::F32, &[2], ChannelLayout::from(2u16), 1)
+                .expect("buses"),
+            events: EventList::output(panics.clone()),
+            param_changes: ParameterChangesImpl::with_queues(
+                1,
+                MIN_POINT_ROOM,
+                PointPool::default(),
+                panics,
+            ),
+            emitted_midi: RtMidiEvents::new(),
+            emitted_stream: Box::new(OutputStream::new()),
+            lost_told: 0,
+            emitted_lost: 0,
+            emitted_busy: 0,
+            busy_told: 0,
+            emitted_param_changes: ParameterChanges::reserved(1, MIN_POINT_ROOM),
+        }
+    }
+
+    /// Writes `notes` Note Ons into the output list as the plugin would.
+    fn plugin_emits(out: &OutputStaging, notes: u8) {
+        use tutti_fixtures::midi;
+        use tutti_ump::MidiChannel;
+        let at = |pitch| {
+            (
+                Offset::ZERO,
+                midi::note_on(MidiChannel::FIRST, pitch, 0x8000),
+            )
+        };
+        let events: Vec<_> = (0..notes).map(at).collect();
+        let mut stager = Stager::default();
+        let src = InputEvents {
+            midi: &events,
+            ..Default::default()
+        };
+        assert!(stager.stage(&out.events, &src, Window::default()));
+    }
+
+    /// Stages one point into the output parameter list, so its queue 0 is live.
+    fn plugin_writes_a_point(out: &OutputStaging) {
+        let changes = changes_of([7]);
+        out.param_changes
+            .try_begin()
+            .expect("the list is free")
+            .refill(&changes, Window::default())
+            .expect("the queue is free");
+    }
+
+    /// **A failed block's stream losses are reported by the next block** (a loss
+    /// is counted where it happens and named, and what a failed block cleared
+    /// was never told): piece 0 reads an event list a plugin thread held (busy)
+    /// and piece 1 one past the pool's room (one lost) and a parameter queue a
+    /// plugin thread held (a refused read, one busy of that block); the block
+    /// then fails, and the next block, which reads free lists, reports the lost
+    /// events and the event list's busy read, each once, and not the refusal.
+    #[test]
+    fn a_failed_blocks_losses_and_busy_event_list_are_reported_by_the_next_block() {
+        let mut out = output_staging();
+        plugin_writes_a_point(&out);
+        let told = out.told();
+        let list = out.events.clone();
+        {
+            let _plugin_writing = list.begin();
+            out.drain_emitted(Samples::ZERO);
+        }
+        plugin_emits(&out, 65);
+        {
+            let params = out.param_changes.clone();
+            let _plugin_reading = params.hold_queue_as_plugin(0);
+            out.drain_emitted(Samples::new(8));
+        }
+        assert_eq!((out.emitted_lost, out.emitted_busy), (2, 2));
+
+        out.discard_emitted(told);
+        assert!(out.emitted_midi.is_empty());
+        assert_eq!((out.emitted_lost, out.emitted_busy), (0, 0));
+
+        out.clear_emitted();
+        assert!(out.events.clear());
+        out.drain_emitted(Samples::ZERO);
+        assert_eq!(
+            (out.emitted_lost, out.emitted_busy),
+            (2, 1),
+            "the next block reports the stream's losses of the failed one"
+        );
+        out.clear_emitted();
+        out.drain_emitted(Samples::ZERO);
+        assert_eq!((out.emitted_lost, out.emitted_busy), (0, 0), "once");
+    }
+
+    /// **A refused begin of the output parameter list in a failed block is not
+    /// a busy read of the next block**: the list's own `busy` counts the
+    /// refusal, but the block that met it reported nothing of it, and the next
+    /// block's read of the free list is no refusal.
+    #[test]
+    fn a_refused_begin_of_a_failed_block_is_no_busy_read_of_the_next() {
+        let mut out = output_staging();
+        plugin_writes_a_point(&out);
+        let told = out.told();
+        {
+            let _staging = out.param_changes.try_begin().expect("the list is free");
+            assert!(
+                out.param_changes.try_begin().is_none(),
+                "the begin is refused"
+            );
+        }
+        assert_eq!(out.param_changes.busy(), 1);
+
+        out.discard_emitted(told);
+        out.clear_emitted();
+        out.drain_emitted(Samples::ZERO);
+        assert_eq!(out.emitted_busy, 0, "the free list's read is no refusal");
+    }
+
+    /// **A refused read of the output parameter list is busy and yields none of
+    /// its points**: piece 0 delivers a point; in piece 1 a plugin thread holds
+    /// the queue, so the pool keeps piece 0's point alone, and the block reports
+    /// one busy list and no loss of that point's value.
+    #[test]
+    fn a_refused_output_parameter_read_reports_busy_and_adds_no_points() {
+        use tutti_plugin_types::fake::{at_frame, unit_value};
+        let mut out = output_staging();
+        let mut changes = ParameterChanges::reserved(1, 8);
+        let id = ParamId::new(7u32);
+        for frame in [3, 12] {
+            changes.add_change(id, at_frame(frame), unit_value(0.5));
+        }
+        let list = out.param_changes.clone();
+        let window = |start, len| Window {
+            start: Samples::new(start),
+            len: Samples::new(len),
+        };
+        let mut staging = list.try_begin().expect("free");
+        staging.refill(&changes, window(0, 8)).unwrap();
+        drop(staging);
+        out.drain_emitted(Samples::ZERO);
+        let frames = |out: &OutputStaging| -> Vec<u32> {
+            out.emitted_param_changes
+                .queue(id)
+                .map(|q| q.points.iter().map(|p| p.sample_offset.get()).collect())
+                .unwrap_or_default()
+        };
+        assert_eq!((frames(&out), out.emitted_busy), (vec![3], 0));
+
+        let mut staging = list.try_begin().expect("free");
+        staging.refill(&changes, window(8, 8)).unwrap();
+        drop(staging);
+        {
+            let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
+            out.drain_emitted(Samples::new(8));
+        }
+        assert_eq!(frames(&out), [3], "the refused read added nothing");
+        assert_eq!(out.emitted_busy, 1);
+    }
+}

@@ -1,8 +1,8 @@
 //! In-memory sample playback with optional loop crossfade.
 //!
-//! The resident half of the sampler's two playback tiers: a whole `Arc<Wave>` in
-//! RAM, indexed at a fractional position, against the disk tier's ring-fed
-//! stream. The two share their interpolation kernel and their transport
+//! The resident half of the sampler's two playback tiers: a whole `Wave` in
+//! RAM, as floats or as integers read into the voice's float, indexed at a
+//! fractional position, against the disk tier's ring-fed stream. The two share their interpolation kernel and their transport
 //! placement gate (`super::interp`) so the same file cannot sound different
 //! depending on which tier loaded it.
 
@@ -10,29 +10,118 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::{Float, Wave};
+use tutti_buffers::{AnyWave, Float, ReadsAs, Wave, WrongFormat};
 use tutti_graph::{
-    Cx, FadeLaw, IntoNode, Io, Node, NodeParts, ParamNode, ParamSet, Prepare, Shape, Status,
-    param_parts,
+    Cx, FadeLaw, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
+    ParamSet, Prepare, Shape, Status, param_parts,
 };
-use tutti_rt::{Param, Param64};
-use tutti_units::UnitParam;
+use tutti_rt::{AtomicCell, Param};
 use tutti_units::{
     Amplitude, Beat, BeatDuration, PlaybackRate, ReadRate, SamplePosition, SampleRate, Samples,
-    SrcRatio, StretchFactor, Tail,
+    Seconds, SrcRatio, StretchFactor, Tail,
 };
+use tutti_units::{UnitAddr, UnitParam};
 
 use super::clock::{BlockClock, Clock};
 use super::command::GainError;
 use super::interp::{
-    Gate, Place, hermite_lanes, mirrored, place, place_tail, read_looped_frame, split_position, tap,
+    Gate, Place, hermite_lanes, mirrored, place, place_tail, read_frame, read_looped_frame,
+    split_position, tap,
 };
 use super::loop_span::{Loop, LoopSpan};
 use super::slot::Piece;
 use super::types::PlayDirection;
 use crate::PlaceError;
-use crate::lanes::{Gather, Lane, UNPREPARED_FRAMES, audible_gain, scale};
+use crate::lanes::{Gather, Lane, UNPREPARED_FRAMES, audible_gain, channel_slices, scale};
 use tutti_buffers::MAX_CHANNELS;
+
+/// A resident wave in its own sample format, read into `F` one value at a
+/// time: a [`Wave`] of any format [`ReadsAs<F>`] names, behind one virtual
+/// call per block (the per-sample loops are monomorphized inside).
+pub(crate) trait ResidentWave<F: Float>: Send + Sync {
+    /// The wave's length in frames.
+    fn len(&self) -> Samples;
+
+    /// The wave's own sample rate.
+    fn sample_rate(&self) -> SampleRate;
+
+    /// The wave's length in seconds at its own rate.
+    fn duration(&self) -> Seconds;
+
+    /// Where the wave's channels go in a frame of `width`: [`Place::for_wave`].
+    fn place(&self, width: ChannelLayout) -> Result<Place<F>, PlaceError>;
+
+    /// [`read_frame`] of this wave.
+    fn read_frame(&self, place: &Place<F>, position: SamplePosition, out: &mut [F]);
+
+    /// [`read_looped_frame`] of this wave.
+    fn read_looped_frame(
+        &self,
+        place: &Place<F>,
+        span: &LoopSpan,
+        pos: SamplePosition,
+        looped: bool,
+        out: &mut [F],
+    );
+
+    /// [`MemorySource::read_placed_lanes`] of this wave, for `source`.
+    fn read_lanes(
+        &self,
+        source: &MemorySource<F>,
+        positions: &[Option<SamplePosition>],
+        direction: PlayDirection,
+        lanes: &mut [&mut [F]],
+        n: usize,
+        gather: &mut Gather<F>,
+    );
+}
+
+impl<F: Float, S: ReadsAs<F>> ResidentWave<F> for Wave<S> {
+    fn len(&self) -> Samples {
+        Wave::len(self)
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        Wave::sample_rate(self)
+    }
+
+    fn duration(&self) -> Seconds {
+        Wave::duration(self)
+    }
+
+    fn place(&self, width: ChannelLayout) -> Result<Place<F>, PlaceError> {
+        Place::for_wave(self, width)
+    }
+
+    #[inline]
+    fn read_frame(&self, place: &Place<F>, position: SamplePosition, out: &mut [F]) {
+        read_frame(self, place, position, out);
+    }
+
+    #[inline]
+    fn read_looped_frame(
+        &self,
+        place: &Place<F>,
+        span: &LoopSpan,
+        pos: SamplePosition,
+        looped: bool,
+        out: &mut [F],
+    ) {
+        read_looped_frame(self, place, span, pos, looped, out);
+    }
+
+    fn read_lanes(
+        &self,
+        source: &MemorySource<F>,
+        positions: &[Option<SamplePosition>],
+        direction: PlayDirection,
+        lanes: &mut [&mut [F]],
+        n: usize,
+        gather: &mut Gather<F>,
+    ) {
+        source.read_lanes_of(self, positions, direction, lanes, n, gather);
+    }
+}
 
 /// The span of timeline a voice occupies: where it starts, and how long it
 /// lasts.
@@ -77,52 +166,251 @@ impl Default for VoiceWindow {
     }
 }
 
-/// Configuration for building a [`MemorySource`], passed to
-/// [`MemorySource::with_config`]. Matches tutti's config-struct constructor
-/// convention (`PolySynth::new(SynthConfig)`, `OfflineTimeline::new(..)`).
+/// What a [`MemorySource`] is made from: the decoded wave, the width it is placed
+/// into, and what differs from the defaults: [`gain`](Self::gain),
+/// [`speed`](Self::speed), [`looped`](Self::looped) and [`window`](Self::window).
+/// Convert it with `MemorySource::from`, which cannot fail: [`new`](Self::new) has
+/// checked the wave against the width.
 ///
-/// `Default` yields the same audible baseline as [`MemorySource::new`]: unity
-/// gain, normal speed, one-shot, free-running. It is hand-written (not
-/// derived) because the newtypes default to zero — a derived default would ship
-/// silent (`gain = 0`) and frozen (`speed = 0`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MemorySourceConfig {
-    /// Linear output gain, applied as one scalar to every channel.
-    /// `Amplitude::new(1.0)` is unity — the `Default` value, and not the
-    /// newtype's own zero default, which would ship silent.
-    pub gain: Amplitude,
-    /// Varispeed. Bounded by [`PlaybackRate`]'s own constructor;
-    /// [`PlaybackRate::UNITY`] is normal speed and the `Default`. Composes with
-    /// the sample-rate conversion through
-    /// [`PlaybackRate::read_rate`](tutti_units::PlaybackRate::read_rate), never
-    /// by a bare multiply.
-    pub speed: PlaybackRate,
-    /// The loop; `None` plays once.
-    pub loop_: Option<Loop>,
-    /// The window of the timeline the source plays, read against the
-    /// transport from each block's `Env`. `None` leaves it free-running
-    /// (audition / one-shot).
-    pub placement: Option<VoiceWindow>,
-    /// Output width. Defaults to stereo — see [`MemorySource::channels`] for why
-    /// this is declared rather than taken from the wave.
-    pub channels: ChannelLayout,
+/// The defaults are the audible baseline: unity gain, normal speed, one-shot,
+/// free-running.
+///
+/// The gain is the node's param ([`UnitParam::Volume`]): a change of it is a write
+/// to the running node. Everything else is structure, and the wave is compared by
+/// identity.
+///
+/// ```
+/// use std::sync::Arc;
+/// use tutti_buffers::ChannelLayout;
+/// use tutti_sampler::{MemorySource, MemorySourceConfig, Wave};
+/// use tutti_units::{Amplitude, SampleRate};
+///
+/// let wave = Wave::<f32>::new(2, SampleRate::SR_48K);
+/// let config = MemorySourceConfig::new(Arc::new(wave), ChannelLayout::STEREO)
+///     .expect("a stereo wave places")
+///     .gain(Amplitude::new(0.5));
+/// let source = MemorySource::from(config);
+/// ```
+#[derive(Clone)]
+pub struct MemorySourceConfig<F: Float> {
+    wave: Arc<dyn ResidentWave<F>>,
+    pub(crate) channels: ChannelLayout,
+    /// Where the wave's channels go in a frame of `channels`: what `new` checked.
+    place: Place<F>,
+    gain: Amplitude,
+    speed: PlaybackRate,
+    loop_: Option<Loop>,
+    window: Option<VoiceWindow>,
 }
 
-impl Default for MemorySourceConfig {
-    fn default() -> Self {
-        Self {
+impl<F: Float> MemorySourceConfig<F> {
+    /// A config over `wave`, placed into `channels` wide, at unity gain and normal
+    /// speed, playing once and free-running. An `Arc` is shared rather than copied.
+    ///
+    /// The wave is a float wave at the source's width, or an integer wave
+    /// (`i16`, [`I24`](tutti_buffers::I24), `i32`) read into it one value at a
+    /// time ([`ReadsAs`]), so a 16-bit file takes the memory of a 16-bit file.
+    ///
+    /// The width is the node's audio outputs, declared here rather than taken from the
+    /// wave: a node whose arity followed its content would re-arity itself in the
+    /// graph the moment a wider file was loaded, and edges are wired against its
+    /// shape. The wave's own channels are placed into it by the wave's
+    /// [`topology`](Wave::topology) (a mono wave is the centre or the front pair).
+    /// Control side: it builds the fold from the wave's topology to the width.
+    ///
+    /// # Errors
+    ///
+    /// [`PlaceError`] for a wave with a channel no speaker names (a second LFE, a wide
+    /// or high speaker), or one the frame has no place for, and for a width the
+    /// sampler cannot run a voice at ([`voice_width`](crate::voice_width)).
+    ///
+    /// A float wave of another width is the caller's to state, with
+    /// `Wave::<f64>::from(&wave)` to widen or `wave.map(|x| x as f32)` to narrow:
+    ///
+    /// ```compile_fail
+    /// use std::sync::Arc;
+    /// use tutti_buffers::{ChannelLayout, Wave};
+    /// use tutti_sampler::MemorySourceConfig;
+    /// use tutti_units::SampleRate;
+    ///
+    /// let wide = Arc::new(Wave::<f64>::new(1, SampleRate::SR_48K));
+    /// let _config = MemorySourceConfig::<f32>::new(wide, ChannelLayout::MONO);
+    /// ```
+    pub fn new<S: ReadsAs<F>>(
+        wave: Arc<Wave<S>>,
+        channels: impl Into<ChannelLayout>,
+    ) -> Result<Self, PlaceError> {
+        let wave: Arc<dyn ResidentWave<F>> = wave;
+        let channels = crate::voice_width(channels.into())?;
+        let place = wave.place(channels)?;
+        Ok(Self {
+            wave,
+            channels,
+            place,
             gain: Amplitude::new(1.0),
             speed: PlaybackRate::UNITY,
             loop_: None,
-            placement: None,
-            channels: ChannelLayout::STEREO,
+            window: None,
+        })
+    }
+
+    /// This config at linear output `gain`, applied as one scalar to every channel.
+    #[must_use]
+    pub fn gain(mut self, gain: Amplitude) -> Self {
+        self.gain = gain;
+        self
+    }
+
+    /// This config at varispeed `speed`. It composes with the sample-rate conversion
+    /// through [`PlaybackRate::read_rate`], never by a bare multiply.
+    #[must_use]
+    pub fn speed(mut self, speed: PlaybackRate) -> Self {
+        self.speed = speed;
+        self
+    }
+
+    /// This config looping over `looped`, with its crossfade.
+    #[must_use]
+    pub fn looped(mut self, looped: Loop) -> Self {
+        self.loop_ = Some(looped);
+        self
+    }
+
+    /// This config playing the window of the timeline `window`, read against the
+    /// transport from each block's `Env`.
+    #[must_use]
+    pub fn window(mut self, window: VoiceWindow) -> Self {
+        self.window = Some(window);
+        self
+    }
+}
+
+/// A config over a whole wave at the wave's own width: [`MemorySourceConfig::new`] with
+/// the width the wave has (as the sampler runs it, [`voice_width`](crate::voice_width)).
+///
+/// # Errors
+///
+/// [`PlaceError`] as [`new`](MemorySourceConfig::new) gives it.
+impl<F: Float, S: ReadsAs<F>> TryFrom<Arc<Wave<S>>> for MemorySourceConfig<F> {
+    type Error = PlaceError;
+
+    fn try_from(wave: Arc<Wave<S>>) -> Result<Self, PlaceError> {
+        let width = crate::voice_width(ChannelLayout::clamped(wave.channels()))?;
+        Self::new(wave, width)
+    }
+}
+
+/// A config over a wave whose format was chosen at run time, such as a decoded file's:
+/// the wave in its own format, at its own width.
+///
+/// The format is `F`'s own or `i16`, `I24` or `i32` ([`ReadsAs`]); a float wave of `F`'s
+/// format is moved into an `Arc` without a copy.
+///
+/// # Errors
+///
+/// [`PlaceError::Format`] for any other format (the float of the other width, `i8`, an
+/// offset-binary format), and the [`Arc`] conversion's errors.
+impl<F: crate::SamplerFloat> TryFrom<AnyWave> for MemorySourceConfig<F> {
+    type Error = PlaceError;
+
+    fn try_from(any: AnyWave) -> Result<Self, PlaceError> {
+        match any {
+            AnyWave::I16(w) => Self::try_from(Arc::new(w)),
+            AnyWave::I24(w) => Self::try_from(Arc::new(w)),
+            AnyWave::I32(w) => Self::try_from(Arc::new(w)),
+            other if other.format() == F::FORMAT => {
+                Self::try_from(Arc::new(other.into_wave::<F>()))
+            }
+            other => Err(WrongFormat {
+                expected: F::FORMAT,
+                found: other.format(),
+            }
+            .into()),
         }
     }
 }
 
+impl<F: Float> MemorySourceConfig<F> {
+    /// The window this config plays on the transport: `None` when free-running.
+    pub(crate) fn window_value(&self) -> Option<VoiceWindow> {
+        self.window
+    }
+
+    /// The gain, speed and loop this config was given: what a voice takes as its own.
+    pub(crate) fn values(&self) -> (Amplitude, PlaybackRate, Option<Loop>) {
+        (self.gain, self.speed, self.loop_)
+    }
+
+    /// This config at the defaults of the values a voice node owns (unity gain
+    /// and speed, no loop), which the node applies over the source.
+    pub(crate) fn without_values(mut self) -> Self {
+        self.gain = Amplitude::new(1.0);
+        self.speed = PlaybackRate::UNITY;
+        self.loop_ = None;
+        self
+    }
+
+    /// Whether `other` is this source with other values: the wave (by identity), the width
+    /// and its placement, and whether the voice is placed on the transport are equal; the
+    /// gain, speed, loop and window are not compared. Allocation-free.
+    pub(crate) fn same_structure(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.wave, &other.wave)
+            && self.channels == other.channels
+            && self.place == other.place
+            && self.window.is_some() == other.window.is_some()
+    }
+}
+
+/// Equal when both read the same wave allocation (by identity) with the same
+/// width, placement and values.
+impl<F: Float> PartialEq for MemorySourceConfig<F> {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_structure(other)
+            && self.channels == other.channels
+            && self.gain == other.gain
+            && self.speed == other.speed
+            && self.loop_ == other.loop_
+            && self.window == other.window
+    }
+}
+
+// Hand-written: prints the options and never the samples.
+impl<F: Float> std::fmt::Debug for MemorySourceConfig<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemorySourceConfig")
+            .field("frames", &self.wave.len())
+            .field("channels", &self.channels)
+            .field("gain", &self.gain)
+            .field("speed", &self.speed)
+            .field("loop", &self.loop_)
+            .field("window", &self.window)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A source's config is its structure and the starting value of its gain; a change of
+/// the gain is a write to the running source, any other field builds a new one.
+impl<F: Float> NodeConfig<F> for MemorySourceConfig<F> {
+    type Node = MemorySource<F>;
+
+    fn build(&self, _: &HostValues) -> MemorySource<F> {
+        MemorySource::from(self.clone())
+    }
+
+    fn same_structure(&self, other: &Self) -> bool {
+        let mut with_other_values = self.clone();
+        with_other_values.gain = other.gain;
+        with_other_values == *other
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::new().param(UnitAddr::first(UnitParam::Volume), self.gain.get())
+    }
+}
+
 /// In-memory sample playback with optional loop crossfade — the resident tier of
-/// [`VoiceSource`](super::types::VoiceSource), reading an `Arc<Wave>` by index
-/// rather than streaming.
+/// [`VoiceSource`](super::types::VoiceSource), reading a resident wave, float or
+/// integer, by index rather than streaming.
 ///
 /// Plays immediately when added to the graph, which is what timeline voices and
 /// offline export want. [`stop`](Self::stop) and [`trigger`](Self::trigger) give
@@ -160,8 +448,8 @@ impl Default for MemorySourceConfig {
 /// the pool's loop command inline. The one exception is
 /// [`set_wave`](Self::set_wave), which is control-thread only.
 pub struct MemorySource<F: Float> {
-    wave: Arc<Wave<F>>,
-    position: Param64<SamplePosition>,
+    wave: Arc<dyn ResidentWave<F>>,
+    position: AtomicCell<SamplePosition>,
 
     /// Defaults to true (auto-play).
     playing: AtomicBool,
@@ -216,7 +504,7 @@ pub struct MemorySource<F: Float> {
     /// followed its content would re-arity itself in the graph the moment a
     /// wider file was loaded, and edges are wired against its shape.
     /// The wave's own channels are placed into this width by
-    /// [`read_frame`](super::interp::read_frame)'s channel policy.
+    /// [`read_frame`]'s channel policy.
     channels: ChannelLayout,
 
     /// Where the wave's channels go in a frame of [`channels`](Self::channels):
@@ -238,12 +526,12 @@ pub struct MemorySource<F: Float> {
     tail: Vec<Lane<F>>,
 }
 
-// Hand-rolled: `wave` is a non-`Debug` `Arc<Wave<F>>`. Print the wave length +
-// scalar params; never borrow the `Wave` samples.
+// Hand-written: the atomics and lanes are not `Debug`; prints the wave's
+// format and length and the scalar state.
 impl<F: Float> std::fmt::Debug for MemorySource<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemorySource")
-            .field("wave_frames", &self.wave.len())
+            .field("frames", &self.wave.len())
             .field("position", &self.position.load())
             .field("playing", &self.playing.load(Ordering::Relaxed))
             .field("gain", &self.gain)
@@ -260,7 +548,7 @@ impl<F: Float> Clone for MemorySource<F> {
     fn clone(&self) -> Self {
         Self {
             wave: Arc::clone(&self.wave),
-            position: Param64::new(self.position.load()),
+            position: AtomicCell::new(self.position.load()),
             playing: AtomicBool::new(self.playing.load(Ordering::Relaxed)),
             gain: self.gain.handle(),
             driven_gain: None,
@@ -283,105 +571,41 @@ impl<F: Float> Clone for MemorySource<F> {
     }
 }
 
-impl<F: Float> MemorySource<F> {
-    /// A stereo sampler over `wave`.
-    ///
-    /// Stays stereo even for a wider wave — see [`channels`](Self::channels).
-    /// Use [`with_channels`](Self::with_channels) to declare a different width.
-    ///
-    /// # Errors
-    ///
-    /// As [`with_channels`](Self::with_channels).
-    pub fn new(wave: Arc<Wave<F>>) -> Result<Self, PlaceError> {
-        Self::with_channels(wave, ChannelLayout::STEREO)
-    }
-
-    /// A `channels`-wide sampler over `wave`, refusing a wave that cannot be
-    /// placed.
-    ///
-    /// The wave's own channels are placed into this width by
-    /// `read_frame`'s channel policy (mono is the
-    /// centre or the front pair, anything else by its
-    /// [`topology`](Wave::topology)). Control side: it builds the fold from
-    /// the wave's topology to the source's width.
-    ///
-    /// # Errors
-    ///
-    /// [`PlaceError`] for a wave with a channel no speaker names (a second
-    /// LFE, a wide or high speaker), or one the frame has no place for, and
-    /// for a width the sampler cannot run a voice at
-    /// ([`voice_width`](crate::voice_width)).
-    pub fn with_channels(
-        wave: Arc<Wave<F>>,
-        channels: impl Into<ChannelLayout>,
-    ) -> Result<Self, PlaceError> {
-        let channels = crate::voice_width(channels.into())?;
-        let channel_place = Place::for_wave(&wave, channels)?;
-        let sample_rate = wave.sample_rate();
-        Ok(Self {
-            wave,
-            position: Param64::new(SamplePosition::new(0.0)),
+/// A source over the config's wave, playing from its start.
+///
+/// The config's `new` has checked the wave against the width, so this cannot fail. A
+/// `loop_` loops with its crossfade (via [`set_loop`](MemorySource::set_loop)).
+impl<F: Float> From<MemorySourceConfig<F>> for MemorySource<F> {
+    fn from(config: MemorySourceConfig<F>) -> Self {
+        let sample_rate = config.wave.sample_rate();
+        let mut source = Self {
+            wave: Arc::clone(&config.wave),
+            position: AtomicCell::new(SamplePosition::new(0.0)),
             playing: AtomicBool::new(true),
-            gain: Param::new(Amplitude::new(1.0)),
+            gain: Param::new(config.gain),
             driven_gain: None,
-            speed: PlaybackRate::UNITY,
+            speed: config.speed,
             sample_rate,
             src_ratio: SrcRatio::UNITY,
             loop_: None,
-            placement: None,
+            placement: config.window,
             looped: AtomicBool::new(false),
             clock: Clock::new(),
-            channels,
-            channel_place,
+            channels: config.channels,
+            channel_place: config.place,
             positions: Vec::new(),
             gather: Gather::empty(),
             tail: Vec::new(),
-        })
+        };
+        source.set_loop(config.loop_);
+        source
     }
+}
 
+impl<F: Float> MemorySource<F> {
     /// Output width — the node's audio outputs.
     pub fn channels(&self) -> ChannelLayout {
         self.channels
-    }
-
-    /// Creates a source from an explicit [`MemorySourceConfig`] — the canonical
-    /// configurable constructor, matching tutti's `X::new(XConfig)` convention.
-    ///
-    /// A `loop_` loops with its crossfade (via [`set_loop`](Self::set_loop)).
-    ///
-    /// # Errors
-    ///
-    /// As [`with_channels`](Self::with_channels).
-    pub fn with_config(wave: Arc<Wave<F>>, config: MemorySourceConfig) -> Result<Self, PlaceError> {
-        let mut unit = Self {
-            gain: Param::new(config.gain),
-            speed: config.speed,
-            placement: config.placement,
-            ..Self::with_channels(wave, config.channels)?
-        };
-        unit.set_loop(config.loop_);
-        Ok(unit)
-    }
-
-    /// Convenience constructor for the common placed voice: on the
-    /// transport at `window`, everything else default.
-    ///
-    /// Equivalent to `with_config(wave, MemorySourceConfig { placement:
-    /// Some(window), ..Default::default() })`, and it exists because it reads better
-    /// at the timeline call sites — the same reason tutti-polysynth keeps
-    /// convenience constructors alongside its config one.
-    ///
-    /// # Errors
-    ///
-    /// As [`with_channels`](Self::with_channels).
-    pub fn placed(wave: Arc<Wave<F>>, window: VoiceWindow) -> Result<Self, PlaceError> {
-        Self::with_config(
-            wave,
-            MemorySourceConfig {
-                placement: Some(window),
-                ..Default::default()
-            },
-        )
     }
 
     /// Places the source on the transport at `window`, or moves its window.
@@ -391,12 +615,6 @@ impl<F: Float> MemorySource<F> {
     /// as a `DiskVoice` always is.
     pub fn set_window(&mut self, window: VoiceWindow) {
         self.placement = Some(window);
-    }
-
-    /// Takes the source off the transport: it reads on its own cursor from
-    /// the next frame.
-    pub fn free_run(&mut self) {
-        self.placement = None;
     }
 
     /// Places this source on the transport at `window`.
@@ -568,13 +786,14 @@ impl<F: Float> MemorySource<F> {
         self.speed.read_rate(SrcRatio::UNITY)
     }
 
-    /// Replaces the wave data. Resets playback position to the start.
+    /// Replaces the wave data, in any format [`ReadsAs`] names. Resets
+    /// playback position to the start.
     ///
     /// Call from `graph_mut` — not safe to call from the audio thread directly:
     /// it drops the old wave, and if this source held its last reference that
     /// frees the whole decoded buffer. The audio thread uses
     /// `replace_wave` (crate-private), which hands the old wave back.
-    pub fn set_wave(&mut self, wave: Arc<Wave<F>>) {
+    pub fn set_wave<S: ReadsAs<F>>(&mut self, wave: Arc<Wave<S>>) {
         drop(self.replace_wave(wave));
     }
 
@@ -583,7 +802,10 @@ impl<F: Float> MemorySource<F> {
     /// caller owns the returned reference and must release it off the audio
     /// thread (the pool's drain retires it to the control thread).
     #[must_use = "dropping the old wave here frees it on this thread"]
-    pub(crate) fn replace_wave(&mut self, wave: Arc<Wave<F>>) -> Arc<Wave<F>> {
+    pub(crate) fn replace_wave(
+        &mut self,
+        wave: Arc<dyn ResidentWave<F>>,
+    ) -> Arc<dyn ResidentWave<F>> {
         self.sample_rate = wave.sample_rate();
         let old = std::mem::replace(&mut self.wave, wave);
         self.position.store(SamplePosition::new(0.0));
@@ -666,7 +888,7 @@ impl<F: Float> MemorySource<F> {
 
         // 4-tap cubic Hermite via the shared kernel (idx-1, idx, idx+1, idx+2,
         // bound-clamped), unifying this path with the disk tier.
-        super::interp::read_frame(&self.wave, &self.channel_place, position, out);
+        self.wave.read_frame(&self.channel_place, position, out);
     }
 
     /// Read one un-gained frame of a placed voice at `pos`, the position
@@ -726,7 +948,8 @@ impl<F: Float> MemorySource<F> {
             out.fill(F::ZERO);
             return;
         }
-        read_looped_frame(&self.wave, &self.channel_place, span, p, looped, out);
+        self.wave
+            .read_looped_frame(&self.channel_place, span, p, looped, out);
     }
 
     /// The gate a placed read seats at, for a read stepping at
@@ -814,8 +1037,9 @@ impl<F: Float> MemorySource<F> {
     ///
     /// Where every frame's taps are consecutive frames of the wave, unclamped
     /// (an unlooped read at unity rate, away from the wave's ends), the four
-    /// tap lanes *are* the wave, shifted by a frame each: the cubic reads
-    /// them in place, and nothing is gathered.
+    /// tap lanes *are* the wave, shifted by a frame each: the cubic reads them
+    /// in place, converting each tap with [`ReadsAs`] as it goes, and nothing
+    /// is gathered.
     ///
     /// A wave placed by a fold (another width, or another order) reads a frame
     /// at a time through `read_placed_into`.
@@ -829,12 +1053,31 @@ impl<F: Float> MemorySource<F> {
         n: usize,
         gather: &mut Gather<F>,
     ) {
+        let width = lanes.len().min(MAX_CHANNELS);
+        let mut slices = channel_slices(lanes.iter_mut().map(AsMut::as_mut));
+        // One virtual call per block picks the wave's format; the read inside
+        // is monomorphized over it.
+        self.wave
+            .read_lanes(self, positions, direction, &mut slices[..width], n, gather);
+    }
+
+    /// [`read_placed_lanes`](Self::read_placed_lanes) over `wave`, this source's
+    /// wave in its own format.
+    fn read_lanes_of<S: ReadsAs<F>>(
+        &self,
+        wave: &Wave<S>,
+        positions: &[Option<SamplePosition>],
+        direction: PlayDirection,
+        lanes: &mut [&mut [F]],
+        n: usize,
+        gather: &mut Gather<F>,
+    ) {
         let frames = positions.len();
         if frames == 0 {
             return;
         }
-        let len = self.wave.len().get();
-        let src_ch = self.wave.channels();
+        let len = wave.len().get();
+        let src_ch = wave.channels();
         // (A wave past `u32::MAX` frames, 24 hours at 48 kHz, reads a frame
         // at a time: the gather keeps each frame's whole index as a `u32`.)
         let along_time = len > 0
@@ -848,7 +1091,7 @@ impl<F: Float> MemorySource<F> {
                     None => frame[..n].fill(F::ZERO),
                 }
                 for (lane, &s) in lanes.iter_mut().zip(&frame[..n]) {
-                    lane.as_mut()[i] = s;
+                    lane[i] = s;
                 }
             }
             return;
@@ -920,8 +1163,8 @@ impl<F: Float> MemorySource<F> {
         // Mono fans one interpolated lane to every channel.
         let reads = if src_ch == 1 { 1 } else { n };
         for (c, lane) in lanes.iter_mut().enumerate().take(reads) {
-            let wave = self.wave.channel(c).samples();
-            let out = &mut lane.as_mut()[..frames];
+            let wave = wave.channel(c).samples();
+            let out = &mut lane[..frames];
             if in_place {
                 let from = first - 1;
                 hermite_lanes(
@@ -941,7 +1184,7 @@ impl<F: Float> MemorySource<F> {
                     for (t, lane) in y.iter_mut().enumerate() {
                         for ((s, &idx), &on) in lane.iter_mut().zip(index).zip(live) {
                             *s = if on {
-                                wave[tap(idx as usize, last, t)]
+                                wave[tap(idx as usize, last, t)].read_as()
                             } else {
                                 F::ZERO
                             };
@@ -961,16 +1204,20 @@ impl<F: Float> MemorySource<F> {
                             }
                         };
                         if span.plain(idx, looped) {
-                            (y0[i], y1[i], y2[i], y3[i]) =
-                                (wave[idx - 1], wave[idx], wave[idx + 1], wave[idx + 2]);
+                            (y0[i], y1[i], y2[i], y3[i]) = (
+                                wave[idx - 1].read_as(),
+                                wave[idx].read_as(),
+                                wave[idx + 1].read_as(),
+                                wave[idx + 2].read_as(),
+                            );
                             continue;
                         }
                         let taps = span.frame_taps(len, idx, looped);
                         let sample = |t: usize| {
                             let tap = taps[t];
-                            let tail = wave[tap.frame];
+                            let tail: F = wave[tap.frame].read_as();
                             match tap.fade {
-                                Some((lead, out, inn)) => tail * out + wave[lead] * inn,
+                                Some((lead, out, inn)) => tail * out + wave[lead].read_as() * inn,
                                 None => tail,
                             }
                         };
@@ -1144,13 +1391,11 @@ impl<F: Float> MemorySource<F> {
         }
         let span = self.placed_tail(clock, range.clone(), positions);
         let first = span.as_ref().map_or(0, |s| s.start);
-        let mut views: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (view, lane) in views.iter_mut().zip(tail.iter_mut()) {
-            *view = lane
-                .as_mut()
+        let mut views = channel_slices(tail.iter_mut().map(|lane| {
+            lane.as_mut()
                 .get_mut(span.clone().unwrap_or(0..0))
-                .unwrap_or_default();
-        }
+                .unwrap_or_default()
+        }));
         // Only the frames the tail sounds over are read.
         if let Some(span) = &span {
             self.read_placed_lanes(&positions[span.clone()], direction, &mut views, n, gather);
@@ -1245,11 +1490,7 @@ impl<F: Float> MemorySource<F> {
             let frames = range.len();
             let positions = &mut positions[..frames];
             if gather.frames() >= frames {
-                let mut lanes: [&mut [F]; MAX_CHANNELS] =
-                    std::array::from_fn(|_| Default::default());
-                for (lane, ch) in lanes.iter_mut().zip(out.iter_mut()) {
-                    *lane = &mut ch[range.clone()];
-                }
+                let mut lanes = channel_slices(out.iter_mut().map(|ch| &mut ch[range.clone()]));
                 let lanes = &mut lanes[..n];
                 let gain = self.block_gain();
                 let piece = self.render_placed(
@@ -1487,10 +1728,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
         for c in n..width {
             outs.get(c).fill(F::ZERO);
         }
-        let mut refs: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (slot, ch) in refs.iter_mut().zip(outs.iter_mut()) {
-            *slot = ch;
-        }
+        let mut refs = channel_slices(outs.iter_mut());
         // One piece: in a graph, `prepare` sized the positions for every
         // block.
         if frames <= self.positions.len() {
@@ -1527,7 +1765,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
 // Its gain, as `UnitParam::Volume`.
 tutti_graph::declare_params!([F: Float] MemorySource<F>, n {
     Volume => Amplitude = &n.gain,
-});
+} config [F: Float] MemorySourceConfig<F>);
 
 impl<F: Float> ParamNode<F> for MemorySource<F> {
     /// Its gain, as [`UnitParam::Volume`].

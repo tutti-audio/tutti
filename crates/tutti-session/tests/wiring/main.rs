@@ -26,14 +26,16 @@ mod declick;
 mod edge_gain;
 mod edit_log;
 mod engine;
+mod event_keys;
 mod event_ports;
 mod f64_session;
 mod failure_rule;
 mod fan_in;
+mod filters;
 mod gesture;
 mod graph;
-mod latency_removal;
 mod loop_region;
+mod main_channel;
 mod main_output_crossfade;
 mod main_output_defer;
 mod main_output_reopen;
@@ -41,15 +43,22 @@ mod main_output_topology;
 #[path = "../support/offline.rs"]
 mod offline;
 mod output_policy;
+#[cfg(feature = "midi")]
+mod patch_instruments;
+mod patch_kernel_config;
 mod patch_nodes;
+mod patch_plain_node;
 #[cfg(feature = "midi")]
 mod patch_published;
+mod patch_sections;
 mod patch_wires;
 mod replace_seeding;
 mod rewired;
 mod saved;
 mod scene_render;
 mod session_targets;
+mod sixteen_tuple;
+mod sources;
 mod staged_values;
 mod system_clock;
 #[path = "../support/tempo.rs"]
@@ -66,3 +75,7 @@ mod watch;
 #[cfg(feature = "export")]
 #[path = "../support/bounced.rs"]
 mod bounced;
+
+// What an `update`'s events say it sent.
+#[path = "../support/committed.rs"]
+mod committed;

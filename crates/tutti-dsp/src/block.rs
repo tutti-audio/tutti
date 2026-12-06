@@ -1,6 +1,6 @@
 //! [`BlockMismatch`]: a block that is not the shape a processor was built for.
 
-use tutti_buffers::{BlockSide, InputOutput, Planes, Sample};
+use tutti_buffers::{BlockSide, InputOutput, MAX_CHANNELS, Planes, PlanesMut, Sample};
 use tutti_units::Samples;
 
 /// A block the processor does not take: refused before it touches a sample, so no block is
@@ -82,6 +82,114 @@ pub(crate) fn expect_widths<S: Sample>(
             expected: output,
             found,
         });
+    }
+    Ok(())
+}
+
+/// A block of a processor from a stereo pair to a stereo pair: the input's planes over the
+/// block's frames, and the output to take the pair from with [`stereo_planes`].
+pub(crate) struct StereoBlock<'a, 'data, S: Sample> {
+    /// The left input.
+    pub(crate) l: &'data [S],
+    /// The right input.
+    pub(crate) r: &'data [S],
+    /// The block's frames.
+    pub(crate) frames: usize,
+    /// The output, two channels wide.
+    pub(crate) output: PlanesMut<'a, 'data, S>,
+}
+
+impl<'a, 'data, S: Sample> StereoBlock<'a, 'data, S> {
+    /// The planes of `block`, which is two channels wide on both sides.
+    pub(crate) fn new(block: &'a mut InputOutput<'data, S>) -> Result<Self, BlockMismatch> {
+        expect_widths(block, 2, 2)?;
+        let frames = block.frames().get();
+        let (input, output) = block.split();
+        let (l, r) = (input.plane(0), input.plane(1));
+        Ok(Self {
+            l: &l.samples()[..frames],
+            r: &r.samples()[..frames],
+            frames,
+            output,
+        })
+    }
+}
+
+/// A block of a processor that mixes any input down to one wet signal on a stereo pair: the
+/// input's planes as slices of the block's frame count, and the output to take the pair from
+/// with [`stereo_planes`].
+pub(crate) struct MixdownBlock<'a, 'data, S: Sample> {
+    /// The input's channels; the first `width` slices are its planes, the rest are empty.
+    pub(crate) xs: [&'data [S]; MAX_CHANNELS],
+    /// The input's channels.
+    pub(crate) width: usize,
+    /// The block's frames.
+    pub(crate) frames: usize,
+    /// The output, two channels wide.
+    pub(crate) output: PlanesMut<'a, 'data, S>,
+}
+
+impl<'a, 'data, S: Sample> MixdownBlock<'a, 'data, S> {
+    /// The planes of `block`, which is two channels wide on its output.
+    pub(crate) fn new(block: &'a mut InputOutput<'data, S>) -> Result<Self, BlockMismatch> {
+        expect_output_width(block, 2)?;
+        let frames = block.frames().get();
+        let (input, output) = block.split();
+        let width = input.channels();
+        let xs = core::array::from_fn(|c| {
+            if c < width {
+                &input.plane(c).samples()[..frames]
+            } else {
+                &[]
+            }
+        });
+        Ok(Self {
+            xs,
+            width,
+            frames,
+            output,
+        })
+    }
+}
+
+/// The first two planes of `output` over `frames` frames: left, then right.
+pub(crate) fn stereo_planes<'a, S: Sample>(
+    output: &'a mut PlanesMut<'_, '_, S>,
+    frames: usize,
+) -> (Option<&'a mut [S]>, Option<&'a mut [S]>) {
+    let mut planes = output.iter_mut();
+    let left = planes.next().map(|p| &mut p.into_samples_mut()[..frames]);
+    let right = planes.next().map(|p| &mut p.into_samples_mut()[..frames]);
+    (left, right)
+}
+
+/// `block` has `input` channels in and `output` out: its frames, input and output.
+pub(crate) fn split_block<'a, 'data, S: Sample>(
+    block: &'a mut InputOutput<'data, S>,
+    input: usize,
+    output: usize,
+) -> Result<(usize, Planes<'data, S>, PlanesMut<'a, 'data, S>), BlockMismatch> {
+    expect_widths(block, input, output)?;
+    let frames = block.frames().get();
+    let (input, output) = block.split();
+    Ok((frames, input, output))
+}
+
+/// Channel `c` of `block` through `tick` with `states[c]`, one frame at a time; `block` is
+/// `states.len()` channels wide on both sides.
+pub(crate) fn tick_channels<S: Sample, T>(
+    block: &mut InputOutput<'_, S>,
+    states: &mut [T],
+    mut tick: impl FnMut(&mut T, S) -> S,
+) -> Result<(), BlockMismatch> {
+    let width = states.len();
+    let (frames, input, mut output) = split_block(block, width, width)?;
+    for (c, state) in states.iter_mut().enumerate() {
+        let x = &input.plane(c).samples()[..frames];
+        let mut plane = output.plane_mut(c);
+        for (y, &x) in plane.samples_mut()[..frames].iter_mut().zip(x) {
+            *y = tick(state, x);
+        }
     }
     Ok(())
 }

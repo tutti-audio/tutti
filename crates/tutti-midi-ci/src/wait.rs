@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use super::{Ack, AckStatus};
-use crate::deadline::Deadline;
+use super::{AckStatus, StatusMessage};
+use tutti_platform::Deadline;
 
 /// How long an Initiator waits on a peer's answer where the specification gives
 /// no limit: 3 seconds. A Profile Inquiry, Set Profile On or Off, or Details
@@ -41,7 +41,7 @@ impl TimeoutWait {
     /// The wait a Timeout Wait ACK asks (Status Code `0x10`, Status Data in
     /// tenths of a second), or `None` for any other ACK.
     #[must_use]
-    pub fn from_ack(ack: &Ack) -> Option<Self> {
+    pub fn from_ack(ack: &StatusMessage<AckStatus>) -> Option<Self> {
         match ack.status {
             AckStatus::TimeoutWait(wait) => Some(wait),
             _ => None,

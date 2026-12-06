@@ -27,6 +27,7 @@ enum plugin::BusDirection
 enum plugin::MediaType
 enum types::audio::ProcessMode
 enum types::audio::SampleWidth
+enum types::events::EventKind
 enum types::events::Payload
 enum types::info::BusType
 enum types::info::KeyswitchKind
@@ -78,6 +79,7 @@ fn com::param_changes::ParamStaging::prepend
 fn com::param_changes::ParamStaging::refill
 fn com::param_changes::ParamStaging::refill_where
 fn com::param_changes::ParameterChangesImpl::busy
+fn com::param_changes::ParameterChangesImpl::count_unheld
 fn com::param_changes::ParameterChangesImpl::fill_changes
 fn com::param_changes::ParameterChangesImpl::hold_queue_as_plugin
 fn com::param_changes::ParameterChangesImpl::points_dropped
@@ -123,8 +125,11 @@ fn plugin::component::Parts::set_controller_state
 fn plugin::component::Parts::setup_processing
 fn plugin::component::Parts::sync_controller_to_component_state
 fn plugin::component::Parts::tail_samples
+fn plugin::controller::Parts::begin_edit_from_host
 fn plugin::controller::Parts::compatible_param_id
+fn plugin::controller::Parts::end_edit_from_host
 fn plugin::controller::Parts::has_automation_state
+fn plugin::controller::Parts::has_host_editing
 fn plugin::controller::Parts::has_midi_mapping
 fn plugin::controller::Parts::keyswitch_count
 fn plugin::controller::Parts::keyswitch_info

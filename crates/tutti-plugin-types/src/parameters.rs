@@ -23,8 +23,8 @@
 //! which answer the question a caller actually has without making them learn
 //! which format declined what. A range is **data for display**; converting a
 //! value between the plugin's plain domain and [`Normalized`](tutti_units::Normalized) is the format's,
-//! asked through [`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain)
-//! and [`parameter_normalized`](crate::AnyThread::parameter_normalized). The
+//! asked through [`Control::parameter_plain`](crate::Control::parameter_plain)
+//! and [`parameter_normalized`](crate::Control::parameter_normalized). The
 //! variants stay for the host that must produce them and for the caller
 //! building a coverage report; they are not the reading path.
 
@@ -55,7 +55,7 @@ pub enum PluginParamRange {
     /// The plugin's declared range, in the unit [`ParameterInfo::unit`] names,
     /// as data: it says what the extremes are and where the default is, and
     /// maps nothing. A value is converted by the format
-    /// ([`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain)),
+    /// ([`Control::parameter_plain`](crate::Control::parameter_plain)),
     /// since the map between `min` and `max` is the plugin's (VST3's
     /// `normalizedParamToPlain` fixes no shape) and may run backwards.
     ///
@@ -190,6 +190,16 @@ bitflags! {
         /// caller find the one parameter a program change goes through.
         const PROGRAM_CHANGE = 1 << 10;
     }
+}
+
+/// A parameter as a host gesture sees it ([`ParameterInfo::gesture_role`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParamRole {
+    /// Not automatable, not read-only, not hidden: the host's edits of it come
+    /// from outside the plugin's own UI (VST3 `IEditControllerHostEditing`).
+    Helper,
+    /// Any other parameter.
+    Other,
 }
 
 /// The description of one plugin parameter, shared by every format host.
@@ -386,7 +396,7 @@ impl ParameterInfo {
     /// declares it: a map to compute from here, or `None` when the plugin
     /// defines the map (VST3, a VST2 parameter with no integer range), which is
     /// asked through
-    /// [`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain). A
+    /// [`Control::parameter_plain`](crate::Control::parameter_plain). A
     /// parameter built without one reads `None`.
     #[must_use]
     pub const fn plain_map(&self) -> Option<PlainMap> {
@@ -515,7 +525,7 @@ impl ParameterInfo {
     /// [`Seconds`](tutti_units::Seconds). `None` for a normalized-only
     /// parameter, one with no declared [`measures`](Self::measures), a unit
     /// `U` does not read, or a `plain` that is not finite. Get `plain` from
-    /// [`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain) for a
+    /// [`Control::parameter_plain`](crate::Control::parameter_plain) for a
     /// normalized value.
     ///
     /// ```
@@ -600,6 +610,24 @@ impl ParameterInfo {
         self.known.contains(f).then(|| self.flags.contains(f))
     }
 
+    /// What the parameter is to a host gesture: [`ParamRole::Helper`] when the
+    /// format reports it neither automatable, nor read-only, nor hidden (VST3's
+    /// "kind of helper parameter"), else [`ParamRole::Other`]. A bit the
+    /// format did not report counts as set, so a format that reports none
+    /// has no helpers.
+    #[must_use]
+    pub fn gesture_role(&self) -> ParamRole {
+        let clear = |f| self.flag(f) == Some(false);
+        if clear(ParamFlags::AUTOMATABLE)
+            && clear(ParamFlags::READ_ONLY)
+            && clear(ParamFlags::HIDDEN)
+        {
+            ParamRole::Helper
+        } else {
+            ParamRole::Other
+        }
+    }
+
     /// Returns the plugin's declared bounds, or [`None`] when it declared none.
     ///
     /// The normalized read: a caller asking what this parameter's range *is*
@@ -651,7 +679,7 @@ impl ParameterInfo {
 ///
 /// The one write policy, whatever the format: a write names a parameter the
 /// plugin declares and that is not read-only, or it fails at the call
-/// ([`Control::set_parameter`](crate::Control::set_parameter)).
+/// ([`Writes::set_parameter`](crate::Writes::set_parameter)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ParamWriteError {
     /// The plugin declares no parameter with this id.
@@ -664,8 +692,9 @@ pub enum ParamWriteError {
     /// parameter `0` to and no declaration to check it against.
     #[error("the plugin is lost: parameter {0:?} was not written")]
     Lost(ParamId),
-    /// The plugin did not answer in time, so the write could not be checked
-    /// against what it declares and was not made.
+    /// A served plugin said its parameter list changed and the host is reading
+    /// it again, so the write could not be checked against what it declares and
+    /// was not made: send it again.
     #[error("the plugin did not answer in time: parameter {0:?} was not written")]
     Unanswered(ParamId),
 }

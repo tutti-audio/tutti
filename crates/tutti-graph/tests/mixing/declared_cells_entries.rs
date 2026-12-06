@@ -14,11 +14,11 @@ use common::prepare;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::contract::assert_param_fork;
 use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, HasParam, Io, Node, OutputPort, ParamEvent, ParamIn,
-    ParamInput, ParamNode, ParamSegment, PortSource, Prepare, Shape, Status, declare_params,
+    Cx, Editor, EventOutputPort, Executor, HasParam, Io, Node, OutputPort, ParamIn, ParamInput,
+    ParamNode, PortSource, Prepare, Shape, Status, declare_params,
 };
-use tutti_rt::{AtomicWord, atomic_word};
-use tutti_units::{Amplitude, Db, Hz, Mix, Q, Samples, UnitAddr, UnitParam};
+use tutti_rt::AtomicWord;
+use tutti_units::{Amplitude, Db, Hz, Mix, Q, UnitAddr, UnitParam};
 
 /// Three outputs: the reads of `Cutoff`, `Q` and `Volume`.
 #[derive(Clone)]
@@ -26,15 +26,20 @@ pub struct Sparse {
     cells: SparseCells,
 }
 
-declare_params!([] Sparse, SparseConfig, SparseCells {
-    params {
-        Volume => volume: Option<Amplitude> = None,
-        Q => q: Q = Q::new(0.5),
-        Cutoff => cutoff: Hz = Hz::new(1_000.0);
-        Wet => wet: Mix = Mix::DRY,
-        Threshold => bands[2]: Db = Db::new(-10.0),
-    }
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Sparse, cells = SparseCells)]
+pub struct SparseConfig {
+    #[param(Volume)]
+    volume: Option<Amplitude>,
+    #[param(Q, default = Q::new(0.5))]
+    q: Q,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Wet, set, default = Mix::DRY)]
+    wet: Mix,
+    #[param(Threshold, set, default = Db::new(-10.0))]
+    bands: [Db; 2],
+}
 
 impl From<SparseConfig> for Sparse {
     fn from(config: SparseConfig) -> Self {
@@ -74,37 +79,7 @@ impl Node for Sparse {
     }
 }
 
-/// At the first frame of every block, steps each address in `to`.
-#[derive(Clone)]
-struct Steps {
-    to: Vec<(UnitAddr, f64)>,
-}
-
-impl Steps {
-    const SHAPE: Shape = Shape::EMPTY
-        .events(0, 1)
-        .param_events()
-        .event_capacity(tutti_graph::testing::cap_of(8));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
-}
-
-impl Node for Steps {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let at = io.offset(0).expect("a block has a frame");
-        for &(addr, v) in &self.to {
-            let seg = ParamSegment::unit(addr, v, v, Samples::new(0));
-            let _ = io
-                .event_out(Self::OUT)
-                .push_param(ParamEvent::segment(at, seg));
-        }
-        Status::Silent
-    }
-    fn reset(&mut self) {}
-}
+use crate::steps::Steps;
 
 const NODE: tutti_graph::NodeKey = tutti_graph::NodeKey(1);
 const SRC: tutti_graph::NodeKey = tutti_graph::NodeKey(2);
@@ -151,9 +126,7 @@ fn present() -> Sparse {
 
 /// An `Option` entry that is `None` is no port and no param, so a driven
 /// `Cutoff` reaches the read of `Cutoff` and no other, whatever position its
-/// row is in. (The cells form of `declared_reads`'
-/// `a_read_follows_its_row_not_its_position`, whose first row is an absent
-/// `Option` cell.)
+/// row is in, even when the first row is an absent `Option` cell.
 #[test]
 fn an_absent_option_entry_is_no_port_and_a_read_follows_its_row() {
     let node = sparse();
@@ -216,9 +189,12 @@ fn a_set_only_entry_is_addressable_and_no_port() {
 
     let set = node.param_set();
     assert_eq!(set.get(UnitParam::Wet), Some(0.0));
-    assert!(set.set(UnitParam::Wet, 1.0));
+    assert_eq!(set.set(UnitParam::Wet, 1.0), Ok(()));
     assert_eq!(node.cells.wet.load(), Mix::WET, "the node's own cell");
-    assert!(set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0));
+    assert_eq!(
+        set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0),
+        Ok(())
+    );
     assert_eq!(node.cells.bands[1].load(), Db::new(-33.0));
     assert_eq!(set.get(UnitAddr::new(UnitParam::Threshold, 0)), Some(-10.0));
     assert_eq!(set.params().count(), 5, "q, cutoff, mix and two bands");
@@ -232,14 +208,13 @@ fn the_contract_fork_check_covers_option_and_set_only_cells() {
 
 /// A node with settings and no params: the two words a node reads once per
 /// block.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 enum Mode {
     Off,
     Slow = 3,
     Fast = 9,
 }
-atomic_word!(Mode { Off, Slow, Fast });
 
 #[derive(Clone)]
 pub struct Switched {
@@ -431,10 +406,12 @@ pub struct Lonely {
     cells: LonelyCells,
 }
 
-declare_params!([] Lonely, LonelyConfig, LonelyCells {
-    required { layout: ChannelLayout }
-    params {}
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Lonely, cells = LonelyCells)]
+pub struct LonelyConfig {
+    #[required]
+    layout: ChannelLayout,
+}
 
 impl From<LonelyConfig> for Lonely {
     fn from(config: LonelyConfig) -> Self {

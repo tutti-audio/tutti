@@ -59,11 +59,14 @@ impl DcBlockerConfig {
 /// `F` is the float of the graph it runs in, and of the recursion and the pole.
 pub type DcBlockerNode<F> = KernelNode<DcBlockerKernel<F>>;
 
+kernel_config!(DcBlockerConfig => DcBlockerNode<F> where [F: Float + Lerp],
+    set(_): DcBlockerSet = DcBlockerSet);
+
 impl<F: Float + Lerp> From<DcBlockerConfig> for DcBlockerNode<F> {
     fn from(config: DcBlockerConfig) -> Self {
         Self::with_kernel(
             DcBlockerKernel::<F>::new(config.width),
-            DcBlockerSet,
+            config.kernel_set(),
             config.controls,
         )
     }
@@ -175,7 +178,7 @@ mod tests {
     #[test]
     fn the_corner_is_settable_by_cutoff() {
         let mut n = node(1, 10.0);
-        assert!(n.param_set().set(UnitParam::Cutoff, 100.0));
+        assert_eq!(n.param_set().set(UnitParam::Cutoff, 100.0), Ok(()));
         let out = drive_block(&mut n, &[&[1.0; 512]]);
         let r = (-std::f64::consts::TAU * 100.0 / RATE.get()).exp();
         assert!((f64::from(out[0][511]) - r.powi(511)).abs() < 1e-6);

@@ -29,12 +29,12 @@ use tutti_vst2_host::Vst2Loaded;
 use tutti_graph::Node as _;
 use tutti_graph::contract::Direct;
 use tutti_graph::{
-    ForkTarget, GraphBuilder, Offset, ParamEvent, ParamRamp, ParamRange, Prepare, RenderMode,
-    TransportPosition,
+    ForkTarget, GraphBuilder, Offset, ParamEvent, ParamRamp, Prepare, RenderMode, TransportPosition,
 };
 use tutti_modulation::ControlProgram;
 use tutti_nodes::automation::ForeignLaneConfig;
 use tutti_plugin_host::PluginHandle;
+use tutti_units::LineRange;
 #[path = "support/param_reads.rs"]
 mod param_reads;
 use param_reads::ParamReads as _;
@@ -235,7 +235,11 @@ fn an_export_renders_an_edit_made_in_the_plugin_as_live_does() {
     let held = ForeignLaneConfig::new(
         ParamId::new(0),
         ControlProgram::default(),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .knob(Normalized::of(0.25))
     .build()
@@ -315,8 +319,8 @@ fn a_save_after_a_write_states_it_pending() {
     let (client, handle) = load();
     let mut unit = Direct::new(client, SampleRate::of(SAMPLE_RATE), BLOCK);
     let save = || {
-        handle
-            .save_state_on(main_thread(), tutti_plugin_types::StateUse::Project)
+        tutti_fixtures::block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+            .expect("answered")
             .expect("saved")
     };
     let before = save();
@@ -338,6 +342,54 @@ fn a_save_after_a_write_states_it_pending() {
     assert_ne!(after.bytes, before.bytes, "the write changes the state");
 }
 
+/// **A fork takes the app's map once, as its own**: the fork's translation holds the
+/// entries the live node's held at the fork, a later write to the live one is not
+/// the fork's, and the fork translates them (a Control Change drives parameter 0,
+/// which the probe adds to its output as `1000 * param0`).
+fn a_fork_replays_the_apps_map_on_its_own_translation() {
+    use tutti_plugin_types::{MidiAssignment, MidiSource};
+    use tutti_ump::{CCNumber, MidiChannel};
+
+    let _lock = PROBE_LOCK.lock();
+    let _env = ProbeEnv::new().params(4).state_dc();
+    let (client, handle) = load();
+    let entry = MidiAssignment {
+        channel: None,
+        source: MidiSource::ControlChange(tutti_ump::U7::of(1)),
+        param: ParamId::new(0),
+    };
+    let live = client.controls();
+    live.midi_translation().write_app(&[entry]);
+    let fork = client
+        .fork_instance(main_thread(), RenderMode::Realtime)
+        .expect("the probe forks");
+    let own = fork.controls();
+    assert_eq!(own.midi_translation().app(), [entry]);
+    live.midi_translation().write_app(&[]);
+    assert_eq!(own.midi_translation().app(), [entry], "the fork's own copy");
+
+    let mut unit = Direct::new(fork, SampleRate::of(SAMPLE_RATE), BLOCK);
+    let port = unit
+        .node
+        .shape()
+        .event_input(0)
+        .expect("the node declares an event input");
+    unit.events(
+        port,
+        &[tutti_graph::Event::midi(
+            Offset::of(Samples::new(0), Samples::new(BLOCK)),
+            tutti_fixtures::midi::cc(MidiChannel::of(0), CCNumber::MOD_WHEEL, 0x4000_0000),
+        )],
+    );
+    unit.block();
+    let last = unit.output().plane(0).samples().last().copied();
+    assert!(
+        last.is_some_and(|v| (v - 251.0).abs() < 1e-2),
+        "the fork drove parameter 0 to a quarter: {last:?}"
+    );
+    drop(handle);
+}
+
 /// The cases run on the process's main thread (`harness = false`): the node's `prepare`
 /// and a fork tell the plugin at once only there.
 fn main() {
@@ -346,5 +398,6 @@ fn main() {
         a_held_value_is_sent_once_and_an_edit_on_the_plugin_survives_it,
         an_export_renders_an_edit_made_in_the_plugin_as_live_does,
         a_save_after_a_write_states_it_pending,
+        a_fork_replays_the_apps_map_on_its_own_translation,
     ]);
 }

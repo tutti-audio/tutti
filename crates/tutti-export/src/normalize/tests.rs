@@ -68,12 +68,12 @@ mod headroom {
 
     const RATE: SampleRate = SampleRate::SR_48K;
 
-    fn config(pcm: Pcm) -> FileTarget {
-        FileTarget::new(ToFile::new(
+    fn config(pcm: Pcm) -> ToFile {
+        ToFile::new(
             "unused.wav",
             Encoding::new(Format::Wav(pcm))
                 .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        ))
+        )
     }
 
     /// An integer type of `depth`, dithered with `dither` (none for `None`) and noise-shaped
@@ -135,7 +135,7 @@ mod headroom {
             );
             assert!(got < headroom_ceiling(&plain, RATE).unwrap(), "{shape:?}");
         }
-        let resampled = FileTarget::new(ToFile::new(
+        let resampled = ToFile::new(
             "unused.wav",
             Encoding::new(Format::Wav(int(
                 IntDepth::Int16,
@@ -143,7 +143,7 @@ mod headroom {
                 true,
             )))
             .resample(tutti_codec::Resample::to(SampleRate::SR_96K)),
-        ));
+        );
         let want = NoiseShaping::new(SampleRate::SR_96K).feedback_gain().get();
         let lsbs = 2.0 + want * 1.5;
         let got = headroom_ceiling(&resampled, RATE).unwrap();
@@ -193,9 +193,7 @@ mod headroom {
 
 mod measurer {
     use super::*;
-    use crate::control::{CancelToken, Progress};
-    use crate::{Outcome, Rendered};
-    use tutti_buffers::{Bed, ChannelTopology};
+    use tutti_buffers::{Bed, ChannelTopology, Wave};
     use tutti_measure::{LoudnessConfig, measure_loudness};
     use tutti_units::{Amplitude, Hz, Samples};
 
@@ -204,7 +202,7 @@ mod measurer {
     /// A 1 kHz sine of `secs` seconds, as planes: amplitude `amp` on the left
     /// and half of it on the right, so a measurement that put a sample on the
     /// wrong channel reads something else.
-    fn sine(secs: usize, amp: f64) -> Rendered {
+    fn sine(secs: usize, amp: f64) -> Wave {
         let plane = |amp: f64| -> Vec<f32> {
             tutti_fixtures::signal::sine(
                 Hz::new(1_000.0),
@@ -213,33 +211,20 @@ mod measurer {
                 Samples::new(secs * 48_000),
             )
         };
-        Rendered::new(vec![plane(amp), plane(amp / 2.0)], RATE, 0).expect("equal planes")
+        let (left, right) = (plane(amp), plane(amp / 2.0));
+        Wave::from_planes(
+            RATE,
+            Planes::from_vecs(&[left, right]).expect("equal planes"),
+        )
     }
 
-    /// `measure` of `rendered` under a control that reports to `report`,
-    /// which may cancel `token`.
-    fn measure(
-        rendered: &Rendered,
-        token: &CancelToken,
-        report: &mut dyn FnMut(&Progress),
-    ) -> Outcome<Loudness> {
-        let mut control = Control::new(token).on_progress(report);
-        control.weigh(Weights::Normalized);
-        let outcome = Normalize::peak(Db::new(-1.0))
-            .measure(
-                rendered,
-                &Bed::Stereo.topology(),
-                Samples::new(0),
-                rendered.frames(),
-                &mut control,
-            )
-            .expect("a measurable sine");
-        match outcome {
-            Outcome::Finished(reading) => {
-                Outcome::Finished(reading.loudness().expect("stereo is placed"))
-            }
-            Outcome::Cancelled => Outcome::Cancelled,
-        }
+    /// The loudness `measure` reads off `rendered` as a stereo peak-normalizing output.
+    fn measure(rendered: &Wave) -> Loudness {
+        Normalize::peak(Db::new(-1.0))
+            .measure(rendered, &Bed::Stereo.topology())
+            .expect("a measurable sine")
+            .loudness()
+            .expect("stereo is placed")
     }
 
     /// The chunk is one second of audio, at least a frame.
@@ -267,9 +252,7 @@ mod measurer {
     #[test]
     fn the_chunked_reading_is_the_analytic_one_and_the_one_shot_one() {
         let rendered = sine(5, 0.1);
-        let chunked = measure(&rendered, &CancelToken::new(), &mut |_| {})
-            .into_finished()
-            .expect("not cancelled");
+        let chunked = measure(&rendered);
 
         let analytic_lufs =
             Db::from_amplitude(Amplitude::new(0.1)).get() + Db::from_power(0.625).get();
@@ -284,9 +267,15 @@ mod measurer {
             chunked.true_peak
         );
 
+        let mut flat = vec![0.0f32; rendered.layout().interleaved_len(rendered.len())];
+        interleave(
+            rendered.planes(),
+            InterleavedMut::new(&mut flat, rendered.layout()).unwrap(),
+        )
+        .unwrap();
         let one_shot = measure_loudness(
             &LoudnessConfig::new(Bed::Stereo.topology()),
-            Interleaved::new(&rendered.interleaved(), rendered.layout()).unwrap(),
+            Interleaved::new(&flat, rendered.layout()).unwrap(),
             RATE,
         )
         .expect("meterable");
@@ -305,16 +294,14 @@ mod measurer {
     #[test]
     fn the_cut_does_not_move_the_reading() {
         let rendered = sine(3, 0.25);
-        let whole = measure(&rendered, &CancelToken::new(), &mut |_| {})
-            .into_finished()
-            .expect("not cancelled");
+        let whole = measure(&rendered);
         let mut fine = Measurer::new(
             RATE,
             &Bed::Stereo.topology(),
             Normalize::peak(Db::new(-1.0)),
         )
         .expect("meterable");
-        let frames = rendered.frames().get();
+        let frames = rendered.len().get();
         let mut at = 0;
         while at < frames {
             let end = (at + 777).min(frames);
@@ -326,33 +313,13 @@ mod measurer {
         assert!((fine.true_peak.get() - whole.true_peak.get()).abs() < 0.01);
     }
 
-    /// A cancel between chunks stops the measurement there: the callback
-    /// cancels on the second chunk's reading, and no third chunk is fed.
-    #[test]
-    fn a_cancel_between_chunks_stops_the_measurement() {
-        let rendered = sine(5, 0.1);
-        let token = CancelToken::new();
-        let mut reported = 0;
-        let outcome = measure(&rendered, &token, &mut |p| {
-            reported += 1;
-            if p.frames().is_some_and(|(done, _)| done.get() >= 2 * 48_000) {
-                token.cancel();
-            }
-        });
-        assert_eq!(outcome, Outcome::Cancelled);
-        // The entry is `begin`'s, not `measure`'s; chunks 1 and 2 are the only
-        // readings that are, and the cadence delivers every 4096 frames, so a
-        // chunk is one reading.
-        assert_eq!(reported, 2, "two chunks were measured, then it stopped");
-    }
-
     /// A topology of another width than the audio is a named error before any
     /// frame is fed, not a buffer error from inside the meter.
     #[test]
     fn a_topology_of_another_width_is_refused_by_name() {
         let rendered = sine(1, 0.1);
         let err = Normalize::peak(Db::new(-1.0))
-            .gain_for_rendered(&rendered, &Bed::Surround51.topology())
+            .gain_for_wave(&rendered, &Bed::Surround51.topology())
             .expect_err("stereo audio is not 5.1");
         assert!(
             matches!(
@@ -370,7 +337,7 @@ mod measurer {
         let rendered = sine(2, 0.1);
         let unplaced = ChannelTopology::unassigned(rendered.layout()).unwrap();
         let err = Normalize::lufs(Db::new(-23.0))
-            .gain_for_rendered(&rendered, &unplaced)
+            .gain_for_wave(&rendered, &unplaced)
             .expect_err("two unassigned channels have no angles");
         assert!(
             matches!(
@@ -384,7 +351,7 @@ mod measurer {
         );
         assert!(
             Normalize::peak(Db::new(-1.0))
-                .gain_for_rendered(&rendered, &unplaced)
+                .gain_for_wave(&rendered, &unplaced)
                 .is_ok()
         );
     }

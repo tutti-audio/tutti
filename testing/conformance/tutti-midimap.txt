@@ -1,0 +1,42 @@
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+tutti.midimap.model#1 | host | draft | required | 1. Model | A **declared table** is the plugin's own list of assignments. VST3 and AU declare one; CLAP and VST2 cannot (`not-expressible`). |  |  |  | 31d8b456e2cf27ef
+tutti.midimap.model#2 | host | draft | required | 1. Model | The **app's map** is the app's list of assignments for one instance. It is a level the app owns: wanted on the host's side, saved with the session, replayed after a reload. |  |  |  | 5a57d38600941f2f
+tutti.midimap.model#3 | host | draft | required | 1. Model | For one (channel, source), an app assignment wins over a declared one; an assignment naming a channel wins over an any-channel one on that channel. |  |  |  | 875a14aaa2eb721c
+tutti.midimap.model#4 | host | draft | required | 1. Model | The app's map names only parameters the instance declares and holds at most one assignment per (channel, source); anything else is refused at the write, by name. |  |  |  | ef02cdb61c3815df
+tutti.midimap.declared#1 | host | draft | required | midimap.declared — read the plugin's declared table | Answers the table the host last read from the plugin; never asks the plugin. |  |  |  | 2c6836c0c143689b
+tutti.midimap.set#1 | host | draft | required | midimap.set — write the app's map | If an assignment names a parameter the instance does not declare, or two name the same (channel, source), refuse with the named error; nothing changes. |  |  |  | 0a9b44002d87be8f
+tutti.midimap.set#2 | host | draft | required | midimap.set — write the app's map | Record the map as wanted (it replaces the whole map; an empty map removes it). |  |  |  | 9837e4e191553386
+tutti.midimap.set#3 | host | draft | required | midimap.set — write the app's map | Publish the effective table (declared table where the host applies it, plus the app's map) to the instance's processor holder. |  |  |  | d2efd7e2706a5a05
+tutti.midimap.set#4 | host | draft | required | midimap.set — write the app's map | At the head of the next block, take the new table; publish applied (`fund.wanted#3`). |  |  |  | cfe240951ccdd3bf
+tutti.midimap.set#5 | host | draft | required | midimap.set — write the app's map | While no block runs (the instance is not `processing`), the map is applied at once: there is no block to wait for. |  |  |  | 9ca7e6673fda513a
+tutti.midimap.translate#1 | host | draft | required | midimap.translate — apply the effective table to incoming MIDI | A message a table row maps becomes a parameter change at the message's frame, scaled to the parameter's normalized range (pitch bend: -1..1 to 0..1; centre preserved), and is removed from the MIDI the plugin receives. |  |  |  | 860fa38cdd27c542
+tutti.midimap.translate#2 | host | draft | required | midimap.translate — apply the effective table to incoming MIDI | An unmapped message passes through unchanged. |  |  |  | 89a8176b17b5a074
+tutti.midimap.translate#3 | host | draft | required | midimap.translate — apply the effective table to incoming MIDI | A row the host cannot translate (program change, poly pressure) is counted in `midimap.untranslatable`, and the message passes through. |  |  |  | 140ac9da04f62fd7
+tutti.midimap.translate#4 | host | draft | required | midimap.translate — apply the effective table to incoming MIDI | The host translates the app's map for every format. It translates a declared table only where the format leaves that to the host (mapping row). |  |  |  | cf2fe4f9d78cd4ca
+tutti.midimap.learn#1 | host | draft | required | midimap.learn — capture the next message for a parameter | If the parameter is not declared, refuse by name. |  |  |  | d16acc33db0c7023
+tutti.midimap.learn#2 | host | draft | required | midimap.learn — capture the next message for a parameter | The next mappable message arriving for the instance completes the answer with the proposed assignment (`some`); the message itself still reaches the plugin (or its mapping) as usual. |  |  |  | 38136bd9ba7d3264
+tutti.midimap.learn#3 | host | draft | required | midimap.learn — capture the next message for a parameter | A new learn replaces an outstanding one, which completes with none (a cancelled learn is not an error); releasing the answer cancels it. |  |  |  | 97a253367a5b6930
+tutti.midimap.learn#4 | host | draft | required | midimap.learn — capture the next message for a parameter | The app accepts a proposal by writing it into its map (`midimap.set`); learn never changes the map itself. |  |  |  | f5441cc0093df6cb
+tutti.midimap.notice#1 | host | draft |  | 3. Notices | `midimap.changed` / the declared table changed (VST3 `kMidiCCAssignmentChanged`, AU property listener); the app reads the new table with `midimap.declared` / coalesced level (`fund.notice#3`) |  |  |  | 356ee4f10f4148e7
+tutti.midimap.hosting#1 | host | draft | required | 4. Hosting | The map and the translation run in the plugin's node, on the app's side, in both hostings: the app's map does not cross the process edge. A translated message reaches the processor, in or out of process, as a parameter point with the block's other points. A learn capture completes where the node runs. No operation needs a round-trip to the plugin. |  |  |  | eb0aa40e32bc5958
+tutti.midimap.counter#1 | host | draft |  | 8. Counters | `midimap.untranslatable` / messages a row maps that the host cannot translate |  |  |  | 65464d17f46dcb5d

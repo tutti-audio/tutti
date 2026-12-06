@@ -51,7 +51,8 @@ fn buffers_errors_are_boxable() {
 #[cfg(feature = "session")]
 fn session_graph_errors_are_boxable() {
     use tutti::session::{
-        BusError, CloseError, CommitError, MissingSource, MixError, ModeError, PassError,
+        BusError, CloseError, CommitError, MissingSource, MixError, ModeError, NotEditable,
+        PassError, ReplaceError,
     };
     err::<BusError>();
     err::<CloseError>();
@@ -59,7 +60,9 @@ fn session_graph_errors_are_boxable() {
     err::<MissingSource>();
     err::<MixError>();
     err::<ModeError>();
+    err::<NotEditable>();
     err::<PassError>();
+    err::<ReplaceError>();
 }
 
 #[cfg(feature = "session")]
@@ -84,7 +87,7 @@ fn session_modulation_errors_are_boxable() {
 
 #[cfg(feature = "sampler")]
 fn sampler_errors_are_boxable() {
-    err::<tutti::sampler::StreamingAddError<f32>>();
+    err::<tutti::sampler::VoiceNodeError>();
 }
 
 #[cfg(all(feature = "session", feature = "plugin"))]

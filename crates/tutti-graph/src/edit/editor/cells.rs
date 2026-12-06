@@ -10,13 +10,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tutti_rt::Collector;
+
 use super::BusLanes;
 use crate::compile::plan::Plan;
 use crate::model::gain::{EdgeFade, EdgeGain, GainCell};
 use crate::model::mode::NodeMix;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::GraphSpec;
 use crate::model::values::GraphValues;
-use crate::node::param::ParamIn;
 use crate::{EdgeId, NodeKey};
 
 /// Each weighted lane's gain cell, shared with the running executor's lane
@@ -30,10 +32,6 @@ impl GainCells {
         self.0.get(&id)
     }
 
-    pub(super) fn reclaim(&self) -> usize {
-        self.0.values().map(GainCell::reclaim).sum()
-    }
-
     /// Whether edge `id` has a cell.
     pub(super) fn has(&self, id: EdgeId) -> bool {
         self.0.contains_key(&id)
@@ -44,14 +42,14 @@ impl GainCells {
     /// executor may already read (a lane dropped and declared again before
     /// the next commit sends no new plan), so the values are written into
     /// it; a new edge gets a new cell.
-    pub(super) fn declare(&mut self, id: EdgeId, values: &GraphValues) {
+    pub(super) fn declare(&mut self, id: EdgeId, values: &GraphValues, collector: &mut Collector) {
         if let Some(cell) = self.0.get(&id) {
             cell.store(values.base(id));
             cell.store_range(values.gain_range(id));
             cell.store_fade(values.fade(id));
             return;
         }
-        let cell = GainCell::new(values.base(id), values.gain_range(id));
+        let cell = GainCell::new(values.base(id), values.gain_range(id), collector);
         cell.store_fade(values.fade(id));
         self.0.insert(id, cell);
     }
@@ -77,6 +75,7 @@ impl GainCells {
         spec: &GraphSpec,
         values: &GraphValues,
         bus_weights: &BusLanes,
+        collector: &mut Collector,
     ) -> BTreeMap<EdgeId, GainCell> {
         let lanes: BTreeSet<EdgeId> = plan.program.sum_lanes.iter().flatten().copied().collect();
         self.0.retain(|id, _| lanes.contains(id));
@@ -84,7 +83,7 @@ impl GainCells {
             .into_iter()
             .map(|id| {
                 if let Some(&(w, fade)) = bus_weights.get(&id) {
-                    let cell = GainCell::new(w, EdgeGain::DEFAULT_RANGE);
+                    let cell = GainCell::new(w, EdgeGain::default_range(), collector);
                     cell.store_fade(fade);
                     return (id, cell);
                 }
@@ -101,7 +100,7 @@ impl GainCells {
                 let cell = self
                     .0
                     .entry(id)
-                    .or_insert_with(|| GainCell::new(values.base(id), range));
+                    .or_insert_with(|| GainCell::new(values.base(id), range, collector));
                 cell.store_range(range);
                 cell.store_fade(fade);
                 (id, cell.clone())

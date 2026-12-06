@@ -5,14 +5,13 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::SampleFormat;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
-use tutti_graph::{ForkByClone, Params};
-use tutti_rt::Param;
-use tutti_session::{MainOutput, Session};
+use tutti_graph::ForkByClone;
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 use tutti_units::{Amplitude, SampleRate, Samples};
 
 #[path = "../support/f64_nodes.rs"]
 pub(super) mod f64_nodes;
-use f64_nodes::{Dc, FINE, Gain};
+use f64_nodes::{Dc, FINE, fine_through_gains};
 
 /// **The device callback of an `f64` session hands the stream `0.75 * FINE`
 /// exactly.** A gain set through `Session::set` scales a constant `f32` rounds
@@ -29,16 +28,9 @@ fn an_f64_device_session_renders_a_figure_f32_rounds_away_to_its_stream() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec, driver)
         .expect("an f64 device session builds with no device");
-    let dc = s.graph().add(ForkByClone(Dc(FINE)));
-    let gain = s.graph().add(Params(Gain(Param::new(Amplitude::new(1.0)))));
-    s.graph()
-        .connect(dc.output(0), gain.input(0))
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .connect(gain.output(0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    let [gain] = fine_through_gains(&mut s, &["gain"])[..] else {
+        unreachable!("one gain was declared")
+    };
     let _ = s.update();
     s.set(gain.volume().to(Amplitude::new(0.75))).unwrap();
 
@@ -66,11 +58,11 @@ fn an_f64_device_session_switches_to_the_timer_and_keeps_rendering_fine() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec, driver)
         .expect("an f64 device session builds with no device");
-    let dc = live.graph().add(ForkByClone(Dc(FINE)));
-    live.graph()
-        .connect(dc.output(0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    live.patch((
+        NodeDecl::new("dc", ForkByClone(Dc(FINE))),
+        Mention::new("dc").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
     let _ = live.update();
     stream.render_block(Samples::new(64)).expect("open");
     let mut system = live
@@ -82,7 +74,7 @@ fn an_f64_device_session_switches_to_the_timer_and_keeps_rendering_fine() {
     );
     system.play().expect("queued");
     let guard = Duration::from_secs(10);
-    let mut tap = system.open_heard_tap(Samples::new(2_048)).unwrap();
+    let mut tap = system.open_heard_tap(Samples::new(2_048));
     let mut heard = vec![0.0f64; 512];
     tutti_fixtures::wait_until("FINE never reached the tap", guard, || {
         let _ = system.update();

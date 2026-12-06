@@ -23,7 +23,8 @@
 //! The codec libraries are `tutti-codec`'s alone, the WinRT runtime libraries are
 //! `tutti-winmidi2-ffi`'s alone, `coreaudio_sys` is named in
 //! [`COREAUDIO_HOMES`]'s library code alone, and `winnow` is named in
-//! [`WINNOW_HOMES`]'s parser modules alone; in `tutti-codec`'s manifest a
+//! [`WINNOW_HOMES`]'s parser modules alone, the browser bindings (`web-sys`, `js-sys`,
+//! `wasm-bindgen`) are named in [`WEB_HOMES`]'s one module alone; in `tutti-codec`'s manifest a
 //! `decode-*` feature enables no encoder library and an `encode-*` feature no
 //! `symphonia`.
 //!
@@ -33,9 +34,10 @@
 //! and `tests.rs` files; `check-no-std` refuses `alloc` but not
 //! `core::sync::atomic`).
 //!
-//! A rule the layers already state is not stated twice: `tutti-units`,
-//! `tutti-plugin-ipc-ffi` and every other layer-0 crate depend on no workspace
-//! crate because nothing sits below layer 0.
+//! A rule the layers already state is not stated twice: the layer-0 crates
+//! (`tutti-platform`, `tutti-derive`) depend on no workspace crate because
+//! nothing sits below layer 0. `tutti-units` depends on `tutti-derive` alone, for its
+//! derive: a layer 1 to layer 0 edge.
 
 use super::lex::{blank, ident_at, is_test_file, line_of, skipped, test_ranges};
 use super::toml::{Kind, Toml, strings};
@@ -48,8 +50,8 @@ const DATA_DIRS: &[&str] = &["testing/conformance"];
 
 /// Lowest first. A normal or build dependency must land in a strictly lower layer.
 pub(super) const LAYERS: &[&[&str]] = &[
-    &["tutti-platform"],
-    &["tutti-units", "tutti-plugin-ipc-ffi"],
+    &["tutti-platform", "tutti-derive"],
+    &["tutti-units"],
     &["tutti-music", "tutti-buffers"],
     &["tutti-ump", "tutti-tempo"],
     &[
@@ -64,6 +66,7 @@ pub(super) const LAYERS: &[&[&str]] = &[
     &["tutti-rt", "tutti-midi-device"],
     &[
         "tutti-midi-network",
+        "tutti-plugin-ipc-ffi",
         "tutti-graph",
         "tutti-dsp",
         "tutti-modulation",
@@ -110,6 +113,7 @@ pub(super) const LAYERS: &[&[&str]] = &[
 const ONLY: &[(&str, &[&str])] = &[
     // The platform's edges name no workspace crate: every other crate may depend on it.
     ("tutti-platform", &[]),
+    ("tutti-derive", &[]),
     (
         "tutti-midi-protocol",
         &["tutti-ump", "tutti-music", "tutti-units"],
@@ -138,7 +142,12 @@ const ONLY: &[(&str, &[&str])] = &[
     // audio-shaped structures are generic over.
     (
         "tutti-rt",
-        &["tutti-units", "tutti-buffers", "tutti-platform"],
+        &[
+            "tutti-units",
+            "tutti-buffers",
+            "tutti-platform",
+            "tutti-derive",
+        ],
     ),
     // `Mutex`, the lock that refuses a wait inside a render.
     (
@@ -228,6 +237,8 @@ const ONLY: &[(&str, &[&str])] = &[
         "tutti-plugin-host",
         &[
             "tutti-plugin-types",
+            "tutti-derive",
+            "tutti-plugin-ipc",
             "tutti-buffers",
             "tutti-graph",
             "tutti-timeline",
@@ -312,8 +323,17 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-curve",
             "tutti-tempo",
             "tutti-platform",
+            "tutti-derive",
         ],
     ),
+];
+
+/// The format hosts: each serves one plugin format and names no hosting.
+const FORMAT_HOSTS: &[&str] = &[
+    "tutti-clap-host",
+    "tutti-vst3-host",
+    "tutti-vst2-host",
+    "tutti-au-host",
 ];
 
 const CODEC_LIBS: &[&str] = &["symphonia", "flacenc", "aifc"];
@@ -325,6 +345,15 @@ const WINRT_LIBS: &[&str] = &[
     "windows_core",
     "windows-collections",
     "windows_collections",
+];
+/// The browser bindings, in either spelling.
+const WEB_LIBS: &[&str] = &[
+    "web-sys",
+    "web_sys",
+    "js-sys",
+    "js_sys",
+    "wasm-bindgen",
+    "wasm_bindgen",
 ];
 const ENCODERS: &[&str] = &["flacenc", "aifc", "md-5"];
 
@@ -352,6 +381,13 @@ pub(super) const WINNOW_HOMES: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+/// A crate that names the browser bindings ([`WEB_LIBS`]), and the directory of its library
+/// code that may: Web MIDI's calls into the browser are `tutti-midi-hardware`'s `web` backend.
+pub(super) const WEB_HOMES: &[(&str, &str)] = &[(
+    "tutti-midi-hardware",
+    "crates/tutti-midi-hardware/src/backend/web/",
+)];
 
 /// A crate that names `coreaudio_sys`, and the paths of its library code (`src/`;
 /// a directory prefix or a file) that may. `tutti-au-ffi` is the binding's own
@@ -600,6 +636,36 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
         }
     }
 
+    // The browser bindings are a web module's alone: a dependency of a home crate only, named
+    // in the home's directory only.
+    let web_crates: Vec<&str> = WEB_HOMES.iter().map(|(c, _)| *c).collect();
+    for p in &pkgs {
+        for (dep, kind) in &p.deps {
+            if WEB_LIBS.contains(&dep.as_str())
+                && *kind != Kind::Dev
+                && !web_crates.contains(&p.name.as_str())
+            {
+                bad.push(format!(
+                    "{dep} is a {} dependency of {}; only {} may name the browser bindings, in their listed web module",
+                    kind.label(),
+                    p.name,
+                    web_crates.join(", ")
+                ));
+            }
+        }
+    }
+    for (krate, dir) in WEB_HOMES {
+        for path in tree.files(&format!("crates/{krate}/src"), &skipped) {
+            if !path.ends_with(".rs") || path.starts_with(dir) {
+                continue;
+            }
+            let text = blank(&tree.read(&path).unwrap_or_default());
+            if WEB_LIBS.iter().any(|lib| text.contains(lib)) {
+                bad.push(format!("{path} names the browser bindings outside {dir}"));
+            }
+        }
+    }
+
     // `coreaudio_sys` is named in its homes' listed library code alone.
     for (krate, paths) in COREAUDIO_HOMES {
         if !by_name.contains_key(krate) {
@@ -739,14 +805,10 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
     // The process edge knows the wire's vocabulary and no plugin format, and no
     // format host knows it: a format is served through it, never built on it.
     if by_name.contains_key("tutti-plugin-ipc") {
-        for p in &pkgs {
-            if p.name.starts_with("tutti-")
-                && p.name.ends_with("-host")
-                && deps_of(&p.name, &all).contains("tutti-plugin-ipc")
-            {
+        for host in FORMAT_HOSTS.iter().filter(|h| by_name.contains_key(*h)) {
+            if deps_of(host, &all).contains("tutti-plugin-ipc") {
                 bad.push(format!(
-                    "{} depends on tutti-plugin-ipc; a format host knows no hosting",
-                    p.name
+                    "{host} depends on tutti-plugin-ipc; a format host knows no hosting"
                 ));
             }
         }
@@ -976,7 +1038,7 @@ mod tests {
     fn a_layered_workspace_passes() {
         let r = run(&base());
         assert!(r.passed(), "{:?}", r.findings);
-        assert_eq!(r.out[0], "check-layout: ok (8 members, 52 ranked)");
+        assert_eq!(r.out[0], "check-layout: ok (8 members, 53 ranked)");
     }
 
     #[test]
@@ -1193,7 +1255,7 @@ mod tests {
             "[dependencies]\ntutti-units = { path = \"x\" }\ntutti-ump = { path = \"x\" }\n",
         ));
         assert!(r.findings.iter().any(|l| l.contains(
-            "tutti-rt may depend on [\"tutti-buffers\", \"tutti-platform\", \"tutti-units\"] only; it depends on {\"tutti-ump\"}"
+            "tutti-rt may depend on [\"tutti-buffers\", \"tutti-derive\", \"tutti-platform\", \"tutti-units\"] only; it depends on {\"tutti-ump\"}"
         )));
     }
 
@@ -1327,6 +1389,43 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_bindings_are_the_web_backends_alone() {
+        let r = with((
+            "crates/tutti-graph",
+            "tutti-graph",
+            "[dependencies]\nweb-sys = \"0.3\"\njs-sys = \"0.3\"\n",
+        ));
+        assert!(
+            r.findings
+                .iter()
+                .any(|l| l.contains("web-sys is a normal dependency of tutti-graph"))
+        );
+        let r = with((
+            "crates/tutti-graph",
+            "tutti-graph",
+            "[dev-dependencies]\njs-sys = \"0.3\"\n",
+        ));
+        assert!(r.passed());
+        let mut m = ws(&base());
+        let web = "crates/tutti-midi-hardware/src/backend/web/page.rs";
+        m.files
+            .insert(web.into(), "use web_sys::MidiAccess;\n".into());
+        assert!(check(&m).findings.iter().all(|l| !l.contains("browser")));
+        m.files.insert(
+            "crates/tutti-midi-hardware/src/backend/web_port/ports.rs".into(),
+            "use js_sys::Reflect;\n".into(),
+        );
+        assert!(check(&m).findings.iter().any(|l| {
+            l.contains("backend/web_port/ports.rs names the browser bindings outside")
+        }));
+        m.files.insert(
+            "crates/tutti-midi-hardware/src/backend/web_port/ports.rs".into(),
+            "// js_sys is the web module's\n".into(),
+        );
+        assert!(check(&m).findings.iter().all(|l| !l.contains("browser")));
+    }
+
+    #[test]
     fn coreaudio_sys_is_named_only_in_its_homes() {
         let mut m = ws(&base());
         // The AU host's library code names it in its macOS module and its unit-code file.
@@ -1452,15 +1551,35 @@ mod tests {
                 .any(|l| { l.contains("tutti-graph depends on tutti-session; only tutti does") })
         );
         let _ = r;
+        for host in FORMAT_HOSTS {
+            let mut v = base();
+            v.retain(|m| m.1 != *host);
+            v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
+            v.push((
+                "crates/format-host",
+                host,
+                "[dev-dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
+            ));
+            assert!(
+                run(&v).findings.iter().any(|l| l.contains(&format!(
+                    "{host} depends on tutti-plugin-ipc; a format host knows no hosting"
+                ))),
+                "{host}"
+            );
+        }
         let mut v = base();
         v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
         v.push((
-            "crates/tutti-clap-host",
-            "tutti-clap-host",
-            "[dev-dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
+            "crates/tutti-plugin-host",
+            "tutti-plugin-host",
+            "[dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
         ));
-        assert!(run(&v).findings.iter().any(|l| l.contains(
-            "tutti-clap-host depends on tutti-plugin-ipc; a format host knows no hosting"
-        )));
+        assert!(
+            !run(&v)
+                .findings
+                .iter()
+                .any(|l| l.contains("a format host knows no hosting")),
+            "the hosting handle is no format host"
+        );
     }
 }

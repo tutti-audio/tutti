@@ -299,6 +299,9 @@ fn convolver::matrix::MatrixConvolverConfig::block_size
 fn convolver::matrix::MatrixConvolverConfig::build
 fn convolver::matrix::MatrixConvolverConfig::new
 fn convolver::matrix::MatrixConvolverConfig::zero_latency
+fn convolver::matrix::MatrixResponses::inputs
+fn convolver::matrix::MatrixResponses::new
+fn convolver::matrix::MatrixResponses::outputs
 fn dc_block::DcBlocker::jump_to_target
 fn dc_block::DcBlocker::new
 fn dc_block::DcBlocker::pole
@@ -911,15 +914,7 @@ fn sos::elliptic::Elliptic::stopband_edge
 fn sos::elliptic::EllipticTolerances::attenuation
 fn sos::elliptic::EllipticTolerances::new
 fn sos::elliptic::EllipticTolerances::ripple
-fn sos::eq_controls::BellFilterControls::decay_ceiling
-fn sos::eq_controls::BellFilterControls::decay_time
-fn sos::eq_controls::BellFilterControls::design_into
-fn sos::eq_controls::BellFilterControls::held
 fn sos::eq_controls::GraphicEqControls::held
-fn sos::eq_controls::TiltFilterControls::decay_ceiling
-fn sos::eq_controls::TiltFilterControls::decay_time
-fn sos::eq_controls::TiltFilterControls::design_into
-fn sos::eq_controls::TiltFilterControls::held
 fn sos::graphic::GraphicBands::centers
 fn sos::graphic::GraphicBands::count
 fn sos::graphic::GraphicBands::decay_ceiling
@@ -969,6 +964,8 @@ fn spatial::vbap::VbapGains::pair
 fn spatial::vbap::VbapGains::process_channel
 fn spatial::vbap::VbapKernel::gains
 fn spatial::vbap::VbapKernel::new
+fn spatial::vbap::layout::BedLayout::bed
+fn spatial::vbap::layout::BedLayout::layout
 fn spatial::vbap::layout::SpeakerLayout::directions
 fn spatial::vbap::layout::SpeakerLayout::gains_into
 fn spectral::spectral_bandwidth
@@ -1104,6 +1101,7 @@ struct convolver::Convolver
 struct convolver::IrSpectra
 struct convolver::matrix::MatrixConvolver
 struct convolver::matrix::MatrixConvolverConfig
+struct convolver::matrix::MatrixResponses
 struct dc_block::DcBlocker
 struct dc_block::DcBlockerControls
 struct dct::Dct2
@@ -1307,6 +1305,7 @@ struct spatial::hrtf::sphere::HrirSphere
 struct spatial::vbap::VbapGains
 struct spatial::vbap::VbapKernel
 struct spatial::vbap::error::GainsLengthMismatch
+struct spatial::vbap::layout::BedLayout
 struct spatial::vbap::layout::SpeakerLayout
 struct stereo::WidthBank
 struct stereo::WidthControls
@@ -1345,6 +1344,7 @@ trait reverb::fdn::kind::FdnKind
 trait reverb::fdn::kind::sealed::Sealed
 trait reverb::fdn::kind::sealed::ShiftRamps
 trait reverb::fdn::kind::sealed::Shifter
+trait sos::eq_controls::SectionDesign
 trait stft::window::Window
 trait viterbi::Transition
 type reverb::network::Gains

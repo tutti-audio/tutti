@@ -7,10 +7,9 @@ use tutti_plugin_types::Widths;
 ///
 /// A plugin is never converted: an `f64` graph hosts a plugin that takes
 /// 64-bit audio natively, and refuses one that does not. The error carries
-/// the plugin, activated at 32-bit, so the caller decides: hand it to a
-/// graph of its own width ([`into_inner`](Self::into_inner)), or wrap it in
-/// `Bridged::of` to host it in this one. A 32-bit graph never gets this
-/// error, because every format processes 32-bit audio.
+/// the plugin, activated at 32-bit, so the caller can hand it to a graph of
+/// its own width ([`into_inner`](Self::into_inner)). A 32-bit graph never gets
+/// this error, because every format processes 32-bit audio.
 ///
 /// `Debug` is written by hand so that `P` need not be `Debug`.
 ///

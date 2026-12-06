@@ -1,9 +1,9 @@
 use super::*;
-use crate::served::format::clap::{THREAD_POOL, flush_out_of_band, pool_participants};
+use crate::served::format::clap::{THREAD_POOL, pool_participants};
 use tutti_buffers::InputOutput;
 use tutti_fixtures::main_thread;
 use tutti_plugin_ipc::News;
-use tutti_plugin_types::Control;
+use tutti_plugin_types::Driven;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -948,10 +948,13 @@ fn an_all_rescan_restarts_the_plugin_and_reports_the_list() {
 fn test_clap_parameter_list() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(clap_plugin());
-    let instance = ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
+    let mut instance = ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
         .expect("Failed to load CLAP plugin");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(
         !params.is_empty(),
         "Parameter list should not be empty for the reference plugin"
@@ -988,12 +991,19 @@ fn clap_lists_nothing_and_still_reports_a_load_capability() {
         .expect("Failed to load CLAP plugin");
 
     assert!(
-        instance.presets(main_thread()).is_empty(),
+        instance
+            .control_mut()
+            .expect("not lost")
+            .presets(main_thread())
+            .is_empty(),
         "CLAP has no instance-level enumeration; a non-empty list would mean \
              something invented one"
     );
     assert_eq!(
-        instance.current_preset(main_thread()),
+        instance
+            .control_mut()
+            .expect("not lost")
+            .current_preset(main_thread()),
         None,
         "CLAP has no current-preset query either"
     );
@@ -1019,18 +1029,26 @@ fn clap_refuses_an_id_that_is_not_a_path() {
     let mut instance = ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
         .expect("Failed to load CLAP plugin");
 
-    // And the whole path still refuses, which is what a caller sees.
-    assert!(!instance.load_preset(main_thread(), &PresetId::Number(0)));
+    assert_eq!(
+        instance
+            .writes_mut()
+            .expect("not lost")
+            .load_preset(main_thread(), &PresetId::Number(0)),
+        Err(PresetError::Unsupported)
+    );
 }
 
 #[test]
 fn test_clap_get_parameter() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(clap_plugin());
-    let instance = ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
+    let mut instance = ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
         .expect("Failed to load CLAP plugin");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty(), "Need at least one parameter");
 
     let first_id = params[0].id();
@@ -1432,12 +1450,15 @@ fn test_reference_set_parameter_flush() {
     )
     .expect("Failed to load the reference plugin");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty(), "Need at least one parameter");
 
     let param_id = params[0].id();
     instance
-        .control_mut()
+        .writes_mut()
         .expect("a live plugin")
         .set_parameter(main_thread(), param_id, Normalized::of(0.5))
         .expect("a declared, writable parameter");
@@ -1609,12 +1630,12 @@ fn test_clap_take_flags() {
     assert!(!loaded.take_state_dirty());
 }
 
-/// **A write to an active plugin reaches a state save and a readback
-/// without waiting for a block.** The server serves requests on the thread
-/// that renders, so a save or a fork right after a write must see it; the
-/// pending write is flushed when the state is asked for, not at every write.
+/// **A save states a write the plugin's control queued and no block has
+/// applied, and does not apply it.** The save is read-only for the Processor: it
+/// brings nothing home and flushes nothing, so the plugin still holds the old
+/// value and the write is stated beside the bytes for the host to replay.
 #[test]
-fn test_clap_param_write_is_settled_for_a_state_save() {
+fn a_save_states_a_queued_control_write_pending_and_does_not_apply_it() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let mut instance = ClapInstance::load_first(
         main_thread(),
@@ -1624,13 +1645,16 @@ fn test_clap_param_write_is_settled_for_a_state_save() {
         FloatWidth::F32,
     )
     .expect("Failed to load");
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     let param_id = params[0].id();
     let original = instance.normalized(main_thread(), param_id);
     let new_value = if original < 0.5 { 0.75 } else { 0.25 };
 
     instance
-        .control_mut()
+        .writes_mut()
         .expect("a live plugin")
         .set_parameter(main_thread(), param_id, Normalized::clamped(new_value))
         .expect("a declared, writable parameter");
@@ -1639,24 +1663,22 @@ fn test_clap_param_write_is_settled_for_a_state_save() {
         original,
         "queued, not applied out of band"
     );
+    let pending = instance.writes_mut().expect("a live plugin").pending();
     instance
+        .control_mut()
+        .expect("not lost")
         .save_state(main_thread(), StateUse::Project)
         .expect("state saves");
-    let readback = instance.normalized(main_thread(), param_id);
-    assert!(
-        (readback - new_value).abs() < 0.01,
-        "expected {new_value}, got {readback}"
+    assert_eq!(
+        pending,
+        [(param_id, Normalized::clamped(new_value))],
+        "the write no block applied is held beside the bytes"
     );
-}
-
-/// A parameter that requires `process` is never flushed out of band while
-/// the plugin is processing; any other is.
-#[test]
-fn a_requires_process_parameter_is_not_flushed_while_processing() {
-    assert!(!flush_out_of_band(true, true));
-    assert!(flush_out_of_band(true, false), "before the first block");
-    assert!(flush_out_of_band(false, true));
-    assert!(flush_out_of_band(false, false));
+    assert_eq!(
+        instance.normalized(main_thread(), param_id),
+        original,
+        "the save applied nothing"
+    );
 }
 
 /// **A load with no block is refused** at the activation stage, and the
@@ -1824,7 +1846,10 @@ fn test_clap_param_set_reaches_the_next_block() {
     )
     .expect("Failed to load");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty(), "Need at least one parameter");
 
     let param_id = params[0].id();
@@ -1834,7 +1859,7 @@ fn test_clap_param_set_reaches_the_next_block() {
     // Set to a different value
     let new_value = if original < 0.5 { 0.75 } else { 0.25 };
     instance
-        .control_mut()
+        .writes_mut()
         .expect("a live plugin")
         .set_parameter(main_thread(), param_id, Normalized::clamped(new_value))
         .expect("a declared, writable parameter");
@@ -1878,6 +1903,8 @@ fn test_clap_state_save_nonempty() {
     .expect("Failed to load");
 
     let state = instance
+        .control_mut()
+        .expect("not lost")
         .save_state(main_thread(), StateUse::Project)
         .expect("save_state should succeed");
     assert!(!state.is_empty(), "Saved state should not be empty");
@@ -1895,12 +1922,17 @@ fn test_clap_state_save_load_roundtrip() {
     )
     .expect("Failed to load");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty(), "Need at least one parameter");
     let param_id = params[0].id();
 
     // Save original state
     let saved = instance
+        .control_mut()
+        .expect("not lost")
         .save_state(main_thread(), StateUse::Project)
         .expect("save should succeed");
     let original_value = instance.normalized(main_thread(), param_id);
@@ -1908,13 +1940,15 @@ fn test_clap_state_save_load_roundtrip() {
     // Change parameter
     let new_value = if original_value < 0.5 { 0.75 } else { 0.25 };
     instance
-        .control_mut()
+        .writes_mut()
         .expect("a live plugin")
         .set_parameter(main_thread(), param_id, Normalized::clamped(new_value))
         .expect("a declared, writable parameter");
 
     // Restore state
     instance
+        .writes_mut()
+        .expect("not lost")
         .load_state(main_thread(), &saved, StateUse::Project)
         .expect("restore should succeed");
 
@@ -2019,7 +2053,10 @@ fn test_clap_process_with_param_automation() {
     )
     .expect("Failed to load");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty());
 
     let mut changes = ParameterChanges::new();
@@ -2158,11 +2195,16 @@ fn test_reference_state_save_load() {
     )
     .expect("Failed to load the reference plugin");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty());
     let param_id = params[0].id();
 
     let saved = instance
+        .control_mut()
+        .expect("not lost")
         .save_state(main_thread(), StateUse::Project)
         .expect("save should succeed");
     assert!(
@@ -2173,12 +2215,14 @@ fn test_reference_state_save_load() {
     let original_value = instance.normalized(main_thread(), param_id);
     let new_value = if original_value < 0.5 { 0.75 } else { 0.25 };
     instance
-        .control_mut()
+        .writes_mut()
         .expect("a live plugin")
         .set_parameter(main_thread(), param_id, Normalized::clamped(new_value))
         .expect("a declared, writable parameter");
 
     instance
+        .writes_mut()
+        .expect("not lost")
         .load_state(main_thread(), &saved, StateUse::Project)
         .expect("restore should succeed");
 
@@ -2297,11 +2341,11 @@ fn a_plugin_with_the_render_extension_takes_the_mode_live() {
     );
     assert_eq!(
         loaded.set_render_mode(main_thread(), RenderMode::Offline),
-        tutti_plugin_types::ModeTold::Took
+        tutti_plugin_types::ModeTold::Answered(tutti_plugin_types::ModeAnswer::Took)
     );
     assert_eq!(
         loaded.set_render_mode(main_thread(), RenderMode::Realtime),
-        tutti_plugin_types::ModeTold::Took
+        tutti_plugin_types::ModeTold::Answered(tutti_plugin_types::ModeAnswer::Took)
     );
 }
 
@@ -2647,12 +2691,16 @@ fn a_clap_tail_change_reaches_the_event_list() {
 /// one, in the order made.** The lifecycle passes it on as a notice and the
 /// server sends it; a latency would be merged, a request to start and then
 /// stop must not be.
-/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop
+/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature
 #[test]
 fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
-    use tutti_clap_test_plugin::{HOSTEXT_CMD_JUMP, HOSTEXT_CMD_START, HOSTEXT_CMD_STOP};
+    use tutti_clap_test_plugin::{
+        HOSTEXT_CMD_JUMP, HOSTEXT_CMD_START, HOSTEXT_CMD_STOP, HOSTEXT_CMD_TEMPO,
+        HOSTEXT_CMD_TIME_SIGNATURE,
+    };
+    use tutti_music::TimeSignature;
     use tutti_plugin_types::TransportRequest;
-    use tutti_units::Beat;
+    use tutti_units::{Beat, Bpm};
 
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(clap_plugin());
@@ -2666,8 +2714,18 @@ fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
         (HOSTEXT_CMD_START, 0),
         (HOSTEXT_CMD_JUMP, 1 << 32),
         (HOSTEXT_CMD_STOP, 0),
+        (HOSTEXT_CMD_TEMPO, 140.0_f64.to_bits() as i64),
+        (HOSTEXT_CMD_TIME_SIGNATURE, 7),
     ] {
-        probe.hostext_command(cmd, a, 0);
+        probe.hostext_command(
+            cmd,
+            a,
+            if cmd == HOSTEXT_CMD_TIME_SIGNATURE {
+                8
+            } else {
+                0
+            },
+        );
         instance
             .loaded_mut_unwrapped()
             .on_main_thread(main_thread());
@@ -2688,6 +2746,8 @@ fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
             TransportRequest::Start,
             TransportRequest::Jump(Beat::new(2.0)),
             TransportRequest::Stop,
+            TransportRequest::Tempo(Bpm::of(140.0)),
+            TransportRequest::TimeSignature(TimeSignature::of(7, 8)),
         ]
     );
 }
@@ -2706,15 +2766,18 @@ fn the_track_the_host_sends_reaches_the_served_plugin() {
     let probe = crate::test_utils::clap();
     probe.hostext_reset();
 
-    ServerPlugin::set_track_info(
-        &mut instance,
-        main_thread(),
-        &TrackInfo {
-            name: Some("Drums".to_owned()),
-            kind: TrackKind::Bus,
-            ..TrackInfo::default()
-        },
-    );
+    instance
+        .control_mut()
+        .expect("not lost")
+        .set_track_info(
+            main_thread(),
+            &TrackInfo {
+                name: Some("Drums".to_owned()),
+                kind: TrackKind::Bus,
+                ..TrackInfo::default()
+            },
+        )
+        .expect("the plugin takes the track");
 
     let cap = probe.hostext_capture();
     assert_eq!(cap.track_changed_calls, 1);
@@ -2754,5 +2817,44 @@ fn the_refused_off_thread_calls_are_told_to_the_host_when_they_change() {
         told(&instance.poll(main_thread())),
         [tutti_units::Calls::new(3)]
     );
+    assert!(told(&instance.poll(main_thread())).is_empty(), "told once");
+}
+
+/// **The tasks the session left running, the render lanes it lost, the blocks
+/// the plugin wrote a non-finite sample in and the parameter flushes it failed
+/// are told to the host with their cumulative totals**, once per change,
+/// beside the other loss counts.
+#[test]
+fn the_detached_tasks_lost_lanes_nonfinite_blocks_and_failed_flushes_are_told_to_the_host_when_they_change()
+ {
+    let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+    let path = Path::new(clap_plugin());
+    let mut instance =
+        ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32).expect("load");
+    let told = |news: &[News]| {
+        news.iter()
+            .filter_map(|news| match news {
+                News::ServerLosses {
+                    detached_tasks,
+                    lanes_lost,
+                    nonfinite_blocks,
+                    flushes_failed,
+                    ..
+                } => Some((
+                    *detached_tasks,
+                    *lanes_lost,
+                    nonfinite_blocks.get(),
+                    flushes_failed.get(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(told(&instance.poll(main_thread())).is_empty(), "none yet");
+    instance.ties.detached.writer().add(2);
+    instance.ties.lanes_lost.writer().add(1);
+    instance.ties.nonfinite_blocks.writer().add(4);
+    instance.ties.flushes_failed.writer().add(5);
+    assert_eq!(told(&instance.poll(main_thread())), [(2, 1, 4, 5)]);
     assert!(told(&instance.poll(main_thread())).is_empty(), "told once");
 }

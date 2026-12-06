@@ -24,7 +24,7 @@ use tutti_au_host::component::{AuComponentRef, ComponentKey, find_component};
 use tutti_buffers::InputOutput;
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::fake::{at_frame, unit_value};
-use tutti_plugin_types::{MainWork, MaxBlock, PluginRef, Prepare, SampleRate};
+use tutti_plugin_types::{Activation, MainWork, MaxBlock, PluginRef, Prepare, SampleRate};
 use tutti_units::Samples;
 
 fn find_apple_delay() -> Result<AuComponentRef, tutti_au_host::AuError> {
@@ -396,8 +396,8 @@ mod halves {
     use super::*;
     use tutti_au_host::{AuController, AuLoaded, AuProcessor};
     use tutti_plugin_types::{
-        Control, Controller, Loaded, MaxBlock, ParamFlags, ParameterChanges, ParameterQueue,
-        PluginIo, ProcessContext, ProcessOutput, Processor, Request, taken,
+        Control, Driven, Loaded, MaxBlock, ParamFlags, ParameterChanges, ParameterQueue, PluginIo,
+        ProcessContext, ProcessOutput, Processor, Request, Writes, taken,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -413,6 +413,7 @@ mod halves {
             AuLoaded::new(comp, rate, block as u32, &tutti_fixtures::detached_work()).unwrap();
         loaded
             .activate(main_thread(), prepare(rate, block))
+            .map(|activation| (activation.processor, activation.controller))
             .unwrap_or_else(|e| panic!("AUDelay activates: {}", e.reason))
     }
 
@@ -429,7 +430,11 @@ mod halves {
             loaded.unit().same_unit(&unit),
             "the rejoined unit is the one split"
         );
-        let (p, c) = loaded
+        let Activation {
+            processor: p,
+            controller: c,
+            ..
+        } = loaded
             .activate(main_thread(), prepare(tutti_units::SampleRate::SR_48K, 256))
             .unwrap_or_else(|e| panic!("reactivates at another rate: {}", e.reason));
         assert_eq!(c.sample_rate(), tutti_units::SampleRate::SR_48K);
@@ -465,7 +470,7 @@ mod halves {
     fn automation_through_plugin_io_is_denormalized_and_reads_back_normalized() {
         let (mut processor, controller) = active(tutti_units::SampleRate::SR_44K1, 64);
         let main = main_thread();
-        let target = Control::parameters(&controller, main)
+        let target = Control::parameters(&*controller, main)
             .into_iter()
             .find(|p| {
                 p.bounds().is_some_and(|(_, max)| max > 2.0)
@@ -505,7 +510,7 @@ mod halves {
                 (f64::from(plain) - expected_plain).abs() < 1e-3 * (max - min).abs().max(1.0),
                 "{normalized} must land on {expected_plain}, not stay {plain}"
             );
-            let read = Control::parameter(&controller, main, target.id()).expect("declared");
+            let read = Control::parameter(&*controller, main, target.id()).expect("declared");
             assert!(
                 (read.get() - normalized).abs() < 1e-3,
                 "the read is normalized: {read:?} for {normalized}"
@@ -519,14 +524,14 @@ mod halves {
     fn a_controller_parameter_round_trips_normalized() {
         let (_processor, mut controller) = active(tutti_units::SampleRate::SR_44K1, 512);
         let main = main_thread();
-        let id = Control::parameters(&controller, main)
+        let id = Control::parameters(&*controller, main)
             .into_iter()
             .find(|p| p.bounds().is_some_and(|(_, max)| max > 2.0))
             .expect("a wide-range parameter")
             .id();
-        Control::set_parameter(&mut controller, main, id, Normalized::of(0.25))
+        Writes::set_parameter(&mut controller, main, id, Normalized::of(0.25))
             .expect("a declared, writable parameter");
-        let read = Control::parameter(&controller, main, id).unwrap();
+        let read = Control::parameter(&*controller, main, id).unwrap();
         assert!((read.get() - 0.25).abs() < 1e-3, "{read:?}");
         let _ = ParamId::new(id.get());
     }
@@ -539,10 +544,10 @@ mod halves {
         let main = main_thread();
         Request::LatencyChanged.raise(controller.requests());
         let mut out = Vec::new();
-        Control::take_requests(&mut controller, main, &mut out);
+        Driven::take_requests(&mut *controller, main, &mut out);
         assert_eq!(out, [Request::LatencyChanged]);
         out.clear();
-        Control::take_requests(&mut controller, main, &mut out);
+        Driven::take_requests(&mut *controller, main, &mut out);
         assert!(out.is_empty(), "taken once");
         let _ = taken;
     }
@@ -554,8 +559,8 @@ mod halves {
         let (_processor, controller) = active(tutti_units::SampleRate::SR_44K1, 512);
         let main = main_thread();
         assert_eq!(
-            Controller::latency(&controller, main),
-            Control::wiring(&controller, main).latency_samples
+            Driven::latency(&*controller, main),
+            Driven::wiring(&*controller, main).latency_samples
         );
     }
 
@@ -570,7 +575,11 @@ mod halves {
             .with_mode(tutti_plugin_types::RenderMode::Offline);
 
         let sampler = support::corpus::SAMPLER.require();
-        let (p, c) = AuLoaded::new(
+        let Activation {
+            processor: p,
+            controller: c,
+            ..
+        } = AuLoaded::new(
             sampler.component,
             tutti_units::SampleRate::SR_44K1,
             512,
@@ -587,7 +596,11 @@ mod halves {
         drop((p, c));
 
         let comp = find_apple_delay().expect("AUDelay should be present");
-        let (p, c) = AuLoaded::new(
+        let Activation {
+            processor: p,
+            controller: c,
+            ..
+        } = AuLoaded::new(
             comp,
             tutti_units::SampleRate::SR_44K1,
             512,
@@ -609,16 +622,16 @@ mod halves {
 mod tail {
     use super::*;
     use coreaudio_sys::kAudioUnitType_MusicDevice;
-    use tutti_plugin_types::{Control, PluginTail};
+    use tutti_plugin_types::{Driven, PluginTail};
     use tutti_units::Samples;
 
     fn wiring_tail(au: &Au) -> PluginTail {
-        Control::wiring(&**au, main_thread()).tail
+        Driven::wiring(&**au, main_thread()).tail
     }
 
     /// An AU that declines `kAudioUnitProperty_TailTime` is `Unknown`, never
     /// `None`, which is what a plain sample count would have collapsed it to. The
-    /// classification is the unit's wiring (`Control::wiring`), the figure PDC
+    /// classification is the unit's wiring (`Driven::wiring`), the figure PDC
     /// and a bounce read.
     ///
     /// Every Apple effect answers the property and every Apple instrument,
@@ -669,8 +682,7 @@ mod tail {
 // disposed on the thread it was made on; the render thread holds the unit through the
 // `AuProcessor` and the control side through the controller, and whichever drops last must not
 // dispose it on the render thread: the disposal goes to the owner's main-thread collector. The
-// test reads the process-wide `MainWork::deferred_drops`, so it needs the process of its own
-// that nextest gives each test.
+// test reads the collector's `MainWork::deferred_drops`.
 
 const FRAMES: usize = 64;
 
@@ -696,7 +708,11 @@ fn an_in_process_au_dropped_while_rendered_is_disposed_by_the_control_tick() {
     )
     .expect("the shared AU loads");
     let prepare = Prepare::new(SampleRate::of(48_000.0), MaxBlock::of(Samples::new(FRAMES)));
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .initialize(prepare)
         .unwrap_or_else(|(_, error)| panic!("the shared AU activates: {error}"));
 
@@ -724,10 +740,10 @@ fn an_in_process_au_dropped_while_rendered_is_disposed_by_the_control_tick() {
 
     // The control side lets go first. The render thread still holds the unit, so nothing is
     // disposed and nothing is pending for the tick.
-    let before = MainWork::deferred_drops();
+    let before = work.deferred_drops();
     drop(controller);
     assert_eq!(
-        MainWork::deferred_drops(),
+        work.deferred_drops(),
         before,
         "the control side's drop was not the last reference"
     );
@@ -737,7 +753,7 @@ fn an_in_process_au_dropped_while_rendered_is_disposed_by_the_control_tick() {
     release_tx.send(()).expect("the render thread waits");
     render_thread.join().expect("the render thread drops");
     assert_eq!(
-        MainWork::deferred_drops(),
+        work.deferred_drops(),
         before + 1,
         "the last drop, on the render thread, was deferred to the collector"
     );

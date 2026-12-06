@@ -103,20 +103,13 @@ impl<'a> Diagnostics<'a> {
     /// [`bridge_losses`](Self::bridge_losses), which are the host side's. All
     /// zero for a plugin that runs in this process; its refused off-thread
     /// calls are in [`refused_off_thread_calls`](Self::refused_off_thread_calls),
-    /// which counts them for every hosting.
+    /// which counts them for every hosting. The counts are the current
+    /// server's: a recovery starts a new server, whose counts start at zero.
     pub fn server_losses(&self) -> ServerLosses {
         self.hosted
             .controls
             .as_ref()
             .map_or_else(ServerLosses::default, PluginControls::server_losses)
-    }
-
-    /// Round trips of the session's tasks for this plugin (a parameter read, a
-    /// periodic state snapshot) that panicked, over the life of the node. A
-    /// panicked read is asked again; a panicked snapshot leaves the last good
-    /// one as the recovery point.
-    pub fn panicked_round_trips(&self) -> tutti_units::Calls {
-        self.hosted.panicked_round_trips.get()
     }
 
     /// Periodic state snapshots the plugin failed (it refused or did not
@@ -126,6 +119,14 @@ impl<'a> Diagnostics<'a> {
         self.hosted.failed_snapshots.get()
     }
 
+    /// Parameters a [`PluginDecl`](crate::PluginDecl) declared an initial for
+    /// that were not written because the plugin no longer lists them (a rescan
+    /// dropped them), over the life of the node. A later patch that declares one
+    /// is refused ([`PluginPatchError::NoSuchParam`](crate::PluginPatchError::NoSuchParam)).
+    pub fn unlisted_initials(&self) -> tutti_units::Calls {
+        self.hosted.unlisted_initials.get()
+    }
+
     /// The callbacks the plugin made from a thread its format forbids, which the
     /// host refused and answered with the callback's fallback, over the life of
     /// the node: a nonzero count is a plugin that breaks its format's thread
@@ -133,6 +134,14 @@ impl<'a> Diagnostics<'a> {
     /// last told.
     pub fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         self.hosted.refused_off_thread_calls()
+    }
+
+    /// The plugin's calls into a host callback that panicked over the life of
+    /// the node, each contained and answered with the callback's fallback: a
+    /// nonzero count is a bug in the host. A served
+    /// plugin's is the server's, as it last told.
+    pub fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.hosted.panicked_callbacks()
     }
 
     /// The latency the graph compensates for this plugin's node, as of the last
@@ -176,10 +185,7 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// Whether the node follows the project's meter (the time signature and bar
-    /// it tells the plugin). True for every plugin the session added; false for
-    /// one a host inserted itself
-    /// ([`Graph::add_plugin`](crate::Graph::add_plugin)), whose node the
-    /// session did not give a meter.
+    /// it tells the plugin). True for every plugin the session hosts.
     pub fn follows_project_meter(&self) -> bool {
         self.hosted.node.has_meter()
     }
@@ -195,7 +201,7 @@ impl<'a> Diagnostics<'a> {
 
 /// A plugin's buses as the graph's bus handles, lent by
 /// [`Plugin::buses`](crate::Plugin::buses): what to wire with
-/// `Graph::connect` ([`BusOutputPort`] into [`BusInputPort`]).
+/// a bus connection ([`BusOutputPort`] into [`BusInputPort`]).
 ///
 /// `connect(kick.bus_output(0), comp.buses().input(1).unwrap())` feeds a plugin's
 /// second input bus: no loader marks a sidechain (CLAP and AU have no marker and

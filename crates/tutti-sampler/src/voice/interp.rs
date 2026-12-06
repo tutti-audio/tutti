@@ -20,9 +20,8 @@
 //! so it is safe to call from `process`/`tick` hot paths.
 
 use std::ops::Range;
-use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
-use tutti_buffers::{Float, Fold, FoldEnd, FoldError, MonoMut, Planes, Sample, Wave};
+use tutti_buffers::{Float, Fold, FoldEnd, FoldError, MonoMut, Planes, ReadsAs, Sample, Wave};
 use tutti_dsp::cubic_hermite;
 use tutti_music::{TimelineSegment, first_frame_at_or_after, snap_to_whole_frame};
 use tutti_units::{
@@ -356,7 +355,7 @@ pub(crate) fn past_window(clock: &BlockClock<'_>, range: Range<usize>, gate: Gat
 }
 
 /// [`cubic_hermite`] along time: `out[i]` is the cubic through `y[0][i]` ..
-/// `y[3][i]` at `t[i]`, for every `i` of `out`.
+/// `y[3][i]` (each read into `F`) at `t[i]`, for every `i` of `out`.
 ///
 /// The same expression per element as [`cubic_hermite`] (inlined into the
 /// loop, so the compiler vectorises it across frames; Rust never contracts a
@@ -364,11 +363,17 @@ pub(crate) fn past_window(clock: &BlockClock<'_>, range: Range<usize>, gate: Gat
 /// the scalar kernel's. The slices are cut to `out`'s length first, which
 /// keeps the bounds checks out of the loop.
 #[inline]
-pub(crate) fn hermite_lanes<F: Float>(out: &mut [F], y: [&[F]; 4], t: &[F]) {
+pub(crate) fn hermite_lanes<F: Float, S: ReadsAs<F>>(out: &mut [F], y: [&[S]; 4], t: &[F]) {
     let n = out.len();
     let (y0, y1, y2, y3, t) = (&y[0][..n], &y[1][..n], &y[2][..n], &y[3][..n], &t[..n]);
     for i in 0..n {
-        out[i] = cubic_hermite(y0[i], y1[i], y2[i], y3[i], t[i]);
+        out[i] = cubic_hermite(
+            y0[i].read_as(),
+            y1[i].read_as(),
+            y2[i].read_as(),
+            y3[i].read_as(),
+            t[i],
+        );
     }
 }
 
@@ -411,8 +416,8 @@ pub(crate) fn hermite_lanes<F: Float>(out: &mut [F], y: [&[F]; 4], t: &[F]) {
 /// - a wave already in the frame's order and width is read channel for
 ///   channel, with no fold.
 #[inline]
-pub(crate) fn read_frame<F: Float>(
-    wave: &Arc<Wave<F>>,
+pub(crate) fn read_frame<F: Float, S: ReadsAs<F>>(
+    wave: &Wave<S>,
     place: &Place<F>,
     position: SamplePosition,
     out: &mut [F],
@@ -430,7 +435,9 @@ pub(crate) fn read_frame<F: Float>(
     // Every channel index `interpolate_taps` asks for is `< src_ch`, which is
     // what keeps `Wave::at` — an unchecked `self.vec[channel][index]` — from
     // panicking; `tap_indices` keeps the frame index in bounds.
-    interpolate_taps(src_ch, place, frac, out, |c, t| wave.at(c, taps[t]));
+    interpolate_taps(src_ch, place, frac, out, |c, t| {
+        wave.at(c, taps[t]).read_as()
+    });
 }
 
 /// The four frames [`read_frame`] interpolates `position` from, in a source
@@ -506,8 +513,8 @@ pub(crate) fn split_position<F: Float>(position: SamplePosition) -> (usize, F) {
 ///
 /// Silent for an empty wave, as `read_frame` is.
 #[inline]
-pub(crate) fn read_looped_frame<F: Float>(
-    wave: &Arc<Wave<F>>,
+pub(crate) fn read_looped_frame<F: Float, S: ReadsAs<F>>(
+    wave: &Wave<S>,
     place: &Place<F>,
     span: &LoopSpan,
     pos: SamplePosition,
@@ -526,9 +533,9 @@ pub(crate) fn read_looped_frame<F: Float>(
     let (taps, frac) = span.taps(len, pos, looped);
     interpolate_taps(src_ch, place, frac, out, |c, t| {
         let tap = taps[t];
-        let tail = wave.at(c, tap.frame);
+        let tail: F = wave.at(c, tap.frame).read_as();
         match tap.fade {
-            Some((lead, out, inn)) => tail * out + wave.at(c, lead) * inn,
+            Some((lead, out, inn)) => tail * out + wave.at(c, lead).read_as() * inn,
             None => tail,
         }
     });
@@ -852,6 +859,8 @@ pub(crate) fn interpolate_taps<F: Float>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MemorySourceConfig;
+    use std::sync::Arc;
     use tutti_buffers::Interleaved;
     use tutti_buffers::MAX_CHANNELS;
     use tutti_graph::{Env, Offset, TransportChanges, TransportPosition};
@@ -1366,8 +1375,7 @@ mod tests {
         assert!(Place::<f32>::for_wave(&mono, ChannelLayout::STEREO).is_err());
         let wave = Arc::new(wave);
         assert_eq!(
-            super::super::MemorySource::with_channels(Arc::clone(&wave), ChannelLayout::STEREO)
-                .err(),
+            MemorySourceConfig::new(Arc::clone(&wave), ChannelLayout::STEREO).err(),
             Some(PlaceError::Fold(refused))
         );
         let voice = crate::memory_voice(
@@ -1481,8 +1489,7 @@ mod tests {
         ));
         let w = Arc::new(six);
         assert_eq!(
-            super::super::MemorySource::with_channels(Arc::clone(&w), ChannelLayout::from(5u16))
-                .err(),
+            MemorySourceConfig::new(Arc::clone(&w), ChannelLayout::from(5u16)).err(),
             Some(PlaceError::Fold(FoldError::Unplaced {
                 channel: 5,
                 speaker: tutti_buffers::Speaker::Unassigned

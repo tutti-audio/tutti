@@ -22,6 +22,7 @@ const sync::clock::MidiClockDecoder::DROPOUT
 const sync::clock::MidiClockDecoder::GAP_TOLERANCE
 const sync::clock::MidiClockDecoder::LOCK_TICKS
 const sync::clock::MidiClockDecoder::WINDOW_TICKS
+const sync::echo::EchoWatch::WINDOW
 const sync::follow::BeatClockFollower::CATCH_UP
 const sync::follow::BeatClockFollower::SETTLE
 const sync::follow::BeatClockFollower::SLIP
@@ -76,13 +77,12 @@ fn live::input_inlets::InputInlets::set_lead
 fn live::input_inlets::InputWriters::new
 fn live::input_inlets::InputWriters::reopen
 fn live::input_inlets::InputWriters::split
+fn live::input_node::MidiInputConfig::following
+fn live::input_node::MidiInputConfig::hearing
+fn live::input_node::MidiInputConfig::new
 fn live::input_node::MidiInputControls::clear_mpe_profiles
 fn live::input_node::MidiInputControls::losses
 fn live::input_node::MidiInputControls::set_mpe_profile
-fn live::input_node::MidiInputNode::following
-fn live::input_node::MidiInputNode::hearing
-fn live::input_node::MidiInputNode::mpe
-fn live::input_node::MidiInputNode::new
 fn live::input_node::MidiInputPorts::channel
 fn live::input_node::MidiInputPorts::channelless
 fn live::input_node::MidiInputPorts::count
@@ -105,8 +105,8 @@ fn live::mpe_translator::MpeTranslator::set_mode
 fn live::mpe_translator::MpeTranslator::set_profile
 fn live::mpe_translator::MpeTranslator::translate
 fn live::route::compile_routes
+fn live::transform_node::MpeTransformConfig::new
 fn live::transform_node::MpeTransformControls::losses
-fn live::transform_node::MpeTransformNode::new
 fn mpe_features::ask_mpe_features
 fn mpe_features::mpe_features
 fn outbound::active_sensing::ActiveSensingSender::deadline
@@ -120,6 +120,7 @@ fn outbound::jr_timestamp::JrStream::at_rate
 fn outbound::jr_timestamp::JrStream::clock
 fn outbound::jr_timestamp::JrStream::new
 fn outbound::jr_timestamp::JrStream::origin
+fn outbound::jr_timestamp::JrStream::rate
 fn outbound::jr_timestamp::JrStream::stamp
 fn outbound::jr_timestamp::JrStream::stamp_span
 fn outbound::machine_control_out::MachineControlSender::new
@@ -143,6 +144,7 @@ fn output_plan::OutputPlan::new
 fn output_plan::OutputPlan::place
 fn output_plan::OutputPlan::terms
 fn output_plan::OutputTerms::is_complete
+fn output_plan::OutputTerms::net_delay
 fn schedule::clip_node::ClipEvents::header
 fn schedule::clip_node::ClipEvents::is_empty
 fn schedule::clip_node::ClipEvents::len
@@ -181,6 +183,9 @@ fn sync::clock::MidiClockDecoder::stop_msg
 fn sync::clock::MidiClockDecoder::tempo_bpm
 fn sync::clock::MidiClockDecoder::tick
 fn sync::clock::MidiClockDecoder::transport_state
+fn sync::echo::EchoWatch::heard
+fn sync::echo::EchoWatch::new
+fn sync::echo::EchoWatch::sent
 fn sync::follow::BeatClockFollower::error
 fn sync::follow::BeatClockFollower::locked
 fn sync::follow::BeatClockFollower::new
@@ -226,12 +231,15 @@ struct live::input_inlets::InputId
 struct live::input_inlets::InputInlets
 struct live::input_inlets::InputReaders
 struct live::input_inlets::InputWriters
+struct live::input_node::MidiInputConfig
 struct live::input_node::MidiInputControls
 struct live::input_node::MidiInputNode
 struct live::input_node::MidiInputPorts
 struct live::keys::MidiKeys
 struct live::mpe_translator::MpeTranslator
 struct live::route::RouteRule
+struct live::transform_node::HostedMpeTransform
+struct live::transform_node::MpeTransformConfig
 struct live::transform_node::MpeTransformControls
 struct live::transform_node::MpeTransformNode
 struct outbound::active_sensing::ActiveSensingSender
@@ -260,6 +268,7 @@ struct schedule::harmony_node::HarmonyNode
 struct schedule::harmony_node::TimedHarmony
 struct schedule::timed::TimedMidiEvent
 struct sync::clock::MidiClockDecoder
+struct sync::echo::EchoWatch
 struct sync::follow::BeatClockFollower
 struct sync::follow::MtcFollower
 struct sync::machine_control::MachineControlFollower

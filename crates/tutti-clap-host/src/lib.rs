@@ -59,7 +59,7 @@
 //! use tutti_ump::{MidiChannel, NoteVelocity};
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};
 //! use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, TransportInfo};
-//! use tutti_plugin_types::{Loaded, MaxBlock, Prepare, SampleRate, Samples};
+//! use tutti_plugin_types::{Activation, Loaded, MaxBlock, Prepare, SampleRate, Samples};
 //!
 //! // `ClapLoaded` is the GUI / parameter / state stage. The rate and the block
 //! // length are not load parameters: they are the activation's.
@@ -69,7 +69,7 @@
 //! // A refusal hands the plugin back in the error, so a plugin that declines f64
 //! // can be retried at f32 without reloading.
 //! let prepare = Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512)));
-//! let (mut processor, controller) = loaded
+//! let Activation { mut processor, controller, .. } = loaded
 //!     .activate(main, prepare)
 //!     .map_err(|refused| tutti_clap_host::ClapError::ProcessError(refused.reason.to_string()))?;
 //!
@@ -107,7 +107,7 @@
 //!
 //! ```rust,no_run
 //! # use tutti_clap_host::{ClapLoaded, LoadOptions, StateContext};
-//! use tutti_plugin_types::{Control, StateUse};
+//! use tutti_plugin_types::{Control, StateUse, Writes};
 //! use tutti_units::Normalized;
 //! use tutti_units::ParamId;
 //! # fn ex() -> Result<(), Box<dyn std::error::Error>> {

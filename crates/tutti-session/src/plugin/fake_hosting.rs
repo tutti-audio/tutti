@@ -1,14 +1,13 @@
-//! A hosted plugin's record over a fake backend (no `plugin-server`): the
-//! plugin is a `PluginHandle::from_backend`, put in the record of a node the
-//! test added, as the session's own load does with a loaded plugin.
+//! A hosted plugin's record over a fake plugin (no `plugin-server`): the plugin
+//! is a [`FakePlugin`](tutti_plugin_types::fake::FakePlugin) loaded in process
+//! through `load_client`, its handle put in the record of a node the test
+//! added, as the session's own load does with a loaded plugin.
 
-use std::sync::Arc;
-
-use tutti_graph::NodeKey;
+use tutti_graph::contract::Direct;
+use tutti_graph::{Node, NodeKey};
 use tutti_plugin_host::{PluginControls, PluginHandle};
-use tutti_plugin_types::{ParameterInfo, PluginFailure, PluginTail};
-use tutti_units::Normalized;
-use tutti_units::ParamId;
+use tutti_plugin_types::PluginTail;
+use tutti_plugin_types::fake::FakeLoaded;
 use tutti_units::{SampleRate, Samples};
 
 use crate::plugin::HostedPlugin;
@@ -23,6 +22,32 @@ mod plugin_params;
 mod plugin_state;
 mod plugin_track_info;
 
+/// The record of `plugin`, loaded as `handle`, as a hosted node holds it, and the
+/// controls the node counts through. The plugin was told the render mode when it
+/// was loaded: the phase that tells it asks its main thread, which is not the
+/// test's thread.
+fn record_of(handle: PluginHandle, plugin: PluginRef) -> (HostedPlugin, PluginControls) {
+    let (controls, _) =
+        PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
+    let mut record = HostedPlugin::new(handle, plugin, (*controls).clone());
+    record.told = true;
+    (record, controls)
+}
+
+/// `record` hosted at `node`, which a test added to the graph and which hosts
+/// nothing yet.
+fn insert<K: crate::AppKey, C: Clock<Float = f32>>(
+    session: &mut Session<K, C>,
+    node: NodeKey,
+    record: HostedPlugin,
+) -> Key<AnyPlugin> {
+    let previous = session.graph.plugins.insert(node, record);
+    assert!(previous.is_none(), "{node:?} hosts one plugin");
+    session.graph.provide_plugin(node);
+    session.graph.write_own_bypass(node);
+    Key::new(node)
+}
+
 /// `handle` (the plugin `plugin`) hosted at `node`, which a test added to the
 /// graph and which hosts nothing yet.
 pub(super) fn host<K: crate::AppKey, C: Clock<Float = f32>>(
@@ -31,17 +56,7 @@ pub(super) fn host<K: crate::AppKey, C: Clock<Float = f32>>(
     handle: PluginHandle,
     plugin: PluginRef,
 ) -> Key<AnyPlugin> {
-    let node = node.into();
-    let (controls, _) =
-        PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
-    let previous = session
-        .graph
-        .plugins
-        .insert(node, HostedPlugin::new(handle, plugin, (*controls).clone()));
-    assert!(previous.is_none(), "{node:?} hosts one plugin");
-    session.graph.provide_plugin(node);
-    session.graph.write_own_bypass(node);
-    Key::new(node)
+    insert(session, node.into(), record_of(handle, plugin).0)
 }
 
 /// [`host`] for a plugin served from a plugin server: its record drops where it
@@ -52,181 +67,182 @@ pub(super) fn host_served<K: crate::AppKey, C: Clock<Float = f32>>(
     handle: PluginHandle,
     plugin: PluginRef,
 ) -> Key<AnyPlugin> {
-    let node = node.into();
-    let (controls, _) =
-        PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
-    let mut record = HostedPlugin::new(handle, plugin, (*controls).clone());
+    let (mut record, controls) = record_of(handle, plugin);
     record.placement = crate::plugin::Placement::Served;
     record.controls = Some(controls);
-    let previous = session.graph.plugins.insert(node, record);
-    assert!(previous.is_none(), "{node:?} hosts one plugin");
-    session.graph.provide_plugin(node);
-    session.graph.write_own_bypass(node);
-    Key::new(node)
+    insert(session, node.into(), record)
 }
 
-/// Waits until the session has no plugin task in flight ([`Session::plugin_tasks`]): the
-/// ends the tasks sent are in the inbox for the next update. The guard only bounds a hang.
+/// One update's events, still subject to graph keys: a fake plugin is hosted at
+/// a node no key names, and `Session::update` leaves such a node's events out.
+/// The main thread's work runs after the phases, as the tick that follows an
+/// update does.
+pub(super) fn update_raw<K: crate::AppKey, C: Clock<Float = f32>>(
+    session: &mut Session<K, C>,
+    main: Option<tutti_platform::MainThreadMarker>,
+) -> Vec<crate::SessionEvent<tutti_graph::NodeKey>> {
+    let mut cx = crate::PhaseCx::at(tutti_platform::Instant::now());
+    cx.main = main;
+    let mut out = Vec::new();
+    for &phase in crate::PHASES {
+        session.run_phase_raw(phase, cx, &mut out);
+    }
+    session
+        .plugins
+        .run_main_work(Some(tutti_fixtures::main_thread()));
+    out
+}
+
+/// Waits until the session has no plugin task in flight ([`Session::plugin_tasks`]),
+/// running the session's main-thread work meanwhile: the ends the tasks sent are
+/// in the inbox for the next update. The guard only bounds a hang.
 pub(super) fn await_tasks<K: crate::AppKey, C: Clock<Float = f32>>(session: &Session<K, C>) {
-    let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-    while session.plugin_tasks() > 0 {
-        assert!(
-            tutti_platform::Instant::now() < guard,
-            "{} plugin task(s) never ended",
-            session.plugin_tasks()
+    tutti_fixtures::wait_until(
+        "the plugin tasks to end",
+        tutti_fixtures::HANG_GUARD,
+        || {
+            session
+                .plugins
+                .run_main_work(Some(tutti_fixtures::main_thread()));
+            session.plugin_tasks() == 0
+        },
+    );
+}
+
+/// The handle over `loaded`, a fake plugin loaded in process through
+/// `load_client` at the session's rate, and the node over it, which renders
+/// the blocks that apply the host's writes: a call off the main thread is
+/// answered when the session's main-thread work runs (`update_raw` with a main
+/// thread), and a write reaches the plugin in a block of the node.
+pub(super) fn load_fake_node<K: crate::AppKey, C: Clock<Float = f32>>(
+    s: &Session<K, C>,
+    loaded: &FakeLoaded,
+) -> (PluginHandle, Direct<dyn Node>) {
+    let (client, handle) = tutti_plugin_host::load_client::<FakeLoaded, f32>(
+        tutti_fixtures::main_thread(),
+        &s.plugins.work,
+        tutti_plugin_types::InProcess::origin(loaded),
+        SampleRate::SR_48K,
+    )
+    .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
+    let node: Box<dyn Node> = Box::new(client.bind(tutti_fixtures::tempo()));
+    (handle, Direct::boxed(node, SampleRate::SR_48K, 64))
+}
+
+/// [`load_fake_node`] without the node: no test with this handle renders.
+pub(super) fn load_fake<K: crate::AppKey, C: Clock<Float = f32>>(
+    s: &Session<K, C>,
+    loaded: &FakeLoaded,
+) -> PluginHandle {
+    load_fake_node(s, loaded).0
+}
+
+/// Loses the plugin: a latency query that panics, which the plugin's restart
+/// reaches over blocks of its node and ticks of the main thread.
+pub(super) fn lose(
+    handle: &PluginHandle,
+    plugin: &tutti_plugin_types::fake::FakePlugin,
+    unit: &mut Direct<dyn Node>,
+) {
+    plugin.panic_in_latency(true);
+    assert!(tutti_plugin_types::Request::LatencyChanged.raise(plugin.request_flags()));
+    for _ in 0..8 {
+        unit.block();
+        handle.editor_idle(tutti_fixtures::main_thread());
+        if handle.is_crashed() {
+            return;
+        }
+    }
+    panic!("the plugin was not lost: {:?}", handle.status());
+}
+
+/// A served plugin over the mock `plugin-server` of `tutti_plugin::testing`
+/// (no subprocess): the handle a hosted record holds, and what the server was
+/// sent. The server's threads live as long as this does.
+pub(super) struct Served {
+    pub(super) handle: PluginHandle,
+    knobs: tutti_plugin::testing::Knobs,
+    _ipc: tutti_plugin_ipc::Ipc,
+    _threads: tutti_plugin::testing::Threads,
+}
+
+impl Served {
+    /// A served plugin that answers like the mock's default rig.
+    pub(super) fn new() -> Self {
+        Self::over(tutti_plugin::testing::rig())
+    }
+
+    /// The served plugin of `rig`, not activated.
+    pub(super) fn over(rig: tutti_plugin::testing::Rig) -> Self {
+        let knobs = rig.knobs.clone();
+        let (ipc, _record, threads) = tutti_plugin::testing::served(rig);
+        Self {
+            handle: tutti_plugin::testing::served_handle(&ipc),
+            knobs,
+            _ipc: ipc,
+            _threads: threads,
+        }
+    }
+
+    /// The parameter the link's state is probed with: a write of it is
+    /// unanswered while the host's table of the plugin's parameters is read again.
+    fn probe() -> tutti_units::ParamId {
+        tutti_units::ParamId::new(tutti_plugin::testing::PARAMS[1])
+    }
+
+    /// The link stops delivering: the server says its parameters changed and does
+    /// not answer for the list, so a write of the plugin's parameters is
+    /// unanswered until it does.
+    pub(super) fn drop_link(&self) {
+        self.knobs
+            .answering_list
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.knobs.announce_titles();
+        tutti_fixtures::wait_until(
+            "the host's table of the parameters is read again",
+            tutti_fixtures::HANG_GUARD,
+            || {
+                matches!(
+                    self.handle
+                        .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5)),
+                    Err(tutti_plugin_types::ParamWriteError::Unanswered(_))
+                )
+            },
         );
-        std::thread::yield_now();
-    }
-}
-
-/// A backend that answers nothing: the editor route is the fake control's.
-#[derive(Default)]
-pub(super) struct Inert {
-    /// The thread the backend dropped on: the last owner of the handle lets go there.
-    pub(super) dropped_on: Arc<tutti_rt::Mutex<Option<std::thread::ThreadId>>>,
-    /// How a parameter write is answered: [`Inert::TAKES`] takes it (and
-    /// records it in `sent`).
-    pub(super) refuse: Arc<std::sync::atomic::AtomicU8>,
-    /// The writes the backend took, in order.
-    pub(super) sent: Arc<tutti_rt::Mutex<Vec<(ParamId, Normalized)>>>,
-}
-
-impl Inert {
-    pub(super) const TAKES: u8 = 0;
-    pub(super) const UNDECLARED: u8 = 1;
-    pub(super) const UNANSWERED: u8 = 2;
-}
-
-impl Drop for Inert {
-    fn drop(&mut self) {
-        *self.dropped_on.lock() = Some(std::thread::current().id());
-    }
-}
-
-impl tutti_plugin_types::AnyThread for Inert {
-    fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_value(
-        &self,
-        _id: ParamId,
-    ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-        tutti_plugin_types::Answer::ready(None)
     }
 
-    fn set_parameter_value(
-        &self,
-        id: ParamId,
-        value: Normalized,
-    ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-        match self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
-            Self::UNDECLARED => Err(tutti_plugin_types::ParamWriteError::Undeclared(id)),
-            Self::UNANSWERED => Err(tutti_plugin_types::ParamWriteError::Unanswered(id)),
-            _ => {
-                self.sent.lock().push((id, value));
-                Ok(())
-            }
-        }
-    }
-    fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-        None
-    }
-    fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-        None
-    }
-    fn parameter_normalized(
-        &self,
-        _id: ParamId,
-        _plain: f64,
-    ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-        None
-    }
-    fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-        None
-    }
-    fn save_state(
-        &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
-    }
-    fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-        false
-    }
-    fn set_automation_mode(
-        &self,
-        _mode: tutti_plugin_types::AutomationMode,
-    ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-        Err(tutti_plugin_types::AutomationModeError::PluginDead)
-    }
-}
-
-impl tutti_plugin_types::Health for Inert {
-    fn is_crashed(&self) -> bool {
-        false
-    }
-    fn crash_cause(&self) -> Option<PluginFailure> {
-        None
-    }
-    fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-        None
-    }
-    fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-        tutti_plugin_types::PipelineCounts::default()
-    }
-    fn refused_edits(&self) -> u64 {
-        0
+    /// The plugin drops parameter `id` in a rescan: the server lists the rest and
+    /// announces the change, and a write of `id` is refused by name once the
+    /// host's table of the plugin's parameters is read again.
+    pub(super) fn drop_parameter(&self, id: tutti_units::ParamId) {
+        self.knobs.listed.lock().retain(|info| info.id() != id);
+        self.knobs.announce_titles();
+        tutti_fixtures::wait_until(
+            "the host's table no longer holds the parameter",
+            tutti_fixtures::HANG_GUARD,
+            || {
+                matches!(
+                    self.handle
+                        .send_parameter(id, tutti_units::Normalized::of(0.5)),
+                    Err(tutti_plugin_types::ParamWriteError::Undeclared(_))
+                )
+            },
+        );
     }
 
-    fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
-}
-
-/// The in-process work `op`, polled once: no node drains the host's writes in a
-/// test that renders no block, so it is never `Pending`.
-fn ready<O: crate::PluginOp>(
-    mut op: crate::InProcessOp<O>,
-    main: tutti_plugin_types::MainThreadMarker,
-) -> Result<O::Output, O::Error> {
-    match op.poll(main, tutti_platform::Instant::now()) {
-        std::task::Poll::Ready(result) => result,
-        std::task::Poll::Pending => panic!("no node drains the host's writes in this test"),
-    }
-}
-
-/// The work values of a plugin hosted in process, run on the main thread: the
-/// fakes are in-process plugins, so the other arm is a test's mistake.
-pub(super) trait Run {
-    type Output;
-
-    /// Runs the in-process work.
-    ///
-    /// # Panics
-    ///
-    /// When the work is for a plugin in a plugin server.
-    fn run(self, main: tutti_plugin_types::MainThreadMarker) -> Self::Output;
-}
-
-impl Run for crate::SaveState {
-    type Output = Result<crate::PeerState, tutti_plugin_types::StateError>;
-
-    fn run(self, main: tutti_plugin_types::MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(save) => ready(save, main).map(crate::Saved::into_state),
-            Self::OutOfProcess(_) => panic!("a fake plugin runs in process"),
-        }
-    }
-}
-
-impl Run for crate::RestoreState {
-    type Output = Result<crate::RestoredState, tutti_plugin_types::StateError>;
-
-    fn run(self, main: tutti_plugin_types::MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(restore) => ready(restore, main),
-            Self::OutOfProcess(_) => panic!("a fake plugin runs in process"),
-        }
+    /// The link delivers again: the server answers for the list.
+    pub(super) fn restore_link(&self) {
+        self.knobs
+            .answering_list
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        tutti_fixtures::wait_until(
+            "the host has its table of the parameters again",
+            tutti_fixtures::HANG_GUARD,
+            || {
+                self.handle
+                    .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5))
+                    .is_ok()
+            },
+        );
     }
 }

@@ -1,4 +1,4 @@
-//! Timestamped control commands: an event, or a param ramp or segment,
+//! Timestamped control commands: an event, or a param event (ramp, segment, offset or release),
 //! delivered into a node's event input **on an exact frame**.
 //!
 //! # The path
@@ -158,7 +158,7 @@ pub enum ScheduleError {
     #[error("{} commands outstanding", COMMAND_CAPACITY)]
     Backpressure,
     /// The editor is poisoned (see
-    /// [`CommitError::Poisoned`](crate::CommitError::Poisoned)).
+    /// [`NotEditable::Poisoned`](crate::NotEditable::Poisoned)).
     #[error("the editor is poisoned; build a new pair")]
     Poisoned,
     /// A cancel named a command this editor never issued: one from another
@@ -185,7 +185,7 @@ impl ScheduleError {
     }
 }
 
-/// What a command delivers: an event, or a param ramp or segment. `Copy`,
+/// What a command delivers: an event, or a param event (ramp, segment, offset or release). `Copy`,
 /// so the command ring moves it without a box.
 ///
 /// [`Editor::schedule`](crate::Editor::schedule) takes either kind through
@@ -194,7 +194,7 @@ impl ScheduleError {
 pub enum Scheduled {
     /// An event, delivered into the port's events.
     Event(EventKind),
-    /// A param ramp or segment, delivered into the port's param events. Only
+    /// A param event, delivered into the port's param events. Only
     /// a node that declares [`Shape::param_events`](crate::Shape::param_events)
     /// takes one.
     Param(ParamKind),

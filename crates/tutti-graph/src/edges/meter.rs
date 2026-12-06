@@ -4,7 +4,7 @@
 //! these sources" ([`MeterSpec`](crate::MeterSpec)): the main outputs
 //! for a main output meter (`Outputs`, aligned: each lane is what its output
 //! channel carries, at the output's time), any node's output ports for a track
-//! (`Ports { sources, align }`, as they leave their nodes or aligned to the
+//! (`Ports(LaneSources)`, as they leave their nodes or aligned to the
 //! output time). The compiler emits one [`Op::Meter`](crate::Op::Meter) per
 //! meter, which reads every lane's source once per block and folds it into
 //! that lane's cell. A lane whose port does not exist reads silence. A meter

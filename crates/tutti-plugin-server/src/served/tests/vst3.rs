@@ -1,7 +1,9 @@
 use super::*;
 use tutti_fixtures::main_thread;
 use tutti_plugin_ipc::News;
-use tutti_plugin_types::{Control, Notice, PluginError, ProcessOutput, Request};
+use tutti_plugin_types::{
+    Control, Driven, Notice, PluginError, PluginPreset, ProcessOutput, Request,
+};
 use tutti_vst3_host::Vst3Loaded;
 
 type Vst3Instance = Server<Vst3Loaded>;
@@ -83,7 +85,7 @@ const ACTIVATION_COUNT_BASE: f32 = 9000.0;
 /// believes.
 fn activations_seen_by_the_plugin(instance: &mut Vst3Instance) -> u32 {
     instance
-        .control_mut()
+        .writes_mut()
         .expect("a live plugin")
         .set_parameter(
             main_thread(),
@@ -150,7 +152,7 @@ fn the_request_reads_do_not_allocate_with_edits_pending() {
     assert_no_alloc::assert_no_alloc(|| {
         let loaded = instance.vst3_loaded_mut();
         loaded.discard_notifications();
-        Control::take_requests(loaded, main_thread(), &mut requests);
+        Driven::take_requests(loaded, main_thread(), &mut requests);
     });
     assert!(requests.is_empty());
 
@@ -166,7 +168,7 @@ fn the_request_reads_do_not_allocate_with_edits_pending() {
 
     assert_no_alloc::assert_no_alloc(|| {
         loaded.discard_notifications();
-        Control::take_requests(loaded, main_thread(), &mut requests);
+        Driven::take_requests(loaded, main_thread(), &mut requests);
     });
     assert_eq!(
         loaded.pending_notifications(),
@@ -181,7 +183,7 @@ fn the_request_reads_do_not_allocate_with_edits_pending() {
         "two flags are one request"
     );
     requests.clear();
-    Control::take_requests(loaded, main_thread(), &mut requests);
+    Driven::take_requests(loaded, main_thread(), &mut requests);
     assert!(requests.is_empty(), "a take consumes the requests");
 
     // And the bridge turns one into the host's event, once.
@@ -470,7 +472,10 @@ fn a_vst3_program_keeps_its_list_id_and_bank() {
     )
     .expect("the multiple-program-changes sample loads");
 
-    let presets = instance.presets(main_thread());
+    let presets = instance
+        .control_mut()
+        .expect("not lost")
+        .presets(main_thread());
     assert!(
         presets.len() > 128,
         "16 lists of 128 programs must not collapse onto one another; got {}",
@@ -530,7 +535,7 @@ fn a_vst3_program_keeps_its_list_id_and_bank() {
 /// have to find and drive that parameter itself.
 ///
 /// Round-tripped rather than merely accepted: `load_preset` returning
-/// `true` says the parameter was written, and only reading it back through
+/// `Ok` says the parameter was written, and only reading it back through
 /// `get_current_preset` shows the write landed on the program asked for.
 /// That is what catches the normalization off-by-one — `i / (N - 1)`, not
 /// `i / N` — which lands on a neighbour rather than failing.
@@ -546,17 +551,27 @@ fn a_vst3_program_loads_and_reads_back() {
     )
     .expect("the multiple-program-changes sample loads");
 
-    let presets = instance.presets(main_thread());
+    let presets = instance
+        .control_mut()
+        .expect("not lost")
+        .presets(main_thread());
     assert!(presets.len() > 2, "the sample publishes many programs");
 
     // Taken from the listing, never constructed.
     let wanted = presets[2].id.clone();
-    assert!(
-        instance.load_preset(main_thread(), &wanted),
+    assert_eq!(
+        instance
+            .writes_mut()
+            .expect("not lost")
+            .load_preset(main_thread(), &wanted),
+        Ok(()),
         "a program the plugin listed must load"
     );
     assert_eq!(
-        instance.current_preset(main_thread()),
+        instance
+            .control_mut()
+            .expect("not lost")
+            .current_preset(main_thread()),
         Some(wanted.clone()),
         "the plugin must report the program just written"
     );
@@ -586,6 +601,54 @@ fn a_vst3_program_loads_and_reads_back() {
     );
 }
 
+/// **A save after a program load states the program's write pending and applies
+/// nothing.** The load writes the program-change parameter; no block has applied
+/// it, so the save states it beside the bytes and waits for no block.
+#[test]
+fn a_save_after_a_vst3_program_load_states_the_program_write_pending() {
+    let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+    let mut instance = Vst3Instance::load_first(
+        main_thread(),
+        Path::new(multi_program_sample()),
+        44_100.0,
+        512,
+        FloatWidth::F32,
+    )
+    .expect("the multiple-program-changes sample loads");
+    let wanted = instance
+        .control_mut()
+        .expect("not lost")
+        .presets(main_thread())[2]
+        .id
+        .clone();
+    assert_eq!(
+        instance
+            .writes_mut()
+            .expect("not lost")
+            .load_preset(main_thread(), &wanted),
+        Ok(())
+    );
+    let PresetId::Program { list_id, index } = &wanted else {
+        unreachable!("VST3 ids are programs")
+    };
+    let (param_id, step_count) = instance
+        .vst3_loaded()
+        .program_change_parameter(main_thread(), *list_id)
+        .expect("the list has a program-change parameter");
+    let pending = instance.writes_mut().expect("a live plugin").pending();
+    instance
+        .control_mut()
+        .expect("not lost")
+        .save_state(main_thread(), StateUse::Project)
+        .expect("saves");
+    let expected = f64::from(*index) / f64::from(step_count);
+    let [(id, value)] = pending[..] else {
+        panic!("one write pending, got {pending:?}");
+    };
+    assert_eq!(id, param_id, "the program-change parameter");
+    assert!((value.get() - expected).abs() < 1e-9, "wrote {value:?}");
+}
+
 /// An id from another format is refused rather than coerced.
 ///
 /// `Number` and `Location` name nothing in VST3's `(list, index)` space.
@@ -604,17 +667,31 @@ fn a_vst3_load_refuses_an_id_from_another_format() {
     )
     .expect("the multiple-program-changes sample loads");
 
-    let before = instance.current_preset(main_thread());
-    assert!(
-        !instance.load_preset(main_thread(), &PresetId::Number(1)),
+    let before = instance
+        .control_mut()
+        .expect("not lost")
+        .current_preset(main_thread());
+    assert_eq!(
+        instance
+            .writes_mut()
+            .expect("not lost")
+            .load_preset(main_thread(), &PresetId::Number(1)),
+        Err(PresetError::Unsupported),
         "an AU selector / VST2 index addresses no VST3 program"
     );
-    assert!(
-        !instance.load_preset(main_thread(), &PresetId::Location("/x.clap-preset".into())),
+    assert_eq!(
+        instance
+            .writes_mut()
+            .expect("not lost")
+            .load_preset(main_thread(), &PresetId::Location("/x.clap-preset".into())),
+        Err(PresetError::Unsupported),
         "a CLAP path addresses no VST3 program"
     );
     assert_eq!(
-        instance.current_preset(main_thread()),
+        instance
+            .control_mut()
+            .expect("not lost")
+            .current_preset(main_thread()),
         before,
         "a refused load must not move the program"
     );
@@ -655,10 +732,14 @@ fn test_vst3_metadata() {
 fn test_vst3_parameter_count() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(vst3_plugin());
-    let instance = Vst3Instance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
+    let mut instance = Vst3Instance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
         .expect("Failed to load VST3 plugin");
 
-    let count = instance.parameters(main_thread()).len();
+    let count = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread())
+        .len();
     assert!(
         count > 0,
         "the plugin should have parameters, got {}",
@@ -670,10 +751,13 @@ fn test_vst3_parameter_count() {
 fn test_vst3_parameter_list() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(vst3_plugin());
-    let instance = Vst3Instance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
+    let mut instance = Vst3Instance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
         .expect("Failed to load VST3 plugin");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(
         !params.is_empty(),
         "Parameter list should not be empty for the plugin"
@@ -692,10 +776,13 @@ fn test_vst3_parameter_list() {
 fn test_vst3_get_parameter() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(vst3_plugin());
-    let instance = Vst3Instance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
+    let mut instance = Vst3Instance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32)
         .expect("Failed to load VST3 plugin");
 
-    let params = instance.parameters(main_thread());
+    let params = instance
+        .control_mut()
+        .expect("not lost")
+        .parameters(main_thread());
     assert!(!params.is_empty(), "Need at least one parameter");
 
     let first_id = params[0].id();
@@ -852,6 +939,7 @@ fn the_servers_losses_are_told_to_the_host_when_they_change() {
                     commands_refused,
                     edits_refused,
                     refused_off_thread_calls,
+                    ..
                 } => Some((
                     *commands_refused,
                     *edits_refused,
@@ -866,13 +954,13 @@ fn the_servers_losses_are_told_to_the_host_when_they_change() {
         "nothing lost yet"
     );
     instance.ties.commands_refused.writer().add(2);
-    instance.edits_refused.add(1);
+    instance.ties.edits_refused.writer().add(1);
     assert_eq!(losses(&instance.poll(main_thread())), [(2, 1, 0)]);
     assert!(
         losses(&instance.poll(main_thread())).is_empty(),
         "told once"
     );
-    instance.edits_refused.add(1);
+    instance.ties.edits_refused.writer().add(1);
     assert_eq!(
         losses(&instance.poll(main_thread())),
         [(2, 2, 0)],

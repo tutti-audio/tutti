@@ -7,7 +7,7 @@
 //! served instance in the server (`ServerEditor`). Every editor call is one
 //! `match` on the site.
 
-use super::audio::AudioBridge;
+use super::audio::{AudioBridge, waited_state};
 use super::ipc_editor::IpcEditor;
 use super::plugin_bridge::EditorLoader;
 use crossbeam_queue::ArrayQueue;
@@ -85,11 +85,13 @@ impl std::fmt::Debug for ServerEditor {
 
 impl EditorSite {
     /// The site for `audio`'s plugin: the in-process editor `loader` loads for
-    /// `origin` as `format`, or with no loader the editor in the server.
+    /// `origin` as `format`, or with no loader the editor in the server, which
+    /// answers `has_editor` as the plugin did at load.
     pub(crate) fn new(
         audio: &AudioBridge,
         origin: PluginRef,
         format: PluginFormat,
+        has_editor: bool,
         loader: Option<EditorLoader>,
     ) -> Self {
         let site = match loader {
@@ -105,7 +107,7 @@ impl EditorSite {
             })),
             None => Site::Server(Box::new(ServerEditor {
                 audio: audio.clone(),
-                remote: Mutex::new(IpcEditor::new(audio.clone())),
+                remote: Mutex::new(IpcEditor::new(audio.clone(), has_editor)),
             })),
         };
         Self { site }
@@ -453,7 +455,9 @@ impl InProcessEditor {
         // remains the source of truth and nothing is written back. So the
         // open still succeeds (failing it would leave the user with no window
         // at all) and its result carries the failure.
-        let state_to_sync = self.audio.save_state(tutti_plugin_types::StateUse::Project);
+        let state_to_sync =
+            waited_state(self.audio.save_state(tutti_plugin_types::StateUse::Project))
+                .map(|state| state.bytes);
 
         tracing::info!("[bridge] open_editor: calling gui.open_editor(parent={parent:?})");
         let size = gui
@@ -513,7 +517,9 @@ impl InProcessEditor {
         // Read before the open, as the embedded path does: audio is the source
         // of truth for state, and some plugins refuse `set_state` until their
         // view exists. A failure is in the result, as there.
-        let state_to_sync = self.audio.save_state(tutti_plugin_types::StateUse::Project);
+        let state_to_sync =
+            waited_state(self.audio.save_state(tutti_plugin_types::StateUse::Project))
+                .map(|state| state.bytes);
 
         // The editor instance's own open mirrors nothing: its result is the
         // window alone.
@@ -696,8 +702,10 @@ impl InProcessEditor {
     fn pull_editor_state(&self, main: MainThreadMarker, gui: &mut dyn Editor) {
         let mut baseline = self.baseline.lock();
         let pulled = pull_editor_state(main, gui, &mut baseline, |state| {
-            self.audio
-                .load_state(state, tutti_plugin_types::StateUse::Project)
+            waited_state(
+                self.audio
+                    .load_state(state, tutti_plugin_types::StateUse::Project),
+            )
         });
         if let Err(e) = pulled {
             tracing::warn!("[bridge] the editor's state did not reach the audio instance: {e}");

@@ -1,42 +1,47 @@
-//! A plugin's saved state and its restore over a fake control: what the
-//! plugin was sent, and what [`Session::apply`] refuses by name.
-
-use std::sync::Arc;
+//! A plugin's saved state and its restore over a fake plugin: what the plugin
+//! was sent, the note a landed restore leaves for the next update, and what a
+//! call in this process is bounded by.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph::contract::Direct;
+use tutti_graph::{ForkByClone, Node, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle};
 use tutti_plugin_types::fake::{Call, FakePlugin};
-use tutti_plugin_types::{PluginRef, PluginTail, StateError, StateUse};
+use tutti_plugin_types::{PluginRef, PluginTail, StateUse};
 use tutti_units::{SampleRate, Samples};
 
-use super::{Inert, Run as _, host};
+use super::{Served, host, host_served, load_fake_node};
 
-use crate::plugin::{PluginApplyError, PluginSignal};
-use crate::{AnyPlugin, DetachedSession, Key, PeerState, Saved, Session};
+use crate::plugin::PluginSignal;
+use crate::{AnyPlugin, Key, OtherPeer, PeerState, Saved, Session};
 
-fn handle() -> (PluginHandle, FakePlugin) {
+/// A fake plugin loaded in process for `s`: its handle, its knobs and the node
+/// that renders it.
+fn handle(s: &Session) -> (PluginHandle, FakePlugin, Direct<dyn Node>) {
+    handle_declaring(s, &[])
+}
+
+/// [`handle`], the plugin declaring `parameters` (id, read-only) before it is
+/// opened.
+fn handle_declaring(
+    s: &Session,
+    parameters: &[(tutti_units::ParamId, bool)],
+) -> (PluginHandle, FakePlugin, Direct<dyn Node>) {
     let (fake, loaded) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    (handle_over(control), fake)
+    fake.declare(parameters);
+    let (handle, unit) = load_fake_node(s, &loaded);
+    (handle, fake, unit)
 }
 
-fn handle_over(control: Arc<dyn tutti_plugin_host::MainThreadControl>) -> PluginHandle {
-    PluginHandle::from_backend(
-        Arc::new(Inert::default()),
-        Some(control),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    )
-}
-
-fn session() -> DetachedSession {
+fn session() -> Session {
     Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
-        .build_detached(SampleRate::DEFAULT)
-        .expect("a detached session builds")
+        .outputs(ChannelLayout::STEREO)
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds")
 }
 
 fn plugin() -> PluginRef {
@@ -44,17 +49,30 @@ fn plugin() -> PluginRef {
 }
 
 /// A session with a fake plugin hosted at a node.
-fn hosted() -> (DetachedSession, Key<AnyPlugin>, FakePlugin) {
-    let mut s = session();
-    let (handle, fake) = handle();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    let key = host(&mut s, node, handle, plugin());
-    s.commit();
+fn hosted() -> (Session, Key<AnyPlugin>, FakePlugin) {
+    let (s, key, fake, _unit) = hosted_rendering();
     (s, key, fake)
 }
 
+/// [`hosted`], and the node that renders the plugin.
+fn hosted_rendering() -> (Session, Key<AnyPlugin>, FakePlugin, Direct<dyn Node>) {
+    hosted_declaring(&[])
+}
+
+/// [`hosted_rendering`] over a plugin that declares `parameters`.
+fn hosted_declaring(
+    parameters: &[(tutti_units::ParamId, bool)],
+) -> (Session, Key<AnyPlugin>, FakePlugin, Direct<dyn Node>) {
+    let mut s = session();
+    let (handle, fake, unit) = handle_declaring(&s, parameters);
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    let key = host(&mut s, node, handle, plugin());
+    s.commit();
+    (s, key, fake, unit)
+}
+
 /// How many refreshes of the parameter values wait at `node`.
-fn refreshes(s: &DetachedSession, node: Key<AnyPlugin>) -> usize {
+fn refreshes(s: &Session, node: Key<AnyPlugin>) -> usize {
     let node: NodeKey = node.erase();
     let hosted = s.graph.plugins.get(&node).expect("hosted");
     let waiting = hosted.notices.lock();
@@ -69,31 +87,54 @@ fn saved_of(plugin: PluginRef, bytes: Vec<u8>) -> Saved {
     Saved::new(PeerState::of_plugin(plugin, bytes))
 }
 
-/// **A save and a restore carry the bytes both ways, and an applied restore
-/// queues one read of the parameters.** The bytes of a state restored are the
-/// bytes the plugin is sent, and a save reads what the plugin then holds.
+/// The restore of `saved` into the plugin at `node`.
+fn restore(
+    s: &Session,
+    node: Key<AnyPlugin>,
+    saved: Saved,
+) -> Result<crate::RestoreState, OtherPeer> {
+    let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
+    s.restoring(node.erase(), hosted, saved)
+}
+
+/// Lands what the plugin loops sent: the notes of restores that took.
+fn land(s: &mut Session) {
+    s.land_arrivals(&mut Vec::new());
+}
+
+/// **A save and a restore carry the bytes both ways, and restores landed
+/// before an update queue one read of the parameters.** The bytes of a state
+/// restored are the bytes the plugin is sent, a save reads what the plugin then
+/// holds, and nothing is queued until the update lands the note.
 #[test]
-fn a_restored_state_reaches_the_plugin_and_is_applied_once() {
+fn a_restored_state_reaches_the_plugin_and_lands_one_read() {
     let (mut s, node, fake) = hosted();
-    let main = tutti_fixtures::main_thread();
     let state = saved_of(plugin(), vec![1, 2, 3, 4, 5]);
 
-    let restored = s
-        .restore_state(&node, state.clone())
-        .unwrap()
-        .run(main)
-        .unwrap();
+    for _ in 0..2 {
+        let restoring = restore(&s, node, state.clone()).unwrap();
+        assert_eq!(
+            tutti_fixtures::block_on_between(restoring, || s
+                .plugins
+                .run_main_work(Some(tutti_fixtures::main_thread()))),
+            Ok(())
+        );
+    }
     assert!(fake.calls().contains(&Call::LoadState(5)));
-    assert_eq!(refreshes(&s, node), 0, "nothing is queued before the apply");
-    s.apply(restored).unwrap();
-    assert_eq!(refreshes(&s, node), 1);
+    assert_eq!(
+        refreshes(&s, node),
+        0,
+        "nothing is queued before the update"
+    );
+    land(&mut s);
+    assert_eq!(refreshes(&s, node), 1, "two notes, one read");
 
-    let saved = s
-        .save_state(&node, StateUse::Project)
-        .unwrap()
-        .run(main)
-        .unwrap();
-    assert_eq!(saved.bytes(), state.state().bytes());
+    let hosted = s.graph.plugins.get(&node.erase()).unwrap();
+    let saved = tutti_fixtures::block_on_between(s.saving(hosted, StateUse::Project), || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+    .unwrap();
+    assert_eq!(saved.state().bytes(), state.state().bytes());
 }
 
 /// **A state of another plugin is refused at the call and nothing is sent.**
@@ -101,32 +142,15 @@ fn a_restored_state_reaches_the_plugin_and_is_applied_once() {
 fn a_state_of_another_plugin_sends_nothing() {
     let (s, node, fake) = hosted();
     let foreign = saved_of(PluginRef::file("other.clap"), vec![9]);
-    assert!(matches!(
-        s.restore_state(&node, foreign),
-        Err(crate::StateStartError::OtherPeer(_))
-    ));
+    assert!(restore(&s, node, foreign).is_err());
     assert!(!fake.calls().iter().any(|c| matches!(c, Call::LoadState(_))));
-}
-
-/// **An output applied to a removed node is `Gone`.**
-#[test]
-fn a_restore_applied_after_its_node_was_removed_is_gone() {
-    let (mut s, node, _fake) = hosted();
-    let main = tutti_fixtures::main_thread();
-    let restored = s
-        .restore_state(&node, saved_of(plugin(), vec![1]))
-        .unwrap()
-        .run(main)
-        .unwrap();
-    s.graph().remove(node).unwrap();
-    assert_eq!(s.apply(restored).unwrap_err(), PluginApplyError::Gone);
 }
 
 /// Replaces the plugin at `node` with a new fake, as a crash recovery or a swap
 /// does: the record takes another handle, so the outgoing instance is not the
 /// node's.
-fn replace(s: &mut DetachedSession, node: Key<AnyPlugin>) -> FakePlugin {
-    let (replacement, fake) = handle();
+fn replace(s: &mut Session, node: Key<AnyPlugin>) -> FakePlugin {
+    let (replacement, fake, _unit) = handle(s);
     let (controls, _) =
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
     let outgoing = s
@@ -139,237 +163,96 @@ fn replace(s: &mut DetachedSession, node: Key<AnyPlugin>) -> FakePlugin {
     fake
 }
 
-/// **An output applied after the node's plugin was replaced is `Stale`, and
-/// the new plugin is not asked to read its parameters.**
+/// **A note of a restore lands nowhere once its node was removed or its plugin
+/// replaced**: the new plugin is not asked to read its parameters.
 #[test]
-fn a_restore_applied_after_the_plugin_was_replaced_is_stale() {
+fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     let (mut s, node, _fake) = hosted();
-    let main = tutti_fixtures::main_thread();
-    let restored = s
-        .restore_state(&node, saved_of(plugin(), vec![1]))
-        .unwrap()
-        .run(main)
-        .unwrap();
-    let _new = replace(&mut s, node);
-    assert_eq!(refreshes(&s, node), 0);
-
-    assert_eq!(s.apply(restored).unwrap_err(), PluginApplyError::Stale);
-    assert_eq!(refreshes(&s, node), 0, "a refused apply queues nothing");
-}
-
-/// **A restore run after the plugin was replaced refuses `Lost` and sends the
-/// outgoing instance nothing**, which is still alive until it is retired.
-#[test]
-fn a_restore_run_after_the_plugin_was_replaced_is_lost_and_sends_nothing() {
-    let (mut s, node, outgoing) = hosted();
-    let main = tutti_fixtures::main_thread();
-    let restore = s
-        .restore_state(&node, saved_of(plugin(), vec![1, 2]))
-        .unwrap();
-    let _new = replace(&mut s, node);
-    assert!(matches!(restore.run(main), Err(StateError::Lost)));
-    assert!(
-        !outgoing
-            .calls()
-            .iter()
-            .any(|call| matches!(call, Call::LoadState(_))),
-        "the outgoing instance received no state"
-    );
-}
-
-/// **A save run after the node was removed refuses `Lost` and asks the plugin
-/// nothing.**
-#[test]
-fn a_save_run_after_the_node_was_removed_is_lost_and_asks_nothing() {
-    let (mut s, node, fake) = hosted();
-    let save = s.save_state(&node, StateUse::Project).unwrap();
-    s.graph().remove(node).unwrap();
-    assert!(matches!(
-        save.run(tutti_fixtures::main_thread()),
-        Err(StateError::Lost)
-    ));
-    assert!(!fake.calls().contains(&Call::SaveState));
-}
-
-/// **Two applies before the next phase queue one read of the parameters.**
-#[test]
-fn applies_before_a_phase_queue_one_read() {
-    let (mut s, node, _fake) = hosted();
-    let main = tutti_fixtures::main_thread();
-    for bytes in [vec![1], vec![2]] {
-        let restored = s
-            .restore_state(&node, saved_of(plugin(), bytes))
-            .unwrap()
-            .run(main)
-            .unwrap();
-        s.apply(restored).unwrap();
-    }
-    assert_eq!(refreshes(&s, node), 1);
-}
-
-/// **An output of another session is `Stale` there, and changes nothing.**
-#[test]
-fn a_restore_of_another_session_is_stale() {
-    let (one, node, _fake) = hosted();
-    let (mut other, other_node, _other) = hosted();
-    let main = tutti_fixtures::main_thread();
-    let restored = one
-        .restore_state(&node, saved_of(plugin(), vec![1]))
-        .unwrap()
-        .run(main)
-        .unwrap();
-    assert_eq!(other.apply(restored).unwrap_err(), PluginApplyError::Stale);
-    assert_eq!(refreshes(&other, other_node), 0);
-}
-
-/// A control whose reader a node is draining until `draining` clears: a load is
-/// `Pending` meanwhile.
-struct Draining {
-    plugin: tutti_plugin_types::fake::FakeLoaded,
-    draining: std::sync::atomic::AtomicBool,
-}
-
-impl tutti_plugin_host::MainThreadControl for Draining {
-    fn lend(&self, f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Control)) {
-        f(&mut self.plugin.clone());
-    }
-
-    fn restoring(
-        &self,
-        f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Control),
-    ) -> std::task::Poll<()> {
-        if self.draining.load(std::sync::atomic::Ordering::Acquire) {
-            return std::task::Poll::Pending;
-        }
-        self.lend(f);
-        std::task::Poll::Ready(())
-    }
-
-    fn editor_idle(&self, _main: tutti_plugin_types::MainThreadMarker) {}
-}
-
-/// **A load is not run while a node drains the writes, resolves once the drain
-/// ends, and stalls at its deadline when it does not.** Nothing is waited for:
-/// each poll answers at the instant it is given. A save is never held for a
-/// drain: it answers at once, stating the writes no block has applied.
-#[test]
-fn a_restore_is_pending_while_a_node_drains_and_stalls_at_its_deadline() {
-    use std::sync::atomic::Ordering;
-    use std::task::Poll;
-
-    let main = tutti_fixtures::main_thread();
-    let loads = |fake: &FakePlugin| {
-        fake.calls()
-            .iter()
-            .filter(|call| matches!(call, Call::LoadState(_)))
-            .count()
-    };
-    let (fake, loaded) = FakePlugin::new();
-    let control = Arc::new(Draining {
-        plugin: loaded,
-        draining: true.into(),
-    });
-    let mut s = session();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    let key = host(&mut s, node, handle_over(control.clone()), plugin());
-    s.commit();
-
-    let now = tutti_platform::Instant::now();
-    let crate::SaveState::InProcess(mut save) = s.save_state(&key, StateUse::Project).unwrap()
-    else {
-        panic!("a fake plugin runs in process");
-    };
-    assert!(
-        matches!(save.poll(main, now), Poll::Ready(Ok(_))),
-        "a save does not wait for the drain"
-    );
-    let crate::RestoreState::InProcess(mut restore) =
-        s.restore_state(&key, saved_of(plugin(), vec![1])).unwrap()
-    else {
-        panic!("a fake plugin runs in process");
-    };
+    let restoring = restore(&s, node, saved_of(plugin(), vec![1])).unwrap();
     assert_eq!(
-        restore.deadline(),
-        None,
-        "nothing is due before the first poll"
+        tutti_fixtures::block_on_between(restoring, || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
     );
-    assert!(restore.poll(main, now).is_pending());
+    let _new = replace(&mut s, node);
+    land(&mut s);
     assert_eq!(
-        loads(&fake),
+        refreshes(&s, node),
         0,
-        "the plugin is not asked while writes drain"
+        "the replaced plugin's note is dropped"
     );
-    control.draining.store(false, Ordering::Release);
-    assert!(matches!(restore.poll(main, now), Poll::Ready(Ok(_))));
-    assert_eq!(loads(&fake), 1);
 
-    control.draining.store(true, Ordering::Release);
-    let crate::RestoreState::InProcess(mut stuck) =
-        s.restore_state(&key, saved_of(plugin(), vec![2])).unwrap()
-    else {
-        panic!("a fake plugin runs in process");
-    };
-    assert!(stuck.poll(main, now).is_pending());
-    let due = stuck.deadline().expect("polled once");
-    assert!(
-        stuck
-            .poll(main, due - std::time::Duration::from_millis(1))
-            .is_pending()
+    let restoring = restore(&s, node, saved_of(plugin(), vec![2])).unwrap();
+    assert_eq!(
+        tutti_fixtures::block_on_between(restoring, || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
     );
-    assert!(matches!(
-        stuck.poll(main, due),
-        Poll::Ready(Err(StateError::Stalled { .. }))
-    ));
-    assert_eq!(loads(&fake), 1, "a stalled restore asked nothing");
+    s.graph.remove(node).unwrap();
+    land(&mut s);
+    assert!(!s.graph.plugins.contains_key(&node.erase()));
 }
 
-/// A session whose fake plugin's backend answers parameter writes as `refuse`
-/// says, with the backend's cells to read and move.
-fn hosted_answering() -> (DetachedSession, Key<AnyPlugin>, Inert) {
+/// **A call on a plugin in this process is due at the state timeout after it
+/// was asked, and a plugin in a server has no deadline here** (the bridge's
+/// is its own): the instant is sampled around the call, so it is pinned
+/// whatever the clock reads.
+#[test]
+fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
+    let (s, node, _fake) = hosted();
+    let hosted = s.graph.plugins.get(&node.erase()).unwrap();
+    let state = hosted.timeouts().state;
+    let before = tutti_platform::Instant::now();
+    let save = s.saving(hosted, StateUse::Project);
+    let after = tutti_platform::Instant::now();
+    let due = save
+        .call
+        .race
+        .limit
+        .as_ref()
+        .expect("in process")
+        .at
+        .instant()
+        .expect("a limit the clock holds");
+    assert!(before + state <= due && due <= after + state, "{due:?}");
+
     let mut s = session();
-    let (_fake, loaded) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    let backend = Inert::default();
-    let cells = Inert {
-        dropped_on: Arc::clone(&backend.dropped_on),
-        refuse: Arc::clone(&backend.refuse),
-        sent: Arc::clone(&backend.sent),
-    };
-    let handle = PluginHandle::from_backend(
-        Arc::new(backend),
-        Some(control),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
+    let served = Served::new();
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    let key = host_served(&mut s, node, served.handle.clone(), plugin());
+    let hosted = s.graph.plugins.get(&key.erase()).unwrap();
+    assert!(
+        s.saving(hosted, StateUse::Project)
+            .call
+            .race
+            .limit
+            .is_none()
     );
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    let key = host(&mut s, node, handle, plugin());
-    s.commit();
-    (s, key, cells)
 }
 
 /// **A replayed write is a write like any other: one the plugin refuses as
 /// undeclared (a rescan dropped the parameter between the save and the restore)
-/// raises `ParamUndeclared` once.**
+/// raises `ParamUndeclared` once.** The fake declares no parameter, so the
+/// write of id 7 is refused by name.
 #[test]
 fn a_replayed_write_the_plugin_refuses_as_undeclared_is_told_once() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, cells) = hosted_answering();
+    let (mut s, key, _fake) = hosted();
     let id = tutti_units::ParamId::new(7);
-    cells.refuse.store(Inert::UNDECLARED, SeqCst);
     let saved = Saved::with_pending(
         PeerState::of_plugin(plugin(), vec![1]),
         vec![(id, tutti_units::Normalized::of(0.5))],
     );
-    let _restored = s
-        .restore_state(&key, saved)
-        .unwrap()
-        .run(tutti_fixtures::main_thread())
-        .unwrap();
+    assert_eq!(
+        tutti_fixtures::block_on_between(restore(&s, key, saved).unwrap(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
     let mut told = 0;
     for _ in 0..3 {
-        told += s
-            .update()
+        told += super::update_raw(&mut s, None)
             .into_iter()
             .filter(|e| {
                 matches!(e, crate::SessionEvent::Plugin(p)
@@ -380,26 +263,100 @@ fn a_replayed_write_the_plugin_refuses_as_undeclared_is_told_once() {
     assert_eq!(told, 1);
 }
 
-/// **A replayed write the plugin did not answer for is owed and sent again at
-/// the next phase**, once.
+/// **A restore whose future was dropped at once still has its follow-up when
+/// the plugin's answer arrives**: the call was sent, so the plugin loaded the
+/// state, and the session sends the state's pending writes (the plugin holds
+/// their exact values), whatever became of the future. The follow-up is the
+/// plugin inbox's, run by the update that finds the answer.
+#[test]
+fn a_dropped_restore_still_sends_its_pending_writes() {
+    let id = tutti_units::ParamId::new(7);
+    let (mut s, key, fake, mut unit) = hosted_declaring(&[(id, false)]);
+    let value = tutti_units::Normalized::of(0.625);
+    let saved = Saved::with_pending(PeerState::of_plugin(plugin(), vec![1]), vec![(id, value)]);
+    drop(restore(&s, key, saved).unwrap());
+    // The follow-up task has the plugin's answer; the update lands it.
+    super::await_tasks(&s);
+    let _ = super::update_raw(&mut s, None);
+    unit.block();
+    let took: Vec<_> = fake
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::BlockParam(got, v) => Some((got, v)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(took, [(id, value)], "the pending write, exactly");
+}
+
+/// **A replayed write the plugin did not answer for is owed, and sent again at
+/// the next phase.** The restore's state holds a write of a parameter the
+/// server lists; its table of the plugin's parameters is being read again when
+/// the write is replayed, so the write is unanswered. Once the server answers it
+/// is sent, and nothing is counted as refused.
 #[test]
 fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, cells) = hosted_answering();
-    let id = tutti_units::ParamId::new(7);
+    let mut s = session();
+    let served = Served::new();
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    let key = host_served(&mut s, node, served.handle.clone(), plugin());
+    let id = tutti_units::ParamId::new(tutti_plugin::testing::PARAMS[0]);
     let value = tutti_units::Normalized::of(0.5);
-    cells.refuse.store(Inert::UNANSWERED, SeqCst);
+    let sent = || {
+        let saved = tutti_fixtures::block_on(served.handle.save_state(StateUse::Project))
+            .expect("the served plugin answers")
+            .expect("the served plugin saves");
+        saved
+            .pending
+            .into_iter()
+            .filter(|(got, _)| *got == id)
+            .collect::<Vec<_>>()
+    };
     let saved = Saved::with_pending(PeerState::of_plugin(plugin(), vec![1]), vec![(id, value)]);
-    let _restored = s
-        .restore_state(&key, saved)
-        .unwrap()
-        .run(tutti_fixtures::main_thread())
-        .unwrap();
-    let _ = s.update();
-    assert!(cells.sent.lock().is_empty(), "no answer yet");
-    cells.refuse.store(Inert::TAKES, SeqCst);
-    let _ = s.update();
-    assert_eq!(*cells.sent.lock(), [(id, value)]);
-    let _ = s.update();
-    assert_eq!(cells.sent.lock().len(), 1, "owed once");
+    assert_eq!(
+        tutti_fixtures::block_on_between(restore(&s, key, saved).unwrap(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
+    served.drop_link();
+    let _ = super::update_raw(&mut s, None);
+    assert!(sent().is_empty(), "no answer yet");
+    served.restore_link();
+    let _ = super::update_raw(&mut s, None);
+    assert_eq!(sent(), [(id, value)]);
+    assert_eq!(s.plugin_view(key).unwrap().losses().refused, 0);
+}
+
+/// **A restore in flight when its node is removed answers `Released`, never
+/// `Disconnected`, whichever of the two teardowns comes first**: the removal
+/// (the record's gate ends before its plugin drops) or the plugin's link ending
+/// with the restore held. The served plugin answers no state load until
+/// released, so the restore stays in flight.
+#[test]
+fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
+    for link_ends_first in [false, true] {
+        let (release, held) = std::sync::mpsc::channel();
+        let served = Served::over(tutti_plugin::testing::rig_control_held(held));
+        let mut s = session();
+        let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+        let key = host_served(&mut s, node, served.handle.clone(), plugin());
+        s.commit();
+        let asked = restore(&s, key, saved_of(plugin(), vec![1])).unwrap();
+        if link_ends_first {
+            drop(release);
+            drop(served);
+            s.remove(key.erase()).unwrap();
+        } else {
+            s.remove(key.erase()).unwrap();
+            drop(release);
+            drop(served);
+        }
+        assert_eq!(
+            tutti_fixtures::block_on(asked),
+            Err(crate::PeerError::Released),
+            "the link ended first: {link_ends_first}"
+        );
+    }
 }

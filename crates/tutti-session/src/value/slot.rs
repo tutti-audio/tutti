@@ -4,11 +4,12 @@
 //! the session's verbs like a node's param.
 
 use std::any::{Any, TypeId};
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::{ErasedPublished, ErasedSetting, NodeKey, SettingCell};
+use tutti_graph::{ErasedPublished, ErasedSetting, Initials, NodeKey, SettingCell};
 use tutti_music::MeterMap;
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
 use tutti_rt::{AtomicCell, AtomicWord, Mutex};
@@ -17,12 +18,12 @@ use tutti_timeline::{LoopEdit, LoopRegion, ProjectMeter, Transport, TransportSet
 use tutti_units::{Amplitude, At, SettingKind};
 
 use super::error::SetRefusal;
-use super::saved::capture;
+use super::saved::{capture, published_slot};
 use super::state::Params;
 use super::target::{AnyAssign, Modulatable, Target, TargetId, sealed, target_builders};
-use tutti_modulation::TargetKey;
+use tutti_modulation::{RouteKey, SignalKey, TargetKey, TimeKey};
 
-use crate::{ChannelEdge, ModRouteId, ModSourceId, ModTarget};
+use crate::ChannelEdge;
 
 /// Which of the session's own values a slot target names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -69,14 +70,13 @@ pub enum SlotId {
     /// A sampler voice's varispeed.
     #[cfg(feature = "sampler")]
     Speed(NodeKey),
+    /// The voices of a sampler pool.
+    #[cfg(feature = "sampler")]
+    VoiceTable(NodeKey),
     /// How a modulation route maps its source's value onto its span.
     RoutePolarity(ShapeKey),
     /// The law that shapes a modulation route's value.
     RouteCurve(ShapeKey),
-    /// An LFO source's rate.
-    SourceRate(ModSourceId),
-    /// A macro source's value.
-    SourceValue(ModSourceId),
     /// A param's automation curve, by the key the compile holds it under.
     Automation(TargetKey),
     /// A node's setting of a kind, the word it reads once per block.
@@ -87,8 +87,9 @@ pub enum SlotId {
     Mix(NodeKey),
     /// The gain of an edge.
     Gain(ChannelEdge),
-    /// The range declared on a modulation target.
-    Range(ModTarget),
+    /// The range declared on a modulation target, by the key the compile holds
+    /// it under.
+    Range(TargetKey),
     /// The automation mode the host tells a plugin.
     #[cfg(feature = "plugin")]
     PluginAutomationMode(NodeKey),
@@ -128,8 +129,6 @@ impl SlotId {
             | Self::ClickMode
             | Self::RoutePolarity(_)
             | Self::RouteCurve(_)
-            | Self::SourceRate(_)
-            | Self::SourceValue(_)
             | Self::Automation(_)
             | Self::Setting(..)
             | Self::Mode(_)
@@ -140,7 +139,11 @@ impl SlotId {
             #[cfg(feature = "midi")]
             Self::MpeMode | Self::ClipEvents(_) | Self::Harmony(_) => true,
             #[cfg(feature = "sampler")]
-            Self::Window(_) | Self::Looping(_) | Self::Direction(_) | Self::Speed(_) => true,
+            Self::Window(_)
+            | Self::Looping(_)
+            | Self::Direction(_)
+            | Self::Speed(_)
+            | Self::VoiceTable(_) => true,
         }
     }
 
@@ -157,7 +160,8 @@ impl SlotId {
             Self::Window(node)
             | Self::Looping(node)
             | Self::Direction(node)
-            | Self::Speed(node) => Some(node),
+            | Self::Speed(node)
+            | Self::VoiceTable(node) => Some(node),
             #[cfg(feature = "midi-hardware")]
             Self::Mpe11((node, _)) => Some(node),
             #[cfg(feature = "plugin")]
@@ -176,8 +180,6 @@ impl SlotId {
             | Self::OutputPolicy
             | Self::RoutePolarity(_)
             | Self::RouteCurve(_)
-            | Self::SourceRate(_)
-            | Self::SourceValue(_)
             | Self::Gain(_)
             | Self::Range(_)
             | Self::RouteDepth(_) => None,
@@ -211,7 +213,8 @@ pub trait Slot<V>: Send + Sync + 'static {
         self.load()
     }
 
-    /// Whether `value` may be stored.
+    /// Whether `value` may be stored. A slot whose type admits only valid
+    /// values (a range, a mode word) answers `Ok`.
     fn check(&self, value: &V) -> Result<(), SetRefusal>;
 
     /// Stores `value`. Infallible once `check` passed.
@@ -228,21 +231,60 @@ pub(crate) struct Erased {
     stage: Option<Arc<dyn Stage>>,
     /// The assignment of the value now, made from the cell's value type.
     capture: fn(SlotId, &(dyn Any + Send + Sync)) -> AnyAssign,
-    /// The value the slot held when it was registered: its declaration's
-    /// initial, which a replace compares ([`Erased::seed_from`]).
-    initial: Box<dyn Any + Send + Sync>,
     /// [`Erased::seed_from`], made from the cell's value type.
-    carry: fn(Parts<'_>, Parts<'_>),
+    carry: fn(&(dyn Any + Send + Sync), &(dyn Any + Send + Sync)),
+}
+
+/// The slots of a node whose declaration a replace changed: each takes the
+/// incoming node's declared value, where every other slot of the node keeps
+/// what the outgoing node was set to ([`Erased::seed_from`]). The default
+/// changes none.
+#[derive(Debug, Default)]
+pub(crate) struct Redeclared(BTreeSet<SlotId>);
+
+impl FromIterator<SlotId> for Redeclared {
+    fn from_iter<I: IntoIterator<Item = SlotId>>(ids: I) -> Self {
+        Self(ids.into_iter().collect())
+    }
+}
+
+impl Redeclared {
+    /// The slots of the node at `node` whose declaration `new` changes from
+    /// `old`'s: a setting or a published value that one lists and the other
+    /// does not, or lists at another value. A slot neither lists is as the
+    /// node made it and is not redeclared.
+    pub(crate) fn between(node: NodeKey, old: &Initials, new: &Initials) -> Self {
+        let settings = old
+            .settings()
+            .iter()
+            .chain(new.settings())
+            .filter(|given| !old.settings().contains(given) || !new.settings().contains(given))
+            .map(|&(kind, _)| SlotId::Setting(node, kind));
+        let published = old
+            .published_values()
+            .iter()
+            .chain(new.published_values())
+            .filter(|given| {
+                !old.published_values().contains(given) || !new.published_values().contains(given)
+            })
+            .filter_map(|initial| published_slot(node, initial));
+        settings.chain(published).collect()
+    }
+
+    /// Whether the replace changed `id`'s declaration.
+    pub(super) fn holds(&self, id: SlotId) -> bool {
+        self.0.contains(&id)
+    }
 }
 
 impl Erased {
     /// Carries `old`'s value into this slot, when both hold the same value
-    /// type, both were registered at one initial value and this slot accepts
-    /// it: the node a replace puts in keeps what the outgoing node was set
-    /// to, and takes a declaration that changed. Control side, under the
-    /// value lock; a published value is staged, as a write is.
+    /// type and this slot accepts it: the node a replace puts in keeps what
+    /// the outgoing node was set to. The caller leaves out a slot whose
+    /// declaration changed ([`Redeclared`]). Control side, under the value
+    /// lock; a published value is staged, as a write is.
     pub(super) fn seed_from(&self, old: &Self) {
-        (self.carry)((&*self.cell, &*self.initial), (&*old.cell, &*old.initial));
+        (self.carry)(&*self.cell, &*old.cell);
     }
 
     /// The assignment of the value `id` holds now.
@@ -262,7 +304,6 @@ impl std::fmt::Debug for Erased {
 /// An atomic slot: its writes land at once.
 pub(crate) fn erase<V: Clone + PartialEq + Send + Sync + 'static>(slot: SlotCell<V>) -> Erased {
     Erased {
-        initial: Box::new(slot.load()),
         cell: Box::new(slot),
         stage: None,
         capture: capture::<V>,
@@ -270,24 +311,19 @@ pub(crate) fn erase<V: Clone + PartialEq + Send + Sync + 'static>(slot: SlotCell
     }
 }
 
-/// A slot's cell and its initial value, each behind `Any`: what
-/// [`Erased::seed_from`] compares and carries.
-type Parts<'a> = (&'a (dyn Any + Send + Sync), &'a (dyn Any + Send + Sync));
-
 /// [`Erased::seed_from`] for the value type `V`.
-fn carry<V: Clone + PartialEq + Send + Sync + 'static>(new: Parts<'_>, old: Parts<'_>) {
+fn carry<V: Clone + Send + Sync + 'static>(
+    new: &(dyn Any + Send + Sync),
+    old: &(dyn Any + Send + Sync),
+) {
     let (Some(to), Some(from)) = (
-        new.0.downcast_ref::<SlotCell<V>>(),
-        old.0.downcast_ref::<SlotCell<V>>(),
+        new.downcast_ref::<SlotCell<V>>(),
+        old.downcast_ref::<SlotCell<V>>(),
     ) else {
         return;
     };
-    let same_declaration = matches!(
-        (new.1.downcast_ref::<V>(), old.1.downcast_ref::<V>()),
-        (Some(a), Some(b)) if a == b
-    );
     let live = from.load();
-    if same_declaration && to.check(&live).is_ok() {
+    if to.check(&live).is_ok() {
         to.store(&live);
     }
 }
@@ -298,7 +334,6 @@ pub(crate) fn erase_staged<V: Clone + PartialEq + Send + Sync + 'static, S: Slot
     slot: Arc<S>,
 ) -> Erased {
     Erased {
-        initial: Box::new(slot.load()),
         cell: Box::new(Arc::clone(&slot) as SlotCell<V>),
         stage: Some(slot),
         capture: capture::<V>,
@@ -365,6 +400,8 @@ macro_rules! slot_target {
         }
         impl sealed::Store for $name {
             type Cell = SlotCell<$value>;
+
+            crate::value::no_host_gesture!();
 
             fn resolve(self, params: &Params) -> Option<(Self::Cell, $value)> {
                 let cell = params.slot::<$value>($id)?;
@@ -522,6 +559,8 @@ macro_rules! keyed_slot_target {
         impl sealed::Store for $name {
             type Cell = SlotCell<$value>;
 
+            crate::value::no_host_gesture!();
+
             fn resolve(self, params: &Params) -> Option<(Self::Cell, $value)> {
                 let cell = params.slot::<$value>(SlotId::$id(self.0))?;
                 let base = cell.load();
@@ -598,15 +637,12 @@ node_slot_target!(
 
 #[cfg(feature = "sampler")]
 node_slot_target!(
-    /// Where a sampler voice sits on the transport, as `sampler.window()`
-    /// names it: `Some` places it on the transport at a
-    /// [`VoiceWindow`](tutti_sampler::VoiceWindow), `None` leaves it
-    /// free-running ([`play`](tutti_sampler::VoiceNodeHandle::play) and
-    /// [`stop`](tutti_sampler::VoiceNodeHandle::stop) drive such a voice and
-    /// refuse a placed one with [`PlayError::Placed`](tutti_sampler::PlayError)).
-    /// A streamed voice is always placed: `None` leaves it at its window.
-    /// Stretch applies only to a placed voice, so a stretched clip given
-    /// `None` plays dry.
+    /// Where a placed sampler voice sits on the transport, as `sampler.window()`
+    /// names it: a [`VoiceWindow`](tutti_sampler::VoiceWindow) moves it. A
+    /// voice is placed or free-running for its node's life, so only a placed
+    /// voice has a window: a write to a free-running voice's names a value the
+    /// node does not have and fails at the call. Stretch applies only to a
+    /// placed voice.
     ///
     /// A write is staged and published by the next
     /// [`Session::update`](crate::Session::update); the voice reads the window
@@ -614,7 +650,7 @@ node_slot_target!(
     /// the one in force. A write to a node removed before the update is
     /// dropped.
     WindowTarget,
-    Option<tutti_sampler::VoiceWindow>,
+    tutti_sampler::VoiceWindow,
     Window
 );
 
@@ -773,7 +809,7 @@ slot_target!(
 #[cfg(feature = "midi-hardware")]
 keyed_slot_target!(
     /// The MPE 1.1 (M1-100) zones an app chooses for one Group of a MIDI output
-    /// port's device, as `Mpe11Target::of(output.node(), group)` names them:
+    /// port's device, as `Mpe11Target::of(&output, group)` names them:
     /// `Some` sends the Configuration Message of each zone and then MPE to it,
     /// `None` ends the zones (a Configuration Message with no Member Channels).
     /// It is the alternate translation M2-104 D.4.2 allows for a device that
@@ -784,7 +820,7 @@ keyed_slot_target!(
     /// The value is kept across an unplug and a replug of the port: the device
     /// that returns is sent the zones in force. A read answers the value last
     /// written, `None` before any. The target exists while the node is a MIDI
-    /// output port of the session ([`MidiOutput::node`](crate::MidiOutput::node));
+    /// output port of the session ([`MidiOutput`](crate::MidiOutput));
     /// a call that names any other node, or a port that has left, fails with
     /// `NoSuchTarget`.
     Mpe11Target,
@@ -795,11 +831,10 @@ keyed_slot_target!(
 
 #[cfg(feature = "midi-hardware")]
 impl Mpe11Target {
-    /// The zones of `group` of the device output port at `node`
-    /// ([`MidiOutput::node`](crate::MidiOutput::node)).
+    /// The zones of `group` of the device output port `output`.
     #[must_use]
-    pub fn of(node: impl Into<NodeKey>, group: tutti_ump::MidiGroup) -> Self {
-        Self::new((node.into(), group))
+    pub fn of(output: &crate::MidiOutput, group: tutti_ump::MidiGroup) -> Self {
+        Self::new((output.node(), group))
     }
 }
 
@@ -860,6 +895,8 @@ impl<T: AtomicWord + PartialEq + Send + Sync + 'static> Target for SettingTarget
 impl<T: AtomicWord + PartialEq + Send + Sync + 'static> sealed::Store for SettingTarget<T> {
     type Cell = SlotCell<SettingWord>;
 
+    crate::value::no_host_gesture!();
+
     /// A slot whose word is another enum's is no target of `T`'s.
     fn resolve(self, params: &Params) -> Option<(Self::Cell, T)> {
         let cell = params.slot::<SettingWord>(self.id)?;
@@ -917,6 +954,12 @@ impl<C: Held> PublishedSlot<C> {
             cell,
             pending: Mutex::new(None),
         })
+    }
+
+    /// Drops the staged value, if there is one: a value written to the cell
+    /// directly wins over a write not yet published.
+    pub(crate) fn discard_pending(&self) {
+        *self.pending.lock() = None;
     }
 }
 
@@ -1031,6 +1074,18 @@ macro_rules! published_kinds {
             answer = answer.or_else(|| {
                 type $kind = tutti_sampler::SpeedKind;
                 let $id: fn(NodeKey) -> SlotId = SlotId::Speed;
+                (|| $body)()
+            });
+            // A pool's voices, at each float a session runs in: one slot, the
+            // value type of the kind the node published.
+            answer = answer.or_else(|| {
+                type $kind = tutti_sampler::VoiceTableKind<f32>;
+                let $id: fn(NodeKey) -> SlotId = SlotId::VoiceTable;
+                (|| $body)()
+            });
+            answer = answer.or_else(|| {
+                type $kind = tutti_sampler::VoiceTableKind<f64>;
+                let $id: fn(NodeKey) -> SlotId = SlotId::VoiceTable;
                 (|| $body)()
             });
         }
@@ -1365,21 +1420,43 @@ mod tests {
     }
 }
 
-/// What names a route's depth: the route from a source into a target, or the
-/// depth of the scale of a route.
+/// A source by the key the compile holds it under, of either kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DepthKey {
-    /// The route from a source into a target.
-    Into(ModSourceId, ModTarget),
-    /// The scale of a route: a route has at most one.
-    Scale(ModRouteId),
+pub(crate) enum SourceRef {
+    /// A time source.
+    Time(TimeKey),
+    /// A signal source.
+    Signal(SignalKey),
 }
+
+impl SourceRef {
+    /// The time source's key, `None` for a signal source.
+    pub(crate) const fn time(self) -> Option<TimeKey> {
+        match self {
+            Self::Time(key) => Some(key),
+            Self::Signal(_) => None,
+        }
+    }
+
+    /// The signal source's key, `None` for a time source.
+    pub(crate) const fn signal(self) -> Option<SignalKey> {
+        match self {
+            Self::Signal(key) => Some(key),
+            Self::Time(_) => None,
+        }
+    }
+}
+
+/// What names a route's depth: the route from a source into a target, by the
+/// keys the compile holds them under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DepthKey(pub(crate) SourceRef, pub(crate) TargetKey);
 
 /// What names a polarity or a curve: a route's, or its scale's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShapeKey {
     /// The route's own.
-    Route(ModRouteId),
+    Route(RouteKey),
     /// The scale of the route: a route has at most one.
-    Scale(ModRouteId),
+    Scale(RouteKey),
 }

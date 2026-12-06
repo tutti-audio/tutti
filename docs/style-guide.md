@@ -7,8 +7,7 @@ finding until it is added.
 
 **Sources, in order of precedence.**
 1. [`CLAUDE.md`](../CLAUDE.md): tutti's own rules (units, range-checked values,
-   publishing to the audio thread, layering, the testing policy, the dead
-   names). This guide does not restate them; it points at them, and where the
+   publishing to the audio thread, layering, the testing policy). This guide does not restate them; it points at them, and where the
    two disagree `CLAUDE.md` wins and this guide is the bug.
 2. This guide: the general rules a Rust library is held to, written for tutti.
 3. Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/)
@@ -50,13 +49,25 @@ until it is un-parked. `vendor/` is third-party and never restyled.
 - **N6. Domain names**: the theory or spec name in an algorithm or a spec type,
   the control word in a user-facing node API, *frame* and *sample* as
   `CLAUDE.md` defines them (its "Naming" item).
-- **N7. No stale names**: a name in `CLAUDE.md`'s dead-name lists appears
-  nowhere but those lists and dated records (`docs/archive`, a design doc's
-  history section). A comment or doc that names a dead item is a finding.
 - **N8. One name per thing**: a concept has one name across crates (a frame
   count is `Samples` everywhere; a node's key is `NodeKey`). Two names for one
   thing, or one name for two things (`Wave` the buffer vs the old `Wave` the
   waveform), is a finding.
+- **N9. Vocabulary, one meaning each.** `*Config` is what a thing is built from,
+  `*Options` the extras of one call, `*Spec` a declarative description. An event
+  is something that happened; something sent is a `*Command`. `finish` consumes
+  and yields a result, `close` releases a handle, `stop` halts something
+  running, `reclaim` frees what the audio thread retired. "Worker" means render
+  threads only and "pool" the session's asset pool (or a std thread pool).
+  `Future::poll` aside, a sans-IO one-pass method with no deadline is `step`.
+  An error is named for the call or type it comes from, and one concept has one
+  error type.
+- **N10. No invented words.** A public name with no spec or theory source is a
+  std Rust name: `From`/`TryFrom`, `to_*`, `as_*`, `into_*`, `new`, `get`. A
+  pair is named by what each half produces, never by a direction word of our
+  own.
+- **N11. `input` and `output`** are spelled out in a new public name, never
+  `in`/`out`/`inp`/`outp` (a spec's own name stays).
 
 ## T. Types and API shape
 
@@ -85,7 +96,7 @@ until it is un-parked. `vendor/` is third-party and never restyled.
     maximum). Where width is a choice it is the first argument, a
     `ChannelLayout` or a `ChannelTopology`, never a default or a preset by name. A
     sample rate or a transport is bound where the description is inserted
-    (`Graph::add` prepares the node at the graph's rate and binds the tempo
+    (adding a node prepares the node at the graph's rate and binds the tempo
     map). The terminal call that takes a spec (`bounce`) checks settings that
     depend on each other and answers with a named error.
   - *Nodes:* a `*Node` has no public constructor. The app builds its `*Config`;
@@ -101,7 +112,7 @@ until it is un-parked. `vendor/` is third-party and never restyled.
   - *Running things* change through their knob. No type has a `pub fn set_*`
     outside a row of the gate's allow list.
   - *Fallibility:* a constructor is infallible. A value it could refuse is a
-    `ranged!` type, whose own `new(raw)` returns `Option` and never clamps
+    `Ranged` type, whose own `new(raw)` returns `Option` and never clamps
     (`CLAUDE.md`, "Range-checked values"). `Result` is only for validity that
     depends on two arguments together, and each is an allow row with its reason.
   - `from_*` conversions (naming, above) are unaffected.
@@ -138,8 +149,10 @@ until it is un-parked. `vendor/` is third-party and never restyled.
 - **T15. No leaked foreign types** (`M-DONT-LEAK-TYPES`, `M-FOREIGN-REEXPORTS`):
   a dependency's type in a public signature, field or error ties the crate's
   API to that dependency's versions; tutti's own type stands in (`DecodeError`
-  over symphonia, `CLAUDE.md`). An item is re-exported from the crate that
-  defines it, never re-exported from a third party as if it were tutti's.
+  over symphonia, `CLAUDE.md`), except a public dependency the crate re-exports
+  from its root (`xtask/external-types.txt`, `cargo xtask check-external-types`).
+  An item is re-exported from the crate that defines it, never re-exported from
+  a third party as if it were tutti's.
 - **T16. No glob re-exports, no preludes** (`M-NO-GLOB-REEXPORTS`,
   `M-NO-PRELUDE`; owner, 2026-11-13): a crate root names what it re-exports,
   so the surface is reviewable in one file, and no crate defines a `prelude`.
@@ -169,7 +182,16 @@ until it is un-parked. `vendor/` is third-party and never restyled.
     answering `None`, `false` or "ignored" for one kind; an `unreachable!` or
     `expect` whose message says two tags agree; a field that is `Some` exactly
     when a flag is set; a reserved value that stands for "the other kind"; the
-    same variants in two enums.
+    same variants in two enums; a kind flag read in several methods; a
+    closure or `dyn Fn` field a variant would determine; one constructor per
+    kind returning one type that forgot the kind; a wrapper handle that adds
+    one kind's capability; bare numbers whose unit depends on the tag; a `bool`
+    or `Option` that joins two causes (refused and lost), which is two
+    variants.
+  - **Method:** write one row per kind (what it owns, requires, can do, who
+    writes it), then split or keep the enum. An enum is for closed data
+    alternatives consumed whole, spec vocabularies and state machines, never
+    for choosing behaviour across methods.
   - **An enum stays right** when its variants hold their own data, for a spec
     or wire vocabulary, and for a state machine whose states hold their data.
   - **Two questions before a split.** Does a user of the real thing change it
@@ -312,7 +334,9 @@ output. In audit terms:
   unit tests in sibling files, shared helpers in one `support` module or
   `tutti-fixtures`, never copied between binaries.
 - **X4. No test-only seams in library code** (`M-TEST-UTIL`): an item that exists only for a
-  test is behind a `testing` feature or deleted (`CLAUDE.md`).
+  test is deleted, or is a helper, fake or rig in a `testing` module built on the
+  public API. A `testing` module is never a read door into production state, and a
+  test reaches internals through no new `pub fn` on a production type (`CLAUDE.md`).
 - **X5. Determinism**: no sleep-based timing where a condition can be waited
   on; a test that has flaked is fixed at the cause or recorded in the flake
   list with its cause.
@@ -330,7 +354,8 @@ output. In audit terms:
   `decode-flac`), never `use-*`/`with-*`; `default` minimal (empty for an
   engine crate); every feature has a comment in the manifest saying what it
   turns on and who needs it; test-only features say so in their name
-  (`testing` for a seam other crates' tests use, `contract` for a public conformance suite).
+  (`testing` for the helpers, fakes and rigs other crates' tests build on the public API, never
+  a read door into production state; `contract` for a public conformance suite).
 - **P3. Dependencies**: from `[workspace.dependencies]` where shared; the
   fewest crates and the fewest default features that do the job; no C library
   where a pure-Rust one exists (owner rule); `cargo xtask deny` clean.
@@ -338,7 +363,7 @@ output. In audit terms:
   features and `--cfg docsrs`, and gated items show their feature
   (`doc_cfg`).
 - **P5. SemVer** (Cargo's SemVer reference): a breaking change is marked `!` in
-  the PR title and gets a dead-name line in `CLAUDE.md`; the `CHANGELOG.md`
+  the PR title; the `CHANGELOG.md`
   records user-visible changes per release.
 - **P6. Licences** (`C-PERMISSIVE`): `MIT OR Apache-2.0`, both licence files at
   the root; code derived from elsewhere carries its notice and licence file
@@ -425,7 +450,6 @@ the reading time goes to judgment:
 | Lint exceptions | `#[allow(` / `#![allow(` per crate (C4) |
 | Bare primitives | public fields and signatures of `usize`, `u32`, `f32`, `f64`, `bool`, `String` (T2, T3) |
 | Panics | `unwrap(`, `expect(`, `panic!`, indexing in non-test code (E4) |
-| Dead names | `CLAUDE.md`'s dead-name lists grepped across code and docs (N7) |
 
 **Output.** One file per crate under the audit directory, findings sorted by
 severity, then a summary of the whole pass: counts per rule, the `api`

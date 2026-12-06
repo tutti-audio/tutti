@@ -49,9 +49,10 @@ impl Session {
     /// message the service delivered that cannot be read is the `Err` it receives in its
     /// place (`Error::Call` for a failed read, `Error::NotAMessage` for a word count that is
     /// not a whole message), so a caller counts each drop. It runs on a thread of the
-    /// service, one message at a time, and a panic in it is caught and dropped. `on_message` is dropped on whichever thread releases the service's
-    /// handler last, which is a thread of the service when the connection closes while a
-    /// message is delivered.
+    /// service, one message at a time; a panic out of it aborts the process at the
+    /// handler's `extern` boundary, so it contains its own panics. `on_message` is dropped on
+    /// whichever thread releases the service's handler last, which is a thread of the
+    /// service when the connection closes while a message is delivered.
     ///
     /// # Errors
     ///
@@ -61,7 +62,17 @@ impl Session {
     where
         F: FnMut(Result<(Option<Instant>, Ump), Error>) + Send + 'static,
     {
-        Connection::open(&self.session, self.clock, endpoint_id, None, on_message)
+        Connection::open_receiving(&self.session, self.clock, endpoint_id, None, on_message)
+    }
+
+    /// Opens a connection to the endpoint with device id `endpoint_id` that only sends: no
+    /// handler is registered, so nothing reads what the endpoint sends.
+    ///
+    /// # Errors
+    ///
+    /// As [`connect`](Self::connect), less the handler's registration.
+    pub fn connect_send_only(&self, endpoint_id: &str) -> Result<Connection, Error> {
+        Connection::open_send_only(&self.session, self.clock, endpoint_id)
     }
 
     /// Closes the session and its connections.

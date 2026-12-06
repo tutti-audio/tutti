@@ -4,21 +4,22 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 /// Only a hang guard: it bounds a wait for an event that never comes, and is not a speed.
-pub(crate) const HANG_GUARD: Duration = Duration::from_secs(60);
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
-/// The instant a wait gives up, [`HANG_GUARD`] after it starts.
-pub(crate) struct Deadline(Instant);
+/// The deadline of one wait: [`HANG_GUARD`] after it starts.
+pub(crate) struct Wait(Deadline);
 
-impl Deadline {
+impl Wait {
     pub(crate) fn start() -> Self {
-        Self(Instant::now() + HANG_GUARD)
+        Self(Deadline::after(Instant::now(), HANG_GUARD))
     }
 
     /// The next message on `rx`, or a timeout once the deadline has passed.
     pub(crate) fn recv<T>(&self, rx: &Receiver<T>) -> Result<T, RecvTimeoutError> {
-        rx.recv_timeout(self.0.saturating_duration_since(Instant::now()))
+        let left = self.0.left(Instant::now()).unwrap_or(HANG_GUARD);
+        rx.recv_timeout(left)
     }
 }
