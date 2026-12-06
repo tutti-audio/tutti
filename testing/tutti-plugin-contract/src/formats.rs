@@ -26,35 +26,6 @@ impl Format for Clap {
     }
 }
 
-/// The cases of AU, which the host does not yet cut a block for: its host callbacks
-/// answer one transport per call.
-#[cfg(target_os = "macos")]
-mod no_transport_pieces {
-    use super::Gap;
-
-    const NO_TRANSPORT_EVENT: (&str, Gap) = (
-        "transport_change_is_told_at_its_frame",
-        Gap {
-            why: "the format carries one transport per call (AU's host callbacks), has no \
-                  event for a change inside a block, and the host does not yet cut the block \
-                  there",
-            fails_with: "no transport at frame 32",
-        },
-    );
-
-    /// [`NO_TRANSPORT_EVENT`]'s gap for another case that tells a transport change.
-    const fn no_transport_event_in(case: &'static str) -> (&'static str, Gap) {
-        (case, NO_TRANSPORT_EVENT.1)
-    }
-
-    pub(super) const GAPS: [(&str, Gap); 4] = [
-        NO_TRANSPORT_EVENT,
-        no_transport_event_in("a_seek_inside_a_block_is_told_at_its_frame"),
-        no_transport_event_in("a_loop_wrap_inside_a_block_is_told_at_its_frame"),
-        no_transport_event_in("events_after_a_transport_change_keep_their_frames"),
-    ];
-}
-
 /// VST2's bypass is `effSetBypass`, which nothing reads back, so the host cannot
 /// confirm a write and a VST2 plugin claims no bypass of its own: the node keeps
 /// the executor's bypass. The second case needs no gap: a plugin that lists no
@@ -172,10 +143,6 @@ impl Format for Au {
     /// An AU holds a parameter as an `f32`.
     const PARAM_VALUE_TOLERANCE: f64 = f32::EPSILON as f64;
     const GAPS: &'static [(&'static str, Gap)] = &[
-        no_transport_pieces::GAPS[0],
-        no_transport_pieces::GAPS[1],
-        no_transport_pieces::GAPS[2],
-        no_transport_pieces::GAPS[3],
         (
             "a_gesture_is_reported_in_order",
             Gap {
