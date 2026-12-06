@@ -16,7 +16,7 @@
 //! most expensive thing in this crate, and `StretchFactor::new(1.0)` is a bypass,
 //! so the 1.0-vs-0.5 gap is the whole cost of engaging it.
 //!
-//! Driven through `tutti_graph::contract::Direct` (the pool called by hand,
+//! Driven through `tutti_node_contract::Direct` (the pool called by hand,
 //! its buffers built once), each block under the `Env` of a transport that
 //! moves a block at a time, as a host's does (see [`Rig`]).
 
@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::{ChannelLayout, Wave};
-use tutti_graph::contract::Direct;
+use tutti_node_contract::Direct;
 use tutti_sampler::testing::MockTransport;
 use tutti_sampler::{
     DiskStreamer, DiskStreamerConfig, DiskVoice, Loop, Manual, MemorySource, Playback, SlotId,

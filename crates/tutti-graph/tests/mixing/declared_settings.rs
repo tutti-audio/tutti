@@ -6,17 +6,16 @@
 //! every frame of its output, so the rendered samples show which value each
 //! block read.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, Executor, OutputPort, PortSource, testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 
-use tutti_graph::testing as common;
-
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Editor, Executor, ForkByClone, Io, Node, OutputPort, PortSource, Prepare, Shape, Status,
-    TransportPosition, declare_params,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, Prepare, Shape, Status, TransportPosition, declare_params,
 };
 use tutti_rt::{AtomicCell, AtomicWord};
 
@@ -62,7 +61,7 @@ impl Node for Probe {
     fn reset(&mut self) {}
 }
 
-const NODE: tutti_graph::NodeKey = tutti_graph::NodeKey(1);
+const NODE: tutti_graph_node::NodeKey = tutti_graph_node::NodeKey(1);
 
 /// A graph over one probe, and a closure-free renderer of its next block.
 struct Rig {

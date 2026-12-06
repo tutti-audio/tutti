@@ -15,23 +15,21 @@
 //! and mute) is not in the graph yet, so a bypassed source's silence is
 //! M1's to test.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    CloseError, Edge, EdgeId, Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort,
+    EventTapId, EventTapOptions, EventTapReader, Executor, ForkTarget, InputPort, MissingSource,
+    NodeMode, Op, OutputPort, PortSource, Scheduled, TapAlign, TapEvent, testing as common,
+    testing::WireDeclared,
+};
 
 use common::{Kind, TestNode, prepare};
 
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::{cycle_blocks, midi};
-use tutti_graph::{CloseError, EventCapacity, EventTapId, EventTapOptions, EventTapReader};
-use tutti_graph::{
-    Cx, Edge, Editor, Event, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor,
-    ForkByClone, ForkCause, ForkSource, ForkTarget, Forked, InputPort, IntoNode, Io, MissingSource,
-    Node, NodeKey, NodeParts, Offset, Op, OutputPort, PortSource, Prepare, RenderMode, Shape,
-    Status, TapAlign, TapEvent, Unforkable, note_off_room,
+use tutti_graph_node::{
+    Cx, Event, EventKind, ForkByClone, ForkCause, ForkSource, Forked, IntoNode, Io, Node, NodeKey,
+    NodeParts, Offset, Prepare, RenderMode, Shape, Status, Unforkable, note_off_room,
 };
-use tutti_graph::{NodeMode, Scheduled};
 use tutti_ump::{CCNumber, Message, MidiChannel, U7, U14, Ump, Voice1};
 use tutti_units::{At, Frame, Latency, Moment, SampleRate, Samples, Seconds};
 
@@ -959,7 +957,7 @@ struct Probe {
 
 impl Probe {
     const BASE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Probe {
@@ -2064,7 +2062,7 @@ struct TwoIn {
 
 impl TwoIn {
     const SHAPE: Shape = Shape::EMPTY.events(2, 0);
-    const IN: [tutti_graph::InEvents; 2] = [
+    const IN: [tutti_graph_node::InEvents; 2] = [
         Self::SHAPE.event_input(0).expect("declared"),
         Self::SHAPE.event_input(1).expect("declared"),
     ];

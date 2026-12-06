@@ -22,7 +22,7 @@ thiserror = "2"
 # The editor key vocabulary a `KeyEvent` is written in.
 keyboard-types.workspace = true
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # `SeqWriter` / `SeqReader`, the sequence lock the transport snapshot lives in.
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }

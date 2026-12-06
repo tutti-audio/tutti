@@ -18,7 +18,7 @@
 //!
 //! ```
 //! # use tutti_session::Session;
-//! # use tutti_graph::NodeKey;
+//! # use tutti_graph_node::NodeKey;
 //! # use tutti_units::ParamId;
 //! # fn rescan(session: &mut Session, node: NodeKey) {
 //! let id = ParamId::new(0);
@@ -33,7 +33,7 @@
 //!
 //! ```compile_fail
 //! # use tutti_session::Session;
-//! # use tutti_graph::NodeKey;
+//! # use tutti_graph_node::NodeKey;
 //! # use tutti_units::ParamId;
 //! # fn rescan(session: &mut Session, node: NodeKey) {
 //! let level = session.plugin_view(node).unwrap().params().get(ParamId::new(0)).unwrap();
@@ -66,7 +66,7 @@ use std::task::{Context, Poll};
 
 use tutti_platform::{Instant, Timer};
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use tutti_plugin_types::{Answer, ParamAskError, ParameterInfo};
 use tutti_rt::Mutex;

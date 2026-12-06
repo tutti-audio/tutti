@@ -7,7 +7,8 @@
 //! (a pipeline's missed chunks) is zero, and everything else reads the same.
 
 use crate::BusInputPort;
-use tutti_graph::{BusOutputPort, MAX_BUSES, NodeBus};
+use tutti_graph::{BusOutputPort, NodeBus};
+use tutti_graph_node::MAX_BUSES;
 use tutti_plugin_host::PluginControls;
 use tutti_plugin_types::{
     BridgeLosses, BusRole, ChunkOutcomes, PipelineCounts, PluginBus, ServerLosses,
@@ -211,13 +212,13 @@ impl<'a> Diagnostics<'a> {
 /// buses reached by port.
 #[derive(Debug, Clone, Copy)]
 pub struct PluginBuses<'a> {
-    node: tutti_graph::NodeKey,
+    node: tutti_graph_node::NodeKey,
     inputs: &'a [PluginBus],
     outputs: &'a [PluginBus],
 }
 
 impl<'a> PluginBuses<'a> {
-    pub(crate) fn new(node: tutti_graph::NodeKey, hosted: &'a HostedPlugin) -> Self {
+    pub(crate) fn new(node: tutti_graph_node::NodeKey, hosted: &'a HostedPlugin) -> Self {
         Self::over(
             node,
             hosted.handle.input_buses(),
@@ -225,7 +226,11 @@ impl<'a> PluginBuses<'a> {
         )
     }
 
-    fn over(node: tutti_graph::NodeKey, inputs: &'a [PluginBus], outputs: &'a [PluginBus]) -> Self {
+    fn over(
+        node: tutti_graph_node::NodeKey,
+        inputs: &'a [PluginBus],
+        outputs: &'a [PluginBus],
+    ) -> Self {
         Self {
             node,
             inputs,

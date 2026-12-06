@@ -10,8 +10,8 @@ use crate::sources::Src;
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{FoldError, InterleavedMut};
-use tutti_graph::{BusError, BusOutputPort, Buses, ForkByClone, NodeBus};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{BusError, BusOutputPort, NodeBus};
+use tutti_graph_node::{Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
     Committed, ConnectError, Declarations, Graph, MainOutput, Mention, NodeDecl, PatchError,
     Session, SessionEvent, WireStart as _, Wires,

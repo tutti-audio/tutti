@@ -17,7 +17,8 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 use tutti_buffers::Float;
-use tutti_graph::{BusOutputPort, EventInputPort, EventOutputPort, NodeBus, NodeKey};
+use tutti_graph::{BusOutputPort, EventInputPort, EventOutputPort, NodeBus};
+use tutti_graph_node::NodeKey;
 
 use crate::patch::{ChannelEnds, Owner, WireEnds};
 use crate::{ConnectError, Graph};
@@ -717,7 +718,7 @@ impl Inlet<BusWire> for MainOutput {
 /// `session.declare_main_output_topology(main_output)?.unfaded()`.
 ///
 /// Dropping it keeps the declaration as made, which crossfades the old main output
-/// into the new over [`DECLICK`](tutti_graph::DECLICK).
+/// into the new over [`DECLICK`](tutti_graph_node::DECLICK).
 #[derive(Debug)]
 pub struct MainOutputDeclaration<'g, F: Float = f32> {
     pub(crate) graph: &'g mut Graph<F>,
@@ -725,7 +726,7 @@ pub struct MainOutputDeclaration<'g, F: Float = f32> {
 
 impl<F: Float> MainOutputDeclaration<'_, F> {
     /// Takes the new main output at one block, a cut: no old main output is rendered beside
-    /// it. The default is a crossfade over [`DECLICK`](tutti_graph::DECLICK)
+    /// it. The default is a crossfade over [`DECLICK`](tutti_graph_node::DECLICK)
     /// (5 ms), so a change of layout never steps the sound; `unfaded` is for a
     /// test, an analysis graph or a main output changed before anything is listening.
     /// A declaration that waits for a running crossfade applies at once, and
@@ -755,7 +756,7 @@ impl<'g, W: Wire, F: Float> Disconnection<'g, W, F> {
     }
 
     /// Cuts the edge at the next block boundary: no fade out. The default is
-    /// a fade out over [`DECLICK`](tutti_graph::DECLICK) (5 ms), so a wire
+    /// a fade out over [`DECLICK`](tutti_graph_node::DECLICK) (5 ms), so a wire
     /// never steps out of a running sum; `unfaded` is for a test, an analysis
     /// graph or a wire nobody is listening to. An event edge is never faded,
     /// so it changes nothing there.
@@ -785,7 +786,7 @@ impl<'g, F: Float> Removal<'g, F> {
     }
 
     /// Cuts the node at the next block boundary: no fade out. The default is
-    /// a fade out over [`DECLICK`](tutti_graph::DECLICK) (5 ms), so a node
+    /// a fade out over [`DECLICK`](tutti_graph_node::DECLICK) (5 ms), so a node
     /// never steps out of a running sum; `unfaded` is for a test, an analysis
     /// graph or a node nobody is listening to. Its controls are held, as for
     /// a faded removal, until the node has left the render.
@@ -823,7 +824,7 @@ impl<'g, W: Wire, F: Float> Connection<'g, W, F> {
     }
 
     /// Connects at full weight at once: no fade in. The default is a fade in
-    /// over [`DECLICK`](tutti_graph::DECLICK) (5 ms), so a new
+    /// over [`DECLICK`](tutti_graph_node::DECLICK) (5 ms), so a new
     /// wire never steps into a running sum; `unfaded` is for a test, an analysis
     /// graph or a wire made before anything is listening. It also stops a
     /// fade-out of an edge this call brought back.

@@ -6,7 +6,7 @@ use tutti_dsp::{
     BlockMismatch, DecayTime, GraphicBands, GraphicEqControls, MAX_EQ_GAIN, SimdLanes,
     SosCoefficients, TAIL_FLOOR,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, SampleRate, Samples, Tail};
 
 use super::ramped::{RAMP_STEPS, RampedSos};
@@ -208,7 +208,7 @@ mod tests {
     use crate::filter::test_utils::{bin, gain, generate_sine, render};
     use crate::test_support::{RATE, assert_block_free, prepared};
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
     use tutti_units::{Hz, UnitAddr, UnitParam};
 
     fn mono() -> ChannelTopology {

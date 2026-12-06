@@ -437,7 +437,7 @@ fn rebound(layout: u32) -> Rebound {
 fn rebound_parts(
     loaded: &tutti_session::LoadedPlugin,
 ) -> tutti_session::Declarations<&'static str, tutti_session::Graph> {
-    use tutti_graph::ForkByClone;
+    use tutti_graph_node::ForkByClone;
     use tutti_nodes::testing::Const;
     use tutti_session::{Declarations, MainOutput, Mention, NodeDecl, PluginDecl};
     let mut d = Declarations::<&'static str, tutti_session::Graph>::default();
@@ -630,7 +630,7 @@ impl Rebound {
     /// [`fix_graph`](Self::fix_graph), every commit is refused.
     fn break_graph(&mut self) {
         use tutti_buffers::{ChannelLayout, ChannelTopology};
-        use tutti_graph::ForkByClone;
+        use tutti_graph_node::ForkByClone;
         use tutti_nodes::testing::Const;
         use tutti_session::{Mention, NodeDecl};
         let stereo = ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap();
@@ -825,7 +825,7 @@ fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
 /// input 0 (a `Channel` wire). Narrowed to the stereo layout, only the aux
 /// wire lost its edge, and it alone is listed.
 fn a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge() {
-    use tutti_graph::ForkByClone;
+    use tutti_graph_node::ForkByClone;
     use tutti_nodes::testing::Through;
     use tutti_session::{ChannelEnds, Mention, NodeDecl, Owner};
     let mut r = rebound_with(1, |d| {

@@ -4,16 +4,14 @@
 //!
 //! A note at frame 0 into a saw synth, 120 BPM at 48 kHz.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventOutputPort, OutputPort, ParamIn, PortSource, Renderer,
+    testing::WireDeclared,
+};
 
 use tutti_buffers::MaxBlock;
 
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, ParamIn, Prepare, Renderer,
-    TransportPosition,
-};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Law, Layer, LayerClock, LayerId, Polarity,

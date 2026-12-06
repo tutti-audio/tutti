@@ -7,10 +7,13 @@
 //! written out in the test. A render is compared with another only as the
 //! parallel executor against the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeGain, EdgeGainError, EdgeId, Editor, Executor, ForkTarget, GraphInvalid, GraphSpec,
+    InputPort, Op, OutputPort, Plan, PortSource, Renderer, Topology, ValidGraph, compile,
+    testing as common, testing::WireDeclared,
+};
 
 use common::spec_of;
-use tutti_graph::testing as common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,10 +21,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use common::{Harness, Kind, TestNode, bits, input_signal, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Edge, EdgeGain, EdgeGainError, EdgeId, Editor, Executor, ForkByClone, ForkTarget,
-    GraphInvalid, GraphSpec, InputPort, Io, Node, NodeKey, Op, OutputPort, Plan, PortSource,
-    Prepare, RangeView, Renderer, Shape, Status, Topology, Unforkable, ValidGraph, compile,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, Prepare, RangeView, Shape, Status, Unforkable,
 };
 use tutti_units::Gain;
 

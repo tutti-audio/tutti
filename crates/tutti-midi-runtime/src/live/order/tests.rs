@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::at;
 
 use tutti_fixtures::midi;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 
 use tutti_ump::{MidiChannel, NoteKeyEvent, NoteVelocity, U7};
 

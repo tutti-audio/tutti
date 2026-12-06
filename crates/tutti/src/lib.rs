@@ -145,9 +145,10 @@ pub use tutti_session::Error;
 pub use tutti_curve::DECLICK;
 pub use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, PlanTap, ReaderGone, Stamp,
-    TapAlign, TapEvent, TapId, TapOptions, TapReader, TapWriter,
+    Fade, InletNode, InletRing, Level, MeterReader, NodeMode, PlanTap, ReaderGone, Stamp, TapAlign,
+    TapEvent, TapId, TapOptions, TapReader, TapWriter,
 };
+pub use tutti_graph_node::FadeLaw;
 pub use tutti_rt::PushError;
 // The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.
 #[cfg(feature = "session")]
@@ -182,9 +183,9 @@ pub use tutti_codec::{Format, Pcm};
 
 // The session, its wiring and its requests.
 #[cfg(feature = "session")]
-pub use tutti_graph::NodeKey;
-#[cfg(feature = "session")]
 pub use tutti_graph::{EventInputPort, EventOutputPort};
+#[cfg(feature = "session")]
+pub use tutti_graph_node::NodeKey;
 #[cfg(feature = "plugin")]
 pub use tutti_plugin::catalog::ResolvedHosting;
 #[cfg(feature = "plugin")]
@@ -495,6 +496,14 @@ pub mod tempo {
 /// a program that builds one directly depends on `tutti-graph`.
 pub mod graph {
     pub use tutti_graph::{
+        CompileError, CycleEdge, Edge, EffectiveCell, GraphInvalid, Pass, PortSource, VerifyError,
+    };
+    pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix};
+    pub use tutti_graph::{FADE_CAPACITY, QUEUE_CAPACITY};
+    #[cfg(feature = "export")]
+    pub use tutti_graph::{GraphBuilder, Renderer};
+    pub use tutti_graph_node::RangeView;
+    pub use tutti_graph_node::{
         Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ErasedSetting,
         ForkByClone, HasParam, HasParams, HasPublished, HasSetting, HostValues, InBus, InEvents,
         Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
@@ -503,23 +512,19 @@ pub mod graph {
         SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
         declare_params, param_parts,
     };
-    pub use tutti_graph::{
-        BusInput, BusOutput, Channel, Chase, CompileError, ConstantMask, Continuity, CycleEdge,
-        Due, Edge, EffectiveCell, Event, EventKind, EventOrderError, EventRejected, EventWriter,
-        ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, GraphInvalid, Harmony,
-        HarmonyKind, InPlaceMask, NodeParts, Offset, ParamEvent, ParamInput, ParamKind, ParamPorts,
-        ParamPortsError, ParamRamp, ParamRangeCell, ParamRangeReader, ParamSegment, Pass,
-        PlayClock, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents, SubBlocks,
-        TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
-        TransportPosition, UmpAt, VerifyError, Wake, WiredMask,
+    pub use tutti_graph_node::{
+        BusInput, BusOutput, Channel, Chase, ConstantMask, Continuity, Due, Event, EventKind,
+        EventOrderError, EventRejected, EventWriter, ForkBuild, ForkCause, ForkFaultKind,
+        ForkHealth, ForkSource, Forked, Harmony, HarmonyKind, InPlaceMask, NodeParts, Offset,
+        ParamEvent, ParamInput, ParamKind, ParamPorts, ParamPortsError, ParamRamp, ParamRangeCell,
+        ParamRangeReader, ParamSegment, PlayClock, RenderMode, Resolution, SilenceMask,
+        SortedEvents, SubBlocks, TransportChange, TransportChangeRejected, TransportChanges,
+        TransportHistory, TransportPosition, UmpAt, Wake, WiredMask,
     };
-    pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix, RangeView};
-    pub use tutti_graph::{
-        FADE_CAPACITY, MAX_BUSES, MAX_EVENT_PORT_CAPACITY, MAX_NODE_LATENCY, MAX_NODE_TAIL,
-        MAX_PORTS, MAX_TRANSPORT_CHANGES, MIN_EVENT_PORT_CAPACITY, QUEUE_CAPACITY,
+    pub use tutti_graph_node::{
+        MAX_BUSES, MAX_EVENT_PORT_CAPACITY, MAX_NODE_LATENCY, MAX_NODE_TAIL, MAX_PORTS,
+        MAX_TRANSPORT_CHANGES, MIN_EVENT_PORT_CAPACITY,
     };
-    #[cfg(feature = "export")]
-    pub use tutti_graph::{GraphBuilder, Renderer};
 }
 
 /// The session's host plumbing (`tutti-session`): what a host that runs the
@@ -550,12 +555,14 @@ pub mod session {
     pub use tutti_graph::{
         BusError, BusOutputPort, CloseError, CommitError, EdgeGainError, Inserted, MissingSource,
         MixError, ModeError, NotEditable, ParamRangeError, PassError, ReplaceError, Rewired,
-        Unwired, Wired,
+        Unwired,
     };
     pub use tutti_graph::{
         BusFeed, BusFold, BusSide, EdgeFade, EdgeId, EventCapacityError, ForkError, InletCounts,
-        InstrumentNode, MainOutputError, MainOutputId, MeterId, NodeBus, ParamIn,
+        MainOutputError, MainOutputId, MeterId, NodeBus, ParamIn,
     };
+    pub use tutti_graph_node::InstrumentNode;
+    pub use tutti_graph_node::Wired;
     #[cfg(feature = "device")]
     pub use tutti_session::ClockError;
     #[cfg(any(

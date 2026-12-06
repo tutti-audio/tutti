@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 use tutti_session::{Session, SessionEvent};
 
 /// A stereo block, rendered: the width the offline engine supports.

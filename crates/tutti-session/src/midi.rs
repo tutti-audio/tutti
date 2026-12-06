@@ -16,11 +16,11 @@
 
 use std::collections::BTreeMap;
 use tutti_buffers::Float;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{HostValues, NodeConfig, NodeKey, Offset, UmpAt};
 use tutti_platform::Instant;
 
 use std::sync::{Arc, Weak};
-use tutti_graph::{EventTapOptions, EventTapReader, HostValues, NodeConfig, NodeKey, Offset};
+use tutti_graph::{EventTapOptions, EventTapReader};
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
     ClipEvents, ClockMap, DeviceGeneration, GenerationWriter, LIVE_INLET_CAPACITY, MidiClipConfig,
@@ -180,7 +180,7 @@ impl OutputTiming {
 
 /// An output node's tap, in events: the ring its output is copied into between
 /// two updates (a note-off is kept up to
-/// [`note_off_room`](tutti_graph::note_off_room) of it).
+/// [`note_off_room`](tutti_graph_node::note_off_room) of it).
 pub(crate) const MIDI_OUT_TAP_CAPACITY: tutti_graph::EventCapacity =
     tutti_graph::EventCapacity::of(1024);
 
@@ -1099,7 +1099,7 @@ impl MidiState {
         link: Option<&crate::midi_link::MidiLink>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> bool {
         let Some(link) = link else { return false };
         let mut io = link.lock();
@@ -1204,7 +1204,7 @@ impl MidiState {
     pub(crate) fn midi_network_phase<F: Float>(
         &mut self,
         graph: &mut Graph<F>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> bool {
         let edited = self
             .networks
@@ -1254,7 +1254,7 @@ impl MidiState {
     fn settle<T: Following>(
         slot: &mut Option<T>,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         let Some(follower) = slot.as_mut() else {
             return;
@@ -1281,7 +1281,7 @@ impl MidiState {
     pub(crate) fn clock_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> Vec<Placed> {
         let Some(clock) = self.clock.as_mut() else {
             return Vec::new();
@@ -1297,7 +1297,7 @@ impl MidiState {
     pub(crate) fn machine_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> Vec<Placed> {
         let Some(machine) = self.machine.as_mut() else {
             return Vec::new();
@@ -1318,7 +1318,7 @@ impl MidiState {
     pub(crate) fn follow_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         out.extend(self.follow_events.drain(..).map(Into::into));
         let Some(follow) = self.follow.as_mut() else {
@@ -1826,7 +1826,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// other target is tapped on the live input [`input`](Self::input)
     /// opened for it. A reader of
     /// `capacity` events (a non-note-off is refused once that many are held, a
-    /// note-off is kept up to [`note_off_room`](tutti_graph::note_off_room) of
+    /// note-off is kept up to [`note_off_room`](tutti_graph_node::note_off_room) of
     /// it; both counted by [`EventTapReader::take_lost`]).
     ///
     /// Read it with [`EventTapReader::drain`] from a thread of your own. Each
@@ -2277,7 +2277,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// generation on when its last handle drops.
     pub(crate) fn add_output_node(&mut self) -> (NodeKey, EventTapReader, Departure) {
         let (departure, generation) = Departure::new();
-        let key = self.graph.add(tutti_graph::ForkByClone(
+        let key = self.graph.add(tutti_graph_node::ForkByClone(
             tutti_midi_runtime::MidiOutNode::new().following(&generation),
         ));
         let node = key.erase();
@@ -2453,7 +2453,8 @@ mod tests {
     struct Recording(Arc<tutti_rt::Mutex<Vec<Vec<UmpAt>>>>);
     impl tutti_midi_runtime::MidiOut for Recording {
         fn queue_timed(&self, batch: &[tutti_midi_runtime::Outgoing]) -> tutti_midi_runtime::Taken {
-            let events: Vec<tutti_graph::UmpAt> = batch.iter().map(|e| (e.at, e.ump)).collect();
+            let events: Vec<tutti_graph_node::UmpAt> =
+                batch.iter().map(|e| (e.at, e.ump)).collect();
             self.0.lock().push(events.to_vec());
             tutti_midi_runtime::Taken::within(batch, batch.len())
         }

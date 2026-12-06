@@ -1,0 +1,47 @@
+[package]
+name = "tutti-graph-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "What a node author writes against the tutti audio graph: the Node trait, its ports, params, events and transport time"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+keywords = ["audio", "real-time", "dsp"]
+categories = ["multimedia::audio"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# `Serialize` and `Deserialize` on `RenderMode` and `Offset`, which a plugin's IPC carries.
+serde = ["dep:serde"]
+
+[dependencies]
+tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
+# The unit newtypes and the latency / tail vocabulary.
+tutti-units = { version = "0.0.1", path = "../tutti-units" }
+tutti-music = { version = "0.0.1", path = "../tutti-music" }
+# `TempoMap`, lent to nodes once per block (`Cx::tempo`).
+tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
+atomic_float = "1.1"
+tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
+# `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported from the root.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
+# `Law`, the closed set of easings a param segment and a ramp move along.
+tutti-curve = { version = "0.0.1", path = "../tutti-curve" }
+# `Ump`, the packet an event carries, and its note-off test.
+tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }
+# The `Pod` derive of the audio-thread log's `LogFilter`.
+bytemuck = { version = "1.16", features = ["derive"] }
+# `RenderMode`'s and `Offset`'s wire form, with `serde`.
+serde = { version = "1", features = ["derive"], optional = true }
+# The `Error` derive of the crate's error types.
+thiserror = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+# The doctests build a `GraphBuilder` to run the node they show.
+tutti-graph = { path = "../tutti-graph" }
+tutti-fixtures = { path = "../../testing/tutti-fixtures" }
+proptest = "1.9.0"

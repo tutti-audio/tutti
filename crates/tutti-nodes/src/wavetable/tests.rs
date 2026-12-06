@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_support::{RATE, render_f64};
 use tutti_buffers::{Mono, Planes};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{Direct, assert_param_fork, drive};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{Direct, assert_param_fork, drive};
 
 /// A table of one frame per slice of `frames`, in `F`.
 fn table<F: Float>(frames: &[&[F]]) -> Arc<Wavetable<F>> {

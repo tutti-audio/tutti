@@ -3,7 +3,8 @@
 use std::time::Duration;
 use tutti_coremidi_ffi::{BlockRefusal, Error, ump_endpoints};
 use tutti_fixtures::unique_name;
-use tutti_graph::{EventCapacity, Offset};
+use tutti_graph::EventCapacity;
+use tutti_graph_node::Offset;
 use tutti_midi_device::FunctionBlock;
 use tutti_midi_hardware::{MidiHardwareConfig, MidiHardwareError, MidiSession, VirtualSpec};
 use tutti_midi_runtime::InputInlets;

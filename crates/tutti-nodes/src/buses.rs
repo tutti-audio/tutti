@@ -3,7 +3,7 @@
 //! would have to guess.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::Buses;
+use tutti_graph_node::Buses;
 
 /// A main bus of `width` channels at the engine's speakers for that width
 /// (`ChannelTopology::default_for`), so the graph's mix and bypass fold a mono

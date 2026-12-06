@@ -9,14 +9,14 @@ use tutti_buffers::MaxBlock;
 use crate::common::{self, at, beat_of, connect};
 
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventKind, EventLoss, Executor, InEvents, Io, Node, Prepare, Shape, Status,
-    TransportPosition, Unforkable,
+use tutti_graph::{Editor, EventLoss, Executor};
+use tutti_graph_node::{
+    Cx, EventKind, InEvents, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
+    Unforkable,
 };
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_ump::{MidiChannel, Ump};
-use tutti_units::{Bpm, SampleRate, Samples};
+use tutti_units::{Bpm, Losses, SampleRate, Samples};
 
 /// `(note-ons, note-offs)` the sink received, and the keys it ends holding.
 #[derive(Default)]
@@ -212,8 +212,8 @@ fn a_loss_is_counted_exactly_and_leaves_no_orphan() {
     assert_eq!((t.ons, t.offs), (256, 256));
     assert!(t.held.is_empty());
     assert_eq!(r.exec.dropped_event_count(), 88);
-    let sum: u32 = losses.iter().map(|l| l.count).sum();
-    assert_eq!(sum, 88);
+    let sum: Losses = losses.iter().map(|l| l.count).sum();
+    assert_eq!(sum, Losses::refused(88));
     assert!(
         losses
             .iter()
@@ -275,7 +275,7 @@ fn a_refused_note_off_goes_out_in_a_following_block() {
 }
 
 /// The event capacity of `node`'s shape once prepared for `block` frames.
-fn port_capacity(mut node: impl tutti_graph::Node<f32>, block: usize) -> Option<u32> {
+fn port_capacity(mut node: impl tutti_graph_node::Node<f32>, block: usize) -> Option<u32> {
     node.prepare(&Prepare::new(
         SampleRate::SR_48K,
         MaxBlock::of(Samples::new(block)),

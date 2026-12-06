@@ -54,6 +54,9 @@ tutti-timeline = { path = "../../crates/tutti-timeline", optional = true }
 # unifies, so `tutti-graph`'s own tests may link a second copy of it through this
 # crate: none passes its own types into `event_rig`, so the copies never meet.
 tutti-graph = { path = "../../crates/tutti-graph", optional = true }
+tutti-graph-node = { path = "../../crates/tutti-graph-node", optional = true }
+# `render_blocks` drives a node block by block through the rig.
+tutti-node-contract = { path = "../tutti-node-contract", optional = true }
 # `vbap-mix`: the panner-per-source mix and its bass send, wired into a graph
 # (`vbap_mix`, `bass_send`). They take `tutti-graph`'s `GraphBuilder` and `NodeKey`,
 # which have one copy; `tutti-nodes` dev-depends on this crate, so its own
@@ -77,7 +80,7 @@ coreaudio-sys = { version = "0.2", optional = true }
 
 [features]
 # `EventRig` and `Sink`: a graph that logs the MIDI its event inputs receive.
-graph = ["dep:tutti-graph", "tutti-graph/testing", "tutti-graph/contract"]
+graph = ["dep:tutti-graph", "dep:tutti-graph-node", "dep:tutti-node-contract", "tutti-graph/testing"]
 # `vbap_mix` and `bass_send`: a panner per source wired onto the output channels, and
 # the LFE's low-passed send.
 vbap-mix = ["graph", "dep:tutti-nodes", "dep:tutti-dsp"]

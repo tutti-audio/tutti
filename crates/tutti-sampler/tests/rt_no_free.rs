@@ -18,8 +18,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Wave};
-use tutti_graph::Published;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::Published;
+use tutti_node_contract::Direct;
 use tutti_rt::Reclaim;
 use tutti_sampler::testing::MockTransport;
 use tutti_sampler::testing::wait_for_open;

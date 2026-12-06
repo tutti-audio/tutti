@@ -13,7 +13,7 @@ use tutti_dsp::{
     PhaserControls, Ramp, Stages, Stagger, StaggerError, Steps, SweepRange, allpass_complement,
     sweep_hz,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Bipolar, Feedback, Hz, PhaseIncrement, SampleRate, Tail};
 
 use super::sweep_clock::{SEGMENT, SweepClock};
@@ -65,8 +65,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)), `N` in and `N` out, with no latency.
-/// Inserted, its controls are a [`ParamSet`](tutti_graph::ParamSet) over those three; a fork
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)), `N` in and `N` out, with no latency.
+/// Inserted, its controls are a [`ParamSet`](tutti_graph_node::ParamSet) over those three; a fork
 /// starts from the values last set through it, with the LFO back at the start. The graph
 /// prepares it at the device rate before its first block, and **a re-prepare restarts the
 /// sweep**. Its tail is [`Tail::Unknown`] (the feedback
@@ -345,8 +345,8 @@ mod tests {
     use super::*;
     use crate::test_support::{assert_modulated_shape, drive_kernel, render_driven_in_blocks};
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::contract::{assert_declared_tail, assert_param_fork, drive, prepared};
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::{assert_declared_tail, assert_param_fork, drive, prepared};
     use tutti_units::{
         Bipolar, Phase, PhaseIncrement, PhaseStep, Real, RunningPhase, Samples, UnitParam,
     };
@@ -553,7 +553,7 @@ mod tests {
     }
 
     /// Moves the rate, the depth and the feedback through the node's `ParamSet`.
-    fn move_the_three(set: &tutti_graph::ParamSet) {
+    fn move_the_three(set: &tutti_graph_node::ParamSet) {
         assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
         assert_eq!(set.set(UnitParam::Depth, 0.2), Ok(()));
         assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));

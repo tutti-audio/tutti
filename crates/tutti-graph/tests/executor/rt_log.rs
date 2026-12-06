@@ -3,18 +3,18 @@
 //! coalesced, gated and merged by frame, on the one-participant executor and on the
 //! parallel one, which renders the same samples with logging on.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, Executor, OutputPort, PortSource, RtLogReaders, testing as common,
+    testing::WireDeclared,
+};
 
 use common::{TestPool, prepare, test_pool};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::contract::Direct;
-use tutti_graph::{
-    Cx, Editor, Executor, Io, LogFilter, Node, NodeKey, Prepare, RtLevel, RtLogReaders, RtRecord,
-    RtTarget, RtValue, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, LogFilter, Node, NodeKey, Prepare, RtLevel, RtRecord, RtTarget, RtValue, Shape, Status,
+    TransportPosition, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
+use tutti_node_contract::Direct;
 use tutti_units::{Frame, SampleRate, Tail};
 
 /// Sites are statics: coalescing compares the literal's address, which the

@@ -3,9 +3,9 @@
 
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelTopology, MaxBlock};
-use tutti_graph::{
-    Cx, EventOutputPort, GraphBuilder, IntoNode, Io, Node, NodeParts, OutEvents, ParamEvent,
-    ParamIn, ParamSegment, Prepare, Shape, Status,
+use tutti_graph::{EventOutputPort, GraphBuilder, ParamIn};
+use tutti_graph_node::{
+    Cx, IntoNode, Io, Node, NodeParts, OutEvents, ParamEvent, ParamSegment, Prepare, Shape, Status,
 };
 use tutti_nodes::{CompressorConfig, CompressorControls, CompressorNode};
 use tutti_units::{CompressionRatio, Db, SampleRate, Samples, Seconds, UnitParam};
@@ -69,7 +69,7 @@ fn render(sends: Vec<(u64, ParamSegment)>, block: usize) -> Vec<f32> {
     let c = g.add(NodeParts::new(node, (), fork, None));
     g.connect_input(0, c, 0);
     g.connect_output(c, 0, 0);
-    let s = g.add(tutti_graph::Unforkable(Sends(sends)));
+    let s = g.add(tutti_graph_node::Unforkable(Sends(sends)));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,

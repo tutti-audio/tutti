@@ -2,14 +2,14 @@
 //! The Tutti audio engine's built-in DSP nodes: filters, delays, dynamics,
 //! modulation effects, mixing and automation.
 //!
-//! Every node here is a graph node (`tutti_graph::Node`), and a node file holds
+//! Every node here is a graph node (`tutti_graph_node::Node`), and a node file holds
 //! only the adapter: shape, prepare, process, params and fork. The algorithm each
 //! one runs is a pure function or struct over slices in `tutti-dsp`: the filter
 //! coefficients and steps (`SvfDesign`, `LadderDesign`, `CrossoverModel`), the dynamics
 //! curves and recurrences, `Convolver`, `DelayLine` and the waveshaping curves. Build one, insert it
 //! into a graph (`tutti_graph::{GraphBuilder, Editor}`), wire it, and the graph
 //! prepares it at the device rate and renders it. Inserting a node hands back its
-//! controls, usually a `tutti_graph::ParamSet` addressed by `UnitParam` (a
+//! controls, usually a `tutti_graph_node::ParamSet` addressed by `UnitParam` (a
 //! `UnitAddr` for a node with several params of a kind), which change the running
 //! node without a lock.
 //!
@@ -107,7 +107,7 @@
 //!   height, spread and width, or the blend), ramped. A mix of several panned sources
 //!   is plain fan-in: wire each panner's outputs to the same graph ports.
 //! - **Param ports** — each modulatable node declares its params once, with its
-//!   config (`#[derive(tutti_graph::Params)]`), as param ports, filled per
+//!   config (`#[derive(tutti_graph_node::Params)]`), as param ports, filled per
 //!   frame from one event source each (read through `Io::param`).
 //! - **Modulation** — the `automation` module's `ControlLaneNode`, which
 //!   evaluates a `tutti_modulation::ControlProgram` into a param port,
@@ -141,7 +141,8 @@
 //! # use tutti_buffers::Planes;
 //! use tutti_buffers::{ChannelLayout, MaxBlock};
 //! use tutti_units::{Hz, Q, UnitParam};
-//! use tutti_graph::{Prepare, Renderer};
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::Renderer;
 //! use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 //! use tutti_units::{SampleRate, Samples};
 //!
@@ -237,7 +238,7 @@
 //! past the prepared rate's Nyquist is held under it, not refused. The nodes that are not
 //! kernels ([`LfoNode`], [`ConvolverNode`]) take their rate from `prepare` too. To drive a node
 //! outside a graph, prepare it first (`tutti_graph::Renderer::alone`, or
-//! `tutti_graph::contract::prepared` in tests).
+//! `tutti_node_contract::prepared` in tests).
 //!
 //! ## Items
 //!
@@ -275,7 +276,7 @@
 //!   channel sums its sources), not a node's, and so is folding between
 //!   channel layouts (a bus edge between declared buses).
 //! - Param ports: the params each node declares once, in its config
-//!   (`#[derive(tutti_graph::Params)]`), which a control lane drives
+//!   (`#[derive(tutti_graph_node::Params)]`), which a control lane drives
 //!   ([`ControlLaneNode`](automation::ControlLaneNode)).
 //! - Modules: [`automation`] (lanes and recording).
 //!

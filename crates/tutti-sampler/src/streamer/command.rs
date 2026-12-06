@@ -4,15 +4,14 @@ use tutti_rt::RingFloat;
 
 use super::record::Record;
 
-tutti_rt::id! {
-    /// One open stream's identity: minted on the control side when the open is
-    /// asked for ([`DiskStreamer::open`](crate::DiskStreamer::open)), never
-    /// reused, and what every command about the stream names. A host is
-    /// handed one ([`StreamHandle::id`](crate::StreamHandle::id),
-    /// [`StreamReader::id`](crate::StreamReader::id)); a number it makes up
-    /// names no open stream, which the streamer ignores.
-    pub struct StreamId;
-}
+/// One open stream's identity: minted on the control side when the open is
+/// asked for ([`DiskStreamer::open_stream`](crate::DiskStreamer::open_stream)), never
+/// reused, and what every command about the stream names. A host is
+/// handed one ([`StreamHandle::id`](crate::StreamHandle::id),
+/// [`StreamReader::id`](crate::StreamReader::id)); a number it makes up
+/// names no open stream, which the streamer ignores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub struct StreamId(std::num::NonZeroU64);
 
 /// Command sent to the Streamer thread.
 #[derive(Debug)]

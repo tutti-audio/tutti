@@ -13,7 +13,7 @@ use tutti_engine::{
     AudioCallbackState, MAX_FRAMES, ManualStreamDriver, OutputBlock, OutputQuantum, OutputSpec,
     OutputStream, QuantumOutOfRange,
 };
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_nodes::testing::Const;
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};

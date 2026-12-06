@@ -5,7 +5,7 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 
 use tutti_dsp::EnvelopeStages;
-use tutti_graph::{HostValues, IntoNode, NodeConfig, ParamSet};
+use tutti_graph_node::{HostValues, IntoNode, NodeConfig, ParamSet};
 use tutti_polysynth::{
     AdditiveVoice, InstrumentConfig, InstrumentVoice, KarplusVoice, MasterVolume, ModalVoice,
     NoteInstrument, OscillatorType, SynthConfig, UnisonConfig, UnisonVoices, WaveguideVoice,

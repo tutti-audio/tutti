@@ -20,7 +20,7 @@ use crate::synth_voice::SynthVoice;
 use crate::tuning::key_freq;
 use crate::voice::Gate;
 use crate::{SynthVoices, SynthVoicesConfig, UnisonEngine};
-use tutti_graph::{EventKind, SubBlocks};
+use tutti_graph_node::{EventKind, SubBlocks};
 use tutti_midi_protocol::channel_voice;
 use tutti_midi_protocol::{PitchBendSensitivity, UniversalReader};
 use tutti_music::Note;
@@ -37,9 +37,9 @@ use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Stop};
 ///
 /// Construct one from a [`SynthConfig`] with `PolySynth::from`. It is generic over
 /// the float it renders in (`f32` or `f64`: its voice bank runs `f32x8` or `f64x4`
-/// lanes) and, for either, a graph node (`tutti_graph::Node<F>`) with no audio input, stereo output and
+/// lanes) and, for either, a graph node (`tutti_graph_node::Node<F>`) with no audio input, stereo output and
 /// one MIDI event input; each event is applied on its own frame. Inserting it
-/// hands back a `tutti_graph::ParamSet` over its live params, by
+/// hands back a `tutti_graph_node::ParamSet` over its live params, by
 /// `UnitParam`: `Volume` (master gain, linear), and with a unison engine
 /// `Detune` (cents) and `StereoSpread` (0..1).
 ///
@@ -60,7 +60,8 @@ use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Stop};
 /// use std::num::NonZeroUsize;
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{Hz, Resonance, SampleRate, Samples};
-/// use tutti_graph::{Prepare, Renderer};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::Renderer;
 /// use tutti_polysynth::{FilterType, LadderSaturation, OscillatorType, PolySynth, SynthConfig};
 ///
 /// let synth = PolySynth::<f32>::from(
@@ -750,7 +751,7 @@ impl<F: SynthFloat> Clone for PolySynth<F> {
 mod tests;
 
 // Forking for the graph's export (`Editor::fork`): the synth is a
-// `tutti_graph::ParamNode`, so a fork is the template's `fork_fresh`, which is
+// `tutti_graph_node::ParamNode`, so a fork is the template's `fork_fresh`, which is
 // `fork_instance` with each param set to its authored value (what the host
 // last set through the `ParamSet`, not what a modulation source had added to
 // the cell). A fork carries no sounding voice and none of the by-value state

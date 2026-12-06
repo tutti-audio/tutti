@@ -4,7 +4,8 @@
 //! M2-104 (a Note On, a Control Change and a Pitch Bend as UMP words).
 
 use crate::common::{Mail, Seen, Src, Tap, blocks};
-use tutti_graph::{EventCapacity, ForkByClone, Stamp};
+use tutti_graph::{EventCapacity, Stamp};
+use tutti_graph_node::ForkByClone;
 use tutti_session::{
     Declarations, Graph, HeldReader, Key, Mention, NodeDecl, Session, WireStart as _,
 };

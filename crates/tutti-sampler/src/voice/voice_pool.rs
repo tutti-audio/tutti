@@ -25,8 +25,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Wave;
 use tutti_fixtures::render_blocks;
-use tutti_graph::contract;
-use tutti_graph::{IntoNode, Node, NodeParts, Prepare, Published};
+use tutti_graph_node::{IntoNode, Node, NodeParts, Prepare, Published};
 use tutti_rt::Reclaim;
 use tutti_units::SampleRate;
 use tutti_units::{Amplitude, Beat, Cents, Seconds, StretchFactor};
@@ -56,16 +55,16 @@ fn run(node: &mut dyn Node, t: &MockTransport, rate: f64, n: usize) -> Vec<Vec<f
 
 /// `node` as the graph takes it: the unit it renders, and the source a
 /// fork of it comes from.
-fn live_and_fork(node: impl IntoNode) -> (Box<dyn Node>, Box<dyn tutti_graph::ForkSource>) {
+fn live_and_fork(node: impl IntoNode) -> (Box<dyn Node>, Box<dyn tutti_graph_node::ForkSource>) {
     let NodeParts { node, fork, .. } = node.into_parts();
     (node, fork.expect("a forkable node"))
 }
 
 /// A fork of the node `source` is the fork source of, as a live
 /// duplicate takes it, prepared at `rate`.
-fn fork_of(source: &dyn tutti_graph::ForkSource, rate: f64) -> Box<dyn Node> {
+fn fork_of(source: &dyn tutti_graph_node::ForkSource, rate: f64) -> Box<dyn Node> {
     let mut node = source
-        .fork(tutti_graph::RenderMode::Realtime)
+        .fork(tutti_graph_node::RenderMode::Realtime)
         .expect("a memory voice forks")
         .node;
     node.prepare(&Prepare::new(
@@ -563,7 +562,7 @@ fn a_stretched_placed_voice_holds_its_pitch_across_blocks() {
         let wave = Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)));
 
         let row = placed_at(wave, 0.0).stretch(StretchFactor::new(factor));
-        let mut pool = contract::prepared(
+        let mut pool = tutti_node_contract::prepared(
             pool_over(2, vec![(1, row.into())]),
             SampleRate::of(SR),
             BLOCK,
@@ -1156,7 +1155,7 @@ fn a_voices_fork_keeps_its_window_and_reads_the_renders_transport() {
     let NodeParts { fork, .. } = voice_node(sampler, Playback::default()).into_parts();
     let mut node = fork
         .expect("a memory voice forks")
-        .fork(tutti_graph::RenderMode::Realtime)
+        .fork(tutti_graph_node::RenderMode::Realtime)
         .expect("a memory voice forks")
         .node;
     node.prepare(&Prepare::new(
@@ -1427,7 +1426,7 @@ fn a_voice_out_of_its_window_adds_nothing_at_any_finite_gain() {
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     for silent_gain in [3.0f64, 1.0e30] {
         let rows = vec![(0, voice(0.0, 0.5)), (1, voice(1_000.0, silent_gain))];
-        let mut pool = contract::prepared(pool_over(2, rows), SampleRate::of(SR), BLOCK);
+        let mut pool = tutti_node_contract::prepared(pool_over(2, rows), SampleRate::of(SR), BLOCK);
         let out = run(&mut pool, &t, SR, BLOCK);
         for (c, sign) in [(0, 1.0f32), (1, -1.0)] {
             for (i, &got) in out[c].iter().enumerate() {

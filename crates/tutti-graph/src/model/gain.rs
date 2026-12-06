@@ -45,7 +45,7 @@
 //! entry's `range`. That is the param port's step, not a copy of it: a driven
 //! lane keeps a one-port [`ParamState`], and the sum asks it for the lane's
 //! value at every frame ([`Weight::Frames`]), with the port's rules (the
-//! declick over [`DECLICK`](crate::DECLICK) when the source
+//! declick over [`DECLICK`](tutti_graph_node::DECLICK) when the source
 //! changes or goes, the base before the first event, a first block that
 //! starts at its value). The state is sized when the plan is applied, so
 //! nothing allocates on the audio thread.
@@ -60,14 +60,13 @@ use atomic_float::AtomicF64;
 use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
 use tutti_units::{Gain, LineRange, Samples, UnitAddr, UnitParam};
 
-use crate::exec::lane::{Progress, declick_between, fade_in, ramp_in};
+use crate::exec::declick::{Progress, declick_between};
 use crate::exec::param_state::ParamState;
 use crate::model::param_cells::{EffectiveCell, ParamRanges};
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
-use crate::node::param_event::ParamEvent;
+use tutti_graph_node::{ParamEvent, ParamPorts, ParamRangeCell, RangeView, fade_in, ramp_in};
 
-/// A fade an edge's lane runs over [`DECLICK`](crate::DECLICK), counted from the
+/// A fade an edge's lane runs over [`DECLICK`](tutti_graph_node::DECLICK), counted from the
 /// lane's first block under it. It is a value the editor holds for the lane (a
 /// cell the executor snapshots once per block, as the base is), so changing it
 /// on an edge that already has an entry is no recompile.
@@ -283,7 +282,7 @@ pub(crate) enum Weight<'a, F: Float> {
         goal: F,
         /// Fade frames before this block.
         k: Samples,
-        /// The fade's length, [`DECLICK`](crate::DECLICK) in frames.
+        /// The fade's length, [`DECLICK`](tutti_graph_node::DECLICK) in frames.
         len: Samples,
     },
     /// A driven lane: the weight at each frame, already clamped to the
@@ -323,8 +322,8 @@ pub(crate) struct FadeState<F: Float> {
     seen: EdgeFade,
     /// Where the running fade left from; meaningful while `progress` runs.
     start: F,
-    /// The fade's progress, over [`DECLICK`](crate::DECLICK) at the graph's
-    /// rate ([`Prepare::declick`](crate::Prepare)).
+    /// The fade's progress, over [`DECLICK`](tutti_graph_node::DECLICK) at the graph's
+    /// rate ([`Prepare::declick`](tutti_graph_node::Prepare)).
     progress: Progress,
     /// A fade that ended, until the executor has told the editor.
     finished: Option<EdgeFade>,
@@ -450,7 +449,7 @@ impl<F: Float> SumLane<F> {
     /// This block's weight, and the lane's state moved on to the next block.
     /// Reads the snapshot, never the cell. `source` is the lane's driving
     /// event output and its events this block, when the plan has one.
-    /// `declick` is the plan's declick length ([`Prepare::declick`](crate::Prepare)).
+    /// `declick` is the plan's declick length ([`Prepare::declick`](tutti_graph_node::Prepare)).
     ///
     /// A lane with a driven state runs the param port's step first
     /// ([`ParamState::port`]): when it delivers frames the weight is those
@@ -692,7 +691,7 @@ pub(crate) fn add<F: Float>(out: &mut [F], a: &[F], w: Weight<'_, F>) {
 mod tests {
     use super::*;
 
-    /// [`DECLICK`](crate::DECLICK) at 48 kHz.
+    /// [`DECLICK`](tutti_graph_node::DECLICK) at 48 kHz.
     const DECLICK: Samples = Samples::new(240);
 
     fn amp(v: f32) -> Gain {

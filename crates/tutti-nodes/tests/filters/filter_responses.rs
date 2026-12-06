@@ -9,8 +9,8 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Planes;
-use tutti_graph::contract::{drive_input, prepared};
-use tutti_graph::{Env, Node, PlayClock, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, Node, PlayClock, TransportChanges, TransportPosition};
+use tutti_node_contract::{drive_input, prepared};
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, EqBandConfig, EqBandNode,
     LadderFilterConfig, LadderFilterNode, LadderType, SvfFilterConfig, SvfFilterNode, SvfType,

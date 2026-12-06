@@ -359,17 +359,17 @@ fn inputs_three_and_four_of_sixteen_are_the_monitor() {
     cap.block(&data, edge::from_native::<f32, f32>);
 
     let mut node =
-        tutti_graph::contract::prepared(tutti_graph::InletNode::new(ring), SampleRate::SR_48K, 64);
-    let env = tutti_graph::Env {
+        tutti_node_contract::prepared(tutti_graph::InletNode::new(ring), SampleRate::SR_48K, 64);
+    let env = tutti_graph_node::Env {
         frame: tutti_units::Frame::new(0),
         sample_rate: SampleRate::SR_48K,
         block_len: Samples::new(3),
-        transport: tutti_graph::TransportPosition::default(),
-        changes: tutti_graph::TransportChanges::NONE,
-        play: tutti_graph::PlayClock::ZERO,
+        transport: tutti_graph_node::TransportPosition::default(),
+        changes: tutti_graph_node::TransportChanges::NONE,
+        play: tutti_graph_node::PlayClock::ZERO,
     };
     let heard =
-        tutti_graph::contract::drive_input(&mut node, &env, Planes::default(), &[], &[]).audio;
+        tutti_node_contract::drive_input(&mut node, &env, Planes::default(), &[], &[]).audio;
     assert_eq!(heard[0], [2.0, 102.0, 202.0]);
     assert_eq!(heard[1], [3.0, 103.0, 203.0]);
 }

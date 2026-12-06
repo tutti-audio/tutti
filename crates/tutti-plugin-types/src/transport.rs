@@ -16,7 +16,7 @@
 //! beat: one [`Beat`] per concept, read by VST2, VST3, CLAP and AU alike.
 
 use arrayvec::ArrayVec;
-use tutti_graph::MAX_TRANSPORT_CHANGES;
+use tutti_graph_node::MAX_TRANSPORT_CHANGES;
 use tutti_music::{LoopRange, TimeSignature};
 use tutti_ump::System;
 use tutti_units::{

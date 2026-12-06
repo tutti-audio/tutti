@@ -9,7 +9,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, GateBank, GateControls, GateSignals, KeyFilter, KeySource, Lerp,
     SimdLanes,
 };
-use tutti_graph::{ErasedSetting, HasSetting, Shape};
+use tutti_graph_node::{ErasedSetting, HasSetting, Shape};
 use tutti_rt::AtomicCell;
 use tutti_units::{CompressionRatio, Db, Hz, KeyFilterSetting, Q, SampleRate, Seconds, Tail};
 
@@ -59,7 +59,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// # Controls
 ///
 /// Threshold, attack, hold, release, range and ratio are live [`Params`](crate::Params) shared
-/// across clones, set through the node's [`ParamSet`](tutti_graph::ParamSet) or the
+/// across clones, set through the node's [`ParamSet`](tutti_graph_node::ParamSet) or the
 /// graph's `set_param` (a time under 0 reads as 0 and a range over 0 dB as 0 dB).
 ///
 /// **The threshold is read per frame** when the graph drives it: a control signal on its port is the
@@ -73,8 +73,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, a fork of it starts from
-/// the values last set through its [`ParamSet`](tutti_graph::ParamSet). The graph prepares
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, a fork of it starts from
+/// the values last set through its [`ParamSet`](tutti_graph_node::ParamSet). The graph prepares
 /// it at the device rate before its first block.
 ///
 /// `F` is the float of the graph it runs in, and of the detector, the gain and the key filter.
@@ -126,7 +126,7 @@ impl GateConfig {
     /// it, which sounds more natural on drums and room mics.
     ///
     /// The attack and release coefficients and the hold count are derived from the times at
-    /// the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it.
+    /// the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it.
     #[must_use]
     pub fn controls(self, controls: GateControls) -> Self {
         Self { controls, ..self }
@@ -292,8 +292,8 @@ impl GateSet {
 mod tests {
     use super::*;
     use crate::test_support::{RATE_44K, prepared_at, tick, tick_fed};
-    use tutti_graph::contract::drive;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::drive;
     use tutti_units::UnitParam;
 
     // The nodes under test are `f32` (the session's audio format), so their tolerances are

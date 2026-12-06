@@ -12,21 +12,21 @@
     reason = "a frame index reads several outputs and the signal at that frame"
 )]
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    CompileError, CycleEdge, Edge, EdgeId, Editor, EventOutputPort, ForkTarget, GraphInvalid,
+    GraphSpec, InputPort, NodeMix, NodeMode, OutputPort, ParamIn, PortSource, Topology, ValidGraph,
+    compile, testing as common, testing::WireDeclared,
+};
 
 use common::spec_of;
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
 use common::{Harness, Kind, SpecBehaviour, driver_value, input_signal, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    CompileError, CycleEdge, Edge, Editor, EventOutputPort, ForkTarget, GraphInvalid, GraphSpec,
-    InputPort, NodeKey, NodeMix, NodeMode, OutputPort, ParamIn, ParamPorts, ParamPortsError,
-    PortSource, RangeView, RenderMode, Topology, TransportPosition, ValidGraph, compile,
+use tutti_graph_node::{
+    NodeKey, ParamPorts, ParamPortsError, RangeView, RenderMode, TransportPosition,
 };
 use tutti_units::ParamRange;
 use tutti_units::{Mix, Tail, UnitAddr, UnitParam};
@@ -602,22 +602,22 @@ fn the_mix_port_is_refused_as_a_param_is() {
 #[derive(Clone)]
 struct Triple;
 
-impl tutti_graph::Node for Triple {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::through_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Triple {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::through_unassigned(ChannelLayout::MONO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let n = io.frames();
         let (ins, mut outs) = io.split();
         for i in 0..n {
             outs.get(0)[i] = 3.0 * ins.get(0)[i];
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -625,7 +625,7 @@ impl tutti_graph::Node for Triple {
 fn solo() -> (Editor, tutti_graph::Executor) {
     let (mut ed, mut exec) = Editor::new(prepare(BLOCK));
     ed.resize_inputs(ChannelLayout::MONO);
-    ed.insert(key(1), "triple", tutti_graph::ForkByClone(Triple));
+    ed.insert(key(1), "triple", tutti_graph_node::ForkByClone(Triple));
     ed.connect_edge(EdgeId::into_port(
         at(1),
         Edge::Direct(PortSource::MainInput(0)),

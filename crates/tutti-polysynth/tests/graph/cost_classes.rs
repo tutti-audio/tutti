@@ -3,21 +3,19 @@
 //! sibling synths pack into fewer tasks than undeclared ones, and the render on a pool is bit
 //! for bit the one-participant one.
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, OutputPort, PortSource,
+    WorkerPool, testing::declare_outputs,
+};
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::signal::plane_bits as bits;
-use tutti_graph::EdgeId;
 
-use tutti_graph::NodeKey;
-use tutti_graph::WorkerPool;
-use tutti_graph::{
-    Cost, Cx, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Io, Node, Prepare,
-    Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cost, Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_polysynth::{OscillatorType, PolySynth, SynthConfig, UnisonConfig, UnisonVoices};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Voice2};

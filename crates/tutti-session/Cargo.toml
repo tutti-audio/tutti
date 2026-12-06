@@ -29,6 +29,7 @@ tutti-music = { version = "0.0.1", path = "../tutti-music", default-features = f
 atomic_float = "1.1"
 tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
 # The project's tempo map, which a bounce's range and clock are derived from.
 tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
@@ -213,7 +214,7 @@ tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
 # (`src/plugin.rs`, `src/bypass.rs`, `src/plugin/fake_hosting.rs` and the
 # `losses`, `plugin_health`, `plugin_params` and `plugin_state` files under
 # `src/plugin/fake_hosting/`) and `tests/export/export_fork_synth.rs`.
-tutti-graph = { path = "../tutti-graph", features = ["contract"] }
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 # The mock `plugin-server` (`tutti_plugin::testing`): a served plugin the
 # session tests drive without a subprocess, for what only a served plugin does
 # (an unanswered write, a closed stream, a held round trip).

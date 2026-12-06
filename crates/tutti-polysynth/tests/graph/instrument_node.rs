@@ -1,7 +1,8 @@
 //! The instrument node in a graph: with no event it renders silence, in stereo.
 
 use tutti_buffers::MaxBlock;
-use tutti_graph::{Prepare, Renderer};
+use tutti_graph::Renderer;
+use tutti_graph_node::Prepare;
 use tutti_polysynth::{InstrumentConfig, InstrumentVoice, NoteInstrument};
 use tutti_units::{SampleRate, Samples};
 

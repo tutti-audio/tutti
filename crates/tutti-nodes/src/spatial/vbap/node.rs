@@ -1,6 +1,6 @@
 use tutti_buffers::{Bed, ChannelLayout, Float, Fold, Mono, MonoMut};
 use tutti_dsp::{BedLayout, COEFF_INTERVAL, Lerp, Ramp, VbapGains, VbapKernel};
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_units::UnitParam;
 use tutti_units::{Azimuth, Elevation, SampleRate, Seconds, Spread, StereoWidth, Tail};
 
@@ -64,8 +64,8 @@ fn ramp_steps(rate: SampleRate) -> u32 {
 ///
 /// Build it from a [`VbapPannerConfig`] over a [`BedLayout`], whose speakers sit where
 /// `tutti_buffers::Bed::direction` puts them. It is a
-/// graph node (`tutti_graph::Node` and [`ParamNode`](tutti_graph::ParamNode)); inserting it hands back its
-/// [`ParamSet`](tutti_graph::ParamSet) ([`UnitParam::Azimuth`], [`Elevation`](tutti_units::UnitParam::Elevation),
+/// graph node (`tutti_graph_node::Node` and [`ParamNode`](tutti_graph_node::ParamNode)); inserting it hands back its
+/// [`ParamSet`](tutti_graph_node::ParamSet) ([`UnitParam::Azimuth`], [`Elevation`](tutti_units::UnitParam::Elevation),
 /// [`Spread`](tutti_units::UnitParam::Spread) and [`StereoWidth`](tutti_units::UnitParam::StereoWidth)),
 /// which move the source lock-free while it renders, and a graph's control
 /// lanes may drive all four. A mono source presents the same sample on both
@@ -77,7 +77,8 @@ fn ramp_steps(rate: SampleRate) -> u32 {
 /// # use tutti_buffers::Planes;
 /// use tutti_buffers::{Bed, MaxBlock};
 /// use tutti_units::{SampleRate, Samples, UnitParam};
-/// use tutti_graph::{ParamNode, Prepare, Renderer};
+/// use tutti_graph_node::{ParamNode, Prepare};
+/// use tutti_graph::Renderer;
 /// use tutti_dsp::BedLayout;
 /// use tutti_nodes::{VbapPannerConfig, VbapPannerNode};
 ///
@@ -343,7 +344,7 @@ impl<F: Float> Node<F> for VbapPannerNode<F> {
             .param_ports(self.declared_ports())
             // A blended gain pair per output channel and frame, and two
             // solves per grid segment while the source moves.
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
     }
 
     fn prepare(&mut self, p: &Prepare) {

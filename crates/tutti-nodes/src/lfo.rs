@@ -1,6 +1,6 @@
 //! The audio-rate LFO node.
 //!
-//! [`LfoNode`] owns everything *audio*: the `tutti_graph::Node` impl, the clock
+//! [`LfoNode`] owns everything *audio*: the `tutti_graph_node::Node` impl, the clock
 //! position, the sample rate, the beat read from each block's `Env`. It calls
 //! [`Waveform::raw_at`] for the one pure step `cycles -> value`, the same
 //! function a control lane evaluates, so a beat-synced node and lane produce
@@ -18,7 +18,7 @@ use tutti_units::UnitParam;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_dsp::{Lfo, LfoWave};
-use tutti_graph::{
+use tutti_graph_node::{
     Continuity, Cx, Env, Io, Node, Offset, Prepare, Shape, Status, TransportPosition,
 };
 use tutti_rt::AtomicWord;
@@ -54,7 +54,7 @@ pub enum LfoSync {
     #[default]
     Free,
     /// The phase is read from the transport beat of each frame of the block
-    /// ([`tutti_graph::Env::for_each_beat`]), one cycle per [`beats_per_cycle`]
+    /// ([`tutti_graph_node::Env::for_each_beat`]), one cycle per [`beats_per_cycle`]
     /// (a larger span is slower). Sample-accurate, and the same offline. The rate
     /// param is not in use, and kept.
     ///
@@ -116,7 +116,7 @@ fn continues(
     }
 }
 
-/// The audio-rate LFO: a graph node (`tutti_graph::Node`, no inputs, one
+/// The audio-rate LFO: a graph node (`tutti_graph_node::Node`, no inputs, one
 /// output) that computes a clock position in unwrapped cycles — free-running,
 /// or from the transport beat of its block's `Env` — and reads its [`Waveform`]
 /// there.
@@ -137,7 +137,7 @@ fn continues(
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, its controls are a [`ParamSet`](tutti_graph::ParamSet)
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, its controls are a [`ParamSet`](tutti_graph_node::ParamSet)
 /// over the depth ([`UnitParam::Depth`]) and the rate ([`UnitParam::Rate`], in [`Hz`]),
 /// whatever the node's [`LfoSync`], the one route to them. Both are read per frame (the
 /// rate while free). It is a source with no ring-out
@@ -169,7 +169,7 @@ fn continues(
 ///   ([`TransportPosition::continuity`]).
 ///
 /// **Fork, clone, reset.** A clone shares the sync word and carries the offset and its
-/// remaining frames; a fork ([`ParamNode::fork_fresh`](tutti_graph::ParamNode::fork_fresh))
+/// remaining frames; a fork ([`ParamNode::fork_fresh`](tutti_graph_node::ParamNode::fork_fresh))
 /// holds a word of its own at the value at the fork and is reset: the free clock at cycle
 /// zero and no offset. A reset drops the offset.
 #[derive(Clone, Debug)]
@@ -202,7 +202,7 @@ pub struct LfoNode {
 // rate, whatever its sync; and the [`LfoConfig`] it is made from: its shape, its starting
 // depth, rate, beat span, phase and sync. Both params are read per frame. The sync is a
 // setting a running node reads once per block (no port).
-tutti_graph::declare_params!([] LfoNode,
+tutti_graph_node::declare_params!([] LfoNode,
     /// The clock is chosen by `sync`, and the rate and the beat span are kept whichever it
     /// is: a node keeps both, and a switch of the running node picks one. The default is a
     /// free node at 1 Hz, one cycle a beat when synced.
@@ -284,7 +284,7 @@ impl LfoNode {
 impl<F: Float> Node<F> for LfoNode {
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO)
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
             .tail(Tail::None)
             .param_ports(self.declared_ports())
     }
@@ -428,9 +428,9 @@ impl LfoNode {
 mod tests {
     use super::*;
     use tutti_buffers::MaxBlock;
-    use tutti_graph::ParamNode;
-    use tutti_graph::contract::{Direct, assert_param_fork};
-    use tutti_graph::{Env, PlayClock, Renderer, TransportChanges};
+    use tutti_graph::Renderer;
+    use tutti_graph_node::{Env, ParamNode, PlayClock, TransportChanges};
+    use tutti_node_contract::{Direct, assert_param_fork};
     use tutti_units::{Beat, Bpm, Frame, Samples};
 
     // The waveform math is `tutti-modulation`'s, and so are the tests that pin it.
@@ -508,7 +508,7 @@ mod tests {
 
     /// A fork starts from the values last set through the node's
     /// `ParamSet` and shares no cell with it (see
-    /// `tutti_graph::contract::assert_param_fork`). The declared params are the depth and
+    /// `tutti_node_contract::assert_param_fork`). The declared params are the depth and
     /// the rate whatever the config's sync.
     #[test]
     fn the_declared_params_are_depth_and_rate_whatever_the_sync() {

@@ -7,7 +7,7 @@
 //! is as it was.
 
 use std::ptr;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_units::ParamId;
 
 use crate::support::midi_events;
@@ -26,7 +26,7 @@ use tutti_clap_host::{
     ClapEvent, EventList, FlushEvents, InputEventList, InputRooms, NoteExpressionType,
     OutputEventList, OutputRooms,
 };
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::{
     ParameterChanges, ParameterQueue, RtMidiEvents, WireMidi, sysex_assembler,
 };

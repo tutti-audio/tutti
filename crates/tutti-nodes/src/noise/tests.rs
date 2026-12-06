@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::RATE;
-use tutti_graph::contract::Direct;
+use tutti_node_contract::Direct;
 use tutti_rt::SplitMix64;
 
 /// `frames` of a node of `colour`, from the start.

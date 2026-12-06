@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::{ChannelLayout, Wave};
-use tutti_graph::contract::Direct;
+use tutti_node_contract::Direct;
 use tutti_sampler::testing::{MockTransport, placed_config, voice_node};
 use tutti_sampler::{
     Playback, SlotId, VoiceCount, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig,

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
 use tutti_plugin_types::StateError;
 use tutti_units::{Normalized, ParamId};

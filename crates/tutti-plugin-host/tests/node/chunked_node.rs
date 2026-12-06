@@ -18,11 +18,11 @@ use tutti_buffers::MaxBlock;
 
 use tutti_buffers::{ByWidth, Float, InputOutput};
 use tutti_fixtures::main_thread;
-use tutti_graph::contract::Direct;
-use tutti_graph::{
+use tutti_graph_node::{
     Env, Event, Harmony, LogFilter, Node, Offset, ParamEvent, ParamRamp, PlayClock, RtLevel,
     RtTarget, RtValue, TransportChanges, TransportPosition,
 };
+use tutti_node_contract::Direct;
 
 use tutti_plugin_host::{InProcessClient, NodeControls, PluginNode, load_client};
 use tutti_plugin_types::{
@@ -38,7 +38,7 @@ use tutti_timeline::TempoReader;
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Voice2};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
-use tutti_units::{Beat, Bpm, Frame, SampleRate};
+use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate};
 
 const SR: SampleRate = SampleRate::SR_48K;
 /// Quarter notes per frame at 120 BPM and 48 kHz.
@@ -418,7 +418,7 @@ impl RecProcessor {
         }
         out.count_harmony_lost(self.rig.harmony_lost.load(Ordering::Relaxed));
         for _ in 0..self.rig.lines.load(Ordering::Relaxed) {
-            let line = tutti_graph::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
+            let line = tutti_graph_node::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
             assert!(
                 out.lines.try_push(line).is_ok(),
                 "the rig carries within the room"
@@ -1013,7 +1013,7 @@ fn a_node_built_over_an_activated_plugin_has_no_origin_to_fork_from() {
     .expect("narrow");
     let node = client.bind(tempo(None));
     let err = node
-        .fork_instance(main, tutti_graph::RenderMode::Realtime)
+        .fork_instance(main, tutti_graph_node::RenderMode::Realtime)
         .expect_err("no origin, no fork");
     assert!(
         matches!(err, tutti_plugin_types::PluginForkError::NoOrigin),
@@ -1278,7 +1278,8 @@ fn the_chunked_audio_path_does_not_allocate() {
 /// graph names three lost, charged to the plugin's node.
 #[test]
 fn a_chunked_processors_lost_midi_reaches_the_graphs_event_losses() {
-    use tutti_graph::{Editor, NodeKey, Prepare};
+    use tutti_graph::Editor;
+    use tutti_graph_node::{NodeKey, Prepare};
 
     let rig = Rig::new(Some(64), Features::TRANSPORT);
     rig.lose.store(3, Ordering::Relaxed);
@@ -1300,12 +1301,12 @@ fn a_chunked_processors_lost_midi_reaches_the_graphs_event_losses() {
     exec.process(100, &TransportPosition::default(), &[], &mut []);
     // One chunk completed in the block (64 of its 100 frames).
     assert_eq!(rig.frames(), [64, 36]);
-    let lost: u32 = editor
+    let lost: Losses = editor
         .take_event_losses()
         .filter(|l| l.node == key)
         .map(|l| l.count)
         .sum();
-    assert_eq!(lost, 3);
+    assert_eq!(lost, Losses::refused(3));
 }
 
 /// **A stop and a seek that land exactly on a block boundary inside a chunk are
@@ -1409,18 +1410,18 @@ fn the_midi_in_flight_at_a_reset_is_lost_and_counted() {
         .expect("the node declares an event input");
     unit.events(unit_in, &[note_on(70, 100)]);
     run_block(&mut unit, 0, 100);
-    assert_eq!(unit.lost(), 0);
+    assert_eq!(unit.lost(), Losses::NONE);
     assert_eq!(controls.dropped_midi_in(), 0, "held, not lost");
     unit.node.reset();
     assert_eq!(controls.dropped_midi_in(), 1, "dropped with the chunk");
     run_block(&mut unit, 100, 100);
     assert_eq!(
         unit.lost(),
-        1,
+        Losses::lost(1),
         "reported to the executor with the next block"
     );
     run_block(&mut unit, 200, 100);
-    assert_eq!(unit.lost(), 1, "once");
+    assert_eq!(unit.lost(), Losses::lost(1), "once");
 }
 
 /// **A chunk's transport changes past the inline bound are dropped and

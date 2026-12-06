@@ -5,8 +5,8 @@
 
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, Bed, ChannelLayout, ChannelTopology, Planes};
 use tutti_fixtures::signal::{peak, sine};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{ChannelWeightError, LevellerConfig, LevellerNode};
 use tutti_units::{Amplitude, Db, Hz, SampleRate, Samples, UnitAddr, UnitParam};
 

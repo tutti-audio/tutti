@@ -6,7 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;

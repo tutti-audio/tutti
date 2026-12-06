@@ -10,7 +10,7 @@
 //! A [`NoteMapping`] states the two choices the MIDI spec does not make: what a
 //! note's `cents` become, and what its level becomes. Neither choice has a default.
 
-use tutti_graph::Harmony;
+use tutti_graph_node::Harmony;
 use tutti_measure::{ChordQuality, ChordSpan, NoteEvent, VelocityRange};
 use tutti_midi_protocol::PitchBendSensitivity;
 use tutti_midi_runtime::{

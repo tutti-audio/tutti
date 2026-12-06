@@ -1,6 +1,6 @@
 //! Typed params of a node: [`ParamTarget`], what a [`Key`]'s param methods
 //! return (`lp.cutoff()`), generated from the node's own declaration
-//! ([`HasParam`], which `tutti_graph::declare_params!` writes from the node's
+//! ([`HasParam`], which `tutti_graph_node::declare_params!` writes from the node's
 //! cells).
 //!
 //! A node's params are declared once, next to its cells, as a kind and the
@@ -18,7 +18,7 @@
 
 use std::any::TypeId;
 
-use tutti_graph::{HasParam, HasParams};
+use tutti_graph_node::{HasParam, HasParams};
 use tutti_units::{UnitAddr, UnitParam};
 
 use crate::{Ends, Key, ParamEnd, ParamTarget};

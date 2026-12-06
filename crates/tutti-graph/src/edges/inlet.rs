@@ -59,11 +59,9 @@ use tutti_buffers::Float;
 use tutti_units::{SampleRate, Samples, Tail};
 
 use crate::edges::tap::{TapReader, TapWriter};
-use crate::node::cost::Cost;
-use crate::node::io::Io;
-use crate::node::rates::SampleRates;
-use crate::node::shape::Shape;
-use crate::node::{Cx, IntoNode, Node, NodeParts, Prepare, Status};
+use tutti_graph_node::{
+    Cost, Cx, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status,
+};
 
 /// The reader half of an inlet's ring, with the rate its producer fills it at.
 ///
@@ -235,6 +233,3 @@ impl<F: Float> IntoNode<F> for InletNode<F> {
         NodeParts::new(Box::new(self), (), None, None)
     }
 }
-
-#[cfg(test)]
-mod tests;

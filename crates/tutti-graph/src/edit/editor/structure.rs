@@ -10,9 +10,9 @@ use tutti_units::{Latency, Mix, SampleRate, Samples};
 use super::Editor;
 use crate::testing::{Kind, TestNode, WireDeclared, declare_outputs};
 use crate::{
-    Edge, EdgeId, Fade, InputPort, NodeKey, NodeMode, OutputPort, PortSource, Prepare, TapAlign,
-    TapId, TapOptions, Unforkable,
+    Edge, EdgeId, Fade, InputPort, NodeMode, OutputPort, PortSource, TapAlign, TapId, TapOptions,
 };
+use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 
 fn out(node: u64) -> PortSource {
     PortSource::Node(OutputPort::new(NodeKey(node), 0))

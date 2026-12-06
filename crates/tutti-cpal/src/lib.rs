@@ -37,8 +37,9 @@
 //! use tutti_engine::Engine;
 //! use tutti_timeline::Transport;
 //! use tutti_units::{Hz, Samples};
-//! use tutti_graph::NodeKey;
-//! use tutti_graph::{Editor, Prepare};
+//! use tutti_graph_node::NodeKey;
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::Editor;
 //! use tutti_nodes::testing::Osc;
 //! use tutti_engine::AudioCallbackState;
 //! use tutti_cpal::{AudioEngine, TuttiDriver};

@@ -36,7 +36,7 @@ tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types", featur
 tutti-units = { version = "0.0.1", path = "../tutti-units" }
 # `InputOutput`, the block view a measuring render is handed.
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 # `watch_spawner` and `terminate_process`: the probe ends with its host.
 tutti-plugin-ipc-ffi = { version = "0.0.1", path = "../tutti-plugin-ipc-ffi" }
 tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }

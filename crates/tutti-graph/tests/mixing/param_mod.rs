@@ -38,25 +38,22 @@
 //! `tests/executor/contract.rs`'s `param_echo`, and the allocation gate
 //! `tests/rt_no_alloc.rs`'s `modulated_params_are_allocation_free`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventOutputPort, Executor, ForkTarget, InputPort, OutputPort, ParamIn,
+    ParamRangeError, PortSource, testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::{cycle_blocks, fixed_blocks};
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
-use tutti_graph::{Curvature, Exponent, RangeView};
+use tutti_graph_node::{
+    Curvature, Cx, Exponent, ForkByClone, Io, Law, Node, NodeKey, ParamEvent, ParamInput,
+    ParamRamp, ParamSegment, Prepare, RangeView, Shape, Status, Unforkable,
+};
 
 use proptest::prelude::*;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, ForkByClone, ForkTarget, Io, Law, Node, ParamEvent,
-    ParamIn, ParamInput, ParamRamp, ParamRangeError, ParamSegment, Prepare, Shape, Status,
-    Unforkable,
-};
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_units::ParamRange;
 use tutti_units::{Hz, Latency, ParamKey, Q, Real, SampleRate, Samples, UnitParam};
 
@@ -64,7 +61,7 @@ const RATE: SampleRate = SampleRate::SR_48K;
 
 /// `DECLICK` in frames at [`RATE`].
 fn declick() -> usize {
-    tutti_graph::declick_frames(RATE).get()
+    tutti_graph_node::declick_frames(RATE).get()
 }
 
 /// The smootherstep `x³(6x² − 15x + 10)` at frame `j` of an `n`-frame fade,
@@ -149,8 +146,8 @@ impl Node for Probe {
         // Output 0 is its main channel, which a bypass passes its input to;
         // the other two are readouts.
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
         )
         .ports(
             ChannelLayout::MONO,
@@ -208,7 +205,7 @@ impl Node for Probe {
 }
 
 /// A step of `param` to `value` (a zero-length ramp) at `offset`.
-fn step(offset: tutti_graph::Offset, param: UnitParam, value: f64) -> ParamEvent {
+fn step(offset: tutti_graph_node::Offset, param: UnitParam, value: f64) -> ParamEvent {
     let ramp = match param {
         UnitParam::Q => ParamRamp::new(ParamKey::<Q>::Q, Q::new(value), Samples::new(0)),
         _ => ParamRamp::new(ParamKey::<Hz>::CUTOFF, Hz::new(value), Samples::new(0)),
@@ -241,7 +238,7 @@ impl Signal {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(256));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Signal {
@@ -277,7 +274,7 @@ impl Hold {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Hold {
@@ -374,7 +371,7 @@ impl Ramps {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(EVENT_ROOM as u32));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Ramps {
@@ -885,8 +882,8 @@ fn a_fade_keeps_the_params_it_declares() {
     impl Node for CutoffOnly {
         fn shape(&self) -> Shape {
             Shape::buses(
-                tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-                tutti_graph::Buses::unassigned(ChannelLayout::from_count(3)),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::from_count(3)),
             )
             .params(&[UnitParam::Cutoff])
         }
@@ -1261,7 +1258,7 @@ impl OnFirstBlock {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for OnFirstBlock {
@@ -1778,7 +1775,7 @@ impl SegmentThenRamp {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for SegmentThenRamp {

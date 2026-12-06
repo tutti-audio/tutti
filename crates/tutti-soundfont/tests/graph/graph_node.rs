@@ -5,17 +5,16 @@
 //! Against the committed `TimGM6mb.sf2`; a missing fixture fails, as in the
 //! other suites here. 120 BPM: a beat is half a second.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget, Renderer,
+    testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget, Prepare, RenderMode,
-    Renderer, TransportPosition,
-};
+use tutti_graph_node::{NodeKey, Prepare, RenderMode, TransportPosition};
 
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_sf2::SoundFont;

@@ -36,7 +36,7 @@
 //! device is ([`OutputControl::state_device`]) replaces folds in place, and the
 //! table it replaced stays published beside the new one while the audio thread
 //! crossfades from it: the same rendered channels folded the old way and the
-//! new way, mixed by [`FadeLaw::EqualAmplitude`](tutti_graph::FadeLaw::EqualAmplitude)
+//! new way, mixed by [`FadeLaw::EqualAmplitude`](tutti_graph_node::FadeLaw::EqualAmplitude)
 //! over the declick length. The audio thread counts the frames since it first
 //! lent a table of the new generation, reports the fade's end in an atomic, and
 //! [`OutputControl::retire`] drops the replaced table from the set; the
@@ -569,7 +569,7 @@ impl<F: Float> OutputControl<F> {
     /// (one fold per pair, so the callback still applies one). Live: from the
     /// next segment the callback crossfades the same rendered channels from the
     /// old routing's folds to the new ones over the declick length
-    /// ([`declick_frames`](tutti_graph::declick_frames)), with no restart.
+    /// ([`declick_frames`](tutti_graph_node::declick_frames)), with no restart.
     ///
     /// The change cuts instead, folding by the new routing at once, when a
     /// main output change is crossfading, when the last routing change (or device
@@ -609,7 +609,7 @@ impl<F: Float> OutputControl<F> {
     }
 
     /// Sets the gain of each device output from `levels`: the callback ramps
-    /// each output to its new gain over the declick length ([`declick_frames`](tutti_graph::declick_frames)), so a
+    /// each output to its new gain over the declick length ([`declick_frames`](tutti_graph_node::declick_frames)), so a
     /// change never clicks and no fold is swapped. Control side.
     pub fn set_levels(&self, levels: &OutputLevels) {
         let targets = levels.targets();

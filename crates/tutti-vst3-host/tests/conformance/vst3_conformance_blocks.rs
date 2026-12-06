@@ -10,7 +10,7 @@ use tutti_buffers::{InputOutput, Planes, PlanesMut};
 
 use std::ffi::CStr;
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_ump::MidiChannel;
 use tutti_units::Samples;

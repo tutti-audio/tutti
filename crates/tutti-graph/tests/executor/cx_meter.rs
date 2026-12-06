@@ -7,15 +7,12 @@
 //! Each tempo probe writes the map's tempo at beat 9 in BPM, or -1 when the
 //! block has none.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{Editor, OutputPort, PortSource, testing as common, testing::WireDeclared};
 
 use common::{WORKERS, test_pool};
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::{
-    Cx, Editor, Io, Node, NodeKey, OutputPort, PortSource, Prepare, Shape, Status,
-    TransportChanges, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportChanges, TransportPosition, Unforkable,
 };
 use tutti_music::{Meter, MeterChange, MeterMap, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};

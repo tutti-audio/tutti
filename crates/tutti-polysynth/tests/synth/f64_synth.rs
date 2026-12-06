@@ -2,8 +2,8 @@
 
 use std::num::NonZeroUsize;
 use tutti_fixtures::midi;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, Offset};
+use tutti_graph_node::{Event, Offset};
+use tutti_node_contract::Direct;
 
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig};
 use tutti_ump::{MidiChannel, NoteVelocity, U7};
@@ -31,7 +31,7 @@ fn sine() -> PolySynth<f64> {
 fn play(note: u8, blocks: usize) -> Vec<f64> {
     let mut direct: Direct<PolySynth<f64>, f64> =
         Direct::with_format(sine(), SampleRate::SR_48K, BLOCK);
-    let input = tutti_graph::Node::shape(&*direct.node)
+    let input = tutti_graph_node::Node::shape(&*direct.node)
         .event_input(0)
         .expect("an event input");
     let on = midi::note_on(

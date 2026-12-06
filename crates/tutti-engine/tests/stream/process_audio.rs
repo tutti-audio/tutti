@@ -1,16 +1,13 @@
 //! `process_audio` drives the transport's clock: a block advances the beat, and
 //! a loop wraps it.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Edge, EdgeId, Editor, InputPort, OutputPort, PortSource, testing::WireDeclared};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_engine::{AudioCallbackState, Engine, process_audio};
-use tutti_graph::EdgeId;
-use tutti_graph::NodeKey;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Prepare};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 use tutti_timeline::{MotionCommand, Timeline, Transport};

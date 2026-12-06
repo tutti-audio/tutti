@@ -83,7 +83,7 @@ pub(super) const EDGES: &[(&str, &str)] = &[
         "the `Sample` and `Float` impls",
     ),
     (
-        "crates/tutti-graph/src/exec/lane.rs",
+        "crates/tutti-graph-node/src/lane.rs",
         "the lane renderer: a control ramp or segment rendered into an `F` lane",
     ),
     (
@@ -908,7 +908,7 @@ mod tests {
         let src = "impl Node for X {}\n\
                    impl Node<f32> for Y {}\n\
                    impl<T: Float> Node for Z<T> {}\n\
-                   impl tutti_graph::Node for W {}\n\
+                   impl tutti_graph_node::Node for W {}\n\
                    impl<F: Float> Node<F> for A {}\n\
                    impl<F> Node<F> for B<F> where F: Float {}\n\
                    impl Node<f64> for C {}\n\

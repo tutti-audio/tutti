@@ -16,7 +16,9 @@
 //! within a tolerance (the curve's `powf`, `sqrt` and the port's `f32`
 //! progress differ in the last bits).
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
@@ -24,12 +26,10 @@ use tutti_curve::Exponent;
 
 use tutti_buffers::ChannelLayout;
 use tutti_curve::{Breakpoint, Law, Trajectory};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, Io, Node, Offset, ParamIn, Prepare, Shape, Status,
-    TransportChanges, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Offset, Prepare, Shape, Status, TransportChanges, TransportPosition,
+    Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::ControlProgram;
 use tutti_modulation::Curve;
 use tutti_music::{FrameClock, LoopRange};

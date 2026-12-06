@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 /// The first error latched into it, kept: whether a voice rendering offline
 /// has failed in a way its output cannot say. The disk voice latches one, and
-/// its fork hands the graph a `tutti_graph::ForkHealth` probe
+/// its fork hands the graph a `tutti_graph_node::ForkHealth` probe
 /// ([`VoiceHealth`](super::disk_voice::VoiceHealth)) that reads it. Read on
 /// the control thread, after or between rendered spans, never from the audio
 /// path.

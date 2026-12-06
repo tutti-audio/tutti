@@ -209,7 +209,7 @@ fn a_clip_of_either_tier_plays_the_files_samples() {
         // frame is zero, so the first sound is the file's frame 0 times
         // `s(1 / (n + 1))`. Past the fade the output is the file's frames, one
         // per frame.
-        let n = tutti_graph::declick_frames(SampleRate::of(RATE)).get();
+        let n = tutti_graph_node::declick_frames(SampleRate::of(RATE)).get();
         let gain = |k: usize| {
             let x = (k + 1) as f64 / (n + 1) as f64;
             x * x * x * (6.0 * x * x - 15.0 * x + 10.0)

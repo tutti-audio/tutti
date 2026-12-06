@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Interleaved, Planes, Wave};
 use tutti_dsp::{ColaGeometry, HopSize, PhaseVocoder, StftGeometry, WindowLength};
-use tutti_graph::{Env, Node, PlayClock, Published, TransportChanges, TransportPosition, contract};
+use tutti_graph_node::{Env, Node, PlayClock, Published, TransportChanges, TransportPosition};
 use tutti_music::{FrameClock, LoopRange};
 use tutti_sampler::testing::{MockTransport, controlled_pool, voice_node};
 use tutti_sampler::{
@@ -104,7 +104,7 @@ fn render_row(
     mut each: impl FnMut(usize, &VoicePoolControls<f32>, &MockTransport),
 ) -> Vec<Vec<f32>> {
     let (pool, controls) = controlled_pool(VoicePool::from(pool_of(wave, [(1, row)])));
-    let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let mut pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = vec![Vec::new(); usize::from(wave.layout().count())];
     for index in 0..frames / BLOCK {
@@ -405,7 +405,7 @@ fn an_onset_lands_at_its_timeline_frame_through_a_node() {
             ..Default::default()
         },
     );
-    let mut node = contract::prepared(node, SampleRate::of(SR), BLOCK);
+    let mut node = tutti_node_contract::prepared(node, SampleRate::of(SR), BLOCK);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     for _ in 0..16_000 / BLOCK {
@@ -691,7 +691,7 @@ fn render_looped(
 ) -> Vec<Vec<f32>> {
     let (pool, controls) =
         controlled_pool(VoicePool::from(pool_of(wave, [(1, unity_row(wave, 0.0))])));
-    let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let mut pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     let mut clock = FrameClock::new(Beat::new(0.0), Bpm::of(120.0), SampleRate::of(SR));
     let mut out = vec![Vec::new(); usize::from(wave.layout().count())];
     for index in 0..frames / BLOCK {
@@ -797,14 +797,14 @@ fn only_a_stretched_voice_under_the_loop_carries_a_spare() {
         (2, 8.0, 1.5),
         (3, 0.0, 1.0),
     ])));
-    let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let mut pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     // A block carries the loop to the controls' feed; the tick sends the spares; the next
     // block's drain applies them.
     let mut spares = |region: Option<LoopRange>| {
         transport.set_loop(region);
         let block = |pool: &mut VoicePool<f32>| {
-            contract::drive_input(
+            tutti_node_contract::drive_input(
                 pool,
                 &transport.env(BLOCK, SampleRate::of(SR)),
                 Planes::default(),

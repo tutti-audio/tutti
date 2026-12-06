@@ -68,17 +68,16 @@ pub(crate) type PlugFrameInterfaces = (
 /// The interface ids this platform answers beyond the common ones.
 pub(crate) const RUN_LOOP_IIDS: &[vst3::Steinberg::TUID] = &[vst3::Steinberg::Linux::IRunLoop_iid];
 
-tutti_rt::id! {
-    /// Which plugin instance a registration belongs to.
-    ///
-    /// The module's run loop is shared by every plugin made from it, and the
-    /// handlers it holds are raw pointers into the plugin that registered them. A
-    /// plugin that leaves one registered when its editor closes (or when it is
-    /// dropped) would have the next [`RunLoop::dispatch`], on behalf of any
-    /// plugin of the module, call into freed memory. The owner lets
-    /// [`RunLoop::purge`] take them back.
-    pub(crate) struct Owner;
-}
+/// Which plugin instance a registration belongs to.
+///
+/// The module's run loop is shared by every plugin made from it, and the
+/// handlers it holds are raw pointers into the plugin that registered them. A
+/// plugin that leaves one registered when its editor closes (or when it is
+/// dropped) would have the next [`RunLoop::dispatch`], on behalf of any
+/// plugin of the module, call into freed memory. The owner lets
+/// [`RunLoop::purge`] take them back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub(crate) struct Owner(std::num::NonZeroU64);
 
 impl Owner {
     /// A new owner, distinct from every other in the process.

@@ -3,7 +3,7 @@
 //!
 //! An **edge** is a stream on a clock other than the graph's, read by pulling
 //! interleaved frames that may starve or end: a microphone, a decoded file, a
-//! graph tap's reader, a file encoder. A `tutti_graph::Node`, by contrast, is
+//! graph tap's reader, a file encoder. A `tutti_graph_node::Node`, by contrast, is
 //! called by the graph's clock, planar, one block at a time; the rings in
 //! `tutti-graph` (the tap going out, the inlet coming in) are where an edge
 //! meets the graph. Disk streaming inside the sampler is positional and is not

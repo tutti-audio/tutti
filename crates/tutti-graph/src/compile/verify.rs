@@ -62,8 +62,7 @@ use crate::compile::plan::{
     Delta, EMPTY_SLOT, EventSlotCapacity, NodeTables, Op, ParamPortOp, Plan, Span, ZERO_SLOT,
     view_capacity,
 };
-use crate::node::MAX_PORTS;
-use crate::node::io::PortKind;
+use tutti_graph_node::{MAX_PORTS, PortKind};
 
 use super::colour::Reach;
 
@@ -854,12 +853,12 @@ mod tests {
     fn no_successors(tasks: usize) -> Csr<TaskId> {
         Csr::from_table(&Table::<TaskId, Vec<TaskId>>::filled(tasks, Vec::new()))
     }
+    use crate::Topology;
     use crate::compile::{Shapes, compile};
     use crate::model::spec::GraphSpec;
-    use crate::node::shape::Shape;
-    use crate::{NodeKey, Topology};
     use crate::{NodeSpec, OutputPort, PortSource};
     use tutti_buffers::ChannelLayout;
+    use tutti_graph_node::{NodeKey, Shape};
 
     /// Two independent generators, each to its own output: the ops touching
     /// their values are unordered, so they must never share a slot.
@@ -883,7 +882,7 @@ mod tests {
         compile(
             &valid,
             &shapes,
-            &crate::node::Prepare::new(
+            &tutti_graph_node::Prepare::new(
                 tutti_units::SampleRate::SR_48K,
                 tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
             ),
@@ -937,7 +936,7 @@ mod tests {
         let plan = compile(
             &valid,
             &shapes,
-            &crate::node::Prepare::new(
+            &tutti_graph_node::Prepare::new(
                 tutti_units::SampleRate::SR_48K,
                 tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
             ),
@@ -1026,7 +1025,7 @@ mod tests {
 
         let [a, b] = [0, 1].map(crate::compile::ids::id_at::<PlanUnitId>);
         let mut bad = good.clone();
-        bad.ports[a].main.inputs = crate::node::bus::PortSpan::new(0, 7);
+        bad.ports[a].main.inputs = tutti_graph_node::PortSpan::new(0, 7);
         assert!(err(&bad).contains("ports row"), "{}", err(&bad));
 
         let mut bad = good.clone();
@@ -1105,8 +1104,8 @@ mod tests {
                 (
                     k,
                     Shape::buses(
-                        crate::Buses::unassigned(s.inputs),
-                        crate::Buses::unassigned(s.outputs),
+                        tutti_graph_node::Buses::unassigned(s.inputs),
+                        tutti_graph_node::Buses::unassigned(s.outputs),
                     ),
                 )
             })
@@ -1115,7 +1114,7 @@ mod tests {
         let good = compile(
             &valid,
             &shapes,
-            &crate::node::Prepare::new(
+            &tutti_graph_node::Prepare::new(
                 tutti_units::SampleRate::SR_48K,
                 tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
             ),
@@ -1190,7 +1189,7 @@ mod tests {
         compile(
             &valid,
             &shapes,
-            &crate::node::Prepare::new(
+            &tutti_graph_node::Prepare::new(
                 tutti_units::SampleRate::SR_48K,
                 tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
             ),
@@ -1419,7 +1418,7 @@ mod tests {
                 EventEdge::Direct(EventOutputPort::new(NodeKey(k), 0)),
             );
         }
-        let prep = crate::node::Prepare::new(
+        let prep = tutti_graph_node::Prepare::new(
             tutti_units::SampleRate::SR_48K,
             tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
         );
@@ -1438,7 +1437,7 @@ mod tests {
             .expect("a merge");
         // A port of 5 declared events holds them and the note-off room past
         // them (`note_off_room`), which is what a merge of it must hold.
-        let room = crate::note_off_room(5) as u32;
+        let room = tutti_graph_node::note_off_room(5) as u32;
         assert_eq!(
             good.program.sizing.events[dst],
             EventSlotCapacity {
@@ -1484,7 +1483,7 @@ mod tests {
             EventInputPort::new(NodeKey(2), 0),
             EventEdge::Direct(EventOutputPort::new(NodeKey(1), 0)),
         );
-        let prep = crate::node::Prepare::new(
+        let prep = tutti_graph_node::Prepare::new(
             tutti_units::SampleRate::SR_48K,
             tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
         );
@@ -1583,7 +1582,7 @@ mod tests {
             t.set_outputs(vec![Some(PortSource::Node(OutputPort::new(a, 0)))]);
             let mut spec = GraphSpec::new(t);
             spec.generations.insert(a, gen_a);
-            let prepare = crate::node::Prepare::new(
+            let prepare = tutti_graph_node::Prepare::new(
                 tutti_units::SampleRate::SR_48K,
                 tutti_buffers::MaxBlock::of(tutti_units::Samples::new(64)),
             );

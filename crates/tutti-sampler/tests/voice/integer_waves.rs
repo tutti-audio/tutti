@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float, I24, Interleaved, ReadsAs, Sample, Wave};
-use tutti_graph::Node;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::Node;
+use tutti_node_contract::Direct;
 use tutti_sampler::testing::{
     MockTransport, loop_frames, placed_config, placed_source, voice_node,
 };

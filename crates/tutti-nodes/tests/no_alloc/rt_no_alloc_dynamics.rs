@@ -4,7 +4,7 @@
 //! window), the brickwall and limiter fed and cloned mid-release, and every node's corners.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::contract::BlockRig;
+use tutti_node_contract::BlockRig;
 use tutti_nodes::{
     BrickwallLimiterConfig, BrickwallLimiterNode, CompressorConfig, CompressorControls,
     CompressorNode, GateConfig, GateControls, GateNode, KeySource, LimiterConfig, LimiterControls,
@@ -18,8 +18,8 @@ use tutti_units::{CompressionRatio, Db, SampleRate, Seconds};
 /// makeup ramping) through the `ParamSet`, 6 channels, 256 blocks.
 #[test]
 fn compressor_fed_threshold_and_moving_cells_are_allocation_free() {
-    use tutti_graph::ParamNode;
-    use tutti_graph::contract::Direct;
+    use tutti_graph_node::ParamNode;
+    use tutti_node_contract::Direct;
     use tutti_units::UnitParam;
 
     let mut node = Direct::new(
@@ -122,7 +122,7 @@ fn limiter_node_burst_and_release_are_allocation_free() {
 /// `Direct` feeds the port, which `BlockRig` cannot.
 #[test]
 fn brickwall_limiter_fed_ceiling_process_is_allocation_free() {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
 
     let mut node = Direct::new(
         BrickwallLimiterNode::<f32>::from(BrickwallLimiterConfig::new(
@@ -158,8 +158,8 @@ fn brickwall_limiter_fed_ceiling_process_is_allocation_free() {
 /// 256 blocks.
 #[test]
 fn brickwall_limiter_moving_cell_and_hostile_signal_are_allocation_free() {
-    use tutti_graph::ParamNode;
-    use tutti_graph::contract::Direct;
+    use tutti_graph_node::ParamNode;
+    use tutti_node_contract::Direct;
     use tutti_units::UnitParam;
 
     let mut node = Direct::new(
@@ -199,7 +199,7 @@ fn brickwall_limiter_moving_cell_and_hostile_signal_are_allocation_free() {
 /// measured after a warm-up that has the limiter reducing.
 #[test]
 fn limiter_node_fed_ceiling_and_threshold_process_is_allocation_free() {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
 
     let mut node = Direct::new(
         LimiterNode::<f32>::from(
@@ -248,7 +248,7 @@ fn limiter_node_fed_ceiling_and_threshold_process_is_allocation_free() {
 /// the audio thread.
 #[test]
 fn a_limiter_cloned_mid_release_processes_allocation_free() {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
 
     let node = LimiterNode::<f32>::from(LimiterConfig::new(ChannelTopology::STEREO).controls(
         LimiterControls {
@@ -311,15 +311,15 @@ pub(crate) struct Corners {
 /// and a `reset` inside the window at 90 and 99 percent of it (after a ring of
 /// `corners.frames` has wrapped); between windows the node is prepared again and forked. Every output sample is
 /// finite and within the bound.
-pub(crate) fn sweep<N: tutti_graph::Node + tutti_graph::ParamNode>(
+pub(crate) fn sweep<N: tutti_graph_node::Node + tutti_graph_node::ParamNode>(
     make: impl Fn() -> N,
     corners: &Corners,
     amplitude: f32,
     key_from: Option<usize>,
 ) {
     use tutti_buffers::MaxBlock;
-    use tutti_graph::Prepare;
-    use tutti_graph::contract::Direct;
+    use tutti_graph_node::Prepare;
+    use tutti_node_contract::Direct;
     use tutti_units::Samples;
 
     let fill = |d: &mut Direct<N>, amplitude: f32| {

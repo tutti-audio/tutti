@@ -22,22 +22,22 @@ pub enum DeclarationError {
 pub enum RemoveError {
     /// The node is not in the graph: removed already, or never added.
     #[error("{0:?} is not in the graph")]
-    NoSuchNode(tutti_graph::NodeKey),
+    NoSuchNode(tutti_graph_node::NodeKey),
 }
 
 /// A query or a control named a node the graph does not have: removed already,
 /// or never added. Nothing is changed or read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("{0:?} is not in the graph")]
-pub struct NoSuchNode(tutti_graph::NodeKey);
+pub struct NoSuchNode(tutti_graph_node::NodeKey);
 
 impl NoSuchNode {
-    pub(crate) fn new(node: tutti_graph::NodeKey) -> Self {
+    pub(crate) fn new(node: tutti_graph_node::NodeKey) -> Self {
         Self(node)
     }
 
     /// The key no node has.
-    pub fn node(self) -> tutti_graph::NodeKey {
+    pub fn node(self) -> tutti_graph_node::NodeKey {
         self.0
     }
 }
@@ -90,13 +90,13 @@ pub enum InletError {
 #[non_exhaustive]
 pub enum SetRateError {
     /// A node runs at other sample rates than the new one
-    /// ([`Shape::with_rates`](tutti_graph::Shape::with_rates)).
+    /// ([`Shape::with_rates`](tutti_graph_node::Shape::with_rates)).
     #[error("{node:?} runs at {supported}, not at {rate}")]
     RateUnsupported {
         /// A node that cannot run at the new rate.
-        node: tutti_graph::NodeKey,
+        node: tutti_graph_node::NodeKey,
         /// The rates it runs at.
-        supported: tutti_graph::SampleRates,
+        supported: tutti_graph_node::SampleRates,
         /// The rate asked for.
         rate: tutti_units::SampleRate,
     },
@@ -112,7 +112,7 @@ pub enum SetRateError {
 pub enum ConnectError {
     /// A node is not in the graph.
     #[error("{0:?} is not in the graph")]
-    NoSuchNode(tutti_graph::NodeKey),
+    NoSuchNode(tutti_graph_node::NodeKey),
     /// An output port that the node (or the graph's input) does not have.
     #[error("no such output port: {0:?}")]
     NoSuchOutPort(crate::OutputPort),
@@ -130,14 +130,14 @@ pub enum ConnectError {
     #[error(
         "{0:?} is a declared instrument and takes no audio input: wire its event input, or wire from its strip"
     )]
-    NotAnInput(tutti_graph::NodeKey),
+    NotAnInput(tutti_graph_node::NodeKey),
     /// A node feeds itself: a node cannot be its own source.
     #[error("{0:?} cannot feed itself")]
-    Itself(tutti_graph::NodeKey),
+    Itself(tutti_graph_node::NodeKey),
     /// The source declares no main output bus, or the sink no main input
     /// bus, to connect channel by channel.
     #[error("{0:?} has no main bus on that side")]
-    NoMainBus(tutti_graph::NodeKey),
+    NoMainBus(tutti_graph_node::NodeKey),
     /// The two main buses are not the same width. A connection never
     /// truncates or zero-fills: a width change is a bus edge
     /// (declare a bus wire).
@@ -147,11 +147,11 @@ pub enum ConnectError {
     )]
     Width {
         /// The source node.
-        from: tutti_graph::NodeKey,
+        from: tutti_graph_node::NodeKey,
         /// Its main output's width.
         from_width: usize,
         /// The sink node.
-        to: tutti_graph::NodeKey,
+        to: tutti_graph_node::NodeKey,
         /// Its main input's width.
         to_width: usize,
     },
@@ -163,7 +163,7 @@ pub enum ConnectError {
     )]
     MainOutputNarrow {
         /// The source node.
-        from: tutti_graph::NodeKey,
+        from: tutti_graph_node::NodeKey,
         /// Its main output's width.
         from_width: usize,
         /// The main output's width.
@@ -174,7 +174,7 @@ pub enum ConnectError {
     #[error("{from:?}'s main output has no place on the graph's main output: {cause}")]
     MainOutputFold {
         /// The source node.
-        from: tutti_graph::NodeKey,
+        from: tutti_graph_node::NodeKey,
         /// Why its topology does not fold onto the main output's.
         cause: tutti_buffers::FoldError,
     },
@@ -185,7 +185,7 @@ pub enum ConnectError {
     )]
     MainOutputWeighted {
         /// The source node.
-        from: tutti_graph::NodeKey,
+        from: tutti_graph_node::NodeKey,
     },
     /// A bus edge was refused.
     #[error(transparent)]

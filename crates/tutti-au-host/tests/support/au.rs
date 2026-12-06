@@ -309,7 +309,7 @@ impl Au {
 
     /// See [`AuProcessor::send_midi`]. Only an active unit has the SysEx room
     /// and the render path; a loaded one takes nothing.
-    pub(crate) fn send_midi(&self, events: &[tutti_graph::UmpAt]) {
+    pub(crate) fn send_midi(&self, events: &[tutti_graph_node::UmpAt]) {
         if let State::Active { processor, .. } = &self.state {
             processor.borrow_mut().send_midi(events);
         }

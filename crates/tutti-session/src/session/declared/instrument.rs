@@ -7,7 +7,8 @@
 
 use thiserror::Error;
 use tutti_buffers::ChannelTopology;
-use tutti_graph::{HostValues, InletCounts, NodeKey, Shape};
+use tutti_graph::InletCounts;
+use tutti_graph_node::{HostValues, NodeKey, Shape};
 use tutti_midi_runtime::{LIVE_INLET_CAPACITY, MidiKeys};
 use tutti_nodes::{BusStripConfig, BusStripNode};
 use tutti_ump::MidiGroup;

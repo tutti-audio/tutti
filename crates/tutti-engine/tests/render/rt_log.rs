@@ -1,14 +1,14 @@
 //! What a node logs on the audio thread reaches the control side through the
 //! engine's `rt_log()` readers, from the block after the filter is stored.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, RtLogReaders, testing::WireDeclared};
 
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::Engine;
-use tutti_graph::{
-    Cx, Editor, Io, LogFilter, Node, NodeKey, OutputPort, PortSource, Prepare, RtLevel,
-    RtLogReaders, RtRecord, RtValue, Shape, Status, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, LogFilter, Node, NodeKey, Prepare, RtLevel, RtRecord, RtValue, Shape, Status,
+    Unforkable,
 };
 use tutti_timeline::Transport;
 use tutti_units::{Frame, SampleRate, Samples, Tail};

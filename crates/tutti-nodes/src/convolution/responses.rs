@@ -5,7 +5,7 @@ use tutti_buffers::{Mono, Sample};
 
 /// The impulse responses a convolver config holds, copied from the views they were given as.
 ///
-/// A config owns its responses (an [`Shared`](tutti_graph::Shared) of this type), so it is
+/// A config owns its responses (an [`Shared`](tutti_graph_node::Shared) of this type), so it is
 /// `'static` and a session can keep it. The responses may differ in length. How many a
 /// convolver takes, and which path each is, is its [`IrLayout`](super::IrLayout).
 #[derive(Clone, Debug)]

@@ -6,9 +6,8 @@
 use crate::reported_latency::impulse_response;
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::contract::assert_declared_tail;
-use tutti_graph::contract::{drive, drive_input, prepared};
-use tutti_graph::{Env, Node, ParamNode, PlayClock, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, Node, ParamNode, PlayClock, TransportChanges, TransportPosition};
+use tutti_node_contract::{assert_declared_tail, drive, drive_input, prepared};
 use tutti_nodes::{FreeverbConfig, FreeverbNode, ModDelayConfig, ModDelayNode};
 use tutti_units::{Frame, SampleRate, Samples, Tail, UnitParam};
 

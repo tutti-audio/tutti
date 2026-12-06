@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Interleaved, Wave};
-use tutti_graph::{Published, contract};
+use tutti_graph_node::Published;
 use tutti_sampler::testing::{MockTransport, controlled_pool, placed_config, wait_for_open};
 use tutti_sampler::{
     DiskStreamer, DiskVoice, Manual, Row, SlotId, StepOutcome, StreamHandle, StreamStart,
@@ -55,7 +55,7 @@ fn bound() -> f64 {
 fn pool(row: Row<f32>) -> (VoicePool<f32>, VoicePoolControls<f32>) {
     let (pool, controls) = controlled_pool(VoicePool::from(table(row)));
     (
-        contract::prepared(pool, SampleRate::of(SR), BLOCK),
+        tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK),
         controls,
     )
 }
@@ -76,7 +76,7 @@ fn unity(row: impl Into<Row<f32>>) -> Row<f32> {
 
 /// Renders `FRAMES` frames of the pool's left channel under a transport rolling from beat
 /// 0, `between` run after each block (the test's streamer).
-fn render(pool: &mut impl tutti_graph::Node, mut between: impl FnMut()) -> Vec<f32> {
+fn render(pool: &mut impl tutti_graph_node::Node, mut between: impl FnMut()) -> Vec<f32> {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     while out.len() < FRAMES {
@@ -226,7 +226,7 @@ fn a_voice_that_leaves_its_window_and_re_enters_sounds_from_the_re_entry_frame()
 /// handle's status shows the missed frames.
 #[test]
 fn a_disk_voice_whose_ring_has_not_caught_up_plays_on_time_and_counts_an_underrun() {
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
     use tutti_sampler::VoiceNode;
     const AT: usize = 4_000;
     const RES: usize = 128;
@@ -260,7 +260,7 @@ fn a_disk_voice_whose_ring_has_not_caught_up_plays_on_time_and_counts_an_underru
         )
         .expect("a finite gain and a nonempty width"),
     ));
-    let mut node = contract::prepared(node, SampleRate::of(SR), BLOCK);
+    let mut node = tutti_node_contract::prepared(node, SampleRate::of(SR), BLOCK);
     assert_eq!(node.shape().latency.samples(), tutti_units::Samples::new(0));
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();

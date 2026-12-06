@@ -1,6 +1,6 @@
 //! A source that steps params: the stimulus the declared-param tests drive their nodes with.
 
-use tutti_graph::{Cx, Io, Node, OutEvents, ParamEvent, ParamSegment, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, OutEvents, ParamEvent, ParamSegment, Prepare, Shape, Status};
 use tutti_units::{Samples, UnitAddr};
 
 /// At the first frame of every block, steps each address in `to` to its value.

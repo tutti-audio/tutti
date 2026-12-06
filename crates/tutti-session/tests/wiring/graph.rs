@@ -12,7 +12,8 @@ use tutti_fixtures::WavePlanes;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MAX_CHANNELS;
-use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph::Fade;
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_session::{
     MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _, Wires,
@@ -87,7 +88,7 @@ pub struct Pot {
     _token: Option<Arc<()>>,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Pot, cells = PotCells)]
 pub struct PotConfig {
     #[param(Drive, default = Drive::new(BUILT_WITH))]

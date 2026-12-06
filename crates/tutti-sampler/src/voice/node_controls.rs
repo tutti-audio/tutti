@@ -15,7 +15,7 @@ use crate::streamer::{ControlCell, StreamHandle, StreamStatus};
 use super::loop_span::Loop;
 use super::memory_source::VoiceWindow;
 use super::types::PlayDirection;
-use tutti_graph::ParamSet;
+use tutti_graph_node::ParamSet;
 use tutti_rt::{AtomicCell, Mutex, Param, Publisher};
 use tutti_units::{Amplitude, PlaybackRate, UnitParam};
 
@@ -193,7 +193,7 @@ pub(crate) struct Cells {
 /// ```compile_fail
 /// # use tutti_sampler::{MemorySourceConfig, VoiceNode, VoiceNodeConfig};
 /// # use tutti_buffers::{ChannelLayout, Mono, Wave};
-/// # use tutti_graph::IntoNode;
+/// # use tutti_graph_node::IntoNode;
 /// # use std::sync::Arc;
 /// # let wave = Arc::new(Wave::from_mono(tutti_units::SampleRate::SR_48K, Mono::new(&[0.0; 64])));
 /// # let source = MemorySourceConfig::new(wave.clone(), ChannelLayout::STEREO).expect("a placeable wave");

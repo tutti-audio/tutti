@@ -8,12 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use thiserror::Error;
+use tutti_graph::{EventInletNode, EventInletWriter, InletNode, InletRing, Shapes, TapWriter};
 #[cfg(feature = "midi")]
-use tutti_graph::InstrumentNode;
-use tutti_graph::{
-    EventInletNode, EventInletWriter, HostValues, Initials, InletNode, InletRing, IntoNode,
-    NodeConfig, NodeKey, Shape, Shapes, TapWriter,
-};
+use tutti_graph_node::InstrumentNode;
+use tutti_graph_node::{HostValues, Initials, IntoNode, NodeConfig, NodeKey, Shape};
 use tutti_units::{Gain, SampleRate, Samples};
 
 #[cfg(feature = "capture")]
@@ -287,11 +285,11 @@ pub enum PatchError<K> {
     #[error("{0:?} declares a config that is not equal to itself")]
     UnequalToItself(K),
     /// The key's node has more ports on one side than a node can have
-    /// ([`MAX_PORTS`](tutti_graph::MAX_PORTS)): audio channels or event ports,
+    /// ([`MAX_PORTS`](tutti_graph_node::MAX_PORTS)): audio channels or event ports,
     /// in or out. The graph could not compile it.
     #[error(
         "{key:?} has {count} ports on one side; the limit is {}",
-        tutti_graph::MAX_PORTS
+        tutti_graph_node::MAX_PORTS
     )]
     TooManyPorts {
         /// The key.

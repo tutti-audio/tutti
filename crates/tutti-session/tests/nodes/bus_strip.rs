@@ -5,7 +5,7 @@
 //! value, and a fold's gain is the fold's stated rule, not another render's.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut, MaxBlock};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::BusStripConfig;
 use tutti_session::{
     MainOutput, Mention, NodeDecl, Session, SessionBuilder, ValueErrorKind, WireStart, Wires,

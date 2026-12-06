@@ -11,7 +11,7 @@
 //!
 //! [`ParamCell`] is a cell addressed without its unit type: the value a host
 //! that addresses params by kind (a modulation lane's knob,
-//! `tutti_graph::ParamSet`) reads and writes as `f64`.
+//! `tutti_graph_node::ParamSet`) reads and writes as `f64`.
 
 use core::marker::PhantomData;
 use core::sync::atomic::Ordering;

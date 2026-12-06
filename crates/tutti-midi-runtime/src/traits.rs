@@ -6,7 +6,7 @@
 //! what is the graph's wiring (a `MidiInputNode` in `tutti-midi-runtime`
 //! sends each channel out of its own event port).
 
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 
 use crate::{Outgoing, Taken};
 

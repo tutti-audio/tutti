@@ -3,7 +3,7 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
-use tutti_graph::{NodeConfig, NodeKey};
+use tutti_graph_node::{NodeConfig, NodeKey};
 use tutti_midi_runtime::MidiKeys;
 use tutti_session::WireStart;
 use tutti_session::{

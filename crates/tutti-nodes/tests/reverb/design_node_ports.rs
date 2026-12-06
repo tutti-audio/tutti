@@ -4,8 +4,8 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_dsp::{FreeverbControls, SvfType};
-use tutti_graph::contract::prepared;
-use tutti_graph::{Node, ParamNode};
+use tutti_graph_node::{Node, ParamNode};
+use tutti_node_contract::prepared;
 use tutti_nodes::{FreeverbConfig, FreeverbNode, SvfFilterConfig, SvfFilterNode};
 use tutti_units::{Hz, Q, SampleRate, UnitAddr, UnitParam};
 

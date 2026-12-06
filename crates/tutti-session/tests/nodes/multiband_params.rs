@@ -16,7 +16,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 #[cfg(feature = "export")]
 use tutti_fixtures::{WavePlanes, block_on};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_modulation::{Lfo, Macro};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{MultibandBands, MultibandCompressorConfig, MultibandCompressorNode};

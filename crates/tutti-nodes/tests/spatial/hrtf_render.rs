@@ -19,9 +19,8 @@
 use tutti_buffers::{MaxBlock, Planes};
 use tutti_dsp::{HrtfBinauralError, MAX_PREPARED_RATE, MAX_SPHERE_RATE, MIN_SPHERE_RATE};
 use tutti_fixtures::Noise;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
-use tutti_graph::{Node, Prepare};
+use tutti_graph_node::{Node, ParamNode, Prepare};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::HrtfBinauralNode;
 use tutti_nodes::testing::aim;
 use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples, Tail};

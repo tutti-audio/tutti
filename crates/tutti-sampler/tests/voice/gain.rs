@@ -17,7 +17,7 @@ use tutti_buffers::Interleaved;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::{Env, Node, TransportChanges, contract};
+use tutti_graph_node::{Env, Node, TransportChanges};
 use tutti_sampler::testing::placed_config;
 use tutti_sampler::{
     MemorySource, MemorySourceConfig, SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig,
@@ -67,14 +67,14 @@ impl Clock {
             frame: Frame::new(0),
             sample_rate: SampleRate::of(SR),
             block_len: Samples::new(BLOCK),
-            transport: tutti_graph::TransportPosition::new(
+            transport: tutti_graph_node::TransportPosition::new(
                 true,
                 Bpm::of(self.tempo),
                 self.beat(),
                 None,
             ),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         tutti_fixtures::render_block(node, &env)
     }
@@ -104,7 +104,7 @@ fn pool_of(gains: &[f64]) -> (VoicePool<f32>, Arc<Clock>) {
         },
     );
     (
-        contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK),
+        tutti_node_contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK),
         Clock::new(),
     )
 }

@@ -2,7 +2,8 @@
 
 use tutti_buffers::ChannelTopology;
 use tutti_engine::StreamFault;
-use tutti_graph::{CommitError, NodeKey, Wired};
+use tutti_graph::CommitError;
+use tutti_graph_node::{NodeKey, Wired};
 use tutti_units::SampleRate;
 
 use crate::{MainOutputReader, ReplaceRefused, WireEnds};
@@ -84,7 +85,7 @@ pub enum SessionEvent<K = &'static str> {
     /// report; a node whose wiring is as it was reports nothing. It is the
     /// control-side notice a plugin needs to activate or deactivate an aux
     /// bus; the block that applies the commit reads the same answer through
-    /// [`Io::wired_inputs`](tutti_graph::Io::wired_inputs). A node with only
+    /// [`Io::wired_inputs`](tutti_graph_node::Io::wired_inputs). A node with only
     /// a main bus is never reported; it reads its per-block masks. A node no
     /// key names (the session's own) is not reported.
     Rewired {

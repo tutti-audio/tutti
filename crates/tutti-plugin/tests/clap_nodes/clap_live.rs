@@ -24,23 +24,20 @@
 
 #![cfg(feature = "clap")]
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Edge, EdgeId, Editor, InputPort, OutputPort, PortSource, testing::WireDeclared};
 
 use crate::clap_probe;
 use crate::ramp_source::{RampSource, ramp};
 use clap_probe::{ProbeEnv, load_probe, render};
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::machine_lock;
-use tutti_graph::EdgeId;
 
 use std::ops::Range;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Prepare, Unforkable};
+use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 use tutti_plugin_ipc::RING_SLOTS;
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};

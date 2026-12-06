@@ -3,7 +3,7 @@
 
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
-use tutti_graph::RtRecord;
+use tutti_graph_node::RtRecord;
 use tutti_plugin_types::{
     EditReader, EditSink, Flushed, NoteExpressionChanges, PluginError, PluginFault, PluginIo,
     PluginResult, Processor,

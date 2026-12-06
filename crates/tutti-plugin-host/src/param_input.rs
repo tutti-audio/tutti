@@ -1,5 +1,5 @@
 //! A plugin node's event input, read for its parameters: the parameter
-//! events on it (a [`ParamRamp`](tutti_graph::ParamRamp) or a
+//! events on it (a [`ParamRamp`](tutti_graph_node::ParamRamp) or a
 //! [`ParamSegment`], in the plugin's address model)
 //! become points in the node's [`ParamDelivery`], through its
 //! [`SegmentPoints`], and every other event is handed back on its frame.
@@ -9,7 +9,7 @@
 //! Processors for each block (`node`), so the two read a
 //! ramp, a segment and an address the same way.
 
-use tutti_graph::{Cx, Event, EventKind, Offset, ParamEvent, ParamKind, ParamSegment};
+use tutti_graph_node::{Cx, Event, EventKind, Offset, ParamEvent, ParamKind, ParamSegment};
 use tutti_units::{ParamAddr, Samples};
 
 use tutti_plugin_types::ParameterQueue;
@@ -212,7 +212,7 @@ mod tests {
     use super::*;
     use crate::DeliveryCounters;
     use std::sync::Arc;
-    use tutti_graph::{
+    use tutti_graph_node::{
         Env, Exponent, Law, ParamRamp, PlayClock, PlayReading, TransportChanges, TransportHistory,
         TransportPosition,
     };

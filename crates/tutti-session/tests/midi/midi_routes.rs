@@ -6,7 +6,7 @@
 
 use crate::common::OpenPorts as _;
 use crate::common::{GroupSrc, Mail, Relay, Seen, blocks, next_block, play, tap_decls_hearing};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_runtime::MidiInputPorts;

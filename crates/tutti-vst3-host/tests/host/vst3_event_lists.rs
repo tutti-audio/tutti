@@ -7,8 +7,7 @@
 
 use tutti_buffers::{InputOutput, Planes, PlanesMut};
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_plugin_types::Window;
 use tutti_plugin_types::{MIDI_STACK_CAPACITY, RT_MIDI_CAPACITY, RtMidiEvents, WireMidi};
 use tutti_ump::{Bank, MidiChannel, MidiGroup, Sysex7Packets, SysexStep, U7, Ump};

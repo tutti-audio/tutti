@@ -1,8 +1,8 @@
 use super::*;
 use core::f64::consts::TAU;
 use tutti_fixtures::signal::{hann_image_leak, sine_frequency};
-use tutti_graph::Node;
-use tutti_graph::contract::{BlockRig, prepared};
+use tutti_graph_node::Node;
+use tutti_node_contract::{BlockRig, prepared};
 use tutti_units::{Hz, Latency, Tail, UnitParam};
 
 const RATE: SampleRate = SampleRate::SR_48K;

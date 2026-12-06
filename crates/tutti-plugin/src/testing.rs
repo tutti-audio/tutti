@@ -18,7 +18,7 @@ use std::time::Duration;
 use tutti_rt::Mutex;
 
 use tutti_buffers::FloatWidth;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_host::{PluginHandle, client_over};
 use tutti_plugin_ipc::{
     AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
@@ -662,7 +662,7 @@ pub struct ForkNode {
     /// The node; the caller drives it.
     pub node: tutti_plugin_host::PluginNode<Ipc>,
     /// The graph prepare the node renders under, in the mode the fork was built for.
-    pub prepare: tutti_graph::Prepare,
+    pub prepare: tutti_graph_node::Prepare,
     /// What the server was sent.
     pub record: Record,
     /// The threads that serve it.
@@ -676,7 +676,7 @@ pub struct ForkNode {
 }
 
 /// [`ForkNode`] over `rig`, its transport read from `tempo`.
-pub fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) -> ForkNode {
+pub fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph_node::RenderMode) -> ForkNode {
     let (mut ipc, record, threads) = served(rig);
     let (wait, switch) = ipc.watch();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"));
@@ -700,8 +700,9 @@ pub fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) ->
     client.go_offline();
     client.adopt_wait_switch(switch);
     // The graph's prepare is what makes the served pipeline wait for a chunk.
-    let graph = tutti_graph::Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"))
-        .with_render_mode(mode);
+    let graph =
+        tutti_graph_node::Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"))
+            .with_render_mode(mode);
     ForkNode {
         node: client.bind(tempo),
         prepare: graph,

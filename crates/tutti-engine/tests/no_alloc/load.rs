@@ -8,7 +8,7 @@
 //! The smoothing arithmetic is pinned exactly, on constructed durations, by
 //! the unit tests beside it (`load/tests.rs`).
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 
 use std::time::Duration;
 
@@ -16,9 +16,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, Prepare, Unforkable};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 use tutti_platform::Instant;
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
@@ -30,22 +28,22 @@ struct Spin {
     spin: Duration,
 }
 
-impl tutti_graph::Node for Spin {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Spin {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let end = Instant::now() + self.spin;
         while Instant::now() < end {
             std::hint::spin_loop();
         }
         io.output(0).fill(0.0);
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -129,31 +127,31 @@ struct Burst {
 }
 
 impl Burst {
-    const SHAPE: tutti_graph::Shape =
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO).events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const SHAPE: tutti_graph_node::Shape =
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO).events(0, 1);
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
-impl tutti_graph::Node for Burst {
-    fn shape(&self) -> tutti_graph::Shape {
+impl tutti_graph_node::Node for Burst {
+    fn shape(&self) -> tutti_graph_node::Shape {
         Self::SHAPE
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         io.output(0).fill(0.0);
         let out = io.event_out(Self::OUT);
         for _ in 0..self.per_block {
             // A note-on; a full port refuses it, which is the point.
-            let _ = out.push(tutti_graph::Event::midi(
-                tutti_graph::Offset::ZERO,
+            let _ = out.push(tutti_graph_node::Event::midi(
+                tutti_graph_node::Offset::ZERO,
                 tutti_ump::Ump([0x2090_3c7f, 0, 0, 0]),
             ));
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }

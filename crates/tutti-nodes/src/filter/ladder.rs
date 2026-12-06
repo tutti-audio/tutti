@@ -4,7 +4,7 @@
 //! stages' inputs and in the resonance feedback, so pushing resonance or drive grits and
 //! compresses rather than blowing up. That saturation is the character, not a
 //! safety measure. The implicit feedback loop is solved every sample, so the node is
-//! [`Cost::Heavy`](tutti_graph::Cost::Heavy).
+//! [`Cost::Heavy`](tutti_graph_node::Cost::Heavy).
 //!
 //! One width-generic node, [`LadderFilterNode`]. The algorithm is `tutti-dsp`'s
 //! ([`LadderBank`]); the node is a [`KernelNode`] over it, and this file holds the
@@ -16,7 +16,7 @@ use tutti_dsp::{
     BlockMismatch, LadderBank, LadderBlend, LadderControls, LadderModel, LadderSaturation,
     LadderType, Ramp, SimdLanes,
 };
-use tutti_graph::Shape;
+use tutti_graph_node::Shape;
 use tutti_units::{Drive, Hz, Resonance, SampleRate, Tail};
 
 use super::filter_bus;
@@ -55,7 +55,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// `N` audio inputs, `N` outputs. Cutoff, Q and drive are modulatable by the
 /// graph, in that port order. A per-frame value on a param port
-/// ([`Io::param`](tutti_graph::Io::param)) **overrides** the corresponding cell
+/// ([`Io::param`](tutti_graph_node::Io::param)) **overrides** the corresponding cell
 /// and is sampled at the first frame of each 16-frame segment, with the
 /// coefficients and the drive interpolated over the segment. A control signal on the cutoff
 /// or on Q stops the cutoff and Q cells ramping. Unmodulated, the filter reads its
@@ -66,8 +66,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, its controls are
-/// a [`ParamSet`](tutti_graph::ParamSet) over cutoff, resonance (as `UnitParam::Q`)
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, its controls are
+/// a [`ParamSet`](tutti_graph_node::ParamSet) over cutoff, resonance (as `UnitParam::Q`)
 /// and drive, and a fork of it starts from the values last set through that set.
 /// Its tail is [`Tail::Unknown`]: a resonant ladder
 /// rings on after its input stops, so it is never skipped on a silent block and
@@ -111,7 +111,7 @@ impl LadderFilterConfig {
 
     /// The cutoff at the start.
     ///
-    /// The coefficients are solved at the rate [`prepare`](tutti_graph::Node::prepare)
+    /// The coefficients are solved at the rate [`prepare`](tutti_graph_node::Node::prepare)
     /// hands the node.
     #[must_use]
     pub fn freq(mut self, frequency: Hz) -> Self {
@@ -263,7 +263,7 @@ mod tests {
     use crate::filter::test_utils::{generate_sine, rms};
     use crate::test_support::{RATE_44K, prepared_at, render_f64, tick, tick_fed};
     use tutti_dsp::Complex64;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
     use tutti_units::UnitParam;
 
     /// Gain (dB) of a 0.01-amplitude sine at `f` through the node, projected

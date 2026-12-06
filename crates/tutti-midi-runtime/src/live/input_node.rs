@@ -71,16 +71,16 @@
 //! Its fork is silent: an offline render reads no wire.
 
 use tutti_buffers::Float;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{
+    Cx, Event, EventDensity, EventKind, ForkCause, ForkSource, Forked, HostValues, InEvents,
+    Initials, IntoNode, Io, Node, NodeConfig, NodeKey, NodeParts, Offset, OutEvents, Prepare,
+    RenderMode, Shape, Status, UmpAt,
+};
 use tutti_units::Losses;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use tutti_graph::{
-    Cx, Event, EventDensity, EventKind, EventOutputPort, ForkCause, ForkSource, Forked, HostValues,
-    InEvents, Initials, IntoNode, Io, Node, NodeConfig, NodeKey, NodeParts, Offset, OutEvents,
-    Prepare, RenderMode, Shape, Status,
-};
+use tutti_graph::EventOutputPort;
 use tutti_midi_protocol::Midi2Translator;
 use tutti_midi_protocol::{MpeMode, ProfileZones};
 use tutti_rt::{Counter, CounterWriter, Mutex, Publisher, Reader, counter};
@@ -263,8 +263,9 @@ impl Default for MidiInputPorts {
 /// ```
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{SampleRate, Samples};
-/// use tutti_graph::NodeKey;
-/// use tutti_graph::{Editor, HostValues, NodeConfig, Prepare};
+/// use tutti_graph_node::NodeKey;
+/// use tutti_graph_node::{HostValues, NodeConfig, Prepare};
+/// use tutti_graph::Editor;
 /// use tutti_midi_protocol::MpeMode;
 /// use tutti_midi_runtime::MidiInputConfig;
 /// use tutti_rt::Publisher;
@@ -551,7 +552,7 @@ impl<F: Float> NodeConfig<F> for MidiInputConfig {
             profiles: NO_PROFILES,
             profiles_seq: 0,
             generation: self.generation.clone(),
-            out: vec![BLANK; tutti_graph::note_off_room(MIDI_INPUT_EVENT_CAPACITY)]
+            out: vec![BLANK; tutti_graph_node::note_off_room(MIDI_INPUT_EVENT_CAPACITY)]
                 .into_boxed_slice(),
             ports: self.ports,
             dropped,
@@ -583,7 +584,7 @@ impl MidiInputNode {
             .events(1, ports.count())
             .event_capacity(capacity)
             // Event-only: a translation per event, nothing per frame.
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
     }
 }
 
@@ -665,8 +666,8 @@ impl<F: Float> Node<F> for MidiInputNode {
         let capacity = MIDI_INPUT_DENSITY.capacity(p).max(MIDI_INPUT_PORT_CAPACITY);
         if capacity != self.capacity {
             self.capacity = capacity;
-            self.out =
-                vec![BLANK; tutti_graph::note_off_room(capacity.get() as usize)].into_boxed_slice();
+            self.out = vec![BLANK; tutti_graph_node::note_off_room(capacity.get() as usize)]
+                .into_boxed_slice();
         }
     }
 

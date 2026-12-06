@@ -4,7 +4,7 @@
 
 use crate::harness::{Gate, feeds};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::ParamNode;
+use tutti_graph_node::ParamNode;
 use tutti_nodes::{
     BAND_PARAMS, CrossoverConfig, CrossoverControls, CrossoverNode, MultibandBands,
     MultibandCompressorConfig, MultibandCompressorNode,

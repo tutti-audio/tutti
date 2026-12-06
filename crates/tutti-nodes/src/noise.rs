@@ -7,7 +7,7 @@ use crate::last_good::LastGood;
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, MonoMut};
 use tutti_dsp::{Noise, NoiseColour};
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Tail, UnitParam};
 
@@ -19,7 +19,7 @@ use tutti_units::{Amplitude, Tail, UnitParam};
 /// again. Its one param is the level ([`UnitParam::Volume`], in [`Amplitude`], a linear gain
 /// on the generator's own scale), read per frame: a driven control signal's every frame is heard,
 /// and a non-finite value holds the last finite one. Made from a [`NoiseConfig`]
-/// (`NoiseNode::from`); inserted, its controls are a [`ParamSet`](tutti_graph::ParamSet).
+/// (`NoiseNode::from`); inserted, its controls are a [`ParamSet`](tutti_graph_node::ParamSet).
 ///
 /// A source with no ring-out ([`Tail::None`]): what it emits is a function of its seed, so a
 /// render's end ends it.
@@ -28,7 +28,8 @@ use tutti_units::{Amplitude, Tail, UnitParam};
 ///
 /// ```
 /// # use tutti_buffers::Planes;
-/// use tutti_graph::{GraphBuilder, Prepare};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::GraphBuilder;
 /// use tutti_nodes::{NoiseColour, NoiseConfig, NoiseNode};
 /// use tutti_units::{Amplitude, SampleRate, Samples};
 /// use tutti_buffers::{ChannelLayout, MaxBlock};
@@ -89,7 +90,7 @@ impl<F: Float> Node<F> for NoiseNode<F> {
     /// No inputs, one output, no latency, no ring-out; arithmetic only, `Light`.
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO)
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
             .tail(Tail::None)
             .param_ports(self.declared_ports())
     }

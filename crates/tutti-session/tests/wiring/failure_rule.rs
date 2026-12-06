@@ -3,7 +3,7 @@
 //! error, never later at the commit and never as silence.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, SampleRates, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, SampleRates, Shape, Status};
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{Committed, KeyError, Mention, NodeDecl, Session, SetRateError};
 use tutti_units::SampleRate;

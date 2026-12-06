@@ -58,7 +58,7 @@ use coreaudio_sys::MIDIPacketList;
 use tutti_au_ffi::{decode_packet_list_for_test, split_packet_list_for_test};
 use tutti_au_host::AuType;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_protocol::channel_voice;
 use tutti_ump::{CCNumber, MidiChannel, NoteNumber, Voice2};
 

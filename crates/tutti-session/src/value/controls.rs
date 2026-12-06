@@ -10,7 +10,8 @@
 
 use std::sync::Arc;
 
-use tutti_graph::{NodeKey, NodeMode, PassError};
+use tutti_graph::{NodeMode, PassError};
+use tutti_graph_node::NodeKey;
 use tutti_rt::Mutex;
 use tutti_units::{Gain, Mix};
 
@@ -216,7 +217,7 @@ keyed_slot_target!(
     /// [`Bypassed`](NodeMode::Bypassed) passes its input through, delayed by
     /// its declared latency, and [`Muted`](NodeMode::Muted) silences its
     /// outputs while it keeps running. A change fades over
-    /// [`DECLICK`](tutti_graph::DECLICK).
+    /// [`DECLICK`](tutti_graph_node::DECLICK).
     ///
     /// A write is stored at once (a read answers it) and reaches the node
     /// with the commit of the next [`Session::update`](crate::Session::update),

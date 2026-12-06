@@ -6,7 +6,7 @@
 //! with none is pushed where it happens ([`Faults::push`]).
 
 use arrayvec::ArrayVec;
-use tutti_graph::RtLevel;
+use tutti_graph_node::RtLevel;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};

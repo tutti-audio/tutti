@@ -1,8 +1,8 @@
 use super::*;
 use tutti_fixtures::midi;
 use tutti_graph::EventInletNode;
-use tutti_graph::EventKind;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::EventKind;
+use tutti_node_contract::Direct;
 
 use tutti_midi_protocol::{
     GeneralMidiMode, MmcCommands, MmcPosition, MmcSubframes, MmcTimeLabel, MtcRate, MtcTimeCode,
@@ -20,7 +20,7 @@ fn rig() -> (Direct<EventInletNode>, MidiKeys) {
 }
 
 fn sent(d: &Direct<EventInletNode>) -> Vec<Ump> {
-    let out = tutti_graph::Node::<f32>::shape(&*d.node)
+    let out = tutti_graph_node::Node::<f32>::shape(&*d.node)
         .event_output(0)
         .expect("an event output");
     d.event_output(out)
@@ -126,7 +126,7 @@ fn the_helpers_send_on_the_keys_group() {
 
 /// What the inlet's port carried, as `(offset, ump)`.
 fn sent_at(d: &Direct<EventInletNode>) -> Vec<(u32, Ump)> {
-    let out = tutti_graph::Node::<f32>::shape(&*d.node)
+    let out = tutti_graph_node::Node::<f32>::shape(&*d.node)
         .event_output(0)
         .expect("an event output");
     d.event_output(out)

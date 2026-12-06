@@ -19,10 +19,9 @@
 //! declare(echo_time); // a delay time is not a latency
 //! ```
 //!
-//! A node declares its latency as a `Latency`. The graph-value folds in `tutti-graph`
-//! crate (`tutti_graph::NodeSpec::latency`
-//! and `tutti_graph::LatencyGraph::latency`) carry the same
-//! quantity as a plain [`Samples`].
+//! A node declares its latency as a `Latency`. The graph's value type
+//! (`tutti_graph::NodeSpec::latency`) carries the same quantity as a plain
+//! [`Samples`].
 //!
 //! # Algebra
 //!

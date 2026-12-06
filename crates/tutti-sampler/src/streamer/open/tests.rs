@@ -12,7 +12,6 @@ use crate::StreamPhase;
 use crate::testing::{MockTransport, wait_for_open};
 use crate::{DiskStreamer, DiskVoice};
 use tutti_fixtures::render_blocks;
-use tutti_graph::contract;
 
 const RATE: f64 = 48_000.0;
 
@@ -47,7 +46,7 @@ fn constant_file(value: f32) -> (tempfile::TempDir, PathBuf) {
 
 /// One block of the voice playing `reader` from beat 0, planar.
 fn first_block(reader: StreamReader<f32>) -> Vec<Vec<f32>> {
-    let mut voice = contract::prepared(
+    let mut voice = tutti_node_contract::prepared(
         DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
         SampleRate::of(RATE),
         64,
@@ -131,7 +130,7 @@ fn an_adopted_reader_has_registered_its_control_before_it_is_returned() {
         "the reader registered by the open"
     );
     let ring = Arc::clone(&reader.ring);
-    let mut voice = contract::prepared(
+    let mut voice = tutti_node_contract::prepared(
         DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
         SampleRate::of(RATE),
         64,

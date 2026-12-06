@@ -12,7 +12,7 @@
 //! - no event scratch: the block's events are read in place, through
 //!   `Io::sub_blocks`.
 //!
-//! Driven by hand through `support::Hand` (`tutti_graph::contract::Direct`
+//! Driven by hand through `support::Hand` (`tutti_node_contract::Direct`
 //! underneath), prepared outside every gate as a graph prepares a node.
 //! - the player's voices (a pool sized to the polyphony), the core's tables
 //!   (`VoiceAllocator`, sized to the polyphony) and the chorus and reverb lines are
@@ -23,11 +23,10 @@
 //! every gate.
 
 use std::sync::Arc;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 
 use crate::support::Hand;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
 
 use tutti_sf2::SoundFont;
 use tutti_soundfont::{Polyphony, SoundFontConfig, SoundFontUnit};
@@ -459,7 +458,7 @@ fn soundfont_note_logic_is_allocation_free() {
         for _ in 0..20 {
             unit.queue_midi_at(&ons);
             unit.block(64);
-            tutti_graph::Node::reset(&mut *unit);
+            tutti_graph_node::Node::reset(&mut *unit);
         }
     });
 }

@@ -29,11 +29,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::testing::{self as common, Harness, Kind, TestNode, Word, input_signal};
 use tutti_graph::{
-    Edge, EdgeGain, EdgeId, FeedbackFrom, GraphSpec, InputPort, NodeKey, NodeMode, OutputPort,
-    PortSource, Topology, Unforkable,
+    Edge, EdgeGain, EdgeId, FeedbackFrom, GraphSpec, InputPort, NodeMode, OutputPort, PortSource,
+    Topology,
+    testing::{self as common, Harness, Kind, TestNode, Word, input_signal},
 };
+use tutti_graph_node::{NodeKey, Unforkable};
 use tutti_units::{Gain, Samples};
 
 use crate::generator::{MAX_BLOCK, Rng, schedule, spec_for};

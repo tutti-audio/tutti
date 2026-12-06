@@ -52,7 +52,7 @@ use tutti_fixtures::signal::rms;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::{Node, contract};
+use tutti_graph_node::Node;
 use tutti_sampler::testing::{MockTransport, wait_for_open};
 use tutti_sampler::{
     DiskStreamer, DiskStreamerConfig, Manual, StepOutcome, StreamHandle, StreamStart,
@@ -130,7 +130,7 @@ impl Clock {
     }
 
     /// The next block's `Env`: where the playhead stands.
-    fn env(&self) -> tutti_graph::Env {
+    fn env(&self) -> tutti_graph_node::Env {
         self.0.env(BLOCK, SampleRate::of(SR))
     }
 }
@@ -348,7 +348,7 @@ fn stream_at(
     prime(streamer);
 
     let voice = DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0)));
-    let voice = contract::prepared(voice, SampleRate::of(SR), BLOCK);
+    let voice = tutti_node_contract::prepared(voice, SampleRate::of(SR), BLOCK);
     clock.seek_seconds(at_sec);
 
     (voice, clock, stream)
@@ -378,7 +378,7 @@ fn the_disk_and_memory_tiers_render_the_same_material() {
             .expect("a placeable wave")
             .window(VoiceWindow::from(Beat::new(0.0))),
     );
-    let mut mem = contract::prepared(mem, SampleRate::of(SR), BLOCK);
+    let mut mem = tutti_node_contract::prepared(mem, SampleRate::of(SR), BLOCK);
 
     // ---- disk tier -------------------------------------------------------
     let mut streamer = DiskStreamer::manual(SampleRate::of(SR), DiskStreamerConfig::default())
@@ -770,7 +770,7 @@ fn the_tiers_agree_under_varispeed() {
                 .window(VoiceWindow::from(Beat::new(0.0)))
                 .speed(PlaybackRate::of(factor)),
         );
-        let mut mem = contract::prepared(mem, SampleRate::of(SR), BLOCK);
+        let mut mem = tutti_node_contract::prepared(mem, SampleRate::of(SR), BLOCK);
         let mem_out = render(&mut mem, &mem_clock, 128);
         let mem_left: Vec<f32> = mem_out.iter().map(|&(l, _)| l).collect();
         let mem_hz = dominant_hz_in(&mem_left, 150.0, 1200.0);

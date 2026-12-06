@@ -10,11 +10,11 @@
 //! of the input and not of scheduling.
 
 use tutti_fixtures::machine_lock;
-use tutti_graph::contract::Direct;
-use tutti_graph::{
+use tutti_graph_node::{
     Env, Event, Harmony, Node, Offset, ParamEvent, ParamRamp, PlayClock, RenderMode,
     TransportChanges, TransportPosition,
 };
+use tutti_node_contract::Direct;
 use tutti_plugin_host::PluginNode;
 use tutti_plugin_ipc::{AudioRequest, ControlRequest, Ipc, ProcessAudioData};
 use tutti_ump::MidiChannel;
@@ -700,7 +700,7 @@ fn a_tempo_ramp_across_a_block_boundary_reaches_the_server_as_its_slope() {
 /// realtime prepare disarms it again.
 #[test]
 fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
-    use tutti_graph::Prepare;
+    use tutti_graph_node::Prepare;
     let _machine = machine_lock();
     let fork = fork_node(rig(), tempo(STEP_BEAT), RenderMode::Realtime);
     let mut unit = Direct::with_prepare(fork.node, &fork.prepare);

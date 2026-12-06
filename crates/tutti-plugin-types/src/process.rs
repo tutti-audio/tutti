@@ -8,7 +8,7 @@
 //! crates speak the same vocabulary.
 
 use arrayvec::ArrayVec;
-use tutti_graph::{Offset, RtRecord, UmpAt};
+use tutti_graph_node::{Offset, RtRecord, UmpAt};
 
 use crate::{
     Changes, ChordValue, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
@@ -491,7 +491,7 @@ mod tests {
     /// block, so nothing is lost between them.
     #[test]
     fn a_block_carries_four_lines_and_clear_empties_them() {
-        use tutti_graph::{RtLevel, RtTarget};
+        use tutti_graph_node::{RtLevel, RtTarget};
         let line = |n: usize| RtRecord::line(RtLevel::Info, RtTarget::Plugin, &n.to_string());
         let mut out = ProcessOutput::default();
         for n in 0..MAX_LINES {

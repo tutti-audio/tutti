@@ -13,11 +13,12 @@
 //! was swapped" would pass vacuously the day the position derives from
 //! somewhere else.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    EdgeId, Editor, Executor, ForkTarget, OutputPort, PortSource, testing::WireDeclared,
+};
 use tutti_sampler::testing::{placed_config, placed_source, source_config, voice_node};
 
 use tutti_buffers::Mono;
-use tutti_graph::EdgeId;
 use tutti_sampler::VoiceWindow;
 
 use std::sync::Arc;
@@ -25,13 +26,10 @@ use tutti_buffers::MaxBlock;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::NodeKey;
-use tutti_graph::Published;
-use tutti_graph::{
-    Cx, Editor, Executor, ForkByClone, ForkTarget, IntoNode, Io, Node, Prepare, RenderMode, Shape,
-    Status, TransportPosition,
+use tutti_graph_node::{
+    Cx, ForkByClone, IntoNode, Io, Node, NodeKey, Prepare, Published, RenderMode, Shape, Status,
+    TransportPosition,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_sampler::{
     MemorySource, Playback, SlotId, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig,
 };

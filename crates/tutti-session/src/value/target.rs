@@ -6,7 +6,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_units::UnitAddr;
 
 use super::batch::{Batch, Failure, Stageable};

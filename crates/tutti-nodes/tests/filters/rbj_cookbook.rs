@@ -59,7 +59,7 @@ fn measured_gain_db(mut render: impl FnMut(f32) -> f32, freq: f64) -> f64 {
 /// Drive tutti's SVF one sample at a time, as a graph node prepared at `SR`.
 fn svf_gain_db(kind: SvfType, cutoff: f64, freq: f64) -> f64 {
     let rate = tutti_units::SampleRate::of(SR);
-    let mut node = tutti_graph::contract::prepared(
+    let mut node = tutti_node_contract::prepared(
         SvfFilterNode::<f32>::from(
             SvfFilterConfig::new(ChannelLayout::MONO, kind)
                 .freq(tutti_units::Hz::new(cutoff))
@@ -70,7 +70,7 @@ fn svf_gain_db(kind: SvfType, cutoff: f64, freq: f64) -> f64 {
     );
     measured_gain_db(
         move |x| {
-            tutti_graph::contract::drive(&mut node, rate, Planes::new(&[&[x]]).unwrap(), &[])[0][0]
+            tutti_node_contract::drive(&mut node, rate, Planes::new(&[&[x]]).unwrap(), &[])[0][0]
         },
         freq,
     )

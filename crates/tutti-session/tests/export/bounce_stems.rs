@@ -24,7 +24,7 @@ use tutti_codec::IntPcm;
 use tutti_codec::Resample;
 use tutti_codec::{Format, Pcm};
 use tutti_export::{Normalize, RenderError, TargetError};
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
     Bounce, BounceConfigError, BounceError, BounceLatency, BounceTail, ExportClock, Graph,

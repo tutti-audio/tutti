@@ -36,7 +36,7 @@
 //! the fade starts once the new side sounds. So once a fade is done the output
 //! is the memory tier's again. A continuation that runs out, and the ring
 //! coming back after a frame it could not supply (an underrun), are faded
-//! over [`DECLICK`](tutti_graph::DECLICK), never cut.
+//! over [`DECLICK`](tutti_graph_node::DECLICK), never cut.
 //!
 //! Nothing here allocates, locks or blocks: the buffers are sized at
 //! construction, the control (the map in it) is read once per block (through a `Reader`
@@ -55,7 +55,7 @@
 use crate::SamplerFloat;
 use tutti_buffers::Float;
 use tutti_buffers::MAX_CHANNELS;
-use tutti_graph::FadeLaw;
+use tutti_graph_node::FadeLaw;
 use tutti_units::{Amplitude, ReadRate, SamplePosition, Samples};
 
 use crate::streamer::{Arrangement, Block, Cells, RingMap, RingReader, SharedReader, straight};

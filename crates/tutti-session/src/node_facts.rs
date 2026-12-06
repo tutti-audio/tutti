@@ -1,7 +1,7 @@
 //! What the session reads of a declared node: its shape, and the controls of
 //! the typed nodes that keep them.
 
-use tutti_graph::{IntoNode, NodeConfig};
+use tutti_graph_node::{IntoNode, NodeConfig};
 use tutti_units::{Samples, Tail};
 
 use crate::{AppKey, Buses, Clock, KeyError, Session};
@@ -104,7 +104,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub fn handle<Cfg>(
         &self,
         key: &K,
-    ) -> Result<&<Cfg::Node as tutti_graph::IntoNode<C::Float>>::Controls, KeyError<K>>
+    ) -> Result<&<Cfg::Node as tutti_graph_node::IntoNode<C::Float>>::Controls, KeyError<K>>
     where
         Cfg: NodeConfig<C::Float>,
         Cfg::Node: crate::Handled<C::Float>,

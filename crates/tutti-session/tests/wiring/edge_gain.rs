@@ -9,7 +9,7 @@ use crate::committed::committed;
 use crate::offline::offline;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires as _,

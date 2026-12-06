@@ -6,7 +6,7 @@
 
 use crate::committed::committed;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_session::{
     ConnectError, Declarations, FeedbackWires, Graph, MainOutput, Mention, NodeDecl, Owner,
     PatchError, Session, WireEnds, WireStart, Wires,

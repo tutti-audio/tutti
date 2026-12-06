@@ -16,13 +16,13 @@
 //! 0.25 s) there. A fall is the ramp standing more than 0.05 (6 500 source frames) below
 //! where it stood 256 frames before.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Interleaved, InterleavedMut, MaxBlock, Wave};
 use tutti_engine::Engine;
-use tutti_graph::{Editor, NodeKey, OutputPort, PortSource, Prepare};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_sampler::testing::{placed_config, wait_for_open};
 use tutti_sampler::{
     DiskStreamer, DiskVoice, Row, SlotId, StreamStart, VoiceNodeConfig, VoicePool, VoicePoolConfig,

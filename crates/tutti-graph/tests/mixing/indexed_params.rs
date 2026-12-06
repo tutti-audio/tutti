@@ -16,19 +16,17 @@
 //! The kind-and-index encoding itself is pinned in `tutti-units`
 //! (`unit_param.rs`); the session side in its own suites.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, EventOutputPort, ForkTarget, OutputPort, ParamIn, PortSource, testing as common,
+    testing::WireDeclared,
+};
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, ForkTarget, IntoNode, Io, MAX_PARAM_PORTS, Node, NodeParts,
-    ParamIn, ParamInput, ParamNode, ParamPorts, ParamPortsError, ParamSet, Prepare, SetError,
-    Shape, Status, param_parts,
+use tutti_graph_node::{
+    Cx, IntoNode, Io, MAX_PARAM_PORTS, Node, NodeKey, NodeParts, ParamInput, ParamNode, ParamPorts,
+    ParamPortsError, ParamSet, Prepare, SetError, Shape, Status, param_parts,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_rt::Param;
 use tutti_units::{Db, UnitAddr, UnitParam};
 
@@ -82,12 +80,12 @@ impl ParamNode for Bands {
     fn param_set(&self) -> ParamSet {
         ParamSet::builder()
             .param(
-                tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+                tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
                 BAND0,
                 self.thr[0].as_atomic(),
             )
             .param(
-                tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+                tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
                 BAND1,
                 self.thr[1].as_atomic(),
             )
@@ -144,7 +142,7 @@ fn graph(to: &[(UnitAddr, f64)]) -> (Editor, tutti_graph::Executor, ParamSet) {
     ed.insert(
         SRC,
         "steps",
-        tutti_graph::ForkByClone(Steps { to: to.to_vec() }),
+        tutti_graph_node::ForkByClone(Steps { to: to.to_vec() }),
     );
     ed.wire_declared_outputs(vec![out(BANDS, 0), out(BANDS, 1)])
         .unwrap();
@@ -209,17 +207,17 @@ fn the_same_kind_at_another_index_is_accepted() {
     let c = Param::new(Db::new(2.0));
     let set = ParamSet::builder()
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             UnitParam::Threshold,
             a.as_atomic(),
         )
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             UnitAddr::new(UnitParam::Threshold, 1),
             b.as_atomic(),
         )
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             UnitAddr::new(UnitParam::Threshold, 2),
             c.as_atomic(),
         )
@@ -235,12 +233,12 @@ fn a_duplicate_full_address_is_refused() {
     let a = Param::new(Db::new(0.0));
     let _ = ParamSet::builder()
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             UnitAddr::new(UnitParam::Threshold, 1),
             a.as_atomic(),
         )
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             UnitAddr::new(UnitParam::Threshold, 1),
             a.as_atomic(),
         );
@@ -254,12 +252,12 @@ fn a_bare_param_is_index_zero_for_the_duplicate_check() {
     let a = Param::new(Db::new(0.0));
     let _ = ParamSet::builder()
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             UnitParam::Threshold,
             a.as_atomic(),
         )
         .param(
-            tutti_graph::DeclaredUnit::of::<tutti_units::Db>(),
+            tutti_graph_node::DeclaredUnit::of::<tutti_units::Db>(),
             BAND0,
             a.as_atomic(),
         );
@@ -375,7 +373,7 @@ fn a_fork_starts_from_each_indexs_value() {
 /// fork starts from and does not share.
 #[test]
 fn the_contract_fork_check_covers_each_index() {
-    tutti_graph::contract::assert_param_fork(Bands::new(-10.0, -20.0));
+    tutti_node_contract::assert_param_fork(Bands::new(-10.0, -20.0));
 }
 
 /// A node declares up to `MAX_PARAM_PORTS` (32) params: the list takes 32
@@ -405,12 +403,12 @@ fn a_node_declares_up_to_the_cap_and_no_more() {
     ed.insert(
         BANDS,
         "wide",
-        tutti_graph::ForkByClone(Wide(addrs[..32].to_vec())),
+        tutti_graph_node::ForkByClone(Wide(addrs[..32].to_vec())),
     );
     ed.insert(
         SRC,
         "steps",
-        tutti_graph::ForkByClone(Steps {
+        tutti_graph_node::ForkByClone(Steps {
             to: vec![(last, -7.0)],
         }),
     );

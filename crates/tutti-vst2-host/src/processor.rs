@@ -11,7 +11,7 @@
 //! block's width: the scratch converts at the edge.
 
 use std::sync::Arc;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{MidiEventVec, Pieces, TransportInfo};
 use tutti_rt::{Counter, Tally};
 

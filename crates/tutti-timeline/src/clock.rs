@@ -47,7 +47,7 @@ pub(crate) struct Control {
     /// it, and an edit reaches it as a command.
     pub loop_region: LoopRegion,
     /// Whether any take is recording, for the graph's
-    /// [`Transport::recording`](tutti_graph::TransportPosition::recording). The set of
+    /// [`Transport::recording`](tutti_graph_node::TransportPosition::recording). The set of
     /// takes recording is the engine's, read at the block's start; a
     /// [`Recording`](super::Recording) command moves it on its frame
     /// ([`apply`](Self::apply)).
@@ -96,8 +96,8 @@ impl Control {
 ///
 /// Emit-then-advance. A block's first frame carries the block's start beat,
 /// and only then does the beat move — anything that advances a second clock
-/// alongside this one ([`Env::for_each_beat`](tutti_graph::Env::for_each_beat),
-/// [`Env::transport_at`](tutti_graph::Env::transport_at), an
+/// alongside this one ([`Env::for_each_beat`](tutti_graph_node::Env::for_each_beat),
+/// [`Env::transport_at`](tutti_graph_node::Env::transport_at), an
 /// `OfflineTimeline`) matches that order, or sits permanently one frame out
 /// of step.
 ///
@@ -286,7 +286,7 @@ impl TransportClock {
 
     /// Take a pending seek (when `take_seek`) and `control`'s tempo, and
     /// report the transport from this frame on under `control`, as a
-    /// graph block sees it ([`tutti_graph::TransportPosition`]). The seek is taken
+    /// graph block sees it ([`tutti_graph_node::TransportPosition`]). The seek is taken
     /// only at a block's start and after a motion command, the two points
     /// where the motion machine (this thread) can have requested one.
     ///
@@ -304,7 +304,7 @@ impl TransportClock {
         control: &Control,
         take_seek: bool,
         map: Option<&TempoMap>,
-    ) -> tutti_graph::TransportPosition {
+    ) -> tutti_graph_node::TransportPosition {
         if take_seek {
             self.apply_pending_seek(map);
         }
@@ -315,7 +315,7 @@ impl TransportClock {
         // Counted: the frame count the beat is derived from, so the graph's
         // `Env::for_each_beat` and `Env::transport_at` continue this clock
         // with its own code.
-        tutti_graph::TransportPosition::counted(
+        tutti_graph_node::TransportPosition::counted(
             !control.paused,
             self.clock.tempo(),
             self.clock.origin(),
@@ -344,7 +344,7 @@ impl TransportClock {
     pub(crate) fn advance(
         &mut self,
         frames: usize,
-        from: &tutti_graph::TransportPosition,
+        from: &tutti_graph_node::TransportPosition,
         map: Option<&TempoMap>,
     ) {
         if from.playing {
@@ -368,7 +368,7 @@ impl TransportClock {
     pub(crate) fn ahead(
         &self,
         frames: usize,
-        from: &tutti_graph::TransportPosition,
+        from: &tutti_graph_node::TransportPosition,
         map: Option<&TempoMap>,
         cap: usize,
     ) -> UpcomingTempo {
@@ -377,7 +377,7 @@ impl TransportClock {
         };
         self.walk
             .ahead(map, &self.clock, frames, from.looping, cap, |clock| {
-                tutti_graph::TransportPosition::counted(
+                tutti_graph_node::TransportPosition::counted(
                     true,
                     clock.tempo(),
                     clock.origin(),

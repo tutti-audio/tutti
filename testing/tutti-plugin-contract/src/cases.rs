@@ -5,8 +5,7 @@ use crate::active::main_thread;
 use crate::transcript::select_tail;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::InputOutput;
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_plugin_types::{
     Activation, BusRole, BypassWrite, Control, Driven, EditPasses, Loaded, OwnBypass, ParamFlags,
     ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError, PluginPreset,

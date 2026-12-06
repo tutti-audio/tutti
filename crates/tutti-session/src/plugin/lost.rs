@@ -1,6 +1,6 @@
 //! What stands at the node of a plugin that is gone.
 
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 
 /// A node that renders silence in the shape the plugin's node had: its ports,
 /// events and latency, so the wiring stays valid and delay compensation does
@@ -17,7 +17,7 @@ impl Lost {
         Self {
             shape: shape
                 .tail(tutti_units::Tail::None)
-                .cost(tutti_graph::Cost::Light),
+                .cost(tutti_graph_node::Cost::Light),
         }
     }
 }
@@ -42,7 +42,8 @@ mod tests {
     use super::*;
     use tutti_buffers::Planes;
     use tutti_buffers::{ChannelLayout, MaxBlock};
-    use tutti_graph::{ForkByClone, GraphBuilder};
+    use tutti_graph::GraphBuilder;
+    use tutti_graph_node::ForkByClone;
     use tutti_units::{Latency, SampleRate, Samples, Tail};
 
     /// **The stand-in keeps the ports and the latency, has no tail, and renders

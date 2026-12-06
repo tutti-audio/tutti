@@ -22,9 +22,7 @@ use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 
 use tutti_fixtures::signal::{ramp_value, write_period_sine, write_ramp};
-use tutti_graph::{
-    Env, ForkHealth, IntoNode, Node, Prepare, RenderMode, TransportChanges, contract,
-};
+use tutti_graph_node::{Env, ForkHealth, IntoNode, Node, Prepare, RenderMode, TransportChanges};
 use tutti_music::{FrameClock, LoopRange};
 use tutti_platform::Asset;
 use tutti_sampler::testing::wait_for_open;
@@ -95,7 +93,7 @@ impl Clock {
             frame: Frame::new(self.frame.get()),
             sample_rate: c.sample_rate(),
             block_len: Samples::new(len),
-            transport: tutti_graph::TransportPosition::counted(
+            transport: tutti_graph_node::TransportPosition::counted(
                 true,
                 c.tempo(),
                 c.origin(),
@@ -103,7 +101,7 @@ impl Clock {
                     .map(|l| LoopRange::new(l.start(), l.end()).expect("a loop")),
             ),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 
@@ -146,7 +144,7 @@ fn fork_unprepared(node: impl IntoNode) -> Fork {
 /// The prepare an offline render at `rate` gives a fork.
 fn offline_prepare(rate: SampleRate) -> Prepare {
     Prepare::new(rate, MaxBlock::of(Samples::new(BLOCK)))
-        .with_render_mode(tutti_graph::RenderMode::Offline)
+        .with_render_mode(tutti_graph_node::RenderMode::Offline)
 }
 
 /// Fork `voice` for a render at `rate`, as a graph fork does: forked, then
@@ -160,7 +158,7 @@ fn fork(voice: &DiskVoice<f32>, rate: f64) -> Fork {
 /// Drive one block of a fork prepared by [`offline_prepare`]: outside the
 /// realtime scope, as an offline render runs it.
 fn drive_offline(node: &mut dyn Node, env: &Env) -> Vec<Vec<f32>> {
-    contract::drive_input_in(
+    tutti_node_contract::drive_input_in(
         node,
         &offline_prepare(env.sample_rate),
         env,

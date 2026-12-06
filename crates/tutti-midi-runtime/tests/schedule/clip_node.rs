@@ -11,10 +11,10 @@ use crate::common::{at, beat_of, off, on, rolling};
 use tutti_fixtures::midi;
 use tutti_fixtures::midi::key_of;
 use tutti_fixtures::{EventRig, Seen, heard};
-use tutti_graph::{
-    Editor, Executor, IntoNode, Offset, TransportChanges, TransportPosition, Unforkable,
+use tutti_graph::{Editor, Executor};
+use tutti_graph_node::{
+    HostValues, IntoNode, NodeKey, Offset, TransportChanges, TransportPosition, Unforkable,
 };
-use tutti_graph::{HostValues, NodeKey};
 use tutti_midi_runtime::{
     ClipEvents, ClipEventsKind, MidiClipConfig, MidiClipControls, MidiClipNode, TimedMidiEvent,
 };
@@ -22,7 +22,7 @@ use tutti_music::LoopRange;
 use tutti_ump::Ump;
 use tutti_ump::{Address, ControlValue, NoteNumber, RegisteredPerNoteController, parse_exact};
 use tutti_ump::{CCNumber, Message, MidiChannel, MidiGroup, Rpn, U7, Voice2};
-use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
+use tutti_units::{Beat, BeatDuration, Bpm, Losses, SampleRate, Samples};
 
 const RATE: f64 = 48_000.0;
 
@@ -214,7 +214,7 @@ fn two_publishes_between_blocks_release_each_held_note_once() {
 /// at its frame, on the `Env` it is rendered with.
 #[test]
 fn a_fork_plays_the_clip_as_it_was_at_the_fork() {
-    use tutti_graph::{NodeParts, RenderMode};
+    use tutti_graph_node::{NodeParts, RenderMode};
     let NodeParts { controls, fork, .. } = MidiClipNode::from(
         MidiClipConfig::default().events(ClipEvents::from_iter([at(300, on(60))])),
     )
@@ -300,7 +300,7 @@ fn refused_note_offs_are_retried_until_none_is_held() {
         .map(|&(f, _)| f)
         .collect();
     assert_eq!(offs.len(), 400, "every started note is ended");
-    let room = tutti_graph::note_off_room(256);
+    let room = tutti_graph_node::note_off_room(256);
     assert_eq!(room, 296);
     assert_eq!(offs.iter().filter(|&&f| f == 512).count(), room);
     assert_eq!(offs.iter().filter(|&&f| f == 768).count(), 400 - room);
@@ -1178,8 +1178,8 @@ fn a_chase_larger_than_the_port_is_cut_short_and_counted() {
         ),
         "channel 0's first"
     );
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 480 - 256);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(480 - 256));
 }
 
 /// **Setting the events the clip already holds cuts nothing.** Note 60 is
@@ -1421,8 +1421,8 @@ fn a_header_larger_than_the_port_is_cut_short_and_counted() {
         got.iter().map(|&(_, u)| u).collect::<Vec<_>>(),
         header[..256]
     );
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 300 - 256);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(300 - 256));
 }
 
 /// **A header is not part of the clip**: its messages are no events, notes or
@@ -1468,8 +1468,8 @@ fn a_header_sysex_that_does_not_fit_is_dropped_whole_and_ends_the_header() {
     exec.process(64, &rolling(0), &[], &mut []);
     let got: Vec<Ump> = heard(&seen).iter().map(|&(_, u)| u).collect();
     assert_eq!(got, header[..254]);
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 4);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(4));
 }
 
 /// **A header's System Exclusive that fits is sent whole**, and a run with no
@@ -1488,8 +1488,8 @@ fn a_header_sysex_run_without_an_end_is_one_message() {
     let (mut ed, mut exec, _c, seen) = rig_headed(headed([], &header), 64);
     exec.process(64, &rolling(0), &[], &mut []);
     assert_eq!(heard(&seen).len(), 255);
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 2);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(2));
 }
 
 /// **A clip's System Exclusive goes out whole or not at all**: 254
@@ -1516,8 +1516,8 @@ fn a_clip_sysex_that_does_not_fit_is_dropped_whole() {
         .map(|e| e.event())
         .collect();
     assert_eq!(got, want);
-    let refused: u32 = ed.take_event_losses().map(|l| l.count).sum();
-    assert_eq!(refused, 3);
+    let refused: Losses = ed.take_event_losses().map(|l| l.count).sum();
+    assert_eq!(refused, Losses::refused(3));
 }
 
 /// **A clip's System Exclusive run is one event, sent whole at its Start**:
@@ -1614,7 +1614,7 @@ fn a_start_releases_before_the_header_and_the_chase() {
 /// that plays its events.
 #[test]
 fn a_clip_config_has_no_structure_and_builds_a_node_playing_its_events() {
-    use tutti_graph::{IntoNode, NodeConfig};
+    use tutti_graph_node::{IntoNode, NodeConfig};
     let one = MidiClipConfig::default().events(ClipEvents::from_iter([at(10, on(60))]));
     let other =
         MidiClipConfig::default().events(ClipEvents::from_iter([at(20, on(62)), at(30, off(62))]));

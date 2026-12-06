@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::collections::HashMap;
 
 use crate::error::Error;
-use tutti_graph::Shared;
+use tutti_graph_node::Shared;
 use tutti_midi_protocol::SysexDeviceId;
 use tutti_sf2::SoundFont;
 use tutti_ump::{MidiGroup, U7};
@@ -101,7 +101,7 @@ impl From<Polyphony> for usize {
 /// [`device`](Self::device). Convert it with `SoundFontUnit::from`, which makes the unit.
 ///
 /// A config exists only over a font with a playable preset ([`new`](Self::new) refuses
-/// another), so the unit's build cannot fail. It is a [`NodeConfig`](tutti_graph::NodeConfig) with no param: every
+/// another), so the unit's build cannot fail. It is a [`NodeConfig`](tutti_graph_node::NodeConfig) with no param: every
 /// field is structure, and a font is the same one when it is the same allocation.
 ///
 /// The rate is not here: a unit renders at the rate its graph prepares it at.

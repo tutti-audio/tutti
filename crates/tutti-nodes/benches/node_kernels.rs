@@ -8,7 +8,7 @@
 //! limiter's ring and the convolver's dry
 //! alignment), and one graph, the fan-in sum (the op, through the graph). Each case
 //! drives one node through `process` with whole blocks
-//! (`tutti_graph::contract::Direct`) over broadband noise, after a few
+//! (`tutti_node_contract::Direct`) over broadband noise, after a few
 //! warm-up blocks. A `fed` case feeds the node's first param port per frame,
 //! as modulation does.
 //!
@@ -19,16 +19,15 @@
 //! cargo bench -p tutti-nodes --bench node_kernels
 //! ```
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{EdgeId, testing::declare_outputs};
 
 use std::hint::black_box;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Float, MaxBlock};
 use tutti_dsp::LadderSaturation;
-use tutti_graph::EdgeId;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use tutti_graph::Node;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::Node;
+use tutti_node_contract::Direct;
 use tutti_nodes::{
     BrickwallLimiterConfig, BrickwallLimiterNode, ChannelTimes, CompressorConfig,
     CompressorControls, CompressorNode, DelayConfig, DelayControls, DelayLayout, DelayNode,
@@ -108,7 +107,8 @@ fn run_blocks<N: Node>(
 /// figure is the op's.
 fn channel_sum(c: &mut Criterion) {
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::{Editor, PortSource, Prepare, TransportPosition};
+    use tutti_graph::{Editor, PortSource};
+    use tutti_graph_node::{Prepare, TransportPosition};
     use tutti_units::Samples;
 
     let mut g = c.benchmark_group("channel_sum");

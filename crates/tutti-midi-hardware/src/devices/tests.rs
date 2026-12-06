@@ -491,7 +491,7 @@ fn an_event_with_no_wire_form_is_taken_and_counted() {
         tutti_ump::JrTicks::new(1),
     )));
     let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0xFFFF);
-    let at = |ump| (tutti_graph::Offset::ZERO, ump);
+    let at = |ump| (tutti_graph_node::Offset::ZERO, ump);
     let taken = out.queue(&[at(clock), at(note)]);
     assert_eq!(taken.packets(), 2, "the clock counts as taken");
     assert_eq!(out.losses(), Losses::refused(1));
@@ -867,7 +867,7 @@ fn a_refused_configuration_message_is_sent_ahead_of_the_next_event() {
     assert_eq!(out.losses(), Losses::refused(1));
     fake.refuse_sends(false);
     let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0xFFFF);
-    let taken = out.queue(&[(tutti_graph::Offset::ZERO, note)]);
+    let taken = out.queue(&[(tutti_graph_node::Offset::ZERO, note)]);
     assert_eq!(taken.packets(), 1);
     let sent = fake.take_sent(EndpointId::from_raw(1));
     assert_eq!(

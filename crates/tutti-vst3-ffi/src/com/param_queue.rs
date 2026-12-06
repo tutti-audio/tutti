@@ -28,7 +28,7 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComWrapper};
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::Window;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};

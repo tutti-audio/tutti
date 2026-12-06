@@ -1,10 +1,9 @@
 use super::*;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_ump::{Message, MidiChannel, MidiGroup, SysexStatus, U7};
 
 use crate::events::event_text;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
 use tutti_plugin_types::Window;
 use tutti_ump::Rpn;
 use tutti_ump::{ControlValue, Ump};

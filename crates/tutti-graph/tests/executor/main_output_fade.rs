@@ -7,15 +7,13 @@
 //! analytic. A commit applies at a block's first frame, so a commit "at a block
 //! boundary" is any commit.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    EdgeId, Editor, Executor, Fade, MainOutputFade, OutputPort, PortSource, Renderer,
+    testing as common, testing::WireDeclared,
+};
 
 use common::{Kind, TestNode, declick, prepare};
-use tutti_graph::{
-    EdgeId, Editor, Executor, Fade, FadeLaw, MainOutputFade, NodeKey, OutputPort, PortSource,
-    Renderer, TransportPosition, Unforkable,
-};
+use tutti_graph_node::{FadeLaw, NodeKey, TransportPosition, Unforkable};
 use tutti_units::{Amplitude, Gain, Latency, Samples};
 
 const OLD: f32 = 0.5;

@@ -3,7 +3,7 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_graph::{
+use tutti_graph_node::{
     Cost, Cx, EventKind, InEvents, Io, Node, Offset, OutEvents, ParamEvent, ParamSegment, Prepare,
     Shape, Status,
 };

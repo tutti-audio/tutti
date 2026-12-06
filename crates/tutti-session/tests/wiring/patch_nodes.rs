@@ -5,7 +5,8 @@
 //! key left out is removed.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Fade, Io, Node, Params, Prepare, Shape, Status, declare_params};
+use tutti_graph::Fade;
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status, declare_params};
 use tutti_rt::AtomicWord;
 use tutti_session::{
     ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,

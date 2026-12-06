@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use tutti_fixtures::{main_thread, midi};
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, Node, Offset};
+use tutti_graph_node::{Event, Node, Offset};
+use tutti_node_contract::Direct;
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
     Control, Driven, Loaded, MaxBlock, MidiAssignment, MidiMapApplied, MidiSource, Prepare, Request,

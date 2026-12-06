@@ -12,7 +12,7 @@
 //! start steps across the wrap by less than a cut's step, which the wave
 //! gives analytically.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, Executor, OutputPort, PortSource, WorkerPool, testing::WireDeclared};
 use tutti_sampler::testing::{placed_config, placed_source};
 
 use tutti_buffers::Interleaved;
@@ -22,9 +22,7 @@ use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, Executor, Prepare, TransportPosition, WorkerPool};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_music::{FrameClock, LoopRange};
 use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig, Wave};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};

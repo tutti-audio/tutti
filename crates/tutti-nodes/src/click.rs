@@ -3,10 +3,10 @@
 //! The click node is a graph node: it reads the playhead
 //! **per frame** from its block's [`Env`] — walked piece by piece across the
 //! block's transport changes, with the host's own clock
-//! ([`Env::for_each_beat`](tutti_graph::Env::for_each_beat)) — the play and record state from
+//! ([`Env::for_each_beat`](tutti_graph_node::Env::for_each_beat)) — the play and record state from
 //! the same pieces, the count-in flag off the same transport
-//! ([`TransportPosition::count_in`](tutti_graph::TransportPosition::count_in)), the
-//! project's meter from [`Cx::meter`](tutti_graph::Cx#structfield.meter), and its own settings (volume, mode) from
+//! ([`TransportPosition::count_in`](tutti_graph_node::TransportPosition::count_in)), the
+//! project's meter from [`Cx::meter`](tutti_graph_node::Cx#structfield.meter), and its own settings (volume, mode) from
 //! [`ClickSettings`].
 //!
 //! # Why the beat comes from `Env`, not the transport's atomic
@@ -25,7 +25,7 @@
 //! # The meter is lent by the block
 //!
 //! The host lends the project's [`MeterMap`] once per block through
-//! [`Cx::meter`](tutti_graph::Cx#structfield.meter). The node reads it at every beat it walks, so a loop wrap and
+//! [`Cx::meter`](tutti_graph_node::Cx#structfield.meter). The node reads it at every beat it walks, so a loop wrap and
 //! any number of meter changes inside a block count bars exactly, and the
 //! accent is the bar's downbeat under the meter the host played. A block with
 //! no meter counts 4/4 from beat 0.
@@ -36,7 +36,7 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Float;
 use tutti_dsp::Metronome;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, Env, ForkCause, ForkSource, Forked, HostValues, Initials, IntoNode, Io, Node, NodeConfig,
     NodeParts, Prepare, RenderMode, Shape, Shared, Status, declare_params,
 };
@@ -248,7 +248,7 @@ impl<F: Float> ClickNode<F> {
     /// Whether the metronome sounds under `mode`, over a piece of a block
     /// whose transport is `t`.
     #[inline]
-    fn should_play(mode: MetronomeMode, t: &tutti_graph::TransportPosition) -> bool {
+    fn should_play(mode: MetronomeMode, t: &tutti_graph_node::TransportPosition) -> bool {
         match mode {
             MetronomeMode::Off => false,
             MetronomeMode::Always => t.playing,
@@ -296,7 +296,7 @@ impl<F: Float> Node<F> for ClickNode<F> {
             // A beat derived and compared per frame: measured 3.8 ns per
             // frame and channel, against a gain's 0.2 and `SvfFilterNode`'s
             // 7.2.
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
     }
 
     /// Render the two click waveforms at the prepared rate (control thread:
@@ -365,10 +365,10 @@ impl<F: Float> IntoNode<F> for ClickNode<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::contract::prepared;
-    use tutti_graph::{Offset, TransportChanges};
+    use tutti_graph_node::{Offset, TransportChanges};
     use tutti_music::FrameClock;
     use tutti_music::{BeatsPerBar, MeterChange, MeterMap, NoteValue, TimeSignature};
+    use tutti_node_contract::prepared;
     use tutti_units::Frame;
     use tutti_units::SampleRate;
     use tutti_units::{Beat, Bpm, Samples};
@@ -452,8 +452,8 @@ mod tests {
     /// A transport at `beat` that holds it for the whole block (the smallest
     /// tempo, whose step per frame underflows to zero), under `deck`: the
     /// constant beat a test positions the playhead at.
-    fn held(deck: Deck, beat: f64) -> tutti_graph::TransportPosition {
-        tutti_graph::TransportPosition::new(
+    fn held(deck: Deck, beat: f64) -> tutti_graph_node::TransportPosition {
+        tutti_graph_node::TransportPosition::new(
             deck.playing,
             Bpm::of(f64::from_bits(1)),
             Beat::new(beat),
@@ -464,14 +464,14 @@ mod tests {
     }
 
     /// A block of `len` frames at `rate` under `transport`, no changes.
-    fn env(rate: f64, len: usize, transport: tutti_graph::TransportPosition) -> Env {
+    fn env(rate: f64, len: usize, transport: tutti_graph_node::TransportPosition) -> Env {
         Env {
             frame: Frame::new(0),
             sample_rate: tutti_units::SampleRate::of(rate),
             block_len: Samples::new(len),
             transport,
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 
@@ -540,8 +540,8 @@ mod tests {
 
     /// A transport rolling from `start` so that frame `i` of the block is at
     /// beat `start + i/100` (at 44.1 kHz): 26 460 BPM.
-    fn hundredths_from(start: f64) -> tutti_graph::TransportPosition {
-        tutti_graph::TransportPosition::new(true, Bpm::of(26_460.0), Beat::new(start), None)
+    fn hundredths_from(start: f64) -> tutti_graph_node::TransportPosition {
+        tutti_graph_node::TransportPosition::new(true, Bpm::of(26_460.0), Beat::new(start), None)
     }
 
     /// A meter change that lands *inside* a notated beat still clicks its
@@ -663,7 +663,7 @@ mod tests {
             tutti_units::SampleRate::of(SR),
         );
         let counted = |host: &FrameClock| {
-            tutti_graph::TransportPosition::counted(true, host.tempo(), host.origin(), None)
+            tutti_graph_node::TransportPosition::counted(true, host.tempo(), host.origin(), None)
         };
 
         // Latch the beat before it, as a transport rolling into this block
@@ -738,7 +738,7 @@ mod tests {
             );
             let mut left = Vec::new();
             while left.len() < expected + 2 * len {
-                let t = tutti_graph::TransportPosition::counted(
+                let t = tutti_graph_node::TransportPosition::counted(
                     true,
                     host.tempo(),
                     host.origin(),
@@ -766,7 +766,7 @@ mod tests {
     /// inside one sounds the beat it lands on from its frame: the play state
     /// is the block's pieces', not the block start's.
     ///
-    /// Before its port to `tutti_graph::Node` the click read the live play flag once per
+    /// Before its port to `tutti_graph_node::Node` the click read the live play flag once per
     /// 64-frame chunk, so a mid-block start or stop gated it from the
     /// block's start (the gap `tests/render/env_beat.rs` recorded).
     #[test]
@@ -894,7 +894,7 @@ mod tests {
             );
             let mut left = Vec::new();
             for _ in 0..160 {
-                let t = tutti_graph::TransportPosition::counted(
+                let t = tutti_graph_node::TransportPosition::counted(
                     true,
                     host.tempo(),
                     host.origin(),

@@ -6,16 +6,13 @@
 //! closed form instead of sampled. That is what makes the sample-format matrix
 //! assertable.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 
 use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::{AudioCallbackState, Engine};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, ForkByClone, Io, Node, OutputPort, PortSource, Prepare, Shape, Status,
-};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
 

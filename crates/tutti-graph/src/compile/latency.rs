@@ -56,7 +56,8 @@
 //! use tutti_graph::delays;
 //! use tutti_units::{SampleRate, Samples};
 //! use tutti_buffers::ChannelLayout;
-//! use tutti_graph::{NodeKey, Topology};
+//! use tutti_graph_node::NodeKey;
+//! use tutti_graph::Topology;
 //!
 //! let (a, limiter, b, mixer) = (NodeKey(1), NodeKey(2), NodeKey(3), NodeKey(4));
 //! let (mono, stereo) = (ChannelLayout::MONO, ChannelLayout::STEREO);
@@ -84,21 +85,8 @@
 use crate::compile::order::{Sorted, sort_nodes};
 use std::collections::HashMap;
 use std::hash::Hash;
-use tutti_units::{SampleRate, Samples, Seconds};
-
-/// The upper bound on any single node's reported latency: ten seconds.
-///
-/// A duration, so the bound follows the graph's rate: [`delays`] and
-/// [`plan`] take the rate and convert it with
-/// [`Seconds::to_samples_ceil`](tutti_units::Seconds::to_samples_ceil)
-/// (480 000 frames at 48 kHz, 960 000 at 96 kHz), and
-/// [`Editor::set_latency`](crate::Editor::set_latency) converts it at the
-/// editor's prepared rate.
-///
-/// Reported latencies are clamped to this rather than trusted. A plugin that
-/// returns garbage would otherwise size a multi-gigabyte compensation ring.
-/// Clamping keeps a third-party bug from taking down the host.
-pub const MAX_NODE_LATENCY: Seconds = Seconds::new(10.0);
+use tutti_graph_node::MAX_NODE_LATENCY;
+use tutti_units::{SampleRate, Samples};
 
 /// What feeds one input port, as far as latency is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

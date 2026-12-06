@@ -8,7 +8,7 @@ use super::plugin_params::declaring;
 use super::{await_tasks, host, load_fake};
 
 use crate::{MidiMap, PluginParamRefusal, Session, SetRefusal, ValueError, ValueErrorKind};
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::MidiTranslation;
 use tutti_plugin_types::fake::FakePlugin;

@@ -8,13 +8,13 @@ use tutti_units::At;
 use super::CommitError;
 use crate::exec::command::{CommandId, CommandTx, ScheduleError, Scheduled, command_channel};
 use crate::exec::loss::{EventLoss, RING_CAPACITY};
+use crate::exec::play::Played;
 use crate::exec::{
     Commit, CommitSeq, Crossfade, EDGE_FADE_CAPACITY, ExecLink, FADE_CAPACITY, Participants,
     QUEUE_CAPACITY, RETURN_CAPACITY, Rendered, Stager,
 };
 use crate::model::gain::EdgeFade;
 use crate::model::spec::EventInputPort;
-use crate::node::play::Played;
 use crate::{EdgeId, Executor};
 use tutti_buffers::Float;
 use tutti_rt::{Counter, Gauge, Overflow, PushError, RingReader, RingWriter, counter, gauge, ring};
@@ -254,7 +254,7 @@ impl<F: Float> EditLink<F> {
     }
 
     /// The executor's play clock, as it last published it.
-    pub(super) fn play_reading(&self) -> crate::PlayReading {
+    pub(super) fn play_reading(&self) -> tutti_graph_node::PlayReading {
         self.played.get().0
     }
 

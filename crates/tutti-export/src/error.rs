@@ -174,7 +174,7 @@ pub enum RenderError {
     )]
     NotForkable {
         /// The node, as the live graph keys it.
-        key: tutti_graph::NodeKey,
+        key: tutti_graph_node::NodeKey,
     },
 
     /// The graph could not be forked for the render for any reason other
@@ -288,12 +288,12 @@ pub enum RenderError {
     #[error("Export failed: forked node {key:?} {kind:?} during the render: {cause}")]
     ForkFailed {
         /// The node, as the live graph keys it.
-        key: tutti_graph::NodeKey,
+        key: tutti_graph_node::NodeKey,
         /// Crashed or timed out.
-        kind: tutti_graph::ForkFaultKind,
+        kind: tutti_graph_node::ForkFaultKind,
         /// The unit's own account (for a plugin, a
         /// `tutti_plugin_ipc::PluginRenderFault`).
-        cause: tutti_graph::ForkCause,
+        cause: tutti_graph_node::ForkCause,
     },
 }
 

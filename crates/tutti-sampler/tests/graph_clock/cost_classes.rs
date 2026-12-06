@@ -4,11 +4,13 @@
 //! fewer tasks than undeclared ones, and the render on a pool is bit for bit
 //! the one-participant one.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_graph::{
+    EdgeId, Editor, Executor, OutputPort, PortSource, WorkerPool,
+    testing::{WireDeclared, declare_outputs},
+};
 use tutti_sampler::testing::{free_source, placed_config, placed_source, voice_node};
 
 use tutti_buffers::Interleaved;
-use tutti_graph::EdgeId;
 use tutti_sampler::VoiceWindow;
 
 use std::sync::Arc;
@@ -16,12 +18,9 @@ use tutti_buffers::MaxBlock;
 use tutti_fixtures::signal::plane_bits as bits;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::WorkerPool;
-use tutti_graph::{
-    Cost, Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cost, Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_sampler::{Playback, VoiceNode, VoicePool, VoicePoolConfig, Wave};
 use tutti_units::{Beat, Bpm, SampleRate, Samples, StretchFactor};
 

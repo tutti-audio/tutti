@@ -5,13 +5,14 @@
 //! fork have no ramp, and a port leaving its source is carried by the
 //! source's declick alone.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventOutputPort, Executor, ForkTarget, OutputPort, ParamIn, PortSource,
+    testing as common, testing::WireDeclared,
+};
 
 use tutti_buffers::{ChannelLayout, Float};
-use tutti_graph::testing as common;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, ForkByClone, ForkTarget, Io, Node, NodeKey, OutputPort,
-    ParamEvent, ParamIn, ParamInput, ParamRamp, PortSource, Prepare, Shape, Status,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, ParamEvent, ParamInput, ParamRamp, Prepare, Shape, Status,
 };
 use tutti_rt::Param;
 use tutti_units::{Hz, ParamKey, Samples, UnitParam};
@@ -30,7 +31,7 @@ struct Knob {
     cells: KnobCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Knob, cells = KnobCells)]
 struct KnobConfig {
     #[param(Cutoff, default = Hz::new(0.0))]
@@ -105,7 +106,7 @@ impl Speak {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl<F: Float> Node<F> for Speak {
@@ -136,7 +137,7 @@ const CUTOFF: ParamIn = ParamIn {
 
 /// The declick in frames at the test rate.
 fn declick() -> usize {
-    tutti_graph::declick_frames(prepare(1).sample_rate()).get()
+    tutti_graph_node::declick_frames(prepare(1).sample_rate()).get()
 }
 
 /// One value `f32` cannot hold: the smoothed port's base and a ramp's end.

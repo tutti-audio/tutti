@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::{Arc, MutexGuard, Weak};
 use std::task::{Context, Poll, Waker};
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_platform::Executor;
 use tutti_rt::Mutex;
 use tutti_units::Losses;

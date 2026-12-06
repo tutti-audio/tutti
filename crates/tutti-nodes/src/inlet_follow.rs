@@ -2,9 +2,8 @@
 
 use tutti_buffers::{Float, Wave};
 use tutti_dsp::{FillController, LoopBandwidth, VariableRate, VariableResampler};
-use tutti_graph::{
-    Cx, InletRing, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status, TapReader,
-};
+use tutti_graph::{InletRing, TapReader};
+use tutti_graph_node::{Cx, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status};
 use tutti_rt::{Counter, CounterWriter, Gauge, GaugeWriter, Reading, counter, gauge};
 use tutti_units::{Latency, Losses, SampleRate, Samples, Tail};
 

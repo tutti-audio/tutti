@@ -14,7 +14,7 @@ use tutti_clap_host::{
     ClapEvent, ClapHost, EventList, HostState, InputEventList, InputRooms, InputStream,
     NoteExpressionType, OutputEventList, OutputRooms, OutputStream,
 };
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::{ControlValue, Message, MidiChannel, NoteKeyEvent, NoteNumber, U7, Voice2};
 use tutti_units::Samples;
 

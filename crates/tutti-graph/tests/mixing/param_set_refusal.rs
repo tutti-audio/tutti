@@ -9,7 +9,7 @@
 
 use std::sync::atomic::Ordering;
 
-use tutti_graph::{DeclaredUnit, ParamSet, ParamValue, SetError};
+use tutti_graph_node::{DeclaredUnit, ParamSet, ParamValue, SetError};
 use tutti_rt::{Param, ParamCell};
 use tutti_units::{Hz, Normalized, UnitAddr, UnitParam};
 

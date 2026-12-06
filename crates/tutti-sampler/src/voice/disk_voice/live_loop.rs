@@ -30,7 +30,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 
-use tutti_graph::{Node, Offset, Prepare, TransportChanges};
+use tutti_graph_node::{Node, Offset, Prepare, TransportChanges};
 use tutti_units::{Beat, Bpm, PlaybackRate, SamplePosition, SampleRate, Samples};
 
 use super::DiskVoice;
@@ -40,8 +40,7 @@ use crate::{
     VoiceNodeConfig, VoicePool, VoicePoolConfig,
 };
 use tutti_buffers::ChannelLayout;
-use tutti_graph::Published;
-use tutti_graph::contract;
+use tutti_graph_node::Published;
 use tutti_units::{Amplitude, Cents, StretchFactor};
 
 const SR: f64 = 48_000.0;
@@ -703,12 +702,12 @@ fn a_fork_after_a_loop_edit_renders_the_edited_loop() {
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut fork = live.voice.fork_copy();
     let offline = Prepare::new(SampleRate::of(SR), MaxBlock::of(Samples::new(BLOCK)))
-        .with_render_mode(tutti_graph::RenderMode::Offline);
+        .with_render_mode(tutti_graph_node::RenderMode::Offline);
     fork.prepare(&offline);
     let mut forked = Vec::new();
     for _ in 0..81 + 150 {
         forked.extend(
-            contract::drive_input_in(
+            tutti_node_contract::drive_input_in(
                 &mut fork,
                 &offline,
                 &clock.env(BLOCK, offline.sample_rate()),
@@ -877,7 +876,8 @@ fn a_starved_reader_ramps_out_and_back_in() {
     );
     let (step, at) = max_step(&got);
     let own = (2.0 * (std::f64::consts::PI / PERIOD as f64).sin()) as f32;
-    let bound = own + 1.875 / tutti_graph::declick_frames(SampleRate::of(SR)).get() as f32 + 1e-4;
+    let bound =
+        own + 1.875 / tutti_graph_node::declick_frames(SampleRate::of(SR)).get() as f32 + 1e-4;
     assert!(
         step <= bound,
         "a step of {step} at frame {at}, above {bound}"
@@ -985,7 +985,7 @@ fn a_loop_set_through_a_pool_reaches_the_streamer_and_the_voice_loops() {
     let id = crate::SlotId(1);
     let row = streamed(voice, stream);
     let (pool, controls) = controlled_pool(VoicePool::from(config_of(vec![(id, row.clone())])));
-    let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let mut pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     controls.replace(config_of(vec![(id, row.looped(loop_frames(1_000, 3_001, 0)))]).table());
     assert!(streamer.step_until_idle(1_000) < 1_000, "the loop lands");
 

@@ -12,7 +12,7 @@
 //! - a thread reading the snapshot while the engine applies edits reads one
 //!   of the regions written.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::MaxBlock;
@@ -21,9 +21,7 @@ use tutti_fixtures::Record;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Cx, Editor, Io, Node, Prepare, Shape, Status, Unforkable};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_music::LoopRange;
 use tutti_timeline::{LoopEdit, LoopRegion, Transport};
 use tutti_units::{At, Beat, Frame, SampleRate, Samples, Tail};

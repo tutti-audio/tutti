@@ -13,14 +13,14 @@
 //! A client is born [`Unbound`] ([`PluginClient::new`]): a loaded plugin with
 //! its control surface, not yet a node. [`bind`](PluginClient::bind) turns it
 //! into a [`PluginClient<Bound>`], which holds the node and is the only state
-//! that goes into a graph ([`tutti_graph::IntoNode`]). Inserting it hands back
+//! that goes into a graph ([`tutti_graph_node::IntoNode`]). Inserting it hands back
 //! its [`PluginControls`]:
 //!
 //! ```no_run
 //! use tutti_graph::Editor;
 //! use tutti_plugin::PluginClient;
 //! use tutti_plugin_host::PluginControls;
-//! use tutti_graph::NodeKey;
+//! use tutti_graph_node::NodeKey;
 //! use tutti_timeline::TempoReader;
 //! fn insert(client: PluginClient, tempo: TempoReader, editor: &mut Editor) -> PluginControls {
 //!     editor.insert(NodeKey(1), "plugin", client.bind(tempo)).controls
@@ -32,7 +32,7 @@
 //! ```compile_fail,E0277
 //! use tutti_graph::Editor;
 //! use tutti_plugin::PluginClient;
-//! use tutti_graph::NodeKey;
+//! use tutti_graph_node::NodeKey;
 //! fn insert(client: PluginClient, editor: &mut Editor) {
 //!     // `PluginClient` is `PluginClient<Unbound>`: not a node.
 //!     editor.insert(NodeKey(1), "plugin", client);
@@ -42,7 +42,7 @@
 //! — nor boxed as a node to be processed by hand:
 //!
 //! ```compile_fail,E0277
-//! use tutti_graph::Node;
+//! use tutti_graph_node::Node;
 //! use tutti_plugin::PluginClient;
 //! fn boxed(client: PluginClient) -> Box<dyn Node> {
 //!     Box::new(client)
@@ -95,7 +95,7 @@ mod served_control_tests;
 use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::FloatWidth;
-use tutti_graph::{IntoNode, Node, NodeParts, Shape};
+use tutti_graph_node::{IntoNode, Node, NodeParts, Shape};
 use tutti_platform::Executor;
 use tutti_plugin_db::Loadable;
 use tutti_plugin_host::{
@@ -175,7 +175,7 @@ impl std::fmt::Debug for Bound {
 /// use tutti_graph::Editor;
 /// use tutti_plugin::PluginClient;
 /// use tutti_plugin_host::PluginControls;
-/// use tutti_graph::NodeKey;
+/// use tutti_graph_node::NodeKey;
 /// use tutti_timeline::TempoReader;
 /// fn insert(client: PluginClient, tempo: TempoReader, editor: &mut Editor) -> PluginControls {
 ///     editor.insert(NodeKey(1), "plugin", client.bind(tempo)).controls
@@ -704,7 +704,7 @@ impl<S> PluginClient<S> {
 
 /// A bound plugin as a graph node: the node itself (the generic
 /// `PluginNode<Ipc>`), the [`PluginControls`] a host drives it through from
-/// then on, and a [`ForkSource`](tutti_graph::ForkSource) that forks it by state
+/// then on, and a [`ForkSource`](tutti_graph_node::ForkSource) that forks it by state
 /// transfer (a fresh instance in its own subprocess, loaded with the live
 /// instance's saved state).
 ///

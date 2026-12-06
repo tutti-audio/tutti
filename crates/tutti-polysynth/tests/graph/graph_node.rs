@@ -4,15 +4,13 @@
 //!
 //! 120 BPM at 48 kHz: a beat is 24 000 frames.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget, OutputPort,
+    PortSource, Renderer, testing::WireDeclared,
+};
 
 use tutti_buffers::MaxBlock;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget, Prepare, RenderMode,
-    Renderer, TransportPosition,
-};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, RenderMode, TransportPosition};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Voice2};

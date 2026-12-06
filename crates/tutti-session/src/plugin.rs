@@ -145,7 +145,7 @@ use tutti_platform::Instant;
 use tutti_plugin_types::{MainThreadMarker, StateUse};
 use tutti_rt::Mutex;
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_plugin::catalog::Plugin as HostPlugin;
 use tutti_plugin::catalog::ResolvedHosting;
 use tutti_plugin_db::Loadable;
@@ -2329,7 +2329,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         // server.
         let got = client.declared_shape();
         if let Some(was) = self.graph.shape(node) {
-            let counts = |s: &tutti_graph::Shape| PortCounts {
+            let counts = |s: &tutti_graph_node::Shape| PortCounts {
                 audio_in: usize::from(s.audio_in().count()),
                 audio_out: usize::from(s.audio_out().count()),
                 event_in: usize::from(s.event_in),
@@ -2997,7 +2997,7 @@ mod tests {
     use super::*;
     use crate::RecoveryPolicy;
     use tutti_fixtures::HANG_GUARD;
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
     use tutti_platform::Executor;
     use tutti_plugin_types::fake::{Call as FakeCall, FakeLoaded, FakePlugin};
     use tutti_plugin_types::{ParameterInfo, Timeouts};
@@ -3331,7 +3331,7 @@ mod tests {
         handle: Option<PluginHandle>,
         /// The node that renders the plugin, until a test lets it go (a plugin
         /// is closed when the last owner of it does).
-        unit: Option<Direct<dyn tutti_graph::Node>>,
+        unit: Option<Direct<dyn tutti_graph_node::Node>>,
         t0: Instant,
         /// The session's executor, which the test does not keep alive.
         executor: tutti_platform::WeakExecutor,
@@ -3359,7 +3359,7 @@ mod tests {
         work: &tutti_plugin_types::MainWorkHandle,
         state: Option<Vec<u8>>,
         params: &[(ParamId, f32)],
-    ) -> (PluginHandle, Direct<dyn tutti_graph::Node>, FakePlugin) {
+    ) -> (PluginHandle, Direct<dyn tutti_graph_node::Node>, FakePlugin) {
         let (plugin, loaded) = FakePlugin::new();
         match state {
             Some(bytes) => plugin.with_state(bytes),
@@ -3381,7 +3381,7 @@ mod tests {
             SampleRate::SR_48K,
         )
         .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
-        let node: Box<dyn tutti_graph::Node> = Box::new(client.bind(tutti_fixtures::tempo()));
+        let node: Box<dyn tutti_graph_node::Node> = Box::new(client.bind(tutti_fixtures::tempo()));
         (handle, Direct::boxed(node, SampleRate::SR_48K, 64), plugin)
     }
 
@@ -3400,11 +3400,9 @@ mod tests {
             (None, session.plugins.work.clone())
         };
         let (handle, unit, plugin) = fake_plugin(&work, state, &[]);
-        let node = session
-            .graph
-            .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
-                0.0,
-            )));
+        let node = session.graph.add(tutti_graph_node::ForkByClone(
+            tutti_nodes::testing::Const::mono(0.0),
+        ));
         super::fake_hosting::host(
             &mut session,
             node,
@@ -3705,7 +3703,7 @@ mod tests {
         let _ = rig.events_at(0);
         assert_eq!(
             rig.session.graph.node_latency(rig.node).unwrap(),
-            tutti_graph::MAX_NODE_LATENCY.to_samples_ceil(SampleRate::SR_48K)
+            tutti_graph_node::MAX_NODE_LATENCY.to_samples_ceil(SampleRate::SR_48K)
         );
     }
 
@@ -3733,7 +3731,7 @@ mod tests {
     #[test]
     fn a_plugin_replaced_by_a_native_node_is_no_longer_hosted() {
         let mut rig = rig(None);
-        let replacement = tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(1.0));
+        let replacement = tutti_graph_node::ForkByClone(tutti_nodes::testing::Const::mono(1.0));
         let cut = tutti_graph::Fade::new(tutti_units::Samples::new(0));
         assert!(
             rig.session

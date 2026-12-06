@@ -4,7 +4,7 @@
 
 use crate::SessionEvent;
 use tutti_buffers::Float;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::MidiInputPorts;
 
 use crate::graph::Graph;
@@ -35,10 +35,16 @@ pub enum NetworkEvent {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EndpointIdentity {}
 
-tutti_rt::id! {
-    /// The identity of a network, where none opens: no value of it exists.
-    pub struct NetworkId;
-}
+/// The identity of a network, where none opens: no value of it exists.
+#[cfg_attr(
+    not(feature = "midi-network"),
+    expect(
+        unreachable_pub,
+        reason = "named by `SessionEnd::Peer`, a feature `midi-network` variant"
+    )
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub struct NetworkId(std::num::NonZeroU64);
 
 /// A peer that joined a network's output: none does.
 pub(crate) enum Joined {}
@@ -103,7 +109,7 @@ impl Networks {
     pub(crate) fn poll<F: Float>(
         &mut self,
         _: &mut Graph<F>,
-        _: &tutti_graph::HostValues,
+        _: &tutti_graph_node::HostValues,
         _: MidiInputPorts,
         _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {

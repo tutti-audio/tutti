@@ -22,11 +22,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use tutti_buffers::{Float, InterleavedMut};
-use tutti_graph::testing::{self as common, Harness, Word, bits, input_signal};
 use tutti_graph::{
-    Edge, EventEdge, EventInputPort, LaneSources, NodeKey, PortSource, ScheduleError, TapId,
-    TapOptions, TapSpec, TransportChanges, Unforkable, compile, graph_tail,
+    Edge, EventEdge, EventInputPort, LaneSources, PortSource, ScheduleError, TapId, TapOptions,
+    TapSpec, compile, graph_tail,
+    testing::{self as common, Harness, Word, bits, input_signal},
 };
+use tutti_graph_node::{NodeKey, TransportChanges, Unforkable};
 use tutti_units::{At, Beat, Frame, SampleRate, Samples, Tail};
 
 use crate::generator::{Desc, MAX_BLOCK, mutate, random_costs, random_graph, schedule, shape};
@@ -141,7 +142,7 @@ fn scripted(seed: u64, which: usize, workers: usize, inside: bool) -> Trace {
         let mut changes = TransportChanges::NONE;
         for w in bounds[1..].windows(2) {
             let to = script.block(w[1] - w[0], &mut rng);
-            let at = tutti_graph::Offset::of(Samples::new(w[0]), Samples::new(n));
+            let at = tutti_graph_node::Offset::of(Samples::new(w[0]), Samples::new(n));
             changes.push(at, to).expect("ordered, distinct, few");
         }
         if rng.chance(30) {
@@ -163,8 +164,12 @@ fn scripted(seed: u64, which: usize, workers: usize, inside: bool) -> Trace {
                         ))
                     }
                 };
-                let kind =
-                    tutti_graph::EventKind::Midi(tutti_ump::Ump([rng.below(1000) as u32, 0, 0, 0]));
+                let kind = tutti_graph_node::EventKind::Midi(tutti_ump::Ump([
+                    rng.below(1000) as u32,
+                    0,
+                    0,
+                    0,
+                ]));
                 match harness.editor.schedule(at, to, kind) {
                     // Pending beats hold credit; a command may also have lost
                     // its node in the recompile.

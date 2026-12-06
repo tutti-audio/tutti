@@ -4,13 +4,11 @@
 //! outputs, its block capacity); a graph past them must be refused on the
 //! control thread rather than reach an audio callback that cannot run it.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{CommitError, Editor, Limits, OutputPort, PortSource, testing::WireDeclared};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
-use tutti_graph::NodeKey;
-use tutti_graph::{CommitError, Cx, Editor, Io, Limits, Node, Prepare, Shape, Status, Unforkable};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_units::{SampleRate, Samples};
 
 struct Wide(u16);

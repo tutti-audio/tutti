@@ -16,7 +16,7 @@
 //! as lost. The reader is told only when the node was removed
 //! ([`EventTapReader::source_gone`]).
 //!
-//! What crosses is [`EventKind::Midi`](crate::EventKind) only, each as a
+//! What crosses is [`EventKind::Midi`](tutti_graph_node::EventKind) only, each as a
 //! [`TapEvent`]: the packet and the [`Moment`] it was due at (the block's frame
 //! plus its offset, after any alignment delay, with the rate that frame is
 //! counted at). Ramps, segments, harmony and resync are the graph's own
@@ -52,11 +52,9 @@ use tutti_units::Moment;
 use super::alive::Alive;
 use super::tap::TapEnd;
 use crate::compile::ids::EventSlotId;
-use crate::event::types::EventKind;
-use crate::event::writer::note_off_room;
 use crate::exec::slots::EventSlots;
-use crate::node::time::Env;
 use crate::{EventCapacity, EventTapId, TapAlign};
+use tutti_graph_node::{Env, EventKind, note_off_room};
 
 /// How an event tap is opened: its ring capacity and where its copy sits in
 /// time. Taken by [`Editor::open_event_tap`](crate::Editor::open_event_tap).

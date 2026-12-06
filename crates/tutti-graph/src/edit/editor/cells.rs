@@ -13,13 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_rt::Collector;
 
 use super::BusLanes;
+use crate::EdgeId;
 use crate::compile::plan::Plan;
 use crate::model::gain::{EdgeFade, EdgeGain, GainCell};
 use crate::model::mode::NodeMix;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::GraphSpec;
 use crate::model::values::GraphValues;
-use crate::{EdgeId, NodeKey};
+use tutti_graph_node::NodeKey;
 
 /// Each weighted lane's gain cell, shared with the running executor's lane
 /// state.

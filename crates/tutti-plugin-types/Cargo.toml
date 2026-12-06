@@ -19,7 +19,7 @@ default = []
 # ParameterChanges, EditorCapabilities, WindowHandle). Required
 # by the plugin IPC protocol (postcard); host crates that don't need IPC
 # don't pay for the serde dep.
-serde = ["dep:serde", "arrayvec/serde", "bitflags/serde", "dpi/serde", "keyboard-types/serde", "rgb/serde", "tutti-music/serde", "tutti-units/serde", "tutti-buffers/serde", "tutti-graph/serde", "tutti-ump/serde"]
+serde = ["dep:serde", "arrayvec/serde", "bitflags/serde", "dpi/serde", "keyboard-types/serde", "rgb/serde", "tutti-music/serde", "tutti-units/serde", "tutti-buffers/serde", "tutti-graph-node/serde", "tutti-ump/serde"]
 
 # The probe's result file (`ProbeOutcome`, `write_result`, `read_result`): the
 # wire between `tutti-plugin-probe` and the host that spawned it.
@@ -47,7 +47,7 @@ tutti-music = { version = "0.0.1", path = "../tutti-music" }
 # The block views (`InputOutput`, `Planes`, `PlanesMut`) and the sample width (`Float`).
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
 # `Offset`: where a block's MIDI sits (`ProcessContext::midi_events`, `WireMidi::at`).
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 # `MainThreadMarker`: the proof a main-thread entry takes, re-exported for plugin authors.
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }

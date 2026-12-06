@@ -4,7 +4,7 @@ use atomic_float::AtomicF64;
 use core::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool as StdAtomicBool, Ordering};
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_midi_protocol::{QuarterFramePiece, SmpteFrameRate};
 use tutti_music::LoopRange;
 use tutti_music::MeterChange;

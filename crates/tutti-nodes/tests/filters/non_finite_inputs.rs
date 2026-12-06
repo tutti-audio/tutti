@@ -7,8 +7,8 @@
 use std::sync::atomic::Ordering;
 use tutti_buffers::{ChannelTopology, MaxBlock, Planes};
 
-use tutti_graph::contract::drive;
-use tutti_graph::{Node, ParamNode, Prepare};
+use tutti_graph_node::{Node, ParamNode, Prepare};
+use tutti_node_contract::drive;
 use tutti_nodes::{
     BrickwallLimiterConfig, BrickwallLimiterNode, BusStripConfig, BusStripNode, DelayConfig,
     DelayControls, DelayLayout, DelayNode, EqBandConfig, EqBandNode, LimiterConfig,

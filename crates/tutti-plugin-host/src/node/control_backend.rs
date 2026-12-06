@@ -1107,7 +1107,7 @@ mod handle_internals_tests {
     use tutti_vst2_host::Vst2Loaded;
 
     /// The node of the probe, prepared and driven by hand.
-    type Unit = tutti_graph::contract::Direct<crate::PluginNode<Vst2Loaded>>;
+    type Unit = tutti_node_contract::Direct<crate::PluginNode<Vst2Loaded>>;
 
     /// **A state load waits for the claim a drain holds, runs on the tick that
     /// finds it free, and is never run once its answer is dropped.** The
@@ -1206,13 +1206,13 @@ mod handle_internals_tests {
                 source: tutti_plugin_types::MidiSource::ControlChange(tutti_ump::U7::of(1)),
                 param: ParamId::new(1),
             }]);
-        let port = tutti_graph::Node::shape(&*unit.node)
+        let port = tutti_graph_node::Node::shape(&*unit.node)
             .event_input(0)
             .expect("an event input");
         unit.events(
             port,
-            &[tutti_graph::Event::midi(
-                tutti_graph::Offset::of(
+            &[tutti_graph_node::Event::midi(
+                tutti_graph_node::Offset::of(
                     tutti_plugin_types::Samples::new(0),
                     tutti_plugin_types::Samples::new(64),
                 ),

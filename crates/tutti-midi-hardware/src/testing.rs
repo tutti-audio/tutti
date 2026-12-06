@@ -7,7 +7,8 @@ use std::time::Duration;
 use tutti_platform::Instant;
 
 use tutti_fixtures::{BlockClock, EventRig};
-use tutti_graph::{EventInletNode, NodeKey};
+use tutti_graph::EventInletNode;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::InputInlets;
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};

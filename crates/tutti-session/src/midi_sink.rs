@@ -16,7 +16,8 @@
 
 use std::sync::Arc;
 
-use tutti_graph::{EventTapReader, NodeKey};
+use tutti_graph::EventTapReader;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::{DeviceGeneration, MidiOut};
 use tutti_units::Losses;
 
@@ -28,12 +29,11 @@ use crate::midi::{
 use crate::midi_network::Joined;
 use crate::midi_record::Record;
 
-tutti_rt::id! {
-    /// A sink's identity in one session: unique among the sinks the session has
-    /// opened, and never reused. A [`SessionEnd::MidiSink`](crate::SessionEnd::MidiSink)
-    /// names the sink by it.
-    pub struct SinkId;
-}
+/// A sink's identity in one session: unique among the sinks the session has
+/// opened, and never reused. A [`SessionEnd::MidiSink`](crate::SessionEnd::MidiSink)
+/// names the sink by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
+pub struct SinkId(std::num::NonZeroU64);
 
 // --- The shared record ---
 

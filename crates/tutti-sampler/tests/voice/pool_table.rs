@@ -11,8 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Interleaved, Mono, Wave};
-use tutti_graph::contract;
-use tutti_graph::{IntoNode, NodeParts, Prepare, Published, RenderMode};
+use tutti_graph_node::{IntoNode, NodeParts, Prepare, Published, RenderMode};
 use tutti_rt::Reclaim;
 use tutti_sampler::testing::{MockTransport, controlled_pool, source_config, wait_for_open};
 use tutti_sampler::{
@@ -27,7 +26,7 @@ const BLOCK: usize = 64;
 /// One block of `frames` of `node` (no inputs) under `t` at `rate`, planar; the transport is
 /// not moved.
 fn block(
-    node: &mut dyn tutti_graph::Node,
+    node: &mut dyn tutti_graph_node::Node,
     t: &MockTransport,
     rate: SampleRate,
     frames: usize,
@@ -89,7 +88,7 @@ impl Rig {
     fn over(config: VoicePoolConfig<f32>) -> Self {
         let (pool, controls) = controlled_pool(VoicePool::from(config));
         Self {
-            pool: contract::prepared(pool, SampleRate::of(SR), BLOCK),
+            pool: tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK),
             controls,
             transport: MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0)),
             at: 0,
@@ -455,7 +454,7 @@ fn a_streamed_row_declared_over_the_same_stream_waits_for_the_holder_to_be_recla
             stereo().row(SlotId(1), streamed.clone()).unwrap(),
         ));
         Rig {
-            pool: contract::prepared(pool, SampleRate::of(SR), BLOCK),
+            pool: tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK),
             controls,
             transport: MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0)),
             at: 0,
@@ -531,7 +530,7 @@ fn a_streamed_row_with_a_stretch_renders_at_that_stretch() {
             .row(SlotId(1), Row::from(config))
             .unwrap();
         let (pool, _controls) = controlled_pool(VoicePool::from(pool));
-        let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+        let mut pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
         let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
         let mut out = Vec::new();
         while out.len() < 3 * BURST {
@@ -603,7 +602,7 @@ fn a_streamed_rows_fork_taken_after_a_write_plays_at_the_written_speed() {
     forked.prepare(&offline);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let env = transport.env(BLOCK, SampleRate::of(SR));
-    let out = tutti_graph::contract::drive_input_in(
+    let out = tutti_node_contract::drive_input_in(
         &mut *forked,
         &offline,
         &env,
@@ -647,7 +646,7 @@ fn a_row_that_returns_to_its_structure_before_a_block_ends_up_holding() {
     let (pool, controls) = controlled_pool(VoicePool::from(
         stereo().row(SlotId(1), first.clone()).unwrap(),
     ));
-    let mut pool = contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let mut pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let play = |pool: &mut VoicePool<f32>, streamer: &mut DiskStreamer<Manual<f32>, f32>| {
         let _ = streamer.step();

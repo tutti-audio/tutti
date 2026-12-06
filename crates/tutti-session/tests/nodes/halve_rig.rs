@@ -5,7 +5,7 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
 use tutti_session::{
     Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart, Wires,
@@ -34,8 +34,8 @@ impl Node for Stage {
         match self {
             Self::Halve => Shape::through_unassigned(ChannelLayout::MONO),
             Self::Quarter => Shape::buses(
-                tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-                tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::STEREO),
             ),
         }
     }

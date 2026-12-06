@@ -40,6 +40,7 @@ js-sys = "0.3.107"
 wasm-bindgen-futures = "0.4.80"
 # What its input test renders: the inlet a connected input pushes into, heard by a node.
 tutti-graph = { path = "../../crates/tutti-graph" }
+tutti-graph-node = { path = "../../crates/tutti-graph-node" }
 tutti-buffers = { path = "../../crates/tutti-buffers" }
 tutti-units = { path = "../../crates/tutti-units" }
 tutti-midi-runtime = { path = "../../crates/tutti-midi-runtime" }

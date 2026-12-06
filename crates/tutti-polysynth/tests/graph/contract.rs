@@ -10,8 +10,8 @@
 //! (`Row::with_lead`), the same on every path.
 
 use tutti_fixtures::midi;
-use tutti_graph::EventKind;
-use tutti_graph::contract::{Detect, Excite, Row};
+use tutti_graph_node::EventKind;
+use tutti_node_contract::{Detect, Excite, Row};
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig};
 use tutti_ump::MidiChannel;
 use tutti_units::{Normalized, Samples};
@@ -41,4 +41,4 @@ fn synth_row() -> Row {
     .with_lead(Samples::new(1))
 }
 
-tutti_graph::contract_tests!(event polysynth => synth_row());
+tutti_node_contract::contract_tests!(event polysynth => synth_row());

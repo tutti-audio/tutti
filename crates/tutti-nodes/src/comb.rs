@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, COEFF_INTERVAL, CombBank, CombControls, CombDelay, CombForm};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Feedback, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -64,7 +64,7 @@ kernel_config!(CombFilterConfig => CombFilterNode<F> where [F: Float],
     set(_): CombFilterSet = CombFilterSet);
 
 impl<F: Float> From<CombFilterConfig> for CombFilterNode<F> {
-    /// The ring is sized at the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it.
+    /// The ring is sized at the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it.
     /// Allocates.
     fn from(config: CombFilterConfig) -> Self {
         Self::with_kernel(
@@ -177,7 +177,7 @@ impl<F: Float> Kernel for CombFilterKernel<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::contract::{assert_declared_tail, prepared};
+    use tutti_node_contract::{assert_declared_tail, prepared};
     use tutti_units::Seconds;
 
     fn delay(secs: f64) -> CombDelay {

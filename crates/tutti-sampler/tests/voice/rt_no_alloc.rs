@@ -12,7 +12,7 @@
 //! (`a_stretching_voice_with_a_changing_ratio_is_allocation_free`).
 //!
 //! The sampler's nodes are graph nodes: each is driven through
-//! `tutti_graph::contract::Direct`, whose buffers are built once, under a
+//! `tutti_node_contract::Direct`, whose buffers are built once, under a
 //! rolling transport moved after every block as a host moves it. A node has
 //! no per-sample entry point, so the sample-accurate gates drive one-frame
 //! blocks.
@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Node, Published};
+use tutti_graph_node::{Node, Published};
+use tutti_node_contract::Direct;
 use tutti_rt::Reclaim;
 use tutti_sampler::testing::MockTransport;
 use tutti_sampler::{
@@ -215,7 +215,7 @@ fn guarded<N: Node>(rig: &mut Rig<N>, blocks: usize) {
 /// at the wraps and the reset of the vocoder the swap replaces all run in `process`.
 #[test]
 fn a_loop_set_while_a_stretching_voice_plays_does_not_allocate() {
-    use tutti_graph::TransportPosition;
+    use tutti_graph_node::TransportPosition;
     use tutti_music::{FrameClock, LoopRange};
     let region = LoopRange::new(Beat::new(0.125), Beat::new(0.376)).expect("a loop");
     let wave = sine_wave(4.0, 48_000.0);
@@ -223,7 +223,7 @@ fn a_loop_set_while_a_stretching_voice_plays_does_not_allocate() {
         ChannelLayout::STEREO,
         [(0, placed_parts(&wave, 1.5).into())],
     )));
-    let node = tutti_graph::contract::prepared(pool, RATE, 64);
+    let node = tutti_node_contract::prepared(pool, RATE, 64);
     let mut direct = Direct::new(node, RATE, 64);
     let mut clock = FrameClock::new(Beat::new(0.0), Bpm::of(120.0), RATE);
     let mut block = |looping: Option<LoopRange>, direct: &mut Direct<VoicePool<f32>>| {
@@ -436,7 +436,7 @@ fn voice_pool_process_steady_state_is_allocation_free() {
 /// included, and builds its own block lanes.
 #[test]
 fn forked_voice_pool_with_stretch_is_allocation_free() {
-    use tutti_graph::{IntoNode, NodeParts, RenderMode};
+    use tutti_graph_node::{IntoNode, NodeParts, RenderMode};
     let wave = sine_wave(2.0, 48_000.0);
 
     // Actually stretching: a unity voice has no vocoder, so the read would never
@@ -498,7 +498,7 @@ const RAGGED: [usize; 10] = [1, 37, 100, 511, 512, 64, 200, 129, 3, 65];
 /// [`RAGGED`] lengths, on a transport that moves and winds
 /// back to beat 0 at beat 3 (inside the test waves).
 fn ragged_at_512<N: Node>(node: N) {
-    let node = tutti_graph::contract::prepared(node, RATE, 64);
+    let node = tutti_node_contract::prepared(node, RATE, 64);
     let mut direct = Direct::new(node, RATE, 512);
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let step = |i: usize, direct: &mut Direct<N>| {
@@ -611,12 +611,12 @@ fn voice_nodes_at_max_block_512_in_ragged_blocks_are_allocation_free() {
 /// `smooth`: the wrap is also free of a cut (a stretched voice reseats at a wrap and is
 /// silent while it primes, so it is not).
 fn wraps_without_allocating<N: Node>(node: N, smooth: bool) {
-    use tutti_graph::TransportPosition;
+    use tutti_graph_node::TransportPosition;
     use tutti_music::LoopRange;
     const WRAPS: usize = 4;
     let region = tutti_music::LoopRange::new(Beat::new(0.125), Beat::new(0.376)).expect("a loop");
     let looping = LoopRange::new(Beat::new(0.125), Beat::new(0.376)).expect("a loop");
-    let node = tutti_graph::contract::prepared(node, RATE, 64);
+    let node = tutti_node_contract::prepared(node, RATE, 64);
     let mut direct = Direct::new(node, RATE, 512);
     let mut clock = tutti_music::FrameClock::new(Beat::new(0.0), Bpm::of(120.0), RATE);
     let mut heard = Vec::with_capacity(70_000);

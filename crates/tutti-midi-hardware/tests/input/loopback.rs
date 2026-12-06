@@ -21,7 +21,8 @@ use super::listener::{Listener, channel_voice};
 use super::target::{input, output};
 
 use tutti_fixtures::midi::{note_off, note_on};
-use tutti_graph::{EventCapacity, Offset};
+use tutti_graph::EventCapacity;
+use tutti_graph_node::Offset;
 use tutti_midi_hardware::{MidiHardwareConfig, MidiSession, OpenOutput};
 use tutti_midi_runtime::InputInlets;
 use tutti_ump::{MidiChannel, NoteKeyEvent, Ump};

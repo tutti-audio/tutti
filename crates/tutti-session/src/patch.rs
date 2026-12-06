@@ -27,8 +27,8 @@ use std::fmt;
 
 use thiserror::Error;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::EventCapacity;
-use tutti_graph::{Fade, HostValues, Initials, NodeKey, Shape};
+use tutti_graph::{EventCapacity, Fade};
+use tutti_graph_node::{HostValues, Initials, NodeKey, Shape};
 use tutti_units::{Amplitude, SampleRate, Samples};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};

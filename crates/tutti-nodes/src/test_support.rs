@@ -1,8 +1,8 @@
 //! Rendering helpers shared by the width-generic nodes' unit tests.
 
 use tutti_buffers::{InputOutput, Planes, Sample};
-use tutti_graph::contract::{BlockRig, drive};
-use tutti_graph::{IntoNode, Node, ParamNode, Shape};
+use tutti_graph_node::{IntoNode, Node, ParamNode, Shape};
+use tutti_node_contract::{BlockRig, drive};
 use tutti_units::{Db, Hz, Latency, Real, SampleRate, Samples, Tail, UnitParam};
 
 pub(crate) use tutti_fixtures::noise;
@@ -27,7 +27,7 @@ pub(crate) fn fed_sample_gain(db: f32) -> f32 {
 
 /// A node prepared at [`RATE`] for blocks of up to 1024 frames.
 pub(crate) fn prepared<N: Node>(node: N) -> N {
-    tutti_graph::contract::prepared(node, RATE, 1024)
+    tutti_node_contract::prepared(node, RATE, 1024)
 }
 
 /// `node` alone in an `f64` graph at `rate`: one block of `inputs` (one slice per input
@@ -158,7 +158,7 @@ pub(crate) const RATE_44K: SampleRate = SampleRate::SR_44K1;
 
 /// A node prepared at `rate` for blocks of up to 1024 frames.
 pub(crate) fn prepared_at<N: Node>(node: N, rate: SampleRate) -> N {
-    tutti_graph::contract::prepared(node, rate, 1024)
+    tutti_node_contract::prepared(node, rate, 1024)
 }
 
 /// One frame of a node — a block of one: `input` holds one sample per audio
@@ -275,7 +275,7 @@ pub(crate) fn drive_kernel<K: Kernel>(
 /// The tail `node` reports for one block of `inputs` (one slice per input port) at frame 0,
 /// its params at their bases.
 pub(crate) fn reported_tail(node: &mut dyn Node, inputs: &[&[f32]]) -> Option<tutti_units::Tail> {
-    use tutti_graph::{Env, PlayClock, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportPosition};
     let env = Env {
         frame: tutti_units::Frame::new(0),
         sample_rate: RATE,
@@ -284,7 +284,7 @@ pub(crate) fn reported_tail(node: &mut dyn Node, inputs: &[&[f32]]) -> Option<tu
         changes: TransportChanges::NONE,
         play: PlayClock::ZERO,
     };
-    tutti_graph::contract::drive_input(node, &env, Planes::new(inputs).unwrap(), &[], &[])
+    tutti_node_contract::drive_input(node, &env, Planes::new(inputs).unwrap(), &[], &[])
         .reported_tail
 }
 

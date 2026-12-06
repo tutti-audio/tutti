@@ -7,7 +7,7 @@ use tutti_dsp::{
     BlockMismatch, CutAlignment, CutDecayLadder, CutDesign, CutFilterControls, CutResponse,
     DecayTime, SimdLanes, SosCoefficients, TAIL_FLOOR,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, SampleRate, Samples, Tail};
 
 use super::filter_bus;
@@ -207,7 +207,7 @@ mod tests {
         ButterworthOrder, Elliptic, EllipticTolerances, PassbandRipple, StopbandAttenuation,
     };
 
-    use tutti_graph::ParamNode;
+    use tutti_graph_node::ParamNode;
     use tutti_units::{Db, UnitParam};
 
     const LP: CutResponse = CutResponse::LowPass;

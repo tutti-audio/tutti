@@ -39,7 +39,7 @@ use crate::PlaceError;
 /// The single source of truth for the transport-placement gate, shared by the
 /// in-memory [`MemorySource`](super::memory_source::MemorySource) and the
 /// disk-streaming [`DiskVoice`](super::disk_voice::DiskVoice), read at the
-/// transport a block's `Env` gives (`tutti_graph::Env::transport_at`).
+/// transport a block's `Env` gives (`tutti_graph_node::Env::transport_at`).
 ///
 /// # A placed voice has no position of its own
 ///
@@ -92,7 +92,7 @@ use crate::PlaceError;
 /// Pure arithmetic: no allocation, no locks — safe on the audio thread.
 #[inline]
 pub(crate) fn window_position(
-    transport: &tutti_graph::TransportPosition,
+    transport: &tutti_graph_node::TransportPosition,
     start_beat: Beat,
     duration: Option<BeatDuration>,
     source_rate: SampleRate,
@@ -863,7 +863,7 @@ mod tests {
     use std::sync::Arc;
     use tutti_buffers::Interleaved;
     use tutti_buffers::MAX_CHANNELS;
-    use tutti_graph::{Env, Offset, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, Offset, TransportChanges, TransportPosition};
     use tutti_music::LoopRange;
     use tutti_units::{PlaybackRate, Seconds, SrcRatio};
 
@@ -1561,7 +1561,7 @@ mod tests {
             block_len: Samples::new(len),
             transport,
             changes: c,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 

@@ -28,7 +28,7 @@
 //! that of the map's, plus the ramp wave's `f32` rounding (0.02 frames at the
 //! largest source frame read here).
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 use tutti_sampler::testing::{free_source, placed_config};
 
 use tutti_buffers::Interleaved;
@@ -41,9 +41,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::Wave;
 use tutti_engine::Engine;
-use tutti_graph::{
-    Editor, NodeKey, OutputPort, PortSource, Prepare, TransportChanges, TransportPosition,
-};
+use tutti_graph_node::{NodeKey, Prepare, TransportChanges, TransportPosition};
 use tutti_sampler::{Row, SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{MotionCommand, Transport};

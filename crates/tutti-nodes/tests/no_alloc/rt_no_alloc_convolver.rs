@@ -4,7 +4,7 @@
 
 use crate::harness::unassigned_bus;
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, Bed, ChannelTopology, MAX_CHANNELS, Mono};
-use tutti_graph::contract::Direct;
+use tutti_node_contract::Direct;
 use tutti_nodes::ConvolverNode;
 use tutti_units::{Amplitude, SampleRate, Samples};
 

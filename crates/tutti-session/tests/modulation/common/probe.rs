@@ -2,7 +2,7 @@
 //! executor frames.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 
 /// `level` on executor frames `[from, to)`, else 0, on both channels.
 #[derive(Clone)]

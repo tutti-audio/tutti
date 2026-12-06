@@ -17,8 +17,7 @@
 //! [`SYSEX_MESSAGE_CAPACITY`](tutti_plugin_types::SYSEX_MESSAGE_CAPACITY) is
 //! dropped whole and counted.
 
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_midi_protocol::{Midi1Translator, Midi2Translator};
 use tutti_ump::{Message, MessageType, MidiGroup, Ump, parse_exact};
 

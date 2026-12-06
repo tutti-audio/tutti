@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_support::{RATE, prepared, render_chunked};
-use tutti_graph::Node;
-use tutti_graph::contract::assert_declared_tail;
+use tutti_graph_node::Node;
+use tutti_node_contract::assert_declared_tail;
 use tutti_units::{Hz, Samples, Seconds};
 
 /// 2048 impulses a second over 62.5 ms: 128 impulses.

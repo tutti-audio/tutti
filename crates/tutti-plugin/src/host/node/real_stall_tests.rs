@@ -38,7 +38,8 @@ use tutti_buffers::Planes;
 use tutti_platform::Instant;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{GraphBuilder, Prepare, Renderer};
+use tutti_graph::{GraphBuilder, Renderer};
+use tutti_graph_node::Prepare;
 use tutti_units::{SampleRate, Samples};
 
 use crate::PluginClient;
@@ -463,7 +464,10 @@ fn a_parked_plugin_shows_as_abandoned_blocks_with_no_replies_and_can_be_terminat
 
 /// A 30-byte SysEx dump's five packets, and a note: what the three tests
 /// below feed the node on its event input.
-fn dump_and_note() -> (Vec<tutti_graph::EventKind>, tutti_graph::EventKind) {
+fn dump_and_note() -> (
+    Vec<tutti_graph_node::EventKind>,
+    tutti_graph_node::EventKind,
+) {
     use tutti_ump::{MidiChannel, MidiGroup};
     let payload: Vec<u8> = (0..30).collect();
     let dump: Vec<_> = tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
@@ -472,8 +476,10 @@ fn dump_and_note() -> (Vec<tutti_graph::EventKind>, tutti_graph::EventKind) {
     assert_eq!(dump.len(), 5);
     let note = midi::note_on(MidiChannel::FIRST, 60, 1);
     (
-        dump.into_iter().map(tutti_graph::EventKind::Midi).collect(),
-        tutti_graph::EventKind::Midi(note),
+        dump.into_iter()
+            .map(tutti_graph_node::EventKind::Midi)
+            .collect(),
+        tutti_graph_node::EventKind::Midi(note),
     )
 }
 
@@ -483,29 +489,29 @@ fn dump_and_note() -> (Vec<tutti_graph::EventKind>, tutti_graph::EventKind) {
 fn half_chunk_rig(
     client: PluginClient,
 ) -> (
-    tutti_graph::contract::Direct<dyn tutti_graph::Node>,
+    tutti_node_contract::Direct<dyn tutti_graph_node::Node>,
     tutti_plugin_host::PluginControls,
 ) {
     let controls = client.controls();
-    let node = tutti_graph::IntoNode::into_node(client.bind(
+    let node = tutti_graph_node::IntoNode::into_node(client.bind(
         tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
     ))
     .0;
-    let mut unit = tutti_graph::contract::Direct::boxed(node, SampleRate::of(SAMPLE_RATE), BLOCK);
+    let mut unit = tutti_node_contract::Direct::boxed(node, SampleRate::of(SAMPLE_RATE), BLOCK);
     unit.set_block_len(BLOCK / 2);
     (unit, controls)
 }
 
 /// One half-chunk block carrying `kinds` at its first frame.
 fn feed(
-    unit: &mut tutti_graph::contract::Direct<dyn tutti_graph::Node>,
-    kinds: &[tutti_graph::EventKind],
+    unit: &mut tutti_node_contract::Direct<dyn tutti_graph_node::Node>,
+    kinds: &[tutti_graph_node::EventKind],
 ) {
-    let at = tutti_graph::Offset::of(Samples::new(0), Samples::new(BLOCK / 2));
-    let events: Vec<tutti_graph::Event> = kinds
+    let at = tutti_graph_node::Offset::of(Samples::new(0), Samples::new(BLOCK / 2));
+    let events: Vec<tutti_graph_node::Event> = kinds
         .iter()
         .map(|kind| match kind {
-            tutti_graph::EventKind::Midi(ump) => tutti_graph::Event::midi(at, *ump),
+            tutti_graph_node::EventKind::Midi(ump) => tutti_graph_node::Event::midi(at, *ump),
             _ => unreachable!("only MIDI is fed"),
         })
         .collect();

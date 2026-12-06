@@ -1,10 +1,10 @@
 //! What the executor holds for a plan: its units, delay rings and
 //! injections, and the state a plan's ops run against.
 
-use crate::node::shape::Shape;
 use tutti_buffers::Float;
+use tutti_graph_node::{Event, Shape};
 use tutti_rt::CappedVec;
-use tutti_units::{Samples, Tail};
+use tutti_units::{Losses, Samples, Tail};
 
 use super::commit::{Crossfade, NodeBox};
 use super::node_op::Flags;
@@ -15,7 +15,6 @@ use crate::compile::tail::Owed;
 use crate::edges::event_tap::EventTapWriter;
 use crate::edges::meter::MeterWriter;
 use crate::edges::tap::TapWriter;
-use crate::event::types::Event;
 use crate::exec::arena::Arena;
 use crate::exec::held::{Keys, Tables};
 use crate::exec::par::Par;
@@ -33,10 +32,10 @@ pub(crate) struct Unit<F: Float = f32> {
     /// Whether the last call (or skip) left every output silent and wrote no
     /// event.
     pub(super) last_quiet: bool,
-    /// Whether the last call returned [`Status::Idle`](crate::Status::Idle).
+    /// Whether the last call returned [`Status::Idle`](tutti_graph_node::Status::Idle).
     pub(super) last_idle: bool,
     /// The tail its last call narrowed its ceiling to
-    /// ([`Io::report_tail`](crate::Io::report_tail), clamped to the
+    /// ([`Io::report_tail`](tutti_graph_node::Io::report_tail), clamped to the
     /// ceiling); `None` is the ceiling. Written only by the task that runs
     /// the unit, so the skip it decides is a function of the unit's own
     /// inputs and reports.
@@ -82,7 +81,7 @@ impl<F: Float> Unit<F> {
     /// silent: a node without event inputs when its last call left every
     /// output silent and its latency plus its tail (the last report, else the
     /// declared tail) has elapsed in quiet input; one with event inputs when
-    /// its last call said [`Status::Idle`](crate::Status::Idle). A node
+    /// its last call said [`Status::Idle`](tutti_graph_node::Status::Idle). A node
     /// with no audio inputs is never parked on its tail.
     pub(super) fn at_rest(&self, np: &NodePorts, shape: &Shape) -> bool {
         if np.ein == 0 {
@@ -107,7 +106,7 @@ impl<F: Float> Unit<F> {
     /// will excite. `alone` is what it owes if nothing more arrives:
     ///
     /// - a node with event inputs: nothing once its last call said
-    ///   [`Status::Idle`](crate::Status::Idle), else its ceiling;
+    ///   [`Status::Idle`](tutti_graph_node::Status::Idle), else its ceiling;
     /// - a node with no audio inputs: its last report, else its ceiling;
     /// - otherwise nothing when [at rest](Self::at_rest), else the part of its
     ///   latency and report (else ceiling) that quiet input has not covered,
@@ -155,12 +154,12 @@ pub(super) struct Gone {
     /// What each replaced node wrote for its successor (`Node::chase`):
     /// the successor's row, its span of `chase_events` and what its buffer
     /// refused.
-    pub(super) chased: CappedVec<(PlanUnitId, std::ops::Range<usize>, u32)>,
+    pub(super) chased: CappedVec<(PlanUnitId, std::ops::Range<usize>, Losses)>,
     /// The executor's chase buffer, lent for the commit.
     pub(super) chase_events: CappedVec<Event>,
     /// What a chase held for a successor behind a running fade refused,
     /// counted once the new plan is in place.
-    pub(super) held_refused: CappedVec<(PlanUnitId, u32)>,
+    pub(super) held_refused: CappedVec<(PlanUnitId, Losses)>,
 }
 
 impl Gone {
@@ -243,7 +242,7 @@ impl Inject {
         let end = self
             .events
             .last()
-            .map_or(crate::node::time::Offset::ZERO, |e| e.offset);
+            .map_or(tutti_graph_node::Offset::ZERO, |e| e.offset);
         let start = self.events.len();
         for h in self.owed.iter_mut() {
             h.drain_into(&mut self.events);
@@ -328,10 +327,9 @@ impl<F: Float> State<F> {
 mod tests {
     use super::*;
     use crate::compile::ids::id_at;
-    use crate::event::types::Event;
     use crate::exec::held::Held;
-    use crate::node::time::Offset;
     use tutti_fixtures::midi;
+    use tutti_graph_node::{Event, Offset};
     use tutti_ump::{MidiChannel, U7};
 
     fn holding(note: u8) -> Held {

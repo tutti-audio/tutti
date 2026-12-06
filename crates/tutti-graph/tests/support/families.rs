@@ -11,11 +11,12 @@
 use std::collections::BTreeMap;
 
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Float};
-use tutti_graph::testing::{self as common, Harness, Kind};
 use tutti_graph::{
-    Bus, BusOutputPort, BusRole, Buses, Edge, EdgeGain, EdgeId, EventOutputPort, GraphSpec,
-    InputPort, NodeBus, NodeKey, OutputPort, PortSource, Topology,
+    BusOutputPort, Edge, EdgeGain, EdgeId, EventOutputPort, GraphSpec, InputPort, NodeBus,
+    OutputPort, PortSource, Topology,
+    testing::{self as common, Harness, Kind},
 };
+use tutti_graph_node::{Bus, BusRole, Buses, NodeKey};
 use tutti_units::{Gain, Samples};
 
 use crate::generator::{Desc, Rng, mutate, random_kind, shape, spec_for};
@@ -68,9 +69,9 @@ pub(crate) fn fits(a: &Kind, b: &Kind) -> bool {
 
 fn random_fade(rng: &mut Rng) -> tutti_graph::Fade {
     let curve = if rng.chance(50) {
-        tutti_graph::FadeLaw::EqualPower
+        tutti_graph_node::FadeLaw::EqualPower
     } else {
-        tutti_graph::FadeLaw::EqualAmplitude
+        tutti_graph_node::FadeLaw::EqualAmplitude
     };
     // Mostly shorter than the rounds between edits, often longer, so fades
     // end mid-block, run across edits, and queue behind each other.
@@ -503,7 +504,7 @@ impl Desc {
     pub(crate) fn features(&self) -> Features {
         let mut f = Features::default();
         let t = &self.spec.topology;
-        let shapes: Vec<tutti_graph::Shape> = self.kinds.values().map(shape).collect();
+        let shapes: Vec<tutti_graph_node::Shape> = self.kinds.values().map(shape).collect();
         let edges = || t.edges.values().flatten();
         f.note(
             "audio feedback",

@@ -10,7 +10,7 @@ use crate::{
     Settlement,
 };
 use tutti_derive::OpaqueDebug;
-use tutti_graph::{IntoNode, NodeParts};
+use tutti_graph_node::{IntoNode, NodeParts};
 use tutti_plugin_types::{InProcess, Layout, MainThreadMarker};
 use tutti_timeline::TempoReader;
 

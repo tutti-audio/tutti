@@ -13,7 +13,7 @@ use tutti_plugin_types::{Driven, Wraps};
 use tutti_vst2_host::{Samples, TransportInfo, Vst2ProcessContext};
 // From the probe's rlib, not a hand-written mirror that can drift out of
 // layout agreement with the cdylib the host loads.
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::MidiChannel;
 use tutti_vst2_test_plugin::{PROBE_UNIQUE_ID, ProcessCapture, ProcessEntry, channel_tag};
 

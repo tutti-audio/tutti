@@ -5,7 +5,7 @@ use crate::compile::ids::{PlanUnitId, Table};
 use crate::compile::plan::Plan;
 use crate::compile::shapes::Units;
 use crate::model::spec::ValidGraph;
-use crate::node::Prepare;
+use tutti_graph_node::Prepare;
 use tutti_units::{Latency, Samples};
 
 /// The latency solve of a graph: one arrival and one departure per unit, and

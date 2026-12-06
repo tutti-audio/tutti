@@ -3,7 +3,7 @@ use super::*;
 use crate::backend::by_message::Sent;
 use crate::capability::legacy;
 use output::deliver;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_device::{OsChange, PortDirection};
 use tutti_midi_runtime::{Outgoing, SendAt, Taken};
 use tutti_ump::{

@@ -22,8 +22,8 @@ use tutti_units::Calls;
 
 use crate::{Phase, PhaseCx, PluginHealth, Session, SessionEvent};
 use crate::{PluginChange, PluginEvent};
-use tutti_graph::contract::Direct;
-use tutti_graph::{ForkByClone, Node, NodeKey};
+use tutti_graph_node::{ForkByClone, Node, NodeKey};
+use tutti_node_contract::Direct;
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::Liveness;
 use tutti_plugin_types::fake::FakePlugin;

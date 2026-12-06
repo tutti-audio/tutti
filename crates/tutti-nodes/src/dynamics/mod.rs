@@ -16,7 +16,7 @@
 
 use tutti_buffers::ChannelTopology;
 use tutti_dsp::KeySource;
-use tutti_graph::{Bus, BusRole, Buses, Cost, Shape};
+use tutti_graph_node::{Bus, BusRole, Buses, Cost, Shape};
 
 mod brickwall;
 mod compressor;

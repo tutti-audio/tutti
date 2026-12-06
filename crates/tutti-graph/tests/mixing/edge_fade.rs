@@ -8,14 +8,13 @@
 //! Every figure is analytic: the smootherstep `x³(6x² − 15x + 10)` written out
 //! in `f64`, to within `f32` rounding.
 
-use tutti_graph::testing as common;
-use tutti_graph::testing::feed_output;
+use tutti_graph::{
+    EdgeFade, EdgeId, Editor, Executor, OutputPort, PortSource, testing as common,
+    testing::feed_output,
+};
 
 use common::{Kind, TestNode, prepare};
-use tutti_graph::{
-    EdgeFade, EdgeId, Editor, Executor, NodeKey, OutputPort, PortSource, TransportPosition,
-    Unforkable,
-};
+use tutti_graph_node::{NodeKey, TransportPosition, Unforkable};
 use tutti_units::Gain;
 
 const BLOCK: usize = 64;

@@ -2,7 +2,7 @@
 //! twin when devices are built.
 
 use crate::SessionEvent;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::{Executor, Instant};
 
 /// No output device listing.

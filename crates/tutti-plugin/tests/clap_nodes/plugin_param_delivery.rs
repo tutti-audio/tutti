@@ -27,10 +27,11 @@ use tutti_buffers::MaxBlock;
 use clap_probe::{ProbeEnv, Rig, load_probe, render};
 use param_probe::{extra, knob, knobs, load_param_probe, until};
 use tutti_fixtures::machine_lock;
-use tutti_graph::{ForkTarget, Prepare, RenderMode, TransportPosition};
+use tutti_graph::{ForkTarget, render_graph};
+use tutti_graph_node::{Prepare, RenderMode, TransportPosition};
 use tutti_nodes::automation::{ControlLaneNode, ForeignLane, ForeignLaneControls};
 use tutti_plugin_host::PluginHandle;
-use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
+use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 use tutti_units::{Normalized, ParamId};
 

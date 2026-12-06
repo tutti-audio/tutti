@@ -17,7 +17,7 @@
 //!
 //! **The block size is fixed at 64 frames**, the figures in
 //! `docs/archive/benchmarks.md`. The synth is driven as a graph drives it,
-//! `Node::process` through `tutti_graph::contract::Direct`, so a longer block
+//! `Node::process` through `tutti_node_contract::Direct`, so a longer block
 //! is measurable; block size is `engine_render`'s axis.
 //!
 //! `voices/unison` matters more than it looks: unison *multiplies* the voice
@@ -38,8 +38,8 @@ use tutti_polysynth::UnisonVoices;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_curve::Law;
 use tutti_dsp::LadderSaturation;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, Offset};
+use tutti_graph_node::{Event, Offset};
+use tutti_node_contract::Direct;
 
 use tutti_polysynth::{
     Adsr, FilterType, GlideTime, OscillatorType, PolySynth, PortamentoConfig, PortamentoMode,
@@ -97,7 +97,7 @@ fn held(cfg: SynthConfig, n: usize) -> Direct<PolySynth<f32>> {
         })
         .map(|e: Ump| Event::midi(at, e))
         .collect();
-    let input = tutti_graph::Node::shape(&*synth.node)
+    let input = tutti_graph_node::Node::shape(&*synth.node)
         .event_input(0)
         .expect("an event input");
     synth.events(input, &events);
@@ -282,7 +282,7 @@ fn bench_events(c: &mut Criterion) {
     let mut synth = held(config(), 4);
     group.bench_function("none", |b| b.iter(|| drive(&mut synth)));
     let mut synth = held(config(), 4);
-    let input = tutti_graph::Node::shape(&*synth.node)
+    let input = tutti_graph_node::Node::shape(&*synth.node)
         .event_input(0)
         .expect("an event input");
     group.bench_function("64-events", |b| {

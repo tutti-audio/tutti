@@ -2,20 +2,18 @@
 //! class changes only the parallel schedule: sibling panners pack into fewer tasks than
 //! undeclared ones, and the render on a pool is bit for bit the one-participant one.
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, WorkerPool,
+    testing::declare_outputs,
+};
 
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_fixtures::signal::plane_bits as bits;
-use tutti_graph::EdgeId;
 
-use tutti_graph::NodeKey;
-use tutti_graph::ParamNode;
-use tutti_graph::WorkerPool;
-use tutti_graph::{
-    Cost, Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cost, Cx, Io, Node, NodeKey, ParamNode, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_nodes::VbapPannerNode;
 use tutti_nodes::testing::aim;
 use tutti_units::{Azimuth, Beat, Bpm, Elevation, SampleRate, Samples};

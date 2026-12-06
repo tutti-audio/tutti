@@ -697,7 +697,7 @@ mod node_midi_map {
         let from = g.add(inlet);
         g.connect_events(from, 0, key, 0);
         let prepare =
-            tutti_graph::Prepare::new(SampleRate::of(RATE), MaxBlock::of(Samples::new(BLOCK)));
+            tutti_graph_node::Prepare::new(SampleRate::of(RATE), MaxBlock::of(Samples::new(BLOCK)));
         (
             g.renderer(prepare).expect("a one-plugin graph compiles"),
             writer,
@@ -855,19 +855,19 @@ mod node_midi_map {
         L: tutti_plugin_types::InProcess + 'static,
         L::Processor: 'static,
     {
-        use tutti_graph::contract::Direct;
+        use tutti_node_contract::Direct;
         let mut unit = Direct::new(
             client.bind(tutti_fixtures::tempo()),
             SampleRate::SR_48K,
             BLOCK,
         );
-        let port = tutti_graph::Node::shape(&*unit.node)
+        let port = tutti_graph_node::Node::shape(&*unit.node)
             .event_input(0)
             .expect("an event input");
         unit.events(
             port,
-            &[tutti_graph::Event::midi(
-                tutti_graph::Offset::of(Samples::new(3), Samples::new(BLOCK)),
+            &[tutti_graph_node::Event::midi(
+                tutti_graph_node::Offset::of(Samples::new(3), Samples::new(BLOCK)),
                 ump,
             )],
         );
@@ -997,7 +997,7 @@ mod node_midi_map {
         F::L: tutti_plugin_types::InProcess + 'static,
         <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
     {
-        use tutti_graph::contract::Direct;
+        use tutti_node_contract::Direct;
         let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
             main_thread(),
             &tutti_fixtures::pumped_work(),
@@ -1147,8 +1147,8 @@ mod refusals {
 /// and 2, which no format's host takes (`spec`'s two refused inputs).
 mod faults {
     use super::*;
-    use tutti_graph::contract::Direct;
-    use tutti_graph::{Event, IntoNode, LogFilter, Node, RtLevel, RtTarget, RtValue};
+    use tutti_graph_node::{Event, IntoNode, LogFilter, Node, RtLevel, RtTarget, RtValue};
+    use tutti_node_contract::Direct;
 
     /// Blocks with nothing to refuse, enough for a served reply to the last
     /// refused block to have come back before the refusals return.
@@ -1297,8 +1297,8 @@ mod faults {
 /// `process` call as its state says.
 mod lines {
     use super::*;
-    use tutti_graph::contract::Direct;
-    use tutti_graph::{IntoNode, LogFilter, Node, RtLevel, RtRecord, RtTarget};
+    use tutti_graph_node::{IntoNode, LogFilter, Node, RtLevel, RtRecord, RtTarget};
+    use tutti_node_contract::Direct;
     use tutti_plugin_contract::patch_lines;
     use tutti_plugin_host::PluginHandle;
 

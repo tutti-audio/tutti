@@ -3,7 +3,7 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_graph::{Cost, Io};
+use tutti_graph_node::{Cost, Io};
 use tutti_modulation::{LevelFollower, SourceId};
 use tutti_units::Ballistics;
 

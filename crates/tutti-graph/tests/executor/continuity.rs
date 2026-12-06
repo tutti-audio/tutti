@@ -23,18 +23,21 @@
 //!
 //! Each runs on one participant and on a pool.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade, FeedbackFrom,
+    InputPort, LaneSources, MeterId, MeterSpec, OutputPort, PortSource, TapAlign, TapId,
+    TapOptions,
+    testing::WireDeclared,
+    testing::{self as common, Harness, Kind, TestNode, input_signal, prepare},
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_graph::testing::{self as common, Harness, Kind, TestNode, input_signal, prepare};
-use tutti_graph::{
-    Cx, Edge, EdgeId, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor,
-    Fade, FadeLaw, FeedbackFrom, InEvents, InputPort, Io, LaneSources, MeterId, MeterSpec, Node,
-    NodeKey, OutputPort, PortSource, Prepare, Shape, Status, TapAlign, TapId, TapOptions,
-    TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, EventKind, FadeLaw, InEvents, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
+    Unforkable,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, Gain, Latency, SampleRate, Samples, Tail};

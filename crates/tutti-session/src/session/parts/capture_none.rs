@@ -1,7 +1,7 @@
 //! The capture inputs without the `capture` feature: none is added. `input::Inputs` is this
 //! module's twin when capture is built.
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use crate::SessionFloat;
 use tutti_platform::Executor;

@@ -11,8 +11,9 @@
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock, Mono, Planes};
 use tutti_dsp::{Inline, Tap, TapSet};
-use tutti_graph::contract::{drive, prepared};
-use tutti_graph::{GraphBuilder, IntoNode, Node, Prepare};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::{IntoNode, Node, Prepare};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::testing::Through;
 use tutti_nodes::{
     ChannelTimes, CrossoverConfig, CrossoverControls, CrossoverNode, DelayConfig, DelayControls,
@@ -62,7 +63,7 @@ fn mixed_impulse_response<N: IntoNode>(node: N, frames: usize, mix: Mix) -> Vec<
     let (node, _) = node.into_node();
     let shape = node.shape();
     let mut g = GraphBuilder::new(shape.audio_in(), shape.audio_out());
-    let key = g.add(tutti_graph::Unforkable(node));
+    let key = g.add(tutti_graph_node::Unforkable(node));
     for c in 0..usize::from(shape.audio_in().count()) {
         g.connect_input(c, key, c);
     }
@@ -318,7 +319,8 @@ fn a_delay_insert_adds_no_compensation_to_the_other_paths() {
 #[test]
 fn a_limiter_summed_with_a_dry_path_reports_the_limiter_latency() {
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::{GraphBuilder, Prepare};
+    use tutti_graph::GraphBuilder;
+    use tutti_graph_node::Prepare;
     use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
     use tutti_units::Latency;
     use tutti_units::{Db, Samples, Seconds};

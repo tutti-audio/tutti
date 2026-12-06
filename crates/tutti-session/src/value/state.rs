@@ -10,9 +10,8 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, MutexGuard, Weak};
 
-use tutti_graph::{
-    DeclaredUnit, EffectiveCell, ErasedPublished, ErasedSetting, NodeKey, ParamSet, PassError,
-};
+use tutti_graph::{EffectiveCell, PassError};
+use tutti_graph_node::{DeclaredUnit, ErasedPublished, ErasedSetting, NodeKey, ParamSet};
 use tutti_modulation::{RouteKey, TargetKey};
 use tutti_rt::Mutex;
 use tutti_rt::ParamCell;

@@ -11,7 +11,7 @@
 //! its event input, from nodes of their own.) This type is those shared cells
 //! and nothing else, and it is what
 //! inserting a bound plugin hands back
-//! ([`IntoNode::Controls`](tutti_graph::IntoNode::Controls)), so the type
+//! ([`IntoNode::Controls`](tutti_graph_node::IntoNode::Controls)), so the type
 //! system gives the host its control surface at insert.
 //!
 //! # The transport is not here
@@ -46,7 +46,7 @@ use tutti_plugin_types::MAX_CHUNK;
 /// came from.
 ///
 /// Handed back by inserting a bound plugin into a graph
-/// ([`IntoNode`](tutti_graph::IntoNode)), or taken earlier with
+/// ([`IntoNode`](tutti_graph_node::IntoNode)), or taken earlier with
 /// `PluginClient::controls`. A clone is
 /// another handle on the same cells, never a copy of them, so an install
 /// through any handle is seen by the node the audio thread runs, lock-free
@@ -175,7 +175,7 @@ impl NodeControls {
     }
 
     /// Transport changes inside a chunk that did not fit its inline list
-    /// ([`MAX_TRANSPORT_CHANGES`](tutti_graph::MAX_TRANSPORT_CHANGES), the
+    /// ([`MAX_TRANSPORT_CHANGES`](tutti_graph_node::MAX_TRANSPORT_CHANGES), the
     /// graph's own bound), since the plugin was bound: a map point, a seek, a
     /// loop wrap, a start or a stop past the eighth in one chunk. Each is
     /// counted once; its transport waits for the next chunk's first frame,

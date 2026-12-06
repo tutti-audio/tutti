@@ -2,22 +2,22 @@
 //! executor delivers it once, at offset 0 of the successor's first block,
 //! ahead of every other event there.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade, OutputPort, PortSource,
+    testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use tutti_graph::testing as common;
 
 use common::{WORKERS, bits, prepare};
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::{
-    Buses, Chase, Cx, Editor, Event, EventEdge, EventInputPort, EventKind, EventOutputPort,
-    Executor, Fade, FadeLaw, Io, Node, Prepare, Shape, Status, Unforkable,
+use tutti_graph_node::{
+    Buses, Chase, Cx, Event, EventKind, FadeLaw, Io, Node, NodeKey, Prepare, Shape, Status,
+    Unforkable,
 };
-use tutti_graph::{NodeKey, OutputPort, PortSource};
 use tutti_ump::{CCNumber, MidiChannel, U7, Ump};
 use tutti_units::Samples;
 
@@ -56,7 +56,7 @@ fn data(u: &Ump) -> f32 {
 impl Keeper {
     const BASE: Shape =
         Shape::buses(Buses::NONE, Buses::unassigned(ChannelLayout::MONO)).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Keeper {
@@ -142,7 +142,7 @@ struct Edge0(Ump, Arc<AtomicBool>);
 
 impl Edge0 {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Edge0 {

@@ -11,7 +11,8 @@ use tutti_export::{
     Control, FileTarget, Job, Output, Outputs, RenderError, RenderGraph, Setup, SinkTarget,
     TailPolicy, TargetError, render,
 };
-use tutti_graph::{ForkByClone, GraphBuilder};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Osc;
 use tutti_timeline::FrozenClock;
 use tutti_units::{Amplitude, Hz, SampleRate, Samples};

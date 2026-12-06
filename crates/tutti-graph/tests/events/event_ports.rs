@@ -24,13 +24,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::MaxBlock;
 
-use tutti_graph::NodeSpec;
 use tutti_graph::{
-    Cx, Editor, Event, EventEdge, EventInputPort, EventKind, EventOutputPort, EventSlotCapacity,
-    GraphSpec, Io, Node, Op, Prepare, Shape, Shapes, Status, TransportPosition, Unforkable,
-    ValidGraph, compile,
+    Editor, EventEdge, EventInputPort, EventOutputPort, EventSlotCapacity, GraphSpec, NodeSpec, Op,
+    Shapes, Topology, ValidGraph, compile,
 };
-use tutti_graph::{NodeKey, Topology};
+use tutti_graph_node::{
+    Cx, Event, EventKind, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
+};
 use tutti_ump::Ump;
 use tutti_units::{At, Frame, Latency, SampleRate, Samples};
 
@@ -83,8 +83,8 @@ struct Relay;
 
 impl Relay {
     const SHAPE: Shape = Shape::EMPTY.events(1, 1);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Relay {

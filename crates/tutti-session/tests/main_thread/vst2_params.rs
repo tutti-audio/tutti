@@ -6,7 +6,7 @@
 
 use crate::loading::{OpenPlugin as _, Spec};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_plugin_types::ParamUnit;
 use tutti_plugin_types::PluginRef;
 use tutti_session::{

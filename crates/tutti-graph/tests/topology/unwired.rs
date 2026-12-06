@@ -3,20 +3,20 @@
 //! the wiring to the ports it keeps stays as it was, and the next commit
 //! goes through.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    BusOutputPort, Edge, EdgeFade, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort,
+    Executor, FeedbackFrom, InputPort, NodeBus, OutputPort, PortSource, TapAlign, TapId,
+    TapOptions, TapSpec, Unwired, testing as common, testing::WireDeclared,
+};
 
 use std::collections::BTreeSet;
 use tutti_buffers::InterleavedMut;
 
-use tutti_graph::testing as common;
-
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
-use tutti_graph::{
-    Bus, BusOutputPort, BusRole, Buses, Cx, Edge, EdgeFade, EdgeId, Editor, EventEdge,
-    EventInputPort, EventOutputPort, Executor, FeedbackFrom, InputPort, Io, Node, NodeBus, NodeKey,
-    OutputPort, PortSource, Prepare, Shape, Status, TapAlign, TapId, TapOptions, TapSpec,
-    TransportPosition, Unforkable, Unwired,
+use tutti_graph_node::{
+    Bus, BusRole, Buses, Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
+    Unforkable,
 };
 use tutti_units::{Gain, Samples, UnitAddr, UnitParam};
 

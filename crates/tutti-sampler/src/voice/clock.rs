@@ -31,7 +31,7 @@
 //! # Wrap crossfade
 //!
 //! A wrap is a jump in the playhead and a cut in a voice that plays through
-//! it. So a run that follows a wrap carries a [`Wrap`]: for [`DECLICK`](tutti_graph::DECLICK)
+//! it. So a run that follows a wrap carries a [`Wrap`]: for [`DECLICK`](tutti_graph_node::DECLICK)
 //! after the wrap (at most half a pass of the loop), the voice also sounds
 //! where the playhead would be had it run on past the loop's end, a loop's
 //! length ahead of it, and blends that tail out under the loop's start. The
@@ -65,7 +65,7 @@
 
 use std::ops::Range;
 
-use tutti_graph::{Env, TransportPosition, declick_frames};
+use tutti_graph_node::{Env, TransportPosition, declick_frames};
 use tutti_music::{FrameClock, LoopRange, first_frame_at_or_after};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, BeatDuration, Bpm, FramesPerBeat, SampleRate, Samples, Seconds};
@@ -93,7 +93,7 @@ struct Next {
 pub(crate) struct Wrap {
     /// Frames since the wrap, at the run's first frame.
     pub(crate) ago: usize,
-    /// The crossfade's length in frames: [`DECLICK`](tutti_graph::DECLICK), at most half a pass
+    /// The crossfade's length in frames: [`DECLICK`](tutti_graph_node::DECLICK), at most half a pass
     /// so a short loop still has a pass of its own.
     pub(crate) len: usize,
     /// How far back the playhead jumped: the loop's length.
@@ -589,7 +589,7 @@ impl Iterator for Runs<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::{Offset, TransportChanges};
+    use tutti_graph_node::{Offset, TransportChanges};
     use tutti_units::Frame;
 
     /// 120 BPM at 48 kHz: 24 000 frames a beat.
@@ -608,7 +608,7 @@ mod tests {
             block_len: Samples::new(BLOCK),
             transport,
             changes: c,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 

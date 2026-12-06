@@ -11,15 +11,16 @@
     reason = "a frame index reads several outputs and the signal at that frame"
 )]
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget,
+    GraphSpec, InputPort, ModeError, NodeMode, OutputPort, PassError, PortSource, Topology,
+    testing as common, testing::WireDeclared, testing::wire_like,
+};
 
 use crate::rendezvous::Rendezvous;
 use common::spec_of;
 use tutti_buffers::Float;
 use tutti_fixtures::{Record, Shared};
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
-use tutti_graph::testing::wire_like;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,11 +29,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::{Harness, Kind, RingingNode, SpecBehaviour, TestNode, bits, prepare};
 use tutti_buffers::FoldError;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Speaker};
-use tutti_graph::{
-    Bus, BusRole, Buses, Cx, Edge, Editor, Event, EventEdge, EventInputPort, EventKind,
-    EventOutputPort, Executor, FadeLaw, ForkByClone, ForkTarget, GraphSpec, InputPort, Io,
-    ModeError, Node, NodeKey, NodeMode, Offset, OutputPort, PassError, PortSource, Prepare,
-    RenderMode, Shape, Status, Topology, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Bus, BusRole, Buses, Cx, Event, EventKind, FadeLaw, ForkByClone, Io, Node, NodeKey, Offset,
+    Prepare, RenderMode, Shape, Status, TransportPosition, Unforkable,
 };
 use tutti_ump::Ump;
 use tutti_units::{Latency, Samples, Tail};
@@ -841,8 +840,8 @@ impl Node for Probe {
     fn shape(&self) -> Shape {
         let ch = |n| ChannelLayout::try_from(n).expect("a width");
         let shape = Shape::buses(
-            tutti_graph::Buses::unassigned(ch(self.ins)),
-            tutti_graph::Buses::unassigned(ch(self.outs)),
+            tutti_graph_node::Buses::unassigned(ch(self.ins)),
+            tutti_graph_node::Buses::unassigned(ch(self.outs)),
         )
         .latency(Latency::new(Samples::new(self.latency)))
         .events(self.events_in, 0)
@@ -1110,7 +1109,7 @@ struct Src {
 
 impl Src {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Src {

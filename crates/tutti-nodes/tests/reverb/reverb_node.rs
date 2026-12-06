@@ -12,12 +12,12 @@ use atomic_float::AtomicF64;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_dsp::{FreeverbBank, FreeverbControls};
 use tutti_fixtures::Noise;
-use tutti_graph::contract::{assert_declared_tail, assert_param_fork, drive_input, prepared};
-use tutti_graph::{
-    Env, GraphBuilder, IntoNode, Node, ParamFork, ParamIn, ParamNode, Prepare, Status,
-    TransportChanges, TransportPosition,
+use tutti_graph::{GraphBuilder, ParamIn};
+use tutti_graph_node::{
+    Env, IntoNode, Node, ParamFork, ParamNode, Prepare, Status, TransportChanges, TransportPosition,
 };
 use tutti_modulation::ControlProgramBuilder;
+use tutti_node_contract::{assert_declared_tail, assert_param_fork, drive_input, prepared};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_nodes::{FdnConfig, FdnNode, FreeverbConfig, FreeverbNode};
 use tutti_units::{Frame, Mix, SampleRate, Samples, Tail, UnitAddr, UnitParam};
@@ -59,14 +59,14 @@ impl<N: Node> Rig<N> {
         Self { node, frame: 0 }
     }
 
-    fn block(&mut self, input: &[f32], params: &[Option<&[f32]>]) -> tutti_graph::contract::Driven {
+    fn block(&mut self, input: &[f32], params: &[Option<&[f32]>]) -> tutti_node_contract::Driven {
         let env = Env {
             frame: Frame::new(self.frame),
             sample_rate: SR,
             block_len: Samples::new(input.len()),
             transport: TransportPosition::default(),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         self.frame += input.len() as u64;
         drive_input(
@@ -78,7 +78,7 @@ impl<N: Node> Rig<N> {
         )
     }
 
-    fn silent(&mut self) -> tutti_graph::contract::Driven {
+    fn silent(&mut self) -> tutti_node_contract::Driven {
         self.block(&[0.0; BLOCK], &[])
     }
 }
@@ -91,7 +91,7 @@ fn impulse() -> Vec<f32> {
     tutti_fixtures::signal::impulse(tutti_units::Samples::new(BLOCK))
 }
 
-fn reported(d: &tutti_graph::contract::Driven) -> usize {
+fn reported(d: &tutti_node_contract::Driven) -> usize {
     match d.reported_tail {
         Some(Tail::Finite(n)) => n.get(),
         other => panic!("a finite reported tail, not {other:?}"),
@@ -567,7 +567,7 @@ fn a_lane_driving_the_room_changes_how_long_it_rings() {
             UnitLaneConfig::new(UnitParam::RoomSize, program)
                 .knob(Arc::new(AtomicF64::new(room)).into()),
         );
-        let key = tutti_graph::NodeKey(9_000);
+        let key = tutti_graph_node::NodeKey(9_000);
         let editor = r.editor_mut();
         editor.insert(key, "lane", lane);
         editor
@@ -602,7 +602,9 @@ fn it_is_inserted_with_a_param_set() {
     assert_eq!(set.get(UnitParam::RoomSize), Some(0.7));
     assert_eq!(
         set.set(UnitParam::Wet, 0.25),
-        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Wet.into())),
+        Err(tutti_graph_node::SetError::NoSuchParam(
+            UnitParam::Wet.into()
+        )),
         "no mix port: the graph blends"
     );
 }

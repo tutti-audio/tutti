@@ -46,7 +46,7 @@ use std::time::Duration;
 use tutti_buffers::{ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceId, DeviceSelector, SnapshotSource, TuttiDriver};
 use tutti_engine::{OutputQuantum, OutputSpec, Stopped, StreamDriver, StreamFaults, StreamLatency};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_units::{SampleRate, Samples, Seconds};
 
 use crate::callback_size::{CallbackSize, CallbackSizeRule};

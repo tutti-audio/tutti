@@ -3,8 +3,8 @@
 //! call in this process is bounded by.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::contract::Direct;
-use tutti_graph::{ForkByClone, Node, NodeKey};
+use tutti_graph_node::{ForkByClone, Node, NodeKey};
+use tutti_node_contract::Direct;
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle};
 use tutti_plugin_types::fake::{Call, FakePlugin};

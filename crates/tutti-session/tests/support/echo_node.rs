@@ -4,7 +4,7 @@
 #![allow(dead_code, reason = "each area binary uses the nodes it needs")]
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_units::Hz;
 
 /// A pass-through that adds a unit impulse to its first frame: what a loop

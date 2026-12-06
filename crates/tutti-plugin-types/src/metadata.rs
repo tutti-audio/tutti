@@ -4,7 +4,7 @@
 //! instantiated (its buses, latency, tail, capability flags). It rides the
 //! plugin-load IPC reply, so it is serializable under the `serde` feature.
 
-use tutti_graph::BusRole;
+use tutti_graph_node::BusRole;
 use tutti_units::{SampleRate, Samples};
 
 use crate::Measured;
@@ -214,7 +214,7 @@ impl Layout {
     }
 }
 
-use tutti_graph::MAX_NODE_TAIL;
+use tutti_graph_node::MAX_NODE_TAIL;
 
 /// How long a plugin keeps producing audio after its input goes silent.
 ///
@@ -340,7 +340,7 @@ pub struct PluginWiring {
     /// `kAudioUnitProperty_BypassEffect`, VST2's `effSetBypass` (only where the
     /// plugin accepts it). `None` for a plugin without one, or one that refuses.
     /// A node over it declares
-    /// [`Shape::own_bypass`](tutti_graph::Shape::own_bypass) and the
+    /// [`Shape::own_bypass`](tutti_graph_node::Shape::own_bypass) and the
     /// host writes the plugin's bypass when the node's mode changes
     /// ([`Writes::set_bypassed`](crate::Writes::set_bypassed)).
     #[cfg_attr(feature = "serde", serde(default))]

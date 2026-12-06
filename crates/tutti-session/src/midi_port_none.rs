@@ -2,7 +2,7 @@
 //! `midi-hardware` off): none are ever opened, so each step over them does
 //! nothing. `midi_port` is this module's twin when the layer is built.
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use crate::midi::OutputTiming;
 

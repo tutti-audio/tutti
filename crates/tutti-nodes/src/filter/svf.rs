@@ -12,7 +12,7 @@ use tutti_buffers::{ChannelLayout, ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, Ramp, SimdLanes, SvfBank, SvfCoefficients, SvfControls, SvfModel, SvfType,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, Hz, Q, SampleRate, Tail};
 
 use super::filter_bus;
@@ -33,7 +33,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// # use tutti_buffers::Planes;
 /// use tutti_buffers::{ChannelLayout, MaxBlock};
 /// use tutti_units::{Hz, Q, UnitParam};
-/// use tutti_graph::{Prepare, Renderer};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::Renderer;
 /// use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 /// use tutti_units::{SampleRate, Samples};
 ///
@@ -71,7 +72,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// Cutoff (in [`Hz`]), [`Q`] and the gain (in [`Db`]) are modulatable by the
 /// graph, in that port order. A per-frame value on a param port
-/// ([`Io::param`](tutti_graph::Io::param)) **overrides** the corresponding cell
+/// ([`Io::param`](tutti_graph_node::Io::param)) **overrides** the corresponding cell
 /// (and a control signal on any of the three stops the cells ramping): it is sampled at the
 /// first frame of each 16-frame segment, with the coefficients interpolated over
 /// the segment, instead of a `tan` per sample. Unmodulated, the filter reads its
@@ -79,8 +80,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, its controls are
-/// a [`ParamSet`](tutti_graph::ParamSet) over cutoff, Q and gain by [`UnitParam`](tutti_units::UnitParam),
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, its controls are
+/// a [`ParamSet`](tutti_graph_node::ParamSet) over cutoff, Q and gain by [`UnitParam`](tutti_units::UnitParam),
 /// and a fork of it starts from the values last set through that set. Its tail is
 /// [`Tail::Unknown`]: a resonant filter rings on after
 /// its input stops, for as long as its Q says, so the graph's tail fold must not
@@ -123,7 +124,7 @@ impl SvfFilterConfig {
 
     /// The cutoff, centre or corner, at the start.
     ///
-    /// The coefficients are solved at the rate [`prepare`](tutti_graph::Node::prepare)
+    /// The coefficients are solved at the rate [`prepare`](tutti_graph_node::Node::prepare)
     /// hands the node.
     #[must_use]
     pub fn freq(mut self, frequency: Hz) -> Self {
@@ -267,15 +268,15 @@ mod tests {
     use super::*;
     use crate::filter::test_utils::{generate_sine, rms};
     use crate::test_support::{RATE, drive_block, prepared};
-    use tutti_graph::contract::{assert_param_fork, drive};
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::{assert_param_fork, drive};
     use tutti_units::SampleRate;
     use tutti_units::UnitParam;
 
     /// `node`, prepared at 44.1 kHz, over a mono `input` in one block.
     fn render(node: SvfFilterNode<f32>, input: &[f32]) -> Vec<f32> {
         let rate = SampleRate::SR_44K1;
-        let mut node = tutti_graph::contract::prepared(node, rate, input.len());
+        let mut node = tutti_node_contract::prepared(node, rate, input.len());
         drive(&mut node, rate, Planes::new(&[input]).unwrap(), &[]).remove(0)
     }
 
@@ -283,13 +284,13 @@ mod tests {
     /// in one block.
     fn render_wide(node: SvfFilterNode<f32>, inputs: &[&[f32]]) -> Vec<Vec<f32>> {
         let rate = SampleRate::SR_44K1;
-        let mut node = tutti_graph::contract::prepared(node, rate, inputs[0].len());
+        let mut node = tutti_node_contract::prepared(node, rate, inputs[0].len());
         drive(&mut node, rate, Planes::new(inputs).unwrap(), &[])
     }
 
     /// A fork starts from the values last set through the node's
     /// `ParamSet` and shares no cell with it. See
-    /// `tutti_graph::contract::assert_param_fork` for what it pins.
+    /// `tutti_node_contract::assert_param_fork` for what it pins.
     #[test]
     fn a_fork_starts_from_the_authored_values_and_shares_nothing() {
         let node = SvfFilterNode::<f32>::from(
@@ -322,7 +323,9 @@ mod tests {
         assert_eq!(node.param_base(1), Some(2.5));
         assert_eq!(
             params.set(UnitParam::Wet, 0.5),
-            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Wet.into()))
+            Err(tutti_graph_node::SetError::NoSuchParam(
+                UnitParam::Wet.into()
+            ))
         );
     }
 

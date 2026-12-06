@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tutti_fixtures::midi;
 use tutti_fixtures::midi::device_identity_one_byte_manufacturer as identity;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_midi_device::{
     Capabilities, EndpointId, FunctionBlock, MAX_ATTEMPTS, MidiDeviceId, PortDirection,
     STEP_TIMEOUT, Supports,

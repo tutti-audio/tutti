@@ -36,7 +36,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use tutti_graph::{EventTapReader, NodeConfig, NodeKey};
+use tutti_graph::EventTapReader;
+use tutti_graph_node::{NodeConfig, NodeKey};
 use tutti_midi_ci::{NakStatus, PeData, PeStatus, ProfileState, ReportScope, StatusMessage};
 use tutti_midi_device::{DeviceInfo, Learned, Match, MidiDeviceId, Resolved, SavedDevice};
 use tutti_midi_hardware::{

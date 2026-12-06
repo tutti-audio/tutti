@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use tutti_buffers::Wave;
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::{Prepare, Renderer, TransportPosition};
+use tutti_graph::Renderer;
+use tutti_graph_node::{Prepare, TransportPosition};
 use tutti_sampler::testing::{free_source, voice_node, wait_for_open};
 use tutti_sampler::{
     DiskStreamer, DiskVoice, Manual, MemorySourceConfig, PlayDirection, Playback, SlotId,

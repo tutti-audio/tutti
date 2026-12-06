@@ -6,8 +6,10 @@
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_dsp::{CompressorControls, GateControls, LimiterControls};
-use tutti_graph::contract::{Driven, assert_declared_tail, drive, drive_input, prepared};
-use tutti_graph::{Env, Node, ParamNode, PlayClock, Status, TransportChanges, TransportPosition};
+use tutti_graph_node::{
+    Env, Node, ParamNode, PlayClock, Status, TransportChanges, TransportPosition,
+};
+use tutti_node_contract::{Driven, assert_declared_tail, drive, drive_input, prepared};
 use tutti_nodes::{
     BrickwallLimiterConfig, BrickwallLimiterNode, CompressorConfig, CompressorNode,
     DynamicEqConfig, DynamicEqNode, GateConfig, GateNode, KeySource, LimiterConfig, LimiterNode,
@@ -37,7 +39,7 @@ fn render<N: Node + ParamNode>(
     signals: &[Option<&[f32]>],
     block: usize,
     at: usize,
-    write: impl Fn(&tutti_graph::ParamSet),
+    write: impl Fn(&tutti_graph_node::ParamSet),
 ) -> Vec<Vec<f32>> {
     let set = node.param_set();
     let mut node = prepared(node, SR, 1_024);

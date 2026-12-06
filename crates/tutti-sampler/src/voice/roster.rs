@@ -12,7 +12,7 @@ use std::ops::Range;
 use tutti_buffers::ChannelLayout;
 use tutti_dsp::PhaseVocoder;
 
-use tutti_graph::{ForkCause, RenderMode};
+use tutti_graph_node::{ForkCause, RenderMode};
 use tutti_rt::{AtomicCell, CappedVec, RingWriter};
 use tutti_units::{SampleRate, Tail};
 

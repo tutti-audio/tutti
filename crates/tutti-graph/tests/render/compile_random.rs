@@ -8,10 +8,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
-use tutti_graph::testing as common;
 use tutti_graph::{
-    Edge, EventEdge, EventInputPort, EventOutputPort, InputPort, NodeKey, OutputPort, PortSource,
+    Edge, EventEdge, EventInputPort, EventOutputPort, InputPort, OutputPort, PortSource,
+    testing as common,
 };
+use tutti_graph_node::NodeKey;
 
 use crate::generator::{Desc, MAX_BLOCK, Rng, mutate, random_costs, random_graph, shape};
 
@@ -216,7 +217,7 @@ fn the_generated_plans_have_tasks_fan_in_and_packing() {
     for seed in 0..256u64 {
         let desc = random_graph(seed);
         let valid = desc.spec.validate().expect("valid");
-        let compile = |costs: &BTreeMap<NodeKey, tutti_graph::Cost>| {
+        let compile = |costs: &BTreeMap<NodeKey, tutti_graph_node::Cost>| {
             tutti_graph::compile(
                 &valid,
                 &common::shapes_costed(&desc.kinds, costs),

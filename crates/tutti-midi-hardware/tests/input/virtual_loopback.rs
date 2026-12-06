@@ -9,7 +9,8 @@ use super::listener::{Listener, channel_voice};
 
 use tutti_fixtures::main_thread;
 use tutti_fixtures::midi::{device_identity, note_on};
-use tutti_graph::{EventCapacity, Offset};
+use tutti_graph::EventCapacity;
+use tutti_graph_node::Offset;
 use tutti_midi_device::DeviceInfo;
 use tutti_midi_hardware::{MidiHardwareConfig, MidiSession, VirtualProtocol, VirtualSpec};
 use tutti_midi_runtime::InputInlets;

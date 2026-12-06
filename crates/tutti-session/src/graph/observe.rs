@@ -243,7 +243,7 @@ impl<F: Float> Taps<'_, F> {
     /// `options` carry the ring's capacity, a count of events
     /// ([`EventCapacity`](tutti_graph::EventCapacity), as for `Midi::tap`). A non-note-off is refused once that
     /// many are held, a note-off is kept up to
-    /// [`note_off_room`](tutti_graph::note_off_room) of it, and each refusal is
+    /// [`note_off_room`](tutti_graph_node::note_off_room) of it, and each refusal is
     /// counted ([`EventTapReader::take_lost`]). `options`' alignment is as for a plan tap:
     /// [`TapAlign::ToOutput`] delays the port by the compensation an output of
     /// the same node gets, so the frames line up with the audio the graph

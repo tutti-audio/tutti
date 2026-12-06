@@ -34,19 +34,17 @@
 //! bit, before it is timed: the lanes run each member's own arithmetic in
 //! its own order (no fused multiply-add), so the three render the same.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, testing::WireDeclared,
+};
 
 use std::hint::black_box;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-use tutti_graph::EdgeId;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cost, Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TransportPosition,
+use tutti_graph_node::{
+    Cost, Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{ForkByClone, Unforkable};
 use tutti_nodes::{BusStripConfig, BusStripNode};
 use tutti_units::{Amplitude, SampleRate, Samples};
 use wide::f32x8;

@@ -636,7 +636,7 @@ impl<F: Float> TapReader<F> {
     /// consumer places what it reads on.
     ///
     /// The executor stamps each block it writes with the graph frame it starts
-    /// at ([`Env::frame`](crate::Env)), the reader keeps the count, and a block
+    /// at ([`Env::frame`](tutti_graph_node::Env)), the reader keeps the count, and a block
     /// the rings had no room for (counted by [`take_lost`](Self::take_lost))
     /// advances it too: once a later block has arrived, this is the frame of
     /// *that* block's first frame, so a gap shows as a jump between the frame a

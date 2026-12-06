@@ -14,22 +14,20 @@
 //! behind a block start), at most `JUMPS` are kept, the newest, and a rate
 //! change clears them. The roll is the public `Env::transport_at`'s.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, testing as common,
+    testing::WireDeclared,
+};
 
 use std::collections::VecDeque;
 use tutti_buffers::MaxBlock;
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Env, Executor, Io, Node, Offset, Prepare, Shape, Status, TransportChanges,
-    TransportHistory, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Env, Io, Node, NodeKey, Offset, Prepare, Shape, Status, TransportChanges, TransportHistory,
+    TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_music::LoopRange;
 use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
 
@@ -66,8 +64,8 @@ struct Probe;
 impl Node for Probe {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(ChannelLayout::from_count(3)),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::from_count(3)),
         )
     }
     fn prepare(&mut self, _: &Prepare) {}
@@ -166,7 +164,7 @@ impl Rig {
             block_len: Samples::new(n),
             transport: t,
             changes,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         let mut a: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0; n]);
         {
@@ -190,7 +188,7 @@ impl Rig {
                         block_len: span + Samples::new(1),
                         transport: t,
                         changes: TransportChanges::NONE,
-                        play: tutti_graph::PlayClock::ZERO,
+                        play: tutti_graph_node::PlayClock::ZERO,
                     }
                     .transport_at(Offset::of(span, span + Samples::new(1)));
                     rate != env.sample_rate
@@ -473,7 +471,7 @@ fn the_parallel_render_reads_the_same_history_as_the_one_participant_one() {
                     block_len: Samples::new(n),
                     transport: t,
                     changes: c,
-                    play: tutti_graph::PlayClock::ZERO,
+                    play: tutti_graph_node::PlayClock::ZERO,
                 });
                 exec.process_with_changes(n, &t, &c, &[], &mut refs);
             }

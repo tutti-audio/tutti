@@ -3,22 +3,20 @@
 //! across a block boundary; late is
 //! counted and never dropped; the queue back-pressures instead of growing.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    COMMAND_CAPACITY, EdgeId, Editor, EventInputPort, Executor, OutputPort, PortSource,
+    ScheduleError, Scheduled, testing as common,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use std::sync::Arc;
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    COMMAND_CAPACITY, Cx, Editor, EventInputPort, EventKind, Executor, Io, Node, ParamKind,
-    ParamRamp, ParamSegment, Prepare, ScheduleError, Scheduled, Shape, Status, TransportPosition,
-    Unforkable,
+use tutti_graph_node::{
+    Cx, EventKind, Io, Node, NodeKey, ParamKind, ParamRamp, ParamSegment, Prepare, Shape, Status,
+    TransportPosition, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_music::LoopRange;
 use tutti_ump::Ump;
 use tutti_units::{At, Beat, Bpm, Frame, ParamId, Samples, Tail};
@@ -49,7 +47,7 @@ impl Probe {
         .events(1, 0)
         .param_events()
         .tail(Tail::Unknown);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Probe {
@@ -379,7 +377,7 @@ impl Impulse {
     const SHAPE: Shape = Shape::through_unassigned(ChannelLayout::MONO)
         .events(1, 0)
         .tail(Tail::Unknown);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Impulse {

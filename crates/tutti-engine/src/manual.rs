@@ -35,7 +35,8 @@ use crate::stream::{OpenedOutput, OutputSpec, RunningStream, StreamDriver};
 /// use tutti_engine::{
 ///     AudioCallbackState, Engine, ManualStreamDriver, OutputSpec, OutputStream,
 /// };
-/// use tutti_graph::{Editor, Prepare};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::Editor;
 /// use tutti_timeline::Transport;
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_buffers::{ChannelLayout, MaxBlock};

@@ -33,7 +33,7 @@
 
 use std::num::NonZeroU32;
 use tutti_buffers::Float;
-use tutti_graph::{
+use tutti_graph_node::{
     Cost, Cx, Event, EventKind, ForkCause, ForkSource, Forked, HostValues, InEvents, Initials,
     IntoNode, Io, Node, NodeConfig, NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape,
     Status, UmpAt, note_off_room,
@@ -53,7 +53,8 @@ use crate::schedule::CLIP_EVENT_DENSITY;
 /// ```
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{SampleRate, Samples};
-/// use tutti_graph::{Editor, HostValues, NodeConfig, NodeKey, Prepare};
+/// use tutti_graph_node::{HostValues, NodeConfig, NodeKey, Prepare};
+/// use tutti_graph::Editor;
 /// use tutti_midi_protocol::MpeMode;
 /// use tutti_midi_runtime::MpeTransformConfig;
 /// use tutti_rt::Publisher;

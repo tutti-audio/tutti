@@ -11,14 +11,14 @@ use tutti_units::{SampleRate, Samples, Seconds};
 /// the first FFT partition, so `process` takes the hot path), then 240
 /// blocks under `RtScope`. Its `prepare` (which sizes the fold's
 /// scratch) runs when the rig is built, outside it.
-fn gate<N: tutti_graph::IntoNode>(node: N) {
+fn gate<N: tutti_graph_node::IntoNode>(node: N) {
     gate_at(node, 64);
 }
 
 /// [`gate`] at a host block of `block` frames.
-fn gate_at<N: tutti_graph::IntoNode>(node: N, block: usize) {
+fn gate_at<N: tutti_graph_node::IntoNode>(node: N, block: usize) {
     let (mut rig, _controls) =
-        tutti_graph::contract::BlockRig::new(node, tutti_units::SampleRate::SR_48K, block);
+        tutti_node_contract::BlockRig::new(node, tutti_units::SampleRate::SR_48K, block);
     for _ in 0..16 {
         rig.block();
     }
@@ -211,7 +211,7 @@ fn folded_six_channel_convolver_process_is_allocation_free() {
 /// port, which `BlockRig` cannot.
 #[test]
 fn distortion_process_is_allocation_free_fed_and_unfed() {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
     use tutti_nodes::{DistortionConfig, DistortionNode, OversamplingFactor, ShapeKind, Waveshape};
     use tutti_units::SampleRate;
 
@@ -247,7 +247,7 @@ fn distortion_process_is_allocation_free_fed_and_unfed() {
             };
             let mut node = Direct::new(node, SampleRate::SR_48K, 64);
             assert_eq!(
-                tutti_graph::Node::shape(&*node.node)
+                tutti_graph_node::Node::shape(&*node.node)
                     .latency
                     .samples()
                     .get()
@@ -296,7 +296,7 @@ fn distortion_process_is_allocation_free_fed_and_unfed() {
 /// port fed a per-frame ramp, 256 blocks each.
 #[test]
 fn distortion_antialiasing_is_allocation_free_fed_and_unfed() {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
     use tutti_nodes::{
         DistortionConfig, DistortionNode, OversamplingFactor, SecondOrderShape, ShapeKind,
         Waveshape,

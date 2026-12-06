@@ -7,7 +7,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, Lerp, PlateBank, PlateControls, PlateRamps};
-use tutti_graph::{Bus, BusRole, Buses, Cost, Shape};
+use tutti_graph_node::{Bus, BusRole, Buses, Cost, Shape};
 use tutti_units::{Bipolar, Hz, Mix, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
@@ -216,7 +216,7 @@ impl<F: Float + Lerp> Kernel for PlateKernel<F> {
     }
 
     /// The bank's ceiling, or [`Tail::Unbounded`] when that is past what a graph takes as a
-    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
+    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph_node::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
         self.running
             .as_ref()

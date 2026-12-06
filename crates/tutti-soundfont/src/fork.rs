@@ -25,7 +25,7 @@
 
 use tutti_buffers::Float;
 use tutti_dsp::SimdLanes;
-use tutti_graph::{ForkCause, ForkSource, Forked, RenderMode};
+use tutti_graph_node::{ForkCause, ForkSource, Forked, RenderMode};
 
 use crate::SoundFontUnit;
 
@@ -78,11 +78,11 @@ mod tests {
     use tutti_buffers::MaxBlock;
     use tutti_buffers::Planes;
 
-    use tutti_graph::contract::drive_input;
-    use tutti_graph::{
+    use tutti_graph_node::{
         Env, Event, ForkSource, Node, Offset, Prepare, RenderMode, TransportChanges,
         TransportPosition,
     };
+    use tutti_node_contract::drive_input;
     use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, U7};
     use tutti_units::{SampleRate, Samples};
 
@@ -132,7 +132,7 @@ mod tests {
                 block_len: Samples::new(64),
                 transport: TransportPosition::default(),
                 changes: TransportChanges::NONE,
-                play: tutti_graph::PlayClock::ZERO,
+                play: tutti_graph_node::PlayClock::ZERO,
             };
             let events: &[Event] = if frame == 0 { &first } else { &[] };
             out.extend(
@@ -220,7 +220,7 @@ mod tests {
                 block_len: Samples::new(64),
                 transport: TransportPosition::default(),
                 changes: TransportChanges::NONE,
-                play: tutti_graph::PlayClock::ZERO,
+                play: tutti_graph_node::PlayClock::ZERO,
             };
             out.extend(
                 drive_input(&mut *node, &env, Planes::default(), &[], &[])

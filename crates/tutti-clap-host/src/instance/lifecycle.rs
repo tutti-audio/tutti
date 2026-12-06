@@ -325,7 +325,7 @@ fn input_rooms(table: &RangeTable, max_frames: usize) -> InputRooms {
         .sources(
             table.ranges.len(),
             INPUT_NOTE_EXPRESSIONS,
-            tutti_graph::MAX_TRANSPORT_CHANGES,
+            tutti_graph_node::MAX_TRANSPORT_CHANGES,
         )
 }
 

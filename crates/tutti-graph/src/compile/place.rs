@@ -10,9 +10,8 @@ use crate::compile::program::{BySlot, Program};
 use crate::compile::shapes::Units;
 use crate::compile::timing::Timing;
 use crate::model::spec::ValidGraph;
-use crate::node::shape::Shape;
-use crate::node::{Prepare, Wired};
-use crate::{Edge, InputPort, NodeKey, OutputPort, PortSource};
+use crate::{Edge, InputPort, OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, Shape, Wired};
 
 /// The plan's units with their store indices, and the delta against the
 /// previous plan.

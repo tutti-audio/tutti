@@ -22,7 +22,6 @@ use super::*;
 use crate::testing::{MockTransport, wait_for_open, wait_for_open_threaded};
 use crate::{DiskStreamerConfig, DiskVoice, OpenError};
 use tutti_fixtures::render_blocks;
-use tutti_graph::contract;
 
 /// Seams whose read hook panics where stream 1 reads its file once the returned flag is set.
 fn panicking_seams() -> (Arc<AtomicBool>, Seams) {
@@ -175,7 +174,7 @@ fn a_decode_fault_is_faulted_and_the_voice_reads_silence() {
         StreamPhase::Faulted(StreamFailure::Decode)
     );
 
-    let mut voice = contract::prepared(
+    let mut voice = tutti_node_contract::prepared(
         DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
         SampleRate::of(rate),
         512,

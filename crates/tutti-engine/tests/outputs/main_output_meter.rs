@@ -4,15 +4,16 @@
 //! tests, where the callback fed a stereo-folded meter; the fold tests became
 //! per-channel ones (the meter does not fold).
 
-use tutti_graph::testing::{WireDeclared, declare_outputs, feed_output};
+use tutti_graph::{
+    Editor, MeterId, MeterReader, MeterSpec, OutputPort, PortSource,
+    testing::{WireDeclared, declare_outputs, feed_output},
+};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_engine::Engine;
-use tutti_graph::{Editor, MeterReader, Prepare};
-use tutti_graph::{MeterId, MeterSpec, NodeKey};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
 
@@ -21,18 +22,18 @@ const RATE: f64 = 48_000.0;
 /// A mono source writing a constant.
 struct Dc(f32);
 
-impl tutti_graph::Node for Dc {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Dc {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         io.output(0).fill(self.0);
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -51,7 +52,7 @@ fn engine(
         SampleRate::of(RATE),
         MaxBlock::of(Samples::new(512)),
     ));
-    ed.insert(NodeKey(1), "dc", tutti_graph::Unforkable(Dc(level)));
+    ed.insert(NodeKey(1), "dc", tutti_graph_node::Unforkable(Dc(level)));
     declare_outputs(&mut ed, ChannelLayout::clamped(outputs));
     for c in (0..outputs).filter(|&c| channel.is_none_or(|only| only == c)) {
         feed_output(
@@ -190,7 +191,7 @@ fn the_main_output_reads_before_the_declick() {
         SampleRate::of(RATE),
         MaxBlock::of(Samples::new(512)),
     ));
-    ed.insert(NodeKey(1), "dc", tutti_graph::Unforkable(Dc(0.5)));
+    ed.insert(NodeKey(1), "dc", tutti_graph_node::Unforkable(Dc(0.5)));
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(1), 0))])
         .unwrap();
     let mut meter = ed
@@ -227,21 +228,21 @@ struct Step {
     at: usize,
 }
 
-impl tutti_graph::Node for Step {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Step {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         for (k, s) in io.output(0).iter_mut().enumerate() {
             *s = if self.at + k < self.loud { 1.0 } else { 0.1 };
         }
         self.at += io.output(0).len();
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -262,7 +263,7 @@ fn a_block_longer_than_the_capacity_is_measured_whole() {
     ed.insert(
         NodeKey(1),
         "step",
-        tutti_graph::Unforkable(Step { loud: 100, at: 0 }),
+        tutti_graph_node::Unforkable(Step { loud: 100, at: 0 }),
     );
     declare_outputs(&mut ed, ChannelLayout::clamped(6));
     feed_output(

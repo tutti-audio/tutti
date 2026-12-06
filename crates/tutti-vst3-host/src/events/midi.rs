@@ -1,6 +1,6 @@
 //! A UMP event to VST3 event and back.
 
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_midi_protocol::PitchBendSensitivity;
 use tutti_plugin_types::{
     NoteExpressionType, NoteExpressionValue, WireMidi, expression_of_per_note_controller,

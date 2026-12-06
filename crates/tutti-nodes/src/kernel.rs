@@ -12,7 +12,7 @@ use core::ops::Range;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Float, InputOutput, Mono, Planes, PlanesMut};
 use tutti_dsp::BlockMismatch;
-use tutti_graph::{
+use tutti_graph_node::{
     BusRole, Cx, ErasedSetting, HasParam, HasParams, HasSetting, InBus, IntoNode, Io, MAX_PORTS,
     Node, NodeParts, Offset, OutBus, ParamNode, ParamPorts, ParamSet, Prepare, RtLevel, Shape,
     Status,
@@ -207,7 +207,7 @@ pub trait Kernel: Clone + Send + 'static {
 ///
 /// # In a graph
 ///
-/// Inserted with its [`ParamSet`] as its controls ([`tutti_graph::param_parts`]); a fork
+/// Inserted with its [`ParamSet`] as its controls ([`tutti_graph_node::param_parts`]); a fork
 /// shares nothing and starts silent.
 pub struct KernelNode<K: Kernel> {
     kernel: K,
@@ -262,7 +262,7 @@ impl<K: Kernel> std::fmt::Debug for KernelNode<K> {
 ///
 /// ```
 /// use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
-/// use tutti_graph::{Buses, Shape};
+/// use tutti_graph_node::{Buses, Shape};
 /// use tutti_dsp::BlockMismatch;
 /// use tutti_nodes::{ControlSignals, Kernel, KernelConfig, KernelNode, NoControls};
 /// use tutti_units::{SampleRate, Tail};
@@ -884,12 +884,12 @@ where
 }
 
 /// Inserted with its [`ParamSet`] as its controls and a fork that starts from the values
-/// last set through it ([`tutti_graph::param_parts`]).
+/// last set through it ([`tutti_graph_node::param_parts`]).
 impl<K: Kernel> IntoNode<K::Float> for KernelNode<K> {
     type Controls = ParamSet;
 
     fn into_parts(self) -> NodeParts<ParamSet, K::Float> {
-        tutti_graph::param_parts(self)
+        tutti_graph_node::param_parts(self)
     }
 }
 
@@ -901,8 +901,8 @@ mod tests {
     use super::*;
     use crate::{SvfFilterConfig, SvfFilterNode, SvfType};
     use tutti_buffers::ChannelTopology;
-    use tutti_graph::contract::{drive_input, prepared};
-    use tutti_graph::{Env, PlayClock, Status, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, PlayClock, Status, TransportChanges, TransportPosition};
+    use tutti_node_contract::{drive_input, prepared};
     use tutti_units::{Db, Frame, Hz, Q};
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -990,8 +990,8 @@ mod tests {
     #[test]
     fn a_bus_with_no_channels_renders_silence() {
         use tutti_buffers::ChannelTopology;
-        use tutti_graph::contract::Direct;
-        use tutti_graph::{Bus, BusRole, Buses};
+        use tutti_graph_node::{Bus, BusRole, Buses};
+        use tutti_node_contract::Direct;
 
         /// Never asked to render: the node refuses each block it is declared empty for.
         #[derive(Clone)]
@@ -1054,7 +1054,7 @@ mod tests {
     #[test]
     fn a_refused_block_renders_as_silence() {
         use tutti_buffers::BlockSide;
-        use tutti_graph::contract::Direct;
+        use tutti_node_contract::Direct;
 
         /// Writes the first sample, then refuses the block.
         #[derive(Clone)]
@@ -1064,7 +1064,7 @@ mod tests {
             type Set = GainSet;
             const GRID: usize = 16;
             fn shape(&self) -> Shape {
-                use tutti_graph::Buses;
+                use tutti_graph_node::Buses;
                 Shape::buses(
                     Buses::main(ChannelTopology::MONO),
                     Buses::main(ChannelTopology::MONO),
@@ -1134,7 +1134,7 @@ mod tests {
         type Set = NoControlsSet;
         const GRID: usize = 16;
         fn shape(&self) -> Shape {
-            use tutti_graph::Buses;
+            use tutti_graph_node::Buses;
             Shape::buses(
                 Buses::main(ChannelTopology::MONO),
                 Buses::main(ChannelTopology::MONO),
@@ -1229,7 +1229,7 @@ mod tests {
     fn the_first_design_after_a_prepare_a_reset_or_a_fork_lands_whole() {
         use crate::test_support::{RATE, drive_block, prepared as prepared_node};
         use crate::{StereoWidthConfig, StereoWidthNode};
-        use tutti_graph::{Node, ParamNode, Prepare};
+        use tutti_graph_node::{Node, ParamNode, Prepare};
         use tutti_units::{StereoWidth, UnitParam};
 
         let (l, r) = ([1.0f32; 64], [-1.0f32; 64]);

@@ -28,9 +28,9 @@ use tutti_export::{
 };
 use tutti_fixtures::WavePlanes;
 use tutti_graph::{
-    Cx, Editor, Executor, ForkByClone, GraphBuilder, Io, Node, NodeKey, OutputPort, PortSource,
-    Prepare, Shape, Status, TapId, TapOptions, TapReader,
+    Editor, Executor, GraphBuilder, OutputPort, PortSource, TapId, TapOptions, TapReader,
 };
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_timeline::FrozenClock;
 use tutti_units::{Amplitude, Db, Hz, SampleRate, Samples};

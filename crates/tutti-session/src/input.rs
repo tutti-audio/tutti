@@ -23,7 +23,8 @@ use std::sync::Arc;
 use tutti_buffers::{Float, SampleFormat};
 use tutti_cpal::{AudioHost, DeviceSelector, MONITOR_RING, MicConfig, MicIn};
 use tutti_engine::StreamLatency;
-use tutti_graph::{HostValues, Initials, InletNode, InletRing, NodeKey, Shape};
+use tutti_graph::{InletNode, InletRing};
+use tutti_graph_node::{HostValues, Initials, NodeKey, Shape};
 use tutti_platform::Executor;
 use tutti_rt::Mutex;
 use tutti_units::{SampleRate, Samples, Seconds};
@@ -316,9 +317,9 @@ impl<F: SessionFloat> Inputs<F> {
 
     /// Closes and forgets the input whose inlet node is `node`, if it is one:
     /// its capture stream drops, and no restart reopens it.
-    pub(crate) fn forget(&mut self, node: tutti_graph::NodeKey) {
+    pub(crate) fn forget(&mut self, node: tutti_graph_node::NodeKey) {
         self.held
-            .retain(|h| tutti_graph::NodeKey::from(h.node) != node);
+            .retain(|h| tutti_graph_node::NodeKey::from(h.node) != node);
     }
 
     /// Closes every input: the capture streams drop and no restart reopens

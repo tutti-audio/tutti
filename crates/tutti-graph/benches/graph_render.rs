@@ -25,19 +25,18 @@
 //! cargo bench -p tutti-graph --bench graph_render -- overhead
 //! ```
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, testing::WireDeclared,
+};
 
 use std::hint::black_box;
 use tutti_buffers::MaxBlock;
-use tutti_graph::EdgeId;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_units::{SampleRate, Samples, Tail};
 
 const SR: f64 = 48_000.0;

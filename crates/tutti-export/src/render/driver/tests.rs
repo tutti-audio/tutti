@@ -4,12 +4,11 @@ use crate::{GRAPH_MAX_BLOCK, Setup};
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelSet};
 use tutti_buffers::{Interleaved, InterleavedMut, Planes};
-use tutti_graph::GraphBuilder;
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{GraphBuilder, testing::declare_outputs};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{FrozenClock, OfflineTimeline, OfflineTimelineConfig};
 use tutti_ump::Ump;
-use tutti_units::{Beat, Bpm, SampleRate};
+use tutti_units::{Beat, Bpm, Recoveries, SampleRate};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 
@@ -208,29 +207,29 @@ fn the_clock_advances_exactly_once_per_frame_and_never_ahead() {
     /// Each frame's beat from its block's `Env`, whole beats then the
     /// fraction.
     struct BeatPorts;
-    impl tutti_graph::Node for BeatPorts {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
+    impl tutti_graph_node::Node for BeatPorts {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
                 .tail(tutti_units::Tail::Unbounded)
         }
-        fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+        fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
         fn process(
             &mut self,
-            cx: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            cx: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             cx.env.for_each_beat(|i, beat| {
                 io.output(0)[i] = beat.floor().get() as f32;
                 io.output(1)[i] = beat.fract().get() as f32;
             });
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
         fn reset(&mut self) {}
     }
 
     // A graph that emits the beat as its output.
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::STEREO);
-    let clock = g.add(tutti_graph::Unforkable(BeatPorts));
+    let clock = g.add(tutti_graph_node::Unforkable(BeatPorts));
     g.connect_output(clock, 0, 0).connect_output(clock, 1, 1);
     let (editor, executor) = g.build(RenderGraph::prepare(RATE)).expect("builds");
     let mut graph = RenderGraph::assemble(editor, executor, Setup::new()).expect("built together");
@@ -267,17 +266,29 @@ fn the_clock_advances_exactly_once_per_frame_and_never_ahead() {
 /// old subtraction of `lost_event_count`s read 0.
 #[test]
 fn a_recovery_of_an_older_refusal_does_not_mask_a_new_loss() {
-    assert_eq!(lost_over((1, 0), (2, 1)), 1);
+    assert_eq!(
+        lost_over((1, Recoveries::new(0)), (2, Recoveries::new(1))),
+        1
+    );
     // The new refusal recovered too: nothing lost.
-    assert_eq!(lost_over((1, 0), (2, 2)), 0);
+    assert_eq!(
+        lost_over((1, Recoveries::new(0)), (2, Recoveries::new(2))),
+        0
+    );
     // Nothing owed: a recovery in the span is of a refusal in it.
-    assert_eq!(lost_over((4, 4), (6, 5)), 1);
-    assert_eq!(lost_over((0, 0), (3, 0)), 3);
+    assert_eq!(
+        lost_over((4, Recoveries::new(4)), (6, Recoveries::new(5))),
+        1
+    );
+    assert_eq!(
+        lost_over((0, Recoveries::new(0)), (3, Recoveries::new(0))),
+        3
+    );
 }
 
 mod loss {
     use super::*;
-    use tutti_graph::{Cx, Event, ForkByClone, Io, Node, OutEvents, Prepare, Shape, Status};
+    use tutti_graph_node::{Cx, Event, ForkByClone, Io, Node, OutEvents, Prepare, Shape, Status};
 
     /// Ten note-ons into a port of four, every block: six refused.
     #[derive(Clone)]
@@ -359,7 +370,7 @@ mod loss {
         assert_eq!(lost_in_one_block(&mut graph), 6);
         // As if the 6 were dropped after the graph settled, not in the render
         // that reported them.
-        graph.settle((0, 0));
+        graph.settle((0, Recoveries::ZERO));
         assert_eq!(lost_in_one_block(&mut graph), 12);
         assert_eq!(lost_in_one_block(&mut graph), 6, "settled by the last");
     }

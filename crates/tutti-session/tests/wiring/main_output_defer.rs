@@ -12,7 +12,7 @@ use crate::sources::{Src, fed_session};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::Speaker;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_session::{
     MainOutput, MainOutputReader, Mention, NodeDecl, Session, SessionEvent, WireStart as _, Wires,
 };

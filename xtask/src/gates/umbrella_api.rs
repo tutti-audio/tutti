@@ -165,6 +165,51 @@ const INTERNAL: &[(&str, &str, &str)] = &[
         "Declarations",
         "the compiler's declarations",
     ),
+    (
+        "tutti_graph_node",
+        "LogSlots",
+        "the per-participant trace slots an `Io` is built over; forced by the executor's node_op and the engine's rtlog flush, so only a host builds one",
+    ),
+    (
+        "tutti_graph_node",
+        "LogFilter",
+        "the level gate `LogSlots` drains by; the executor's rtlog gate, tutti-export's graph host and the engine's rt_log test name it",
+    ),
+    (
+        "tutti_graph_node",
+        "MainPorts",
+        "a node's main buses placed in the plan; forced by the compiler's plan, the executor's node_op and the verifier, so only a host builds one",
+    ),
+    (
+        "tutti_graph_node",
+        "PortSpan",
+        "the span `MainPorts` holds; forced by the same host callers",
+    ),
+    (
+        "tutti_graph_node",
+        "PortCount",
+        "the per-port loss count `EventWriter::new` takes; forced by the executor's node_op and the contract rig",
+    ),
+    (
+        "tutti_graph_node",
+        "BeatCrossings",
+        "the beat marks a seek skipped, which `Env::due_at_arrival` takes; forced by the executor's command module and the engine, which each hold one",
+    ),
+    (
+        "tutti_graph_node",
+        "SegmentTiming",
+        "a curve segment's place on itself, which `ParamSegment::timing` returns; forced by the executor's param port",
+    ),
+    (
+        "tutti_rt",
+        "CappedVec",
+        "the per-port buffer `EventWriter::new` and `Chase::new` take; forced by the executor's per-port buffers and the contract rig",
+    ),
+    (
+        "tutti_rt",
+        "RtScopeGuard",
+        "what `Prepare::enter_rt_scope` returns; forced by the executor's render, update and par modules and the contract rig",
+    ),
     ("tutti_alsa_ffi", "*", "not a dependency of the umbrella"),
     ("tutti_measure", "*", "not a dependency of the umbrella"),
 ];

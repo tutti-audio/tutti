@@ -3,17 +3,17 @@
 //! in `f64`; the edge-weight and mix lanes ramp in `f64`. A param event's ramp
 //! or segment is rendered from its `f64` payload.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    EdgeId, Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource, testing as common,
+    testing::WireDeclared,
+};
 
 use tutti_buffers::Float;
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, ForkByClone, Io, Node, NodeKey, OutputPort, ParamEvent,
-    ParamIn, ParamRamp, ParamSegment, PortSource, Prepare, Shape, Status,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, ParamEvent, ParamRamp, ParamSegment, Prepare, Shape, Status,
 };
 use tutti_units::ParamRange;
 use tutti_units::{Azimuth, Hz, ParamKey, Samples, UnitParam};
@@ -31,7 +31,7 @@ struct Lane {
     cells: LaneCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Lane, cells = LaneCells)]
 struct LaneConfig {
     #[param(Cutoff, default = Hz::new(BASE))]
@@ -80,7 +80,7 @@ impl Ramp {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl<F: Float> Node<F> for Ramp {
@@ -375,7 +375,7 @@ impl Segment {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl<F: Float> Node<F> for Segment {
@@ -419,7 +419,7 @@ impl Node<f64> for Bearing {
 
 /// One `f64` block of `lane` with `segment` driving its param `param`.
 fn render_segment(
-    lane: impl tutti_graph::IntoNode<f64>,
+    lane: impl tutti_graph_node::IntoNode<f64>,
     param: UnitParam,
     segment: ParamSegment,
 ) -> Vec<f64> {

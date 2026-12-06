@@ -34,7 +34,7 @@ use tutti_clap_host::{
 // `#[repr(C)]` capture type directly instead of hand-mirroring it — the
 // host dlopens the cdylib, the test reads the capture through this type.
 use tutti_clap_test_plugin::ProcessCapture;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_units::Samples;
 

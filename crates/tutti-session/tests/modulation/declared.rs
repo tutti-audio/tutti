@@ -19,7 +19,7 @@ use crate::offline::offline_48k;
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::{Exponent, Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{

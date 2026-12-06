@@ -2,22 +2,19 @@
 //! moved) recompiles at the next commit, moves the silence skip's park time,
 //! and touches neither the unit nor a running crossfade.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, Fade, InputPort, OutputPort, PortSource, TailError,
+    testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Executor, Fade, Io, MAX_NODE_TAIL, Node, Prepare, Shape, Status, TailError,
-    TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, MAX_NODE_TAIL, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_units::{SampleRate, Samples, Tail};
 
 const NODE: NodeKey = NodeKey(1);

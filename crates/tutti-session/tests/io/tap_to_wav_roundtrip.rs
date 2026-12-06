@@ -28,12 +28,10 @@ use tutti_buffers::FloatWidth;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Sink, Source};
 use tutti_codec::{EncoderOptions, EncoderSink, Format, Pcm, Spec};
-use tutti_graph::{
-    Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TapReader, TransportPosition,
-    Unforkable,
+use tutti_graph::{Editor, Executor, OutputPort, PortSource, TapId, TapOptions, TapReader};
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{NodeKey, TapId, TapOptions};
-use tutti_graph::{OutputPort, PortSource};
 use tutti_session::{PumpLoop, PumpPass};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 

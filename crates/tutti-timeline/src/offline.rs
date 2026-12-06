@@ -122,7 +122,7 @@ pub struct OfflineTimeline {
     /// no `end > start` guard of its own.
     loop_range: Option<LoopRange>,
     /// The meter a render under this timeline lends its nodes
-    /// ([`RenderClock::meter`](super::RenderClock::meter)), or `None` for a
+    /// ([`RenderClock::meter`](tutti_graph_node::RenderClock::meter)), or `None` for a
     /// render with no meter (a node then counts 4/4 bars).
     meter: Option<Arc<MeterMap>>,
 }
@@ -138,7 +138,7 @@ impl OfflineTimeline {
     /// Creates a timeline seated at `config.start_beat`, on `config.tempo_map`.
     ///
     /// A render that must see the map's tempo changes drives it through
-    /// [`render_graph`](super::render_graph), which
+    /// `tutti_graph::render_graph`, which
     /// knows the block it hands the graph. A map of one point is the constant
     /// tempo, bit for bit.
     #[must_use]
@@ -167,7 +167,7 @@ impl OfflineTimeline {
     }
 
     /// This timeline lending `meter` to the graph it renders
-    /// ([`RenderClock::meter`](super::RenderClock::meter)), so a metronome in
+    /// ([`RenderClock::meter`](tutti_graph_node::RenderClock::meter)), so a metronome in
     /// the render counts the project's bars. It keeps the map it is given: a
     /// later edit to the project's meter does not reach it.
     #[must_use]
@@ -265,8 +265,8 @@ impl OfflineTimeline {
 
     /// The transport of `clock`'s frame: rolling, at the tempo and segment the
     /// clock stands on, looping over this timeline's region.
-    fn transport(&self, clock: &FrameClock) -> tutti_graph::TransportPosition {
-        tutti_graph::TransportPosition::counted(
+    fn transport(&self, clock: &FrameClock) -> tutti_graph_node::TransportPosition {
+        tutti_graph_node::TransportPosition::counted(
             true,
             clock.tempo(),
             clock.origin(),
@@ -277,7 +277,7 @@ impl OfflineTimeline {
     /// The next block of at most `frames` frames as the graph takes it: its
     /// transport, the tempo changes inside it, and how many frames it covers.
     /// That is `frames` unless more changes fall inside than a block holds
-    /// ([`MAX_TRANSPORT_CHANGES`](tutti_graph::MAX_TRANSPORT_CHANGES)), when
+    /// ([`MAX_TRANSPORT_CHANGES`](tutti_graph_node::MAX_TRANSPORT_CHANGES)), when
     /// the block ends where the one that does not fit begins and the render
     /// continues from there: the cut is exact because
     /// the walk is a function of the frame, not of where blocks begin.
@@ -285,21 +285,21 @@ impl OfflineTimeline {
         &self,
         frames: usize,
     ) -> (
-        tutti_graph::TransportPosition,
-        tutti_graph::TransportChanges,
+        tutti_graph_node::TransportPosition,
+        tutti_graph_node::TransportChanges,
         usize,
     ) {
         let head = self.lock();
         let first = self.transport(&head.clock);
         if !self.stepped {
-            return (first, tutti_graph::TransportChanges::NONE, frames);
+            return (first, tutti_graph_node::TransportChanges::NONE, frames);
         }
         let ahead = head.walk.ahead(
             &self.tempo_map,
             &head.clock,
             frames,
             self.loop_range,
-            tutti_graph::MAX_TRANSPORT_CHANGES,
+            tutti_graph_node::MAX_TRANSPORT_CHANGES,
             |clock| self.transport(clock),
         );
         (first, ahead.changes, ahead.limit.unwrap_or(frames))
@@ -345,7 +345,7 @@ impl super::Timeline for OfflineTimeline {
 /// ```
 impl super::OfflineClock for OfflineTimeline {}
 
-impl super::RenderClock for OfflineTimeline {
+impl tutti_graph_node::RenderClock for OfflineTimeline {
     fn advance(&self, frames: tutti_units::Samples) {
         OfflineTimeline::advance(self, frames);
     }
@@ -355,33 +355,33 @@ impl super::RenderClock for OfflineTimeline {
     /// segment's origin, so a node walking its `Env` continues this timeline's
     /// arithmetic. There are never changes here. A loop wrap inside the block
     /// is not a change: the graph derives it from the snapshot, as it does
-    /// live, through [`Env::transport_at`](tutti_graph::Env::transport_at) and
-    /// [`Env::for_each_beat`](tutti_graph::Env::for_each_beat). A tempo change
-    /// of the map is cut by [`render_graph`](super::render_graph),
+    /// live, through [`Env::transport_at`](tutti_graph_node::Env::transport_at) and
+    /// [`Env::for_each_beat`](tutti_graph_node::Env::for_each_beat). A tempo change
+    /// of the map is cut by `tutti_graph::render_graph`,
     /// which takes the block's changes from the map.
     fn graph_block(
         &self,
     ) -> (
-        tutti_graph::TransportPosition,
-        tutti_graph::TransportChanges,
+        tutti_graph_node::TransportPosition,
+        tutti_graph_node::TransportChanges,
     ) {
         let head = self.lock();
         (
             self.transport(&head.clock),
-            tutti_graph::TransportChanges::NONE,
+            tutti_graph_node::TransportChanges::NONE,
         )
     }
 
     /// The block's first piece, with its tempo steps in its changes, cut where
     /// more changes fall than a block holds
-    /// ([`render_graph`](super::render_graph) asks again for the
+    /// (`tutti_graph::render_graph` asks again for the
     /// rest). Without a map with steps it is the whole block, as the default.
     fn graph_piece(
         &self,
         frames: usize,
     ) -> (
-        tutti_graph::TransportPosition,
-        tutti_graph::TransportChanges,
+        tutti_graph_node::TransportPosition,
+        tutti_graph_node::TransportChanges,
         usize,
     ) {
         self.block(frames)
@@ -400,8 +400,8 @@ impl super::RenderClock for OfflineTimeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RenderClock;
     use tutti_buffers::Float;
+    use tutti_graph_node::RenderClock;
     use tutti_tempo::Transition;
 
     fn constant(bpm: f64) -> Arc<TempoMap> {
@@ -723,7 +723,8 @@ mod tests {
     fn a_block_rendered_at_f64_keeps_its_figure_and_advances_the_clock_by_its_frames() {
         use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
         use tutti_buffers::{Planes, PlanesMut};
-        use tutti_graph::{Cx, ForkByClone, GraphBuilder, Io, Node, Prepare, Shape, Status};
+        use tutti_graph::GraphBuilder;
+        use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 
         // One part in 2^40 above one: inside `f64`'s significand, past `f32`'s.
         const FINE: f64 = 1.0 + 1.0 / 1_099_511_627_776.0;
@@ -755,7 +756,7 @@ mod tests {
             .expect("builds at f64");
         let timeline = OfflineTimeline::new(&config(0.0));
         let mut out = vec![0.0f64; 100];
-        crate::render_graph(
+        tutti_graph::render_graph(
             &timeline,
             &mut exec,
             Planes::default(),
@@ -772,7 +773,8 @@ mod tests {
     fn a_zero_frame_block_renders_nothing_and_leaves_the_clock() {
         use tutti_buffers::{ChannelLayout, MaxBlock};
         use tutti_buffers::{Planes, PlanesMut};
-        use tutti_graph::{GraphBuilder, Prepare};
+        use tutti_graph::GraphBuilder;
+        use tutti_graph_node::Prepare;
 
         let g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
         let (_editor, mut exec) = g
@@ -783,7 +785,7 @@ mod tests {
             .expect("builds");
         let timeline = OfflineTimeline::new(&config(0.0));
         let mut none: [f32; 0] = [];
-        crate::render_graph(
+        tutti_graph::render_graph(
             &timeline,
             &mut exec,
             Planes::default(),
@@ -848,7 +850,7 @@ mod tests {
         });
         let (first, changes, n) = t.block(512);
         assert_eq!(first.tempo, Bpm::of(120.0));
-        assert_eq!(changes.len(), tutti_graph::MAX_TRANSPORT_CHANGES);
+        assert_eq!(changes.len(), tutti_graph_node::MAX_TRANSPORT_CHANGES);
         let sec: f64 = (0..9).map(|i| 0.001 * 60.0 / (120.0 + f64::from(i))).sum();
         let ninth = tutti_music::first_frame_at_or_after(sec * 48_000.0) as usize;
         assert_eq!(n, ninth);

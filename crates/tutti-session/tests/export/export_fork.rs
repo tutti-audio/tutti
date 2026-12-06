@@ -26,10 +26,9 @@ use std::thread::ThreadId;
 use std::time::Duration;
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::block_on;
-use tutti_graph::NodeKey;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkBuild, ForkByClone, ForkCause, ForkSource, Forked, HostValues, Initials, IntoNode, Io,
-    Node, NodeConfig, NodeParts, Prepare, RenderMode, Shape, Status,
+    Node, NodeConfig, NodeKey, NodeParts, Prepare, RenderMode, Shape, Status,
 };
 use tutti_nodes::testing::{Const, Osc, Sink};
 use tutti_nodes::{SvfFilterConfig, SvfType};

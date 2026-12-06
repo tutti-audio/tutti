@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::{ErasedPublished, ErasedSetting, Initials, NodeKey, SettingCell};
+use tutti_graph_node::{ErasedPublished, ErasedSetting, Initials, NodeKey, SettingCell};
 use tutti_music::MeterMap;
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
 use tutti_rt::{AtomicCell, AtomicWord, Mutex};
@@ -710,7 +710,7 @@ node_slot_target!(
 );
 
 /// Generates a [`Key`](crate::Key)'s method for each setting kind, from the
-/// node's [`HasSetting`](tutti_graph::HasSetting): only a node that has the
+/// node's [`HasSetting`](tutti_graph_node::HasSetting): only a node that has the
 /// setting has the method.
 macro_rules! setting_methods {
     ($($name:ident => $kind:ident, $marker:ident, $doc:literal;)+) => {
@@ -719,9 +719,9 @@ macro_rules! setting_methods {
             #[must_use]
             pub const fn $name(
                 self,
-            ) -> SettingTarget<<N as tutti_graph::HasSetting<tutti_units::$marker>>::Word>
+            ) -> SettingTarget<<N as tutti_graph_node::HasSetting<tutti_units::$marker>>::Word>
             where
-                N: tutti_graph::HasSetting<tutti_units::$marker>,
+                N: tutti_graph_node::HasSetting<tutti_units::$marker>,
             {
                 SettingTarget::new(SlotId::Setting(self.erase(), SettingKind::$kind))
             }
@@ -737,7 +737,7 @@ setting_methods! {
 }
 
 /// Generates a [`Key`](crate::Key)'s method for each published kind, from the
-/// node's [`HasPublished`](tutti_graph::HasPublished): only a node that
+/// node's [`HasPublished`](tutti_graph_node::HasPublished): only a node that
 /// publishes the kind has the method.
 macro_rules! published_methods {
     ($($(#[$cfg:meta])* $name:ident, $target:ident => $kind:ty, $doc:literal;)+) => {
@@ -747,7 +747,7 @@ macro_rules! published_methods {
             #[must_use]
             pub const fn $name(self) -> $target
             where
-                N: tutti_graph::HasPublished<$kind>,
+                N: tutti_graph_node::HasPublished<$kind>,
             {
                 $target::new(self.erase())
             }
@@ -993,9 +993,9 @@ impl<C: Held> Stage for PublishedSlot<C> {
 }
 
 /// A node's published cell as a slot's control side: what the node handed its
-/// [`NodeParts`](tutti_graph::NodeParts) as a [`Published`](tutti_graph::Published).
+/// [`NodeParts`](tutti_graph_node::NodeParts) as a [`Published`](tutti_graph_node::Published).
 #[cfg(any(feature = "midi", feature = "sampler"))]
-pub(crate) struct NodeCell<V>(Arc<dyn tutti_graph::Published<Value = V>>);
+pub(crate) struct NodeCell<V>(Arc<dyn tutti_graph_node::Published<Value = V>>);
 
 #[cfg(any(feature = "midi", feature = "sampler"))]
 impl<V: Clone + PartialEq + Send + Sync + 'static> Held for NodeCell<V> {
@@ -1014,7 +1014,7 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Held for NodeCell<V> {
 /// `cell` as the slot of its value type.
 #[cfg(any(feature = "midi", feature = "sampler"))]
 fn node_cell<V: Clone + PartialEq + Send + Sync + 'static>(
-    cell: Arc<dyn tutti_graph::Published<Value = V>>,
+    cell: Arc<dyn tutti_graph_node::Published<Value = V>>,
 ) -> Erased {
     erase_staged::<V, _>(PublishedSlot::new(NodeCell(cell)))
 }
@@ -1405,7 +1405,7 @@ mod tests {
         slot.publish_pending();
         assert_eq!(cell.seq(), start + 1);
 
-        let controls = tutti_graph::IntoNode::<f32>::into_parts(
+        let controls = tutti_graph_node::IntoNode::<f32>::into_parts(
             tutti_midi_runtime::MidiClipNode::from(tutti_midi_runtime::MidiClipConfig::default()),
         )
         .controls;

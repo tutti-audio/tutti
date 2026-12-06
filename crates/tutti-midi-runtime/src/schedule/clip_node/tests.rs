@@ -251,8 +251,8 @@ fn overlapping_notes_of_one_key_pair_first_on_first_off() {
 /// forgets where playback was, so it reads the next block as a start.
 #[test]
 fn a_reset_then_the_next_start_sends_the_header_once() {
-    use tutti_graph::TransportPosition;
-    use tutti_graph::contract::Direct;
+    use tutti_graph_node::TransportPosition;
+    use tutti_node_contract::Direct;
     use tutti_units::SampleRate;
 
     let hello = midi::program_change(

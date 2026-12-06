@@ -7,8 +7,9 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_graph::{
-    Cx, Fade, ForkByClone, IntoNode, Io, Node, NodeParts, Prepare, Shape, Status, Unforkable,
+use tutti_graph::Fade;
+use tutti_graph_node::{
+    Cx, ForkByClone, IntoNode, Io, Node, NodeParts, Prepare, Shape, Status, Unforkable,
 };
 use tutti_nodes::testing::Osc;
 use tutti_units::{Hz, Latency, SampleRate, Samples};

@@ -10,8 +10,8 @@ use crate::compile::ids::{
 };
 use crate::compile::plan::{AudioDelay, AudioDelayKey, EventDelayKey, Plan, PlanId};
 use crate::compile::program::{BySlot, Program};
-use crate::node::Prepare;
 use crate::{EdgeId, EventInputPort, MainOutputBank, PortSource};
+use tutti_graph_node::Prepare;
 
 /// An old delay or feedback FIFO that has no successor: its queue flushes
 /// into `at`.
@@ -225,8 +225,9 @@ mod tests {
     use crate::testing::{Kind, prepare, shapes_of, spec_of};
     use crate::{
         Edge, EdgeId, EventEdge, EventOutputPort, FeedbackFrom, GraphSpec, InputPort, LaneSources,
-        MeterId, MeterSpec, NodeKey, OutputPort, PortSource, TapId, TapSpec, compile,
+        MeterId, MeterSpec, OutputPort, PortSource, TapId, TapSpec, compile,
     };
+    use tutti_graph_node::NodeKey;
     use tutti_units::Samples;
 
     fn ring(channel: u16, from: PortSource, len: usize) -> AudioDelay {

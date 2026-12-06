@@ -44,7 +44,7 @@ pub enum PassError {
     Fold(FoldError),
 }
 
-use crate::node::shape::Shape;
+use tutti_graph_node::Shape;
 
 /// The dry path of a node: where each input channel goes when the node does
 /// not run (a bypass, the dry side of a mix). The graph builds it from a
@@ -101,7 +101,7 @@ impl<F: Float> Pass<F> {
                 (inputs, outputs) => Err(PassError::Unplaced { inputs, outputs }),
             };
         };
-        let unassigned = |b: &crate::Bus| {
+        let unassigned = |b: &tutti_graph_node::Bus| {
             // An ambisonic bus names no speaker either.
             b.topology
                 .positions()

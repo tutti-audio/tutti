@@ -17,7 +17,7 @@ use tutti_buffers::Interleaved;
 use tutti_buffers::MaxBlock;
 #[cfg(feature = "export")]
 use tutti_fixtures::WavePlanes;
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
@@ -488,16 +488,16 @@ fn a_dropped_reader_leaves_the_plan_at_the_reclaim_phase() {
 #[derive(Clone, PartialEq)]
 struct Gated;
 
-impl tutti_graph::Node for Gated {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Gated {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         for k in cx.env.offsets() {
             io.output(0)[k.index()] = if cx.env.transport_at(k).playing {
                 0.5
@@ -505,7 +505,7 @@ impl tutti_graph::Node for Gated {
                 0.0
             };
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }

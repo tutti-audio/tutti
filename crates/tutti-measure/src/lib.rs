@@ -194,12 +194,13 @@
 //! ```rust
 //! use tutti_buffers::MaxBlock;
 //! use tutti_measure::correlate;
-//! use tutti_graph::{Cx, Editor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable};
+//! use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable};
+//! use tutti_graph::Editor;
 //! use tutti_graph::{OutputPort, PortSource};
 //! use tutti_buffers::ChannelLayout;
 //! use tutti_units::{Beat, Bpm, SampleRate, Samples};
 //! use tutti_buffers::{PlanesMut, StereoPlanes};
-//! use tutti_graph::NodeKey;
+//! use tutti_graph_node::NodeKey;
 //! use tutti_graph::{TapId, TapOptions};
 //!
 //! /// A stereo source: 0.5 on the left, -0.5 on the right.

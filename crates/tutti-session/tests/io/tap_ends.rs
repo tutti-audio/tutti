@@ -3,7 +3,8 @@
 //! refused at the call by name, and nothing is opened.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{ForkByClone, MissingSource, TapAlign, TapOptions};
+use tutti_graph::{MissingSource, TapAlign, TapOptions};
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Const;
 use tutti_session::{KeyError, Mention, NodeDecl, Session, TapEndError};
 use tutti_units::{SampleRate, Samples};

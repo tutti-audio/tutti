@@ -13,8 +13,8 @@
 
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::contract::{drive, prepared};
-use tutti_graph::{Node, ParamNode, ParamSet};
+use tutti_graph_node::{Node, ParamNode, ParamSet};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{
     DelayConfig, DelayControls, DelayLayout, DelayNode, InterpolationMode, LadderFilterConfig,
     LadderFilterNode, LadderType, MaxDelay, ModDelayConfig, ModDelayControls, ModDelayLayout,

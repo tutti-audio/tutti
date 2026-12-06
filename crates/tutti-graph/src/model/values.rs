@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use crate::model::mode::{NodeMix, NodeMode};
 use crate::model::param_cells::ParamIn;
-use crate::node::param::RangeView;
-use crate::{EdgeFade, EdgeGain, EdgeId, NodeKey};
+use crate::{EdgeFade, EdgeGain, EdgeId};
+use tutti_graph_node::{NodeKey, RangeView};
 use tutti_units::{Gain, LineRange, Mix};
 
 /// The table. A value at its default has no entry, so two tables with the same

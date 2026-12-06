@@ -7,9 +7,12 @@ use crate::{ControlSignals, Kernel, KernelNode, NoControls};
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::BlockMismatch;
-use tutti_graph::contract::{Driven, assert_declared_tail, drive_input, prepared};
-use tutti_graph::{Buses, Node, ParamNode, Shape};
-use tutti_graph::{Env, PlayClock, Prepare, Renderer, Status, TransportChanges, TransportPosition};
+use tutti_graph::Renderer;
+use tutti_graph_node::{
+    Buses, Env, Node, ParamNode, PlayClock, Prepare, Shape, Status, TransportChanges,
+    TransportPosition,
+};
+use tutti_node_contract::{Driven, assert_declared_tail, drive_input, prepared};
 use tutti_units::{Frame, Mix, SampleRate, Samples, Tail, UnitParam};
 
 const SR: SampleRate = SampleRate::SR_48K;

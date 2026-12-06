@@ -2,7 +2,7 @@
 //! a phase reads besides the session, and `Session::update` and `run_phase` run them,
 //! reporting what they found as [`SessionEvent`]s.
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_engine::OutputQuantum;

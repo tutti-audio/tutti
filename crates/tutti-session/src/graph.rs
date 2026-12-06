@@ -44,15 +44,11 @@ use tutti_buffers::MaxBlock;
 use tutti_graph::Compensation;
 #[cfg(feature = "device")]
 use tutti_graph::CompileError;
-use tutti_graph::{BusOutputPort, EdgeFade, EdgeGain, FeedbackFrom, NodeBus};
 use tutti_graph::{
-    CommitError, EdgeGainError, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade,
-    IntoNode, MeterReader, Prepare, RenderMode,
+    BusOutputPort, CommitError, Edge as RawEdge, EdgeFade, EdgeGain, EdgeGainError, EdgeId, Editor,
+    EventEdge, EventInputPort, EventOutputPort, Executor, Fade, FeedbackFrom, InputPort as RawIn,
+    MeterReader, NodeBus, OutputPort as RawOut, PortSource,
 };
-use tutti_graph::{
-    Edge as RawEdge, EdgeId, InputPort as RawIn, NodeKey, OutputPort as RawOut, PortSource,
-};
-use tutti_graph::{ErasedPublished, ErasedSetting};
 #[cfg(feature = "midi")]
 use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
 #[cfg(feature = "capture")]
@@ -60,7 +56,8 @@ use tutti_graph::{InletNode, InletRing};
 #[cfg(feature = "plugin")]
 use tutti_graph::{LatencyError, TailError};
 use tutti_graph::{MeterId, MeterSpec, MissingSource, NotEditable, TapId};
-use tutti_graph::{NodeParts, ParamSet};
+use tutti_graph_node::{ErasedPublished, ErasedSetting, IntoNode, NodeKey, Prepare, RenderMode};
+use tutti_graph_node::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 use tutti_rt::{Adopt, Collector, Exclusive};
 #[cfg(feature = "plugin")]
@@ -123,9 +120,9 @@ pub enum ReplaceRefused {
         /// The node.
         node: NodeKey,
         /// The running node's shape.
-        running: Box<tutti_graph::Shape>,
+        running: Box<tutti_graph_node::Shape>,
         /// The incoming node's shape.
-        incoming: Box<tutti_graph::Shape>,
+        incoming: Box<tutti_graph_node::Shape>,
     },
 }
 
@@ -574,7 +571,7 @@ fn clamp_latency(latency: Latency, rate: SampleRate) -> Latency {
     Latency::new(
         latency
             .samples()
-            .min(tutti_graph::MAX_NODE_LATENCY.to_samples_ceil(rate)),
+            .min(tutti_graph_node::MAX_NODE_LATENCY.to_samples_ceil(rate)),
     )
 }
 
@@ -873,8 +870,8 @@ impl<F: Float> Graph<F> {
     /// ([`NodeParts::cells`]), its upkeep runs in that phase ([`NodeParts::reclaimer`]), and
     /// its published values are its slots ([`NodeParts::published`]). Any [`IntoNode`] whose controls are
     /// `Send + 'static` enters: a host's own is wrapped as
-    /// [`ForkByClone`](tutti_graph::ForkByClone) or
-    /// [`Unforkable`](tutti_graph::Unforkable), is a [`Params`](struct@tutti_graph::Params), or
+    /// [`ForkByClone`](tutti_graph_node::ForkByClone) or
+    /// [`Unforkable`](tutti_graph_node::Unforkable), is a [`Params`](struct@tutti_graph_node::Params), or
     /// is its own `IntoNode`, with nothing implemented for the session. Writing the node
     /// is `tutti_graph`'s crate guide ("Writing a node").
     ///
@@ -913,7 +910,7 @@ impl<F: Float> Graph<F> {
         held.settings
             .iter()
             .find(|s| s.kind() == kind)
-            .map(tutti_graph::ErasedSetting::word)
+            .map(tutti_graph_node::ErasedSetting::word)
     }
 
     /// The controls `add` kept for the node at `key`; `None` when
@@ -1015,7 +1012,7 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
         }
     }
 
-    pub(crate) fn shape(&self) -> tutti_graph::Shape {
+    pub(crate) fn shape(&self) -> tutti_graph_node::Shape {
         self.parts.node.shape()
     }
 }
@@ -1338,7 +1335,7 @@ impl Graph {
         if self.editor.is_repreparing() {
             return Ok(false);
         }
-        let stand_in = tutti_graph::ForkByClone(crate::plugin::Lost::of(shape));
+        let stand_in = tutti_graph_node::ForkByClone(crate::plugin::Lost::of(shape));
         match self.swap_unit(node, stand_in, None, OnShape::Cut) {
             Ok(_) => Ok(true),
             Err(SwapRefused::Failed(refused)) => Err(refused),
@@ -1435,8 +1432,8 @@ impl<F: Float> Graph<F> {
     /// `add` puts one in: its params are addressed and its
     /// upkeep kept, its cells adopted, and the outgoing node's go with it.
     ///
-    /// The fade is [`DECLICK`](tutti_graph::DECLICK) along the default
-    /// [`FadeLaw`](tutti_graph::FadeLaw), at the graph's rate. A
+    /// The fade is [`DECLICK`](tutti_graph_node::DECLICK) along the default
+    /// [`FadeLaw`](tutti_graph_node::FadeLaw), at the graph's rate. A
     /// crossfade needs the incoming node to have the running node's shape
     /// (its ports, buses and latency): over another shape the call is refused
     /// with [`ReplaceRefused::ShapeChanged`] and nothing changes. **The
@@ -1628,7 +1625,7 @@ impl<F: Float> Graph<F> {
             return Err(SwapRefused::Busy(incoming));
         }
         let rate = self.editor.prepare().sample_rate();
-        let fade = fade.unwrap_or_else(|| Fade::seconds(tutti_graph::DECLICK, rate));
+        let fade = fade.unwrap_or_else(|| Fade::seconds(tutti_graph_node::DECLICK, rate));
         let before = self.shape(node);
         let (controls, unwired) = match on_shape {
             OnShape::Refuse => {
@@ -1717,7 +1714,7 @@ impl<F: Float> Graph<F> {
     fn note_unwired(
         &mut self,
         node: NodeKey,
-        before: Option<tutti_graph::Shape>,
+        before: Option<tutti_graph_node::Shape>,
         unwired: &tutti_graph::Unwired,
     ) {
         if unwired.is_empty() {
@@ -1800,7 +1797,7 @@ impl<F: Float> Graph<F> {
     fn was_main_pair(
         &self,
         node: NodeKey,
-        before: Option<tutti_graph::Shape>,
+        before: Option<tutti_graph_node::Shape>,
         edge: ChannelEdge,
     ) -> bool {
         let shape = |n: NodeKey| if n == node { before } else { self.shape(n) };
@@ -2627,7 +2624,7 @@ impl<F: Float> Graph<F> {
 
     /// Adds the edge `from -> to`: whether it was new (the graph is marked
     /// edited only then). A new edge **fades in** over
-    /// [`DECLICK`](tutti_graph::DECLICK), and an edge that
+    /// [`DECLICK`](tutti_graph_node::DECLICK), and an edge that
     /// is fading out is brought back (and counts as new).
     ///
     /// A feedback edge (`delay`) is the same edge in every way but its name.
@@ -2827,7 +2824,7 @@ impl<F: Float> Graph<F> {
     /// graph is marked edited when it was connected. For a main bus it takes out the edges
     /// `connect` adds.
     ///
-    /// **The edge fades out** over [`DECLICK`](tutti_graph::DECLICK),
+    /// **The edge fades out** over [`DECLICK`](tutti_graph_node::DECLICK),
     /// from the weight it has, and leaves the graph when the fade
     /// ends (the next [`update`](crate::Session::update) after that drops it
     /// from the spec). It is already not a source of its sink
@@ -3195,12 +3192,12 @@ impl<F: Float> Graph<F> {
         self.editor.spec().topology.outputs.len()
     }
 
-    pub(crate) fn shape(&self, node: NodeKey) -> Option<tutti_graph::Shape> {
+    pub(crate) fn shape(&self, node: NodeKey) -> Option<tutti_graph_node::Shape> {
         self.editor.shapes().get(&node).copied()
     }
 
     /// The shape of `node`, or the refusal for a key no node has.
-    pub(crate) fn shape_of(&self, node: NodeKey) -> Result<tutti_graph::Shape, NoSuchNode> {
+    pub(crate) fn shape_of(&self, node: NodeKey) -> Result<tutti_graph_node::Shape, NoSuchNode> {
         if !self.contains(node) {
             return Err(NoSuchNode::new(node));
         }
@@ -3468,7 +3465,10 @@ impl<F: Float> Graph<F> {
         };
         // Both main outputs render the same nodes, in phase.
         self.editor.set_main_output_fade((!hard).then(|| {
-            tutti_graph::Fade::seconds(tutti_graph::DECLICK, self.editor.prepare().sample_rate())
+            tutti_graph::Fade::seconds(
+                tutti_graph_node::DECLICK,
+                self.editor.prepare().sample_rate(),
+            )
         }));
         let spec = self.editor.spec();
         let before = spec.topology.outputs.len();
@@ -3699,7 +3699,7 @@ impl<F: Float> Graph<F> {
 #[cfg(all(test, feature = "plugin"))]
 mod tail_tests {
     use super::*;
-    use tutti_graph::ForkByClone;
+    use tutti_graph_node::ForkByClone;
     use tutti_nodes::testing::Const;
 
     fn graph() -> Graph {
@@ -3723,7 +3723,7 @@ mod tail_tests {
     /// reported latency at the limit is kept and one past it is clamped to it.
     #[test]
     fn plugin_refreshes_use_the_graphs_rate() {
-        use tutti_graph::{MAX_NODE_LATENCY, MAX_NODE_TAIL};
+        use tutti_graph_node::{MAX_NODE_LATENCY, MAX_NODE_TAIL};
         for rate in [SampleRate::SR_48K, SampleRate::SR_96K] {
             let tail_limit = MAX_NODE_TAIL.to_samples_ceil(rate);
             let latency_limit = MAX_NODE_LATENCY.to_samples_ceil(rate);
@@ -3802,7 +3802,8 @@ mod tail_tests {
         );
         assert!(!g.has_uncommitted_edits());
 
-        let limit = tutti_graph::MAX_NODE_TAIL.to_samples_ceil(g.editor.prepare().sample_rate());
+        let limit =
+            tutti_graph_node::MAX_NODE_TAIL.to_samples_ceil(g.editor.prepare().sample_rate());
         let past = Tail::Finite(limit + Samples::new(1));
         assert!(g.refresh_node_tail(node, past));
         assert_eq!(
@@ -3840,7 +3841,8 @@ fn test_tempo() -> tutti_timeline::TempoReader {
 mod main_output_fade_tests {
     use super::*;
     use tutti_buffers::Bed;
-    use tutti_graph::{FadeLaw, ForkByClone, OutputPort, PortSource};
+    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph_node::{FadeLaw, ForkByClone};
     use tutti_nodes::testing::Const;
 
     fn graph() -> (Graph, NodeKey) {
@@ -3921,7 +3923,7 @@ mod main_output_fade_tests {
 #[cfg(all(test, feature = "midi"))]
 mod feeds_tests {
     use super::*;
-    use tutti_graph::ForkByClone;
+    use tutti_graph_node::ForkByClone;
     use tutti_nodes::testing::Const;
 
     /// **A replace keeps the feeds of the sink it replaces**: the feeds are

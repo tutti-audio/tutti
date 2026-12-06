@@ -8,7 +8,7 @@ use tutti_dsp::{
     BlockMismatch, CrossoverBands, CrossoverBank, CrossoverBlend, CrossoverControls,
     CrossoverError, CrossoverModel, MAX_SPLITS, Ramp, SimdLanes, fit_to_rate,
 };
-use tutti_graph::{Bus, BusRole, Buses, Cost, Shape};
+use tutti_graph_node::{Bus, BusRole, Buses, Cost, Shape};
 use tutti_rt::Param;
 use tutti_units::{Hz, SampleRate, Tail};
 #[cfg(test)]
@@ -89,7 +89,7 @@ impl Splits {
 ///
 /// Crossover `i` (between band `i` and band `i + 1`) is
 /// `UnitAddr::new(UnitParam::Cutoff, i)` in [`Hz`], on the node's
-/// [`ParamSet`](tutti_graph::ParamSet) and a param port the graph can modulate. The
+/// [`ParamSet`](tutti_graph_node::ParamSet) and a param port the graph can modulate. The
 /// crossovers are solved on a 16-frame grid counted from the last reset, at each
 /// segment's first frame, and the sections ramp to that solve over the segment (each
 /// split's integrator gain moves linearly, so every frame is a Butterworth split of some
@@ -140,7 +140,7 @@ impl CrossoverConfig {
             min: 2,
             max: CrossoverModel::MAX_BANDS,
         })?;
-        if channels == 0 || channels * bands.get() > tutti_graph::MAX_PORTS {
+        if channels == 0 || channels * bands.get() > tutti_graph_node::MAX_PORTS {
             return Err(CrossoverError::Channels { channels });
         }
         Ok(Self {
@@ -291,7 +291,7 @@ mod tests {
     use tutti_buffers::ChannelLayout;
     use tutti_buffers::Planes;
     use tutti_fixtures::signal::amplitude_at;
-    use tutti_graph::{Cost, Node, ParamNode};
+    use tutti_graph_node::{Cost, Node, ParamNode};
     use tutti_units::Tail;
 
     // The node under test is `f32` (the session's audio format), so its tolerances are `f32`'s;
@@ -396,7 +396,7 @@ mod tests {
     /// the base.
     #[test]
     fn a_driven_port_moves_its_crossover() {
-        use tutti_graph::contract::drive;
+        use tutti_node_contract::drive;
         let mut node = prepared(CrossoverNode::<f32>::from(
             CrossoverConfig::new(
                 ChannelTopology::MONO,
@@ -482,7 +482,7 @@ mod tests {
         );
         let set = node.param_set();
         let rate = 22_050.0;
-        let mut node = tutti_graph::contract::prepared(node, SampleRate::of(rate), 1024);
+        let mut node = tutti_node_contract::prepared(node, SampleRate::of(rate), 1024);
         assert_eq!(set.set(Splits::addr(0), 300.0), Ok(()));
         // 9 555 frames are 130 whole periods of 300 Hz at 22.05 kHz.
         let len = 9_555 + 12_000;

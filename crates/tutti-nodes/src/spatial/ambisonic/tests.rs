@@ -1,7 +1,7 @@
 use tutti_buffers::Bed;
 use tutti_dsp::Harmonics;
-use tutti_graph::contract::{BlockRig, assert_param_fork};
-use tutti_graph::{IntoNode, Node};
+use tutti_graph_node::{IntoNode, Node};
+use tutti_node_contract::{BlockRig, assert_param_fork};
 use tutti_units::{SampleRate, Tail, UnitParam};
 
 use super::*;
@@ -27,10 +27,10 @@ fn harmonics(order: AmbisonicOrder, n: HarmonicNormalization, d: Direction) -> V
 /// value per channel, held), and `blocks` are rendered; the last block's first frame per
 /// output channel is returned. `set` moves the controls before the second block.
 fn run(
-    node: impl IntoNode<f64, Controls = tutti_graph::ParamSet>,
+    node: impl IntoNode<f64, Controls = tutti_graph_node::ParamSet>,
     inputs: &[f64],
     blocks: usize,
-    set: impl FnOnce(&tutti_graph::ParamSet),
+    set: impl FnOnce(&tutti_graph_node::ParamSet),
 ) -> Vec<f64> {
     let frames = 64;
     let (mut rig, controls) = BlockRig::<f64>::with_format(node, RATE, frames);

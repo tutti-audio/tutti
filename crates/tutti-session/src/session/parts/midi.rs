@@ -10,7 +10,7 @@ use crate::SessionEvent;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::MidiClipNode;
 use tutti_timeline::MotionCommand;
 use tutti_units::{Losses, SampleRate, Samples};

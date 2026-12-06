@@ -5,8 +5,9 @@
 
 use tutti_buffers::{ChannelLayout, Interleaved, Wave};
 use tutti_dsp::{LoopBandwidth, VariableRate, VariableResampler};
-use tutti_graph::contract::{BlockRig, Direct};
-use tutti_graph::{InletRing, IntoNode, Node, TapWriter};
+use tutti_graph::{InletRing, TapWriter};
+use tutti_graph_node::{IntoNode, Node};
+use tutti_node_contract::{BlockRig, Direct};
 use tutti_nodes::{InletFollowConfig, InletFollowControls, InletFollowNode};
 use tutti_units::{Losses, SampleRate, Samples};
 
