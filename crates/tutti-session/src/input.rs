@@ -200,7 +200,7 @@ pub trait InputKind<F: PatchFloat>: std::fmt::Debug + Send + Sync + 'static {
 
     /// The frames a ring of `layout` at `rate` must hold for the node, at a graph
     /// prepared for blocks of `max_block`: none for a node that reads a frame per
-    /// frame. Only this crate calls it: its [`Sealed`] argument cannot be made outside.
+    /// frame. Only this crate calls it: its `Sealed` argument cannot be made outside.
     fn ring_need(
         &self,
         layout: ChannelLayout,
