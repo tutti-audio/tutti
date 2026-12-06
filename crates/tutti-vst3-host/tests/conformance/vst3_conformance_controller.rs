@@ -6,24 +6,11 @@
 #![cfg(feature = "conformance")]
 
 use crate::conformance_support;
-use tutti_buffers::{InputOutput, Planes, PlanesMut};
 
 use tutti_fixtures::main_thread;
-use tutti_graph_node::Offset;
-use tutti_ump::{CCNumber, MidiChannel};
-use tutti_units::Samples;
-use tutti_vst3_host::{InputEvents, PrefetchSupport, TransportInfo};
-
-/// A block longer than any offset these tests place an event at.
-const TEST_BLOCK: usize = 1 << 16;
-
-/// The offset `k` frames into a test block.
-fn at(k: usize) -> Offset {
-    Offset::of(Samples::new(k), Samples::new(TEST_BLOCK))
-}
+use tutti_vst3_host::PrefetchSupport;
 
 use conformance_support::*;
-use tutti_fixtures::midi;
 
 // ── Controller-side surfaces ─────────────────────────────────────────────────
 //
@@ -51,80 +38,6 @@ fn prefetchable_support_is_queryable() {
         None,
         "audio-probe does not implement IPrefetchableSupport"
     );
-}
-
-/// MIDI-learn arming must forward captured CCs to the plugin on the main thread.
-///
-/// `IMidiLearn::onLiveMIDIControllerInput` is main-thread-only, but the CCs it
-/// receives are captured on the audio thread, so the host has to buffer and
-/// forward. The twin aborts a call from any thread but the one it was loaded
-/// on, so a host that forwards straight from `process` kills the test process,
-/// and it moves `aux` to the controller number over 127, so the forward is
-/// observable: it must be the last captured CC (PAN, 10), and nothing moves it
-/// before the poll.
-#[test]
-fn midi_learn_forwards_from_the_main_thread() {
-    let path = tutti_fixtures::vst3_cpp_module();
-    let mut inst = Active::<f32>::load(&path, 48_000.0, 512)
-        .unwrap_or_else(|e| panic!("the twin failed to load: {e:?}"));
-    const AUX: u32 = 1;
-    let before = inst.get_parameter(AUX);
-    assert_eq!(before, 0.25, "aux starts at its default");
-
-    tutti_plugin_types::Control::arm_plugin_midi_learn(inst.loaded_mut(), main_thread(), true)
-        .expect("the twin implements IMidiLearn");
-    assert!(inst.loaded().is_midi_learn_armed());
-
-    // Feed CCs through the *audio* path; the host must capture them there and
-    // forward on the next main-thread poll, not call the plugin inline.
-    // MIDI 2.0 CC values are 32-bit; 0x8000_0000 is mid-scale.
-    let cc = [
-        (
-            at(0),
-            midi::cc(MidiChannel::FIRST, CCNumber::VOLUME, 0x8000_0000),
-        ),
-        (
-            at(64),
-            midi::cc(MidiChannel::FIRST, CCNumber::PAN, 0x4000_0000),
-        ),
-    ];
-    let ins: Vec<Vec<f32>> = (0..2).map(|_| vec![0.0; 512]).collect();
-    let mut outs: Vec<Vec<f32>> = (0..2).map(|_| vec![0.0; 512]).collect();
-    let in_refs: Vec<&[f32]> = ins.iter().map(|v| v.as_slice()).collect();
-    let mut out_refs: Vec<&mut [f32]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
-    let mut buffer = InputOutput::new(
-        tutti_plugin_types::Samples::new(in_refs[0].len()),
-        Planes::new(&in_refs).expect("equal channels"),
-        PlanesMut::new(&mut out_refs).expect("equal channels"),
-    )
-    .expect("equal lengths");
-    inst.process(
-        &mut buffer,
-        &InputEvents {
-            midi: &cc,
-            ..Default::default()
-        },
-        None,
-        &TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K),
-    );
-    assert_eq!(
-        inst.get_parameter(AUX),
-        before,
-        "the plugin was called from the audio path, before any main-thread poll"
-    );
-
-    // The forward happens here, on this (main) thread.
-    let _ = inst
-        .loaded_mut()
-        .poll_plugin_notifications(main_thread(), |_| {});
-    assert_eq!(
-        inst.get_parameter(AUX),
-        f64::from(CCNumber::PAN.get()) / 127.0,
-        "the poll forwards the captured controllers in order, so the last one (PAN) wins"
-    );
-    tutti_plugin_types::Control::arm_plugin_midi_learn(inst.loaded_mut(), main_thread(), false)
-        .expect("the twin implements IMidiLearn");
-    assert!(!inst.loaded().is_midi_learn_armed());
 }
 
 /// Plugin state must survive a `getState` → `setState` → `getState` round trip.

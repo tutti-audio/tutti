@@ -429,7 +429,6 @@ field-leak tutti_vst3_ffi::view::Editor::view
 field-leak tutti_vst3_host::events::output::OutputStream::translator
 field-leak tutti_vst3_host::host::controller::Vst3Controller::loaded
 field-leak tutti_vst3_host::host::loaded::Vst3Loaded::plugin
-field-leak tutti_vst3_host::host::midi_learn::MidiLearnConsumer::armed
 shallow-module tutti_clap_ffi::gui
 shallow-module tutti_clap_ffi::types
 shallow-module tutti_dsp::stft

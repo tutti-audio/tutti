@@ -36,5 +36,7 @@ this extension raises none of its own.
 
 ## Differences from the code today
 
-- The forwarding is gated: the capture is inert until the app calls
-  `Control::arm_plugin_midi_learn`, against `ext-vst3-midi-learn#2`.
+- A controller the effective table maps (a declared `IMidiMapping` row or an app-map row)
+  becomes a parameter change in the plugin node and is not forwarded to `IMidiLearn`, so the plugin
+  cannot rebind a mapped controller and the app's map gates the forwarding, against
+  `ext-vst3-midi-learn#2`.

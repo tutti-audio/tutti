@@ -4,7 +4,7 @@
 //!
 //! No call needs its [`MainThreadMarker`] token to reach the bridge, which
 //! answers from any thread: `presets`, `current_preset`, `editor_key`,
-//! `set_track_info`, `arm_plugin_midi_learn` and the [`Driven`] and [`EditPasses`]
+//! `set_track_info` and the [`Driven`] and [`EditPasses`]
 //! impls ignore it, and the rest pass it on without a hop. A caller with no token uses the bridge directly ([`Ipc::bridge`]).
 
 use dpi::Size;
@@ -14,10 +14,9 @@ use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, ContentScale, Driven, EditOutcome, EditPasses,
     EditorCapabilities, EditorError, EditorOpened, EditorSize, Features, KeyEvent, KeyUse,
     MainThreadMarker, ModeAnswer, ModeTold, ParamAskError, ParamEdit, ParamRole, ParamWriteError,
-    ParameterInfo, PipelineCounts, PluginFailure, PluginLearnError, PluginPreset, PluginTail,
-    PluginWiring, PresetError, PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport,
-    Request, Samples, StateError, StateUse, TerminationReason, Told, TrackInfo, Wakeups,
-    WindowHandle,
+    ParameterInfo, PipelineCounts, PluginFailure, PluginPreset, PluginTail, PluginWiring,
+    PresetError, PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request,
+    Samples, StateError, StateUse, TerminationReason, Told, TrackInfo, Wakeups, WindowHandle,
 };
 use tutti_rt::PushError;
 use tutti_units::Normalized;
@@ -288,7 +287,7 @@ impl IpcController {
 
 /// Each call goes to the bridge, which answers from any thread: a method that
 /// takes a main-thread token takes it as the in-process arm does; `presets`,
-/// `current_preset`, `editor_key`, `set_track_info` and `arm_plugin_midi_learn`
+/// `current_preset`, `editor_key` and `set_track_info`
 /// ignore it and the rest pass it to the bridge, which does not hop.
 impl IpcController {
     /// Delivered to both the audio subprocess and the in-process GUI
@@ -325,19 +324,6 @@ impl IpcController {
         info: &TrackInfo,
     ) -> Result<(), PushError> {
         self.link.bridge.audio().set_track_info(info)
-    }
-
-    /// Arms or disarms the plugin's own MIDI learn.
-    ///
-    /// # Errors
-    ///
-    /// The plugin's refusal, or [`Lost`](PluginLearnError::Lost) when it is gone.
-    pub fn arm_plugin_midi_learn(
-        &self,
-        _main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        self.link.bridge.audio().arm_plugin_midi_learn(armed)
     }
 
     /// Every preset the plugin advertises, in its own order: the list is read once

@@ -1,12 +1,9 @@
 //! The case a changed controller table is told by, and its oracle.
 
-use super::main_thread;
+use super::{activated, main_thread, tick, tick_until};
 use crate::spec::{self, Mode};
-use crate::{BLOCK, Format, RATE, ThroughController, prepare, select_table, set_mode};
-use tutti_buffers::FloatWidth;
-use tutti_plugin_types::{
-    Event, Hand, HostOp, Lifecycle, Loaded, MidiAssignment, Notice, PluginWiring, State,
-};
+use crate::{Format, ThroughController, select_table, set_mode};
+use tutti_plugin_types::{Lifecycle, Loaded, MidiAssignment, PluginWiring};
 
 /// A plugin's changed controller table reaches the app unasked, in-process: see
 /// [`table_changes_reach_the_app`].
@@ -27,14 +24,10 @@ pub fn a_changed_controller_table_reaches_the_app_unasked<F: Format>() {
     });
 }
 
-/// How long a wait for the notice of a changed table is allowed to run: it only
-/// guards a hang.
-const NOTICE_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
-
 /// A changed controller table reaches the app unasked, in either hosting: the
 /// production driver ([`Lifecycle::drive`]) steps the plugin's request and
 /// handles it, and the app then reads the notice it is told
-/// ([`Notice::MidiMapChanged`]) and the wiring. A restore that selects the second
+/// ([`Notice::MidiMapChanged`](tutti_plugin_types::Notice::MidiMapChanged)) and the wiring. A restore that selects the second
 /// table is told and reads the spec's second table; one that keeps the selection
 /// is told nothing; the first table comes back the same way. A format with no
 /// table ([`spec::MidiTables::Undeclared`]) is told nothing and reads none.
@@ -51,35 +44,7 @@ pub fn table_changes_reach_the_app<F: Format, L: Loaded>(
     mut select: impl FnMut(&mut Lifecycle<L>, u32),
 ) {
     let main = main_thread();
-    let mut hand = Hand::local();
-    let mut lifecycle = Lifecycle::new(loaded);
-    let mut state = Lifecycle::<L>::initial_state();
-    // The host's idle pass, as the plugin node's pump runs it: what the plugin
-    // asked for is stepped as a request, then the tick.
-    let tick = |lifecycle: &mut Lifecycle<L>, state: &mut State, hand: &mut Hand<_>| {
-        let mut told = false;
-        let mut asked = Vec::new();
-        lifecycle
-            .driven()
-            .expect("a plugin")
-            .take_requests(main, &mut asked);
-        for event in asked.into_iter().map(Event::Request).chain([Event::Tick]) {
-            let next = std::mem::replace(state, Lifecycle::<L>::initial_state());
-            *state = lifecycle.drive(next, event, hand, main, |notice| {
-                told |= matches!(notice, Notice::MidiMapChanged);
-            });
-        }
-        told
-    };
-    state = lifecycle.drive(
-        state,
-        Event::Op(HostOp::Activate(prepare(RATE, BLOCK, FloatWidth::F32))),
-        &mut hand,
-        main,
-        |_| {},
-    );
-    // What the setup raised is not the witness.
-    tick(&mut lifecycle, &mut state, &mut hand);
+    let (mut lifecycle, mut state, mut hand) = activated(loaded);
     for (table, changed) in [
         (spec::SECOND_TABLE_SELECTED, true),
         (spec::SECOND_TABLE_SELECTED, false),
@@ -87,10 +52,13 @@ pub fn table_changes_reach_the_app<F: Format, L: Loaded>(
     ] {
         select(&mut lifecycle, table);
         let told = if changed && declared_table::<F>(table).is_some() {
-            tutti_fixtures::wait_until("the table's change notice", NOTICE_HANG_GUARD, || {
-                tick(&mut lifecycle, &mut state, &mut hand)
-            });
-            true
+            tick_until(
+                "the table's change notice",
+                &mut lifecycle,
+                &mut state,
+                &mut hand,
+                |_, told| told,
+            )
         } else {
             tick(&mut lifecycle, &mut state, &mut hand)
         };

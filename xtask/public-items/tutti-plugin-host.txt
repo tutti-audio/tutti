@@ -12,7 +12,6 @@ enum loader::LoadClientError
 enum node::rebind::RebindError
 enum node::rebind::Settlement
 fn control_handle::PluginHandle::announce_render_mode
-fn control_handle::PluginHandle::arm_plugin_midi_learn
 fn control_handle::PluginHandle::block_counts
 fn control_handle::PluginHandle::bypassed
 fn control_handle::PluginHandle::close_editor

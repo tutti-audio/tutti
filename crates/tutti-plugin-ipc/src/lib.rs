@@ -95,19 +95,18 @@ pub use offline_wait::OfflineWait;
 pub use process_guard::ProcessGuard;
 pub use protocol::frame::{FrameBuf, read_frame, write_frame};
 pub use protocol::{
-    AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, Answered, ApplyOutcome, ArmPluginMidiLearn,
-    AttachedRequest, AudioReply, AudioRequest, BlockWrites, CONTROL_FRAME_BYTES, CloseEditor,
-    ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened, EditorSized, Framed,
+    AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, Answered, ApplyOutcome, AttachedRequest,
+    AudioReply, AudioRequest, BlockWrites, CONTROL_FRAME_BYTES, CloseEditor, ControlFrame,
+    ControlReply, ControlRequest, CurrentPreset, EditorOpened, EditorSized, Framed,
     GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
     GetParameterText, GetParameterValueFromText, GetPresetList, Handle, HandleAttached, Handling,
     HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, Message, ModeOutcome, News,
     OpenEditor, OpenLane, PROTOCOL_VERSION, ParameterList, ParameterNormalized, ParameterPlain,
-    ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded, PluginMidiLearn,
-    PresetList, PresetLoaded, ProcessAudioData, Reaction, Refusals, RenderModeSet, ReqId, Request,
-    SampleRateSet, SaveState, SavedState, SetAutomationState, SetEditorSize, SetRenderMode,
-    SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown, SlabLayout,
-    StageState, StagedState, StateLoaded, StateReady, StateStaged, Stop, Unanswered, Working,
-    serve,
+    ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded, PresetList, PresetLoaded,
+    ProcessAudioData, Reaction, Refusals, RenderModeSet, ReqId, Request, SampleRateSet, SaveState,
+    SavedState, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate, SetTrackInfo,
+    SetupSharedMemory, SharedMemoryReady, Shutdown, SlabLayout, StageState, StagedState,
+    StateLoaded, StateReady, StateStaged, Stop, Unanswered, Working, serve,
 };
 pub(crate) use protocol::{Alone, ReturnsState};
 pub use server_watch::ServerWatch;

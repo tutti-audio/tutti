@@ -67,7 +67,6 @@ enum editor::EditorUnit
 enum editor::KeyUse
 enum editor::ModifierConvention
 enum error::PluginError
-enum error::PluginLearnError
 enum error::PresetError
 enum error::StateError
 enum failure::PluginFailure

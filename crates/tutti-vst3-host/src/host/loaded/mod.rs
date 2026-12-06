@@ -60,9 +60,9 @@ pub struct Vst3Loaded {
     // own fields.)
     pub(super) plugin: Plugin,
     pub(super) info: PluginInfo,
-    /// IMidiLearn forwarding: armed off the main thread, fed captured CCs from
-    /// the audio thread, drained in [`Self::poll_plugin_notifications`]. Built at load
-    /// and outlives activate/deactivate cycles.
+    /// IMidiLearn forwarding: fed the live controllers the audio thread captured,
+    /// drained in [`Self::poll_plugin_notifications`]. Built at load and
+    /// outlives activate/deactivate cycles.
     pub(super) midi_learn: MidiLearnConsumer,
     /// What `rebuild` and `Reopen` load again.
     pub(super) origin: tutti_plugin_types::PluginRef,

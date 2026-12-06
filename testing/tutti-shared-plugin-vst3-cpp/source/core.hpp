@@ -58,6 +58,8 @@ constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNotices = 3;
 constexpr double kGestureValues[2] = {0.375, 0.625};
 // The controller tables a state selects between (core.rs, "Controller tables"): each the one (controller, parameter) mapped on bus 0, channel 0.
 constexpr uint32_t kMidiTables = 2;
+// The live controller the VST3 controller's IMidiLearn learns on (shell.cpp): it also selects the second table.
+constexpr uint32_t kLearnedController = 21;
 
 inline float tag (uint32_t bus, size_t ch) { return float (bus * 1000 + ch + 1); }
 
