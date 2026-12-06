@@ -9,6 +9,7 @@ mod common;
 
 mod articulation;
 mod bipolar;
+mod block_numbers;
 mod by_value;
 mod channel_state;
 mod constructors;

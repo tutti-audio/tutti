@@ -15,7 +15,7 @@ mod ump_destination;
 mod ump_endpoint;
 mod ump_endpoints;
 
-pub use crate::checks::blocks::{BlockField, BlockRefusal};
+pub use crate::checks::blocks::BlockRefusal;
 pub use crate::checks::find::FindError;
 pub use crate::checks::notification::Notification;
 pub use crate::checks::unique_id::UniqueId;

@@ -58,20 +58,21 @@ fn listed(io: &MidiSession, spec: &VirtualSpec, input: bool) -> DeviceInfo {
     })
 }
 
-/// A note on key `key`: MIDI 1.0 on Windows MIDI Services, MIDI 2.0 elsewhere.
-#[cfg_attr(
-    midi_backend = "midi_services",
-    allow(unused_variables, reason = "MIDI 1.0 velocity does not vary")
-)]
-fn note(key: u8, step: u16) -> Ump {
-    #[cfg(midi_backend = "midi_services")]
-    return tutti_fixtures::midi::m1_note_on(MidiChannel::of(1), key, tutti_ump::U7::of(0x40));
-    #[cfg(not(midi_backend = "midi_services"))]
-    note_on(MidiChannel::of(1), key, 0x8000 + step)
+/// A note on key `key` in the protocol the endpoint reports: MIDI 1.0 where the
+/// platform has no MIDI 2.0 endpoint, MIDI 2.0 elsewhere.
+fn note(protocol: VirtualProtocol, key: u8, step: u16) -> Ump {
+    match protocol {
+        VirtualProtocol::Midi1 => {
+            tutti_fixtures::midi::m1_note_on(MidiChannel::of(1), key, tutti_ump::U7::of(0x40))
+        }
+        VirtualProtocol::Midi2 => note_on(MidiChannel::of(1), key, 0x8000 + step),
+    }
 }
 
-fn notes() -> Vec<Ump> {
-    (0..5).map(|n| note(60 + n, u16::from(n))).collect()
+fn notes(protocol: VirtualProtocol) -> Vec<Ump> {
+    (0..5)
+        .map(|n| note(protocol, 60 + n, u16::from(n)))
+        .collect()
 }
 
 /// What a virtual endpoint is sent arrives at a session input connected to it, in
@@ -93,10 +94,10 @@ fn what_a_virtual_endpoint_sends_reaches_a_session_input_in_order() {
     };
     graph.attach(inlet);
     // A probe on a key no test asserts on, so a late one is never a test note.
-    let probe = note(59, 0);
+    let probe = note(endpoint.protocol(), 59, 0);
     graph.ready(|| endpoint.send(probe).expect("sends"), PATIENCE);
 
-    let sent = notes();
+    let sent = notes(endpoint.protocol());
     for ump in &sent {
         endpoint.send(*ump).expect("sends");
     }
@@ -123,12 +124,12 @@ fn what_a_session_output_sends_reaches_a_virtual_endpoint_in_order() {
         .expect("connects");
     graph.ready(
         || {
-            let _ = out.queue(&[(Offset::ZERO, note(59, 0))]);
+            let _ = out.queue(&[(Offset::ZERO, note(endpoint.protocol(), 59, 0))]);
         },
         PATIENCE,
     );
 
-    let sent = notes();
+    let sent = notes(endpoint.protocol());
     for ump in &sent {
         assert_eq!(out.queue(&[(Offset::ZERO, *ump)]).packets(), 1);
     }

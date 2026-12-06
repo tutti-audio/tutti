@@ -11,7 +11,7 @@ mod session;
 mod virtual_device;
 mod watcher;
 
-pub use crate::checks::declared::{Block, DeclaredField, Refusal};
+pub use crate::checks::declared::{Block, Refusal};
 pub use crate::checks::read::Declared;
 use clock::Clock;
 pub use connection::Connection;

@@ -166,6 +166,7 @@ enum name::NameError
 enum orchestral::MuteError
 enum orchestral::MuteMessage
 enum orchestral::MuteType
+enum os::ReservedBlockField
 enum reserved::Field
 enum sysex8::Sysex8Step
 enum sysex::SysexError
@@ -582,6 +583,7 @@ struct orchestral::MuteAmount
 struct orchestral::MuteState
 struct orchestral::PlayingPosition
 struct orchestral::ReservedMuteType
+struct os::BlockNumbers
 struct os::OsFunctionBlock
 struct reserved::Reserved
 struct reserved::ReservedAccents

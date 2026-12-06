@@ -1,7 +1,7 @@
 use super::*;
 use tutti_ump::{
-    FunctionBlockCount, FunctionBlocks, Message, OsFunctionBlock, Stream, Sysex8StreamCount,
-    UiHint, Ump, UmpVersion, read_function_block,
+    FunctionBlockCount, FunctionBlocks, Message, OsFunctionBlock, ReservedBlockField, Stream,
+    Sysex8StreamCount, UiHint, Ump, UmpVersion, read_function_block,
 };
 
 /// A block as an operating system would hold it; the fields a test varies are overridden.
@@ -121,9 +121,9 @@ fn a_block_with_no_name_or_ci_version_declares_empty_and_zero() {
     assert_eq!((blocks[0].name.as_str(), blocks[0].ci_version), ("", 0));
 }
 
-/// A reserved direction (`0b00`) or MIDI 1.0 status (`0b11`) has no number in the service.
+/// A reserved block field is refused as `Refusal::Reserved` with the field `tutti-ump` names.
 #[test]
-fn a_reserved_direction_or_midi1_status_is_refused() {
+fn a_reserved_block_field_is_refused_by_its_name() {
     let direction = block(
         OsFunctionBlock {
             direction: 0,
@@ -133,60 +133,24 @@ fn a_reserved_direction_or_midi1_status_is_refused() {
     );
     assert_eq!(
         platform(&endpoint_info(1), &[direction]).unwrap_err(),
-        Refusal::Reserved(DeclaredField::Direction)
+        Refusal::Reserved(ReservedBlockField::Direction)
     );
-    let midi1 = block(
+}
+
+/// A MIDI-CI version above `0x1F` is refused.
+#[test]
+fn a_reserved_ci_version_is_refused() {
+    let version = block(
         OsFunctionBlock {
-            midi1: 3,
+            midi_ci_version: 0x40,
             ..os_block(0)
         },
         None,
     );
     assert_eq!(
-        platform(&endpoint_info(1), &[midi1]).unwrap_err(),
-        Refusal::Reserved(DeclaredField::Midi1)
+        platform(&endpoint_info(1), &[version]).unwrap_err(),
+        Refusal::ReservedCiVersion
     );
-}
-
-/// A block number, first Group, group span or MIDI-CI version outside its range is refused
-/// by the field's name.
-#[test]
-fn a_reserved_number_group_span_or_ci_version_is_refused() {
-    for (os, field) in [
-        (
-            OsFunctionBlock {
-                id: 40,
-                ..os_block(0)
-            },
-            DeclaredField::BlockNumber,
-        ),
-        (
-            OsFunctionBlock {
-                first_group: 16,
-                ..os_block(0)
-            },
-            DeclaredField::FirstGroup,
-        ),
-        (
-            OsFunctionBlock {
-                groups_spanned: 0,
-                ..os_block(0)
-            },
-            DeclaredField::GroupSpan,
-        ),
-        (
-            OsFunctionBlock {
-                midi_ci_version: 0x40,
-                ..os_block(0)
-            },
-            DeclaredField::CiVersion,
-        ),
-    ] {
-        assert_eq!(
-            platform(&endpoint_info(1), &[block(os, None)]).unwrap_err(),
-            Refusal::Reserved(field)
-        );
-    }
 }
 
 /// The endpoint's declared count is the number of blocks given, and a reserved count is
@@ -211,7 +175,7 @@ fn the_declared_block_count_is_the_blocks_given() {
     };
     assert_eq!(
         platform(&reserved, &blocks).unwrap_err(),
-        Refusal::Reserved(DeclaredField::BlockCount)
+        Refusal::ReservedBlockCount
     );
 }
 

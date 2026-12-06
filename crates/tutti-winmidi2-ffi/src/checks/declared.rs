@@ -6,7 +6,7 @@
 //! enumerations as M2-104 §7.1.8 does (direction, MIDI 1.0 port, UI hint), so the mapping
 //! is a refusal of the reserved reads and the spec's numbers, and runs on every target.
 
-use tutti_ump::{BlockDirection, EndpointInfoNotification, FunctionBlockInfo, Midi1Port};
+use tutti_ump::{BlockNumbers, EndpointInfoNotification, FunctionBlockInfo, ReservedBlockField};
 
 /// One Function Block an endpoint declares: its fields and its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,45 +17,18 @@ pub struct Block {
     pub name: Option<String>,
 }
 
-/// A field that holds a value the spec reserves, which the service has no number for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DeclaredField {
-    /// The block number.
-    BlockNumber,
-    /// The direction.
-    Direction,
-    /// The MIDI 1.0 port status.
-    Midi1,
-    /// The first Group.
-    FirstGroup,
-    /// The number of Groups spanned.
-    GroupSpan,
-    /// The MIDI-CI message version.
-    CiVersion,
-    /// The number of Function Blocks the endpoint declares.
-    BlockCount,
-}
-
-impl core::fmt::Display for DeclaredField {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            Self::BlockNumber => "block number",
-            Self::Direction => "direction",
-            Self::Midi1 => "MIDI 1.0 port status",
-            Self::FirstGroup => "first Group",
-            Self::GroupSpan => "Groups spanned",
-            Self::CiVersion => "MIDI-CI version",
-            Self::BlockCount => "Function Block count",
-        })
-    }
-}
-
 /// Why the service cannot be given what a virtual device declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
-    /// A field holds a value the spec reserves.
+    /// A field of a block holds a value the spec reserves.
     #[error("a declared {0} is a reserved value")]
-    Reserved(DeclaredField),
+    Reserved(#[from] ReservedBlockField),
+    /// A block's MIDI-CI message version is a reserved value.
+    #[error("a declared MIDI-CI version is a reserved value")]
+    ReservedCiVersion,
+    /// The number of Function Blocks the endpoint declares is a reserved value.
+    #[error("a declared Function Block count is a reserved value")]
+    ReservedBlockCount,
     /// The endpoint declares a count of Function Blocks other than the blocks it is given.
     #[error("the endpoint declares {declared} Function Blocks and is given {given}")]
     BlockCount {
@@ -109,7 +82,7 @@ pub(crate) fn platform(
     let declared = info
         .function_blocks
         .count()
-        .ok_or(Refusal::Reserved(DeclaredField::BlockCount))?
+        .ok_or(Refusal::ReservedBlockCount)?
         .get();
     if usize::from(declared) != blocks.len() {
         return Err(Refusal::BlockCount {
@@ -136,45 +109,20 @@ pub(crate) fn platform(
 
 fn platform_block(block: &Block) -> Result<PlatformBlock, Refusal> {
     let info = &block.info;
-    let reserved = Refusal::Reserved;
-    let number = info
-        .id
-        .value()
-        .ok_or(reserved(DeclaredField::BlockNumber))?
-        .get();
-    if matches!(info.direction, BlockDirection::Reserved(_)) {
-        return Err(reserved(DeclaredField::Direction));
-    }
-    if matches!(info.midi1, Midi1Port::Reserved(_)) {
-        return Err(reserved(DeclaredField::Midi1));
-    }
-    let direction = i32::from(u8::from(info.direction));
-    let midi1 = i32::from(u8::from(info.midi1));
-    let ui_hint = i32::from(u8::from(info.ui_hint));
+    let numbers = BlockNumbers::try_from(info)?;
     let ci_version = match info.midi_ci_version {
         None => 0,
-        Some(version) => version
-            .value()
-            .ok_or(reserved(DeclaredField::CiVersion))?
-            .get(),
+        Some(version) => version.value().ok_or(Refusal::ReservedCiVersion)?.get(),
     };
     Ok(PlatformBlock {
-        number,
+        number: numbers.id,
         name: block.name.clone().unwrap_or_default(),
         active: info.active,
-        direction,
-        ui_hint,
-        midi1,
-        first_group: info
-            .first_group
-            .value()
-            .ok_or(reserved(DeclaredField::FirstGroup))?
-            .get(),
-        groups: info
-            .groups_spanned
-            .value()
-            .ok_or(reserved(DeclaredField::GroupSpan))?
-            .get(),
+        direction: i32::from(numbers.direction),
+        ui_hint: i32::from(u8::from(info.ui_hint)),
+        midi1: i32::from(numbers.midi1),
+        first_group: numbers.first_group,
+        groups: numbers.groups_spanned,
         ci_version,
         max_sysex8_streams: info.max_sysex8_streams.get(),
     })
