@@ -64,9 +64,10 @@ use tutti_units::{
 };
 
 use tutti_midi_protocol::{
-    MtcFullMessage, MtcRate, MtcTimeCode, QuarterFrameCycle, QuarterFramePiece, SmpteTimecode,
-    flex_metronome, flex_time_signature_wire, song_position,
+    MtcFullMessage, MtcRate, MtcTimeCode, QuarterFrameCycle, QuarterFramePiece, flex_metronome,
+    flex_time_signature_wire, song_position,
 };
+use tutti_music::SmpteTimecode;
 
 use super::sync_messages::SyncMessages;
 

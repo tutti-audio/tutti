@@ -3,10 +3,10 @@
 
 use tutti_midi_protocol::{
     Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode,
-    NotSysexDeviceId, QuarterFrame, Recipient, SmpteFrameRate, SmpteTimecode, SysexDeviceId,
-    TimecodeHours, TimecodeMinutes, TimecodeSeconds, Universal, UniversalRead, UniversalReader,
-    read,
+    NotSysexDeviceId, QuarterFrame, Recipient, SysexDeviceId, Universal, UniversalRead,
+    UniversalReader, read,
 };
+use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 use tutti_ump::Voice1;
 use tutti_ump::{
     Address, DeviceIdentity, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber,

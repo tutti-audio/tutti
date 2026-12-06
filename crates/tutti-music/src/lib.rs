@@ -18,6 +18,8 @@
 //! - **The frame clock**: `FrameClock`, the playhead as an integer frame count,
 //!   the `LoopRange` it wraps at, and the `TimelineSegment` that is the one
 //!   conversion between a frame and a beat.
+//! - **Timecode**: `SmpteFrameRate`, every rate VST3 and VST2 name, and the
+//!   `SmpteTimecode` position it counts, drop-frame labels included.
 //!
 //! **The root is the API.** Every name is re-exported there, so
 //! `tutti_music::Note` resolves directly: import from the root, the modules are
@@ -48,8 +50,8 @@
 //! Off by default (`default = []`).
 //!
 //! - `serde`: `Serialize`/`Deserialize` on the document- and wire-carried types:
-//!   `Note` and the meter vocabulary, and `tutti-units`' `serde` with them. Not
-//!   `LoopRange` or `Adsr`.
+//!   `Note`, the meter vocabulary and the timecode types, and `tutti-units`' `serde` with
+//!   them. Not `LoopRange` or `Adsr`.
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), no_std)]
 #![deny(missing_docs)]
@@ -64,11 +66,18 @@ mod duration;
 mod frame_clock;
 mod meter;
 mod note;
+mod smpte;
 mod timeline;
 
 pub use adsr::Adsr;
 pub use duration::{NoteDuration, NoteModifier};
 pub use note::{Note, PitchClass};
+#[cfg(feature = "serde")]
+pub use smpte::InvalidSmpteTimecode;
+pub use smpte::{
+    NotTimecodeHours, NotTimecodeMinutes, NotTimecodeSeconds, SmpteFrameRate, SmpteTimecode,
+    TimecodeHours, TimecodeMinutes, TimecodeSeconds,
+};
 
 // The frame is the source of truth for time: the one frame↔beat conversion,
 // and the one rule for which frame a beat lands on.

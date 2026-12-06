@@ -107,7 +107,7 @@ pub(super) const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "permanent: the persisted shape `TryFrom` reads and checks",
     ),
     (
-        "crates/tutti-midi-protocol/src/smpte.rs",
+        "crates/tutti-music/src/smpte.rs",
         "SmpteTimecodeRaw",
         "permanent: the persisted shape `TryFrom` reads and checks",
     ),

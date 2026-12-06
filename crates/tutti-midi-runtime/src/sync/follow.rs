@@ -120,9 +120,8 @@
 //!   transport has no negative rate, so the follower stops it, unlocks, and takes
 //!   no position until the pieces ascend again, when it locks afresh.
 
-use tutti_midi_protocol::{
-    Addressed, QuarterFramePiece, SmpteFrameRate, SmpteTimecode, Universal, UniversalRead, read,
-};
+use tutti_midi_protocol::{Addressed, QuarterFramePiece, Universal, UniversalRead, read};
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::{Message, SysexAssembler, SysexStep, System, Ump};
 use tutti_units::{Beat, Bpm, Seconds, TimecodeFrames};
 

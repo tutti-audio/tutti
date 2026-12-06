@@ -7,7 +7,7 @@
 //!   whose zero the caller picks; only differences are read) via
 //!   [`MidiClockDecoder::feed`], or call the per-message methods directly.
 //! - [`MtcDecoder`] — **MIDI Time Code** quarter-frames → an assembled
-//!   `tutti_midi_protocol::SmpteTimecode`. Feed each [`Ump`](tutti_ump::Ump) via [`MtcDecoder::feed`].
+//!   `tutti_music::SmpteTimecode`. Feed each [`Ump`](tutti_ump::Ump) via [`MtcDecoder::feed`].
 //! - [`BeatClockFollower`] and [`MtcFollower`] — read one outside clock (Beat Clock or
 //!   MTC) and say what a transport that follows it does: tempo, play, stop, locate, lock.
 //!

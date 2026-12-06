@@ -1,6 +1,6 @@
 # tutti-music
 
-Musical vocabulary for audio code: notes, time signatures and meter maps, loop ranges, and the clock that places beats on frames, so a note, a bar and a frame are each their own type.
+Musical vocabulary for audio code: notes, time signatures and meter maps, loop ranges, the clock that places beats on frames, and SMPTE timecode, so a note, a bar, a frame and a timecode are each their own type.
 
 It builds on `tutti-units` and nothing else in tutti, and it holds no audio: use it on its own, for example in a score editor or a sequencer that never renders. Most other tutti crates are built on it.
 

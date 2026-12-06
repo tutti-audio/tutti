@@ -449,9 +449,11 @@ pub mod types {
     };
     pub use tutti_music::{
         Adsr, BarPosition, BeatsPerBar, ClockPass, ClockPassEnd, FRAME_TOLERANCE, FrameClock,
-        InvalidBeatsPerBar, InvalidNoteValue, LoopRange, LoopRangeError, MeterChange, Note,
-        NoteDuration, NoteModifier, NoteValue, PitchClass, SegmentOrigin, TimelineSegment,
-        beats_per_sample, first_frame_at_or_after, snap_to_whole_frame,
+        InvalidBeatsPerBar, InvalidNoteValue, LoopRange, LoopRangeError, MeterChange,
+        NotTimecodeHours, NotTimecodeMinutes, NotTimecodeSeconds, Note, NoteDuration, NoteModifier,
+        NoteValue, PitchClass, SegmentOrigin, SmpteFrameRate, SmpteTimecode, TimecodeHours,
+        TimecodeMinutes, TimecodeSeconds, TimelineSegment, beats_per_sample,
+        first_frame_at_or_after, snap_to_whole_frame,
     };
     pub use tutti_platform::{
         Asset, FileStamp, Identity, Instant, Open, Panicked, PriorityRequest, ReadSeek, Staged,
@@ -965,10 +967,8 @@ pub mod midi {
     pub use tutti_midi_protocol::{
         ChannelResponse, ControllerSupport, InvalidMpeZones, Mcm, MemberCount, MmcSegmentCount,
         MmcSegmentError, Mpe11Zone, Mpe11Zones, MpeExpression, MpeFeatures, MpeLayout, MpeMode,
-        MpeZone, MtcRate, NotMemberCount, NotMmcSegmentCount, NotSysexDeviceId, NotTimecodeHours,
-        NotTimecodeMinutes, NotTimecodeSeconds, PitchBendSensitivity, PitchBendSupport,
-        ProfileZone, ProfileZones, SmpteFrameRate, SmpteTimecode, SysexDeviceId, TimecodeHours,
-        TimecodeMinutes, TimecodeSeconds,
+        MpeZone, MtcRate, NoMtcRate, NotMemberCount, NotMmcSegmentCount, NotSysexDeviceId,
+        PitchBendSensitivity, PitchBendSupport, ProfileZone, ProfileZones, SysexDeviceId,
     };
     pub use tutti_midi_runtime::{
         ClipEvents, ClipEventsKind, ClipNote, HarmonyChanges, HarmonyChangesError,
