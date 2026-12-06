@@ -166,12 +166,8 @@ fn a_non_finite_gain_write_leaves_the_voice_at_its_gain() {
 /// the fader the user set. And the fork shares nothing: a live move after the
 /// fork does not reach it.
 ///
-/// Ported: this also pinned the fork reading the
-/// "authored" value rather than a modulation driver's composite left in the
-/// live cell. The driver and `ParamSet::authored` are deleted (§10): a lane
-/// sends its composite to the param port and never writes the cell, so the
-/// cell is the gain last set, and that half of the test (a store of 0.9
-/// into the cell standing in for the driver) went with its subject.
+/// A modulation lane sends its composite to the param port and never writes the
+/// cell, so the cell the fork reads is the gain last set.
 #[test]
 fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
     let (s, _, voice) = solo_voice();

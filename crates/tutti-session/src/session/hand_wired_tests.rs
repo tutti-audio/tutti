@@ -43,13 +43,13 @@ fn engine_at(rate: f64) -> (LiveSession, ManualStream, NodeKey, NodeKey) {
         }),
     ));
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
+        .connect(OutputPort::new(osc, 0), InputPort::new(lim, 0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(osc, 0)])
+        .connect(OutputPort::new(osc, 0), MainOutput::channel(0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(1), [OutputPort::new(lim, 0)])
+        .connect(OutputPort::new(lim, 0), MainOutput::channel(1))
         .unwrap();
     let _ = s.update();
     (s, stream, osc.erase(), lim.erase())
@@ -185,10 +185,10 @@ fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
     let (mut s, old, osc, lim) = engine();
     let loop_back = s.graph.add(ForkByClone(Through::mono()));
     s.graph
-        .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
+        .connect(OutputPort::new(lim, 0), InputPort::new(loop_back, 0))
         .unwrap();
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
+        .connect(OutputPort::new(loop_back, 0), InputPort::new(lim, 0))
         .unwrap();
     let (driver, new) = ManualStreamDriver::new();
     s.restart_on(spec_at(NEW), driver, None, None)
@@ -199,7 +199,7 @@ fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
 
     // The declared wiring writes the limiter's input back.
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
+        .connect(OutputPort::new(osc, 0), InputPort::new(lim, 0))
         .unwrap();
     s.remove(loop_back).unwrap();
     let _ = s.update();
@@ -226,10 +226,10 @@ fn a_restart_the_hook_refuses_leaves_the_device_placement_as_it_was() {
     assert_eq!(before.placement, Placement::Default);
     let loop_back = s.graph.add(ForkByClone(Through::mono()));
     s.graph
-        .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
+        .connect(OutputPort::new(lim, 0), InputPort::new(loop_back, 0))
         .unwrap();
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
+        .connect(OutputPort::new(loop_back, 0), InputPort::new(lim, 0))
         .unwrap();
     let (driver, _new) = ManualStreamDriver::new();
     s.restart_on(
@@ -327,20 +327,20 @@ fn a_graph_that_no_longer_compiles_fails_the_switch_and_the_timer_runs_again() {
         .add(ForkByClone(tutti_nodes::testing::Const::mono(0.1)));
     let lim = s.graph.add(ForkByClone(Through::mono()));
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
+        .connect(OutputPort::new(osc, 0), InputPort::new(lim, 0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(lim, 0)])
+        .connect(OutputPort::new(lim, 0), MainOutput::channel(0))
         .unwrap();
     let _ = s.update();
     let before = wait_past(&mut s, 0);
     // An edit not yet committed feeds the node from a node it feeds.
     let loop_back = s.graph.add(ForkByClone(Through::mono()));
     s.graph
-        .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
+        .connect(OutputPort::new(lim, 0), InputPort::new(loop_back, 0))
         .unwrap();
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
+        .connect(OutputPort::new(loop_back, 0), InputPort::new(lim, 0))
         .unwrap();
     let (driver, stream) = ManualStreamDriver::new();
     let err = s

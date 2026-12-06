@@ -17,8 +17,6 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 use tutti_buffers::Float;
-#[cfg(test)]
-use tutti_graph::EdgeId;
 use tutti_graph::{BusOutputPort, EventInputPort, EventOutputPort, NodeBus, NodeKey};
 
 use crate::patch::{ChannelEnds, Owner, WireEnds};
@@ -793,51 +791,6 @@ impl<'g, F: Float> Removal<'g, F> {
     /// a faded removal, until the node has left the render.
     pub fn unfaded(self) -> Self {
         self.graph.cut_removal(self.node);
-        self
-    }
-}
-
-/// What a source-set change did, and the step that makes it land at the
-/// next block boundary instead of fading.
-///
-/// Dropping it keeps the change as the call left it: what was added fading
-/// in, what was taken out fading out.
-#[cfg(test)]
-#[derive(Debug)]
-pub(crate) struct SetSources<'g, F: Float = f32> {
-    graph: &'g mut Graph<F>,
-    to: InputPort,
-    from: Vec<OutputPort>,
-    cut: Vec<EdgeId>,
-}
-
-#[cfg(test)]
-impl<'g, F: Float> SetSources<'g, F> {
-    pub(crate) fn new(
-        graph: &'g mut Graph<F>,
-        to: InputPort,
-        from: Vec<OutputPort>,
-        cut: Vec<EdgeId>,
-    ) -> Self {
-        Self {
-            graph,
-            to,
-            from,
-            cut,
-        }
-    }
-
-    /// Steps the change at the next block boundary: what was added is at
-    /// full weight at once, and what was taken out is cut. The default fades
-    /// both over [`DECLICK`](tutti_graph::DECLICK) (5 ms).
-    pub(crate) fn unfaded(self) -> Self {
-        self.graph.cut_edges(&self.cut);
-        // The call that made this value found the sink and every source:
-        // setting the same sources again cannot refuse.
-        let reset = self
-            .graph
-            .set_channel_sources(self.to, self.from.clone(), true);
-        debug_assert!(reset.is_ok(), "setting the same sources again refused");
         self
     }
 }

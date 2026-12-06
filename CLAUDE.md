@@ -182,8 +182,9 @@ std only. A rule the compiler already enforces is not a gate.
 
 ### The session
 
-- `Graph::add` is the one way a node enters, and keys are typed (`Key<N>`). Wiring is
-  `Graph::connect(from, to)` over ports taken from keys; params are methods of the key.
+- A node enters through a declaration (`Session::patch` over a `NodeDecl` or `PluginDecl`)
+  and keys are typed (`Key<N>`). Wiring is a declared wire over ports taken from keys;
+  params are methods of the key. `Graph::add` and `Graph::connect` are crate-private.
 - **One failure rule:** a call that names a node or port that does not exist fails at the
   call with a named error, never later and never as a default. A port that goes missing
   after a successful call reads silence, except a tap whose every source was removed:
@@ -197,9 +198,9 @@ std only. A rule the compiler already enforces is not a gate.
 - An app writes a value one way: `Session::set` (or `Values::set`) over an assignment built
   from a target, and reads it with `get`; a new `pub fn set_*` on the session is refused
   (`cargo xtask check-values`, whose baseline only shrinks).
-- A node's values are targets on its key: `Graph::add` returns the key alone, and an app
-  never holds a node's cells. The sampler's handles are `Graph::handle` until their
-  commands are targets.
+- A node's values are targets on its key: a declaration yields the key alone, and an app
+  never holds a node's cells. The sampler's handles come from the crate-private
+  `Graph::handle` until their commands are targets.
 - A main-thread method takes `MainThreadMarker`. No public type in `tutti-session` holds one, no `pub fn` is named `*_blocking` and no borrowing `pub fn run` (a work value's `run(self ..)` is the app's call), bar the rows of `xtask/session-api-allow.txt` (`cargo xtask check-session-api`).
 
 ### The audio thread

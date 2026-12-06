@@ -646,8 +646,11 @@ fn a_hosted_plugin_key_wires_like_a_native_key() {
     s.graph
         .connect(key.output(0), crate::MainOutput::channel(0))
         .unwrap();
-    let sources = s.graph.sources(crate::MainOutput::channel(0)).unwrap();
-    assert_eq!(sources, [key.output(0)]);
+    let held = s.graph.held_delay(crate::ChannelEdge::new(
+        key.output(0),
+        crate::MainOutput::channel(0),
+    ));
+    assert_eq!(held, Some(None));
 }
 
 /// **A value write to a lost plugin is counted as a refused write** in the

@@ -206,8 +206,8 @@ impl Drop for TaskGuard {
 pub(crate) struct PluginPart {
     /// How often a healthy plugin's state is captured.
     pub(crate) snapshot_interval: Duration,
-    /// What a hosted plugin's death or hang does; `None`: a loaded plugin's
-    /// node stays silent at its key, a host-inserted plugin's is removed.
+    /// What a hosted plugin's death or hang does; `None`: the
+    /// node stays silent at its key.
     pub(crate) recovery: Option<RecoveryPolicy>,
     /// When a hosted plugin's unanswered blocks are a hang.
     pub(crate) hang: HangPolicy,

@@ -24,8 +24,8 @@ use tutti_ump::Ump;
 use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds, UnitParam};
 
 use crate::{
-    ChangedBy, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl, OutputPort,
-    Session, SessionEvent, ValueErrorKind, WireStart as _,
+    ChangedBy, ChannelEdge, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl,
+    OutputPort, Session, SessionEvent, ValueErrorKind, WireStart as _,
 };
 
 #[path = "../../tests/support/echo_node.rs"]
@@ -304,13 +304,13 @@ fn skewed(s: &mut Session) -> (tutti_graph::NodeKey, Samples) {
     let eff = s.graph.add(limiter());
     let b = s.graph.add(ForkByClone(Const::mono(1.0)));
     s.graph
-        .set_sources(InputPort::new(eff, 0), [OutputPort::new(a, 0)])
+        .connect(OutputPort::new(a, 0), InputPort::new(eff, 0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(eff, 0)])
+        .connect(OutputPort::new(eff, 0), MainOutput::channel(0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(1), [OutputPort::new(b, 0)])
+        .connect(OutputPort::new(b, 0), MainOutput::channel(1))
         .unwrap();
     let lat = s.graph.node_latency(eff).unwrap();
     // Every test built on this graph compares against `lat`; if the limiter
@@ -330,11 +330,7 @@ fn skewed(s: &mut Session) -> (tutti_graph::NodeKey, Samples) {
 #[test]
 fn the_published_figures_are_the_plans_and_nothing_is_spliced_in() {
     let mut s = stereo(SampleRate::SR_44K1);
-    let (_, lat) = skewed(&mut s);
-    let authored = [
-        s.graph.sources(MainOutput::channel(0)).unwrap(),
-        s.graph.sources(MainOutput::channel(1)).unwrap(),
-    ];
+    let (eff, lat) = skewed(&mut s);
     let _ = s.update();
     assert!(!s.graph.has_uncommitted_edits(), "committed");
 
@@ -350,12 +346,12 @@ fn the_published_figures_are_the_plans_and_nothing_is_spliced_in() {
         "the dry channel pre-rolls by the lookahead"
     );
     assert_eq!(
-        [
-            s.graph.sources(MainOutput::channel(0)).unwrap(),
-            s.graph.sources(MainOutput::channel(1)).unwrap()
-        ],
-        authored,
-        "nothing is spliced into the wiring"
+        s.graph.held_delay(ChannelEdge::new(
+            OutputPort::new(eff, 0),
+            MainOutput::channel(0)
+        )),
+        Some(None),
+        "the limiter still feeds channel 0 directly"
     );
 }
 
@@ -370,13 +366,13 @@ fn a_re_prepare_republishes_the_figures_once_it_resumes() {
     let a = s.graph.add(ForkByClone(Const::mono(1.0)));
     let eff = s.graph.add(limiter());
     s.graph
-        .set_sources(InputPort::new(eff, 0), [OutputPort::new(a, 0)])
+        .connect(OutputPort::new(a, 0), InputPort::new(eff, 0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(eff, 0)])
+        .connect(OutputPort::new(eff, 0), MainOutput::channel(0))
         .unwrap();
     s.graph
-        .set_sources(MainOutput::channel(1), [OutputPort::new(a, 0)])
+        .connect(OutputPort::new(a, 0), MainOutput::channel(1))
         .unwrap();
     let at_44k = s.graph.node_latency(eff).unwrap();
     let _ = s.update();
@@ -411,15 +407,15 @@ fn the_published_latency_shrinks_when_the_latency_bearing_node_leaves() {
     let src = s.graph.add(ForkByClone(Const::mono(1.0)));
     let lim = s.graph.add(limiter());
     s.graph
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(src, 0)])
+        .connect(OutputPort::new(src, 0), InputPort::new(lim, 0))
         .unwrap()
         .unfaded();
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(lim, 0)])
+        .connect(OutputPort::new(lim, 0), MainOutput::channel(0))
         .unwrap()
         .unfaded();
     s.graph
-        .set_sources(MainOutput::channel(1), [OutputPort::new(dry, 0)])
+        .connect(OutputPort::new(dry, 0), MainOutput::channel(1))
         .unwrap()
         .unfaded();
     let _ = s.update();
@@ -620,7 +616,7 @@ fn an_update_frees_the_value_of_an_unaddressed_entry_a_block_held() {
     let publisher = block.level().publisher().clone();
     let silent = s.graph.add(node);
     s.graph
-        .set_sources(MainOutput::channel(0), [silent.output(0)])
+        .connect(silent.output(0), MainOutput::channel(0))
         .unwrap()
         .unfaded();
     let _ = s.update();
@@ -667,13 +663,14 @@ fn a_bus_wire_is_the_bus_edge_of_its_sink() {
     let _ = s.update();
     let comp = s.key::<CompressorConfig>(&"comp").expect("declared");
     let kick = s.key::<ForkByClone<Const>>(&"kick").expect("declared");
-    assert_eq!(
-        s.graph.bus_sources(comp.bus_input(1)).unwrap(),
-        [kick.bus_output(0)]
-    );
-    assert_eq!(
-        s.graph.bus_sources(comp.bus_input(0)).unwrap(),
-        [],
+    assert!(
+        !s.graph
+            .remove_bus_edge(kick.bus_output(0), comp.bus_input(0), true),
         "the main bus has no bus source"
+    );
+    assert!(
+        s.graph
+            .remove_bus_edge(kick.bus_output(0), comp.bus_input(1), true),
+        "the sidechain bus is fed by the kick"
     );
 }

@@ -145,7 +145,7 @@ fn the_update_frees_what_each_nodes_adopted_cells_retired() {
     let (published, first) = Published::new();
     let node = s.graph.add(published);
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
+        .connect(OutputPort::new(node, 0), MainOutput::channel(0))
         .unwrap()
         .unfaded();
     let _ = s.update();
@@ -232,7 +232,7 @@ fn a_removed_nodes_controls_live_until_its_fade_out_ends() {
     let (published, controls) = Published::new();
     let node = s.graph.add(published);
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
+        .connect(OutputPort::new(node, 0), MainOutput::channel(0))
         .unwrap()
         .unfaded();
     let _ = s.update();
@@ -314,15 +314,15 @@ fn a_latent_branch_is_compensated_on_the_other_to_the_sample() {
     let osc = s.graph.add(ForkByClone(Osc::sine(Hz::new(440.0))));
     let late = s.graph.add(ForkByClone(Late::<N>::new()));
     s.graph
-        .set_sources(InputPort::new(late, 0), [OutputPort::new(osc, 0)])
+        .connect(OutputPort::new(osc, 0), InputPort::new(late, 0))
         .unwrap()
         .unfaded();
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(osc, 0)])
+        .connect(OutputPort::new(osc, 0), MainOutput::channel(0))
         .unwrap()
         .unfaded();
     s.graph
-        .set_sources(MainOutput::channel(1), [OutputPort::new(late, 0)])
+        .connect(OutputPort::new(late, 0), MainOutput::channel(1))
         .unwrap()
         .unfaded();
     let _ = s.update();
@@ -414,7 +414,7 @@ fn a_cell_outlives_the_unit_that_reads_it_and_the_collector_frees_it() {
     let key = s.graph.add(node);
     s.graph.adopt(&cell);
     s.graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
+        .connect(OutputPort::new(key, 0), MainOutput::channel(0))
         .unwrap()
         .unfaded();
     let _ = s.update();

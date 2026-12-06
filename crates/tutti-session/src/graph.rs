@@ -7,7 +7,7 @@
 //! | `Graph` | the editor |
 //! |---|---|
 //! | `add` | `Editor::insert` of the node's own [`IntoNode`] at a [`NodeKey`] minted by `NodeKey::fresh`, its controls, params and upkeep kept, its cells adopted |
-//! | `set_sources` | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
+//! | `connect`, `disconnect` | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
 //! | `replace` | `Editor::replace` with the declick [`Fade`]: a plain swap when there is nothing to fade from or the fade is zero, a refusal for a fade over another shape; parked while the graph re-prepares |
 //! | `node_latency`, `node_tail`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
 //! | `set_feed` (`midi`) | the union of every feeder's sources, written as a sink's event edges beside the host's own |
@@ -80,8 +80,6 @@ pub(crate) use wiring::Pending;
 
 #[cfg(feature = "capture")]
 use crate::InletError;
-#[cfg(test)]
-use crate::key::SetSources;
 use crate::key::{
     BusEnd, BusInputPort, Connection, Disconnection, InEnd, Inlet, MainSink, Outlet, Removal, Wire,
 };
@@ -2627,19 +2625,6 @@ impl<F: Float> Graph<F> {
         )
     }
 
-    /// The source a raw [`PortSource`] names, `None` for a node the session did
-    /// not insert (a lane) or a main input.
-    #[cfg(test)]
-    fn lift(&self, source: PortSource) -> Option<OutputPort> {
-        match source {
-            PortSource::Node(p) => self
-                .nodes
-                .contains_key(&p.node())
-                .then(|| OutputPort::new(p.node(), usize::from(p.port()))),
-            PortSource::MainInput(_) => None,
-        }
-    }
-
     /// Adds the edge `from -> to`: whether it was new (the graph is marked
     /// edited only then). A new edge **fades in** over
     /// [`DECLICK`](tutti_graph::DECLICK), and an edge that
@@ -2749,125 +2734,8 @@ impl<F: Float> Graph<F> {
         self.editor.disconnect_edge(id)
     }
 
-    /// Every edge of `to`'s sink the session holds and is not fading out.
-    #[cfg(test)]
-    fn live_edges(&self, to: InputPort) -> Vec<EdgeId> {
-        let spec = self.editor.spec();
-        let all: Vec<EdgeId> = match to.end() {
-            InEnd::Node(..) => {
-                let Some(at) = Self::raw_in(to) else {
-                    return Vec::new();
-                };
-                spec.topology
-                    .edges
-                    .get(&at)
-                    .into_iter()
-                    .flatten()
-                    .map(|&from| EdgeId::into_port(at, from))
-                    .collect()
-            }
-            InEnd::Output(channel) => spec
-                .topology
-                .outputs
-                .get(channel)
-                .into_iter()
-                .flatten()
-                .map(|&s| EdgeId::into_output(channel as u16, s))
-                .collect(),
-        };
-        all.into_iter().filter(|id| !self.fading_out(*id)).collect()
-    }
-
-    /// What feeds `to`: every source of its set, in the order the graph sums
-    /// them (the compiler's: by node, then port, then a main input). Empty
-    /// for a port nothing feeds, which reads silence.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectError`] for a node or port that does not exist.
-    #[cfg(test)]
-    pub(crate) fn sources(&self, to: InputPort) -> Result<Vec<OutputPort>, ConnectError> {
-        self.check_in(None, to)?;
-        // An edge fading out is no longer a source: it is only the tail of
-        // the old wiring, until its fade ends.
-        Ok(self
-            .live_edges(to)
-            .into_iter()
-            .filter_map(|id| match Self::raw_edge(id) {
-                RawEdge::Direct(source) => self.lift(source),
-                RawEdge::Feedback(f) => self.lift(PortSource::Node(f.from)),
-            })
-            .collect())
-    }
-
-    /// Feeds `to` from exactly `from`, which the graph sums. A source listed
-    /// twice is one source, and the order does not matter (the graph orders
-    /// them). Touches nothing, and marks nothing edited, when that is what
-    /// the sink already holds. An empty set clears the sink: silence is the empty set.
-    /// What is added fades in and what is taken out fades out;
-    /// [`SetSources::unfaded`] steps the change at the next block boundary.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectError`], with nothing changed: a node or port that does not
-    /// exist, or a node among its own sources.
-    #[cfg(test)]
-    pub(crate) fn set_sources(
-        &mut self,
-        to: InputPort,
-        from: impl IntoIterator<Item = OutputPort>,
-    ) -> Result<SetSources<'_, F>, ConnectError> {
-        let from: Vec<OutputPort> = from.into_iter().collect();
-        let cut = self.set_channel_sources(to, from.clone(), false)?;
-        Ok(SetSources::new(self, to, from, cut))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_channel_sources(
-        &mut self,
-        to: InputPort,
-        from: Vec<OutputPort>,
-        hard: bool,
-    ) -> Result<Vec<EdgeId>, ConnectError> {
-        let mut want: Vec<(PortSource, OutputPort)> = Vec::new();
-        for port in from {
-            self.check_wire(None, port, to)?;
-            let source = Self::raw_source(port).ok_or(ConnectError::NoSuchOutPort(port))?;
-            want.push((source, port));
-        }
-        self.check_in(None, to)?;
-        if matches!(to.end(), InEnd::Node(..)) && Self::raw_in(to).is_none() {
-            return Err(ConnectError::NoSuchInPort(to));
-        }
-        want.sort_by_key(|(source, _)| *source);
-        want.dedup_by_key(|(source, _)| *source);
-        // What the sink holds and is not asked for goes (fading out, if it
-        // has been heard); what it is asked for and lacks comes (fading in).
-        // What it already holds is left alone, so a set of what is there
-        // touches nothing.
-        let mut cut = Vec::new();
-        for id in self.live_edges(to) {
-            // A feedback edge is a patch's: a set of sources leaves it.
-            let RawEdge::Direct(held) = Self::raw_edge(id) else {
-                continue;
-            };
-            let keep = want.iter().any(|(w, _)| *w == held);
-            if !keep {
-                self.drop_edge(id, hard);
-                cut.push(id);
-            }
-        }
-        for (_, port) in want {
-            self.add_edge(port, to, None)?;
-            if hard {
-                self.harden_edge(ChannelEdge::new(port, to));
-            }
-        }
-        Ok(cut)
-    }
-
     /// Takes the edges `ids` out at the next block boundary, ones already
-    /// fading out included: the step `SetSources::unfaded` takes.
+    /// fading out included.
     pub(crate) fn cut_edges(&mut self, ids: &[EdgeId]) {
         for &id in ids {
             self.drop_edge(id, true);
@@ -2906,7 +2774,7 @@ impl<F: Float> Graph<F> {
     ///
     /// It **adds**: what already feeds the sink stays (the graph sums them),
     /// and an edge already connected is kept once. To replace what feeds a
-    /// sink, `set_sources`.
+    /// sink, `disconnect` what feeds it first.
     ///
     /// # Errors
     ///
@@ -3037,37 +2905,6 @@ impl<F: Float> Graph<F> {
     pub(crate) fn harden_bus_edge(&mut self, from: BusOutputPort, to: BusInputPort) {
         self.editor
             .set_bus_fade(from, Self::bus_sink(to), EdgeFade::None);
-    }
-
-    /// What feeds a bus edge's sink (an input bus of a node, or the main output), in
-    /// source order. An edge fading out is no longer a source.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectError::NoSuchNode`] when the bus's node is not in the graph.
-    #[cfg(test)]
-    pub(crate) fn bus_sources(
-        &self,
-        to: impl Inlet<crate::BusWire>,
-    ) -> Result<Vec<BusOutputPort>, ConnectError> {
-        let to = to.sink();
-        if let BusEnd::Node(bus) = to.0
-            && !self.contains(bus.node())
-        {
-            return Err(ConnectError::NoSuchNode(bus.node()));
-        }
-        let spec = self.editor.spec();
-        let feeds = match to.0 {
-            BusEnd::Node(bus) => spec.bus_edges.get(&bus),
-            BusEnd::MainOutput => Some(&spec.main_output_sources),
-        };
-        Ok(feeds.map_or_else(Vec::new, |feeds| {
-            feeds
-                .iter()
-                .filter(|f| f.fade != EdgeFade::Out)
-                .map(|f| f.source)
-                .collect()
-        }))
     }
 
     /// Gives `edge` a gain lane at `gain`: the declaration of a weighted

@@ -176,8 +176,7 @@ impl<F: Float> Taps<'_, F> {
     /// sources feed is heard whole, each source delayed to the output time and
     /// added ([`TapSpec::Outputs`](tutti_graph::TapSpec::Outputs)). It follows
     /// the outputs when they are re-wired
-    /// (`set_sources`,
-    /// `connect`); its width is the
+    /// (`connect`); its width is the
     /// output count when it was opened.
     ///
     /// **A declared main output reopens the tap when the widths differ.** A declaration
