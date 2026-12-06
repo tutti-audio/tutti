@@ -53,9 +53,8 @@ fn stretch(c: &mut Criterion) {
             transport.seek(Beat::new(0.0));
         }
         blocks += 1;
-        let env = transport.env(BLOCK, RATE);
+        let env = transport.next_block(BLOCK, RATE);
         direct.block_in(&env);
-        transport.advance(BLOCK as i64, RATE);
     };
 
     let mut group = c.benchmark_group("stretch");
@@ -107,9 +106,8 @@ fn reseat_case(c: &mut Criterion, name: &str, voices: u128, block: usize) {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let seeker = Arc::clone(&transport);
     let mut run = move || {
-        let env = transport.env(block, RATE);
+        let env = transport.next_block(block, RATE);
         direct.block_in(&env);
-        transport.advance(block as i64, RATE);
     };
     let mut group = c.benchmark_group("stretch");
     group.bench_function(name, |b| {

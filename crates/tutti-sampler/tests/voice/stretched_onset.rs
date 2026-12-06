@@ -80,9 +80,9 @@ fn render(pool: &mut impl tutti_graph_node::Node, mut between: impl FnMut()) -> 
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     while out.len() < FRAMES {
-        let block = tutti_fixtures::render_block(pool, &transport.env(BLOCK, SampleRate::of(SR)));
+        let block =
+            tutti_fixtures::render_block(pool, &transport.next_block(BLOCK, SampleRate::of(SR)));
         out.extend_from_slice(&block[0]);
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
         between();
     }
     out
@@ -199,10 +199,11 @@ fn a_voice_that_leaves_its_window_and_re_enters_sounds_from_the_re_entry_frame()
             let moved = unity(voice.clone().window(VoiceWindow::from(Beat::new(1.0))));
             controls.replace(table(moved).table());
         }
-        let block =
-            tutti_fixtures::render_block(&mut pool, &transport.env(BLOCK, SampleRate::of(SR)));
+        let block = tutti_fixtures::render_block(
+            &mut pool,
+            &transport.next_block(BLOCK, SampleRate::of(SR)),
+        );
         out.extend_from_slice(&block[0]);
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
     }
     assert!(
         out[6_000..DUE].iter().all(|&x| x == 0.0),
@@ -265,10 +266,11 @@ fn a_disk_voice_whose_ring_has_not_caught_up_plays_on_time_and_counts_an_underru
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     while out.len() < DUE + 12_000 {
-        let block =
-            tutti_fixtures::render_block(&mut node, &transport.env(BLOCK, SampleRate::of(SR)));
+        let block = tutti_fixtures::render_block(
+            &mut node,
+            &transport.next_block(BLOCK, SampleRate::of(SR)),
+        );
         out.extend_from_slice(&block[0]);
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
         if out.len() >= DUE {
             let _ = streamer.step();
         }

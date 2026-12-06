@@ -348,8 +348,7 @@ fn play_pool(pool: &mut VoicePool<f32>, streamer: &mut DiskStreamer<Manual<f32>,
     let t = rolling();
     let mut out = Vec::new();
     while out.len() < FRAMES {
-        out.extend(tutti_fixtures::render_block(pool, &t.env(BLOCK, RATE)).swap_remove(0));
-        t.advance(BLOCK as i64, RATE);
+        out.extend(tutti_fixtures::render_block(pool, &t.next_block(BLOCK, RATE)).swap_remove(0));
         let _ = streamer.step_until_idle(1_000);
     }
     out
@@ -382,8 +381,9 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
             4 => steering.play(),
             _ => {}
         }
-        heard.extend(tutti_fixtures::render_block(&mut node, &t.env(BLOCK, RATE)).swap_remove(0));
-        t.advance(BLOCK as i64, RATE);
+        heard.extend(
+            tutti_fixtures::render_block(&mut node, &t.next_block(BLOCK, RATE)).swap_remove(0),
+        );
     }
     assert!(steering.is_playing());
     for (n, &g) in heard.iter().enumerate() {
@@ -443,9 +443,7 @@ fn play_restarts_a_free_running_voice_after_a_reset() {
     let mut node = tutti_node_contract::prepared(node, RATE, BLOCK);
     let t = rolling();
     let block = |node: &mut VoiceNode<f32>| {
-        let out = tutti_fixtures::render_block(node, &t.env(BLOCK, RATE)).swap_remove(0);
-        t.advance(BLOCK as i64, RATE);
-        out
+        tutti_fixtures::render_block(node, &t.next_block(BLOCK, RATE)).swap_remove(0)
     };
     assert_frames("before the reset", &block(&mut node), |n| n);
     node.reset();

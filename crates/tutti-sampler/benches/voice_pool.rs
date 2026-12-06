@@ -83,8 +83,7 @@ impl Rig {
     /// channel 0.
     fn block(&mut self) -> f32 {
         self.direct
-            .block_in(&self.t.env(self.block, SampleRate::of(SR)));
-        self.t.advance(self.block as i64, SampleRate::of(SR));
+            .block_in(&self.t.next_block(self.block, SampleRate::of(SR)));
         if self.t.beat().get() >= WRAP_BEATS {
             self.t.seek(Beat::new(0.0));
         }
@@ -520,13 +519,12 @@ impl Clips {
     }
 
     fn block(&mut self) -> f32 {
-        let env = self.t.env(self.block, SampleRate::of(SR));
+        let env = self.t.next_block(self.block, SampleRate::of(SR));
         let mut peak = 0.0f32;
         for d in &mut self.nodes {
             d.block_in(&env);
             peak = peak.max(d.output().plane(0).samples()[self.block - 1].abs());
         }
-        self.t.advance(self.block as i64, SampleRate::of(SR));
         if self.t.beat().get() >= WRAP_BEATS {
             self.t.seek(Beat::new(0.0));
         }
@@ -572,13 +570,12 @@ fn bench_sources(c: &mut Criterion) {
         .collect();
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut block = || {
-        let env = t.env(BLOCK, SampleRate::of(SR));
+        let env = t.next_block(BLOCK, SampleRate::of(SR));
         let mut peak = 0.0f32;
         for d in &mut nodes {
             d.block_in(&env);
             peak = peak.max(d.output().plane(0).samples()[BLOCK - 1].abs());
         }
-        t.advance(BLOCK as i64, SampleRate::of(SR));
         if t.beat().get() >= WRAP_BEATS {
             t.seek(Beat::new(0.0));
         }

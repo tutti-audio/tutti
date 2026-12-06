@@ -1174,7 +1174,8 @@ impl Graph {
     /// # Errors
     ///
     /// [`SwapRefused::Busy`] while the graph re-prepares, handing `client`
-    /// back unbound; [`SwapRefused::Failed`] on a poisoned graph or a `node` not in it.
+    /// back unbound; [`SwapRefused::Failed`] on a poisoned graph or a `node` with
+    /// no plugin record.
     #[cfg(feature = "plugin")]
     pub(crate) fn replace_plugin_with_rebinder(
         &mut self,
@@ -1192,7 +1193,7 @@ impl Graph {
                 cause.to_owned(),
             )));
         }
-        if !self.nodes.contains_key(&node) {
+        if !self.plugins.contains_key(&node) {
             return Err(SwapRefused::Failed(ReplaceRefused::NoSuchNode(node)));
         }
         if self.editor.is_repreparing() {
@@ -1211,20 +1212,13 @@ impl Graph {
                 // health watch and the render mode talk to now, its controls
                 // what the latency poll reads; nothing of the outgoing
                 // plugin's state survives (`HostedPlugin::replace`).
-                match self.plugins.get_mut(&node) {
-                    Some(hosted) => {
-                        controls.meter().adopt(self.collector.get_mut());
-                        let outgoing = hosted.replace(handle, controls, plugin);
-                        outgoing.retire().settle(node, &mut self.graveyard);
-                    }
-                    None => {
-                        self.adopt(&controls.meter());
-                        self.plugins.insert(
-                            node,
-                            crate::plugin::HostedPlugin::served(handle, plugin, controls),
-                        );
-                    }
-                }
+                let hosted = self
+                    .plugins
+                    .get_mut(&node)
+                    .expect("checked above: the swap keeps the record");
+                controls.meter().adopt(self.collector.get_mut());
+                let outgoing = hosted.replace(handle, controls, plugin);
+                outgoing.retire().settle(node, &mut self.graveyard);
                 self.provide_plugin(node);
                 self.write_own_bypass(node);
                 Ok(rebinder)
@@ -1257,7 +1251,7 @@ impl Graph {
                 cause.to_owned(),
             )));
         }
-        if !self.nodes.contains_key(&node) {
+        if !self.plugins.contains_key(&node) {
             return Err(SwapRefused::Failed(ReplaceRefused::NoSuchNode(node)));
         }
         if self.editor.is_repreparing() {
@@ -1269,20 +1263,13 @@ impl Graph {
         let (bound, rebinder) = (*plugin).bind_with_rebinder(self.tempo.clone());
         match self.swap_unit(node, bound, fade, on_shape) {
             Ok(_) => {
-                match self.plugins.get_mut(&node) {
-                    Some(hosted) => {
-                        controls.meter().adopt(self.collector.get_mut());
-                        let outgoing = hosted.replace_hosted(handle, controls, plugin_ref);
-                        outgoing.retire().settle(node, &mut self.graveyard);
-                    }
-                    None => {
-                        self.adopt(&controls.meter());
-                        self.plugins.insert(
-                            node,
-                            crate::plugin::HostedPlugin::new(handle, plugin_ref, controls),
-                        );
-                    }
-                }
+                let hosted = self
+                    .plugins
+                    .get_mut(&node)
+                    .expect("checked above: the swap keeps the record");
+                controls.meter().adopt(self.collector.get_mut());
+                let outgoing = hosted.replace_hosted(handle, controls, plugin_ref);
+                outgoing.retire().settle(node, &mut self.graveyard);
                 self.provide_plugin(node);
                 Ok(rebinder)
             }

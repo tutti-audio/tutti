@@ -409,10 +409,11 @@ fn an_onset_lands_at_its_timeline_frame_through_a_node() {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     for _ in 0..16_000 / BLOCK {
-        let block =
-            tutti_fixtures::render_block(&mut node, &transport.env(BLOCK, SampleRate::of(SR)));
+        let block = tutti_fixtures::render_block(
+            &mut node,
+            &transport.next_block(BLOCK, SampleRate::of(SR)),
+        );
         out.extend_from_slice(&block[0]);
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
     }
     let half = 0.5 / 2.0f64.sqrt() / 2.0;
     let first = out

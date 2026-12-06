@@ -89,7 +89,7 @@ fn render(stretch: f64, cents: f64, seek_at: Option<usize>) -> Vec<f32> {
         }
         let block = tutti_node_contract::drive_input(
             &mut pool,
-            &transport.env(BLOCK, SampleRate::of(SR)),
+            &transport.next_block(BLOCK, SampleRate::of(SR)),
             Planes::default(),
             &[],
             &[],
@@ -99,7 +99,6 @@ fn render(stretch: f64, cents: f64, seek_at: Option<usize>) -> Vec<f32> {
             out.push(l);
             out.push(r);
         }
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
         rendered += BLOCK;
     }
     out.truncate(FRAMES * 2);

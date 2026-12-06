@@ -63,9 +63,8 @@ impl<N: Node> Rig<N> {
     }
 
     fn block(&mut self) {
-        let env = self.t.env(self.frames, RATE);
+        let env = self.t.next_block(self.frames, RATE);
         self.direct.block_in(&env);
-        self.t.advance(self.frames as i64, RATE);
     }
 
     fn node(&mut self) -> &mut N {
@@ -455,8 +454,7 @@ fn forked_voice_pool_with_stretch_is_allocation_free() {
     let mut direct = Direct::boxed(forked, RATE, 64);
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut block = || {
-        direct.block_in(&t.env(64, RATE));
-        t.advance(64, RATE);
+        direct.block_in(&t.next_block(64, RATE));
     };
 
     // Warm past the vocoder's fill-up so `process` is on its steady-state path.
@@ -503,8 +501,7 @@ fn ragged_at_512<N: Node>(node: N) {
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let step = |i: usize, direct: &mut Direct<N>| {
         let len = RAGGED[i % RAGGED.len()];
-        direct.block_in(&t.env(len, RATE));
-        t.advance(len as i64, RATE);
+        direct.block_in(&t.next_block(len, RATE));
         if t.beat().get() >= 3.0 {
             t.seek(Beat::new(0.0));
         }

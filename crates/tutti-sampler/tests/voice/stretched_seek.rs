@@ -51,10 +51,11 @@ fn render(frames: usize, seek_at: usize) -> Vec<f32> {
         if out.len() == seek_at {
             transport.seek(Beat::new(5.0));
         }
-        let block =
-            tutti_fixtures::render_block(&mut pool, &transport.env(BLOCK, SampleRate::of(SR)));
+        let block = tutti_fixtures::render_block(
+            &mut pool,
+            &transport.next_block(BLOCK, SampleRate::of(SR)),
+        );
         out.extend_from_slice(&block[0]);
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
     }
     out
 }

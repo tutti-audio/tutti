@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
 use tutti_fixtures::render_blocks;
-use tutti_graph_node::RenderMode;
+use tutti_graph_node::{Env, RenderMode};
 use tutti_node_contract::Direct;
 use tutti_units::{Beat, BeatDuration, Bpm, Samples};
 
@@ -29,24 +29,15 @@ fn run_block(voice: &mut DiskVoice<f32>, t: &MockTransport, n: usize) -> Vec<Vec
     render_blocks(voice, n, n, |n| t.next_block(n, SampleRate::of(SR)))
 }
 
-/// One block of `n` frames of `voice` under `t`, at `rate`, as its render
-/// mode renders it (an offline fork outside `RtScope`).
-fn under(voice: &mut DiskVoice<f32>, t: &MockTransport, rate: f64, n: usize) -> Vec<Vec<f32>> {
+/// One block of `voice` under `env`, as its render mode renders it (an offline
+/// fork outside `RtScope`).
+fn under(voice: &mut DiskVoice<f32>, env: &Env) -> Vec<Vec<f32>> {
     let mode = match &voice.reader {
         Reader::File(offline) => offline.render_mode.unwrap_or(RenderMode::Realtime),
         Reader::Ring { .. } | Reader::Template(_) => RenderMode::Realtime,
     };
-    let prepare =
-        Prepare::new(SampleRate::of(rate), MaxBlock::of(Samples::new(n))).with_render_mode(mode);
-    tutti_node_contract::drive_input_in(
-        voice,
-        &prepare,
-        &t.env(n, prepare.sample_rate()),
-        Planes::default(),
-        &[],
-        &[],
-    )
-    .audio
+    let prepare = Prepare::new(env.sample_rate, MaxBlock::of(env.block_len)).with_render_mode(mode);
+    tutti_node_contract::drive_input_in(voice, &prepare, env, Planes::default(), &[], &[]).audio
 }
 
 /// Tests still author stereo pairs for readability; flatten them at the one
@@ -244,7 +235,7 @@ fn placement_gate_applies_src_ratio_exactly_once() {
     // Two seconds in at 120 BPM = beat 4.0.
     transport.set_beat(Beat::new(4.0));
     reader.set_render(SampleRate::SR_44K1, RenderMode::Realtime);
-    under(&mut reader, &transport, SR, 1);
+    under(&mut reader, &transport.env(1, SampleRate::of(SR)));
     let offset = ring.play() as f64;
 
     // 2 s of a 48 kHz file is 96000 file samples — src_ratio applied once.
@@ -274,13 +265,13 @@ fn a_varispeed_change_moves_the_read_without_any_beat_discontinuity() {
     let mut reader = make_clip_reader(&samples, Beat::new(0.0), None);
     let ring = Arc::clone(reader.live().ring());
 
-    under(&mut reader, &transport, SR, 1);
+    under(&mut reader, &transport.env(1, SampleRate::of(SR)));
     let before = ring.play();
     assert_eq!(before, 441_000, "10 s of a 44.1 kHz file");
 
     let beat_before = transport.beat();
     reader.set_speed(PlaybackRate::of(2.0));
-    under(&mut reader, &transport, SR, 1);
+    under(&mut reader, &transport.env(1, SampleRate::of(SR)));
     assert_eq!(
         transport.beat(),
         beat_before,
@@ -289,7 +280,7 @@ fn a_varispeed_change_moves_the_read_without_any_beat_discontinuity() {
     assert_eq!(ring.play(), 882_000, "at 2x beat 20 is 20 s in");
     // One frame on: two file frames on.
     transport.advance(1, SampleRate::of(SR));
-    under(&mut reader, &transport, SR, 1);
+    under(&mut reader, &transport.env(1, SampleRate::of(SR)));
     assert_eq!(ring.play(), 882_002, "a frame later, two file frames on");
 }
 
@@ -333,9 +324,8 @@ fn a_fork_closes_its_file_once_past_its_window() {
     };
     let mut played = 0;
     while played < 30_000 {
-        under(&mut copy, &render, 48_000.0, 64);
+        under(&mut copy, &render.next_block(64, SampleRate::SR_48K));
         played += 64;
-        render.advance(64, SampleRate::SR_48K);
         if played == 1_024 {
             assert!(is_open(&copy), "the file is open while the clip plays");
         }
@@ -373,7 +363,7 @@ fn a_fork_prepared_realtime_latches_instead_of_reading_its_file() {
     let mut offline = voice.fork_copy();
     offline.set_render(SampleRate::SR_48K, RenderMode::Offline);
     assert!(
-        under(&mut offline, &clock, 48_000.0, 64)[0]
+        under(&mut offline, &clock.env(64, SampleRate::SR_48K))[0]
             .iter()
             .all(|&s| s != 0.0)
     );
@@ -429,10 +419,10 @@ fn a_stopped_clock_silences_a_fork() {
         let blk = |copy: &mut DiskVoice<f32>| -> Vec<f32> {
             if single {
                 (0..64)
-                    .map(|_| under(copy, &clock, 48_000.0, 1)[0][0])
+                    .map(|_| under(copy, &clock.env(1, SampleRate::SR_48K))[0][0])
                     .collect()
             } else {
-                under(copy, &clock, 48_000.0, 64).swap_remove(0)
+                under(copy, &clock.env(64, SampleRate::SR_48K)).swap_remove(0)
             }
         };
         assert!(
@@ -510,8 +500,7 @@ fn a_fork_never_touches_the_live_stream() {
     let render = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     let mut copy = live.fork_copy();
     for _ in 0..16 {
-        under(&mut copy, &render, SR, 64);
-        render.advance(64, SampleRate::of(SR));
+        under(&mut copy, &render.next_block(64, SampleRate::of(SR)));
     }
     copy.set_gain(Amplitude::new(0.25))
         .expect("a finite gain and a nonempty width");
@@ -546,7 +535,7 @@ fn clip_reader_silent_outside_window_audible_inside() {
     );
 
     // Before the window (beat 0): silence, ring untouched.
-    let out = under(&mut reader, &transport, SR, 8);
+    let out = under(&mut reader, &transport.env(8, SampleRate::of(SR)));
     assert!(
         out.iter().flatten().all(|&s| s == 0.0),
         "before window → silence"
@@ -554,7 +543,7 @@ fn clip_reader_silent_outside_window_audible_inside() {
 
     // Inside the window (beat 5): reads the ring, produces audio.
     transport.set_beat(Beat::new(5.0));
-    let out = under(&mut reader, &transport, SR, 8);
+    let out = under(&mut reader, &transport.env(8, SampleRate::of(SR)));
     assert!(
         out.iter().flatten().any(|&s| s != 0.0),
         "inside window → audible"
@@ -562,7 +551,7 @@ fn clip_reader_silent_outside_window_audible_inside() {
 
     // Past the window (beat 9): silent again.
     transport.set_beat(Beat::new(9.0));
-    let out = under(&mut reader, &transport, SR, 1);
+    let out = under(&mut reader, &transport.env(1, SampleRate::of(SR)));
     assert_eq!([out[0][0], out[1][0]], [0.0, 0.0], "after window → silence");
 }
 
@@ -584,7 +573,7 @@ fn a_non_finite_gain_is_silence_on_a_disk_voice() {
         reader.store_gain(Amplitude::new(gain));
         for beat in [0.0, 5.0, 9.0] {
             transport.set_beat(Beat::new(beat));
-            let out = under(&mut reader, &transport, SR, 8);
+            let out = under(&mut reader, &transport.env(8, SampleRate::of(SR)));
             assert!(
                 out.iter().flatten().all(|&s| s == 0.0),
                 "placed, beat {beat}, gain {gain}"
@@ -599,7 +588,7 @@ fn clip_reader_stopped_transport_is_silent() {
     let transport = MockTransport::stopped(Beat::new(5.0), Bpm::of(120.0)); // inside window but stopped
     let mut reader = make_clip_reader(&samples, Beat::new(4.0), Some(BeatDuration::new(4.0)));
 
-    let out = under(&mut reader, &transport, SR, 1);
+    let out = under(&mut reader, &transport.env(1, SampleRate::of(SR)));
     assert_eq!(
         [out[0][0], out[1][0]],
         [0.0, 0.0],
@@ -698,12 +687,10 @@ fn clip_reader_single_frame_steady_state_is_allocation_free() {
     let transport = MockTransport::rolling(Beat::new(5.0), Bpm::of(120.0));
     let mut direct = warm_clip_reader(&transport, 1);
     for _ in 0..256 {
-        direct.block_in(&transport.env(1, SampleRate::SR_48K));
-        transport.advance(1, SampleRate::SR_48K);
+        direct.block_in(&transport.next_block(1, SampleRate::SR_48K));
     }
     for _ in 0..100_000 {
-        direct.block_in(&transport.env(1, SampleRate::SR_48K));
-        transport.advance(1, SampleRate::SR_48K);
+        direct.block_in(&transport.next_block(1, SampleRate::SR_48K));
     }
 }
 
@@ -744,8 +731,7 @@ fn clip_reader_ragged_blocks_at_max_block_512_are_allocation_free() {
     let mut direct = Direct::new(reader, SampleRate::SR_48K, 512);
     let step = |i: usize, direct: &mut Direct<DiskVoice<f32>>| {
         let len = RAGGED[i % RAGGED.len()];
-        direct.block_in(&transport.env(len, SampleRate::SR_48K));
-        transport.advance(len as i64, SampleRate::SR_48K);
+        direct.block_in(&transport.next_block(len, SampleRate::SR_48K));
         if transport.beat() >= Beat::new(7.5) {
             transport.seek(Beat::new(5.0));
         }
@@ -829,7 +815,7 @@ fn a_steady_lane_read_writes_the_callers_lanes_as_put_does() {
         let mut clock = crate::voice::clock::Clock::new();
         let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
         let mut block = |voice: &mut DiskVoice<f32>| {
-            let env = t.env(BLOCK, SampleRate::of(SR));
+            let env = t.next_block(BLOCK, SampleRate::of(SR));
             let clock = clock.observe(&env);
             let crate::lanes::BlockScratch {
                 out,
@@ -838,7 +824,6 @@ fn a_steady_lane_read_writes_the_callers_lanes_as_put_does() {
                 ..
             } = &mut scratch;
             voice.render_lanes(&clock, 0..BLOCK, out, n, positions, gather);
-            t.advance(BLOCK as i64, SampleRate::of(SR));
         };
         block(&mut voice);
         assert_no_alloc::assert_no_alloc(|| {
@@ -875,7 +860,7 @@ fn a_steady_lane_read_at_one_and_a_half_reproduces_a_ramp_across_runs() {
     let mut clock = crate::voice::clock::Clock::new();
     let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     for b in 0..8 {
-        let env = t.env(BLOCK, SampleRate::of(SR));
+        let env = t.next_block(BLOCK, SampleRate::of(SR));
         let clock = clock.observe(&env);
         let crate::lanes::BlockScratch {
             out,
@@ -884,7 +869,6 @@ fn a_steady_lane_read_at_one_and_a_half_reproduces_a_ramp_across_runs() {
             ..
         } = &mut scratch;
         voice.render_lanes(&clock, 0..BLOCK, out, 2, positions, gather);
-        t.advance(BLOCK as i64, SampleRate::of(SR));
         if b == 0 {
             continue;
         }
@@ -1010,7 +994,7 @@ fn render_lanes_blocks(voice: &mut DiskVoice<f32>, n: usize) -> (Vec<Vec<f32>>, 
     let mut clock = crate::voice::clock::Clock::new();
     let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     let mut block = |voice: &mut DiskVoice<f32>| {
-        let env = t.env(BLOCK, SampleRate::of(SR));
+        let env = t.next_block(BLOCK, SampleRate::of(SR));
         let clock = clock.observe(&env);
         let crate::lanes::BlockScratch {
             out,
@@ -1019,7 +1003,6 @@ fn render_lanes_blocks(voice: &mut DiskVoice<f32>, n: usize) -> (Vec<Vec<f32>>, 
             ..
         } = &mut scratch;
         voice.render_lanes(&clock, 0..BLOCK, out, n, positions, gather);
-        t.advance(BLOCK as i64, SampleRate::of(SR));
     };
     block(voice);
     assert_no_alloc::assert_no_alloc(|| {
@@ -1104,8 +1087,7 @@ fn a_stretching_disk_voice_is_allocation_free_through_its_seats() {
     let mut direct = Direct::new(pool, SampleRate::of(SR), BLOCK);
     let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     for _ in 0..8 {
-        direct.block_in(&t.env(BLOCK, SampleRate::of(SR)));
-        t.advance(BLOCK as i64, SampleRate::of(SR));
+        direct.block_in(&t.next_block(BLOCK, SampleRate::of(SR)));
     }
     for i in 0..400 {
         match i {
@@ -1117,8 +1099,7 @@ fn a_stretching_disk_voice_is_allocation_free_through_its_seats() {
             230 => t.set_rolling(true),
             _ => {}
         }
-        direct.block_in(&t.env(BLOCK, SampleRate::of(SR)));
-        t.advance(BLOCK as i64, SampleRate::of(SR));
+        direct.block_in(&t.next_block(BLOCK, SampleRate::of(SR)));
     }
 }
 
@@ -1137,8 +1118,7 @@ fn a_streamed_clip_wider_than_its_pool_mixes_its_first_channels() {
         let mut direct = Direct::new(pool, SampleRate::of(SR), BLOCK);
         let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
         for b in 0..8u64 {
-            direct.block_in(&t.env(BLOCK, SampleRate::of(SR)));
-            t.advance(BLOCK as i64, SampleRate::of(SR));
+            direct.block_in(&t.next_block(BLOCK, SampleRate::of(SR)));
             for c in 0..pool_width {
                 for (i, &got) in direct.output().plane(c).iter().enumerate() {
                     let k = 22_050 + b * BLOCK as u64 + i as u64;

@@ -569,8 +569,13 @@ fn a_stretched_placed_voice_holds_its_pitch_across_blocks() {
         );
         let mut out = Vec::with_capacity(BLOCK * BLOCKS);
         for _ in 0..BLOCKS {
-            out.extend(run(&mut pool, &transport, SR, BLOCK).swap_remove(0));
-            transport.advance(BLOCK as i64, SampleRate::of(SR));
+            out.extend(
+                tutti_fixtures::render_block(
+                    &mut pool,
+                    &transport.next_block(BLOCK, SampleRate::of(SR)),
+                )
+                .swap_remove(0),
+            );
         }
 
         // Measure well past the vocoder's fill, over a whole number of
@@ -712,8 +717,10 @@ fn a_stretched_disk_voice_consumes_its_source_at_the_stretched_rate() {
             if block == WARM {
                 play = ring.play();
             }
-            run(&mut pool, &transport, 44_100.0, BLOCK);
-            transport.advance(BLOCK as i64, SampleRate::SR_44K1);
+            tutti_fixtures::render_block(
+                &mut pool,
+                &transport.next_block(BLOCK, SampleRate::SR_44K1),
+            );
         }
         (ring.play() - play) as f64
     };
