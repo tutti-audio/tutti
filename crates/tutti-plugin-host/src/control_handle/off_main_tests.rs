@@ -1,11 +1,9 @@
 //! The off-main-thread routing of the handle's methods, against the reference
-//! VST2 plugin: a question is answered at the main thread's tick, an advisory
-//! is accepted at once and queued as one job.
+//! VST2 plugin: a question is answered at the main thread's tick.
 
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::{
-    AutomationMode, MainWork, MainWorkHandle, ParamAskError, PluginState, PluginValue, RenderMode,
-    StateUse,
+    MainWork, MainWorkHandle, ParamAskError, PluginState, PluginValue, StateUse,
 };
 use tutti_units::ParamId;
 use tutti_units::{Normalized, SampleRate};
@@ -262,39 +260,6 @@ fn a_healthy_in_process_plugin_reads_alive() {
         "there is no process to end"
     );
 }
-/// **An off-main advisory is accepted at once, before any tick has run, and
-/// a burst of them is one queued job each**: the render mode and the automation
-/// mode answer acceptance from a thread that is not the main one while the
-/// collector has never run, and the first tick runs two jobs for the six calls.
-/// What the plugin sees at that tick is the newest mode
-/// (`vst2_in_process_render_mode`).
-#[test]
-fn an_off_main_advisory_is_accepted_at_once_and_a_burst_is_one_job() {
-    let (collector, work) = MainWork::new();
-    let (_unit, handle) = load(&work);
-    let answers = std::thread::spawn(move || {
-        let modes = [
-            RenderMode::Offline,
-            RenderMode::Realtime,
-            RenderMode::Offline,
-        ];
-        let automation = [
-            AutomationMode::Reading,
-            AutomationMode::Writing,
-            AutomationMode::Off,
-        ];
-        (
-            modes.map(|mode| handle.announce_render_mode(mode)),
-            automation.map(|mode| handle.set_automation_mode(mode)),
-        )
-    })
-    .join()
-    .expect("the job returns");
-    assert_eq!(answers, ([true; 3], [Ok(()), Ok(()), Ok(())]));
-    assert_eq!(collector.run(main_thread()), 2, "one job per advisory");
-    assert_eq!(collector.run(main_thread()), 0, "nothing is owed after it");
-}
-
 /// **The questions stay pending until the first pump answers them**: the
 /// catalog, the text and the parse are asked before any tick and answered by
 /// the pump that comes, as a served plugin's are by its reply.

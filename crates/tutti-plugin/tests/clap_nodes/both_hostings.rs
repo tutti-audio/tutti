@@ -573,6 +573,26 @@ in_both_hostings! {
 }
 
 in_both_hostings! {
+    a_declined_mode_asked_off_the_main_thread_before_any_pump_is_accepted_and_reported_once,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::RefusesOffline,
+    |probe| {
+        // Nothing has pumped the plugin yet: the ask returns on its own, in
+        // either hosting, and the report comes with the pumps that follow.
+        assert!(probe.announce(RenderMode::Offline), "accepted before any pump");
+        let refused = probe.wait_for("refused mode", 1, is_mode_refused);
+        assert!(
+            matches!(refused[0], PluginInvalidation::RenderModeNotApplied { mode: RenderMode::Offline }),
+            "{refused:?}"
+        );
+        let reports = probe.invalidations();
+        assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
+        assert_eq!(probe.refused_settings(), 1, "the mode counted once");
+    }
+}
+
+in_both_hostings! {
     a_live_mode_the_plugin_takes_is_applied_without_a_restart,
     rate = LOAD_RATE,
     refusing = REFUSED_RATE,

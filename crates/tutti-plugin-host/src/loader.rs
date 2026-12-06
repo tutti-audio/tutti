@@ -195,8 +195,6 @@ where
         host_edits,
         class: descriptor.class.clone(),
         work: work.clone(),
-        render_mode_ask: Arc::default(),
-        automation_ask: Arc::default(),
     });
 
     // The one backend serves every call, so a mode set through the handle

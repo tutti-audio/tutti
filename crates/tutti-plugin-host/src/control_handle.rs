@@ -363,11 +363,7 @@ impl PluginHandle {
     pub fn announce_render_mode(&self, mode: RenderMode) -> bool {
         match &self.hosting {
             Hosting::InProcess(plugin) => {
-                // The mode is wanted either way (a plugin with no live mode
-                // runs in it at its next activation); the answer is whether
-                // the plugin takes one, as a served plugin's is.
-                let queued = plugin.set_render_mode(mode);
-                queued && self.loaded.features.contains(Features::RENDER_MODE)
+                self.loaded.features.contains(Features::RENDER_MODE) && plugin.set_render_mode(mode)
             }
             Hosting::OutOfProcess(served) => served
                 .live

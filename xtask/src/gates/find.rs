@@ -11,7 +11,7 @@
 //! method of a trait impl is not listed (the trait declares it) and an item inside
 //! a function body is local.
 //!
-//! A query is words, split like names (`LatestAsk` is latest, ask) and
+//! A query is words, split like names (`EditPost` is edit, post) and
 //! stemmed. An item matches on its name, its owner's name and its doc's first
 //! paragraph, and ranks by whether the name holds every word, some, or only the doc. A type definition (struct, enum, trait, type, macro) whose name holds a
 //! word prints first, then the rest, then `impl` blocks; within a group a better
@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn identifiers_split_on_case_and_underscores() {
-        assert_eq!(tokens("LatestAsk"), s(&["latest", "ask"]));
+        assert_eq!(tokens("EditPost"), s(&["edit", "post"]));
         assert_eq!(tokens("recv_timeout"), s(&["recv", "timeout"]));
         assert_eq!(tokens("MIDIChannelSet"), s(&["midi", "channel", "set"]));
         assert_eq!(tokens("tutti-midi-ci"), s(&["tutti", "midi", "ci"]));

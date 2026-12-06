@@ -18,8 +18,10 @@
 //! never wait for the main thread: a question (`on_main_answer`) is answered
 //! into an [`Answer`] at the owner's next tick
 //! ([`MainWork`](tutti_plugin_types::MainWork); `Session::update` runs it
-//! every tick), and an advisory (the render mode, the automation mode) is
-//! queued as one job for a burst of asks ([`LatestAsk`]) and answers that it was accepted.
+//! every tick), and an advisory (the render mode, the automation mode) is a
+//! level owed to the main thread beside the host's parameter writes
+//! ([`Owed`]): the newest of each is kept, one job tells the plugin all that is
+//! owed, and the call answers that it was accepted.
 
 use std::sync::Arc;
 use std::task::Poll;
@@ -31,6 +33,7 @@ use tutti_plugin_types::{
 use tutti_platform::Instant;
 use tutti_rt::{Mutex, PushError};
 
+use super::host_edits::{Level, Owed};
 use super::instance::{Changes, Instance, Lost};
 use crate::ParameterChangeSink;
 use tutti_plugin_types::{
@@ -64,9 +67,9 @@ pub(crate) trait Resident: Send {
     /// ([`Instance::drain_param_changes`]).
     fn drain_param_changes(&mut self, main: MainThreadMarker)
     -> Vec<tutti_plugin_types::ParamEdit>;
-    /// Sets the render mode the plugin runs in ([`Instance::set_render_mode`]),
+    /// Tells the plugin the render mode it runs in ([`Instance::tell_render_mode`]),
     /// with no node's Processor to hand back.
-    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> bool;
+    fn tell_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode);
 }
 
 impl<L> Resident for Instance<L>
@@ -97,8 +100,8 @@ where
         Instance::drain_param_changes(self, main)
     }
 
-    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> bool {
-        Instance::set_render_mode(self, main, mode, None)
+    fn tell_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) {
+        Instance::tell_render_mode(self, main, mode);
     }
 }
 
@@ -129,10 +132,6 @@ pub(crate) struct ControlBackend {
     /// The collector of the plugin's owner: where an off-main call posts its
     /// work for the main thread's next tick.
     pub(crate) work: MainWorkHandle,
-    /// The render mode an off-main call asked for, until the job applies it.
-    pub(crate) render_mode_ask: Arc<LatestAsk<RenderMode>>,
-    /// The automation mode an off-main call asked for, until the job tells it.
-    pub(crate) automation_ask: Arc<LatestAsk<AutomationMode>>,
 }
 
 /// The listeners what a pump finds is delivered to: the invalidations
@@ -274,21 +273,10 @@ impl ControlBackend {
             self.edits.release_job();
             return;
         }
-        let inner = Arc::clone(&self.inner);
-        queue_inform(
-            self.work.clone(),
+        queue_tell(
+            Arc::clone(&self.inner),
             self.edits.clone(),
-            Arc::new(move |main, told| {
-                let Some(mut instance) = inner.try_lock() else {
-                    return false;
-                };
-                if let Some(writes) = instance.writes() {
-                    for &(id, value) in told {
-                        writes.inform_controller(main, id, value);
-                    }
-                }
-                true
-            }),
+            self.work.clone(),
         );
     }
 
@@ -346,30 +334,91 @@ pub(super) fn pending_writes(
     tutti_plugin_types::overlay_writes(writes.pending(), post.pending())
 }
 
-/// Tells the plugin's edit controller of the host's writes on the main thread's
-/// next tick, through `tell`, which answers whether it could (`false`: the
-/// instance is locked, as it is while the main thread is inside a call of its
-/// own). A job whose `tell` could not puts what it took back and queues another,
-/// so no write waits on a lock for good.
-pub(super) fn queue_inform(
+/// Tells the plugin what is owed it on the main thread's next tick, through
+/// `tell`, which answers whether it could (`false`: the instance is locked, as it
+/// is while the main thread is inside a call of its own). A job whose `tell`
+/// could not puts what it took back and queues another, so nothing owed waits on
+/// a lock for good.
+pub(super) fn queue_owed(
     work: MainWorkHandle,
     post: super::host_edits::EditPost,
-    tell: Arc<dyn Fn(MainThreadMarker, &[(ParamId, Normalized)]) -> bool + Send + Sync>,
+    tell: Arc<dyn Fn(MainThreadMarker, &Owed) -> bool + Send + Sync>,
 ) {
     queue_job(
         work,
         Arc::new(move |main, requeue| {
-            let told = post.take_inform();
-            if told.is_empty() {
+            let owed = post.take_owed();
+            if owed.is_empty() {
                 return false;
             }
-            if !tell(main, &told) {
-                post.give_back(told);
+            if !tell(main, &owed) {
+                post.give_back(owed);
             }
-            // Written since the take, or not told: another job is owed.
+            // Owed since the take, or not told: another job is owed.
             requeue && post.claim_job()
         }),
     );
+}
+
+/// [`queue_owed`] telling `inner`: the job of whatever claimed the post's job.
+fn queue_tell(
+    inner: Arc<Mutex<dyn Resident>>,
+    post: super::host_edits::EditPost,
+    work: MainWorkHandle,
+) {
+    queue_owed(
+        work,
+        post,
+        Arc::new(move |main, owed| {
+            let Some(mut instance) = inner.try_lock() else {
+                return false;
+            };
+            tell_owed(main, &mut *instance, owed);
+            true
+        }),
+    );
+}
+
+/// Tells the plugin what is owed it: the host's writes to its edit controller,
+/// then the render mode and the automation mode (what the plugin does with the
+/// automation mode is its own). Main thread, with the instance locked.
+fn tell_owed(main: MainThreadMarker, instance: &mut dyn Resident, owed: &Owed) {
+    if let Some(writes) = instance.writes() {
+        for &(id, value) in &owed.writes {
+            writes.inform_controller(main, id, value);
+        }
+    }
+    if let Some(mode) = owed.render_mode {
+        instance.tell_render_mode(main, mode);
+    }
+    if let Some(mode) = owed.automation
+        && let Some(control) = instance.control()
+    {
+        control.set_automation_state(main, mode);
+    }
+}
+
+/// Wants `level` told to the plugin on the main thread: at once when this is the
+/// main thread and the instance is free (replacing a level of its kind still
+/// waiting), else owed to the one job the main thread's next tick runs, the
+/// first one included. Never waits.
+pub(super) fn tell_level(
+    inner: &Arc<Mutex<dyn Resident>>,
+    post: &super::host_edits::EditPost,
+    work: &MainWorkHandle,
+    level: Level,
+) {
+    if let Some(main) = MainThreadMarker::new()
+        && let Some(mut instance) = inner.try_lock()
+    {
+        post.supersede(level);
+        tell_owed(main, &mut *instance, &Owed::from(level));
+        return;
+    }
+    post.owe(level);
+    if post.claim_job() {
+        queue_tell(Arc::clone(inner), post.clone(), work.clone());
+    }
 }
 
 /// One main-thread step of a job that owes more work: `requeue` says whether
@@ -581,47 +630,22 @@ impl ControlBackend {
     /// Wants the plugin in `mode`: told live where its format takes it (VST2
     /// always does: the host answers `audioMasterGetCurrentProcessLevel`
     /// whenever the plugin asks), else reconfigured through the lifecycle so
-    /// the next activation carries it (`Instance::set_render_mode`).
+    /// the next activation carries it (`Instance::tell_render_mode`).
     ///
-    /// On the main thread the plugin is told at once; off it one job queued for
-    /// the main thread's next tick tells it the newest mode asked, so a burst of
-    /// calls is one job (the first tick included: a call before any tick is
-    /// queued for it). The answer is whether the ask was queued: `false` for a
-    /// lost plugin.
-    /// Whether the plugin runs in `mode` is read from the plugin's wanted and
-    /// applied state, and one that declines it raises
+    /// On the main thread the plugin is told at once; off it the mode is owed to
+    /// the one job the main thread's next tick runs, which tells the newest mode
+    /// asked (the first tick included: a call before any tick is queued for it).
+    /// The answer is whether the ask was accepted: `false` for a lost plugin.
+    /// A plugin that declines the mode raises
     /// [`PluginInvalidation::RenderModeNotApplied`](tutti_plugin_types::PluginInvalidation::RenderModeNotApplied).
-    /// `InProcessClient::set_render_mode` is the same call on the node's side.
     pub(crate) fn set_render_mode(&self, mode: RenderMode) -> bool {
-        let inner = Arc::clone(&self.inner);
-        self.ask_latest(&self.render_mode_ask, mode, move |main, mode| {
-            let Some(mut instance) = inner.try_lock() else {
-                return false;
-            };
-            instance.set_render_mode(main, mode);
-            true
-        });
+        tell_level(
+            &self.inner,
+            &self.edits,
+            &self.work,
+            Level::RenderMode(mode),
+        );
         !self.lost.is_lost()
-    }
-
-    /// Asks the plugin to take `value` on the main thread, through `tell`
-    /// (which answers `false` when the instance is locked, as it is while the
-    /// main thread is inside a call of its own): at once when this is the main
-    /// thread and the instance is free, else by the one job `ask` keeps queued.
-    fn ask_latest<T: Copy + Send + 'static>(
-        &self,
-        ask: &Arc<LatestAsk<T>>,
-        value: T,
-        tell: impl Fn(MainThreadMarker, T) -> bool + Send + Sync + 'static,
-    ) {
-        let tell: Tell<T> = Arc::new(tell);
-        if let Some(main) = MainThreadMarker::new() {
-            ask.supersede();
-            if tell(main, value) {
-                return;
-            }
-        }
-        LatestAsk::ask(ask, value, &self.work, tell);
     }
 
     /// Whether the plugin is dead: a panic out of a call into it latches the
@@ -671,20 +695,16 @@ impl ControlBackend {
     }
 
     /// The format's automation-state call, on the main thread
-    /// ([`Control::set_automation_state`]), queued from any other thread as one
-    /// job that tells the newest mode asked. What the plugin does with it is
-    /// its own.
+    /// ([`Control::set_automation_state`]), owed to the one job the main
+    /// thread's next tick runs from any other thread, which tells the newest
+    /// mode asked. What the plugin does with it is its own.
     pub(crate) fn set_automation_mode(&self, mode: AutomationMode) {
-        let inner = Arc::clone(&self.inner);
-        self.ask_latest(&self.automation_ask, mode, move |main, mode| {
-            let Some(mut instance) = inner.try_lock() else {
-                return false;
-            };
-            if let Some(control) = instance.control() {
-                control.set_automation_state(main, mode);
-            }
-            true
-        });
+        tell_level(
+            &self.inner,
+            &self.edits,
+            &self.work,
+            Level::Automation(mode),
+        );
     }
 
     pub(crate) fn set_track_info(
@@ -821,12 +841,12 @@ impl ControlBackend {
             let param_changes = match instance.control() {
                 Some(control) => {
                     control.editor_idle(main);
-                    // The host writes no job told the controller of (made before
-                    // the collector first ran), then the values the graph drove:
-                    // the plugin's editor shows what it runs.
+                    // What no job told the plugin of (writes made before the
+                    // collector first ran), then the values the graph drove: the
+                    // plugin's editor shows what it runs.
+                    tell_owed(main, &mut *instance, &self.edits.take_owed());
                     if let Some(writes) = instance.writes() {
-                        let told = self.edits.take_inform();
-                        for (id, value) in told.into_iter().chain(self.edits.take_driven()) {
+                        for (id, value) in self.edits.take_driven() {
                             writes.inform_controller(main, id, value);
                         }
                     }
@@ -856,7 +876,7 @@ mod inform_tests {
     use tutti_plugin_types::fake::{Call, FakePlugin};
     use tutti_plugin_types::{Activation, Loaded, MainWork, MaxBlock, Prepare};
 
-    /// A fake whose controller is told through `queue_inform`, and the post
+    /// A fake whose controller is told through `queue_owed`, and the post
     /// that feeds it.
     fn rig() -> (
         FakePlugin,
@@ -895,13 +915,13 @@ mod inform_tests {
     /// The `tell` of a controller that is always free.
     fn tell_of(
         controller: &Arc<Mutex<tutti_plugin_types::fake::FakeController>>,
-    ) -> Arc<dyn Fn(MainThreadMarker, &[(ParamId, Normalized)]) -> bool + Send + Sync> {
+    ) -> Arc<dyn Fn(MainThreadMarker, &Owed) -> bool + Send + Sync> {
         let controller = Arc::clone(controller);
         Arc::new(move |main, told| {
             let Some(mut controller) = controller.try_lock() else {
                 return false;
             };
-            for &(id, value) in told {
+            for &(id, value) in &told.writes {
                 tutti_plugin_types::Writes::inform_controller(&mut *controller, main, id, value);
             }
             true
@@ -921,7 +941,7 @@ mod inform_tests {
         post.write(two, Normalized::of(0.5)).unwrap();
         post.write(one, Normalized::of(0.75)).unwrap();
         assert!(post.claim_job());
-        queue_inform(work.clone(), post.clone(), tell_of(&controller));
+        queue_owed(work.clone(), post.clone(), tell_of(&controller));
         assert!(
             informs(&fake).is_empty(),
             "nothing before the main thread runs"
@@ -931,7 +951,7 @@ mod inform_tests {
 
         post.write(two, Normalized::of(0.125)).unwrap();
         assert!(post.claim_job());
-        queue_inform(work, post, tell_of(&controller));
+        queue_owed(work, post, tell_of(&controller));
         collector.run(main_thread());
         assert_eq!(informs(&fake).last(), Some(&(two, 0.125)));
     }
@@ -945,13 +965,78 @@ mod inform_tests {
         let one = ParamId::new(1);
         post.write(one, Normalized::of(0.25)).unwrap();
         assert!(post.claim_job());
-        queue_inform(work, post, tell_of(&controller));
+        queue_owed(work, post, tell_of(&controller));
         let held = controller.lock();
         collector.run(main_thread());
         assert!(informs(&fake).is_empty(), "busy: nothing told yet");
         drop(held);
         collector.run(main_thread());
         assert_eq!(informs(&fake), [(one, 0.25)]);
+    }
+
+    /// **The render mode and the automation mode are owed like a write: a
+    /// burst is one job with the newest of each, a busy instance keeps them owed
+    /// and the job queues itself again until it is told.**
+    #[test]
+    fn a_busy_tell_keeps_the_modes_owed_and_a_newer_ask_replaces_an_older() {
+        use super::super::host_edits::{Level, host_edits};
+        let (collector, work) = MainWork::new();
+        let (post, _port) = host_edits([]);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let tell: Arc<dyn Fn(MainThreadMarker, &Owed) -> bool + Send + Sync> = {
+            let (told, busy) = (Arc::clone(&told), Arc::clone(&busy));
+            Arc::new(move |_, owed| {
+                if busy.load(std::sync::atomic::Ordering::Relaxed) {
+                    return false;
+                }
+                told.lock().push((owed.render_mode, owed.automation));
+                true
+            })
+        };
+        post.owe(Level::RenderMode(RenderMode::Offline));
+        assert!(post.claim_job());
+        post.owe(Level::RenderMode(RenderMode::Realtime));
+        post.owe(Level::Automation(AutomationMode::Reading));
+        assert!(!post.claim_job(), "a burst is one job");
+        queue_owed(work, post, tell);
+        assert_eq!(collector.run(main_thread()), 1);
+        assert!(told.lock().is_empty(), "the instance was busy");
+        busy.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            collector.run(main_thread()),
+            1,
+            "the busy job queued itself again"
+        );
+        assert_eq!(
+            *told.lock(),
+            [(Some(RenderMode::Realtime), Some(AutomationMode::Reading))],
+            "the newest of each, told once"
+        );
+        assert_eq!(collector.run(main_thread()), 0, "nothing is owed after it");
+    }
+
+    /// **A told call that panics leaves the claim free**: the claim is released
+    /// when the job takes what is owed, ahead of the call, so a later ask queues
+    /// a job again.
+    #[test]
+    fn a_told_call_that_panics_leaves_the_claim_free() {
+        use super::super::host_edits::{Level, host_edits};
+        let (collector, work) = MainWork::new();
+        let (post, _port) = host_edits([]);
+        post.owe(Level::Automation(AutomationMode::Writing));
+        assert!(post.claim_job());
+        queue_owed(
+            work,
+            post.clone(),
+            Arc::new(|_, _| panic!("the plugin panicked in the told call")),
+        );
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            collector.run(main_thread())
+        }));
+        assert!(ran.is_err(), "the panic left the job");
+        post.owe(Level::Automation(AutomationMode::Off));
+        assert!(post.claim_job(), "the claim is free");
     }
 
     /// **A write made before the main thread has ever run is told to the
@@ -1000,8 +1085,6 @@ mod inform_tests {
             },
             class: descriptor.class,
             work,
-            render_mode_ask: Arc::default(),
-            automation_ask: Arc::default(),
         };
 
         backend
@@ -1186,113 +1269,5 @@ mod handle_internals_tests {
                 .map(|v| v.plugin.get()),
             Some(0.25)
         );
-    }
-}
-
-/// The latest value of a level an off-main thread asks the main thread to
-/// apply: one cell, and at most one main-thread job queued for it, so a burst
-/// of asks is one job that applies the newest.
-///
-/// A job is never dropped unrun: [`MainWorkHandle::defer`] runs it, or strands
-/// it when its collector is gone, and then no later job would run either.
-pub(crate) struct LatestAsk<T> {
-    state: Mutex<AskState<T>>,
-}
-
-struct AskState<T> {
-    /// The newest value no job has taken.
-    value: Option<T>,
-    /// Whether a job is queued or running.
-    queued: bool,
-}
-
-impl<T> Default for LatestAsk<T> {
-    fn default() -> Self {
-        Self {
-            state: Mutex::new(AskState {
-                value: None,
-                queued: false,
-            }),
-        }
-    }
-}
-
-/// Tells the main thread's value to the plugin; `false` when it could not (the
-/// instance is locked), which leaves the value owed.
-type Tell<T> = Arc<dyn Fn(MainThreadMarker, T) -> bool + Send + Sync>;
-
-impl<T: Copy + Send + 'static> LatestAsk<T> {
-    /// Records `value` as the newest and queues the job that tells it, unless
-    /// one is queued.
-    fn ask(this: &Arc<Self>, value: T, work: &MainWorkHandle, tell: Tell<T>) {
-        {
-            let mut state = this.state.lock();
-            state.value = Some(value);
-            if std::mem::replace(&mut state.queued, true) {
-                return;
-            }
-        }
-        let ask = Arc::clone(this);
-        queue_job(
-            work.clone(),
-            Arc::new(move |main, requeue| {
-                let value = ask.state.lock().value.take();
-                let owed = value.filter(|&value| !tell(main, value));
-                let mut state = ask.state.lock();
-                if let Some(value) = owed {
-                    // A value asked since the take is newer and stays.
-                    state.value.get_or_insert(value);
-                }
-                let again = requeue && state.value.is_some();
-                state.queued = again;
-                again
-            }),
-        );
-    }
-
-    /// A value told on the main thread at once replaces any value still waiting
-    /// for a job: the job must not tell the older one after it.
-    fn supersede(&self) {
-        self.state.lock().value = None;
-    }
-}
-
-#[cfg(test)]
-mod latest_ask_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tutti_fixtures::main_thread;
-    use tutti_plugin_types::MainWork;
-
-    /// **A busy tell keeps its value owed, a newer ask replaces it, and the
-    /// job queues itself again until it is told.**
-    #[test]
-    fn a_busy_tell_is_owed_again_and_a_newer_ask_replaces_it() {
-        let ask = Arc::new(LatestAsk::<u8>::default());
-        let told = Arc::new(Mutex::new(Vec::new()));
-        let busy = Arc::new(AtomicBool::new(true));
-        let tell: Tell<u8> = {
-            let (told, busy) = (Arc::clone(&told), Arc::clone(&busy));
-            Arc::new(move |_, value| {
-                if busy.load(Ordering::Relaxed) {
-                    return false;
-                }
-                told.lock().push(value);
-                true
-            })
-        };
-        let (collector, work) = MainWork::new();
-        LatestAsk::ask(&ask, 1, &work, Arc::clone(&tell));
-        LatestAsk::ask(&ask, 2, &work, Arc::clone(&tell));
-        assert_eq!(collector.run(main_thread()), 1, "one job for two asks");
-        assert!(told.lock().is_empty(), "the instance was busy");
-        busy.store(false, Ordering::Relaxed);
-        assert_eq!(
-            collector.run(main_thread()),
-            1,
-            "the busy job queued itself again"
-        );
-        assert_eq!(*told.lock(), [2], "the newest value, told once");
-        assert_eq!(collector.run(main_thread()), 0, "nothing is owed after it");
     }
 }
