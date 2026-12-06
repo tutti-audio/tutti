@@ -207,6 +207,11 @@ tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["plugin"] 
 # `FakePlugin` and its `FakeLoaded` control: a hosted plugin whose editor a test
 # scripts (`src/plugin/fake_hosting/main_view.rs`).
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
+# `contract::Direct`, which drives a node by hand: the session's plugin tests
+# (`src/plugin.rs`, `src/bypass.rs`, `src/plugin/fake_hosting.rs` and the
+# `losses`, `plugin_health`, `plugin_params` and `plugin_state` files under
+# `src/plugin/fake_hosting/`) and `tests/export/export_fork_synth.rs`.
+tutti-graph = { path = "../tutti-graph", features = ["contract"] }
 # The mock `plugin-server` (`tutti_plugin::testing`): a served plugin the
 # session tests drive without a subprocess, for what only a served plugin does
 # (an unanswered write, a closed stream, a held round trip).
@@ -265,4 +270,10 @@ required-features = ["synth", "sampler", "midi"]
 # harness, not criterion (`benches/mod_update.rs`).
 [[bench]]
 name = "mod_update"
+harness = false
+
+# What a patch that changes a big session costs the control thread per frame,
+# patch and update apart: a percentile harness (`benches/big_session.rs`).
+[[bench]]
+name = "big_session"
 harness = false

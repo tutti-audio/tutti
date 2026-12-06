@@ -418,8 +418,5 @@ Reuse one of these; do not add another.
 
 | Concept | Types | Crates |
 | --- | --- | --- |
-| Deadline | `Deadline` | `tutti-midi-ci`, `tutti-plugin-types` |
-| Deadline | `Deadline` (thread), `StopDeadline` | `tutti-platform` (private) |
-| Deadline | `Deadline` (awaiting) | `tutti-session` (private) |
 | Opaque `Debug` | `opaque_debug!` | `tutti-plugin-host`, `tutti-session` |
 | Opaque `Debug` | `opaque_debug!` | `tutti-vst3-ffi` |

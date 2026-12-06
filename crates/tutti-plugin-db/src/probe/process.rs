@@ -14,11 +14,11 @@ use std::path::Path;
 use std::process::{Command, ExitStatus};
 use std::sync::Arc;
 use std::time::Duration;
-use tutti_platform::{Instant, WeakExecutor, monotonic_ns, sleep_until_ns};
+use tutti_platform::{Deadline, Instant, WeakExecutor, monotonic_ns, sleep_until_ns};
 use tutti_plugin_ipc_ffi::{ExitWait, HOST_PID_ENV, Reaped, Spawn, SpawnError};
 use tutti_plugin_types::{
-    Deadline, Helper, Locator, PluginFormat, ProbeDeath, ProbeError, ProbeOutcome, ProbeRefusal,
-    ResultError, read_result,
+    Helper, Locator, PluginFormat, ProbeDeath, ProbeError, ProbeOutcome, ProbeRefusal, ResultError,
+    read_result,
 };
 
 /// How long the exit thread waits on the OS between looks at its receiver: a

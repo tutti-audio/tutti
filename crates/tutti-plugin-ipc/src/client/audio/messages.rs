@@ -180,15 +180,16 @@ pub(super) struct Call {
     /// wait) before it sends, so the answer holds the writes made before.
     pub(super) flush: Option<Ask<bool>>,
     /// The request's wait.
-    pub(super) deadline: Deadline,
+    pub(super) allowance: Allowance,
     /// Given what the lane heard, on the lane's thread. Dropped unanswered when
     /// the lane ends, which cancels what waits on it.
     pub(super) done: Box<dyn FnOnce(Outcome) + Send>,
 }
 
-/// How long the server has to answer a request, and how long a caller waits.
+/// Which of the [`Timeouts`](tutti_plugin_types::Timeouts) rows a request's wait runs
+/// under: the window the server has to answer, and how long a caller waits.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Deadline {
+pub(super) enum Allowance {
     /// A question the plugin answers from memory ([`Timeouts::param`]).
     ///
     /// [`Timeouts::param`]: tutti_plugin_types::Timeouts::param
@@ -208,7 +209,7 @@ pub(super) enum Deadline {
     Rate,
 }
 
-impl Deadline {
+impl Allowance {
     /// The window the server has to answer, and the ceiling it may be renewed
     /// to.
     pub(super) fn window(self, timeouts: &tutti_plugin_types::Timeouts) -> (Duration, Duration) {
@@ -909,7 +910,7 @@ mod tests {
             crate::GetParameterList,
             Call {
                 flush: None,
-                deadline: Deadline::Query,
+                allowance: Allowance::Query,
                 done: Box::new(move |outcome| reply.send(matches!(outcome, Err(Lost::Busy)))),
             },
         )

@@ -9,14 +9,14 @@ use std::io::Read;
 use std::marker::PhantomData;
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 use tutti_plugin_ipc::{
     AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, AttachedRequest, AudioReply, AudioRequest,
     BlobWire, ControlFrame, FrameBuf, Framed, Lane, LoadState, ReqId, Request, SavedState,
     SetupSharedMemory, SlabHandle, StageState, read_frame, write_frame,
 };
 use tutti_plugin_ipc_ffi::{Blob, Lease};
-use tutti_plugin_types::{Deadline, IpcError, IpcResult, MAX_STATE_BYTES, SlabError, StateError};
+use tutti_plugin_types::{IpcError, IpcResult, MAX_STATE_BYTES, SlabError, StateError};
 use tutti_rt::Mutex;
 
 use crate::main_loop::Bell;

@@ -13,10 +13,10 @@
 //! What the plugin tells the host between blocks is [`Server::poll`]'s answer:
 //! each [`Notice`] of the core as the [`News`] that carries it.
 
-use crate::ties::{Patience, Ties};
+use crate::ties::Ties;
 use std::sync::Arc;
 use std::time::Duration;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{ModeOutcome, News};
@@ -356,9 +356,9 @@ impl<L: ServerSide> Server<L> {
     /// inside the plugin leaves the plan parked and the refusal says so.
     fn drive_settled(&mut self, main: MainThreadMarker, event: Event) -> Option<Failure> {
         let mut refusal = self.drive(main, event);
-        let patience = Patience::new(Instant::now(), HOME_PATIENCE);
+        let deadline = Deadline::after(Instant::now(), HOME_PATIENCE);
         while self.state.is_parked() {
-            if patience.left(Instant::now()).is_none() {
+            if deadline.passed(Instant::now()) {
                 return refusal.or_else(|| {
                     Some(Failure {
                         reason: Arc::new(PluginError::Other(
@@ -374,7 +374,7 @@ impl<L: ServerSide> Server<L> {
             let ticked = self.drive(main, Event::Tick);
             refusal = refusal.or(ticked);
             if self.state.is_parked() {
-                self.ties.settle.wait_past(seen, patience);
+                self.ties.settle.wait_past(seen, deadline);
             }
         }
         refusal

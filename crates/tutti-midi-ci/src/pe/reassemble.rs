@@ -13,7 +13,7 @@ use super::flow::{PE_TIMEOUT, PeMessageKind, PeSignal, PeTerminator};
 use super::header::{PeHeader, PeHeaderError, PeSubscription};
 use crate::Muid;
 use crate::TimeoutWait;
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 tutti_units::ranged! {
     /// The most messages received at once from all peers: 1 to 128, the Request IDs
@@ -236,7 +236,11 @@ impl PeReassembler {
     /// The instant the earliest message times out, or `None` when none is held.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        Deadline::earliest(self.streams.iter().map(|s| s.wait))
+        self.streams
+            .iter()
+            .map(|s| s.wait)
+            .fold(Deadline::never(), Deadline::sooner)
+            .instant()
     }
 
     /// Takes a chunk that arrived at `now`.
@@ -276,7 +280,7 @@ impl PeReassembler {
     ) -> Result<PeStep, PeRefused> {
         let id = chunk.request_id();
         self.streams
-            .retain(|s| !(s.is(peer, kind, id) && s.wait.expired(now)));
+            .retain(|s| !(s.is(peer, kind, id) && s.wait.passed(now)));
         let at = self.streams.iter().position(|s| s.is(peer, kind, id));
         let refuse = |error, send| Err(PeRefused { error, send });
         let number = match chunk.position() {
@@ -474,7 +478,7 @@ impl PeReassembler {
     pub fn expire(&mut self, now: Instant) -> Vec<PeExpired> {
         let mut expired = Vec::new();
         self.streams.retain(|s| {
-            let due = s.wait.expired(now);
+            let due = s.wait.passed(now);
             if due {
                 expired.push(PeExpired {
                     peer: s.peer,

@@ -39,7 +39,6 @@ vst2 = ["dep:tutti-vst2-host"]
 # on through its dev-dependency; never on in a shipping build.
 testing = [
     "dep:interprocess",
-    "tutti-graph/contract",
     "tutti-plugin-ipc/testing",
     "tutti-plugin-types/testing",
 ]

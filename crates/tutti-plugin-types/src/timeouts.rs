@@ -16,7 +16,9 @@ use thiserror::Error;
 ///
 /// [`Default`] is what a host runs with unless it chooses otherwise; each field
 /// is the deadline of one kind of wait and none is a total (a state transfer's
-/// is the gap between chunks).
+/// is the gap between chunks). A request to the server runs under one row,
+/// chosen by its kind: `param` for a question, `state` for a state's transfer,
+/// `editor` for the editor's window and `rate` for a rate change.
 ///
 /// Non-exhaustive, so a deadline can be added: build one from the default and
 /// set the fields to change (`let mut t = Timeouts::default(); t.call = ..;`).

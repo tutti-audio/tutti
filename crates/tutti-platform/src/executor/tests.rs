@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::*;
+use crate::Deadline;
 
 /// Generous: only guards a hang.
 const HANG_GUARD: Duration = Duration::from_secs(30);
@@ -768,12 +769,12 @@ fn dedicated_threads_wedged_past_the_bound_are_detached_and_end_with_their_futur
 #[test]
 fn a_stop_deadline_is_shared_by_every_join() {
     let t0 = Instant::now();
-    let deadline = os::StopDeadline::after(t0);
-    assert_eq!(deadline.left(t0), os::STOP_BOUND);
+    let deadline = Deadline::after(t0, os::STOP_BOUND);
+    assert_eq!(deadline.left(t0), Some(os::STOP_BOUND));
     let spent = os::STOP_BOUND / 4;
-    assert_eq!(deadline.left(t0 + spent), os::STOP_BOUND - spent);
-    assert_eq!(deadline.left(t0 + os::STOP_BOUND), Duration::ZERO);
-    assert_eq!(deadline.left(t0 + os::STOP_BOUND * 3), Duration::ZERO);
+    assert_eq!(deadline.left(t0 + spent), Some(os::STOP_BOUND - spent));
+    assert_eq!(deadline.left(t0 + os::STOP_BOUND), Some(Duration::ZERO));
+    assert_eq!(deadline.left(t0 + os::STOP_BOUND * 3), Some(Duration::ZERO));
 }
 
 /// **`join` waits for a task that runs on another thread and returns its output.** The

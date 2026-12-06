@@ -14,7 +14,7 @@ fn a_retry_is_due_one_timeout_after_the_last_send() {
     retry.resend(t0 + SECOND, SECOND);
     assert!(!retry.due(t0 + SECOND * 2 - Duration::from_nanos(1)));
     assert!(retry.due(t0 + SECOND * 2));
-    assert_eq!(retry.deadline(), t0 + SECOND * 2);
+    assert_eq!(retry.deadline(), Some(t0 + SECOND * 2));
 }
 
 #[test]
