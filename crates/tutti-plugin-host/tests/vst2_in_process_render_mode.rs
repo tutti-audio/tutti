@@ -3,10 +3,9 @@
 //! `PluginHandle::announce_render_mode` through the handle is the route a bounce driver uses, because `into_parts`
 //! consumes the `Plugin` at load and only the handle survives.
 //!
-//! The in-process VST2 path must populate that route. With the `render_mode`
-//! slot left `None`, `announce_render_mode` returns `false` and does nothing,
-//! and an offline bounce renders every in-process VST2 plugin at live quality
-//! while telling the other three formats otherwise.
+//! The in-process VST2 path must populate that route: an offline bounce must
+//! render every in-process VST2 plugin offline, as the other three formats are
+//! told.
 //!
 //! # What makes this observable
 //!
@@ -24,6 +23,11 @@
 //! that never asked and a host that answered `0` (unknown) both leave
 //! `process_level` at zero — and only one of those is a bug in what is under
 //! test.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test starts the thread that asks off the main thread, outside any executor"
+)]
 
 use std::path::PathBuf;
 use tutti_buffers::Planes;
@@ -192,6 +196,58 @@ fn the_handle_accepts_a_render_mode() {
         "VST2 answers the process level from a host callback, so there is no \
          query a plugin could decline — this must not report a refusal"
     );
+}
+
+/// The probe loaded with its main-thread work going to `work`, whose collector
+/// the test runs itself.
+fn load_collected(work: &tutti_plugin_types::MainWorkHandle) -> Loaded {
+    let path = tutti_fixtures::vst2_probe().to_path_buf();
+    reset_probe(&path);
+    let ref_ = tutti_plugin_types::PluginRef::file(&path);
+    let (unit, handle) =
+        load_client::<Vst2Loaded, f32>(main_thread(), work, &ref_, SampleRate::of(SAMPLE_RATE))
+            .expect("the probe loads");
+    Loaded {
+        unit: unit.bind(tutti_fixtures::tempo()),
+        handle,
+        path,
+    }
+}
+
+/// **A mode asked off the main thread is accepted at once and told by one job
+/// with the newest mode**: three calls (offline, realtime, offline) from another
+/// thread answer `true` with the plugin still at realtime, the collector's run
+/// is one job, and the plugin then renders offline.
+fn an_off_main_render_mode_is_told_by_one_job_with_the_newest_mode() {
+    let _guard = PROBE_LOCK.lock();
+    let (collector, work) = tutti_plugin_types::MainWork::new();
+    let mut loaded = load_collected(&work);
+
+    let handle = loaded.handle.clone();
+    let accepted = std::thread::spawn(move || {
+        [
+            RenderMode::Offline,
+            RenderMode::Realtime,
+            RenderMode::Offline,
+        ]
+        .map(|mode| handle.announce_render_mode(mode))
+    })
+    .join()
+    .expect("the asking thread returns");
+    assert_eq!(accepted, [true; 3]);
+    drive_block(&mut loaded.unit);
+    assert_eq!(
+        read_capture(&loaded.path).process_level,
+        LEVEL_REALTIME,
+        "no tick has run: the plugin is not told yet"
+    );
+    assert_eq!(
+        collector.run(main_thread()),
+        1,
+        "one job for the three calls"
+    );
+    drive_block(&mut loaded.unit);
+    assert_eq!(read_capture(&loaded.path).process_level, LEVEL_OFFLINE);
 }
 
 /// A plugin renders at realtime level when nothing set otherwise.
@@ -391,6 +447,43 @@ fn an_automation_mode_set_on_the_handle_reaches_the_plugin() {
     }
 }
 
+/// **An automation mode asked off the main thread is accepted at once and told
+/// by one job with the newest mode**: the plugin's answer to
+/// `audioMasterGetAutomationState` stays off until the tick runs, then reads
+/// the last of the three modes.
+fn an_off_main_automation_mode_is_told_by_one_job_with_the_newest_mode() {
+    use tutti_plugin_types::AutomationMode;
+    let _guard = PROBE_LOCK.lock();
+    let (collector, work) = tutti_plugin_types::MainWork::new();
+    let mut loaded = load_collected(&work);
+
+    let handle = loaded.handle.clone();
+    let answers = std::thread::spawn(move || {
+        [
+            AutomationMode::Reading,
+            AutomationMode::Writing,
+            AutomationMode::ReadWriting,
+        ]
+        .map(|mode| handle.set_automation_mode(mode))
+    })
+    .join()
+    .expect("the asking thread returns");
+    assert_eq!(answers, [Ok(()), Ok(()), Ok(())]);
+    drive_block(&mut loaded.unit);
+    assert_eq!(
+        read_capture(&loaded.path).automation_state,
+        1,
+        "not told yet"
+    );
+    assert_eq!(
+        collector.run(main_thread()),
+        1,
+        "one job for the three calls"
+    );
+    drive_block(&mut loaded.unit);
+    assert_eq!(read_capture(&loaded.path).automation_state, 4);
+}
+
 /// **A VST2 plugin carries the automation-state feature**, so the session
 /// forwards a mode to it: the host answers the query for every plugin.
 fn a_vst2_plugin_claims_the_automation_state_feature() {
@@ -411,6 +504,8 @@ fn a_vst2_plugin_claims_the_automation_state_feature() {
 fn main() {
     tutti_fixtures::main_thread_cases(tutti_fixtures::cases![
         the_handle_accepts_a_render_mode,
+        an_off_main_render_mode_is_told_by_one_job_with_the_newest_mode,
+        an_off_main_automation_mode_is_told_by_one_job_with_the_newest_mode,
         a_plugin_renders_at_realtime_level_by_default,
         an_offline_mode_set_on_the_handle_reaches_the_plugin,
         restoring_realtime_reaches_the_plugin,

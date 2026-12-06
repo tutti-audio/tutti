@@ -24,6 +24,7 @@
 //! falls through returns `Ok` carrying bytes the probe tagged with context 0 —
 //! a blob saved for a context the caller never asked for.
 
+use clap_sys::ext::params::CLAP_PARAM_IS_AUTOMATABLE;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Sample-rate sentinel meaning "refuse nothing".
@@ -66,6 +67,30 @@ pub(crate) fn refuse_offline() -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tutti_test_plugin_set_refuse_offline(refuse: u32) {
     REFUSE_OFFLINE.store(refuse != 0, Ordering::SeqCst);
+}
+
+/// Whether every parameter is reported without `CLAP_PARAM_IS_AUTOMATABLE`: a
+/// plugin with `clap.param-indication` and nothing to indicate. Read in the
+/// `params.get_info` callback, so a switch set after load takes effect at the
+/// next query.
+static NO_AUTOMATABLE: AtomicBool = AtomicBool::new(false);
+
+/// The flags `params.get_info` reports for a parameter declared with `flags`.
+pub(crate) fn reported_flags(flags: u32) -> u32 {
+    if NO_AUTOMATABLE.load(Ordering::SeqCst) {
+        flags & !CLAP_PARAM_IS_AUTOMATABLE
+    } else {
+        flags
+    }
+}
+
+/// Report no parameter as automatable (`1`) or as declared (`0`).
+///
+/// # Safety
+/// Safe to call; `extern "C"` only so the test can reach it across `dlopen`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_plugin_set_no_automatable(none: u32) {
+    NO_AUTOMATABLE.store(none != 0, Ordering::SeqCst);
 }
 
 /// Refused-`activate` count since the last [`tutti_test_plugin_reset_activation`].

@@ -153,10 +153,8 @@ impl Handle<SaveState> for Session {
 
 impl Handle<SetAutomationState> for Session {
     fn handle(&mut self, cx: &mut Handling<'_>, SetAutomationState { mode }: SetAutomationState) {
-        // Whether the plugin took the mode is not counted: `false` is the format
-        // having no such call (AU's every time), not a refusal.
         if let Some(control) = self.control() {
-            let _ = control.set_automation_state(cx.main, mode);
+            control.set_automation_state(cx.main, mode);
         }
     }
 }

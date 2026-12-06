@@ -666,7 +666,7 @@ unsafe extern "C" fn params_get_info(
     // arguments valid per the CLAP ABI.
     let info = unsafe { &mut *info };
     info.id = p.id;
-    info.flags = p.flags
+    info.flags = crate::refusal::reported_flags(p.flags)
         | if p.id == READONLY_PARAM.load(Ordering::SeqCst) {
             CLAP_PARAM_IS_READONLY
         } else {
@@ -692,7 +692,7 @@ fn extra_info(extra: usize, info: *mut clap_param_info) -> bool {
     // per the CLAP ABI.
     let info = unsafe { &mut *info };
     info.id = EXTRA_PARAM_BASE + extra as u32;
-    info.flags = CLAP_PARAM_IS_AUTOMATABLE;
+    info.flags = crate::refusal::reported_flags(CLAP_PARAM_IS_AUTOMATABLE);
     info.cookie = ptr::null_mut();
     fill_cstr_array(&mut info.name, format!("Extra {extra}").as_bytes());
     fill_cstr_array(&mut info.module, b"Extra");

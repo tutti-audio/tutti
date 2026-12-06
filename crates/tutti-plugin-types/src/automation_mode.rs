@@ -40,20 +40,19 @@ pub enum AutomationMode {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AutomationModeError {
-    /// This plugin carries no automation-state channel (a VST3 controller
+    /// This plugin carries no automation-state channel
+    /// ([`Features::AUTOMATION_STATE`](crate::Features) clear: a VST3 controller
     /// without `IAutomationState`, a CLAP plugin without `param-indication`, an
-    /// Audio Unit, which has none). Permanent: do not retry.
+    /// Audio Unit, which has none). A plugin with the channel never answers it,
+    /// whether or not it has a parameter to tell. Permanent: do not retry.
     #[error("this {format} plugin takes no automation-state advisory")]
     Unsupported {
         /// The plugin's format.
         format: String,
     },
-    /// The advisory did not go: the command queue is full, or an in-process
-    /// plugin's main thread did not run the call. Transient: the next change
-    /// lands.
-    #[error(
-        "the automation-state advisory was dropped: the queue is full or the main thread did not run it"
-    )]
+    /// The advisory did not go: the command queue is full. Transient: the next
+    /// change lands.
+    #[error("the automation-state advisory was dropped: the queue is full")]
     Dropped,
     /// The plugin is gone. Permanent.
     #[error("the plugin is gone")]

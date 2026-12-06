@@ -1,11 +1,9 @@
-//! The off-main-thread routing of the handle's methods (`on_main`), against the
-//! reference VST2 plugin. The expiry rule is `off_main_wait`'s, tested there
-//! over constructed instants.
+//! The off-main-thread routing of the handle's methods, against the reference
+//! VST2 plugin: a question is answered at the main thread's tick.
 
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::{
-    AutomationMode, AutomationModeError, MainWork, MainWorkHandle, ParamAskError, PluginState,
-    PluginValue, RenderMode, StateUse,
+    MainWork, MainWorkHandle, ParamAskError, PluginState, PluginValue, StateUse,
 };
 use tutti_units::ParamId;
 use tutti_units::{Normalized, SampleRate};
@@ -227,15 +225,6 @@ fn the_state_saves_on_the_main_thread() {
     assert!(!state.bytes.is_empty());
 }
 
-/// **The render mode is accepted** (VST2 answers the process level from a
-/// host callback, so there is nothing to decline).
-#[test]
-fn the_render_mode_is_accepted_on_the_main_thread() {
-    let (_unit, handle, _pump) = loaded();
-    assert!(handle.announce_render_mode(RenderMode::Offline));
-    assert!(handle.announce_render_mode(RenderMode::Realtime));
-}
-
 /// **A VST2 plugin that advertises the soft bypass and refuses it claims no
 /// bypass of its own**: the reference plugin answers `canDo(bypass)` and
 /// declines `effSetBypass`, so its node keeps the executor's bypass and the
@@ -248,15 +237,6 @@ fn a_plugin_that_refuses_its_soft_bypass_claims_no_bypass_of_its_own() {
         handle.set_bypassed(true),
         tutti_plugin_types::BypassWrite::NoOwnBypass
     );
-}
-
-/// **The automation advisory reaches an in-process plugin that takes it**:
-/// the reference VST2 plugin carries the channel, so the call on the handle
-/// answers `Ok` from a thread that is not the main one (the pump runs it).
-#[test]
-fn the_automation_advisory_is_delivered_in_process() {
-    let (_unit, handle, _pump) = loaded();
-    assert_eq!(handle.set_automation_mode(AutomationMode::Writing), Ok(()));
 }
 
 /// **A healthy in-process plugin reads alive, with no refusal and zero
@@ -280,30 +260,22 @@ fn a_healthy_in_process_plugin_reads_alive() {
         "there is no process to end"
     );
 }
-/// **The calls that wait for the main thread refuse when nothing has ever
-/// pumped it, and the questions stay pending until the first pump answers
-/// them**: a render mode is refused (`false`) and the advisory is `Dropped`,
-/// never a default that looks like an answer, while the catalog, the text and
-/// the parse are asked and answered by the pump that comes, as a served
-/// plugin's are by its reply.
+/// **The questions stay pending until the first pump answers them**: the
+/// catalog, the text and the parse are asked before any tick and answered by
+/// the pump that comes, as a served plugin's are by its reply.
 #[test]
-fn an_unpumped_main_thread_refuses_the_calls_it_waits_for_and_answers_the_questions_at_its_first_pump()
- {
+fn an_unpumped_main_thread_answers_the_questions_at_its_first_pump() {
     let (collector, work) = MainWork::new();
     let (_unit, handle) = load(&work);
-    let (catalog, text, from_text, mode, automation) = std::thread::spawn(move || {
+    let (catalog, text, from_text) = std::thread::spawn(move || {
         (
             handle.parameter_descriptors(),
             handle.parameter_text(ParamId::new(1), Normalized::of(0.75)),
             handle.parameter_value_from_text(ParamId::new(1), "0.5"),
-            handle.announce_render_mode(RenderMode::Offline),
-            handle.set_automation_mode(AutomationMode::Off),
         )
     })
     .join()
     .expect("the job returns");
-    assert!(!mode);
-    assert_eq!(automation, Err(AutomationModeError::Dropped));
     // Asked before any pump: nothing has answered yet.
     let mut text = std::pin::pin!(text);
     assert_eq!(

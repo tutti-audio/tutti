@@ -824,6 +824,24 @@ impl<L: Loaded> Instance<L> {
             && self.render_mode() == mode
     }
 
+    /// [`set_render_mode`](Self::set_render_mode) for a mode the host owes the
+    /// plugin, no node's Processor in hand: a refusal that raised no notice
+    /// raises [`PluginInvalidation::RenderModeNotApplied`], so the app reads
+    /// every given-up mode from one notice (a refusal the lifecycle reported is
+    /// not reported again). A plugin with no render mode
+    /// ([`RenderModeSupport::Unsupported`]) is told nothing and refuses nothing,
+    /// and a lost plugin has its own report.
+    pub(super) fn tell_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) {
+        let reported = self.reports.len();
+        let accepted = self.set_render_mode(main, mode, None);
+        let declined = !accepted
+            && !self.lifecycle.is_poisoned()
+            && self.mode_support(Some(main)) != Some(RenderModeSupport::Unsupported);
+        if declined && self.reports.len() == reported {
+            self.note_mode_not_applied(mode);
+        }
+    }
+
     /// The render mode a prepare of the graph carries, told to the plugin when
     /// it is not the one the previous prepare carried and not the one the plugin
     /// runs in. Off the main thread nothing is told and nothing is recorded,
@@ -1479,6 +1497,35 @@ mod tests {
         assert!(!cycled(&fake), "{:?}", fake.calls());
         assert_eq!(instance.render_mode(), RenderMode::Offline, "kept");
         assert!(instance.renders());
+    }
+
+    /// **A plugin with no render mode is told nothing and raises no notice**:
+    /// the owed mode is kept for its next activation, and `RenderModeNotApplied`
+    /// is for a decline only.
+    #[test]
+    fn telling_a_plugin_without_a_render_mode_raises_no_notice() {
+        let (mut instance, _rt, _fake) = adopted(RenderModeSupport::Unsupported);
+        instance.tell_render_mode(main_thread(), RenderMode::Offline);
+        assert!(instance.reports.is_empty(), "{:?}", instance.reports);
+    }
+
+    /// **A plugin that takes the mode raises no notice.**
+    #[test]
+    fn telling_a_plugin_that_takes_the_mode_raises_no_notice() {
+        let (mut instance, _rt, fake) = adopted(RenderModeSupport::Live);
+        instance.tell_render_mode(main_thread(), RenderMode::Offline);
+        assert_eq!(fake.told_render_mode(), Some(RenderMode::Offline));
+        assert!(instance.reports.is_empty(), "{:?}", instance.reports);
+    }
+
+    /// **A refusal the lifecycle already reported is reported once**: the
+    /// instance adds no second notice for the mode it was refused.
+    #[test]
+    fn a_refusal_the_lifecycle_reported_is_not_reported_again() {
+        let (mut instance, _rt, fake) = adopted(RenderModeSupport::OnActivation);
+        fake.refuse_rate(Some(SampleRate::SR_48K));
+        instance.tell_render_mode(main_thread(), RenderMode::Offline);
+        assert_eq!(instance.reports.len(), 1, "{:?}", instance.reports);
     }
 
     /// **A live plugin is told the mode where it runs**, and is neither

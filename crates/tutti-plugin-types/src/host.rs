@@ -460,21 +460,24 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
         None
     }
 
-    /// Tells the plugin how the host is automating it. `true` when the format's
-    /// channel carries the mode (the plugin has it:
-    /// [`Features::AUTOMATION_STATE`](crate::Features)); `false` when it has
-    /// none, and nothing was sent. Per format:
+    /// Tells the plugin how the host is automating it, through the format's
+    /// channel when the plugin has one
+    /// ([`Features::AUTOMATION_STATE`](crate::Features)); a plugin without it
+    /// is not told, and the handle answers that at the call. A plugin with the
+    /// channel accepts the mode: a CLAP plugin with no automatable parameter
+    /// has nothing to tell, since CLAP names the level per parameter. Per
+    /// format:
     ///
-    /// - **VST3:** `IAutomationState::setAutomationState` was called on the
+    /// - **VST3:** `IAutomationState::setAutomationState` is called on the
     ///   controller.
-    /// - **CLAP:** `param-indication.set_automation` was called for at least one
+    /// - **CLAP:** `param-indication.set_automation` is called for each
     ///   automatable parameter.
     /// - **VST2:** the host answers `audioMasterGetAutomationState` with the mode
     ///   from now on; the plugin learns it only when it asks.
-    /// - **AU:** never `true`: the format has no such call.
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
+    /// - **AU:** the format has no such call; the default takes the mode and
+    ///   drops it.
+    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
         let _ = (main, mode);
-        false
     }
 
     /// Tells the plugin's host what the host says of the track the plugin sits

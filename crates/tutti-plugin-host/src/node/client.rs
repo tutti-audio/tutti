@@ -654,23 +654,6 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         }
     }
 
-    /// Sets the render mode the plugin runs in, as its
-    /// [`render_mode_support`](tutti_plugin_types::Driven::render_mode_support)
-    /// says: told live, or a reconfiguration through the lifecycle whose
-    /// activation carries the mode, or (where the plugin has no mode) kept for
-    /// its next activation with the plugin left running.
-    ///
-    /// `false` off the main thread, where the plugin cannot be told, for a
-    /// plugin with no mode, and when the plugin refuses the mode or the
-    /// reconfiguration. Takes the instance lock, so call it from a control
-    /// thread, not the audio thread.
-    pub fn set_render_mode(&self, mode: tutti_plugin_types::RenderMode) -> bool {
-        match MainThreadMarker::new() {
-            Some(main) => self.inner.lock().set_render_mode(main, mode, None),
-            None => false,
-        }
-    }
-
     /// Where the node's pump delivers what it finds of a rate or a render
     /// mode, for an out-of-process plugin: the refusal its activation or a
     /// tell met, a rate's restoring, which no listener of the bridge reports.

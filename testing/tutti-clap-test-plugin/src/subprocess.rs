@@ -286,6 +286,10 @@ pub(crate) fn configure() {
         // SAFETY: a plain atomic store; `unsafe` is on the signature only.
         unsafe { crate::refusal::tutti_test_plugin_set_refuse_offline(n) };
     }
+    if let Some(n) = u32_var("TUTTI_CLAP_PROBE_NO_AUTOMATABLE") {
+        // SAFETY: a plain atomic store; `unsafe` is on the signature only.
+        unsafe { crate::refusal::tutti_test_plugin_set_no_automatable(n) };
+    }
     // Refuse activation at this rate (Hz, matched bit for bit), as
     // `tutti_test_plugin_set_activate_refusal` does in-process: an
     // out-of-process test cannot reach that switch.

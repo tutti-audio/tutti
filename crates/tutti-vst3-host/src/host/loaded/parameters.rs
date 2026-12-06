@@ -365,13 +365,9 @@ impl Vst3Loaded {
     ///
     /// Some plugins change behaviour during automation playback vs recording
     /// (e.g. snapping a knob to the automation lane while reading). No-op if the
-    /// plugin doesn't implement `IAutomationState`. Returns `true` if the call
-    /// was delivered. Must run on the main/UI thread.
-    pub(crate) fn apply_automation_state(
-        &mut self,
-        main: MainThreadMarker,
-        mode: AutomationMode,
-    ) -> bool {
+    /// plugin doesn't implement `IAutomationState`. Must run on the main/UI
+    /// thread.
+    pub(crate) fn apply_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
         self.plugin
             .set_automation_state(main, tutti_vst3_ffi::AutomationStates::from(mode))
     }

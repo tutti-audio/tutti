@@ -64,6 +64,8 @@ pub(crate) enum Render {
     RefusesOffline,
     /// It has no `clap.render`: its rendering does not depend on the mode.
     Absent,
+    /// It takes the mode and has no automatable parameter.
+    NoAutomatable,
 }
 
 /// What each hosting holds to render and to tear down.
@@ -115,6 +117,7 @@ impl Drop for HostedProbe {
         if let Stage::Local { probe, .. } = &self.stage {
             probe.set_activate_refusal(u64::MAX);
             probe.set(ClapSwitch::RefuseOffline, 0);
+            probe.set(ClapSwitch::NoAutomatable, 0);
             probe.set(ClapSwitch::RenderExtension, 1);
             probe.set_gui_mode(GuiMode::Absent);
         }
@@ -156,6 +159,10 @@ impl HostedProbe {
                     ClapSwitch::RefuseOffline,
                     u32::from(render == Render::RefusesOffline),
                 );
+                probe.set(
+                    ClapSwitch::NoAutomatable,
+                    u32::from(render == Render::NoAutomatable),
+                );
                 // Read once, when the plugin loads.
                 probe.set(
                     ClapSwitch::RenderExtension,
@@ -195,6 +202,7 @@ impl HostedProbe {
                     .refuse_rate(refused_hz);
                 match render {
                     Render::Takes => {}
+                    Render::NoAutomatable => env = env.no_automatable(),
                     Render::RefusesOffline => env = env.refuse_offline(),
                     Render::Absent => env = env.without_render(),
                 }
@@ -341,6 +349,15 @@ impl HostedProbe {
     /// took it.
     fn announce(&self, mode: RenderMode) -> bool {
         self.handle.announce_render_mode(mode)
+    }
+
+    /// The `param-indication.set_automation` calls the plugin has received: in
+    /// process only (a served plugin counts in its own process).
+    fn indication_calls(&self) -> Option<u32> {
+        match &self.stage {
+            Stage::Local { probe, .. } => Some(probe.indication_calls()),
+            Stage::Served { .. } => None,
+        }
     }
 
     /// How many times the plugin accepted an activation: in process only (a
@@ -543,8 +560,9 @@ in_both_hostings! {
 
         // The app asks for a mode the plugin refuses: told, and the node is
         // no more rendering than it was.
-        // Whether it took the mode is what the report says.
-        let _ = probe.announce(RenderMode::Offline);
+        // The ask is accepted at once, off the main thread, in either hosting;
+        // whether the plugin took the mode is what the report says.
+        assert!(probe.announce(RenderMode::Offline), "the ask is accepted");
         let refused = probe.wait_for("refused mode", 1, is_mode_refused);
         assert!(
             matches!(refused[0], PluginInvalidation::RenderModeNotApplied { mode: RenderMode::Offline }),
@@ -568,6 +586,26 @@ in_both_hostings! {
         assert_eq!(reports.iter().filter(|e| is_restored(e)).count(), 1, "{reports:?}");
         // The refused rate and the refused mode: one setting each.
         assert_eq!(probe.refused_settings(), 2, "rate and mode refusals counted");
+    }
+}
+
+in_both_hostings! {
+    a_declined_mode_asked_off_the_main_thread_before_any_pump_is_accepted_and_reported_once,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::RefusesOffline,
+    |probe| {
+        // Nothing has pumped the plugin yet: the ask returns on its own, in
+        // either hosting, and the report comes with the pumps that follow.
+        assert!(probe.announce(RenderMode::Offline), "accepted before any pump");
+        let refused = probe.wait_for("refused mode", 1, is_mode_refused);
+        assert!(
+            matches!(refused[0], PluginInvalidation::RenderModeNotApplied { mode: RenderMode::Offline }),
+            "{refused:?}"
+        );
+        let reports = probe.invalidations();
+        assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
+        assert_eq!(probe.refused_settings(), 1, "the mode counted once");
     }
 }
 
@@ -620,6 +658,24 @@ in_both_hostings! {
             "{reports:?}"
         );
         assert_eq!(probe.activations(), activations, "the plugin was not restarted");
+    }
+}
+
+in_both_hostings! {
+    a_plugin_with_no_automatable_parameter_accepts_an_automation_mode_and_is_told_nothing,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::NoAutomatable,
+    |probe| {
+        use tutti_plugin_types::AutomationMode;
+        let before = probe.indication_calls();
+        // CLAP names the level per parameter, so a plugin with the channel and
+        // nothing to indicate has nothing to refuse: the handle accepts, in
+        // either hosting. The in-process plugin's capture is the plugin's own
+        // process; a served plugin's is across the process boundary.
+        assert_eq!(probe.handle.set_automation_mode(AutomationMode::Writing), Ok(()));
+        probe.idle();
+        assert_eq!(probe.indication_calls(), before, "no parameter was told");
     }
 }
 

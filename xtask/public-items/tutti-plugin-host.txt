@@ -107,7 +107,6 @@ fn in_process_erased::AnyInProcessClient::bind
 fn in_process_erased::AnyInProcessClient::controls
 fn in_process_erased::AnyInProcessClient::meter
 fn in_process_erased::AnyInProcessClient::new
-fn in_process_erased::AnyInProcessClient::set_render_mode
 fn in_process_erased::Commit::commit
 fn in_process_erased::Commit::new
 fn in_process_erased::InProcessNode::into_parts
@@ -138,7 +137,6 @@ fn node::client::InProcessClient::live_view
 fn node::client::InProcessClient::midi_translation
 fn node::client::InProcessClient::report_settings_to
 fn node::client::InProcessClient::seed_delivery
-fn node::client::InProcessClient::set_render_mode
 fn node::client::LiveView::announce_render_mode
 fn node::client::LiveView::render_mode
 fn node::client::declared_shape
