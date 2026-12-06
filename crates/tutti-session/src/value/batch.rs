@@ -220,12 +220,40 @@ pub(super) use seal::stage::Sealed as Stageable;
 /// [`Assign`], a [`Modify`] or an [`AnyAssign`], or tuples of up to 16 of them (nested
 /// too), arrays, `Vec`s of one item type, and `Option`s (`None` writes nothing
 /// but keeps its position). Sealed.
+///
+/// ```
+/// # fn set<T: tutti_session::IntoAssign<&'static str>>() {}
+/// type A = tutti_session::AnyAssign;
+/// set::<(A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A)>();
+/// ```
+///
+/// A tuple of 17 is refused:
+///
+/// ```compile_fail
+/// # fn set<T: tutti_session::IntoAssign<&'static str>>() {}
+/// type A = tutti_session::AnyAssign;
+/// set::<(A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A)>();
+/// ```
 pub trait IntoAssign<K>: Stageable {}
 
 /// What [`Session::get`](crate::Session::get) takes: a target (its base), its
 /// [`effective`](crate::ParamTarget::effective) value, or
 /// tuples of up to 16 of them (nested too), arrays, `Vec`s and `Option`s. It
 /// answers in the argument's shape. Sealed.
+///
+/// ```
+/// # fn get<T: tutti_session::IntoRead>() {}
+/// type T = tutti_session::TempoTarget;
+/// get::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
+/// ```
+///
+/// A tuple of 17 is refused:
+///
+/// ```compile_fail
+/// # fn get<T: tutti_session::IntoRead>() {}
+/// type T = tutti_session::TempoTarget;
+/// get::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
+/// ```
 pub trait IntoRead: Readable {}
 
 impl<T: Store> Stageable for Assign<T> {
