@@ -11,7 +11,11 @@ type Vst3Instance = Server<Vst3Loaded>;
 impl Server<Vst3Loaded> {
     /// The plugin, whichever half holds it.
     pub(crate) fn vst3_loaded(&self) -> &Vst3Loaded {
-        crate::served::format::vst3_loaded(&self.lifecycle)
+        match &self.lifecycle {
+            Lifecycle::Loaded(plugin) | Lifecycle::Refused { plugin, .. } => plugin,
+            Lifecycle::Active { controller, .. } => controller.loaded(),
+            Lifecycle::Poisoned => panic!("the plugin is lost"),
+        }
     }
 
     /// [`vst3_loaded`](Self::vst3_loaded), exclusively.

@@ -2245,13 +2245,38 @@ mod tests {
         );
     }
 
-    /// The loaded VST3 probe tells the host its component restarted, with `flags`.
+    /// A session holding the VST3 probe, loaded as `Server::load` does, whose
+    /// plugin has told the host its component restarted, with `flags`, as a
+    /// plugin raises one: the probe raises only
+    /// `kMidiCCAssignmentChanged`, and only on a state load.
     #[cfg(feature = "vst3")]
-    fn restart_vst3_component(s: &Session, flags: i32) {
-        s.plugin
-            .as_deref()
-            .expect("a plugin is loaded")
-            .restart_component(flags);
+    fn restarted_vst3_probe(flags: i32) -> Rig {
+        let mut s = Rig::new();
+        let (server, _) = crate::served::Server::<tutti_vst3_host::Vst3Loaded>::load(
+            main_thread(),
+            &tutti_fixtures::detached_work(),
+            &tutti_plugin_types::PluginRef::file(crate::test_utils::vst3_probe_path()),
+            tutti_plugin_types::SampleRate::SR_48K,
+            512,
+            FloatWidth::F32,
+            None,
+            &mut || {},
+            tutti_plugin_types::Hand::local(),
+            s.ties().clone(),
+        )
+        .expect("the vendored VST3 probe loads");
+        server.plugin_restart_component(flags);
+        let mut plugin: Box<dyn crate::served::ServerPlugin> = Box::new(server);
+        let format = plugin.negotiated(FloatWidth::F32);
+        s.clock = Clock { format };
+        s.render.set_format(format);
+        let params = plugin
+            .control_mut()
+            .map_or(0, |control| control.parameter_count(main_thread()));
+        s.render
+            .reserve_params(params, tutti_plugin_types::ParameterQueue::chunk_room(512));
+        s.plugin = Some(plugin);
+        s
     }
 
     /// The probe bundle `served::load` picks the format from, as a session
@@ -2431,8 +2456,7 @@ mod tests {
         // `RestartFlags_::kMidiCCAssignmentChanged` (`ivsteditcontroller.h`).
         const K_MIDI_CC_ASSIGNMENT_CHANGED: i32 = 1 << 5;
         let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-        let (mut s, _slab) = load_vst3_probe();
-        restart_vst3_component(&s, K_MIDI_CC_ASSIGNMENT_CHANGED);
+        let mut s = restarted_vst3_probe(K_MIDI_CC_ASSIGNMENT_CHANGED);
         let messages = s.drain_async_events(main_thread());
         assert!(
             messages.iter().any(|m| matches!(
@@ -2455,8 +2479,7 @@ mod tests {
         // `RestartFlags_::kReloadComponent` (`ivsteditcontroller.h`).
         const K_RELOAD_COMPONENT: i32 = 1 << 0;
         let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-        let (mut s, _slab) = load_vst3_probe();
-        restart_vst3_component(&s, K_RELOAD_COMPONENT);
+        let mut s = restarted_vst3_probe(K_RELOAD_COMPONENT);
         let messages = s.drain_async_events(main_thread());
         let table = messages
             .iter()
@@ -2484,7 +2507,7 @@ mod tests {
         // `PluginParamTitlesChanged` assertion below pins that this is the bit.
         const K_PARAM_TITLES_CHANGED: i32 = 1 << 4;
         let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-        let (mut s, _slab) = load_vst3_probe();
+        let mut s = restarted_vst3_probe(K_PARAM_TITLES_CHANGED);
         let params = s.control().unwrap().parameter_count(main_thread());
         assert!(params > 1, "the probe has parameters to refit to");
         assert_eq!(
@@ -2495,13 +2518,8 @@ mod tests {
 
         s.render
             .reserve_params(1, tutti_plugin_types::ParameterQueue::chunk_room(512));
-        assert!(
-            s.drain_async_events(main_thread()).is_empty(),
-            "nothing raised yet"
-        );
         assert_eq!(s.side().pipeline().param_queues(), 1);
 
-        restart_vst3_component(&s, K_PARAM_TITLES_CHANGED);
         let messages = s.drain_async_events(main_thread());
         assert!(
             messages

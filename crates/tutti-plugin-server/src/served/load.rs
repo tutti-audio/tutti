@@ -50,7 +50,7 @@ pub(crate) fn load(
     state: Option<(&[u8], StateUse)>,
     before_restore: &mut dyn FnMut(),
     ties: Ties,
-) -> PluginResult<Loaded> {
+) -> PluginResult<LoadedServer> {
     if !plugin.path().exists() {
         return Err(PluginError::Load {
             stage: LoadStage::Scanning,
@@ -110,11 +110,11 @@ type Loader = for<'a> fn(
     Option<(&'a [u8], StateUse)>,
     &mut dyn FnMut(),
     Ties,
-) -> PluginResult<Loaded>;
+) -> PluginResult<LoadedServer>;
 
 /// What a load hands the session: the plugin with its format erased, what the
 /// state restore refused, and the render thread's seat for the Processor.
-pub(crate) type Loaded = (
+pub(crate) type LoadedServer = (
     Box<dyn ServerPlugin>,
     Option<PluginError>,
     Box<dyn RenderEnd>,
@@ -133,7 +133,7 @@ fn load_as<L: ServerSide>(
     state: Option<(&[u8], StateUse)>,
     before_restore: &mut dyn FnMut(),
     ties: Ties,
-) -> PluginResult<Loaded>
+) -> PluginResult<LoadedServer>
 where
     <L as tutti_plugin_types::Loaded>::Processor: 'static,
 {
