@@ -118,7 +118,8 @@ impl<'a> SortedEvents<'a> {
     /// Wrap slices the executor's own rules keep sorted and in-block.
     /// Checked in debug builds.
     pub fn trusted(events: &'a [Event], frames: usize) -> Self {
-        debug_assert_eq!(Self::new(events, frames).map(|_| ()), Ok(()));
+        let checked = Self::new(events, frames).map(|_| ());
+        debug_assert_eq!(checked, Ok(()));
         Self {
             events,
             params: &[],
@@ -129,10 +130,8 @@ impl<'a> SortedEvents<'a> {
     /// keep sorted and in-block. Checked in debug builds.
     #[must_use]
     pub fn trusted_params(self, params: &'a [ParamEvent], frames: usize) -> Self {
-        debug_assert_eq!(
-            Self::with_both(self.events, params, frames).map(|_| ()),
-            Ok(())
-        );
+        let checked = Self::with_both(self.events, params, frames).map(|_| ());
+        debug_assert_eq!(checked, Ok(()));
         Self { params, ..self }
     }
 

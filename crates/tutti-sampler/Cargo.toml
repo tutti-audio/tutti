@@ -35,7 +35,7 @@ testing = []
 # through (`read_wave`, `read_wave_metadata`, `FileIn`).
 tutti-codec = { version = "0.0.1", path = "../tutti-codec" }
 
-# The graph: every node here is a `tutti_graph::Node`, reads
+# The graph: every node here is a `tutti_graph_node::Node`, reads
 # the transport from its block's `Env`, and hands its controls and its fork
 # source over through `IntoNode`.
 tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
@@ -85,8 +85,8 @@ tutti-sampler = { path = ".", features = ["testing", "serde"] }
 tutti-codec = { path = "../tutti-codec", features = ["decode-wav", "decode-flac", "decode-mp3"] }
 # Stimulus nodes (`tutti_nodes::testing`).
 tutti-nodes = { path = "../tutti-nodes", default-features = false, features = ["testing"] }
-# `contract` for the node harnesses (`drive_input`, `Direct`, `BlockRig`).
 tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+# The node harnesses (`drive_input`, `Direct`, `BlockRig`).
 tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 # The engine the clock tests render through.
 tutti-engine = { path = "../tutti-engine" }
