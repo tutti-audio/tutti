@@ -162,6 +162,44 @@ fn the_ring_a_follow_node_needs_is_the_fill_the_fastest_block_and_the_latency() 
     assert!((67..=69).contains(&block), "a block reads {block} frames");
 }
 
+/// **The scratch a prepared node allocates holds what `ring_need` says a block reads.**
+/// A ring far above its target drives the ratio to the fastest; once there, a block
+/// the scratch could not hold would be silence with the ring untouched, so the frames
+/// each block pops are the figure `ring_need` reports (a fill that counts the carried
+/// frames moves by that figure within 2), never none.
+#[test]
+fn a_block_at_the_fastest_ratio_fits_the_scratch_the_need_is_sized_for() {
+    const WANT: usize = 100;
+    let mut rig = Rig::new(WANT, LoopBandwidth::MAX);
+    let need = InletFollowConfig::<f32>::ring_need(
+        ChannelLayout::MONO,
+        Samples::new(WANT),
+        MaxBlock::of(Samples::new(BLOCK)),
+    )
+    .get();
+    let reads = need - WANT - VariableResampler::<f32>::LATENCY.get();
+    rig.push(0.0, 3500);
+    rig.rig.block();
+    let mut before = rig.controls.fill().get();
+    let mut popped = Vec::new();
+    for _ in 0..40 {
+        rig.rig.block();
+        let fill = rig.controls.fill().get();
+        // Reached at the start of the block that read at the fastest ratio.
+        if rig.controls.ratio() == VariableRate::MAX {
+            popped.push(before - fill);
+        }
+        before = fill;
+    }
+    assert!(!popped.is_empty(), "the ratio never reached the fastest");
+    for read in popped {
+        assert!(
+            (reads - 2..=reads + 2).contains(&read),
+            "a block popped {read} of {reads} frames"
+        );
+    }
+}
+
 #[test]
 fn reset_returns_the_ratio_to_unity_and_drops_the_carry() {
     // A ring holding half its target of 400 reads at the slowest ratio (0.95, 5% under

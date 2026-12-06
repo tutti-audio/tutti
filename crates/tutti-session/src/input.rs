@@ -21,7 +21,7 @@
 //! rate, swapping each new ring into the **same node**: nothing is rewired and
 //! the key a host holds stays good. An input that cannot be reopened (its
 //! device is gone) is reported ([`DeviceEvent::InputReopenFailed`]) and left
-//! silent until the next restart tries again.
+//! silent until the next restart tries again: a take on it records silence.
 
 use std::any::{Any, TypeId};
 use std::marker::PhantomData;
@@ -200,7 +200,7 @@ pub trait InputKind<F: PatchFloat>: std::fmt::Debug + Send + Sync + 'static {
 
     /// The frames a ring of `layout` at `rate` must hold for the node, at a graph
     /// prepared for blocks of `max_block`: none for a node that reads a frame per
-    /// frame.
+    /// frame. Only this crate calls it: its [`Sealed`] argument cannot be made outside.
     fn ring_need(
         &self,
         layout: ChannelLayout,
@@ -274,7 +274,10 @@ impl<F: PatchFloat> InputKind<F> for InputFollowConfig {
     ) -> std::result::Result<(InletFollowNode<F>, Samples), InletError> {
         graph.check_inlet_rate(&ring)?;
         let max_block = graph.prepared().max_block();
-        check_depth::<F>(self, ring.layout(), ring.rate(), ring.capacity(), max_block)?;
+        ensure(
+            InputKind::<F>::ring_need(self, ring.layout(), ring.rate(), max_block, Sealed(())),
+            ring.capacity(),
+        )?;
         let target = self.target.to_samples(ring.rate());
         let follow = InletFollowConfig::new(ring, target).bandwidth(self.bandwidth);
         let delay = target + VariableResampler::<F>::LATENCY;
@@ -282,15 +285,8 @@ impl<F: PatchFloat> InputKind<F> for InputFollowConfig {
     }
 }
 
-/// `Ok` when a ring of `have` frames holds what `kind`'s node needs at `max_block`.
-fn check_depth<F: PatchFloat>(
-    kind: &impl InputKind<F>,
-    layout: ChannelLayout,
-    rate: SampleRate,
-    have: Samples,
-    max_block: MaxBlock,
-) -> std::result::Result<(), InletError> {
-    let need = kind.ring_need(layout, rate, max_block, Sealed(()));
+/// `Ok` when a ring of `have` frames holds the `need` frames its node asks for.
+fn ensure(need: Samples, have: Samples) -> std::result::Result<(), InletError> {
     if have < need {
         return Err(InletError::RingTooShort { need, have });
     }
@@ -301,14 +297,8 @@ fn check_depth<F: PatchFloat>(
 trait Reopen<F: PatchFloat>: Send + Sync {
     fn config(&self) -> &InputConfig;
 
-    /// Whether a ring of `layout` and `have` frames holds what the node needs.
-    fn check_depth(
-        &self,
-        layout: ChannelLayout,
-        rate: SampleRate,
-        have: Samples,
-        max_block: MaxBlock,
-    ) -> std::result::Result<(), InletError>;
+    /// [`InputKind::ring_need`].
+    fn ring_need(&self, layout: ChannelLayout, rate: SampleRate, max_block: MaxBlock) -> Samples;
 
     /// A node over `ring` swapped into `node`, and the input's lead.
     fn reopen(
@@ -325,14 +315,8 @@ impl<F: PatchFloat, K: InputKind<F>> Reopen<F> for K {
         InputKind::config(self)
     }
 
-    fn check_depth(
-        &self,
-        layout: ChannelLayout,
-        rate: SampleRate,
-        have: Samples,
-        max_block: MaxBlock,
-    ) -> std::result::Result<(), InletError> {
-        check_depth(self, layout, rate, have, max_block)
+    fn ring_need(&self, layout: ChannelLayout, rate: SampleRate, max_block: MaxBlock) -> Samples {
+        InputKind::ring_need(self, layout, rate, max_block, Sealed(()))
     }
 
     fn reopen(
@@ -541,7 +525,7 @@ impl<F: SessionFloat> Inputs<F> {
         self.held.iter().find(|h| h.node == node)
     }
 
-    /// Closes and forgets the input whose inlet node is `node`, if it is one:
+    /// Closes and forgets the input whose node is `node`, if it is one:
     /// its capture stream drops, and no restart reopens it.
     pub(crate) fn forget(&mut self, node: NodeKey) {
         self.held.retain(|h| h.node != node);
@@ -734,7 +718,7 @@ impl<F: PatchFloat> Handle<F> {
             have,
             ..
         } = &*self.shared;
-        kind.check_depth(*layout, *rate, *have, max_block)
+        ensure(kind.ring_need(*layout, *rate, max_block), *have)
     }
 }
 
