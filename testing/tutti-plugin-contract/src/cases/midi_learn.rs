@@ -24,7 +24,7 @@ const LAST_OF_BLOCK: CCNumber = CCNumber::PAN;
 ///
 /// Panics when an assertion of the case fails.
 ///
-/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#2, tutti.ext-vst3-midi-learn#3
+/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#3
 pub fn the_plugins_own_midi_learn_is_told_every_live_controller<F: Format>() {
     if F::SURFACE.plugin_learn != spec::PluginLearn::Forwards {
         return;
@@ -39,7 +39,7 @@ pub fn the_plugins_own_midi_learn_is_told_every_live_controller<F: Format>() {
     });
 }
 
-/// Every live controller of a block reaches a plugin that answers `IMidiLearn`,
+/// Every unmapped live controller of a block reaches a plugin that answers `IMidiLearn`,
 /// from the main thread and no earlier than the host's next tick, whatever the
 /// app does: the last controller of the block is the one the plugin ends on, and
 /// the controller the plugin learns on ([`spec::LEARNED_CONTROLLER`]) changes its
@@ -113,17 +113,14 @@ pub fn live_controllers_reach_the_plugins_learn<F: Format, L: Loaded>(
     // The controller it learns on: the plugin changes its map and the app is told.
     let learned = CCNumber::of(spec::LEARNED_CONTROLLER);
     render(&mut lifecycle, &[learned]);
-    let told = tick_until(
+    // Returns once the app has been told the map changed; the wait panics when
+    // the notice never comes.
+    tick_until(
         "the learned controller's change notice",
         &mut lifecycle,
         &mut state,
         &mut hand,
         |_, told| told,
-    );
-    assert!(
-        told,
-        "{}: the app is told the plugin's map changed",
-        F::NAME
     );
     assert_eq!(
         aux(&mut lifecycle),

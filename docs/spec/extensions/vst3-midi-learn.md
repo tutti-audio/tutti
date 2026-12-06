@@ -33,3 +33,10 @@ this extension raises none of its own.
 | id | counter | counts |
 |---|---|---|
 | `ext-vst3-midi-learn.counter#1` | `ext-vst3-midi-learn.dropped` | forwarded messages past the capacity (`ext-vst3-midi-learn#4`) |
+
+## Differences from the code today
+
+- A controller the effective table maps (a declared `IMidiMapping` row or an app-map row)
+  becomes a parameter change in the plugin node and is not forwarded to `IMidiLearn`, so the plugin
+  cannot rebind a mapped controller and the app's map gates the forwarding, against
+  `ext-vst3-midi-learn#2`.

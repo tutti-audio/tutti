@@ -134,5 +134,6 @@ No format text is ambiguous or silent on a point this chapter decides.
   `HotMapParameterMIDIMapping` (44), so `midimap.changed` is never raised for an AU
   (`midimap.notice#1`, `ext-au-hot-map#3`).
 - App-side learn does not exist.
+- VST3: a controller the effective table maps is not forwarded to `IMidiLearn`, so the plugin cannot rebind a mapped controller (`ext-vst3-midi-learn#2`).
 - The session's write returns nothing and the read says only what the app wants; it becomes
   applied/pending.

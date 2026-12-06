@@ -491,11 +491,11 @@ fn vst3_cpp_changed_table_reaches_the_app_unasked_across_the_process_boundary() 
     a_served_changed_table_reaches_the_app_unasked::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
 }
 
-/// **A served plugin's own MIDI learn is told every live controller of a block**:
+/// **A served plugin's own MIDI learn is told every unmapped live controller of a block**:
 /// the in-process case's body over the production driver, forwarded by the
 /// server on its own main. `aux` is the plugin's own value, asked of the server.
 ///
-/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#2, tutti.ext-vst3-midi-learn#3
+/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#3
 fn a_served_plugins_own_midi_learn_is_told_every_live_controller<F: Format>(path: PathBuf) {
     live_controllers_reach_the_plugins_learn::<F, _>(launched::<F>(path), false, |lifecycle| {
         let Lifecycle::Active { controller, .. } = lifecycle else {
