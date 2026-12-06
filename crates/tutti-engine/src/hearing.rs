@@ -5,9 +5,8 @@
 //! kind: [`Engine`](crate::Engine) writes each chunk of its output buffer,
 //! device-width and after the fader (the engine's output buffer in the graph's
 //! float format, before the device layer clamps and converts it), to the rings of a [`TapReader`], the same
-//! reader type. It is written by [`Engine::process`](crate::Engine::process)
-//! and [`Engine::process_segment`](crate::Engine::process_segment), so a
-//! device callback and an offline session's `render` feed it; an export forks
+//! reader type. It is written by [`Engine::process`](crate::Engine::process),
+//! so a device callback and an offline session's `render` feed it; an export forks
 //! the graph and renders without the engine, so it never does.
 //!
 //! # The hand-over

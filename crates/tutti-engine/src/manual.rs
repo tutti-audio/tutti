@@ -172,7 +172,7 @@ impl<F: Float> ManualStream<F> {
 
     /// Returns the channel count this stream was opened at.
     pub fn channels(&self) -> Option<usize> {
-        self.with_block(|b| b.channels())
+        self.with_block(|b| usize::from(b.layout().count()))
     }
 
     /// Delivers a backend error exactly as a driver's error callback would

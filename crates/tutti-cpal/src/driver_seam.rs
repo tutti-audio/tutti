@@ -379,7 +379,7 @@ impl CpalDriver {
     ) -> Result<(cpal::Stream, Option<OutputQuantum>)> {
         let back = Arc::new(Mutex::new(None));
         let kept = Arc::new(AtomicBool::new(false));
-        let channels = block.channels();
+        let channels = usize::from(block.layout().count());
         let attempt = |config: &cpal::StreamConfig, block| {
             let hold = Hold {
                 block: Some(block),

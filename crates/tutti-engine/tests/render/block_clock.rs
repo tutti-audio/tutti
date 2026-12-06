@@ -47,42 +47,36 @@ fn motion(event: MotionCommand) {
     });
 }
 
-fn render(engine: &Engine, frames: usize, segment: bool) {
-    let mut out = vec![0.0f32; frames * 2];
+fn render(engine: &Engine, frames: usize) {
+    let mut out = vec![-9.0f32; frames * 2];
     let mut block = InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap();
-    if segment {
-        engine.process_segment(&mut block);
-    } else {
-        engine.process(&mut block);
-    }
+    engine.process(&mut block);
 }
 
 /// **A reading is the call's start**: nothing before the first call; after
 /// each call the frame it began at (the frames rendered before it) and an OS
-/// time between the moments around it, for both entry points.
+/// time between the moments around it.
 #[test]
 fn each_call_publishes_where_it_began() {
-    for segment in [false, true] {
-        let engine = engine();
-        let reader = engine.block_clock();
-        assert_eq!(reader.read(), None, "nothing before the first call");
+    let engine = engine();
+    let reader = engine.block_clock();
+    assert_eq!(reader.read(), None, "nothing before the first call");
 
-        let before = tutti_platform::monotonic_ns();
-        render(&engine, 256, segment);
-        let first = reader.read().expect("published by the first call");
-        assert_eq!(first.frame, Frame::new(0));
-        assert_eq!(first.rate, SampleRate::of(RATE));
-        assert!(first.os_ns >= before && first.os_ns <= tutti_platform::monotonic_ns());
+    let before = tutti_platform::monotonic_ns();
+    render(&engine, 256);
+    let first = reader.read().expect("published by the first call");
+    assert_eq!(first.frame, Frame::new(0));
+    assert_eq!(first.rate, SampleRate::of(RATE));
+    assert!(first.os_ns >= before && first.os_ns <= tutti_platform::monotonic_ns());
 
-        render(&engine, 512, segment);
-        let second = reader.read().expect("published by the second call");
-        assert_eq!(
-            second.frame,
-            Frame::new(256),
-            "the second call begins where the first ended"
-        );
-        assert!(second.os_ns >= first.os_ns);
-    }
+    render(&engine, 512);
+    let second = reader.read().expect("published by the second call");
+    assert_eq!(
+        second.frame,
+        Frame::new(256),
+        "the second call begins where the first ended"
+    );
+    assert!(second.os_ns >= first.os_ns);
 }
 
 /// **One read is one instant**: through play, a stop and a locate (a few
@@ -95,7 +89,7 @@ fn a_stop_and_a_locate_land_in_one_snapshot() {
     let reader = engine.block_clock();
     let beat_of = |frames: u64| frames as f64 * 2.0 / RATE;
 
-    render(&engine, 256, false);
+    render(&engine, 256);
     let p = reader.playhead();
     assert_eq!(
         (p.playing(), p.beat(), p.frame()),
@@ -103,7 +97,7 @@ fn a_stop_and_a_locate_land_in_one_snapshot() {
     );
 
     motion(MotionCommand::Play);
-    render(&engine, 480, false);
+    render(&engine, 480);
     let p = reader.playhead();
     assert!(p.playing(), "the play landed on the call's first frame");
     assert_eq!(
@@ -111,7 +105,7 @@ fn a_stop_and_a_locate_land_in_one_snapshot() {
         (Frame::new(256), Beat::new(0.0), Seconds::new(0.0))
     );
 
-    render(&engine, 480, false);
+    render(&engine, 480);
     let p = reader.playhead();
     assert!(p.playing());
     assert_eq!(p.frame(), Frame::new(736));
@@ -119,7 +113,7 @@ fn a_stop_and_a_locate_land_in_one_snapshot() {
     assert!((p.seconds().get() - p.beat().get() / 2.0).abs() < 1e-12);
 
     motion(MotionCommand::stop_unfaded());
-    render(&engine, 480, false);
+    render(&engine, 480);
     let p = reader.playhead();
     assert!(
         !p.playing(),
@@ -133,7 +127,7 @@ fn a_stop_and_a_locate_land_in_one_snapshot() {
     assert!((p.seconds().get() - p.beat().get() / 2.0).abs() < 1e-12);
 
     motion(MotionCommand::locate(Beat::new(8.0)));
-    render(&engine, 480, false);
+    render(&engine, 480);
     let p = reader.playhead();
     assert_eq!(
         (p.playing(), p.beat(), p.seconds()),
@@ -151,7 +145,7 @@ fn a_reader_on_another_thread_never_sees_two_calls_mixed() {
     let engine = engine();
     let reader = engine.block_clock();
     motion(MotionCommand::Play);
-    render(&engine, 480, false);
+    render(&engine, 480);
     let done = std::sync::atomic::AtomicBool::new(false);
     let reads = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
@@ -172,7 +166,7 @@ fn a_reader_on_another_thread_never_sees_two_calls_mixed() {
             reads
         });
         for _ in 0..20_000 {
-            render(&engine, 480, false);
+            render(&engine, 480);
         }
         done.store(true, std::sync::atomic::Ordering::Release);
         watcher.join().expect("the watcher")
@@ -224,7 +218,7 @@ fn frames_date_block_n_at_the_origin_plus_n_blocks() {
         let reader = engine.block_clock();
         let mut origin = None;
         for n in 0..200usize {
-            render(&engine, 512, n % 2 == 1);
+            render(&engine, 512);
             let at = reader.read().expect("published").os_ns;
             let origin = *origin.get_or_insert(at);
             assert_eq!(
@@ -251,7 +245,7 @@ fn rerated(from: f64, to: f64) {
     let mut seen: Vec<(usize, u64)> = Vec::new();
     let mut origin = None;
     let mut step = |engine: &Engine, frames: usize| {
-        render(engine, frames, false);
+        render(engine, frames);
         let reading = reader.read().expect("published");
         let origin = *origin.get_or_insert(reading.os_ns);
         assert_eq!(
@@ -292,19 +286,16 @@ fn frames_add_each_block_at_its_own_rate() {
     rerated(44_100.0, 48_000.0);
 }
 
-/// **`Os` dates from the OS clock**: through both entry points the dates never
-/// go back.
+/// **`Os` dates from the OS clock**: the dates never go back.
 #[test]
 fn os_dates_never_go_back() {
-    for segment in [false, true] {
-        let (engine, _ed, _transport) = dated(BlockDates::Os, RATE);
-        let reader = engine.block_clock();
-        let mut last = i64::MIN;
-        for _ in 0..50 {
-            render(&engine, 128, segment);
-            let at = reader.read().expect("published").os_ns;
-            assert!(at >= last, "{at} after {last}");
-            last = at;
-        }
+    let (engine, _ed, _transport) = dated(BlockDates::Os, RATE);
+    let reader = engine.block_clock();
+    let mut last = i64::MIN;
+    for _ in 0..50 {
+        render(&engine, 128);
+        let at = reader.read().expect("published").os_ns;
+        assert!(at >= last, "{at} after {last}");
+        last = at;
     }
 }
