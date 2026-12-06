@@ -1675,6 +1675,17 @@ impl BlockDirection {
     }
 }
 
+impl From<BlockDirection> for u8 {
+    fn from(direction: BlockDirection) -> u8 {
+        match direction {
+            BlockDirection::Input => 0b01,
+            BlockDirection::Output => 0b10,
+            BlockDirection::Bidirectional => 0b11,
+            BlockDirection::Reserved(r) => r.get(),
+        }
+    }
+}
+
 /// The primary role a Function Block declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1703,6 +1714,17 @@ impl UiHint {
     }
 }
 
+impl From<UiHint> for u8 {
+    fn from(hint: UiHint) -> u8 {
+        match hint {
+            UiHint::Unknown => 0,
+            UiHint::Receiver => 1,
+            UiHint::Sender => 2,
+            UiHint::Both => 3,
+        }
+    }
+}
+
 /// Whether a Function Block is a MIDI 1.0 port; `0x03` is reserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1726,6 +1748,17 @@ impl Midi1Port {
             1 => Self::Unrestricted,
             2 => Self::Restricted,
             n => Self::Reserved(Reserved::wire(n)),
+        }
+    }
+}
+
+impl From<Midi1Port> for u8 {
+    fn from(port: Midi1Port) -> u8 {
+        match port {
+            Midi1Port::No => 0,
+            Midi1Port::Unrestricted => 1,
+            Midi1Port::Restricted => 2,
+            Midi1Port::Reserved(r) => r.get(),
         }
     }
 }

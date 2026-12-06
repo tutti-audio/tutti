@@ -11,8 +11,9 @@ use super::call::{abi, call};
 use super::{Clock, Error};
 use crate::bindings::Windows::Devices::Midi2::IMidiEndpointConnectionSource;
 use crate::bindings::Windows::Devices::Midi2::{
-    IMidiMessageReceivedEventSource, MidiEndpointConnection, MidiMessageReceivedEventArgs,
-    MidiSendMessageResults, MidiSession,
+    IMidiEndpointMessageProcessingPlugin, IMidiMessageReceivedEventSource, MidiEndpointConnection,
+    MidiMessageProcessingPluginAddResult, MidiMessageReceivedEventArgs, MidiSendMessageResults,
+    MidiSession,
 };
 use crate::bindings::Windows::Foundation::TypedEventHandler;
 
@@ -35,19 +36,24 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Creates the connection, registers `on_message` as its handler, then opens it: the
-    /// service sends nothing before the open.
+    /// Creates the connection, adds `plugin` if there is one, registers `on_message` as its
+    /// handler, then opens it: the service sends nothing before the open, and takes a plugin
+    /// before it.
     pub(super) fn open_receiving<F>(
         session: &MidiSession,
         clock: Clock,
         endpoint_id: &str,
+        plugin: Option<&IMidiEndpointMessageProcessingPlugin>,
         on_message: F,
     ) -> Result<Self, Error>
     where
         F: FnMut(Result<(Option<Instant>, Ump), Error>) + Send + 'static,
     {
         let (connection, id) = create(session, endpoint_id)?;
-        match register(&connection, clock, on_message) {
+        let token = plugin
+            .map_or(Ok(()), |plugin| add_plugin(&connection, plugin))
+            .and_then(|()| register(&connection, clock, on_message));
+        match token {
             Ok(token) => Self::open(session, clock, connection, id, Some(token)),
             Err(e) => {
                 // The registration's error is the one to report.
@@ -175,6 +181,26 @@ fn create(
         windows_core::Interface::cast(&connection).map_err(super::error::call("QueryInterface"))?;
     let id = call!("ConnectionId", source, ConnectionId() -> windows_core::GUID)?;
     Ok((connection, id))
+}
+
+/// Adds `plugin` to the connection, which the service takes only before the open.
+fn add_plugin(
+    connection: &MidiEndpointConnection,
+    plugin: &IMidiEndpointMessageProcessingPlugin,
+) -> Result<(), Error> {
+    let added = call!(
+        "AddMessageProcessingPlugin",
+        *connection,
+        AddMessageProcessingPlugin(windows_core::Interface::as_raw(plugin))
+            -> MidiMessageProcessingPluginAddResult
+    )?;
+    if added == MidiMessageProcessingPluginAddResult::Succeeded {
+        Ok(())
+    } else {
+        Err(Error::Refused {
+            call: "AddMessageProcessingPlugin",
+        })
+    }
 }
 
 /// Registers `on_message` as the connection's message handler, and returns its token.

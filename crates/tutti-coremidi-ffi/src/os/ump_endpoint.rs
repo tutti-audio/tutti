@@ -605,35 +605,53 @@ impl Drop for UmpEndpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checks::blocks::{
-        DIRECTION_BIDIRECTIONAL, DIRECTION_INPUT, DIRECTION_OUTPUT, MIDI1_NOT_A_PORT,
-        MIDI1_RESTRICTED, MIDI1_UNRESTRICTED, UI_HINT_BOTH, UI_HINT_RECEIVER, UI_HINT_SENDER,
-        UI_HINT_UNKNOWN,
-    };
+    use tutti_ump::{BlockDirection, Midi1Port, UiHint};
 
-    /// The numbers the spec's fields map to are the values of CoreMIDI's own
-    /// enums, so a block created from them is the block the spec describes.
+    /// The spec's numbers for the fields are the values of CoreMIDI's own enums, so a
+    /// block created from them is the block the spec describes.
     #[test]
-    fn the_mapped_numbers_are_the_platform_enum_values() {
-        assert_eq!(MIDIUMPFunctionBlockDirection::Input.0, DIRECTION_INPUT);
-        assert_eq!(MIDIUMPFunctionBlockDirection::Output.0, DIRECTION_OUTPUT);
+    fn the_spec_numbers_are_the_platform_enum_values() {
+        let number = |spec: u8| i32::from(spec);
+        assert_eq!(
+            MIDIUMPFunctionBlockDirection::Input.0,
+            number(BlockDirection::Input.into())
+        );
+        assert_eq!(
+            MIDIUMPFunctionBlockDirection::Output.0,
+            number(BlockDirection::Output.into())
+        );
         assert_eq!(
             MIDIUMPFunctionBlockDirection::Bidirectional.0,
-            DIRECTION_BIDIRECTIONAL
+            number(BlockDirection::Bidirectional.into())
         );
-        assert_eq!(MIDIUMPFunctionBlockMIDI1Info::NotMIDI1.0, MIDI1_NOT_A_PORT);
+        assert_eq!(
+            MIDIUMPFunctionBlockMIDI1Info::NotMIDI1.0,
+            number(Midi1Port::No.into())
+        );
         assert_eq!(
             MIDIUMPFunctionBlockMIDI1Info::UnrestrictedBandwidth.0,
-            MIDI1_UNRESTRICTED
+            number(Midi1Port::Unrestricted.into())
         );
         assert_eq!(
             MIDIUMPFunctionBlockMIDI1Info::RestrictedBandwidth.0,
-            MIDI1_RESTRICTED
+            number(Midi1Port::Restricted.into())
         );
-        assert_eq!(MIDIUMPFunctionBlockUIHint::Unknown.0, UI_HINT_UNKNOWN);
-        assert_eq!(MIDIUMPFunctionBlockUIHint::Receiver.0, UI_HINT_RECEIVER);
-        assert_eq!(MIDIUMPFunctionBlockUIHint::Sender.0, UI_HINT_SENDER);
-        assert_eq!(MIDIUMPFunctionBlockUIHint::SenderReceiver.0, UI_HINT_BOTH);
+        assert_eq!(
+            MIDIUMPFunctionBlockUIHint::Unknown.0,
+            number(UiHint::Unknown.into())
+        );
+        assert_eq!(
+            MIDIUMPFunctionBlockUIHint::Receiver.0,
+            number(UiHint::Receiver.into())
+        );
+        assert_eq!(
+            MIDIUMPFunctionBlockUIHint::Sender.0,
+            number(UiHint::Sender.into())
+        );
+        assert_eq!(
+            MIDIUMPFunctionBlockUIHint::SenderReceiver.0,
+            number(UiHint::Both.into())
+        );
     }
 
     const OP: Operation = Operation::RegisterFunctionBlocks;

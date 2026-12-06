@@ -209,6 +209,30 @@ fn function_block_fields() {
     assert!(matches!(three.midi1, Midi1Port::Reserved(r) if r.get() == 3));
 }
 
+// §7.1.8, Figure 22: each field's number as the spec has it, and a reserved value as read
+// converts back to the number that was read.
+#[test]
+fn function_block_field_numbers() {
+    assert_eq!(u8::from(BlockDirection::Input), 0b01);
+    assert_eq!(u8::from(BlockDirection::Output), 0b10);
+    assert_eq!(u8::from(BlockDirection::Bidirectional), 0b11);
+    assert_eq!(u8::from(Midi1Port::No), 0x00);
+    assert_eq!(u8::from(Midi1Port::Unrestricted), 0x01);
+    assert_eq!(u8::from(Midi1Port::Restricted), 0x02);
+    assert_eq!(u8::from(UiHint::Unknown), 0b00);
+    assert_eq!(u8::from(UiHint::Receiver), 0b01);
+    assert_eq!(u8::from(UiHint::Sender), 0b10);
+    assert_eq!(u8::from(UiHint::Both), 0b11);
+    // Direction 0b00 and MIDI 1.0 0x03 are reserved.
+    let Ok(Message::Stream(Stream::FunctionBlockInfo(info))) =
+        Ump([0xF011_000C, 0x0001_0000, 0, 0]).decode()
+    else {
+        panic!()
+    };
+    assert_eq!(u8::from(info.direction), 0);
+    assert_eq!(u8::from(info.midi1), 3);
+}
+
 // §7.1.8, Figure 22: the User Interface Hint is the two bits 5-4 of the first word, so
 // `UiHint::masked` reads bits 0-1 of what it is given and no others, and the decoder agrees
 // whatever the bits around the field hold.

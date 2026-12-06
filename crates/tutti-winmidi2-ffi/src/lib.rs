@@ -3,9 +3,9 @@
 //! `tutti-midi-hardware` makes into the `Windows.Devices.Midi2` API lives here, behind
 //! safe handles; the backend above it is `#![forbid(unsafe_code)]` and holds the logic.
 //!
-//! The crate takes and returns `tutti-ump`'s `Ump` for a message and `tutti-platform`'s
-//! `Instant` for a time: the service carries UMP words as they are, and its timestamps are
-//! points on the clock `Instant` reads.
+//! The crate takes and returns `tutti-ump`'s `Ump` for a message, its field types for what a
+//! virtual device declares, and `tutti-platform`'s `Instant` for a time: the service carries
+//! UMP words as they are, and its timestamps are points on the clock `Instant` reads.
 //!
 //! The crate is empty off Windows, except the timestamp arithmetic, which has no OS call
 //! and is tested on every target.
@@ -20,7 +20,8 @@
 //! | `Session` | the app's session with the service, closed by `close` or by dropping it |
 //! | `Connection` | an open connection to an endpoint, made by `Session::connect` (or `Session::connect_send_only`, which registers no handler): `send` a `Ump` now or at an `Instant`, and a callback that receives each `Ump` with its `Instant`, or the `Error` that kept a message from being read, on the service's thread; `close`, or dropping it, removes the handler and disconnects it, and a closed connection refuses a send with `Error::Closed` |
 //! | `Watcher`, `Change` | the service's endpoint list followed: each endpoint added, removed or updated, on the service's thread, and the watcher stopping on its own as an `Error`; dropping it removes its handlers and stops it |
-//! | `Error` | the named causes: the API missing, the service unavailable, a call that failed or was refused, a closed connection, a full buffer, a time that is not a timestamp or is further ahead than the service schedules, a message that is not whole, a watcher that stopped |
+//! | `VirtualDeviceSpec`, `VirtualDevice` | a virtual device the app publishes: `Session::publish` declares the endpoint (its name, Device Identity, Product Instance Id, Endpoint Info) and its Function Blocks as `tutti-ump`'s types, and connects to the device's side of it, where `send` goes to the peers and the handler receives what they send; dropping it closes the connection, which removes the endpoint |
+//! | `Error` | the named causes: the API missing, the service unavailable, a call that failed or was refused, a closed connection, a full buffer, a time that is not a timestamp or is further ahead than the service schedules, a message that is not whole, a watcher that stopped, a declaration the service has no number for (`Refusal`) |
 //!
 //! The bindings in `bindings.rs` are generated from the API's metadata by
 //! `cargo xtask winmidi2-bindings`. Each `unsafe` block here carries one `// SAFETY:`

@@ -11,10 +11,10 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uint};
 
 use tutti_ump::{
-    BlockDirection, CiVersion, DeviceIdentity, EndpointInfoNotification, Field, FirstGroup,
-    FunctionBlockCount, FunctionBlockId, FunctionBlockInfo, FunctionBlocks, GroupSpan,
-    ManufacturerId, Midi1Port, OsFunctionBlock, ProductInstanceId, Protocol, SoftwareRevision,
-    Sysex8StreamCount, U7, UiHint, UmpVersion, read_function_block, read_protocol,
+    BlockNumbers, CiVersion, DeviceIdentity, EndpointInfoNotification, Field, FunctionBlockCount,
+    FunctionBlockInfo, FunctionBlocks, ManufacturerId, OsFunctionBlock, ProductInstanceId,
+    Protocol, SoftwareRevision, Sysex8StreamCount, U7, UiHint, UmpVersion, read_function_block,
+    read_protocol,
 };
 
 use crate::address::ClientId;
@@ -217,44 +217,30 @@ impl BlockFields {
     ///
     /// # Errors
     ///
-    /// [`Error::Reserved`] for a reserved field (the block number, direction,
-    /// first Group, Group span, MIDI-CI version or MIDI 1.0 port), which the record cannot hold.
+    /// [`Error::ReservedBlockField`] for a reserved block number, direction, MIDI 1.0
+    /// port, first Group or Group span, and [`Error::Reserved`] for a reserved
+    /// MIDI-CI version: the record cannot hold them.
     fn of(info: &FunctionBlockInfo) -> Result<Self> {
-        let flags = match info.midi1 {
-            Midi1Port::No => 0,
-            Midi1Port::Unrestricted => BLOCK_IS_MIDI1,
-            Midi1Port::Restricted => BLOCK_IS_MIDI1 | BLOCK_IS_LOWSPEED,
-            Midi1Port::Reserved(_) => {
-                return Err(Error::Reserved {
-                    what: "MIDI 1.0 port",
-                });
-            }
+        let numbers = BlockNumbers::try_from(info)?;
+        // `BlockNumbers` holds only `0` (not a port), `1` (unrestricted) and `2` (restricted).
+        let flags = match numbers.midi1 {
+            0 => 0,
+            1 => BLOCK_IS_MIDI1,
+            _ => BLOCK_IS_MIDI1 | BLOCK_IS_LOWSPEED,
         };
         Ok(Self {
-            id: defined(info.id, "block number", FunctionBlockId::get)?,
+            id: u32::from(numbers.id),
             active: info.active,
             flags,
-            direction: match info.direction {
-                BlockDirection::Input => 1,
-                BlockDirection::Output => 2,
-                BlockDirection::Bidirectional => 3,
-                BlockDirection::Reserved(_) => {
-                    return Err(Error::Reserved { what: "direction" });
-                }
-            },
-            first_group: defined(info.first_group, "first Group", FirstGroup::get)?,
-            num_groups: defined(info.groups_spanned, "Group span", GroupSpan::get)?,
+            direction: u32::from(numbers.direction),
+            first_group: u32::from(numbers.first_group),
+            num_groups: u32::from(numbers.groups_spanned),
             midi_ci_version: match info.midi_ci_version {
                 None => 0,
                 Some(version) => defined(version, "MIDI-CI version", CiVersion::get)?,
             },
             sysex8_streams: u32::from(info.max_sysex8_streams.get()),
-            ui_hint: match info.ui_hint {
-                UiHint::Unknown => 0,
-                UiHint::Receiver => 1,
-                UiHint::Sender => 2,
-                UiHint::Both => 3,
-            },
+            ui_hint: u32::from(u8::from(info.ui_hint)),
         })
     }
 }
@@ -544,6 +530,9 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_ump::{
+        BlockDirection, FirstGroup, FunctionBlockId, GroupSpan, Midi1Port, ReservedBlockField,
+    };
 
     /// Blocks are numbered 0 to 31: a number past that, or one that does not fit
     /// alsa-lib's int, is refused, never published as another block.
@@ -578,22 +567,6 @@ mod tests {
         ));
         assert_eq!(c_name_of(None).unwrap().as_bytes(), b"");
         assert_eq!(c_name_of(Some("ok")).unwrap().as_bytes(), b"ok");
-    }
-
-    /// The reserved MIDI 1.0 port value the spec's table leaves open.
-    fn reserved_port() -> Midi1Port {
-        read_function_block(OsFunctionBlock {
-            active: true,
-            id: 0,
-            direction: 3,
-            ui_hint: UiHint::Unknown,
-            midi1: 3,
-            first_group: 0,
-            groups_spanned: 1,
-            midi_ci_version: 0,
-            max_sysex8_streams: Sysex8StreamCount::new(0),
-        })
-        .midi1
     }
 
     fn fields() -> BlockFields {
@@ -750,38 +723,13 @@ mod tests {
         assert!(matches!(info.id, Field::Reserved(r) if r.get() == 40));
         assert!(matches!(info.groups_spanned, Field::Reserved(r) if r.get() == 0));
         assert!(matches!(info.first_group, Field::Reserved(r) if r.get() == u8::MAX));
-        // The record holds only what the spec defines: each reserved field is
-        // refused, not written through.
-        let refused = |edit: fn(&mut BlockFields)| {
-            let mut record = fields();
-            edit(&mut record);
-            BlockFields::of(&record.info())
-        };
+        // The record holds only what the spec defines: a reserved field is refused,
+        // not written through.
         assert!(matches!(
-            refused(|r| r.id = 40),
-            Err(Error::Reserved { .. })
+            BlockFields::of(&info),
+            Err(Error::ReservedBlockField(ReservedBlockField::BlockNumber))
         ));
-        assert!(matches!(
-            refused(|r| r.direction = 0),
-            Err(Error::Reserved { .. })
-        ));
-        assert!(matches!(
-            refused(|r| r.first_group = 16),
-            Err(Error::Reserved { .. })
-        ));
-        assert!(matches!(
-            refused(|r| r.num_groups = 0),
-            Err(Error::Reserved { .. })
-        ));
-        assert!(refused(|_| {}).is_ok());
-        let reserved_port = FunctionBlockInfo {
-            midi1: reserved_port(),
-            ..fields().info()
-        };
-        assert!(matches!(
-            BlockFields::of(&reserved_port),
-            Err(Error::Reserved { .. })
-        ));
+        assert!(BlockFields::of(&fields().info()).is_ok());
         assert!(matches!(
             protocol_bits(read_protocol(0)),
             Err(Error::Reserved { .. })

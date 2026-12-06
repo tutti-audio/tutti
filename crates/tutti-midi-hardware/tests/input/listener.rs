@@ -14,7 +14,7 @@ use tutti_fixtures::{BlockClock, EventRig};
 use tutti_graph::{EventEdge, EventInletNode, EventInputPort, EventOutputPort};
 use tutti_graph_node::{HostValues, NodeConfig, NodeKey};
 use tutti_midi_runtime::{InputInlets, MidiInputConfig};
-use tutti_ump::Ump;
+use tutti_ump::{MessageType, Ump};
 use tutti_units::{Frame, SampleRate};
 
 /// How long [`Listener::hear`] plays on after the events it waited for.
@@ -24,6 +24,23 @@ const RATE: f64 = 44_100.0;
 const BLOCK: usize = 64;
 const SINK: NodeKey = EventRig::SINK;
 const INPUT: NodeKey = NodeKey(2);
+
+/// The channel-voice messages of `heard`, in order. What an endpoint's own
+/// protocol emits (UMP Stream and Utility messages, MIDI-CI System Exclusive) is
+/// not channel voice and is dropped; every channel-voice message is kept, so a
+/// duplicated or foreign note stays in what a test compares.
+pub(crate) fn channel_voice(heard: &[Ump]) -> Vec<Ump> {
+    heard
+        .iter()
+        .copied()
+        .filter(|ump| {
+            matches!(
+                ump.message_type(),
+                MessageType::Midi1ChannelVoice | MessageType::Midi2ChannelVoice
+            )
+        })
+        .collect()
+}
 
 pub(crate) struct Listener {
     rig: EventRig,
@@ -42,13 +59,6 @@ impl Listener {
 
     /// As [`over`](Self::over), with the engine's input node between the
     /// inlets and the log: a MIDI 1.0 message arrives translated.
-    #[cfg_attr(
-        midi_backend = "midi_services",
-        allow(
-            dead_code,
-            reason = "only the suites of a backend with a virtual endpoint use it"
-        )
-    )]
     pub(crate) fn over_input(inlets: &Arc<InputInlets>) -> Self {
         Self::build(inlets, true)
     }
@@ -115,24 +125,24 @@ impl Listener {
         }
     }
 
-    /// Plays until `count` events have arrived or `patience` has passed, then
-    /// for [`SETTLE`] more, so that an event beyond `count` is heard too, and
-    /// returns what arrived. The wait is for the events, not a span guessed to
-    /// be long enough for a loaded machine.
-    #[cfg_attr(
-        midi_backend = "midi_services",
-        allow(
-            dead_code,
-            reason = "only the suites of a backend with a virtual endpoint use it"
-        )
-    )]
+    /// Plays until `count` channel-voice messages have arrived or `patience`
+    /// has passed, then for [`SETTLE`] more, so that one beyond `count` is heard
+    /// too, and returns everything that arrived. Stream and Utility messages an
+    /// endpoint emits of its own do not count toward `count`. The wait is for the
+    /// notes, not a span guessed to be long enough for a loaded machine.
     pub(crate) fn hear(&mut self, count: usize, patience: Duration) -> Vec<Ump> {
         let end = Instant::now() + patience;
-        while self.rig.seen.lock().unwrap().len() < count && Instant::now() < end {
+        while self.channel_voice_seen() < count && Instant::now() < end {
             self.play();
             Self::pace();
         }
         self.listen(SETTLE)
+    }
+
+    fn channel_voice_seen(&self) -> usize {
+        let seen = self.rig.seen.lock().unwrap();
+        let heard: Vec<Ump> = seen.iter().map(|&(_, _, ump)| ump).collect();
+        channel_voice(&heard).len()
     }
 
     /// Plays until `probe`, which the caller sends into the wire, is heard, then

@@ -2,7 +2,6 @@
 # sorted (`cargo xtask write-public-items` rewrites this file from the tree).
 # A new public item needs its row in the change that adds it, argued in the pull request;
 # a row with no item is deleted, so the list only shrinks on its own.
-enum checks::blocks::BlockField
 enum checks::blocks::BlockRefusal
 enum checks::find::FindError
 enum checks::notification::Notification

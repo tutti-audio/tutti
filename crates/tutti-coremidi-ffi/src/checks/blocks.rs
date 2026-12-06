@@ -7,62 +7,18 @@
 //! ([`BlockRefusal`]), never registered without it. The numbers other apps read are
 //! the ones CoreMIDI gave, which `UmpEndpoint::blocks` reads back.
 
-use tutti_ump::{BlockDirection, CiVersion, Field, FunctionBlockInfo, Midi1Port, UiHint};
-
-/// `MIDIUMPFunctionBlockDirection` of `MIDIMessages.h`: the spec's direction field
-/// (M2-104 §7.1.8) `0b01` input, `0b10` output, `0b11` bidirectional.
-pub(crate) const DIRECTION_INPUT: i32 = 1;
-pub(crate) const DIRECTION_OUTPUT: i32 = 2;
-pub(crate) const DIRECTION_BIDIRECTIONAL: i32 = 3;
-
-/// `MIDIUMPFunctionBlockMIDI1Info`: the spec's MIDI 1.0 port field.
-pub(crate) const MIDI1_NOT_A_PORT: i32 = 0;
-pub(crate) const MIDI1_UNRESTRICTED: i32 = 1;
-pub(crate) const MIDI1_RESTRICTED: i32 = 2;
-
-/// `MIDIUMPFunctionBlockUIHint`: the spec's UI hint field.
-pub(crate) const UI_HINT_UNKNOWN: i32 = 0;
-pub(crate) const UI_HINT_RECEIVER: i32 = 1;
-pub(crate) const UI_HINT_SENDER: i32 = 2;
-pub(crate) const UI_HINT_BOTH: i32 = 3;
+use tutti_ump::{BlockNumbers, CiVersion, Field, FunctionBlockInfo, ReservedBlockField};
 
 /// The largest value of a `MIDIUInteger7`, the type of the groups spanned and of
 /// the SysEx 8 streams.
 const MAX_UINTEGER7: u8 = 0x7F;
-
-/// A field of a Function Block that holds a reserved value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BlockField {
-    /// The block number.
-    Id,
-    /// The direction.
-    Direction,
-    /// The MIDI 1.0 port status.
-    Midi1,
-    /// The first Group.
-    FirstGroup,
-    /// The number of Groups spanned.
-    GroupSpan,
-}
-
-impl core::fmt::Display for BlockField {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            Self::Id => "block number",
-            Self::Direction => "direction",
-            Self::Midi1 => "MIDI 1.0 port status",
-            Self::FirstGroup => "first Group",
-            Self::GroupSpan => "Groups spanned",
-        })
-    }
-}
 
 /// Why a Function Block cannot be created on a CoreMIDI endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BlockRefusal {
     /// A field holds a value the spec reserves, which has no CoreMIDI value.
     #[error("a Function Block's {0} is a reserved value")]
-    Reserved(BlockField),
+    Reserved(#[from] ReservedBlockField),
     /// CoreMIDI numbers an endpoint's blocks by position, so block `id` is
     /// the `id`th block and the blocks' numbers run 0, 1, 2 without a gap.
     #[error("CoreMIDI numbers blocks by position: block {id} is at position {position}")]
@@ -123,30 +79,30 @@ pub(crate) fn platform_blocks(
 ) -> Result<Vec<PlatformBlock>, BlockRefusal> {
     let mut numbered = Vec::with_capacity(blocks.len());
     for (info, name) in blocks {
-        let id = info
-            .id
-            .value()
-            .ok_or(BlockRefusal::Reserved(BlockField::Id))?;
-        numbered.push((id.get(), info, *name));
+        numbered.push((BlockNumbers::try_from(info)?, info, *name));
     }
-    numbered.sort_by_key(|(id, ..)| *id);
+    numbered.sort_by_key(|(numbers, ..)| numbers.id);
     numbered
         .into_iter()
         .enumerate()
-        .map(|(position, (id, info, name))| {
-            if usize::from(id) != position {
-                return Err(BlockRefusal::IdIsNotPosition { id, position });
+        .map(|(position, (numbers, info, name))| {
+            if usize::from(numbers.id) != position {
+                return Err(BlockRefusal::IdIsNotPosition {
+                    id: numbers.id,
+                    position,
+                });
             }
-            platform_block(id, info, name)
+            platform_block(numbers, info, name)
         })
         .collect()
 }
 
 fn platform_block(
-    id: u8,
+    numbers: BlockNumbers,
     info: &FunctionBlockInfo,
     name: Option<&str>,
 ) -> Result<PlatformBlock, BlockRefusal> {
+    let id = numbers.id;
     if let Some(version) = info.midi_ci_version {
         return Err(BlockRefusal::MidiCiVersion { id, version });
     }
@@ -156,40 +112,14 @@ fn platform_block(
             streams: info.max_sysex8_streams.get(),
         });
     }
-    let direction = match info.direction {
-        BlockDirection::Input => DIRECTION_INPUT,
-        BlockDirection::Output => DIRECTION_OUTPUT,
-        BlockDirection::Bidirectional => DIRECTION_BIDIRECTIONAL,
-        _ => return Err(BlockRefusal::Reserved(BlockField::Direction)),
-    };
-    let midi1 = match info.midi1 {
-        Midi1Port::No => MIDI1_NOT_A_PORT,
-        Midi1Port::Unrestricted => MIDI1_UNRESTRICTED,
-        Midi1Port::Restricted => MIDI1_RESTRICTED,
-        _ => return Err(BlockRefusal::Reserved(BlockField::Midi1)),
-    };
-    let ui_hint = match info.ui_hint {
-        UiHint::Unknown => UI_HINT_UNKNOWN,
-        UiHint::Receiver => UI_HINT_RECEIVER,
-        UiHint::Sender => UI_HINT_SENDER,
-        UiHint::Both => UI_HINT_BOTH,
-    };
-    let first_group = info
-        .first_group
-        .value()
-        .ok_or(BlockRefusal::Reserved(BlockField::FirstGroup))?;
-    let groups = info
-        .groups_spanned
-        .value()
-        .ok_or(BlockRefusal::Reserved(BlockField::GroupSpan))?;
     Ok(PlatformBlock {
         name: name.unwrap_or_default().to_owned(),
-        direction,
-        first_group: first_group.get(),
-        groups_spanned: groups.get(),
+        direction: i32::from(numbers.direction),
+        first_group: numbers.first_group,
+        groups_spanned: numbers.groups_spanned,
         max_sysex8_streams: info.max_sysex8_streams.get(),
-        midi1,
-        ui_hint,
+        midi1: i32::from(numbers.midi1),
+        ui_hint: i32::from(u8::from(info.ui_hint)),
         enabled: info.active,
     })
 }

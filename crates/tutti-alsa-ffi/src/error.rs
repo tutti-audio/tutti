@@ -1,5 +1,7 @@
 //! An alsa-lib failure: the call and its code.
 
+use tutti_ump::ReservedBlockField;
+
 /// An alsa-lib function this crate calls, named in the errors it raises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Operation {
@@ -188,9 +190,13 @@ pub enum Error {
     /// hold.
     #[error("a reserved {what} cannot be recorded")]
     Reserved {
-        /// Which field (`"protocol"`, `"MIDI 1.0 port"`).
+        /// Which field (`"protocol"`, `"MIDI-CI version"`).
         what: &'static str,
     },
+    /// A field of a Function Block that holds a value the spec reserves, which
+    /// the sequencer's record has no way to hold.
+    #[error("a reserved {0} cannot be recorded")]
+    ReservedBlockField(#[from] ReservedBlockField),
     /// The sequencer did not give a queue's real time.
     #[error("the sequencer gave no real time for the queue's status")]
     NoQueueTime,

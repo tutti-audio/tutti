@@ -11,7 +11,7 @@
 //! reserved.
 
 use crate::decode::{function_block_info, stream_config};
-use crate::{FunctionBlockInfo, Protocol, Sysex8StreamCount, UiHint};
+use crate::{BlockDirection, FunctionBlockInfo, Midi1Port, Protocol, Sysex8StreamCount, UiHint};
 
 /// The numbers an operating system holds of a Function Block: the fields of a
 /// Function Block Info Notification (M2-104 §7.1.8), each as the OS keeps it.
@@ -52,16 +52,10 @@ pub fn read_function_block(block: OsFunctionBlock) -> FunctionBlockInfo {
     // A value wider than its field cannot be put in the word: it is the field's
     // reserved value the wire could carry.
     let narrow = |raw: u8, width: u8, reserved: u8| if raw > width { reserved } else { raw };
-    let ui_hint = match block.ui_hint {
-        UiHint::Unknown => 0,
-        UiHint::Receiver => 1,
-        UiHint::Sender => 2,
-        UiHint::Both => 3,
-    };
     let w0 = 0xF011_0000
         | (u32::from(block.active) << 15)
         | (u32::from(narrow(block.id, 0x7f, 0x7f)) << 8)
-        | (ui_hint << 4)
+        | (u32::from(u8::from(block.ui_hint)) << 4)
         | (u32::from(narrow(block.midi1, 3, 3)) << 2)
         | u32::from(narrow(block.direction, 3, 0));
     let w1 = (u32::from(block.first_group) << 24)
@@ -69,6 +63,76 @@ pub fn read_function_block(block: OsFunctionBlock) -> FunctionBlockInfo {
         | (u32::from(block.midi_ci_version) << 8)
         | u32::from(block.max_sysex8_streams.get());
     function_block_info(w0, w1)
+}
+
+/// The field of a Function Block Info (M2-104 §7.1.8) that holds a reserved
+/// value, where the block's own numbers are read ([`BlockNumbers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ReservedBlockField {
+    /// The block number.
+    #[error("block number")]
+    BlockNumber,
+    /// The direction.
+    #[error("direction")]
+    Direction,
+    /// The MIDI 1.0 port status.
+    #[error("MIDI 1.0 port status")]
+    Midi1Port,
+    /// The first Group.
+    #[error("first Group")]
+    FirstGroup,
+    /// The number of Groups spanned.
+    #[error("Groups spanned")]
+    GroupsSpanned,
+}
+
+/// The numbers a Function Block Info (M2-104 §7.1.8) gives its block number,
+/// direction, MIDI 1.0 port status, first Group and Groups spanned, as the spec
+/// numbers them: the numbers an operating system's block takes.
+///
+/// A block with a reserved value in one of the five has no such numbers: the
+/// first reserved field, in the order listed, is the [`ReservedBlockField`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockNumbers {
+    /// The block number, `0..=31`.
+    pub id: u8,
+    /// The direction: `1` input, `2` output, `3` bidirectional.
+    pub direction: u8,
+    /// The MIDI 1.0 port status: `0` not a port, `1` unrestricted, `2` restricted.
+    pub midi1: u8,
+    /// The first Group, `0..=15`.
+    pub first_group: u8,
+    /// The Groups spanned, `1..=16`.
+    pub groups_spanned: u8,
+}
+
+impl TryFrom<&FunctionBlockInfo> for BlockNumbers {
+    type Error = ReservedBlockField;
+
+    fn try_from(info: &FunctionBlockInfo) -> Result<Self, ReservedBlockField> {
+        let id = info.id.value().ok_or(ReservedBlockField::BlockNumber)?;
+        if matches!(info.direction, BlockDirection::Reserved(_)) {
+            return Err(ReservedBlockField::Direction);
+        }
+        if matches!(info.midi1, Midi1Port::Reserved(_)) {
+            return Err(ReservedBlockField::Midi1Port);
+        }
+        let first_group = info
+            .first_group
+            .value()
+            .ok_or(ReservedBlockField::FirstGroup)?;
+        let groups_spanned = info
+            .groups_spanned
+            .value()
+            .ok_or(ReservedBlockField::GroupsSpanned)?;
+        Ok(Self {
+            id: id.get(),
+            direction: u8::from(info.direction),
+            midi1: u8::from(info.midi1),
+            first_group: first_group.get(),
+            groups_spanned: groups_spanned.get(),
+        })
+    }
 }
 
 /// The Protocol the number `raw` an operating system holds reads as: `1` MIDI

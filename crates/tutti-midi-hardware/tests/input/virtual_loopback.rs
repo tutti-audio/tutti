@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::listener::Listener;
+use super::listener::{Listener, channel_voice};
 
 use tutti_fixtures::main_thread;
 use tutti_fixtures::midi::{device_identity, note_on};
@@ -58,9 +58,20 @@ fn listed(io: &MidiSession, spec: &VirtualSpec, input: bool) -> DeviceInfo {
     })
 }
 
-fn notes() -> Vec<Ump> {
+/// A note on key `key` in the protocol the endpoint reports: MIDI 1.0 where the
+/// platform has no MIDI 2.0 endpoint, MIDI 2.0 elsewhere.
+fn note(protocol: VirtualProtocol, key: u8, step: u16) -> Ump {
+    match protocol {
+        VirtualProtocol::Midi1 => {
+            tutti_fixtures::midi::m1_note_on(MidiChannel::of(1), key, tutti_ump::U7::of(0x40))
+        }
+        VirtualProtocol::Midi2 => note_on(MidiChannel::of(1), key, 0x8000 + step),
+    }
+}
+
+fn notes(protocol: VirtualProtocol) -> Vec<Ump> {
     (0..5)
-        .map(|n| note_on(MidiChannel::of(1), 60 + n, 0x8000 + u16::from(n)))
+        .map(|n| note(protocol, 60 + n, u16::from(n)))
         .collect()
 }
 
@@ -83,18 +94,21 @@ fn what_a_virtual_endpoint_sends_reaches_a_session_input_in_order() {
     };
     graph.attach(inlet);
     // A probe on a key no test asserts on, so a late one is never a test note.
-    let probe = note_on(MidiChannel::of(1), 59, 0x8000);
+    let probe = note(endpoint.protocol(), 59, 0);
     graph.ready(|| endpoint.send(probe).expect("sends"), PATIENCE);
 
-    let sent = notes();
+    let sent = notes(endpoint.protocol());
     for ump in &sent {
         endpoint.send(*ump).expect("sends");
     }
-    assert_eq!(graph.hear(sent.len(), PATIENCE), sent);
+    assert_eq!(channel_voice(&graph.hear(sent.len(), PATIENCE)), sent);
 }
 
 /// What a session output sends to a virtual endpoint arrives at the
 /// endpoint's producer, in order, as the events of a device input.
+///
+/// The notes are in the protocol the endpoint reports: a session output translates a
+/// MIDI 2.0 note sent to an endpoint listed as MIDI 1.0.
 #[test]
 fn what_a_session_output_sends_reaches_a_virtual_endpoint_in_order() {
     let executor = Executor::new();
@@ -110,16 +124,17 @@ fn what_a_session_output_sends_reaches_a_virtual_endpoint_in_order() {
         .expect("connects");
     graph.ready(
         || {
-            let _ = out.queue(&[(Offset::ZERO, note_on(MidiChannel::of(1), 59, 0x8000))]);
+            let _ = out.queue(&[(Offset::ZERO, note(endpoint.protocol(), 59, 0))]);
         },
         PATIENCE,
     );
 
-    let sent = notes();
+    let sent = notes(endpoint.protocol());
     for ump in &sent {
         assert_eq!(out.queue(&[(Offset::ZERO, *ump)]).packets(), 1);
     }
-    assert_eq!(graph.hear(sent.len(), PATIENCE), sent);
+    // The service may deliver messages of its own to the endpoint: only the notes sent count.
+    assert_eq!(channel_voice(&graph.hear(sent.len(), PATIENCE)), sent);
     assert!(endpoint.is_alive());
 }
 

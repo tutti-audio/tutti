@@ -1,5 +1,8 @@
 use super::*;
-use tutti_ump::{CiVersion, Field, OsFunctionBlock, Sysex8StreamCount, read_function_block};
+use tutti_ump::UiHint;
+use tutti_ump::{
+    CiVersion, Field, OsFunctionBlock, ReservedBlockField, Sysex8StreamCount, read_function_block,
+};
 
 /// A block as an operating system would hold it; the fields a test varies are
 /// overridden.
@@ -160,10 +163,9 @@ fn sysex8_streams_past_seven_bits_are_refused() {
     );
 }
 
-/// A reserved direction (`0b00`) or MIDI 1.0 status (`0b11`) has no CoreMIDI
-/// value and is refused.
+/// A reserved field is refused as `BlockRefusal::Reserved` with the field `tutti-ump` names.
 #[test]
-fn a_reserved_direction_or_midi1_status_is_refused() {
+fn a_reserved_field_is_refused_by_its_name() {
     assert_eq!(
         platform_blocks(&[(
             info(OsFunctionBlock {
@@ -172,17 +174,7 @@ fn a_reserved_direction_or_midi1_status_is_refused() {
             }),
             None
         )]),
-        Err(BlockRefusal::Reserved(BlockField::Direction))
-    );
-    assert_eq!(
-        platform_blocks(&[(
-            info(OsFunctionBlock {
-                midi1: 3,
-                ..os_block(0)
-            }),
-            None
-        )]),
-        Err(BlockRefusal::Reserved(BlockField::Midi1))
+        Err(BlockRefusal::Reserved(ReservedBlockField::Direction))
     );
 }
 

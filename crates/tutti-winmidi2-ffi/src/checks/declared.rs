@@ -1,7 +1,12 @@
 //! What an endpoint declares, as the service's numbers: the Function Blocks and the
-//! endpoint's info.
+//! endpoint's info. What a virtual device declares is refused by name where the service has
+//! no number for it.
+//!
+//! The service takes each field of a Function Block as its own property and numbers the
+//! enumerations as M2-104 §7.1.8 does (direction, MIDI 1.0 port, UI hint), so the mapping
+//! is a refusal of the reserved reads and the spec's numbers, and runs on every target.
 
-use tutti_ump::FunctionBlockInfo;
+use tutti_ump::{BlockNumbers, EndpointInfoNotification, FunctionBlockInfo, ReservedBlockField};
 
 /// One Function Block an endpoint declares: its fields and its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,7 +17,29 @@ pub struct Block {
     pub name: Option<String>,
 }
 
-/// One Function Block as the service's properties give it.
+/// Why the service cannot be given what a virtual device declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    /// A field of a block holds a value the spec reserves.
+    #[error("a declared {0} is a reserved value")]
+    Reserved(#[from] ReservedBlockField),
+    /// A block's MIDI-CI message version is a reserved value.
+    #[error("a declared MIDI-CI version is a reserved value")]
+    ReservedCiVersion,
+    /// The number of Function Blocks the endpoint declares is a reserved value.
+    #[error("a declared Function Block count is a reserved value")]
+    ReservedBlockCount,
+    /// The endpoint declares a count of Function Blocks other than the blocks it is given.
+    #[error("the endpoint declares {declared} Function Blocks and is given {given}")]
+    BlockCount {
+        /// The count the endpoint's info declares.
+        declared: u8,
+        /// The blocks given.
+        given: usize,
+    },
+}
+
+/// One Function Block as the service's properties give and take it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlatformBlock {
     pub(crate) number: u8,
@@ -29,7 +56,7 @@ pub(crate) struct PlatformBlock {
     pub(crate) max_sysex8_streams: u8,
 }
 
-/// The endpoint's declared info as the service's properties give it.
+/// The endpoint's declared info as the service's properties give it and its factory takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlatformInfo {
     pub(crate) midi1: bool,
@@ -41,3 +68,65 @@ pub(crate) struct PlatformInfo {
     pub(crate) version_major: u8,
     pub(crate) version_minor: u8,
 }
+
+/// The endpoint info and its blocks as the service takes them, the blocks in the order given.
+///
+/// # Errors
+///
+/// [`Refusal`] for the first reserved field, and for a declared count that is not the number
+/// of blocks.
+pub(crate) fn platform(
+    info: &EndpointInfoNotification,
+    blocks: &[Block],
+) -> Result<(PlatformInfo, Vec<PlatformBlock>), Refusal> {
+    let declared = info
+        .function_blocks
+        .count()
+        .ok_or(Refusal::ReservedBlockCount)?
+        .get();
+    if usize::from(declared) != blocks.len() {
+        return Err(Refusal::BlockCount {
+            declared,
+            given: blocks.len(),
+        });
+    }
+    let blocks = blocks
+        .iter()
+        .map(platform_block)
+        .collect::<Result<_, _>>()?;
+    let info = PlatformInfo {
+        midi1: info.midi1,
+        midi2: info.midi2,
+        rx_jr: info.rx_jr,
+        tx_jr: info.tx_jr,
+        static_blocks: info.static_function_blocks,
+        block_count: declared,
+        version_major: info.version.major,
+        version_minor: info.version.minor,
+    };
+    Ok((info, blocks))
+}
+
+fn platform_block(block: &Block) -> Result<PlatformBlock, Refusal> {
+    let info = &block.info;
+    let numbers = BlockNumbers::try_from(info)?;
+    let ci_version = match info.midi_ci_version {
+        None => 0,
+        Some(version) => version.value().ok_or(Refusal::ReservedCiVersion)?.get(),
+    };
+    Ok(PlatformBlock {
+        number: numbers.id,
+        name: block.name.clone().unwrap_or_default(),
+        active: info.active,
+        direction: i32::from(numbers.direction),
+        ui_hint: i32::from(u8::from(info.ui_hint)),
+        midi1: i32::from(numbers.midi1),
+        first_group: numbers.first_group,
+        groups: numbers.groups_spanned,
+        ci_version,
+        max_sysex8_streams: info.max_sysex8_streams.get(),
+    })
+}
+
+#[cfg(test)]
+mod tests;
