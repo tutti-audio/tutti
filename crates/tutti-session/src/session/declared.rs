@@ -24,6 +24,8 @@ use crate::patch::{
     InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
     WireDecl, WireEnds, WireId,
 };
+#[cfg(any(feature = "capture", feature = "plugin"))]
+use crate::single_use::check_single_use;
 use crate::value::{Redeclared, declared_param, declared_published, declared_setting};
 use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
 
@@ -297,12 +299,23 @@ pub enum PatchError<K> {
         /// The widest side's count.
         count: usize,
     },
-    /// The key declares a [`Capture`] that is spent: another
-    /// node took its ring, or the patch declares it under two keys. It is
-    /// opened again ([`Session::open_input`](crate::Session::open_input)).
-    #[cfg(feature = "capture")]
-    #[error("{0:?} declares a capture that is spent")]
-    SpentCapture(K),
+    /// The key declares a [`Capture`] or a [`LoadedPlugin`](crate::LoadedPlugin)
+    /// that is spent: a node took it, or its node was removed. A capture is
+    /// opened again ([`Session::open_input`](crate::Session::open_input)), a
+    /// plugin loaded again. Nothing is taken.
+    #[cfg(any(feature = "capture", feature = "plugin"))]
+    #[error("{0:?} declares a capture or a plugin that is spent; open or load it again")]
+    Spent(K),
+    /// One [`Capture`] or [`LoadedPlugin`](crate::LoadedPlugin) is declared under
+    /// two keys in one patch: a node takes it once. Nothing is taken.
+    #[cfg(any(feature = "capture", feature = "plugin"))]
+    #[error("one capture or plugin is declared under both {first:?} and {second:?}")]
+    DeclaredTwice {
+        /// The key declared first.
+        first: K,
+        /// The key declared again with the same handle.
+        second: K,
+    },
     /// The key declares a [`Capture`] opened at another rate than the graph's:
     /// a restart changed the rate before any patch declared it. It is opened
     /// again ([`Session::open_input`](crate::Session::open_input)).
@@ -872,8 +885,30 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         if let Some((key, ..)) = nodes.iter().find(|(_, d, _)| !reflexive(d)) {
             return Err(PatchError::UnequalToItself(key.clone()));
         }
+        // A key that keeps its node declares its handle again, which takes nothing.
+        #[cfg(any(feature = "capture", feature = "plugin"))]
+        let taken = || nodes.iter().filter(|(.., kind)| *kind != Kind::Values);
         #[cfg(feature = "capture")]
-        Self::check_captures(&nodes, self.graph.prepared().sample_rate())?;
+        {
+            let captures = || {
+                taken().filter_map(|(key, declaration, _)| {
+                    let config = declaration.body.node()?;
+                    let capture = config.as_any().downcast_ref::<Capture<C::Float>>()?;
+                    Some((key, capture))
+                })
+            };
+            check_single_use(captures())?;
+            let graph = self.graph.prepared().sample_rate();
+            if let Some((key, _)) = captures().find(|(_, capture)| capture.rate() != graph) {
+                return Err(PatchError::CaptureRate(key.clone()));
+            }
+        }
+        #[cfg(feature = "plugin")]
+        check_single_use(
+            taken().filter_map(|(key, declaration, _)| {
+                Some((key, &declaration.body.plugin()?.loaded))
+            }),
+        )?;
         #[cfg(feature = "plugin")]
         self.check_plugins(&nodes, &mods)?;
         let mut wires = Self::declared_wires(&declared, &seen)?;
@@ -1009,34 +1044,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .set(writes)
             .expect("an initial of a config's own node is addressed, finite and not refused");
         Ok(patched)
-    }
-
-    /// Refuses a capture a node would take that is spent, that the patch
-    /// declares under two keys, or whose ring is not filled at `graph`, the
-    /// graph's rate. A capture a key keeps is not taken again.
-    #[cfg(feature = "capture")]
-    fn check_captures(
-        nodes: &[(K, Declaration<Graph<C::Float>>, Kind)],
-        graph: SampleRate,
-    ) -> Result<(), PatchError<K>> {
-        let mut taking: Vec<&Capture<C::Float>> = Vec::new();
-        for (key, declaration, kind) in nodes {
-            let capture = declaration
-                .body
-                .node()
-                .and_then(|config| config.as_any().downcast_ref::<Capture<C::Float>>());
-            let Some(capture) = capture.filter(|_| *kind != Kind::Values) else {
-                continue;
-            };
-            if capture.is_spent() || taking.iter().any(|&other| capture.is(other)) {
-                return Err(PatchError::SpentCapture(key.clone()));
-            }
-            if capture.rate() != graph {
-                return Err(PatchError::CaptureRate(key.clone()));
-            }
-            taking.push(capture);
-        }
-        Ok(())
     }
 
     /// The wires `patch` declares by their ends, each once.

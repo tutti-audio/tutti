@@ -648,7 +648,7 @@ pub struct PluginHeld {
 /// A swap refused for any other reason closes the incoming plugin, as
 /// [`swap_plugin`](crate::Session::swap_plugin) does. That plugin is spent: the
 /// next patch that declares it is refused with
-/// [`PluginPatchError::Spent`](crate::PluginPatchError::Spent), and it is
+/// [`PatchError::Spent`](crate::PatchError::Spent), and it is
 /// loaded again to be declared again.
 #[cfg(feature = "plugin")]
 #[must_use = "a declaration is part of a patch only once `Session::patch` takes it"]
