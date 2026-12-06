@@ -167,8 +167,7 @@ fn status_of(
 /// applies it, and a newer write to the same parameter replaces one no block
 /// has taken. A knob turn must never stall a UI, so it has no reply to wait
 /// for: the only failure is a parameter the plugin does not declare.
-/// [`set_automation_mode`](Self::set_automation_mode) does not wait either; it
-/// answers at once whether the push was accepted.
+/// [`set_automation_mode`](Self::set_automation_mode) does not wait either.
 ///
 /// **Questions.** [`parameter_text`](Self::parameter_text),
 /// [`parameter_value_from_text`](Self::parameter_value_from_text),
@@ -183,15 +182,12 @@ fn status_of(
 /// Nothing here bounds that wait in process; the session does, by the same
 /// deadline (`tutti-session`'s `ParamAnswer`, `SaveState`).
 ///
-/// **Blocking round-trips.** [`presets`](Self::presets),
-/// [`current_preset`](Self::current_preset),
-/// [`wiring`](Self::wiring),
-/// [`arm_plugin_midi_learn`](Self::arm_plugin_midi_learn) wait for the reply. An
+/// **Main-thread round-trips.** [`presets`](Self::presets),
+/// [`current_preset`](Self::current_preset), [`wiring`](Self::wiring) and
+/// [`arm_plugin_midi_learn`](Self::arm_plugin_midi_learn) take a
+/// `MainThreadMarker`: an in-process plugin answers at once on it, and an
 /// out-of-process plugin's answer is bounded by five seconds, a wedged plugin
-/// spending the whole timeout before it answers "unavailable". An in-process plugin answers at once on
-/// the main thread; off it the call waits up to two seconds for the main
-/// thread's next tick, and answers "unavailable" at once when no tick has ever
-/// run.
+/// spending the whole timeout before it answers "unavailable".
 ///
 /// [`announce_render_mode`](Self::announce_render_mode) and
 /// [`set_automation_mode`](Self::set_automation_mode) never wait: they answer
@@ -201,7 +197,7 @@ fn status_of(
 /// The last group is why this type is `Send + Sync + Clone`: clone the handle
 /// into whatever the host already uses for off-thread work and call it there.
 ///
-/// The blocking group is deliberately **not** `async` and returns no futures.
+/// The main-thread group is deliberately **not** `async` and returns no futures.
 /// That would put an executor choice inside a library that needs none, and would
 /// not save a host any work: the reply arrives on a channel, so a future
 /// would have to be driven by *something* — which is the same something that

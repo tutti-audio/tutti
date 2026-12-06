@@ -701,41 +701,6 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
 /// gone, it reads nothing.
 pub struct LiveView<L: Loaded>(std::sync::Weak<Mutex<Instance<L>>>);
 
-impl<L, F: Float> InProcessClient<L, F>
-where
-    L: tutti_plugin_types::InProcess + 'static,
-    L::Processor: 'static,
-{
-    /// Sets the render mode the plugin runs in, as its
-    /// [`render_mode_support`](tutti_plugin_types::Driven::render_mode_support)
-    /// says: told live, or a reconfiguration through the lifecycle whose
-    /// activation carries the mode, or (where the plugin has no mode) kept for
-    /// its next activation with the plugin left running.
-    ///
-    /// Accepted from any thread, never waiting: on the main thread the plugin is
-    /// told at once, else the mode is owed to the one job the owner's next tick
-    /// runs (the newest mode asked). `false` for a lost plugin, and for a client
-    /// built over a plugin its caller activated, which has no collector to hand
-    /// the job to. A plugin that declines the mode raises
-    /// [`PluginInvalidation::RenderModeNotApplied`](tutti_plugin_types::PluginInvalidation::RenderModeNotApplied).
-    pub fn set_render_mode(&self, mode: tutti_plugin_types::RenderMode) -> bool {
-        let (Some(edits), Some(reload)) = (&self.edits, &self.reload) else {
-            return false;
-        };
-        if self.lost.is_lost() {
-            return false;
-        }
-        let inner: Arc<Mutex<dyn super::control_backend::Resident>> = self.inner.clone();
-        super::control_backend::tell_level(
-            &inner,
-            &edits.post(),
-            &reload.work,
-            super::host_edits::Level::RenderMode(mode),
-        );
-        true
-    }
-}
-
 impl<L: Loaded> Clone for LiveView<L> {
     fn clone(&self) -> Self {
         Self(std::sync::Weak::clone(&self.0))

@@ -469,7 +469,7 @@ fn a_live_fork_keeps_the_live_render_mode() {
         (RenderMode::Realtime, LEVEL_REALTIME),
         (RenderMode::Offline, LEVEL_OFFLINE),
     ] {
-        assert!(client.set_render_mode(mode));
+        assert!(handle.announce_render_mode(mode));
         let fork = client
             .fork_instance(main_thread(), RenderMode::Realtime)
             .expect("forks");

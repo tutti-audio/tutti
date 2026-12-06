@@ -10,12 +10,11 @@ use crate::{
     Settlement,
 };
 use tutti_graph::{IntoNode, NodeParts};
-use tutti_plugin_types::{InProcess, Layout, MainThreadMarker, RenderMode};
+use tutti_plugin_types::{InProcess, Layout, MainThreadMarker};
 use tutti_timeline::TempoReader;
 
 /// What a loaded in-process client offers a host, whatever its format.
 trait ClientOps: Send {
-    fn set_render_mode(&self, mode: RenderMode) -> bool;
     fn controls(&self) -> NodeControls;
     fn bind(self: Box<Self>, tempo: TempoReader) -> (InProcessNode, InProcessRebinder);
 }
@@ -25,10 +24,6 @@ where
     L: InProcess + 'static,
     L::Processor: 'static,
 {
-    fn set_render_mode(&self, mode: RenderMode) -> bool {
-        InProcessClient::set_render_mode(self, mode)
-    }
-
     fn controls(&self) -> NodeControls {
         InProcessClient::controls(self)
     }
@@ -51,11 +46,6 @@ impl AnyInProcessClient {
         L::Processor: 'static,
     {
         Self(Box::new(client))
-    }
-
-    /// As [`InProcessClient::set_render_mode`].
-    pub fn set_render_mode(&self, mode: RenderMode) -> bool {
-        self.0.set_render_mode(mode)
     }
 
     /// As [`InProcessClient::controls`].
