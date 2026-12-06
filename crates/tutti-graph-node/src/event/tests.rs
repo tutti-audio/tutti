@@ -201,7 +201,7 @@ fn a_writer_at_capacity_takes_note_offs_to_its_room() {
     w.recovered();
     assert_eq!(
         (dropped.refused(), dropped.recovered()),
-        (Losses::refused(3), Losses::refused(1))
+        (Losses::refused(3), 1)
     );
     assert_eq!(w.len(), 10);
 }

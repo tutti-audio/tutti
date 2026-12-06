@@ -121,7 +121,7 @@ impl EventDensity {
 #[derive(Debug, Default)]
 pub struct PortCount {
     refused: Cell<Losses>,
-    recovered: Cell<Losses>,
+    recovered: Cell<u32>,
 }
 
 impl PortCount {
@@ -133,7 +133,7 @@ impl PortCount {
 
     /// Refused events a node later wrote.
     #[must_use]
-    pub fn recovered(&self) -> Losses {
+    pub fn recovered(&self) -> u32 {
         self.recovered.get()
     }
 }
@@ -307,7 +307,7 @@ impl<'a> EventWriter<'a> {
     /// count (`Executor::lost_event_count`) takes it back.
     pub fn recovered(&self) {
         if let Some(d) = self.dropped {
-            d.recovered.set(d.recovered() + Losses::refused(1));
+            d.recovered.set(d.recovered().saturating_add(1));
         }
     }
 

@@ -149,18 +149,12 @@ impl Dropped {
     }
 
     /// `count` events lost at output port `port` of the plan's unit `unit`.
-    pub(crate) fn at_port(
-        &mut self,
-        unit: PlanUnitId,
-        port: u16,
-        refused: Losses,
-        recovered: Losses,
-    ) {
+    pub(crate) fn at_port(&mut self, unit: PlanUnitId, port: u16, refused: Losses, recovered: u32) {
         self.note(
             Owner::Unit(unit),
             Some(port),
             clamp(refused.dropped()),
-            clamp(recovered.dropped()),
+            recovered,
         );
     }
 
@@ -275,10 +269,10 @@ mod tests {
     fn what_no_entry_names_is_unreported() {
         let mut d = Dropped::new();
         for u in 0..LOG_CAPACITY as u32 {
-            d.at_port(unit(u), 0, refused(1), refused(0));
+            d.at_port(unit(u), 0, refused(1), 0);
         }
         assert_eq!(d.unreported, 0);
-        d.at_port(unit(99), 0, refused(2), refused(0));
+        d.at_port(unit(99), 0, refused(2), 0);
         d.count(5);
         assert_eq!(d.unreported, 7);
         assert_eq!(d.total(), LOG_CAPACITY as u64 + 7);
@@ -288,8 +282,8 @@ mod tests {
     #[test]
     fn a_recovered_refusal_is_not_lost() {
         let mut d = Dropped::new();
-        d.at_port(unit(0), 0, refused(3), refused(0));
-        d.at_port(unit(0), 0, refused(0), refused(2));
+        d.at_port(unit(0), 0, refused(3), 0);
+        d.at_port(unit(0), 0, refused(0), 2);
         assert_eq!((d.total(), d.lost()), (3, 1));
     }
 
@@ -297,7 +291,7 @@ mod tests {
     #[test]
     fn a_workers_block_joins_the_blocks() {
         let (mut a, mut b) = (Dropped::new(), Dropped::new());
-        b.at_port(unit(1), 0, refused(4), refused(1));
+        b.at_port(unit(1), 0, refused(4), 1);
         b.count(2);
         a.absorb(&mut b);
         assert_eq!((a.total(), a.lost(), a.unreported), (6, 5, 2));
@@ -312,14 +306,14 @@ mod tests {
     fn unreported_is_net_of_recoveries() {
         let mut d = Dropped::new();
         for u in 0..LOG_CAPACITY as u32 {
-            d.at_port(unit(u), 0, refused(1), refused(0));
+            d.at_port(unit(u), 0, refused(1), 0);
         }
-        d.at_port(unit(99), 0, refused(3), refused(3));
+        d.at_port(unit(99), 0, refused(3), 3);
         assert_eq!(d.unreported, 0);
-        d.at_port(unit(99), 0, refused(3), refused(1));
+        d.at_port(unit(99), 0, refused(3), 1);
         assert_eq!(d.unreported, 2);
         let mut w = Dropped::new();
-        w.at_port(unit(1), 0, refused(4), refused(4));
+        w.at_port(unit(1), 0, refused(4), 4);
         d.absorb(&mut w);
         assert_eq!(d.unreported, 2);
     }

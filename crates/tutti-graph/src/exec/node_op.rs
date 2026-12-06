@@ -1001,7 +1001,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
         }
         for (port, d) in drops.iter().take(e_out).enumerate() {
             let (refused, recovered) = (d.refused(), d.recovered());
-            if refused != Losses::NONE || recovered != Losses::NONE {
+            if refused != Losses::NONE || recovered != 0 {
                 dropped.at_port(self.unit, port as u16, refused, recovered);
             }
         }
