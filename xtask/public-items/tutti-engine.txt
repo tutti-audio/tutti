@@ -32,7 +32,6 @@ fn block_clock::Playhead::span
 fn block_clock::Playhead::tempo
 fn callback::AudioCallbackState::new
 fn callback::OutputBlock::callback_frames
-fn callback::OutputBlock::channels
 fn callback::OutputBlock::layout
 fn callback::OutputBlock::new
 fn callback::OutputBlock::render
@@ -54,7 +53,6 @@ fn engine::Engine::load
 fn engine::Engine::new
 fn engine::Engine::output_control
 fn engine::Engine::process
-fn engine::Engine::process_segment
 fn engine::Engine::support_output
 fn engine::Engine::take_heard_taps
 fn engine::Engine::with_capacity

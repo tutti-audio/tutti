@@ -1053,60 +1053,52 @@ fn a_graph_engine_refuses_more_outputs_than_it_folds() {
 
 /// Re-prepare the graph under a running engine, shrinking and then growing
 /// `MaxBlock`: the engine adopts each new maximum on the block the resume
-/// lands in (no stale split, no assertion in the callback), through both
-/// `process` and `process_segment`; and a re-prepare past its block
-/// capacity is refused on the control thread.
+/// lands in (no stale split, no assertion in the callback); and a
+/// re-prepare past its block capacity is refused on the control thread.
 #[test]
 fn re_preparing_under_the_engine_adopts_the_new_block_at_once() {
     use tutti_graph::CommitError;
 
-    for segment in [false, true] {
-        let transport = Transport::new(SampleRate::of(SR));
-        let (mut ed, exec) = Editor::new(prepare(512));
-        ed.insert(NodeKey(1), "node", Unforkable(Clocked));
-        outputs(&mut ed, NodeKey(1), 3);
-        ed.commit().expect("commits");
-        let engine =
-            Engine::with_capacity(&transport, &mut ed, exec, Samples::new(2048)).expect("fits");
-        assert_eq!(engine.block_capacity(), Samples::new(2048));
-        let layout = ChannelLayout::from_count(3);
-        let go = |n: usize| {
-            let mut buf = vec![0.0f32; n * 3];
-            let mut out = InterleavedMut::new(&mut buf, layout).unwrap();
-            if segment {
-                engine.process_segment(&mut out);
-            } else {
-                engine.process(&mut out);
-            }
-            buf
-        };
-        go(512);
+    let transport = Transport::new(SampleRate::of(SR));
+    let (mut ed, exec) = Editor::new(prepare(512));
+    ed.insert(NodeKey(1), "node", Unforkable(Clocked));
+    outputs(&mut ed, NodeKey(1), 3);
+    ed.commit().expect("commits");
+    let engine =
+        Engine::with_capacity(&transport, &mut ed, exec, Samples::new(2048)).expect("fits");
+    assert_eq!(engine.block_capacity(), Samples::new(2048));
+    let layout = ChannelLayout::from_count(3);
+    let go = |n: usize| {
+        let mut buf = vec![-9.0f32; n * 3];
+        engine.process(&mut InterleavedMut::new(&mut buf, layout).unwrap());
+        buf
+    };
+    go(512);
 
-        // Past the capacity: refused, nothing sent.
-        assert!(matches!(
-            ed.reprepare(prepare(4096)),
-            Err(CommitError::BlockTooLong {
-                max_block: 4096,
-                limit: 2048
-            })
-        ));
+    // Past the capacity: refused, nothing sent.
+    assert!(matches!(
+        ed.reprepare(prepare(4096)),
+        Err(CommitError::BlockTooLong {
+            max_block: 4096,
+            limit: 2048
+        })
+    ));
 
-        // Shrink to 256: the resume lands in the next 512-frame device
-        // block, which is then rendered as two 256-frame graph blocks.
-        ed.reprepare(prepare(256)).expect("within the capacity");
-        go(512); // suspended: silence
-        ed.collect(); // sends the resume
-        let out = go(512);
-        assert_eq!(out[1], 256.0, "block length after the shrink");
-        assert_eq!(out[511 * 3 + 1], 256.0);
+    // Shrink to 256: the resume lands in the next 512-frame device
+    // block, which is then rendered as two 256-frame graph blocks.
+    ed.reprepare(prepare(256)).expect("within the capacity");
+    go(512); // suspended: silence
+    ed.collect(); // sends the resume
+    let out = go(512);
+    assert_eq!(out[1], 256.0, "block length after the shrink");
+    assert_eq!(out[511 * 3 + 1], 256.0);
 
-        // Grow to 2048: one 2048-frame graph block, not eight 256-frame ones.
-        ed.reprepare(prepare(2048)).expect("at the capacity");
-        go(512);
-        ed.collect();
-        let out = go(2048);
-        assert_eq!(out[1], 2048.0, "block length after the growth");
-    }
+    // Grow to 2048: one 2048-frame graph block, not eight 256-frame ones.
+    ed.reprepare(prepare(2048)).expect("at the capacity");
+    go(512);
+    ed.collect();
+    let out = go(2048);
+    assert_eq!(out[1], 2048.0, "block length after the growth");
 }
 
 /// Beats resolve with the tempo the engine's clock runs at: a tempo wiggle

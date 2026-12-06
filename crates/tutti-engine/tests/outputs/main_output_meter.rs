@@ -164,18 +164,6 @@ fn a_full_block_reads_its_analytic_level() {
     }
 }
 
-/// **The pure render feeds the meter too**: `process_segment` has no declick
-/// but is a render a host pulls, and an offline session's handle must not
-/// read silence for it.
-#[test]
-fn the_pure_render_feeds_the_meter() {
-    let (engine, mut meter) = engine(0.25, None, 2, Samples::new(512));
-    meter.enable();
-    let mut out = vec![0.0f32; 64 * 2];
-    engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
-    assert_eq!(meter.read()[0].peak.get(), 0.25);
-}
-
 /// **The main output reads before the declick.** A stop that fades the output
 /// does not lower the reading of the block in which it fades: the meter sees
 /// the graph's signal at its full level while the device buffer ramps to

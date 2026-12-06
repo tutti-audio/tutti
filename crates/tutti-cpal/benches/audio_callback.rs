@@ -2,7 +2,7 @@
 //!
 //! `tutti-nodes`' `engine_render` bench measures `Engine::process`. That is
 //! not what a sound card calls. The real callback also clamps to
-//! `MAX_FRAMES`, zero-fills the mix and converts to the device's sample
+//! `MAX_FRAMES` and converts to the device's sample
 //! format. [`OutputBlock`] runs all of that without a live stream, so it can be measured here.
 //!
 //! **The case that justifies this file is `callback/vs_render`.** Its delta
