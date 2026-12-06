@@ -57,7 +57,7 @@ pub(super) const ALLOW: &[(&str, usize, &str)] = &[
     ("crates/tutti-au-host/src/unit_code.rs", 1, PLUGINS),
     (
         "crates/tutti-au-host/tests/au_gui_lifecycle_main.rs",
-        4,
+        3,
         PLUGINS,
     ),
     (

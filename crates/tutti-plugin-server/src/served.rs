@@ -5,8 +5,7 @@
 //! it loads through [`OutOfProcess::load_served`], activates through
 //! [`Loaded::activate`](tutti_plugin_types::Loaded::activate) into the realtime [`Processor`](tutti_plugin_types::Processor) and the main-thread
 //! [`Controller`](tutti_plugin_types::Controller), and runs both through
-//! [`Lifecycle`], so a format is a type argument and a row of the
-//! `served!` table, not a loader.
+//! [`Lifecycle`], so a format is a type argument and a row of [`load()`], not a loader.
 //!
 //! What the formats still differ in, that only this process does, is
 //! [`ServerSide`]'s.
@@ -30,13 +29,13 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Blocks, Calls};
 
-mod any;
 #[cfg(served_au)]
 mod au;
 mod format;
+mod load;
 
-pub(crate) use any::AnyServer;
 pub(crate) use format::ServerSide;
+pub(crate) use load::load;
 
 #[cfg(test)]
 mod tests;
@@ -74,8 +73,7 @@ pub(crate) trait Render {
 ///
 /// The plugin's own calls are the plugin traits', reached through
 /// [`control_mut`](Self::control_mut) and [`writes_mut`](Self::writes_mut).
-/// Object-safe, implemented by [`Server<L>`] alone; the `served!` table's enum
-/// lends it as a trait object.
+/// Object-safe: the session holds a [`Server<L>`] as a trait object.
 pub(crate) trait ServerPlugin {
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.

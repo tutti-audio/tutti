@@ -331,8 +331,8 @@ pub use deadline::Deadline;
 pub use error::{PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError};
 pub use features::{FeatureReport, Features};
 pub use harmony::{
-    ChordChanges, ChordValue, HARMONY_CAPACITY, NoteExpressionIntChanges, NoteExpressionIntValue,
-    NoteExpressionTextChanges, NoteExpressionTextValue, ScaleChanges, ScaleValue,
+    Changes, ChordValue, HARMONY_CAPACITY, NoteExpressionIntValue, NoteExpressionTextValue,
+    ScaleValue,
 };
 pub use lifecycle::{
     Behind, EFFECT_CAPACITY, Effect, Event, FDS_PER_TICK, HostOp, MAX_STEP_EFFECTS, Notice,

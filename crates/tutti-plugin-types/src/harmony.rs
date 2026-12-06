@@ -14,7 +14,7 @@
 //! A block carries at most [`HARMONY_CAPACITY`] events of each kind, inline:
 //! the containers are filled on the audio thread (the plugin node's chunk
 //! walk) and moved by value to the bridge, so they never touch the heap, and
-//! past the cap an event is dropped ([`add_change`](ChordChanges::add_change)
+//! past the cap an event is dropped ([`add_change`](Changes::add_change)
 //! returns `false`). A sequencer moves the chord or the key a few times a
 //! bar, so four in one block is already far more than a session produces.
 //!
@@ -108,67 +108,54 @@ pub struct ScaleValue {
     pub text: String,
 }
 
-macro_rules! changes_container {
-    ($(#[$m:meta])* $name:ident, $item:ty, $field:ident) => {
-        $(#[$m])*
-        #[derive(Debug, Clone, Default)]
-        #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-        pub struct $name {
-            /// The block's events, in the order the sequencer appended them:
-            /// at most [`HARMONY_CAPACITY`], inline. `push` panics past the
-            /// cap; write through `add_change`, which refuses.
-            #[cfg_attr(feature = "serde", serde(deserialize_with = "truncating"))]
-            pub $field: ArrayVec<$item, HARMONY_CAPACITY>,
-        }
-
-        impl $name {
-            /// Builds an empty container.
-            pub fn new() -> Self {
-                Self::default()
-            }
-
-            /// Appends one event, or drops it and returns `false` when the
-            /// block already holds [`HARMONY_CAPACITY`]. Allocation-free.
-            ///
-            /// Order is the caller's to maintain; nothing here sorts by
-            /// `sample_offset`.
-            #[must_use = "`false` means the event was dropped"]
-            pub fn add_change(&mut self, change: $item) -> bool {
-                self.$field.try_push(change).is_ok()
-            }
-
-            /// Returns `true` when the block carries no event of this kind.
-            pub fn is_empty(&self) -> bool {
-                self.$field.is_empty()
-            }
-        }
-    };
+/// One block's events of one kind (`Changes<ChordValue>` for chords,
+/// `Changes<ScaleValue>` for scales, and the per-note text and integer
+/// expression values likewise).
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Changes<T> {
+    /// The block's events, in the order the sequencer appended them:
+    /// at most [`HARMONY_CAPACITY`], inline. `push` panics past the
+    /// cap; write through `add_change`, which refuses.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            bound(deserialize = "T: Deserialize<'de>"),
+            deserialize_with = "truncating"
+        )
+    )]
+    pub changes: ArrayVec<T, HARMONY_CAPACITY>,
 }
 
-changes_container!(
-    /// Per-block chord events.
-    ChordChanges,
-    ChordValue,
-    changes
-);
-changes_container!(
-    /// Per-block scale events.
-    ScaleChanges,
-    ScaleValue,
-    changes
-);
-changes_container!(
-    /// Per-block per-note text events.
-    NoteExpressionTextChanges,
-    NoteExpressionTextValue,
-    changes
-);
-changes_container!(
-    /// Per-block integer per-note expression events.
-    NoteExpressionIntChanges,
-    NoteExpressionIntValue,
-    changes
-);
+impl<T> Default for Changes<T> {
+    fn default() -> Self {
+        Self {
+            changes: ArrayVec::new(),
+        }
+    }
+}
+
+impl<T> Changes<T> {
+    /// Builds an empty container.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends one event, or drops it and returns `false` when the
+    /// block already holds [`HARMONY_CAPACITY`]. Allocation-free.
+    ///
+    /// Order is the caller's to maintain; nothing here sorts by
+    /// `sample_offset`.
+    #[must_use = "`false` means the event was dropped"]
+    pub fn add_change(&mut self, change: T) -> bool {
+        self.changes.try_push(change).is_ok()
+    }
+
+    /// Returns `true` when the block carries no event of this kind.
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+}
 
 /// Decodes a sequence into at most `N` items, keeping the first `N` and
 /// reading past the rest (module docs, "Decoding truncates").
@@ -228,7 +215,7 @@ mod tests {
     /// against the explicit layout instead.
     #[test]
     fn a_container_encodes_as_a_sequence() {
-        let mut c = ChordChanges::new();
+        let mut c = Changes::<ChordValue>::new();
         assert!(c.add_change(chord(60)));
         assert!(c.add_change(chord(62)));
         // The length, 2, is one varint byte.
@@ -250,7 +237,7 @@ mod tests {
         }
         #[derive(serde::Deserialize)]
         struct Got {
-            chords: ChordChanges,
+            chords: Changes<ChordValue>,
             after: u64,
         }
         let sent = Sent {
@@ -268,7 +255,7 @@ mod tests {
     /// **`add_change` refuses past the cap**, never panics.
     #[test]
     fn add_change_refuses_past_the_cap() {
-        let mut c = ScaleChanges::new();
+        let mut c = Changes::<ScaleValue>::new();
         for root in 0..HARMONY_CAPACITY as i16 {
             assert!(c.add_change(ScaleValue {
                 sample_offset: 0,

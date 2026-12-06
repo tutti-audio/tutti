@@ -573,6 +573,19 @@ fn a_panic_in_a_read_poisons_without_losing_the_state() {
     );
 }
 
+/// **A panic inside `guarded` poisons the lifecycle and answers `None`; a call
+/// that returns leaves it as it was.**
+#[test]
+fn a_panic_inside_guarded_poisons_the_lifecycle() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.lifecycle.guarded(|_| 7), Some(7));
+    assert!(!rig.lifecycle.is_poisoned());
+
+    let panicked: Option<()> = rig.lifecycle.guarded(|_| panic!("the plugin panicked"));
+    assert!(panicked.is_none());
+    assert!(rig.lifecycle.is_poisoned());
+}
+
 /// **A deactivation that is stuck, then a reconfigure, ends active at the new
 /// rate once the plugin lets go.**
 #[test]
