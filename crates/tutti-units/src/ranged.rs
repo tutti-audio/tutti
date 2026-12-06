@@ -1,7 +1,6 @@
-//! [`ranged!`](crate::ranged!), the macro that `#[derive(Ranged)]` replaces.
+//! [`ranged!`](crate::ranged!), the macro for the crates not yet on `#[derive(Ranged)]`.
 
-/// Going: every crate writes a range-checked type with [`Ranged`](crate::Ranged) instead,
-/// and this macro is deleted once the last has moved.
+/// The macro the crates not yet on [`Ranged`](crate::Ranged) use to write a range-checked type.
 ///
 /// Defines a range-checked type: a raw value its `new` accepts and never
 /// clamps, in the `MidiChannel` shape, and its refused-raw error.
