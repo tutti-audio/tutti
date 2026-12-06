@@ -82,7 +82,7 @@
 //!   them.
 //! - **Latency.** The figure its node declares now
 //!   (`PluginControls::declared_latency`) is handed to the graph when it
-//!   moved (`Graph::refresh_node_latency`):
+//!   moved:
 //!   [`PluginChange::LatencyChanged`].
 //! - **Parameters.** The values the plugin reported (or the host set) go into
 //!   its mirror, and (`modulation`) into the knob of the lane on that

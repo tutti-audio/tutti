@@ -78,7 +78,7 @@ use crate::{PeerError, PluginParamRefusal, PluginParamTarget, PluginUnit, UnitEr
 
 /// The lane knobs of a plugin's driven parameters: where a set of one goes,
 /// whether the host made it or the plugin reported it. The modulation apply
-/// replaces it (`Graph::refresh_driven`) after every lane it built or dropped,
+/// replaces it after every lane it built or dropped,
 /// so within one update a parameter without a lane, or whose lane was removed,
 /// is absent and a set of it goes to the plugin.
 #[derive(Clone, Debug, Default)]

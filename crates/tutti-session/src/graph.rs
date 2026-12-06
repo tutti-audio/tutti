@@ -74,7 +74,8 @@ mod observe;
 mod phases;
 mod wiring;
 
-pub use observe::{MainOutputReader, Meters, NotReopened, Reopened, Taps};
+pub use observe::{MainOutputReader, NotReopened, Reopened};
+pub(crate) use observe::{Meters, Taps};
 pub(crate) use wiring::Pending;
 
 #[cfg(feature = "capture")]
@@ -167,8 +168,7 @@ impl<U> From<ReplaceRefused> for SwapRefused<U> {
 /// Who feeds a sink's event input 0 through `Graph::set_feed`. Each feeder
 /// owns its own entry, so feeders never overwrite each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[non_exhaustive]
-pub enum Feeder {
+pub(crate) enum Feeder {
     /// A clip the session's sequencer plays.
     Sequencer,
     /// A live input the session made.
@@ -178,8 +178,6 @@ pub enum Feeder {
     /// The timed queue of an instrument's handle
     /// (an `InstrumentDecl`, feature `midi`).
     Instrument,
-    /// A host's declarations.
-    Declared,
     /// The session's MIDI clock, which feeds every output port
     /// (`open_midi_output`, feature `midi-hardware`).
     Clock,
@@ -4082,5 +4080,35 @@ mod main_output_fade_tests {
             assert!(matches!(g.commit(), Committed::Sent));
             assert_eq!(g.editor.fades_in_flight(), fades);
         }
+    }
+}
+
+#[cfg(all(test, feature = "midi"))]
+mod feeds_tests {
+    use super::*;
+    use tutti_graph::ForkByClone;
+    use tutti_nodes::testing::Const;
+
+    /// **A replace keeps the feeds of the sink it replaces**: the feeds are
+    /// keyed by the sink's key, which a replace keeps, so the sources a feeder
+    /// fed it are still fed after.
+    #[test]
+    fn a_replace_keeps_what_a_feeder_feeds_the_replaced_sink() {
+        let mut g = Graph::new(
+            tutti_buffers::ChannelTopology::STEREO,
+            SampleRate::SR_48K,
+            MaxBlock::of(Samples::new(64)),
+            None,
+            #[cfg(feature = "plugin")]
+            test_tempo(),
+        );
+        let sink = NodeKey::from(g.add(ForkByClone(Const::mono(1.0))));
+        let (inlet, _writer) = g.open_event_inlet(tutti_graph::EventCapacity::of(8));
+        let sources = vec![EventOutputPort::new(inlet.erase(), 0)];
+        g.set_feed(sink, Feeder::LiveInput, sources.clone())
+            .expect("the sink is in the graph");
+        g.replace(sink, ForkByClone(Const::mono(2.0)))
+            .expect("replaces");
+        assert_eq!(g.feed(sink, Feeder::LiveInput), Ok(&sources[..]));
     }
 }

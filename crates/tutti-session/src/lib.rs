@@ -234,8 +234,7 @@ pub use error::{
 #[cfg(feature = "soundfont")]
 pub use general_midi::GeneralMidi;
 pub use graph::{
-    Committed, Feeder, Graph, LIVE_MAX_BLOCK, MainOutputReader, Meters, NotReopened, Reopened,
-    ReplaceRefused, Taps,
+    Committed, Graph, LIVE_MAX_BLOCK, MainOutputReader, NotReopened, Reopened, ReplaceRefused,
 };
 #[cfg(feature = "capture")]
 pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};

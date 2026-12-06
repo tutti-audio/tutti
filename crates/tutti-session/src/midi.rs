@@ -6,7 +6,7 @@
 //!
 //! Every piece is wiring. A clip is a `MidiClipNode`, a live input a
 //! an event inlet, each the session's own node fed into its target's event
-//! input through the session's feeds (`Graph::set_feed`); a route rule
+//! input through the session's feeds; a route rule
 //! gives a target ports of an input node. A target is named by the
 //! app's key: a clip or a live input follows its key when a patch declares it
 //! as another node, goes with it when a patch drops it, and moves between two
@@ -1841,12 +1841,10 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// The tap is on **the keys' inlet only**: a clip ([`play_clip`](Self::play_clip))
     /// is already on the timeline, and notes a hardware input routes straight to
     /// `target` ([`MidiRoutes`](crate::MidiRoutes)) do not pass it. To record a
-    /// hardware player, tap the input node's port with `Graph::taps`, or
-    /// send what its device pushes through the keys.
+    /// hardware player, send what its device pushes through the keys.
     ///
     /// The tap is closed when its reader is dropped (the next
-    /// [`Reclaim`](crate::Phase::Reclaim) phase) or with
-    /// `Graph::taps().close_event`. A re-prepare at another rate changes
+    /// [`Reclaim`](crate::Phase::Reclaim) phase). A re-prepare at another rate changes
     /// nothing for the reader: each event names its own rate.
     ///
     /// # Errors
@@ -1889,8 +1887,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// [`update`](crate::HeldReader::update).
     ///
     /// The tap is closed when the reader is dropped (the next
-    /// [`Reclaim`](crate::Phase::Reclaim) phase) or with
-    /// `Graph::taps().close_event`; a re-prepare at another rate leaves the
+    /// [`Reclaim`](crate::Phase::Reclaim) phase); a re-prepare at another rate leaves the
     /// fold as it is.
     ///
     /// # Errors

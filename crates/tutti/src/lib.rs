@@ -568,12 +568,12 @@ pub mod session {
     pub use tutti_session::{Apply, PrerollTable};
     pub use tutti_session::{
         BackgroundWork, BlockConfig, BusInputPort, BusWire, ChannelWire, Committed, Connection,
-        DeclarationError, Disconnection, EventEdge, EventTapPort, EventWire, Fanin, Feeder, Graph,
-        Inlet, InletError, LIVE_MAX_BLOCK, MainBusWire, MainOutputDeclaration, MainOutputReader,
-        MainOutputTopologyStatus, MainSink, Meters, NotReopened, Outlet, OutputPlacement,
-        OutputPolicy, OutputPolicyError, PHASES, Peer, PeerError, PeerEvent, PeerResourceId,
+        DeclarationError, Disconnection, EventEdge, EventTapPort, EventWire, Fanin, Graph, Inlet,
+        InletError, LIVE_MAX_BLOCK, MainBusWire, MainOutputDeclaration, MainOutputReader,
+        MainOutputTopologyStatus, MainSink, NotReopened, Outlet, OutputPlacement, OutputPolicy,
+        OutputPolicyError, PHASES, Peer, PeerError, PeerEvent, PeerResourceId,
         Phase as UpdatePhase, PhaseCx, Policy, Presence, Removal, RemoveError, Reopened,
-        ReplaceRefused, Resource, ResourceFact, SetRateError, SetSources, Taps, Weighted, Wire,
+        ReplaceRefused, Resource, ResourceFact, SetRateError, SetSources, Weighted, Wire,
         main_output_width,
     };
     pub use tutti_timeline::{

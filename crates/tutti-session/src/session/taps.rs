@@ -113,9 +113,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.graph.take_reopened(id)
     }
 
-    /// Opens a plan tap on `sources`, one lane each: what
-    /// [`Taps::open_ports`](crate::Taps::open_ports) opens, with the ends of
-    /// the patch in place of ports. An instrument's audio end is its strip.
+    /// Opens a plan tap on `sources`, one lane each: with the ends of
+    /// the patch. An instrument's audio end is its strip.
     ///
     /// # Errors
     ///
@@ -132,8 +131,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(self.graph.taps().open_ports(&ports, options)?)
     }
 
-    /// Closes the tap `id` ([`PlanTap::id`]) now, as
-    /// [`Taps::close`](crate::Taps::close) does.
+    /// Closes the tap `id` ([`PlanTap::id`]) now.
     ///
     /// # Errors
     ///
@@ -143,7 +141,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// Opens a tap on the graph's main outputs, `capacity` frames a lane:
-    /// [`Taps::open_main_output`](crate::Taps::open_main_output), the signal
+    /// the signal
     /// of the graph before the device fold and the declick, which is not what
     /// [`open_heard_tap`](Self::open_heard_tap) reads. Closed by
     /// [`close_tap`](Self::close_tap).
@@ -160,8 +158,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// Opens a tap on one event port, an output end or an input end:
-    /// [`Taps::open_event`](crate::Taps::open_event) with the end of the
-    /// patch in place of the port.
+    /// named by an end of the patch.
     ///
     /// # Errors
     ///
@@ -181,8 +178,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(self.graph.taps().open_event(port, options)?)
     }
 
-    /// Closes the event tap `id` ([`EventTapReader::id`]) now, as
-    /// [`Taps::close_event`](crate::Taps::close_event) does.
+    /// Closes the event tap `id` ([`EventTapReader::id`]) now.
     ///
     /// # Errors
     ///
@@ -192,8 +188,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// Declares a level meter on `sources`, one channel each, and returns its
-    /// reader, off until [`enable`](MeterReader::enable):
-    /// [`Meters::open`](crate::Meters::open) with ends in place of ports.
+    /// reader, off until [`enable`](MeterReader::enable), on the ends of the patch.
     ///
     /// # Errors
     ///
@@ -207,8 +202,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(self.graph.meters().open(&ports, align)?)
     }
 
-    /// Closes the meter `id` ([`MeterReader::id`]) now, as
-    /// [`Meters::close`](crate::Meters::close) does.
+    /// Closes the meter `id` ([`MeterReader::id`]) now.
     ///
     /// # Errors
     ///

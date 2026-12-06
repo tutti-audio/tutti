@@ -33,7 +33,7 @@ fn fork_error(e: ForkError) -> RenderError {
 }
 
 /// An export's fork, gathered on the main thread
-/// ([`Graph::gather_for_export`](crate::Graph)) and not yet built: `Send`,
+/// (by the session's export) and not yet built: `Send`,
 /// holding nothing of the live graph.
 pub(crate) struct PendingExport<F: Float> {
     fork: PendingFork<F>,

@@ -34,7 +34,6 @@ enum error::MidiError
 enum error::RemoveError
 enum error::SetRateError
 enum graph::Committed
-enum graph::Feeder
 enum graph::ReplaceRefused
 enum graph::observe::MainOutputReader
 enum graph::observe::Reopened
@@ -242,13 +241,6 @@ fn editor::Editor::resize
 fn editor::Session::editor
 fn error::NoSuchNode::node
 fn general_midi::GeneralMidi::new
-fn graph::observe::Meters::close
-fn graph::observe::Meters::open
-fn graph::observe::Taps::close
-fn graph::observe::Taps::close_event
-fn graph::observe::Taps::open_event
-fn graph::observe::Taps::open_main_output
-fn graph::observe::Taps::open_ports
 fn input::Input::node
 fn input::InputConfig::capacity
 fn input::InputConfig::channels
@@ -846,9 +838,7 @@ struct editor::Editor
 struct error::NoSuchNode
 struct general_midi::GeneralMidi
 struct graph::Graph
-struct graph::observe::Meters
 struct graph::observe::NotReopened
-struct graph::observe::Taps
 struct hang::HangPolicy
 struct input::Capture
 struct input::Input

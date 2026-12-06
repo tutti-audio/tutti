@@ -1038,17 +1038,10 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a live command on a running sender: the device enabled or disabled a Profile, and the notes of a zone that changed are forgotten because the receiver stopped them",
     ),
     ty(
-        "crates/tutti-session/src/graph/observe.rs",
-        "Meters::open",
-        DEFAULT_ENUM,
-        "both alignments are everyday uses (a track's level reads `Raw`, a device's output reads `ToOutput`), \
-         so the alignment is the call's choice, not an option",
-    ),
-    ty(
         "crates/tutti-session/src/session/taps.rs",
         "Session::open_meter",
         DEFAULT_ENUM,
-        "`Meters::open` on the ends of a patch: both alignments are everyday uses, so the \
+        "a meter on the ends of a patch: both alignments are everyday uses, so the \
          alignment is the call's choice, not an option",
     ),
 ];

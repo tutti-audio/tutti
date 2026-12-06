@@ -72,8 +72,8 @@ pub enum Phase {
     /// also runs each node's upkeep beyond freeing (a pool sends the voices a
     /// full ring held back) and closes the
     /// graph's taps whose readers were dropped
-    /// ([`Taps::open_ports`](crate::Taps::open_ports),
-    /// [`Taps::open_event`](crate::Taps::open_event)), closes the heard tap
+    /// (those [`Session::open_tap`](crate::Session::open_tap) and
+    /// [`Session::open_event_tap`](crate::Session::open_event_tap) open), closes the heard tap
     /// whose reader was dropped, pushes the heard tap's pending install
     /// ([`Session::open_heard_tap`](crate::Session::open_heard_tap)), and emits what the
     /// graph's nodes logged on the audio thread as `tracing` events.

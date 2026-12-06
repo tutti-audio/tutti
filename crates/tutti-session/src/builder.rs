@@ -1039,7 +1039,7 @@ impl<C: Clock> SessionBuilder<C> {
     /// no place for, before anything is built: the engine would render it
     /// silent, and a stated device topology of another width. Returns the
     /// device as the engine takes it. The same check
-    /// `Graph::declare_main_output` makes, made here so a refused main output
+    /// the graph's main-output declaration makes, made here so a refused main output
     /// builds nothing (no engine, no device thread).
     ///
     /// The main output is at least as wide as the device up to [`MAX_CHANNELS`],
