@@ -35,9 +35,8 @@ use tutti_units::{Losses, Recoveries};
 use crate::compile::plan::Plan;
 use crate::model::spec::EventOutputPort;
 
-/// `refused` less `recovered`: the events that never arrived. The one place a
-/// recovery count is subtracted, saturating at zero (a recovery may be of a
-/// refusal an earlier block counted).
+/// `refused` less `recovered`: the events that never arrived. Saturates at
+/// zero (a recovery may be of a refusal an earlier block counted).
 fn net(refused: u64, recovered: Recoveries) -> u64 {
     refused.saturating_sub(recovered.get())
 }

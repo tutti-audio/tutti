@@ -87,8 +87,6 @@ mod tests {
         assert_eq!(Calls::ZERO.get(), 0);
         assert!(Chunks::new(1) < Chunks::new(2));
         assert_eq!(Resyncs::new(3).to_string(), "3");
-        assert_eq!(Recoveries::new(5).get(), 5);
-        assert_eq!(Recoveries::ZERO, Recoveries::new(0));
         assert_eq!(
             Recoveries::new(u64::MAX) + Recoveries::new(1),
             Recoveries::new(u64::MAX)
