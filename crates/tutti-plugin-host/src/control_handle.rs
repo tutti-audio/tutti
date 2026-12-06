@@ -191,8 +191,10 @@ fn status_of(
 ///
 /// [`announce_render_mode`](Self::announce_render_mode) and
 /// [`set_automation_mode`](Self::set_automation_mode) never wait: they answer
-/// whether the ask was accepted, from any thread, and the plugin's own answer
-/// is read from the handle's notices.
+/// whether the ask was accepted, from any thread. A plugin that declines the
+/// render mode raises [`PluginInvalidation::RenderModeNotApplied`] at the
+/// [`invalidate_sink`](Self::invalidate_sink); a plugin that takes the
+/// automation mode refuses none after the call.
 ///
 /// The last group is why this type is `Send + Sync + Clone`: clone the handle
 /// into whatever the host already uses for off-thread work and call it there.
