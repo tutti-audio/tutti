@@ -1,5 +1,5 @@
 //! A plugin's state as calls the app awaits: [`Session::save_state`] and
-//! [`Session::restore_state`] hand back a [`SaveState`] and a [`RestoreState`],
+//! [`Session::restore_state`] hand back a [`SaveState`] and a [`PluginCall`],
 //! futures that resolve when the plugin has answered, in both hostings alike.
 //!
 //! A plugin in this process answers on its main thread: at once when the call
@@ -27,7 +27,7 @@ use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
 use super::inbox::Post;
-use super::{AnyPlugin, Awaiting, Gate, HostedPlugin, Race};
+use super::{AnyPlugin, Gate, HostedPlugin, PluginCall, Race};
 use crate::session::parts::Loop;
 use crate::{
     AppKey, Clock, Key, KeyError, NoSuchNode, OtherPeer, PeerError, PeerState, SavedPeer, Session,
@@ -110,33 +110,19 @@ pub enum StateStartError<K> {
 /// dropping the future loses only the answer: a save changes nothing in the
 /// plugin.
 ///
-/// ```
-/// fn send<T: Send>() {}
-/// send::<tutti_session::SaveState>();
-/// send::<tutti_session::RestoreState>();
-/// send::<tutti_session::LoadPreset>();
-/// ```
-///
 /// # Errors
 ///
-/// The [`PeerError`] of the plugin's [`StateError`]:
-/// [`Disconnected`](PeerError::Disconnected) when it is gone or its hosting
-/// ended, [`TimedOut`](PeerError::TimedOut) when it did not answer in time,
-/// [`Unsupported`](PeerError::Unsupported) when it has no state route,
-/// [`Refused`](PeerError::Refused) with its own error otherwise (busy, refused
-/// the state, too large). [`Released`](PeerError::Released) when its node was
-/// removed or its plugin replaced and the future saw no answer by then: an
-/// answer that arrived first is the answer.
+/// As [`PluginCall`]: the [`PeerError`] of the plugin's [`StateError`]
+/// ([`Unsupported`](PeerError::Unsupported) when it has no state route,
+/// [`Refused`](PeerError::Refused) with its own error otherwise: busy, refused
+/// the state, too large).
 #[must_use = "a save is answered only when it is awaited"]
 #[derive(Debug)]
 pub struct SaveState {
-    pub(super) call: Awaiting<PluginState, StateError>,
+    pub(super) call: PluginCall<PluginState, StateError>,
     plugin: Option<PluginRef>,
 }
 
-/// # Panics
-///
-/// When polled again after it returned `Ready`.
 impl Future for SaveState {
     type Output = Result<Saved, PeerError<StateError>>;
 
@@ -149,43 +135,6 @@ impl Future for SaveState {
                 .expect("a future is not polled once ready");
             Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending)
         })
-    }
-}
-
-/// A saved state being put back into a plugin ([`Session::restore_state`]):
-/// resolves once the plugin has answered, with the outcome, or to why it did not.
-///
-/// `Send`, and the same in both hostings, as [`SaveState`] is. **The call is
-/// sent when `restore_state` is called, not at the first poll, and dropping the
-/// future loses only the answer**: the plugin loads the state, and the session
-/// follows the plugin's answer from its inbox whatever became of the future. At
-/// the first [`update`](Session::update) after the plugin answered, the state's
-/// pending writes are sent (each as any write is: one the plugin does not answer
-/// for is owed, one it refuses is told), the session reads the plugin's
-/// parameters again and, for a plugin in a server, loads the state into its
-/// editor-only in-process instance. The restore makes the host's parameter
-/// writes made before it stale. **The session's mirror of the parameters
-/// follows at that update**, so a read between the future and the update is the
-/// old one.
-///
-/// # Errors
-///
-/// As [`SaveState`]: [`Refused`](PeerError::Refused) carries
-/// [`StateError::Rejected`] when the plugin declined the state.
-#[must_use = "a restore is answered only when it is awaited"]
-#[derive(Debug)]
-pub struct RestoreState {
-    pub(super) call: Awaiting<(), StateError>,
-}
-
-/// # Panics
-///
-/// When polled again after it returned `Ready`.
-impl Future for RestoreState {
-    type Output = Result<(), PeerError<StateError>>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.call).poll(cx)
     }
 }
 
@@ -222,14 +171,33 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     }
 
     /// Puts `saved` back into the plugin declared under `key`: its state, then
-    /// its pending writes, in the one call: a [`RestoreState`] to await.
+    /// its pending writes, in the one call: a [`PluginCall`] to await.
+    ///
+    /// The plugin loads the state whatever becomes of the future, and the session
+    /// follows the plugin's answer from its inbox. At the first
+    /// [`update`](Session::update) after the plugin answered, the state's pending
+    /// writes are sent (each as any write is: one the plugin does not answer for
+    /// is owed, one it refuses is told), the session reads the plugin's
+    /// parameters again and, for a plugin in a server, loads the state into its
+    /// editor-only in-process instance. The restore makes the host's parameter
+    /// writes made before it stale. **The session's mirror of the parameters
+    /// follows at that update**, so a read between the future and the update is
+    /// the old one.
     ///
     /// # Errors
     ///
-    /// [`StateStartError::Key`] when `key` names no hosted plugin;
+    /// The call resolves as a [`SaveState`] does:
+    /// [`Refused`](PeerError::Refused) carries [`StateError::Rejected`] when the
+    /// plugin declined the state.
+    ///
+    /// Starting it fails with [`StateStartError::Key`] when `key` names no hosted plugin;
     /// [`StateStartError::OtherPeer`] when `saved` was saved from another peer
     /// than this plugin (nothing is sent).
-    pub fn restore_state(&self, key: &K, saved: Saved) -> Result<RestoreState, StateStartError<K>> {
+    pub fn restore_state(
+        &self,
+        key: &K,
+        saved: Saved,
+    ) -> Result<PluginCall<(), StateError>, StateStartError<K>> {
         let node = self.plugin_key(key)?;
         let hosted = self
             .hosted_at(&node)
@@ -243,7 +211,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         let asked = tutti_platform::Instant::now();
         let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
         SaveState {
-            call: Awaiting::new(hosted.handle.save_state(state_use), race),
+            call: PluginCall::new(hosted.handle.save_state(state_use), race),
             plugin: Some(hosted.plugin.clone()),
         }
     }
@@ -258,7 +226,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         hosted: &HostedPlugin,
         saved: Saved,
-    ) -> Result<RestoreState, OtherPeer> {
+    ) -> Result<PluginCall<(), StateError>, OtherPeer> {
         saved
             .state()
             .check_for(&SavedPeer::Plugin(hosted.plugin.clone()))?;
@@ -267,9 +235,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         let answer = hosted.handle.load_state(saved.state().bytes());
         let (pending, state) = (saved.pending().to_vec(), saved.into_state());
         let answer = self.followed(node, hosted, answer, pending, Some(state));
-        Ok(RestoreState {
-            call: Awaiting::new(answer, race),
-        })
+        Ok(PluginCall::new(answer, race))
     }
 
     /// `answer`, a restore's or a preset load's, as the app's future sees it,

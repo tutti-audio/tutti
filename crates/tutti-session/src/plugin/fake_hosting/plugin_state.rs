@@ -92,7 +92,7 @@ fn restore(
     s: &Session,
     node: Key<AnyPlugin>,
     saved: Saved,
-) -> Result<crate::RestoreState, OtherPeer> {
+) -> Result<crate::PluginCall<(), tutti_plugin_types::StateError>, OtherPeer> {
     let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
     s.restoring(node.erase(), hosted, saved)
 }

@@ -192,7 +192,7 @@ pub use tutti_plugin::catalog::ResolvedHosting;
 pub use tutti_plugin_db::{Catalog, Hosting};
 #[cfg(feature = "plugin")]
 pub use tutti_plugin_types::{
-    PluginFailure, PluginRef, PluginState, PresetError, PresetId, StateUse,
+    ParamAskError, PluginFailure, PluginRef, PluginState, PresetError, PresetId, StateUse,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::PluginParams;
@@ -213,11 +213,11 @@ pub use tutti_session::{
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
-    AnyPlugin, Diagnostics, ListedPreset, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset,
-    LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginChange, PluginDecl,
-    PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd, PluginPatchError,
-    PluginPresets, PortCounts, PresetStartError, RestoreState, SaveState, Saved, StateStartError,
-    SwapPluginError,
+    AnyPlugin, Diagnostics, IntoPeerError, ListedPreset, LoadInProcess, LoadOutOfProcess,
+    LoadPlugin, LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginCall, PluginChange,
+    PluginDecl, PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd,
+    PluginPatchError, PluginPresets, PortCounts, PresetStartError, SaveState, Saved,
+    StateStartError, SwapPluginError,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
@@ -635,9 +635,9 @@ pub mod session {
     };
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
-        Editor, EditorCallError, GiveUp, HangPolicy, ParamAnswer, PluginCause, PluginParam,
-        PluginPorts, PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure,
-        RecoveryPolicy, ReloadCause, StateRestore, StateView,
+        Editor, EditorCallError, GiveUp, HangPolicy, PluginCause, PluginParam, PluginPorts,
+        PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, RecoveryPolicy,
+        ReloadCause, StateRestore, StateView,
     };
     #[cfg(feature = "record")]
     pub use tutti_session::{FinalizeError, PumpLoop, PumpLoopError, PumpPass};

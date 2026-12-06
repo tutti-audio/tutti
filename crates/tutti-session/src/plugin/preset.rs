@@ -1,7 +1,7 @@
 //! A plugin's presets as calls the app awaits: [`Session::load_preset`] and
-//! [`Session::load_preset_file`] hand back a [`LoadPreset`], a future that
+//! [`Session::load_preset_file`] hand back a [`PluginCall`], a future that
 //! resolves when the plugin has answered, in both hostings alike, as
-//! [`Session::restore_state`]'s does (see [`RestoreState`](crate::RestoreState)).
+//! [`Session::restore_state`]'s does.
 //!
 //! A plugin that has no preset with the id answers
 //! [`PresetError::Unlisted`], one that declines a preset it has
@@ -9,16 +9,13 @@
 //! plugin part's inbox, and the next [`update`](Session::update) reads the
 //! plugin's parameters again.
 
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
-use std::task::{Context, Poll};
 
 use tutti_graph_node::NodeKey;
 use tutti_plugin_types::{MainThreadMarker, PresetError, PresetId, PresetSupport};
 
-use super::{AnyPlugin, Awaiting, HostedPlugin, Race};
-use crate::{AppKey, Clock, Key, KeyError, ListedPreset, PeerError, Session};
+use super::{AnyPlugin, HostedPlugin, PluginCall, Race};
+use crate::{AppKey, Clock, Key, KeyError, ListedPreset, Session};
 
 /// Why [`Session::load_preset`] or [`Session::load_preset_file`] made no value:
 /// nothing is sent to the plugin.
@@ -38,58 +35,22 @@ pub enum PresetStartError<K> {
     Unsupported,
 }
 
-/// A preset being loaded into a plugin ([`Session::load_preset`],
-/// [`Session::load_preset_file`]): resolves once the plugin has taken it, or to
-/// why it did not.
-///
-/// `Send`, and the same in both hostings, as [`SaveState`](crate::SaveState)
-/// is. The load makes the host's parameter writes made before it stale.
-/// **The session's mirror of the plugin's parameters follows at the next
-/// [`update`](Session::update) after the future resolves.**
-///
-/// **The call is sent when the method is called, not at the first poll, and
-/// dropping the future loses only the answer**: the plugin loads the preset, and
-/// the session follows the plugin's answer from its inbox whatever became of the
-/// future, reading the parameters again at the next update.
-///
-/// # Errors
-///
-/// The [`PeerError`] of the plugin's [`PresetError`]:
-/// [`Disconnected`](PeerError::Disconnected) when it is gone,
-/// [`TimedOut`](PeerError::TimedOut) when it did not answer in time (the preset
-/// may have loaded), [`Unsupported`](PeerError::Unsupported) when it has no
-/// such operation, [`Refused`](PeerError::Refused) with its own error otherwise
-/// ([`Unlisted`](PresetError::Unlisted), [`Refused`](PresetError::Refused), a
-/// full queue, a failed server);
-/// [`Released`](PeerError::Released) when its node was removed or its plugin
-/// replaced and the future saw no answer by then: an answer that arrived first
-/// is the answer.
-#[must_use = "a load is answered only when it is awaited"]
-#[derive(Debug)]
-pub struct LoadPreset {
-    call: Awaiting<(), PresetError>,
-}
-
-/// # Panics
-///
-/// When polled again after it returned `Ready`.
-impl Future for LoadPreset {
-    type Output = Result<(), PeerError<PresetError>>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.call).poll(cx)
-    }
-}
-
 /// `f32` because a plugin format is `f32` at its FFI.
 impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// The listed `preset`, to load into the plugin declared under `key`: a
-    /// [`LoadPreset`] to await. The preset must be one the key's own plugin
+    /// [`PluginCall`] to await. The preset must be one the key's own plugin
     /// listed: the check compares the plugin instance that listed it with the
     /// key's. A crash recovery, a reload and a replace each load the plugin
     /// again, which is another instance, so a preset listed before one is
     /// refused after it as [`PresetStartError::OtherPlugin`]: list again from
     /// the key's plugin.
+    ///
+    /// The load makes the host's parameter writes made before it stale. The
+    /// plugin loads the preset whatever becomes of the future, and the session's
+    /// mirror of the plugin's parameters follows at the next
+    /// [`update`](Session::update) after the plugin answered, so a read between
+    /// the two is the old one. A [`TimedOut`](crate::PeerError::TimedOut) call
+    /// may have loaded the preset.
     ///
     /// # Errors
     ///
@@ -100,7 +61,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         &self,
         key: &K,
         preset: &ListedPreset,
-    ) -> Result<LoadPreset, PresetStartError<K>> {
+    ) -> Result<PluginCall<(), PresetError>, PresetStartError<K>> {
         let node = self.plugin_key(key)?;
         let hosted = self
             .hosted_at(&node)
@@ -125,7 +86,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         &self,
         key: &K,
         path: impl Into<PathBuf>,
-    ) -> Result<LoadPreset, PresetStartError<K>> {
+    ) -> Result<PluginCall<(), PresetError>, PresetStartError<K>> {
         let node = self.plugin_key(key)?;
         let hosted = self
             .hosted_at(&node)
@@ -155,7 +116,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         hosted: &HostedPlugin,
         id: &PresetId,
-    ) -> LoadPreset {
+    ) -> PluginCall<(), PresetError> {
         let asked = tutti_platform::Instant::now();
         let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
         let answer = self.followed(
@@ -165,8 +126,6 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             Vec::new(),
             None,
         );
-        LoadPreset {
-            call: Awaiting::new(answer, race),
-        }
+        PluginCall::new(answer, race)
     }
 }

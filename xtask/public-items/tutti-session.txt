@@ -932,6 +932,7 @@ struct peer_state::PeerState
 struct plugin::Plugin
 struct plugin::PluginEvent
 struct plugin::StateView
+struct plugin::call::PluginCall
 struct plugin::load::LoadInProcess
 struct plugin::load::LoadOutOfProcess
 struct plugin::load::LoadedPlugin
@@ -939,13 +940,10 @@ struct plugin::load::LoadingPlugin
 struct plugin::load::PluginInstance
 struct plugin::opened::PluginInfo
 struct plugin::opened::PluginPorts
-struct plugin::preset::LoadPreset
-struct plugin::state::RestoreState
 struct plugin::state::SaveState
 struct plugin::state::Saved
 struct plugin_diagnostics::Diagnostics
 struct plugin_diagnostics::PluginBuses
-struct plugin_params::ParamAnswer
 struct plugin_params::PluginParam
 struct plugin_params::PluginParams
 struct plugin_presets::ListedPreset
@@ -1064,6 +1062,8 @@ trait patch::modulation::sealed::Sealed
 trait peer::Peer
 trait peer::Resource
 trait peer::sealed::Sealed
+trait plugin::call::IntoPeerError
+trait plugin::call::sealed::Sealed
 trait policy::Policy
 trait session::AppKey
 trait take::InFlight

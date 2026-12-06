@@ -457,16 +457,8 @@ impl Perform for tutti_session::SaveState {
     }
 }
 
-impl Perform for tutti_session::RestoreState {
-    type Output = Result<(), tutti_session::PeerError<tutti_plugin_types::StateError>>;
-
-    fn perform(self) -> Self::Output {
-        tutti_fixtures::block_on(self)
-    }
-}
-
-impl Perform for tutti_session::LoadPreset {
-    type Output = Result<(), tutti_session::PeerError<tutti_plugin_types::PresetError>>;
+impl<T, E: tutti_session::IntoPeerError> Perform for tutti_session::PluginCall<T, E> {
+    type Output = Result<T, tutti_session::PeerError<E::Refusal>>;
 
     fn perform(self) -> Self::Output {
         tutti_fixtures::block_on(self)

@@ -1,9 +1,7 @@
-//! A question asked of a hosted plugin as a future: [`Awaiting`], the one piece
-//! the parameter questions ([`ParamAnswer`](crate::ParamAnswer)) and the state
-//! and preset calls ([`SaveState`](crate::SaveState),
-//! [`RestoreState`](crate::RestoreState), [`LoadPreset`](crate::LoadPreset))
-//! share: the hosting's [`Answer`], raced against the end of the plugin's node
-//! and, for a plugin in this process, a limit.
+//! A question asked of a hosted plugin as a future: [`PluginCall`], the one
+//! future of every restore, preset and parameter question (and the part of
+//! [`SaveState`](crate::SaveState)): the hosting's [`Answer`], raced against the
+//! end of the plugin's node and, for a plugin in this process, a limit.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -17,18 +15,28 @@ use tutti_plugin_types::{Answer, ParamAskError, PresetError, StateError};
 use super::{Gate, HostedPlugin};
 use crate::PeerError;
 
+pub(crate) mod sealed {
+    /// Names the plugin errors that are a [`PluginCall`](super::PluginCall)'s: the
+    /// types of this workspace.
+    pub trait Sealed {}
+}
+
 /// How the error of a call on a plugin is the [`PeerError`] its future
 /// resolves to: lost or hosting ended is `Disconnected`, no answer in time is
 /// `TimedOut`, no such operation is `Unsupported`, the plugin's own refusal is
 /// `Refused`. A node removed or a plugin replaced is `Released` for every
-/// error ([`Awaiting`]).
-pub(crate) trait IntoPeerError {
+/// error ([`PluginCall`]).
+///
+/// Sealed: the errors are the plugin types'.
+pub trait IntoPeerError: sealed::Sealed {
     /// What the plugin refused with, when the call can be refused.
     type Refusal;
 
     /// The error as the peer's.
     fn into_peer(self) -> PeerError<Self::Refusal>;
 }
+
+impl sealed::Sealed for ParamAskError {}
 
 impl IntoPeerError for ParamAskError {
     type Refusal = Infallible;
@@ -41,6 +49,8 @@ impl IntoPeerError for ParamAskError {
         }
     }
 }
+
+impl sealed::Sealed for StateError {}
 
 impl IntoPeerError for StateError {
     type Refusal = Self;
@@ -55,6 +65,8 @@ impl IntoPeerError for StateError {
     }
 }
 
+impl sealed::Sealed for PresetError {}
+
 impl IntoPeerError for PresetError {
     type Refusal = Self;
 
@@ -68,7 +80,7 @@ impl IntoPeerError for PresetError {
     }
 }
 
-/// What an [`Awaiting`] is raced against besides the plugin: the end of the
+/// What a [`PluginCall`] is raced against besides the plugin: the end of the
 /// node, and for a plugin in this process the call's limit. A plugin in a
 /// plugin server has its own, the bridge's, and races nothing here.
 #[derive(Debug)]
@@ -128,23 +140,55 @@ impl CallLimit {
     }
 }
 
-/// The hosting's answer to a call, resolved to the figure or to the
-/// [`PeerError`] of why there is none, with no
-/// [`Session::update`](crate::Session::update). Dropping it drops the answer: a
-/// call already sent to a plugin is not recalled.
+/// The future of a question asked of a plugin: a restore
+/// ([`Session::restore_state`](crate::Session::restore_state)), a preset load
+/// ([`Session::load_preset`](crate::Session::load_preset)) or a question about
+/// one parameter ([`PluginParam::text`](crate::PluginParam::text),
+/// [`plain`](crate::PluginParam::plain)). It resolves when the plugin has
+/// answered, with no [`Session::update`](crate::Session::update), to the figure
+/// or to the [`PeerError`] of why there is none.
+///
+/// `Send`, and the same in both hostings: a plugin in this process answers on its
+/// main thread, at once when the call is made there, else at the next tick, and
+/// is bounded by the call's limit; one in a plugin server answers at its reply or
+/// at the bridge's deadline.
+///
+/// **The call is sent when the method is called, not at the first poll, and
+/// dropping the future loses only the answer**: a call already sent to a plugin
+/// is not recalled.
+///
+/// ```
+/// fn send<T: Send>() {}
+/// send::<tutti_session::SaveState>();
+/// send::<tutti_session::PluginCall<(), tutti_plugin_types::StateError>>();
+/// send::<tutti_session::PluginCall<(), tutti_plugin_types::PresetError>>();
+/// send::<tutti_session::PluginCall<String, tutti_plugin_types::ParamAskError>>();
+/// ```
+///
+/// # Errors
+///
+/// The [`PeerError`] of the plugin's error ([`IntoPeerError`]):
+/// [`Disconnected`](PeerError::Disconnected) when it is gone or its hosting
+/// ended, [`TimedOut`](PeerError::TimedOut) when it did not answer in time,
+/// [`Unsupported`](PeerError::Unsupported) when it has no such operation,
+/// [`Refused`](PeerError::Refused) with its own error where the call can be
+/// refused. [`Released`](PeerError::Released) when its node was removed or its
+/// plugin replaced and the future saw no answer by then: an answer that arrived
+/// first is the answer.
+#[must_use = "a call is answered only when it is awaited"]
 #[derive(Debug)]
-pub(crate) struct Awaiting<T, E> {
+pub struct PluginCall<T, E> {
     answer: Answer<Result<T, E>>,
     pub(super) race: Race,
 }
 
-impl<T, E> Awaiting<T, E> {
+impl<T, E> PluginCall<T, E> {
     pub(crate) fn new(answer: Answer<Result<T, E>>, race: Race) -> Self {
         Self { answer, race }
     }
 }
 
-impl<T, E: IntoPeerError> Future for Awaiting<T, E> {
+impl<T, E: IntoPeerError> Future for PluginCall<T, E> {
     type Output = Result<T, PeerError<E::Refusal>>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -198,7 +242,7 @@ mod tests {
                 answer
             }
         };
-        block_on(Awaiting::new(answer, race(removed)))
+        block_on(PluginCall::new(answer, race(removed)))
     }
 
     /// Every way a call ends, for a node that is there and for one that was
@@ -317,7 +361,7 @@ mod tests {
             let mut race = race(removed);
             race.limit = Some(CallLimit::new(executor.timer(), asked, limit));
             let (sender, answer) = Answer::<Result<f64, ParamAskError>>::channel();
-            (sender, Awaiting::new(answer, race))
+            (sender, PluginCall::new(answer, race))
         };
 
         let (_sender, call) = held(asked, false);

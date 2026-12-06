@@ -180,7 +180,7 @@ fn status_of(
 /// at the main thread's next tick (at once when the call is made on it), the
 /// first tick included, so a question asked before any tick waits for it.
 /// Nothing here bounds that wait in process; the session does, by the same
-/// deadline (`tutti-session`'s `ParamAnswer`, `SaveState`).
+/// deadline (`tutti-session`'s `PluginCall`, `SaveState`).
 ///
 /// **Main-thread round-trips.** [`presets`](Self::presets),
 /// [`current_preset`](Self::current_preset) and [`wiring`](Self::wiring) take a
