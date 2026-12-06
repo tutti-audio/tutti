@@ -58,10 +58,6 @@ impl<K> Id<K> {
 
     /// The raw value.
     #[must_use]
-    #[allow(
-        dead_code,
-        reason = "the ids only the compiler names read no raw value"
-    )]
     pub const fn get(self) -> u32 {
         self.0
     }
