@@ -340,7 +340,7 @@ impl PeerProfiles {
     /// (section 3.4); [`refused_mpe_zones`](Self::refused_mpe_zones) lists those.
     #[must_use]
     pub fn mpe_zones(&self) -> Option<ProfileZones> {
-        zones_of(self.zones())
+        ProfileZones::from_zones(self.zones())
     }
 
     /// The zones [`mpe_zones`](Self::mpe_zones) reads, each with its features.
@@ -393,15 +393,6 @@ impl PeerProfiles {
 /// The zone of `span` at the pitch bend range the MPE Profile starts with.
 pub(crate) fn profile_zone(span: MpeZoneSpan) -> ProfileZone {
     ProfileZone::new(span, PitchBendSensitivity::MPE_PROFILE_DEFAULT)
-}
-
-/// The zones of `zones` as a set: one that shares a Channel with an earlier one
-/// is left out (M2-120 section 3.4).
-pub(crate) fn zones_of(zones: impl Iterator<Item = ProfileZone>) -> Option<ProfileZones> {
-    zones.fold(None, |all, zone| match all {
-        Some(held) => Some(held.with(zone).unwrap_or(held)),
-        None => Some(ProfileZones::single(zone)),
-    })
 }
 
 /// A snapshot of every peer's Profiles on one input.
