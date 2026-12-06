@@ -47,7 +47,7 @@ use std::sync::Arc;
 use cpal::traits::{DeviceTrait, StreamTrait};
 
 use tutti_buffers::{ChannelLayout, ChannelSet, SampleFormat};
-use tutti_buffers::{Float, Fold, Interleaved, InterleavedMut, Pull, Source};
+use tutti_buffers::{Float, Fold, Interleaved, InterleavedMut, Pull, Sample, Source};
 use tutti_codec::{Format, Spec};
 use tutti_graph::{InletRing, TapReader, TapWriter};
 use tutti_rt::{Drained, Fuse, Fused};
@@ -356,7 +356,7 @@ impl<F: Float> MicIn<F> {
 
         let faults = Arc::new(StreamFaults::new());
         let (reader, writer) = feed(width, sample_rate);
-        let capture = Capture::new(select, device_inputs, writer);
+        let capture = Capture::new(select, writer);
 
         let sample_format = DeviceFormat::try_from(config.sample_format())?;
         let cfg: cpal::StreamConfig = config.into();
@@ -365,70 +365,14 @@ impl<F: Float> MicIn<F> {
         let owned = Owned::spawn(executor, "tutti-input-stream", move || {
             let (d, c) = (&device, &cfg);
             let stream = match sample_format {
-                DeviceFormat::I8 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<i8, F>,
-                )?,
-                DeviceFormat::I16 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<i16, F>,
-                )?,
-                DeviceFormat::I32 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<i32, F>,
-                )?,
-                DeviceFormat::U8 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<u8, F>,
-                )?,
-                DeviceFormat::U16 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<u16, F>,
-                )?,
-                DeviceFormat::U32 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<u32, F>,
-                )?,
-                DeviceFormat::F32 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<f32, F>,
-                )?,
-                DeviceFormat::F64 => build_input(
-                    d,
-                    c,
-                    capture,
-                    cb_faults,
-                    cb_latency,
-                    edge::from_native::<f64, F>,
-                )?,
+                DeviceFormat::I8 => build_input::<i8, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::I16 => build_input::<i16, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::I32 => build_input::<i32, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::U8 => build_input::<u8, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::U16 => build_input::<u16, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::U32 => build_input::<u32, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::F32 => build_input::<f32, F>(d, c, capture, cb_faults, cb_latency)?,
+                DeviceFormat::F64 => build_input::<f64, F>(d, c, capture, cb_faults, cb_latency)?,
             };
             stream.play().map_err(DeviceError::PlayStream)?;
             Ok(stream)
@@ -578,8 +522,6 @@ impl<F: Float> Source for MicIn<F> {
 struct Capture<F: Float> {
     /// The selection: destination channel `i` is device input `inputs[i]`.
     select: Fold<F>,
-    /// A chunk of device frames in the graph's float, [`CHUNK_FRAMES`] of them.
-    device: Vec<F>,
     /// A chunk of selected frames, [`CHUNK_FRAMES`] of them.
     chunk: Vec<F>,
     /// The ring's writer: the recording ring a [`MicIn`] drains, or the
@@ -588,12 +530,11 @@ struct Capture<F: Float> {
 }
 
 impl<F: Float> Capture<F> {
-    fn new(select: Fold<F>, device: ChannelLayout, writer: TapWriter<F>) -> Self {
+    fn new(select: Fold<F>, writer: TapWriter<F>) -> Self {
         let frames = Samples::new(CHUNK_FRAMES);
         let selected = select.dst_layout();
         Self {
             select,
-            device: vec![F::ZERO; device.interleaved_len(frames)],
             chunk: vec![F::ZERO; selected.interleaved_len(frames)],
             writer,
         }
@@ -603,20 +544,16 @@ impl<F: Float> Capture<F> {
     /// result to the ring, a chunk of frames at a time. A full ring refuses
     /// whole frames and counts them lost (the writer does); it never stalls the
     /// caller. Allocation-free.
-    fn block<T: Copy>(&mut self, data: &[T], convert: fn(T) -> F) {
+    fn block<T: Sample>(&mut self, data: &[T]) {
         let device = self.select.src_layout();
         let selected = self.select.dst_layout();
         let whole = device.interleaved_len(device.from_interleaved_len(data.len()));
         let run_len = device.interleaved_len(Samples::new(CHUNK_FRAMES)).max(1);
         for run in data[..whole].chunks(run_len) {
             let frames = device.from_interleaved_len(run.len());
-            let held = &mut self.device[..run.len()];
-            for (slot, s) in held.iter_mut().zip(run) {
-                *slot = convert(*s);
-            }
             let pushed = &mut self.chunk[..selected.interleaved_len(frames)];
             // The chunks are sized to the run, so the views agree in width and frames.
-            let folded = Interleaved::new(held, device).and_then(|src| {
+            let folded = Interleaved::new(run, device).and_then(|src| {
                 let dst = InterleavedMut::new(&mut *pushed, selected)?;
                 self.select.fold(src, dst)
             });
@@ -645,20 +582,19 @@ impl<F: Float> Capture<F> {
 /// not all there is: the mic delivers exactly the inputs it was opened with,
 /// whatever their number, by [`Fold::select`].
 ///
-/// # Why the scratch is allocated before the stream runs
+/// # Why the chunk is allocated before the stream runs
 ///
-/// `data: &[T]` is generic over [`cpal::SizedSample`], so the samples must be
-/// converted to the graph's float (by the rule in `Sample`) before the selection can see them — a per-frame convert
-/// is unavoidable. **This is the RT input callback, so it must not allocate**:
-/// the device frame and the chunk are `Vec`s sized once in [`Capture::new`] to
-/// the device's width and the selection's, and never grown.
-fn build_input<T: cpal::SizedSample + 'static, F: Float>(
+/// `data: &[T]` is generic over [`cpal::SizedSample`] and [`Sample`]; the
+/// selection converts only the inputs it keeps, to the graph's float (by the
+/// rule in `Sample`), as it folds. **This is the RT input callback, so it must
+/// not allocate**: the chunk is a `Vec` sized once in [`Capture::new`] to the
+/// selection's width, and never grown.
+fn build_input<T: cpal::SizedSample + Sample + 'static, F: Float>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut capture: Capture<F>,
     faults: Arc<StreamFaults>,
     latency: Arc<StreamLatency>,
-    convert: fn(T) -> F,
 ) -> Result<cpal::Stream> {
     let delivering = Arc::clone(&faults);
     // Blown by a panic in `capture.block`, whose state may be torn: the capture
@@ -672,7 +608,7 @@ fn build_input<T: cpal::SizedSample + 'static, F: Float>(
                 let ran = fuse.run(|| {
                     delivering.delivered();
                     latency.record(edge::input_delay(&info.timestamp()));
-                    capture.block(data, convert);
+                    capture.block(data);
                 });
                 if let Fused::Blew = ran {
                     delivering.record_panic("the capture callback panicked");

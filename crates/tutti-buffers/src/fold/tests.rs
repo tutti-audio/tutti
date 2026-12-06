@@ -1,7 +1,7 @@
 use super::*;
 use crate::Float;
 use crate::{AmbisonicFormat, AmbisonicOrder, AmbisonicOrdering, LayoutError};
-use crate::{BufferError, InterleavedMut};
+use crate::{BufferError, Interleaved, InterleavedMut};
 use Speaker::*;
 
 fn smpte(n: u16) -> ChannelTopology {
@@ -1895,4 +1895,95 @@ fn a_narrowed_fold_applies_the_same_gains() {
     assert_eq!(narrow, Fold::<f32>::between(&smpte(6), &smpte(2)).unwrap());
     assert_eq!(narrow.contributions(0), [(0, 1.0), (2, M), (4, M)]);
     assert_eq!(narrow.contributions(1), [(1, 1.0), (2, M), (5, M)]);
+}
+
+/// A selection reads a device-format block and converts the channels it keeps by
+/// the rule in `Sample`: `16384` is 0.5, `-32768` is -1 and `i16::MAX` is
+/// `32767 / 32768`. A channel the selection repeats is read once per row.
+#[test]
+fn select_from_an_i16_block_converts_the_kept_channels() {
+    let device = ChannelLayout::from(8u16);
+    let select = Fold::<f32>::select(device, &[1, 4, 7, 4]).unwrap();
+    let mut block = vec![0i16; 16];
+    block[1] = 16384;
+    block[4] = -32768;
+    block[7] = i16::MAX;
+    block[8 + 1] = i16::MAX;
+    block[8 + 4] = 16384;
+    block[8 + 7] = -32768;
+    let mut out = [9.0f32; 8];
+    select
+        .fold(
+            Interleaved::new(&block, device).unwrap(),
+            InterleavedMut::new(&mut out, ChannelLayout::from(4u16)).unwrap(),
+        )
+        .unwrap();
+    let top = 32767.0 / 32768.0;
+    assert_eq!(out, [0.5, -1.0, top, -1.0, top, 0.5, -1.0, 0.5]);
+}
+
+/// An offset-binary source reads mid-scale as silence, in either graph float.
+#[test]
+fn select_from_an_offset_binary_block_reads_mid_scale_as_silence() {
+    let src = [32768u16, 49152, 0, 32768];
+    let view = || Interleaved::new(&src, ChannelLayout::STEREO).unwrap();
+    let mut out32 = [9.0f32; 4];
+    Fold::<f32>::select(ChannelLayout::STEREO, &[0, 1])
+        .unwrap()
+        .fold(
+            view(),
+            InterleavedMut::new(&mut out32, ChannelLayout::STEREO).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(out32, [0.0, 0.5, -1.0, 0.0]);
+    let mut out64 = [9.0f64; 4];
+    Fold::<f64>::select(ChannelLayout::STEREO, &[0, 1])
+        .unwrap()
+        .fold(
+            view(),
+            InterleavedMut::new(&mut out64, ChannelLayout::STEREO).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(out64, [0.0, 0.5, -1.0, 0.0]);
+}
+
+/// A mix row over an integer source sums the converted samples: stereo into
+/// mono is `(L + R) / 2`.
+#[test]
+fn a_mix_row_over_an_i16_block_sums_the_converted_samples() {
+    use crate::Bed;
+    let f = Fold::<f64>::between(&Bed::Stereo.topology(), &Bed::Mono.topology()).unwrap();
+    let mut out = [9.0f64; 2];
+    f.fold(
+        Interleaved::new(&[16384i16, 8192, -32768, 16384], ChannelLayout::STEREO).unwrap(),
+        InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(out, [(0.5 + 0.25) / 2.0, (-1.0 + 0.5) / 2.0]);
+}
+
+/// A device-format block of the wrong width or length is refused and nothing is
+/// written.
+#[test]
+fn a_device_block_of_the_wrong_width_or_length_is_refused_unwritten() {
+    let device = ChannelLayout::from(4u16);
+    let select = Fold::<f32>::select(device, &[0, 1]).unwrap();
+    let mut out = [9.0f32; 4];
+    let wide = [0i16; 6];
+    assert!(matches!(
+        select.fold(
+            Interleaved::new(&wide, ChannelLayout::from(3u16)).unwrap(),
+            InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap(),
+        ),
+        Err(BufferError::WidthMismatch { .. })
+    ));
+    let block = [0i16; 12];
+    assert!(matches!(
+        select.fold(
+            Interleaved::new(&block, device).unwrap(),
+            InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap(),
+        ),
+        Err(BufferError::LengthMismatch { .. })
+    ));
+    assert_eq!(out, [9.0; 4]);
 }

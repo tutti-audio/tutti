@@ -44,5 +44,9 @@ criterion.workspace = true
 name = "convert"
 harness = false
 
+[[bench]]
+name = "fold"
+harness = false
+
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]

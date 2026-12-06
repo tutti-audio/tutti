@@ -286,7 +286,7 @@ fn capture<F: Float>(device: u16, inputs: &[usize], frames: usize) -> (Capture<F
     let select = Fold::select(ChannelLayout::from(device), inputs).expect("a selection");
     let width = select.dst_layout();
     let (reader, rec) = TapReader::pair(usize::from(width.count()), Samples::new(frames));
-    let capture = Capture::new(select, ChannelLayout::from(device), rec);
+    let capture = Capture::new(select, rec);
     let mic = MicIn {
         tap: reader,
         stream: test_stream(ChannelLayout::from(device)),
@@ -303,7 +303,7 @@ fn monitor_capture<F: Float>(
     let select = Fold::select(ChannelLayout::from(device), inputs).expect("a selection");
     let width = select.dst_layout();
     let (ring, mon) = TapReader::pair(usize::from(width.count()), Samples::new(frames));
-    (Capture::new(select, ChannelLayout::from(device), mon), ring)
+    (Capture::new(select, mon), ring)
 }
 
 /// A monitor capture, whose only consumer is the graph's inlet draining the
@@ -316,7 +316,7 @@ fn a_monitor_only_capture_never_counts_a_loss() {
     let mut heard = [0.0f32; 2 * 32];
     // Three times the ring's room, drained every block.
     for _ in 0..6 {
-        cap.block(&data, edge::from_native::<f32, f32>);
+        cap.block(&data);
         let out = InterleavedMut::new(&mut heard, ChannelLayout::STEREO).unwrap();
         assert_eq!(monitor.pop_into(out).unwrap(), Samples::new(32));
     }
@@ -335,7 +335,7 @@ fn inputs_three_and_four_of_sixteen_are_the_recording() {
     let data: Vec<f32> = (0..3)
         .flat_map(|f| (0..16).map(move |c| (100 * f + c) as f32))
         .collect();
-    cap.block(&data, edge::from_native::<f32, f32>);
+    cap.block(&data);
     assert_eq!(Source::layout(&mic), ChannelLayout::STEREO);
     assert_eq!(
         mic.channel_set().topology().unwrap().positions().unwrap(),
@@ -352,11 +352,11 @@ fn inputs_three_and_four_of_sixteen_are_the_recording() {
 fn inputs_three_and_four_of_sixteen_are_the_monitor() {
     let select = Fold::select(ChannelLayout::from(16u16), &[2, 3]).expect("a selection");
     let (ring, writer) = InletRing::pair(select.dst_layout(), Samples::new(64), SampleRate::SR_48K);
-    let mut cap = Capture::new(select, ChannelLayout::from(16u16), writer);
+    let mut cap = Capture::new(select, writer);
     let data: Vec<f32> = (0..3)
         .flat_map(|f| (0..16).map(move |c| (100 * f + c) as f32))
         .collect();
-    cap.block(&data, edge::from_native::<f32, f32>);
+    cap.block(&data);
 
     let mut node =
         tutti_node_contract::prepared(tutti_graph::InletNode::new(ring), SampleRate::SR_48K, 64);
@@ -381,16 +381,13 @@ fn inputs_three_and_four_of_sixteen_are_the_monitor() {
 #[test]
 fn a_six_input_interface_is_six_inputs_not_five_point_one() {
     let (mut cap, mut mic) = capture(6, &[0, 1, 2, 3, 4, 5], 64);
-    cap.block(
-        &[0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6],
-        edge::from_native::<f32, f32>,
-    );
+    cap.block(&[0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6]);
     let mut out = [0.0f32; 6];
     assert_eq!(pull_into(&mut mic, &mut out), Pull::Frames(Samples::new(1)));
     assert_eq!(out, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
 
     let (mut cap, mut mic) = capture(1, &[0, 0], 64);
-    cap.block(&[0.25f32, -0.5], edge::from_native::<f32, f32>);
+    cap.block(&[0.25f32, -0.5]);
     let mut out = [0.0f32; 4];
     assert_eq!(pull_into(&mut mic, &mut out), Pull::Frames(Samples::new(2)));
     assert_eq!(out, [0.25, 0.25, -0.5, -0.5]);
@@ -405,7 +402,7 @@ fn a_six_input_interface_is_six_inputs_not_five_point_one() {
 fn a_big_callback_runs_in_chunks_and_integers_convert() {
     let (mut cap, mut mic) = capture(2, &[1], 512);
     let data: Vec<i16> = (0..150).flat_map(|f| [0, f as i16 * 100]).collect();
-    cap.block(&data, edge::from_native::<i16, f32>);
+    cap.block(&data);
     let mut out = vec![0.0f32; 200];
     let n = pull_into(&mut mic, &mut out);
     assert_eq!(n, Pull::Frames(Samples::new(150)));
@@ -549,16 +546,16 @@ static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 /// under a disabled allocator.
 #[test]
 fn the_capture_callback_does_not_allocate() {
-    let (mut cap, mut mic) = capture(8, &[2, 3], 256);
+    let (mut cap, mut mic) = capture::<f32>(8, &[2, 3], 256);
     let f32s = vec![0.25f32; 8 * 150];
     let i16s = vec![1000i16; 8 * 150];
     // Warm both conversions, outside the gate.
-    cap.block(&f32s, edge::from_native::<f32, f32>);
-    cap.block(&i16s, edge::from_native::<i16, f32>);
+    cap.block(&f32s);
+    cap.block(&i16s);
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..8 {
-            cap.block(&f32s, edge::from_native::<f32, f32>);
-            cap.block(&i16s, edge::from_native::<i16, f32>);
+            cap.block(&f32s);
+            cap.block(&i16s);
         }
     });
     // The ring filled and refused whole frames; they were counted, not lost silently.
@@ -583,12 +580,12 @@ fn ring_depths_follow_the_stream_rate() {
 #[test]
 fn an_offset_binary_input_reads_mid_scale_as_silence() {
     let (mut cap, mut mic) = capture(1, &[0], 64);
-    cap.block(&[32768u16, 49152, 0], edge::from_native::<u16, f32>);
+    cap.block(&[32768u16, 49152, 0]);
     let mut out = vec![9.0f32; 8];
     assert_eq!(pull_into(&mut mic, &mut out), Pull::Frames(Samples::new(3)));
     assert_eq!(out[..3], [0.0, 0.5, -1.0]);
-    assert_eq!(edge::from_native::<u8, f32>(128), 0.0);
-    assert_eq!(edge::from_native::<u32, f32>(2_147_483_648), 0.0);
+    assert_eq!(128u8.convert_to::<f32>(), 0.0);
+    assert_eq!(2_147_483_648u32.convert_to::<f32>(), 0.0);
 }
 
 /// An `i32` device keeps its 31 bits in an `f64` graph: `0x4000_0001` is
@@ -597,15 +594,12 @@ fn an_offset_binary_input_reads_mid_scale_as_silence() {
 fn an_i32_capture_in_an_f64_graph_keeps_more_than_24_bits() {
     let want = f64::from((1u32 << 30) + 1) / f64::from(1u32 << 31);
     assert_ne!(
-        f64::from(edge::from_native::<i32, f32>(0x4000_0001)),
+        f64::from(0x4000_0001i32.convert_to::<f32>()),
         want,
         "setup: an f32 loses the last bit"
     );
     let (mut cap, mut mic) = capture::<f64>(1, &[0], 8);
-    cap.block(
-        &[0x4000_0001i32, i32::MIN, 0],
-        edge::from_native::<i32, f64>,
-    );
+    cap.block(&[0x4000_0001i32, i32::MIN, 0]);
     let mut out = [9.0f64; 4];
     assert_eq!(pull_into(&mut mic, &mut out), Pull::Frames(Samples::new(3)));
     assert_eq!(out[..3], [want, -1.0, 0.0]);
@@ -618,12 +612,12 @@ fn the_f64_capture_callback_does_not_allocate() {
     let (mut cap, mut mic) = capture::<f64>(8, &[2, 3], 256);
     let i32s = vec![1 << 20; 8 * 150];
     let f64s = vec![0.25f64; 8 * 150];
-    cap.block(&i32s, edge::from_native::<i32, f64>);
-    cap.block(&f64s, edge::from_native::<f64, f64>);
+    cap.block(&i32s);
+    cap.block(&f64s);
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..8 {
-            cap.block(&i32s, edge::from_native::<i32, f64>);
-            cap.block(&f64s, edge::from_native::<f64, f64>);
+            cap.block(&i32s);
+            cap.block(&f64s);
         }
     });
     assert!(Source::take_lost(&mut mic).get() > 0);
