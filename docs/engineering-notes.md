@@ -106,8 +106,8 @@ crates/             everything shipped, directory name = package name
   tutti-rt          # Real-time-safe shared-memory primitives: the lock-free and
                     #   `unsafe` runtime structure, every loom model, `Publisher`;
                     #   `Param<U>` and the ids.
-  tutti-graph       # The graph: `Node` contract, Topology->Plan compiler (PDC),
-                    #   executor.
+  tutti-graph-node  # The `Node` contract: `Node`, `Shape`, `Io`, params, `RenderMode`.
+  tutti-graph       # The graph: Topology->Plan compiler (PDC), executor, taps, inlets.
   tutti-timeline   # Transport: tempo, loop, motion state machine, timed commands
   tutti-engine      # Engine: the per-block graph render over a transport
   tutti-cpal        # Device layer: CPAL stream, RT callback, driver lifecycle

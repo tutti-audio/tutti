@@ -350,7 +350,7 @@ impl<'a, F: Float> Io<'a, F> {
     ///
     /// The report must cover the node's ring-out (see [`Node`](crate::Node),
     /// "A tail that follows the params"); `tutti_node_contract::assert_declared_tail`
-    /// (feature `contract`) checks it. Audio thread: one store into the
+    /// (the dev-only `tutti-node-contract` crate) checks it. Audio thread: one store into the
     /// unit's own record, no allocation; the plan is untouched, and nothing
     /// but the task that runs the node reads it, so a pooled render parks the
     /// same blocks a one-participant one does.

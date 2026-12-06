@@ -33,7 +33,7 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
 0. `tutti-platform`: everything that differs by OS or target: clock, named threads and
    priority, the task `Executor`, `MainThreadMarker`, denormal control, `Asset` and
    `Staged` byte edges; `tutti-derive`: the proc-macro crate (`#[derive(AtomicWord)]`, re-exported by
-   `tutti-rt`; `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported by `tutti-graph`),
+   `tutti-rt`; `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported by `tutti-graph-node`),
    which depends on no workspace crate.
 1. `tutti-units`: the unit and range-checked vocabulary (`ranged!`, `Samples`, `ParamId`).
 2. `tutti-music`, `tutti-buffers`: meter and the frame clock; sample formats, borrowed
@@ -44,10 +44,11 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
    protocol translation, MIDI-CI, easing and automation curves.
 5. `tutti-rt`, `tutti-midi-device`: every lock-free structure the runtime shares; the
    pure device table.
-6. `tutti-graph` and the pure engines over it: `tutti-dsp`, `tutti-modulation`,
-   `tutti-voicing`, `tutti-sf2`, `tutti-midi-network`; `tutti-plugin-ipc-ffi`, the process
+6. `tutti-graph-node` (the `Node` contract) and the pure engines over it: `tutti-dsp`,
+   `tutti-modulation`, `tutti-voicing`, `tutti-sf2`, `tutti-midi-network`; `tutti-plugin-ipc-ffi`, the process
    edge's `unsafe` (mapping, spawn, waits).
-7. `tutti-timeline`, `tutti-plugin-types`, `tutti-measure`, `tutti-codec`: the transport,
+7. `tutti-graph` (the compiler and executor), `tutti-timeline`, `tutti-plugin-types`,
+   `tutti-measure`, `tutti-codec`: the graph, the transport,
    the plugin vocabulary, analysis, audio file codecs.
 8. `tutti-engine` (the block renderer), `tutti-nodes`, `tutti-midi-runtime`,
    `tutti-midi-file`, the four plugin `-ffi` crates, `tutti-plugin-db`,
@@ -294,7 +295,7 @@ second owner of a listed concept is a duplicate.
 | Concept | Owner | Crate |
 | --- | --- | --- |
 | Scalar control value | `Param<U>` | `tutti-rt` |
-| Stepped control value (switch, mode) | `Stepped`, `LiveWriter` | `tutti-graph` |
+| Stepped control value (switch, mode) | `Stepped`, `LiveWriter` | `tutti-graph-node` |
 | Multi-field value read whole | `AtomicCell` | `tutti-rt` |
 | Non-scalar published state | `Publisher`, `Reader`, `Loan` | `tutti-rt` |
 | Retired-value sweep | `Reclaim` | `tutti-rt` |
@@ -328,10 +329,10 @@ re-read; `ChannelSet` is a set of channels, not a flag.
 | Meter levels | `LevelWriter`, `LevelReader` | `tutti-rt` |
 | Terminal fault of a producer | `FaultLatch` | `tutti-rt` |
 | Stream faults | `StreamFaults` | `tutti-engine` |
-| Audio-thread log | `Io::log`, `RtLogReaders` | `tutti-graph` |
+| Audio-thread log | `Io::log`, `RtLogReaders` | `tutti-graph-node` (`Io::log`), `tutti-graph` (`RtLogReaders`) |
 | Future wake-up | `Bell`, `Listener`, `Bells` | `tutti-rt` |
 | Thread wake-up | `parker()` | `tutti-rt` |
-| Parked node needs a block | `Wake` | `tutti-graph` |
+| Parked node needs a block | `Wake` | `tutti-graph-node` |
 | Events and faults to the app | `SessionEvent` | `tutti-session` |
 | Copy out of the graph | `TapReader`, `EventTapReader` | `tutti-graph` |
 | Copy into the graph | `InletRing`, `EventInletWriter` | `tutti-graph` |
@@ -340,12 +341,12 @@ re-read; `ChannelSet` is a set of channels, not a flag.
 
 | Concept | Owner | Crate |
 | --- | --- | --- |
-| Node | `Node`, `Shape` | `tutti-graph` |
+| Node | `Node`, `Shape` | `tutti-graph-node` |
 | Graph structure | `GraphSpec` | `tutti-graph` |
 | Compiled plan | `Plan`, `compile` | `tutti-graph` |
 | Commit failure | `CommitError` | `tutti-graph` |
 | Control and audio halves | `Editor`, `Executor` (graph) | `tutti-graph` |
-| Render mode | `RenderMode` | `tutti-graph` |
+| Render mode | `RenderMode` | `tutti-graph-node` |
 | Per-block render | `Engine`, `OutputBlock` | `tutti-engine` |
 | Stream driver | `StreamDriver` | `tutti-engine` (`tutti-cpal`: device) |
 | Algorithms | `SvfBank`, `Convolver` | `tutti-dsp` |
