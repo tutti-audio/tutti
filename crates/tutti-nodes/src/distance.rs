@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelLayout, Float, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, DISTANCE_GLIDE, Distance, DistanceControls, DistanceSpec, ReferenceDistance,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, Metres, SampleRate, Samples, Speed, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};

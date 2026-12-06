@@ -20,8 +20,9 @@ use tutti_buffers::Planes;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_fixtures::noise;
 use tutti_fixtures::signal::bits;
-use tutti_graph::contract::drive;
-use tutti_graph::{IntoNode, NodeKey, Prepare, Renderer};
+use tutti_graph::Renderer;
+use tutti_graph_node::{IntoNode, NodeKey, Prepare};
+use tutti_node_contract::drive;
 use tutti_nodes::{
     ChannelTimes, CompressorConfig, CompressorControls, CompressorNode, CrossoverConfig,
     CrossoverControls, CrossoverNode, DelayConfig, DelayControls, DelayLayout, DelayNode,

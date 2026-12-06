@@ -15,7 +15,8 @@ use tutti_export::{
     CancelToken, Control, EventLossPolicy, Output, Outputs, Progress, RenderError, RenderGraph,
     Setup, render,
 };
-use tutti_graph::{Cx, Event, GraphBuilder, Io, Node, OutEvents, Prepare, Shape, Status};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::{Cx, Event, Io, Node, OutEvents, Prepare, Shape, Status};
 use tutti_nodes::testing::Osc;
 use tutti_timeline::FrozenClock;
 use tutti_ump::Ump;
@@ -68,8 +69,8 @@ const RATE: SampleRate = SampleRate::SR_48K;
 fn graph() -> RenderGraph {
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::STEREO);
     let tone = g.add(Osc::sine(Hz::new(440.0)));
-    let burst = g.add(tutti_graph::ForkByClone(Burst));
-    let sink = g.add(tutti_graph::ForkByClone(Discard));
+    let burst = g.add(tutti_graph_node::ForkByClone(Burst));
+    let sink = g.add(tutti_graph_node::ForkByClone(Discard));
     g.connect_events(burst, 0, sink, 0);
     g.pipe_output(tone);
     let (editor, executor) = g.build(RenderGraph::prepare(RATE)).expect("builds");

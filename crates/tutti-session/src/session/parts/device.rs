@@ -2,7 +2,7 @@
 
 use crate::SessionEvent;
 use tutti_cpal::DeviceListing;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::{Executor, Instant, WeakExecutor};
 
 use crate::watch::{OutputListing, PolledSource};

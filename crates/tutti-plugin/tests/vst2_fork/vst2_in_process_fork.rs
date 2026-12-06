@@ -20,7 +20,7 @@
 
 #![cfg(feature = "vst2")]
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, ForkTarget, OutputPort, PortSource, Renderer, testing::WireDeclared};
 
 use crate::param_reads::ParamReads as _;
 use std::sync::MutexGuard;
@@ -29,9 +29,7 @@ use tutti_fixtures::{block_on, main_thread};
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, ForkTarget, IntoNode, Prepare, RenderMode, Renderer, TransportPosition};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{IntoNode, NodeKey, Prepare, RenderMode, TransportPosition};
 use tutti_music::{BeatsPerBar, MeterChange, MeterMap, NoteValue, TimeSignature};
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_host::{PluginNode, load_client};
@@ -258,7 +256,7 @@ fn a_plugin_without_chunks_forks_with_its_program_and_parameters() {
         .expect("the probe forks");
     let key = NodeKey(2);
     let (mut editor, exec) = Editor::new(prepare_at(SAMPLE_RATE));
-    editor.insert(key, "fork", tutti_graph::Unforkable(fork));
+    editor.insert(key, "fork", tutti_graph_node::Unforkable(fork));
     editor
         .wire_declared_outputs((0..2).map(|port| PortSource::Node(OutputPort::new(key, port))))
         .unwrap();
@@ -475,7 +473,7 @@ fn a_live_fork_keeps_the_live_render_mode() {
             .expect("forks");
         let key = NodeKey(7);
         let (mut editor, exec) = Editor::new(prepare_at(SAMPLE_RATE));
-        editor.insert(key, "fork", tutti_graph::Unforkable(fork));
+        editor.insert(key, "fork", tutti_graph_node::Unforkable(fork));
         editor
             .wire_declared_outputs(vec![PortSource::Node(OutputPort::new(key, 0))])
             .unwrap();

@@ -294,7 +294,7 @@ impl<U: Unit<Raw = f64>> AutomationRecorder<U> {
 /// `None` when no take is open, preserving the empty-vs-zero distinction
 /// [`Curve`] requires: between takes the recorder contributes *nothing* and the
 /// saved trajectory shows through, rather than pinning the param to `0.0`.
-impl<U: tutti_graph::Scalar> Curve for AutomationRecorder<U> {
+impl<U: tutti_graph_node::Scalar> Curve for AutomationRecorder<U> {
     fn value_at(&self, beat: Beat) -> Option<f64> {
         let lane = |u: U| u.to_raw();
         match self.take {

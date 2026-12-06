@@ -11,14 +11,14 @@ use tutti_buffers::Planes;
 use atomic_float::AtomicF64;
 use tutti_buffers::ChannelLayout;
 use tutti_dsp::{FdnBank, FdnControls, FdnLayout, FreezeControls, MaxDecay, Network, System};
-use tutti_graph::contract::{
-    Driven, assert_declared_tail, assert_param_fork, drive, drive_input, prepared,
-};
-use tutti_graph::{
-    Env, GraphBuilder, Node, ParamIn, ParamNode, PlayClock, Prepare, Status, TransportChanges,
-    TransportPosition,
+use tutti_graph::{GraphBuilder, ParamIn};
+use tutti_graph_node::{
+    Env, Node, ParamNode, PlayClock, Prepare, Status, TransportChanges, TransportPosition,
 };
 use tutti_modulation::ControlProgramBuilder;
+use tutti_node_contract::{
+    Driven, assert_declared_tail, assert_param_fork, drive, drive_input, prepared,
+};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_nodes::{FdnConfig, FdnNode, FdnNodeControls, FreeverbConfig, FreeverbNode};
 use tutti_units::{
@@ -418,7 +418,7 @@ fn a_lane_driving_the_decay_changes_how_long_it_rings() {
             UnitLaneConfig::new(UnitParam::Decay, program)
                 .knob(Arc::new(AtomicF64::new(decay)).into()),
         );
-        let key = tutti_graph::NodeKey(9_000);
+        let key = tutti_graph_node::NodeKey(9_000);
         let editor = r.editor_mut();
         editor.insert(key, "lane", lane);
         editor
@@ -453,22 +453,26 @@ struct Speaks {
 }
 
 impl Speaks {
-    const SHAPE: tutti_graph::Shape = tutti_graph::Shape::EMPTY
+    const SHAPE: tutti_graph_node::Shape = tutti_graph_node::Shape::EMPTY
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(4));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Speaks {
-    fn shape(&self) -> tutti_graph::Shape {
+    fn shape(&self) -> tutti_graph_node::Shape {
         Self::SHAPE
     }
     fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &tutti_graph::Cx<'_>, mut io: tutti_graph::Io<'_>) -> Status {
+    fn process(
+        &mut self,
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> Status {
         if self.at == Some(self.block) {
             let start = io.offset(0).expect("a block has a frame");
-            let hold = tutti_graph::ParamSegment::unit(
+            let hold = tutti_graph_node::ParamSegment::unit(
                 UnitAddr::new(UnitParam::Decay, 0),
                 self.value,
                 self.value,
@@ -476,7 +480,7 @@ impl Node for Speaks {
             );
             let _ = io
                 .event_out(Self::OUT)
-                .push_param(tutti_graph::ParamEvent::segment(start, hold));
+                .push_param(tutti_graph_node::ParamEvent::segment(start, hold));
         }
         self.block += 1;
         Status::Silent
@@ -501,14 +505,14 @@ fn a_source_that_has_not_spoken_leaves_the_decay_tail_as_unwired() {
             .renderer(Prepare::new(SR, MaxBlock::of(Samples::new(BLOCK))))
             .expect("the graph builds");
         if let Some(at) = source {
-            let key = tutti_graph::NodeKey(9_000);
+            let key = tutti_graph_node::NodeKey(9_000);
             let editor = r.editor_mut();
             let src = Speaks {
                 at,
                 value: MaxDecay::CAP.get(),
                 block: 0,
             };
-            editor.insert(key, "source", tutti_graph::Unforkable(src));
+            editor.insert(key, "source", tutti_graph_node::Unforkable(src));
             let to = ParamIn {
                 node: n,
                 param: UnitAddr::new(UnitParam::Decay, 0),

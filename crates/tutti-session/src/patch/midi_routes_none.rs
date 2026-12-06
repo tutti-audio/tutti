@@ -1,6 +1,6 @@
 //! [`RouteDecls`] without the `midi` feature: a patch declares no routes.
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use super::{PatchFloat, SessionEnd};
 use crate::graph::Pending;

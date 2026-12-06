@@ -27,7 +27,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_derive::OpaqueDebug;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{
     Loaded, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginError, PluginRef,
     ProcessContext, ProcessOutput, Processor, process_block, sanitize,
@@ -36,7 +36,7 @@ use tutti_rt::{Generation, Rt};
 
 use arrayvec::ArrayVec;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::{Bus, Buses, Cx, InEvents, Offset, OutEvents, Shape};
+use tutti_graph_node::{Bus, Buses, Cx, InEvents, Offset, OutEvents, Shape};
 use tutti_plugin_types::{Layout, PluginBus, PluginWiring};
 use tutti_rt::Mutex;
 use tutti_tempo::TempoView;
@@ -326,7 +326,7 @@ pub fn declared_shape(wiring: &PluginWiring) -> Result<Shape, PluginTooWide> {
 /// A bus without a [`placement`](PluginBus::placement) (unknown, or one that
 /// does not have its width's channels) is `Unassigned` at that width: a count is
 /// not a placement. The list stops at the first bus past
-/// [`MAX_BUSES`](tutti_graph::MAX_BUSES); the plugin's remaining channels are
+/// [`MAX_BUSES`](tutti_graph_node::MAX_BUSES); the plugin's remaining channels are
 /// ports the node still has.
 fn buses_of(plugin: &[PluginBus]) -> Buses {
     let mut buses = Buses::NONE;
@@ -473,7 +473,7 @@ impl TransportFeed {
 /// An in-process client bound to the project's tempo map
 /// ([`InProcessClient::bind`]): the graph node. It owns the reader, lends
 /// the map once per block, read through a view at the block's rate. Only this type is a
-/// [`Node<F>`](tutti_graph::Node) and an [`IntoNode<F>`](tutti_graph::IntoNode), for the
+/// [`Node<F>`](tutti_graph_node::Node) and an [`IntoNode<F>`](tutti_graph_node::IntoNode), for the
 /// graph float `F` the plugin was activated at (a plugin that does not process
 /// `F` is a [`WidthError`](crate::WidthError) at load, never converted);
 /// the loaded client is neither. It derefs to the client for its control
@@ -804,7 +804,11 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// `true` when it took them live: the plugin is told no restart, needs no
     /// main thread, and the instance is not reconciled. `false` when
     /// it has none in hand or does not follow the graph (an in-process one).
-    pub(super) fn retune(&mut self, instance: &mut Instance<L>, p: &tutti_graph::Prepare) -> bool {
+    pub(super) fn retune(
+        &mut self,
+        instance: &mut Instance<L>,
+        p: &tutti_graph_node::Prepare,
+    ) -> bool {
         let rate = p.sample_rate();
         let max_block = Samples::new(p.max_block().get());
         let Some(retune) = <L::Processor as Processor>::RETUNE else {
@@ -854,7 +858,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// or not the Processor is in hand; it is the only writer of the switch,
     /// and the plugin's own render mode ([`Instance::follow_graph_mode`](super::instance::Instance::follow_graph_mode))
     /// is a separate thing.
-    pub(super) fn drive_wait(&self, p: &tutti_graph::Prepare) {
+    pub(super) fn drive_wait(&self, p: &tutti_graph_node::Prepare) {
         if let Some(switch) = &self.wait_switch {
             switch.arm(p.render_mode().is_offline());
         }
@@ -875,7 +879,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// when it is in hand and follows the graph, else the plugin activated again
     /// at them (on the main thread, to the end; off it, by the instance's next
     /// pump, the nodes silent until then), and the graph's render mode.
-    pub(super) fn follow(&mut self, p: &tutti_graph::Prepare) {
+    pub(super) fn follow(&mut self, p: &tutti_graph_node::Prepare) {
         self.sample_rate = p.sample_rate();
         let main = MainThreadMarker::new();
         // One lock throughout: a pump on another thread between the want and
@@ -1030,7 +1034,7 @@ pub(super) fn render_with<P: Processor, S: Float>(
 #[cfg(test)]
 mod transport_tests {
     use super::*;
-    use tutti_graph::{Env, TransportChanges, TransportHistory, TransportPosition};
+    use tutti_graph_node::{Env, TransportChanges, TransportHistory, TransportPosition};
     use tutti_music::TimeSignature;
     use tutti_music::{BeatsPerBar, MeterChange, MeterMap, NoteValue};
     use tutti_tempo::TempoMap;
@@ -1048,7 +1052,7 @@ mod transport_tests {
             block_len: Samples::new(64),
             transport: TransportPosition::new(true, Bpm::of(132.0), Beat::new(4.0), None),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 
@@ -1521,7 +1525,7 @@ mod sanitize_tests {
 #[cfg(test)]
 mod declared_buses {
     use super::*;
-    use tutti_graph::BusRole;
+    use tutti_graph_node::BusRole;
     use tutti_plugin_types::MAX_BLOCK_CHANNELS;
     use tutti_plugin_types::{ChannelTopology, Speaker};
 
@@ -1591,9 +1595,9 @@ mod declared_buses {
         };
         let shape = Declared::of(&many).unwrap().ports;
         assert_eq!(shape.audio_in(), width(5));
-        assert_eq!(shape.buses_in().len(), tutti_graph::MAX_BUSES);
+        assert_eq!(shape.buses_in().len(), tutti_graph_node::MAX_BUSES);
         assert_eq!(shape.audio_out(), width(10));
-        assert_eq!(shape.buses_out().len(), tutti_graph::MAX_BUSES);
+        assert_eq!(shape.buses_out().len(), tutti_graph_node::MAX_BUSES);
     }
 
     /// **A plugin wider than a block serves is refused by name, never narrowed.**

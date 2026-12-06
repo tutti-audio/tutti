@@ -4,7 +4,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, DecayTime, SectionDesign, SimdLanes, TAIL_FLOOR};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{SampleRate, Samples, Tail};
 
 use super::ramped::{RAMP_STEPS, RampedSos};

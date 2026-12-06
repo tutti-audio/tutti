@@ -6,17 +6,14 @@
 //! `no_alloc/block_no_alloc.rs` keeps its own copy, deliberately: every line
 //! it runs before the gate has to be auditable in one file.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Edge, EdgeId, Editor, InputPort, OutputPort, PortSource, testing::WireDeclared};
 
 use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::SampleFormat;
 use tutti_engine::{AudioCallbackState, Engine, OutputSpec};
-use tutti_graph::EdgeId;
-use tutti_graph::NodeKey;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Prepare};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 use tutti_timeline::{MotionCommand, Transport};

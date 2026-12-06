@@ -713,7 +713,7 @@ fn the_default_parameter_address_is_still_global_element_zero() {
 #[test]
 fn a_multi_bus_instrument_still_renders_its_primary_bus() {
     let _g = AU_LOCK.lock();
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
 
     let mut au = DLS_SYNTH.open(RATE, BLOCK);
     assert_eq!(
@@ -755,7 +755,7 @@ fn a_multi_bus_instrument_still_renders_its_primary_bus() {
 #[test]
 fn querying_the_topology_does_not_reconfigure_the_unit() {
     let _g = AU_LOCK.lock();
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
 
     let mut au = DLS_SYNTH.open(RATE, BLOCK);
     let input: Vec<Vec<f32>> = Vec::new();

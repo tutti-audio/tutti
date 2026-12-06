@@ -12,7 +12,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, DelayBank, DelayControls, DelayLayout, DelayRamps, DelaySignals,
     DelaySync, GAIN_RAMP, Lerp, MaxDelay,
 };
-use tutti_graph::{Cost, ErasedSetting, HasSetting, Shape};
+use tutti_graph_node::{Cost, ErasedSetting, HasSetting, Shape};
 use tutti_rt::AtomicCell;
 use tutti_units::{Bpm, Feedback, SampleRate, Seconds, SyncSetting, Tail};
 
@@ -120,8 +120,8 @@ impl DelayConfig {
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, its controls are a
-/// [`ParamSet`](tutti_graph::ParamSet) over those three, and a fork of it starts from the
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, its controls are a
+/// [`ParamSet`](tutti_graph_node::ParamSet) over those three, and a fork of it starts from the
 /// values last set through it. The graph prepares it at the device rate, which sizes the
 /// lines (`ceil(max_delay * rate)` frames each), before its first block; a re-prepare
 /// empties them.
@@ -130,7 +130,7 @@ impl DelayConfig {
 ///
 /// The declared tail is the ceiling: the line at the greatest stable feedback
 /// ([`Feedback::MAX_STABLE`]), or [`Tail::Unbounded`] when that is past
-/// [`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) (a line of more than about 87 ms), and
+/// [`MAX_NODE_TAIL`](tutti_graph_node::MAX_NODE_TAIL) (a line of more than about 87 ms), and
 /// [`Tail::Unknown`] before the node is prepared. The node narrows it each block to what
 /// rings at the controls in force: the first echo and the passes round the loop to fall to
 /// the floor ([`TAIL_FLOOR`](tutti_dsp::TAIL_FLOOR)) at the loop gain `feedback +
@@ -149,7 +149,7 @@ kernel_config!(DelayConfig => DelayNode<F> where [F: Float + Lerp],
     set(c): DelaySet = DelaySet { sync: Arc::new(AtomicCell::new(c.controls.sync)) });
 
 impl<F: Float + Lerp> From<DelayConfig> for DelayNode<F> {
-    /// The lines are sized at the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it,
+    /// The lines are sized at the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it,
     /// which is what makes `max_delay` hold at whatever rate the graph runs at. Allocates.
     fn from(config: DelayConfig) -> Self {
         Self::with_kernel(
@@ -306,7 +306,7 @@ impl<F: Float + Lerp> Kernel for DelayKernel<F> {
 
     /// The bank's ceiling (the greatest stable feedback through the longest line), or
     /// [`Tail::Unbounded`] when that is past what a graph takes as a finite figure
-    /// ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate): the node still
+    /// ([`MAX_NODE_TAIL`](tutti_graph_node::MAX_NODE_TAIL) at the prepared rate): the node still
     /// narrows it each block to what rings. Unknown until prepared.
     fn tail(&self) -> Tail {
         match &self.bank {
@@ -334,8 +334,8 @@ mod tests {
     use tutti_buffers::ChannelLayout;
     use tutti_buffers::ChannelTopology;
     use tutti_dsp::{ChannelTimes, FeedbackRouting, MaxDelay};
-    use tutti_graph::contract::{assert_declared_tail, assert_param_fork, drive, prepared};
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::{assert_declared_tail, assert_param_fork, drive, prepared};
     use tutti_units::{Gain, Latency, Samples, Tail, UnitParam};
 
     /// A rate at which a time of `n / 1024` seconds is exactly `n` frames.
@@ -838,7 +838,7 @@ mod tests {
 
     /// `node` over one block of `x` on every channel, and the tail it reports.
     fn reported(node: &mut DelayNode<f32>, x: &[f32], params: &[Option<&[f32]>]) -> Option<Tail> {
-        use tutti_graph::{Env, PlayClock, TransportChanges, TransportPosition};
+        use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportPosition};
         use tutti_units::Frame;
 
         let env = Env {
@@ -849,7 +849,7 @@ mod tests {
             changes: TransportChanges::NONE,
             play: PlayClock::ZERO,
         };
-        tutti_graph::contract::drive_input(node, &env, Planes::new(&[x, x]).unwrap(), params, &[])
+        tutti_node_contract::drive_input(node, &env, Planes::new(&[x, x]).unwrap(), params, &[])
             .reported_tail
     }
 
@@ -978,7 +978,7 @@ mod tests {
 
     /// `node` over one block of `x` under a playing transport at `bpm`.
     fn block_at(node: &mut DelayNode<f32>, bpm: f64, playing: bool, x: &[f32]) -> Vec<f32> {
-        use tutti_graph::{Env, PlayClock, TransportChanges, TransportPosition};
+        use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportPosition};
         use tutti_units::{Beat, Frame};
 
         let env = Env {
@@ -989,7 +989,7 @@ mod tests {
             changes: TransportChanges::NONE,
             play: PlayClock::ZERO,
         };
-        tutti_graph::contract::drive_input(node, &env, Planes::new(&[x]).unwrap(), &[], &[])
+        tutti_node_contract::drive_input(node, &env, Planes::new(&[x]).unwrap(), &[], &[])
             .audio
             .remove(0)
     }
@@ -1039,8 +1039,8 @@ mod tests {
     }
 
     /// The cell of the node's sync setting, as the session's key reaches it.
-    fn sync_word(node: &DelayNode<f32>) -> tutti_graph::ErasedSetting {
-        tutti_graph::ParamNode::<f32>::settings(node)
+    fn sync_word(node: &DelayNode<f32>) -> tutti_graph_node::ErasedSetting {
+        tutti_graph_node::ParamNode::<f32>::settings(node)
             .into_iter()
             .find(|setting| setting.kind() == tutti_units::SettingKind::Sync)
             .expect("a delay has a sync setting")

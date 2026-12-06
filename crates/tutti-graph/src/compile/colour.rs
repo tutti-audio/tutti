@@ -32,7 +32,7 @@ use super::ids::{
 use super::plan::{Csr, EventSlotCapacity, FeedbackSpec, GainPortOp, Op, ParamPortOp, Value};
 use super::program::{ARef, BySlot, ByValue, ERef, Program, Sizes};
 use super::shapes::Units;
-use crate::node::InPlaceMask;
+use tutti_graph_node::InPlaceMask;
 
 /// Strict reachability over the op DAG.
 pub(crate) struct Reach {

@@ -9,7 +9,7 @@ type PolySynth = crate::PolySynth<f32>;
 /// each port's base its cell.
 #[test]
 fn the_shape_declares_volume_and_the_unison_params() {
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
     use tutti_units::UnitParam;
 
     let plain = PolySynth::from(
@@ -46,7 +46,7 @@ fn the_shape_declares_volume_and_the_unison_params() {
 #[test]
 fn the_release_tail_is_in_frames_at_the_prepared_rate() {
     use tutti_buffers::MaxBlock;
-    use tutti_graph::{Node, Prepare};
+    use tutti_graph_node::{Node, Prepare};
     use tutti_units::{SampleRate, Samples, Tail};
 
     let mut synth = PolySynth::from(SynthConfig::new().envelope(tutti_music::Adsr {

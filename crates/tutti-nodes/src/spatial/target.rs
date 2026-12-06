@@ -67,7 +67,7 @@ impl AngleSmoother {
     /// on the target rather than at zero is the difference between resuming
     /// silently and sweeping the source in from front-centre over the ramp.
     ///
-    /// [`Node::reset`]: tutti_graph::Node::reset
+    /// [`Node::reset`]: tutti_graph_node::Node::reset
     pub(crate) fn reset_to_target(&mut self, target: Direction) {
         self.azimuth = target.azimuth.wrap();
         self.elevation = Elevation::new_clamped(target.elevation.get());

@@ -86,11 +86,11 @@ impl<T: Copy + PartialEq + Send + Sync + 'static> ControlCell<T> {
     /// whose collector adopts it where its stream's record joins the table.
     pub(crate) fn declared_in<N, K, C, F>(
         &self,
-        parts: tutti_graph::NodeParts<C, F>,
-    ) -> tutti_graph::NodeParts<C, F>
+        parts: tutti_graph_node::NodeParts<C, F>,
+    ) -> tutti_graph_node::NodeParts<C, F>
     where
-        N: tutti_graph::HasPublished<K>,
-        K: tutti_graph::PublishedKind<Value = T>,
+        N: tutti_graph_node::HasPublished<K>,
+        K: tutti_graph_node::PublishedKind<Value = T>,
         F: tutti_buffers::Float,
     {
         match self.bell {
@@ -102,7 +102,7 @@ impl<T: Copy + PartialEq + Send + Sync + 'static> ControlCell<T> {
 
 /// A voice's loop or direction, read and written as the value itself: a
 /// publish that differs wakes the streamer of a streamed voice.
-impl<T: Copy + PartialEq + Send + Sync + 'static> tutti_graph::Published for ControlCell<T> {
+impl<T: Copy + PartialEq + Send + Sync + 'static> tutti_graph_node::Published for ControlCell<T> {
     type Value = T;
 
     fn current(&self) -> T {

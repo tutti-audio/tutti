@@ -6,21 +6,19 @@
 //! A meter reads the signal and changes nothing: the properties here are
 //! analytic figures and the one-participant render against the parallel one.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
-
-use tutti_graph::testing as common;
-use tutti_graph::testing::feed_output;
-use tutti_graph::{EdgeId, LaneSources};
+use tutti_graph::{
+    CloseError, CommitError, Edge, EdgeId, Editor, Executor, ForkTarget, InputPort, LaneSources,
+    Level, MeterId, MeterReader, MeterSpec, Op, OutputPort, PortSource, testing as common,
+    testing::feed_output,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    CloseError, CommitError, Cx, Editor, Executor, ForkCause, ForkSource, ForkTarget, Forked,
-    IntoNode, Io, Level, MeterReader, Node, NodeParts, Op, RenderMode, Shape, Status,
-    TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, ForkCause, ForkSource, Forked, IntoNode, Io, Node, NodeKey, NodeParts, RenderMode, Shape,
+    Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{MeterId, MeterSpec, NodeKey};
 use tutti_units::{Beat, Bpm, Samples};
 
 /// A `Kind` whose fork is a fresh node of the same kind.
@@ -189,7 +187,7 @@ impl Node for Spike {
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
         let o = io.output(0);
         o.fill(0.0);
@@ -614,7 +612,7 @@ impl Node for Burst {
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
         for (k, s) in io.output(0).iter_mut().enumerate() {
             *s = if self.done + k < self.len { 1.0 } else { 0.0 };

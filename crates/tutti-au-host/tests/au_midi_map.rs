@@ -49,7 +49,7 @@ use support::corpus::{
 use crate::support::au::Au;
 use tutti_au_host::{AuError, AuMidiMapping, MidiTrigger};
 use tutti_fixtures::{main_thread, midi};
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, U7};
 

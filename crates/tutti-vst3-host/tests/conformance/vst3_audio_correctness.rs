@@ -40,10 +40,9 @@ use crate::probe::probe_path;
 use tutti_buffers::{InputOutput, Planes, PlanesMut};
 
 use tutti_fixtures::main_thread;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_rt::Mutex;
 
-use tutti_graph::Offset;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_ump::{MidiChannel, MidiGroup, U7};
 use tutti_units::ParamId;

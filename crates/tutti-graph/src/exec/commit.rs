@@ -15,24 +15,21 @@ use tutti_units::{Blocks, Samples};
 
 use super::stage::Staged;
 use super::state::{Gone, State, Unit};
-use crate::NodeKey;
 use crate::compile::ids::PlanUnitId;
 use crate::compile::plan::{Delta, Placement, Plan, UnitIdx};
 use crate::edges::event_tap::EventTapWriter;
 use crate::edges::meter::MeterWriter;
 use crate::edges::tap::TapWriter;
-use crate::event::types::Event;
 use crate::exec::arena::Arena;
 use crate::exec::command::CommandRx;
 use crate::exec::held::{Keys, Tables};
 use crate::exec::loss::EventLoss;
 use crate::exec::param_state::ParamState;
+use crate::exec::play::Played;
 use crate::model::gain::GainCell;
 use crate::model::mode::{BypassLine, ModeState};
-use crate::node::play::Played;
-use crate::node::wake::Wake;
-use crate::node::{Node, Prepare};
 use crate::{EdgeFade, EdgeId, EventTapId, MeterId, TapId};
+use tutti_graph_node::{Event, Node, NodeKey, Prepare, Wake};
 
 /// A unit, owned. Crate-private, so the only code that can replace or drop
 /// the box is this crate's; its drop is checked against the audio-thread

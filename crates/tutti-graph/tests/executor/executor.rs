@@ -2,10 +2,11 @@
 //! audio-thread mark, the block bound, and the editor's control-side
 //! protocol (typed controls, generations, the commit queue and its back-pressure).
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    CommitError, Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, QUEUE_CAPACITY,
+    testing as common,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,12 +16,10 @@ use tutti_ump::{MidiChannel, NoteNumber, U7, Ump};
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    CommitError, Cx, Editor, Executor, IntoNode, Io, Node, NodeParts, Prepare, QUEUE_CAPACITY,
-    Shape, SilenceMask, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, IntoNode, Io, Node, NodeKey, NodeParts, Prepare, Shape, SilenceMask, Status,
+    TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_rt::Param;
 use tutti_ump::{Message, Voice1};
 use tutti_units::{Amplitude, Latency, Samples, Tail};
@@ -235,7 +234,7 @@ fn masked_status_reaches_the_next_nodes_mask() {
             io.output(1).fill(0.5);
             Status::Masked {
                 silent: SilenceMask::NONE.with(0),
-                constant: tutti_graph::ConstantMask::NONE,
+                constant: tutti_graph_node::ConstantMask::NONE,
             }
         }
         fn reset(&mut self) {}
@@ -244,8 +243,8 @@ fn masked_status_reaches_the_next_nodes_mask() {
     impl Node for Observer {
         fn shape(&self) -> Shape {
             Shape::buses(
-                tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
-                tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::STEREO),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
             )
             .tail(Tail::Unknown)
         }
@@ -353,7 +352,7 @@ fn render_applied_leaves_a_queued_commit_for_the_next_block() {
     exec.render_applied(
         16,
         &TransportPosition::default(),
-        &tutti_graph::TransportChanges::NONE,
+        &tutti_graph_node::TransportChanges::NONE,
         &[],
         &mut [],
         None,
@@ -692,7 +691,7 @@ impl Synth {
 
 impl Synth {
     const BASE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Synth {
@@ -750,7 +749,7 @@ struct OneShot {
 
 impl OneShot {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for OneShot {
@@ -762,7 +761,7 @@ impl Node for OneShot {
         if let Some(at) = cx.env.offset_of(tutti_units::Frame::new(self.at)) {
             let _ = io
                 .event_out(Self::OUT)
-                .push(tutti_graph::Event::midi(at, Ump(self.words)));
+                .push(tutti_graph_node::Event::midi(at, Ump(self.words)));
         }
         Status::Silent
     }
@@ -899,7 +898,7 @@ fn a_merge_holds_all_its_inputs_so_no_note_off_is_lost() {
     struct Offs;
     impl Offs {
         const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-        const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+        const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
     }
 
     impl Node for Offs {
@@ -911,8 +910,8 @@ fn a_merge_holds_all_its_inputs_so_no_note_off_is_lost() {
             if cx.env.frame == tutti_units::Frame::ZERO {
                 for n in 0..30 {
                     io.event_out(Self::OUT)
-                        .push(tutti_graph::Event::midi(
-                            tutti_graph::Offset::ZERO,
+                        .push(tutti_graph_node::Event::midi(
+                            tutti_graph_node::Offset::ZERO,
                             Message::midi1(
                                 MidiChannel::FIRST,
                                 Voice1::note_off(NoteNumber::of(n), U7::of(0)),
@@ -928,7 +927,7 @@ fn a_merge_holds_all_its_inputs_so_no_note_off_is_lost() {
     struct Count(Arc<AtomicUsize>);
     impl Count {
         const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-        const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+        const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
     }
 
     impl Node for Count {
@@ -996,8 +995,8 @@ impl OutOfBand {
 impl Node for OutOfBand {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::from_count(self.inputs)),
-            tutti_graph::Buses::unassigned(ChannelLayout::from_count(self.outputs)),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::from_count(self.inputs)),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::from_count(self.outputs)),
         )
         .tail(Tail::None)
     }
@@ -1024,7 +1023,7 @@ impl Node for OutOfBand {
         if self.claims_silence {
             Status::Masked {
                 silent: SilenceMask(silent),
-                constant: tutti_graph::ConstantMask::NONE,
+                constant: tutti_graph_node::ConstantMask::NONE,
             }
         } else {
             Status::Modified

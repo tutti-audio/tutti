@@ -6,7 +6,7 @@
 //! state-variable filter, with an ADSR envelope, unison, portamento, alternative
 //! tunings and MPE / MIDI 2.0 per-note expression.
 //!
-//! `PolySynth` is the synth: a graph node (`tutti_graph::Node`) built, infallibly,
+//! `PolySynth` is the synth: a graph node (`tutti_graph_node::Node`) built, infallibly,
 //! from a `SynthConfig`, with no audio input, stereo output and one MIDI event input.
 //! Wire a clip node, a keyboard's event inlet (`tutti_graph::EventInletNode`) or the hardware input node (all
 //! `tutti-midi-runtime`) to the event input; each event is applied on its own
@@ -15,7 +15,7 @@
 //! allocation (`VoiceMode`, and `tutti_voicing`'s `Steal`); `UnisonConfig`;
 //! `PortamentoConfig`; and `Tuning`.
 //!
-//! Inserted into a graph, the synth hands back a `tutti_graph::ParamSet` over its
+//! Inserted into a graph, the synth hands back a `tutti_graph_node::ParamSet` over its
 //! live params by `UnitParam`: the master `Volume` and, with a unison engine,
 //! `Detune` and `StereoSpread`. That set is the synth's only control once it is in
 //! a graph (a modulation lane's knob is its cell; there are no cell handles on the
@@ -33,8 +33,9 @@
 //! };
 //! use tutti_graph::{OutputPort, PortSource};
 //! use tutti_units::{Amplitude, Hz, Resonance, SampleRate, Samples, Seconds, UnitParam};
-//! use tutti_graph::NodeKey;
-//! use tutti_graph::{Editor, Prepare};
+//! use tutti_graph_node::NodeKey;
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::Editor;
 //!
 //! // `Moog` takes `Resonance`; the `Svf` variant takes `Q` instead.
 //! let synth = PolySynth::from(

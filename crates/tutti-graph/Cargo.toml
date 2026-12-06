@@ -15,19 +15,14 @@ workspace = true
 
 [features]
 default = []
-# The sample-accuracy contract suite's harness, `tutti_graph::contract`:
-# test support, so off by default. This crate's own
-# tests turn it on through the self dev-dependency below; a node crate adding
-# rows turns it on in its dev-dependency on this crate.
-contract = ["dep:libm"]
 # The `testing` module (`TestNode`, `Harness`, `TestPool`): test support, so off
 # by default. This crate's own tests turn it on through the self dev-dependency
 # below.
 testing = []
-# `Serialize` and `Deserialize` on `RenderMode`, which a plugin's IPC carries.
-serde = ["dep:serde"]
 
 [dependencies]
+# `Node`, `Io`, `Shape`, the events and params a node reads: what the graph hosts.
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
 # The value (`Topology`, `NodeKey`, ports), the unit newtypes and the latency /
 # tail vocabulary.
@@ -51,20 +46,17 @@ tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false
 # comes from the element type, the reinterpretation from a checked `Pod` cast,
 # and the disjoint borrows from `split_at_mut`. See `src/arena.rs`.
 bytemuck = { version = "1.16", features = ["derive"] }
-# `contract` only: the stimulus's sine is `libm`'s, so the snapshot does not
-# depend on the platform's C math library.
-libm = { version = "0.2.15", optional = true }
-# `RenderMode`'s wire form, with `serde`.
-serde = { version = "1", features = ["derive"], optional = true }
 # `tracing::error!` when an executor apply leaks items, from the control side.
 tracing = { workspace = true }
 # The `Error` derive of the crate's error types.
 thiserror = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
-# Turns `contract` and `testing` on for this crate's own tests (the pattern
-# `tutti-nodes` uses for `testing`).
-tutti-graph = { path = ".", features = ["contract", "testing"] }
+# Turns `testing` on for this crate's own tests (the pattern `tutti-nodes` uses
+# for `testing`).
+tutti-graph = { path = ".", features = ["testing"] }
+# The by-hand drivers and the contract suite, for the integration tests and benches.
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 tutti-fixtures = { path = "../../testing/tutti-fixtures" }
 assert_no_alloc = { version = "1", default-features = false }
 criterion.workspace = true
@@ -96,5 +88,5 @@ name = "tap_lanes"
 harness = false
 
 [package.metadata.docs.rs]
-features = ["contract"]
+features = ["testing"]
 rustdoc-args = ["--cfg", "docsrs"]

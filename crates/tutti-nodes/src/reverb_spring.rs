@@ -9,7 +9,7 @@ use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, SpringControls, SpringLayout, SpringLength, SpringReverb, SpringStages,
 };
-use tutti_graph::Shape;
+use tutti_graph_node::Shape;
 use tutti_units::{Hz, Mix, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -196,7 +196,7 @@ impl<F: Float> Kernel for SpringReverbKernel<F> {
     }
 
     /// The spring's ceiling, or [`Tail::Unbounded`] when that is past what a graph takes as a
-    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
+    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph_node::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
         bounded(self.spring.tail(), self.rate)
     }
@@ -210,7 +210,7 @@ impl<F: Float> Kernel for SpringReverbKernel<F> {
 mod tests {
     use super::*;
     use crate::test_support::{drive_block, prepared};
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
 
     /// An empty layout is no channels, not one.
     #[test]

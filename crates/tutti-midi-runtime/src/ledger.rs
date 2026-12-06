@@ -36,7 +36,7 @@
 //! like one the port refused: the note does not start, so no off is owed. A
 //! note already started always has its row, so a full table never strands one.
 
-use tutti_graph::{Event, EventWriter, Offset};
+use tutti_graph_node::{Event, EventWriter, Offset};
 use tutti_ump::{HeldControllers, Message, NoteKey, NoteKeyEvent, NoteVelocity, Ump, Voice2};
 
 /// The off a ledger owes `key`: a MIDI 2.0 Note Off at velocity 0 on its Group,

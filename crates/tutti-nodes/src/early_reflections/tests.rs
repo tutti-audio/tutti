@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_support::{RATE, prepared, render_chunked};
 use tutti_dsp::{Inline, Tap};
-use tutti_graph::Node;
-use tutti_graph::contract::assert_declared_tail;
+use tutti_graph_node::Node;
+use tutti_node_contract::assert_declared_tail;
 use tutti_units::{Gain, SampleSpan, Samples};
 
 fn tap(delay: f64, gain: f64, channel: u8) -> Tap {

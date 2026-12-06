@@ -11,7 +11,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_codec::Encoding;
 use tutti_codec::IntPcm;
 use tutti_codec::{Format, IntDepth, Pcm};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Const;
 use tutti_session::{Bounce, DitherShape, Range, Session};
 use tutti_units::{SampleRate, Seconds};
@@ -25,7 +25,7 @@ fn dithered(pcm: IntPcm) -> Vec<i32> {
 }
 
 /// The 16-bit samples of a bounce of `node` into a file of `pcm`.
-fn bounced_node<N: tutti_graph::Node + Clone + PartialEq + Send + 'static>(
+fn bounced_node<N: tutti_graph_node::Node + Clone + PartialEq + Send + 'static>(
     node: ForkByClone<N>,
     pcm: IntPcm,
 ) -> Vec<i32> {

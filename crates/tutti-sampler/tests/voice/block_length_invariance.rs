@@ -52,8 +52,8 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::contract::{self, Direct};
-use tutti_graph::{Env, Node, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, Node, TransportChanges, TransportPosition};
+use tutti_node_contract::Direct;
 use tutti_sampler::{
     DiskStreamer, DiskStreamerConfig, Manual, Placed, PlayDirection, Playback, SlotId, StepOutcome,
     StreamHandle, VoiceNodeConfig, VoicePool, VoicePoolConfig,
@@ -102,7 +102,7 @@ fn env_at(frame: usize, len: usize) -> Env {
         block_len: Samples::new(len),
         transport: TransportPosition::new(true, Bpm::of(BPM), Beat::new(beat), None),
         changes: TransportChanges::NONE,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     }
 }
 
@@ -126,7 +126,7 @@ fn render<N: Node>(node: N, max_block: usize, schedule: &[usize]) -> [Vec<f32>; 
     out
 }
 
-/// [`FRAMES`] of `node` driven by hand (`contract::drive_input`) in blocks of
+/// [`FRAMES`] of `node` driven by hand (`tutti_node_contract::drive_input`) in blocks of
 /// `schedule`, prepared for `prepared` frames first or not at all: the
 /// cold path, a block longer than the node's scratch, rendered in pieces.
 fn render_by_hand<N: Node>(
@@ -135,7 +135,7 @@ fn render_by_hand<N: Node>(
     schedule: &[usize],
 ) -> [Vec<f32>; 2] {
     if let Some(max) = prepared {
-        node = contract::prepared(node, SampleRate::of(SR), max);
+        node = tutti_node_contract::prepared(node, SampleRate::of(SR), max);
     }
     let mut out = [Vec::with_capacity(FRAMES), Vec::with_capacity(FRAMES)];
     let mut frame = 0;

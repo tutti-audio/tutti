@@ -4,19 +4,20 @@
 //! commit that applies them, is the same on the parallel executor, and the
 //! commit reports exactly the nodes whose answer moved.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    BusOutputPort, Edge, EdgeFade, EdgeId, Editor, Executor, FeedbackFrom, InputPort, NodeBus,
+    OutputPort, PortSource, Rewired, TapAlign, TapId, TapOptions, testing as common,
+    testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tutti_graph::testing as common;
-
 use common::{Kind, TestNode, WORKERS, prepare};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::{
-    Bus, BusOutputPort, BusRole, Buses, Cx, Edge, EdgeFade, EdgeId, Editor, Executor, FeedbackFrom,
-    InputPort, Io, Node, NodeBus, NodeKey, OutputPort, PortSource, Prepare, Rewired, Shape, Status,
-    TapAlign, TapId, TapOptions, Unforkable, Wired, WiredMask,
+use tutti_graph_node::{
+    Bus, BusRole, Buses, Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable, Wired,
+    WiredMask,
 };
 use tutti_units::{Samples, Tail};
 
@@ -279,11 +280,11 @@ fn a_hand_built_io_reads_every_port_wired() {
         seen: Arc::clone(&seen),
     };
     let rate = tutti_units::SampleRate::SR_48K;
-    let mut node = tutti_graph::contract::prepared(node, rate, 16);
+    let mut node = tutti_node_contract::prepared(node, rate, 16);
     let block: &[f32] = &[0.0; 16];
     let planes = [block; 3];
     let inputs = tutti_buffers::Planes::new(&planes).unwrap();
-    tutti_graph::contract::drive(&mut node, rate, inputs, &[]);
+    tutti_node_contract::drive(&mut node, rate, inputs, &[]);
     assert_eq!(seen.read(), (0b11, 0b11, 0b1, 0b1));
 }
 

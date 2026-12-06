@@ -7,17 +7,18 @@
 //! `Threshold`; the node's outputs show which param each read took. An
 //! old-form node in the same graph is driven through its own declaration.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, EventOutputPort, Executor, ForkTarget, OutputPort, ParamIn, PortSource,
+    testing as common, testing::WireDeclared,
+};
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::contract::assert_param_fork;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, ForkTarget, Io, Node, NodeKey, OutputPort, ParamIn,
-    ParamInput, ParamNode, ParamSet, Params, PortSource, Prepare, Shape, Status, declare_params,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, ParamInput, ParamNode, ParamSet, Params, Prepare, Shape, Status,
+    declare_params,
 };
+use tutti_node_contract::assert_param_fork;
 use tutti_rt::Param;
 use tutti_units::{Db, Hz, Q, UnitAddr, UnitParam};
 
@@ -28,7 +29,7 @@ pub struct Bank {
     cells: BankCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Bank, cells = BankCells)]
 pub struct BankConfig {
     #[required]
@@ -142,7 +143,7 @@ fn render(to: &[(UnitAddr, f64)]) -> [Vec<f32>; 4] {
     ed.insert(
         SRC,
         "steps",
-        tutti_graph::ForkByClone(Steps { to: to.to_vec() }),
+        tutti_graph_node::ForkByClone(Steps { to: to.to_vec() }),
     );
     ed.wire_declared_outputs(
         (0..4)
@@ -324,7 +325,7 @@ fn an_old_form_node_and_a_new_form_node_share_a_graph() {
         (UnitAddr::from(UnitParam::Cutoff), 7_000.0),
         (UnitAddr::new(UnitParam::Threshold, 1), -3.0),
     ];
-    ed.insert(SRC, "steps", tutti_graph::ForkByClone(Steps { to }));
+    ed.insert(SRC, "steps", tutti_graph_node::ForkByClone(Steps { to }));
     // Outputs: the old node's read, then the bank's cutoff, band 1 and q.
     ed.wire_declared_outputs(vec![
         PortSource::Node(OutputPort::new(OLD, 0)),

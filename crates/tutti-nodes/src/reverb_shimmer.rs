@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::kernel::Kernel;
     use crate::test_support::non_ringing;
-    use tutti_graph::ParamNode as _;
+    use tutti_graph_node::ParamNode as _;
     use tutti_units::{SampleRate, UnitAddr, UnitParam};
 
     /// The shift and the wet gain are the controls the tail does not read.
@@ -221,7 +221,7 @@ mod tests {
 
         const GRID: usize = <FdnKernel<f32, ShimmerLayout> as Kernel>::GRID;
 
-        fn shape(&self) -> tutti_graph::Shape {
+        fn shape(&self) -> tutti_graph_node::Shape {
             self.fdn.shape()
         }
 
@@ -269,7 +269,7 @@ mod tests {
             network: FdnControls::DEFAULT,
             kind: ShimmerControls::DEFAULT,
         };
-        let mut node = tutti_graph::contract::prepared(
+        let mut node = tutti_node_contract::prepared(
             KernelNode::with_kernel(spy, ShimmerSet, controls),
             SampleRate::SR_48K,
             64,
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(cells.set(UnitAddr::new(UnitParam::Decay, 1), 3.0), Ok(()));
         let input = vec![0.25f32; 64];
         for _ in 0..2 {
-            tutti_graph::contract::drive(
+            tutti_node_contract::drive(
                 &mut node,
                 SampleRate::SR_48K,
                 tutti_buffers::Planes::new(&[&input[..]]).unwrap(),
@@ -305,8 +305,7 @@ mod tests {
     fn the_first_block_after_a_prepare_a_reset_or_a_fork_lands_whole() {
         use crate::test_support::{RATE, render_chunked};
         use tutti_dsp::{Band, FdnLayout, NetworkStage};
-        use tutti_graph::ParamNode as _;
-        use tutti_graph::{Node as _, Prepare};
+        use tutti_graph_node::{Node as _, ParamNode as _, Prepare};
         use tutti_units::Bipolar;
 
         let k = 0.5;
@@ -337,7 +336,7 @@ mod tests {
         ];
         let mut impulse = vec![0.0f32; 3_072];
         impulse[0] = 1.0;
-        let landed = |n: &mut dyn tutti_graph::Node<f32>, what: &str| {
+        let landed = |n: &mut dyn tutti_graph_node::Node<f32>, what: &str| {
             let left = &render_chunked(n, std::slice::from_ref(&impulse), 1024)[0];
             for (at, amplitude) in want {
                 assert!(

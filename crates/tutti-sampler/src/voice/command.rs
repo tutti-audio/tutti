@@ -23,7 +23,7 @@ use super::types::SlotId;
 use crate::SamplerFloat;
 use tutti_buffers::ChannelLayout;
 use tutti_dsp::PhaseVocoder;
-use tutti_graph::Published;
+use tutti_graph_node::Published;
 use tutti_music::LoopRange;
 use tutti_rt::{Adopt, AtomicCell, Collector, Mutex, Publisher, Reclaim, RingReader, RingWriter};
 use tutti_units::{Amplitude, Beat};

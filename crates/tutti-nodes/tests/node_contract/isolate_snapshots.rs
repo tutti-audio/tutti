@@ -1,9 +1,9 @@
 //! Every forkable node in this crate forks to a **snapshot** of its controls:
 //! no live control move reaches the fork. One row per node, one control per
-//! cell the node reads; `tutti_graph::contract::IsolateRow` runs each control
+//! cell the node reads; `tutti_node_contract::IsolateRow` runs each control
 //! through fork → render → move live → render again (must be unchanged) → fork
 //! again → render (must differ, so the control is audible and the row can
-//! fail). A node's fork is `fork_fresh` (`tutti_graph::param_parts`), so every
+//! fail). A node's fork is `fork_fresh` (`tutti_graph_node::param_parts`), so every
 //! cell a control writes is checked — addressed by its `ParamSet` or not (a
 //! gate's hold) — with the fork taken as the graph takes
 //! it.
@@ -25,8 +25,8 @@ use tutti_dsp::{
     Algorithm, FmPatch, Operator, OperatorCount, OperatorFrequency, OperatorSpec, Partial,
     Partials, Route,
 };
-use tutti_graph::ParamNode;
-use tutti_graph::contract::IsolateRow;
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::IsolateRow;
 use tutti_nodes::{AdditiveConfig, AdditiveNode, FmConfig, FmNode};
 use tutti_nodes::{
     AmbisonicEncoderConfig, AmbisonicEncoderNode, AmbisonicRotatorConfig, AmbisonicRotatorNode,
@@ -862,11 +862,11 @@ fn ladder() {
 }
 
 /// The SVF and the EQ band are graph nodes: their fork is
-/// `tutti_graph::param_parts`', from the values set through their
+/// `tutti_graph_node::param_parts`', from the values set through their
 /// `ParamSet`, and `assert_param_fork` is its snapshot check (their own
 /// unit tests run it).
 fn svf() {
-    tutti_graph::contract::assert_param_fork(SvfFilterNode::<f32>::from(
+    tutti_node_contract::assert_param_fork(SvfFilterNode::<f32>::from(
         SvfFilterConfig::new(ChannelLayout::MONO, SvfType::Bell)
             .freq(Hz::new(1_000.0))
             .q(Q::new(0.7))
@@ -875,7 +875,7 @@ fn svf() {
 }
 
 fn eq_band() {
-    tutti_graph::contract::assert_param_fork(EqBandNode::<f32>::from(
+    tutti_node_contract::assert_param_fork(EqBandNode::<f32>::from(
         EqBandConfig::new(SvfType::Bell)
             .freq(Hz::new(1_000.0))
             .q(Q::new(0.7))

@@ -9,8 +9,8 @@ use tutti_dsp::{
     Partial, Partials, Route,
 };
 use tutti_fixtures::for_each_row;
-use tutti_graph::contract::prepared as prepared_at_rate;
-use tutti_graph::{Cost, Node};
+use tutti_graph_node::{Cost, Node};
+use tutti_node_contract::prepared as prepared_at_rate;
 use tutti_units::{
     BeatsPerCycle, Bipolar, FrequencyRatio, Gain, Latency, ModulationIndex, SampleRate, Samples,
     Seconds, Tail, UnitAddr, UnitParam,

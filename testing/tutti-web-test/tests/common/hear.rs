@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use tutti_graph::{Cx, EventKind, InEvents, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, EventKind, InEvents, Io, Node, Prepare, Shape, Status};
 use tutti_ump::Ump;
 
 /// What a connected input's inlet emits, on the frame of each.

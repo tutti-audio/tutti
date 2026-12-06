@@ -43,17 +43,14 @@
 //!
 //! Baselines are per-machine and do not travel; see `cargo xtask bench-save`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Edge, EdgeId, Editor, InputPort, OutputPort, PortSource, testing::WireDeclared};
 
 use std::hint::black_box;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut, MaxBlock};
-use tutti_graph::EdgeId;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Prepare, Unforkable};
+use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{
     BusStripConfig, BusStripNode, EqBandConfig, EqBandNode, SvfFilterConfig, SvfFilterNode, SvfType,
@@ -241,19 +238,19 @@ struct Sine {
     dt: f32,
 }
 
-impl tutti_graph::Node for Sine {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Sine {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
             .tail(tutti_units::Tail::Unbounded)
     }
-    fn prepare(&mut self, p: &tutti_graph::Prepare) {
+    fn prepare(&mut self, p: &tutti_graph_node::Prepare) {
         self.dt = (1.0 / p.sample_rate().get()) as f32;
     }
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let mut phase = self.phase;
         for o in io.output(0) {
             *o = (phase * std::f32::consts::TAU).sin();
@@ -261,7 +258,7 @@ impl tutti_graph::Node for Sine {
             phase -= phase.floor();
         }
         self.phase = phase;
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {
         self.phase = 0.0;
@@ -288,13 +285,13 @@ impl Lowpass {
     }
 }
 
-impl tutti_graph::Node for Lowpass {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::through_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Lowpass {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::through_unassigned(ChannelLayout::MONO)
             .tail(tutti_units::Tail::Unknown)
             .in_place()
     }
-    fn prepare(&mut self, p: &tutti_graph::Prepare) {
+    fn prepare(&mut self, p: &tutti_graph_node::Prepare) {
         let g = (std::f32::consts::PI * self.cutoff / p.sample_rate().get() as f32).tan();
         let k = 1.0 / self.q;
         let a1 = 1.0 / (1.0 + g * (g + k));
@@ -303,9 +300,9 @@ impl tutti_graph::Node for Lowpass {
     }
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let [a1, a2, a3] = self.a;
         let [mut ic1eq, mut ic2eq] = self.ic;
         io.channel(0).map(|v0| {
@@ -317,7 +314,7 @@ impl tutti_graph::Node for Lowpass {
             v2
         });
         self.ic = [ic1eq, ic2eq];
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {
         self.ic = [0.0; 2];
@@ -327,14 +324,14 @@ impl tutti_graph::Node for Lowpass {
 /// The `nodes` shape on the graph: `ours` runs this crate's own nodes,
 /// otherwise the reference pair.
 fn depth_graph_engine(depth: usize, ours: bool) -> Engine {
-    use tutti_graph::NodeKey;
     use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    let (mut ed, exec) = tutti_graph::Editor::new(tutti_graph::Prepare::new(
+    use tutti_graph_node::NodeKey;
+    let (mut ed, exec) = tutti_graph::Editor::new(tutti_graph_node::Prepare::new(
         SampleRate::of(SR),
         tutti_buffers::MaxBlock::of(tutti_units::Samples::new(512)),
     ));
-    let src: Box<dyn tutti_graph::Node> = if ours {
-        tutti_graph::IntoNode::into_node(Osc::sine(Hz::new(440.0))).0
+    let src: Box<dyn tutti_graph_node::Node> = if ours {
+        tutti_graph_node::IntoNode::into_node(Osc::sine(Hz::new(440.0))).0
     } else {
         Box::new(Sine {
             hz: 440.0,
@@ -346,8 +343,8 @@ fn depth_graph_engine(depth: usize, ours: bool) -> Engine {
     let mut last = NodeKey(0);
     for i in 0..depth {
         let cutoff = 500.0 + (i as f64) * 7.0;
-        let f: Box<dyn tutti_graph::Node> = if ours {
-            tutti_graph::IntoNode::into_node(SvfFilterNode::<f32>::from(
+        let f: Box<dyn tutti_graph_node::Node> = if ours {
+            tutti_graph_node::IntoNode::into_node(SvfFilterNode::<f32>::from(
                 SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
                     .freq(Hz::new(cutoff))
                     .q(Q::new(0.7)),

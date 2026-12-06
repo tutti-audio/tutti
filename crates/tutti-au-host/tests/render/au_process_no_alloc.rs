@@ -45,13 +45,12 @@
 //! guard) while calibrating this file — which is also what confirms the
 //! allocator hook is armed at all, the property every assertion here rests on.
 
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_rt::Mutex;
 
 use crate::support::au::Au;
 use tutti_au_host::BusDirection;
 use tutti_au_host::parameters::{self, ParamAddress};
-use tutti_graph::Offset;
 
 use crate::support::corpus;
 use tutti_fixtures::midi;

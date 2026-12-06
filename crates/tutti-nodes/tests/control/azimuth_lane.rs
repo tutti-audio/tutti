@@ -5,19 +5,20 @@
 //!
 //! Against closed forms written here, never another render.
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    EdgeId, Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource,
+    testing::declare_outputs,
+};
 
 use std::sync::Arc;
-use tutti_graph::EdgeId;
 
 use atomic_float::AtomicF64;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_curve::{Breakpoint, Law, Trajectory};
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, ForkByClone, Io, Node, NodeKey, ParamIn, ParamInput,
-    Prepare, Shape, Status, TransportChanges, TransportPosition,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, ParamInput, Prepare, Shape, Status, TransportChanges,
+    TransportPosition,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, Polarity, Waveform,
 };

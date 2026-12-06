@@ -4,7 +4,7 @@
 //! itself; no reclaimer).
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, IntoNode, Io, Node, ParamNode, Prepare, PublishedKind, Shape, Status, declare_params,
 };
 
@@ -148,7 +148,7 @@ fn a_fork_starts_from_the_published_value_and_shares_nothing() {
 /// and two lists differ exactly where a value does.
 #[test]
 fn initials_list_the_published_values_with_a_default() {
-    use tutti_graph::NodeConfig;
+    use tutti_graph_node::NodeConfig;
 
     let base = HolderConfig::new().initials();
     let [only] = base.published_values() else {

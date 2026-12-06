@@ -28,8 +28,8 @@
 
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-use tutti_graph::contract::Direct;
-use tutti_graph::{Node, ParamNode, Prepare};
+use tutti_graph_node::{Node, ParamNode, Prepare};
+use tutti_node_contract::Direct;
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, LadderFilterConfig, LadderFilterNode,
     LadderType,
@@ -388,7 +388,7 @@ fn the_crossover_corners_are_allocation_free_with_every_split_moving() {
     for bands in 2..=6usize {
         let bound = 0.5 * 1.001 * section.tap.powi(2 * (bands as i32 - 1));
         for width in [1u16, 2, 5] {
-            if usize::from(width) * bands > tutti_graph::contract::RIG_MAX_CHANNELS {
+            if usize::from(width) * bands > tutti_node_contract::RIG_MAX_CHANNELS {
                 continue;
             }
             for shape in 0..=SHAPES {

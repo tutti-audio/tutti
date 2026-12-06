@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use tutti_graph::{Initials, IntoNode, NodeConfig};
+use tutti_graph_node::{Initials, IntoNode, NodeConfig};
 use tutti_midi_protocol::SysexDeviceId;
 use tutti_soundfont::{Polyphony, SoundFontConfig};
 use tutti_ump::MidiGroup;

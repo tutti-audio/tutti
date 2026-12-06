@@ -33,7 +33,7 @@
 use crate::SessionEvent;
 use std::collections::BTreeMap;
 use std::sync::Weak;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use tutti_midi_ci::{
     BodyLimit, CallError, CiDeviceId, NakStatus, PartialUpdate, PeData, PeEncoding, PeOutcome,

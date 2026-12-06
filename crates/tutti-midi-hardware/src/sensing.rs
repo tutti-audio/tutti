@@ -20,7 +20,7 @@ use std::time::Duration;
 use tutti_platform::{Executor, Instant, PriorityRequest, Task, Timer, Unjoined, join_within};
 use tutti_rt::Mutex;
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_runtime::ActiveSensingSender;
 use tutti_ump::{MidiGroup, Protocol, Ump};
 

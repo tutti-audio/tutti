@@ -2,7 +2,7 @@
 //! back what the plugin wrote.
 
 use super::OutputStream;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::Window;
 use tutti_plugin_types::{
     NoteExpressionIntValue, NoteExpressionValue, RtMidiEvents, group_of_port, push_sysex,

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tutti_buffers::{ChannelLayout, Float, ReadsAs, Wave};
 
-use tutti_graph::{Env, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, TransportChanges, TransportPosition};
 use tutti_music::LoopRange;
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
@@ -256,7 +256,7 @@ impl MockTransport {
             block_len: Samples::new(frames),
             transport: self.transport(),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 
@@ -321,7 +321,7 @@ pub fn wait_for_open_threaded<D, F: tutti_rt::RingFloat>(
 }
 
 /// `pool` with the controls that steer it, without a graph: what a test that
-/// renders a pool by hand writes its table through ([`Published::replace`](tutti_graph::Published::replace)).
+/// renders a pool by hand writes its table through ([`Published::replace`](tutti_graph_node::Published::replace)).
 /// A pool inserted into a graph takes its controls from `into_parts`.
 pub fn controlled_pool<F: crate::SamplerFloat>(
     pool: crate::VoicePool<F>,

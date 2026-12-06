@@ -11,9 +11,10 @@ use std::hash::{Hash, Hasher};
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
-    Edge, EdgeId, Feed, FeedbackFrom, InputPort, Invalid, LaneSources, LatencyGraph, NodeKey,
-    NodeSpec, OutputPort, PortFeed, PortSource, TapId, TapSpec, Topology, graph_tail, latency_plan,
+    Edge, EdgeId, Feed, FeedbackFrom, InputPort, Invalid, LaneSources, LatencyGraph, NodeSpec,
+    OutputPort, PortFeed, PortSource, TapId, TapSpec, Topology, graph_tail, latency_plan,
 };
+use tutti_graph_node::NodeKey;
 use tutti_units::{SampleRate, Samples, Tail};
 
 const A: NodeKey = NodeKey(1);

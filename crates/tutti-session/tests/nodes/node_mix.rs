@@ -12,7 +12,8 @@
 
 use crate::committed::committed;
 use crate::halve_rig::{A, Stage, all_are, chain, rig};
-use tutti_graph::{Fade, ForkByClone};
+use tutti_graph::Fade;
+use tutti_graph_node::ForkByClone;
 use tutti_session::{NodeDecl, NodeMode, Session, SessionEvent, SetRefusal, ValueErrorKind};
 use tutti_units::{Mix, Samples};
 

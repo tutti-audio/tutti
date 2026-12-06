@@ -4,17 +4,18 @@
 //!
 //! Against the committed `TimGM6mb.sf2`; a missing fixture fails.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventCapacity, EventEdge, EventInletNode, EventInletWriter, EventInputPort,
+    EventOutputPort, Executor, Fade, OutputPort, PortSource, Stamp, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_fixtures::{Record, midi};
-use tutti_graph::{
-    Buses, Chase, Cx, Editor, EventCapacity, EventEdge, EventInletNode, EventInletWriter,
-    EventInputPort, EventKind, EventOutputPort, Executor, Fade, FadeLaw, InEvents, Io, Node,
-    OutputPort, PortSource, Prepare, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Buses, Chase, Cx, EventKind, FadeLaw, InEvents, Io, Node, NodeKey, Prepare, Shape, Status,
+    TransportPosition, Unforkable,
 };
-use tutti_graph::{NodeKey, Stamp};
 
 use tutti_polysynth::{PolySynth, SynthConfig};
 use tutti_sf2::SoundFont;
@@ -65,7 +66,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(instrument: impl tutti_graph::IntoNode) -> Self {
+    fn new(instrument: impl tutti_graph_node::IntoNode) -> Self {
         let (mut ed, exec) = Editor::new(Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))));
         let (inlet, tx) = EventInletNode::pair(EventCapacity::of(256));
         ed.insert(NodeKey(1), "inlet", Unforkable(inlet));
@@ -101,7 +102,7 @@ impl Rig {
         l.iter().chain(&r).fold(0.0, |p, s| p.max(s.abs()))
     }
 
-    fn swap(&mut self, instrument: impl tutti_graph::IntoNode) {
+    fn swap(&mut self, instrument: impl tutti_graph_node::IntoNode) {
         self.ed.insert(NodeKey(2), "instrument", instrument);
         self.ed.commit().expect("commits");
     }

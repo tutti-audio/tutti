@@ -208,8 +208,8 @@ pub(crate) mod render;
 
 use std::path::PathBuf;
 use tutti_dsp::FftFloat;
+use tutti_graph_node::RenderClock;
 use tutti_measure::Loudness;
-use tutti_timeline::RenderClock;
 use tutti_units::{Db, Samples};
 
 /// A file an export wrote, from a file [`Output`] of [`render()`]
@@ -317,8 +317,8 @@ impl Written {
 /// [`RenderGraph::prepare`]), the audible span, the
 /// latency trimmed from the head of every output, the tail kept past the end
 /// and what to do about a dropped event. `clock` is advanced once per block,
-/// after the graph processes ([`render_graph`](tutti_timeline::render_graph)); pass
-/// [`FrozenClock`](tutti_timeline::FrozenClock) for a graph with no time-dependent nodes. `graph` is
+/// after the graph processes ([`render_graph`](tutti_graph::render_graph)); pass
+/// `tutti_timeline::FrozenClock` for a graph with no time-dependent nodes. `graph` is
 /// borrowed, so a graph holding a unit whose teardown is main-thread-only (an
 /// in-process VST2 plugin's fork) and rendered on a worker is brought back and
 /// dropped on the main thread.

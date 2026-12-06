@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, EarlyReflections, EarlyReflectionsError, TapSet};
-use tutti_graph::{Buses, Cost, Shape};
+use tutti_graph_node::{Buses, Cost, Shape};
 use tutti_units::{SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};

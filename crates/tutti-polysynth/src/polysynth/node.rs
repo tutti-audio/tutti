@@ -5,15 +5,15 @@
 //!
 //! A keyboard reaches it the same way: through an event inlet
 //! (`tutti_graph::EventInletNode`) wired to its input. Driven by hand (a test, a bench), its events are handed to it
-//! the same way, through `tutti_graph::contract::{drive_input, Direct}`.
+//! the same way, through `tutti_node_contract::{drive_input, Direct}`.
 //!
 //! Its controls are its [`ParamSet`]: the master volume and, with a unison
 //! engine, the unison detune and stereo spread, by `UnitParam`. It is a
-//! [`ParamNode`], inserted through [`tutti_graph::param_parts`], so a fork
+//! [`ParamNode`], inserted through [`tutti_graph_node::param_parts`], so a fork
 //! starts from the values last set through the set (see `src/fork.rs`).
 
 use tutti_buffers::ChannelTopology;
-use tutti_graph::{
+use tutti_graph_node::{
     Chase, Cx, HostValues, InEvents, Initials, IntoNode, Io, Node, NodeConfig, NodeParts,
     ParamNode, ParamSet, Prepare, Shape, Status,
 };
@@ -29,7 +29,7 @@ use crate::lane::SynthFloat;
 // volume and, with a unison engine, detune and stereo spread. Each is
 // block-rate in the synth (read once per block), so a driven port is read the
 // same way: its value on the block's last frame.
-tutti_graph::declare_params!([F: SynthFloat] PolySynth<F>, n {
+tutti_graph_node::declare_params!([F: SynthFloat] PolySynth<F>, n {
     Volume => Amplitude { whole } = &n.master_volume,
     Detune => CentsSpan = n.unison.as_ref().map(|u| u.detune()),
     StereoSpread => Spread = n.unison.as_ref().map(|u| u.spread()),
@@ -74,7 +74,7 @@ impl<F: SynthFloat> NodeConfig<F> for SynthConfig {
 }
 
 /// The most oscillator lanes (`polyphony` × unison sub-voices) a synth
-/// may render and still declare [`Cost::Moderate`](tutti_graph::Cost).
+/// may render and still declare [`Cost::Moderate`](tutti_graph_node::Cost).
 ///
 /// The voice bank renders each SIMD group of lanes that holds a sounding
 /// voice, so at full polyphony the synth costs what its lane count does.
@@ -97,20 +97,20 @@ impl<F: SynthFloat> PolySynth<F> {
     ///
     /// The editor reads it at every insert and re-prepare. The lane count
     /// is fixed when the synth is built, so every read agrees.
-    pub(crate) fn cost(&self) -> tutti_graph::Cost {
+    pub(crate) fn cost(&self) -> tutti_graph_node::Cost {
         if self.config.polyphony.get() * usize::from(self.unison_voice_count().get())
             <= MODERATE_LANES
         {
-            tutti_graph::Cost::Moderate
+            tutti_graph_node::Cost::Moderate
         } else {
-            tutti_graph::Cost::Heavy
+            tutti_graph_node::Cost::Heavy
         }
     }
 }
 
 impl<F: SynthFloat> Node<F> for PolySynth<F> {
     /// No audio in, stereo out, one MIDI event input; the release as its
-    /// tail. Events land on their frame ([`Resolution::Sample`](tutti_graph::Resolution::Sample)).
+    /// tail. Events land on their frame ([`Resolution::Sample`](tutti_graph_node::Resolution::Sample)).
     fn shape(&self) -> Shape {
         // The unison engine is built with the synth or never (`&mut`
         // setters only), so every read of the shape declares the same ports.
@@ -211,19 +211,19 @@ impl<F: SynthFloat> ParamNode<F> for PolySynth<F> {
 
 /// The synth, inserted with its [`ParamSet`] as its controls and a
 /// fork that starts from the values last set through it
-/// ([`tutti_graph::param_parts`]; see the `fork` module docs for what a fork
+/// ([`tutti_graph_node::param_parts`]; see the `fork` module docs for what a fork
 /// carries).
 impl<F: SynthFloat> IntoNode<F> for PolySynth<F> {
     type Controls = ParamSet;
 
     fn into_parts(self) -> NodeParts<ParamSet, F> {
-        tutti_graph::param_parts(self)
+        tutti_graph_node::param_parts(self)
     }
 }
 
 /// The synth is an instrument in any width it renders in: MIDI on event input 0, its
 /// stereo pair on outputs 0 and 1.
-impl<F: SynthFloat> tutti_graph::InstrumentNode<F> for PolySynth<F> {}
+impl<F: SynthFloat> tutti_graph_node::InstrumentNode<F> for PolySynth<F> {}
 
 #[cfg(test)]
 mod tests;

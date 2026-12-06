@@ -13,15 +13,16 @@
 //! nothing closed on the audio side), then collects on the control thread and reads it again
 //! (1).
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_graph::{
+    Editor, OutputPort, PortSource,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use std::path::PathBuf;
 use tutti_buffers::MaxBlock;
 use tutti_vst2_host::Vst2Loaded;
 
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, Prepare, TransportPosition, Unforkable};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition, Unforkable};
 use tutti_plugin_host::load_client;
 use tutti_units::{SampleRate, Samples};
 

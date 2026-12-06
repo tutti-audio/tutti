@@ -6,7 +6,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, LowestPitch, WaveguideBank, WaveguideControls,
     WaveguidePositions,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, Normalized, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -98,7 +98,7 @@ kernel_config!(WaveguideStringConfig => WaveguideStringNode<F> where [F: Float],
     set(_): WaveguideStringSet = WaveguideStringSet);
 
 impl<F: Float> From<WaveguideStringConfig> for WaveguideStringNode<F> {
-    /// The line is sized at the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it.
+    /// The line is sized at the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it.
     fn from(config: WaveguideStringConfig) -> Self {
         Self::with_kernel(
             WaveguideStringKernel::new(config.width, config.lowest, config.positions),
@@ -210,7 +210,7 @@ impl<F: Float> Kernel for WaveguideStringKernel<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::contract::{assert_declared_tail, prepared};
+    use tutti_node_contract::{assert_declared_tail, prepared};
 
     const RATE: SampleRate = SampleRate::SR_48K;
 

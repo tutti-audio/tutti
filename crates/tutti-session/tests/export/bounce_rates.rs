@@ -3,7 +3,8 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::WavePlanes;
-use tutti_graph::{Cx, ForkError, Io, Node, Prepare, SampleRates, Shape, Status};
+use tutti_graph::ForkError;
+use tutti_graph_node::{Cx, Io, Node, Prepare, SampleRates, Shape, Status};
 use tutti_session::ToMemory;
 use tutti_session::{Bounce, BounceError, Range, Session};
 use tutti_units::{SampleRate, Seconds};

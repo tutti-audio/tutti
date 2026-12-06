@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
 use tutti_midi_runtime::{ClipEvents, ClipEventsKind, TimedMidiEvent};
 use tutti_session::{ChangedBy, NodeDecl, Session};
 use tutti_ump::MidiChannel;

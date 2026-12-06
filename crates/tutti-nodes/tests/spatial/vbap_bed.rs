@@ -6,8 +6,8 @@
 //! rendered block.
 
 use tutti_buffers::{Bed, Planes};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::testing::aim;
 use tutti_units::{Azimuth, Elevation, SampleRate, UnitParam};
 

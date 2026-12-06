@@ -1,7 +1,7 @@
 //! A SoundFont unit driven by hand the way a graph drives it: MIDI queued with
 //! [`Hand::queue_midi`] is the next block's event input, each event on its
 //! `Offset`, and a block is `Node::process` through
-//! `tutti_graph::contract::Direct` (buffers built once, so the allocation
+//! `tutti_node_contract::Direct` (buffers built once, so the allocation
 //! gates can run it).
 //!
 //! The node plays only its event input, so this is how a test feeds it MIDI.
@@ -9,13 +9,13 @@
 #![allow(dead_code)] // each test binary uses its own subset
 
 use std::ops::{Deref, DerefMut};
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 
 pub(crate) mod font;
 pub(crate) mod rig;
 
-use tutti_graph::contract::{Direct, HAND_EVENT_CAPACITY};
-use tutti_graph::{Event, InEvents, Offset, Status};
+use tutti_graph_node::{Event, InEvents, Offset, Status};
+use tutti_node_contract::{Direct, HAND_EVENT_CAPACITY};
 use tutti_soundfont::SoundFontUnit;
 use tutti_ump::Ump;
 use tutti_units::{SampleRate, Samples};
@@ -47,7 +47,7 @@ impl Hand {
     pub(crate) fn at(unit: SoundFontUnit<f32>, rate: SampleRate) -> Self {
         let direct = Direct::new(unit, rate, BLOCK);
         Self {
-            input: tutti_graph::Node::shape(&*direct.node)
+            input: tutti_graph_node::Node::shape(&*direct.node)
                 .event_input(0)
                 .expect("an event input"),
             direct,

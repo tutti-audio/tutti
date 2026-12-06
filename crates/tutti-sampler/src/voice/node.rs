@@ -28,7 +28,7 @@ use super::stretched;
 use super::types::{PlayDirection, Reach, SlotId, Voice, VoiceSource};
 use crate::{PlaceError, SamplerFloat};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkCause, ForkSource, Forked, HasPublished, IntoNode, Io, Node, NodeParts, ParamSet,
     Prepare, PublishedKind, RenderMode, Shape, Status,
 };
@@ -413,11 +413,11 @@ impl<F: SamplerFloat> VoiceNode<F> {
     /// What the node declares to the cost model: `Moderate` for a plain
     /// read, `Heavy` with a vocoder. A node's vocoder is built with it or
     /// never, so every read of the shape gives the same class.
-    fn cost(&self) -> tutti_graph::Cost {
+    fn cost(&self) -> tutti_graph_node::Cost {
         if self.slot.stretch.is_some() {
-            tutti_graph::Cost::Heavy
+            tutti_graph_node::Cost::Heavy
         } else {
-            tutti_graph::Cost::Moderate
+            tutti_graph_node::Cost::Moderate
         }
     }
 
@@ -454,7 +454,7 @@ impl<F: SamplerFloat> std::fmt::Debug for VoiceNode<F> {
 // `UnitParam::Volume`. Block-rate in the voice (read once per block, as its
 // cell is), so a driven port is read the same way: its value on the block's
 // last frame.
-tutti_graph::declare_params!([F: SamplerFloat] VoiceNode<F>, n {
+tutti_graph_node::declare_params!([F: SamplerFloat] VoiceNode<F>, n {
     Volume => Amplitude = &n.gain,
 });
 

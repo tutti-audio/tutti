@@ -1,13 +1,11 @@
 //! Compiler pass 1: the units of a graph, each shape checked against its spec.
 
 use crate::Edge;
-use crate::NodeKey;
 use crate::NodeMix;
 use crate::compile::ids::{PlanUnitId, Table};
 use crate::compile::{CompileError, CycleEdge, Shapes};
 use crate::model::spec::{EventEdge, ValidGraph};
-use crate::node::shape::Shape;
-use crate::node::{MAX_PORTS, Prepare};
+use tutti_graph_node::{MAX_PORTS, NodeKey, Prepare, Shape};
 
 /// The units of a graph in key order, each with the shape its unit declared.
 ///

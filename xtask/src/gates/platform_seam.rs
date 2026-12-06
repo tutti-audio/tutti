@@ -181,6 +181,7 @@ pub(super) fn owner(krate: &str) -> Option<&'static str> {
         "tutti-rt",
         "tutti-derive",
         "tutti-graph",
+        "tutti-graph-node",
         "tutti-engine",
         "tutti-session",
         "tutti-timeline",

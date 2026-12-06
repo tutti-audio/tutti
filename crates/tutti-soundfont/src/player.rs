@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_buffers::Float;
 use tutti_dsp::SimdLanes;
-use tutti_graph::SampleRates;
+use tutti_graph_node::SampleRates;
 use tutti_midi_protocol::{Universal, UniversalReader};
 use tutti_ump::{Address, CCNumber, Message, MidiChannel, MidiGroup, U7, Ump, Voice2};
 use tutti_units::{Amplitude, SampleRate, Seconds, Semitones};
@@ -132,7 +132,7 @@ pub(crate) const MIN_RATE: SampleRate = SampleRate::of(16_000.0);
 pub(crate) const MAX_RATE: SampleRate = SampleRate::of(192_000.0);
 
 /// The rates a player renders at, as the node declares them
-/// ([`Shape::with_rates`](tutti_graph::Shape::with_rates)).
+/// ([`Shape::with_rates`](tutti_graph_node::Shape::with_rates)).
 pub(crate) const RATES: SampleRates = SampleRates::of(MIN_RATE, MAX_RATE);
 
 /// A SoundFont's [`VoiceConfig`]. Where the SoundFont

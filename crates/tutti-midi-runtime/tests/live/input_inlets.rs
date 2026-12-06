@@ -10,7 +10,7 @@ use tutti_platform::Instant;
 
 use tutti_fixtures::midi;
 use tutti_fixtures::{BlockClock, EventRig};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::{DeviceInput, InputInlets, InputWriters};
 use tutti_rt::{Counter, Gauge};
 use tutti_ump::{MidiChannel, Ump};

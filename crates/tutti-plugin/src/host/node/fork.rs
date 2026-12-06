@@ -9,7 +9,7 @@
 //! bridge: a copy of the node would drive the live plugin from the render
 //! thread — two callers interleaving blocks into one instance's state. So the
 //! node is not `Clone`, and a bound client hands the editor its **own**
-//! [`ForkSource`] through [`IntoNode`](tutti_graph::IntoNode) instead.
+//! [`ForkSource`] through [`IntoNode`](tutti_graph_node::IntoNode) instead.
 //!
 //! # What a fork is
 //!
@@ -144,7 +144,7 @@
 //! The fork's server can die, or hang, mid-render. `process` cannot say so,
 //! and silence is a valid output, so every fork carries a [`ForkWatch`]
 //! ([`PluginClient::fork_health`], and through the graph the
-//! `tutti_graph::ForkHealth` probe `Editor::fork_health` reads):
+//! `tutti_graph_node::ForkHealth` probe `Editor::fork_health` reads):
 //! `ForkFaultKind::Crashed` when the fork's bridge has latched a crash,
 //! `ForkFaultKind::TimedOut` when a block missed its budget
 //! (`Timeouts::call`), the cause a [`PluginRenderFault`]. After
@@ -168,7 +168,7 @@
 
 use std::sync::{Arc, Weak};
 
-use tutti_graph::{ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked};
+use tutti_graph_node::{ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked};
 use tutti_units::{Latency, SampleRate};
 
 use super::{Bound, PluginClient, Unbound};
@@ -180,7 +180,7 @@ use tutti_plugin_types::{Answer, Features, PluginState, PresetError, PresetId, R
 use tutti_plugin_types::{PluginFailure, PluginForkError, StateError, StateUse};
 
 /// Whether a forked instance has failed while rendering: its
-/// `tutti_graph::ForkHealth` probe. See "When the fork fails while
+/// `tutti_graph_node::ForkHealth` probe. See "When the fork fails while
 /// rendering" in the module docs.
 pub(super) struct ForkWatch {
     /// The fork's controls: the latency it declares now.
@@ -546,7 +546,7 @@ impl PluginClient<Bound> {
     /// This instance is only asked for its state. What the fork renders, and
     /// any parameter changed on either afterwards, does not reach the other.
     ///
-    /// Inserting a bound `PluginClient` into a graph ([`IntoNode`](tutti_graph::IntoNode)) hands the
+    /// Inserting a bound `PluginClient` into a graph ([`IntoNode`](tutti_graph_node::IntoNode)) hands the
     /// editor a fork source that calls this, so `Editor::fork` forks a graph
     /// holding a plugin.
     ///

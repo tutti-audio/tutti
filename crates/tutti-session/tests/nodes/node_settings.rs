@@ -6,7 +6,9 @@
 
 use core::f64::consts::PI;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeConfig, Prepare, Shape, Status, declare_params};
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeConfig, Prepare, Shape, Status, declare_params,
+};
 use tutti_music::NoteDuration;
 use tutti_nodes::testing::{Const, Osc};
 use tutti_nodes::{

@@ -1,7 +1,7 @@
 //! [`TransportPart`]: the session's transport, the handle that drives it, and the metronome
 //! that follows it.
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_timeline::{Transport, TransportSettings};
 use tutti_units::SampleRate;
 

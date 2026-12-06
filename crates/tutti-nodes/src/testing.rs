@@ -20,7 +20,8 @@
 //! use tutti_buffers::MaxBlock;
 //! use tutti_units::{Hz, SampleRate, Samples};
 //! use tutti_buffers::ChannelLayout;
-//! use tutti_graph::{GraphBuilder, Prepare};
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::GraphBuilder;
 //! use tutti_nodes::testing::Osc;
 //!
 //! let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::STEREO);
@@ -46,7 +47,7 @@ use tutti_buffers::{Float, Sample};
 use tutti_dsp::OscillatorWave;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkByClone, IntoNode, Io, Node, NodeParts, ParamSet, Prepare, Shape, Status,
 };
 use tutti_units::{
@@ -144,7 +145,7 @@ impl Node for Const {
         Shape::source_unassigned(
             ChannelLayout::try_from(self.values.len()).expect("a stimulus has few channels"),
         )
-        .cost(tutti_graph::Cost::Light)
+        .cost(tutti_graph_node::Cost::Light)
     }
 
     fn prepare(&mut self, _: &Prepare) {}
@@ -281,7 +282,7 @@ impl Osc {
 impl Node for Osc {
     /// A generator at zero latency; `Tail::None`, as [`Const`]'s.
     fn shape(&self) -> Shape {
-        Shape::source_unassigned(self.layout).cost(tutti_graph::Cost::Moderate)
+        Shape::source_unassigned(self.layout).cost(tutti_graph_node::Cost::Moderate)
     }
 
     fn prepare(&mut self, prepare: &Prepare) {
@@ -330,7 +331,7 @@ impl Through {
 impl Node for Through {
     /// A copy stops with its input: `Tail::None`.
     fn shape(&self) -> Shape {
-        Shape::through_unassigned(self.layout).cost(tutti_graph::Cost::Light)
+        Shape::through_unassigned(self.layout).cost(tutti_graph_node::Cost::Light)
     }
 
     fn prepare(&mut self, _: &Prepare) {}
@@ -365,10 +366,10 @@ impl Node for Split {
     /// A copy stops with its input: `Tail::None`.
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(self.layout),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(self.layout),
         )
-        .cost(tutti_graph::Cost::Light)
+        .cost(tutti_graph_node::Cost::Light)
     }
 
     fn prepare(&mut self, _: &Prepare) {}
@@ -406,7 +407,7 @@ impl Sink {
 
 impl Node for Sink {
     fn shape(&self) -> Shape {
-        Shape::sink_unassigned(self.layout).cost(tutti_graph::Cost::Light)
+        Shape::sink_unassigned(self.layout).cost(tutti_graph_node::Cost::Light)
     }
 
     fn prepare(&mut self, _: &Prepare) {}

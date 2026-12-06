@@ -1,4 +1,4 @@
-//! The by-hand drivers of `tutti_graph::contract` that hand a node what a
+//! The by-hand drivers of `tutti_node_contract` that hand a node what a
 //! graph hands it: `drive_input` (one block under an `Env`, with events) and
 //! `Direct` (block after block, events and a transport, without
 //! allocating). A node's unit tests and allocation gates lean on them to
@@ -7,11 +7,11 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Planes;
 use tutti_fixtures::midi;
-use tutti_graph::contract::{Direct, Emitter, drive_input};
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, Env, Event, EventKind, Io, Node, Offset, Prepare, Shape, Status, TransportChanges,
     TransportPosition,
 };
+use tutti_node_contract::{Direct, Emitter, drive_input};
 use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Ump, Voice1};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
@@ -33,8 +33,8 @@ struct Probe;
 
 impl Probe {
     const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::STEREO).events(1, 1);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Probe {
@@ -73,7 +73,7 @@ fn drive_in_plays_events_under_the_env() {
         block_len: Samples::new(64),
         transport: TransportPosition::new(true, Bpm::of(120.0), Beat::new(4.0), None),
         changes: TransportChanges::NONE,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     };
     let events = [
         Event::midi(at(3, 64), m1_note()),

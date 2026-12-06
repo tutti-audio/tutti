@@ -18,7 +18,7 @@ tutti-midi-protocol = { version = "0.0.1", path = "../tutti-midi-protocol" }
 # `Node`, `ForkSource`: the player as a graph node, and its own way into a
 # fork of the graph (an export), as `tutti-plugin`'s `PluginClient`
 # has one.
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
 # The voice's low-pass is `tutti-dsp`'s `SvfModel` biquad.
 tutti-dsp = { version = "0.0.1", path = "../tutti-dsp" }
@@ -46,7 +46,8 @@ serde = "1"
 assert_no_alloc = { version = "1", default-features = false }
 # `contract::{drive_input, Direct}`: the unit driven by hand, as a graph drives
 # it, in its tests and allocation gate.
-tutti-graph = { path = "../tutti-graph", features = ["contract", "testing"] }
+tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 
 [package.metadata.docs.rs]
 all-features = true

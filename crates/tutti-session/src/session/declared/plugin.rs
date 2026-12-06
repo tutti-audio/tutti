@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use thiserror::Error;
-use tutti_graph::{NodeKey, Shape};
+use tutti_graph_node::{NodeKey, Shape};
 use tutti_plugin_types::{ParamAccess, ParameterInfo, PluginRole};
 use tutti_units::{Normalized, ParamId};
 
@@ -425,7 +425,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 #[cfg(test)]
 mod tests {
     use tutti_buffers::{ChannelLayout, ChannelTopology};
-    use tutti_graph::{Bus, BusRole, Buses};
+    use tutti_graph_node::{Bus, BusRole, Buses};
 
     use super::*;
 

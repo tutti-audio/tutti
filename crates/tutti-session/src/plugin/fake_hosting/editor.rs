@@ -15,7 +15,7 @@ use dpi::PhysicalSize;
 use crate::{EditorCallError, Opened, Session};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::StandInWindow;
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_types::fake::{Call, FakePlugin};
 use tutti_plugin_types::{ContentScale, EditorError, EditorSize};

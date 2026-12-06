@@ -7,9 +7,9 @@
 //! writes its own tag once a block.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{
-    Cx, Event, EventCapacity, EventTapOptions, ForkByClone, Io, Node, Offset, OutEvents, Prepare,
-    Shape, Status, TapAlign, TapEvent,
+use tutti_graph::{EventCapacity, EventTapOptions, TapAlign, TapEvent};
+use tutti_graph_node::{
+    Cx, Event, ForkByClone, Io, Node, Offset, OutEvents, Prepare, Shape, Status,
 };
 use tutti_session::{
     ConnectError, Declarations, Graph, Mention, NodeDecl, PatchError, Session, WireStart as _,

@@ -75,7 +75,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tutti_platform::Instant;
 
-use crate::{BlockWaits, Pool};
+use crate::Pool;
+use tutti_graph_node::BlockWaits;
 use tutti_rt::{JobGate, Parker, Unparker, parker};
 
 type StartHandler = Arc<dyn Fn(usize) + Send + Sync>;
@@ -132,7 +133,7 @@ impl Shared {
 /// # fn main() -> std::io::Result<()> {
 /// // The caller and three helpers.
 /// let pool = Arc::new(WorkerPool::builder().num_threads(4).build()?);
-/// # let (_editor, mut executor) = tutti_graph::Editor::new(tutti_graph::Prepare::new(
+/// # let (_editor, mut executor) = tutti_graph::Editor::new(tutti_graph_node::Prepare::new(
 /// #     tutti_units::SampleRate::SR_48K,
 /// #     tutti_buffers::MaxBlock::of(tutti_units::Samples::new(256)),
 /// # ));

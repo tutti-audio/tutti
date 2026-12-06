@@ -19,12 +19,14 @@
 #![cfg(feature = "clap")]
 
 use tutti_fixtures::{WavePlanes, block_on};
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    EdgeId, Editor, ForkError, ForkTarget, OutputPort, PortSource, Renderer, render_graph,
+    testing::WireDeclared,
+};
 
 use crate::clap_probe;
 use crate::ramp_source::{RampSource, ramp};
 use tutti_buffers::{Planes, PlanesMut};
-use tutti_graph::EdgeId;
 // The live side waits for the server's answer to each block; the fork is *not*: it waits for each
 // block, which is the property under test.
 use clap_probe::{BLOCK, ProbeEnv, Rig, SAMPLE_RATE, load_probe, load_probe_with, render};
@@ -36,17 +38,13 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, ForkError, ForkFaultKind, ForkTarget, IntoNode, Prepare, RenderMode, Renderer,
-};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{ForkFaultKind, IntoNode, NodeKey, Prepare, RenderMode};
 use tutti_plugin::{Bound, PluginClient};
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_ipc::{IpcConfig, PluginRenderFault};
 use tutti_plugin_types::PluginForkError;
 use tutti_plugin_types::Timeouts;
-use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
+use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_ump::{Address, Message, NoteNumber, NoteVelocity, Voice2};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -703,7 +701,7 @@ fn fork_graph(live: &Editor, rate: SampleRate) -> tutti_export::RenderGraph {
 fn render_to_buffers(
     graph: tutti_export::RenderGraph,
     config: &(tutti_export::Job, tutti_buffers::ChannelLayout),
-    clock: &dyn tutti_timeline::RenderClock,
+    clock: &dyn tutti_graph_node::RenderClock,
 ) -> tutti_export::Result<tutti_export::Outcome<tutti_buffers::Wave>> {
     render_counting_losses(graph, config, clock).map(|outcome| outcome.map(|(wave, _)| wave))
 }
@@ -712,7 +710,7 @@ fn render_to_buffers(
 fn render_counting_losses(
     mut graph: tutti_export::RenderGraph,
     config: &(tutti_export::Job, tutti_buffers::ChannelLayout),
-    clock: &dyn tutti_timeline::RenderClock,
+    clock: &dyn tutti_graph_node::RenderClock,
 ) -> tutti_export::Result<tutti_export::Outcome<(tutti_buffers::Wave, u64)>> {
     let mut outputs = tutti_export::Outputs::new();
     let planes = outputs.buffers(tutti_export::Output::main_output(
@@ -1155,31 +1153,31 @@ fn a_clip_nodes_note_reaches_the_plugins_event_input_on_its_frame() {
 struct MidiSink(tutti_fixtures::Record<(u64, u32)>);
 
 impl MidiSink {
-    const SHAPE: tutti_graph::Shape =
-        tutti_graph::Shape::source_unassigned(tutti_buffers::ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const SHAPE: tutti_graph_node::Shape =
+        tutti_graph_node::Shape::source_unassigned(tutti_buffers::ChannelLayout::MONO).events(1, 0);
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
 }
 
-impl tutti_graph::Node for MidiSink {
-    fn shape(&self) -> tutti_graph::Shape {
+impl tutti_graph_node::Node for MidiSink {
+    fn shape(&self) -> tutti_graph_node::Shape {
         Self::SHAPE
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let mut seen = self.0.lock().unwrap();
         for e in io.events(Self::IN) {
-            if let tutti_graph::EventKind::Midi(ump) = e.kind {
+            if let tutti_graph_node::EventKind::Midi(ump) = e.kind {
                 seen.push((cx.env.frame.get() + u64::from(e.offset.get()), ump.0[0]));
             }
         }
         io.output(0).fill(0.0);
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -1232,7 +1230,7 @@ fn a_plugins_midi_out_keeps_its_place_against_its_audio() {
         live.insert(
             sink,
             "sink",
-            tutti_graph::ForkByClone(MidiSink(seen.clone())),
+            tutti_graph_node::ForkByClone(MidiSink(seen.clone())),
         );
         live.connect_events(
             EventInputPort::new(key, 0),
@@ -1307,7 +1305,7 @@ fn an_export_is_aligned_when_the_plugin_latency_moves_offline() {
     let rate = SampleRate::of(SAMPLE_RATE);
     let (mut live, _exec) = Editor::new(Prepare::new(rate, MaxBlock::of(Samples::new(BLOCK))));
     let (src, key) = (NodeKey(1), NodeKey(2));
-    live.insert(src, "ramp", tutti_graph::ForkByClone(RampSource));
+    live.insert(src, "ramp", tutti_graph_node::ForkByClone(RampSource));
     let _controls = live.insert(
         key,
         "plugin",
@@ -1592,8 +1590,8 @@ fn an_export_of_plugins_is_bit_identical_on_a_pool() {
 /// within the cap adds nothing.
 #[test]
 fn midi_past_the_chunks_capacity_is_counted() {
-    use tutti_graph::contract::Direct;
-    use tutti_graph::{Event, Offset};
+    use tutti_graph_node::{Event, Offset};
+    use tutti_node_contract::Direct;
     use tutti_plugin_types::MIDI_STACK_CAPACITY;
     use tutti_ump::MidiChannel;
 
@@ -1602,7 +1600,7 @@ fn midi_past_the_chunks_capacity_is_counted() {
     let probe = load_probe(SAMPLE_RATE);
     let controls = probe.client.controls();
     let mut node = Direct::boxed(
-        tutti_graph::IntoNode::into_node(probe.client.bind(
+        tutti_graph_node::IntoNode::into_node(probe.client.bind(
             tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
         ))
         .0,

@@ -48,6 +48,7 @@ serde = ["dep:serde", "tutti-buffers/serde", "tutti-units/serde"]
 # The README's "Reading from a running graph" doctest shows the engine-side
 # seam (a graph tap's `TapReader`); nothing in the library reaches tutti-graph.
 tutti-graph = { path = "../tutti-graph" }
+tutti-graph-node = { path = "../tutti-graph-node" }
 # The one seeded generator: noise for the tests and the FFT bench.
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
 # The shared sine, impulse and level readings (`signal`), and

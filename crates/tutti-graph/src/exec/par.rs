@@ -106,7 +106,6 @@ use crate::edges::rtlog::LogLane;
 use crate::exec::Flags;
 use crate::exec::arena::{Arena, Line};
 use crate::exec::command::Deliveries;
-use crate::exec::history::TransportHistory;
 use crate::exec::loss::Dropped;
 use crate::exec::slots::{EventSlot, EventSlots, SharedFlags};
 use crate::exec::{
@@ -114,9 +113,8 @@ use crate::exec::{
     node_dispatch, output_op, sum_op,
 };
 use crate::model::gain::SumLane;
-use crate::node::MAX_PORTS;
-use crate::node::time::Env;
 use tutti_buffers::MaxBlock;
+use tutti_graph_node::{Env, MAX_PORTS, TransportHistory};
 use tutti_music::MeterMap;
 use tutti_tempo::TempoMap;
 
@@ -305,7 +303,7 @@ impl Par {
         // What one op's views can hold at once: a node's ports and the
         // event source of each param it declares, or an event merge's
         // inputs and output.
-        let held = 2 * MAX_PORTS + crate::node::param::MAX_PARAM_PORTS + 1;
+        let held = 2 * MAX_PORTS + tutti_graph_node::MAX_PARAM_PORTS + 1;
         // A node's event slots also include the source of each input beside
         // its view.
         let held_events = held + MAX_PORTS;

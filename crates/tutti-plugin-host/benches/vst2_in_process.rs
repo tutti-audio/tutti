@@ -6,7 +6,7 @@
 //! and behaves like any other steady-state, fixed-working-set DSP — which is
 //! what criterion measures honestly. This benches that path directly, via
 //! `load_client` and `Node::process` by hand
-//! (`tutti_graph::contract::Direct`), so the measurement is of the plugin
+//! (`tutti_node_contract::Direct`), so the measurement is of the plugin
 //! rather than of the dispatch.
 //!
 //! The subprocess path is not here, and that is deliberate rather than
@@ -31,7 +31,7 @@ use tutti_fixtures::main_thread;
 use tutti_vst2_host::Vst2Loaded;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use tutti_graph::contract::Direct;
+use tutti_node_contract::Direct;
 use tutti_plugin_host::{PluginNode, load_client};
 use tutti_units::SampleRate;
 

@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::{Env, Node, TransportChanges, contract};
+use tutti_graph_node::{Env, Node, TransportChanges};
 use tutti_sampler::{
     MemorySource, MemorySourceConfig, Placed, PlayDirection, SlotId, VoiceNodeConfig, VoicePool,
     VoicePoolConfig, VoiceWindow,
@@ -98,14 +98,14 @@ impl Clock {
             frame: Frame::new(0),
             sample_rate: SampleRate::of(SR),
             block_len: Samples::new(BLOCK),
-            transport: tutti_graph::TransportPosition::new(
+            transport: tutti_graph_node::TransportPosition::new(
                 true,
                 Bpm::of(self.tempo),
                 self.beat(),
                 None,
             ),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         tutti_fixtures::render_block(node, &env)
     }
@@ -132,7 +132,7 @@ fn pooled(voice: VoiceNodeConfig<f32, Placed>) -> VoicePool<f32> {
         .expect("stereo is a pool width")
         .row(SlotId(1), voice)
         .expect("a free key");
-    contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK)
+    tutti_node_contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK)
 }
 
 /// Build a placed voice in a pool, at `direction`.

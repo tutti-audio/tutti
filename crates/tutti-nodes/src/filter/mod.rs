@@ -44,7 +44,7 @@ fn filter_bus(width: ChannelLayout) -> ChannelTopology {
 #[cfg(test)]
 pub(super) mod test_utils {
     use tutti_fixtures::signal;
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
     use tutti_units::{Amplitude, Hz, SampleRate, Samples};
 
     pub(crate) use signal::rms;

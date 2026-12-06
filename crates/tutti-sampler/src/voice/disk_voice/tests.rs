@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
 use tutti_fixtures::render_blocks;
-use tutti_graph::RenderMode;
-use tutti_graph::contract::{self, Direct};
+use tutti_graph_node::RenderMode;
+use tutti_node_contract::Direct;
 use tutti_units::{Beat, BeatDuration, Bpm, Samples};
 
 /// The rate the tests' blocks run at.
@@ -38,7 +38,7 @@ fn under(voice: &mut DiskVoice<f32>, t: &MockTransport, rate: f64, n: usize) -> 
     };
     let prepare =
         Prepare::new(SampleRate::of(rate), MaxBlock::of(Samples::new(n))).with_render_mode(mode);
-    contract::drive_input_in(
+    tutti_node_contract::drive_input_in(
         voice,
         &prepare,
         &t.env(n, prepare.sample_rate()),
@@ -740,7 +740,7 @@ fn clip_reader_ragged_blocks_at_max_block_512_are_allocation_free() {
         Beat::new(4.0),
         Some(BeatDuration::new(4.0)),
     );
-    let reader = tutti_graph::contract::prepared(reader, SampleRate::SR_48K, 64);
+    let reader = tutti_node_contract::prepared(reader, SampleRate::SR_48K, 64);
     let mut direct = Direct::new(reader, SampleRate::SR_48K, 512);
     let step = |i: usize, direct: &mut Direct<DiskVoice<f32>>| {
         let len = RAGGED[i % RAGGED.len()];
@@ -1100,7 +1100,7 @@ fn a_stretching_disk_voice_is_allocation_free_through_its_seats() {
     use tutti_units::StretchFactor;
     const BLOCK: usize = 64;
     let pool = pool_of(streamed_row(wide_clip(2), StretchFactor::new(1.5)), 2);
-    let pool = tutti_graph::contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     let mut direct = Direct::new(pool, SampleRate::of(SR), BLOCK);
     let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     for _ in 0..8 {
@@ -1133,7 +1133,7 @@ fn a_streamed_clip_wider_than_its_pool_mixes_its_first_channels() {
             streamed_row(wide_clip(width), tutti_units::StretchFactor::UNITY),
             pool_width,
         );
-        let pool = tutti_graph::contract::prepared(pool, SampleRate::of(SR), BLOCK);
+        let pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
         let mut direct = Direct::new(pool, SampleRate::of(SR), BLOCK);
         let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
         for b in 0..8u64 {
@@ -1488,7 +1488,7 @@ fn scripted_pool(script: &Script, no_skip: bool) -> Vec<[Vec<u32>; 2]> {
         streamed_row(wide_clip(2), tutti_units::StretchFactor::UNITY),
         2,
     );
-    let pool = tutti_graph::contract::prepared(pool, SampleRate::of(SR), BLOCK);
+    let pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), BLOCK);
     let mut direct = Direct::new(pool, SampleRate::of(SR), BLOCK);
     let t = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     let mut blocks = Vec::new();
@@ -1586,7 +1586,7 @@ fn a_block_with_no_position_leaves_the_lanes_alone() {
     // mock transport's first lock allocates its mutex on some platforms.
     let mut run = |voice: &mut DiskVoice<f32>,
                    scratch: &mut crate::lanes::BlockScratch<f32>,
-                   env: &tutti_graph::Env| {
+                   env: &tutti_graph_node::Env| {
         for lane in scratch.out.lanes_mut() {
             lane.fill(7.0);
         }

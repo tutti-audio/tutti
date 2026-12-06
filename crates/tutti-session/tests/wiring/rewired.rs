@@ -4,7 +4,7 @@
 //! alone is not listed.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::{
+use tutti_graph_node::{
     Bus, BusRole, Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status, Wired, WiredMask,
 };
 use tutti_nodes::testing::Const;

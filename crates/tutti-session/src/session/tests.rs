@@ -314,7 +314,7 @@ fn a_takes_stop_the_queue_refuses_is_sent_by_the_next_update() {
 #[test]
 fn a_live_audio_inlet_refuses_the_bounce_by_its_key() {
     use tutti_fixtures::block_on;
-    use tutti_graph::{ForkByClone, NodeKey};
+    use tutti_graph_node::{ForkByClone, NodeKey};
     use tutti_nodes::testing::{Osc, Through};
     use tutti_units::Hz;
 

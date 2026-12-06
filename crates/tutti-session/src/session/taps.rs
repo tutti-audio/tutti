@@ -4,8 +4,9 @@
 use tutti_engine::{BlockCounts, Load};
 use tutti_graph::{
     CloseError, EventTapId, EventTapOptions, EventTapReader, MeterId, MeterReader, MissingSource,
-    NodeKey, PlanTap, TapAlign, TapId, TapOptions, TapReader,
+    PlanTap, TapAlign, TapId, TapOptions, TapReader,
 };
+use tutti_graph_node::NodeKey;
 use tutti_rt::{Counter, Gauge};
 use tutti_units::Samples;
 

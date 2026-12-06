@@ -2,7 +2,7 @@
 
 An audio graph: you add processors, connect them, and the graph renders audio block by block, on one thread or several.
 
-You can use it to host your own audio processors and change the graph while it plays, or to write a processor that runs inside tutti. Most people will reach it through the `tutti` crate.
+You can use it to host your own audio processors and change the graph while it plays. A processor itself is written against [`tutti-graph-node`](https://crates.io/crates/tutti-graph-node). Most people will reach it through the `tutti` crate.
 
 This crate is part of [tutti](https://github.com/tutti-audio/tutti), a real-time audio engine for Rust.
 

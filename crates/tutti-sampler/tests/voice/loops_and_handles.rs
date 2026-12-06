@@ -11,7 +11,6 @@ use std::path::Path;
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Interleaved};
 use tutti_fixtures::render_blocks;
-use tutti_graph::contract;
 
 use tutti_buffers::Wave;
 use tutti_sampler::testing::{
@@ -183,7 +182,7 @@ fn a_looped_disk_voice_repeats_the_span() {
 /// after plays the ramp from the stream, not the silent template.
 #[test]
 fn a_streamed_config_builds_a_live_voice_after_its_node_drops() {
-    use tutti_graph::{HostValues, NodeConfig};
+    use tutti_graph_node::{HostValues, NodeConfig};
     let dir = tempfile::tempdir().expect("a temp dir");
     let (mut streamer, stream, reader) = streaming(dir.path());
     let config = VoiceNodeConfig::streaming(
@@ -286,8 +285,8 @@ fn a_waiter_dropped_after_it_was_lent_the_reader_passes_it_on() {
 
 /// `frames` of `node`, prepared, from beat 0.
 fn render_with(node: &mut VoiceNode<f32>, frames: usize) -> Vec<f32> {
-    use tutti_graph::Node;
-    node.prepare(&tutti_graph::Prepare::new(
+    use tutti_graph_node::Node;
+    node.prepare(&tutti_graph_node::Prepare::new(
         RATE,
         tutti_buffers::MaxBlock::of(Samples::new(BLOCK)),
     ));
@@ -320,7 +319,7 @@ fn a_disk_voice_added_to_a_pool_keeps_its_loop_and_direction() {
             .expect("a free key");
         let (pool, controls) = controlled_pool(VoicePool::from(config));
         let _ = streamer.step_until_idle(1_000);
-        let mut pool = contract::prepared(pool, RATE, BLOCK);
+        let mut pool = tutti_node_contract::prepared(pool, RATE, BLOCK);
         let got = play_pool(&mut pool, &mut streamer);
         match direction {
             // Reverse mirrors the file and ignores the loop. A live stream turns
@@ -373,7 +372,7 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
 
     let source = source_config(ramp(), ChannelLayout::MONO, None);
     let (mut node, handle) = controlled(voice_node(source, Playback::default()));
-    node = contract::prepared(node, RATE, BLOCK);
+    node = tutti_node_contract::prepared(node, RATE, BLOCK);
     let t = rolling();
     let steering = handle.steering().expect("a free-running voice");
     let mut heard = Vec::new();
@@ -439,9 +438,9 @@ fn a_looped_free_running_voice_wraps_at_the_loops_end() {
 /// across the blocks, so nothing else flushes the voice.
 #[test]
 fn play_restarts_a_free_running_voice_after_a_reset() {
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
     let (node, handle) = controlled(free_node(Playback::default()));
-    let mut node = contract::prepared(node, RATE, BLOCK);
+    let mut node = tutti_node_contract::prepared(node, RATE, BLOCK);
     let t = rolling();
     let block = |node: &mut VoiceNode<f32>| {
         let out = tutti_fixtures::render_block(node, &t.env(BLOCK, RATE)).swap_remove(0);
@@ -493,7 +492,7 @@ fn a_gain_that_is_not_finite_is_refused_and_the_voice_keeps_its_gain() {
 /// and the one that holds a gain keeps the one it had.
 #[test]
 fn every_gain_entry_refuses_a_gain_that_is_not_finite() {
-    use tutti_graph::{IntoNode, NodeParts};
+    use tutti_graph_node::{IntoNode, NodeParts};
     use tutti_sampler::{GainError, VoiceNodeError};
     let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY].map(Amplitude::new);
     let half = Amplitude::new(0.5);

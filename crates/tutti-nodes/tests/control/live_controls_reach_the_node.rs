@@ -26,7 +26,8 @@
 
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
-use tutti_graph::{Fade, IntoNode, NodeKey, NodeMode, Prepare, Renderer};
+use tutti_graph::{Fade, NodeMode, Renderer};
+use tutti_graph_node::{IntoNode, NodeKey, Prepare};
 use tutti_nodes::{EqBandConfig, EqBandNode, SvfType};
 use tutti_units::UnitParam;
 use tutti_units::{Db, Hz, Q, SampleRate, Samples};

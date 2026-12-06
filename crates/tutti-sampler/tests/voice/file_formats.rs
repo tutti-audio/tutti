@@ -8,7 +8,6 @@
 //! the signal itself, never one render compared with the other.
 
 use std::path::Path;
-use tutti_graph::contract;
 use tutti_sampler::testing::{MockTransport, wait_for_open};
 use tutti_sampler::{DiskStreamer, DiskVoice, StreamStart, VoiceWindow};
 use tutti_units::{Beat, Bpm, SampleRate};
@@ -65,7 +64,7 @@ fn streamed(path: &Path) -> Vec<Vec<f32>> {
     let (_stream, reader) = wait_for_open(&mut streamer, opening).expect("the file opens");
     assert!(streamer.step_until_idle(1_000) < 1_000, "the ring primes");
     let voice = DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0)));
-    let mut voice = contract::prepared(voice, rate, BLOCK);
+    let mut voice = tutti_node_contract::prepared(voice, rate, BLOCK);
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = vec![Vec::new(), Vec::new()];
     for _ in 0..BLOCKS {

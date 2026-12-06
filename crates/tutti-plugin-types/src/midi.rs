@@ -8,7 +8,7 @@
 use arrayvec::ArrayVec;
 use tutti_rt::RtVec;
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::{MidiGroup, Ump};
 
 /// One MIDI packet a plugin reported, with the offset it reported it at.

@@ -9,7 +9,7 @@ use crate::streamed_patch::streamed_config;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::wait_until;
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_sampler::{MemorySourceConfig, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow};
 use tutti_session::{AudioData, MainOutput, Mention, NodeDecl, Session, Tier, WireStart as _};
 use tutti_units::{Beat, SampleRate};

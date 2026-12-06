@@ -59,7 +59,7 @@ pub(crate) mod sealed {
     use tutti_engine::{OutputQuantum, OutputStream};
 
     use crate::SessionEvent;
-    use tutti_graph::NodeKey;
+    use tutti_graph_node::NodeKey;
 
     pub trait Sealed {}
 
@@ -108,7 +108,7 @@ pub trait Clock: sealed::Sealed + Sized + 'static {
     #[doc(hidden)]
     type Running: sealed::Running;
     /// The float format the session's audio is rendered in: the graph's
-    /// [`Node<Self::Float>`](tutti_graph::Node)s and the blocks of
+    /// [`Node<Self::Float>`](tutti_graph_node::Node)s and the blocks of
     /// [`Session::render`](crate::Session::render): the clock's own `F`.
     type Float: SessionFloat;
 }
@@ -287,7 +287,7 @@ impl<F: SessionFloat> sealed::Running for crate::device::DeviceHandle<F> {
         now: tutti_platform::Instant,
         lost: bool,
         prepared: Option<tutti_engine::OutputQuantum>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         self.poll_device(now, lost, prepared, out);
     }

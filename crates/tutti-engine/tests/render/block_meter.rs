@@ -13,18 +13,17 @@
 //! 24 000 frames, and a click is heard a frame after its beat (its first
 //! sample is `sin(0)`).
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, Executor, OutputPort, PortSource, render_graph, testing::WireDeclared};
 
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock, Planes, PlanesMut};
 use tutti_engine::Engine;
-use tutti_graph::{Editor, Executor, NodeKey, OutputPort, PortSource, Prepare};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_music::LoopRange;
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_nodes::{ClickNode, ClickNodeConfig, ClickSettings, MetronomeMode};
 use tutti_timeline::{
     LoopEdit, MotionCommand, OfflineTimeline, OfflineTimelineConfig, Recording, Transport,
-    render_graph,
 };
 use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
 

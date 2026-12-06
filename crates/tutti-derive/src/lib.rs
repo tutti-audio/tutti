@@ -91,7 +91,7 @@ fn fieldless_variants<'a>(
     Ok(data.variants.iter().map(|v| &v.ident).collect())
 }
 
-/// Implements `tutti_graph::Stepped` for a fieldless enum: its steps are its variants in
+/// Implements `tutti_graph_node::Stepped` for a fieldless enum: its steps are its variants in
 /// declaration order, whatever their discriminants.
 ///
 /// A struct, a union, a generic enum, an empty enum and a variant with fields are compile
@@ -119,7 +119,7 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 ///   gives a value; no `default`), or `[unit; N]` (`N` indices, each at `default`). A param is
 ///   a port the graph may modulate; `set` makes it reachable by address only, and `whole`
 ///   keeps the graph from smoothing its base.
-/// - `#[param(Kind, stepped, default = ..)]`: a `tutti_graph::Stepped` value held as its step
+/// - `#[param(Kind, stepped, default = ..)]`: a `tutti_graph_node::Stepped` value held as its step
 ///   index, reached by address and no port.
 /// - `#[required]`: a constructor argument, structure of the config.
 /// - `#[option(default = ..)]`: a plain value with a default, structure of the config, no
@@ -205,7 +205,7 @@ pub fn derive_id(input: TokenStream) -> TokenStream {
 /// The graph crate's path as derived code names it: the one place a derive spells the crate
 /// that owns `Params`' and `Stepped`'s traits and support items.
 fn graph_crate() -> TokenStream2 {
-    quote!(::tutti_graph)
+    quote!(::tutti_graph_node)
 }
 
 /// The units crate's path as derived code names it: the one place a derive spells the crate

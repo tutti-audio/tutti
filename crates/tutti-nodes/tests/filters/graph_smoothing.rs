@@ -1,10 +1,10 @@
 //! A kernel's ramped control in a graph: the graph ramps a moved cell over
-//! [`Prepare::declick`](tutti_graph::Prepare::declick) and the kernel designs from that ramp
+//! [`Prepare::declick`](tutti_graph_node::Prepare::declick) and the kernel designs from that ramp
 //! at its grid points. Driven straight, without a graph, the same cell lands whole.
 
 use tutti_buffers::ChannelLayout;
 use tutti_dsp::Complex64;
-use tutti_graph::contract::BlockRig;
+use tutti_node_contract::BlockRig;
 use tutti_nodes::{LadderFilterConfig, LadderFilterNode, LadderType};
 use tutti_units::{Hz, Resonance, SampleRate, UnitParam};
 

@@ -21,12 +21,11 @@
 
 use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_rt::Mutex;
 
 use keyboard_types::{Code, Key, KeyState, Modifiers, NamedKey};
 use tutti_buffers::{Bed, ChannelTopology, Speaker};
-use tutti_graph::Offset;
 use tutti_plugin_types::{
     ContentScale, Controller, Driven, EditPasses, EditorWindow, KeyEvent, KeyUse,
     ModifierConvention, ParamEdit, Request, TransportChange, Wraps,

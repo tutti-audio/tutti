@@ -5,6 +5,7 @@ members = [
     "crates/tutti",
     "crates/tutti-session",
     "testing/tutti-verify",
+    "testing/tutti-node-contract",
     "testing/tutti-web-test",
     "testing/tutti-book",
     "crates/tutti-engine",
@@ -34,6 +35,7 @@ members = [
     # Depends on `tutti-ump`, `tutti-midi-ci` and `tutti-midi-device` alone.
     "crates/tutti-midi-network",
     "crates/tutti-graph",
+    "crates/tutti-graph-node",
     "crates/tutti-modulation",
     "crates/tutti-export",
     "crates/tutti-alsa-ffi",

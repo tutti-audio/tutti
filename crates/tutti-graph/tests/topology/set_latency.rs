@@ -1,23 +1,19 @@
 //! `Editor::set_latency`: a runtime latency change — a plugin whose latency
 //! atomic moved — recompiles and moves PDC, without touching the unit.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, LatencyError, OutputPort, PortSource,
+    testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::MAX_NODE_LATENCY;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Executor, Io, LatencyError, Node, Prepare, Shape, Status, TransportPosition,
-    Unforkable,
+use tutti_graph_node::{
+    Cx, Io, MAX_NODE_LATENCY, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_units::{Latency, SampleRate, Samples};
 
 /// The delay the plugin actually runs.

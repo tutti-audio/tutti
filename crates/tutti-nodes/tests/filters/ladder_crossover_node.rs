@@ -8,10 +8,10 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Planes;
-use tutti_graph::contract::{drive, drive_input, prepared};
-use tutti_graph::{
+use tutti_graph_node::{
     Env, Node, ParamNode, PlayClock, SetError, Status, TransportChanges, TransportPosition,
 };
+use tutti_node_contract::{drive, drive_input, prepared};
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, LadderFilterConfig, LadderFilterNode,
     LadderType,

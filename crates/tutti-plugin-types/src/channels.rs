@@ -2,7 +2,7 @@
 //!
 //! # A plugin is a node, not an edge
 //!
-//! In the graph a plugin is a `tutti_graph::Node`: the graph's clock calls it one
+//! In the graph a plugin is a `tutti_graph_node::Node`: the graph's clock calls it one
 //! block at a time, planar. The block a plugin renders is a
 //! [`tutti_buffers::InputOutput`]; this module holds what builds one on the
 //! realtime thread.

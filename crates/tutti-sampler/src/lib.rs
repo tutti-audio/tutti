@@ -64,7 +64,8 @@
 //! use tutti_buffers::MaxBlock;
 //! use std::sync::Arc;
 //! use tutti_units::{SampleRate, Samples};
-//! use tutti_graph::{Prepare, Renderer};
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::Renderer;
 //! use tutti_buffers::Interleaved;
 //! use tutti_buffers::ChannelLayout;
 //! use tutti_sampler::{MemorySource, MemorySourceConfig, Wave};

@@ -29,7 +29,7 @@ use std::num::NonZeroUsize;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
-use tutti_graph::{
+use tutti_graph_node::{
     BusOutput, Cx, Event, EventKind, Harmony, HarmonyKind, InBus, IntoNode, Io, MAX_BUSES, Node,
     NodeParts, Offset, OutBus, Prepare, Shape, Status,
 };
@@ -50,7 +50,7 @@ type Handles<H> = ArrayVec<H, { MAX_BUSES + 1 }>;
 
 /// Every input channel, a bus at a time in port order.
 fn channels_in<'s, F: Float>(
-    inputs: &tutti_graph::Inputs<'s, F>,
+    inputs: &tutti_graph_node::Inputs<'s, F>,
     buses: &[InBus],
 ) -> impl Iterator<Item = &'s [F]> {
     buses.iter().flat_map(|&bus| inputs.bus(bus).channels())
@@ -620,7 +620,7 @@ where
     /// and for the plugin's request to be processed again, which a plugin that
     /// slept makes (CLAP's `request_process`) so that it runs on the next block
     /// though the executor parked the node. Control thread.
-    fn bind_wake(&mut self, wake: tutti_graph::Wake) {
+    fn bind_wake(&mut self, wake: tutti_graph_node::Wake) {
         // A host parameter write raises it too: the executor parks a node with
         // nothing at its ports, and a write is not at one.
         if let Some(edits) = &self.client.edits {
@@ -721,7 +721,7 @@ fn push_harmony(
 /// one's saved state ([`PluginNode::fork_instance`]). So `Editor::fork` (an
 /// offline export) renders a graph holding it.
 ///
-/// [`ForkSource`]: tutti_graph::ForkSource
+/// [`ForkSource`]: tutti_graph_node::ForkSource
 impl<L: InProcess + 'static, F: Float> IntoNode<F> for PluginNode<L, F>
 where
     L::Processor: 'static,
@@ -770,9 +770,8 @@ mod owed_tests {
     use tutti_plugin_types::MainThreadMarker;
     use tutti_vst2_host::Vst2Loaded;
 
-    use tutti_graph::Node as _;
-    use tutti_graph::contract::Direct;
-    use tutti_graph::{Event, Offset, ParamEvent, ParamRamp};
+    use tutti_graph_node::{Event, Node as _, Offset, ParamEvent, ParamRamp};
+    use tutti_node_contract::Direct;
     use tutti_units::SampleRate;
 
     use crate::InProcessClient;
@@ -804,8 +803,8 @@ mod owed_tests {
     const BLOCK: usize = 64;
 
     /// A graph prepare at `rate`.
-    fn at(rate: SampleRate) -> tutti_graph::Prepare {
-        tutti_graph::Prepare::new(
+    fn at(rate: SampleRate) -> tutti_graph_node::Prepare {
+        tutti_graph_node::Prepare::new(
             rate,
             tutti_buffers::MaxBlock::new(tutti_units::Samples::new(BLOCK)).expect("a block"),
         )
@@ -824,7 +823,7 @@ mod owed_tests {
             .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
         let fork = client
             .bind(tutti_fixtures::tempo())
-            .fork_instance(main, tutti_graph::RenderMode::Realtime)
+            .fork_instance(main, tutti_graph_node::RenderMode::Realtime)
             .expect("the fork loads on the main thread");
         let (fork, refused) = std::thread::spawn(move || {
             let mut fork = fork;
@@ -856,13 +855,13 @@ mod owed_tests {
             .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
         let fork = client
             .bind(tutti_fixtures::tempo())
-            .fork_instance(main, tutti_graph::RenderMode::Realtime)
+            .fork_instance(main, tutti_graph_node::RenderMode::Realtime)
             .expect("the fork loads on the main thread");
-        let prepare = tutti_graph::Prepare::new(
+        let prepare = tutti_graph_node::Prepare::new(
             SampleRate::SR_48K,
             tutti_buffers::MaxBlock::new(tutti_units::Samples::new(BLOCK)).expect("a block"),
         )
-        .with_render_mode(tutti_graph::RenderMode::Offline);
+        .with_render_mode(tutti_graph_node::RenderMode::Offline);
         let fork = std::thread::spawn(move || {
             let mut fork = fork;
             fork.follow(&prepare);
@@ -875,7 +874,7 @@ mod owed_tests {
             matches!(
                 reports.as_slice(),
                 [tutti_plugin_types::PluginInvalidation::RenderModeNotApplied { mode }]
-                    if *mode == tutti_graph::RenderMode::Offline
+                    if *mode == tutti_graph_node::RenderMode::Offline
             ),
             "the refused mode is reported once: {reports:?}"
         );
@@ -895,7 +894,7 @@ mod owed_tests {
             .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
         let fork = client
             .bind(tutti_fixtures::tempo())
-            .fork_instance(main, tutti_graph::RenderMode::Realtime)
+            .fork_instance(main, tutti_graph_node::RenderMode::Realtime)
             .expect("the fork loads on the main thread");
         let meter = fork.transport.meter();
         let mut block = meter.reader();
@@ -1080,7 +1079,7 @@ mod owed_tests {
     /// beyond the reset's tail counts as lost.
     #[test]
     fn a_sysex_open_across_a_reset_is_skipped_and_the_hosts_drop_does_not_cut_the_next_dump() {
-        use tutti_graph::Node as _;
+        use tutti_graph_node::Node as _;
         let (client, _handle) = load_client(
             main_thread(),
             tutti_fixtures::vst2_probe(),

@@ -1,9 +1,9 @@
 //! Tests of the beat walk a node takes over its block's
-//! [`Env`](tutti_graph::Env), `Env::for_each_beat`.
+//! [`Env`](tutti_graph_node::Env), `Env::for_each_beat`.
 
 #[cfg(test)]
 mod tests {
-    use tutti_graph::{Env, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, TransportChanges, TransportPosition};
     use tutti_music::FrameClock;
     use tutti_units::Beat;
     use tutti_units::Frame;
@@ -20,7 +20,7 @@ mod tests {
             block_len: Samples::new(len),
             transport: TransportPosition::counted(true, host.tempo(), host.origin(), looping),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         let mut out = vec![Beat::new(f64::NAN); len];
         env.for_each_beat(|i, b| out[i] = b);

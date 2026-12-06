@@ -5,7 +5,7 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::SampleFormat;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 use tutti_units::{Amplitude, SampleRate, Samples};
 

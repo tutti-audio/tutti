@@ -69,7 +69,9 @@ fn rig_over(
             ),
             NodeDecl::new(
                 "ears",
-                tutti_graph::ForkByClone(tutti_nodes::testing::Through::new(ChannelLayout::STEREO)),
+                tutti_graph_node::ForkByClone(tutti_nodes::testing::Through::new(
+                    ChannelLayout::STEREO,
+                )),
             ),
             Mention::new("synth")
                 .output(0)

@@ -7,7 +7,7 @@
 )]
 
 use std::sync::Arc;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, ChannelTopology};

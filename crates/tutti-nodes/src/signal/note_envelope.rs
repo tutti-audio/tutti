@@ -2,7 +2,7 @@
 //! exact segments.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::Cost;
+use tutti_graph_node::Cost;
 use tutti_modulation::{Adsr, NoteAdsr, SourceId};
 
 use super::{SourceNode, SourcePorts};

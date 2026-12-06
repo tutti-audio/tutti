@@ -10,7 +10,7 @@ use crate::common::{MF, next_block, play};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
 use tutti_session::{MidiRouteRule, MidiRoutes, NodeDecl, Session};
@@ -29,7 +29,7 @@ impl PartialEq for Sink {
 
 impl Sink {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
 }

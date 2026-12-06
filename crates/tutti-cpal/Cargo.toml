@@ -49,6 +49,7 @@ tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
 tutti-engine = { version = "0.0.1", path = "../tutti-engine" }
 # `TapReader` and `TapWriter`, the mic's rings.
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
 # `Format` and `Spec`: the file `MicIn::file_spec` describes.
 tutti-codec = { version = "0.0.1", path = "../tutti-codec", optional = true }
@@ -65,7 +66,8 @@ futures-channel = { workspace = true }
 
 [dev-dependencies]
 # `contract::prepared`, to drive the inlet node by hand in the capture tests.
-tutti-graph = { path = "../tutti-graph", features = ["contract", "testing"] }
+tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 # The RT gates render a real graph under a disabled allocator.
 assert_no_alloc = { version = "1", default-features = false }
 criterion.workspace = true

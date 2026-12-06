@@ -13,13 +13,11 @@ use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::fade::Fade;
 use crate::model::gain::EdgeFade;
 use crate::model::spec::EventEdge;
-use crate::node::fork::ForkSource;
-use crate::node::shape::Shape;
-use crate::node::wake::Wake;
-use crate::node::{IntoNode, Node, NodeParts};
 use crate::{Edge, EdgeId, FeedbackFrom, NodeSpec, PortSource};
-use crate::{MAX_NODE_LATENCY, MAX_NODE_TAIL};
-use crate::{MeterSpec, NodeKey, TapSpec};
+use crate::{MeterSpec, TapSpec};
+use tutti_graph_node::{
+    ForkSource, IntoNode, MAX_NODE_LATENCY, MAX_NODE_TAIL, Node, NodeKey, NodeParts, Shape, Wake,
+};
 
 /// The key a figure edit named, with no node at it.
 struct Missing(NodeKey);
@@ -71,7 +69,7 @@ impl<F: Float> Editor<F> {
         Inserted { controls, unwired }
     }
 
-    /// Adds a unit already prepared for this editor's [`Prepare`](crate::Prepare), without
+    /// Adds a unit already prepared for this editor's [`Prepare`](tutti_graph_node::Prepare), without
     /// preparing it again and without a fork source: a pinned unit of a
     /// fork ([`PendingFork::build`](crate::PendingFork::build)), whose
     /// `prepare` ran on the gathering thread.
@@ -291,7 +289,7 @@ impl<F: Float> Editor<F> {
     ///
     /// [`LatencyError::NoSuchNode`] for a key with no node,
     /// [`LatencyError::TooLong`] past what PDC compensates
-    /// (`crate::MAX_NODE_LATENCY` at the editor's prepared rate; a probed
+    /// (`tutti_graph_node::MAX_NODE_LATENCY` at the editor's prepared rate; a probed
     /// latency is clamped there, a figure set by hand is refused), and
     /// [`LatencyError::NotEditable`] when poisoned or between a re-prepare's
     /// two commits (its second half re-probes every unit and would overwrite
@@ -330,12 +328,12 @@ impl<F: Float> Editor<F> {
     /// executor's record is the old one: on a shrink while the old ring-out
     /// still sounds, the plan, an export and the silence skip read the new
     /// ceiling only from the next commit, and a node's
-    /// [`report_tail`](crate::Io::report_tail) is clamped to whichever
+    /// [`report_tail`](tutti_graph_node::Io::report_tail) is clamped to whichever
     /// ceiling the executor holds, so it always fits within it
-    /// (`contract::assert_declared_tail` applies unchanged).
+    /// (`tutti_node_contract::assert_declared_tail` applies unchanged).
     ///
     /// **Who holds the figure.** Between this call and the unit's next
-    /// [`prepare`](crate::Node::prepare) or re-prepare this call is the
+    /// [`prepare`](tutti_graph_node::Node::prepare) or re-prepare this call is the
     /// authority: it writes the spec's [`NodeSpec`] tail and the editor's
     /// shape entry, which is all the compiler reads. A re-prepare asks the
     /// unit's [`shape`](Node::shape) again and its answer replaces this one;
@@ -347,7 +345,7 @@ impl<F: Float> Editor<F> {
     ///
     /// Takes the shape's own [`Tail`], so [`Tail::Unbounded`] and
     /// [`Tail::Unknown`] can be declared. The session's plugin refresh is this
-    /// call's door: [`report_tail`](crate::Io::report_tail) only narrows below
+    /// call's door: [`report_tail`](tutti_graph_node::Io::report_tail) only narrows below
     /// the ceiling, so a plugin whose tail grows needs the ceiling raised here.
     ///
     /// # Errors

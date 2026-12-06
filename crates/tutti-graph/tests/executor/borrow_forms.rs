@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::testing::{self as common, Harness, Kind, bits, input_signal};
 use tutti_graph::{
-    Edge, EventEdge, EventInputPort, EventOutputPort, GraphSpec, InputPort, NodeKey, OutputPort,
-    PortSource, Topology,
+    Edge, EventEdge, EventInputPort, EventOutputPort, GraphSpec, InputPort, OutputPort, PortSource,
+    Topology,
+    testing::{self as common, Harness, Kind, bits, input_signal},
 };
+use tutti_graph_node::NodeKey;
 
 use crate::generator::{MAX_BLOCK, schedule, spec_for};
 

@@ -6,10 +6,11 @@
 
 use tutti_buffers::MaxBlock;
 use tutti_graph::{
-    Editor, EventEdge, EventInletNode, EventInletWriter, EventInputPort, EventOutputPort, Harmony,
-    Prepare, TransportChanges, TransportPosition,
+    Editor, EventEdge, EventInletNode, EventInletWriter, EventInputPort, EventOutputPort, Stamp,
 };
-use tutti_graph::{ForkByClone, NodeKey, Stamp};
+use tutti_graph_node::{
+    ForkByClone, Harmony, NodeKey, Prepare, TransportChanges, TransportPosition,
+};
 use tutti_midi_runtime::{
     ClipEvents, DeviceGeneration, HarmonyChanges, HarmonyConfig, HarmonyNode, LIVE_INLET_CAPACITY,
     MidiClipConfig, MidiClipNode, MidiInputConfig, MidiKeys, MidiOutNode, SyncMessages, SyncOut,
@@ -773,7 +774,7 @@ fn the_mpe_transform_node_processes_without_allocating() {
 /// frame 300 and a jump with deferred play on frame 400 each send a message.
 #[test]
 fn machine_control_out_of_a_sync_node_processes_without_allocating() {
-    use tutti_graph::{Offset, TransportChanges};
+    use tutti_graph_node::{Offset, TransportChanges};
 
     let (mut ed, mut exec) = Editor::new(Prepare::new(
         SampleRate::SR_48K,
@@ -841,7 +842,7 @@ fn machine_control_out_of_a_sync_node_processes_without_allocating() {
 /// holds state in each) and not only on a fresh node.
 #[test]
 fn resetting_the_border_nodes_allocates_nothing() {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
 
     let rate = SampleRate::SR_48K;
     let mut input = Direct::new(common::input_node(MidiInputConfig::new(), None), rate, 64);
@@ -855,7 +856,7 @@ fn resetting_the_border_nodes_allocates_nothing() {
     }));
     let mut sync = Direct::new(sync, rate, 64);
     let sent = |d: &mut Direct<SyncOut>, playing: bool, beat: f64| {
-        let out = tutti_graph::Node::<f32>::shape(&*d.node)
+        let out = tutti_graph_node::Node::<f32>::shape(&*d.node)
             .event_output(0)
             .expect("an event output");
         d.set_transport(TransportPosition::new(
@@ -874,8 +875,8 @@ fn resetting_the_border_nodes_allocates_nothing() {
     };
     assert!(traffic(&mut sync) > 0, "the node has state to forget");
     assert_no_alloc::assert_no_alloc(|| {
-        tutti_graph::Node::<f32>::reset(&mut *input.node);
-        tutti_graph::Node::<f32>::reset(&mut *sync.node);
+        tutti_graph_node::Node::<f32>::reset(&mut *input.node);
+        tutti_graph_node::Node::<f32>::reset(&mut *sync.node);
     });
     assert!(traffic(&mut sync) > 0, "and works after the reset");
 }

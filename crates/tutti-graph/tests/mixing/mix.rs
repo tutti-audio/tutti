@@ -12,12 +12,14 @@
     reason = "a frame index reads several outputs and the signal at that frame"
 )]
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    CommitError, Edge, EdgeId, Editor, EventOutputPort, ForkTarget, GraphSpec, InputPort, MixError,
+    NodeMix, NodeMode, OutputPort, ParamIn, PassError, PortSource, Topology, testing as common,
+    testing::WireDeclared,
+};
 
 use crate::rendezvous::Rendezvous;
 use common::spec_of;
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -25,10 +27,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{Harness, Kind, SpecBehaviour, TestNode, bits, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    CommitError, Cx, Edge, Editor, EventOutputPort, FadeLaw, ForkTarget, GraphSpec, InputPort, Io,
-    MixError, Node, NodeKey, NodeMix, NodeMode, OutputPort, ParamIn, PassError, PortSource,
-    Prepare, RenderMode, Shape, Status, Topology, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, FadeLaw, Io, Node, NodeKey, Prepare, RenderMode, Shape, Status, TransportPosition,
+    Unforkable,
 };
 use tutti_units::{Mix, Samples, Tail};
 
@@ -583,7 +584,7 @@ impl Node for Triple {
 fn solo(mix: Option<Mix>) -> (Editor, tutti_graph::Executor) {
     let (mut ed, mut exec) = Editor::new(prepare(MAX_BLOCK));
     ed.resize_inputs(ChannelLayout::MONO);
-    ed.insert(key(1), "gain", tutti_graph::ForkByClone(Triple));
+    ed.insert(key(1), "gain", tutti_graph_node::ForkByClone(Triple));
     ed.connect_edge(EdgeId::into_port(
         at(1, 0),
         Edge::Direct(PortSource::MainInput(0)),
@@ -673,7 +674,7 @@ fn a_node_inserted_at_a_removed_nodes_key_starts_active_and_wet() {
     exec.apply_pending();
     ed.collect();
 
-    ed.insert(key(1), "gain", tutti_graph::ForkByClone(Triple));
+    ed.insert(key(1), "gain", tutti_graph_node::ForkByClone(Triple));
     ed.connect_edge(EdgeId::into_port(
         at(1, 0),
         Edge::Direct(PortSource::MainInput(0)),
@@ -707,7 +708,7 @@ fn a_node_inserted_at_a_removed_nodes_key_starts_active_and_wet() {
 fn a_mix_set_while_a_commit_is_in_flight_is_read_back_and_lands_on_the_unit() {
     let (mut ed, mut exec) = Editor::new(prepare(MAX_BLOCK));
     ed.resize_inputs(ChannelLayout::MONO);
-    ed.insert(key(1), "gain", tutti_graph::ForkByClone(Triple));
+    ed.insert(key(1), "gain", tutti_graph_node::ForkByClone(Triple));
     ed.connect_edge(EdgeId::into_port(
         at(1, 0),
         Edge::Direct(PortSource::MainInput(0)),

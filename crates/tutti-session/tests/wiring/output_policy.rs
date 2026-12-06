@@ -151,7 +151,7 @@ fn a_mute_and_a_dim_ramp_and_settle() {
         .unwrap();
     s.set(s.policy::<OutputPolicy>().to(policy)).unwrap();
     let _ = s.update();
-    let n = tutti_graph::declick_frames(RATE).get();
+    let n = tutti_graph_node::declick_frames(RATE).get();
     let mut out = vec![0.0f32; 2 * (n + 8)];
     s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
     // Left ramps from unity to silence; right from unity to the dim.

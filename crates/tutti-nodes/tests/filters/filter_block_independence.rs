@@ -13,8 +13,8 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Planes;
 use tutti_dsp::{SvfCoefficients, SvfModel};
-use tutti_graph::contract::{drive_input, prepared};
-use tutti_graph::{Env, Node, ParamNode, PlayClock, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, Node, ParamNode, PlayClock, TransportChanges, TransportPosition};
+use tutti_node_contract::{drive_input, prepared};
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, EqBandConfig, EqBandNode,
     LadderFilterConfig, LadderFilterNode, LadderType, SvfControls, SvfFilterConfig, SvfFilterNode,
@@ -40,7 +40,7 @@ fn render<N: Node + ParamNode + 'static>(
     block: usize,
     inputs: &[Vec<f32>],
     signals: &[Option<Vec<f32>>],
-    act: impl Fn(&tutti_graph::ParamSet),
+    act: impl Fn(&tutti_graph_node::ParamSet),
 ) -> Vec<Vec<f32>> {
     let mut node = prepared(node, RATE, 512);
     act(&node.param_set());

@@ -30,8 +30,8 @@ use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Wave;
-use tutti_graph::{
-    Env, IntoNode, Node, Offset, Prepare, RenderMode, TransportChanges, TransportPosition, contract,
+use tutti_graph_node::{
+    Env, IntoNode, Node, Offset, Prepare, RenderMode, TransportChanges, TransportPosition,
 };
 use tutti_music::FrameClock;
 use tutti_units::{
@@ -130,7 +130,7 @@ fn env(frame: u64, len: usize, transport: TransportPosition, changes: TransportC
         block_len: Samples::new(len),
         transport,
         changes,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     }
 }
 
@@ -240,8 +240,10 @@ fn the_block_read_is_the_same_at_any_block_length() {
             )
             .expect("distinct keys within the pool's voices")
     };
-    let mut long = contract::prepared(VoicePool::from(build(0, true)), SampleRate::of(SR), 256);
-    let mut short = contract::prepared(VoicePool::from(build(3, true)), SampleRate::of(SR), 256);
+    let mut long =
+        tutti_node_contract::prepared(VoicePool::from(build(0, true)), SampleRate::of(SR), 256);
+    let mut short =
+        tutti_node_contract::prepared(VoicePool::from(build(3, true)), SampleRate::of(SR), 256);
     // The offline forks of two more pools of the three streamed rows, as an export takes
     // them: each reads its file itself (`DiskVoice::fork_copy`), whatever the ring holds,
     // so the pair sounds only if the forked streamed rows do.
@@ -288,7 +290,8 @@ fn offline_prepare() -> Prepare {
 fn drive(node: &mut dyn Node, offline: Option<&Prepare>, env: &Env) -> Vec<Vec<f32>> {
     match offline {
         Some(prepare) => {
-            contract::drive_input_in(node, prepare, env, Planes::default(), &[], &[]).audio
+            tutti_node_contract::drive_input_in(node, prepare, env, Planes::default(), &[], &[])
+                .audio
         }
         None => tutti_fixtures::render_block(node, env),
     }

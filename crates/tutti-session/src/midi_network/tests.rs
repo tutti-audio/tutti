@@ -6,7 +6,8 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph::Fade;
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_network::{
     ByeReason, Client, Command, Credentials, DatagramBuilder, EndpointIdentity, Event,
     NetworkEndpoint, PingId, SessionConfig, parse,

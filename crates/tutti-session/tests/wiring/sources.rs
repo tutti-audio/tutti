@@ -3,7 +3,7 @@
 #![allow(dead_code, reason = "each file uses the sources it needs")]
 
 use tutti_buffers::{ChannelTopology, MaxBlock};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
 use tutti_session::{Clock, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires};
 use tutti_units::{SampleRate, Samples};

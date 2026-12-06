@@ -22,7 +22,7 @@ use tutti_units::Beat;
 ///
 /// Graph nodes should **not** implement against this trait. A node that is a
 /// function of musical time reads the transport of each frame from its
-/// block's `Env` (`tutti_graph::Env::transport_at`, `Env::for_each_beat`),
+/// block's `Env` (`tutti_graph_node::Env::transport_at`, `Env::for_each_beat`),
 /// which is per-sample accurate, carries the play state and every change
 /// inside the block, and works unchanged offline (a fork's `Env` is the
 /// render's).

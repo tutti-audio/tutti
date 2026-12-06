@@ -4,7 +4,7 @@
 
 use std::convert::Infallible;
 
-use tutti_graph::{NodeKey, Shape};
+use tutti_graph_node::{NodeKey, Shape};
 use tutti_units::{Amplitude, SampleRate};
 
 use super::Kept;

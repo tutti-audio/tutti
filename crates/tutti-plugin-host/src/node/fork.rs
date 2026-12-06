@@ -107,7 +107,7 @@ use std::sync::{Arc, Weak};
 use tutti_buffers::Float;
 use tutti_plugin_types::{MainThreadMarker, MainWorkHandle};
 
-use tutti_graph::{ForkBuild, ForkCause, ForkSource, Forked};
+use tutti_graph_node::{ForkBuild, ForkCause, ForkSource, Forked};
 use tutti_plugin_types::{Features, InProcess, PluginRef, RenderMode, StateUse, Writes};
 use tutti_rt::Mutex;
 
@@ -337,7 +337,7 @@ where
     /// state, ready to insert or drive.
     ///
     /// This is a fork by state transfer, and what inserting the node into a
-    /// graph ([`IntoNode`](tutti_graph::IntoNode)) hands the editor, so
+    /// graph ([`IntoNode`](tutti_graph_node::IntoNode)) hands the editor, so
     /// `Editor::fork` (an offline export) forks a graph holding it.
     ///
     /// **Main thread only**, as `InProcess::load_in_process` is: it runs the

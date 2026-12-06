@@ -23,12 +23,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelSet, Float};
 
-use crate::NodeKey;
-use crate::{
-    Cx, Editor, Event, EventKind, Executor, Fade, Io, Node, Plan, Prepare, Shape, Shapes, Status,
-    TransportChanges, TransportPosition, ValidGraph, compile,
-};
+use crate::{Editor, Executor, Fade, Plan, Shapes, ValidGraph, compile};
 use tutti_buffers::ChannelLayout;
+use tutti_graph_node::{
+    Cx, Event, EventKind, Io, Node, NodeKey, Prepare, Shape, Status, TransportChanges,
+    TransportPosition,
+};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Latency, SampleRate, Samples, Tail};
 
@@ -177,9 +177,9 @@ pub fn wire_like<F: Float>(ed: &mut Editor<F>, spec: &crate::GraphSpec) {
     }
 }
 
-/// [`DECLICK`](crate::DECLICK) in frames at [`RATE`].
+/// [`DECLICK`](tutti_graph_node::DECLICK) in frames at [`RATE`].
 pub fn declick() -> usize {
-    crate::declick_frames(RATE).get()
+    tutti_graph_node::declick_frames(RATE).get()
 }
 
 /// `(out, in)` at frame `j` of an `n`-frame equal-amplitude fade, from the
@@ -297,8 +297,8 @@ pub enum Kind {
     /// only its `Shape::buses_in` / `buses_out` differ.
     Bused {
         inner: Box<Kind>,
-        buses_in: Box<crate::Buses>,
-        buses_out: Box<crate::Buses>,
+        buses_in: Box<tutti_graph_node::Buses>,
+        buses_out: Box<tutti_graph_node::Buses>,
     },
     /// `inner`, declaring `Shape::own_bypass`: the node behaves as
     /// `inner` and the executor never blends or parks it in `Bypassed`.
@@ -316,8 +316,8 @@ pub enum SpecBehaviour {
 pub struct TestNode<F: Float = f32> {
     kind: Kind,
     /// The handles its kind's shape issued, in port order.
-    event_inputs: Vec<crate::InEvents>,
-    event_outputs: Vec<crate::OutEvents>,
+    event_inputs: Vec<tutti_graph_node::InEvents>,
+    event_outputs: Vec<tutti_graph_node::OutEvents>,
     ring: VecDeque<F>,
     prev: F,
     count: f32,
@@ -328,9 +328,9 @@ pub struct TestNode<F: Float = f32> {
     calls: Arc<AtomicUsize>,
     /// What its shape declares to the cost model (`Cost::Heavy`, the
     /// default, unless set with `cost`).
-    cost: crate::Cost,
+    cost: tutti_graph_node::Cost,
     /// The buses a `Kind::Bused` declares.
-    buses: Option<(crate::Buses, crate::Buses)>,
+    buses: Option<(tutti_graph_node::Buses, tutti_graph_node::Buses)>,
     /// Whether a `Kind::OwnBypass` wrapped the kind.
     own_bypass: bool,
 }
@@ -383,7 +383,7 @@ impl<F: Float> TestNode<F> {
             pending: VecDeque::with_capacity(1024),
             rate: None,
             calls,
-            cost: crate::Cost::default(),
+            cost: tutti_graph_node::Cost::default(),
             buses,
             own_bypass,
         };
@@ -394,7 +394,7 @@ impl<F: Float> TestNode<F> {
     }
 
     /// This node, declaring `cost` (`Shape::cost`).
-    pub fn cost(mut self, cost: crate::Cost) -> Self {
+    pub fn cost(mut self, cost: tutti_graph_node::Cost) -> Self {
         self.cost = cost;
         self
     }
@@ -457,8 +457,8 @@ impl<F: Float> TestNode<F> {
                 tail,
                 ..
             } => Shape::buses(
-                crate::Buses::unassigned(ch(ins)),
-                crate::Buses::unassigned(ch(outs)),
+                tutti_graph_node::Buses::unassigned(ch(ins)),
+                tutti_graph_node::Buses::unassigned(ch(outs)),
             )
             .latency(lat(latency))
             .tail(tail),
@@ -478,7 +478,11 @@ pub const fn cap_of(n: u32) -> NonZeroU32 {
 
 /// `shape`'s figures over these buses, its ports kept.
 #[allow(dead_code)]
-pub fn with_buses(shape: Shape, buses_in: crate::Buses, buses_out: crate::Buses) -> Shape {
+pub fn with_buses(
+    shape: Shape,
+    buses_in: tutti_graph_node::Buses,
+    buses_out: tutti_graph_node::Buses,
+) -> Shape {
     let mut bused = Shape::buses(buses_in, buses_out).ports(shape.audio_in(), shape.audio_out());
     bused.event_in = shape.event_in;
     bused.event_out = shape.event_out;
@@ -593,14 +597,14 @@ impl<F: Float> Node<F> for TestNode<F> {
                 for at in cx.env.offsets() {
                     let f = cx.env.frame_at(at).get();
                     if f.is_multiple_of(period) {
-                        let ramp = crate::ParamRamp::new(
+                        let ramp = tutti_graph_node::ParamRamp::new(
                             tutti_units::ParamKey::<tutti_units::Amplitude>::VOLUME,
                             tutti_units::Amplitude::new(driver_value(f, period)),
                             Samples::new(0),
                         );
                         let _ = io
                             .event_out(self.event_outputs[0])
-                            .push_param(crate::ParamEvent::ramp(at, ramp));
+                            .push_param(tutti_graph_node::ParamEvent::ramp(at, ramp));
                     }
                 }
                 Status::Modified
@@ -609,14 +613,14 @@ impl<F: Float> Node<F> for TestNode<F> {
                 for at in cx.env.offsets() {
                     let f = cx.env.frame_at(at).get();
                     if f.is_multiple_of(period) {
-                        let ramp = crate::ParamRamp::new(
+                        let ramp = tutti_graph_node::ParamRamp::new(
                             tutti_units::ParamKey::<tutti_units::Mix>::WET.at(u8::MAX),
                             tutti_units::Mix::new(driver_value(f, period) * 2.0),
                             Samples::new(0),
                         );
                         let _ = io
                             .event_out(self.event_outputs[0])
-                            .push_param(crate::ParamEvent::ramp(at, ramp));
+                            .push_param(tutti_graph_node::ParamEvent::ramp(at, ramp));
                     }
                 }
                 Status::Modified
@@ -688,7 +692,7 @@ impl<F: Float> Node<F> for TestNode<F> {
                     // rescaling it — goes out at once rather than never.
                     let offset = match cx.env.offset_of(due) {
                         Some(o) => o,
-                        None if due < cx.env.frame => crate::Offset::ZERO,
+                        None if due < cx.env.frame => tutti_graph_node::Offset::ZERO,
                         None => break,
                     };
                     self.pending.pop_front();
@@ -812,7 +816,7 @@ pub fn shapes_of(kinds: &BTreeMap<NodeKey, Kind>) -> Shapes {
 /// Shapes for every node in `kinds`, those in `costs` declaring that cost.
 pub fn shapes_costed(
     kinds: &BTreeMap<NodeKey, Kind>,
-    costs: &BTreeMap<NodeKey, crate::Cost>,
+    costs: &BTreeMap<NodeKey, tutti_graph_node::Cost>,
 ) -> Shapes {
     kinds
         .iter()
@@ -823,7 +827,7 @@ pub fn shapes_costed(
 fn costed<F: Float>(
     k: NodeKey,
     kind: &Kind,
-    costs: &BTreeMap<NodeKey, crate::Cost>,
+    costs: &BTreeMap<NodeKey, tutti_graph_node::Cost>,
 ) -> TestNode<F> {
     let node = TestNode::<F>::in_format(kind.clone());
     match costs.get(&k) {
@@ -835,7 +839,7 @@ fn costed<F: Float>(
 /// Fresh units for `keys`, those in `costs` declaring that cost.
 pub fn units_costed<F: Float>(
     kinds: &BTreeMap<NodeKey, Kind>,
-    costs: &BTreeMap<NodeKey, crate::Cost>,
+    costs: &BTreeMap<NodeKey, tutti_graph_node::Cost>,
     keys: impl IntoIterator<Item = NodeKey>,
 ) -> BTreeMap<NodeKey, Box<dyn Node<F>>> {
     keys.into_iter()
@@ -859,7 +863,7 @@ pub struct Harness<F: Float = f32> {
     pub max_block: usize,
     /// Declared costs (`Shape::cost`) by key; every other node declares
     /// none (`Cost::Heavy`).
-    pub costs: BTreeMap<NodeKey, crate::Cost>,
+    pub costs: BTreeMap<NodeKey, tutti_graph_node::Cost>,
     /// The graph last switched to, for the editor's spec (`set_mode`).
     graph: Option<ValidGraph>,
 }
@@ -1028,8 +1032,8 @@ impl<F: Float> Harness<F> {
 
     /// Sets the range a port of a node placed by the next switch starts with.
     pub fn start_param_range(&mut self, at: crate::ParamIn, range: tutti_units::ParamRange) {
-        let view =
-            crate::RangeView::resolve(range, at.param.param).expect("the range fits the param");
+        let view = crate::model::param_cells::range_view(range, at.param.param)
+            .expect("the range fits the param");
         self.editor.values_mut().set_range(at, view);
     }
 
@@ -1290,11 +1294,11 @@ pub struct TestPool {
 
 impl TestPool {
     pub fn new(participants: usize) -> Arc<Self> {
-        Self::build_with(participants, crate::BlockWaits::DEFAULT)
+        Self::build_with(participants, tutti_graph_node::BlockWaits::DEFAULT)
     }
 
     /// A pool whose gate holds `waits`, which it reports to the executor.
-    pub fn with_waits(participants: usize, waits: crate::BlockWaits) -> Arc<Self> {
+    pub fn with_waits(participants: usize, waits: tutti_graph_node::BlockWaits) -> Arc<Self> {
         Self::build_with(participants, waits)
     }
 
@@ -1302,7 +1306,7 @@ impl TestPool {
         clippy::disallowed_methods,
         reason = "test support: the job gate's helpers race the test's own thread"
     )]
-    fn build_with(participants: usize, waits: crate::BlockWaits) -> Arc<Self> {
+    fn build_with(participants: usize, waits: tutti_graph_node::BlockWaits) -> Arc<Self> {
         let gate = Arc::new(tutti_rt::JobGate::with_waits(participants, waits));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let helpers = (1..participants)
@@ -1335,7 +1339,7 @@ impl crate::Pool for TestPool {
         self.gate.run(job, || {});
     }
 
-    fn waits(&self) -> crate::BlockWaits {
+    fn waits(&self) -> tutti_graph_node::BlockWaits {
         self.gate.waits()
     }
 }

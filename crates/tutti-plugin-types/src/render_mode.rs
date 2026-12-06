@@ -1,7 +1,7 @@
 //! [`RenderModeSupport`]: how a format takes a change of
-//! [`RenderMode`](tutti_graph::RenderMode).
+//! [`RenderMode`](tutti_graph_node::RenderMode).
 //!
-//! The mode is the session's, carried by `tutti_graph::Prepare` and copied into
+//! The mode is the session's, carried by `tutti_graph_node::Prepare` and copied into
 //! a plugin's [`Prepare`](crate::Prepare); the mapping onto a plugin ABI lives
 //! at each format's edge. Only VST3 carries it on the block
 //! (`ProcessData::processMode`), and even VST3 reaches `kOffline` only through
@@ -10,7 +10,7 @@
 //! buffers at `AudioUnitInitialize`, and VST2 answers it through a host
 //! callback, so a plugin takes it beside the sample rate and block size.
 
-/// How a plugin takes a change of [`RenderMode`](tutti_graph::RenderMode), fixed for a loaded plugin.
+/// How a plugin takes a change of [`RenderMode`](tutti_graph_node::RenderMode), fixed for a loaded plugin.
 ///
 /// Every format has the concept, but they differ in when the plugin reads it,
 /// and a plugin may lack it altogether. A host asks this once and acts on the

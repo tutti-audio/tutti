@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_plugin_types::{MainThreadMarker, PresetError, PresetId, PresetSupport};
 
 use super::{AnyPlugin, Awaiting, HostedPlugin, Race};

@@ -3,7 +3,7 @@
 //! type at activation.
 
 use std::sync::Arc;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 
 use vst3::Steinberg::Vst::ProcessSetup;
 
@@ -1298,7 +1298,7 @@ const _: () = assert!(size_of::<super::instance::Staged<f32>>() <= 4096);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
     use tutti_plugin_types::{ParamIds, ParameterChanges, PluginFault, edit_lane};
 
     fn changes_of(ids: impl IntoIterator<Item = u32>) -> ParameterChanges {

@@ -126,8 +126,7 @@
 //! [`MpeTranslator::new`], so reconfiguring is off-RT and rebuilds the whole
 //! transform.
 
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_midi_protocol::{
     ChannelResponse, Mcm, Mpe11Zone, Mpe11Zones, MpeExpression, MpeLayout, MpeMode,
     PitchBendSensitivity, ProfileZone, ProfileZones,

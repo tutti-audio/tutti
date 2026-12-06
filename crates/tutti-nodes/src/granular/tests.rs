@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_support::RATE;
 use tutti_buffers::{ChannelLayout, Interleaved};
-use tutti_graph::contract::{Direct, assert_param_fork};
+use tutti_node_contract::{Direct, assert_param_fork};
 use tutti_units::{SampleRate, UnitAddr};
 
 fn layout(width: usize) -> ChannelLayout {

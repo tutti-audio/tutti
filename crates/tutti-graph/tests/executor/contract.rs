@@ -5,7 +5,7 @@
 //! generation bump upstream), across ragged blocks (1, 63, 64, 65, `MaxBlock`,
 //! random), and delivered by a scheduled `At::Frame` or `At::Beat` command.
 //!
-//! The harness is `tutti_graph::contract`; each path is a `Path` variant. The node
+//! The harness is `tutti_node_contract`; each path is a `Path` variant. The node
 //! crates carry
 //! their own rows (`tutti-nodes`: the latency-bearing
 //! nodes), and `tutti-engine` the engine-level ones.
@@ -15,20 +15,17 @@
 //! none.
 
 use tutti_buffers::Planes;
-use tutti_graph::testing as common;
+use tutti_graph::{GraphBuilder, testing as common};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use tutti_buffers::MaxBlock;
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::contract::{
+use tutti_graph_node::{Cx, EventKind, Io, Node, Prepare, Resolution, Shape, Status, Unforkable};
+use tutti_node_contract::{
     Detect, Emitter, Excite, ImpulseSource, Lookahead, MAX_BLOCK, OFFSETS, ParamEcho, Path, Row,
-    SAMPLE_RATE,
-};
-use tutti_graph::{
-    Cx, EventKind, GraphBuilder, Io, Node, Prepare, Resolution, Shape, Status, Unforkable,
-    contract_tests,
+    SAMPLE_RATE, contract_tests,
 };
 use tutti_ump::{CCNumber, MidiChannel, Ump};
 use tutti_units::{Frame, Latency, Samples, Tail, UnitParam};
@@ -171,7 +168,7 @@ impl Liar {
 
 impl Liar {
     const BASE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Liar {
@@ -340,7 +337,7 @@ struct Tags(tutti_fixtures::Record<(u64, u32)>);
 
 impl Tags {
     const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Tags {
@@ -413,8 +410,8 @@ impl Node for BeatEcho {
 }
 
 /// A rolling transport at beat 2, 120 BPM at 48 kHz: 24 000 frames a beat.
-fn rolling_at_two() -> tutti_graph::TransportPosition {
-    tutti_graph::TransportPosition::new(
+fn rolling_at_two() -> tutti_graph_node::TransportPosition {
+    tutti_graph_node::TransportPosition::new(
         true,
         tutti_units::Bpm::of(120.0),
         tutti_units::Beat::new(2.0),
@@ -427,8 +424,8 @@ fn rolling_at_two() -> tutti_graph::TransportPosition {
 /// `Direct::block` and `BlockRig::block` hand it a stopped one at beat 0.
 #[test]
 fn the_transport_harnesses_hand_the_node_their_transport() {
-    use tutti_graph::contract::{BlockRig, Direct, drive_input, prepared};
-    use tutti_graph::{Env, Offset, TransportChanges};
+    use tutti_graph_node::{Env, Offset, TransportChanges};
+    use tutti_node_contract::{BlockRig, Direct, drive_input, prepared};
     use tutti_units::{Beat, Bpm, SampleRate};
     let rate = SampleRate::SR_48K;
     let per_frame = 1.0 / 24_000.0;
@@ -440,7 +437,7 @@ fn the_transport_harnesses_hand_the_node_their_transport() {
     changes
         .push(
             Offset::of(Samples::new(2), Samples::new(4)),
-            tutti_graph::TransportPosition::new(true, Bpm::of(120.0), Beat::new(10.0), None),
+            tutti_graph_node::TransportPosition::new(true, Bpm::of(120.0), Beat::new(10.0), None),
         )
         .unwrap();
     let env = Env {
@@ -449,7 +446,7 @@ fn the_transport_harnesses_hand_the_node_their_transport() {
         block_len: Samples::new(4),
         transport: rolling_at_two(),
         changes,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     };
     let out = drive_input(&mut node, &env, Planes::default(), &[], &[]).audio;
     let want = [2.0, 2.0 + per_frame, 10.0, 10.0 + per_frame];
@@ -491,8 +488,8 @@ fn the_transport_harnesses_hand_the_node_their_transport() {
 #[test]
 fn the_tail_contract_catches_a_report_that_is_too_short() {
     use common::RingingNode;
-    use tutti_graph::contract::{assert_declared_tail, prepared};
-    let rate = tutti_graph::contract::SAMPLE_RATE;
+    use tutti_node_contract::{assert_declared_tail, prepared};
+    let rate = tutti_node_contract::SAMPLE_RATE;
     let ceiling = Tail::Finite(Samples::new(1000));
     let check = |r: RingingNode| {
         let mut node = prepared(r, rate, 64);

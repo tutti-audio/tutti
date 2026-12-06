@@ -11,8 +11,8 @@ use tutti_dsp::{
     Waveshape,
 };
 use tutti_dsp::{Inline, Tap, TapSet};
-use tutti_graph::contract::drive_input;
-use tutti_graph::{Env, Node, PlayClock, Prepare, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, Node, PlayClock, Prepare, TransportChanges, TransportPosition};
+use tutti_node_contract::drive_input;
 use tutti_nodes::{
     AmbisonicDecoderConfig, AmbisonicDecoderNode, AmbisonicEncoderConfig, AmbisonicEncoderNode,
     AmbisonicRotatorConfig, AmbisonicRotatorNode, AutoPanConfig, AutoPanNode,
@@ -505,12 +505,13 @@ mod logged {
 
     use super::{BLOCK, POISONED, SR};
     use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-    use tutti_graph::EdgeId;
-    use tutti_graph::testing::WireDeclared;
     use tutti_graph::{
-        Cx, Edge, Editor, Executor, InputPort, IntoNode, Io, LogFilter, Node, NodeKey, OutputPort,
-        PortSource, Prepare, RtLevel, RtLogReaders, RtRecord, RtValue, Shape, Status,
-        TransportPosition, Unforkable,
+        Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, RtLogReaders,
+        testing::WireDeclared,
+    };
+    use tutti_graph_node::{
+        Cx, IntoNode, Io, LogFilter, Node, NodeKey, Prepare, RtLevel, RtRecord, RtValue, Shape,
+        Status, TransportPosition, Unforkable,
     };
     use tutti_nodes::{
         CompressorConfig, CompressorControls, CompressorNode, DcBlockerConfig, DcBlockerNode,

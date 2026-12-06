@@ -3,7 +3,7 @@
 //! gains it hears the later off of a note it never started, which ends nothing.
 
 use crate::common::{GroupSrc, Mail, Seen, Src, blocks, offline, tap_decls_hearing, taps};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_midi_runtime::TimedMidiEvent;
 use tutti_session::{Graph, Mention, MidiRouteRule, MidiRoutes, NodeDecl, Session};
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump, Voice2};

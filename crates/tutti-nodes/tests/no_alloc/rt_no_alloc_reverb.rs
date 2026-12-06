@@ -2,17 +2,15 @@
 //! controls: each layout (the fewest lines at the shortest decay, the most at the longest),
 //! each control at both ends of its range while it moves every block, and
 //! the two corners of all of them together. The node is driven alone in a graph by
-//! `tutti_graph::contract::BlockRig`: its `prepare` (which sizes the lines, the pre-delay and
+//! `tutti_node_contract::BlockRig`: its `prepare` (which sizes the lines, the pre-delay and
 //! the scratch a design is made in) runs when the rig is built, outside the gate; the gate
 //! walks only `process`, which designs, retargets the ramps, renders and tracks the tail. The
 //! output stays finite and bounded. The park (the clear, the zero fill of the cut block, the
 //! idle blocks and the wake), a control signal driving the slow controls (the longest tail a block takes
 //! is designed from them) and a block of non-finite input run under it too.
 
-use tutti_graph::IntoNode;
-use tutti_graph::ParamSet;
-use tutti_graph::Status;
-use tutti_graph::contract::{BlockRig, Direct};
+use tutti_graph_node::{IntoNode, ParamSet, Status};
+use tutti_node_contract::{BlockRig, Direct};
 use tutti_nodes::{
     FdnConfig, FdnControls, FdnLayout, FdnNode, FdnNodeControls, FreezeControls, MaxDecay,
     PlateReverbConfig, PlateReverbNode, SpringReverbConfig, SpringReverbNode,

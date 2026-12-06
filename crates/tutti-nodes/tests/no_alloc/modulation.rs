@@ -57,7 +57,7 @@ fn lfo() {
         .sync(LfoSync::Synced)
         .phase_offset(PhaseIncrement::new(0.25));
     let node = LfoNode::from(beat);
-    let sync = tutti_graph::ParamNode::<f32>::settings(&node)
+    let sync = tutti_graph_node::ParamNode::<f32>::settings(&node)
         .into_iter()
         .find(|setting| setting.kind() == tutti_units::SettingKind::Sync)
         .expect("an LFO has a sync setting");

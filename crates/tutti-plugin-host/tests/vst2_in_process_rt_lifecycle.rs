@@ -128,9 +128,9 @@ fn load() -> Loaded {
 
 /// `unit` prepared at `rate`, for blocks of up to [`BLOCK`].
 fn prepare_at(unit: &mut PluginNode<Vst2Loaded>, rate: SampleRate) {
-    tutti_graph::Node::prepare(
+    tutti_graph_node::Node::prepare(
         unit,
-        &tutti_graph::Prepare::new(
+        &tutti_graph_node::Prepare::new(
             rate,
             tutti_buffers::MaxBlock::of(tutti_units::Samples::new(BLOCK)),
         ),
@@ -139,16 +139,16 @@ fn prepare_at(unit: &mut PluginNode<Vst2Loaded>, rate: SampleRate) {
 
 /// Render one block through the node, prepared as a graph prepares it
 /// (`Node::prepare`, which sizes its scratch and parks its rate), then
-/// `Node::process` by hand (`tutti_graph::contract::drive_input`).
+/// `Node::process` by hand (`tutti_node_contract::drive_input`).
 fn drive_block(unit: &mut PluginNode<Vst2Loaded>) {
     drive_blocks(unit, BLOCK, BLOCK);
 }
 
 /// `unit` prepared as a graph prepares it for blocks of up to `max`.
 fn prepare_for(unit: &mut PluginNode<Vst2Loaded>, max: usize) {
-    tutti_graph::Node::prepare(
+    tutti_graph_node::Node::prepare(
         unit,
-        &tutti_graph::Prepare::new(
+        &tutti_graph_node::Prepare::new(
             SampleRate::of(SAMPLE_RATE),
             tutti_buffers::MaxBlock::of(tutti_units::Samples::new(max)),
         ),
@@ -157,7 +157,7 @@ fn prepare_for(unit: &mut PluginNode<Vst2Loaded>, max: usize) {
 
 /// One block of `frames` through `unit` prepared for blocks of up to `max`.
 fn drive_blocks(unit: &mut PluginNode<Vst2Loaded>, max: usize, frames: usize) {
-    use tutti_graph::{Node, Prepare};
+    use tutti_graph_node::{Node, Prepare};
     let rate = SampleRate::of(SAMPLE_RATE);
     Node::prepare(
         unit,
@@ -171,7 +171,7 @@ fn drive_blocks(unit: &mut PluginNode<Vst2Loaded>, max: usize, frames: usize) {
 
 /// One block of `frames` through `unit` as it is prepared now: no prepare.
 fn process_block(unit: &mut PluginNode<Vst2Loaded>, frames: usize) {
-    use tutti_graph::{Env, Node, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, Node, TransportChanges, TransportPosition};
     let rate = SampleRate::of(SAMPLE_RATE);
     let silence = vec![0.0f32; frames];
     let inputs: Vec<&[f32]> = (0..Node::shape(unit).audio_in().count())
@@ -183,9 +183,9 @@ fn process_block(unit: &mut PluginNode<Vst2Loaded>, frames: usize) {
         block_len: tutti_units::Samples::new(frames),
         transport: TransportPosition::default(),
         changes: TransportChanges::NONE,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     };
-    let _ = tutti_graph::contract::drive_input(unit, &env, Planes::new(&inputs).unwrap(), &[], &[]);
+    let _ = tutti_node_contract::drive_input(unit, &env, Planes::new(&inputs).unwrap(), &[], &[]);
 }
 
 /// `Node::reset` must not dispatch `effMainsChanged`: it asks the plugin to forget with
@@ -214,7 +214,7 @@ fn reset_dispatches_no_mains_changed_to_the_plugin() {
          trivially true against a plugin that was never driven"
     );
 
-    tutti_graph::Node::reset(&mut loaded.unit);
+    tutti_graph_node::Node::reset(&mut loaded.unit);
 
     let after = read_capture(&loaded.path);
     assert_eq!(
@@ -430,7 +430,7 @@ fn a_drain_with_nothing_pending_dispatches_nothing() {
 /// slice, or a swapped channel each shows as a wrong sample. Every value is
 /// a small integer, so the comparison is exact on every platform.
 fn the_output_is_what_the_plugin_wrote() {
-    use tutti_graph::{Env, Node, Prepare, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, Node, Prepare, TransportChanges, TransportPosition};
     use tutti_vst2_test_plugin::channel_tag;
 
     let _guard = PROBE_LOCK.lock();
@@ -463,9 +463,9 @@ fn the_output_is_what_the_plugin_wrote() {
             block_len: tutti_units::Samples::new(frames),
             transport: TransportPosition::default(),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
-        let out = tutti_graph::contract::drive_input(
+        let out = tutti_node_contract::drive_input(
             &mut loaded.unit,
             &env,
             Planes::new(&inputs).unwrap(),
@@ -627,7 +627,7 @@ fn the_plugin_is_told_the_graphs_block_ceiling() {
 /// node's shape declares the new latency.
 fn an_io_change_reaches_a_subscriber_and_the_shape() {
     use std::sync::Arc;
-    use tutti_graph::Node as _;
+    use tutti_graph_node::Node as _;
     use tutti_plugin_types::PluginInvalidation;
     use tutti_rt::Mutex;
 
@@ -688,7 +688,7 @@ fn an_io_change_reaches_a_subscriber_and_the_shape() {
 /// no placement, so the default buses are what it declares as well).
 fn the_shape_declares_the_plugins_buses() {
     use tutti_buffers::Speaker;
-    use tutti_graph::{BusRole, Node as _};
+    use tutti_graph_node::{BusRole, Node as _};
 
     let _guard = PROBE_LOCK.lock();
     let loaded = load();

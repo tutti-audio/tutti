@@ -1,16 +1,19 @@
 //! [`Sink`] and [`EventRig`]: a graph whose one node logs the MIDI its event
 //! inputs receive, for the tests of what feeds a graph's event inputs.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventOutputPort, Executor, OutputPort, PortSource,
+    testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_platform::Instant;
 
 use crate::{Record, Shared};
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::{
-    Cx, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor, ForkByClone,
-    InEvents, Io, Node, NodeKey, OutputPort, PortSource, Prepare, Shape, Status, TransportPosition,
+use tutti_graph_node::{
+    Cx, EventKind, ForkByClone, InEvents, Io, Node, NodeKey, Prepare, Shape, Status,
+    TransportPosition,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, Moment, SampleRate, Samples};

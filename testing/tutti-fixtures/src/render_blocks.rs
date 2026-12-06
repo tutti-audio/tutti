@@ -1,13 +1,13 @@
 //! A node rendered block by block, each block under the `Env` its caller's transport gives it.
 
 use tutti_buffers::{Float, Planes};
-use tutti_graph::{Env, Node, contract};
+use tutti_graph_node::{Env, Node};
 
 use crate::fixed_blocks;
 
 /// One block of `node` (no inputs) under `env`, planar: one `Vec` per output channel.
 pub fn render_block<F: Float>(node: &mut dyn Node<F>, env: &Env) -> Vec<Vec<F>> {
-    contract::drive_input(node, env, Planes::default(), &[], &[]).audio
+    tutti_node_contract::drive_input(node, env, Planes::default(), &[], &[]).audio
 }
 
 /// `frames` of `node` (no inputs) in blocks of `block_len`, planar: one `Vec` per output
@@ -39,7 +39,7 @@ pub fn render_blocks<F: Float>(
 #[cfg(test)]
 mod tests {
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::{
+    use tutti_graph_node::{
         Cx, Io, PlayClock, Prepare, Shape, Status, TransportChanges, TransportPosition,
     };
     use tutti_units::{Frame, SampleRate, Samples};

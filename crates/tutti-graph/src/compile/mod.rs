@@ -67,17 +67,15 @@ pub(crate) mod verify;
 
 use std::collections::BTreeMap;
 
-use crate::NodeKey;
 use crate::{BusOutputPort, EdgeId, InputPort, NodeBus};
 use tutti_buffers::ChannelLayout;
+use tutti_graph_node::{MAX_PORTS, NodeKey, Prepare, Resolution, Shape};
 use tutti_units::{Latency, Samples, Tail};
 
 use crate::compile::place::Placed;
 use crate::compile::plan::{Delta, Plan};
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
-use crate::node::shape::Shape;
-use crate::node::{MAX_PORTS, Prepare, Resolution};
 
 pub use verify::VerifyError;
 
@@ -219,7 +217,7 @@ pub enum CompileError {
         sink: Resolution,
     },
     /// A modulated param its node does not declare
-    /// ([`Shape::params`](crate::Shape::params)).
+    /// ([`Shape::params`](tutti_graph_node::Shape::params)).
     #[error("node {} does not declare {:?} modulatable", .at.node.0, .at.param)]
     UnknownParam {
         /// The param port.

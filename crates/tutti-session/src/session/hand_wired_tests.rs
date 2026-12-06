@@ -10,7 +10,7 @@
 
 use tutti_buffers::ChannelTopology;
 use tutti_engine::{ManualStream, ManualStreamDriver};
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_nodes::testing::{Osc, Through};
 use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
 use tutti_timeline::MotionCommand;

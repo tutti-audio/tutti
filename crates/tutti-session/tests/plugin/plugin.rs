@@ -35,8 +35,7 @@ use tutti_platform::Instant;
 use support::clap_probe;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::ForkByClone;
-use tutti_graph::NodeKey;
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_plugin_types::PluginFailure;
 use tutti_plugin_types::PluginRef;
 use tutti_plugin_types::RenderMode;
@@ -390,13 +389,17 @@ impl PartialEq for DropWitness {
     }
 }
 
-impl tutti_graph::Node for DropWitness {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
+impl tutti_graph_node::Node for DropWitness {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
-    fn process(&mut self, _: &tutti_graph::Cx<'_>, _: tutti_graph::Io<'_>) -> tutti_graph::Status {
-        tutti_graph::Status::Silent
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
+    fn process(
+        &mut self,
+        _: &tutti_graph_node::Cx<'_>,
+        _: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
+        tutti_graph_node::Status::Silent
     }
     fn reset(&mut self) {}
 }
@@ -1676,16 +1679,16 @@ impl PartialEq for CancelOnSecondBlock {
     }
 }
 
-impl tutti_graph::Node for CancelOnSecondBlock {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::through_unassigned(ChannelLayout::STEREO)
+impl tutti_graph_node::Node for CancelOnSecondBlock {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::through_unassigned(ChannelLayout::STEREO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let (ins, mut outs) = io.split();
         for c in 0..2 {
             outs.get(c).copy_from_slice(ins.get(c));
@@ -1698,7 +1701,7 @@ impl tutti_graph::Node for CancelOnSecondBlock {
         {
             self.handle.get().expect("the handle was set").cancel();
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }

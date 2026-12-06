@@ -6,7 +6,7 @@
 //! shared by every such format, so the frame a change lands on is cut in one
 //! place.
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_units::Samples;
 
 use crate::{TransportChange, TransportInfo};
@@ -77,7 +77,7 @@ pub struct Piece<'a> {
 /// transport. The pieces tile the block: each starts where the one before it
 /// ends, and none is empty. With `n` changes there are at most `n + 1`
 /// pieces, so a block with the producer's bound
-/// ([`MAX_TRANSPORT_CHANGES`](tutti_graph::MAX_TRANSPORT_CHANGES)) has at most
+/// ([`MAX_TRANSPORT_CHANGES`](tutti_graph_node::MAX_TRANSPORT_CHANGES)) has at most
 /// that bound plus one. Allocation-free: an iterator over the slice.
 ///
 /// The producer gives changes at distinct, increasing frames inside the block
@@ -157,7 +157,7 @@ impl<'a> Iterator for Pieces<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::MAX_TRANSPORT_CHANGES;
+    use tutti_graph_node::MAX_TRANSPORT_CHANGES;
     use tutti_units::{Bpm, SampleRate};
 
     fn head() -> TransportInfo {

@@ -77,7 +77,7 @@
 //! names them.
 //!
 //! ```rust
-//! use tutti_graph::NodeKey;
+//! use tutti_graph_node::NodeKey;
 //! use tutti_midi_runtime::MidiInputPorts;
 //! use tutti_ump::{MidiChannel, MidiGroup};
 //!
@@ -144,7 +144,7 @@
 //! ```rust
 //! use tutti_midi_runtime::MpeTranslator;
 //! use tutti_fixtures::midi::{self, lower_zone};
-//! use tutti_graph::Offset;
+//! use tutti_graph_node::Offset;
 //! use tutti_ump::{BendValue, Message, MidiChannel, NoteVelocity, U7, Voice2};
 //!
 //! let mut translator = MpeTranslator::new(lower_zone(7));

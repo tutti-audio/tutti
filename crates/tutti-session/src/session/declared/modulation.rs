@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use thiserror::Error;
-use tutti_graph::{EventOutputPort, NodeKey};
+use tutti_graph::EventOutputPort;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::{
     Law, Polarity, RouteDecl, RouteKey, RouteSource, Scale, SignalKey, SignalKind, TargetDecl,
     TargetKey, TimeKey, TimeSource,

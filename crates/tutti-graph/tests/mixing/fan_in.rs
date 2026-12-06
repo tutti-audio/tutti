@@ -9,11 +9,12 @@
 //! render is compared with another, it is the parallel executor against the
 //! one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, FeedbackFrom, GraphSpec, InputPort, Op, OutputPort, Plan,
+    PortSource, Topology, compile, testing as common, testing::WireDeclared,
+};
 
 use common::spec_of;
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,10 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use common::{Harness, Kind, TestNode, bits, input_signal, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Edge, Editor, Executor, FeedbackFrom, GraphSpec, InputPort, Io, Node, NodeKey, Op,
-    OutputPort, Plan, PortSource, Prepare, Shape, Status, Topology, Unforkable, compile,
-};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_units::Samples;
 
 const BLOCK: usize = 64;

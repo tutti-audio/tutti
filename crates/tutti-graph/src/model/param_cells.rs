@@ -6,17 +6,16 @@ use std::sync::atomic::Ordering;
 
 use atomic_float::AtomicF64;
 use tutti_rt::{AtomicCell, AtomicWord, Collector};
-use tutti_units::UnitAddr;
+use tutti_units::{ArcDegrees, Azimuth, ParamRange, UnitAddr, UnitParam};
 
-use crate::NodeKey;
-use crate::node::param::{ParamPorts, ParamRangeCell, ParamRangeReader, RangeView};
+use tutti_graph_node::{NodeKey, ParamPorts, ParamRangeCell, ParamRangeReader, RangeView};
 
 /// A modulatable param of a node: the sink of a param edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ParamIn {
     /// The node.
     pub node: NodeKey,
-    /// Which of its declared params: a bare [`UnitParam`](tutti_units::UnitParam) converts to its
+    /// Which of its declared params: a bare [`UnitParam`] converts to its
     /// index-0 address (`param.into()`).
     pub param: UnitAddr,
 }
@@ -29,9 +28,9 @@ pub enum ParamRangeError {
     #[error("no node {} to set a param range on", .node.0)]
     NoSuchNode {
         /// The key.
-        node: crate::NodeKey,
+        node: tutti_graph_node::NodeKey,
     },
-    /// The range is an arc ([`ParamRange::Circular`](tutti_units::ParamRange::Circular))
+    /// The range is an arc ([`ParamRange::Circular`])
     /// on a param that is not circular. A line fits any param.
     #[error("the range of {at:?} is an arc, and the param is not circular")]
     InvalidRange {
@@ -211,3 +210,34 @@ impl EffectiveCell {
 
 #[cfg(test)]
 mod tests;
+
+/// `range` as `param` reads it, or `None` for an arc on a line param.
+///
+/// A line on a circular param reads as the arc between its bounds (the
+/// unbounded line is the whole circle); an arc reaching 180 degrees or
+/// more either side is the whole circle.
+pub(crate) fn range_view(range: ParamRange, param: UnitParam) -> Option<RangeView> {
+    let (lo, hi) = match range {
+        ParamRange::Line(line) if !param.is_circular() => {
+            return Some(RangeView::Line {
+                lo: line.lo(),
+                hi: line.hi(),
+            });
+        }
+        ParamRange::Line(line) => (line.lo(), line.hi()),
+        ParamRange::Circular(_) if !param.is_circular() => return None,
+        ParamRange::Circular(arc) => {
+            let (centre, half) = (arc.centre().get(), arc.half().get());
+            (centre - half, centre + half)
+        }
+    };
+    let half = (hi - lo) * 0.5;
+    Some(if !(lo.is_finite() && hi.is_finite()) || half >= 180.0 {
+        RangeView::Circle
+    } else {
+        RangeView::Arc {
+            centre: Azimuth::new((lo + hi) * 0.5),
+            half: ArcDegrees::new(half),
+        }
+    })
+}

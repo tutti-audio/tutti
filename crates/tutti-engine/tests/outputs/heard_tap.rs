@@ -5,16 +5,14 @@
 //! shifted or folded frame is visible. The fade itself is
 //! `tutti-session`'s `tests/wiring/engine.rs`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, TapReader, testing::WireDeclared};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Pull, Source};
 use tutti_engine::{Engine, HeardTaps};
-use tutti_graph::NodeKey;
-use tutti_graph::{Cx, Editor, Io, Node, Prepare, Shape, Status, TapReader, Unforkable};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
 

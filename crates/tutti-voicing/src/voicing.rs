@@ -650,7 +650,7 @@ impl VoiceAllocator {
     }
 
     /// Writes the state of every channel, as the messages that set it, for the
-    /// instrument that takes over (`tutti_graph::Node::chase`): each
+    /// instrument that takes over (`tutti_graph_node::Node::chase`): each
     /// channel's `ChannelState::chase` (the controllers, pressure, wheel and
     /// registered controllers that differ from a fresh channel's), and a
     /// pedal that is down as CC 64 at 127. Every message is a MIDI 2.0 Channel

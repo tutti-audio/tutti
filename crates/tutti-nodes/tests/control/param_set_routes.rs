@@ -1,4 +1,4 @@
-//! A node's [`ParamSet`](tutti_graph::ParamSet) is the address a modulation
+//! A node's [`ParamSet`](tutti_graph_node::ParamSet) is the address a modulation
 //! host resolves a param on: `ParamSet::cell(p)` is the very cell the node
 //! reads, which an engine hands a control lane as its knob (one
 //! writer per knob, the host's `set`), so a write through the set moves
@@ -11,19 +11,19 @@
 //! The address checks write through `ParamSet::set`, and the end-to-end check
 //! drives a control lane whose knob is the filter's cell.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventOutputPort, GraphBuilder, OutputPort, ParamIn, PortSource, Renderer,
+    testing::WireDeclared,
+};
 
 use std::sync::atomic::Ordering;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock, Mono, Planes};
 use tutti_fixtures::signal::peak;
 
 use tutti_curve::Law;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, GraphBuilder, Io, Node, ParamIn, ParamNode, ParamSet, Prepare,
-    Renderer, Shape, Status, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, ParamNode, ParamSet, Prepare, SetError, Shape, Status, Unforkable,
 };
-use tutti_graph::{NodeKey, SetError};
-use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
     Amount, ControlProgramBuilder, Layer, LayerClock, LayerId, LfoShape, Polarity, Waveform,
 };
@@ -502,7 +502,7 @@ fn render_driven<N>(
     input: &[f32],
 ) -> Vec<f32>
 where
-    N: tutti_graph::IntoNode<Controls = ParamSet>,
+    N: tutti_graph_node::IntoNode<Controls = ParamSet>,
 {
     let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
     let (n, params) = g.add_with_controls(node);
@@ -723,7 +723,7 @@ fn a_chorus_rate_lane_below_its_range_is_held_at_the_floor() {
 /// same value.
 #[test]
 fn an_lfo_reads_a_driven_depth_per_frame() {
-    use tutti_graph::contract::ParamPulse;
+    use tutti_node_contract::ParamPulse;
     use tutti_units::{Frame, UnitAddr};
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
     let lfo = LfoNode::from(

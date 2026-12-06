@@ -29,7 +29,7 @@ use tutti_platform::Instant;
 
 use support::clap_probe;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::{Lfo, Macro, TimeSource};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{PHASES, PhaseCx, Session, SessionEvent};

@@ -1,6 +1,6 @@
 use super::*;
-use tutti_graph::Node;
-use tutti_graph::contract::{BlockRig, prepared};
+use tutti_graph_node::Node;
+use tutti_node_contract::{BlockRig, prepared};
 use tutti_units::{Latency, UnitParam};
 
 const RATE: SampleRate = SampleRate::SR_48K;

@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_device::{DeviceEvent, OsEndpointIdentity};
 use tutti_midi_runtime::{Outgoing, SendAt};
 use tutti_platform::Instant;

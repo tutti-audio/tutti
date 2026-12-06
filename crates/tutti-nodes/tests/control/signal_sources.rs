@@ -7,24 +7,23 @@
 //! parallel and no-allocation gates are in `rt_no_alloc_modulation.rs`,
 //! beside the gated pool they share.
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget,
+    InputPort, OutputPort, ParamIn, PortSource, testing::declare_outputs, testing::feed_output,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
-use tutti_graph::EdgeId;
-use tutti_graph::testing::feed_output;
 use tutti_ump::{MidiChannel, U7, Ump};
 
 use atomic_float::AtomicF64;
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{cycle_blocks, midi};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Event, EventEdge, EventInputPort, EventOutputPort, Executor, ForkByClone,
-    ForkTarget, InEvents, Io, Node, Offset, OutEvents, ParamIn, ParamKind, ParamSegment, Prepare,
-    RenderMode, Shape, Status, TransportChanges, TransportPosition, control_in,
+use tutti_graph_node::{
+    Cx, Event, ForkByClone, InEvents, Io, Node, NodeKey, Offset, OutEvents, ParamKind,
+    ParamSegment, Prepare, RenderMode, Shape, Status, TransportChanges, TransportPosition,
+    control_in,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_modulation::{
     Adsr, Amount, ControlProgramBuilder, InputLayer, Law, LayerId, Polarity, SourceId,
 };

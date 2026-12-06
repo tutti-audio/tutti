@@ -208,7 +208,8 @@ impl<F: Float> Note<F> {
             let to = F::from_unit(self.envelope.level());
             let mut peak = Amplitude::SILENT;
             for (k, (y, &m)) in span.iter_mut().zip(&made[..n]).enumerate() {
-                let gain = tutti_graph::ramp_in(None, from, to, Samples::new(k), Samples::new(n));
+                let gain =
+                    tutti_graph_node::ramp_in(None, from, to, Samples::new(k), Samples::new(n));
                 let heard = m * gain;
                 let level: f64 = heard.into();
                 peak = peak.max(Amplitude::new(level.abs()));

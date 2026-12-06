@@ -7,8 +7,9 @@
 use tutti_fixtures::midi;
 use tutti_graph::{
     Editor, EventEdge, EventInputPort, EventOutputPort, EventTapId, EventTapOptions,
-    EventTapReader, HostValues, NodeConfig, NodeKey, TapAlign, TapEvent, TransportPosition,
+    EventTapReader, TapAlign, TapEvent,
 };
+use tutti_graph_node::{HostValues, NodeConfig, NodeKey, TransportPosition};
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
     HostedMpeTransform, MidiInputConfig, MidiInputNode, MpeTransformConfig, TimedMidiEvent,

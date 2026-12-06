@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, KarplusStrongBank, KarplusStrongControls, LowestPitch,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -77,7 +77,7 @@ kernel_config!(KarplusStrongConfig => KarplusStrongNode<F> where [F: Float],
     set(_): KarplusStrongSet = KarplusStrongSet);
 
 impl<F: Float> From<KarplusStrongConfig> for KarplusStrongNode<F> {
-    /// The line is sized at the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it.
+    /// The line is sized at the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it.
     fn from(config: KarplusStrongConfig) -> Self {
         Self::with_kernel(
             KarplusStrongKernel::new(config.width, config.lowest),
@@ -187,7 +187,7 @@ impl<F: Float> Kernel for KarplusStrongKernel<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::contract::{assert_declared_tail, prepared};
+    use tutti_node_contract::{assert_declared_tail, prepared};
 
     const RATE: SampleRate = SampleRate::SR_48K;
 

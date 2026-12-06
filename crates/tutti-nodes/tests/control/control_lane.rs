@@ -6,26 +6,24 @@
 //! one-participant == parallel and no-allocation gates are in
 //! `rt_no_alloc_modulation.rs`, beside the gated pool they share.
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget, OutputPort,
+    ParamIn, PortSource, testing::declare_outputs, testing::feed_output,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_curve::Exponent;
 use tutti_fixtures::cycle_blocks;
-use tutti_graph::EdgeId;
-use tutti_graph::testing::feed_output;
 
 use atomic_float::AtomicF64;
 use tutti_buffers::ChannelLayout;
 use tutti_curve::{Breakpoint, Trajectory};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkByClone, ForkTarget,
-    InEvents, Io, Law, Node, Offset, OutEvents, ParamEvent, ParamIn, ParamKind, ParamSegment,
-    Prepare, RenderMode, Shape, Status, TransportChanges, TransportPosition, control_in,
-    declick_frames,
+use tutti_graph_node::{
+    Cx, ForkByClone, InEvents, Io, Law, Node, NodeKey, Offset, OutEvents, ParamEvent, ParamKind,
+    ParamSegment, Prepare, RenderMode, Shape, Status, TransportChanges, TransportPosition,
+    control_in, declick_frames,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Curve, DepthBy, InputLayer, Layer, LayerClock,
     LayerId, LfoShape, PeriodPoint, Polarity, RateAnchor, SourceId, Waveform,

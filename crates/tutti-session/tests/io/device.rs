@@ -12,9 +12,8 @@ use crate::declared::{left_only, to_main_hard};
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceDirection, DeviceId, DeviceSelector, Snapshot, SnapshotSource};
 use tutti_engine::{BackendErrorKind, ManualStreamDriver, OutputQuantum, OutputSpec};
-use tutti_graph::{
-    Cx, EventCapacity, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status, TapAlign,
-};
+use tutti_graph::{EventCapacity, EventTapOptions, TapAlign};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
     Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, LiveSession, Mention, NodeDecl,
     Phase, PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
@@ -737,7 +736,7 @@ struct BlockStart;
 
 impl BlockStart {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE
         .event_output(0)
         .expect("one event output is declared");
 }
@@ -749,9 +748,10 @@ impl Node for BlockStart {
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
         let note_on = tutti_ump::Ump([0x2090_3C64, 0, 0, 0]);
-        let _ = io
-            .event_out(Self::OUT)
-            .push(tutti_graph::Event::midi(tutti_graph::Offset::ZERO, note_on));
+        let _ = io.event_out(Self::OUT).push(tutti_graph_node::Event::midi(
+            tutti_graph_node::Offset::ZERO,
+            note_on,
+        ));
         Status::Silent
     }
     fn reset(&mut self) {}

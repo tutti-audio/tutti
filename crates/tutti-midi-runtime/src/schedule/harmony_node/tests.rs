@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Arc;
-use tutti_graph::Harmony;
+use tutti_graph_node::Harmony;
 
 /// **Lanes a block still held when a publish replaced them are freed by the
 /// collector's next tick**, with no further publish.

@@ -12,7 +12,7 @@ use tutti_vst2_host::Vst2Loaded;
 use crate::PluginHandle;
 
 /// The node of the probe, prepared and driven by hand.
-type Unit = tutti_graph::contract::Direct<crate::PluginNode<Vst2Loaded>>;
+type Unit = tutti_node_contract::Direct<crate::PluginNode<Vst2Loaded>>;
 
 /// The probe, loaded in process on this thread, which is not the main thread
 /// (the harness runs tests on threads it spawns), with a thread standing in for

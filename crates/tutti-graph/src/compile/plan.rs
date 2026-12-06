@@ -49,8 +49,8 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::NodeKey;
 use crate::{EdgeId, InputPort, OutputPort, PortSource};
+use tutti_graph_node::NodeKey;
 use tutti_units::{Latency, Samples, UnitAddr};
 
 use crate::compile::VerifyError;
@@ -66,9 +66,7 @@ use crate::exec::arena::Role;
 use crate::model::fade::Fade;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
-use crate::node::io::PortKind;
-use crate::node::shape::Shape;
-use crate::node::{InPlaceMask, Prepare, Wired};
+use tutti_graph_node::{InPlaceMask, PortKind, Prepare, Shape, Wired};
 
 /// The audio slot every unconnected input reads.
 pub(crate) const ZERO_SLOT: AudioSlotId = AudioSlotId::ZERO;
@@ -395,7 +393,7 @@ impl EventSlotCapacity {
     pub const fn port(cap: Option<NonZeroU32>) -> Self {
         match cap {
             Some(n) => Self {
-                declared: crate::event::writer::note_off_room(n.get() as usize) as u32,
+                declared: tutti_graph_node::note_off_room(n.get() as usize) as u32,
                 defaults: 0,
             },
             None => Self {
@@ -415,7 +413,7 @@ impl EventSlotCapacity {
         let fifo_bound = |n: usize| crate::exec::rings::EventFifo::bound(len.get(), n, max_block);
         match cap {
             Some(n) => Self {
-                declared: u32::try_from(fifo_bound(crate::event::writer::note_off_room(
+                declared: u32::try_from(fifo_bound(tutti_graph_node::note_off_room(
                     n.get() as usize
                 )))
                 .unwrap_or(u32::MAX),
@@ -485,11 +483,11 @@ impl EventSlotCapacity {
     }
 
     /// Events, with each undeclared port worth `default` (and the note-off
-    /// room past it, [`note_off_room`](crate::note_off_room)).
+    /// room past it, [`note_off_room`](tutti_graph_node::note_off_room)).
     #[must_use]
     pub fn events(self, default: usize) -> usize {
         (self.declared as usize).saturating_add(
-            (self.defaults as usize).saturating_mul(crate::event::writer::note_off_room(default)),
+            (self.defaults as usize).saturating_mul(tutti_graph_node::note_off_room(default)),
         )
     }
 }
@@ -539,7 +537,7 @@ pub struct PlanUnit {
     /// Compiled arrival latency at its inputs (handed to it as `Cx::arrival`).
     pub arrival: Latency,
     /// Its audio ports with a source or a consumer in this plan
-    /// ([`Io::wired_inputs`](crate::Io::wired_inputs)).
+    /// ([`Io::wired_inputs`](tutti_graph_node::Io::wired_inputs)).
     pub wired: Wired,
 }
 
@@ -589,7 +587,7 @@ pub enum Op<A, E> {
     /// when the colouring allows it), and no other addend's.
     Sum {
         /// Audio slots read, in source order (into [`Plan::audio_list`]): at
-        /// least 2, at most [`MAX_PORTS`](crate::MAX_PORTS). A wider fan-in is
+        /// least 2, at most [`MAX_PORTS`](tutti_graph_node::MAX_PORTS). A wider fan-in is
         /// a chain whose next op reads the last result first.
         srcs: Span<A>,
         /// Audio slot written.
@@ -607,7 +605,7 @@ pub enum Op<A, E> {
     /// variant so the plain path carries no lane state.
     WeightedSum {
         /// Audio slots read, in source order (into [`Plan::audio_list`]): at
-        /// least 1, at most [`MAX_PORTS`](crate::MAX_PORTS).
+        /// least 1, at most [`MAX_PORTS`](tutti_graph_node::MAX_PORTS).
         srcs: Span<A>,
         /// Audio slot written; the first addend's own slot in the in-place
         /// form, as for `Sum`.
@@ -818,7 +816,7 @@ impl<A, E> Op<A, E> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParamPortOp<E> {
     /// Its index in the node's declared params
-    /// ([`Shape::params`](crate::Shape::params)), or [`MIX_PORT`](Self::MIX_PORT):
+    /// ([`Shape::params`](tutti_graph_node::Shape::params)), or [`MIX_PORT`](Self::MIX_PORT):
     /// the node's [`Mix`](tutti_units::Mix), which no node declares and the
     /// mode state runs.
     pub port: u16,
@@ -993,10 +991,10 @@ impl Direct {
 pub(crate) struct NodePorts {
     /// Channels aliased in place.
     pub(crate) in_place: InPlaceMask,
-    /// The ports its [`Io`](crate::Io)'s main views cover
-    /// ([`Shape::main_ports`](crate::Shape)): cached because the shape walks
+    /// The ports its [`Io`](tutti_graph_node::Io)'s main views cover
+    /// ([`Shape::main_ports`](tutti_graph_node::Shape)): cached because the shape walks
     /// its buses to find them.
-    pub(crate) main: crate::node::shape::MainPorts,
+    pub(crate) main: tutti_graph_node::MainPorts,
     /// Start of this op's audio slots in [`NodeTables::audio_slots`]: inputs,
     /// then outputs.
     pub(crate) audio_ports: u32,
@@ -1557,7 +1555,7 @@ impl Plan {
     ) -> usize {
         self.event_tap_ports(source, len, block)
             .into_iter()
-            .map(|c| crate::event::writer::note_off_room(c.map_or(default, |n| n.get() as usize)))
+            .map(|c| tutti_graph_node::note_off_room(c.map_or(default, |n| n.get() as usize)))
             .sum()
     }
 
@@ -1920,12 +1918,11 @@ mod tests {
     /// the plan's ops, never off the lowering.
     #[test]
     fn every_unit_lowers_to_the_form_and_borrows_its_ports_name() {
-        use crate::NodeKey;
         use crate::compile::{Shapes, compile};
         use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, GraphSpec};
-        use crate::node::shape::Shape;
         use crate::{NodeSpec, OutputPort, PortSource, Topology};
         use tutti_buffers::ChannelLayout;
+        use tutti_graph_node::{NodeKey, Shape};
         use tutti_units::{Latency, Samples, Tail};
         let mono = ChannelLayout::MONO;
         let latent = Latency::new(Samples::new(4));
@@ -1991,7 +1988,7 @@ mod tests {
             EventInputPort::new(NodeKey(5), 0),
             EventEdge::Direct(EventOutputPort::new(NodeKey(4), 0)),
         );
-        let prep = crate::node::Prepare::new(
+        let prep = tutti_graph_node::Prepare::new(
             tutti_units::SampleRate::SR_48K,
             tutti_buffers::MaxBlock::of(Samples::new(64)),
         );

@@ -1,7 +1,7 @@
 //! The transport a block said for a timeline frame, for the tests that
 //! compare what a plugin was told with the graph's own `Env`.
 
-use tutti_graph::{Env, TransportPosition};
+use tutti_graph_node::{Env, TransportPosition};
 use tutti_units::Frame;
 
 /// What the blocks in `seen` said for timeline frame `f`: `Env::transport_at`

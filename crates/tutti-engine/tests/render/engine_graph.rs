@@ -21,7 +21,9 @@
 //!
 //! The allocation gate is in `rt_no_alloc_engine.rs`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventInputPort, Executor, OutputPort, PortSource, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
@@ -36,12 +38,9 @@ use tutti_engine::Engine;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventInputPort, EventKind, Executor, InEvents, IntoNode, Io, Node, Prepare, Shape,
-    Status, Unforkable,
+use tutti_graph_node::{
+    Cx, EventKind, InEvents, IntoNode, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_music::LoopRange;
 use tutti_timeline::{
     AfterLocate, FadeOut, LoopEdit, MotionCommand, Recording, Timeline, Transport, TransportCommand,
@@ -233,7 +232,7 @@ fn graph_engine_render_is_bit_identical_to_the_executor() {
             let mut outs: Vec<&mut [f32]> = planar.iter_mut().map(Vec::as_mut_slice).collect();
             exec.process(
                 len,
-                &tutti_graph::TransportPosition::default(),
+                &tutti_graph_node::TransportPosition::default(),
                 &[],
                 &mut outs,
             );

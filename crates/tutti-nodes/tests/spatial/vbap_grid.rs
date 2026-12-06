@@ -5,8 +5,8 @@
 // These tests pin the `f32` instantiation, the session's audio format, so their tolerances are `f32`'s.
 
 use tutti_buffers::{Bed, Planes};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::VbapPannerNode;
 use tutti_nodes::testing::aim;
 use tutti_units::{Azimuth, Elevation, SampleRate, UnitParam};
@@ -116,11 +116,11 @@ fn a_reset_node_renders_what_a_fresh_one_does() {
     let input = noise(1_000, 11);
     let mut used = moving(Bed::Surround51);
     render(&mut used, &input, &[40]);
-    tutti_graph::Node::reset(&mut used);
+    tutti_graph_node::Node::reset(&mut used);
     // Cut part-way into a grid segment, then reset.
     let mut cut = moving(Bed::Surround51);
     render(&mut cut, &noise(37, 3), &[37]);
-    tutti_graph::Node::reset(&mut cut);
+    tutti_graph_node::Node::reset(&mut cut);
 
     let mut fresh = prepared(vbap::<f32>(tutti_buffers::Bed::Surround51), RATE, 64);
     let params = fresh.param_set();

@@ -3,7 +3,8 @@ use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::SampleFormat;
 use tutti_engine::{AudioCallbackState, Engine, ManualStreamDriver};
-use tutti_graph::{Editor, Prepare};
+use tutti_graph::Editor;
+use tutti_graph_node::Prepare;
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
 

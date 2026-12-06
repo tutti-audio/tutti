@@ -9,7 +9,7 @@ use tutti_dsp::{
     Algorithm, CombDelay, FmPatch, Inline, MaxGrains, OperatorCount, OperatorFrequency,
     OperatorSpec, Partial, Partials, SvfType, Tap, TapSet, Wavetable,
 };
-use tutti_graph::IntoNode;
+use tutti_graph_node::IntoNode;
 use tutti_nodes::{
     AdditiveConfig, AdditiveNode, AutoPanConfig, AutoPanNode, BellFilterConfig, BellFilterNode,
     BitCrusherConfig, BitCrusherNode, ButterworthOrder, CombFilterConfig, CombFilterNode, CombForm,

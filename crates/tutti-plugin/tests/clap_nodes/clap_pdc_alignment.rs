@@ -45,9 +45,8 @@ use tutti_buffers::Planes;
 use tutti_fixtures::machine_lock;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::PortSource;
-use tutti_graph::{GraphBuilder, Prepare, Renderer};
+use tutti_graph::{GraphBuilder, PortSource, Renderer};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_nodes::testing::Through;
 use tutti_plugin::{Bound, PluginClient};
 use tutti_plugin_host::PluginControls;

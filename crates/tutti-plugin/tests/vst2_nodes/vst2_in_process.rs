@@ -355,7 +355,7 @@ fn the_node_carries_midi_on_its_event_ports() {
     };
 
     let takes_only = open("0");
-    let shape = tutti_graph::IntoNode::into_parts(takes_only.bind(
+    let shape = tutti_graph_node::IntoNode::into_parts(takes_only.bind(
         tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
     ))
     .node
@@ -363,7 +363,7 @@ fn the_node_carries_midi_on_its_event_ports() {
     assert_eq!((shape.event_in, shape.event_out), (1, 0));
 
     let both = open("1");
-    let shape = tutti_graph::IntoNode::into_parts(both.bind(
+    let shape = tutti_graph_node::IntoNode::into_parts(both.bind(
         tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
     ))
     .node
@@ -412,7 +412,7 @@ fn the_node_reports_the_decoded_tail_rather_than_unknown() {
 
         // The tail the graph's compiler folds: the node's declared shape.
         assert_eq!(
-            tutti_graph::Node::shape(
+            tutti_graph_node::Node::shape(
                 &unit.bind(
                     tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
                         .expect("a tempo")
@@ -431,9 +431,8 @@ fn the_node_reports_the_decoded_tail_rather_than_unknown() {
 /// other 44. A block within the cap adds nothing.
 #[test]
 fn midi_past_the_blocks_capacity_is_counted() {
-    use tutti_graph::Node as _;
-    use tutti_graph::contract::Direct;
-    use tutti_graph::{Event, Offset};
+    use tutti_graph_node::{Event, Node as _, Offset};
+    use tutti_node_contract::Direct;
     use tutti_plugin_types::MIDI_STACK_CAPACITY;
     use tutti_ump::MidiChannel;
     use tutti_units::{SampleRate, Samples};

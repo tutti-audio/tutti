@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use tutti_platform::Instant;
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::{Join, Spans, Ump, spans_joined};
 use tutti_units::{Frame, Seconds};
 
@@ -114,7 +114,7 @@ impl Outgoing {
 
     /// `events`, each sent at once.
     #[must_use]
-    pub fn now_batch(events: &[tutti_graph::UmpAt]) -> Vec<Self> {
+    pub fn now_batch(events: &[tutti_graph_node::UmpAt]) -> Vec<Self> {
         events
             .iter()
             .map(|&(at, ump)| Self::new(at, SendAt::Now, ump))

@@ -8,9 +8,10 @@ use crate::common::OpenPorts as _;
 use crate::common::{Seen, blocks, offline, tap, tap_decls, taps};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::{
-    Cx, EventCapacity, EventKind, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io,
-    Node, NodeConfig, NodeParts, Prepare, Shape, Status,
+use tutti_graph::EventCapacity;
+use tutti_graph_node::{
+    Cx, EventKind, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node,
+    NodeConfig, NodeParts, Prepare, Shape, Status,
 };
 use tutti_midi_runtime::TimedMidiEvent;
 use tutti_session::{

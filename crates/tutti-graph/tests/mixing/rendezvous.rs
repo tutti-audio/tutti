@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 
 /// Outputs `1.0`, and at its third call waits inside `process` for
 /// [`Release::release`]. The handshake is two atomics and a spin, so `process`

@@ -15,10 +15,8 @@ use crate::hear::{Hear, Heard};
 use js_sys::wasm_bindgen::{JsCast, JsValue};
 use js_sys::{Array, Function, Object, Reflect};
 use tutti_buffers::MaxBlock;
-use tutti_graph::{
-    Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, ForkByClone, NodeKey,
-    Offset, Prepare, Shape, TransportPosition,
-};
+use tutti_graph::{Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort};
+use tutti_graph_node::{ForkByClone, NodeKey, Offset, Prepare, Shape, TransportPosition};
 use tutti_midi_device::DeviceEvent;
 use tutti_midi_hardware::{
     Connected, Devices, HardwareMidiInputs, InputFault, MidiHardwareConfig, MidiHardwareError,

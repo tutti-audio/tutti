@@ -25,7 +25,7 @@ tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # Structured errors (`AuError`), matching the sibling format hosts.
 thiserror = { workspace = true, features = ["std"] }
 # `Offset`: where an event sits in the block `send_midi` is given; `Ump`: the packet.
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }
 # The block views a render takes (`InputOutput`, `Float`).
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
@@ -57,7 +57,6 @@ tutti-music = { version = "0.0.1", path = "../tutti-music" }
 tutti-au-host = { path = ".", features = ["testing"] }
 # `mapping_contract!`: the laws `ParamBounds` is held to.
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["contract", "testing"] }
-tutti-graph = { path = "../tutti-graph" }
 tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["plugin", "au"] }
 assert_no_alloc = { version = "1", default-features = false }
 # `Instant`, the one clock type.

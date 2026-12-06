@@ -5,25 +5,23 @@
 //! here), never another render. A render is compared with another only as the
 //! parallel executor against the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    AudioDelayKey, BusError, BusFeed, BusFold, BusOutputPort, BusSide, CommitError, CompileError,
+    Edge, EdgeGain, EdgeGainError, EdgeId, Editor, GraphSpec, InputPort, Lowering, NodeBus, Op,
+    OutputPort, Plan, PortSource, ValidGraph, compile, testing as common,
+    testing::WireDeclared,
+    testing::{declare_outputs, feed_output},
+};
 
 use common::spec_of;
 use tutti_fixtures::signal::bits as bits_of;
-use tutti_graph::testing as common;
-use tutti_graph::testing::{declare_outputs, feed_output};
 
 use std::collections::BTreeMap;
 
 use common::{Harness, Kind, TestNode, bits, input_signal, prepare, shapes_of};
 use tutti_buffers::{BufferError, Float, FoldError};
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology};
-use tutti_graph::Node;
-use tutti_graph::{
-    AudioDelayKey, Bus, BusError, BusFeed, BusFold, BusOutputPort, BusRole, BusSide, Buses,
-    CommitError, CompileError, Edge, EdgeGain, EdgeGainError, EdgeId, Editor, GraphSpec, InputPort,
-    Lowering, NodeBus, NodeKey, Op, OutputPort, Plan, PortSource, TransportPosition, Unforkable,
-    ValidGraph, compile,
-};
+use tutti_graph_node::{Bus, BusRole, Buses, Node, NodeKey, TransportPosition, Unforkable};
 use tutti_units::{Gain, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 64;
@@ -883,15 +881,16 @@ fn a_bus_edges_lanes_align_like_any_edges() {
 /// fold (the fork is reachability over the lanes, too: the source is forked).
 #[test]
 fn a_fork_of_a_bus_edge_renders_the_fold() {
-    use tutti_graph::{Cx, ForkByClone, ForkTarget, Io, Renderer, Shape, Status};
+    use tutti_graph::{ForkTarget, Renderer};
+    use tutti_graph_node::{Cx, ForkByClone, Io, Shape, Status};
 
     #[derive(Clone)]
     struct Stereo;
     impl Node for Stereo {
         fn shape(&self) -> Shape {
-            Shape::buses(tutti_graph::Buses::NONE, buses(&[smpte(2)]))
+            Shape::buses(tutti_graph_node::Buses::NONE, buses(&[smpte(2)]))
         }
-        fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+        fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
         fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
             io.output(0)[0] = 0.25;
             io.output(1)[0] = 0.75;
@@ -905,10 +904,10 @@ fn a_fork_of_a_bus_edge_renders_the_fold() {
         fn shape(&self) -> Shape {
             Shape::buses(
                 buses(&[smpte(1)]),
-                tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+                tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
             )
         }
-        fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+        fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
         fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
             Status::Bypass
         }
@@ -1208,15 +1207,16 @@ fn main_output_edges_connect_disconnect_and_go_with_their_node() {
 /// the fold on the outputs, which is what an export of the main output hears.
 #[test]
 fn a_fork_of_a_main_output_edge_renders_the_fold() {
-    use tutti_graph::{Cx, ForkByClone, ForkTarget, Io, Renderer, Shape, Status};
+    use tutti_graph::{ForkTarget, Renderer};
+    use tutti_graph_node::{Cx, ForkByClone, Io, Shape, Status};
 
     #[derive(Clone)]
     struct Stereo;
     impl Node for Stereo {
         fn shape(&self) -> Shape {
-            Shape::buses(tutti_graph::Buses::NONE, buses(&[smpte(2)]))
+            Shape::buses(tutti_graph_node::Buses::NONE, buses(&[smpte(2)]))
         }
-        fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+        fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
         fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
             io.output(0)[0] = 0.25;
             io.output(1)[0] = 0.75;

@@ -4,10 +4,11 @@
 //! change resets time-based state and flushes pending events; a `MaxBlock`
 //! change keeps everything).
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    CommitError, CompileError, CycleEdge, Edge, EdgeId, Editor, EventEdge, EventInputPort,
+    EventOutputPort, Executor, Fade, FeedbackFrom, InputPort, LatencyError, NotEditable,
+    OutputPort, PortSource, ReplaceError, TailError, testing as common, testing::WireDeclared,
+};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -16,13 +17,9 @@ use tutti_rt::Mutex;
 
 use common::{Kind, TestNode};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    CommitError, CompileError, Cx, CycleEdge, Editor, EventEdge, EventInputPort, EventKind,
-    EventOutputPort, Executor, Fade, Io, LatencyError, Node, NotEditable, Prepare, ReplaceError,
-    Shape, Status, TailError, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, EventKind, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, FeedbackFrom, InputPort, OutputPort, PortSource};
 use tutti_ump::Ump;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
@@ -52,7 +49,7 @@ struct Recorder(Inbox);
 
 impl Recorder {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0).tail(Tail::Unknown);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Recorder {
@@ -475,7 +472,7 @@ impl Node for FragileAt96k {
 }
 
 /// A node that honours event offsets sample-accurately only below 96 kHz.
-struct CoarseAt96k(tutti_graph::Resolution);
+struct CoarseAt96k(tutti_graph_node::Resolution);
 
 impl Node for CoarseAt96k {
     fn shape(&self) -> Shape {
@@ -483,9 +480,9 @@ impl Node for CoarseAt96k {
     }
     fn prepare(&mut self, p: &Prepare) {
         self.0 = if p.sample_rate().get() < 90_000.0 {
-            tutti_graph::Resolution::Sample
+            tutti_graph_node::Resolution::Sample
         } else {
-            tutti_graph::Resolution::Block
+            tutti_graph_node::Resolution::Block
         };
     }
     fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
@@ -580,14 +577,14 @@ fn a_resolution_that_coarsens_on_prepare_poisons_the_editor() {
     ed.insert(
         NodeKey(1),
         "coarse",
-        Unforkable(CoarseAt96k(tutti_graph::Resolution::Sample)),
+        Unforkable(CoarseAt96k(tutti_graph_node::Resolution::Sample)),
     );
     let (from, at) = (
         EventOutputPort::new(NodeKey(0), 0),
         EventInputPort::new(NodeKey(1), 0),
     );
     ed.connect_events(at, EventEdge::Direct(from)).unwrap();
-    ed.require_resolution(at, from, tutti_graph::Resolution::Sample)
+    ed.require_resolution(at, from, tutti_graph_node::Resolution::Sample)
         .unwrap();
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(0), 0))])
         .unwrap();

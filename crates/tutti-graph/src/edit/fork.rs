@@ -11,18 +11,15 @@ use std::fmt;
 use tutti_buffers::Float;
 use tutti_units::{Gain, SampleRate};
 
-use crate::NodeKey;
+use crate::CompileError;
 use crate::edit::editor::{CommitError, Editor};
 use crate::exec::Executor;
 use crate::model::spec::{EventInputPort, GraphSpec};
 use crate::model::values::GraphValues;
-use crate::node::fork::Build;
-use crate::node::wake::Wake;
-use crate::node::{Node, NodeParts, Prepare};
-use crate::{CompileError, ForkCause, ForkFault, Forked};
 use crate::{Edge, EdgeId, FeedbackFrom, InputPort, OutputPort, PortSource, Topology};
+use tutti_graph_node::{ForkCause, ForkFault, Forked, Node, NodeKey, NodeParts, Prepare, Wake};
 
-/// A pinned unit ([`ForkBuild::pinned`](crate::ForkBuild::pinned)) as the fork holds it from the gather
+/// A pinned unit ([`ForkBuild::pinned`](tutti_graph_node::ForkBuild::pinned)) as the fork holds it from the gather
 /// on: the unit, delegated to, and the thread that gathered it.
 ///
 /// **Leaked, not dropped, when it is dropped off its thread while that
@@ -61,7 +58,7 @@ impl<F: Float> PinnedUnit<F> {
 }
 
 impl<F: Float> Node<F> for PinnedUnit<F> {
-    fn shape(&self) -> crate::Shape {
+    fn shape(&self) -> tutti_graph_node::Shape {
         self.get().shape()
     }
     fn bind_wake(&mut self, wake: Wake) {
@@ -70,7 +67,11 @@ impl<F: Float> Node<F> for PinnedUnit<F> {
     fn prepare(&mut self, p: &Prepare) {
         self.get_mut().prepare(p);
     }
-    fn process(&mut self, cx: &crate::Cx<'_>, io: crate::Io<'_, F>) -> crate::Status {
+    fn process(
+        &mut self,
+        cx: &tutti_graph_node::Cx<'_>,
+        io: tutti_graph_node::Io<'_, F>,
+    ) -> tutti_graph_node::Status {
         self.get_mut().process(cx, io)
     }
     fn reset(&mut self) {
@@ -97,12 +98,12 @@ impl<F: Float> Drop for PinnedUnit<F> {
 
 /// A unit of a [`PendingFork`], at the stage the gather left it.
 enum Unit<F: Float> {
-    /// Built and prepared on the gathering thread ([`ForkBuild::pinned`](crate::ForkBuild::pinned)),
+    /// Built and prepared on the gathering thread ([`ForkBuild::pinned`](tutti_graph_node::ForkBuild::pinned)),
     /// with the fresh [`Wake`] it was prepared with.
     Prepared(Forked<F>, Wake),
-    /// Built, not prepared ([`ForkBuild::ready`](crate::ForkBuild::ready)).
+    /// Built, not prepared ([`ForkBuild::ready`](tutti_graph_node::ForkBuild::ready)).
     Built(Forked<F>),
-    /// Not built ([`ForkBuild::deferred`](crate::ForkBuild::deferred)).
+    /// Not built ([`ForkBuild::deferred`](tutti_graph_node::ForkBuild::deferred)).
     Deferred(Box<dyn FnOnce() -> Result<Forked<F>, ForkCause> + Send>),
 }
 
@@ -165,7 +166,7 @@ impl<F: Float> fmt::Debug for PendingFork<F> {
 }
 
 impl<F: Float> PendingFork<F> {
-    /// How many units the build still has to make ([`ForkBuild::deferred`](crate::ForkBuild::deferred)).
+    /// How many units the build still has to make ([`ForkBuild::deferred`](tutti_graph_node::ForkBuild::deferred)).
     pub fn deferred(&self) -> usize {
         self.units
             .iter()
@@ -276,9 +277,9 @@ pub enum ForkTarget {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ForkError {
-    /// A node the fork needs has no [`ForkSource`](crate::ForkSource) for the unit now at its
+    /// A node the fork needs has no [`ForkSource`](tutti_graph_node::ForkSource) for the unit now at its
     /// key: it was inserted as something that did not hand one over (an
-    /// [`Unforkable`](crate::Unforkable) node — a mic monitor, a live disk voice), or its
+    /// [`Unforkable`](tutti_graph_node::Unforkable) node — a mic monitor, a live disk voice), or its
     /// generation moved on without a new source. The first such key, in
     /// key order.
     NotForkable {
@@ -296,7 +297,7 @@ pub enum ForkError {
         /// The node.
         key: NodeKey,
     },
-    /// A node's [`ForkSource`](crate::ForkSource) could not produce its unit — a hosted plugin
+    /// A node's [`ForkSource`](tutti_graph_node::ForkSource) could not produce its unit — a hosted plugin
     /// whose fresh instance failed to load, or refused the live instance's
     /// state. The first such key, in key order. Nothing is kept: every unit
     /// forked before it is dropped with the half-built pair.
@@ -307,13 +308,13 @@ pub enum ForkError {
         cause: ForkCause,
     },
     /// A node the fork needs does not run at the fork's sample rate
-    /// ([`Shape::with_rates`](crate::Shape::with_rates)). The first such key,
+    /// ([`Shape::with_rates`](tutti_graph_node::Shape::with_rates)). The first such key,
     /// in key order; nothing is built.
     RateUnsupported {
         /// The node.
         key: NodeKey,
         /// The rates it runs at.
-        supported: crate::SampleRates,
+        supported: tutti_graph_node::SampleRates,
         /// The fork's rate.
         rate: SampleRate,
     },
@@ -368,18 +369,18 @@ impl<F: Float> Editor<F> {
     ///
     /// Once a unit is inserted it belongs to the executor, so the graph keeps
     /// no copy of it. A node that can be forked hands the editor a
-    /// [`ForkSource`](crate::ForkSource) when it is inserted
-    /// ([`IntoNode::into_parts`](crate::IntoNode::into_parts)): a
+    /// [`ForkSource`](tutti_graph_node::ForkSource) when it is inserted
+    /// ([`IntoNode::into_parts`](tutti_graph_node::IntoNode::into_parts)): a
     /// control-side object that produces a fresh unit on demand. The sources
-    /// this crate provides are [`ForkByClone`](crate::ForkByClone) (a clone taken at insert, for
+    /// this crate provides are [`ForkByClone`](tutti_graph_node::ForkByClone) (a clone taken at insert, for
     /// a node whose `Clone` shares nothing) and
-    /// [`ParamFork`](crate::ParamFork) (a [`ParamNode`](crate::ParamNode)
+    /// [`ParamFork`](tutti_graph_node::ParamFork) (a [`ParamNode`](tutti_graph_node::ParamNode)
     /// rebuilt from the values last set through its
-    /// [`ParamSet`](crate::ParamSet)); a node may bring its own (a hosted
-    /// plugin's state transfer). A node inserted as [`Unforkable`](crate::Unforkable) has none,
+    /// [`ParamSet`](tutti_graph_node::ParamSet)); a node may bring its own (a hosted
+    /// plugin's state transfer). A node inserted as [`Unforkable`](tutti_graph_node::Unforkable) has none,
     /// and a fork that needs it fails with [`ForkError::NotForkable`] —
     /// never a copy that quietly shares state with the live node. A graph
-    /// node reads time from its block's [`Env`](crate::Env), so a fork
+    /// node reads time from its block's [`Env`](tutti_graph_node::Env), so a fork
     /// reads its render's `Env`: the fork's renderer hands it the render's
     /// transport.
     ///
@@ -392,7 +393,7 @@ impl<F: Float> Editor<F> {
     ///   base until its (forked) event source first sends, with no declick:
     ///   **a fresh source sends its current value on its first block**. A control lane does (it has
     ///   nothing in flight); a hand-wired source either answers
-    ///   [`EventKind::Resync`](crate::EventKind::Resync), which a host
+    ///   [`EventKind::Resync`](tutti_graph_node::EventKind::Resync), which a host
     ///   schedules into the fork's executor as into the live one, or drives
     ///   the param's knob instead, which a fork copies.
     /// - **Fresh units** from each node's fork source, prepared for
@@ -400,10 +401,10 @@ impl<F: Float> Editor<F> {
     ///   the device). Latency and tail are probed again at that `Prepare`, so
     ///   a figure set with [`set_latency`](Self::set_latency) is not carried
     ///   over.
-    /// - **The prepare's [`RenderMode`](crate::RenderMode).** Each source is handed it: one that
+    /// - **The prepare's [`RenderMode`](tutti_graph_node::RenderMode).** Each source is handed it: one that
     ///   renders differently offline reads it (a hosted plugin is told it
     ///   renders offline; a sampler's disk voice refuses
-    ///   [`Realtime`](crate::RenderMode::Realtime)).
+    ///   [`Realtime`](tutti_graph_node::RenderMode::Realtime)).
     /// - **No timeline.** A forked node reads musical time from its block's
     ///   `Env`, which the fork's executor hands it like the live one's.
     /// - **No state.** Delay rings, feedback edges' captured
@@ -433,7 +434,7 @@ impl<F: Float> Editor<F> {
     /// A unit forked from outside the process — a hosted plugin in a server
     /// of its own — can fail **while it renders**, and silence is a valid
     /// output, so on its own such a render would finish and write a silent
-    /// file. A source may therefore hand over a [`ForkHealth`](crate::ForkHealth) probe with the
+    /// file. A source may therefore hand over a [`ForkHealth`](tutti_graph_node::ForkHealth) probe with the
     /// unit ([`Forked::health`]), and [`fork_health`](Self::fork_health)
     /// on the forked editor reports the first [`ForkFault`]. **A renderer of
     /// a fork checks it after rendering** and turns a fault into a failed
@@ -478,27 +479,27 @@ impl<F: Float> Editor<F> {
     /// The fork is the live graph **as it is at this call**: a later edit of
     /// this editor (a rewire, an insert) does not reach it, however long the
     /// build waits, and nor does anything a source reads in its gather — a
-    /// param set through a [`ParamNode`](crate::ParamNode)'s
-    /// [`ParamSet`](crate::ParamSet) ([`ParamFork`](crate::ParamFork) reads
+    /// param set through a [`ParamNode`](tutti_graph_node::ParamNode)'s
+    /// [`ParamSet`](tutti_graph_node::ParamSet) ([`ParamFork`](tutti_graph_node::ParamFork) reads
     /// the values here and detaches its cells), a hosted plugin's
     /// state. A source's unit can only be as detached as the source makes
-    /// it: a [`ForkByClone`](crate::ForkByClone) node whose clone shares a live `Param` cell
+    /// it: a [`ForkByClone`](tutti_graph_node::ForkByClone) node whose clone shares a live `Param` cell
     /// shares it with the fork too (the promise `ForkByClone` asks of its
     /// node is that it shares nothing).
     ///
     /// # What runs here, and what runs in the build
     ///
-    /// Here, on this thread: the spec is copied, and each node's [`ForkSource::gather`](crate::ForkSource::gather)
+    /// Here, on this thread: the spec is copied, and each node's [`ForkSource::gather`](tutti_graph_node::ForkSource::gather)
     /// runs, in key order. What a source does there is its own declaration
-    /// ([`ForkBuild`](crate::ForkBuild)):
+    /// ([`ForkBuild`](tutti_graph_node::ForkBuild)):
     ///
-    /// - [`ForkBuild::pinned`](crate::ForkBuild::pinned): the unit is built **and prepared** here, for
+    /// - [`ForkBuild::pinned`](tutti_graph_node::ForkBuild::pinned): the unit is built **and prepared** here, for
     ///   a unit whose construction and `prepare` are confined to one thread
     ///   (an in-process VST2 plugin: the main thread). The default for a
     ///   source that does not say.
-    /// - [`ForkBuild::ready`](crate::ForkBuild::ready): the unit is built here (a clone of a template
+    /// - [`ForkBuild::ready`](tutti_graph_node::ForkBuild::ready): the unit is built here (a clone of a template
     ///   is the snapshot), and prepared by the build.
-    /// - [`ForkBuild::deferred`](crate::ForkBuild::deferred): the source captured what it must read now
+    /// - [`ForkBuild::deferred`](tutti_graph_node::ForkBuild::deferred): the source captured what it must read now
     ///   (a hosted plugin's saved state) and the build makes the unit (a
     ///   `plugin-server` launch), on whichever thread calls it.
     ///
@@ -705,18 +706,18 @@ impl<F: Float> Editor<F> {
             let build = source
                 .gather(mode)
                 .map_err(|cause| ForkError::Source { key, cause })?;
-            let unit = match build.into_build() {
-                Build::Pinned(mut forked) => {
+            let unit = build.fold(
+                |mut forked| {
                     // Here, on the gathering thread: the unit's own rule.
                     let wake = Wake::new();
                     forked.node.bind_wake(wake.clone());
                     forked.node.prepare(&prepare);
                     forked.node = Box::new(PinnedUnit::here(forked.node));
                     Unit::Prepared(forked, wake)
-                }
-                Build::Ready(forked) => Unit::Built(forked),
-                Build::Deferred(build) => Unit::Deferred(build),
-            };
+                },
+                Unit::Built,
+                Unit::Deferred,
+            );
             units.push((key, unit));
         }
         Ok(PendingFork {

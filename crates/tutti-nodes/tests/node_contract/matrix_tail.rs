@@ -26,8 +26,9 @@ use tutti_buffers::{
 
 use tutti_dsp::MatrixConvolver;
 use tutti_fixtures::Record;
-use tutti_graph::contract::{drive, prepared};
-use tutti_graph::{Cx, GraphBuilder, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{ConvolverNode, FirConvolverConfig};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, SampleRate, Samples};

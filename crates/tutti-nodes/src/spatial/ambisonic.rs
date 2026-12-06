@@ -13,7 +13,7 @@ use tutti_dsp::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, BedLayout, BlockMismatch, COEFF_INTERVAL,
     HarmonicNormalization, Rotation,
 };
-use tutti_graph::{Buses, Cost, Shape};
+use tutti_graph_node::{Buses, Cost, Shape};
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, SampleRate, Tail};
 
 use super::vbap::speaker_of_channel;
@@ -385,7 +385,7 @@ impl crate::ControlSet for AmbisonicDecoderSet {
         &[]
     }
 
-    fn units(&self) -> &'static [tutti_graph::DeclaredUnit] {
+    fn units(&self) -> &'static [tutti_graph_node::DeclaredUnit] {
         &[]
     }
 

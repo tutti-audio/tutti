@@ -25,7 +25,7 @@ use core::fmt::Debug;
 use core::marker::PhantomData;
 
 use tutti_buffers::{ChannelTopology, Float};
-use tutti_graph::{Chase, Cx, EventKind, InEvents, Io, Node, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Chase, Cx, EventKind, InEvents, Io, Node, Params, Prepare, Shape, Status};
 use tutti_midi_protocol::{SysexDeviceId, UniversalReader, channel_voice};
 use tutti_ump::{MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump};
 use tutti_units::{Amplitude, Real, SampleRate, Samples, Semitones, Tail, UnitParam};
@@ -105,7 +105,8 @@ pub struct InstrumentConfig<V: InstrumentVoice> {
 ///
 /// ```
 /// use std::num::NonZeroUsize;
-/// use tutti_graph::{Prepare, Renderer};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::Renderer;
 /// use tutti_buffers::MaxBlock;
 /// use tutti_polysynth::{InstrumentConfig, KarplusVoice, KarplusVoiceConfig, NoteInstrument};
 /// use tutti_units::{SampleRate, Samples};
@@ -207,7 +208,7 @@ fn ramp<F: Float>(out: &mut [F], from: Amplitude, to: Amplitude) {
     let (from, to) = (F::from_unit(from), F::from_unit(to));
     let n = Samples::new(out.len());
     for (k, y) in out.iter_mut().enumerate() {
-        *y *= tutti_graph::ramp_in(None, from, to, Samples::new(k), n);
+        *y *= tutti_graph_node::ramp_in(None, from, to, Samples::new(k), n);
     }
 }
 
@@ -289,4 +290,4 @@ impl<V: InstrumentVoice> Node<V::Float> for NoteInstrument<V> {
 
 /// A [`NoteInstrument`] is an instrument in the float its voices render in: MIDI on event
 /// input 0, its stereo pair on outputs 0 and 1.
-impl<V: InstrumentVoice> tutti_graph::InstrumentNode<V::Float> for NoteInstrument<V> {}
+impl<V: InstrumentVoice> tutti_graph_node::InstrumentNode<V::Float> for NoteInstrument<V> {}

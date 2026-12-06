@@ -17,7 +17,7 @@ use tutti_buffers::MaxBlock;
 use crate::clap_probe::Rig;
 use crate::param_probe::{knobs, load_param_probe};
 use tutti_fixtures::machine_lock;
-use tutti_graph::{Prepare, TransportChanges, TransportPosition};
+use tutti_graph_node::{Prepare, TransportChanges, TransportPosition};
 use tutti_units::{Beat, Bpm, Normalized, SampleRate, Samples};
 
 const SAMPLE_RATE: f64 = 48_000.0;

@@ -15,7 +15,6 @@ use std::sync::Arc;
 use tutti_fixtures::signal::rms;
 
 use tutti_buffers::{ChannelLayout, Wave};
-use tutti_graph::contract;
 use tutti_sampler::testing::{MockTransport, placed_config};
 use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig};
 use tutti_units::{Beat, Bpm, SampleRate, StretchFactor};
@@ -44,7 +43,8 @@ fn render(frames: usize, seek_at: usize) -> Vec<f32> {
         .expect("stereo is a width a pool runs")
         .row(SlotId(1), voice)
         .expect("one row in a free key");
-    let mut pool = contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK);
+    let mut pool =
+        tutti_node_contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK);
 
     let mut out = Vec::with_capacity(frames);
     while out.len() < frames {

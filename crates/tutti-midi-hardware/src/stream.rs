@@ -75,7 +75,7 @@
 use std::sync::Arc;
 use tutti_platform::Instant;
 
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_ci::{CI_VERSION, ProfileOffer, ResourceStore};
 use tutti_midi_device::{
     Capabilities, DiscoveryAction, DiscoveryEnding, Endpoint, EndpointDiscovery, EndpointReply,

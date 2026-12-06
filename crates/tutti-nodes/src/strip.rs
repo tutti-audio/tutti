@@ -2,12 +2,12 @@
 //!
 //! A mixer bus applies two things to a summed signal: a fader and a balance.
 //! [`BusStripNode`] is both in one node, addressed by [`UnitParam`] through
-//! the [`ParamSet`](tutti_graph::ParamSet) it is inserted with, so a host sets it with the same
+//! the [`ParamSet`](tutti_graph_node::ParamSet) it is inserted with, so a host sets it with the same
 //! generic machinery it uses for a filter cutoff and needs no downcast. A
 //! strip's mute is not here: muting is graph state, `NodeMode::Muted`
 //! (a session's `ModeTarget`), the same for every node.
 //!
-//! Every scalar lives in a cell the node's [`ParamSet`](tutti_graph::ParamSet) addresses by
+//! Every scalar lives in a cell the node's [`ParamSet`](tutti_graph_node::ParamSet) addresses by
 //! [`UnitParam`] — the same shape every other node in this crate uses — so a
 //! host has one param path to the strip, not a second set of handles beside
 //! it.
@@ -45,7 +45,7 @@
 use crate::last_good::LastGood;
 use tutti_buffers::{ChannelTopology, Float, MAX_CHANNELS};
 use tutti_dsp::balance_gains_in;
-use tutti_graph::{Cx, Inputs, Io, Node, Outputs, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Inputs, Io, Node, Outputs, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::UnitParam;
 use tutti_units::{Amplitude, Balance, Tail};
@@ -70,13 +70,13 @@ pub struct BusStripConfig {
 ///
 /// Ports are `channels` audio inputs → `channels` outputs. Volume and balance
 /// are modulatable by the graph, in that port order: a per-frame value on the
-/// param port ([`Io::param`](tutti_graph::Io::param)) overrides its cell per
+/// param port ([`Io::param`](tutti_graph_node::Io::param)) overrides its cell per
 /// sample. A strip with no left/right pair has no balance port (see
 /// [`balance`](Self::balance)).
 /// There is deliberately no mute: it is `NodeMode::Muted`, which the graph
 /// holds for any node.
 ///
-/// Params, by address through its [`ParamSet`](tutti_graph::ParamSet):
+/// Params, by address through its [`ParamSet`](tutti_graph_node::ParamSet):
 ///
 /// - [`UnitParam::Volume`], a linear amplitude;
 /// - [`UnitParam::Balance`], a [`Balance`] (`-1..1`), only on a bus with a
@@ -98,7 +98,7 @@ pub struct BusStripConfig {
 /// ```
 ///
 /// `Clone` shares the two cells: it is the template
-/// [`tutti_graph::param_parts`] forks from ([`ParamNode::fork_fresh`](tutti_graph::ParamNode::fork_fresh) is the
+/// [`tutti_graph_node::param_parts`] forks from ([`ParamNode::fork_fresh`](tutti_graph_node::ParamNode::fork_fresh) is the
 /// copy that shares nothing).
 #[derive(Clone, Debug)]
 pub struct BusStripNode {
@@ -416,7 +416,7 @@ impl<F: Float> Node<F> for BusStripNode {
             // With the volume fed per frame it is borderline: about 0.7 of
             // the way from a gain to `SvfFilterNode` on a log scale, the
             // boundary about 0.73. `Light`, as a wrong `Light` costs little.
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
             .tail(Tail::None)
             .param_ports(self.declared_ports())
     }
@@ -457,8 +457,8 @@ mod tests {
     use tutti_buffers::{
         AmbisonicFormat, AmbisonicOrder, Bed, ChannelLayout, ChannelTopology, Speaker, Speaker::*,
     };
-    use tutti_graph::ParamNode;
-    use tutti_graph::contract::drive;
+    use tutti_graph_node::ParamNode;
+    use tutti_node_contract::drive;
 
     /// The strip on `bus`.
     fn strip(bus: ChannelTopology) -> BusStripNode {
@@ -481,7 +481,10 @@ mod tests {
     fn the_strip_is_light() {
         for topology in [ChannelTopology::MONO, ChannelTopology::STEREO] {
             let strip = strip(topology);
-            assert_eq!(Node::<f32>::shape(&strip).cost, tutti_graph::Cost::Light);
+            assert_eq!(
+                Node::<f32>::shape(&strip).cost,
+                tutti_graph_node::Cost::Light
+            );
         }
     }
 
@@ -493,7 +496,7 @@ mod tests {
         strip: &BusStripNode,
         param: UnitParam,
         value: f32,
-    ) -> Result<(), tutti_graph::SetError> {
+    ) -> Result<(), tutti_graph_node::SetError> {
         ParamNode::<f32>::param_set(strip).set(param, f64::from(value))
     }
 
@@ -542,11 +545,15 @@ mod tests {
         let mut s = strip(ChannelTopology::STEREO);
         assert_eq!(
             set_param(&s, UnitParam::Cutoff, 8000.0),
-            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+            Err(tutti_graph_node::SetError::NoSuchParam(
+                UnitParam::Cutoff.into()
+            ))
         );
         assert_eq!(
             set_param(&s, UnitParam::Drive, 4.0),
-            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Drive.into()))
+            Err(tutti_graph_node::SetError::NoSuchParam(
+                UnitParam::Drive.into()
+            ))
         );
         assert_eq!(tick2(&mut s, 1.0, 1.0), (1.0, 1.0));
     }
@@ -1049,7 +1056,7 @@ mod tests {
             s.volume().store(Amplitude::new(0.5));
             assert_eq!(
                 set_param(&s, UnitParam::Balance, -1.0),
-                Err(tutti_graph::SetError::NoSuchParam(
+                Err(tutti_graph_node::SetError::NoSuchParam(
                     UnitParam::Balance.into()
                 )),
                 "{bus:?} refuses the param"

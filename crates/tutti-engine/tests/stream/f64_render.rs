@@ -1,16 +1,14 @@
 //! An engine built at `f64` renders end to end in `f64`, and the device edge
 //! converts the graph's format to the device's by the rule in `Sample`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 
 use crate::fixtures::{SAMPLE_RATE, spec};
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_buffers::{Float, SampleFormat};
 use tutti_engine::{AudioCallbackState, Engine, ManualStreamDriver, OutputBlock, OutputStream};
-use tutti_graph::{
-    Cx, Editor, ForkByClone, Io, Node, NodeKey, OutputPort, PortSource, Prepare, Shape, Status,
-};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
 

@@ -7,7 +7,7 @@ use super::{host, load_fake};
 
 use crate::Session;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_types::fake::FakePlugin;
 use tutti_plugin_types::{TrackInfo, TrackKind};

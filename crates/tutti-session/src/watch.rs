@@ -44,7 +44,7 @@ use std::pin::Pin;
 use std::sync::mpsc::{self, Receiver};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use tutti_platform::{Executor, Instant, Task, WeakExecutor};
 

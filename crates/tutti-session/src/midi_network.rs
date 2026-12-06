@@ -13,7 +13,8 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Weak};
 
 use tutti_buffers::Float;
-use tutti_graph::{EventInletWriter, HostValues, NodeConfig, NodeKey, Stamp};
+use tutti_graph::{EventInletWriter, Stamp};
+use tutti_graph_node::{HostValues, NodeConfig, NodeKey};
 use tutti_midi_device::{Capabilities, Endpoint, EndpointReply, Supports};
 pub use tutti_midi_network::EndpointIdentity;
 use tutti_midi_network::{

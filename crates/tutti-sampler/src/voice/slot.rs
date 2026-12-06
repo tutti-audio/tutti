@@ -581,7 +581,7 @@ mod tests {
     use super::*;
     use crate::voice::clock::Clock;
     use std::sync::Arc;
-    use tutti_graph::{Env, PlayClock, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportPosition};
     use tutti_music::LoopRange;
     use tutti_tempo::{TempoMap, TempoPoint, Transition};
     use tutti_units::{Frame, SampleRate, Samples};

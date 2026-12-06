@@ -18,8 +18,6 @@ pub(in crate::gates) struct Allow {
 /// The path of every `*-ffi` crate.
 pub(super) const FFI: &str = "crates/*-ffi/";
 
-const GRAPH: &str = "crates/tutti-graph/";
-
 pub(super) const CTOR: &[Rule] = &[Rule::CtorResult];
 const RANGE: &[Rule] = &[Rule::RangeMacro];
 const SETTER: &[Rule] = &[Rule::Setter];
@@ -64,23 +62,11 @@ const OVER_A_LAYOUT: &str = "a node over a checked dsp layout: the layout's bus 
 const THE_RINGS_WIDTH: &str = "the width is the ring's, fixed when the ring was opened: the config \
     takes the ring";
 const TEST_SUPPORT: &str =
-    "test support behind the `testing` or `contract` feature, not an app's type";
+    "test support behind the `testing` feature or the contract crate, not an app's type";
 
 /// The allow-list. A row is permanent policy: it covers the violations it names and
 /// stays when none exist.
 pub(in crate::gates) const ALLOW: &[Allow] = &[
-    Allow {
-        path: GRAPH,
-        owner: "Row",
-        rules: &[],
-        reason: "the contract harness a node crate writes rows with: node-author test support",
-    },
-    Allow {
-        path: GRAPH,
-        owner: "ImpulseSource",
-        rules: &[],
-        reason: "the contract harness a node crate writes rows with: node-author test support",
-    },
     Allow {
         path: "crates/tutti-graph/src/testing.rs",
         owner: "",
@@ -628,7 +614,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         DEFAULT_ENUM,
         "a per-sample read, not a construction: the interpolation is the read's own kernel, chosen by the caller's bank at each call, and the line holds no mode a read could default to",
     ),
-    ty("crates/tutti-graph/", "Direct", SETTER, TEST_SUPPORT),
     ty(
         "crates/tutti-sampler/",
         "MockTransport",
@@ -876,31 +861,31 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         COPY_WITH_ONE_FIELD,
     ),
     ty(
-        "crates/tutti-graph/src/node/shape.rs",
+        "crates/tutti-graph-node/src/node/shape.rs",
         "Shape::with_rates",
         &[Rule::WithPrefix],
         COPY_WITH_ONE_FIELD,
     ),
     ty(
-        "crates/tutti-graph/src/node/mod.rs",
+        "crates/tutti-graph-node/src/node/mod.rs",
         "Prepare::with_render_mode",
         &[Rule::WithPrefix],
         COPY_WITH_ONE_FIELD,
     ),
     ty(
-        "crates/tutti-graph/src/node/mod.rs",
+        "crates/tutti-graph-node/src/node/mod.rs",
         "Prepare::with_quantum",
         &[Rule::WithPrefix],
         COPY_WITH_ONE_FIELD,
     ),
     ty(
-        "crates/tutti-graph/src/node/time.rs",
+        "crates/tutti-graph-node/src/node/time.rs",
         "TransportPosition::with_recording",
         &[Rule::WithPrefix],
         COPY_WITH_ONE_FIELD,
     ),
     ty(
-        "crates/tutti-graph/src/node/param_event.rs",
+        "crates/tutti-graph-node/src/node/param_event.rs",
         "ParamRamp::with_shape",
         &[Rule::WithPrefix],
         COPY_WITH_ONE_FIELD,

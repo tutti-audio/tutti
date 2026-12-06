@@ -18,7 +18,7 @@ use tutti_engine::{
     AudioCallbackState, BlockClockReader, BlockReading, OutputQuantum, OutputSpec, OutputStream,
     TimerDriver,
 };
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_nodes::testing::Const;
 use tutti_timeline::Transport;
 use tutti_units::SampleRate;

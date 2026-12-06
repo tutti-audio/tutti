@@ -7,9 +7,8 @@
 use crate::harness::Gate;
 use tutti_buffers::{AmbisonicOrder, Bed, MaxBlock};
 use tutti_dsp::{BedLayout, HarmonicNormalization};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{BlockRig, Direct};
-use tutti_graph::{IntoNode, Node};
+use tutti_graph_node::{IntoNode, Node, ParamNode};
+use tutti_node_contract::{BlockRig, Direct};
 use tutti_nodes::testing::aim;
 use tutti_nodes::{
     AmbisonicDecoderConfig, AmbisonicDecoderNode, AmbisonicEncoderConfig, AmbisonicEncoderNode,
@@ -149,7 +148,7 @@ fn check_block(
 #[test]
 fn vbap_every_bed_under_hostile_cells_and_signals_is_allocation_free_finite_and_bounded() {
     use tutti_buffers::{MaxBlock, Speaker};
-    use tutti_graph::Prepare;
+    use tutti_graph_node::Prepare;
     use tutti_units::Samples;
 
     const FRAMES: usize = 64;
@@ -357,7 +356,7 @@ fn hrtf_binaural_nearest_vertex_fallback_is_allocation_free() {
 /// the prepared sphere, so it allocates nothing.
 #[test]
 fn hrtf_binaural_same_rate_prepare_is_allocation_free() {
-    use tutti_graph::Prepare;
+    use tutti_graph_node::Prepare;
 
     let bytes = tutti_fixtures::hrir::synthetic_hrir_sphere(48_000, 64);
     let mut node = hrtf::<f32>(&bytes).expect("synthetic sphere parses");
@@ -375,7 +374,7 @@ fn hrtf_binaural_same_rate_prepare_is_allocation_free() {
 /// with frames of the block still to copy on both sides of it.
 #[test]
 fn hrtf_binaural_resampled_set_in_split_blocks_is_allocation_free() {
-    use tutti_graph::Prepare;
+    use tutti_graph_node::Prepare;
 
     use tutti_units::{Samples, Tail};
 
@@ -428,7 +427,7 @@ fn hrtf<F: tutti_dsp::FftFloat>(
 /// `node` alone in a graph at 48 kHz in 64-frame blocks, its direction moved before every
 /// block: 16 warm-up blocks, then 256 under `RtScope`. The inputs carry a
 /// non-trivial signal and the output is checked to sound.
-fn check_moving<N: IntoNode<Controls = tutti_graph::ParamSet>>(node: N) {
+fn check_moving<N: IntoNode<Controls = tutti_graph_node::ParamSet>>(node: N) {
     Gate::new(|c, i| 0.1 * (c as f32 + 1.0) * (((i * 7 + c) % 13) as f32 - 6.0))
         .warm(16)
         .blocks(256)

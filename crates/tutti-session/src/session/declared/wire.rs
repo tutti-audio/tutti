@@ -4,8 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use tutti_graph::{
-    BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus, NodeKey,
+    BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus,
 };
+use tutti_graph_node::NodeKey;
 use tutti_units::{Gain, Samples};
 
 use crate::graph::{Pending, Unwiring};

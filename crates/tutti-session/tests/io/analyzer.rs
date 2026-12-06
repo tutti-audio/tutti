@@ -7,7 +7,8 @@
 use std::num::NonZeroUsize;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut, Mono, Wave};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status, TapAlign, TapOptions};
+use tutti_graph::{TapAlign, TapOptions};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_measure::{
     MeterError as MeasureError, PeakBlocks, PeakConfig, VectorscopeConfig, WindowedLoudnessConfig,
 };

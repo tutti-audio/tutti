@@ -14,7 +14,7 @@
 use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_rt::Mutex;
 
 use tutti_plugin_types::{

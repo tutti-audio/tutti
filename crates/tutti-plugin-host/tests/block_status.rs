@@ -7,7 +7,10 @@
 //! frame) and says what CLAP's process status would, hosted through
 //! `client_over` as a served plugin is. No format and no server is involved.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventCapacity, EventEdge, EventInletNode, EventInputPort, EventOutputPort, Executor,
+    OutputPort, PortSource, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::{Float, FloatWidth, Planes};
@@ -16,12 +19,11 @@ use tutti_fixtures::main_thread;
 
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::midi;
-use tutti_graph::contract::{self, Direct, assert_declared_tail, drive_input};
-use tutti_graph::{
-    Editor, Env, EventCapacity, EventEdge, EventInletNode, EventInputPort, EventOutputPort,
-    Executor, Node, NodeKey, OutputPort, PlayClock, PortSource, Prepare as GraphPrepare, Status,
-    TransportChanges, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Env, Node, NodeKey, PlayClock, Prepare as GraphPrepare, Status, TransportChanges,
+    TransportPosition, Unforkable,
 };
+use tutti_node_contract::{Direct, assert_declared_tail, drive_input};
 use tutti_plugin_host::{ClientOverError, PluginNode, client_over};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
@@ -82,7 +84,7 @@ fn input(impulse: bool) -> Vec<f32> {
     v
 }
 
-fn drive(node: &mut dyn Node, frame: u64, impulse: bool) -> contract::Driven {
+fn drive(node: &mut dyn Node, frame: u64, impulse: bool) -> tutti_node_contract::Driven {
     let x = input(impulse);
     drive_input(node, &env(frame), Planes::new(&[&x, &x]).unwrap(), &[], &[])
 }
@@ -101,7 +103,7 @@ fn processed(fake: &FakePlugin) -> usize {
 #[test]
 fn a_sleeping_plugin_reports_no_tail_and_idles() {
     let (node, _fake) = node(Samples::new(100), Samples::new(128));
-    let mut node = contract::prepared(node, SR, BLOCK);
+    let mut node = tutti_node_contract::prepared(node, SR, BLOCK);
     for (block, impulse) in [(0u64, true), (1, false)] {
         let d = drive(&mut node, block * BLOCK as u64, impulse);
         assert_eq!(d.status, Some(Status::Modified), "block {block} sounds");
@@ -120,7 +122,7 @@ fn a_sleeping_plugin_reports_no_tail_and_idles() {
 #[test]
 fn the_plugin_node_passes_the_honest_tail_contract() {
     let (node, _fake) = node(Samples::new(100), Samples::new(128));
-    let mut node = contract::prepared(node, SR, BLOCK);
+    let mut node = tutti_node_contract::prepared(node, SR, BLOCK);
     assert_declared_tail(&mut node, SR);
 }
 
@@ -130,7 +132,7 @@ fn the_plugin_node_passes_the_honest_tail_contract() {
 fn a_plugin_that_sleeps_over_sound_is_not_idled() {
     let (node, fake) = node(Samples::new(100), Samples::new(128));
     fake.sleep_over_sound(true);
-    let mut node = contract::prepared(node, SR, BLOCK);
+    let mut node = tutti_node_contract::prepared(node, SR, BLOCK);
     let d = drive(&mut node, 0, true);
     assert_eq!(d.status, Some(Status::Modified));
     assert_eq!(d.reported_tail, None);

@@ -15,12 +15,11 @@
 //! race no allocation-sampling test can pin.
 
 use std::path::Path;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_rt::Mutex;
 
 use tutti_buffers::InputOutput;
 use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, TransportInfo};
-use tutti_graph::Offset;
 use tutti_units::Samples;
 
 use crate::support::active::{Activate, Active, ActiveExt};
@@ -1124,7 +1123,9 @@ fn audio_thread_logging_carries_the_lines_without_allocating() {
             as_logged += out
                 .lines
                 .iter()
-                .filter(|l| l.text() == Some(PROBE_LINE) && l.level() == tutti_graph::RtLevel::Warn)
+                .filter(|l| {
+                    l.text() == Some(PROBE_LINE) && l.level() == tutti_graph_node::RtLevel::Warn
+                })
                 .count();
         }
     });

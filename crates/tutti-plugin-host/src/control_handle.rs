@@ -1014,9 +1014,9 @@ impl PluginHandle {
     ///
     /// **The node's mode owns the plugin's bypass.** A node whose plugin has one
     /// ([`PluginWiring::own_bypass`], claimed only where the host can read it
-    /// back) declares [`Shape::own_bypass`](tutti_graph::Shape::own_bypass),
+    /// back) declares [`Shape::own_bypass`](tutti_graph_node::Shape::own_bypass),
     /// so the executor leaves it running in
-    /// [`NodeMode::Bypassed`](tutti_graph::NodeMode::Bypassed): the session
+    /// `NodeMode::Bypassed`: the session
     /// writes the bypass when the mode changes and compares it every tick. A
     /// plugin without one is [`NoOwnBypass`](BypassWrite::NoOwnBypass) and the
     /// executor's bypass serves it. A write is fire-and-forget:
@@ -1175,7 +1175,7 @@ mod tests {
     use tutti_units::ParamId;
 
     /// The node of the fake, prepared and driven by hand.
-    type Unit = tutti_graph::contract::Direct<crate::PluginNode<FakeLoaded>>;
+    type Unit = tutti_node_contract::Direct<crate::PluginNode<FakeLoaded>>;
 
     /// A handle over a fake plugin, loaded in process through
     /// [`load_client`](crate::load_client): the fake's knobs, and the node the

@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     BusOutputPort, CycleEdge, Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
-    MAX_PORTS, NodeKey, NodeMix, NodeSpec, ParamIn, PortSource, Shape,
+    NodeMix, NodeSpec, ParamIn, PortSource,
 };
+use tutti_graph_node::{MAX_PORTS, NodeKey, Shape};
 use tutti_units::Samples;
 
 use super::instrument::Parts;

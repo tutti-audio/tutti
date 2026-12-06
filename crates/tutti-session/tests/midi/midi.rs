@@ -13,7 +13,7 @@ use crate::common::routed_tap;
 use crate::common::{MF, Seen, Tap, blocks, note, offline, play, tap, tap_key, taps};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_session::Stamp;
 
 #[cfg(feature = "midi-hardware")]
@@ -296,7 +296,7 @@ fn a_target_without_an_event_input_takes_no_clip() {
     let mut s = offline();
     s.patch(NodeDecl::new(
         "dc",
-        tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
+        tutti_graph_node::ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
     ))
     .expect("patches");
     assert!(matches!(
@@ -452,18 +452,18 @@ impl PartialEq for Other {
     }
 }
 
-impl tutti_graph::Node for Other {
-    fn shape(&self) -> tutti_graph::Shape {
+impl tutti_graph_node::Node for Other {
+    fn shape(&self) -> tutti_graph_node::Shape {
         Tap(self.0.clone()).shape()
     }
-    fn prepare(&mut self, prepare: &tutti_graph::Prepare) {
+    fn prepare(&mut self, prepare: &tutti_graph_node::Prepare) {
         Tap(self.0.clone()).prepare(prepare);
     }
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         Tap(self.0.clone()).process(cx, io)
     }
     fn reset(&mut self) {}
@@ -518,7 +518,7 @@ fn a_live_inputs_keys_send_in_order_and_are_handed_out_once() {
 struct CountingSink(Arc<AtomicUsize>);
 impl tutti_midi_runtime::MidiOut for CountingSink {
     fn queue_timed(&self, batch: &[tutti_midi_runtime::Outgoing]) -> tutti_midi_runtime::Taken {
-        let events: Vec<tutti_graph::UmpAt> = batch.iter().map(|e| (e.at, e.ump)).collect();
+        let events: Vec<tutti_graph_node::UmpAt> = batch.iter().map(|e| (e.at, e.ump)).collect();
         self.0.fetch_add(events.len(), Ordering::SeqCst);
         tutti_midi_runtime::Taken::within(batch, batch.len())
     }

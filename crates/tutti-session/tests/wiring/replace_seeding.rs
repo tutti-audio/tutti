@@ -4,7 +4,7 @@
 //! app made.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 use tutti_session::{NodeDecl, Session, SessionEvent};
 use tutti_units::{Hz, Q, SampleRate};
 
@@ -27,7 +27,7 @@ pub struct Voice {
     cells: VoiceCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Voice, cells = VoiceCells)]
 pub struct VoiceConfig {
     #[param(Cutoff, default = Hz::new(1_000.0))]

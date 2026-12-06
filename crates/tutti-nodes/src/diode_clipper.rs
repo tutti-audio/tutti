@@ -6,7 +6,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, ClipperDrive, DiodeClipper, DiodeClipperControls, Lerp,
     OversamplingFactor,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -210,7 +210,7 @@ mod tests {
         drive_step_amplitudes, impulse_peak, prepared, render_chunked, sine,
     };
     use tutti_fixtures::signal::amplitude_at;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
     use tutti_units::UnitParam;
 
     const RATE: f64 = 48_000.0;
@@ -292,7 +292,9 @@ mod tests {
         assert!((gain - analog).abs() <= 1e-3, "{gain} vs {analog}");
         assert_eq!(
             n.param_set().set(UnitParam::Drive, 2.0),
-            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Drive.into()))
+            Err(tutti_graph_node::SetError::NoSuchParam(
+                UnitParam::Drive.into()
+            ))
         );
     }
 

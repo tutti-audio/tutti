@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 use tutti_buffers::Float;
-use tutti_units::SampleRate;
+use tutti_units::{Recoveries, SampleRate};
 
 use tutti_buffers::{ChannelTopology, MaxBlock};
-use tutti_graph::GraphTail;
-use tutti_graph::{Editor, Executor, LogFilter, Pool, Prepare, RenderMode, RtLogReaders, RtRecord};
+use tutti_graph::{Editor, Executor, GraphTail, Pool, RtLogReaders};
+use tutti_graph_node::{LogFilter, Prepare, RenderMode, RtRecord};
 use tutti_units::Samples;
 
 use crate::{ConfigError, Result};
@@ -130,8 +130,8 @@ impl Setup {
 /// A clip reader reads the transport at any frame of its block from its
 /// `Env`.
 ///
-/// [`RenderClock::graph_block`]: tutti_timeline::RenderClock::graph_block
-/// [`render_graph`]: tutti_timeline::render_graph
+/// [`RenderClock::graph_block`]: tutti_graph_node::RenderClock::graph_block
+/// [`render_graph`]: tutti_graph::render_graph
 ///
 /// # Latency and tail
 ///
@@ -183,7 +183,7 @@ pub struct RenderGraph<F: Float = f32> {
     /// render ended, or where the pair was wrapped: the next render counts its
     /// losses from here, so a drop between the two (installing a commit) is
     /// the next render's, and a drop in an earlier render is not.
-    settled: (u64, u64),
+    settled: (u64, Recoveries),
     /// The executor's log rings and where their records go, when the setup
     /// named a sink.
     rt_log: Option<(RtLogReaders, Arc<dyn RtLogSink>)>,
@@ -242,12 +242,12 @@ impl<F: Float> RenderGraph<F> {
     }
 
     /// Where the next render counts its event losses from.
-    pub(crate) fn settled(&self) -> (u64, u64) {
+    pub(crate) fn settled(&self) -> (u64, Recoveries) {
         self.settled
     }
 
     /// The executor's counts at the end of a render: the next one starts here.
-    pub(crate) fn settle(&mut self, counts: (u64, u64)) {
+    pub(crate) fn settle(&mut self, counts: (u64, Recoveries)) {
         self.settled = counts;
     }
 
@@ -308,7 +308,7 @@ impl<F: Float> RenderGraph<F> {
     /// The tail the graph declares — the most it can keep ringing after its
     /// input stops — with its caveats: the fold over the graph's topology
     /// (`tutti_graph::graph_tail`, at the graph's prepared rate) of each node's
-    /// declared ceiling ([`Shape::tail`](tutti_graph::Shape)).
+    /// declared ceiling ([`Shape::tail`](tutti_graph_node::Shape)).
     ///
     /// For a caller that wants a [`Job`](crate::Job)'s tail to be what the
     /// graph's nodes can ring for at most: a reverb, a convolver, a hosted
@@ -350,7 +350,7 @@ impl<F: Float> RenderGraph<F> {
 
     /// The tail the graph's units owe now: [`declared_tail`](Self::declared_tail)'s
     /// fold where a node owes what is left of its last
-    /// [`report_tail`](tutti_graph::Io::report_tail) (else its declared
+    /// [`report_tail`](tutti_graph_node::Io::report_tail) (else its declared
     /// ceiling) when nothing upstream still owes, nothing when the executor
     /// skips it as at rest, and its declared ceiling after an upstream that
     /// does ([`Executor::reported_tail`](tutti_graph::Executor::reported_tail)).

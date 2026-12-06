@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, COEFF_INTERVAL, FrequencyShifterBank, FrequencyShifterControls};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -141,7 +141,7 @@ impl<F: Float> Kernel for FrequencyShifterKernel<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::contract::{assert_declared_tail, prepared};
+    use tutti_node_contract::{assert_declared_tail, prepared};
 
     const RATE: SampleRate = SampleRate::SR_48K;
 

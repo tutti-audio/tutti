@@ -8,9 +8,10 @@ use crate::compile::{CompileError, CycleEdge};
 use crate::model::spec::{EventEdge, ValidGraph};
 use crate::{
     BusFeed, BusOutputPort, Edge, EdgeGain, EdgeId, EventInputPort, EventOutputPort, InputPort,
-    NodeBus, NodeKey, ParamIn, PortSource,
+    NodeBus, ParamIn, PortSource,
 };
 use std::collections::BTreeMap;
+use tutti_graph_node::NodeKey;
 
 /// The direct dependencies of a graph: what must run before each node, with
 /// multiplicity.

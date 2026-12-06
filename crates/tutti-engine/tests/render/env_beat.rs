@@ -20,13 +20,15 @@
 //! [`BeatPorts`] below emits the walk on two beat ports, so every assertion
 //! reads it through the same `f32` split.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, render_graph,
+    testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_fixtures::Record;
-use tutti_graph::EdgeId;
 
 use crate::support;
 
@@ -34,16 +36,12 @@ use support::{Change, beat_of_frame, model_beats, step_map};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Env, Executor, IntoNode, Io, Node, Prepare, Shape, Status, Unforkable,
-};
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
+use tutti_graph_node::{Cx, Env, IntoNode, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_music::LoopRange;
 use tutti_nodes::{ClickNode, ClickNodeConfig, ClickSettings, MetronomeMode};
 use tutti_timeline::{
     AfterLocate, FadeOut, LoopEdit, MotionCommand, OfflineTimeline, OfflineTimelineConfig,
-    Timeline, Transport, TransportCommand, render_graph,
+    Timeline, Transport, TransportCommand,
 };
 use tutti_units::{At, Beat, Bpm, Frame, SampleRate, Samples, Tail};
 
@@ -103,8 +101,8 @@ impl GraphBeats {
 impl Node for GraphBeats {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::STEREO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
         )
         .tail(Tail::Unbounded)
     }

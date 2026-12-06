@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{ForkCause, HostValues, Initials, NodeConfig, PublishedKind, RenderMode};
+use tutti_graph_node::{ForkCause, HostValues, Initials, NodeConfig, PublishedKind, RenderMode};
 use tutti_units::{Cents, StretchFactor};
 
 use super::command::MAX_RESIDENT_VOICES;

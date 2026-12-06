@@ -24,12 +24,11 @@ use tutti_fixtures::BlockClock;
 use tutti_platform::Instant;
 
 use tutti_fixtures::midi;
-use tutti_graph::EventInletNode;
 use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, EventTapId, EventTapOptions,
-    EventTapReader, Executor, Prepare, TapAlign, TapEvent, TransportPosition,
+    Editor, EventEdge, EventInletNode, EventInputPort, EventOutputPort, EventTapId,
+    EventTapOptions, EventTapReader, Executor, TapAlign, TapEvent,
 };
-use tutti_graph::{HostValues, NodeConfig, NodeKey};
+use tutti_graph_node::{HostValues, NodeConfig, NodeKey, Prepare, TransportPosition};
 use tutti_midi_hardware::{HardwareMidiInputs, InputProducerHandle};
 use tutti_midi_runtime::{InputInlets, InputWriters, MidiInputConfig};
 use tutti_ump::{JrTicks, Message, MidiChannel, Ump, Utility};

@@ -25,7 +25,8 @@
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::{Cx, ForkByClone, GraphBuilder, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status, Unforkable};
 use tutti_nodes::testing::{Osc, Through};
 use tutti_nodes::{
     DistortionConfig, DistortionNode, LimiterConfig, LimiterControls, LimiterNode, ShapeKind,

@@ -10,15 +10,15 @@
 use crate::VoiceWindow;
 use crate::testing::{controlled_pool, free_source, placed_config, voice_node};
 use tutti_buffers::Interleaved;
-use tutti_graph::Published;
+use tutti_graph_node::{
+    Env, Node, Offset, Prepare, Published, TransportChanges, TransportPosition, declick_frames,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
-use tutti_graph::declick_frames;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::{Env, Node, Offset, Prepare, TransportChanges, TransportPosition, contract};
 use tutti_music::{FrameClock, LoopRange};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
 
@@ -113,7 +113,7 @@ impl Rig {
             Host::Pool => {
                 let config = VoicePoolConfig::<f32>::new(ChannelLayout::STEREO).expect("stereo");
                 let (pool, controls) = controlled_pool(VoicePool::from(config));
-                let pool = contract::prepared(pool, SampleRate::of(SR), max_block);
+                let pool = tutti_node_contract::prepared(pool, SampleRate::of(SR), max_block);
                 Hosted::Pool(Box::new(pool), controls)
             }
             // Placed by `place`.
@@ -229,7 +229,7 @@ impl Rig {
             block_len: Samples::new(len),
             transport: self.transport(true),
             changes,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         let out = self.drive(&env);
         self.frame += len as u64;
@@ -493,7 +493,7 @@ fn a_seek_or_a_stop_during_the_fade_ends_it(host: Host) {
         block_len: Samples::new(64),
         transport: restart,
         changes: TransportChanges::NONE,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     };
     let out = rig.drive(&env);
     let first = (at.get() * FPB as f64).round() as usize;

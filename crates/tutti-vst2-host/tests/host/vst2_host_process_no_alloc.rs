@@ -20,10 +20,9 @@ use std::path::PathBuf;
 use std::sync::MutexGuard;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::main_thread;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_rt::Mutex;
 
-use tutti_graph::Offset;
 use tutti_plugin_types::{MaxBlock, Samples};
 use tutti_ump::MidiChannel;
 use tutti_vst2_host::{TimeSignature, TransportInfo, Vst2Loaded, Vst2ProcessContext};

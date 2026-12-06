@@ -108,7 +108,7 @@ fn a_second_lease_disconnects_the_first_writer() {
     let mut second = s.inlet_writer(&"in").expect("a second lease re-opens");
     // The swap is a crossfade over the declick, and the old node is freed after
     // the update that follows it: a bounded number of blocks past the fade.
-    let span = 2 * tutti_graph::declick_frames(RATE).get();
+    let span = 2 * tutti_graph_node::declick_frames(RATE).get();
     let mut block = vec![0.0f32; span * 2];
     let mut gone = false;
     for _ in 0..4 {

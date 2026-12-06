@@ -215,7 +215,7 @@ impl TransportAudio {
         &mut self,
         generation: u64,
         map: &TempoMap,
-    ) -> tutti_graph::TransportPosition {
+    ) -> tutti_graph_node::TransportPosition {
         let tempo = self.tempo_for_block(generation, map);
         self.control = Control::read(
             &self.settings,
@@ -273,7 +273,7 @@ impl TransportAudio {
         }
     }
 
-    fn begin(&mut self, take_seek: bool, map: &TempoMap) -> tutti_graph::TransportPosition {
+    fn begin(&mut self, take_seek: bool, map: &TempoMap) -> tutti_graph_node::TransportPosition {
         let control = self.control;
         self.with_map(map, |clock, map| clock.begin(&control, take_seek, map))
     }
@@ -298,7 +298,7 @@ impl TransportAudio {
     pub fn tempo_ahead(
         &mut self,
         frames: usize,
-        from: &tutti_graph::TransportPosition,
+        from: &tutti_graph_node::TransportPosition,
         free: usize,
         map: &TempoMap,
     ) -> UpcomingTempo {
@@ -315,7 +315,7 @@ impl TransportAudio {
     pub fn position_after_tempo_change(
         &mut self,
         map: &TempoMap,
-    ) -> tutti_graph::TransportPosition {
+    ) -> tutti_graph_node::TransportPosition {
         self.begin(false, map)
     }
 
@@ -327,7 +327,7 @@ impl TransportAudio {
         i: usize,
         late: bool,
         map: &TempoMap,
-    ) -> (Applied, tutti_graph::TransportPosition) {
+    ) -> (Applied, tutti_graph_node::TransportPosition) {
         let cmd = self.schedule.take(i, late).command();
         self.motion.apply(cmd);
         if let TransportCommand::Recording(Recording::Stop(id)) = cmd {
@@ -346,7 +346,7 @@ impl TransportAudio {
     pub fn advance(
         &mut self,
         frames: usize,
-        from: &tutti_graph::TransportPosition,
+        from: &tutti_graph_node::TransportPosition,
         map: &TempoMap,
     ) {
         self.with_map(map, |clock, map| clock.advance(frames, from, map));
@@ -417,7 +417,7 @@ mod tests {
     use crate::{MotionCommand, Recording, TakeId, Timeline, Transport};
     use tutti_units::{At, Frame};
 
-    use tutti_graph::TransportPosition;
+    use tutti_graph_node::TransportPosition;
 
     /// The block calls with a map lent for each call: a test's block is one
     /// call, so the map it lends is the one the call reads.
@@ -691,7 +691,7 @@ mod tests {
     }
 
     /// Roll `frames` as one block, and report the transport at its start.
-    fn roll(a: &mut TransportAudio, frames: usize) -> tutti_graph::TransportPosition {
+    fn roll(a: &mut TransportAudio, frames: usize) -> tutti_graph_node::TransportPosition {
         let t = a.lend_begin_block();
         a.lend_advance(frames, &t);
         t

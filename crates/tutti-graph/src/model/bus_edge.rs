@@ -39,11 +39,12 @@ use tutti_units::Gain;
 
 use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::model::spec::GraphSpec;
-use crate::{Edge, EdgeId, InputPort, NodeKey, OutputPort, PortSource, Shapes};
+use crate::{Edge, EdgeId, InputPort, OutputPort, PortSource, Shapes};
+use tutti_graph_node::NodeKey;
 
 /// One bus of one node: bus `bus` of `node`'s declared
-/// [`Shape::buses_in`](crate::Shape::buses_in) (as a sink) or
-/// [`Shape::buses_out`](crate::Shape::buses_out) (as a source).
+/// [`Shape::buses_in`](tutti_graph_node::Shape::buses_in) (as a sink) or
+/// [`Shape::buses_out`](tutti_graph_node::Shape::buses_out) (as a source).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeBus {
     pub(crate) node: NodeKey,
@@ -76,7 +77,7 @@ impl NodeBus {
         self.bus
     }
 
-    /// Which band of a repeated bus ([`Bus::bands`](crate::Bus::bands)): 0
+    /// Which band of a repeated bus ([`Bus::bands`](tutti_graph_node::Bus::bands)): 0
     /// for every other bus.
     #[must_use]
     pub const fn band(self) -> u8 {
@@ -85,7 +86,10 @@ impl NodeBus {
 
     /// The topology of one band of this bus in `buses`, and its first port:
     /// `None` when the bus or the band is not there.
-    pub(crate) fn resolve(self, buses: &crate::Buses) -> Option<(ChannelTopology, usize)> {
+    pub(crate) fn resolve(
+        self,
+        buses: &tutti_graph_node::Buses,
+    ) -> Option<(ChannelTopology, usize)> {
         let index = usize::from(self.bus);
         let bus = buses.get(index)?;
         let band = usize::from(self.band);

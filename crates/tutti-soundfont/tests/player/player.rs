@@ -12,7 +12,7 @@ use tutti_ump::{Bank, CCNumber, MidiChannel, U7, Voice2};
 
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
-use tutti_graph::{Node, Prepare, SampleRates};
+use tutti_graph_node::{Node, Prepare, SampleRates};
 use tutti_sf2::SoundFont;
 use tutti_soundfont::{Error, Polyphony, SoundFontConfig, SoundFontUnit};
 use tutti_units::{SampleRate, Samples};

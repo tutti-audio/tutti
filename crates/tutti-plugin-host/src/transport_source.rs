@@ -1,11 +1,11 @@
 //! The transport a hosted plugin is handed each block: a pure function of the
-//! block's [`Env`](tutti_graph::Env) and the project meter.
+//! block's [`Env`](tutti_graph_node::Env) and the project meter.
 //!
 //! The plugin node does not poll a shared timeline. The executor hands it the
-//! block's [`Env`](tutti_graph::Env), whose
+//! block's [`Env`](tutti_graph_node::Env), whose
 //! transport is the engine's own playhead at the block's first frame, with
 //! every start, stop, seek, tempo or loop edit inside the block in
-//! [`Env::changes`](tutti_graph::Env::changes). [`Snapshot::at`] reads it at a frame with
+//! [`Env::changes`](tutti_graph_node::Env::changes). [`Snapshot::at`] reads it at a frame with
 //! [`Cx::transport_at`]: the transport the node's **input** was rendered at,
 //! its compiled arrival latency earlier, reaching before the block through
 //! the executor's transport history. Behind a latent path the plugin is told
@@ -25,7 +25,7 @@
 //! and the host's monotonic clock ([`HostClock`], read once per block; none
 //! for an offline render).
 
-use tutti_graph::{Continuity, Cx, Offset, TransportPosition};
+use tutti_graph_node::{Continuity, Cx, Offset, TransportPosition};
 use tutti_music::{LoopRange, SegmentOrigin, first_frame_at_or_after};
 use tutti_music::{Meter, MeterMap};
 use tutti_tempo::TempoView;
@@ -106,7 +106,7 @@ impl HostClock {
 /// The free-running sample counter a node hands its plugin: frames it has
 /// rendered, whatever the transport did.
 ///
-/// Its own count, not [`Env::frame`](tutti_graph::Env::frame): the executor's frame is the graph's
+/// Its own count, not [`Env::frame`](tutti_graph_node::Env::frame): the executor's frame is the graph's
 /// clock, which a re-prepare (a sample-rate change) starts over, and the plugin
 /// ABIs' steady time (VST2 `samplePos`'s continuous twin, VST3
 /// `continousTimeSamples`) must never jump. A node keeps one and advances it by
@@ -583,7 +583,7 @@ impl BlockTransport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::{Env, TransportChanges, TransportHistory, TransportPosition};
+    use tutti_graph_node::{Env, TransportChanges, TransportHistory, TransportPosition};
     use tutti_music::FrameClock;
     use tutti_music::{BeatsPerBar, MeterChange, NoteValue, TimeSignature};
     use tutti_platform::Instant;
@@ -601,7 +601,7 @@ mod tests {
             block_len: Samples::new(len),
             transport,
             changes,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         }
     }
 
@@ -1131,7 +1131,7 @@ mod tests {
                 block_len: Samples::new(len),
                 transport: start,
                 changes,
-                play: tutti_graph::PlayClock::ZERO,
+                play: tutti_graph_node::PlayClock::ZERO,
             };
             self.frame += len as u64;
             e

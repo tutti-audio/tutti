@@ -24,7 +24,7 @@
 //!
 //! **A write wakes the node.** A node the executor parked is not called with
 //! no input, and a host write is not an input of its ports, so
-//! [`EditPost::write`] raises the node's [`Wake`](tutti_graph::Wake) after the
+//! [`EditPost::write`] raises the node's [`Wake`](tutti_graph_node::Wake) after the
 //! slot holds the value: the block the wake calls finds it.
 //!
 //! **An epoch is stamped on what a drain keeps.** A state or preset load makes
@@ -90,7 +90,7 @@ struct Shared {
     /// still learns of a reset.
     epoch: tutti_rt::EpochWatch,
     /// The wake of the node the writes are for, bound when the node is.
-    wake: Mutex<Option<tutti_graph::Wake>>,
+    wake: Mutex<Option<tutti_graph_node::Wake>>,
     /// A state or preset load is running: a drain yields nothing until it ends.
     restoring: AtomicBool,
 }
@@ -338,7 +338,7 @@ impl EditPort {
     }
 
     /// Binds the wake a write raises: the node's, as it is bound.
-    pub(super) fn bind_wake(&self, wake: tutti_graph::Wake) {
+    pub(super) fn bind_wake(&self, wake: tutti_graph_node::Wake) {
         *self.0.wake.lock() = Some(wake);
     }
 

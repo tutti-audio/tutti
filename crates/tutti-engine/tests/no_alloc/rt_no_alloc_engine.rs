@@ -23,14 +23,13 @@
 //! loom model in arc-lend's `tests/loom.rs` (against the shipped code) and miri
 //! over arc-lend's stress test, both run by arc-lend's own CI.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{EdgeId, testing::WireDeclared};
 
 use std::sync::Arc;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelSet};
 use tutti_engine::{Engine, OutputPlacement};
 use tutti_fixtures::midi;
-use tutti_graph::EdgeId;
 use tutti_music::LoopRange;
 use tutti_nodes::{ClickNode, ClickNodeConfig, ClickSettings, MetronomeMode};
 use tutti_timeline::{LoopEdit, Transport};
@@ -42,22 +41,23 @@ use tutti_units::SampleRate;
 struct TransportTone;
 
 impl TransportTone {
-    const SHAPE: tutti_graph::Shape = tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
-        .events(1, 0)
-        .tail(tutti_units::Tail::Unbounded);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const SHAPE: tutti_graph_node::Shape =
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
+            .events(1, 0)
+            .tail(tutti_units::Tail::Unbounded);
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
-impl tutti_graph::Node for TransportTone {
-    fn shape(&self) -> tutti_graph::Shape {
+impl tutti_graph_node::Node for TransportTone {
+    fn shape(&self) -> tutti_graph_node::Shape {
         Self::SHAPE
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let env = *cx.env;
         let bumps = io.events(Self::IN).len() as f32;
         for k in env.offsets() {
@@ -70,7 +70,7 @@ impl tutti_graph::Node for TransportTone {
             io.output(0)[k.index()] = v;
             io.output(1)[k.index()] = -v;
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -83,9 +83,8 @@ impl tutti_graph::Node for TransportTone {
 /// so the split into graph blocks runs too.
 #[test]
 fn graph_engine_with_timed_transport_is_allocation_free() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Editor, EventInputPort, EventKind, Prepare, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{Editor, EventInputPort, OutputPort, PortSource};
+    use tutti_graph_node::{EventKind, NodeKey, Prepare, Unforkable};
     use tutti_timeline::{MotionCommand, TransportCommand};
     use tutti_ump::{MidiChannel, U7};
     use tutti_units::{At, Beat, Frame};
@@ -168,9 +167,8 @@ fn graph_engine_with_timed_transport_is_allocation_free() {
 /// never happened would pass by measuring nothing).
 #[test]
 fn a_published_tempo_map_is_taken_without_allocating() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Editor, Prepare, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_units::Bpm;
 
     let transport = Transport::new(SampleRate::SR_48K);
@@ -216,9 +214,8 @@ fn a_published_tempo_map_is_taken_without_allocating() {
 /// (`current_tempo` is the chord of a ramp cell, strictly between the ends).
 #[test]
 fn a_step_map_is_followed_without_allocating() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Editor, Prepare, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_tempo::{TempoMap, TempoPoint, Transition};
     use tutti_timeline::MotionCommand;
     use tutti_units::{At, Beat, Bpm};
@@ -363,9 +360,8 @@ fn a_step_map_is_followed_without_allocating() {
 /// engine takes them inside it.
 #[test]
 fn the_heard_tap_is_allocation_free() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Editor, Prepare, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_timeline::MotionCommand;
 
     let transport = Transport::new(SampleRate::SR_48K);
@@ -428,9 +424,8 @@ fn the_heard_tap_is_allocation_free() {
 /// [`Publisher`]: tutti_rt::Publisher
 #[test]
 fn graph_engine_with_env_clock_and_metronome_is_allocation_free() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Cx, Editor, Io, Node, Prepare, Shape, Status, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
     use tutti_timeline::{MotionCommand, TransportCommand};
     use tutti_units::Tail;
     use tutti_units::{At, Beat, Frame};
@@ -524,9 +519,8 @@ fn graph_engine_with_env_clock_and_metronome_is_allocation_free() {
 /// touches only atomics and `Thread::park`.
 #[test]
 fn graph_engine_on_a_worker_pool_is_allocation_free() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{Editor, ForkByClone, Prepare};
+    use tutti_graph::{Edge, Editor, InputPort, OutputPort, PortSource};
+    use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
 
     let sample_rate = 48_000.0;
     let transport = Transport::new(SampleRate::of(sample_rate));
@@ -590,21 +584,21 @@ fn graph_engine_on_a_worker_pool_is_allocation_free() {
 /// A source of twelve channels, one constant per channel.
 struct TwelveWide;
 
-impl tutti_graph::Node for TwelveWide {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::from(12u16))
+impl tutti_graph_node::Node for TwelveWide {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::from(12u16))
             .tail(tutti_units::Tail::Unbounded)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         for c in 0..12 {
             io.output(c).fill((c + 1) as f32 / 16.0);
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -614,7 +608,8 @@ impl tutti_graph::Node for TwelveWide {
 /// through its fold without allocating, and the blocks carry the signal.
 #[test]
 fn a_714_main_output_block_is_allocation_free() {
-    use tutti_graph::{Editor, NodeKey, OutputPort, PortSource, Prepare, Unforkable};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 
     let transport = Transport::new(SampleRate::of(48_000.0));
     let (mut ed, exec) = Editor::new(Prepare::new(
@@ -677,7 +672,8 @@ fn a_714_main_output_block_is_allocation_free() {
 #[test]
 fn a_declared_main_output_into_a_stated_device_is_allocation_free() {
     use tutti_buffers::{Bed, ChannelTopology, Speaker};
-    use tutti_graph::{Editor, NodeKey, OutputPort, PortSource, Prepare, Unforkable};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 
     let transport = Transport::new(SampleRate::of(48_000.0));
     let (mut ed, exec) = Editor::new(Prepare::new(
@@ -734,7 +730,8 @@ fn a_declared_main_output_into_a_stated_device_is_allocation_free() {
 fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
     use tutti_buffers::Bed;
     use tutti_engine::{OutputLevels, OutputMap, OutputStrip, Routing};
-    use tutti_graph::{Editor, NodeKey, OutputPort, PortSource, Prepare, Unforkable};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_units::Amplitude;
 
     let transport = Transport::new(SampleRate::of(48_000.0));
@@ -813,7 +810,8 @@ fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
 #[test]
 fn a_routing_crossfade_is_allocation_free() {
     use tutti_engine::{OutputMap, Routing};
-    use tutti_graph::{Editor, NodeKey, OutputPort, PortSource, Prepare, Unforkable};
+    use tutti_graph::{Editor, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
 
     let transport = Transport::new(SampleRate::of(48_000.0));
     let (mut ed, exec) = Editor::new(Prepare::new(
@@ -880,20 +878,20 @@ fn a_routing_crossfade_is_allocation_free() {
 /// output of a main output it is in by 16 with a ring.
 struct Latent;
 
-impl tutti_graph::Node for Latent {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Latent {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
             .latency(tutti_units::Latency::new(tutti_units::Samples::new(16)))
             .tail(tutti_units::Tail::Unbounded)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         io.output(0).fill(0.0);
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -909,7 +907,8 @@ impl tutti_graph::Node for Latent {
 #[test]
 fn a_main_output_change_crossfaded_across_several_blocks_is_allocation_free() {
     use tutti_buffers::{Bed, MaxBlock};
-    use tutti_graph::{Editor, Fade, NodeKey, OutputPort, PortSource, Prepare, Unforkable};
+    use tutti_graph::{Editor, Fade, OutputPort, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_units::{Samples, Seconds};
 
     let transport = Transport::new(SampleRate::of(48_000.0));

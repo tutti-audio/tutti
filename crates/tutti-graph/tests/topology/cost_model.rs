@@ -5,16 +5,14 @@
 //! The random-topology check is in `tests/executor/invariants.rs`
 //! (`a_coarsened_plan_renders_as_one_participant_does`).
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, testing as common,
+    testing::WireDeclared,
+};
 
 use common::{Kind, TestNode, WORKERS, bits, test_pool};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{Cost, Editor, Executor, TransportPosition, Unforkable};
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
+use tutti_graph_node::{Cost, NodeKey, TransportPosition, Unforkable};
 use tutti_units::{Beat, Bpm};
 
 const MAX_BLOCK: usize = 256;
@@ -230,7 +228,7 @@ impl tutti_graph::Pool for Counting {
         self.woke.store(wake, std::sync::atomic::Ordering::Relaxed);
         self.inner.run(wake, job);
     }
-    fn waits(&self) -> tutti_graph::BlockWaits {
+    fn waits(&self) -> tutti_graph_node::BlockWaits {
         self.inner.waits()
     }
 }

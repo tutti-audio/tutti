@@ -7,16 +7,16 @@ use tutti_units::ParamId;
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{main_thread, midi};
 use tutti_graph::{
-    EventCapacity, EventInletNode, EventInletWriter, Fade, GraphBuilder, NodeKey, QUEUE_CAPACITY,
-    Renderer, Unforkable,
+    EventCapacity, EventInletNode, EventInletWriter, Fade, GraphBuilder, QUEUE_CAPACITY, Renderer,
 };
+use tutti_graph_node::{NodeKey, Unforkable};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, PluginInvalidation, Prepare};
 use tutti_rt::Mutex;
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;
 use tutti_ump::{MidiChannel, U7};
-use tutti_units::{Bpm, Frame, SampleRate, Samples};
+use tutti_units::{Bpm, Frame, Losses, SampleRate, Samples};
 
 use super::instance::Instance;
 use super::rebind::{Rebinder, Settlement};
@@ -83,7 +83,7 @@ impl Rig {
         graph.connect_events(from, 0, key, 0);
         graph.pipe_output(key);
         let renderer = graph
-            .renderer(tutti_graph::Prepare::new(
+            .renderer(tutti_graph_node::Prepare::new(
                 A,
                 tutti_buffers::MaxBlock::of(Samples::new(BLOCK)),
             ))
@@ -368,14 +368,14 @@ fn a_muted_node_counts_the_midi_it_is_given_as_lost() {
         rig.note();
     }
     rig.block();
-    let lost: u32 = rig
+    let lost: Losses = rig
         .renderer
         .editor_mut()
         .take_event_losses()
         .filter(|l| l.node == key)
         .map(|l| l.count)
         .sum();
-    assert_eq!(lost, 3);
+    assert_eq!(lost, Losses::refused(3));
 }
 
 /// **A host parameter write wakes a node the executor parked.** The fake sleeps,

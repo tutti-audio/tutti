@@ -26,15 +26,17 @@ tracing = { workspace = true }
 bytemuck = { version = "1.16", features = ["derive", "min_const_generics"] }
 # `Engine` renders a `tutti_graph::Executor`.
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
 # `TempoMap`, lent once per segment to the walk and the render.
 tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
 
 [dev-dependencies]
-# The same crate as the dependency above, with the sample-accuracy contract
-# harness on (`tests/render/graph_contract.rs`): its `ImpulseSource` and
-# `Latent` nodes are the engine-level rows' sources.
-tutti-graph = { version = "0.0.1", path = "../tutti-graph", features = ["contract", "testing"] }
+# The same crate as the dependency above, with its `testing` module on.
+tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+# The sample-accuracy contract harness (`tests/render/graph_contract.rs`): its
+# `ImpulseSource` and `Latent` nodes are the engine-level rows' sources.
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 assert_no_alloc = { version = "1", default-features = false }
 tutti-ump = { path = "../tutti-ump", default-features = false }
 tutti-fixtures = { path = "../../testing/tutti-fixtures" }

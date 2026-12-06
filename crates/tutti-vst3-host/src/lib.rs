@@ -37,7 +37,7 @@
 //! [`tutti-plugin-types`](../tutti-plugin-types)' — this crate re-exports them so
 //! a caller can stay format-agnostic, but does not define them. MIDI is the
 //! workspace-wide UMP: an event into the plugin is `(Offset, Ump)` (a
-//! [`tutti_graph::Offset`] into the block and a `tutti_ump::Ump`), and an event out
+//! [`tutti_graph_node::Offset`] into the block and a `tutti_ump::Ump`), and an event out
 //! of it is a [`WireMidi`] (the offset the plugin reported, unclamped); there is
 //! **no VST3-specific MIDI event trait to implement**. The crate root
 //! exposes the typed VST3 events and the translation: [`MidiEncoder`] encodes a `(Offset, Ump)`
@@ -67,7 +67,7 @@
 //! use tutti_plugin_types::{MaxBlock, Prepare, SampleRate, Samples};
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};
 //! use tutti_vst3_host::{InputEvents, LoadOptions, TransportInfo, Vst3Loaded};
-//! use tutti_graph::Offset;
+//! use tutti_graph_node::Offset;
 //! use tutti_ump::Ump;
 //!
 //! // Initialized. Parameters and the editor are reachable here, with no
@@ -299,7 +299,7 @@
 //! [`ProcessOutput`]: crate::ProcessOutput
 //! [`WindowHandle`]: crate::WindowHandle
 //! [`WireMidi`]: crate::WireMidi
-//! [`tutti_graph::Offset`]: tutti_graph::Offset
+//! [`tutti_graph_node::Offset`]: tutti_graph_node::Offset
 //! [`MidiEncoder`]: crate::MidiEncoder
 //! [`EventExt::to_midi`]: crate::EventExt::to_midi
 #![cfg_attr(docsrs, feature(doc_cfg))]

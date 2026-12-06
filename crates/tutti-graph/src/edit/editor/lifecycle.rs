@@ -6,13 +6,11 @@ use tutti_buffers::Float;
 
 use super::commit::Sending;
 use super::{BusLanes, CommitError, Committed, Editor, NotEditable, panic_text, write};
-use crate::NodeKey;
 use crate::compile::plan::{Delta, Plan};
 use crate::compile::{Shapes, compile};
 use crate::exec::Commit;
 use crate::model::spec::GraphSpec;
-use crate::node::shape::Shape;
-use crate::node::{Node, Prepare};
+use tutti_graph_node::{Node, NodeKey, Prepare, Shape};
 
 /// What a re-prepare's second half builds: the plan, the delta `compile` found
 /// against the plan before the re-prepare, every unit, and the weights of the

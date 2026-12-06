@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use tutti_fixtures::midi;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, InEvents, Node, Offset, Status};
+use tutti_graph_node::{Event, InEvents, Node, Offset, Status};
+use tutti_node_contract::Direct;
 use tutti_sf2::SoundFont;
 use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
 use tutti_ump::MidiChannel;

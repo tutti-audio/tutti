@@ -23,7 +23,7 @@ use crate::clap_probe;
 use clap_probe::{ProbeEnv, Rig, load_probe, render};
 use tutti_fixtures::machine_lock;
 
-use tutti_graph::TransportPosition;
+use tutti_graph_node::TransportPosition;
 use tutti_units::Samples;
 
 const SAMPLE_RATE: f64 = 48_000.0;

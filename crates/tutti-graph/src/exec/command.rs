@@ -67,8 +67,8 @@
 //! frame, so it sorts before one due exactly at that offset.
 //!
 //! **Param events.** A [`ParamKind`] command lands in the port's param buffer
-//! ([`SortedEvents::params`](crate::SortedEvents::params)), and only on a node
-//! whose shape declares [`Shape::param_events`](crate::Shape::param_events):
+//! ([`SortedEvents::params`](tutti_graph_node::SortedEvents::params)), and only on a node
+//! whose shape declares [`Shape::param_events`](tutti_graph_node::Shape::param_events):
 //! [`Editor::schedule`](crate::Editor::schedule) refuses any other with
 //! [`ScheduleError::NoParamEvents`]. A bypassed node is sent none, as it is
 //! sent no scheduled event.
@@ -100,11 +100,8 @@ use tutti_rt::{CappedVec, Overflow, PushError, RingReader, RingWriter, ring};
 use tutti_units::{At, Latency};
 
 use crate::compile::plan::Plan;
-use crate::event::types::{Event, EventKind};
 use crate::model::spec::EventInputPort;
-use crate::node::param_event::{ParamEvent, ParamKind};
-use crate::node::time::Env;
-use crate::node::time::{BeatCrossings, Due, Offset};
+use tutti_graph_node::{BeatCrossings, Due, Env, Event, EventKind, Offset, ParamEvent, ParamKind};
 
 /// Commands that may be outstanding at once: sent, and not yet delivered
 /// or cancelled.
@@ -145,7 +142,7 @@ pub enum ScheduleError {
         to: EventInputPort,
     },
     /// The node has an event input of that number but does not declare
-    /// [`Shape::param_events`](crate::Shape::param_events), so a param ramp or
+    /// [`Shape::param_events`](tutti_graph_node::Shape::param_events), so a param ramp or
     /// segment sent there would reach no one. Nothing was sent.
     #[error("node {} does not take param events: its shape does not declare them", .to.node.0)]
     NoParamEvents {
@@ -195,7 +192,7 @@ pub enum Scheduled {
     /// An event, delivered into the port's events.
     Event(EventKind),
     /// A param event, delivered into the port's param events. Only
-    /// a node that declares [`Shape::param_events`](crate::Shape::param_events)
+    /// a node that declares [`Shape::param_events`](tutti_graph_node::Shape::param_events)
     /// takes one.
     Param(ParamKind),
 }
@@ -704,7 +701,7 @@ pub(crate) struct Deliveries<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NodeKey;
+    use tutti_graph_node::NodeKey;
     use tutti_ump::Ump;
     use tutti_units::Frame;
 

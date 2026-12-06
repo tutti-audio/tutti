@@ -83,6 +83,13 @@ tutti-engine  ctor-result  crates/tutti-engine/src/routing.rs::OutputMap::channe
 tutti-export  ctor-result  crates/tutti-export/src/graph.rs::RenderGraph::assemble
 tutti-export  ctor-result  crates/tutti-export/src/job.rs::Job::new
 
+# tutti-graph-node
+tutti-graph-node  ctor-result  crates/tutti-graph-node/src/event/sorted.rs::SortedEvents::new
+tutti-graph-node  ctor-result  crates/tutti-graph-node/src/event/sorted.rs::SortedEvents::with_both
+tutti-graph-node  ctor-result  crates/tutti-graph-node/src/event/sorted.rs::SortedEvents::sort
+tutti-graph-node  ctor-result  crates/tutti-graph-node/src/node/param.rs::ParamPorts::try_new
+tutti-graph-node  ctor-result  crates/tutti-graph-node/src/node/param.rs::ParamPorts::try_of
+
 # tutti-graph
 tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::GraphBuilder::set_sources
 tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::Renderer::set_block
@@ -105,11 +112,6 @@ tutti-graph  setter  crates/tutti-graph/src/exec/mod.rs::Executor::set_pool
 tutti-graph  setter  crates/tutti-graph/src/model/graph.rs::Topology::set_outputs
 tutti-graph  setter  crates/tutti-graph/src/model/spec.rs::GraphSpec::set_edge_gain
 tutti-graph  node-ctor  crates/tutti-graph/src/edges/inlet.rs::InletNode::new
-tutti-graph  ctor-result  crates/tutti-graph/src/event/sorted.rs::SortedEvents::new
-tutti-graph  ctor-result  crates/tutti-graph/src/event/sorted.rs::SortedEvents::with_both
-tutti-graph  ctor-result  crates/tutti-graph/src/event/sorted.rs::SortedEvents::sort
-tutti-graph  ctor-result  crates/tutti-graph/src/node/param.rs::ParamPorts::try_new
-tutti-graph  ctor-result  crates/tutti-graph/src/node/param.rs::ParamPorts::try_of
 
 # tutti-midi-runtime
 tutti-midi-runtime  node-ctor  crates/tutti-midi-runtime/src/outbound/out_node.rs::MidiOutNode::new

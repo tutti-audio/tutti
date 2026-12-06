@@ -17,7 +17,7 @@
 //!   stretch's own start (so a seek or a wrap before it is already in the
 //!   stretch's start).
 //! - **A loop wrap**, the same way, at the loop's end.
-//! - **An [`Env`](tutti_graph::Env) change** that is not the stretch going on:
+//! - **An [`Env`](tutti_graph_node::Env) change** that is not the stretch going on:
 //!   a start or stop, a loop edit, a seek. The engine's own tempo changes
 //!   (a map step or a ramp's cell edge) are in `Env::changes` too, and are
 //!   not entries: a change is one only when the transport at its frame is not
@@ -30,7 +30,7 @@
 //! runs from `take`, once per call, for the frames that call puts into the
 //! chunk, and reads that call's own `Env` (its changes, shifted to the node's
 //! input time by its arrival latency, and the transport at any frame through
-//! [`Cx::transport_at`](tutti_graph::Cx::transport_at)). A map point or a wrap
+//! [`Cx::transport_at`](tutti_graph_node::Cx::transport_at)). A map point or a wrap
 //! is predicted from the stretch the walk is on, so it is found in the call it
 //! falls in, whichever call began the chunk. A change that reaches the node's
 //! input in a later call than the one that rendered it (arrival latency past
@@ -47,7 +47,7 @@
 //! on past a dropped change (it re-seats on it without an entry), so each
 //! further one is counted too and none is counted twice.
 
-use tutti_graph::{Cx, MAX_TRANSPORT_CHANGES, Offset};
+use tutti_graph_node::{Cx, MAX_TRANSPORT_CHANGES, Offset};
 use tutti_music::LoopRange;
 use tutti_tempo::TempoView;
 use tutti_units::{Beat, Samples, Seconds};
@@ -165,7 +165,7 @@ impl Stretch {
     /// step or a ramp's cell edge, which is not a seek, is one).
     fn continues(
         &self,
-        t: &tutti_graph::TransportPosition,
+        t: &tutti_graph_node::TransportPosition,
         frame: usize,
         view: &mut TempoView<'_>,
     ) -> bool {

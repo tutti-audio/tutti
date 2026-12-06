@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 //! SoundFont (`.sf2`) playback for the Tutti audio engine.
 //!
-//! The crate has one type, `SoundFontUnit`: a graph node (`tutti_graph::Node`)
+//! The crate has one type, `SoundFontUnit`: a graph node (`tutti_graph_node::Node`)
 //! with no audio inputs, five outputs and one MIDI event input. Build it from a
 //! decoded `SoundFont` and a `SoundFontConfig` (a `Polyphony` and a `MidiGroup`: the rate
 //! is the graph's), choose a preset with `select(channel, &Preset)` (its bank and
@@ -34,8 +34,9 @@
 //! use tutti_buffers::MaxBlock;
 //! use tutti_graph::{OutputPort, PortSource};
 //! use tutti_units::{SampleRate, Samples};
-//! use tutti_graph::NodeKey;
-//! use tutti_graph::{Editor, Prepare};
+//! use tutti_graph_node::NodeKey;
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::Editor;
 //! use tutti_ump::{MidiChannel, U7};
 //! use tutti_sf2::SoundFont;
 //! use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
@@ -206,7 +207,7 @@ pub use player::MissingPresets;
 mod fork;
 mod node;
 
-use tutti_graph::{EventKind, HostValues, Initials, NodeConfig, SubBlocks};
+use tutti_graph_node::{EventKind, HostValues, Initials, NodeConfig, SubBlocks};
 use tutti_midi_protocol::channel_voice;
 use tutti_sf2::Preset;
 use tutti_ump::{Attribute, MidiChannel, NoteNumber, NoteVelocity, U7, Ump, Voice2};
@@ -231,7 +232,7 @@ pub const SYNTH_BLOCK_FRAMES: usize = Render::BLOCK;
 ///
 /// No audio inputs, five outputs and one MIDI event input: the unit is a
 /// source. The outputs are, in order, the dry left and right pair (the sound a
-/// host plays: this is the unit's [`tutti_graph::InstrumentNode::main_outputs`]), the chorus
+/// host plays: this is the unit's [`tutti_graph_node::InstrumentNode::main_outputs`]), the chorus
 /// send left and right, and the reverb send (mono). The unit has no effect
 /// inside it: the sends are what each voice would send to one, at the level the
 /// preset and the channel ask (SF2 2.04 section 8.1.2, generators 15 and 16, and
@@ -243,7 +244,7 @@ pub const SYNTH_BLOCK_FRAMES: usize = Render::BLOCK;
 /// (`Status::Masked`), and a unit with no voice sounding is `Status::Idle`. Make it from a [`SoundFontConfig`] with `from`, pick a preset with
 /// [`select`](Self::select) (a preset's bank and program) or
 /// [`program_change`](Self::program_change), then insert it into a graph
-/// (it implements `tutti_graph::Node` and `tutti_graph::IntoNode`, with no
+/// (it implements `tutti_graph_node::Node` and `tutti_graph_node::IntoNode`, with no
 /// controls) and wire a clip or a keyboard queue to its event input. Events
 /// are applied at their own offset within a block, to the 8-frame resolution
 /// [`SYNTH_BLOCK_FRAMES`] explains.
@@ -266,7 +267,7 @@ pub const SYNTH_BLOCK_FRAMES: usize = Render::BLOCK;
 ///
 /// # Resetting and ringing out
 ///
-/// [`reset`](tutti_graph::Node::reset) cuts every voice, forgets the pedals
+/// [`reset`](tutti_graph_node::Node::reset) cuts every voice, forgets the pedals
 /// and held keys, returns the performance controllers (modulation,
 /// expression, bend) to their defaults and mutes the effects; the bank,
 /// program, volume and pan a host selected stay, and so do the master volume,

@@ -21,10 +21,8 @@ use tutti_platform::Instant;
 
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::midi;
-use tutti_graph::{
-    Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, Executor, HostValues,
-    NodeConfig, NodeKey, Prepare, TransportPosition,
-};
+use tutti_graph::{Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, Executor};
+use tutti_graph_node::{HostValues, NodeConfig, NodeKey, Prepare, TransportPosition};
 use tutti_midi_runtime::{DeviceGeneration, DeviceInput, InputInlets, MidiInputConfig};
 use tutti_ump::{CCNumber, MidiChannel, U7, Ump};
 use tutti_units::{SampleRate, Samples};

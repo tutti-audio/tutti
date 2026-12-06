@@ -1,7 +1,7 @@
 //! Events that name a node name it by the key a patch declared it under.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, ForkByClone, Io, MAX_PORTS, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, MAX_PORTS, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
 use tutti_session::{NodeDecl, PatchError, ReplaceRefused, Session, SessionEvent};
 use tutti_units::SampleRate;

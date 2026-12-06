@@ -15,17 +15,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::Topology;
 use crate::model::bus_edge::{BusFeed, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::{ChannelFeed, LatencyGraph, PortFeed};
 use crate::{Edge, EdgeId, InputPort, PortSource};
 use crate::{Invalid, Valid};
-use crate::{NodeKey, Topology};
 use tutti_buffers::{ChannelLayout, ChannelSet};
+use tutti_graph_node::{NodeKey, Resolution};
 use tutti_units::Samples;
 
 use crate::model::param_cells::ParamIn;
-use crate::node::Resolution;
 
 /// An event **input** port of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -91,7 +91,7 @@ impl EventOutputPort {
 /// ```compile_fail
 /// use tutti_graph::{EventEdge, EventInputPort, GraphSpec};
 /// use tutti_graph::OutputPort;
-/// use tutti_graph::NodeKey;
+/// use tutti_graph_node::NodeKey;
 /// let mut g = GraphSpec::default();
 /// let audio = OutputPort::new(NodeKey(1), 0);
 /// g.connect_events(EventInputPort::new(NodeKey(2), 0), EventEdge::Direct(audio));
@@ -99,7 +99,7 @@ impl EventOutputPort {
 ///
 /// ```
 /// use tutti_graph::{EventEdge, EventInputPort, EventOutputPort, GraphSpec};
-/// use tutti_graph::NodeKey;
+/// use tutti_graph_node::NodeKey;
 /// let mut g = GraphSpec::default();
 /// let events = EventOutputPort::new(NodeKey(1), 0);
 /// g.connect_events(EventInputPort::new(NodeKey(2), 0), EventEdge::Direct(events));
@@ -308,7 +308,7 @@ impl GraphSpec {
     /// source **replaces** the base from its first event on (ramps and
     /// segments addressed to [`EdgeGain::ADDR`]), the value is clamped to
     /// the lane's range, a source that changes (or goes) crossfades over
-    /// [`DECLICK`](crate::DECLICK), an undriven lane reads its
+    /// [`DECLICK`](tutti_graph_node::DECLICK), an undriven lane reads its
     /// base, and a lane's first block starts at its value. The rules are the
     /// param port's, stated once on [`connect_param`](Self::connect_param). The step is the sum's own, so
     /// the lane's values have no slot of their own.
@@ -402,12 +402,12 @@ impl GraphSpec {
     /// offsets at least as finely as `resolution`.
     ///
     /// **The rule:** `compile` refuses a marked edge whose sink declares a
-    /// coarser [`Shape::event_resolution`](crate::Shape::event_resolution)
+    /// coarser [`Shape::event_resolution`](tutti_graph_node::Shape::event_resolution)
     /// ([`CompileError::ResolutionTooCoarse`](crate::CompileError::ResolutionTooCoarse)).
     /// Unmarked edges are never refused — a note into a block-rate node is
     /// late by at most a block, which is a choice a patch may make; sample-
     /// accurate automation into one silently is not. So the edge carrying
-    /// [`ParamRamp`](crate::ParamRamp) automation is the one to mark
+    /// [`ParamRamp`](tutti_graph_node::ParamRamp) automation is the one to mark
     /// [`Resolution::Sample`]. A marked edge must exist ([`validate`](Self::validate)
     /// checks it): remove edges with [`disconnect_events`](Self::disconnect_events),
     /// which drops the mark too (editing `events` by hand does not), or drop
@@ -450,7 +450,7 @@ impl GraphSpec {
     /// job (a control lane).
     ///
     /// The port must be one its node declares
-    /// ([`Shape::params`](crate::Shape::params)), or `compile` refuses it
+    /// ([`Shape::params`](tutti_graph_node::Shape::params)), or `compile` refuses it
     /// ([`CompileError::UnknownParam`](crate::CompileError::UnknownParam)).
     /// Until a range is set ([`Editor::set_param_range`](crate::Editor::set_param_range))
     /// the value is not clamped.
@@ -468,31 +468,31 @@ impl GraphSpec {
     ///
     /// - **The base** is the node's own control — a `Param<U>` it hands out in
     ///   its `Controls` — read once per block through
-    ///   [`Node::param_base`](crate::Node::param_base) and ramped linearly
+    ///   [`Node::param_base`](tutti_graph_node::Node::param_base) and ramped linearly
     ///   across the block, landing exactly on the new value at its last frame,
     ///   so a fader move does not zipper.
     /// - **The event source replaces the base**. Its
-    ///   [`ParamRamp`](crate::ParamRamp)s and
-    ///   [`ParamSegment`](crate::ParamSegment)s addressed to the param are
+    ///   [`ParamRamp`](tutti_graph_node::ParamRamp)s and
+    ///   [`ParamSegment`](tutti_graph_node::ParamSegment)s addressed to the param are
     ///   the param's own value, sample-accurate, from the source's first
     ///   event on (a first ramp starts from the base at its frame, also
     ///   when it replaces a segment sent first on that frame); before
     ///   it, a source with nothing to say is not a source: outside the
     ///   connect's declick the port reads
-    ///   [`ParamInput::Base`](crate::ParamInput::Base), as unconnected,
+    ///   [`ParamInput::Base`](tutti_graph_node::ParamInput::Base), as unconnected,
     ///   and delivers frames from the block of the source's first event
     ///   on. Automation replaces the knob, as in
     ///   every DAW. Other events are ignored.
     /// - **An undriven param resolves to its base, never to 0.** A port with
     ///   no source this block reads
-    ///   [`ParamInput::Base`](crate::ParamInput::Base), and the node uses its
+    ///   [`ParamInput::Base`](tutti_graph_node::ParamInput::Base), and the node uses its
     ///   own control, exactly as if nothing could drive it: the fast path
     ///   costs one branch, and nothing is copied. A port can be connected and
     ///   disconnected by any commit.
     /// - **Connecting or disconnecting is declicked.** When a port's source
     ///   changes (a new one, or none), its output crossfades from where it
     ///   was — the last value it delivered, or the base — to the new value
-    ///   over [`DECLICK`](crate::DECLICK). Nothing else
+    ///   over [`DECLICK`](tutti_graph_node::DECLICK). Nothing else
     ///   is smoothed: a step in a source lands on its frame (the
     ///   sample-accuracy contract). A unit's **first** block is not a change:
     ///   a unit placed by a commit (an insert, a hard replace, a fork, a
@@ -508,7 +508,7 @@ impl GraphSpec {
     ///   fork's included) starts with no ramp, so a source must send its
     ///   current value on its first block for the port to read it (a control
     ///   lane does, having nothing in flight; a hand-wired source answers
-    ///   [`EventKind::Resync`](crate::EventKind::Resync) or drives the knob
+    ///   [`EventKind::Resync`](tutti_graph_node::EventKind::Resync) or drives the knob
     ///   instead).
     /// - **A crossfade's base.** A [`replace`](crate::Editor::replace) with a
     ///   fade keeps the key's param state, so both units hear one source;
@@ -572,7 +572,7 @@ impl GraphSpec {
             && *gains == other.gains
     }
 
-    /// Checks everything that does not need the nodes' [`Shape`](crate::Shape)s.
+    /// Checks everything that does not need the nodes' [`Shape`](tutti_graph_node::Shape)s.
     ///
     /// The `Topology` half runs `Topology::validate` unchanged; the event
     /// half checks that every event edge names nodes that exist and that no

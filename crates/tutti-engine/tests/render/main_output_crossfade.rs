@@ -2,18 +2,19 @@
 //! samples bit for bit: the old main output's channels are outputs of the plan like
 //! the main output's own, claimed and written by the same tasks.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Fade, InputPort, OutputPort, Pool, PortSource, WorkerPool,
+    testing::WireDeclared,
+};
 
 use crate::support;
-use tutti_graph::EdgeId;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
 use tutti_engine::Engine;
-use tutti_graph::{Edge, Editor, Fade, ForkByClone, InputPort, NodeKey, OutputPort};
-use tutti_graph::{Pool, PortSource, Prepare, WorkerPool};
+use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
 use tutti_timeline::Transport;
 use tutti_units::{Hz, SampleRate, Samples, Seconds};
 

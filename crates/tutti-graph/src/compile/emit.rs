@@ -24,9 +24,8 @@ use crate::compile::shapes::Units;
 use crate::compile::timing::Timing;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, ValidGraph};
-use crate::node::shape::Shape;
-use crate::node::{InPlaceMask, MAX_PORTS, Prepare};
-use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, NodeKey, OutputPort, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, OutputPort, PortSource};
+use tutti_graph_node::{InPlaceMask, MAX_PORTS, NodeKey, Prepare, Shape};
 use tutti_units::{Latency, Samples};
 
 /// The ops, in emission order, with the values they write and read.
@@ -661,7 +660,7 @@ impl<'a> Emitter<'a> {
                         refs[..] == [ERef::Val(self.event_source(from))]
                             && units.shape_of(from.node).event_capacity.is_some_and(|c| {
                                 shape.event_input_capacity.is_some_and(|b| {
-                                    crate::event::writer::note_off_room(c.get() as usize)
+                                    tutti_graph_node::note_off_room(c.get() as usize)
                                         <= b.get() as usize
                                 })
                             })

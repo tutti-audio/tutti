@@ -26,7 +26,7 @@ use super::{Report, Tree};
 /// `temporary:`.
 pub(super) const ALLOW: &[(&str, &str, &str)] = &[
     (
-        "tutti-graph",
+        "tutti-graph-node",
         "ForkFault",
         "permanent: `source()` is `ForkCause::get()`, and `ForkCause` is a wrapper that is not itself an `Error`, so `#[source]` cannot name it",
     ),

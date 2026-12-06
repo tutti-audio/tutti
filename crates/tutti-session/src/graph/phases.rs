@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use tutti_buffers::Float;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use super::{Graph, Retried};
 use crate::SessionEvent;
@@ -48,8 +48,8 @@ impl<F: Float> Graph<F> {
         let mut sums: BTreeMap<(NodeKey, Option<u16>), (u64, u64)> = BTreeMap::new();
         for loss in self.take_event_losses() {
             let sum = sums.entry((loss.node, loss.port)).or_default();
-            sum.0 += u64::from(loss.count);
-            sum.1 += u64::from(loss.recovered);
+            sum.0 += loss.count.dropped();
+            sum.1 += loss.recovered.get();
         }
         out.extend(
             sums.into_iter()

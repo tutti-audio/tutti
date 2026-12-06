@@ -22,8 +22,7 @@
 use tutti_rt::CappedVec;
 use tutti_ump::Ump;
 
-use crate::event::types::{Event, EventKind};
-use crate::node::time::Offset;
+use tutti_graph_node::{Event, EventKind, Offset};
 
 /// What a port has been told is held ([`tutti_ump::Held`]: the keys down, the
 /// hold pedals down and the bends off centre) and how it is closed into a block.

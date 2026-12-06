@@ -6,15 +6,17 @@
 //! runs as a child of this binary (the pattern of `tutti-fixtures`'
 //! `rt_alloc_check`) and the test reads the child's exit status.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, Executor, OutputPort, PortSource,
+    testing::WireDeclared,
+    testing::{self as common, prepare},
+};
 
 use std::process::Command;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::testing::{self as common, prepare};
-use tutti_graph::{
-    Cx, Editor, Executor, Io, Node, NodeKey, OutputPort, PortSource, Prepare, RenderMode, Shape,
-    Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, RenderMode, Shape, Status, TransportPosition, Unforkable,
 };
 
 const BLOCK: usize = 32;

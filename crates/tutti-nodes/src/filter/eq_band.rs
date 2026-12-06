@@ -2,7 +2,7 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, HasParam, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
     ParamSet, Prepare, Shape, Status,
 };
@@ -19,7 +19,7 @@ use tutti_dsp::{SimdLanes, SvfType};
 /// inserted with. Stack several to build a parametric EQ, one band
 /// per [`SvfType`]. A band's bypass is not here: it is `NodeMode::Bypassed`
 /// (a session's `ModeTarget`), the graph's for every node: a crossfade of
-/// [`DECLICK`](tutti_graph::DECLICK), bit-exact once it is over.
+/// [`DECLICK`](tutti_graph_node::DECLICK), bit-exact once it is over.
 ///
 /// Made from an [`EqBandConfig`] (`EqBandNode::from`). `F` is the float of the graph it runs in.
 #[derive(Clone, Debug)]
@@ -100,7 +100,7 @@ impl<F: Float + SimdLanes> Node<F> for EqBandNode<F> {
     /// Its tail is the inner filter's: [`Tail::Unknown`](tutti_units::Tail::Unknown).
     fn shape(&self) -> Shape {
         Shape::through_unassigned(ChannelLayout::MONO)
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
             .tail(self.svf.shape().tail)
     }
 
@@ -152,7 +152,7 @@ impl<F: Float + SimdLanes> IntoNode<F> for EqBandNode<F> {
     type Controls = ParamSet;
 
     fn into_parts(self) -> NodeParts<ParamSet, F> {
-        tutti_graph::param_parts(self)
+        tutti_graph_node::param_parts(self)
     }
 }
 
@@ -161,7 +161,7 @@ mod tests {
     use super::*;
     use crate::filter::test_utils::{generate_sine, rms};
     use tutti_buffers::Planes;
-    use tutti_graph::contract::{drive, prepared};
+    use tutti_node_contract::{drive, prepared};
     use tutti_units::SampleRate;
 
     /// `eq`, prepared at 44.1 kHz, over `input` in one block.

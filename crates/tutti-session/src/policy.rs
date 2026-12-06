@@ -190,7 +190,7 @@ impl<K: crate::AppKey, C: Clock> Session<K, C> {
     /// Applies a staged policy to the engine, in [`Phase::Commit`](crate::Phase::Commit).
     pub(crate) fn apply_output_policy(
         &mut self,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         let Some(policy) = self.output.policy.take_staged() else {
             return;

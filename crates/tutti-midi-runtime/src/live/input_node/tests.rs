@@ -201,13 +201,13 @@ fn a_group_has_ports_of_its_own() {
 /// How many events a following node sends at the block in which a device
 /// arrives, after it was sent a note-on and was `reset` or not.
 fn sent_at_arrival(reset: bool) -> usize {
-    use tutti_graph::Event;
-    use tutti_graph::contract::Direct;
+    use tutti_graph_node::Event;
+    use tutti_node_contract::Direct;
     let (mut writer, generation) = DeviceGeneration::new();
     let config = MidiInputConfig::new().following(&generation);
     let node = NodeConfig::<f32>::build(&config, &HostValues::new());
     let mut d = Direct::new(node, SampleRate::SR_48K, 64);
-    let shape = tutti_graph::Node::<f32>::shape(&*d.node);
+    let shape = tutti_graph_node::Node::<f32>::shape(&*d.node);
     let input = shape.event_input(0).expect("an event input");
     let on = midi::note_on(
         MidiChannel::of(0),
@@ -217,7 +217,7 @@ fn sent_at_arrival(reset: bool) -> usize {
     d.events(input, &[Event::midi(Offset::ZERO, on)]);
     d.block();
     if reset {
-        tutti_graph::Node::<f32>::reset(&mut *d.node);
+        tutti_graph_node::Node::<f32>::reset(&mut *d.node);
     }
     d.events(input, &[]);
     writer.arrive();

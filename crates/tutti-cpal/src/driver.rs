@@ -260,7 +260,7 @@ where
     /// As [`StreamHost::sync_to_graph`].
     pub fn sync_to_graph(
         &mut self,
-        prepared: &tutti_graph::Prepare,
+        prepared: &tutti_graph_node::Prepare,
     ) -> core::result::Result<(), tutti_engine::QuantumOutOfRange> {
         self.host.sync_to_graph(prepared)
     }

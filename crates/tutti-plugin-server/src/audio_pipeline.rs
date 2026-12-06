@@ -13,8 +13,7 @@
 use crate::served::Render;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_plugin_ipc::{BlockWrites, ProcessAudioData, Refusals, SlabLayout, SlabWriter};
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};

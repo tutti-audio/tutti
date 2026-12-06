@@ -1,11 +1,13 @@
 //! `Editor::fork`: a copy of the graph (or of what feeds one node) that
 //! shares no state with the live one.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
-use tutti_graph::testing::feed_output;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Fade, FeedbackFrom,
+    ForkError, ForkRemains, ForkTarget, GraphBuilder, InputPort, OutputPort, PendingFork,
+    PortSource, Renderer, testing as common,
+    testing::feed_output,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -13,14 +15,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::{Kind, TestNode, bits, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventEdge, EventInputPort, EventOutputPort, Fade, FadeLaw, ForkBuild, ForkByClone,
-    ForkCause, ForkError, ForkFault, ForkFaultKind, ForkHealth, ForkRemains, ForkSource,
-    ForkTarget, Forked, GraphBuilder, IntoNode, Io, Node, NodeParts, ParamNode, ParamSet,
-    PendingFork, Prepare, RenderMode, Renderer, Shape, Status, Unforkable, param_parts,
+use tutti_graph_node::{
+    Cx, FadeLaw, ForkBuild, ForkByClone, ForkCause, ForkFault, ForkFaultKind, ForkHealth,
+    ForkSource, Forked, IntoNode, Io, Node, NodeKey, NodeParts, ParamNode, ParamSet, Prepare,
+    RenderMode, Shape, Status, Unforkable, param_parts,
 };
-use tutti_graph::{Edge, FeedbackFrom, InputPort, OutputPort, PortSource};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Samples, Tail, UnitParam};
 
@@ -156,7 +155,7 @@ impl ParamNode for Level {
     fn param_set(&self) -> ParamSet {
         ParamSet::builder()
             .param(
-                tutti_graph::DeclaredUnit::of::<tutti_units::Amplitude>(),
+                tutti_graph_node::DeclaredUnit::of::<tutti_units::Amplitude>(),
                 UnitParam::Volume,
                 self.0.as_atomic(),
             )
@@ -803,7 +802,7 @@ fn a_replace_moves_forking_to_the_new_unit() {
 /// could not commit.
 #[test]
 fn a_fork_carries_event_capacity_and_its_own_marks() {
-    use tutti_graph::Resolution;
+    use tutti_graph_node::Resolution;
     let (emit, fold, emit2, fold2) = (NodeKey(1), NodeKey(2), NodeKey(3), NodeKey(4));
     let pre = prepare(64);
     let (mut ed, _exec) = Editor::with_event_capacity(pre, 8);
@@ -839,7 +838,7 @@ fn a_fork_carries_event_capacity_and_its_own_marks() {
     let (mut l, mut r) = (vec![0.0f32; 64], vec![0.0f32; 64]);
     fx.process(
         64,
-        &tutti_graph::TransportPosition::default(),
+        &tutti_graph_node::TransportPosition::default(),
         &[],
         &mut [&mut l[..], &mut r[..]],
     );
@@ -870,21 +869,21 @@ struct Ramp {
 }
 
 impl Node for Ramp {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
             .tail(tutti_units::Tail::Unbounded)
     }
-    fn prepare(&mut self, _p: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _p: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _cx: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         for s in io.output(0).iter_mut() {
             *s = self.n;
             self.n += 1.0;
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {
         self.n = 0.0;
@@ -900,7 +899,7 @@ fn a_fork_by_clone_node_forks_from_reset() {
     ed.insert(
         NodeKey(1),
         "ramp",
-        tutti_graph::ForkByClone(Ramp { n: 7.0 }),
+        tutti_graph_node::ForkByClone(Ramp { n: 7.0 }),
     );
     ed.wire_declared_outputs(vec![out(NodeKey(1), 0)]).unwrap();
     ed.commit().unwrap();
@@ -938,13 +937,13 @@ fn a_main_output_fork_holds_only_what_the_outputs_reach() {
     ed.insert(
         NodeKey(1),
         "ramp",
-        tutti_graph::ForkByClone(Ramp { n: 0.0 }),
+        tutti_graph_node::ForkByClone(Ramp { n: 0.0 }),
     );
     ed.insert(NodeKey(2), "mic", Unforkable(Ramp { n: 0.0 }));
     ed.insert(
         NodeKey(3),
         "idle",
-        tutti_graph::ForkByClone(Ramp { n: 0.0 }),
+        tutti_graph_node::ForkByClone(Ramp { n: 0.0 }),
     );
     ed.wire_declared_outputs(vec![out(NodeKey(1), 0)]).unwrap();
     let (fork, _fork_exec) = ed

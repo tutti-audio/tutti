@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use atomic_float::AtomicF64;
 use tutti_buffers::Float;
 use tutti_curve::Piece;
-use tutti_graph::{
+use tutti_graph_node::{
     Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, Node, NodeParts, Offset,
     OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader, ParamSegment, PlayReading,
     Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,

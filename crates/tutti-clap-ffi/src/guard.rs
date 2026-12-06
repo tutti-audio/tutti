@@ -3,7 +3,7 @@
 //! [`PanicTally`](tutti_rt::PanicTally).
 
 use std::ffi::{CStr, c_char, c_void};
-use tutti_graph::TEXT_CAPACITY;
+use tutti_graph_node::TEXT_CAPACITY;
 
 /// A nul-terminated string a plugin passed, copied lossily; empty for null.
 ///

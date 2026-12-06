@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::last_good::LastGood;
 use tutti_buffers::{ChannelLayout, Float, Wave};
 use tutti_dsp::{GrainSettings, Granular, MaxGrains};
-use tutti_graph::{Cx, Io, Node, ParamInput, Params, Prepare, Shape, Shared, Status};
+use tutti_graph_node::{Cx, Io, Node, ParamInput, Params, Prepare, Shape, Shared, Status};
 use tutti_rt::Param;
 use tutti_units::{Cents, Hz, Normalized, Samples, Seconds, Tail, Unit, UnitParam};
 
@@ -41,7 +41,8 @@ use tutti_units::{Cents, Hz, Normalized, Samples, Seconds, Tail, Unit, UnitParam
 /// # use tutti_buffers::Planes;
 /// use std::sync::Arc;
 /// use tutti_buffers::{ChannelLayout, Interleaved, MaxBlock, Wave};
-/// use tutti_graph::{GraphBuilder, Prepare};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::GraphBuilder;
 /// use tutti_nodes::{GranularConfig, GranularNode, GranularSource};
 /// use tutti_units::{Hz, SampleRate, Samples, Seconds};
 ///

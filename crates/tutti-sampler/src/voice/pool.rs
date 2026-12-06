@@ -16,7 +16,7 @@ use crate::lanes::{BlockScratch, UNPREPARED_FRAMES, silenced_slices};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkCause, ForkSource, Forked, HasPublished, IntoNode, Io, Node, NodeParts, Prepare,
     RenderMode, Shape, Status,
 };
@@ -152,7 +152,7 @@ pub(crate) fn retirement_capacity(voices: usize) -> usize {
 ///
 /// # As a graph node
 ///
-/// A `tutti_graph::Node`. Its controls ([`IntoNode`]) are its
+/// A `tutti_graph_node::Node`. Its controls ([`IntoNode`]) are its
 /// [`VoicePoolControls`], the node's one published entry: a session's write of the
 /// table is their `replace`, which builds the voices the new rows need and sends them
 /// through a private ring, and their sweep collects what the pool retired.
@@ -452,7 +452,7 @@ impl<F: SamplerFloat> Node<F> for VoicePool<F> {
         Shape::source_unassigned(self.channels)
             .tail(self.ring_out())
             // Its voices arrive while it plays, so its cost is not known when it is placed.
-            .cost(tutti_graph::Cost::Heavy)
+            .cost(tutti_graph_node::Cost::Heavy)
     }
 
     /// The rate every slot and its source run at, and

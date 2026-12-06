@@ -24,7 +24,7 @@ use tutti_buffers::MaxBlock;
 use support::clap_probe;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
     MainOutput, Mention, ModeTarget, NodeDecl, NodeMode, PluginDecl, Session, WireStart, Wires,
@@ -53,7 +53,7 @@ struct Click {
 
 impl Node for Click {
     fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO).cost(tutti_graph::Cost::Light)
+        Shape::source_unassigned(ChannelLayout::MONO).cost(tutti_graph_node::Cost::Light)
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {

@@ -12,7 +12,7 @@
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::main_thread;
 use tutti_fixtures::midi;
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph_node::{Offset, UmpAt};
 
 use tutti_plugin_contract::spec::{Mode, Param};
 use tutti_plugin_contract::{

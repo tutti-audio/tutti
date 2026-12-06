@@ -3,7 +3,7 @@
 use tutti_buffers::{ChannelIndex, ChannelLayout, MAX_CHANNELS};
 use tutti_buffers::{Float, InputOutput};
 use tutti_dsp::{ChannelOutOfRange, Polarity};
-use tutti_graph::{
+use tutti_graph_node::{
     Cost, Cx, ForkByClone, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts,
     Prepare, Shape, Status,
 };

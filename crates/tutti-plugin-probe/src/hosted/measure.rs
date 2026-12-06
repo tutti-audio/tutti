@@ -33,7 +33,7 @@ use std::time::Duration;
 use tutti_buffers::InputOutput;
 use tutti_platform::{Deadline, Instant};
 
-use tutti_graph::{MAX_NODE_TAIL, Offset, UmpAt};
+use tutti_graph_node::{MAX_NODE_TAIL, Offset, UmpAt};
 use tutti_plugin_types::{
     Activation, Controller, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock, MeasureFailure,
     Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef, PluginTail,
@@ -59,7 +59,7 @@ const SILENCE: Seconds = Seconds::new(1.0);
 /// it, for the plugin to count as settled.
 const SETTLE: Seconds = Seconds::new(1.0);
 
-/// What the stimulus render runs past [`tutti_graph::MAX_NODE_TAIL`]: **the render
+/// What the stimulus render runs past [`tutti_graph_node::MAX_NODE_TAIL`]: **the render
 /// budget is `MAX_NODE_TAIL` plus this**, a time converted at the configuration's
 /// rate, so it follows the graph's bound at every rate and the two cannot drift. A
 /// plugin still above the floor when the budget runs out has rung past the bound, so:

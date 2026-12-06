@@ -18,7 +18,7 @@ use tutti_buffers::{
     Bed, ChannelLayout, ChannelTopology, Fold, FoldError, InputOutput, MAX_CHANNELS, Mono, MonoMut,
     Planes, PlanesMut, Sample,
 };
-use tutti_graph::{
+use tutti_graph_node::{
     Buses, Cx, HostValues, Initials, Inputs, IntoNode, Io, MAX_PORTS, Node, NodeConfig, NodeParts,
     Outputs, ParamNode, ParamSet, Prepare, Shape, Shared, Status,
 };
@@ -876,7 +876,7 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
 }
 
 // The params a [`ConvolverNode`] lets the graph modulate: the wet gain.
-tutti_graph::declare_params!([F: FftFloat + Lerp] ConvolverNode<F>, n {
+tutti_graph_node::declare_params!([F: FftFloat + Lerp] ConvolverNode<F>, n {
     Volume => Amplitude { whole } = &n.gain,
 } config [S: Sample] ConvolverConfig<S>, [] FirConvolverConfig);
 
@@ -1040,12 +1040,12 @@ impl<F: FftFloat + Lerp> ParamNode<F> for ConvolverNode<F> {
 }
 
 /// Inserted with its [`ParamSet`] as its controls and a fork that
-/// detaches the gain ([`tutti_graph::param_parts`]).
+/// detaches the gain ([`tutti_graph_node::param_parts`]).
 impl<F: FftFloat + Lerp> IntoNode<F> for ConvolverNode<F> {
     type Controls = ParamSet;
 
     fn into_parts(self) -> NodeParts<ParamSet, F> {
-        tutti_graph::param_parts(self)
+        tutti_graph_node::param_parts(self)
     }
 }
 
@@ -1056,7 +1056,7 @@ mod tests {
     use crate::test_support::{RATE, drive_block, prepared};
     use std::sync::Arc;
     use tutti_fixtures::signal::{decay_ir, room_ir};
-    use tutti_graph::contract::drive;
+    use tutti_node_contract::drive;
     use tutti_units::SampleRate;
     use tutti_units::Seconds;
 
@@ -1431,7 +1431,7 @@ mod direct_sum {
     use super::*;
     use crate::convolution::test_nodes;
     use tutti_fixtures::signal::decay_ir;
-    use tutti_graph::contract::{drive, prepared};
+    use tutti_node_contract::{drive, prepared};
     use tutti_units::{SampleRate, Seconds};
 
     const BLOCK: usize = 64;
@@ -1696,7 +1696,7 @@ mod layouts {
     use crate::test_support::{RATE, noise, prepared};
     use std::sync::Arc;
     use tutti_buffers::{AmbisonicFormat, Bed, ChannelTopology};
-    use tutti_graph::contract::drive;
+    use tutti_node_contract::drive;
 
     const BLOCK: usize = 64;
 
@@ -2196,7 +2196,7 @@ mod in_an_f64_graph {
     /// finite one: the block after the write is the earlier gain (`1/3`) times the signal.
     #[test]
     fn an_infinite_gain_cell_holds_the_last_finite_gain() {
-        use tutti_graph::contract::Direct;
+        use tutti_node_contract::Direct;
         const BLOCK: usize = 64;
         let h = [1.0 / 7.0];
         let x = wide_signal(BLOCK);

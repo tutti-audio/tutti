@@ -8,7 +8,7 @@ use crate::last_good::LastGood;
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Float};
 use tutti_dsp::{Wavetable, WavetableOscillator, WavetableStep};
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Shared, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Shared, Status};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate, Tail, UnitParam};
 
@@ -26,7 +26,7 @@ use tutti_units::{Amplitude, Hz, Normalized, SampleRate, Tail, UnitParam};
 /// position ([`UnitParam::Position`], a [`Normalized`] position along the table's frames),
 /// all read per frame: a driven control signal's every frame is heard, and a non-finite
 /// driven value holds the last finite one. Made from a [`WavetableConfig`]
-/// (`WavetableNode::from`); inserted, its controls are a [`ParamSet`](tutti_graph::ParamSet); a fork starts from the
+/// (`WavetableNode::from`); inserted, its controls are a [`ParamSet`](tutti_graph_node::ParamSet); a fork starts from the
 /// values last set through it, at phase 0.
 ///
 /// The node renders silence until the graph prepares it at the device rate
@@ -37,7 +37,8 @@ use tutti_units::{Amplitude, Hz, Normalized, SampleRate, Tail, UnitParam};
 /// ```
 /// # use tutti_buffers::{Mono, Planes};
 /// use tutti_dsp::Wavetable;
-/// use tutti_graph::{GraphBuilder, Prepare};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::GraphBuilder;
 /// use tutti_nodes::{WavetableConfig, WavetableNode};
 /// use tutti_units::{Hz, SampleRate, Samples};
 /// use tutti_buffers::{ChannelLayout, MaxBlock};
@@ -133,7 +134,7 @@ impl<F: Float> Node<F> for WavetableNode<F> {
     /// frame at most, `Light`.
     fn shape(&self) -> Shape {
         Shape::source_unassigned(self.width)
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
             .tail(Tail::None)
             .param_ports(self.declared_ports())
     }

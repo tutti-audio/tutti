@@ -13,7 +13,9 @@
 //! Read the numbers the way `engine_render`'s header describes: elem/s ÷
 //! 48 000 is the realtime multiple, and at 64 frames the budget is 1.333 ms.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, OutputPort, PlanTap, PortSource, TapId, TapOptions, testing::WireDeclared,
+};
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -23,9 +25,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_engine::{AudioCallbackState, Engine, OutputBlock, process_audio};
-use tutti_graph::{Editor, PlanTap, Prepare};
-use tutti_graph::{NodeKey, TapId, TapOptions};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_nodes::testing::Osc;
 use tutti_timeline::Transport;
 use tutti_units::SampleRate;

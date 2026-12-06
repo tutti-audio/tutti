@@ -6,7 +6,7 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_midi_runtime::MidiOut;
 use tutti_session::{LiveSession, Session};
 use tutti_ump::{Message, MidiGroup, System, Ump};
@@ -29,7 +29,7 @@ struct Wire(Arc<Mutex<Vec<Vec<UmpAt>>>>);
 
 impl MidiOut for Wire {
     fn queue_timed(&self, batch: &[tutti_midi_runtime::Outgoing]) -> tutti_midi_runtime::Taken {
-        let events: Vec<tutti_graph::UmpAt> = batch.iter().map(|e| (e.at, e.ump)).collect();
+        let events: Vec<tutti_graph_node::UmpAt> = batch.iter().map(|e| (e.at, e.ump)).collect();
         self.0.lock().push(events.to_vec());
         tutti_midi_runtime::Taken::within(batch, batch.len())
     }

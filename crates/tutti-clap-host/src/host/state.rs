@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use tutti_clap_ffi::ThreadRoles;
-use tutti_graph::RtRecord;
+use tutti_graph_node::RtRecord;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
     AtomicRequestFlags, MainThreadMarker, ProcessWake, TrackInfo, TransportRequest,
@@ -427,7 +427,7 @@ impl HostState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_graph::{RtLevel, RtTarget};
+    use tutti_graph_node::{RtLevel, RtTarget};
 
     fn line() -> RtRecord {
         RtRecord::line(RtLevel::Info, RtTarget::Plugin, "a line")

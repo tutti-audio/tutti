@@ -9,7 +9,7 @@
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
-use tutti_graph::{Io, Offset, RtLevel, RtRecord, RtTarget, RtValue};
+use tutti_graph_node::{Io, Offset, RtLevel, RtRecord, RtTarget, RtValue};
 use tutti_plugin_types::{MAX_FAULTS, ProcessOutput};
 
 /// The causes a block can name: each of the four counts its `ProcessOutput`

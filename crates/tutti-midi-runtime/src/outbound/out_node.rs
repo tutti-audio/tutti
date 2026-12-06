@@ -11,7 +11,7 @@
 //! follows no retirement ([`following`](MidiOutNode::following)). An event past
 //! [`MIDI_OUT_EVENT_CAPACITY`] in a block is not passed and is counted as lost.
 
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, Event, EventKind, InEvents, Io, Node, Offset, OutEvents, Prepare, Shape, Status, UmpAt,
 };
 use tutti_ump::KeyBitset;
@@ -31,14 +31,15 @@ const MIDI_OUT_PORT_CAPACITY: std::num::NonZeroU32 =
 /// One event input passed through to one event output. See the module docs.
 ///
 /// ```
-/// use tutti_graph::{Editor, NodeKey, Prepare};
+/// use tutti_graph_node::{NodeKey, Prepare};
+/// use tutti_graph::Editor;
 /// use tutti_midi_runtime::MidiOutNode;
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_buffers::MaxBlock;
 ///
 /// let (mut editor, _exec) =
 ///     Editor::new(Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512))));
-/// editor.insert(NodeKey(1), "midi out", tutti_graph::ForkByClone(MidiOutNode::new()));
+/// editor.insert(NodeKey(1), "midi out", tutti_graph_node::ForkByClone(MidiOutNode::new()));
 /// ```
 #[derive(Debug)]
 pub struct MidiOutNode {
@@ -68,7 +69,7 @@ fn track(held: &mut KeyBitset, raw: tutti_ump::Ump) {
 /// the port took its off; the first refusal (the port is full) leaves the rest
 /// for the next block. A refused off is deferred, not lost: the refusal is given
 /// back at once, so the executor's lost count does not carry it.
-fn end_notes(held: &mut KeyBitset, out: &mut tutti_graph::EventWriter<'_>, at: Offset) {
+fn end_notes(held: &mut KeyBitset, out: &mut tutti_graph_node::EventWriter<'_>, at: Offset) {
     let mut from = 0;
     while let Some(key) = held.next_from(from) {
         if out.push(owed_off(key, at)).is_err() {
@@ -159,7 +160,7 @@ impl MidiOutNode {
         .events(1, 1)
         .event_capacity(MIDI_OUT_PORT_CAPACITY)
         // Event-only: a copy per event, nothing per frame.
-        .cost(tutti_graph::Cost::Light);
+        .cost(tutti_graph_node::Cost::Light);
     const IN: InEvents = Self::SHAPE.event_input(0).expect("declared");
     const OUT: OutEvents = Self::SHAPE.event_output(0).expect("declared");
 

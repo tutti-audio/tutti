@@ -7,7 +7,10 @@
 //! inside the CPAL callback, so the engine refuses such a main output on the control
 //! thread instead; these run in both profiles on purpose.
 
-use tutti_graph::testing::{declare_outputs, feed_output};
+use tutti_graph::{
+    CommitError, Editor, OutputPort, PortSource,
+    testing::{declare_outputs, feed_output},
+};
 
 use crate::support;
 
@@ -17,9 +20,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_buffers::MAX_CHANNELS;
 use tutti_buffers::MaxBlock;
 use tutti_engine::{Engine, GraphEngineError};
-use tutti_graph::NodeKey;
-use tutti_graph::{CommitError, Editor, ForkByClone, Prepare};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
 use tutti_timeline::Transport;
 use tutti_units::{Hz, SampleRate, Samples};
 

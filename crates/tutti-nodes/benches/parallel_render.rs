@@ -40,20 +40,19 @@
 //! Eight participants on a four-core machine
 //! oversubscribe it and are reported as measured, not dropped.
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, WorkerPool,
+    testing::declare_outputs,
+};
 
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Duration;
 use tutti_buffers::MaxBlock;
-use tutti_graph::EdgeId;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::WorkerPool;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Executor, Prepare, TransportPosition, Unforkable};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition, Unforkable};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 use tutti_units::{Hz, Q, SampleRate, Samples};
@@ -151,11 +150,11 @@ struct Gain {
     light: bool,
 }
 
-impl tutti_graph::Node for Gain {
-    fn shape(&self) -> tutti_graph::Shape {
-        let s = tutti_graph::Shape::through_unassigned(ChannelLayout::MONO);
+impl tutti_graph_node::Node for Gain {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        let s = tutti_graph_node::Shape::through_unassigned(ChannelLayout::MONO);
         if self.light {
-            s.cost(tutti_graph::Cost::Light)
+            s.cost(tutti_graph_node::Cost::Light)
         } else {
             s
         }
@@ -163,14 +162,14 @@ impl tutti_graph::Node for Gain {
     fn prepare(&mut self, _: &Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let (ins, mut outs) = io.split();
         for (y, x) in outs.get(0).iter_mut().zip(ins.get(0)) {
             *y = x * self.gain;
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }

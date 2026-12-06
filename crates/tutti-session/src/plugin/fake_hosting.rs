@@ -3,8 +3,8 @@
 //! through `load_client`, its handle put in the record of a node the test
 //! added, as the session's own load does with a loaded plugin.
 
-use tutti_graph::contract::Direct;
-use tutti_graph::{Node, NodeKey};
+use tutti_graph_node::{Node, NodeKey};
+use tutti_node_contract::Direct;
 use tutti_plugin_host::{PluginControls, PluginHandle};
 use tutti_plugin_types::PluginTail;
 use tutti_plugin_types::fake::FakeLoaded;
@@ -80,7 +80,7 @@ pub(super) fn host_served<K: crate::AppKey, C: Clock<Float = f32>>(
 pub(super) fn update_raw<K: crate::AppKey, C: Clock<Float = f32>>(
     session: &mut Session<K, C>,
     main: Option<tutti_platform::MainThreadMarker>,
-) -> Vec<crate::SessionEvent<tutti_graph::NodeKey>> {
+) -> Vec<crate::SessionEvent<tutti_graph_node::NodeKey>> {
     let mut cx = crate::PhaseCx::at(tutti_platform::Instant::now());
     cx.main = main;
     let mut out = Vec::new();

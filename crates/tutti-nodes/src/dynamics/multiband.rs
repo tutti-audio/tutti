@@ -19,7 +19,7 @@ use tutti_dsp::{
     BandSettings, BankShape, COEFF_INTERVAL, CompressorControls, CrossoverControls, Lerp,
     MultibandBands, MultibandBank, MultibandSettings, MultibandSignals, SimdLanes,
 };
-use tutti_graph::{
+use tutti_graph_node::{
     Cost, Cx, HostValues, Initials, IntoNode, Io, MAX_PARAM_PORTS, Node, NodeConfig, NodeParts,
     ParamNode, ParamSet, Prepare, Shape, Status,
 };
@@ -542,7 +542,7 @@ impl<F: Float + SimdLanes + Lerp> Tuned<F> {
 // per band that is no port, then one crossover per split. The render reads
 // them by kind and band (`declared_param_at`), not by port. A band's make-up gain is addressed as
 // `GainDb`.
-tutti_graph::declare_params!([F: Float + SimdLanes + Lerp] MultibandCompressorNode<F>, n {
+tutti_graph_node::declare_params!([F: Float + SimdLanes + Lerp] MultibandCompressorNode<F>, n {
     [b in 0..n.rig.bands.len()] {
         Threshold => Db { whole } = &n.rig.bands[b].threshold,
         Knee => Db { whole } = &n.rig.bands[b].knee,
@@ -722,7 +722,7 @@ impl<F: Float + SimdLanes + Lerp> IntoNode<F> for MultibandCompressorNode<F> {
             published,
             adopted,
             settings,
-        } = tutti_graph::param_parts(self);
+        } = tutti_graph_node::param_parts(self);
         NodeParts {
             node,
             controls: MultibandControls {

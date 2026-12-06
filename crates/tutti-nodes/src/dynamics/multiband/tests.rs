@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::{RATE, mean, prepared, render_chunked, render_f64, sine};
 use core::f64::consts::PI;
 use tutti_fixtures::signal::amplitude_at;
-use tutti_graph::contract::{Direct, drive};
+use tutti_node_contract::{Direct, drive};
 use tutti_units::UnitAddr;
 
 const FS: f64 = 48_000.0;
@@ -463,7 +463,7 @@ fn a_crossover_above_the_rate_does_not_freeze_the_others() {
     unity(&c);
     c.band(0).set_solo(true);
     c.set_crossover(2, Hz::new(15_000.0));
-    let mut n = tutti_graph::contract::prepared(n, SampleRate::SR_22K05, 1024);
+    let mut n = tutti_node_contract::prepared(n, SampleRate::SR_22K05, 1024);
     c.set_crossover(0, Hz::new(150.0));
     // 150 Hz at 22.05 kHz is 147 samples a period.
     let x = sine(150.0, 22_050.0, 12_000 + 5_880);
@@ -668,7 +668,7 @@ fn a_fork_has_its_own_meter() {
 /// makeup: a fork sharing either cell would not render the reduced level.
 #[test]
 fn the_graphs_fork_renders_from_the_values_it_took() {
-    use tutti_graph::RenderMode;
+    use tutti_graph_node::RenderMode;
     let (n, _) = node(2);
     let parts = n.into_parts();
     let live = Ctl {

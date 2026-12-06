@@ -6,7 +6,7 @@
 )]
 
 use tutti_engine::{OutputStream, StreamFaultKind};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use crate::SessionEvent;
 

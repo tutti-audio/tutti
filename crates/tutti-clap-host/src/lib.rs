@@ -37,7 +37,7 @@
 //! [`parameter_list`][`ClapLoaded::parameter_list`] hands back are
 //! [`tutti-plugin-types`](../tutti-plugin-types)' — re-exported here so a caller
 //! can stay format-agnostic, not defined here. MIDI is the workspace-wide UMP: an event in is a
-//! `(tutti_graph::Offset, tutti_ump::Ump)`, an event out is a [`WireMidi`] (the
+//! `(tutti_graph_node::Offset, tutti_ump::Ump)`, an event out is a [`WireMidi`] (the
 //! packet and the raw time the plugin reported); there is **no
 //! CLAP-specific MIDI event trait to implement**. What *is* CLAP-native is
 //! [`ClapNoteExpression`], the per-voice expression type, which keeps its own name
@@ -54,7 +54,7 @@
 //! ```rust,no_run
 //! # let main = tutti_plugin_types::MainThreadMarker::new().expect("on the UI thread");
 //! # let (_collector, work) = tutti_plugin_types::MainWork::new();
-//! use tutti_graph::Offset;
+//! use tutti_graph_node::Offset;
 //! use tutti_fixtures::midi;
 //! use tutti_ump::{MidiChannel, NoteVelocity};
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};

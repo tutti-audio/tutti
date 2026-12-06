@@ -7,7 +7,7 @@
 use crate::committed::committed;
 use crate::offline::offline;
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_modulation::Macro;
 use tutti_nodes::testing::Const;
 use tutti_session::{

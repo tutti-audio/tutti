@@ -8,7 +8,7 @@
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Planes;
 use tutti_fixtures::signal::{impulse, sine};
-use tutti_graph::contract::{drive, prepared};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{
     DelayConfig, DelayControls, DelayLayout, DelayNode, FeedbackRouting, InterpolationMode,
     MaxDelay,

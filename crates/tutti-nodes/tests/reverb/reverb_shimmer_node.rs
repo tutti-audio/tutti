@@ -7,10 +7,10 @@ use tutti_dsp::{
     FdnBank, FdnControls, FdnLayout, MaxDecay, Network, NetworkStage, ShimmerControls,
     ShimmerLayout, System,
 };
-use tutti_graph::contract::{assert_declared_tail, drive_input, prepared};
-use tutti_graph::{
+use tutti_graph_node::{
     Env, MAX_NODE_TAIL, Node, ParamNode, PlayClock, TransportChanges, TransportPosition,
 };
+use tutti_node_contract::{assert_declared_tail, drive_input, prepared};
 use tutti_nodes::{FdnNodeControls, ShimmerConfig, ShimmerNode};
 use tutti_units::{
     Cents, Db, Feedback, Frame, Latency, SampleRate, SampleSpan, Samples, Seconds, Tail, UnitParam,

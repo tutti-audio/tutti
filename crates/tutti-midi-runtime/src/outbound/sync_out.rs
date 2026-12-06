@@ -63,7 +63,7 @@
 use std::sync::Arc;
 use tutti_buffers::Float;
 
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, Event, ForkCause, ForkSource, Forked, HostValues, Initials, IntoNode, Io, Node, NodeConfig,
     NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape, Status, UmpAt, declare_params,
 };
@@ -149,7 +149,7 @@ impl SyncOut {
         .event_capacity(SYNC_OUT_PORT_CAPACITY)
         // Event-only: a few pulses a block, nothing per frame (measured
         // about 0.3 µs a block at any length; a gain's 256 frames, 0.2).
-        .cost(tutti_graph::Cost::Light)
+        .cost(tutti_graph_node::Cost::Light)
         .no_note_events();
     const OUT: OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
@@ -163,13 +163,13 @@ impl SyncOut {
 /// node's messages change live through [`SyncOutControls::messages`].
 ///
 /// ```
-/// use tutti_graph::IntoNode as _;
+/// use tutti_graph_node::IntoNode as _;
 /// use tutti_midi_protocol::{MtcRate, Recipient};
 /// use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig};
 /// use tutti_ump::MidiGroup;
 ///
 /// // An f32 graph's node; any float format takes the same.
-/// let (_node, controls): (Box<dyn tutti_graph::Node<f32>>, _) =
+/// let (_node, controls): (Box<dyn tutti_graph_node::Node<f32>>, _) =
 ///     SyncOut::from(SyncOutConfig::new(MidiGroup::masked(2)).sending(SyncMessages {
 ///         clock: true,
 ///         mmc: Some(Recipient::AllCall),

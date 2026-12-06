@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{ByWidth, Float, InputOutput};
 use tutti_clap_ffi::{Planar, ProcessCall, ProcessError};
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::Flushed;
 use tutti_plugin_types::PluginError;
 use tutti_plugin_types::TransportChange;
@@ -73,7 +73,7 @@ impl<'a> ProcessOutputRef<'a> {
 /// ```no_run
 /// # use tutti_fixtures::midi;
 /// # use tutti_ump::{MidiChannel, NoteVelocity};
-/// # use tutti_graph::Offset;
+/// # use tutti_graph_node::Offset;
 /// # use tutti_buffers::InputOutput;
 /// # use tutti_clap_host::{ClapProcessor, ClapProcessContext, TransportInfo};
 /// # use tutti_units::{Bpm, SampleRate};
@@ -149,7 +149,7 @@ impl ClapProcessor {
     /// ```no_run
     /// # use tutti_fixtures::midi;
     /// # use tutti_ump::{MidiChannel, NoteVelocity};
-    /// # use tutti_graph::Offset;
+    /// # use tutti_graph_node::Offset;
     /// # use tutti_buffers::InputOutput;
     /// # use tutti_clap_host::{ClapProcessor, ClapProcessContext, TransportInfo};
     /// # use tutti_units::{Bpm, SampleRate};
@@ -370,7 +370,7 @@ impl ClapProcessor {
         if transport.is_some() {
             for change in transport_changes
                 .iter()
-                .take(tutti_graph::MAX_TRANSPORT_CHANGES)
+                .take(tutti_graph_node::MAX_TRANSPORT_CHANGES)
             {
                 self.scratch
                     .input_events

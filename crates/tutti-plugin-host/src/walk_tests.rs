@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, Env, MAX_TRANSPORT_CHANGES, Offset, PlayClock, TransportChanges, TransportHistory,
     TransportPosition,
 };

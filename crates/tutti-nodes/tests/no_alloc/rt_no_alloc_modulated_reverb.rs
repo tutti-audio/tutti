@@ -5,7 +5,7 @@
 
 use crate::harness::bus;
 use tutti_buffers::ChannelTopology;
-use tutti_graph::ParamNode;
+use tutti_graph_node::ParamNode;
 use tutti_nodes::{
     FreeverbConfig, FreeverbNode, ModDelayConfig, ModDelayControls, ModDelayLayout, ModDelayNode,
     PlateReverbConfig, PlateReverbNode, Stagger, Sweep,

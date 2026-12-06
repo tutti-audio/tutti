@@ -25,7 +25,7 @@ use tutti_fixtures::machine_lock;
 use std::sync::Arc;
 
 use tutti_fixtures::midi;
-use tutti_graph::{Offset, TransportChanges, TransportPosition};
+use tutti_graph_node::{Offset, TransportChanges, TransportPosition};
 use tutti_units::LineRange;
 
 use tutti_modulation::{
@@ -118,7 +118,7 @@ fn a_bound_plugin_does_not_allocate_on_the_audio_thread() {
     .knob(tutti_units::Normalized::of(0.5))
     .build()
     .0;
-    let prepare = tutti_graph::Prepare::new(
+    let prepare = tutti_graph_node::Prepare::new(
         tutti_units::SampleRate::of(SAMPLE_RATE),
         MaxBlock::of(Samples::new(BLOCK)),
     )

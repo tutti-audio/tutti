@@ -18,8 +18,8 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock, Mono, Planes};
 
 use tutti_fixtures::Noise;
-use tutti_graph::contract::drive;
-use tutti_graph::{Node, ParamNode, Prepare};
+use tutti_graph_node::{Node, ParamNode, Prepare};
+use tutti_node_contract::drive;
 use tutti_nodes::{
     ChannelTimes, CompressorConfig, CompressorControls, CompressorNode, DelayConfig, DelayControls,
     DelayLayout, DelayNode, GateConfig, GateControls, GateNode, KeySource, LadderFilterConfig,
@@ -46,7 +46,7 @@ fn noise_block(channels: usize, seed: u32) -> Vec<Vec<f32>> {
 type Cell = (&'static str, ParamCell, f32);
 
 /// [`render_finite`] for a graph node: `blocks` 64-frame blocks through
-/// `tutti_graph::contract::drive` at `rate`.
+/// `tutti_node_contract::drive` at `rate`.
 fn render_node_finite(node: &mut dyn Node, rate: SampleRate, blocks: usize, seed: u32) -> bool {
     let width = usize::from(node.shape().audio_in().count());
     let mut all = true;

@@ -26,12 +26,12 @@ use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
-use tutti_graph::Node as _;
-use tutti_graph::contract::Direct;
-use tutti_graph::{
-    ForkTarget, GraphBuilder, Offset, ParamEvent, ParamRamp, Prepare, RenderMode, TransportPosition,
+use tutti_graph::{ForkTarget, GraphBuilder};
+use tutti_graph_node::{
+    Node as _, Offset, ParamEvent, ParamRamp, Prepare, RenderMode, TransportPosition,
 };
 use tutti_modulation::ControlProgram;
+use tutti_node_contract::Direct;
 use tutti_nodes::automation::ForeignLaneConfig;
 use tutti_plugin_host::PluginHandle;
 use tutti_units::LineRange;
@@ -39,8 +39,9 @@ use tutti_units::LineRange;
 mod param_reads;
 use param_reads::ParamReads as _;
 use tutti_buffers::ChannelLayout;
+use tutti_graph::render_graph;
 use tutti_plugin_host::{PluginNode, load_client};
-use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
+use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
@@ -376,7 +377,7 @@ fn a_fork_replays_the_apps_map_on_its_own_translation() {
         .expect("the node declares an event input");
     unit.events(
         port,
-        &[tutti_graph::Event::midi(
+        &[tutti_graph_node::Event::midi(
             Offset::of(Samples::new(0), Samples::new(BLOCK)),
             tutti_fixtures::midi::cc(MidiChannel::of(0), CCNumber::MOD_WHEEL, 0x4000_0000),
         )],

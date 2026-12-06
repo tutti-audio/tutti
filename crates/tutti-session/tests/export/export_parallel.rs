@@ -23,7 +23,7 @@ use std::thread::ThreadId;
 use tutti_session::ToMemory;
 
 use tutti_buffers::{ChannelLayout, Wave};
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_session::{
     Bounce, BounceTail, ExportClock, MainOutput, Mention, NodeDecl, Range, Session, Stem, StemKey,
     WireStart, Workers,
@@ -104,10 +104,10 @@ struct Sum;
 impl Node for Sum {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(
+            tutti_graph_node::Buses::unassigned(
                 ChannelLayout::try_from(BRANCHES).expect("a few channels"),
             ),
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
         )
     }
     fn prepare(&mut self, _: &Prepare) {}

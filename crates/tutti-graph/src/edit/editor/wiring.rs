@@ -4,11 +4,11 @@
 use tutti_buffers::{ChannelLayout, ChannelSet, Float};
 
 use super::{Editor, MissingSource, WireError};
-use crate::Shape;
 use crate::model::mode::NodeMix;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
-use crate::{Edge, EdgeId, InputPort, MainOutputId, PortSource, Resolution, Topology};
+use crate::{Edge, EdgeId, InputPort, MainOutputId, PortSource, Topology};
+use tutti_graph_node::{Resolution, Shape};
 
 impl<F: Float> Editor<F> {
     /// Adds the audio edge `id` — a source into an input port, or into a main
@@ -371,7 +371,7 @@ impl<F: Float> Editor<F> {
     /// the node's spec and its shape together, `remove` takes both out, and a
     /// fork or a builder places its nodes through `insert`. A node the editor
     /// knows no shape for is refused as missing.
-    fn shape_of(&self, node: crate::NodeKey) -> Result<&Shape, MissingSource> {
+    fn shape_of(&self, node: tutti_graph_node::NodeKey) -> Result<&Shape, MissingSource> {
         self.shapes.get(&node).ok_or(MissingSource::Node { node })
     }
 

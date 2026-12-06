@@ -31,8 +31,9 @@ tutti-modulation = { version = "0.0.1", path = "../tutti-modulation", default-fe
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
 tutti-curve = { version = "0.0.1", path = "../tutti-curve" }
-# The node contract (`tutti::graph`) and the graph's vocabulary at the root.
+# The graph (`tutti::graph`) and the graph's vocabulary at the root, with the node contract.
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
 tutti-cpal = { version = "0.0.1", path = "../tutti-cpal", default-features = false, optional = true }
 tutti-codec = { version = "0.0.1", path = "../tutti-codec", optional = true }
@@ -156,7 +157,7 @@ serde = [
     "tutti-music/serde",
     "tutti-tempo/serde",
     "tutti-ump/serde",
-    "tutti-graph/serde",
+    "tutti-graph-node/serde",
     "tutti-nodes/serde",
     "tutti-sampler?/serde",
     "tutti-sf2?/serde",
