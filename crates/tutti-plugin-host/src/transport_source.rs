@@ -34,7 +34,7 @@ use tutti_units::{Beat, Bpm, SampleRate};
 
 use std::sync::Arc;
 
-use tutti_plugin_types::{Features, LoopRegion, TransportInfo};
+use tutti_plugin_types::{HostGates, LoopRegion, TransportInfo};
 use tutti_rt::Loan;
 use tutti_timeline::TimeSignatureSlotReader;
 
@@ -538,10 +538,10 @@ impl TransportSource {
     /// cell), the steady counter at the block's first frame, project time,
     /// and the host clock read once, `None` offline or for a plugin told no
     /// transport. Audio thread: no allocation, no free.
-    pub(crate) fn block(&mut self, features: Features) -> BlockTransport<'_> {
+    pub(crate) fn block(&mut self, gates: HostGates) -> BlockTransport<'_> {
         let block_ns = self
             .host_clock
-            .filter(|_| features.contains(Features::TRANSPORT))
+            .filter(|_| gates.transport)
             .map(HostClock::now_ns);
         BlockTransport {
             meter: self.meter.lend(),
@@ -660,7 +660,7 @@ mod tests {
         /// What the plugin is told for a chunk of `n` frames from frame `from`
         /// of `cx`'s block.
         fn told(&mut self, cx: &Cx<'_>, from: usize, n: usize) -> TransportInfo {
-            let mut block = self.source.block(Features::TRANSPORT);
+            let mut block = self.source.block(crate::walk_tests::transport_gates());
             let mut info = TransportInfo::new(cx.env.sample_rate);
             let mut changes = tutti_plugin_types::TransportChanges::default();
             crate::TransportWalk::default().piece(

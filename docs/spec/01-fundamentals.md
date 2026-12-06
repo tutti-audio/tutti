@@ -546,8 +546,8 @@ runs today.
   this spec renames `Poisoned` to `lost`, folds `Refused` into `loaded` plus the last
   declined activation, and adds the idle/processing sub-stage. A declined activation
   hands the instance back as an option that is empty only for AU.
-- Capability: `Features` ("capability and want collapse to one bit") plus a `probed`
-  mask; `RenderModeSupport`, `PresetSupport` and `has_editor` are second readings of one
+- Capability: `Features` holds capability bits plus a `probed` mask, and the host's
+  per-block send gates are `HostGates`; `RenderModeSupport`, `PresetSupport` and `has_editor` are second readings of one
   ability. Calls that found a missing capability at the call: presets (`Unsupported`), the app's MIDI map (a default answer), floating editor and
   editor scale (refusals), automation state (`false`), track info (`Ok`, the value
   dropped, for VST2 and AU).

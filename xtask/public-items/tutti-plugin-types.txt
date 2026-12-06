@@ -14,7 +14,6 @@ const editor::EditorUnit::DEFAULT_EXTENT
 const editor::EditorUnit::WINDOWING
 const editor::ModifierConvention::HOST
 const fault::MAX_FAULTS
-const features::Features::CONSUMES
 const features::probed::AU
 const features::probed::CLAP
 const features::probed::VST2
@@ -713,6 +712,7 @@ struct fake::FakeProcessor
 struct fault::Faults
 struct features::FeatureReport
 struct features::Features
+struct features::HostGates
 struct format::FourCc
 struct format::Uid
 struct format::UnknownExtension

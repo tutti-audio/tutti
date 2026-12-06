@@ -51,7 +51,7 @@ use crate::{BlockTransport, TransportSource, TransportWalk};
 use crate::{ParamDelivery, PluginControls, PluginTimeSignature, SegmentPoints};
 use tutti_plugin_types::MidiIntake;
 use tutti_plugin_types::{
-    Changes, ChordValue, ExpressiveContext, Features, MIDI_STACK_CAPACITY, MidiEventVec,
+    Changes, ChordValue, ExpressiveContext, Features, HostGates, MIDI_STACK_CAPACITY, MidiEventVec,
     ParameterChanges, PluginTooWide, ScaleValue, TransportChange, TransportChanges, TransportInfo,
 };
 use tutti_units::ParamId;
@@ -162,10 +162,13 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// fork alike), with the project meter installed through
     /// [`NodeControls::set_meter`](crate::NodeControls::set_meter).
     pub(super) transport: TransportFeed,
-    /// What the loader reported for this plugin, as the gate `transport` is
-    /// read against. Stored rather than passed in per block so the node's
-    /// declared capability and its delivered behaviour read from one value.
+    /// What the loader reported for this plugin: the capability bits the node
+    /// reads for its events and presets.
     pub(super) features: Features,
+    /// The feeds sent each block, as the loader set them. Stored rather than
+    /// passed in per block so the node's declared feeds and its delivered
+    /// behaviour read from one value.
+    pub(super) gates: HostGates,
     pub(super) sample_rate: SampleRate,
     /// The events per block the node declares it accepts on its event input
     /// (`Shape::event_input_capacity`): `MIDI_STACK_BOUND`, held to `event_room`.
@@ -418,8 +421,8 @@ impl TransportFeed {
     /// What one block reads of the transport, for a node that reads it at
     /// several frames ([`TransportSource::block`]); count the block's frames
     /// after it with [`advance`](Self::advance).
-    pub(super) fn lend(&mut self, features: Features) -> BlockTransport<'_> {
-        self.source.block(features)
+    pub(super) fn lend(&mut self, gates: HostGates) -> BlockTransport<'_> {
+        self.source.block(gates)
     }
 
     /// Count `frames` rendered ([`TransportSource::advance`]).
@@ -431,9 +434,9 @@ impl TransportFeed {
     /// changes inside the block: the block is a chunk of its own length, read
     /// at its first frame and walked as the chunked path walks one
     /// ([`TransportWalk`]). Returns the snapshot and how many changes did not
-    /// fit in `changes` (the caller counts them). A plugin that did not declare
-    /// [`Features::TRANSPORT`] is handed a stopped snapshot at the block's rate
-    /// and no changes; an empty block, which has no frame to read the transport
+    /// fit in `changes` (the caller counts them). A plugin whose
+    /// [`HostGates::transport`] is off is handed a stopped snapshot at the block's
+    /// rate and no changes; an empty block, which has no frame to read the transport
     /// at, repeats the last snapshot (a stopped one before any) and has none.
     /// Audio thread: one wait-free borrow (the node's meter cell), no
     /// allocation and no free.
@@ -441,14 +444,14 @@ impl TransportFeed {
         &mut self,
         cx: &Cx<'_>,
         frames: usize,
-        features: Features,
+        gates: HostGates,
         tempo: &mut TempoView<'_>,
         walk: &mut TransportWalk,
         changes: &mut TransportChanges,
     ) -> (TransportInfo, u64) {
         changes.clear();
         walk.clear();
-        if !features.contains(Features::TRANSPORT) {
+        if !gates.transport {
             self.source.advance(frames);
             return (TransportInfo::new(cx.env.sample_rate), 0);
         }
@@ -458,7 +461,7 @@ impl TransportFeed {
                 .unwrap_or_else(|| TransportInfo::new(cx.env.sample_rate));
             return (last, 0);
         }
-        let mut block = self.source.block(features);
+        let mut block = self.source.block(gates);
         let mut info = TransportInfo::new(cx.env.sample_rate);
         let over = walk.piece(
             cx, &mut block, tempo, &mut info, changes, frames, 0, frames, 0, frames,
@@ -518,6 +521,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         reload: Option<Reload>,
         declared: Declared,
         features: Features,
+        gates: HostGates,
         sample_rate: SampleRate,
         counters: Option<Arc<crate::DeliveryCounters>>,
         parameters: impl IntoIterator<Item = ParamId>,
@@ -607,6 +611,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             parameters,
             spares,
             features,
+            gates,
             sample_rate,
             event_input,
             event_room,
@@ -918,7 +923,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
 ///
 /// `transport` is always attached. The decision of *what* to attach happens one
 /// level up, in [`TransportFeed::block`], which yields a default snapshot for a
-/// plugin that did not declare [`Features::TRANSPORT`] — so there is no second
+/// plugin whose [`HostGates::transport`] is off — so there is no second
 /// format check here. The parameter chunk is always attached too: it carries
 /// the changes only, and a Processor that takes parameters through a coarse
 /// write (VST2) reads it as well as one that takes curves.
@@ -1088,12 +1093,6 @@ mod transport_tests {
         )]))
     }
 
-    /// The feature set the in-process loader builds for a plugin reporting no
-    /// optional capability: `TRANSPORT` is unconditional there.
-    fn loader_features() -> Features {
-        Features::TRANSPORT
-    }
-
     /// The context the node hands the plugin carries the block's transport
     /// from its `Cx`: the only thing that gives `audioMasterGetTime`
     /// something to read. With no meter installed it is 4/4.
@@ -1105,7 +1104,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1124,17 +1123,18 @@ mod transport_tests {
         );
     }
 
-    /// The declared bit gates delivery: a plugin without `TRANSPORT` is
-    /// handed the default (stopped, 120 BPM) snapshot, whatever the `Cx`.
+    /// The gate decides delivery (fund.capability#17, transport.model#6): a
+    /// block with the transport gate on is handed the `Cx`'s snapshot, and one
+    /// with it off the default (stopped, 120 BPM) snapshot, whatever the `Cx`.
     #[test]
-    fn a_plugin_not_declaring_transport_is_handed_the_default() {
+    fn a_block_is_sent_only_the_feeds_its_gate_allows() {
         let e = env();
         let mut feed = feed();
         let got = feed
             .block(
                 &cx(&e),
                 64,
-                Features::empty(),
+                HostGates::default(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1144,6 +1144,19 @@ mod transport_tests {
         assert_eq!(got.timing.tempo.get(), default.timing.tempo.get());
         assert_eq!(got.state.playing, default.state.playing);
         assert_eq!(got.position.beat, default.position.beat);
+
+        let sent = feed
+            .block(
+                &cx(&e),
+                64,
+                crate::walk_tests::transport_gates(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
+        assert_ne!(sent.timing.tempo.get(), default.timing.tempo.get());
+        assert!(sent.state.playing);
     }
 
     /// A meter installed through one handle on the feed's cell reaches the
@@ -1159,7 +1172,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1179,7 +1192,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1191,7 +1204,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1211,7 +1224,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1221,7 +1234,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1240,7 +1253,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1250,7 +1263,7 @@ mod transport_tests {
             .block(
                 &cx(&e),
                 0,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default(),
@@ -1272,7 +1285,7 @@ mod transport_tests {
             live.block(
                 &cx(&e),
                 64,
-                loader_features(),
+                crate::walk_tests::transport_gates(),
                 &mut map().view(e.sample_rate),
                 &mut TransportWalk::default(),
                 &mut tutti_plugin_types::TransportChanges::default()
@@ -1287,7 +1300,7 @@ mod transport_tests {
                 .block(
                     &cx(&e),
                     64,
-                    loader_features(),
+                    crate::walk_tests::transport_gates(),
                     &mut map().view(e.sample_rate),
                     &mut TransportWalk::default(),
                     &mut tutti_plugin_types::TransportChanges::default()
@@ -1302,7 +1315,7 @@ mod transport_tests {
                 .block(
                     &cx(&e),
                     64,
-                    loader_features(),
+                    crate::walk_tests::transport_gates(),
                     &mut map().view(e.sample_rate),
                     &mut TransportWalk::default(),
                     &mut tutti_plugin_types::TransportChanges::default()
@@ -1323,7 +1336,7 @@ mod transport_tests {
         let (got, _) = live.block(
             &cx(&e),
             64,
-            loader_features(),
+            crate::walk_tests::transport_gates(),
             &mut map.view(e.sample_rate),
             &mut TransportWalk::default(),
             &mut tutti_plugin_types::TransportChanges::default(),

@@ -51,7 +51,7 @@ use tutti_plugin_ipc::{
     ApplyOutcome, AudioReply, AudioRequest, BlockWrites, Refusals, SlabLayout, SlabWriter,
 };
 use tutti_plugin_types::{
-    BlockStatus, Features, IpcError, IpcResult, MidiEventVec, PluginIo, PluginResult,
+    BlockStatus, HostGates, IpcError, IpcResult, MidiEventVec, PluginIo, PluginResult,
     ProcessOutput, Processor,
 };
 use tutti_plugin_types::{EditWriter, ParameterChanges};
@@ -90,8 +90,8 @@ pub(crate) struct RenderConfig {
     /// Whether the plugin refused the rate the host asked for: it then renders
     /// silence and no block reaches it.
     pub rate_refused: bool,
-    /// What the plugin consumes, as it reports now.
-    pub features: Features,
+    /// The feeds sent the plugin each block, as it reports now.
+    pub gates: HostGates,
     /// The channels the plugin takes now, over all its buses, 0 with none
     /// loaded. A block renders only into a slab laid out the same.
     pub inputs: usize,
@@ -107,7 +107,7 @@ impl RenderConfig {
             clock: Clock::default(),
             max_block: 0,
             rate_refused: false,
-            features: Features::empty(),
+            gates: HostGates::default(),
             inputs: 0,
             outputs: 0,
         }
@@ -127,8 +127,8 @@ pub(crate) trait RenderEnd: Render + Send {
     /// Forgets the plugin's signal history, between blocks. A plugin whose
     /// Processor is not here has nothing to forget.
     fn reset(&mut self);
-    /// What the plugin consumes, as it reports now.
-    fn set_features(&mut self, features: Features);
+    /// The feeds sent the plugin each block, as it reports now.
+    fn set_gates(&mut self, gates: HostGates);
     /// Delivers parameter changes between blocks by the format's own route
     /// ([`Processor::flush_parameters`]), and says what became of them: a
     /// plugin whose Processor is not here has nothing to deliver them to
@@ -145,18 +145,18 @@ pub(crate) trait RenderEnd: Render + Send {
 /// [`RenderEnd`] over the format's Processor, in a handoff.
 pub(crate) struct End<P: Processor> {
     rt: Rt<P>,
-    features: Features,
+    gates: HostGates,
 }
 
 impl<P: Processor> End<P> {
-    pub(crate) fn new(rt: Rt<P>, features: Features) -> Self {
-        Self { rt, features }
+    pub(crate) fn new(rt: Rt<P>, gates: HostGates) -> Self {
+        Self { rt, gates }
     }
 }
 
 impl<P: Processor + 'static> Render for End<P> {
-    fn features(&self) -> Features {
-        self.features
+    fn gates(&self) -> HostGates {
+        self.gates
     }
 
     fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {
@@ -195,8 +195,8 @@ impl<P: Processor + 'static> RenderEnd for End<P> {
         }
     }
 
-    fn set_features(&mut self, features: Features) {
-        self.features = features;
+    fn set_gates(&mut self, gates: HostGates) {
+        self.gates = gates;
     }
 
     fn flush_parameters(&mut self, changes: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
@@ -690,11 +690,11 @@ impl RenderSide {
                 ToRender::Config(config) => {
                     self.config = config;
                     if let Some(seat) = self.seat.as_mut() {
-                        seat.set_features(config.features);
+                        seat.set_gates(config.gates);
                     }
                 }
                 ToRender::Seat(mut seat) => {
-                    seat.set_features(self.config.features);
+                    seat.set_gates(self.config.gates);
                     if let Some(old) = self.seat.replace(seat) {
                         self.give_back(Back::Seat(old));
                     }
@@ -1729,8 +1729,8 @@ mod tests {
     }
 
     impl Render for Faulty {
-        fn features(&self) -> Features {
-            Features::empty()
+        fn gates(&self) -> HostGates {
+            HostGates::default()
         }
 
         fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {
@@ -1776,7 +1776,7 @@ mod tests {
             false
         }
         fn reset(&mut self) {}
-        fn set_features(&mut self, _: Features) {}
+        fn set_gates(&mut self, _: HostGates) {}
         fn flush_parameters(&mut self, _: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
             match self.mode {
                 Mode::Fail => Err(BlockFault("the stand-in fails")),

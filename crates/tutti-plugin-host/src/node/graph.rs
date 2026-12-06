@@ -41,7 +41,7 @@ use super::client::{
 use crate::{NodeControls, param_input};
 use tutti_plugin_types::{BlockStatus, ProcessOutput, Processing};
 use tutti_plugin_types::{
-    Changes, ChannelTable, ChordValue, ExpressiveContext, Features, InProcess, Loaded, Processor,
+    Changes, ChannelTable, ChordValue, ExpressiveContext, HostGates, InProcess, Loaded, Processor,
     ScaleValue, TransportInfo, WireMidi, silence,
 };
 
@@ -174,7 +174,7 @@ where
             ports.input_handles().collect(),
             ports.output_handles().collect(),
         );
-        let features = this.features;
+        let gates = this.gates;
         // Between blocks: take a Processor on offer, or hand this one back
         // (stopped) when the control side recalled it. Taken once, here, so
         // its chunk (`Processor::chunk`) is read from the one the block runs.
@@ -210,7 +210,7 @@ where
                 phase = 0;
             }
             this.out_events.clear();
-            let mut block = this.transport.lend(features);
+            let mut block = this.transport.lend(gates);
             let (inputs, mut outputs) = io.split();
             this.causes.begin();
             let mut harmony_dropped = 0u64;
@@ -270,7 +270,7 @@ where
                         }
                         EventKind::Harmony(h) => {
                             harmony_dropped +=
-                                push_harmony(chords, scales, features, h, frame - phase);
+                                push_harmony(chords, scales, gates, h, frame - phase);
                         }
                         EventKind::Resync => {}
                     },
@@ -288,7 +288,7 @@ where
                 if phase == 0 {
                     this.changes.clear();
                 }
-                if features.contains(Features::TRANSPORT) {
+                if gates.transport {
                     let over = this.walk.piece(
                         cx,
                         &mut block,
@@ -328,7 +328,7 @@ where
                     Inputs {
                         transport: &this.chunk_info,
                         changes: this.changes.as_slice(),
-                        expressive: expressive(features, &this.chords, &this.scales),
+                        expressive: expressive(gates, &this.chords, &this.scales),
                     },
                     &ins,
                     &mut outs,
@@ -471,7 +471,7 @@ where
                 // A chord or scale, for a plugin that takes sequencer context
                 // (VST 2.4 has no such event, and declares none).
                 EventKind::Harmony(h) => {
-                    harmony_dropped += push_harmony(chords, scales, features, h, frame);
+                    harmony_dropped += push_harmony(chords, scales, gates, h, frame);
                 }
                 // The walk keeps parameter events for itself; a plugin
                 // re-sends nothing.
@@ -487,7 +487,7 @@ where
         let (transport, over) = this.transport.block(
             cx,
             size,
-            features,
+            gates,
             &mut view,
             &mut this.walk,
             &mut this.changes,
@@ -520,7 +520,7 @@ where
                 Inputs {
                     transport: &transport,
                     changes: this.changes.as_slice(),
-                    expressive: expressive(features, &this.chords, &this.scales),
+                    expressive: expressive(gates, &this.chords, &this.scales),
                 },
                 &ins,
                 &mut outs,
@@ -660,17 +660,15 @@ fn slept_status<F: Float>(io: &Io<'_, F>, slept: bool) -> Status {
 
 /// The sequencer context a block carries, for a plugin that declared it.
 fn expressive<'a>(
-    features: Features,
+    gates: HostGates,
     chords: &'a Changes<ChordValue>,
     scales: &'a Changes<ScaleValue>,
 ) -> Option<ExpressiveContext<'a>> {
-    features
-        .contains(Features::SEQUENCER_CONTEXT)
-        .then_some(ExpressiveContext {
-            chords: Some(chords),
-            scales: Some(scales),
-            ..ExpressiveContext::default()
-        })
+    gates.sequencer_context.then_some(ExpressiveContext {
+        chords: Some(chords),
+        scales: Some(scales),
+        ..ExpressiveContext::default()
+    })
 }
 
 /// A chord or scale into the piece's harmony at its frame `frame`, for a plugin
@@ -681,11 +679,11 @@ fn expressive<'a>(
 fn push_harmony(
     chords: &mut Changes<ChordValue>,
     scales: &mut Changes<ScaleValue>,
-    features: Features,
+    gates: HostGates,
     h: Harmony,
     frame: usize,
 ) -> u64 {
-    if !features.contains(Features::SEQUENCER_CONTEXT) {
+    if !gates.sequencer_context {
         return 0;
     }
     let sample_offset = i32::try_from(frame).unwrap_or(i32::MAX);
@@ -1141,12 +1139,15 @@ mod harmony_tests {
     /// that does not gets none. Past the inline capacity the rest are dropped
     /// (no allocation).
     #[test]
-    fn harmony_becomes_chord_and_scale_changes_for_a_plugin_that_takes_it() {
+    fn a_block_is_sent_only_the_feeds_its_gate_allows() {
         let (mut chords, mut scales) = (
             Changes::<ChordValue>::default(),
             Changes::<ScaleValue>::default(),
         );
-        let takes = Features::SEQUENCER_CONTEXT;
+        let takes = HostGates {
+            sequencer_context: true,
+            ..HostGates::default()
+        };
         let chord = Harmony::chord(65, 69, 0b1001_0001);
         push_harmony(&mut chords, &mut scales, takes, chord, 12);
         let scale = Harmony::scale(69, 0b0101_1010_1101);
@@ -1170,7 +1171,7 @@ mod harmony_tests {
         push_harmony(
             &mut none_chords,
             &mut none_scales,
-            Features::empty(),
+            HostGates::default(),
             chord,
             0,
         );

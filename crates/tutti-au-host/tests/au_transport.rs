@@ -756,7 +756,7 @@ fn an_au_pulls_the_published_transport_through_audiotoolbox() {
 /// error, and the unit keeps rendering and never pulls.
 ///
 /// The probe answers `kAudioUnitErr_InvalidProperty` to the write. The loader
-/// treats that as "no transport for this unit" (its `TRANSPORT` bit clear)
+/// treats that as "no transport for this unit" (its transport gate off)
 /// rather than a failed load; this pins the host half that makes that possible:
 /// a reported error, not a panic and not a silent success.
 #[test]

@@ -86,8 +86,8 @@ where
     // (`Instance::pump`, raised as `PluginInvalidation` through the handle's
     // `on_invalidate`), run on the main thread's tick: `PluginHandle::editor_idle`
     // or the node's `Rebinder::tick`, which the session calls at each update.
-    // `loaded.features`, not a local copy, so the node gates its per-block
-    // transport send on the exact value the handle reports. One value, read
+    // `loaded.gates`, not a local copy, so the node gates its per-block
+    // sends on the exact value the handle reports. One value, read
     // twice, cannot drift into a declared-but-undelivered capability.
     let ids: Vec<ParamId> = parameters.iter().map(|p| p.id()).collect();
     let (post, port) = host_edits(ids.iter().copied());
@@ -98,6 +98,7 @@ where
         origin,
         declared,
         loaded.features,
+        loaded.gates,
         sample_rate,
         None,
         ids.iter().copied(),

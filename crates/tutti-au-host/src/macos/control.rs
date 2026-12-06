@@ -17,12 +17,12 @@ use tutti_au_ffi::{AuEditor, Scope};
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
     AuComponentType, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorCapabilities,
-    EditorError, EditorPresence, EditorWindow, Features, FourCc, MainThreadMarker, MidiMapApplied,
-    OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping, ParamSteps, ParamWriteError,
-    ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor, PluginError, PluginId,
-    PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion, PluginWiring,
-    PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse, WindowHandle, Wraps,
-    Writes, taken,
+    EditorError, EditorPresence, EditorWindow, Features, FourCc, HostGates, MainThreadMarker,
+    MidiMapApplied, OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping, ParamSteps,
+    ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
+    PluginError, PluginId, PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion,
+    PluginWiring, PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse,
+    WindowHandle, Wraps, Writes, taken,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -169,14 +169,12 @@ impl AuLoaded {
     /// The capabilities this unit has, as the shared vocabulary names them.
     ///
     /// This AUv2 host is f32-only, single-bus, with a Cocoa editor, latency
-    /// read-back, MIDI *input* and host transport callbacks. MIDI output,
-    /// sample-accurate automation, note expression, sequencer context, f64 and
-    /// host-driven editor resize are not offered.
+    /// read-back and MIDI *input*. MIDI output, f64 and host-driven editor
+    /// resize are not offered.
     pub(crate) fn features(&self) -> Features {
         let mut features = Features::empty();
         let has_editor = AuEditor::has_editor(self.unit());
         features.set(Features::EDITOR, has_editor);
-        features.set(Features::TRANSPORT, self.transport().is_some());
         // The process path routes MIDI to any AU whose component type
         // `receives_midi()`: reporting the same predicate here keeps one fact
         // from being answered twice.
@@ -353,6 +351,12 @@ impl Driven for AuLoaded {
             latency_samples: self.latency_figure(),
             tail: self.tail_figure(),
             features: self.features(),
+            // Transport follows the host-callbacks property: a unit that
+            // refused it keeps its own clock.
+            gates: HostGates {
+                transport: self.transport().is_some(),
+                ..HostGates::default()
+            },
             probed: probed::AU,
             // A unit without `kAudioUnitProperty_BypassEffect` (every
             // instrument) refuses the read.

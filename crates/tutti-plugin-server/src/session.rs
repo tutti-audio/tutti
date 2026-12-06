@@ -113,7 +113,7 @@ impl Session {
             clock: self.clock,
             max_block: self.max_block,
             rate_refused: self.rate_refused.is_some(),
-            features: loaded.map_or_else(tutti_plugin_types::Features::empty, |l| l.features),
+            gates: loaded.map_or_else(tutti_plugin_types::HostGates::default, |l| l.gates),
             inputs: loaded.map_or(0, |l| l.total_inputs()),
             outputs: loaded.map_or(0, |l| l.total_outputs()),
         };

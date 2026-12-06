@@ -10,7 +10,7 @@
 //! [`TransportInfo`], [`ParameterChanges`] automation queues, note expression and
 //! harmony changes, editor vocabulary
 //! ([`WindowHandle`], [`EditorUnit`], [`EditorCapabilities`]), presets, and the
-//! [`Features`] capability bitset.
+//! [`Features`] capability bitset with the host's [`HostGates`] per-block send gates.
 //!
 //! It also carries the [`bundle`] helpers that find the loadable module inside a
 //! `.vst3` / `.vst` bundle.
@@ -154,6 +154,7 @@
 //! [`EditorUnit`]: crate::EditorUnit
 //! [`EditorCapabilities`]: crate::EditorCapabilities
 //! [`Features`]: crate::Features
+//! [`HostGates`]: crate::HostGates
 //! [`bundle`]: crate::bundle
 //! [`Samples`]: crate::Samples
 //! [`ChannelLayout`]: crate::ChannelLayout
@@ -327,7 +328,7 @@ pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
 pub use error::{PluginError, PresetError, Result as PluginResult, StateError};
-pub use features::{FeatureReport, Features};
+pub use features::{FeatureReport, Features, HostGates};
 pub use harmony::{
     Changes, ChordValue, HARMONY_CAPACITY, NoteExpressionIntValue, NoteExpressionTextValue,
     ScaleValue,

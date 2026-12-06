@@ -10,13 +10,21 @@ use tutti_graph_node::{
     TransportPosition,
 };
 use tutti_music::LoopRange;
-use tutti_plugin_types::{Features, TransportChanges as WireChanges, TransportInfo};
+use tutti_plugin_types::{HostGates, TransportChanges as WireChanges, TransportInfo};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
 
 use crate::{DeliveryCounters, ParamDelivery, PluginTimeSignature, TransportSource, TransportWalk};
 
 const RATE: f64 = 48_000.0;
+
+/// The gates of a plugin sent the transport and nothing else.
+pub(crate) fn transport_gates() -> HostGates {
+    HostGates {
+        transport: true,
+        ..HostGates::default()
+    }
+}
 
 fn point(beat: f64, bpm: f64, shape: Transition) -> TempoPoint {
     TempoPoint {
@@ -102,7 +110,7 @@ impl Rig {
                 tempo: None,
             };
             {
-                let mut block = self.source.block(Features::TRANSPORT);
+                let mut block = self.source.block(transport_gates());
                 if at == 0 {
                     self.changes.clear();
                 }

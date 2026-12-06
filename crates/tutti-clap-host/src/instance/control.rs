@@ -11,12 +11,12 @@ use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
     AutomationMode, BusRole, BypassWrite, ChannelLayout, ClapFeature, ContentScale, Control,
-    Driven, EditPasses, EditorOpened, EditorPresence, EditorWindow, Features, Layout, ModeTold,
-    OwnBypass, ParamAccess, ParamEdit, ParamFlags, ParamMapping, ParamWriteError, ParameterInfo,
-    PluginBus, PluginBuses, PluginClass, PluginDescriptor, PluginError, PluginResult, PluginTail,
-    PluginWiring, PresetError, PresetId, ProcessWake, RenderMode, RenderModeSupport, Request,
-    RescanScope, Samples, StateUse, TimerId, TrackInfo, Widths, WindowHandle, Wraps, Writes,
-    bypass_parameter, write_bypass_parameter,
+    Driven, EditPasses, EditorOpened, EditorPresence, EditorWindow, Features, HostGates, Layout,
+    ModeTold, OwnBypass, ParamAccess, ParamEdit, ParamFlags, ParamMapping, ParamWriteError,
+    ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor, PluginError,
+    PluginResult, PluginTail, PluginWiring, PresetError, PresetId, ProcessWake, RenderMode,
+    RenderModeSupport, Request, RescanScope, Samples, StateUse, TimerId, TrackInfo, Widths,
+    WindowHandle, Wraps, Writes, bypass_parameter, write_bypass_parameter,
 };
 use tutti_rt::PushError;
 use tutti_units::Normalized;
@@ -166,6 +166,18 @@ impl ClapLoaded {
         }
     }
 
+    /// The feeds sent each block. CLAP always carries transport and the full
+    /// note-expression dimension set (see build_clap_transport /
+    /// CLAP_EVENT_NOTE_EXPRESSION) to a plugin with a note input. The spec
+    /// defines no chord or scale events, so no sequencer context.
+    fn gates(&self, main: MainThreadMarker) -> HostGates {
+        HostGates {
+            transport: true,
+            note_expression: self.note_port_count(main, true) > 0,
+            sequencer_context: false,
+        }
+    }
+
     /// The capabilities this plugin has, as the shared vocabulary names them.
     fn features(&self, main: MainThreadMarker) -> Features {
         let bits = editor_bits(self.has_editor(main), self.has_floating_editor(main));
@@ -180,13 +192,6 @@ impl ClapLoaded {
         features.set(Features::EDITOR, bits.has_editor);
         features.set(Features::EDITOR_RESIZE, editor_resizable);
         features.set(Features::EDITOR_FLOATING, bits.floating);
-        // CLAP always carries transport, sample-accurate param automation, and
-        // the full note-expression dimension set (see build_clap_transport /
-        // PARAM_VALUE events / CLAP_EVENT_NOTE_EXPRESSION). No sequencer context
-        // (the CLAP spec defines no chord/scale events).
-        features.insert(Features::TRANSPORT);
-        features.insert(Features::PARAM_AUTOMATION);
-        features.set(Features::NOTE_EXPRESSION, has_note_in);
         // `PRESET_LIST` stays out of `probed::CLAP`: enumeration lives in the
         // preset-discovery extension, which is factory-level and unbound here,
         // so only the load half is answered.
@@ -291,6 +296,7 @@ impl Driven for ClapLoaded {
             latency_samples,
             tail: self.tail_figure(main),
             features: self.features(main),
+            gates: self.gates(main),
             probed: probed::CLAP,
             own_bypass: bypass_parameter(&params).map(OwnBypass::Parameter),
             assignments: Vec::new(),

@@ -179,8 +179,7 @@ impl AuLoaded {
             }
         })?;
         // A unit that refuses the transport callbacks keeps its own clock: its
-        // features lack `Features::TRANSPORT`, which is how the refusal reaches
-        // the app.
+        // gates leave transport off, so no block is sent one.
         loaded.install_host_callbacks().ok();
         // Without the property listener no change of latency, tail or
         // parameters, and no edit the unit makes, is ever heard: a refusal fails

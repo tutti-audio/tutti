@@ -10,8 +10,8 @@ use tutti_units::{SampleRate, Samples};
 use crate::Measured;
 
 use crate::{
-    ChannelLayout, ChannelTopology, FeatureReport, Features, MidiAssignment, NoteName, OwnBypass,
-    ParamGroup,
+    ChannelLayout, ChannelTopology, FeatureReport, Features, HostGates, MidiAssignment, NoteName,
+    OwnBypass, ParamGroup,
 };
 
 #[cfg(feature = "serde")]
@@ -321,9 +321,11 @@ pub struct PluginWiring {
     /// Read through [`capability`](Self::capability) when the answer feeds a
     /// person — a clear bit here is also what an unprobed capability looks like,
     /// and [`probed`](Self::probed) is the half that tells them apart.
-    /// The per-block send-gate reads this field directly and should: it has no
-    /// way to act on "unknown" and must stay one mask-and-compare.
     pub features: Features,
+    /// Which per-block feeds the host sends this plugin; the send path reads
+    /// it directly. Sends nothing when absent from a serialized value.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub gates: HostGates,
     /// Which capabilities the loader actually probed.
     ///
     /// Loaders probe different subsets (see
@@ -394,6 +396,7 @@ impl Default for PluginWiring {
             latency_samples: Samples::default(),
             tail: PluginTail::default(),
             features: Features::default(),
+            gates: HostGates::default(),
             probed: Features::default(),
             own_bypass: None,
             assignments: Vec::new(),
@@ -460,8 +463,7 @@ impl PluginWiring {
     ///
     /// Pass exactly one bit.
     ///
-    /// The read for anything user-facing. The send-gate uses `features`
-    /// directly — see the field docs for why the two differ.
+    /// The read for anything user-facing.
     pub fn capability(&self, f: Features) -> Option<bool> {
         self.report().get(f)
     }
@@ -519,6 +521,11 @@ mod tests {
             latency_samples: Samples::new(128),
             tail: PluginTail::Finite(Samples::new(48_000)),
             features: Features::F64_AUDIO | Features::MIDI_IN,
+            gates: HostGates {
+                transport: true,
+                note_expression: true,
+                sequencer_context: false,
+            },
             probed: Features::F64_AUDIO | Features::MIDI_IN | Features::EDITOR,
             own_bypass: Some(OwnBypass::Parameter(tutti_units::ParamId::new(4))),
             assignments: vec![MidiAssignment {
@@ -599,6 +606,23 @@ mod tests {
         );
     }
 
+    /// The send gates cross the wire, each as set.
+    #[test]
+    fn the_gates_survive_the_postcard_round_trip() {
+        let gates = HostGates {
+            transport: true,
+            note_expression: false,
+            sequencer_context: true,
+        };
+        let sent = PluginWiring {
+            gates,
+            ..Default::default()
+        };
+        let bytes = postcard::to_allocvec(&sent).unwrap();
+        let back: PluginWiring = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back.gates, gates);
+    }
+
     /// The probed mask crosses the wire, so an unprobed capability stays
     /// distinguishable from a declined one on the receiving side.
     #[test]
@@ -626,7 +650,7 @@ mod tests {
     fn a_defaulted_plugin_claims_no_capability() {
         let loaded = PluginWiring::default();
         assert_eq!(loaded.capability(Features::EDITOR), None);
-        assert_eq!(loaded.capability(Features::TRANSPORT), None);
+        assert_eq!(loaded.capability(Features::MIDI_IN), None);
     }
 
     /// A plugin with no buses round-trips and has no width.

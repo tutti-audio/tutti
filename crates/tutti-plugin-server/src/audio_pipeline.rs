@@ -18,11 +18,11 @@ use tutti_plugin_ipc::{BlockWrites, ProcessAudioData, Refusals, SlabLayout, Slab
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    BlockStatus, Changes, ChannelTable, ChordValue, ExpressiveContext, Features,
-    MAX_BLOCK_CHANNELS, MIDI_STACK_CAPACITY, MidiEventVec, NoteExpressionChanges,
-    NoteExpressionIntValue, NoteExpressionTextValue, ParameterChanges, PluginError, PluginIo,
-    PluginResult, ProcessContext, ProcessOutput, Samples, ScaleValue, TransportChange,
-    TransportInfo, WireMidi, sanitize, silence,
+    BlockStatus, Changes, ChannelTable, ChordValue, ExpressiveContext, MAX_BLOCK_CHANNELS,
+    MIDI_STACK_CAPACITY, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParameterChanges, PluginError, PluginIo, PluginResult, ProcessContext,
+    ProcessOutput, Samples, ScaleValue, TransportChange, TransportInfo, WireMidi, sanitize,
+    silence,
 };
 use tutti_rt::TallyWriter;
 use tutti_ump::Ump;
@@ -134,30 +134,30 @@ impl AudioScratch {
 /// Per-block ancillary data a block carries besides its audio and MIDI.
 ///
 /// Every field but `param_changes` is forwarded to the plugin **only if it
-/// advertised the matching `Features` flag** — the engine hands a plugin what it
-/// asked to consume. `param_changes` is the exception and goes through
+/// its loader turned the matching `HostGates` field on** — the engine hands a
+/// plugin what its gates allow. `param_changes` is the exception and goes through
 /// unconditionally; see `AudioPipeline::process` for why.
 #[derive(Debug)]
 pub(crate) struct ProcessExtras<'a> {
     /// Sample-accurate parameter automation for this block. Forwarded
-    /// unconditionally, not gated on `PARAM_AUTOMATION`.
+    /// unconditionally: automation has no gate.
     pub param_changes: &'a ParameterChanges,
     /// Per-note expression (pressure, timbre, pitch bend). Gated on
-    /// `Features::NOTE_EXPRESSION`.
+    /// `HostGates::note_expression`.
     pub note_expression: &'a NoteExpressionChanges,
-    /// Chord context for this block. Gated on `Features::SEQUENCER_CONTEXT`.
+    /// Chord context for this block. Gated on `HostGates::sequencer_context`.
     pub chords: &'a Changes<ChordValue>,
-    /// Scale context for this block. Gated on `Features::SEQUENCER_CONTEXT`.
+    /// Scale context for this block. Gated on `HostGates::sequencer_context`.
     pub scales: &'a Changes<ScaleValue>,
-    /// Text-valued note expression. Gated on `Features::SEQUENCER_CONTEXT`.
+    /// Text-valued note expression. Gated on `HostGates::sequencer_context`.
     pub expr_texts: &'a Changes<NoteExpressionTextValue>,
-    /// Integer-valued note expression. Gated on `Features::SEQUENCER_CONTEXT`.
+    /// Integer-valued note expression. Gated on `HostGates::sequencer_context`.
     pub expr_ints: &'a Changes<NoteExpressionIntValue>,
     /// Tempo, time signature, playhead and loop region. Gated on
-    /// `Features::TRANSPORT`.
+    /// `HostGates::transport`.
     pub transport: &'a TransportInfo,
     /// The transport changes inside the block, each at its frame. Gated on
-    /// `Features::TRANSPORT`; only a format with an inter-block transport event
+    /// `HostGates::transport`; only a format with an inter-block transport event
     /// (CLAP) reads them.
     pub transport_changes: &'a [TransportChange],
 }
@@ -432,33 +432,30 @@ impl AudioPipeline {
         tutti_platform::with_no_denormals(move || {
             let start = tutti_platform::Instant::now();
 
-            // Gate each best-effort input on the plugin's advertised features — the
-            // engine only hands a plugin what it asked to consume, keyed on the
+            // Gate each best-effort input on the plugin's send gates — the
+            // engine only hands a plugin what its loader turned on, keyed on the
             // flag, never on the plugin's format. (The host already gates its sends
             // the same way; gating here keeps the server-side context honest even if
             // an over-eager payload arrives.)
             //
-            // Parameter automation is the exception: the host sends it *universally*
-            // (every plugin has automatable params, regardless of whether it
-            // advertises `PARAM_AUTOMATION`), so it
-            // is forwarded unconditionally to match. Gating it on `PARAM_AUTOMATION`
-            // here would silently drop automation for any plugin that leaves that
-            // optional flag unset — host says send, server throws it away.
-            let features = plugin.features();
+            // Parameter automation has no gate: the host sends it *universally*
+            // (every plugin has automatable params), so it is forwarded
+            // unconditionally to match.
+            let gates = plugin.gates();
             let mut timed = [(Offset::ZERO, Ump([0; 4])); MIDI_STACK_CAPACITY];
             let timed_len = block_midi(block.midi, num_samples, &mut timed);
             let mut ctx = ProcessContext::new().midi(&timed[..timed_len]);
             let ex = &block.extras;
             ctx = ctx.params(ex.param_changes);
-            if features.contains(Features::NOTE_EXPRESSION) {
+            if gates.note_expression {
                 ctx = ctx.note_expression(ex.note_expression);
             }
-            if features.contains(Features::TRANSPORT) {
+            if gates.transport {
                 ctx = ctx
                     .transport(ex.transport)
                     .transport_changes(ex.transport_changes);
             }
-            if features.contains(Features::SEQUENCER_CONTEXT) {
+            if gates.sequencer_context {
                 ctx = ctx.expressive(ExpressiveContext {
                     chords: Some(ex.chords),
                     scales: Some(ex.scales),
@@ -696,7 +693,7 @@ mod tests {
     use super::*;
     use tutti_units::ParamId;
 
-    use tutti_plugin_types::{PluginTail, Samples};
+    use tutti_plugin_types::{Features, HostGates, PluginTail, Samples};
 
     /// A pipeline whose scratch is sized for `shm`'s layout in `format`, as the
     /// control side sizes the render thread's.
@@ -779,8 +776,8 @@ mod tests {
     }
 
     impl Render for NanPlugin {
-        fn features(&self) -> Features {
-            self.meta.features
+        fn gates(&self) -> HostGates {
+            self.meta.gates
         }
 
         fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {
@@ -809,8 +806,8 @@ mod tests {
     }
 
     impl Render for SaysPlugin {
-        fn features(&self) -> Features {
-            self.meta.features
+        fn gates(&self) -> HostGates {
+            self.meta.gates
         }
 
         fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {
@@ -884,8 +881,8 @@ mod tests {
     }
 
     impl Render for EchoProbe {
-        fn features(&self) -> Features {
-            self.meta.features
+        fn gates(&self) -> HostGates {
+            self.meta.gates
         }
 
         fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {
@@ -1045,6 +1042,95 @@ mod tests {
             sc.iter().all(|&s| s == 33.0),
             "sidechain input survived the output write"
         );
+    }
+
+    /// A stand-in plugin that records which gated feeds its context carried.
+    struct FeedProbe {
+        gates: HostGates,
+        /// `(transport, note_expression, expressive)` presence, per block.
+        seen: Vec<(bool, bool, bool)>,
+    }
+
+    impl Render for FeedProbe {
+        fn gates(&self) -> HostGates {
+            self.gates
+        }
+
+        fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {
+            let ctx = io.ctx;
+            self.seen.push((
+                ctx.transport.is_some(),
+                ctx.note_expression.is_some(),
+                ctx.expressive.is_some(),
+            ));
+            Ok(())
+        }
+
+        fn render_f64(&mut self, _: &mut PluginIo<'_, f64>) -> PluginResult<()> {
+            Ok(())
+        }
+    }
+
+    /// **A block is sent only the feeds its gate allows** (fund.capability#17,
+    /// transport.model#6): the context the plugin saw lacks exactly the feeds
+    /// whose gate is off, and automation, which has no gate, is always there.
+    #[test]
+    fn a_block_is_sent_only_the_feeds_its_gate_allows() {
+        const N: usize = 16;
+        let layout = test_layout(
+            N,
+            SF::F32,
+            &[ChannelLayout::STEREO],
+            &[ChannelLayout::STEREO],
+        );
+        let (mut host, handle) = AudioSlab::create(layout.clone()).unwrap();
+        let mut shm = AudioSlab::open(&handle, layout).unwrap();
+        for ch in 0..2 {
+            host.write::<f32>(SEQ, ch, &[0.0; N]).unwrap();
+        }
+        host.publish(SEQ);
+
+        for (gates, want) in [
+            (HostGates::default(), (false, false, false)),
+            (
+                HostGates {
+                    transport: true,
+                    ..HostGates::default()
+                },
+                (true, false, false),
+            ),
+            (
+                HostGates {
+                    note_expression: true,
+                    ..HostGates::default()
+                },
+                (false, true, false),
+            ),
+            (
+                HostGates {
+                    sequencer_context: true,
+                    ..HostGates::default()
+                },
+                (false, false, true),
+            ),
+        ] {
+            let mut pipeline = pipeline_for(&shm, FloatWidth::F32);
+            let mut plugin = FeedProbe {
+                gates,
+                seen: Vec::new(),
+            };
+            pipeline.process(
+                &mut plugin,
+                &mut shm,
+                AudioBlock {
+                    seq: SEQ,
+                    num_samples: N,
+                    midi: &[],
+                    extras: ProcessExtras::of(&QUIET),
+                },
+            );
+            assert_eq!(plugin.seen, [want], "{gates:?}");
+        }
     }
 
     /// A block whose input slot the host already recycled must not have its

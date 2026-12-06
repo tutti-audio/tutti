@@ -154,6 +154,6 @@ where
         hand,
         ties,
     )?;
-    let end = End::new(rt, plugin.loaded().features);
+    let end = End::new(rt, plugin.loaded().gates);
     Ok((Box::new(plugin), state_error, Box::new(end)))
 }

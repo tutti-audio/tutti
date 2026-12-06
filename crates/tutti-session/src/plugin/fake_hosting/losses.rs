@@ -184,10 +184,16 @@ fn the_bridges_and_servers_counts_land_in_the_plugins_losses() {
 fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
     use tutti_graph_node::{Event, Harmony, Node as _, Offset};
     use tutti_node_contract::Direct;
-    use tutti_plugin_types::{Features, HARMONY_CAPACITY};
+    use tutti_plugin_types::{HARMONY_CAPACITY, HostGates};
 
     let (s, node, counters, _fake) = hosted();
-    let client = client_sharing(&counters.controls, Features::SEQUENCER_CONTEXT);
+    let client = client_sharing(
+        &counters.controls,
+        HostGates {
+            sequencer_context: true,
+            ..HostGates::default()
+        },
+    );
     let mut unit = Direct::new(client.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
     let unit_in = unit
         .node
@@ -209,11 +215,11 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
     assert_eq!(losses(&s, node), Losses::refused(over as u64));
 }
 
-/// A client over a new fake plugin that also claims `features`, sharing
+/// A client over a new fake plugin that also sends `gates`, sharing
 /// `controls` with the node the session hosts.
 fn client_sharing(
     controls: &PluginControls,
-    features: tutti_plugin_types::Features,
+    gates: tutti_plugin_types::HostGates,
 ) -> tutti_plugin_host::InProcessClient<tutti_plugin_types::fake::FakeLoaded, f32> {
     use tutti_plugin_types::fake::FakeLoaded;
     use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, Prepare};
@@ -221,7 +227,7 @@ fn client_sharing(
     let (_plugin, loaded) = FakePlugin::new();
     let main = tutti_fixtures::main_thread();
     let mut wiring = loaded.wiring(main);
-    wiring.features.insert(features);
+    wiring.gates = gates;
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(
         SampleRate::SR_48K,
@@ -247,7 +253,7 @@ fn client_sharing(
 fn leave_unlent(controls: &PluginControls, blocks: usize) {
     use tutti_node_contract::Direct;
 
-    let client = client_sharing(controls, tutti_plugin_types::Features::empty());
+    let client = client_sharing(controls, tutti_plugin_types::HostGates::default());
     let rebinder = client.rebinder(tutti_fixtures::tempo());
     let (successor, _pending) = rebinder.prepare().expect("a successor");
     let mut unit = Direct::new(successor, SampleRate::SR_48K, 64);
