@@ -3,6 +3,7 @@
 //! renders. A [`Tap`] stands in for a synth: it logs every MIDI event its
 //! event input receives with its absolute frame.
 
+use crate::committed::committed;
 #[cfg(feature = "midi-hardware")]
 use crate::common::OpenPorts as _;
 #[cfg(feature = "midi-hardware")]
@@ -37,7 +38,8 @@ use tutti_units::{Beat, BeatDuration, Frame, SampleRate};
 
 use tutti_fixtures::midi;
 use tutti_session::{
-    Declarations, Mention, MidiError, NodeDecl, Offline, Session, SessionEvent, WireStart as _,
+    Declarations, KeyError, Mention, MidiError, NodeDecl, Offline, Session, SessionEvent,
+    WireStart as _,
 };
 #[cfg(feature = "midi-hardware")]
 use tutti_session::{MidiEvent, PHASES, PeerEvent, PhaseCx};
@@ -103,11 +105,6 @@ pub(crate) fn note_ons(seen: &Seen) -> Vec<(u64, u8)> {
         .collect()
 }
 
-/// The nodes the graph holds.
-fn plan_nodes(s: &Session) -> usize {
-    s.graph_ref().node_count()
-}
-
 /// **A clip lands its note on its frame**: a third of a beat in at 120 BPM
 /// / 48 kHz is frame 8 000, inside a block.
 #[test]
@@ -159,7 +156,6 @@ fn a_clip_edit_updates_in_place() {
         )
         .unwrap();
     let _ = s.update();
-    let nodes = plan_nodes(&s);
 
     s.midi()
         .play_clip(
@@ -168,14 +164,16 @@ fn a_clip_edit_updates_in_place() {
             note(64, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)),
         )
         .unwrap();
-    let _ = s.update();
-    assert_eq!(plan_nodes(&s), nodes, "and no node more");
+    assert_eq!(committed(&s.update()), 0, "and no node more: no plan sent");
     roll(&mut s, 9_000);
     assert_eq!(note_ons(&seen), vec![(8_000, 64)], "playing the new events");
 
     s.midi().stop_clip(&synth).expect("the target has a clip");
-    let _ = s.update();
-    assert_eq!(plan_nodes(&s), nodes, "the clip and its transform stay");
+    assert_eq!(
+        committed(&s.update()),
+        0,
+        "the clip and its transform stay: no plan sent"
+    );
 }
 
 /// **`stop_clip` ends the notes the clip left sounding**: a note held across
@@ -400,13 +398,14 @@ fn a_clip_and_a_live_input_follow_a_key_declared_again_as_another_node() {
     );
 }
 
-/// **A clip and a live input go with a key the patch drops**: their nodes leave
-/// the graph, and the key has no clip to stop.
+/// **A clip and a live input go with a key the patch drops**: the key is
+/// undeclared, the live keys the app held have nowhere to go, and the key has no
+/// clip to stop. (That no clip, transform or inlet node is left behind is
+/// `session::misc_tests::parts`'.)
 #[test]
 fn a_clip_and_a_live_input_go_with_a_key_the_patch_drops() {
     let mut s = offline();
     let (target, _) = tap(&mut s);
-    let declared = s.graph().node_count();
     s.midi()
         .play_clip(
             &target,
@@ -414,21 +413,28 @@ fn a_clip_and_a_live_input_go_with_a_key_the_patch_drops() {
             note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)),
         )
         .unwrap();
-    let _live = s.midi().input(&target).unwrap();
+    let mut live = s.midi().input(&target).unwrap();
     let _ = s.update();
-    assert_eq!(
-        s.graph().node_count(),
-        declared + 3,
-        "the clip, its transform and the inlet"
-    );
+    let push = |live: &mut tutti_midi_runtime::MidiKeys| {
+        live.note_on(
+            Stamp::NextBlock,
+            MidiChannel::FIRST,
+            NoteNumber::of(60),
+            NoteVelocity::new(0x8000),
+        )
+    };
+    assert_eq!(push(&mut live), Ok(()), "the live input is open");
 
     // A patch that declares another key in its place drops `target`.
     let _ = taps(&mut s, ["other"]);
     let _ = s.update();
+    blocks(&mut s, 2);
+    let _ = s.update();
+    assert_eq!(s.node(&target).err(), Some(KeyError::Undeclared(target)));
     assert_eq!(
-        s.graph().node_count(),
-        declared,
-        "the clip, its transform and the inlet left with the key"
+        push(&mut live),
+        Err(PushError::Disconnected),
+        "the live input left with the key"
     );
     assert!(
         matches!(s.midi().stop_clip(&target), Err(MidiError::NoClip(k)) if k == target),
@@ -730,15 +736,9 @@ fn a_connected_devices_note_reaches_the_synth_through_its_inlet() {
 #[test]
 fn two_devices_are_two_ports_and_one_leaving_takes_only_its_own() {
     let (mut s, fake, seen) = keyboards();
-    let before = plan_nodes(&s);
     let [keys, _pads] = connect(&mut s, &["keys", "pads"])
         .try_into()
         .expect("two ports");
-    assert_eq!(
-        plan_nodes(&s),
-        before + 4,
-        "an input node and an inlet each"
-    );
     roll(&mut s, 1_024);
     // Both arrive at one instant, the second device's first: the merged order
     // is the graph's `(offset, source)` and not the order of arrival.
@@ -758,14 +758,15 @@ fn two_devices_are_two_ports_and_one_leaving_takes_only_its_own() {
     let _ = s.update();
     blocks(&mut s, 2);
     let _ = s.update();
-    assert_eq!(
-        plan_nodes(&s),
-        before + 2,
-        "only the removed port's input node and inlet left"
-    );
     assert!(
-        fake.send_input(EndpointId::from_raw(2), key(0, 65), Instant::now()),
+        fake.send_input(EndpointId::from_raw(2), key(0, 65), next_block()),
         "the other device is still connected"
+    );
+    roll(&mut s, 8_192);
+    assert_eq!(
+        note_ons(&seen).iter().map(|n| n.1).collect::<Vec<_>>(),
+        vec![60, 64, 65],
+        "only the removed port's input node and inlet left: the other's note arrives"
     );
 }
 

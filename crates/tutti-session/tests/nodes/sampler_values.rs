@@ -4,16 +4,23 @@
 //! published by the next `update()`.
 
 use crate::offline::offline_48k;
-use crate::streamed_patch::{declared, streamed_config};
+use crate::streamed_patch::{controls, declared, streamed_config};
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Interleaved, InterleavedMut, Wave};
-use tutti_graph::NodeKey;
-use tutti_sampler::testing::{free_config, source_config, voice_node};
-use tutti_sampler::{Playback, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceWindow};
-use tutti_session::{MainOutput, OutputPort, Replacement, Session, ValueErrorKind};
+use tutti_sampler::testing::{free_config, source_config};
+use tutti_sampler::{
+    Free, Placed, Streamed, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceWindow,
+};
+use tutti_session::{Session, ValueErrorKind};
 use tutti_units::{Beat, SampleRate};
 
 const RATE: f64 = 48_000.0;
+
+/// Each output of a stereo voice into the main output channel of its index.
+const STEREO: [(usize, usize); 2] = [(0, 0), (1, 1)];
+
+/// A voice's first output into both main output channels.
+const FIRST_TO_BOTH: [(usize, usize); 2] = [(0, 0), (0, 1)];
 
 /// Frames a beat takes at the session's 120 BPM and 48 kHz.
 const BEAT: usize = 24_000;
@@ -46,27 +53,6 @@ fn first_sound(out: &[f32]) -> Option<usize> {
     out.iter().position(|&x| x != 0.0).map(|i| i / 2)
 }
 
-fn wire(s: &mut Session, node: NodeKey) {
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(node, port)])
-            .unwrap()
-            .unfaded();
-    }
-}
-
-/// The graph's controls of `node`, cloned: the cells and verbs a test reads
-/// beside the key's targets.
-fn handle_of<N: tutti_session::Handled<f32, Controls = VoiceNodeControls<f32>>>(
-    s: &Session,
-    node: &tutti_session::Key<N>,
-) -> VoiceNodeControls<f32> {
-    s.graph_ref()
-        .handle(node)
-        .expect("the node is in the graph")
-        .clone()
-}
-
 /// The window cell of a placed voice's controls.
 fn window(handle: &VoiceNodeControls<f32>) -> &tutti_rt::Publisher<VoiceWindow> {
     handle.window_cell().expect("a placed voice")
@@ -87,9 +73,8 @@ fn placed(
     s: &mut Session,
     at: Beat,
 ) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNodeControls<f32>) {
-    let key = declared(s, placed_config(level(0.5), at));
-    let handle = handle_of(s, &key);
-    wire(s, key.erase());
+    let key = declared(s, placed_config(level(0.5), at), &STEREO, true);
+    let handle = controls::<Placed>(s);
     let _ = s.update();
     (key, handle)
 }
@@ -149,9 +134,8 @@ fn placed_ramp(s: &mut Session) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNod
         wave.append(Interleaved::new(&[ramp_value(i)], wave.layout()).unwrap())
             .unwrap();
     }
-    let key = declared(s, placed_config(wave, Beat::new(0.0)));
-    let handle = handle_of(s, &key);
-    wire(s, key.erase());
+    let key = declared(s, placed_config(wave, Beat::new(0.0)), &STEREO, true);
+    let handle = controls::<Placed>(s);
     let _ = s.update();
     (key, handle)
 }
@@ -159,6 +143,11 @@ fn placed_ramp(s: &mut Session) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNod
 /// The first output channel of `frames` frames.
 fn left(s: &mut Session, frames: usize) -> Vec<f32> {
     render(s, frames).chunks(2).map(|f| f[0]).collect()
+}
+
+/// A free-running voice config over `wave`: no window.
+fn free_voice(wave: Wave) -> VoiceNodeConfig<f32, Free> {
+    VoiceNodeConfig::free(free_config(Arc::new(wave))).expect("a finite gain")
 }
 
 /// A free-running voice node of the ramp, wired to the output: no window, and
@@ -169,10 +158,8 @@ fn free_ramp(s: &mut Session) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNodeC
         wave.append(Interleaved::new(&[ramp_value(i)], wave.layout()).unwrap())
             .unwrap();
     }
-    let node = voice_node(free_config(std::sync::Arc::new(wave)), Playback::default());
-    let key = s.graph().add(node);
-    let handle = handle_of(s, &key);
-    wire(s, key.erase());
+    let key = declared(s, free_voice(wave), &STEREO, true);
+    let handle = controls::<Free>(s);
     let _ = s.update();
     (key, handle)
 }
@@ -309,7 +296,7 @@ impl Rig {
         let dir = tempfile::tempdir().expect("a temp dir");
         let samples: Vec<f32> = (0..LEN).map(ramp).collect();
         let mut s = offline_48k();
-        let (key, streamer) = if streamed {
+        let (key, handle, streamer) = if streamed {
             let path = dir.path().join("ramp.wav");
             tutti_fixtures::signal::write_wav_f32(&path, SampleRate::of(RATE), 1, &samples);
             let mut streamer =
@@ -319,16 +306,23 @@ impl Rig {
             let (stream, reader) = tutti_sampler::testing::wait_for_open(&mut streamer, opening)
                 .expect("the file opens");
             let config = streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)));
-            (declared(&mut s, config), Some(streamer))
+            let key = declared(&mut s, config, &FIRST_TO_BOTH, true);
+            (key, controls::<Streamed>(&s), Some(streamer))
         } else {
             let mut wave = Wave::new(1, SampleRate::of(RATE));
             for &x in &samples {
                 wave.append(Interleaved::new(&[x], wave.layout()).unwrap())
                     .unwrap();
             }
-            (declared(&mut s, placed_config(wave, Beat::new(0.0))), None)
+            let key = declared(
+                &mut s,
+                placed_config(wave, Beat::new(0.0)),
+                &FIRST_TO_BOTH,
+                true,
+            );
+            (key, controls::<Placed>(&s), None)
         };
-        Rig::over(s, key, streamer, dir)
+        Rig::over(s, key, handle, streamer, dir)
     }
 }
 
@@ -341,29 +335,20 @@ impl Rig {
             wave.append(Interleaved::new(&[ramp(i)], wave.layout()).unwrap())
                 .unwrap();
         }
-        let node = voice_node(free_config(std::sync::Arc::new(wave)), Playback::default());
         let mut s = offline_48k();
-        let key = s.graph().add(node);
-        Rig::over(s, key, None, dir)
+        let key = declared(&mut s, free_voice(wave), &FIRST_TO_BOTH, true);
+        let handle = controls::<Free>(&s);
+        Rig::over(s, key, handle, None, dir)
     }
 
-    /// The node `clip` in `s`, wired to the output, with the session rolling.
+    /// The node `clip` in `s` (declared wired to the output), with the session rolling.
     fn over(
         mut s: Session,
         clip: tutti_session::Key<VoiceNode<f32>>,
+        handle: VoiceNodeControls<f32>,
         streamer: Option<tutti_sampler::DiskStreamer<tutti_sampler::Manual<f32>, f32>>,
         dir: tempfile::TempDir,
     ) -> Self {
-        let handle = handle_of(&s, &clip);
-        for port in 0..2 {
-            s.graph()
-                .set_sources(
-                    MainOutput::channel(port),
-                    [OutputPort::new(clip.erase(), 0)],
-                )
-                .unwrap()
-                .unfaded();
-        }
         let _ = s.update();
         s.play().expect("room");
         let mut rig = Self {
@@ -935,40 +920,30 @@ fn a_speed_set_mid_play_continues_a_free_running_voice_from_its_cursor() {
     }
 }
 
-fn speed_clip(speed: f64) -> VoiceNode<f32> {
+/// **A redeclaration of the same clip keeps a published value the app set**: a
+/// speed of 2 set on a clip declared at 1.5 stays 2 when the clip is declared
+/// again at 1.5 (the read answers it, and the update publishes it to the node's
+/// cell). A declaration that changed is taken by the patch
+/// (`wiring/replace_seeding.rs`, `wiring/patch_published.rs`).
+#[test]
+fn a_redeclaration_keeps_a_set_published_value() {
+    let mut s = offline_48k();
+    let declare = |s: &mut Session| declared(s, speed_clip(1.5), &STEREO, true);
+    let clip = declare(&mut s);
+    s.set(clip.speed().to(rate(2.0))).unwrap();
+
+    let clip = declare(&mut s);
+    assert_eq!(s.get(clip.speed()).unwrap(), rate(2.0), "kept");
+    let _ = s.update();
+    assert_eq!(*controls::<Placed>(&s).speed_cell().current(), rate(2.0));
+}
+
+fn speed_clip(speed: f64) -> VoiceNodeConfig<f32, Placed> {
     let source = source_config(
         Arc::new(level(0.5)),
         ChannelLayout::STEREO,
         Some(VoiceWindow::from(Beat::new(0.0))),
     )
     .speed(rate(speed));
-    VoiceNode::from(VoiceNodeConfig::placed(source).expect("a windowed source"))
-}
-
-/// **A replace keeps a published value the app set**: a speed of 2 set on a
-/// clip declared at 1.5 survives a replace by a clip declared at 1.5, and by
-/// one declared at 0.5 (the read answers it, and the update publishes it to
-/// the incoming node's cell). Only a patch, which holds both declarations,
-/// takes a declaration that changed (`patch_published`).
-#[test]
-fn a_replace_keeps_a_set_published_value() {
-    let mut s = offline_48k();
-    let clip = s.graph().add(speed_clip(1.5));
-    s.set(clip.speed().to(rate(2.0))).unwrap();
-
-    let clip = s
-        .graph()
-        .replace(clip, Replacement::new(speed_clip(1.5)))
-        .unwrap_or_else(|_| panic!("an offline graph swaps at once"));
-    assert_eq!(s.get(clip.speed()).unwrap(), rate(2.0), "kept");
-    let _ = s.update();
-    assert_eq!(*handle_of(&s, &clip).speed_cell().current(), rate(2.0));
-
-    let clip = s
-        .graph()
-        .replace(clip, Replacement::new(speed_clip(0.5)))
-        .unwrap_or_else(|_| panic!("an offline graph swaps at once"));
-    assert_eq!(s.get(clip.speed()).unwrap(), rate(2.0), "kept again");
-    let _ = s.update();
-    assert_eq!(*handle_of(&s, &clip).speed_cell().current(), rate(2.0));
+    VoiceNodeConfig::placed(source).expect("a windowed source")
 }

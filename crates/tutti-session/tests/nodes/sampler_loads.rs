@@ -11,12 +11,10 @@ use crate::streamed_patch::{declared, streamed_config};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_sampler::{
-    MemorySourceConfig, OpenError, StreamPhase, StreamStart, VoiceNode, VoiceNodeConfig,
+    MemorySourceConfig, OpenError, StreamPhase, StreamStart, Streamed, VoiceNode, VoiceNodeConfig,
     VoiceWindow,
 };
-use tutti_session::{
-    AudioData, Key, LoadError, MainOutput, OpenStreamError, OutputPort, Session, Tier,
-};
+use tutti_session::{AudioData, Key, LoadError, OpenStreamError, Session, Tier};
 use tutti_units::{Beat, SampleRate};
 
 const RATE: f64 = 48_000.0;
@@ -115,6 +113,15 @@ fn a_file_read_for_another_session_is_stale() {
     ));
 }
 
+/// Whether the voice declared under `"voice"` has its stream's ring primed: a voice that is
+/// not streamed has none to wait for.
+fn primed(s: &Session) -> bool {
+    s.handle::<VoiceNodeConfig<f32, Streamed>>(&"voice")
+        .ok()
+        .and_then(|h| h.status())
+        .is_none_or(|status| status.phase != StreamPhase::Opening)
+}
+
 /// A voice declared in a session, and the node's key.
 type Declare = Box<dyn FnOnce(&mut Session) -> Key<VoiceNode<f32>>>;
 
@@ -137,7 +144,7 @@ fn voice_of(path: &Path, streamed: bool) -> (Session, Declare) {
                 .expect("a placeable wave")
                 .window(window);
             let config = VoiceNodeConfig::placed(source).expect("a windowed source");
-            Box::new(move |s| declared(s, config))
+            Box::new(move |s| declared(s, config, &[(0, 0)], false))
         }
         AudioData::Streamed(_) => {
             let opened = tutti_fixtures::block_on(
@@ -147,7 +154,7 @@ fn voice_of(path: &Path, streamed: bool) -> (Session, Declare) {
             .expect("the file reads");
             let (stream, reader) = s.apply(opened).expect("the session serves it");
             let config = streamed_config(reader, stream, window);
-            Box::new(move |s| declared(s, config))
+            Box::new(move |s| declared(s, config, &[(0, 0)], false))
         }
         other => panic!("unexpected load {other:?}"),
     };
@@ -162,10 +169,7 @@ fn play(voice: Declare, frames: usize) -> Vec<f32> {
 
 /// [`play`] in `s`.
 fn play_in(s: &mut Session, voice: Declare, frames: usize) -> Vec<f32> {
-    let key = voice(s);
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the voice's channel into the main output's");
+    let _ = voice(s);
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread, and an
     // offline render does not wait for it: wait for the stream to say it is
@@ -173,12 +177,7 @@ fn play_in(s: &mut Session, voice: Declare, frames: usize) -> Vec<f32> {
     tutti_fixtures::wait_until(
         "the stream to be primed",
         tutti_fixtures::HANG_GUARD,
-        || {
-            s.graph_ref()
-                .handle(&key)
-                .and_then(|h| h.status())
-                .is_none_or(|status| status.phase != StreamPhase::Opening)
-        },
+        || primed(s),
     );
     s.play().expect("room");
     let mut out = Vec::new();
@@ -257,21 +256,13 @@ fn a_stream_plays_on_at_its_pitch_after_a_rerate() {
     let path = dir.path().join("ramp.wav");
     write_ramp(&path);
     let (mut s, voice) = voice_of(&path, true);
-    let key = voice(&mut s);
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the voice's channel into the main output's");
+    let _ = voice(&mut s);
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread: wait for it.
     tutti_fixtures::wait_until(
         "the stream to be primed",
         tutti_fixtures::HANG_GUARD,
-        || {
-            s.graph_ref()
-                .handle(&key)
-                .and_then(|h| h.status())
-                .is_none_or(|status| status.phase != StreamPhase::Opening)
-        },
+        || primed(&s),
     );
     s.play().expect("room");
     let mut block = vec![0.0f32; BLOCK * 2];

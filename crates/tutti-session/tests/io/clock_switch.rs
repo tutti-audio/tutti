@@ -175,7 +175,11 @@ fn a_main_output_the_device_cannot_place_is_refused_before_the_timer_stops() {
     );
     assert!(!stream.is_open(), "the card's stream never opened");
     let mut s = err.into_session();
-    assert_eq!(s.graph_ref().outputs(), 6, "the graph is as it was");
+    assert_eq!(
+        s.main_output_topology().width(),
+        ChannelLayout::from(6u16),
+        "the graph is as it was"
+    );
     wait_past(&mut s, before);
 }
 

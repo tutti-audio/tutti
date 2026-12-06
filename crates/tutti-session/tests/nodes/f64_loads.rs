@@ -10,10 +10,8 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::wait_until;
 use tutti_graph::ForkByClone;
-use tutti_sampler::{
-    MemorySourceConfig, Placed, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow,
-};
-use tutti_session::{AudioData, MainOutput, NodeDecl, OutputPort, Session, Tier};
+use tutti_sampler::{MemorySourceConfig, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow};
+use tutti_session::{AudioData, MainOutput, Mention, NodeDecl, Session, Tier, WireStart as _};
 use tutti_units::{Beat, SampleRate};
 
 #[path = "../support/f64_nodes.rs"]
@@ -89,13 +87,13 @@ fn a_loaded_resident_wave_holds_f64_frames_and_its_voice_plays_them() {
         .expect("a placeable wave")
         .window(VoiceWindow::from(Beat::new(0.0)));
     let voice = VoiceNodeConfig::placed(source).expect("a finite gain and a windowed source");
-    s.patch(NodeDecl::new("voice", voice)).expect("declares");
-    let key = s
-        .key::<VoiceNodeConfig<f64, Placed>>(&"voice")
-        .expect("declared");
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the voice into the main output");
+    s.patch((
+        NodeDecl::new("voice", voice),
+        Mention::new("voice")
+            .output(0)
+            .connect(MainOutput::input(0)),
+    ))
+    .expect("declares the voice into the main output");
     let _ = s.update();
     s.play().expect("room");
     let mut heard = Vec::new();
@@ -123,23 +121,21 @@ fn an_f64_session_streams_a_file_into_f64_frames() {
         tutti_fixtures::block_on(s.open_stream(&path, StreamStart::HEAD).expect("a streamer"))
             .expect("the file reads");
     let (stream, reader) = s.apply(opened).expect("the session serves it");
-    let dc = s.graph().add(ForkByClone(Dc(FINE)));
     let voice = streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)));
-    s.patch(NodeDecl::new("voice", voice)).expect("declares");
-    let key = s
-        .key::<VoiceNodeConfig<f64, Streamed>>(&"voice")
-        .expect("declared");
-    s.graph()
-        .set_sources(
-            MainOutput::channel(0),
-            [OutputPort::new(dc, 0), OutputPort::new(key, 0)],
-        )
-        .expect("both into the main output");
+    s.patch((
+        NodeDecl::new("dc", ForkByClone(Dc(FINE))),
+        NodeDecl::new("voice", voice),
+        Mention::new("dc").output(0).connect(MainOutput::input(0)),
+        Mention::new("voice")
+            .output(0)
+            .connect(MainOutput::input(0)),
+    ))
+    .expect("both declare into the main output");
     let _ = s.update();
     wait_until("the stream to prime", Duration::from_secs(10), || {
-        s.graph_ref()
-            .handle(&key)
-            .and_then(|handle| handle.status())
+        s.handle::<VoiceNodeConfig<f64, Streamed>>(&"voice")
+            .expect("declared")
+            .status()
             .is_none_or(|status| status.phase != tutti_sampler::StreamPhase::Opening)
     });
     s.play().expect("room");
