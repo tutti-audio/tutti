@@ -343,7 +343,7 @@ pub use patch::{InstrumentDecl, MidiRoutes, RouteSource};
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};
 #[cfg(feature = "plugin")]
-pub use plugin_diagnostics::{Diagnostics, PluginBuses};
+pub use plugin_diagnostics::{Diagnostics, LatencyReading, PluginBuses};
 #[cfg(feature = "plugin")]
 pub use plugin_params::{PluginParam, PluginParams};
 #[cfg(feature = "plugin")]

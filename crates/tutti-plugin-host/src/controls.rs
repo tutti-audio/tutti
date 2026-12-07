@@ -57,24 +57,13 @@ use tutti_plugin_types::MAX_CHUNK;
 /// slots nothing drains.
 #[derive(Clone)]
 pub struct PluginControls {
-    /// The plugin's own reported latency, written by the bridge thread when the
-    /// plugin signals a change. A `usize` because an atomic needs a primitive;
-    /// [`latency`](Self::latency) puts the unit back.
-    latency: Arc<AtomicUsize>,
-    /// Runtime tail. A `Mutex` rather than an atomic because [`PluginTail`]
-    /// is a four-arm sum whose payload is a `usize` — "unbounded" and "never
-    /// asked" are not numbers, so there is no integer encoding to
-    /// compare-and-swap that does not reintroduce the sentinel the type exists
-    /// to avoid. Nothing on the audio thread reads it: the bridge thread and a
-    /// host write it, and the node's `shape` (the compiler's, on the control
-    /// side) and an offline render's sizing read it.
-    tail: Arc<Mutex<PluginTail>>,
     /// The frames the node's IPC pipeline holds: one chunk, settled by the
     /// node's `prepare` (`Batcher::prepare`). Shared so
     /// [`declared_latency`](Self::declared_latency) is right on any handle.
     pipeline: Arc<AtomicUsize>,
-    /// The meter cell and the delivery counters, the part every plugin node's
-    /// controls share ([`NodeControls`], which this derefs to).
+    /// The meter cell, the delivery counters and the plugin's figures, the part
+    /// every plugin node's controls share ([`NodeControls`], which this derefs
+    /// to).
     node: NodeControls,
     /// The rate stamped onto a freshly-installed source. Shared — see the module
     /// docs for why it could not stay a per-clone field. `f64` at the atomic.
@@ -85,8 +74,47 @@ pub struct PluginControls {
     chunks: Arc<ChunkCounters>,
 }
 
+/// The plugin's own latency and tail, one cell: what its node's `shape`
+/// declares to the graph compile and what the app reads as the plugin's
+/// figures, in either hosting. The in-process instance publishes it at every
+/// step; a served plugin's bridge listener writes it
+/// ([`PluginReports::take_report`]).
+///
+/// A `Mutex` rather than atomics because [`PluginTail`] is a four-arm sum whose
+/// payload is a `usize` ("unbounded" and "never asked" are not numbers, so no
+/// integer encoding avoids the sentinel the type exists to avoid) and the pair
+/// is read as one. Control side only: the audio thread never reads it, and the
+/// lock is never held across a plugin call.
+#[derive(Debug, Default)]
+pub(crate) struct Figures(Mutex<(Samples, PluginTail)>);
+
+impl Figures {
+    fn new(latency: Samples, tail: PluginTail) -> Self {
+        Self(Mutex::new((latency, tail)))
+    }
+
+    /// The latency and tail as last written.
+    pub(crate) fn get(&self) -> (Samples, PluginTail) {
+        *self.0.lock()
+    }
+
+    /// Replaces both.
+    pub(crate) fn publish(&self, latency: Samples, tail: PluginTail) {
+        *self.0.lock() = (latency, tail);
+    }
+
+    fn set_latency(&self, latency: Samples) {
+        self.0.lock().0 = latency;
+    }
+
+    fn set_tail(&self, tail: PluginTail) {
+        self.0.lock().1 = tail;
+    }
+}
+
 /// What every plugin node's controls hold, whichever hosting runs it: the
-/// node's meter cell, its delivery counters and its MIDI translation. The
+/// node's meter cell, its delivery counters, its MIDI translation and the
+/// plugin's own latency and tail. The
 /// in-process node's controls are this; the out-of-process node's
 /// [`PluginControls`] hold one and deref to it.
 /// A clone is another handle on the same cells.
@@ -101,21 +129,46 @@ pub struct NodeControls {
     delivery: Arc<crate::DeliveryCounters>,
     /// The control side of the node's controller map, which the node reads.
     translation: crate::MidiTranslation,
+    /// The plugin's own latency and tail, which the node's `shape` reads.
+    figures: Arc<Figures>,
 }
 
 impl NodeControls {
-    /// Handles on `meter`, `delivery` and `translation`, the cells the node reads
-    /// and writes.
+    /// Handles on `meter`, `delivery`, `translation` and `figures`, the cells
+    /// the node reads and writes.
     pub(crate) fn new(
         meter: crate::PluginTimeSignature,
         delivery: Arc<crate::DeliveryCounters>,
         translation: crate::MidiTranslation,
+        figures: Arc<Figures>,
     ) -> Self {
         Self {
             meter,
             delivery,
             translation,
+            figures,
         }
+    }
+
+    /// The cell the plugin's figures are in, for the node's `shape`.
+    pub(crate) fn figures(&self) -> Arc<Figures> {
+        Arc::clone(&self.figures)
+    }
+
+    /// The plugin's own reported latency, in **frames**, in either hosting: as
+    /// the plugin last reported it, without the chunk an out-of-process
+    /// pipeline adds ([`PluginControls::pipeline`]). Control side: takes a short
+    /// lock.
+    #[must_use]
+    pub fn latency(&self) -> Samples {
+        self.figures.get().0
+    }
+
+    /// What the plugin currently reports for its tail, in either hosting.
+    /// Control side: takes a short lock.
+    #[must_use]
+    pub fn tail(&self) -> PluginTail {
+        self.figures.get().1
     }
 
     /// The control side of the node's controller map: the app's entries
@@ -255,30 +308,25 @@ impl std::ops::Deref for PluginControls {
 }
 
 /// The write half of a plugin's [`PluginControls`]: what the plugin reported
-/// goes into the latency and tail cells the controls read.
+/// goes into the figures cell the controls read.
 ///
 /// Issued once, with the controls, to the plugin's bridge listener, which is
 /// the only writer of the figures the graph compensates for. The controls hold
 /// reads only.
 #[derive(Debug)]
 pub struct PluginReports {
-    latency: Arc<AtomicUsize>,
-    tail: Arc<Mutex<PluginTail>>,
+    figures: Arc<Figures>,
 }
 
 impl PluginReports {
     /// Takes what the plugin reported into the controls: a new latency reaches
-    /// [`PluginControls::latency`] and [`PluginControls::declared_latency`], a
-    /// new tail reaches [`PluginControls::tail`]. Any other invalidation changes
+    /// [`NodeControls::latency`] and [`PluginControls::declared_latency`], a
+    /// new tail reaches [`NodeControls::tail`]. Any other invalidation changes
     /// no cell.
     pub fn take_report(&self, reported: &PluginInvalidation) {
         match *reported {
-            // The atomic is the terminus: `AtomicUsize` needs a primitive, so the
-            // unit type stops here.
-            PluginInvalidation::Latency { samples } => {
-                self.latency.store(samples.get(), Ordering::Release);
-            }
-            PluginInvalidation::Tail { tail } => *self.tail.lock() = tail,
+            PluginInvalidation::Latency { samples } => self.figures.set_latency(samples),
+            PluginInvalidation::Tail { tail } => self.figures.set_tail(tail),
             _ => {}
         }
     }
@@ -305,20 +353,17 @@ impl PluginControls {
         sample_rate: SampleRate,
         chunks: Arc<ChunkCounters>,
     ) -> (Self, PluginReports) {
-        let latency = Arc::new(AtomicUsize::new(latency.get()));
-        let tail = Arc::new(Mutex::new(tail));
+        let figures = Arc::new(Figures::new(latency, tail));
         let reports = PluginReports {
-            latency: Arc::clone(&latency),
-            tail: Arc::clone(&tail),
+            figures: Arc::clone(&figures),
         };
         let controls = Self {
-            latency,
-            tail,
             pipeline: Arc::new(AtomicUsize::new(MAX_CHUNK)),
             node: NodeControls::new(
                 crate::PluginTimeSignature::default(),
                 Arc::default(),
                 crate::MidiTranslation::new(&tutti_plugin_types::PluginWiring::default()),
+                figures,
             ),
             sample_rate: Arc::new(AtomicCell::new(sample_rate)),
             chunks,
@@ -393,15 +438,6 @@ impl PluginControls {
         self.node.delivery.delivered()
     }
 
-    /// The plugin's reported latency, in **frames** — its own figure, without
-    /// the chunk the IPC pipeline adds (see
-    /// [`declared_latency`](Self::declared_latency)).
-    ///
-    /// RT-safe: one atomic load, no allocation.
-    pub fn latency(&self) -> Samples {
-        Samples::new(self.latency.load(Ordering::Acquire))
-    }
-
     /// The node's whole processing latency, as its `Shape` declares it to
     /// PDC: the plugin's own figure **plus** the chunk its out-of-process
     /// pipeline holds (audio is submitted now and collected a chunk later).
@@ -414,20 +450,15 @@ impl PluginControls {
         Latency::new(self.latency() + self.pipeline())
     }
 
-    /// The chunk the node's pipeline holds.
-    pub(super) fn pipeline(&self) -> Samples {
+    /// The chunk the node's pipeline holds: what the hosting adds to the
+    /// plugin's own latency ([`NodeControls::latency`]).
+    pub fn pipeline(&self) -> Samples {
         Samples::new(self.pipeline.load(Ordering::Acquire))
     }
 
     /// Record the chunk the node's `prepare` settled on.
     pub fn set_pipeline(&self, frames: Samples) {
         self.pipeline.store(frames.get(), Ordering::Release);
-    }
-
-    /// What the plugin currently reports for its tail. Control side: takes a
-    /// short lock.
-    pub fn tail(&self) -> PluginTail {
-        *self.tail.lock()
     }
 
     /// The sample rate a source installed now would be stamped with.
@@ -534,10 +565,15 @@ mod tests {
     /// Latency and tail written through one handle are read through another.
     #[test]
     fn latency_and_tail_are_shared_between_handles() {
-        let node = controls();
+        let (node, reports) =
+            PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_44K1);
         let held = node.clone();
-        node.latency.store(512, Ordering::Release);
-        *node.tail.lock() = PluginTail::Unbounded;
+        reports.take_report(&PluginInvalidation::Latency {
+            samples: Samples::new(512),
+        });
+        reports.take_report(&PluginInvalidation::Tail {
+            tail: PluginTail::Unbounded,
+        });
         assert_eq!(held.latency(), Samples::new(512));
         assert_eq!(held.tail(), PluginTail::Unbounded);
     }
@@ -548,14 +584,17 @@ mod tests {
     /// hands `Editor::set_latency`.
     #[test]
     fn the_declared_latency_is_the_plugins_plus_the_pipelines() {
-        let node = controls();
+        let (node, reports) =
+            PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_44K1);
         let held = node.clone();
         assert_eq!(
             held.declared_latency(),
             Latency::new(Samples::new(MAX_CHUNK))
         );
         node.set_pipeline(Samples::new(64));
-        node.latency.store(512, Ordering::Release);
+        reports.take_report(&PluginInvalidation::Latency {
+            samples: Samples::new(512),
+        });
         assert_eq!(held.declared_latency(), Latency::new(Samples::new(576)));
         node.set_pipeline(Samples::new(32));
         assert_eq!(held.declared_latency(), Latency::new(Samples::new(544)));

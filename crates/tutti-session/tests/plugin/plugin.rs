@@ -95,7 +95,9 @@ fn latency(s: &Session, node: impl Into<NodeKey>) -> Samples {
     s.plugin_view(node)
         .expect("hosted")
         .diagnostics()
-        .reported_latency()
+        .latency_reading()
+        .plugin
+        .samples()
 }
 
 /// One control round trip to the probe's server. The server sends the

@@ -13,7 +13,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{MainOutput, Mention, PluginDecl, Session, WireStart as _};
-use tutti_units::{SampleRate, Samples};
+use tutti_units::{Latency, SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 const BLOCK: usize = 512;
@@ -192,17 +192,23 @@ mod clap {
         );
     }
 
-    /// **The latency is the one the graph compensates: the plugin's report plus
-    /// the pipeline's chunk.** `reported_latency` is the probe's own figure and
-    /// `latency` adds one block; the tail is the probe's `clap.tail`. (A report
-    /// that moves is `plugin_latency.rs`'s.)
+    /// **A plugin's latency is one reading of three figures.** Served, the
+    /// plugin's own is the probe's report, the hosting's is the one chunk its
+    /// pipeline holds, and the graph compensates their sum, none of it past
+    /// the limit. The tail is the probe's `clap.tail`. (A report that moves is
+    /// `plugin_latency.rs`'s.)
+    ///
+    /// Spec: tutti.timing.model#1, tutti.timing.read#1
     #[test]
-    fn the_diagnostics_latency_is_the_report_plus_the_pipeline() {
+    fn a_latency_reading_is_the_plugins_the_hostings_and_the_graphs() {
         let (s, node) = loaded(None);
         let diag = s.plugin_view(node).unwrap().diagnostics();
         let own = tutti_clap_test_plugin::REPORTED_LATENCY_SAMPLES as usize;
-        assert_eq!(diag.reported_latency(), Samples::new(own));
-        assert_eq!(diag.latency(), Samples::new(own + BLOCK));
+        let reading = diag.latency_reading();
+        assert_eq!(reading.plugin, Latency::new(Samples::new(own)));
+        assert_eq!(reading.hosting, Latency::new(Samples::new(BLOCK)));
+        assert_eq!(reading.compensated, Latency::new(Samples::new(own + BLOCK)));
+        assert!(!reading.past_limit);
         assert_eq!(
             diag.tail(),
             tutti_units::Tail::Finite(Samples::new(8191)),
@@ -215,11 +221,39 @@ mod clap {
 mod vst2 {
     use super::*;
 
+    use crate::loading::LoadKeyed as _;
     use tutti_fixtures::midi;
     use tutti_graph::EventCapacity;
     use tutti_session::EventInletDecl;
     use tutti_ump::MidiChannel;
     use tutti_units::Losses;
+
+    /// **A plugin's latency is one reading of three figures, in process too.**
+    /// The probe declares 90 frames; the reading's plugin figure is read through
+    /// the node's lent cell, there is no pipeline so the hosting adds nothing,
+    /// and the graph compensates the plugin's figure.
+    ///
+    /// Spec: tutti.timing.model#1, tutti.timing.read#1
+    #[test]
+    fn a_latency_reading_is_the_plugins_the_hostings_and_the_graphs() {
+        const OWN: usize = 90;
+        let mut env = tutti_fixtures::ScopedEnv::new();
+        env.set("TUTTI_VST2_PROBE_LATENCY", OWN.to_string());
+        let mut s = offline();
+        let (_plugin, node) = s
+            .load_plugin_keyed(
+                tutti_fixtures::main_thread(),
+                Spec::new(PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf())),
+                "fx",
+            )
+            .expect("the in-process VST2 loads");
+        let _ = s.update();
+        let reading = s.plugin_view(node).unwrap().diagnostics().latency_reading();
+        assert_eq!(reading.plugin, Latency::new(Samples::new(OWN)));
+        assert_eq!(reading.hosting, Latency::ZERO);
+        assert_eq!(reading.compensated, Latency::new(Samples::new(OWN)));
+        assert!(!reading.past_limit);
+    }
 
     /// **MIDI past the plugin node's declared input bound is the graph's dropped
     /// events, not the plugin's loss.** A block with 300 notes is cut by the

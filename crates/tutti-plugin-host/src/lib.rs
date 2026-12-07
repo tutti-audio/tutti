@@ -49,6 +49,7 @@ mod wakeups;
 mod walk_tests;
 
 pub use control_handle::{PluginHandle, PluginStatus};
+pub(crate) use controls::Figures;
 pub use controls::{ForkedSources, NodeControls, PluginControls, PluginReports};
 pub use fork_state::ForkState;
 pub use in_process_erased::{

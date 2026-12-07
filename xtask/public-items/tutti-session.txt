@@ -566,10 +566,9 @@ fn plugin_diagnostics::Diagnostics::chunk_in_flight_answered
 fn plugin_diagnostics::Diagnostics::chunks
 fn plugin_diagnostics::Diagnostics::failed_snapshots
 fn plugin_diagnostics::Diagnostics::follows_project_meter
-fn plugin_diagnostics::Diagnostics::latency
+fn plugin_diagnostics::Diagnostics::latency_reading
 fn plugin_diagnostics::Diagnostics::panicked_callbacks
 fn plugin_diagnostics::Diagnostics::refused_off_thread_calls
-fn plugin_diagnostics::Diagnostics::reported_latency
 fn plugin_diagnostics::Diagnostics::server_losses
 fn plugin_diagnostics::Diagnostics::server_pid
 fn plugin_diagnostics::Diagnostics::tail
@@ -974,6 +973,7 @@ struct plugin::opened::PluginPorts
 struct plugin::state::SaveState
 struct plugin::state::Saved
 struct plugin_diagnostics::Diagnostics
+struct plugin_diagnostics::LatencyReading
 struct plugin_diagnostics::PluginBuses
 struct plugin_params::PluginParam
 struct plugin_params::PluginParams

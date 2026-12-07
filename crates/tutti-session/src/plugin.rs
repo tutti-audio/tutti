@@ -77,10 +77,13 @@
 //!   of a parameter, a rescan, a new tail, a bus change) is queued where it
 //!   was heard and becomes [`PluginEvent`]s here, in the order the plugin made
 //!   them.
-//! - **Latency.** The figure its node declares now
-//!   (`PluginControls::declared_latency`) is handed to the graph when it
-//!   moved:
-//!   [`PluginChange::LatencyChanged`].
+//! - **Latency.** The figure its node declares now (the plugin's own and its
+//!   hosting's, one reading in either hosting:
+//!   [`Diagnostics::latency_reading`]) is handed to the graph, clamped to what
+//!   the graph compensates. A move of the plugin's own figure is
+//!   [`PluginChange::LatencyChanged`]; a figure past what the graph compensates
+//!   is said once, [`PluginChange::LatencyPastLimit`], and again when the
+//!   plugin's figure moves while it stays past.
 //! - **Parameters.** The values the plugin reported (or the host set) go into
 //!   its mirror, and (`modulation`) into the knob of the lane on that
 //!   parameter when it has one. A mirror rebuilt by a crossfade
@@ -627,12 +630,18 @@ pub enum PluginChange {
     /// The plugin re-declared its controller table, or was rebuilt in place:
     /// [`Plugin::assignments`] reads the new one.
     MidiMapChanged,
-    /// The plugin's declared latency moved, and the graph took it: the next
-    /// commit compensates it.
-    LatencyChanged {
-        /// Its latency now.
-        latency: Samples,
-    },
+    /// The plugin's own latency moved: the next commit compensates it, to the
+    /// limit ([`PluginChange::LatencyPastLimit`]). A change of the hosting's
+    /// figure or of what the graph compensates alone raises none. A level, not a
+    /// value: the figures are [`Diagnostics::latency_reading`].
+    LatencyChanged,
+    /// The plugin's latency, with its hosting's, is past what the graph can
+    /// compensate for a node: the graph compensates the limit and the plugin's
+    /// audio is late by the rest. Raised when the figure first passes it and
+    /// again each time the plugin's own figure moves while it stays past; the
+    /// reading ([`LatencyReading::past_limit`](crate::LatencyReading::past_limit))
+    /// says whether it still is.
+    LatencyPastLimit,
     /// The plugin reported a new tail. The node's own cell is already
     /// updated; a bounce already in flight keeps the figure it started with.
     TailChanged {
@@ -920,6 +929,10 @@ pub(crate) struct HostedPlugin {
     /// What the node counts and holds (its meter cell and delivery counters).
     /// The project meter is installed only for a plugin the session added.
     pub(crate) node: NodeControls,
+    /// The plugin's own latency as the app was last told it
+    /// ([`PluginChange::LatencyChanged`]): what the next update compares the
+    /// node's figure with.
+    told_latency: Samples,
     /// What the host says of the plugin's track, which the main thread's
     /// `Phase::Plugins` delivers.
     track: Arc<crate::value::TrackInfoSlot>,
@@ -1214,6 +1227,7 @@ impl HostedPlugin {
             plugin,
             handle,
             controls: None,
+            told_latency: node.latency(),
             node,
             track: crate::value::TrackInfoSlot::new(),
             midi_map,
@@ -1523,6 +1537,9 @@ impl HostedPlugin {
         self.track.resend();
         self.midi_map.link(node.midi_translation().clone());
         self.take_over(Some(node));
+        // The incoming plugin's figure is its own: nothing of the outgoing
+        // plugin's was told for it.
+        self.told_latency = self.node.latency();
         // The writes owed or untold were the outgoing plugin's.
         self.writes.end_epoch();
         self.snapshot = None;
@@ -2864,16 +2881,17 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 hosted.handle.terminate(reason);
             }
 
-            // The figure its node declares now, onto the graph when it moved.
-            let declared = hosted
-                .controls
-                .as_ref()
-                .map(PluginControls::declared_latency);
+            // The figure its node declares now (the plugin's own and its
+            // hosting's), onto the graph when it moved; the plugin's own
+            // figure alone is what the app is told.
+            let (own, hosting) = crate::plugin_diagnostics::declared_latency(hosted);
+            let own_moved =
+                std::mem::replace(&mut hosted.told_latency, own.samples()) != own.samples();
             // Likewise its tail claim (`refresh_node_tail` turns it into the
             // ceiling the node's shape declares, at the graph's rate): a
             // tail-changed callback re-declares it, and the next commit moves
             // the plan and the silence skip to it.
-            let declared_tail = hosted.controls.as_ref().map(PluginControls::tail);
+            let declared_tail = hosted.controls.as_ref().map(|controls| controls.tail());
             let healthy = matches!(hosted.status, PluginLiveness::Healthy);
             let due = healthy && Arc::strong_count(&hosted.snapshot_token) == 1 && {
                 let since = *hosted.snapshot_at.get_or_insert(now);
@@ -2919,15 +2937,13 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             if let Some(tail) = declared_tail {
                 self.graph.refresh_node_tail(node, tail);
             }
-            if let Some(declared) = declared
-                && self.graph.refresh_node_latency(node, declared)
-            {
-                out.push(event(
-                    node,
-                    PluginChange::LatencyChanged {
-                        latency: self.graph.node_latency(node).unwrap_or_default(),
-                    },
-                ));
+            let was_past = self.graph.past_limit(node);
+            self.graph.refresh_node_latency(node, own + hosting);
+            if own_moved {
+                out.push(event(node, PluginChange::LatencyChanged));
+            }
+            if self.graph.past_limit(node) && (!was_past || own_moved) {
+                out.push(event(node, PluginChange::LatencyPastLimit));
             }
             if let Some((handle, token, timeouts, race)) = snapshot {
                 let asked = now;
@@ -3363,6 +3379,30 @@ mod tests {
         build_rig(state, true)
     }
 
+    /// The plugin reporting `frames` of latency, as its bridge or its instance
+    /// writes it into the cell the node's controls lend.
+    fn report_latency(reports: &tutti_plugin_host::PluginReports, frames: usize) {
+        reports.take_report(&PluginInvalidation::Latency {
+            samples: Samples::new(frames),
+        });
+    }
+
+    /// How many of `events` say a plugin's latency is past the limit.
+    fn past_limit_notices(events: &[SessionEvent<NodeKey>]) -> usize {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    SessionEvent::Plugin(PluginEvent {
+                        change: PluginChange::LatencyPastLimit,
+                        ..
+                    })
+                )
+            })
+            .count()
+    }
+
     /// A fake plugin saving `state` (declining when `None`), listing `params`,
     /// loaded in process over `work`: the handle and the node that renders it.
     fn fake_plugin(
@@ -3450,6 +3490,52 @@ mod tests {
     }
 
     impl Rig {
+        /// The record's figures as a plugin reports them: its node's controls
+        /// over a cell the returned reports write, starting at `own` frames,
+        /// with the controls of a served plugin and a pipeline of `hosting`
+        /// frames when `hosting` is given.
+        fn lend_figures(
+            &mut self,
+            own: usize,
+            hosting: Option<usize>,
+        ) -> tutti_plugin_host::PluginReports {
+            let (controls, reports) =
+                PluginControls::new(Samples::new(own), PluginTail::default(), SampleRate::SR_48K);
+            let hosted = self
+                .session
+                .graph
+                .plugins
+                .get_mut(&self.node)
+                .expect("hosted");
+            hosted.node = (*controls).clone();
+            hosted.controls = hosting.map(|frames| {
+                controls.set_pipeline(Samples::new(frames));
+                controls
+            });
+            reports
+        }
+
+        /// [`lend_figures`](Self::lend_figures) for a served record, whose
+        /// controls are returned to move its pipeline.
+        fn lend_figures_served(&mut self, own: usize) -> PluginControls {
+            let _ = self.lend_figures(own, Some(0));
+            self.session
+                .graph
+                .plugins
+                .get(&self.node)
+                .and_then(|hosted| hosted.controls.clone())
+                .expect("served")
+        }
+
+        /// The record's latency reading.
+        fn reading(&self) -> crate::LatencyReading {
+            self.session
+                .plugin_view(self.node)
+                .expect("hosted")
+                .diagnostics()
+                .latency_reading()
+        }
+
         /// `Phase::Plugins` at `t0 + ms`: every event it reported. What the loops'
         /// tasks sent lands first; what is due starts a task.
         fn events_at(&mut self, ms: u64) -> Vec<SessionEvent<NodeKey>> {
@@ -3690,31 +3776,134 @@ mod tests {
         assert_eq!(meter.retired_len(), 0, "the update freed it");
     }
 
-    /// **A latency past what PDC compensates is clamped, not refused**: a plugin
-    /// that reports more than `MAX_NODE_LATENCY` (the reference plugin cannot: its
-    /// delay line is short) reaches the graph as that figure at the next
-    /// `Phase::Plugins`.
+    /// **A latency past what PDC compensates is compensated at the limit and
+    /// said.** A plugin that reports more than `MAX_NODE_LATENCY` (the reference
+    /// plugin cannot: its delay line is short) reaches the graph as that figure
+    /// at the next `Phase::Plugins`, the reading says `past_limit`, and the app
+    /// is told once; each later move of the plugin's figure while it stays past
+    /// is told again, an idle update tells nothing, and a figure back under the
+    /// limit clears the flag. A node removed or replaced forgets it.
+    ///
+    /// Spec: tutti.timing.model#3, tutti.timing.notice#2
     #[test]
-    fn a_reported_latency_past_what_pdc_compensates_is_clamped() {
+    fn a_latency_past_the_limit_is_compensated_at_the_limit_and_said() {
+        let limit = tutti_graph_node::MAX_NODE_LATENCY.to_samples_ceil(SampleRate::SR_48K);
         let mut rig = rig(None);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .expect("hosted")
-            .controls = Some(
-            PluginControls::new(
-                Samples::new(10_000_000),
-                PluginTail::default(),
-                SampleRate::SR_48K,
-            )
-            .0,
+        let reports = rig.lend_figures(10_000_000, Some(0));
+        let events = rig.events_at(0);
+        assert_eq!(rig.session.graph.node_latency(rig.node).unwrap(), limit);
+        let reading = rig.reading();
+        assert_eq!(reading.compensated, tutti_units::Latency::new(limit));
+        assert_eq!(
+            reading.plugin,
+            tutti_units::Latency::new(Samples::new(10_000_000))
         );
-        let _ = rig.events_at(0);
+        assert!(reading.past_limit);
+        assert_eq!(past_limit_notices(&events), 1, "said once: {events:?}");
+
+        assert_eq!(past_limit_notices(&rig.events_at(10)), 0, "idle: said once");
+
+        report_latency(&reports, 20_000_000);
+        let events = rig.events_at(20);
+        assert_eq!(past_limit_notices(&events), 1, "a larger figure: one more");
+        assert_eq!(rig.session.graph.node_latency(rig.node).unwrap(), limit);
+
+        report_latency(&reports, 1_000);
+        let events = rig.events_at(30);
+        assert_eq!(past_limit_notices(&events), 0, "back under: nothing to say");
+        assert!(!rig.reading().past_limit);
         assert_eq!(
             rig.session.graph.node_latency(rig.node).unwrap(),
-            tutti_graph_node::MAX_NODE_LATENCY.to_samples_ceil(SampleRate::SR_48K)
+            Samples::new(1_000)
         );
+
+        report_latency(&reports, 20_000_000);
+        let _ = rig.events_at(40);
+        assert!(rig.session.graph.past_limit(rig.node));
+        let node = rig.node;
+        rig.session
+            .graph
+            .replace(
+                node,
+                tutti_graph_node::ForkByClone(tutti_nodes::testing::Const::mono(0.0)),
+            )
+            .expect("the plugin's node is replaced");
+        assert!(
+            !rig.session.graph.past_limit(node),
+            "a node that is no longer a hosted plugin has no flag"
+        );
+    }
+
+    /// **A removed node forgets its past-limit flag.**
+    ///
+    /// Spec: tutti.timing.model#3
+    #[test]
+    fn a_removed_plugin_node_forgets_its_past_limit_flag() {
+        let mut rig = rig(None);
+        let _reports = rig.lend_figures(10_000_000, Some(0));
+        let _ = rig.events_at(0);
+        assert!(rig.session.graph.past_limit(rig.node));
+        let node = rig.node;
+        let _ = rig.session.graph.remove(node).expect("hosted");
+        assert!(!rig.session.graph.past_limit(node));
+    }
+
+    /// **A moved latency is told once, whatever the hosting adds.** An
+    /// in-process plugin's figure moving (its lent cell: no pipeline, no
+    /// bridge) raises one `LatencyChanged` per move, an idle update none, and a
+    /// served plugin's hosting figure moving alone none; a move while the
+    /// graph already sits at the limit is still told.
+    ///
+    /// Spec: tutti.timing.notice#1
+    #[test]
+    fn an_in_process_plugins_moved_latency_is_told_once() {
+        let changes = |events: &[SessionEvent<NodeKey>]| {
+            events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        SessionEvent::Plugin(PluginEvent {
+                            change: PluginChange::LatencyChanged,
+                            ..
+                        })
+                    )
+                })
+                .count()
+        };
+        let mut rig = rig(None);
+        let reports = rig.lend_figures(0, None);
+        assert_eq!(changes(&rig.events_at(0)), 0, "nothing moved yet");
+        report_latency(&reports, 100);
+        assert_eq!(changes(&rig.events_at(10)), 1, "a move is told once");
+        assert_eq!(changes(&rig.events_at(20)), 0, "an idle update tells none");
+        assert_eq!(
+            rig.reading().plugin,
+            tutti_units::Latency::new(Samples::new(100))
+        );
+        assert_eq!(rig.reading().hosting, tutti_units::Latency::ZERO);
+        assert_eq!(
+            rig.reading().compensated,
+            tutti_units::Latency::new(Samples::new(100))
+        );
+
+        report_latency(&reports, 20_000_000);
+        assert_eq!(changes(&rig.events_at(30)), 1, "into the limit");
+        report_latency(&reports, 30_000_000);
+        assert_eq!(changes(&rig.events_at(40)), 1, "a move while at the limit");
+
+        let mut served = rig_served_hosting_only();
+        assert_eq!(changes(&served.events_at(0)), 0, "a hosting figure alone");
+    }
+
+    /// A rig whose record is served over a figure that the pipeline's chunk
+    /// moves alone.
+    fn rig_served_hosting_only() -> Rig {
+        let mut rig = rig(None);
+        let controls = rig.lend_figures_served(137);
+        let _ = rig.events_at(0);
+        controls.set_pipeline(Samples::new(256));
+        rig
     }
 
     /// **A failing plugin is not asked for its state**: the call would

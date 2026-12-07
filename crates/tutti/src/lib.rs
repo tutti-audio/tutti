@@ -213,11 +213,11 @@ pub use tutti_session::{
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
-    AnyPlugin, Diagnostics, IntoPeerError, ListedPreset, LoadInProcess, LoadOutOfProcess,
-    LoadPlugin, LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginCall, PluginChange,
-    PluginDecl, PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd,
-    PluginPatchError, PluginPresets, PortCounts, PresetStartError, SaveState, Saved,
-    StateStartError, SwapPluginError,
+    AnyPlugin, Diagnostics, IntoPeerError, LatencyReading, ListedPreset, LoadInProcess,
+    LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses,
+    PluginCall, PluginChange, PluginDecl, PluginEvent, PluginHealth, PluginInfo, PluginInstance,
+    PluginParamEnd, PluginPatchError, PluginPresets, PortCounts, PresetStartError, SaveState,
+    Saved, StateStartError, SwapPluginError,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{

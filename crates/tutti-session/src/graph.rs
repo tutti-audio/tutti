@@ -11,7 +11,7 @@
 //! | `replace` | `Editor::replace` with the declick [`Fade`]: a plain swap when there is nothing to fade from or the fade is zero, a refusal for a fade over another shape; parked while the graph re-prepares |
 //! | `node_latency`, `node_tail`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
 //! | `set_feed` (`midi`) | the union of every feeder's sources, written as a sink's event edges beside the host's own |
-//! | `refresh_node_latency` | `Editor::set_latency` |
+//! | `refresh_node_latency`, `past_limit` | `Editor::set_latency`, the clamp's flag |
 //! | `add_plugin_with_rebinder`, `replace_plugin_with_rebinder` | the bound `PluginClient` itself, a node with its own fork source |
 //!
 //! The commit is the [`Session`](crate::Session)'s: it publishes the plan's
@@ -442,6 +442,13 @@ pub struct Graph<F: Float = f32> {
     /// happen.
     #[cfg(feature = "plugin")]
     pub(crate) plugins: BTreeMap<NodeKey, crate::plugin::HostedPlugin>,
+    /// The hosted plugins whose declared latency is past what PDC compensates,
+    /// as of the last figure the editor took
+    /// ([`refresh_node_latency`](Self::refresh_node_latency)): the nodes whose
+    /// compensated figure is the limit and not the plugin's. A node leaves it
+    /// when it is removed or its plugin is swapped.
+    #[cfg(feature = "plugin")]
+    past_limit: std::collections::BTreeSet<NodeKey>,
     /// What a removal or a replacement took out of `plugins`, held until the
     /// main thread drains it (`Session::update` there).
     #[cfg(feature = "plugin")]
@@ -630,6 +637,8 @@ impl<F: Float> Graph<F> {
             pending_main_output: None,
             #[cfg(feature = "plugin")]
             plugins: BTreeMap::new(),
+            #[cfg(feature = "plugin")]
+            past_limit: std::collections::BTreeSet::new(),
             #[cfg(feature = "plugin")]
             graveyard: crate::plugin::Graveyard::default(),
             retiring: Vec::new(),
@@ -1200,6 +1209,7 @@ impl Graph {
                     .expect("checked above: the swap keeps the record");
                 controls.meter().adopt(self.collector.get_mut());
                 let outgoing = hosted.replace(handle, controls, plugin);
+                self.past_limit.remove(&node);
                 outgoing.retire().settle(node, &mut self.graveyard);
                 self.provide_plugin(node);
                 self.write_own_bypass(node);
@@ -1251,6 +1261,7 @@ impl Graph {
                     .expect("checked above: the swap keeps the record");
                 controls.meter().adopt(self.collector.get_mut());
                 let outgoing = hosted.replace_hosted(handle, controls, plugin_ref);
+                self.past_limit.remove(&node);
                 outgoing.retire().settle(node, &mut self.graveyard);
                 self.provide_plugin(node);
                 Ok(rebinder)
@@ -1546,8 +1557,11 @@ impl<F: Float> Graph<F> {
     /// took leaves it: the node is no longer hosted.
     fn drop_plugin_record(&mut self, node: NodeKey) {
         #[cfg(feature = "plugin")]
-        if let Some(record) = self.plugins.remove(&node) {
-            record.retire().settle(node, &mut self.graveyard);
+        {
+            self.past_limit.remove(&node);
+            if let Some(record) = self.plugins.remove(&node) {
+                record.retire().settle(node, &mut self.graveyard);
+            }
         }
         #[cfg(not(feature = "plugin"))]
         let _ = node;
@@ -2288,8 +2302,11 @@ impl<F: Float> Graph<F> {
         };
         self.drop_parked(node, entry.controls);
         #[cfg(feature = "plugin")]
-        if let Some(record) = self.plugins.remove(&node) {
-            record.retire().settle(node, &mut self.graveyard);
+        {
+            self.past_limit.remove(&node);
+            if let Some(record) = self.plugins.remove(&node) {
+                record.retire().settle(node, &mut self.graveyard);
+            }
         }
         self.removed.push(node);
         self.gained.retain(|n| *n != node);
@@ -3202,9 +3219,17 @@ impl<F: Float> Graph<F> {
     #[cfg(feature = "plugin")]
     pub(crate) fn plugin_figures(&self, node: NodeKey) -> crate::plugin_diagnostics::Figures {
         crate::plugin_diagnostics::Figures {
-            latency: self.node_latency(node).unwrap_or_default(),
+            compensated: Latency::new(self.node_latency(node).unwrap_or_default()),
+            past_limit: self.past_limit(node),
             tail: self.node_tail(node).unwrap_or_default(),
         }
+    }
+
+    /// Whether the latency the plugin at `node` declares is past what PDC
+    /// compensates, as of the last figure the editor took.
+    #[cfg(feature = "plugin")]
+    pub(crate) fn past_limit(&self, node: NodeKey) -> bool {
+        self.past_limit.contains(&node)
     }
 
     /// The tail `node` reports.
@@ -3497,11 +3522,14 @@ impl<F: Float> Graph<F> {
 
     /// A node's latency moved at runtime (a plugin's latency cell): hand
     /// `latency` — the figure the node's `Shape` declares now, which for a
-    /// plugin is `PluginControls::declared_latency` — to the editor
+    /// plugin is its own latency plus its hosting's — to the editor
     /// (`Editor::set_latency`), clamped to what PDC compensates, so the next
     /// commit moves PDC to it without touching the running node.
     ///
-    /// Returns whether the editor's figure moved.
+    /// Returns whether the editor's figure moved. The node's past-limit flag
+    /// ([`past_limit`](Self::past_limit)) follows `latency` whether or not the
+    /// clamped figure moved, and stays as it was while the editor refuses the
+    /// figure for a re-prepare (the next update hands it again).
     #[cfg(feature = "plugin")]
     pub(crate) fn refresh_node_latency(
         &mut self,
@@ -3516,17 +3544,31 @@ impl<F: Float> Graph<F> {
         // probes at insert: `set_latency` refuses a figure past it. Every
         // update hands the plugin's figure again until the editor holds it,
         // so a refusal between a re-prepare's two commits is retried.
-        let latency = clamp_latency(latency, self.editor.prepare().sample_rate());
-        if self.node_latency(node) == Ok(latency.samples()) {
+        let clamped = clamp_latency(latency, self.editor.prepare().sample_rate());
+        let past = clamped != latency;
+        if self.node_latency(node) == Ok(clamped.samples()) {
+            self.set_past_limit(node, past);
             return false;
         }
-        match self.editor.set_latency(node, latency) {
-            Ok(()) => true,
+        match self.editor.set_latency(node, clamped) {
+            Ok(()) => {
+                self.set_past_limit(node, past);
+                true
+            }
             Err(LatencyError::NotEditable(NotEditable::Repreparing)) => false,
             Err(e) => {
                 tracing::error!("graph: latency of {node:?} refused: {e}");
                 false
             }
+        }
+    }
+
+    #[cfg(feature = "plugin")]
+    fn set_past_limit(&mut self, node: NodeKey, past: bool) {
+        if past {
+            self.past_limit.insert(node);
+        } else {
+            self.past_limit.remove(&node);
         }
     }
 
@@ -3683,6 +3725,48 @@ mod tail_tests {
             None,
             test_tempo(),
         )
+    }
+
+    /// **A latency past the limit is flagged while the editor takes it, and a
+    /// refusal for a re-prepare moves no flag.** The flag follows the figure
+    /// handed in even when the clamped figure did not move, and stays as it was
+    /// while the editor is re-preparing: the next update hands the figure again.
+    ///
+    /// Spec: tutti.timing.model#3
+    #[test]
+    fn the_past_limit_flag_follows_the_figure_the_editor_takes() {
+        let rate = SampleRate::SR_48K;
+        let limit = tutti_graph_node::MAX_NODE_LATENCY.to_samples_ceil(rate);
+        let mut g = graph_at(rate);
+        let node = g.add(ForkByClone(Const::mono(0.0)));
+        g.commit();
+        assert!(!g.past_limit(node.into()));
+        assert!(g.refresh_node_latency(node, Latency::new(limit)));
+        assert!(!g.past_limit(node.into()), "at the limit is not past it");
+        assert!(!g.refresh_node_latency(node, Latency::new(limit + Samples::new(1))));
+        assert!(
+            g.past_limit(node.into()),
+            "flagged though the clamped figure did not move"
+        );
+
+        g.editor
+            .reprepare(prepare_for(
+                SampleRate::SR_96K,
+                MaxBlock::of(Samples::new(64)),
+                None,
+            ))
+            .expect("a re-prepare starts");
+        assert!(!g.refresh_node_latency(node, Latency::new(Samples::new(1))));
+        assert!(
+            g.past_limit(node.into()),
+            "a refusal for the re-prepare moved no flag"
+        );
+        g.pump_local();
+        assert!(g.refresh_node_latency(node, Latency::new(Samples::new(1))));
+        assert!(
+            !g.past_limit(node.into()),
+            "back under, once the editor took it"
+        );
     }
 
     /// **The tail and latency limits are the graph's rate's**: sixty and ten

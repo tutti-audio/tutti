@@ -46,9 +46,9 @@ use tutti_units::{SampleRate, Samples};
 use super::causes::Causes;
 use super::control_backend::Reporting;
 use super::host_edits::EditPort;
-use super::instance::{Figures, Instance, Lost, ProcessRequest, Silenced, WakeSlot};
+use super::instance::{Instance, Lost, ProcessRequest, Silenced, WakeSlot};
 use crate::{BlockTransport, TransportSource, TransportWalk};
-use crate::{ParamDelivery, PluginControls, PluginTimeSignature, SegmentPoints};
+use crate::{Figures, ParamDelivery, PluginControls, PluginTimeSignature, SegmentPoints};
 use tutti_plugin_types::MidiIntake;
 use tutti_plugin_types::{
     Changes, ChordValue, ExpressiveContext, Features, HostGates, MIDI_STACK_CAPACITY, MidiEventVec,
@@ -96,9 +96,11 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// The plugin's request to be processed again ([`Instance::process_request`]):
     /// a block that holds the Processor takes it.
     pub(super) requested: Arc<ProcessRequest>,
-    /// The plugin's latency and tail as the control side last read them
-    /// ([`Instance::figure_cell`]): what `shape` declares, with the instance
-    /// locked or not.
+    /// The plugin's latency and tail as the control side last read them: what
+    /// `shape` declares, with the instance locked or not, and what the node's
+    /// controls lend ([`NodeControls::latency`](crate::NodeControls::latency)).
+    /// An in-process node's is its instance's ([`Instance::figure_cell`]); a
+    /// served node's is its controls' (the bridge's thread writes it).
     pub(super) figures: Arc<Figures>,
     /// Where a pump of the instance delivers what it finds, for a node whose
     /// plugin has a handle to hear it; the successor a [`Rebinder`](super::Rebinder) builds
@@ -121,12 +123,10 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// ([`Processor::latency`]), as the last `prepare` read it: the out-of-process
     /// pipeline's chunk.
     pub(super) pipeline: Samples,
-    /// An out-of-process plugin's host-side controls (`PluginControls`): its latency and
-    /// tail are re-reported by the bridge's thread into cells the controls
-    /// share, so `shape` reads the figures from them, `retune` writes the
-    /// pipeline's chunk and the rate into them, and the meter, the delivery
-    /// counters and the chunk counters are the node's own. `None` for an
-    /// in-process plugin, whose figures are the control side's.
+    /// An out-of-process plugin's host-side controls (`PluginControls`):
+    /// `retune` writes the pipeline's chunk and the rate into them, and the
+    /// meter, the delivery counters and the chunk counters are the node's own.
+    /// `None` for an in-process plugin.
     pub(super) controls: Option<PluginControls>,
     /// The switch of an out-of-process fork's per-chunk wait, which this
     /// node's `prepare` sets from the graph's render mode on every prepare
@@ -571,6 +571,8 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
                 instance.midi_map().translator(),
             )
         };
+        // A served plugin's figures are the cell its bridge writes.
+        let figures = controls.as_ref().map_or(figures, |c| c.figures());
         // The Processor's room: the one on offer, else the predecessor's, else
         // the node's own intake (a node built before its Processor reached it,
         // with no predecessor).
