@@ -168,12 +168,13 @@ pub(crate) fn output_cell(facts: FactsCell) -> Arc<Cell<OutputPolicy>> {
     })
 }
 
-impl From<GainRefused> for SetRefusal {
-    fn from(refused: GainRefused) -> Self {
-        match refused {
-            GainRefused::NotFinite => Self::NotFinite,
-            GainRefused::OutOfRange => Self::OutOfRange,
-        }
+/// The session's refusal for the engine's: each cause keeps its own variant.
+/// A function, not a `From`: an app never holds the engine's cell, so its
+/// refusal is no part of the session's public conversions.
+fn gain_refusal(refused: GainRefused) -> SetRefusal {
+    match refused {
+        GainRefused::NotFinite => SetRefusal::NotFinite,
+        GainRefused::OutOfRange => SetRefusal::OutOfRange,
     }
 }
 
@@ -211,7 +212,7 @@ impl Slot<Amplitude> for Level<GainCell> {
     }
 
     fn check(&self, gain: &Amplitude) -> Result<(), SetRefusal> {
-        GainCell::check(*gain)?;
+        GainCell::check(*gain).map_err(gain_refusal)?;
         self.placed()
     }
 
