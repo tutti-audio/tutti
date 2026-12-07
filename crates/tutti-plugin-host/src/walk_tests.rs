@@ -301,6 +301,25 @@ fn a_stop_a_start_a_seek_and_a_wrap_are_entries() {
     assert!(p.changes.iter().all(|c| c.transport.loop_region.is_some()));
 }
 
+/// **A change of `armed` alone is an entry**: a roll at one tempo whose
+/// record start is pending, and which is the same roll a frame later with no
+/// start pending (a stop before the punch), is cut at that frame with the
+/// armed flag changed and everything else as it was.
+#[test]
+fn a_change_of_armed_alone_is_an_entry() {
+    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+    let at = |f: usize| 1.0 + f as f64 / 24_000.0;
+    let armed = rolling(120.0, 1.0).with_armed(true);
+    let disarmed = rolling(120.0, at(100));
+    let env = block(512, armed, &[(100, disarmed)]);
+    let p = rig.chunk(512, &[env]);
+    assert!(p.transport.state.armed);
+    assert_eq!(p.changes.len(), 1);
+    assert_eq!(p.changes[0].offset, 100);
+    assert!(!p.changes[0].transport.state.armed);
+    assert!(p.changes[0].transport.state.playing);
+}
+
 /// **A chunk spanning two calls sees the second call's `Env` changes**: a
 /// seek in the second call is an entry at the chunk frame it falls on
 /// (the first call's length and its frame in the second), though `begin`

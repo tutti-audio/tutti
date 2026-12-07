@@ -868,6 +868,8 @@ impl<F: Float> Engine<F> {
             crossings,
         } = track;
         let fade = fade_frames(rate);
+        // The pending list is read by `begin_block` (as `armed`): drain first.
+        transport.drain_commands();
         let mut walk = Walk {
             start: transport.begin_block(generation, map),
             gain: GainPlan::new(),
@@ -879,7 +881,6 @@ impl<F: Float> Engine<F> {
         // observed with its real length once it is cut; before that, a copy
         // observes it with the rest of the block, to answer `crossed`.
         let mut base = *crossings;
-        transport.drain_commands();
         loop {
             // The map's tempo steps from the cursor on, assuming no command
             // moves the transport first (one that does is followed by a new

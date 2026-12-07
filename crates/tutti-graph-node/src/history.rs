@@ -666,8 +666,21 @@ mod tests {
         // The clamp hands back the piece as the host gave it (a bare beat);
         // a roll reports it counted. The same transport either way.
         let same = |a: TransportPosition, b: TransportPosition| {
-            (a.playing, a.tempo, a.beat(), a.looping, a.recording())
-                == (b.playing, b.tempo, b.beat(), b.looping, b.recording())
+            (
+                a.playing,
+                a.tempo,
+                a.beat(),
+                a.looping,
+                a.recording(),
+                a.armed(),
+            ) == (
+                b.playing,
+                b.tempo,
+                b.beat(),
+                b.looping,
+                b.recording(),
+                b.armed(),
+            )
         };
         assert_eq!(at(SEEKS - oldest), p.truth(oldest));
         assert!(
@@ -718,7 +731,7 @@ mod tests {
     }
 
     /// A host that counts frames changes one field and keeps its position:
-    /// a stop in place, recording armed, a loop armed around the playhead
+    /// a stop in place, recording and armed set, a loop armed around the playhead
     /// (it wraps 40 frames on), a tempo step on the same origin. Each runs
     /// on its own rolling host, at a block start and inside a block (at
     /// offset 20); each is a piece (the roll is not the block's transport),
@@ -730,7 +743,8 @@ mod tests {
             match k {
                 0 => TransportPosition::counted(false, t.tempo, origin, t.looping),
                 1 => t.with_recording(true),
-                2 => {
+                2 => t.with_armed(true),
+                3 => {
                     let b = t.beat().get();
                     TransportPosition::counted(
                         t.playing,
@@ -745,7 +759,7 @@ mod tests {
                 _ => TransportPosition::counted(t.playing, Bpm::of(97.0), origin, t.looping),
             }
         };
-        for k in 0..4 {
+        for k in 0..5 {
             for inside in [false, true] {
                 let mut p = Played::default();
                 let mut next = counted(2.0, None);

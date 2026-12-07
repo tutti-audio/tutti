@@ -400,6 +400,7 @@ fn node::time::TransportChanges::is_empty
 fn node::time::TransportChanges::is_full
 fn node::time::TransportChanges::len
 fn node::time::TransportChanges::push
+fn node::time::TransportPosition::armed
 fn node::time::TransportPosition::at_beat
 fn node::time::TransportPosition::beat
 fn node::time::TransportPosition::clock
@@ -410,6 +411,7 @@ fn node::time::TransportPosition::counting_in
 fn node::time::TransportPosition::new
 fn node::time::TransportPosition::origin
 fn node::time::TransportPosition::recording
+fn node::time::TransportPosition::with_armed
 fn node::time::TransportPosition::with_recording
 fn node::wake::Wake::new
 fn node::wake::Wake::notify
