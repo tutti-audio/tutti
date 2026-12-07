@@ -251,11 +251,11 @@ fn a_write_is_applied_once_a_block_with_a_processor_took_the_table() {
     );
 }
 
-/// **A successor that is built follows no reading until it is installed**: a
-/// successor that is built and dropped (a swap the graph refused) leaves the
-/// reading with the node that renders, applied after its next block and naming
-/// the map it applies; one that is installed reads every write pending until a
-/// block a Processor ran, which a block with no Processor does not give.
+/// **A successor that is built follows no reading until it is installed.** One
+/// that is built and dropped (a swap the graph refused) leaves the reading with
+/// the node that renders, applied after its next block and naming the map it
+/// applies. One that is installed reads every write pending until a block a
+/// Processor ran, which a block with no Processor does not give.
 ///
 /// Spec: tutti.midimap.set#4
 #[test]

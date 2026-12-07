@@ -1718,7 +1718,11 @@ fn a_chunked_block_publishes_the_table_of_the_last_piece_that_ran() {
         let (rig, translation) = (Arc::clone(&rig), translation.clone());
         tutti_fixtures::executor()
             .spawn_dedicated("midimap-writer", None, async move {
+                // A generous bound that only guards a hang.
+                let mut spins = 0u64;
                 while !rig.go.load(Ordering::Acquire) {
+                    spins += 1;
+                    assert!(spins < 10_000_000_000, "the block never started");
                     std::thread::yield_now();
                 }
                 let second = translation.write_app(&[program, controller]);

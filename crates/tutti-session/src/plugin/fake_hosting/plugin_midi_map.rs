@@ -138,7 +138,7 @@ fn a_set_midi_map_is_written_to_the_translation_at_the_call_and_reads_back() {
 fn the_reading_is_pending_until_a_block_takes_the_written_map() {
     use crate::Tracked;
 
-    let (mut s, node, _fake, _invalidate, mut unit) = hosting_rendering();
+    let (s, node, _fake, _invalidate, mut unit) = hosting_rendering();
     let target = s.plugin_view(node).unwrap().midi_map();
     assert_eq!(
         s.get(target.reading()).unwrap(),
@@ -164,7 +164,6 @@ fn the_reading_is_pending_until_a_block_takes_the_written_map() {
         Reading::Applied(second.clone())
     );
     assert_eq!(s.get(target).unwrap(), second);
-    update(&mut s);
 }
 
 /// **A program change the app's map names is counted once per message in the

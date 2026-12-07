@@ -190,13 +190,13 @@ impl MidiTable {
                     if let Some(i) = index(channel, entry.source) {
                         table.slots[i] = Some(entry.param);
                         unit_rows[i] = unit_applies;
-                    } else if !unit_applies {
+                    } else {
                         match entry.source {
                             MidiSource::ProgramChange => {
-                                table.program_change[channel.index()] = true;
+                                table.program_change[channel.index()] = !unit_applies;
                             }
                             MidiSource::PolyPressure => {
-                                table.poly_pressure[channel.index()] = true;
+                                table.poly_pressure[channel.index()] = !unit_applies;
                             }
                             _ => {}
                         }
@@ -283,7 +283,8 @@ struct State {
     generation: Generation,
     /// The entries of the writes before the last, newest last, from the newest
     /// one `watch` has reached: what the node has taken while a later write is
-    /// not yet.
+    /// not yet. It grows with each write until a block of an installed node
+    /// runs and `watch` reaches one.
     earlier: Vec<(Generation, Vec<MidiAssignment>)>,
     /// What the node being served has published.
     watch: GenerationWatch,
@@ -870,6 +871,16 @@ mod tests {
         assert_eq!(by_host.take(&mut d, 0, program), Taken::Untranslatable);
         let by_app = table_applied(&[], MidiMapApplied::Plugin, &entry);
         assert_eq!(by_app.take(&mut d, 0, program), Taken::Untranslatable);
+        let on_two = [assign(Some(2), MidiSource::ProgramChange, 1)];
+        let on_any = [assign(None, MidiSource::ProgramChange, 2)];
+        let both = table_applied(&on_two, MidiMapApplied::Plugin, &on_any);
+        let two = tutti_fixtures::midi::program_change(MidiChannel::of(2), 5, None);
+        assert_eq!(
+            both.take(&mut d, 0, two),
+            Taken::Unmapped,
+            "the unit's channel entry wins"
+        );
+        assert_eq!(both.take(&mut d, 0, program), Taken::Untranslatable);
     }
 
     /// **A write is applied once the node's published generation reaches it, and
