@@ -28,7 +28,7 @@ use tutti_rt::Mutex;
 
 use crate::support;
 use support::active::{Activate, Active, ActiveExt, drive_block};
-use support::{ParamHole, main_thread};
+use support::main_thread;
 
 use tutti_clap_host::types::StateContext;
 use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, ParameterChanges};
@@ -52,9 +52,9 @@ const CLAP_EVENT_PARAM_GESTURE_BEGIN: u16 = 7;
 const CLAP_EVENT_PARAM_GESTURE_END: u16 = 8;
 
 /// Kinds accepted by `tutti_test_plugin_queue_output`.
-const OUT_GESTURE_BEGIN: u32 = 0;
-const OUT_PARAM_VALUE: u32 = 1;
-const OUT_GESTURE_END: u32 = 2;
+pub(crate) const OUT_GESTURE_BEGIN: u32 = 0;
+pub(crate) const OUT_PARAM_VALUE: u32 = 1;
+pub(crate) const OUT_GESTURE_END: u32 = 2;
 const OUT_PARAM_MOD: u32 = 3;
 
 /// The probe's capture, value table and command word are process-globals shared
@@ -68,14 +68,14 @@ static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
 /// A held [`PROBE_LOCK`] plus a freshly-reset plugin. Acquiring one is the only
 /// way to touch the probe globals, so the reset cannot race a concurrent test.
-struct Probe {
+pub(crate) struct Probe {
     _lock: MutexGuard<'static, ()>,
 }
 
 impl Probe {
     /// Take the lock and clear the probe's capture, restoring every parameter to
     /// its declared default.
-    fn acquire() -> Self {
+    pub(crate) fn acquire() -> Self {
         let lock = PROBE_LOCK.lock();
         param_reset();
         Probe { _lock: lock }
@@ -86,7 +86,7 @@ impl Probe {
     /// CLAP's `params` and `state` extensions are usable on an inactive
     /// instance, and that is the state a host is in when it restores a saved
     /// project — so several tests here deliberately stay loaded-but-inactive.
-    fn load(&self) -> ClapLoaded {
+    pub(crate) fn load(&self) -> ClapLoaded {
         let path = Path::new(tutti_fixtures::clap_probe());
         // Bare dylib: pass it as both bundle and library so the host dlopens it
         // directly, no `.clap` bundle structure needed.
@@ -120,7 +120,7 @@ impl Probe {
         peek_param(id)
     }
 
-    fn queue_output(&self, kind: u32, param_id: u32, value: f64) {
+    pub(crate) fn queue_output(&self, kind: u32, param_id: u32, value: f64) {
         queue_output(kind, param_id, value);
     }
 
@@ -131,7 +131,7 @@ impl Probe {
 
 /// The probe parameter at `index`, for tests that assert against the fixture's
 /// own table rather than a hand-copied second one.
-fn param(index: usize) -> &'static ProbeParam {
+pub(crate) fn param(index: usize) -> &'static ProbeParam {
     &probe_params()[index]
 }
 
@@ -831,7 +831,7 @@ fn a_flush_output_past_its_room_is_counted_as_dropped_reports() {
 
 /// One silent stereo block through the Processor's `render`, which reports the
 /// plugin's output events to the edit lane and the block's faults to `out`.
-fn render_block(inst: &mut Active<f32>, out: &mut tutti_plugin_types::ProcessOutput) {
+pub(crate) fn render_block(inst: &mut Active<f32>, out: &mut tutti_plugin_types::ProcessOutput) {
     const FRAMES: usize = 64;
     let (in_l, in_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
     let (mut out_l, mut out_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
@@ -1020,21 +1020,21 @@ fn an_undeclared_parameter_is_refused_and_reported_as_a_fault() {
 // ---------------------------------------------------------------------------
 
 /// What `take_reported_edits` hands out of `loaded` now.
-fn reported_by(loaded: &mut ClapLoaded) -> Vec<ParamEdit> {
+pub(crate) fn reported_by(loaded: &mut ClapLoaded) -> Vec<ParamEdit> {
     let mut edits = Vec::new();
     EditPasses::take_reported_edits(loaded, main_thread(), &mut edits);
     edits
 }
 
 /// A knob drag of `param`, as the plugin outputs it: begin, a value, end.
-fn queue_drag(probe: &Probe, param: &ProbeParam, plain: f64) {
+pub(crate) fn queue_drag(probe: &Probe, param: &ProbeParam, plain: f64) {
     probe.queue_output(OUT_GESTURE_BEGIN, param.id, 0.0);
     probe.queue_output(OUT_PARAM_VALUE, param.id, plain);
     probe.queue_output(OUT_GESTURE_END, param.id, 0.0);
 }
 
 /// `param`'s drag to `normalized`, as the app hears it.
-fn drag(param: &ProbeParam, normalized: f64) -> [ParamEdit; 3] {
+pub(crate) fn drag(param: &ProbeParam, normalized: f64) -> [ParamEdit; 3] {
     let id = ParamId::new(param.id);
     [
         ParamEdit::Begin(id),
@@ -1044,7 +1044,7 @@ fn drag(param: &ProbeParam, normalized: f64) -> [ParamEdit; 3] {
 }
 
 /// The plain value of the probe's `Cutoff` (100..1100) that normalizes to 0.25.
-const CUTOFF_QUARTER: f64 = 350.0;
+pub(crate) const CUTOFF_QUARTER: f64 = 350.0;
 
 /// A loaded plugin that was never activated: its `request_flush` is served by
 /// the request pass, and what the flush outputs is reported, in order, with the
@@ -1226,255 +1226,6 @@ fn a_direct_flush_on_an_active_instance_reports_none() {
     assert_eq!(flushed.events().len(), 3, "the caller has the events");
     assert!(reported(&mut inst).is_empty());
     assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
-}
-
-/// Fills `loaded`'s report lane with changes of `param` until it refuses one,
-/// then sends 152 more.
-fn overfill_lane(probe: &Probe, loaded: &mut ClapLoaded, param: &ProbeParam) {
-    let (mut sent, mut extra) = (0, 0);
-    while extra < 152 {
-        assert!(sent < 1_000_000, "the lane never refused a change");
-        extra += usize::from(EditPasses::dropped_reported_edits(loaded) > 0);
-        probe.queue_output(OUT_PARAM_VALUE, param.id, param.default);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-        sent += 1;
-    }
-}
-
-/// A rescan that removes a parameter rebuilds the lane: the unread edits of the
-/// parameters that remain are handed out first, in order, the edits of the
-/// removed one are dropped and counted once, and the lane goes on over the
-/// remaining ids.
-///
-/// Spec: tutti.params.edit#6
-#[test]
-fn a_rescan_that_removes_a_parameter_keeps_the_edits_of_the_others() {
-    let probe = Probe::acquire();
-    let mut loaded = probe.load();
-    let (kept, removed) = (param(0), param(2));
-    probe.queue_output(OUT_GESTURE_BEGIN, kept.id, 0.0);
-    probe.queue_output(OUT_PARAM_VALUE, kept.id, CUTOFF_QUARTER);
-    probe.queue_output(OUT_GESTURE_BEGIN, removed.id, 0.0);
-    probe.queue_output(OUT_PARAM_VALUE, removed.id, removed.default);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-
-    // The enumeration stops at index 2: the third parameter is gone.
-    let _hole = ParamHole::at(2);
-    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    probe.queue_output(OUT_GESTURE_END, kept.id, 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-
-    assert_eq!(
-        EditPasses::dropped_reported_edits(&loaded),
-        2,
-        "the removed parameter's begin and change"
-    );
-    assert_eq!(reported_by(&mut loaded), drag(kept, 0.25));
-    assert_eq!(
-        EditPasses::dropped_reported_edits(&loaded),
-        2,
-        "counted once"
-    );
-}
-
-/// A rescan that removes a parameter the app holds open ends its gesture, once:
-/// the app is handed one `End` whether the plugin's own `End` was unread when
-/// the lane was rebuilt (dropped, counted) or was flushed after it (refused as
-/// undeclared, counted).
-///
-/// Spec: tutti.params.edit#1
-fn removed_parameter_gesture_is_ended(end_before_rescan: bool) {
-    let probe = Probe::acquire();
-    let mut loaded = probe.load();
-    let removed = ParamId::new(param(2).id);
-    probe.queue_output(OUT_GESTURE_BEGIN, removed.get(), 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-    assert_eq!(reported_by(&mut loaded), [ParamEdit::Begin(removed)]);
-
-    if end_before_rescan {
-        probe.queue_output(OUT_GESTURE_END, removed.get(), 0.0);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
-    let _hole = ParamHole::at(2);
-    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    if !end_before_rescan {
-        probe.queue_output(OUT_GESTURE_END, removed.get(), 0.0);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
-
-    assert_eq!(reported_by(&mut loaded), [ParamEdit::End(removed)]);
-    assert_eq!(reported_by(&mut loaded), [], "ended once");
-    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 1);
-}
-
-#[test]
-fn a_rescan_ends_the_gesture_of_a_removed_parameter_whose_end_was_unread() {
-    removed_parameter_gesture_is_ended(true);
-}
-
-#[test]
-fn a_rescan_ends_the_gesture_of_a_removed_parameter_whose_end_came_after() {
-    removed_parameter_gesture_is_ended(false);
-}
-
-/// The `End` a rescan owes for a removed parameter survives a second rescan
-/// that declares the parameter again before the app reads.
-///
-/// Spec: tutti.params.edit#1
-#[test]
-fn an_owed_end_survives_a_second_rescan_that_redeclares_the_parameter() {
-    let probe = Probe::acquire();
-    let mut loaded = probe.load();
-    let held = ParamId::new(param(2).id);
-    probe.queue_output(OUT_GESTURE_BEGIN, held.get(), 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-    assert_eq!(reported_by(&mut loaded), [ParamEdit::Begin(held)]);
-
-    let hole = ParamHole::at(2);
-    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    drop(hole);
-    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-
-    assert_eq!(reported_by(&mut loaded), [ParamEdit::End(held)]);
-    assert_eq!(reported_by(&mut loaded), [], "ended once");
-}
-
-/// A gesture the app holds open on a parameter that survives a rescan is still
-/// ended when the new, full lane refuses its `End`.
-///
-/// Spec: tutti.params.edit#1
-#[test]
-fn a_gesture_open_across_a_rescan_is_ended_when_the_new_lane_refuses_its_end() {
-    let probe = Probe::acquire();
-    let mut loaded = probe.load();
-    let (dragged, held) = (param(0), param(1));
-    let held_id = ParamId::new(held.id);
-    probe.queue_output(OUT_GESTURE_BEGIN, held.id, 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-    let mut seen = reported_by(&mut loaded);
-
-    let _hole = ParamHole::at(2);
-    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    overfill_lane(&probe, &mut loaded, dragged);
-    for _ in 0..200 {
-        probe.queue_output(OUT_GESTURE_BEGIN, dragged.id, 0.0);
-        probe.queue_output(OUT_GESTURE_END, dragged.id, 0.0);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
-    probe.queue_output(OUT_GESTURE_END, held.id, 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-    seen.extend(reported_by(&mut loaded));
-
-    let of_held: Vec<_> = seen.iter().filter(|e| e.id() == held_id).collect();
-    assert_eq!(
-        of_held,
-        [&ParamEdit::Begin(held_id), &ParamEdit::End(held_id)]
-    );
-}
-
-/// The edits of an id the lane does not declare are counted in
-/// `dropped_reported_edits` while inactive, and the next activation's first
-/// block does not report them as a fault.
-///
-/// Spec: tutti.params.edit#6
-#[test]
-fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
-    let probe = Probe::acquire();
-    let mut loaded = probe.load();
-    let ghost = 777;
-    assert!(probe_params().iter().all(|p| p.id != ghost));
-    probe.queue_output(OUT_GESTURE_BEGIN, ghost, 0.0);
-    probe.queue_output(OUT_GESTURE_END, ghost, 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-
-    assert_eq!(
-        EditPasses::dropped_reported_edits(&loaded),
-        2,
-        "counted where the flush sent them, with no take between"
-    );
-
-    let mut inst = loaded
-        .activate_at::<f32>(48_000.0, 512)
-        .map_err(|(_, e)| e)
-        .expect("activates");
-    let mut out = tutti_plugin_types::ProcessOutput::default();
-    render_block(&mut inst, &mut out);
-    assert_eq!(out.faults().iter().count(), 0, "not carried into the block");
-}
-
-/// A gesture whose end the full lane refused is still closed after a rescan
-/// rebuilds the lane: the rebuild reads the old lane's repairs out with its
-/// unread edits, so every begin the app is handed has its end, in order.
-#[test]
-fn a_rebuilt_lane_closes_a_gesture_whose_end_was_refused() {
-    // Changes past the lane's change room, then gestures past any reserve.
-    const GESTURES: usize = 200;
-    let probe = Probe::acquire();
-    let mut loaded = probe.load();
-    let (dragged, held) = (param(0), param(1));
-    overfill_lane(&probe, &mut loaded, dragged);
-    // One gesture stays open across the others, so the lane fills on a begin.
-    probe.queue_output(OUT_GESTURE_BEGIN, held.id, 0.0);
-    for _ in 0..GESTURES {
-        probe.queue_output(OUT_GESTURE_BEGIN, dragged.id, 0.0);
-        probe.queue_output(OUT_GESTURE_END, dragged.id, 0.0);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
-
-    let _hole = ParamHole::at(2);
-    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    probe.queue_output(OUT_GESTURE_END, held.id, 0.0);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-
-    let edits = reported_by(&mut loaded);
-    for p in [dragged, held] {
-        let id = ParamId::new(p.id);
-        let mut open = false;
-        for edit in edits.iter().filter(|e| e.id() == id) {
-            match edit {
-                ParamEdit::Begin(_) => {
-                    assert!(!open, "no begin inside an open gesture");
-                    open = true;
-                }
-                ParamEdit::End(_) => {
-                    assert!(open, "no end without its begin");
-                    open = false;
-                }
-                ParamEdit::Change { .. } => {}
-            }
-        }
-        assert!(!open, "the last gesture of {} is closed", p.id);
-    }
-    assert!(edits.contains(&ParamEdit::End(ParamId::new(held.id))));
-}
-
-/// A rescan during an activation takes effect at the rejoin: a parameter the
-/// rescan declared is reported once the instance is inactive again.
-///
-/// Spec: tutti.params.edit#6
-#[test]
-fn a_rescan_during_an_activation_takes_effect_at_the_rejoin() {
-    let probe = Probe::acquire();
-    let hole = ParamHole::at(2);
-    let loaded = probe.load();
-    let mut inst = loaded
-        .activate_at::<f32>(48_000.0, 512)
-        .map_err(|(_, e)| e)
-        .expect("activates");
-    drop(hole);
-    EditPasses::rescan_parameters(inst.controller_mut(), main_thread(), RescanScope::Info);
-    let mut loaded = inst.deactivate();
-
-    let added = param(2);
-    queue_drag(&probe, added, added.default);
-    let _ = loaded.flush_params(main_thread(), Vec::new());
-
-    assert_eq!(
-        reported_by(&mut loaded).len(),
-        3,
-        "the new parameter's drag"
-    );
-    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 0);
 }
 
 // ---------------------------------------------------------------------------

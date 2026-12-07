@@ -100,31 +100,38 @@ fn a_refused_edge_is_repaired_and_the_newest_level_arrives() {
     });
 }
 
-/// A lane built with its key open: the sender's edges are a close, then nine
-/// open and close pairs that fill the ring, so the last close can be refused;
-/// the drains deliver the side the sender ended on, closed, without a close of
-/// a closed bracket, though no open was delivered by this lane.
+/// A lane built with key 0 open, its ring filled to the last slot by key 1's
+/// edges: key 0's close is refused or lands while the drain races it, and the
+/// drains deliver exactly one close of key 0, never an open, though no open of
+/// key 0 was delivered by this lane.
 #[test]
 fn a_refused_close_of_a_seeded_open_key_is_repaired() {
     loom::model(|| {
-        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 1, [0]);
-        let producer = thread::spawn(move || {
-            sender.send(0, ('c', 0), Mark::Close).unwrap();
-            for _ in 0..9 {
-                sender.send(0, ('o', 0), Mark::Open).unwrap();
-                sender.send(0, ('c', 0), Mark::Close).unwrap();
-            }
-        });
-        let (mut delivered, mut repairs) = (Vec::new(), 0);
-        collect(&mut reader, &mut delivered, &mut repairs);
+        let (mut sender, mut reader) = reserve_ring::<Item, u64>(2, 1, [0]);
+        for _ in 0..10 {
+            sender.send(1, ('o', 1), Mark::Open).unwrap();
+            sender.send(1, ('c', 1), Mark::Close).unwrap();
+        }
+        sender.send(1, ('o', 1), Mark::Open).unwrap();
+        let producer = thread::spawn(move || sender.send(0, ('c', 0), Mark::Close).unwrap());
+        let mut closes = 0;
+        let mut drain = |reader: &mut ReserveReader<Item, u64>| {
+            reader.drain(|d| match d {
+                Delivery::Queued(('c', 0))
+                | Delivery::Repair {
+                    key: 0,
+                    open: false,
+                } => {
+                    closes += 1;
+                }
+                Delivery::Repair { key: 0, open: true } => panic!("opened"),
+                _ => {}
+            })
+        };
+        drain(&mut reader);
         producer.join().unwrap();
-        collect(&mut reader, &mut delivered, &mut repairs);
-        collect(&mut reader, &mut delivered, &mut repairs);
-        delivered.insert(0, ('o', 0));
-        assert!(
-            !side(&delivered),
-            "the last edge was a close: {delivered:?}"
-        );
+        drain(&mut reader);
+        assert_eq!(closes, 1);
     });
 }
 

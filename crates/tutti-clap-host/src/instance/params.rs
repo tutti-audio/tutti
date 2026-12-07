@@ -50,9 +50,9 @@ pub(crate) struct ReportLane {
     /// gestures. The ring's own record of them is the carrier's; a rebuild seeds
     /// the new ring's from this one. Control side.
     open: Vec<ParamId>,
-    /// The `End`s the rebuilds owe for the open gestures of the ids they removed,
-    /// handed out after `staged`; one stays owed through a later rebuild that
-    /// declares its id again.
+    /// The `End`s the last rebuild owes for the open gestures of the ids it
+    /// removed, handed out after `staged`. A later rebuild stages them ahead of
+    /// the edits of its own lane, so an `End` stays older than what follows it.
     closing: Vec<ParamId>,
     /// What the lane did not deliver and no drain counts: the edits of a
     /// parameter a rebuild removed, the edits of an undeclared id a send here
@@ -125,30 +125,36 @@ impl ReportLane {
         if self.sink.is_none() || self.ids == ids {
             return;
         }
-        let mut unread = std::mem::take(&mut self.staged);
-        self.drain.drain(|drained| unread.push(drained));
-        let (kept, removed): (Vec<_>, Vec<_>) = unread
+        let declared = |id: &ParamId| ids.position(*id).is_some();
+        let (mut staged, mut removed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.staged)
             .into_iter()
-            .partition(|drained| ids.position(drained.edit().id()).is_some());
+            .partition(|drained| declared(&drained.edit().id()));
+        staged.extend(
+            self.closing
+                .drain(..)
+                .map(|id| Drained::Replayed(ParamEdit::End(id))),
+        );
+        let mut unread = Vec::new();
+        self.drain.drain(|drained| unread.push(drained));
+        let (kept, gone): (Vec<_>, Vec<_>) = unread
+            .into_iter()
+            .partition(|drained| declared(&drained.edit().id()));
+        staged.extend(kept);
+        removed.extend(gone);
         // A refused change that was removed is counted by its old lane.
         let removed = removed
             .iter()
             .filter(|drained| matches!(drained, Drained::Queued(_)))
             .count();
         self.lost += self.drain.lost() + Losses::lost(removed as u64);
-        self.staged = kept;
+        self.staged = staged;
         self.bound_staged(REPORT_CAPACITY + 2 * ids.len());
-        let declared = |id: &ParamId| ids.position(*id).is_some();
-        for id in self.open.iter().filter(|id| !declared(id)) {
-            if !self.closing.contains(id) {
-                self.closing.push(*id);
-            }
-        }
         let mut open = self.open.clone();
         for drained in &self.staged {
             track_open(&mut open, &drained.edit());
         }
-        open.retain(|id| declared(id) && !self.closing.contains(id));
+        let (open, closing): (Vec<_>, Vec<_>) = open.into_iter().partition(declared);
+        self.closing = closing;
         let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, open);
         self.ids = ids;
         self.sink = Some(sink);
