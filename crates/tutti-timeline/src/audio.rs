@@ -138,7 +138,7 @@ impl TransportAudio {
         };
         Ok(Self {
             clock,
-            control: Control::read(&settings, loop_region, motion.recording(), tempo),
+            control: Control::read(&settings, loop_region, motion.takes(), tempo),
             tempo_map,
             seen,
             meter: settings.meter_reader(),
@@ -221,7 +221,7 @@ impl TransportAudio {
         self.control = Control::read(
             &self.settings,
             self.motion.loop_region(),
-            self.motion.recording(),
+            self.motion.takes(),
             tempo,
         );
         self.begin(true, map)
@@ -339,11 +339,11 @@ impl TransportAudio {
         let cmd = self.schedule.take(i, late).command();
         self.motion.apply(cmd);
         if let TransportCommand::Recording(Recording::Stop(id)) = cmd {
-            self.schedule.drop_starts(id);
+            self.schedule.drop_waiting(id);
         }
         let applied = self.settle();
         self.control
-            .apply(&cmd, &self.settings, self.motion.recording());
+            .apply(&cmd, &self.settings, self.motion.takes());
         // Only a motion command can have requested a seek.
         let seeks = matches!(cmd, TransportCommand::Motion(_));
         (applied, self.begin(seeks, map))
@@ -707,6 +707,118 @@ mod tests {
             now.recording() && !now.armed(),
             "a next-block start never reads armed"
         );
+    }
+
+    /// **A take counts in from its `CountIn` frame to its `Start` frame.**
+    /// `count_in` is false before C, true from C, and false from F, where
+    /// `recording` begins.
+    #[test]
+    fn a_take_counts_in_from_its_count_in_to_its_start() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        send(&t, At::Frame(Frame::new(100)), Recording::CountIn(take(1)));
+        send(&t, At::Frame(Frame::new(200)), Recording::Start(take(1)));
+        a.drain_commands();
+        let before = a.lend_begin_block();
+        assert!(!before.count_in() && !before.recording());
+        let counting = fire(&mut a, Recording::CountIn(take(1)));
+        assert!(counting.count_in() && !counting.recording());
+        assert!(a.lend_begin_block().count_in(), "the next block keeps it");
+        let punched = fire(&mut a, Recording::Start(take(1)));
+        assert!(!punched.count_in() && punched.recording());
+    }
+
+    /// A `CountIn` waiting for its frame does not read armed: only a pending
+    /// `Start` does.
+    #[test]
+    fn a_pending_count_in_does_not_read_armed() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        send(
+            &t,
+            At::Frame(Frame::new(1_000)),
+            Recording::CountIn(take(1)),
+        );
+        a.drain_commands();
+        assert!(!a.lend_begin_block().armed());
+    }
+
+    /// A `Stop` before the punch ends the count-in and drops a `CountIn` still
+    /// waiting for its frame.
+    #[test]
+    fn a_stop_ends_a_count_in_and_drops_a_waiting_one() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        send(&t, At::Frame(Frame::new(100)), Recording::CountIn(take(1)));
+        send(&t, At::Frame(Frame::new(900)), Recording::Start(take(1)));
+        assert!(fire(&mut a, Recording::CountIn(take(1))).count_in());
+        send(&t, At::NextBlock, Recording::Stop(take(1)));
+        let stopped = fire(&mut a, Recording::Stop(take(1)));
+        assert!(!stopped.count_in() && !stopped.recording());
+        assert!(a.pending().is_empty(), "the waiting start was dropped");
+
+        send(
+            &t,
+            At::Frame(Frame::new(5_000)),
+            Recording::CountIn(take(2)),
+        );
+        send(&t, At::Frame(Frame::new(6_000)), Recording::Start(take(2)));
+        send(&t, At::NextBlock, Recording::Stop(take(2)));
+        let stopped = fire(&mut a, Recording::Stop(take(2)));
+        assert!(!stopped.count_in() && !stopped.recording());
+        assert!(
+            a.pending().is_empty(),
+            "the waiting count-in and start went"
+        );
+        assert_eq!(
+            t.motion.scheduled_outstanding(),
+            0,
+            "every credit came back"
+        );
+        assert_eq!(t.motion.late_command_count(), 0);
+    }
+
+    /// A `CountIn` applied after the take recorded changes nothing.
+    #[test]
+    fn a_count_in_after_the_start_changes_nothing() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        send(&t, At::NextBlock, Recording::Start(take(1)));
+        assert!(fire(&mut a, Recording::Start(take(1))).recording());
+        send(&t, At::NextBlock, Recording::CountIn(take(1)));
+        let late = fire(&mut a, Recording::CountIn(take(1)));
+        assert!(late.recording() && !late.count_in());
+    }
+
+    /// **`count_in` is true while any take counts in, even while another
+    /// records.** Two takes count in until both end.
+    #[test]
+    fn the_transport_counts_in_while_any_take_does() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        send(&t, At::NextBlock, Recording::CountIn(take(1)));
+        send(&t, At::NextBlock, Recording::CountIn(take(2)));
+        assert!(fire(&mut a, Recording::CountIn(take(1))).count_in());
+        assert!(fire(&mut a, Recording::CountIn(take(2))).count_in());
+        send(&t, At::NextBlock, Recording::Start(take(1)));
+        let one = fire(&mut a, Recording::Start(take(1)));
+        assert!(one.recording() && one.count_in(), "take 2 still counts in");
+        send(&t, At::NextBlock, Recording::Stop(take(2)));
+        let two = fire(&mut a, Recording::Stop(take(2)));
+        assert!(two.recording() && !two.count_in());
+    }
+
+    /// A `Start` and a `CountIn` at one frame, the start first, leave the take
+    /// recording and not counting in.
+    #[test]
+    fn a_start_and_a_count_in_at_one_frame_leave_it_recording() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        send(&t, At::Frame(Frame::new(300)), Recording::Start(take(1)));
+        send(&t, At::Frame(Frame::new(300)), Recording::CountIn(take(1)));
+        fire(&mut a, Recording::Start(take(1)));
+        let both = fire(&mut a, Recording::CountIn(take(1)));
+        assert!(both.recording() && !both.count_in());
     }
 
     /// A cancel takes back what waits for a time but spares a take's start,

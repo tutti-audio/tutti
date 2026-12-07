@@ -73,6 +73,7 @@ const units::ratios::Resonance::NONE
 const units::ratios::Resonance::SELF_OSCILLATION
 const units::ratios::Semitones::OCTAVE
 const units::ratios::Semitones::UNISON
+const units::time::CountInSeconds::ZERO
 const units::time::Hz::ZERO
 const units::time::SampleRate::DEFAULT
 const units::time::SampleRate::SR_192K
@@ -84,6 +85,7 @@ const units::time::SampleRate::SR_8K
 const units::time::SampleRate::SR_96K
 const units::time::Seconds::ZERO
 const units::time::TimecodeFrames::ZERO
+const units::transport::CountInBeats::ZERO
 const units::transport::PlaybackRate::MAX
 const units::transport::PlaybackRate::MIN
 const units::transport::PlaybackRate::UNITY
@@ -271,6 +273,7 @@ fn units::ratios::Resonance::new_clamped
 fn units::ratios::Semitones::from_pitch_ratio
 fn units::ratios::Semitones::to_cents
 fn units::ratios::Semitones::to_pitch_ratio
+fn units::time::CountInSeconds::span
 fn units::time::Hz::angle_per_frame
 fn units::time::Hz::period
 fn units::time::SampleRate::clamp
@@ -308,6 +311,7 @@ fn units::transport::Bpm::frames_per_beat
 fn units::transport::Bpm::from_beat_period
 fn units::transport::Bpm::max
 fn units::transport::Bpm::min
+fn units::transport::CountInBeats::span
 fn units::transport::FramesPerBeat::beats_over
 fn units::transport::FramesPerBeat::beats_per_frame
 fn units::transport::FramesPerBeat::frames_in
@@ -390,6 +394,7 @@ struct units::ratios::HoldFactor
 struct units::ratios::Q
 struct units::ratios::Resonance
 struct units::ratios::Semitones
+struct units::time::CountInSeconds
 struct units::time::Hz
 struct units::time::SampleRate
 struct units::time::Seconds
@@ -398,6 +403,7 @@ struct units::transport::Beat
 struct units::transport::BeatDuration
 struct units::transport::BeatsPerCycle
 struct units::transport::Bpm
+struct units::transport::CountInBeats
 struct units::transport::FramesPerBeat
 struct units::transport::PlaybackRate
 struct units::transport::ReadRate

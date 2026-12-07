@@ -96,11 +96,14 @@ pub use modulation::{
 pub use ratios::{
     Cents, CentsSpan, CentsSpanOutOfRange, CompressionRatio, HoldFactor, Q, Resonance, Semitones,
 };
-pub use time::{Hz, SampleRate, SampleRateOutOfRange, Seconds, TimecodeFrames};
+pub use time::{
+    CountInSeconds, CountInSecondsOutOfRange, Hz, SampleRate, SampleRateOutOfRange, Seconds,
+    TimecodeFrames,
+};
 pub use transport::{
-    Beat, BeatDuration, BeatsPerCycle, BeatsPerCycleOutOfRange, Bpm, BpmOutOfRange, FramesPerBeat,
-    FramesPerBeatOutOfRange, PlaybackRate, PlaybackRateOutOfRange, ReadRate, SamplePosition,
-    SrcRatio, StretchFactor,
+    Beat, BeatDuration, BeatsPerCycle, BeatsPerCycleOutOfRange, Bpm, BpmOutOfRange, CountInBeats,
+    CountInBeatsOutOfRange, FramesPerBeat, FramesPerBeatOutOfRange, PlaybackRate,
+    PlaybackRateOutOfRange, ReadRate, SamplePosition, SrcRatio, StretchFactor,
 };
 
 /// Marker trait implemented by every unit newtype.

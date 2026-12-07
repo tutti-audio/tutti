@@ -110,6 +110,7 @@ enum session::phases::Phase
 enum session::taps::EventTapEnd
 enum session::taps::TapEndError
 enum take::Armed
+enum take::CountIn
 enum take::Rolling
 enum take::TakeEnd
 enum take::TakeError

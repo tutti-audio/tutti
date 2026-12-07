@@ -229,8 +229,9 @@ pub use units::Quantity;
 pub use units::{
     Amplitude, ArcDegrees, Azimuth, Balance, Ballistics, Beat, BeatDuration, BeatsPerCycle,
     BeatsPerCycleOutOfRange, Bipolar, BipolarOutOfRange, BitDepth, Bpm, BpmOutOfRange, Cents,
-    CentsSpan, CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, Db, Direction,
-    Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
+    CentsSpan, CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, CountInBeats,
+    CountInBeatsOutOfRange, CountInSeconds, CountInSecondsOutOfRange, Db, Direction, Drive,
+    Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
     FrequencyRatioOutOfRange, Gain, GainRefused, HoldFactor, Hz, Metres, MetresOutOfRange, Mix,
     ModulationIndex, ModulationIndexOutOfRange, Pan, Phase, PhaseIncrement, PhaseStep,
     PlaybackRate, PlaybackRateOutOfRange, Q, Radians, ReadPosition, ReadRate, Resonance,

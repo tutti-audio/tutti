@@ -13,6 +13,7 @@ use std::time::Duration;
 use tutti_platform::Instant;
 use tutti_rt::Mutex;
 use tutti_session::Target;
+use tutti_tempo::{TempoMap, TempoPoint};
 
 use tutti_buffers::{ChannelLayout, ChannelSet, FloatWidth};
 use tutti_buffers::{Interleaved, Sink, SinkFailed};
@@ -23,12 +24,14 @@ use tutti_fixtures::WavePlanes;
 use tutti_graph::{InletNode, InletRing, TapWriter};
 use tutti_nodes::MetronomeMode;
 use tutti_session::{
-    Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputFollowConfig,
-    InputKind, InputOpener, IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl,
-    Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink,
-    Trim, WireStart, Wires,
+    Armed, Click, CountIn, Destination, Graph, InletDecl, Input, InputConfig, InputDecl,
+    InputFollowConfig, InputKind, InputOpener, IntoPatch, LiveSession, MainOutput, Mention,
+    OpenedInput, PluginDecl, Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd,
+    TakeError, ToMemory, ToSink, Trim, WireStart, Wires,
 };
-use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples, Seconds};
+use tutti_units::{
+    Amplitude, At, Beat, Bpm, CountInBeats, CountInSeconds, Frame, SampleRate, Samples, Seconds,
+};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: usize = 256;
@@ -285,6 +288,33 @@ fn a_beat_punch_records_exactly_the_frames_between_its_beats() {
     );
 }
 
+/// A rig whose click, routed to the main output at full volume in `mode`, is
+/// rolling, with the left channel of its first two blocks.
+fn click_rig(mode: MetronomeMode) -> (Rig, Vec<f32>) {
+    let mut rig = rig_with(InputConfig::default(), Samples::new(0), |_| {
+        Click.connect(MainOutput).unfaded()
+    });
+    rig.session
+        .set((
+            rig.session.click().mode().to(mode),
+            rig.session.click().volume().to(Amplitude::new(1.0)),
+        ))
+        .unwrap();
+    rig.session.play().expect("queued");
+    let mut left = Vec::new();
+    for _ in 0..2 {
+        left.extend(rig.step(64).chunks(2).map(|frame| frame[0]));
+    }
+    (rig, left)
+}
+
+/// Steps blocks until `left` holds five beats (120 000 frames) of the click's left channel.
+fn hear(rig: &mut Rig, left: &mut Vec<f32>) {
+    while left.len() < 5 * 24_000 {
+        left.extend(rig.step(BLOCK).chunks(2).map(|frame| frame[0]));
+    }
+}
+
 /// **A recording-only click sounds from the take's punch-in to its punch-out
 /// and is silent outside.** At 120 bpm and 48 kHz a beat is 24 000 frames: a
 /// punch over beats 1 to 3 is the frames [24 000, 72 000). The click, routed to
@@ -295,22 +325,7 @@ fn a_beat_punch_records_exactly_the_frames_between_its_beats() {
 #[test]
 fn a_recording_only_click_sounds_from_punch_in_to_punch_out() {
     let dir = tempfile::tempdir().unwrap();
-    let mut rig = rig_with(InputConfig::default(), Samples::new(0), |_| {
-        Click.connect(MainOutput).unfaded()
-    });
-    rig.session
-        .set((
-            rig.session.click().mode().to(MetronomeMode::RecordingOnly),
-            rig.session.click().volume().to(Amplitude::new(1.0)),
-        ))
-        .unwrap();
-    rig.session.play().expect("queued");
-    let mut left: Vec<f32> = Vec::new();
-    let collect = |rig: &mut Rig, left: &mut Vec<f32>, frames: usize| {
-        left.extend(rig.step(frames).chunks(2).map(|frame| frame[0]));
-    };
-    collect(&mut rig, &mut left, 64);
-    collect(&mut rig, &mut left, 64);
+    let (mut rig, mut left) = click_rig(MetronomeMode::RecordingOnly);
     let punch = Punch::new(Beat::new(1.0)).until(Beat::new(3.0)).unwrap();
     let take = rig
         .session
@@ -319,9 +334,7 @@ fn a_recording_only_click_sounds_from_punch_in_to_punch_out() {
     let window = take.window();
     assert_eq!(window.start, Frame::new(24_000));
     assert_eq!(window.end, Some(Frame::new(72_000)));
-    while left.len() < 5 * 24_000 {
-        collect(&mut rig, &mut left, BLOCK);
-    }
+    hear(&mut rig, &mut left);
 
     let sounding: Vec<usize> = (0..left.len()).filter(|&f| left[f] != 0.0).collect();
     assert!(
@@ -345,6 +358,135 @@ fn a_recording_only_click_sounds_from_punch_in_to_punch_out() {
         );
     }
     drop(take);
+}
+
+/// **A beat lead resolves to the frame its beats before the start fall on, and
+/// follows the tempo like the punch.** At 120 bpm and 48 kHz one beat is 24 000
+/// frames, so a one-beat lead before beat 2 (frame 48 000) begins at frame
+/// 24 000; at 60 bpm the beat is 48 000 frames, so it begins at 48 000 of the
+/// start 96 000.
+#[test]
+fn a_beat_lead_resolves_before_the_start_and_follows_the_tempo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(InputConfig::default(), Samples::new(0));
+    roll(&mut rig);
+    let lead = |rig: &mut Rig, name: &str, lead: f64| {
+        let punch = Punch::from(CountIn::Beat {
+            start: Beat::new(2.0),
+            lead: CountInBeats::of(lead),
+        });
+        rig.session
+            .record(Record::new(&rig.input, to_wav(wav(&dir, name))).punch(punch))
+            .expect("armed")
+            .window()
+    };
+    let window = lead(&mut rig, "a.wav", 1.0);
+    assert_eq!(window.start, Frame::new(48_000));
+    assert_eq!(window.count_in, Some(Frame::new(24_000)));
+
+    let past = lead(&mut rig, "b.wav", 8.0);
+    assert_eq!(
+        past.count_in.map(|frame| frame.get() < 256),
+        Some(true),
+        "a lead past the playhead counts in from it"
+    );
+
+    let none = lead(&mut rig, "c.wav", 0.0);
+    assert_eq!(none.count_in, None, "a zero lead has no count-in");
+
+    let tempo = rig.session.transport_handle().tempo();
+    let map = TempoMap::new([
+        TempoPoint::step(Beat::new(0.0), Bpm::of(120.0)),
+        TempoPoint::step(Beat::new(1.5), Bpm::of(60.0)),
+    ])
+    .unwrap();
+    rig.session.set(tempo.to(map)).unwrap();
+    rig.step(64);
+    let slow = lead(&mut rig, "d.wav", 1.0);
+    assert_eq!(
+        slow.start,
+        Frame::new(60_000),
+        "36 000 frames to beat 1.5, 24 000 more"
+    );
+    assert_eq!(
+        slow.count_in,
+        Some(Frame::new(24_000)),
+        "beat 1 is still at 120 bpm"
+    );
+}
+
+/// **A seconds lead before a frame start resolves on a stopped transport.**
+/// Half a second at 48 kHz is 24 000 frames before the start; a punch with no
+/// lead, or no start frame, has no count-in.
+#[test]
+fn a_seconds_lead_resolves_on_a_stopped_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(InputConfig::default(), Samples::new(0));
+    rig.step(64);
+    assert!(!rig.session.playhead().playing());
+    let mut window = |punch: Punch, name: &str| {
+        rig.session
+            .record(Record::new(&rig.input, to_wav(wav(&dir, name))).punch(punch))
+            .expect("armed")
+            .window()
+    };
+    let led = window(
+        Punch::from(CountIn::Frame {
+            start: Frame::new(48_000),
+            lead: CountInSeconds::of(0.5),
+        }),
+        "a.wav",
+    );
+    assert_eq!(led.start, Frame::new(48_000));
+    assert_eq!(led.count_in, Some(Frame::new(24_000)));
+    assert_eq!(
+        window(Punch::new(Frame::new(48_000)), "b.wav").count_in,
+        None
+    );
+    assert_eq!(window(Punch::default(), "c.wav").count_in, None);
+}
+
+/// **A preroll-only click sounds exactly in a take's count-in, and a take
+/// stopped before its punch leaves none.** At 120 bpm and 48 kHz a two-beat lead
+/// before beat 3 counts in over [24 000, 72 000): beats 1 and 2 click, beats 0
+/// and 3 do not. A take dropped before the count-in's frame never counts in.
+#[test]
+fn a_preroll_only_click_sounds_in_the_count_in_and_a_stopped_take_has_none() {
+    for stopped in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut rig, mut left) = click_rig(MetronomeMode::PrerollOnly);
+        let punch = Punch::from(CountIn::Beat {
+            start: Beat::new(3.0),
+            lead: CountInBeats::of(2.0),
+        });
+        let take = rig
+            .session
+            .record(Record::new(&rig.input, to_wav(wav(&dir, "count.wav"))).punch(punch))
+            .expect("armed");
+        assert_eq!(take.window().count_in, Some(Frame::new(24_000)));
+        if stopped {
+            drop(take);
+            hear(&mut rig, &mut left);
+            assert!(left.iter().all(|&x| x == 0.0), "no count-in, no click");
+            continue;
+        }
+        hear(&mut rig, &mut left);
+        let sounding: Vec<usize> = (0..left.len()).filter(|&f| left[f] != 0.0).collect();
+        assert!(
+            sounding.iter().all(|f| (24_001..72_000).contains(f)),
+            "silent outside the count-in: first {:?}, last {:?}",
+            sounding.first(),
+            sounding.last()
+        );
+        for beat in [1usize, 2] {
+            let from = beat * 24_000;
+            assert!(
+                left[from..from + 1_440].iter().any(|&x| x != 0.0),
+                "beat {beat}"
+            );
+        }
+        drop(take);
+    }
 }
 
 /// **A plugin is told the host records from a take's punch-in to its
