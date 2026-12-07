@@ -62,6 +62,7 @@ use crate::midi_ci::{
     ListedPeer, Pending, PortLink, ProfilePeer, ReplySender, ReportPeer, ResourcePeer,
     Subscription, SwitchRefusal, at_peer, resolve,
 };
+use crate::midi_policy::NoHardware;
 use crate::midi_record::Record;
 use crate::value::{SlotCell, SlotId};
 use crate::{
@@ -103,14 +104,6 @@ pub enum PortCause {
     /// next appears in the device list.
     ReaderFailed(InputFault),
 }
-
-/// The session has no OS MIDI layer
-/// ([`SessionBuilder::midi_hardware`](crate::SessionBuilder::midi_hardware)
-/// was not asked for): the reason of [`MidiPortError::NoHardware`] and
-/// [`MidiPolicyError::NoHardware`](crate::MidiPolicyError::NoHardware).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("the session has no OS MIDI layer; build it with `midi_hardware(options)`")]
-pub struct NoHardware;
 
 /// Why a MIDI port did not load.
 #[derive(Clone, Debug, thiserror::Error)]
@@ -2028,6 +2021,18 @@ fn open_device_output(
 }
 
 impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
+    /// The MIDI devices present now, inputs and outputs, ordered by id. Empty on
+    /// a session with no OS MIDI layer
+    /// ([`SessionBuilder::midi_hardware`](crate::SessionBuilder::midi_hardware)).
+    /// A device that came or went since is reported as a
+    /// [`MidiEvent`] from `Session::update`.
+    #[must_use]
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        self.io
+            .as_deref()
+            .map_or_else(Vec::new, |io| io.devices().list())
+    }
+
     /// Opens the input port of `saved`, with an id from `ids`: the input node joins the graph
     /// and the device, when it is present, opens into it.
     pub(crate) fn open_input_port(

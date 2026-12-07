@@ -97,12 +97,14 @@ pub(crate) use slot::{
     Slot, SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
 };
 pub use slot::{ClickTargets, SettingTarget};
+#[cfg(feature = "midi-hardware")]
+pub use slot_target::Mpe11Kind;
+#[cfg(feature = "midi")]
+pub(crate) use slot_target::kind;
 pub use slot_target::{
     ClickVolumeKind, DimEngagedKind, DimGainKind, LoopKind, MeterKind, OutputGainKind,
     OutputMuteKind, OutputPolicyKind, OutputSoloKind, SlotKind, SlotTarget, TempoKind,
 };
-#[cfg(feature = "midi-hardware")]
-pub use slot_target::{MidiPolicyKind, Mpe11Kind};
 #[cfg(feature = "midi")]
 pub use slot_target::{MpeModeKind, OutputLatencyKind};
 pub use state::Values;

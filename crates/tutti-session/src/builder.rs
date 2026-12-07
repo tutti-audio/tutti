@@ -730,7 +730,9 @@ impl<C: Clock> SessionBuilder<C> {
     /// each input feeding the graph through an input node and an event
     /// inlet of its own, with `config` (where input times come from). Who the
     /// session is on the wire (MIDI-CI, its UMP Endpoint) is the session's
-    /// [`MidiPolicy`](crate::MidiPolicy). Default off.
+    /// [`MidiPolicy`](crate::MidiPolicy); without this a session refuses its
+    /// store and offer with [`NoHardware`](crate::NoHardware) and holds its
+    /// identity for the networks alone. Default off.
     ///
     /// The layer's background work (an input's pump, the device watch, Active
     /// Sensing, the legacy ports' poll) runs on tutti's own thread, which keeps pace

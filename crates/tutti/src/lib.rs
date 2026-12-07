@@ -194,6 +194,10 @@ pub use tutti_plugin_db::{Catalog, Hosting};
 pub use tutti_plugin_types::{
     ParamAskError, PluginFailure, PluginRef, PluginState, PresetError, PresetId, StateUse,
 };
+#[cfg(all(feature = "session", feature = "midi"))]
+pub use tutti_session::MidiPolicyKind;
+#[cfg(all(feature = "session", feature = "midi-hardware"))]
+pub use tutti_session::Mpe11Kind;
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::PluginParams;
 #[cfg(all(feature = "session", feature = "analyze", feature = "sampler"))]
@@ -258,8 +262,6 @@ pub use tutti_session::{
     MidiMap, PluginAutomationModeKind, PluginMidiMapTarget, PluginParamRefusal, PluginParamTarget,
     PluginTrackInfoKind, PluginUnit, UnitError,
 };
-#[cfg(all(feature = "session", feature = "midi-hardware"))]
-pub use tutti_session::{MidiPolicyKind, Mpe11Kind};
 #[cfg(all(feature = "session", feature = "midi"))]
 pub use tutti_session::{MpeModeKind, OutputLatencyKind};
 #[cfg(all(feature = "session", feature = "sampler"))]
@@ -923,15 +925,15 @@ pub mod plugin {
 pub mod midi {
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_ci::{
-        ChannelControllers, ChannelsDetail, CiCategories, CiDeviceId, CiPeer, DataControl,
-        DeviceBody, DiscoveryData, EnabledMpeZones, InquiryTarget, LengthField,
-        ManufacturerProfile, MaxSysexSize, MessageText, NakStatus, NotADataControl, NotADeviceId,
-        NotASysexSize, NotProfileChannels, NoteData, OfferError, ProcessError, ProcessFeatures,
-        ProfileChange, ProfileDataError, ProfileEntry, ProfileOffer, ProfileOfferEntry,
-        ProfileOutcome, ProfileRequest, ProfileRequestError, ProfileState, ProfileTable, ReplyData,
-        ReplyVersion2, ReportRequest, ReportScope, SevenBitData, StandardProfile, StatusCode,
-        StatusMessage, SystemMessages,
+        ChannelControllers, ChannelsDetail, CiCategories, CiPeer, DataControl, DeviceBody,
+        DiscoveryData, EnabledMpeZones, InquiryTarget, LengthField, ManufacturerProfile,
+        MaxSysexSize, MessageText, NakStatus, NotADataControl, NotADeviceId, NotASysexSize,
+        NotProfileChannels, NoteData, ProcessError, ProcessFeatures, ProfileChange,
+        ProfileDataError, ProfileEntry, ProfileOutcome, ProfileRequest, ProfileRequestError,
+        ProfileState, ProfileTable, ReplyData, ReplyVersion2, ReportRequest, ReportScope,
+        SevenBitData, StandardProfile, StatusCode, StatusMessage, SystemMessages,
     };
+    pub use tutti_midi_ci::{CiDeviceId, OfferError, ProfileOffer, ProfileOfferEntry};
     pub use tutti_midi_ci::{
         CountedVersion, NotCountedVersion, NotSetProfileOn, ProfileChannels, ProfileFormat,
         ProfileId, ProfileOnRequest, ProfileTarget,
@@ -1049,10 +1051,11 @@ pub mod midi {
 
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_ci::Whole;
+    pub use tutti_midi_device::MidiIdentity;
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_device::{
         BlockError, BlockField, DeviceInfo, FunctionBlock, FunctionBlockBuilder, Learned, Match,
-        MidiDeviceId, MidiIdentity, SavedDevice,
+        MidiDeviceId, SavedDevice,
     };
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_hardware::{
@@ -1062,11 +1065,12 @@ pub mod midi {
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
-        ChannelProfile, ListedPeer, ListedProfile, MidiInputInfo, MidiOutputInfo, MidiPolicy,
-        MidiPolicyError, MidiPortError, NoHardware, PeerReply, PortCause, ProfilePeer, ReportPeer,
-        RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
+        ChannelProfile, ListedPeer, ListedProfile, MidiInputInfo, MidiOutputInfo, MidiPortError,
+        PeerReply, PortCause, ProfilePeer, ReportPeer, RestorePeerState, SavePeerState,
+        SwitchRefusal, WholeProfile,
     };
-    #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
+    #[cfg(all(feature = "session", feature = "midi"))]
+    pub use tutti_session::{MidiPolicy, MidiPolicyError, NoHardware};
     pub use tutti_ump::{
         BlockName, EndpointName, InstanceIdError, Name, NameError, ProductInstanceId,
     };
@@ -1161,9 +1165,10 @@ pub mod midi {
     /// MIDI-CI Property Exchange (M2-103 and its resource specifications): a
     /// peer's resources, read, written and subscribed to through the session.
     /// Under `plugin` alone it holds only the `MediaType` a `PeerState` carries.
-    #[cfg(any(feature = "midi-hardware", feature = "plugin"))]
+    #[cfg(any(feature = "midi", feature = "plugin"))]
     pub mod property {
         pub use tutti_midi_ci::MediaType;
+        pub use tutti_midi_ci::ResourceStore;
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_ci::mcoded7::Mcoded7Error;
         #[cfg(feature = "midi-hardware")]
@@ -1189,11 +1194,11 @@ pub mod midi {
             PeTerminator, PeText, PeTextError, PeTransaction, PeUnreadable, PeVersion, Place,
             Priority, PropertyName, PropertyNameError, RefusedAt, RequestRefused, ResIdUse,
             ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure,
-            ResourceGet, ResourceId, ResourceName, ResourceSet, ResourceStore, ResourceTarget,
-            ResponderEvent, RoleName, SelectorAction, SetBody, SignificantBits, SimpleAction,
-            SimultaneousRequests, StandardResource, StateId, StateRev, StateSize, StateStamp,
-            StepCount, StoreError, StreamLimit, SubscribeId, TimeoutWait, TypeHint, UnixSeconds,
-            UnlistedText, UnmodelledResource, UntypedResource, UpdateKind,
+            ResourceGet, ResourceId, ResourceName, ResourceSet, ResourceTarget, ResponderEvent,
+            RoleName, SelectorAction, SetBody, SignificantBits, SimpleAction, SimultaneousRequests,
+            StandardResource, StateId, StateRev, StateSize, StateStamp, StepCount, StoreError,
+            StreamLimit, SubscribeId, TimeoutWait, TypeHint, UnixSeconds, UnlistedText,
+            UnmodelledResource, UntypedResource, UpdateKind,
         };
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_hardware::{PropertyAsk, PropertyCall, PropertyChange, PropertyPeer};

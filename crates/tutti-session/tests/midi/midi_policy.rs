@@ -8,7 +8,7 @@ use tutti_session::Target;
 use tutti_platform::Instant;
 
 use crate::common::OpenPorts as _;
-use crate::common::{MF, blocks, clip_into, clip_out, note, play};
+use crate::common::{MF, blocks, clip_into, clip_out, device_identity, note, play, policy_of};
 use std::sync::Arc;
 use tutti_midi_ci::Muid;
 use tutti_midi_ci::{
@@ -18,22 +18,16 @@ use tutti_midi_ci::{
     ResourceGet, ResourceInitiator, ResourceSet, ResourceStore, ResourceTarget,
     SimultaneousRequests, StandardResource, StreamLimit,
 };
-use tutti_midi_device::{
-    Capabilities, Endpoint, EndpointId, MidiIdentity, PortDirection, Supports,
-};
+use tutti_midi_device::{Capabilities, Endpoint, EndpointId, PortDirection, Supports};
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_hardware::{MidiHardwareConfig, ProfilesChange};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
 use tutti_session::Peer as _;
 use tutti_session::WireStart as _;
-use tutti_session::{
-    MidiEvent, MidiPolicy, MidiPolicyError, PHASES, PhaseCx, Session, SessionEvent, SetRefusal,
-    ValueErrorKind,
-};
-use tutti_ump::EndpointName;
+use tutti_session::{MidiEvent, MidiPolicy, PHASES, PhaseCx, Session, SessionEvent};
 use tutti_ump::{
-    DeviceIdentity, DiscoveryFilter, ManufacturerId, Message, MessageType, MidiGroup, Protocol,
-    Stream, StreamConfig, SysexAssembler, SysexStep, U7, Ump, UmpVersion,
+    DiscoveryFilter, Message, MessageType, MidiGroup, Protocol, Stream, StreamConfig,
+    SysexAssembler, SysexStep, Ump, UmpVersion,
 };
 use tutti_units::Losses;
 use tutti_units::SampleRate;
@@ -42,29 +36,8 @@ use tutti_units::{Beat, BeatDuration};
 const RAW: u64 = 7;
 const PEER: Muid = Muid::of(0x0012_3456);
 
-fn device(model: u8) -> DeviceIdentity {
-    DeviceIdentity {
-        manufacturer: ManufacturerId::NON_COMMERCIAL,
-        family: [U7::of(1); 2],
-        model: [U7::of(model); 2],
-        revision: tutti_ump::SoftwareRevision::from([U7::of(3); 4]),
-    }
-}
-
-fn policy(model: u8, name: &str) -> MidiPolicy {
-    MidiPolicy {
-        identity: Some(MidiIdentity {
-            device: device(model),
-            name: EndpointName::new(name).unwrap(),
-            instance: None,
-        }),
-        properties: None,
-        profiles: tutti_midi_ci::ProfileOffer::default(),
-    }
-}
-
 /// A session over a fake OS with one duplex UMP device, "Wire", connected.
-fn wired(last_group: u8) -> (Session, FakeCounters, Ports) {
+pub(crate) fn wired(last_group: u8) -> (Session, FakeCounters, Ports) {
     wired_with(last_group, MidiHardwareConfig::new())
 }
 
@@ -93,7 +66,7 @@ fn wired_with(last_group: u8, config: MidiHardwareConfig) -> (Session, FakeCount
 }
 
 /// The two ports of the device `Wire`; they stay open while this is held.
-struct Ports {
+pub(crate) struct Ports {
     input: tutti_session::MidiInput,
     output: tutti_session::MidiOutput,
 }
@@ -107,7 +80,7 @@ fn update_at(s: &mut Session, now: Instant) -> Vec<SessionEvent> {
 }
 
 /// The Stream messages among `sent`.
-fn streams(sent: &[Ump]) -> Vec<Stream> {
+pub(crate) fn streams(sent: &[Ump]) -> Vec<Stream> {
     sent.iter()
         .filter_map(|ump| match ump.decode() {
             Ok(Message::Stream(stream)) => Some(stream),
@@ -131,7 +104,7 @@ fn ci(sent: &[Ump]) -> Vec<CiMessage> {
     found
 }
 
-fn ask_everything() -> Ump {
+pub(crate) fn ask_everything() -> Ump {
     Ump::from(Message::Stream(Stream::EndpointDiscovery {
         version: UmpVersion { major: 1, minor: 1 },
         filter: DiscoveryFilter {
@@ -147,7 +120,7 @@ fn ask_everything() -> Ump {
 /// The wire's clock: one update per millisecond from a fixed start, and, when
 /// the test asks for one, a peer that declares Property Exchange and asks the
 /// session for its Resources.
-struct Clock(Instant, u64, Vec<SessionEvent>, Option<Asker>);
+pub(crate) struct Clock(Instant, u64, Vec<SessionEvent>, Option<Asker>);
 
 /// The Initiator of the peer, once the session's Discovery gave it a MUID to
 /// ask, and what it heard answered.
@@ -182,7 +155,7 @@ fn limits() -> PeReassemblyLimits {
 }
 
 impl Clock {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Instant::now(), 0, Vec::new(), None)
     }
 
@@ -195,7 +168,7 @@ impl Clock {
     /// Runs `ms` updates, answering the session's own Stream negotiation as a
     /// device that offers both Protocols would. Returns the MIDI-CI Discovery,
     /// Invalidate MUID and Profile Report messages the session sent meanwhile.
-    fn run(&mut self, s: &mut Session, fake: &FakeCounters, ms: u64) -> Vec<CiMessage> {
+    pub(crate) fn run(&mut self, s: &mut Session, fake: &FakeCounters, ms: u64) -> Vec<CiMessage> {
         let mut peer = Endpoint::new(Supports::of(Capabilities {
             midi1: true,
             midi2: true,
@@ -219,7 +192,7 @@ impl Clock {
                         CiCategories::PROFILE_CONFIGURATION
                     };
                     let data = ReplyData::new(DeviceBody::new(
-                        device(1),
+                        device_identity(1),
                         categories,
                         MaxSysexSize::of(256),
                     ));
@@ -327,7 +300,7 @@ impl Clock {
     }
 
     /// The peer says `ump` and the session updates once; what it sent back.
-    fn say(&mut self, s: &mut Session, fake: &FakeCounters, ump: Ump) -> Vec<Ump> {
+    pub(crate) fn say(&mut self, s: &mut Session, fake: &FakeCounters, ump: Ump) -> Vec<Ump> {
         self.1 += 1;
         let now = self.0 + Duration::from_millis(self.1);
         let _ = fake.take_sent(EndpointId::from_raw(RAW));
@@ -351,7 +324,7 @@ fn a_peers_endpoint_discovery_is_answered_only_once_the_policy_names_an_identity
     let sent = clock.say(&mut s, &fake, ask_everything());
     assert!(streams(&sent).is_empty(), "no identity, no Endpoint");
 
-    s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
         .expect("the session has an OS MIDI layer");
     let _ = clock.run(&mut s, &fake, 5);
     let sent = streams(&clock.say(&mut s, &fake, ask_everything()));
@@ -374,7 +347,7 @@ fn a_peers_endpoint_discovery_is_answered_only_once_the_policy_names_an_identity
     );
     assert_eq!(info.function_blocks.count().map(|c| c.get()), Some(1));
     assert!(info.midi1 && info.midi2 && !info.rx_jr && info.tx_jr);
-    assert_eq!(*who, device(2));
+    assert_eq!(*who, device_identity(2));
     assert_eq!(&name[..6], b"My App");
 
     let ask = Ump::from(Message::Stream(Stream::FunctionBlockDiscovery {
@@ -401,7 +374,7 @@ fn a_peers_endpoint_discovery_is_answered_only_once_the_policy_names_an_identity
 #[test]
 fn a_stream_configuration_request_is_granted_within_the_declared_capabilities() {
     let (mut s, fake, _ports) = wired(0);
-    s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
         .unwrap();
     let mut clock = Clock::new();
     clock.run(&mut s, &fake, 50);
@@ -442,20 +415,20 @@ fn a_stream_configuration_request_is_granted_within_the_declared_capabilities() 
 fn a_changed_identity_invalidates_the_old_muid_and_starts_discovery_as_the_new() {
     let (mut s, fake, ports) = wired(0);
     let mut clock = Clock::new();
-    s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
         .unwrap();
     let first = clock.run(&mut s, &fake, 400);
     let [CiMessage::Discovery { source, data, .. }] = first.as_slice() else {
         panic!("one Discovery as the first identity: {first:?}");
     };
     let (old, who) = (*source, data.body.identity);
-    assert_eq!(who, device(2));
+    assert_eq!(who, device_identity(2));
     let port = &ports.input;
     assert_eq!(port.info().peers().len(), 1, "the peer was found");
     let old_id = port.info().peers()[0].id();
     let _ = clock.profile_changes();
 
-    s.set(s.policy::<MidiPolicy>().to(policy(9, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(9, "My App")))
         .unwrap();
     let then = clock.run(&mut s, &fake, 400);
     assert!(
@@ -474,7 +447,7 @@ fn a_changed_identity_invalidates_the_old_muid_and_starts_discovery_as_the_new()
     };
     assert_eq!((from.source, *target), (old, old));
     assert_ne!(*source, old, "a fresh MUID");
-    assert_eq!(data.body.identity, device(9));
+    assert_eq!(data.body.identity, device_identity(9));
     let newer = *source;
 
     assert_eq!(
@@ -519,35 +492,12 @@ fn a_ci_send_the_device_refuses_counts_on_the_input_port() {
     let (input, output) = (&ports.input, &ports.output);
     assert_eq!(input.losses(), Losses::NONE);
     fake.refuse_sends(true);
-    s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
         .unwrap();
     let _ = clock.run(&mut s, &fake, 400);
     assert_eq!(input.losses().refused, 1, "the one Discovery");
     assert_eq!(input.losses().lost, 0);
     assert_eq!(output.losses(), Losses::NONE);
-}
-
-/// An identity on a session with no OS MIDI layer is refused where it is set,
-/// and the policy in force is kept; presenting nothing is always accepted.
-#[test]
-fn an_identity_is_refused_on_a_session_with_no_os_midi_layer() {
-    let s = Session::builder()
-        .sample_rate(SampleRate::of(48_000.0))
-        .build()
-        .expect("builds");
-    assert_eq!(
-        s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
-            .unwrap_err()
-            .kind,
-        ValueErrorKind::Refused(SetRefusal::MidiPolicy(MidiPolicyError::NoHardware(
-            tutti_session::NoHardware
-        )))
-    );
-    assert_eq!(s.get(s.policy::<MidiPolicy>()).unwrap().identity, None);
-    assert_eq!(
-        s.set(s.policy::<MidiPolicy>().to(MidiPolicy::default())),
-        Ok(())
-    );
 }
 
 /// M2-104 §7.1.6.2: after a Stream Configuration Request is granted, the
@@ -558,7 +508,7 @@ fn an_identity_is_refused_on_a_session_with_no_os_midi_layer() {
 #[test]
 fn a_granted_request_moves_the_sessions_output_to_the_protocol_asked() {
     let (mut s, fake, ports) = wired(0);
-    s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
         .unwrap();
     let mut clock = Clock::new();
     clock.run(&mut s, &fake, 50);
@@ -617,7 +567,7 @@ fn under_jitter_reduction_the_endpoint_reports_that_it_receives_jr() {
         0,
         MidiHardwareConfig::new().input_timing(tutti_midi_hardware::InputTiming::JitterReduction),
     );
-    s.set(s.policy::<MidiPolicy>().to(policy(2, "My App")))
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
         .unwrap();
     let mut clock = Clock::new();
     clock.run(&mut s, &fake, 50);
@@ -678,7 +628,7 @@ fn the_session_serves_the_store_of_its_policy_and_replaces_it_only_by_another_ar
     let store = Arc::new(local_on(true));
     let with = |properties| MidiPolicy {
         properties,
-        ..policy(2, "My App")
+        ..policy_of(2, "My App")
     };
     s.set(s.policy::<MidiPolicy>().to(with(Some(Arc::clone(&store)))))
         .unwrap();
@@ -720,32 +670,6 @@ fn the_session_serves_the_store_of_its_policy_and_replaces_it_only_by_another_ar
     );
 }
 
-/// A store is refused on a session with no OS MIDI layer, as an identity is,
-/// and the policy in force is kept.
-#[test]
-fn a_store_is_refused_on_a_session_with_no_os_midi_layer() {
-    let s = Session::builder()
-        .sample_rate(SampleRate::of(48_000.0))
-        .build()
-        .expect("builds");
-    let store = MidiPolicy {
-        properties: Some(Arc::new(ResourceStore::new())),
-        ..MidiPolicy::default()
-    };
-    assert_eq!(
-        s.set(s.policy::<MidiPolicy>().to(store)).unwrap_err().kind,
-        ValueErrorKind::Refused(SetRefusal::MidiPolicy(MidiPolicyError::NoHardware(
-            tutti_session::NoHardware
-        )))
-    );
-    assert!(
-        s.get(s.policy::<MidiPolicy>())
-            .unwrap()
-            .properties
-            .is_none()
-    );
-}
-
 fn one(max: u16) -> tutti_midi_ci::ProfileOfferEntry {
     tutti_midi_ci::ProfileOfferEntry::new(tutti_midi_ci::ProfileChannels::of(max))
 }
@@ -772,7 +696,7 @@ fn a_policy_offer_is_served_and_a_peers_set_on_is_answered() {
     let offer = ProfileOffer::try_from(vec![(channel_0(), profile(), one(1))]).unwrap();
     let with = |profiles: ProfileOffer| MidiPolicy {
         profiles,
-        ..policy(2, "My App")
+        ..policy_of(2, "My App")
     };
     s.set(s.policy::<MidiPolicy>().to(with(offer.clone())))
         .unwrap();
@@ -833,31 +757,5 @@ fn a_policy_offer_is_served_and_a_peers_set_on_is_answered() {
             CiMessage::ProfileEnabled { .. } | CiMessage::ProfileDisabled { .. }
         )),
         "{sent:?}"
-    );
-}
-
-/// An offer on a session with no OS MIDI layer is refused where it is set, as a store is,
-/// and the policy in force is kept; the empty offer is always accepted.
-#[test]
-fn an_offer_is_refused_on_a_session_with_no_os_midi_layer() {
-    let s = Session::builder()
-        .sample_rate(SampleRate::of(48_000.0))
-        .build()
-        .expect("builds");
-    let offer = MidiPolicy {
-        profiles: tutti_midi_ci::ProfileOffer::try_from(vec![(channel_0(), profile(), one(1))])
-            .unwrap(),
-        ..MidiPolicy::default()
-    };
-    assert_eq!(
-        s.set(s.policy::<MidiPolicy>().to(offer)).unwrap_err().kind,
-        ValueErrorKind::Refused(SetRefusal::MidiPolicy(MidiPolicyError::NoHardware(
-            tutti_session::NoHardware
-        )))
-    );
-    assert!(s.get(s.policy::<MidiPolicy>()).unwrap().profiles.is_empty());
-    assert_eq!(
-        s.set(s.policy::<MidiPolicy>().to(MidiPolicy::default())),
-        Ok(())
     );
 }

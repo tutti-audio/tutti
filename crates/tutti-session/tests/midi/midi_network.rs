@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use crate::committed::committed;
 use crate::common::{
-    Seen, blocks, keys_into, offline, polled, relay_out, routed_tap, tap_decls, tap_decls_hearing,
+    Seen, blocks, device_identity, keys_into, offline, policy_of, polled, relay_out, routed_tap,
+    tap_decls, tap_decls_hearing,
 };
 use futures_lite::StreamExt;
 use tutti_fixtures::{block_on_within, wait_until};
@@ -21,12 +22,14 @@ use tutti_midi_network::{
 };
 use tutti_platform::{Executor, Instant};
 use tutti_session::{
-    FollowTempo, Mention, MidiEvent, MidiNetwork, NetworkError, NetworkEvent, OpenClient, OpenHost,
-    PatchError, Session, SessionEnd, SessionEvent, Stamp, TapEndError, UnfollowCause, WireStart,
+    FollowTempo, Mention, MidiEvent, MidiNetwork, MidiPolicy, NetworkError, NetworkEvent,
+    OpenClient, OpenHost, PatchError, Session, SessionEnd, SessionEvent, Stamp, TapEndError,
+    Target, UnfollowCause, WireStart,
 };
 use tutti_ump::{
-    Address, CCNumber, ControlValue, DiscoveryFilter, EndpointName, Form, Message, MidiChannel,
-    MidiGroup, NoteNumber, NoteVelocity, ProductInstanceId, Sysex7Packet, SysexStatus, U7,
+    Address, CCNumber, ControlValue, DeviceIdentity, DiscoveryFilter, EndpointName, Form, Message,
+    MidiChannel, MidiGroup, NoteNumber, NoteVelocity, ProductInstanceId, Protocol, StreamConfig,
+    Sysex7Packet, SysexStatus, U7,
 };
 use tutti_ump::{Flex, FlexTempo, Stream, Ump, Voice2};
 
@@ -170,6 +173,28 @@ impl Peer {
         self.flush();
     }
 
+    /// The UMP the Host sends in `s`'s next update: the Ping `ping` is answered after
+    /// the datagrams the update queued before it.
+    fn after_update(&mut self, s: &mut Session, ping: u32) -> Vec<Ump> {
+        let _ = s.update();
+        self.barrier(ping);
+        self.received()
+    }
+
+    /// Reads datagrams until the Host's Bye Reply to the Bye this peer sent.
+    fn until_bye_reply(&self) {
+        loop {
+            let datagram = self.recv();
+            let replied = parse(&datagram)
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|c| c == Command::ByeReply);
+            if replied {
+                return;
+            }
+        }
+    }
+
     fn close(&mut self, reason: ByeReason) {
         self.client.close(Instant::now(), reason);
         self.flush();
@@ -178,7 +203,11 @@ impl Peer {
 
 /// A session, and a Host endpoint it opened on a port the OS picked.
 fn hosting(admission: Admission) -> (Session, MidiNetwork<Host>, u16) {
-    let mut s = offline();
+    host_on(offline(), admission)
+}
+
+/// `s`, and a Host endpoint it opened on a port the OS picked.
+fn host_on(mut s: Session, admission: Admission) -> (Session, MidiNetwork<Host>, u16) {
     let net = s
         .midi()
         .open_network_host(OpenHost::new(identity("Studio", "HOST-1"), 0).admission(admission))
@@ -838,19 +867,58 @@ fn a_client_session_hears_its_host() {
 
 // --- The Endpoint a network peer discovers ---
 
-/// An Endpoint Discovery asking for the Endpoint Info, name and Product Instance Id.
-fn discovery() -> Ump {
+/// An Endpoint Discovery asking for the Endpoint Info, name and Product Instance Id,
+/// and the Device Identity when `device_identity`.
+fn discovery(device_identity: bool) -> Ump {
+    discovery_of(device_identity, false)
+}
+
+/// [`discovery`], and the Stream Configuration when `stream_configuration`.
+fn discovery_of(device_identity: bool, stream_configuration: bool) -> Ump {
     Message::Stream(Stream::EndpointDiscovery {
         version: UMP_VERSION,
         filter: DiscoveryFilter {
             endpoint_info: true,
-            device_identity: false,
+            device_identity,
             endpoint_name: true,
             product_instance_id: true,
-            stream_configuration: false,
+            stream_configuration,
         },
     })
     .into()
+}
+
+/// The Device Identity Notifications among `packets`.
+fn identities(packets: &[Ump]) -> Vec<DeviceIdentity> {
+    packets
+        .iter()
+        .filter_map(|ump| match ump.decode() {
+            Ok(Message::Stream(Stream::DeviceIdentity(device))) => Some(device),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Stream Configuration Notifications among `packets`.
+fn configurations(packets: &[Ump]) -> Vec<StreamConfig> {
+    packets
+        .iter()
+        .filter_map(|ump| match ump.decode() {
+            Ok(Message::Stream(Stream::StreamConfigurationNotification(config))) => Some(config),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The peers `events` say were told their identity was withdrawn.
+fn withdrawn(events: Vec<SessionEvent>) -> Vec<EndpointIdentity> {
+    reports(events)
+        .into_iter()
+        .filter_map(|report| match report {
+            NetworkEvent::IdentityWithdrawn { identity } => Some(identity),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The text of the Stream notifications `part` takes the 14 bytes of, in order.
@@ -908,7 +976,7 @@ fn a_hosts_endpoint_notifications_equal_its_txt_and_its_invitation_reply() {
     peer.barrier(1);
     let _ = s.update();
 
-    peer.send(&[discovery()]);
+    peer.send(&[discovery(false)]);
     peer.barrier(2);
     let _ = s.update();
     // A bounded read: a Host that does not answer fails the test, not hangs it.
@@ -950,27 +1018,29 @@ fn a_hosts_endpoint_notifications_equal_its_txt_and_its_invitation_reply() {
     assert_eq!(net.losses().refused, 0);
 }
 
-/// **A Client answers its Host's Endpoint Discovery as the Endpoint its Invitation
-/// named**: the name and the Product Instance Id of the Notifications are the
-/// Invitation's.
-///
-/// Spec: m2-124/6.4#15, m2-124/6.4#19
-#[test]
-fn a_clients_endpoint_notifications_equal_its_invitation() {
-    let executor = Executor::new();
+/// A session that is the Client of a bare Host link of the test's, once both have the
+/// Session: the Host, the Client's handle, the identity the Host read from the
+/// Invitation and the Client's address.
+fn connected_client(
+    executor: &Executor,
+    s: &mut Session,
+) -> (
+    NetworkLink<Host>,
+    MidiNetwork<Client>,
+    EndpointIdentity,
+    SocketAddr,
+) {
     let host = NetworkLink::bind(
-        &executor,
+        executor,
         "127.0.0.1:0",
         Host::new(HostConfig::new(identity("Studio", "HOST-1"))),
     )
     .unwrap();
     let addr = host.local_addr().unwrap();
-    let mut s = offline();
-    let laptop = identity("Laptop", "CLIENT-1");
     let net = s
         .midi()
         .open_network_client(OpenClient::new(
-            laptop,
+            identity("Laptop", "CLIENT-1"),
             SocketAddr::from(([127, 0, 0, 1], addr.port())),
         ))
         .expect("binds");
@@ -988,15 +1058,23 @@ fn a_clients_endpoint_notifications_equal_its_invitation() {
     )
     .expect("the Host establishes within the hang guard")
     .expect("the stream does not end");
+    drop(events);
     let studio = identity("Studio", "HOST-1");
     wait_until("the session to connect", HANG_GUARD, || {
         let _ = s.update();
         net.peers().contains(&studio)
     });
-
     let client = SocketAddr::from(([127, 0, 0, 1], net.local_addr().unwrap().port()));
-    host.with(|h, now| h.send(now, client, &[discovery()]))
-        .unwrap();
+    (host, net, invited, client)
+}
+
+/// The UMP the Client's session sent its Host, once `count` are in: the session
+/// updates until they come.
+fn client_heard(
+    s: &mut Session,
+    events: &mut tutti_midi_network::NetworkEvents<'_, Host>,
+    count: usize,
+) -> Vec<Ump> {
     let mut heard = Vec::new();
     wait_until("the Client to answer", HANG_GUARD, || {
         let _ = s.update();
@@ -1005,13 +1083,34 @@ fn a_clients_endpoint_notifications_equal_its_invitation() {
                 heard.push(packet);
             }
         }
-        heard.len() >= 3
+        heard.len() >= count
     });
+    heard
+}
+
+/// **A Client answers its Host's Endpoint Discovery as the Endpoint its Invitation
+/// named**: the name and the Product Instance Id of the Notifications are the
+/// Invitation's.
+///
+/// Spec: m2-124/6.4#15, m2-124/6.4#19
+#[test]
+fn a_clients_endpoint_notifications_equal_its_invitation() {
+    let executor = Executor::new();
+    let mut s = offline();
+    let (host, _net, invited, client) = connected_client(&executor, &mut s);
+    let mut events = host.events();
+    host.with(|h, now| h.send(now, client, &[discovery(false)]))
+        .unwrap();
+    let heard = client_heard(&mut s, &mut events, 3);
     assert_eq!(heard.len(), 3);
 
     let (name, instance, info) = answered(&heard);
     assert!(info, "an Endpoint Info Notification answers a discovery");
-    assert_eq!(invited, laptop, "the Invitation named the Client");
+    assert_eq!(
+        invited,
+        identity("Laptop", "CLIENT-1"),
+        "the Invitation named the Client"
+    );
     assert_eq!(name, invited.name().as_str());
     assert_eq!(instance, invited.instance_id().as_str());
 }
@@ -1031,7 +1130,7 @@ fn a_stream_request_does_not_reach_the_input_and_a_notification_and_a_note_do() 
         *b"Laptop\0\0\0\0\0\0\0\0",
     ))
     .into();
-    peer.send(&[discovery(), notification, note_on(60)]);
+    peer.send(&[discovery(false), notification, note_on(60)]);
     peer.barrier(2);
     let _ = s.update();
     blocks(&mut s, 2);
@@ -1051,22 +1150,257 @@ fn a_reply_the_link_refuses_is_counted_refused() {
     peer.join();
     let _ = s.update();
 
-    peer.send(&[discovery()]);
+    peer.send(&[discovery(false)]);
     peer.close(ByeReason::UserTerminated);
     // The Bye Reply is sent after the discovery was queued for the session, so one
     // update reads both: the Session is gone from the link when the reply is sent.
-    loop {
-        let datagram = peer.recv();
-        let replied = parse(&datagram)
-            .unwrap()
-            .filter_map(Result::ok)
-            .any(|c| c == Command::ByeReply);
-        if replied {
-            break;
-        }
-    }
+    peer.until_bye_reply();
     let _ = s.update();
     assert_eq!(net.losses().refused, 3, "Info, name and instance id");
     let _ = s.update();
     assert_eq!(net.losses().refused, 3, "not retried");
+}
+
+// --- The Device Identity the policy gives a peer's Endpoint ---
+
+/// **A Host answers an Endpoint Discovery asking for the Device Identity with one
+/// Device Identity Notification equal to the policy's, and with none under the
+/// default policy.**
+///
+/// Spec: m2-104/7.1.3#1
+#[test]
+fn a_host_answers_a_discovery_with_the_policys_device_identity_or_none() {
+    let (mut s, _net, port) = hosting(Admission::Open);
+    let mut bare = Peer::new("Laptop", port);
+    bare.join();
+    let _ = s.update();
+    bare.send(&[discovery(true)]);
+    bare.barrier(2);
+    let heard = bare.after_update(&mut s, 3);
+    assert!(answered(&heard).2, "the discovery was answered: {heard:?}");
+    assert_eq!(identities(&heard), [], "the default policy has none");
+
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    let mut peer = Peer::new("Phone", port);
+    peer.join();
+    let _ = s.update();
+    peer.send(&[discovery(true)]);
+    peer.barrier(2);
+    let heard = peer.after_update(&mut s, 3);
+    assert_eq!(identities(&heard), [device_identity(2)]);
+}
+
+/// **A Client answers its Host's Discovery with the policy's Device Identity, and
+/// with none under the default policy.**
+///
+/// Spec: m2-104/7.1.3#1
+#[test]
+fn a_client_answers_a_discovery_with_the_policys_device_identity_or_none() {
+    let executor = Executor::new();
+    let mut s = offline();
+    let (host, _net, _, client) = connected_client(&executor, &mut s);
+    let mut events = host.events();
+    host.with(|h, now| h.send(now, client, &[discovery(true)]))
+        .unwrap();
+    let heard = client_heard(&mut s, &mut events, 3);
+    assert_eq!(heard.len(), 3, "Info, name and Product Instance Id");
+    assert_eq!(identities(&heard), [], "the default policy has none");
+
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    let told = client_heard(&mut s, &mut events, 1);
+    assert_eq!(
+        identities(&told),
+        [device_identity(2)],
+        "the change is told"
+    );
+    host.with(|h, now| h.send(now, client, &[discovery(true)]))
+        .unwrap();
+    let heard = client_heard(&mut s, &mut events, 4);
+    assert_eq!(identities(&heard), [device_identity(2)]);
+}
+
+/// **A policy set while a peer is established sends it one Device Identity
+/// Notification in the next update; the same value again sends none; a later peer
+/// reads it from its Discovery.**
+///
+/// Spec: m2-104/7.1.3#1
+#[test]
+fn a_policy_set_with_an_established_peer_is_told_once_and_a_later_peer_asks() {
+    let (mut s, _net, port) = hosting(Admission::Open);
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    assert_eq!(identities(&first.after_update(&mut s, 2)), []);
+
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    let told = first.after_update(&mut s, 3);
+    assert_eq!(identities(&told), [device_identity(2)]);
+
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    assert_eq!(
+        identities(&first.after_update(&mut s, 4)),
+        [],
+        "the same value is no change"
+    );
+
+    let mut later = Peer::new("Phone", port);
+    later.join();
+    let _ = s.update();
+    later.send(&[discovery(true)]);
+    later.barrier(2);
+    assert_eq!(
+        identities(&later.after_update(&mut s, 3)),
+        [device_identity(2)]
+    );
+}
+
+/// **The policy's name and Product Instance Id stay the hardware's: the network
+/// Endpoint's Name and Product Instance Id Notifications are the Invitation's and
+/// the TXT record's**, while the Device Identity is the policy's.
+///
+/// Spec: m2-124/4.4#4, m2-124/6.5#6
+#[test]
+fn a_policys_name_and_instance_do_not_reach_the_networks_endpoint() {
+    let studio = identity("Studio", "HOST-1");
+    let (mut s, _net, port) = hosting(Admission::Open);
+    let mut policy = policy_of(2, "Rack");
+    policy.identity.as_mut().unwrap().instance = Some(ProductInstanceId::new("RACK-9").unwrap());
+    s.set(s.policy::<MidiPolicy>().to(policy)).unwrap();
+    let mut peer = Peer::new("Laptop", port);
+    peer.join();
+    let _ = s.update();
+    peer.send(&[discovery(true)]);
+    peer.barrier(2);
+    let heard = peer.after_update(&mut s, 3);
+    let (name, instance, _) = answered(&heard);
+    let txt = txt_properties(&studio);
+    assert_eq!(name, txt[0].1);
+    assert_eq!(instance, txt[1].1);
+    assert_eq!(identities(&heard), [device_identity(2)]);
+}
+
+/// **After the identity is withdrawn the next Discovery carries no Device Identity
+/// and the active Stream Configuration is the one it was; only a peer that was told
+/// the identity is named, once.** A peer never told, and one that left, are not.
+///
+/// Spec: m2-104/7.1.3#1, m2-104/7.1.6.3#1
+#[test]
+fn a_withdrawn_identity_leaves_the_configuration_and_names_each_told_peer_once() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    let mut told = Peer::new("Laptop", port);
+    let mut unasked = Peer::new("Phone", port);
+    let mut gone = Peer::new("Tablet", port);
+    told.join();
+    unasked.join();
+    gone.join();
+    let _ = s.update();
+
+    let request: Ump = Message::Stream(Stream::StreamConfigurationRequest(StreamConfig {
+        protocol: Protocol::Midi2,
+        rx_jr: false,
+        tx_jr: false,
+    }))
+    .into();
+    told.send(&[request, discovery_of(true, true)]);
+    told.barrier(2);
+    let before = told.after_update(&mut s, 3);
+    assert_eq!(identities(&before), [device_identity(2)]);
+    let [granted, reported] = configurations(&before)[..] else {
+        panic!("the request's Notification and the Discovery's: {before:?}");
+    };
+    assert_eq!(granted, reported);
+
+    gone.send(&[discovery(true)]);
+    gone.barrier(2);
+    assert_eq!(identities(&gone.after_update(&mut s, 3)).len(), 1);
+    gone.close(ByeReason::UserTerminated);
+    let tablet = identity("Tablet", "Tablet");
+    wait_until("the Tablet's Session to end", HANG_GUARD, || {
+        let _ = s.update();
+        !net.peers().contains(&tablet)
+    });
+
+    s.set(s.policy::<MidiPolicy>().to(MidiPolicy::default()))
+        .unwrap();
+    assert_eq!(
+        withdrawn(s.update()),
+        [identity("Laptop", "Laptop")],
+        "only the peer that was told"
+    );
+    assert_eq!(withdrawn(s.update()), [], "once");
+
+    told.send(&[discovery_of(true, true)]);
+    told.barrier(4);
+    let after = told.after_update(&mut s, 5);
+    assert_eq!(identities(&after), []);
+    assert_eq!(configurations(&after), [granted], "the configuration held");
+    drop(unasked);
+}
+
+/// **An identity the link refuses is counted refused and tells the peer nothing**:
+/// a peer whose Session ended while the policy changed takes none, and nothing is
+/// withdrawn from it later.
+///
+/// Spec: m2-104/7.1.3#1
+#[test]
+fn an_identity_the_link_refuses_is_counted_refused() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let mut peer = Peer::new("Laptop", port);
+    peer.join();
+    let _ = s.update();
+
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    peer.close(ByeReason::UserTerminated);
+    // The link has the Bye before the session reads its Session as standing.
+    peer.until_bye_reply();
+    let events = s.update();
+    assert_eq!(
+        net.losses().refused,
+        1,
+        "the one Device Identity Notification"
+    );
+    s.set(s.policy::<MidiPolicy>().to(MidiPolicy::default()))
+        .unwrap();
+    assert_eq!(withdrawn(events), []);
+    assert_eq!(withdrawn(s.update()), []);
+}
+
+/// **One `set` of the policy reaches the OS layer (a fake) and a Host as the same
+/// Device Identity.**
+///
+/// Spec: m2-104/7.1.3#1
+#[cfg(feature = "midi-hardware")]
+#[test]
+fn one_set_reaches_the_hardware_and_a_host_as_the_same_device_identity() {
+    use crate::midi_policy::{Clock, ask_everything, streams, wired};
+
+    let (s, fake, _ports) = wired(0);
+    let (mut s, _net, port) = host_on(s, Admission::Open);
+    s.set(s.policy::<MidiPolicy>().to(policy_of(2, "My App")))
+        .unwrap();
+    let mut clock = Clock::new();
+    let _ = clock.run(&mut s, &fake, 5);
+    let on_device: Vec<DeviceIdentity> = streams(&clock.say(&mut s, &fake, ask_everything()))
+        .into_iter()
+        .filter_map(|stream| match stream {
+            Stream::DeviceIdentity(device) => Some(device),
+            _ => None,
+        })
+        .collect();
+
+    let mut peer = Peer::new("Laptop", port);
+    peer.join();
+    let _ = s.update();
+    peer.send(&[discovery(true)]);
+    peer.barrier(2);
+    let on_network = identities(&peer.after_update(&mut s, 3));
+    assert_eq!(on_device, [device_identity(2)]);
+    assert_eq!(on_network, on_device);
 }

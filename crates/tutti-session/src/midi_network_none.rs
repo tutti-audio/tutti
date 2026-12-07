@@ -111,6 +111,7 @@ impl Networks {
         _: &mut Graph<F>,
         _: &tutti_graph_node::HostValues,
         _: MidiInputPorts,
+        _: Option<tutti_ump::DeviceIdentity>,
         _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
