@@ -622,6 +622,16 @@ fn wire_refusal(input: proc_macro2::TokenStream) -> String {
         .to_string()
 }
 
+fn raw_out(input: proc_macro2::TokenStream) -> String {
+    valued_enum::expand_raw(input).expect("expands").to_string()
+}
+
+fn raw_refusal(input: proc_macro2::TokenStream) -> String {
+    valued_enum::expand_raw(input)
+        .expect_err("the input is refused")
+        .to_string()
+}
+
 fn text_out(input: proc_macro2::TokenStream) -> String {
     valued_enum::expand_text(input)
         .expect("expands")
@@ -648,6 +658,67 @@ fn a_wire_enum_writes_from_wire_and_wire_over_each_byte() {
         "{out}"
     );
     assert!(!out.contains(":: std"), "{out}");
+}
+
+/// A raw type renames the two methods, writes them over it and adds the table of variants.
+#[test]
+fn a_raw_enum_writes_const_methods_and_the_table() {
+    let out = raw_out(quote! {
+        #[raw_enum(raw = U4, to = subclass, from = from_subclass)]
+        enum Row { #[wire(0x0)] First, #[wire(0xF)] Last }
+    });
+    for written in [
+        "pub const ALL : & 'static [Self] = & [Self :: First , Self :: Last]",
+        "pub const fn subclass (self) -> U4",
+        "Self :: Last => < U4 > :: of (0xF)",
+        "pub const fn from_subclass (raw : U4) -> :: core :: option :: Option < Self >",
+        "match raw . get ()",
+        "0xF => :: core :: option :: Option :: Some (Self :: Last)",
+        "const _ : () = { let _ = < U4 > :: of (0x0) ; let _ = < U4 > :: of (0xF) ; } ;",
+    ] {
+        assert!(out.contains(written), "{written}: {out}");
+    }
+    assert!(
+        !out.contains("from_wire") && !out.contains(":: std"),
+        "{out}"
+    );
+}
+
+/// The container attribute names the type and both methods, once each.
+#[test]
+fn a_raw_enum_refuses_a_missing_incomplete_or_repeated_attribute() {
+    for (input, reason) in [
+        (
+            quote! { enum E { #[wire(1)] A } },
+            "it needs `#[raw_enum(raw = Type, to = name, from = name)]`",
+        ),
+        (
+            quote! { #[raw_enum(raw = U4)] enum E { #[wire(1)] A } },
+            "it needs `#[raw_enum(raw = Type, to = name, from = name)]`",
+        ),
+        (
+            quote! { #[raw_enum(raw = U4, raw = U7, to = a, from = b)] enum E { #[wire(1)] A } },
+            "each `raw_enum` key is given once",
+        ),
+        (
+            quote! { #[raw_enum(raw = U4, to = a, from = b, by = c)] enum E { #[wire(1)] A } },
+            "expected `raw`, `to` or `from`",
+        ),
+        (
+            quote! { #[raw_enum(raw = U4, to = a, from = b)] #[raw_enum(raw = U4, to = a, from = b)] enum E { #[wire(1)] A } },
+            "given once",
+        ),
+        (
+            quote! { #[raw_enum(raw = U4, to = a, from = b)] enum E { #[wire(1)] A, #[wire(1)] B } },
+            "both have the value 1",
+        ),
+    ] {
+        let msg = raw_refusal(input);
+        assert!(
+            msg.contains("`E`") && msg.contains(reason),
+            "{reason}: {msg}"
+        );
+    }
 }
 
 /// Two variants with one byte could not both be read back.
@@ -695,7 +766,7 @@ fn a_wire_enum_refuses_a_variant_without_a_byte() {
 /// What is no fieldless enum has no variants to number.
 #[test]
 fn a_wire_or_text_enum_refuses_what_is_not_a_fieldless_enum() {
-    for refuse in [wire_refusal as fn(_) -> String, text_refusal] {
+    for refuse in [wire_refusal as fn(_) -> String, raw_refusal, text_refusal] {
         for (input, reason) in [
             (quote! { struct E { a: u8 } }, "only a fieldless enum"),
             (quote! { union E { a: u8, b: i8 } }, "only a fieldless enum"),
@@ -838,6 +909,10 @@ fn a_checked_text_refuses_what_it_cannot_write_naming_the_type() {
             "a tuple struct with one field",
         ),
         (quote! { #attr struct Name<T>(T); }, "a generic type"),
+        (
+            quote! { #attr struct Name(pub String); },
+            "its field is private",
+        ),
         (
             quote! { struct Name(String); },
             "it needs exactly one `#[checked_text(",

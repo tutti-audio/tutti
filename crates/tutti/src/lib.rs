@@ -990,9 +990,8 @@ pub mod midi {
     };
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,
-        Message, Midi1Parser, MidiChannel, MidiChannelSet, MidiGroup, MidiGroupSet, NoteNumber,
-        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28,
-        Ump, Voice1,
+        Message, Midi1Parser, MidiChannel, MidiGroup, MidiSet, NoteNumber, NoteVelocity, Protocol,
+        StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28, Ump, Voice1,
     };
     pub use tutti_ump::{
         Articulation, ArticulationError, Classification, ColorSound, CoreSound,

@@ -3,6 +3,7 @@
 # A new public item needs its row in the change that adds it, argued in the pull request;
 # a row with no item is deleted, so the list only shrinks on its own.
 const ranged::impl::MAX
+const valued_enum::impl::ALL
 fn checked_text::impl::as_str
 fn checked_text::impl::new
 fn derive_atomic_word
@@ -13,6 +14,7 @@ fn derive_opaque_debug
 fn derive_params
 fn derive_payloads
 fn derive_ranged
+fn derive_raw_enum
 fn derive_stepped
 fn derive_text_enum
 fn derive_wire_enum

@@ -137,7 +137,7 @@ const ONLY: &[(&str, &[&str])] = &[
     ("tutti-coremidi-ffi", &["tutti-ump", "tutti-platform"]),
     ("tutti-winmm-ffi", &["tutti-ump", "tutti-platform"]),
     ("tutti-winmidi2-ffi", &["tutti-ump", "tutti-platform"]),
-    ("tutti-ump", &["tutti-units", "tutti-music"]),
+    ("tutti-ump", &["tutti-derive", "tutti-units", "tutti-music"]),
     // The unit vocabulary a `Gauge<U>` and a `Param<U>` hold (`GaugeWord` for a `Unit`), the
     // channel layout a position ring is written in and the `Sample` formats the
     // audio-shaped structures are generic over.
@@ -1082,7 +1082,9 @@ mod tests {
             "[dependencies]\ntutti-graph = { path = \"../tutti-graph\" }\n",
         ));
         assert!(r.findings.iter().any(|l| {
-            l.contains("tutti-ump may depend on [\"tutti-music\", \"tutti-units\"] only")
+            l.contains(
+                "tutti-ump may depend on [\"tutti-derive\", \"tutti-music\", \"tutti-units\"] only",
+            )
         }));
         let r = with((
             "crates/tutti-ump",
