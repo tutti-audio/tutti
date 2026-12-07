@@ -4,6 +4,7 @@
 use super::list::{EntryList, ListEntry};
 use std::fmt;
 use std::num::NonZeroU32;
+use tutti_derive::CheckedText;
 use tutti_platform::Instant;
 
 use tutti_ump::DeviceIdentity;
@@ -12,7 +13,7 @@ use super::super::body::BodyLimit;
 use super::super::header::PeEncoding;
 use tutti_units::Text;
 
-use super::super::limits::{MediaType, PeTextError, PropertyName, ResourceId, alphabet, text_type};
+use super::super::limits::{Held, MediaType, PeTextError, PropertyName, ResourceId, alphabet};
 use super::super::tree::{PeJson, PeObject};
 use super::super::value::PeExtra;
 use super::client::{CallError, CallId, ResourceInitiator};
@@ -44,14 +45,18 @@ tutti_units::ranged! {
     |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
 }
 
-text_type! {
-    /// The id of a state: 1 to 36 characters of letters, digits and `_`. The spec's
-    /// text says `a-z`, `0-9` and `_` (M2-111 §2.3) and its own ids have capitals
-    /// (`fullState`, Appendix A), so the letters are those of a Resource ID, which
-    /// a State inquiry names it as (`resId`, M2-103 Table 13).
-    StateId, Text<1, 36>, PeTextError,
-    |t| alphabet(t, |b| b.is_ascii_alphanumeric() || b == b'_', "ASCII letters, digits and `_`")
-}
+/// The id of a state: 1 to 36 characters of letters, digits and `_`. The spec's
+/// text says `a-z`, `0-9` and `_` (M2-111 §2.3) and its own ids have capitals
+/// (`fullState`, Appendix A), so the letters are those of a Resource ID, which
+/// a State inquiry names it as (`resId`, M2-103 Table 13).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| b.is_ascii_alphanumeric() || b == b'_', "ASCII letters, digits and `_`"))]
+pub struct StateId(Text<1, 36>);
 
 /// The device's own mark of the content of a state, the `stateRev` of a
 /// StateList entry and of a State reply (M2-111 §2.3, §3.1.1). Any text,

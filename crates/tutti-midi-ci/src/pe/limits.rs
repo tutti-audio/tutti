@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use tutti_derive::CheckedText;
+
 use tutti_units::{Text, TextError};
 
 use super::write::escaped_len;
@@ -66,7 +68,7 @@ impl From<TextError> for PropertyNameError {
     }
 }
 
-/// How a text type holds its characters, so one macro defines them all.
+/// How a text type holds its characters, so one derive writes them all.
 pub(crate) trait Held: Sized + AsRef<str> {
     /// The text held, or why its length or bytes are refused.
     fn hold(text: &str) -> Result<Self, TextError>;
@@ -84,69 +86,6 @@ impl Held for String {
     }
 }
 
-/// Defines a text type: `$check` refuses what the alphabet or form does not
-/// allow, then `$store` (a [`Text`] for a bound in bytes, a `String` otherwise)
-/// refuses a length. A check runs first, so a character the type does not allow
-/// is named before a length.
-macro_rules! text_type {
-    ($(#[$meta:meta])* $name:ident, $store:ty, $err:ty, $check:expr) => {
-        $(#[$meta])*
-        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-        #[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
-        pub struct $name($store);
-
-        impl $name {
-            /// The value, or `None` when `text` breaks the limit. [`TryFrom`]
-            /// says which.
-            #[must_use]
-            pub fn new(text: &str) -> Option<Self> {
-                Self::try_from(text).ok()
-            }
-
-            /// The text.
-            #[must_use]
-            pub fn as_str(&self) -> &str {
-                ::std::convert::AsRef::as_ref(&self.0)
-            }
-        }
-
-        impl TryFrom<&str> for $name {
-            type Error = $err;
-
-            fn try_from(text: &str) -> Result<Self, $err> {
-                let check: fn(&str) -> Result<(), $err> = $check;
-                check(text)?;
-                <$store as $crate::pe::limits::Held>::hold(text)
-                    .map(Self)
-                    .map_err(<$err>::from)
-            }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = $err;
-
-            fn try_from(text: String) -> Result<Self, $err> {
-                Self::try_from(text.as_str())
-            }
-        }
-
-        impl From<$name> for String {
-            fn from(value: $name) -> String {
-                value.as_str().to_owned()
-            }
-        }
-
-        impl ::std::fmt::Display for $name {
-            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    };
-}
-
-pub(super) use text_type;
-
 /// A non-empty run of ASCII letters and digits.
 fn alphanumeric(body: &str) -> Result<(), PeTextError> {
     if body.is_empty() {
@@ -160,30 +99,42 @@ fn alphanumeric(body: &str) -> Result<(), PeTextError> {
     Ok(())
 }
 
-text_type! {
-    /// The name of a Resource: at most 36 ASCII alphanumeric characters (M2-103
-    /// Table 13), or the `X-` of a manufacturer-specific Resource (§8.4) and
-    /// alphanumeric characters after it. The 36 is the length of the whole `resource`
-    /// value, so a custom name has 1 to 34 characters after its `X-`. The prefix is
-    /// the one hyphen the name may hold: Table 13 lists alphanumerics only, and §8.4
-    /// requires a custom Resource to start `X-`, so the prefix is the reading that
-    /// holds both.
-    ResourceName, Text<1, 36>, PeTextError,
-    |t| alphanumeric(t.strip_prefix("X-").unwrap_or(t))
-}
+/// The name of a Resource: at most 36 ASCII alphanumeric characters (M2-103
+/// Table 13), or the `X-` of a manufacturer-specific Resource (§8.4) and
+/// alphanumeric characters after it. The 36 is the length of the whole `resource`
+/// value, so a custom name has 1 to 34 characters after its `X-`. The prefix is
+/// the one hyphen the name may hold: Table 13 lists alphanumerics only, and §8.4
+/// requires a custom Resource to start `X-`, so the prefix is the reading that
+/// holds both.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| alphanumeric(t.strip_prefix("X-").unwrap_or(t)))]
+pub struct ResourceName(Text<1, 36>);
 
-text_type! {
-    /// A Resource ID (§8.5): 1 to 36 ASCII alphanumeric or `_` characters
-    /// (Table 13).
-    ResourceId, Text<1, 36>, PeTextError,
-    |t| alphabet(t, |b| b.is_ascii_alphanumeric() || b == b'_', "ASCII letters, digits and `_`")
-}
+/// A Resource ID (§8.5): 1 to 36 ASCII alphanumeric or `_` characters
+/// (Table 13).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| b.is_ascii_alphanumeric() || b == b'_', "ASCII letters, digits and `_`"))]
+pub struct ResourceId(Text<1, 36>);
 
-text_type! {
-    /// A Subscription Id (§11.1, Table 39): 1 to 8 characters of `a-z`, `0-9` and `_`.
-    SubscribeId, Text<1, 8>, PeTextError,
-    |t| alphabet(t, |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'), "`a-z`, `0-9` and `_`")
-}
+/// A Subscription Id (§11.1, Table 39): 1 to 8 characters of `a-z`, `0-9` and `_`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'), "`a-z`, `0-9` and `_`"))]
+pub struct SubscribeId(Text<1, 8>);
 
 /// `text` made only of the bytes `allowed` accepts, which `named` describes in
 /// the error.
@@ -199,27 +150,39 @@ pub(super) fn alphabet(
     }
 }
 
-text_type! {
-    /// The name of a header property: 1 to 20 ASCII alphanumeric characters, not
-    /// all digits (§6.1, §7.1.1), or the `x-` prefix of a manufacturer-specific
-    /// property (§6.1.4) and alphanumerics.
-    PropertyName, Text<1, 20>, PropertyNameError,
-    |t| {
-        let body = t.strip_prefix("x-").unwrap_or(t);
-        alphanumeric(body)?;
-        if body.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(PropertyNameError::AllDigits);
-        }
-        Ok(())
+/// The name of a header property: 1 to 20 ASCII alphanumeric characters, not
+/// all digits (§6.1, §7.1.1), or the `x-` prefix of a manufacturer-specific
+/// property (§6.1.4) and alphanumerics.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(
+    error = PropertyNameError,
+    held = Held,
+    check = |t| {
+    let body = t.strip_prefix("x-").unwrap_or(t);
+    alphanumeric(body)?;
+    if body.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(PropertyNameError::AllDigits);
     }
+    Ok(())
 }
+)]
+pub struct PropertyName(Text<1, 20>);
 
-text_type! {
-    /// A Media Type, as `mediaType` carries it (§7.5, Table 16): 1 to 75 printable
-    /// ASCII characters.
-    MediaType, Text<1, 75>, PeTextError,
-    |t| alphabet(t, |b| matches!(b, b' '..=b'~'), "printable ASCII")
-}
+/// A Media Type, as `mediaType` carries it (§7.5, Table 16): 1 to 75 printable
+/// ASCII characters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| alphabet(t, |b| matches!(b, b' '..=b'~'), "printable ASCII"))]
+pub struct MediaType(Text<1, 75>);
 
 const fn media_type_valid(text: &str) -> bool {
     let bytes = text.as_bytes();

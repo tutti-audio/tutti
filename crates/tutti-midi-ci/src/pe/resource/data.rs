@@ -1,5 +1,7 @@
 //! [`PeData`]: the Property Data of a Resource, typed.
 
+use tutti_derive::Payloads;
+
 use super::super::limits::MediaType;
 use super::super::tree::PeJson;
 use super::super::value::PeExtra;
@@ -149,7 +151,7 @@ impl PeOpaque {
 /// [`decode`](Self::decode) reads the JSON of a Resource by its name and
 /// [`to_json`](Self::to_json) writes it. Each variant's type converts both ways
 /// with `From` and `TryFrom`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Payloads)]
 #[non_exhaustive]
 pub enum PeData {
     /// ResourceList.
@@ -428,48 +430,4 @@ impl PeData {
         }
         Self::decode(resource, &PeJson::Array(all))
     }
-}
-
-macro_rules! convert {
-    ($($variant:ident => $ty:ty),+ $(,)?) => {
-        $(
-            impl From<$ty> for PeData {
-                fn from(value: $ty) -> Self {
-                    Self::$variant(value)
-                }
-            }
-
-            impl TryFrom<PeData> for $ty {
-                type Error = PeData;
-
-                fn try_from(data: PeData) -> Result<Self, PeData> {
-                    match data {
-                        PeData::$variant(value) => Ok(value),
-                        other => Err(other),
-                    }
-                }
-            }
-        )+
-    };
-}
-
-convert! {
-    ResourceList => PeResourceList,
-    DeviceInfo => PeDeviceInfo,
-    ChannelList => EntryList<PeChannelEntry>,
-    JsonSchema => PeJsonSchema,
-    ModeList => EntryList<PeModeEntry>,
-    CurrentMode => PeCurrentMode,
-    ChannelMode => PeChannelMode,
-    BasicChannelRx => PeBasicChannelRx,
-    BasicChannelTx => PeBasicChannelTx,
-    ProgramList => EntryList<PeProgramEntry>,
-    LocalOn => PeLocalOn,
-    ExternalSync => PeExternalSync,
-    AllCtrlList => EntryList<PeAllCtrlEntry>,
-    ChCtrlList => EntryList<PeChCtrlEntry>,
-    CtrlMapList => EntryList<PeCtrlMapEntry>,
-    StateList => EntryList<PeStateEntry>,
-    State => PeState,
-    Opaque => PeOpaque,
 }

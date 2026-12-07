@@ -117,11 +117,11 @@ const ONLY: &[(&str, &[&str])] = &[
     ("tutti-derive", &[]),
     (
         "tutti-midi-protocol",
-        &["tutti-ump", "tutti-music", "tutti-units"],
+        &["tutti-derive", "tutti-ump", "tutti-music", "tutti-units"],
     ),
     (
         "tutti-midi-ci",
-        &["tutti-ump", "tutti-units", "tutti-platform"],
+        &["tutti-derive", "tutti-ump", "tutti-units", "tutti-platform"],
     ),
     (
         "tutti-midi-device",

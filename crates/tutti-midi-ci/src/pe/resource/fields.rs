@@ -7,7 +7,9 @@ use std::num::TryFromIntError;
 
 use tutti_ump::{Bank, ManufacturerBytesError, MidiChannelOutOfRange, U7};
 
-use super::super::limits::{PeTextError, PropertyName, PropertyNameError, text_type};
+use tutti_derive::{CheckedText, TextEnum};
+
+use super::super::limits::{Held, PeTextError, PropertyName, PropertyNameError};
 use super::super::tree::{PeJson, PeJsonError, PeObject};
 use super::controllers::{ControllerIndexError, ListedTwice};
 use super::entry::EntryError;
@@ -46,24 +48,36 @@ tutti_units::ranged! {
 
 // Owned: the type has no bound, or counts characters, which no byte-bounded
 // `Text` expresses.
-text_type! {
-    /// A string a Resource requires: not empty (M2-103 §8.3).
-    PeText, String, PeTextError,
-    |t| if t.is_empty() { Err(PeTextError::Empty) } else { Ok(()) }
-}
+/// A string a Resource requires: not empty (M2-103 §8.3).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| if t.is_empty() { Err(PeTextError::Empty) } else { Ok(()) })]
+pub struct PeText(String);
 
-text_type! {
-    /// The identifier of a Mode: 1 to 36 characters (M2-106 §2.2).
-    ModeId, String, PeTextError,
-    |t| chars_between(t, 36)
-}
+/// The identifier of a Mode: 1 to 36 characters (M2-106 §2.2).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| chars_between(t, 36))]
+pub struct ModeId(String);
 
-text_type! {
-    /// The name of a Link role this crate has no type for: 1 to 32 characters
-    /// (M2-103 Table 64).
-    RoleName, String, PeTextError,
-    |t| chars_between(t, 32)
-}
+/// The name of a Link role this crate has no type for: 1 to 32 characters
+/// (M2-103 Table 64).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, CheckedText)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "String", into = "String")
+)]
+#[checked_text(error = PeTextError, held = Held, check = |t| chars_between(t, 32))]
+pub struct RoleName(String);
 
 /// `text` of 1 to `max` characters.
 fn chars_between(text: &str, max: usize) -> Result<(), PeTextError> {
@@ -212,107 +226,90 @@ pub struct UnlistedText {
     pub allowed: &'static [&'static str],
 }
 
-macro_rules! text_enum {
-    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum $name {
-            $($(#[$vmeta])* $variant),+
-        }
-
-        impl $name {
-            /// The property value.
-            #[must_use]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text),+
-                }
-            }
-
-            /// The variant a property value names, or `None` for other text.
-            #[must_use]
-            pub fn new(text: &str) -> Option<Self> {
-                Self::try_from(text).ok()
-            }
-        }
-
-        impl TryFrom<&str> for $name {
-            type Error = UnlistedText;
-
-            fn try_from(text: &str) -> Result<Self, UnlistedText> {
-                match text {
-                    $($text => Ok(Self::$variant),)+
-                    _ => Err(UnlistedText { allowed: &[$($text),+] }),
-                }
-            }
-        }
-    };
+/// The kind of a Cluster of Channels (M2-105 Table 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
+#[text_enum(error = UnlistedText)]
+pub enum ClusterKind {
+    /// `other`: any Cluster.
+    #[text("other")]
+    Other,
+    /// `profile`: a Cluster of a MIDI-CI Profile, MPE's included.
+    #[text("profile")]
+    Profile,
+    /// `mpe1`: an MPE zone of MPE 1.x, not the Profile.
+    #[text("mpe1")]
+    Mpe1,
 }
 
-text_enum! {
-    /// The kind of a Cluster of Channels (M2-105 Table 10).
-    ClusterKind {
-        /// `other`: any Cluster.
-        Other = "other",
-        /// `profile`: a Cluster of a MIDI-CI Profile, MPE's included.
-        Profile = "profile",
-        /// `mpe1`: an MPE zone of MPE 1.x, not the Profile.
-        Mpe1 = "mpe1",
-    }
+/// The kind of a controller message (M2-117 Table 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
+#[text_enum(error = UnlistedText)]
+pub enum CtrlKind {
+    /// `cc`: Control Change.
+    #[text("cc")]
+    ControlChange,
+    /// `chPress`: Channel Pressure.
+    #[text("chPress")]
+    ChannelPressure,
+    /// `pPress`: Poly Pressure.
+    #[text("pPress")]
+    PolyPressure,
+    /// `nrpn`: an Assignable Controller.
+    #[text("nrpn")]
+    Nrpn,
+    /// `rpn`: a Registered Controller.
+    #[text("rpn")]
+    Rpn,
+    /// `pBend`: Pitch Bend.
+    #[text("pBend")]
+    PitchBend,
+    /// `pnrc`: a Per-Note Registered Controller (MIDI 2.0 only).
+    #[text("pnrc")]
+    PerNoteRegistered,
+    /// `pnac`: a Per-Note Assignable Controller (MIDI 2.0 only).
+    #[text("pnac")]
+    PerNoteAssignable,
+    /// `pnp`: Per-Note Pitch Bend (MIDI 2.0 only).
+    #[text("pnp")]
+    PerNotePitchBend,
 }
 
-text_enum! {
-    /// The kind of a controller message (M2-117 Table 5).
-    CtrlKind {
-        /// `cc`: Control Change.
-        ControlChange = "cc",
-        /// `chPress`: Channel Pressure.
-        ChannelPressure = "chPress",
-        /// `pPress`: Poly Pressure.
-        PolyPressure = "pPress",
-        /// `nrpn`: an Assignable Controller.
-        Nrpn = "nrpn",
-        /// `rpn`: a Registered Controller.
-        Rpn = "rpn",
-        /// `pBend`: Pitch Bend.
-        PitchBend = "pBend",
-        /// `pnrc`: a Per-Note Registered Controller (MIDI 2.0 only).
-        PerNoteRegistered = "pnrc",
-        /// `pnac`: a Per-Note Assignable Controller (MIDI 2.0 only).
-        PerNoteAssignable = "pnac",
-        /// `pnp`: Per-Note Pitch Bend (MIDI 2.0 only).
-        PerNotePitchBend = "pnp",
-    }
+/// The kind of value a controller sends or recognizes (M2-117 Table 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
+#[text_enum(error = UnlistedText)]
+pub enum CtrlValueKind {
+    /// `absolute`: absolute values, the default.
+    #[text("absolute")]
+    Absolute,
+    /// `relative`: relative values.
+    #[text("relative")]
+    Relative,
+    /// `both`: absolute and relative values.
+    #[text("both")]
+    Both,
+    /// `none`: no value.
+    #[text("none")]
+    None,
 }
 
-text_enum! {
-    /// The kind of value a controller sends or recognizes (M2-117 Table 5).
-    CtrlValueKind {
-        /// `absolute`: absolute values, the default.
-        Absolute = "absolute",
-        /// `relative`: relative values.
-        Relative = "relative",
-        /// `both`: absolute and relative values.
-        Both = "both",
-        /// `none`: no value.
-        None = "none",
-    }
-}
-
-text_enum! {
-    /// The control that suits a controller, except `valueSelect`, which names a
-    /// map and so is a [`CtrlControl`](super::CtrlControl) of its own (M2-117
-    /// §2.1.1.2).
-    TypeHint {
-        /// `continuous`: a contiguous set of values.
-        Continuous = "continuous",
-        /// `momentary`: a binary switch that follows the control.
-        Momentary = "momentary",
-        /// `toggle`: a binary switch that alternates.
-        Toggle = "toggle",
-        /// `relative`: relative values.
-        Relative = "relative",
-    }
+/// The control that suits a controller, except `valueSelect`, which names a
+/// map and so is a [`CtrlControl`](super::CtrlControl) of its own (M2-117
+/// §2.1.1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, TextEnum)]
+#[text_enum(error = UnlistedText)]
+pub enum TypeHint {
+    /// `continuous`: a contiguous set of values.
+    #[text("continuous")]
+    Continuous,
+    /// `momentary`: a binary switch that follows the control.
+    #[text("momentary")]
+    Momentary,
+    /// `toggle`: a binary switch that alternates.
+    #[text("toggle")]
+    Toggle,
+    /// `relative`: relative values.
+    #[text("relative")]
+    Relative,
 }
 
 /// An array of integers as JSON.
@@ -778,4 +775,30 @@ pub(super) fn list<T>(
 /// The unsigned 32-bit integer of a JSON value.
 pub(super) fn u32_json(value: u32) -> PeJson {
     PeJson::Integer(i64::from(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CtrlKind, CtrlValueKind, UnlistedText};
+
+    /// **A property value reads back the variant that writes it, and other text lists every
+    /// value in declaration order** (M2-117 Table 5): `chPress` is spelled with a capital P
+    /// and `cc` is not `CC`.
+    #[test]
+    fn a_text_enum_reads_back_its_values_and_lists_them_for_other_text() {
+        assert_eq!(CtrlKind::new("chPress"), Some(CtrlKind::ChannelPressure));
+        assert_eq!(CtrlKind::ChannelPressure.as_str(), "chPress");
+        assert_eq!(CtrlKind::new("CC"), None);
+        let refused = CtrlValueKind::try_from("never").expect_err("not a value kind");
+        assert_eq!(
+            refused,
+            UnlistedText {
+                allowed: &["absolute", "relative", "both", "none"],
+            }
+        );
+        for text in refused.allowed {
+            let kind = CtrlValueKind::new(text).expect("a listed value reads");
+            assert_eq!(kind.as_str(), *text);
+        }
+    }
 }
