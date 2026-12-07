@@ -62,7 +62,7 @@ mod scip;
 mod unused_public;
 // Read by `check-umbrella`.
 mod umbrella_collisions;
-// Run beside `umbrella` by `check-umbrella`.
+// Run by `umbrella::check`.
 mod umbrella_root;
 mod use_tree;
 mod value_traits;
@@ -128,7 +128,7 @@ impl Report {
     }
 
     /// Adds what `other` said and found.
-    fn absorb(&mut self, other: Report) {
+    pub(super) fn absorb(&mut self, other: Report) {
         self.out.extend(other.out);
         self.findings.extend(other.findings);
     }
@@ -188,8 +188,7 @@ pub(crate) const GATES: &[GateDef] = &[
     gate("check-layout", true, |r| {
         let mut report = layout::check(&r.tree);
         let lists = recipe_lists::check(&r.tree, &crate::recipes::listed());
-        report.out.extend(lists.out);
-        report.findings.extend(lists.findings);
+        report.absorb(lists);
         report
     }),
     gate("check-range-types", true, |r| {
@@ -221,8 +220,7 @@ pub(crate) const GATES: &[GateDef] = &[
     gate("check-buffers", true, |r| {
         let mut report = buffers::check(&r.tree, buffers::MIN_FILES);
         let loops = buffers_loops::check(&r.tree, buffers_loops::MIN_FILES);
-        report.out.extend(loops.out);
-        report.findings.extend(loops.findings);
+        report.absorb(loops);
         report
     }),
     gate("check-external-types", true, |r| {
@@ -234,11 +232,7 @@ pub(crate) const GATES: &[GateDef] = &[
     gate("check-public-items", true, |r| {
         public_items::check(&r.tree, public_items::MIN_ITEMS)
     }),
-    gate("check-umbrella", true, |r| {
-        let mut report = umbrella::check(&r.tree);
-        report.absorb(umbrella_root::check(&r.tree));
-        report
-    }),
+    gate("check-umbrella", true, |r| umbrella::check(&r.tree)),
     gate("check-logging", true, |r| {
         logging::check(&r.tree, logging::ALLOW)
     }),
