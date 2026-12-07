@@ -48,8 +48,9 @@ pub(crate) struct ReportLane {
     /// The parameters whose gesture [`take`](Self::take) has handed out the
     /// `Begin` of and no `End`: what the app holds open. Control side.
     open: Vec<ParamId>,
-    /// The `End`s a rebuild owes for the open gestures of the ids it removed,
-    /// handed out after `staged`.
+    /// The `End`s the rebuilds owe for the open gestures of the ids they removed,
+    /// handed out after `staged`; one stays owed through a later rebuild that
+    /// declares its id again.
     closing: Vec<ParamId>,
     /// What the lane did not deliver and no drain counts: the edits of a
     /// parameter a rebuild removed, the edits of an undeclared id a send here
@@ -123,8 +124,7 @@ impl ReportLane {
             return;
         }
         let mut unread = std::mem::take(&mut self.staged);
-        self.drain
-            .drain_replays(|edit, replay| unread.push((edit, replay)));
+        self.drain.drain(|edit, replay| unread.push((edit, replay)));
         let (kept, removed): (Vec<_>, Vec<_>) = unread
             .into_iter()
             .partition(|(edit, _)| ids.position(edit.id()).is_some());
@@ -134,17 +134,16 @@ impl ReportLane {
         self.staged = kept;
         self.bound_staged(REPORT_CAPACITY + 2 * ids.len());
         let declared = |id: &ParamId| ids.position(*id).is_some();
-        self.closing = self
-            .open
-            .iter()
-            .copied()
-            .filter(|id| !declared(id))
-            .collect();
+        for id in self.open.iter().filter(|id| !declared(id)) {
+            if !self.closing.contains(id) {
+                self.closing.push(*id);
+            }
+        }
         let mut open = self.open.clone();
         for (edit, _) in &self.staged {
             track_open(&mut open, edit);
         }
-        open.retain(declared);
+        open.retain(|id| declared(id) && !self.closing.contains(id));
         let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, open);
         self.ids = ids;
         self.sink = Some(sink);
@@ -187,7 +186,7 @@ impl ReportLane {
         let from = out.len();
         out.extend(self.staged.drain(..).map(|(edit, _)| edit));
         out.extend(self.closing.drain(..).map(ParamEdit::End));
-        self.drain.drain(|edit| out.push(edit));
+        self.drain.drain(|edit, _| out.push(edit));
         for edit in &out[from..] {
             track_open(&mut self.open, edit);
         }

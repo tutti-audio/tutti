@@ -156,7 +156,7 @@ impl Vst3Controller {
     /// the Processor: the plugin made them.
     fn apply_reports(&mut self, main: MainThreadMarker) {
         let mut reported = Vec::new();
-        self.reports.drain(|edit| {
+        self.reports.drain(|edit, _| {
             if let ParamEdit::Change { id, value, .. } = edit {
                 reported.push((id, value));
             }

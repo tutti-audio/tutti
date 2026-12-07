@@ -1305,6 +1305,28 @@ fn a_rescan_ends_the_gesture_of_a_removed_parameter_whose_end_came_after() {
     removed_parameter_gesture_is_ended(false);
 }
 
+/// The `End` a rescan owes for a removed parameter survives a second rescan
+/// that declares the parameter again before the app reads.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn an_owed_end_survives_a_second_rescan_that_redeclares_the_parameter() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let held = ParamId::new(param(2).id);
+    probe.queue_output(OUT_GESTURE_BEGIN, held.get(), 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    assert_eq!(reported_by(&mut loaded), [ParamEdit::Begin(held)]);
+
+    let hole = ParamHole::at(2);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    drop(hole);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+
+    assert_eq!(reported_by(&mut loaded), [ParamEdit::End(held)]);
+    assert_eq!(reported_by(&mut loaded), [], "ended once");
+}
+
 /// A gesture the app holds open on a parameter that survives a rescan is still
 /// ended when the new, full lane refuses its `End`.
 ///

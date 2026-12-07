@@ -143,14 +143,9 @@ impl EditDrain {
     /// what the producer pushes meanwhile waits for the next call, so a hot
     /// producer cannot extend it. Then the `Begin` and `End` a refused one left
     /// missing, then the latest value of each parameter whose change was refused.
-    pub fn drain(&mut self, mut apply: impl FnMut(ParamEdit)) {
-        self.drain_replays(|edit, _| apply(edit));
-    }
-
-    /// As [`drain`](Self::drain), with whether each edit is a replay: the latest
-    /// value of a parameter whose change the ring refused, which
-    /// [`lost`](Self::lost) counts already.
-    pub fn drain_replays(&mut self, mut apply: impl FnMut(ParamEdit, bool)) {
+    /// The flag says the edit is such a replay: its refusal is
+    /// [`lost`](Self::lost) already.
+    pub fn drain(&mut self, mut apply: impl FnMut(ParamEdit, bool)) {
         let ids = &self.ids;
         self.lane.drain(|delivery| match delivery {
             Delivery::Queued(edit) => apply(edit, false),
@@ -197,7 +192,7 @@ mod tests {
 
     fn drained(drain: &mut EditDrain) -> Vec<ParamEdit> {
         let mut got = Vec::new();
-        drain.drain(|e| got.push(e));
+        drain.drain(|e, _| got.push(e));
         got
     }
 

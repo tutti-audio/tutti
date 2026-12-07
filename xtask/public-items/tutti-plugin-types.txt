@@ -236,7 +236,6 @@ fn driver::Lifecycle::processor
 fn driver::Lifecycle::writes
 fn driver::Successor::new
 fn edit_lane::EditDrain::drain
-fn edit_lane::EditDrain::drain_replays
 fn edit_lane::EditDrain::lost
 fn edit_lane::EditSink::send
 fn edit_lane::EditSink::take_undeclared
