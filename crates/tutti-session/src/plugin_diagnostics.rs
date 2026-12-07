@@ -120,9 +120,10 @@ impl<'a> Diagnostics<'a> {
         self.hosted.failed_snapshots.get()
     }
 
-    /// The messages the app's [`midi_map`](crate::Plugin::midi_map) names that
-    /// the host cannot translate (a program change or polyphonic pressure on a
-    /// channel an entry the host applies names it for), counted once per
+    /// The messages the host cannot translate for an entry it applies, whether
+    /// the app's [`midi_map`](crate::Plugin::midi_map) names it or the plugin
+    /// declared it (a program change or polyphonic pressure on a channel such
+    /// an entry names it for), counted once per
     /// message in a block the plugin ran and cumulative over the plugin at this
     /// node: the message reaches the plugin as MIDI. A block with no Processor
     /// loses the message, which [`block_losses`](Self::block_losses) counts.

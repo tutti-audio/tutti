@@ -503,7 +503,11 @@ impl RecProcessor {
         }
         if call == 0 && self.rig.hold_for_writer.load(Ordering::Relaxed) {
             self.rig.go.store(true, Ordering::Release);
+            // A generous bound that only guards a hang.
+            let mut spins = 0u64;
             while !self.rig.done.load(Ordering::Acquire) {
+                spins += 1;
+                assert!(spins < 10_000_000_000, "the writer never finished");
                 std::hint::spin_loop();
             }
         }

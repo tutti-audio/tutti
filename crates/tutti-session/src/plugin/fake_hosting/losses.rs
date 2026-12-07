@@ -108,7 +108,7 @@ fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
         .plugins
         .get_mut(&node)
         .expect("hosted")
-        .set_node((*counters.controls).clone());
+        .take_over(Some((*counters.controls).clone()));
     (s, node, counters, fake)
 }
 
@@ -289,7 +289,7 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
         .plugins
         .get_mut(&node)
         .unwrap()
-        .set_node((*rebuilt.controls).clone());
+        .take_over(Some((*rebuilt.controls).clone()));
     assert_eq!(
         block_losses(&s, node).unlent,
         tutti_units::Blocks::new(3),
@@ -337,7 +337,7 @@ fn losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_lost() {
         .plugins
         .get_mut(&node)
         .unwrap()
-        .set_node((*rebuilt.controls).clone());
+        .take_over(Some((*rebuilt.controls).clone()));
     assert_eq!(losses(&s, node), before, "the rebuild lost nothing");
     rebuilt.lose_midi(2);
     assert_eq!(losses(&s, node), before + Losses::lost(2));
