@@ -42,8 +42,9 @@ pub(crate) struct ReportLane {
     drain: EditDrain,
     /// The unread edits a [`rebuild`](Self::rebuild) kept from the lane it
     /// replaced: those of the ids still declared, handed out before the new
-    /// lane's. A `Replayed` one is a change the old ring refused and counted
-    /// already. Control side.
+    /// lane's. A `Replayed` one is counted nowhere when it is dropped: a change
+    /// the old ring refused and counted already, or an `End` an earlier rebuild
+    /// owed, which the rebuild that drops it owes again. Control side.
     staged: Vec<Drained>,
     /// The parameters whose gesture [`take`](Self::take) has handed out the
     /// `Begin` of and no `End`: what the app holds open, the app's view of the
