@@ -7,11 +7,11 @@ use tutti_clap_test_plugin::params_state::{ProbeParam, probe_params};
 use tutti_plugin_types::{EditPasses, ParamEdit, RescanScope};
 use tutti_units::ParamId;
 
-use crate::clap_params_state_conformance::{
+use crate::support::active::Activate;
+use crate::support::probe::{
     CUTOFF_QUARTER, OUT_GESTURE_BEGIN, OUT_GESTURE_END, OUT_PARAM_VALUE, Probe, drag, param,
     queue_drag, render_block, reported_by,
 };
-use crate::support::active::Activate;
 use crate::support::{ParamHole, main_thread};
 /// Fills `loaded`'s report lane with changes of `param` until it refuses one,
 /// then sends 152 more. Returns the number of changes sent.

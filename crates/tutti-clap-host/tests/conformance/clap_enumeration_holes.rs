@@ -34,7 +34,6 @@
 //! *before* the host loads. Every test holds [`PROBE_LOCK`] across *configure →
 //! load → drive → assert* and clears the holes on the way out.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_rt::Mutex;
 
@@ -43,7 +42,7 @@ use support::active::{Activate, Active, ActiveExt};
 use support::main_thread;
 
 use tutti_buffers::InputOutput;
-use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, ParameterChanges};
+use tutti_clap_host::{ClapLoaded, ClapProcessContext, ParameterChanges};
 use tutti_clap_test_plugin::params_state::probe_params;
 use tutti_clap_test_plugin::{HOLE_NONE, ProcessCapture};
 use tutti_plugin_types::fake::{at_frame, unit_value};
@@ -141,16 +140,7 @@ impl Probe {
 
     /// Load the reference plugin through the real host, without activating.
     fn load(&self) -> ClapLoaded {
-        let path = Path::new(tutti_fixtures::clap_probe());
-        // Bare dylib: pass it as both bundle and library so the host dlopens it
-        // directly, no `.clap` bundle structure needed.
-        ClapLoaded::load(
-            main_thread(),
-            &tutti_fixtures::detached_work(),
-            path,
-            LoadOptions::new().library(path),
-        )
-        .expect("reference plugin should load")
+        support::probe::load_reference_plugin()
     }
 
     fn activate(&self) -> Active<f32> {

@@ -6,7 +6,6 @@
 //! capture and command words are process-globals, so every test holds
 //! [`PROBE_LOCK`] for its whole scenario.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_rt::Mutex;
 
@@ -15,7 +14,7 @@ use support::active::{Activate, Active, ActiveExt, drive_block};
 use support::logs::plugin_events;
 use support::main_thread;
 
-use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions};
+use tutti_clap_host::{ClapLoaded, ClapProcessContext};
 use tutti_clap_test_plugin::{
     HOSTEXT_CMD_CONTINUE, HOSTEXT_CMD_ENABLE_LOOP, HOSTEXT_CMD_JUMP, HOSTEXT_CMD_LOOP_REGION,
     HOSTEXT_CMD_PAUSE, HOSTEXT_CMD_RECORD, HOSTEXT_CMD_START, HOSTEXT_CMD_START_BURST,
@@ -55,14 +54,7 @@ impl Probe {
     }
 
     fn load(&self) -> ClapLoaded {
-        let path = Path::new(tutti_fixtures::clap_probe());
-        ClapLoaded::load(
-            main_thread(),
-            &tutti_fixtures::detached_work(),
-            path,
-            LoadOptions::new().library(path),
-        )
-        .expect("reference plugin should load")
+        support::probe::load_reference_plugin()
     }
 
     fn activate(&self) -> Active<f32> {

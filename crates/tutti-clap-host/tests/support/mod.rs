@@ -11,6 +11,7 @@ pub(crate) use tutti_fixtures::main_thread;
 
 pub(crate) mod active;
 pub(crate) mod logs;
+pub(crate) mod probe;
 pub(crate) mod raw;
 
 /// The MIDI events an output list holds, as the processor drains them.
