@@ -32,7 +32,6 @@
 //! The plugin state is a process-global, so every test holds [`PROBE_LOCK`] for
 //! its whole scenario and calls `thread_reset()` at the top.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_rt::Mutex;
 
@@ -45,7 +44,7 @@ use support::logs::plugin_events;
 use support::main_thread;
 use tracing::Level;
 
-use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions};
+use tutti_clap_host::{ClapLoaded, ClapProcessContext};
 use tutti_clap_test_plugin::{
     CMD_LOG_ALL_SEVERITIES, CMD_REGISTER_TIMER, CMD_REQUEST_PROCESS, CMD_REQUEST_RESTART,
     CMD_UNREGISTER_TIMER, CMD_UNREGISTER_TIMER_IN_DEACTIVATE, Site, ThreadCapture,
@@ -77,16 +76,7 @@ impl Probe {
 
     /// Load the reference plugin through the real host, without activating.
     fn load(&self) -> ClapLoaded {
-        let path = Path::new(tutti_fixtures::clap_probe());
-        // Bare dylib: pass it as both bundle and library so the host dlopens it
-        // directly, no `.clap` bundle structure needed.
-        ClapLoaded::load(
-            main_thread(),
-            &tutti_fixtures::detached_work(),
-            path,
-            LoadOptions::new().library(path),
-        )
-        .expect("reference plugin should load")
+        support::probe::load_reference_plugin()
     }
 
     /// Load + activate the reference plugin through the real host.

@@ -15,14 +15,14 @@
 use crate::support;
 use support::active::{Activate, Active, ActiveExt};
 use support::main_thread;
+use support::probe::{param_reset, read_param_capture};
 
 use std::sync::MutexGuard;
 use tutti_rt::Mutex;
 
 use tutti_buffers::InputOutput;
 use tutti_clap_host::types::StateContext;
-use tutti_clap_host::{ClapError, ClapLoaded, LoadOptions};
-use tutti_clap_test_plugin::ParamStateCapture;
+use tutti_clap_host::{ClapError, ClapLoaded};
 use tutti_clap_test_plugin::refusal::ACTIVATE_REFUSE_NONE;
 use tutti_plugin_types::Control;
 use tutti_plugin_types::{LoadStage, PluginError};
@@ -59,16 +59,7 @@ impl Probe {
 
     /// Load the reference plugin through the real host, without activating.
     fn load(&self) -> ClapLoaded {
-        let path = std::path::Path::new(tutti_fixtures::clap_probe());
-        // Bare dylib: pass it as both bundle and library so the host dlopens it
-        // directly, no `.clap` bundle structure needed.
-        ClapLoaded::load(
-            main_thread(),
-            &tutti_fixtures::detached_work(),
-            path,
-            LoadOptions::new().library(path),
-        )
-        .expect("reference plugin should load")
+        support::probe::load_reference_plugin()
     }
 
     /// Load + activate at the base configuration, which the probe accepts.
@@ -193,32 +184,6 @@ fn reset_state_context_refusal() {
             .expect("reset state-context refusal symbol present");
         f();
     }
-}
-
-fn param_reset() {
-    type F = unsafe extern "C" fn();
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_param_reset\0")
-            .expect("param reset symbol present");
-        f();
-    }
-}
-
-fn read_param_capture() -> ParamStateCapture {
-    type F = unsafe extern "C" fn(*mut ParamStateCapture) -> bool;
-    let mut cap = ParamStateCapture::default();
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_param_capture\0")
-            .expect("param capture symbol present");
-        assert!(f(&mut cap), "param capture must succeed");
-    }
-    cap
 }
 
 // ---------------------------------------------------------------------------

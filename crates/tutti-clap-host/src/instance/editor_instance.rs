@@ -97,26 +97,19 @@ impl Editor for ClapEditor {
 
     fn poll_edits(&mut self, main: MainThreadMarker) -> Vec<ParamEdit> {
         // A CLAP editor reports its knob movements as output events on the next
-        // `params.flush`, so an empty flush is how the host collects them. This
-        // is the only bridge back to the audio instance in the subprocess —
-        // while it returned nothing, turning a knob in a CLAP editor changed
-        // the editor and nothing else, and the edit was lost on close.
+        // `params.flush`, so an empty flush is how the host collects them: they
+        // go into the instance's edit lane, which this call then drains. This
+        // is the only bridge back to the audio instance in the subprocess.
         //
         // Calling `flush_params` here is main-thread-legal: CLAP declares
         // `params.flush` as `[active ? audio-thread : main-thread]`, and this
-        // instance is loaded for its editor alone and never activated —
-        // `ClapLoaded::activate` consumes `self` into a processor and a controller,
-        // so a `ClapLoaded` held by value cannot reach the active state. `flush_params` takes the main-thread branch, which is also
-        // what the existing `editor_idle` flush above already relies on.
-        let flushed = self.inner.flush_params(main, vec![]);
-
-        // Each event as the edit it reports: a value normalized against the
-        // declared bounds (`ClapEvent::heard`), and a gesture's ends.
-        flushed
-            .events()
-            .iter()
-            .filter_map(|e| e.heard(&self.inner.params.ranges().ranges))
-            .collect()
+        // instance is loaded for its editor alone and never activated, so it
+        // holds its sink and the flush takes the main-thread branch, as the
+        // `editor_idle` flush above does.
+        let _ = self.inner.flush_params(main, vec![]);
+        let mut edits = Vec::new();
+        EditPasses::take_reported_edits(&mut self.inner, main, &mut edits);
+        edits
     }
 
     fn save_state(&mut self, main: MainThreadMarker) -> PluginResult<Vec<u8>> {
@@ -261,14 +254,10 @@ mod tests {
     //!
     //! Every test here exercises [`ClapEvent::heard`] — the projection — and
     //! none exercises [`ClapEditor::poll_edits`], which needs a real CLAP plugin
-    //! behind an FFI boundary to emit output events.
-    //!
-    //! That gap is stated rather than left to be inferred from the test names,
-    //! because it is exactly the kind a reader would assume closed: **reverting
-    //! `poll_edits` to its original `Vec::new()` leaves every test
-    //! below green.** The contract suite's gesture case covers the wiring in the
-    //! audio instance (`ClapProcessor::report_edits`), where the shared plugin
-    //! emits one.
+    //! behind an FFI boundary to emit output events: the conformance suite's
+    //! `params.edit#6` tests drive it against the probe, and the contract
+    //! suite's gesture case covers the audio instance
+    //! (`ClapProcessor::report_edits`).
 
     use clap_sys::events::{
         CLAP_EVENT_DONT_RECORD, CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END,

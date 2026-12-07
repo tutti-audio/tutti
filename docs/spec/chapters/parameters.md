@@ -311,8 +311,10 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 
 ## 12. Differences from the code today
 
-- CLAP: an inactive plugin's flush output is dropped (`params.edit#6`); the end of open
-  gestures when an instance leaves `active` is unverified (`params.edit#5`).
+- CLAP: a flush called directly on an active instance (the loaded plugin's `flush_params`
+  or `set_plain_value`, not a block's or the Processor's) consumes the plugin's output
+  queue and reports none of it (`params.edit#6`); the end of open gestures when an
+  instance leaves `active` is unverified (`params.edit#5`).
 - VST3: the old-value point of a jump is not written: one point is emitted
   (`params.vst3#1`); only the last output point of a queue is read, and note-expression
   output is not read back (`params.edit#8`); a parameter-id remap is folded into an info
