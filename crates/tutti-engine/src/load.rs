@@ -3,7 +3,7 @@
 //! amounted to. The engine writes both once per device block through
 //! `tutti_rt`'s cells; an app reads them from any thread.
 
-use tutti_rt::{Count, Counter, CounterWriter, Gauge, GaugeWriter, Reading, counter, gauge};
+use tutti_rt::{Count, Counter, CounterWriter, Gauge, GaugeWord, GaugeWriter, counter, gauge};
 use tutti_units::{SampleRate, Samples, Seconds};
 
 /// The time constant of [`Load`]'s exponential smoothing: a step in the load
@@ -43,7 +43,7 @@ impl Load {
     }
 }
 
-impl Reading for Load {
+impl GaugeWord for Load {
     fn to_bits(self) -> u64 {
         self.0.to_bits()
     }

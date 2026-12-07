@@ -10,16 +10,18 @@
 )]
 
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
 use tutti_graph_node::{
-    Cx, DeclaredUnit, Event, ForkByClone, Io, Node, Offset, OutEvents, ParamNode, ParamSet, Params,
-    Prepare, Shape, Status, declare_params,
+    Cx, DeclaredUnit, Event, ForkByClone, HasPublished, HostValues, Initials, IntoNode, Io, Node,
+    NodeConfig, NodeParts, Offset, OutEvents, ParamNode, ParamSet, Params, Prepare, Shape, Status,
+    declare_params,
 };
 use tutti_nodes::testing::Const;
 use tutti_nodes::{CompressorConfig, KeySource};
 use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
-use tutti_rt::Param;
+use tutti_rt::{Param, Publisher, Reader};
 use tutti_ump::Ump;
 use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds, UnitParam};
 
@@ -555,37 +557,55 @@ impl tutti_graph_node::PublishedKind for Unaddressed {
 
 /// A source of silence that publishes a value of a kind the session does not
 /// know.
-#[derive(Clone)]
 pub struct Silent {
-    cells: SilentCells,
+    level: Publisher<u8>,
+    reader: Reader<u8>,
 }
 
-declare_params!([] Silent, SilentConfig, SilentCells {
-    published { level: Unaddressed }
-});
+/// What makes a [`Silent`].
+#[derive(Clone)]
+pub struct SilentConfig;
 
-impl From<SilentConfig> for Silent {
-    fn from(config: SilentConfig) -> Self {
-        Self {
-            cells: SilentCells::from_config(&config),
-        }
+impl NodeConfig for SilentConfig {
+    type Node = Silent;
+
+    fn build(&self, _: &HostValues) -> Silent {
+        let level = Publisher::new(0);
+        let reader = level.reader();
+        Silent { level, reader }
+    }
+
+    fn same_structure(&self, _: &Self) -> bool {
+        true
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::new()
+    }
+}
+
+impl HasPublished<Unaddressed> for Silent {}
+
+impl IntoNode for Silent {
+    type Controls = ();
+
+    fn into_parts(self) -> NodeParts<()> {
+        let level = Arc::new(self.level.clone());
+        NodeParts::new(Box::new(self), (), None, None).published::<Silent, Unaddressed>(level)
     }
 }
 
 impl Node for Silent {
     fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
+        Shape::source_unassigned(ChannelLayout::MONO)
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let level = *self.cells.level().lend();
+        let level = *self.reader.lend();
         io.output(0).fill(f32::from(level));
         Status::Modified
     }
     fn reset(&mut self) {}
-    fn param_base(&self, port: usize) -> Option<f64> {
-        self.declared_base(port)
-    }
 }
 
 /// **A node that publishes a kind the session does not know is added and
@@ -595,7 +615,7 @@ impl Node for Silent {
 fn a_node_publishing_an_unknown_kind_is_added_and_renders() {
     let mut s = session();
     s.patch((
-        NodeDecl::new("silent", SilentConfig::new()),
+        NodeDecl::new("silent", SilentConfig),
         Mention::new("silent").connect(MainOutput).unfaded(),
     ))
     .unwrap();
@@ -611,9 +631,9 @@ fn a_node_publishing_an_unknown_kind_is_added_and_renders() {
 #[test]
 fn an_update_frees_the_value_of_an_unaddressed_entry_a_block_held() {
     let mut s = session();
-    let node = Silent::from(SilentConfig::new());
-    let mut block = node.cells.clone();
-    let publisher = block.level().publisher().clone();
+    let node = SilentConfig.build(&HostValues::new());
+    let publisher = node.level.clone();
+    let mut block = publisher.reader();
     let silent = s.graph.add(node);
     s.graph
         .connect(silent.output(0), MainOutput::channel(0))
@@ -621,7 +641,7 @@ fn an_update_frees_the_value_of_an_unaddressed_entry_a_block_held() {
         .unfaded();
     let _ = s.update();
     {
-        let _held = block.level().lend();
+        let _held = block.lend();
         publisher.publish(7);
         assert_eq!(publisher.retired_len(), 1, "the first value is held");
     }

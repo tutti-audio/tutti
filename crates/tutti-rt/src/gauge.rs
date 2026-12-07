@@ -5,7 +5,7 @@
 //! events) and the app reads it. The two shapes share one cell: the value in
 //! one atomic word and a flag the writer raises when it is gone. The word is
 //! its own `AtomicU64` of bits rather than an `AtomicCell`: the unit blanket
-//! reads a value through [`Reading`], and the flag sits beside it.
+//! reads a value through [`GaugeWord`], and the flag sits beside it.
 //!
 //! - A [`Gauge<U>`] is a latest value. [`GaugeWriter::set`] replaces it,
 //!   [`Gauge::get`] reads it; any number of `Clone`s read the same cell.
@@ -29,7 +29,7 @@
 //! cell and never frees it, even when every reader went first.
 //!
 //! The cell knows no reading: `U` is whatever the owner of the measurement
-//! defines. A gauge's `U` is a [`Reading`], which every `tutti_units` unit over a
+//! defines. A gauge's `U` is a [`GaugeWord`], which every `tutti_units` unit over a
 //! float is (`Db`, `SamplePosition`, ...); an owner's own type (a
 //! lock state) implements it. A counter's is a [`Count`].
 //!
@@ -53,7 +53,7 @@ use tutti_units::{Losses, Unit};
 
 use crate::ControlDrop;
 
-/// Plumbing for the unit blanket of [`Reading`]: a raw number as the bits of
+/// Plumbing for the unit blanket of [`GaugeWord`]: a raw number as the bits of
 /// one word. Not nameable outside this module; owners never implement it.
 mod bits {
     pub trait Sealed {}
@@ -93,20 +93,21 @@ impl RawBits for f64 {
     }
 }
 
-/// A value a [`Gauge`] holds: one that converts to and from one 64-bit word.
+/// A gauge's word: the one 64-bit word a [`Gauge`] holds a value as.
 ///
-/// `from_bits(to_bits(v))` is `v`. Every `tutti_units` unit whose raw number
-/// is `f32` or `f64` is a `Reading`; the owner of any other
-/// measurement implements it for its own type. Do not implement it for a bare
-/// number: a quantity has a unit.
-pub trait Reading: Copy + Send + Sync + 'static {
+/// `from_bits(to_bits(v))` is `v`, and every `u64` decodes (the encoding is
+/// total), unlike [`AtomicWord`](crate::AtomicWord), whose `from_word` is
+/// partial. Every `tutti_units` unit whose raw number is `f32` or `f64` is a
+/// `GaugeWord`; the owner of any other measurement implements it for its own
+/// type. Do not implement it for a bare number: a quantity has a unit.
+pub trait GaugeWord: Copy + Send + Sync + 'static {
     /// The value as a word.
     fn to_bits(self) -> u64;
     /// The value whose word `to_bits` returned.
     fn from_bits(bits: u64) -> Self;
 }
 
-impl<T: Unit + Send + Sync + 'static> Reading for T
+impl<T: Unit + Send + Sync + 'static> GaugeWord for T
 where
     T::Raw: RawBits,
 {
@@ -394,12 +395,12 @@ impl Shared {
 /// writer.set(Db::new(-3.0)); // a level moves both ways
 /// assert_eq!(reduction.clone().get(), Db::new(-3.0));
 /// ```
-pub struct Gauge<U: Reading> {
+pub struct Gauge<U: GaugeWord> {
     cell: Arc<Shared>,
     _reading: PhantomData<fn() -> U>,
 }
 
-impl<U: Reading> Clone for Gauge<U> {
+impl<U: GaugeWord> Clone for Gauge<U> {
     fn clone(&self) -> Self {
         Self {
             cell: Arc::clone(&self.cell),
@@ -408,7 +409,7 @@ impl<U: Reading> Clone for Gauge<U> {
     }
 }
 
-impl<U: Reading> Gauge<U> {
+impl<U: GaugeWord> Gauge<U> {
     /// The latest value written, or the initial one if none was. Wait-free.
     #[inline]
     #[must_use]
@@ -458,13 +459,13 @@ impl<U: Reading> Gauge<U> {
 /// The writing end of a [`Gauge`]. Not `Clone`: one writer.
 #[must_use]
 #[derive(OpaqueDebug)]
-pub struct GaugeWriter<U: Reading> {
+pub struct GaugeWriter<U: GaugeWord> {
     _control: ControlDrop<Self>,
     cell: Arc<Shared>,
     _reading: PhantomData<fn(U)>,
 }
 
-impl<U: Reading> GaugeWriter<U> {
+impl<U: GaugeWord> GaugeWriter<U> {
     /// Replaces the reading. Wait-free; allocates nothing. Takes `&mut self`:
     /// the one writer is not shared.
     #[inline]
@@ -473,7 +474,7 @@ impl<U: Reading> GaugeWriter<U> {
     }
 }
 
-impl<U: Reading> Drop for GaugeWriter<U> {
+impl<U: GaugeWord> Drop for GaugeWriter<U> {
     fn drop(&mut self) {
         self.cell.close();
     }
@@ -481,7 +482,7 @@ impl<U: Reading> Drop for GaugeWriter<U> {
 
 /// A gauge holding `initial`, and its writer. Allocates: control side.
 #[must_use = "the writer is the only way to set the reading"]
-pub fn gauge<U: Reading>(initial: U) -> (GaugeWriter<U>, Gauge<U>) {
+pub fn gauge<U: GaugeWord>(initial: U) -> (GaugeWriter<U>, Gauge<U>) {
     let cell = Shared::new(initial.to_bits(), 0);
     (
         GaugeWriter {
@@ -681,7 +682,7 @@ pub fn counter<U: Count>() -> (CounterWriter<U>, Counter<U>) {
     )
 }
 
-impl<U: Reading> std::fmt::Debug for Gauge<U> {
+impl<U: GaugeWord> std::fmt::Debug for Gauge<U> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Gauge")
             .field("closed", &self.is_closed())

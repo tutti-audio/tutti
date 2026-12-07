@@ -425,10 +425,6 @@ fn node::wake::Wake::notify
 fn node::wake::Wake::take
 fn published::ErasedPublished::cell
 fn published::ErasedPublished::kind_name
-fn published::PublishedCell::detached
-fn published::PublishedCell::lend
-fn published::PublishedCell::new
-fn published::PublishedCell::publisher
 fn rtlog::LogFilter::level
 fn rtlog::LogFilter::new
 fn rtlog::LogSlots::begin_block
@@ -512,7 +508,6 @@ struct node::time::TransportChanges
 struct node::time::TransportPosition
 struct node::wake::Wake
 struct published::ErasedPublished
-struct published::PublishedCell
 struct rtlog::LogFilter
 struct rtlog::LogSlots
 struct rtlog::RtRecord
