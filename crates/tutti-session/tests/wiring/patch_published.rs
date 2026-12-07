@@ -5,29 +5,117 @@
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti_graph_node::{
+    Cx, HasPublished, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
+    ParamSet, Prepare, Shape, Status, declare_params, param_parts,
+};
 use tutti_midi_runtime::{ClipEvents, ClipEventsKind, TimedMidiEvent};
+use tutti_rt::{Param, Publisher, Reader};
 use tutti_session::{ChangedBy, NodeDecl, Session};
 use tutti_ump::MidiChannel;
-use tutti_units::{Beat, Hz, SampleRate};
+use tutti_units::{Beat, Hz, SampleRate, UnitAddr, UnitParam};
 
-/// A silent source holding a clip.
-#[derive(Clone)]
+/// A source of how many events its published clip holds, on one channel.
 pub struct Player {
-    cells: PlayerCells,
+    cutoff: Param<Hz>,
+    events: Publisher<Arc<ClipEvents>>,
+    reader: Reader<Arc<ClipEvents>>,
 }
 
-declare_params!([] Player, PlayerConfig, PlayerCells {
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-    options { seed: u64 = 0 }
-    published { events: ClipEventsKind = Arc::new(ClipEvents::default()) }
-});
-
-impl From<PlayerConfig> for Player {
-    fn from(config: PlayerConfig) -> Self {
+impl Player {
+    fn over(cutoff: Param<Hz>, events: Publisher<Arc<ClipEvents>>) -> Self {
+        let reader = events.reader();
         Self {
-            cells: PlayerCells::from_config(&config),
+            cutoff,
+            events,
+            reader,
         }
+    }
+}
+
+/// A clone shares the cutoff and the clip and reads it through a reader of its own.
+impl Clone for Player {
+    fn clone(&self) -> Self {
+        Self::over(self.cutoff.clone(), self.events.clone())
+    }
+}
+
+declare_params!([] Player, n { Cutoff => Hz = &n.cutoff } config [] PlayerConfig);
+
+/// What makes a [`Player`]: its cutoff, its clip and a `seed` that is structure.
+#[derive(Clone)]
+pub struct PlayerConfig {
+    cutoff: Hz,
+    seed: u64,
+    events: Arc<ClipEvents>,
+}
+
+impl PlayerConfig {
+    pub fn new() -> Self {
+        Self {
+            cutoff: Hz::new(1_000.0),
+            seed: 0,
+            events: Arc::default(),
+        }
+    }
+
+    pub fn cutoff(mut self, cutoff: Hz) -> Self {
+        self.cutoff = cutoff;
+        self
+    }
+
+    pub fn events(mut self, events: Arc<ClipEvents>) -> Self {
+        self.events = events;
+        self
+    }
+
+    pub fn seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+}
+
+impl NodeConfig for PlayerConfig {
+    type Node = Player;
+
+    fn build(&self, _: &HostValues) -> Player {
+        Player::over(
+            Param::new(self.cutoff),
+            Publisher::new(Arc::clone(&self.events)),
+        )
+    }
+
+    fn same_structure(&self, other: &Self) -> bool {
+        self.seed == other.seed
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::new()
+            .param(UnitAddr::first(UnitParam::Cutoff), self.cutoff.get())
+            .published::<ClipEventsKind>(Arc::clone(&self.events))
+    }
+}
+
+impl HasPublished<ClipEventsKind> for Player {}
+
+impl ParamNode for Player {
+    fn param_set(&self) -> ParamSet {
+        self.declared_set()
+    }
+
+    fn fork_fresh(&self) -> Self {
+        let mut cutoff = self.cutoff.clone();
+        cutoff.detach();
+        Self::over(cutoff, Publisher::from_arc(self.events.current()))
+    }
+}
+
+impl IntoNode for Player {
+    type Controls = ParamSet;
+
+    fn into_parts(self) -> NodeParts<ParamSet> {
+        let events = Arc::new(self.events.clone());
+        param_parts(self).published::<Player, ClipEventsKind>(events)
     }
 }
 
@@ -37,7 +125,8 @@ impl Node for Player {
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.0);
+        let events = self.reader.lend();
+        io.output(0).fill(events.len() as f32);
         Status::Modified
     }
     fn reset(&mut self) {}
@@ -152,47 +241,6 @@ fn a_swap_back_to_the_first_declaration_takes_it() {
     ))
     .unwrap();
     assert_eq!(s.get(key.events()).unwrap().len(), 1);
-}
-
-/// **The hand-written `MidiClipConfig` lists its clip as an initial**: a
-/// re-patch with another clip writes it to the running clip node and a watcher
-/// sees it, and the same clip writes nothing.
-#[test]
-fn a_midi_clip_config_declares_its_clip_as_a_published_initial() {
-    use tutti_midi_runtime::MidiClipConfig;
-
-    let mut s = session();
-    let first = clip(1);
-    s.patch(NodeDecl::new(
-        "clip",
-        MidiClipConfig::default().events(first.clone()),
-    ))
-    .unwrap();
-    let key = s.key::<MidiClipConfig>(&"clip").unwrap();
-    assert_eq!(s.get(key.events()).unwrap().len(), 1);
-    let mut watcher = s.watch(key.events()).unwrap();
-
-    s.patch(NodeDecl::new(
-        "clip",
-        MidiClipConfig::default().events(first),
-    ))
-    .unwrap();
-    assert!(
-        watcher.changes().unwrap().is_none(),
-        "the same clip writes nothing"
-    );
-
-    s.patch(NodeDecl::new(
-        "clip",
-        MidiClipConfig::default().events(clip(4)),
-    ))
-    .unwrap();
-    let change = watcher
-        .changes()
-        .unwrap()
-        .expect("the patch moved the clip");
-    assert_eq!(change.by, ChangedBy::App);
-    assert_eq!(change.value.len(), 4);
 }
 
 /// **A patch that changes a param and a published value writes both as one

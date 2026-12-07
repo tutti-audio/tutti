@@ -461,7 +461,7 @@ pub mod types {
     };
     pub use tutti_rt::{
         Adopt, AtomicCell, AtomicWord, Collector, Count, Counter, CounterWriter, Drained, Gauge,
-        GaugeWriter, LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally,
+        GaugeWord, GaugeWriter, LevelSpan, PosFrame, Reclaim, RingFloat, RingSample, Tally,
         TallyWriter, Words,
     };
     pub use tutti_rt::{Mint, Param, ParamCell};
@@ -511,8 +511,8 @@ pub mod graph {
         ForkByClone, HasParam, HasParams, HasPublished, HasSetting, HostValues, InBus, InEvents,
         Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
         ParamNode, ParamSet, ParamSetBuilder, ParamValue, Params, Prepare, ProjectValues,
-        Published, PublishedCell, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget,
-        RtValue, SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
+        Published, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget, RtValue,
+        SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
         declare_params, param_parts,
     };
     pub use tutti_graph_node::{

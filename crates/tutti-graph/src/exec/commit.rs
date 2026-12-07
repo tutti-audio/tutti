@@ -9,7 +9,8 @@ use tutti_buffers::Float;
 
 use tutti_curve::FadeLaw;
 use tutti_rt::{
-    CappedVec, ControlDrop, CounterWriter, GaugeWriter, PushError, Reading, RingReader, RingWriter,
+    CappedVec, ControlDrop, CounterWriter, GaugeWord, GaugeWriter, PushError, RingReader,
+    RingWriter,
 };
 use tutti_units::{Blocks, Samples};
 
@@ -496,7 +497,7 @@ pub(super) fn cut_fades<F: Float>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Participants(pub(crate) usize);
 
-impl Reading for Participants {
+impl GaugeWord for Participants {
     fn to_bits(self) -> u64 {
         self.0 as u64
     }
@@ -511,7 +512,7 @@ impl Reading for Participants {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rendered(pub(crate) Blocks);
 
-impl Reading for Rendered {
+impl GaugeWord for Rendered {
     fn to_bits(self) -> u64 {
         self.0.get()
     }
@@ -524,7 +525,7 @@ impl Reading for Rendered {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommitSeq(pub(crate) u64);
 
-impl Reading for CommitSeq {
+impl GaugeWord for CommitSeq {
     fn to_bits(self) -> u64 {
         self.0
     }

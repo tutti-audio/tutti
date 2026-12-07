@@ -138,7 +138,7 @@ const ONLY: &[(&str, &[&str])] = &[
     ("tutti-winmm-ffi", &["tutti-ump", "tutti-platform"]),
     ("tutti-winmidi2-ffi", &["tutti-ump", "tutti-platform"]),
     ("tutti-ump", &["tutti-units", "tutti-music"]),
-    // The unit vocabulary a `Gauge<U>` and a `Param<U>` hold (`Reading` for a `Unit`), the
+    // The unit vocabulary a `Gauge<U>` and a `Param<U>` hold (`GaugeWord` for a `Unit`), the
     // channel layout a position ring is written in and the `Sample` formats the
     // audio-shaped structures are generic over.
     (
