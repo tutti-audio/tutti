@@ -22,9 +22,11 @@ use tutti_midi_hardware::{
     InputProducerHandle, MidiSession, OpeningVirtualEndpoint, Start, Started, VirtualEndpoint,
     VirtualSpec,
 };
-use tutti_midi_runtime::InputId;
+use tutti_midi_runtime::{InputId, InputWriters, MidiInputControls};
 use tutti_platform::{MainThreadMarker, WeakExecutor};
+use tutti_rt::Tally;
 use tutti_ump::{MidiChannel, MidiGroup};
+use tutti_units::Losses;
 
 use crate::apply::{Cut, Sealed};
 use crate::midi::{Claim, Departure, Held, Retiring, Sweepable, sweep_dropped};
@@ -48,10 +50,9 @@ pub struct VirtualInputId(std::num::NonZeroU64);
 /// endpoint is the app's and stays until the app drops it; dropping it first
 /// leaves the end open and silent, and its handles still wire.
 ///
-/// The end has no device, so it has no timing or loss cells: the producer the
-/// session minted is moved into the endpoint when the work runs. What the
-/// endpoint's peers send is heard through [`channel`](Self::channel) and
-/// [`channelless`](Self::channelless).
+/// The producer the session minted is moved into the endpoint when the work
+/// runs. What the endpoint's peers send is heard through
+/// [`channel`](Self::channel) and [`channelless`](Self::channelless).
 ///
 /// To send from the endpoint, the app writes a [`MidiOut`](tutti_midi_runtime::MidiOut) that forwards to
 /// [`VirtualEndpoint::sender`] and opens it with [`Session::open_midi_sink`]; a
@@ -80,10 +81,39 @@ pub struct VirtualInputId(std::num::NonZeroU64);
 /// ```
 #[derive(Clone, Debug)]
 pub struct VirtualMidiInput {
-    claim: Arc<Claim<VirtualInputId>>,
+    claim: Arc<Claim<VirtualShared>>,
+}
+
+/// What the handles of one virtual input share.
+#[derive(Debug)]
+struct VirtualShared {
+    id: VirtualInputId,
+    /// What the inlet refused or evicted.
+    inlet: Tally<Losses>,
+    /// What the input node's mailbox had no room for.
+    input: MidiInputControls,
 }
 
 impl VirtualMidiInput {
+    /// The input's identity: the one a [`SessionEnd::MidiVirtual`] in a
+    /// [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd) or
+    /// [`TapEndError::NoSuchEnd`](crate::TapEndError::NoSuchEnd) names once the
+    /// input is closed.
+    #[must_use]
+    pub fn id(&self) -> VirtualInputId {
+        self.claim.shared.id
+    }
+
+    /// What the input lost, cumulative: [`lost`](Losses::lost) and
+    /// [`evicted`](Losses::evicted) are events its inlet had no room for (a
+    /// stalled audio callback with a busy endpoint),
+    /// [`refused`](Losses::refused) are translated events its input node's
+    /// mailbox had no room for in one block.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.claim.shared.input.losses() + self.claim.shared.inlet.get()
+    }
+
     /// The start of the events of `channel` in `group` the endpoint's peers send.
     /// A Group the session's input layout
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)) does
@@ -101,7 +131,7 @@ impl VirtualMidiInput {
     }
 
     fn end(&self) -> SessionEnd {
-        SessionEnd::MidiVirtual(*self.claim.shared)
+        SessionEnd::MidiVirtual(self.id())
     }
 }
 
@@ -252,15 +282,24 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     ) -> Result<(VirtualMidiInput, OpenVirtualEndpoint), MidiPortError> {
         self.close_dropped();
         let io = self.io.as_deref().ok_or(MidiPortError::from(NoHardware))?;
-        let (producer, inlet) = io.ports().open_input_port(spec.name().as_str());
+        let (writers, readers) = InputWriters::new();
+        let (device, _) = writers.split();
+        let (producer, inlet) = io
+            .ports()
+            .open_input_port_with(spec.name().as_str(), device);
         let (departure, generation) = Departure::new();
         let config = tutti_midi_runtime::MidiInputConfig::new()
             .hearing(self.state.input_ports)
             .following(&generation);
-        let node = self
+        let key = self
             .graph
-            .add(NodeConfig::<F>::build(&config, self.state.host_values()))
-            .erase();
+            .add(NodeConfig::<F>::build(&config, self.state.host_values()));
+        let input = self
+            .graph
+            .controls(&key)
+            .cloned()
+            .expect("the input node was added a moment ago");
+        let node = key.erase();
         let inlet = self.graph.add(inlet).erase();
         // The input node has the one event input, and the inlet was just added.
         let _ = self.graph.set_event_sources_of(
@@ -268,7 +307,12 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
             &[EventOutputPort::new(inlet, 0)],
         );
         let id = VirtualInputId::mint(&self.state.minted);
-        let (claim, held) = Held::new(Arc::new(id), node);
+        let shared = Arc::new(VirtualShared {
+            id,
+            inlet: readers.inlet,
+            input,
+        });
+        let (claim, held) = Held::new(shared, node);
         self.state.ports.add_virtual(VirtualPort {
             id,
             claim: held,
@@ -294,7 +338,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
 pub(crate) struct VirtualPort {
     id: VirtualInputId,
     /// Upgrades while a handle of the input lives.
-    claim: Held<VirtualInputId>,
+    claim: Held<VirtualShared>,
     node: NodeKey,
     /// The inlet the producer's pushes arrive at, feeding `node`.
     inlet: NodeKey,

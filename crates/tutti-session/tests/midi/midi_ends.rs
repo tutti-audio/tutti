@@ -339,6 +339,7 @@ mod ports {
         );
         let opened = crate::common::ready(s.open_midi_virtual(spec).expect("begins"));
         let (input, _work) = s.apply(opened).expect("opens");
+        let id = input.id();
         let from = input.channelless::<&str>(MidiGroup::FIRST);
         let (d, _) = tap_decls(["tap"]);
         let wire = from.connect(Mention::new("tap").event_input(0));
@@ -354,6 +355,6 @@ mod ports {
         let Err(PatchError::NoSuchEnd(end)) = s.patch((d, wire)) else {
             panic!("the wire names an end that is gone");
         };
-        assert!(matches!(end, SessionEnd::MidiVirtual(_)), "{end:?}");
+        assert_eq!(end, SessionEnd::MidiVirtual(id));
     }
 }

@@ -1,9 +1,10 @@
 use super::*;
-use crate::TapEndError;
 use crate::midi_port::render;
 use crate::wire_ends::WireStart as _;
-use crate::{Declarations, Graph};
+use crate::{Declarations, Graph, MidiRouteRule, MidiRoutes, NodeDecl, TapEndError};
+use tutti_fixtures::Record;
 use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader};
+use tutti_graph_node::{Cx, EventKind, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_hardware::test_support::FakeBackend;
 use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
 use tutti_ump::MidiChannel;
@@ -14,15 +15,19 @@ use tutti_ump::{Address, EndpointName, NoteKeyEvent, Ump};
 static BEFORE_ANY_SESSION: std::sync::OnceLock<tutti_platform::Instant> =
     std::sync::OnceLock::new();
 
-/// A session over a fake OS hearing Groups 0 and 1, with a virtual input applied.
-fn rig() -> (Session, VirtualMidiInput, OpenVirtualEndpoint) {
+/// A session over a fake OS hearing Groups 0 and 1.
+fn build() -> Session {
     BEFORE_ANY_SESSION.get_or_init(tutti_platform::Instant::now);
     let (backend, _) = FakeBackend::build_with(vec![], vec![], usize::MAX);
-    let mut s = Session::builder()
+    Session::builder()
         .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
         .midi_groups(MidiGroup::of(1))
         .build()
-        .expect("builds");
+        .expect("builds")
+}
+
+/// Opens a virtual input in `s` and applies it.
+fn open_end(s: &mut Session) -> (VirtualMidiInput, OpenVirtualEndpoint) {
     let spec = VirtualSpec::new(
         EndpointName::new("tutti-virtual-test").unwrap(),
         tutti_fixtures::midi::device_identity(),
@@ -34,8 +39,15 @@ fn rig() -> (Session, VirtualMidiInput, OpenVirtualEndpoint) {
         Poll::Ready(outcome) => outcome.expect("a fake backend starts at once"),
         Poll::Pending => panic!("a fake backend's start is ready on the first poll"),
     };
-    let (input, work) = s.apply(opened).expect("opens");
+    let ends = s.apply(opened).expect("opens");
     let _ = s.update();
+    ends
+}
+
+/// A session with a virtual input applied.
+fn rig() -> (Session, VirtualMidiInput, OpenVirtualEndpoint) {
+    let mut s = build();
+    let (input, work) = open_end(&mut s);
     (s, input, work)
 }
 
@@ -145,10 +157,14 @@ fn the_last_drop_releases_held_notes_then_retires_the_end() {
 /// graph or the hardware list, and the work still held is harmless.
 #[test]
 fn a_handle_dropped_before_the_work_ran_leaks_nothing() {
-    let (mut s, input, work) = rig();
+    let mut s = build();
+    let nodes = s.graph.node_count();
+    let (input, work) = open_end(&mut s);
+    assert!(s.graph.node_count() > nodes, "the end added its nodes");
     let node = s.midi.state.ports.input_nodes()[0];
     retire(&mut s, input);
     assert!(left(&mut s, node));
+    assert_eq!(s.graph.node_count(), nodes, "the graph is as it was");
     drop(work);
 }
 
@@ -231,4 +247,96 @@ fn a_sink_forwards_what_a_wired_end_hears_whole_and_in_order() {
 /// The start a tap names `end` by.
 fn heard_end(end: &SessionEnd) -> OutputEnd<&'static str, EventWire> {
     crate::wire_ends::midi::heard(end.clone(), MidiGroup::FIRST, None)
+}
+
+/// A node with one event input that keeps every MIDI event it receives.
+#[derive(Clone, Default)]
+struct Hears(Record<Ump>);
+
+impl PartialEq for Hears {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Hears {
+    const SHAPE: Shape = Shape::EMPTY.events(1, 0);
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
+        .event_input(0)
+        .expect("one event input is declared");
+}
+
+impl Node for Hears {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, io: Io<'_>) -> Status {
+        let mut heard = self.0.lock().expect("the log is not poisoned");
+        for event in io.events(Self::IN) {
+            if let EventKind::Midi(ump) = event.kind {
+                heard.push(ump);
+            }
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// **`every_input`, patched before a virtual input opens, routes the input's events to its
+/// target once**: a note the producer is pushed reaches the recording node the route names.
+#[test]
+fn an_every_input_route_reaches_a_virtual_input_opened_after_it() {
+    let mut s = build();
+    let seen = Hears::default();
+    let mut d = Declarations::<&str, Graph>::default();
+    d.extend([NodeDecl::new("target", ForkByClone(seen.clone()))]);
+    s.patch((
+        d,
+        MidiRoutes::every_input().rule(MidiRouteRule::new().to("target")),
+    ))
+    .expect("patches");
+    let (_input, mut work) = open_end(&mut s);
+    push(&mut work, ch(3), 60);
+    s.play().expect("room");
+    render(&mut s, 8);
+    assert_eq!(
+        seen.0.lock().expect("the log is not poisoned").as_slice(),
+        [tutti_fixtures::midi::note_on(ch(3), 60, 0x8000)],
+        "the target heard the note once"
+    );
+}
+
+/// **A virtual input's id is the one its closed end's error names.**
+#[test]
+fn the_id_names_the_end_a_tap_on_the_closed_input_refuses() {
+    let (mut s, input, _work) = rig();
+    let id = input.id();
+    let end = input.channelless::<&str>(MidiGroup::FIRST);
+    retire(&mut s, input);
+    let closed = s.open_event_tap(end, EventTapOptions::new(EventCapacity::of(8)));
+    assert_eq!(
+        closed.err(),
+        Some(TapEndError::NoSuchEnd(SessionEnd::MidiVirtual(id)))
+    );
+}
+
+/// **The input's losses are the pushes its full inlet refused**: a producer pushed until its
+/// inlet refuses three events is refused exactly three times, and the input reads three lost.
+#[test]
+fn losses_count_what_the_full_inlet_refused() {
+    let (_s, input, mut work) = rig();
+    assert_eq!(input.losses(), Losses::NONE);
+    let at = *BEFORE_ANY_SESSION.get().expect("a rig was built");
+    let note = tutti_fixtures::midi::note_on(ch(3), 60, 0x8000);
+    let mut refused = 0;
+    // No block renders, so nothing drains the inlet: it fills within its capacity.
+    for _ in 0..(1 << 20) {
+        refused += u64::from(work.producer.push(note, at).is_err());
+        if refused == 3 {
+            break;
+        }
+    }
+    assert_eq!(refused, 3, "the inlet filled");
+    assert_eq!(input.losses(), Losses::lost(3));
 }

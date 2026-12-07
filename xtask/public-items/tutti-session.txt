@@ -406,6 +406,8 @@ fn midi_virtual::OpenVirtualEndpoint::run
 fn midi_virtual::Session::open_midi_virtual
 fn midi_virtual::VirtualMidiInput::channel
 fn midi_virtual::VirtualMidiInput::channelless
+fn midi_virtual::VirtualMidiInput::id
+fn midi_virtual::VirtualMidiInput::losses
 fn modulation::AutomationTake::finish
 fn modulation::AutomationTake::is_finished
 fn modulation::AutomationTake::new

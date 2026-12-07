@@ -557,9 +557,10 @@ pub(crate) struct Retiring<G> {
     pub(crate) generation: DeviceGeneration,
 }
 
-/// The control side of an output node's generation: the node's half follows it
-/// ([`MidiOutNode::following`](tutti_midi_runtime::MidiOutNode::following)), and
-/// the drop of the last handle moves it on.
+/// The control side of an output or virtual input node's generation: the node's
+/// half follows it ([`MidiOutNode::following`](tutti_midi_runtime::MidiOutNode::following)
+/// or [`MidiInputConfig::following`](tutti_midi_runtime::MidiInputConfig::following)),
+/// and the drop of the last handle moves it on.
 #[derive(Debug)]
 pub(crate) struct Departure {
     writer: GenerationWriter,
