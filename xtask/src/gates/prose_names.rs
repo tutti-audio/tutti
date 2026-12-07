@@ -776,9 +776,7 @@ fn check_idents(tree: &dyn Tree) -> Report {
 /// Both checks; their findings and lines are one report.
 pub(super) fn check(tree: &dyn Tree) -> Report {
     let mut r = check_refs(tree);
-    let idents = check_idents(tree);
-    r.out.extend(idents.out);
-    r.findings.extend(idents.findings);
+    r.absorb(check_idents(tree));
     r
 }
 

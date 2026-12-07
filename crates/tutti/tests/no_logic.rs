@@ -16,13 +16,19 @@
 /// moved path.
 const LIB: &str = include_str!("../src/lib.rs");
 
-/// Lines that are neither blank, nor documentation, nor an attribute.
+/// Lines that are neither blank, nor documentation, nor an attribute (an attribute
+/// runs to its closing bracket, over as many lines as it takes).
 fn code_lines() -> Vec<(usize, &'static str)> {
+    let mut open_attribute = 0i32;
     LIB.lines()
         .enumerate()
         .map(|(i, l)| (i + 1, l.trim()))
         .filter(|(_, l)| {
-            !l.is_empty() && !l.starts_with("//") && !l.starts_with("#!") && !l.starts_with("#[")
+            if open_attribute == 0 && !l.starts_with("#[") {
+                return !l.is_empty() && !l.starts_with("//") && !l.starts_with("#!");
+            }
+            open_attribute += l.matches('[').count() as i32 - l.matches(']').count() as i32;
+            false
         })
         .collect()
 }

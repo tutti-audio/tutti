@@ -131,7 +131,7 @@ file the first one wrote. Then we hand it to the session:
 let mut session = tone()?;
 let rendering = session.bounce(
     two_seconds().main_output(
-        tutti::codec::ToFile::new(
+        ToFile::new(
             &path, // Left and right.
             Encoding::new(Format::from_path(&path)?).width(ChannelLayout::STEREO),
         )

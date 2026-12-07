@@ -20,11 +20,10 @@
 use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::ToMemory;
-use tutti::codec::Encoding;
 use tutti::graph::{ForkByClone, Node};
 use tutti::{
-    Amplitude, Bounce, ChannelLayout, Format, Hz, Interleaved, MainOutput, Mention, NodeDecl, Pcm,
-    Range, SampleRate, Seconds, Session, WireStart,
+    Amplitude, Bounce, ChannelLayout, Encoding, Format, Hz, Interleaved, MainOutput, Mention,
+    NodeDecl, Pcm, Range, SampleRate, Seconds, Session, ToFile, WireStart,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
@@ -83,10 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = tone();
     let rendered = block_on(
         session
-            .bounce(
-                first(1.0)
-                    .main_output(tutti::codec::ToFile::new(&path, Encoding::new(FORMAT)).replace()),
-            )?
+            .bounce(first(1.0).main_output(ToFile::new(&path, Encoding::new(FORMAT)).replace()))?
             .into_future(),
     );
     let written = session.apply(rendered)?.into_main_output();
@@ -129,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         session
             .bounce(
                 first(0.5).main_output(
-                    tutti::codec::ToFile::new(
+                    ToFile::new(
                         &mono_path,
                         Encoding::new(FORMAT).width(ChannelLayout::STEREO),
                     )

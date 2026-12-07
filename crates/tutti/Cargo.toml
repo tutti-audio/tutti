@@ -31,7 +31,7 @@ tutti-modulation = { version = "0.0.1", path = "../tutti-modulation", default-fe
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
 tutti-curve = { version = "0.0.1", path = "../tutti-curve" }
-# The graph (`tutti::graph`) and the graph's vocabulary at the root, with the node contract.
+# The graph (`tutti::graph`) and the node contract; `EventCapacity`, `Stamp` and `TapReader` are at the root.
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
 tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
@@ -130,8 +130,8 @@ decode-aiff = ["codec", "tutti-codec/decode-aiff"]
 decode-flac = ["codec", "tutti-codec/decode-flac"]
 decode-mp3 = ["codec", "tutti-codec/decode-mp3"]
 decode-ogg = ["codec", "tutti-codec/decode-ogg"]
-# The encoders `tutti-codec` writes (the codec's own names). None implies
-# `export`: a recording writes through them too.
+# The encoders `tutti-codec` writes (the codec's own names; `Encoding` and `ToFile` are at
+# the root). None implies `export`: a recording writes through them too.
 encode-wav = ["codec", "tutti-codec/encode-wav"]
 encode-flac = ["codec", "tutti-codec/encode-flac"]
 encode-aiff = ["codec", "tutti-codec/encode-aiff"]

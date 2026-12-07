@@ -62,6 +62,8 @@ mod scip;
 mod unused_public;
 // Read by `check-umbrella`.
 mod umbrella_collisions;
+// Run by `umbrella::check`.
+mod umbrella_root;
 mod use_tree;
 mod value_traits;
 mod values;
@@ -125,6 +127,12 @@ impl Report {
         self.out.push(line);
     }
 
+    /// Adds what `other` said and found.
+    pub(super) fn absorb(&mut self, other: Report) {
+        self.out.extend(other.out);
+        self.findings.extend(other.findings);
+    }
+
     pub(crate) fn passed(&self) -> bool {
         self.findings.is_empty()
     }
@@ -180,8 +188,7 @@ pub(crate) const GATES: &[GateDef] = &[
     gate("check-layout", true, |r| {
         let mut report = layout::check(&r.tree);
         let lists = recipe_lists::check(&r.tree, &crate::recipes::listed());
-        report.out.extend(lists.out);
-        report.findings.extend(lists.findings);
+        report.absorb(lists);
         report
     }),
     gate("check-range-types", true, |r| {
@@ -213,8 +220,7 @@ pub(crate) const GATES: &[GateDef] = &[
     gate("check-buffers", true, |r| {
         let mut report = buffers::check(&r.tree, buffers::MIN_FILES);
         let loops = buffers_loops::check(&r.tree, buffers_loops::MIN_FILES);
-        report.out.extend(loops.out);
-        report.findings.extend(loops.findings);
+        report.absorb(loops);
         report
     }),
     gate("check-external-types", true, |r| {
@@ -923,6 +929,11 @@ mod tests {
                 "umbrella-collisions",
                 |t| umbrella_collisions::check(t),
                 umbrella_collisions::ALLOW,
+            ),
+            (
+                "umbrella-root",
+                |t| umbrella_root::check(t),
+                umbrella_root::LIST,
             ),
         ]
     }

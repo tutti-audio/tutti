@@ -158,9 +158,10 @@ until it is un-parked. `vendor/` is third-party and never restyled.
   so the surface is reviewable in one file, and no crate defines a `prelude`.
   An application imports from the umbrella's **flat root**
   (`use tutti::{Session, SessionEvent, MainOutput, Samples};`): `tutti` re-exports
-  the app-facing items at its root by name, so a user never needs to know
-  which engine crate an item lives in; the curated modules (`tutti::nodes`,
-  `tutti::session`, ...) list the rest by name, each item at one path.
+  at its root the names a program writes (an example, the book or a test names
+  them), so a user never needs to know which engine crate an item lives in; the
+  curated modules (`tutti::nodes`, `tutti::session`, ...) list the rest by name,
+  each item at one path. The root is a shrink-only list, `xtask/umbrella-root.txt`.
 - **T17. Parameter order is consistent** (`M-PARAMETER-CONSISTENCY`): the same
   kinds of argument come in the same order across a crate (`(spec, target)`
   everywhere, never `(target, spec)` in one place).

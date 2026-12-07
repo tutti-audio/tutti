@@ -70,7 +70,7 @@ module-cycle tutti_vst3_host::host::editor_instance,tutti_vst3_host::host::hosti
 module-cycle tutti_vst3_host::host::loaded::parameters,tutti_vst3_host::host::loaded::state
 module-cycle xtask::gates,xtask::recipes
 module-cycle xtask::gates::carry,xtask::gates::conformance
-module-cycle xtask::gates::umbrella,xtask::gates::umbrella_collisions
+module-cycle xtask::gates::umbrella,xtask::gates::umbrella_collisions,xtask::gates::umbrella_root
 tangle tutti_alsa_ffi::client::Client,tutti_alsa_ffi::client::QueueClock,tutti_alsa_ffi::poll::ClientHandle,tutti_alsa_ffi::poll::Poller
 tangle tutti_buffers::bed::Bed,tutti_buffers::topology::ChannelTopology
 tangle tutti_buffers::channel_set::ChannelSet,tutti_buffers::channel_set::wire::ChannelSetWire

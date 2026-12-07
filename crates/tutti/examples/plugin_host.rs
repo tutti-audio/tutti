@@ -22,7 +22,7 @@
 //! app awaits them with `futures_lite::future::block_on`; a host with a frame
 //! loop hands them to its own executor.
 //!
-//! The plugin is a [`Plugin`](tutti::Plugin) view (`session.plugin_view(node)`), and what happens to
+//! The plugin is a [`Plugin`](tutti::session::Plugin) view (`session.plugin_view(node)`), and what happens to
 //! it is a [`PluginEvent`] in `update()`'s events. The host makes the token on its
 //! main thread and calls `session.update()`, which services the
 //! editors it opened (`session.editor(node, &main)?.open(&window, scale)`, with a
@@ -36,7 +36,6 @@
 use std::future::IntoFuture as _;
 use std::path::PathBuf;
 use tutti::Target;
-use tutti::codec::Encoding;
 
 use futures_lite::future::block_on;
 
@@ -45,9 +44,9 @@ use tutti::plugin::PresetSupport;
 use tutti::plugin::catalog::{CatalogConfig, PluginDb, StandardLocations};
 use tutti::session::Peer as _;
 use tutti::{
-    Beat, Bounce, Catalog, Format, LoadPlugin, MainOutput, MaxBlock, Mention, ParamId, Pcm,
-    PluginDecl, PluginEvent, Range, SampleRate, Samples, Session, SessionEvent, StateUse,
-    WireStart,
+    Beat, Bounce, Catalog, Encoding, Format, LoadPlugin, MainOutput, MaxBlock, Mention, ParamId,
+    Pcm, PluginDecl, PluginEvent, Range, SampleRate, Samples, Session, SessionEvent, StateUse,
+    ToFile, WireStart,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
@@ -261,7 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Bounce::new()
             .range(Range::Beats(Beat::new(0.0), Beat::new(4.0)))
             .main_output(
-                tutti::codec::ToFile::new(
+                ToFile::new(
                     out.as_path(),
                     Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
                 )

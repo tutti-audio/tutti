@@ -453,7 +453,9 @@ touched.
 - Import from a crate's root, never through its modules. There are no preludes, and no
   crate re-exports another crate whole, bar a plugin format's ABI in its FFI crate.
 - An umbrella holds no logic: a piece with one owner goes to that crate, a piece composing
-  several goes to `tutti-session`.
+  several goes to `tutti-session`. The `tutti` root holds the names a program writes, a
+  shrink-only list in `xtask/umbrella-root.txt` (`cargo xtask check-umbrella`); the rest sits
+  in a module.
 - A pure algorithm over `tutti_buffers` views goes in `tutti-dsp` (a measurement in
   `tutti-measure`); a node file holds only the `Node` adapter.
 - A new trait states its boundary in one sentence without "and".
