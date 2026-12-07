@@ -5,12 +5,246 @@
 //! happens on the `process` path, not here.
 
 use super::ClapLoaded;
+use super::table::ParamTable;
 use crate::events::ParamBounds;
 use crate::events::{ClapEvent, FlushEvents, OutputEventList, OutputRooms};
 use crate::types::ParameterChanges;
+use tutti_plugin_types::{Drained, EditDrain, EditSink, ParamEdit, ParamIds, edit_lane};
+use tutti_units::{Losses, ParamId};
 
 /// The events other than parameter values one `params.flush` may output.
 const FLUSH_EVENT_CAPACITY: usize = 256;
+
+/// How many of the plugin's own parameter changes (its output events) the lane
+/// to the Controller holds between two drains: a preset that touches every
+/// parameter in one burst. A gesture's ends have a reserve beside it.
+const REPORT_CAPACITY: usize = 2048;
+
+/// The parameter ids `params` declares: what the report lane and an
+/// activation's slots are both built over.
+pub(super) fn declared_ids(params: &ParamTable) -> ParamIds {
+    ParamIds::new(params.ranges().ranges.iter().map(|b| b.id))
+}
+
+/// The instance's one lane of the plugin's own parameter edits, from load to
+/// drop: what the plugin's output events (a block's, or a `params.flush`'s)
+/// become on their way to
+/// [`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits).
+///
+/// The drain is always here. The sink is here except while an activation holds
+/// it (`None`): the Processor sends a block's output through it, and
+/// [`flush_params`](ClapLoaded::flush_params) sends a flush's whenever it is
+/// here. The lane's ids change only while the sink is here, so a rescan during
+/// an activation takes effect at the rejoin.
+pub(crate) struct ReportLane {
+    ids: ParamIds,
+    sink: Option<EditSink>,
+    drain: EditDrain,
+    /// The unread edits a [`rebuild`](Self::rebuild) kept from the lane it
+    /// replaced: those of the ids still declared, handed out before the new
+    /// lane's. A `Replayed` one is counted nowhere when it is dropped: a change
+    /// the old ring refused and counted already, or an `End` an earlier rebuild
+    /// owed, which the rebuild that drops it owes again. Control side.
+    staged: Vec<Drained>,
+    /// The parameters whose gesture [`take`](Self::take) has handed out the
+    /// `Begin` of and no `End`: what the app holds open, the app's view of the
+    /// gestures. The ring's own record of them is the carrier's; a rebuild seeds
+    /// the new ring's from this one. Control side.
+    open: Vec<ParamId>,
+    /// The `End`s the last rebuild owes for the open gestures of the ids it
+    /// removed, handed out after `staged`. A later rebuild stages them ahead of
+    /// the edits of its own lane, so an `End` stays older than what follows it.
+    closing: Vec<ParamId>,
+    /// What the lane did not deliver and no drain counts: the edits of a
+    /// parameter a rebuild removed, the edits of an undeclared id a send here
+    /// or a returning Processor's sink refused, and the refusals of the lanes
+    /// a rebuild replaced.
+    lost: Losses,
+}
+
+impl ReportLane {
+    pub(super) fn new(ids: ParamIds) -> Self {
+        let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, []);
+        Self {
+            ids,
+            sink: Some(sink),
+            drain,
+            staged: Vec::new(),
+            open: Vec::new(),
+            closing: Vec::new(),
+            lost: Losses::NONE,
+        }
+    }
+
+    /// The sink, for an activation over `ids` to move into its Processor: the
+    /// lane is [rebuilt](Self::rebuild) over `ids` first, so the lane and the
+    /// activation's slots agree.
+    ///
+    /// # Panics
+    ///
+    /// If an activation already holds it.
+    pub(super) fn lend(&mut self, ids: ParamIds) -> EditSink {
+        self.rebuild(ids);
+        self.sink
+            .take()
+            .expect("a plugin that is not active holds its report sink")
+    }
+
+    /// Takes the sink back from a Processor that ended, over the ids the table
+    /// declares now: a rescan during the activation changed the table and not
+    /// the lane. The undeclared ids the Processor's sink refused and no block
+    /// reported are counted here.
+    pub(super) fn restore(&mut self, mut sink: EditSink, ids: ParamIds) {
+        self.lost += Losses::refused(sink.take_undeclared() as u64);
+        self.sink = Some(sink);
+        self.rebuild(ids);
+    }
+
+    /// Sends `edit` when the sink is here. A refusal is counted by the lane: a
+    /// full carrier by its drain, an undeclared id here.
+    fn send(&mut self, edit: ParamEdit) {
+        if let Some(sink) = &mut self.sink
+            && sink.send(edit).is_err()
+        {
+            self.lost += Losses::refused(sink.take_undeclared() as u64);
+        }
+    }
+
+    /// Makes the lane declare `ids`. Nothing changes while an activation holds
+    /// the sink, or when the lane declares them already.
+    ///
+    /// The unread edits of the old lane are read out first: an edit of a
+    /// parameter still declared is staged for the next [`take`](Self::take),
+    /// and an edit of one `ids` no longer holds is dropped and counted, as are
+    /// the old lane's refusals. A removed parameter whose gesture the app holds
+    /// open gets one `End` after the staged edits, so the app's open gestures
+    /// agree with the plugin's. The staged edits are bounded by one lane's room:
+    /// past it the oldest superseded changes go, then the oldest whole gestures, counted.
+    /// The new lane starts with the gestures the app holds open after the staged
+    /// edits, so a refused `End` of one is still delivered.
+    pub(super) fn rebuild(&mut self, ids: ParamIds) {
+        if self.sink.is_none() || self.ids == ids {
+            return;
+        }
+        let declared = |id: &ParamId| ids.position(*id).is_some();
+        let (mut staged, mut removed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.staged)
+            .into_iter()
+            .partition(|drained| declared(&drained.edit().id()));
+        staged.extend(
+            self.closing
+                .drain(..)
+                .map(|id| Drained::Replayed(ParamEdit::End(id))),
+        );
+        let mut unread = Vec::new();
+        self.drain.drain(|drained| unread.push(drained));
+        let (kept, gone): (Vec<_>, Vec<_>) = unread
+            .into_iter()
+            .partition(|drained| declared(&drained.edit().id()));
+        staged.extend(kept);
+        removed.extend(gone);
+        // A refused change that was removed is counted by its old lane.
+        let removed = removed
+            .iter()
+            .filter(|drained| matches!(drained, Drained::Queued(_)))
+            .count();
+        self.lost += self.drain.lost() + Losses::lost(removed as u64);
+        self.staged = staged;
+        self.bound_staged(&ids);
+        let mut open = self.open.clone();
+        for drained in &self.staged {
+            track_open(&mut open, &drained.edit());
+        }
+        let (open, closing): (Vec<_>, Vec<_>) = open.into_iter().partition(declared);
+        self.closing = closing;
+        let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, open);
+        self.ids = ids;
+        self.sink = Some(sink);
+        self.drain = drain;
+    }
+
+    /// Keeps at most one lane's room of staged edits, never splitting a
+    /// gesture: drops the oldest superseded changes first (a change a later
+    /// staged change of the same parameter replaces, so each parameter's latest
+    /// value stays), then the oldest `Begin` with its `End` whole, counting
+    /// each that no lane counted.
+    fn bound_staged(&mut self, ids: &ParamIds) {
+        let room = REPORT_CAPACITY + 2 * ids.len();
+        let mut excess = self.staged.len().saturating_sub(room);
+        let mut dropped = 0;
+        let mut seen = vec![false; ids.len()];
+        let mut superseded: Vec<bool> = self
+            .staged
+            .iter()
+            .rev()
+            .map(|drained| match drained.edit() {
+                ParamEdit::Change { id, .. } => ids
+                    .position(id)
+                    .is_some_and(|at| std::mem::replace(&mut seen[at], true)),
+                _ => false,
+            })
+            .collect();
+        superseded.reverse();
+        let mut superseded = superseded.into_iter();
+        self.staged.retain(|drained| {
+            let drop = superseded.next() == Some(true) && excess > 0;
+            if drop {
+                excess -= 1;
+                dropped += u64::from(matches!(drained, Drained::Queued(_)));
+            }
+            !drop
+        });
+        while self.staged.len() > room {
+            let Some((begin, end)) = self.oldest_gesture() else {
+                break;
+            };
+            self.staged.remove(end);
+            self.staged.remove(begin);
+            dropped += 2;
+        }
+        self.lost += Losses::lost(dropped);
+    }
+
+    /// The positions of the oldest staged `Begin` and the first `End` of its
+    /// parameter after it, when no other `Begin` of it comes between.
+    fn oldest_gesture(&self) -> Option<(usize, usize)> {
+        self.staged.iter().enumerate().find_map(|(begin, drained)| {
+            let ParamEdit::Begin(id) = drained.edit() else {
+                return None;
+            };
+            let end = self.staged[begin + 1..]
+                .iter()
+                .map(|later| later.edit())
+                .position(|later| later == ParamEdit::End(id) || later == ParamEdit::Begin(id))?;
+            (self.staged[begin + 1 + end].edit() == ParamEdit::End(id))
+                .then_some((begin, begin + 1 + end))
+        })
+    }
+
+    /// Appends the edits not yet taken to `out`, oldest first.
+    pub(super) fn take(&mut self, out: &mut Vec<ParamEdit>) {
+        let from = out.len();
+        out.extend(self.staged.drain(..).map(Drained::edit));
+        out.extend(self.closing.drain(..).map(ParamEdit::End));
+        self.drain.drain(|drained| out.push(drained.edit()));
+        for edit in &out[from..] {
+            track_open(&mut self.open, edit);
+        }
+    }
+
+    /// The edits the lane did not deliver, cumulative.
+    pub(super) fn dropped(&self) -> u64 {
+        (self.lost + self.drain.lost()).dropped()
+    }
+}
+
+/// Follows `open`, the parameters whose gesture is open, across `edit`.
+fn track_open(open: &mut Vec<ParamId>, edit: &ParamEdit) {
+    match *edit {
+        ParamEdit::Begin(id) if !open.contains(&id) => open.push(id),
+        ParamEdit::End(id) => open.retain(|held| *held != id),
+        ParamEdit::Begin(_) | ParamEdit::Change { .. } => {}
+    }
+}
 
 /// What one `params.flush` output, and what it could not hold.
 #[derive(Debug, Default)]
@@ -44,7 +278,6 @@ impl Flushed {
 use crate::types::{ClapParamFlags, ClapParamInfo};
 use crate::types::{Color, ParamAutomationState};
 use tutti_plugin_types::MainThreadMarker;
-use tutti_units::ParamId;
 
 fn color_to_clap(color: Color) -> clap_sys::color::clap_color {
     clap_sys::color::clap_color {
@@ -149,9 +382,21 @@ impl ClapLoaded {
     /// flush function. Events the plugin output past the flush's room are not
     /// returned and are counted in [`Flushed::lost`] and in
     /// [`dropped_reported_edits`](tutti_plugin_types::EditPasses::dropped_reported_edits).
-    /// The events returned are the caller's to use: the
-    /// flush a plugin's `request_flush` causes while inactive drops them,
-    /// since only a block's output is reported.
+    ///
+    /// # Reports
+    ///
+    /// While the instance holds its report sink (always, until an activation
+    /// takes it), each output event the plugin made of a parameter goes into the
+    /// instance's edit lane, in order, gesture ends included, and the next
+    /// [`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)
+    /// returns it (`params.edit#6`). It is sent whole: a CLAP plugin's output
+    /// events are its own, so none is filtered as an echo of a host write. The
+    /// events are returned too.
+    ///
+    /// While an activation holds the sink it is in the Processor, which reports
+    /// a block's output and a Processor flush's. A flush called here on an
+    /// active instance consumes the plugin's output queue, so those events are
+    /// returned to the caller and reported by no one.
     ///
     /// # Threading
     /// CLAP declares `params.flush` as `[active ? audio-thread : main-thread]`
@@ -205,10 +450,12 @@ impl ClapLoaded {
 
         let lost = output_list.lost();
         self.flush_lost += lost;
-        Flushed {
-            events: output_list.take_events(),
-            lost,
+        let events = output_list.take_events();
+        let bounds = &self.params.ranges().ranges;
+        for heard in events.iter().filter_map(|event| event.heard(bounds)) {
+            self.lane.send(heard);
         }
+        Flushed { events, lost }
     }
 
     /// Sets one parameter by flushing a single `PARAM_VALUE` event.
@@ -218,6 +465,10 @@ impl ClapLoaded {
     /// [`flush_params`](Self::flush_params)); a [`ClapController`](crate::ClapController)
     /// routes its normalized writes through the Processor instead, which delivers
     /// them in order with the block.
+    ///
+    /// The events the plugin outputs in response are reported as
+    /// [`flush_params`](Self::flush_params) reports them: through the lane while
+    /// the instance is inactive, and discarded on an active instance.
     ///
     /// # Panics
     ///

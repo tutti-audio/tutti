@@ -18,28 +18,30 @@
 //!   restarts the read offset produces a payload the plugin rejects.
 //!
 //! Nothing here waits on a clock. The plugin's parameter table and capture are
-//! process-globals, so every test holds [`PROBE_LOCK`] for its whole scenario
+//! process-globals, so every test holds `PROBE_LOCK` for its whole scenario
 //! and resets the probe at the top.
 
-use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, MutexGuard};
-use tutti_rt::Mutex;
 
 use crate::support;
 use support::active::{Activate, Active, ActiveExt, drive_block};
 use support::main_thread;
+use support::probe::{
+    CUTOFF_QUARTER, OUT_GESTURE_BEGIN, OUT_GESTURE_END, OUT_PARAM_MOD, OUT_PARAM_VALUE, Probe,
+    drag, param, param_reset, queue_drag, render_block, reported_by,
+};
 
 use tutti_clap_host::types::StateContext;
-use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, ParameterChanges};
-use tutti_clap_test_plugin::params_state::{ProbeParam, probe_params};
+use tutti_clap_host::{ClapLoaded, ClapProcessContext, ParameterChanges};
+use tutti_clap_test_plugin::params_state::probe_params;
 use tutti_clap_test_plugin::{
-    PARAM_CMD_REQUEST_FLUSH, PARAM_CMD_RESCAN_ALL, PARAM_CMD_RESCAN_VALUES, ParamStateCapture,
-    ProcessCapture, STATE_MAGIC,
+    PARAM_CMD_REQUEST_FLUSH, PARAM_CMD_RESCAN_ALL, PARAM_CMD_RESCAN_VALUES, ProcessCapture,
+    STATE_MAGIC,
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{AutomationMode, Control, Driven, EditPasses, StateUse, Writes};
-use tutti_plugin_types::{ParamFlags, ParamSteps, Request, RescanScope};
+use tutti_plugin_types::{ParamEdit, ParamFlags, ParamSteps, Request, RescanScope};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -50,158 +52,6 @@ const CLAP_EVENT_PARAM_VALUE: u16 = 5;
 const CLAP_EVENT_PARAM_MOD: u16 = 6;
 const CLAP_EVENT_PARAM_GESTURE_BEGIN: u16 = 7;
 const CLAP_EVENT_PARAM_GESTURE_END: u16 = 8;
-
-/// Kinds accepted by `tutti_test_plugin_queue_output`.
-const OUT_GESTURE_BEGIN: u32 = 0;
-const OUT_PARAM_VALUE: u32 = 1;
-const OUT_GESTURE_END: u32 = 2;
-const OUT_PARAM_MOD: u32 = 3;
-
-/// The probe's capture, value table and command word are process-globals shared
-/// by every test in this binary. Serialize whole scenarios — reset → drive →
-/// read — so one test cannot observe another's writes.
-static PROBE_LOCK: Mutex<()> = Mutex::new(());
-
-// ---------------------------------------------------------------------------
-// Fixture
-// ---------------------------------------------------------------------------
-
-/// A held [`PROBE_LOCK`] plus a freshly-reset plugin. Acquiring one is the only
-/// way to touch the probe globals, so the reset cannot race a concurrent test.
-struct Probe {
-    _lock: MutexGuard<'static, ()>,
-}
-
-impl Probe {
-    /// Take the lock and clear the probe's capture, restoring every parameter to
-    /// its declared default.
-    fn acquire() -> Self {
-        let lock = PROBE_LOCK.lock();
-        param_reset();
-        Probe { _lock: lock }
-    }
-
-    /// Load the reference plugin through the real host, without activating.
-    ///
-    /// CLAP's `params` and `state` extensions are usable on an inactive
-    /// instance, and that is the state a host is in when it restores a saved
-    /// project — so several tests here deliberately stay loaded-but-inactive.
-    fn load(&self) -> ClapLoaded {
-        let path = Path::new(tutti_fixtures::clap_probe());
-        // Bare dylib: pass it as both bundle and library so the host dlopens it
-        // directly, no `.clap` bundle structure needed.
-        ClapLoaded::load(
-            main_thread(),
-            &tutti_fixtures::detached_work(),
-            path,
-            LoadOptions::new().library(path),
-        )
-        .expect("reference plugin should load")
-    }
-
-    /// Load + activate.
-    fn activate(&self) -> Active<f32> {
-        self.load()
-            .activate_at::<f32>(48_000.0, 512)
-            .map_err(|(_, e)| e)
-            .expect("reference plugin should activate")
-    }
-
-    fn capture(&self) -> ParamStateCapture {
-        read_param_capture()
-    }
-
-    /// Read a parameter's value straight out of the plugin, bypassing the host.
-    ///
-    /// What makes a set/load assertion non-vacuous: on its own
-    /// `ClapLoaded::parameter` cannot distinguish "the host delivered the
-    /// change" from "the host is echoing its own cache".
-    fn peek(&self, id: u32) -> Option<f64> {
-        peek_param(id)
-    }
-
-    fn queue_output(&self, kind: u32, param_id: u32, value: f64) {
-        queue_output(kind, param_id, value);
-    }
-
-    fn command(&self, cmd: u32) {
-        set_param_command(cmd);
-    }
-}
-
-/// The probe parameter at `index`, for tests that assert against the fixture's
-/// own table rather than a hand-copied second one.
-fn param(index: usize) -> &'static ProbeParam {
-    &probe_params()[index]
-}
-
-// --- exported C symbols, reached across the dlopen seam ---------------------
-//
-// Opening the same path a second time shares the already-loaded image, so these
-// see (and drive) exactly the globals the host's calls touched.
-
-fn read_param_capture() -> ParamStateCapture {
-    type F = unsafe extern "C" fn(*mut ParamStateCapture) -> bool;
-    let mut cap = ParamStateCapture::default();
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_param_capture\0")
-            .expect("param capture symbol present");
-        assert!(f(&mut cap), "param capture must succeed");
-    }
-    cap
-}
-
-fn param_reset() {
-    type F = unsafe extern "C" fn();
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_param_reset\0")
-            .expect("param reset symbol present");
-        f();
-    }
-}
-
-fn peek_param(id: u32) -> Option<f64> {
-    type F = unsafe extern "C" fn(u32, *mut f64) -> bool;
-    let mut v = 0.0f64;
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_param_peek\0")
-            .expect("param peek symbol present");
-        f(id, &mut v).then_some(v)
-    }
-}
-
-fn queue_output(kind: u32, param_id: u32, value: f64) {
-    type F = unsafe extern "C" fn(u32, u32, f64);
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_queue_output\0")
-            .expect("queue output symbol present");
-        f(kind, param_id, value);
-    }
-}
-
-fn set_param_command(cmd: u32) {
-    type F = unsafe extern "C" fn(u32) -> u32;
-    unsafe {
-        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-            .expect("re-open reference plugin");
-        let f: libloading::Symbol<F> = lib
-            .get(b"tutti_test_plugin_param_command\0")
-            .expect("param command symbol present");
-        f(cmd);
-    }
-}
 
 /// The process-capture from `clap_conformance.rs`, for the tests here that need
 /// to see what arrived on the `process` input event list.
@@ -829,32 +679,6 @@ fn a_flush_output_past_its_room_is_counted_as_dropped_reports() {
     assert_eq!(inst.loaded().dropped_reported_edits(), flushed.lost());
 }
 
-/// One silent stereo block through the Processor's `render`, which reports the
-/// plugin's output events to the edit lane and the block's faults to `out`.
-fn render_block(inst: &mut Active<f32>, out: &mut tutti_plugin_types::ProcessOutput) {
-    const FRAMES: usize = 64;
-    let (in_l, in_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
-    let (mut out_l, mut out_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
-    let ins: &[&[f32]] = &[&in_l[..], &in_r[..]];
-    let outs: &mut [&mut [f32]] = &mut [&mut out_l[..], &mut out_r[..]];
-    let buffer = tutti_buffers::InputOutput::from_slices(
-        tutti_plugin_types::Samples::new(FRAMES),
-        ins,
-        outs,
-    )
-    .expect("equal channels");
-    out.clear();
-    tutti_plugin_types::Processor::process(
-        inst.processor(),
-        &mut tutti_plugin_types::PluginIo {
-            buffer,
-            ctx: &tutti_plugin_types::ProcessContext::new(),
-            out,
-        },
-    )
-    .expect("process");
-}
-
 /// A `params.flush` through the Processor, which reports what the plugin
 /// output to the edit lane as a block does. (The probe emits its queued output
 /// events in a flush, not in `process`.)
@@ -874,16 +698,16 @@ fn reported(inst: &mut Active<f32>) -> Vec<tutti_plugin_types::ParamEdit> {
     edits
 }
 
-/// A flood of changes past the lane's room is counted in `params.edits-lost`,
-/// exactly, and the latest value is still delivered, after the queued ones.
+/// A flood of changes far past the lane's room loses none uncounted and counts
+/// none twice: what the Controller takes plus `params.edits-lost` is what the
+/// plugin sent, and the latest value is delivered last.
 ///
 /// Spec: tutti.params.edit#3
 #[test]
 fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
-    // The change room `REPORT_CAPACITY`, and what the probe queues a block.
-    const ROOM: usize = 2048;
+    // Far past any room, in blocks of what the probe queues.
     const PER_BLOCK: usize = 512;
-    const BLOCKS: usize = 5;
+    const BLOCKS: usize = 200;
     let probe = Probe::acquire();
     let p = param(0);
     let mut inst = probe.activate();
@@ -900,12 +724,15 @@ fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
         0,
         "every change reached the lane"
     );
-    assert_eq!(
-        EditPasses::dropped_reported_edits(inst.controller()),
-        (PER_BLOCK * BLOCKS - ROOM) as u64
-    );
+    let dropped = EditPasses::dropped_reported_edits(inst.controller());
+    assert!(dropped > 0, "the flood passed the lane's room");
     let edits = reported(&mut inst);
-    assert_eq!(edits.len(), ROOM + 1, "the queued changes, then the latest");
+    assert_eq!(
+        edits.len() as u64 + dropped,
+        (PER_BLOCK * BLOCKS) as u64 + 1,
+        "every change is delivered or counted once; the latest, refused and \
+         counted, is delivered again"
+    );
     let last = edits.last().and_then(|e| e.value()).expect("a change");
     let newest = (plain(PER_BLOCK * BLOCKS - 1) - p.min) / (p.max - p.min);
     assert!((last.get() - newest).abs() < 1e-9, "{last:?} vs {newest}");
@@ -953,7 +780,7 @@ fn a_gesture_end_survives_a_flood_of_changes() {
 /// Spec: tutti.params.edit#1
 #[test]
 fn a_flood_of_gesture_begins_delivers_the_end_last() {
-    // The change room `REPORT_CAPACITY` and what the probe queues a block.
+    // The change room and what the probe queues a block.
     const ROOM: usize = 2048;
     const PER_BLOCK: usize = 512;
     let probe = Probe::acquire();
@@ -1010,6 +837,192 @@ fn an_undeclared_parameter_is_refused_and_reported_as_a_fault() {
     assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
     render_block(&mut inst, &mut out);
     assert_eq!(out.faults().iter().count(), 0, "reported once");
+}
+
+// ---------------------------------------------------------------------------
+// Flush output while not processing (`params.edit#6`)
+// ---------------------------------------------------------------------------
+
+/// A loaded plugin that was never activated: its `request_flush` is served by
+/// the request pass, and what the flush outputs is reported, in order, with the
+/// value normalized against the declared range; taken once.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_loaded_plugins_requested_flush_is_reported() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+
+    probe.command(PARAM_CMD_REQUEST_FLUSH);
+    loaded.on_main_thread(main_thread());
+    let _ = requests(&mut loaded);
+
+    assert_eq!(reported_by(&mut loaded), drag(param(0), 0.25));
+    assert!(reported_by(&mut loaded).is_empty(), "taken once");
+    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 0);
+}
+
+/// An activation's edits wait for the rejoin and arrive once, and a write a
+/// block never took, replayed at the rejoin, reports what its flush outputs:
+/// the sink is back before the replay.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn edits_across_an_activation_and_its_rejoin_are_delivered_once() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+    flush_block(&mut inst);
+    // The probe outputs a value for `Drive` (-12..12) on the replay's flush.
+    probe.queue_output(OUT_PARAM_VALUE, param(1).id, 6.0);
+    Writes::set_parameter(
+        inst.controller_mut(),
+        main_thread(),
+        ParamId::new(param(2).id),
+        Normalized::of(0.5),
+    )
+    .expect("a declared, writable parameter");
+
+    let mut loaded = inst.deactivate();
+
+    let mut expected = drag(param(0), 0.25).to_vec();
+    expected.push(ParamEdit::change(
+        ParamId::new(param(1).id),
+        Normalized::of(0.75),
+    ));
+    assert_eq!(reported_by(&mut loaded), expected);
+    assert!(reported_by(&mut loaded).is_empty(), "delivered once");
+}
+
+/// An activation the plugin refuses leaves the sink where it was: a later
+/// inactive flush still reports.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_refused_activation_keeps_the_report_sink() {
+    let probe = Probe::acquire();
+    let loaded = probe.load();
+    // The probe has no 64-bit ports, which `activate` refuses before it builds
+    // anything.
+    let (mut loaded, _) = loaded
+        .activate_at::<f64>(48_000.0, 512)
+        .expect_err("the probe is 32-bit only");
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    assert_eq!(reported_by(&mut loaded), drag(param(0), 0.25));
+}
+
+/// A write to a loaded plugin reports what the plugin outputs in response, and
+/// nothing when it outputs none.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn an_inactive_write_reports_what_its_flush_outputs() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let cutoff = ParamId::new(param(0).id);
+    let write = |loaded: &mut ClapLoaded| {
+        Writes::set_parameter(loaded, main_thread(), cutoff, Normalized::of(0.5))
+            .expect("a declared, writable parameter");
+    };
+
+    write(&mut loaded);
+    assert!(reported_by(&mut loaded).is_empty(), "the probe is silent");
+
+    probe.queue_output(OUT_PARAM_VALUE, param(1).id, 6.0);
+    write(&mut loaded);
+    assert_eq!(
+        reported_by(&mut loaded),
+        [ParamEdit::change(
+            ParamId::new(param(1).id),
+            Normalized::of(0.75)
+        )]
+    );
+}
+
+/// `poll_edits` returns what a flush output through the lane.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn an_editors_poll_returns_the_flush_output_through_the_lane() {
+    let probe = Probe::acquire();
+    let mut editor = <ClapLoaded as tutti_plugin_types::OutOfProcess>::load_editor(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
+    )
+    .expect("loads");
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+
+    assert_eq!(
+        tutti_plugin_types::Editor::poll_edits(&mut editor, main_thread()),
+        drag(param(0), 0.25)
+    );
+    assert!(tutti_plugin_types::Editor::poll_edits(&mut editor, main_thread()).is_empty());
+}
+
+/// Flushes nobody polls past the lane's change room count each refused change
+/// once, and keep the gesture's ends.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn unpolled_flushes_past_the_change_room_are_counted_once() {
+    // Enough flushes to pass the lane's change room.
+    const FLUSHES: usize = 800;
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let (mut changes, mut flush_lost) = (0u64, 0u64);
+    for _ in 0..FLUSHES {
+        for p in probe_params() {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        let flushed = loaded.flush_params(main_thread(), Vec::new());
+        flush_lost += flushed.lost();
+        changes += flushed
+            .events()
+            .iter()
+            .filter(|e| e.header().type_ == CLAP_EVENT_PARAM_VALUE)
+            .count() as u64;
+    }
+    // The gesture comes with the ring full of changes.
+    probe.queue_output(OUT_GESTURE_BEGIN, param(0).id, 0.0);
+    probe.queue_output(OUT_GESTURE_END, param(0).id, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    let dropped = EditPasses::dropped_reported_edits(&loaded);
+    assert!(dropped > 0, "the flushes passed the room");
+    let edits = reported_by(&mut loaded);
+    let is_change = |e: &&ParamEdit| matches!(e, ParamEdit::Change { .. });
+    let delivered = edits.iter().filter(is_change).count() as u64;
+    let total = changes + flush_lost;
+    // Each parameter's refusals are counted and its latest value replayed once.
+    assert_eq!(delivered + dropped, total + probe_params().len() as u64);
+    let id = ParamId::new(param(0).id);
+    assert!(edits.contains(&ParamEdit::Begin(id)), "the begin arrived");
+    assert!(edits.contains(&ParamEdit::End(id)), "the end arrived");
+    let again = EditPasses::dropped_reported_edits(&loaded);
+    assert_eq!(
+        again, dropped,
+        "reading the edits does not recount the loss"
+    );
+}
+
+/// A flush called directly on an active instance consumes the plugin's output
+/// queue and reports none of it. This pins the difference `parameters.md` §12
+/// states: only a block's output is reported while an activation holds the
+/// sink.
+#[test]
+fn a_direct_flush_on_an_active_instance_reports_none() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+
+    let flushed = inst.loaded_mut().flush_params(main_thread(), Vec::new());
+
+    assert_eq!(flushed.events().len(), 3, "the caller has the events");
+    assert!(reported(&mut inst).is_empty());
+    assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
 }
 
 // ---------------------------------------------------------------------------

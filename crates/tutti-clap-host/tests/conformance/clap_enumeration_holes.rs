@@ -34,7 +34,6 @@
 //! *before* the host loads. Every test holds [`PROBE_LOCK`] across *configure →
 //! load → drive → assert* and clears the holes on the way out.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_rt::Mutex;
 
@@ -43,7 +42,7 @@ use support::active::{Activate, Active, ActiveExt};
 use support::main_thread;
 
 use tutti_buffers::InputOutput;
-use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, ParameterChanges};
+use tutti_clap_host::{ClapLoaded, ClapProcessContext, ParameterChanges};
 use tutti_clap_test_plugin::params_state::probe_params;
 use tutti_clap_test_plugin::{HOLE_NONE, ProcessCapture};
 use tutti_plugin_types::fake::{at_frame, unit_value};
@@ -79,7 +78,6 @@ struct Probe {
     _lock: MutexGuard<'static, ()>,
     _lib: libloading::Library,
     set_port_hole: unsafe extern "C" fn(u32),
-    set_param_hole: unsafe extern "C" fn(u32),
     clear_holes: unsafe extern "C" fn(),
     set_port_layout: unsafe extern "C" fn(u32),
     param_reset: unsafe extern "C" fn(),
@@ -98,9 +96,6 @@ impl Probe {
             let set_port_hole = *lib
                 .get::<unsafe extern "C" fn(u32)>(b"tutti_test_plugin_set_port_hole\0")
                 .expect("set_port_hole symbol present");
-            let set_param_hole = *lib
-                .get::<unsafe extern "C" fn(u32)>(b"tutti_test_plugin_set_param_hole\0")
-                .expect("set_param_hole symbol present");
             let clear_holes = *lib
                 .get::<unsafe extern "C" fn()>(b"tutti_test_plugin_clear_holes\0")
                 .expect("clear_holes symbol present");
@@ -123,7 +118,6 @@ impl Probe {
                 _lock: lock,
                 _lib: lib,
                 set_port_hole,
-                set_param_hole,
                 clear_holes,
                 set_port_layout,
                 param_reset,
@@ -137,7 +131,7 @@ impl Probe {
     }
 
     fn param_hole(&self, index: u32) {
-        unsafe { (self.set_param_hole)(index) }
+        support::ParamHole::set(&self._lib, index)
     }
 
     fn layout(&self, mode: u32) {
@@ -146,16 +140,7 @@ impl Probe {
 
     /// Load the reference plugin through the real host, without activating.
     fn load(&self) -> ClapLoaded {
-        let path = Path::new(tutti_fixtures::clap_probe());
-        // Bare dylib: pass it as both bundle and library so the host dlopens it
-        // directly, no `.clap` bundle structure needed.
-        ClapLoaded::load(
-            main_thread(),
-            &tutti_fixtures::detached_work(),
-            path,
-            LoadOptions::new().library(path),
-        )
-        .expect("reference plugin should load")
+        support::probe::load_reference_plugin()
     }
 
     fn activate(&self) -> Active<f32> {

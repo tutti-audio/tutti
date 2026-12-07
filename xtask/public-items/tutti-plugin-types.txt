@@ -60,6 +60,7 @@ enum descriptor::EditorPresence
 enum descriptor::PluginClass
 enum driver::Lifecycle
 enum driver::Seat
+enum edit_lane::Drained
 enum editor::EditorError
 enum editor::EditorMirrorError
 enum editor::EditorUnit
@@ -235,6 +236,7 @@ fn driver::Lifecycle::new
 fn driver::Lifecycle::processor
 fn driver::Lifecycle::writes
 fn driver::Successor::new
+fn edit_lane::Drained::edit
 fn edit_lane::EditDrain::drain
 fn edit_lane::EditDrain::lost
 fn edit_lane::EditSink::send
