@@ -172,10 +172,11 @@ pub trait ScalarTarget: Modulatable {
 /// drives the target, held to the target's range, or the base while no lane
 /// drives it. It is at most one block old, and a lane that delivers a NaN or
 /// an infinity reads as no lane. Only a target something can move has one:
-/// a [`ParamTarget`](crate::ParamTarget) and a [`GainKind`]()
-/// (a lane moves it), and the project's [`TempoKind`]() and
-/// [`MeterKind`](), whose effective value is the base with
-/// a followed source's steps laid over it.
+/// a [`ParamTarget`](crate::ParamTarget) and a
+/// [`SlotTarget`](crate::SlotTarget)`<`[`GainKind`](crate::GainKind)`>` (a lane
+/// moves it), and the project's `SlotTarget<`[`TempoKind`](crate::TempoKind)`>`
+/// and `SlotTarget<`[`MeterKind`](crate::MeterKind)`>`, whose effective value is
+/// the base with a followed source's steps laid over it.
 #[must_use = "a read is answered by `Session::get`"]
 pub struct Effective<T: Modulatable> {
     pub(crate) target: T,
