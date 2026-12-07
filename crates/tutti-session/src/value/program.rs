@@ -17,9 +17,10 @@ use tutti_nodes::automation::Trajectory;
 use tutti_rt::Mutex;
 
 use super::error::SetRefusal;
-use super::slot::{Held, ShapeKey, SlotCell, SlotId, keyed_slot_target};
+use super::slot::{Held, ShapeKey, SlotCell, SlotId};
+use super::slot_target::kind;
 use super::state::Params;
-use super::target::{Target, TargetId, sealed, target_builders};
+use super::target::{Target, TargetId, sealed};
 
 /// Whether a declaration changed since the apply built its declarations:
 /// shared by the patch's declarations and every [`Declared`] cell.
@@ -78,33 +79,42 @@ impl<T: Copy + PartialEq + Send + Sync + 'static> Held for Field<T> {
     }
 }
 
-keyed_slot_target!(
-    /// How a modulation route maps its source's value onto its span
-    /// ([`Polarity`]), as [`Session::polarity_of`](crate::Session::polarity_of)
-    /// names it; or the route's scale does, as
-    /// [`Session::scale_polarity_of`](crate::Session::scale_polarity_of) names it.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update), which republishes the
-    /// lanes the route reaches with no commit; a read answers the staged
-    /// value, else the one in force. A write to a route removed before the
-    /// update is dropped.
-    PolarityTarget,
-    Polarity,
-    ShapeKey,
-    RoutePolarity
-);
+/// How a modulation route maps its source's value onto its span
+/// ([`Polarity`]), as [`Session::polarity_of`](crate::Session::polarity_of)
+/// names it; or the route's scale does, as
+/// [`Session::scale_polarity_of`](crate::Session::scale_polarity_of) names it.
+///
+/// A write is staged and published by the next
+/// [`Session::update`](crate::Session::update), which republishes the
+/// lanes the route reaches with no commit; a read answers the staged
+/// value, else the one in force. A write to a route removed before the
+/// update is dropped.
+#[derive(Clone, Copy, Debug)]
+pub enum PolarityKind {}
 
-keyed_slot_target!(
-    /// The law that shapes a modulation route's value ([`Law`]), as
-    /// [`Session::curve_of`](crate::Session::curve_of) names it. Staged and
-    /// published as
-    /// [`PolarityTarget`] is.
-    CurveTarget,
-    Law,
-    ShapeKey,
-    RouteCurve
-);
+impl kind::Sealed for PolarityKind {
+    type Value = Polarity;
+    type Key = ShapeKey;
+
+    fn id(key: ShapeKey) -> SlotId {
+        SlotId::RoutePolarity(key)
+    }
+}
+
+/// The law that shapes a modulation route's value ([`Law`]), as
+/// [`Session::curve_of`](crate::Session::curve_of) names it. Staged and
+/// published as [`PolarityKind`]'s target is.
+#[derive(Clone, Copy, Debug)]
+pub enum CurveKind {}
+
+impl kind::Sealed for CurveKind {
+    type Value = Law;
+    type Key = ShapeKey;
+
+    fn id(key: ShapeKey) -> SlotId {
+        SlotId::RouteCurve(key)
+    }
+}
 
 /// A param's automation curve, in the unit `U` its param is in.
 pub(crate) type Automation<U> = Declared<Arc<Trajectory<U>>>;
@@ -219,8 +229,6 @@ impl<U: crate::Scalar> Target for AutomationTarget<U> {
 impl<U: crate::Scalar> sealed::Store for AutomationTarget<U> {
     type Cell = SlotCell<Arc<Trajectory<U>>>;
 
-    crate::value::no_host_gesture!();
-
     fn resolve(self, params: &Params) -> Option<(Self::Cell, Self::Value)> {
         let cell = params.slot::<Arc<Trajectory<U>>>(SlotId::Automation(self.key))?;
         let base = cell.load();
@@ -235,4 +243,4 @@ impl<U: crate::Scalar> sealed::Store for AutomationTarget<U> {
         cell.store(value);
     }
 }
-target_builders!([U: crate::Scalar] AutomationTarget<U>);
+impl<U: crate::Scalar> crate::Watchable for AutomationTarget<U> {}

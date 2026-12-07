@@ -12,6 +12,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use tutti_platform::Instant;
 use tutti_rt::Mutex;
+use tutti_session::Target;
 
 use tutti_buffers::{ChannelLayout, ChannelSet, FloatWidth};
 use tutti_buffers::{Interleaved, Sink, SinkFailed};

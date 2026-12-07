@@ -9,10 +9,12 @@
 
 use std::any::Any;
 
+use super::assign::{AnyAssign, Assign, Info, Modify};
 use super::error::{SetRefusal, ValueErrorKind};
 use super::state::Params;
+use super::target::Effective;
 use super::target::{
-    AnyAssign, Assign, Effective, Info, Modify, Modulatable, Staged, TargetId,
+    Modulatable, TargetId,
     sealed::{Lane, Store},
 };
 use super::watcher::{ChangedBy, Stored, StoredChange};
@@ -23,6 +25,19 @@ pub struct Failure {
     pub at: usize,
     pub target: Option<TargetId>,
     pub kind: ValueErrorKind,
+}
+
+/// A target's value in a batch: the slot a landing reads.
+trait Staged {
+    /// The target's identity.
+    fn id(&self) -> TargetId;
+    /// The value the call has built so far.
+    fn value_mut(&mut self) -> &mut dyn Any;
+    /// Whether the slot's cell takes `value`, which is of the slot's type.
+    fn accepts(&self, value: &dyn Any) -> Result<(), SetRefusal>;
+    /// Stores it, and answers the change when the value is not the base the
+    /// slot was read at.
+    fn store(self: Box<Self>) -> Option<StoredChange>;
 }
 
 impl std::fmt::Debug for dyn Staged {
@@ -243,7 +258,7 @@ pub trait IntoAssign<K>: Stageable {}
 ///
 /// ```
 /// # fn get<T: tutti_session::IntoRead>() {}
-/// type T = tutti_session::TempoTarget;
+/// type T = tutti_session::SlotTarget<tutti_session::TempoKind>;
 /// get::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
 /// ```
 ///
@@ -251,7 +266,7 @@ pub trait IntoAssign<K>: Stageable {}
 ///
 /// ```compile_fail
 /// # fn get<T: tutti_session::IntoRead>() {}
-/// type T = tutti_session::TempoTarget;
+/// type T = tutti_session::SlotTarget<tutti_session::TempoKind>;
 /// get::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
 /// ```
 pub trait IntoRead: Readable {}

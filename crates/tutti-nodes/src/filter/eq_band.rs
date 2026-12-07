@@ -18,7 +18,7 @@ use tutti_dsp::{SimdLanes, SvfType};
 /// [`UnitParam`](tutti_units::UnitParam) through the [`ParamSet`] it is
 /// inserted with. Stack several to build a parametric EQ, one band
 /// per [`SvfType`]. A band's bypass is not here: it is `NodeMode::Bypassed`
-/// (a session's `ModeTarget`), the graph's for every node: a crossfade of
+/// (a session's `ModeKind`), the graph's for every node: a crossfade of
 /// [`DECLICK`](tutti_graph_node::DECLICK), bit-exact once it is over.
 ///
 /// Made from an [`EqBandConfig`] (`EqBandNode::from`). `F` is the float of the graph it runs in.

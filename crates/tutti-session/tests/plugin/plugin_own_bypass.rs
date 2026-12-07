@@ -1,5 +1,5 @@
 //! A hosted plugin with a bypass of its own is bypassed by the host writing it:
-//! setting its `ModeTarget` writes the plugin's bypass, `1` for
+//! setting its `ModeKind` writes the plugin's bypass, `1` for
 //! `Bypassed` and `0` for any other mode, once per change. The shared test
 //! plugin (CLAP, in a real `plugin-server`) lists its bypass as a flagged
 //! parameter; the value the plugin reads back is the witness.
@@ -14,7 +14,7 @@ use crate::loading::{LoadKeyed, OpenPlugin as _, Spec};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin_types::PluginRef;
-use tutti_session::{ModeTarget, NodeMode, Session};
+use tutti_session::{ModeKind, NodeMode, Session, SlotTarget, Target};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -78,9 +78,11 @@ fn setting_bypassed_writes_the_plugins_own_bypass_and_active_clears_it() {
     let (mut s, key) = session_with_plugin();
     let node = key.erase();
     assert_eq!(told(&s, node), Some(0.0), "the plugin starts processing");
-    s.set(ModeTarget::of(node).to(NodeMode::Bypassed)).unwrap();
+    s.set(SlotTarget::<ModeKind>::of(node).to(NodeMode::Bypassed))
+        .unwrap();
     until_told(&mut s, node, 1.0, "bypassed was not told");
-    s.set(ModeTarget::of(node).to(NodeMode::Active)).unwrap();
+    s.set(SlotTarget::<ModeKind>::of(node).to(NodeMode::Active))
+        .unwrap();
     until_told(&mut s, node, 0.0, "processing was not told");
 }
 
@@ -92,7 +94,8 @@ fn setting_bypassed_writes_the_plugins_own_bypass_and_active_clears_it() {
 fn a_plugin_replacing_another_under_a_bypassed_node_is_bypassed_as_it_enters() {
     let (mut s, key) = session_with_plugin();
     let node = key.erase();
-    s.set(ModeTarget::of(node).to(NodeMode::Bypassed)).unwrap();
+    s.set(SlotTarget::<ModeKind>::of(node).to(NodeMode::Bypassed))
+        .unwrap();
     until_told(&mut s, node, 1.0, "the first plugin is bypassed");
 
     let outgoing_pid = s

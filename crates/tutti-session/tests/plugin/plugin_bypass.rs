@@ -1,4 +1,4 @@
-//! A hosted plugin's mode is the graph's: a `ModeTarget` set on a plugin node,
+//! A hosted plugin's mode is the graph's: a `ModeKind` set on a plugin node,
 //! over the reference CLAP plugin in a real `plugin-server`.
 //!
 //! A plugin that lists no bypass of its own is bypassed by the graph: its
@@ -18,6 +18,7 @@
 
 use crate::loading::{OpenPlugin, Spec};
 use crate::support;
+use tutti_session::Target;
 
 use tutti_buffers::MaxBlock;
 
@@ -27,7 +28,8 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    MainOutput, Mention, ModeTarget, NodeDecl, NodeMode, PluginDecl, Session, WireStart, Wires,
+    MainOutput, Mention, ModeKind, NodeDecl, NodeMode, PluginDecl, Session, SlotTarget, WireStart,
+    Wires,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -105,7 +107,7 @@ fn rig(mode: NodeMode) -> Rig {
     ))
     .expect("patches");
     let plugin = s.plugin_key(&"plugin").expect("declared");
-    s.set(ModeTarget::of(plugin).to(mode))
+    s.set(SlotTarget::<ModeKind>::of(plugin).to(mode))
         .expect("the plugin node is there");
     let _ = s.update();
     Rig {
@@ -231,7 +233,7 @@ fn a_bypassed_plugin_is_not_called_and_comes_back() {
         "the server answered blocks while its node was bypassed"
     );
 
-    r.s.set(ModeTarget::of(r.plugin).to(NodeMode::Active))
+    r.s.set(SlotTarget::<ModeKind>::of(r.plugin).to(NodeMode::Active))
         .expect("the plugin node is there");
     let _ = r.s.update();
     // The served pipeline is realtime here: a block whose reply is late plays

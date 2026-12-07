@@ -3,6 +3,7 @@
 //! write was given, read back.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use tutti_session::Target;
 
 use crate::filters::filters;
 use tutti_buffers::ChannelLayout;

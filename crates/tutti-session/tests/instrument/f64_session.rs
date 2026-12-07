@@ -7,6 +7,7 @@ use tutti_fixtures::signal::peak;
 use tutti_midi_runtime::MidiKeys;
 use tutti_music::Adsr;
 use tutti_polysynth::{FilterType, OscillatorType, SynthConfig};
+use tutti_session::Target;
 use tutti_session::{
     GeneralMidi, InstrumentDecl, MainOutput, Mention, OfflineSession, Session, Stamp, WireStart,
 };

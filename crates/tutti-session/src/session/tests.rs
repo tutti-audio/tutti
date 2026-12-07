@@ -1,3 +1,4 @@
+use crate::{Modulatable, Target};
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;

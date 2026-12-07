@@ -14,6 +14,7 @@
 //!
 //! [`Phase::MidiOut`]: crate::Phase::MidiOut
 
+use crate::Target;
 use std::collections::BTreeMap;
 use tutti_buffers::Float;
 use tutti_graph_node::{HostValues, NodeConfig, NodeKey, Offset, UmpAt};
@@ -973,7 +974,7 @@ pub(crate) struct MidiState {
     /// Which of an input port's event outputs carries which Group and channel
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
     pub(crate) input_ports: MidiInputPorts,
-    /// The session's one MPE mode ([`MpeModeTarget`](crate::MpeModeTarget)),
+    /// The session's one MPE mode ([`MpeModeKind`](crate::MpeModeKind)),
     /// the cell every input and clip transform reads.
     mpe: MpeCells,
     /// The tempo the session follows, if it does ([`Midi::follow_tempo`]).
@@ -2309,8 +2310,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// drain, to every sink and output port: it is one setting
     /// of the session, not an output's.
     #[must_use]
-    pub const fn output_latency(&self) -> crate::OutputLatencyTarget {
-        crate::OutputLatencyTarget::new()
+    pub const fn output_latency(&self) -> crate::SlotTarget<crate::OutputLatencyKind> {
+        crate::SlotTarget::new(())
     }
 
     /// The terms every output's events are timed by now: the audio

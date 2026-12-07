@@ -17,12 +17,13 @@ use tutti_graph_node::{DeclaredUnit, NodeKey};
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
 
+use super::assign::{AnyAssign, Assign};
 use super::batch::{Batch, Failure, IntoAssign, Stageable};
 use super::error::{SetRefusal, ValueError};
-use super::slot::{SlotCell, SlotId, published_kinds};
+use super::slot::{SlotCell, SlotId};
 use super::state::{Params, ValueState, Values};
 use super::target::{
-    AnyAssign, AnyTarget, Assign, Target, TargetId,
+    AnyTarget, Target, TargetId,
     sealed::{Sealed, Store},
 };
 use super::watcher::StoredChange;
@@ -234,8 +235,6 @@ impl Target for CellParam {
 impl Store for CellParam {
     type Cell = (ParamCell, DeclaredUnit);
 
-    crate::value::no_host_gesture!();
-
     fn resolve(self, params: &Params) -> Option<(Self::Cell, CellValue)> {
         let (cell, unit) = params.unit_cell(self.node, self.addr, self.owner)?;
         let base = CellValue(cell.load(Ordering::Acquire));
@@ -289,8 +288,6 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Target for SlotValue<V> {
 impl<V: Clone + PartialEq + Send + Sync + 'static> Store for SlotValue<V> {
     type Cell = SlotCell<V>;
 
-    crate::value::no_host_gesture!();
-
     fn resolve(self, params: &Params) -> Option<(Self::Cell, V)> {
         let cell = params.slot::<V>(self.id)?;
         let base = cell.load();
@@ -314,47 +311,6 @@ pub(crate) fn declared_param(node: NodeKey, addr: UnitAddr, owner: TypeId, raw: 
         value: CellValue(raw),
     }
     .erase()
-}
-
-/// The slot of the published value of `node` of `initial`'s kind: `None` when
-/// the session addresses no such kind.
-#[cfg_attr(
-    not(any(feature = "midi", feature = "sampler")),
-    allow(unused_variables, reason = "no kind is addressed without a feature")
-)]
-pub(crate) fn published_slot(
-    node: NodeKey,
-    initial: &tutti_graph_node::PublishedInitial,
-) -> Option<SlotId> {
-    published_kinds!(K, id => {
-        initial.value::<K>()?;
-        Some(id(node))
-    })
-}
-
-/// The assignment of `initial` to the published value of `node` of its kind:
-/// `None` when the session addresses no such kind.
-#[cfg_attr(
-    not(any(feature = "midi", feature = "sampler")),
-    allow(unused_variables, reason = "no kind is addressed without a feature")
-)]
-pub(crate) fn declared_published(
-    node: NodeKey,
-    initial: &tutti_graph_node::PublishedInitial,
-) -> Option<AnyAssign> {
-    published_kinds!(K, id => {
-        let value = initial.value::<K>()?;
-        Some(
-            Assign {
-                target: SlotValue::<<K as tutti_graph_node::PublishedKind>::Value> {
-                    id: id(node),
-                    value: PhantomData,
-                },
-                value,
-            }
-            .erase(),
-        )
-    })
 }
 
 /// The assignment of the value `cell` holds, a slot registered as `V`.

@@ -9,6 +9,7 @@ use crate::common::declared::{
     lfo_tolerance, macro_patch, render_lfo, settle,
 };
 use crate::offline::offline_48k;
+use tutti_session::Target;
 
 use std::sync::Arc;
 

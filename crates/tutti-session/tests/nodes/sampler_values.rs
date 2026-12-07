@@ -11,6 +11,7 @@ use tutti_sampler::testing::{free_config, source_config};
 use tutti_sampler::{
     Free, Placed, Streamed, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceWindow,
 };
+use tutti_session::Target;
 use tutti_session::{Session, ValueErrorKind};
 use tutti_units::{Beat, SampleRate};
 

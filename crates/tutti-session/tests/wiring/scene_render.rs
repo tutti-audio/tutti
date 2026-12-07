@@ -32,6 +32,7 @@ use tutti_nodes::{
     DistortionConfig, DistortionNode, LimiterConfig, LimiterControls, LimiterNode, ShapeKind,
     SvfFilterConfig, SvfFilterNode, SvfType, Waveshape,
 };
+use tutti_session::Target;
 use tutti_session::{
     Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
 };

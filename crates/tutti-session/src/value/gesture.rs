@@ -65,12 +65,12 @@ impl Deferred {
 ///
 /// ```
 /// fn send<T: Send>() {}
-/// send::<tutti_session::Gesture<&'static str, tutti_session::TempoTarget>>();
+/// send::<tutti_session::Gesture<&'static str, tutti_session::SlotTarget<tutti_session::TempoKind>>>();
 /// ```
 ///
 /// ```compile_fail
 /// fn clone<T: Clone>() {}
-/// clone::<tutti_session::Gesture<&'static str, tutti_session::TempoTarget>>();
+/// clone::<tutti_session::Gesture<&'static str, tutti_session::SlotTarget<tutti_session::TempoKind>>>();
 /// ```
 pub struct Gesture<K: AppKey, W: IntoTargets> {
     state: Weak<ValueState<K>>,

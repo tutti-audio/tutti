@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_midi_runtime::MidiKeys;

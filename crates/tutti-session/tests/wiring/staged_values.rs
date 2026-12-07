@@ -3,6 +3,7 @@
 //! block that adopts the published tempo, meter and loop allocates nothing.
 
 use std::sync::Arc;
+use tutti_session::Target;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_music::{LoopRange, MeterChange, MeterMap, TimeSignature};

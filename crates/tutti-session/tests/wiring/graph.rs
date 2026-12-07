@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 #[cfg(feature = "export")]
 use tutti_fixtures::WavePlanes;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;

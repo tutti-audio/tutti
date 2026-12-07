@@ -3,6 +3,7 @@
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_music::LoopRange;
+use tutti_session::Target;
 use tutti_session::{Session, TransportHandle};
 use tutti_timeline::{AfterLocate, FadeOut, LoopRegion, MotionCommand, TimedError};
 use tutti_units::{At, Beat, Bpm, Frame, Samples};

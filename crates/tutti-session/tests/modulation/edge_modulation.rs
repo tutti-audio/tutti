@@ -13,12 +13,13 @@ use crate::common::declared::{BLOCK, HalveConfig, LevelConfig, Parts, settle};
 use crate::common::render;
 use crate::echo_node::{EchoConfig, RelayConfig};
 use crate::offline::offline_48k;
+use tutti_session::{Modulatable, Target};
 
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
-    End, FeedbackWires, GainEnd, GainTarget, MainOutput, Mention, ModTargetError, ModulatorDecl,
-    NodeDecl, RangeDecl, Session, WireStart, Wires,
+    End, FeedbackWires, GainEnd, GainKind, MainOutput, Mention, ModTargetError, ModulatorDecl,
+    NodeDecl, RangeDecl, Session, SlotTarget, WireStart, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Hz, Samples};
@@ -73,7 +74,7 @@ fn gain_end() -> GainEnd<&'static str> {
 }
 
 /// The gain knob of the first source's wire.
-fn knob(s: &Session) -> GainTarget {
+fn knob(s: &Session) -> SlotTarget<GainKind> {
     s.gain(&gain_end()).expect("a lane")
 }
 

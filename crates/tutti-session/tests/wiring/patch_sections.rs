@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_session::{

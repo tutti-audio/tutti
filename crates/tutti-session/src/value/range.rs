@@ -9,7 +9,7 @@ use super::error::SetRefusal;
 use super::program::Declared;
 use super::slot::{Slot, SlotCell, SlotId};
 use super::state::Params;
-use super::target::{Target, TargetId, sealed, target_builders};
+use super::target::{Target, TargetId, sealed};
 use tutti_modulation::TargetKey;
 use tutti_units::ParamRange;
 
@@ -118,8 +118,6 @@ impl<U: Scalar> Target for RangeTarget<U> {
 impl<U: Scalar> sealed::Store for RangeTarget<U> {
     type Cell = SlotCell<U::Range>;
 
-    crate::value::no_host_gesture!();
-
     fn resolve(self, params: &Params) -> Option<(Self::Cell, U::Range)> {
         let cell = params.slot::<U::Range>(SlotId::Range(self.target))?;
         let base = cell.load();
@@ -134,4 +132,4 @@ impl<U: Scalar> sealed::Store for RangeTarget<U> {
         cell.store(value);
     }
 }
-target_builders!([U: Scalar] RangeTarget<U>);
+impl<U: Scalar> crate::Watchable for RangeTarget<U> {}

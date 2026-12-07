@@ -9,10 +9,11 @@ use tutti_graph_node::{NodeKey, ParamValue};
 use tutti_rt::ParamCell;
 use tutti_units::{ParamAddr, UnitAddr};
 
+use super::assign::Info;
 use super::batch::Describe;
 use super::error::{SetRefusal, ValueErrorKind};
 use super::state::Params;
-use super::target::{Info, Modulatable, ScalarTarget, Target, TargetId, sealed, target_builders};
+use super::target::{Modulatable, ScalarTarget, Target, TargetId, sealed};
 
 /// One native param of a node in the session's graph, with the unit its value
 /// is in: what `key.cutoff()` returns.
@@ -113,8 +114,6 @@ impl<U: crate::Scalar> ScalarTarget for ParamTarget<U> {
 impl<U: ParamValue> sealed::Store for ParamTarget<U> {
     type Cell = ParamCell;
 
-    crate::value::no_host_gesture!();
-
     fn resolve(self, params: &Params) -> Option<(ParamCell, U)> {
         let cell = params.cell(self.node, self.addr, self.owner)?;
         let base = U::from_cell(cell.load(Ordering::Acquire));
@@ -141,7 +140,7 @@ impl<U: ParamValue> sealed::Lane for ParamTarget<U> {
     }
 }
 
-target_builders!(moved [U: ParamValue] ParamTarget<U>);
+impl<U: ParamValue> crate::Watchable for ParamTarget<U> {}
 
 /// What a control shows of a native param ([`ParamTarget::info`]).
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,4 +1,4 @@
-//! The session's node mixes: `MixTarget` over the executor's blend
+//! The session's node mixes: `MixKind` over the executor's blend
 //! of a node's output with its aligned input (`tutti-graph/tests/mixing/mix.rs` pins
 //! the formula, the ramp, the ends and the composition with modes; this suite
 //! pins what the session adds: the call reaches the running unit, is a
@@ -14,6 +14,7 @@ use crate::committed::committed;
 use crate::halve_rig::{A, Stage, all_are, chain, rig};
 use tutti_graph::Fade;
 use tutti_graph_node::ForkByClone;
+use tutti_session::Target;
 use tutti_session::{NodeDecl, NodeMode, Session, SessionEvent, SetRefusal, ValueErrorKind};
 use tutti_units::{Mix, Samples};
 

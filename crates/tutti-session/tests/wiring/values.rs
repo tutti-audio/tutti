@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use tutti_session::Target;
 
 use crate::filters::{filters, low_pass};
 use tutti_buffers::{ChannelLayout, ChannelTopology};

@@ -6,6 +6,7 @@
 //! see what the plugin took.
 
 use super::{host, load_fake_node};
+use crate::Target;
 use std::sync::Arc;
 
 use crate::{

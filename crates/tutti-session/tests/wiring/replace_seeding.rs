@@ -5,6 +5,7 @@
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_session::Target;
 use tutti_session::{NodeDecl, Session, SessionEvent};
 use tutti_units::{Hz, Q, SampleRate};
 

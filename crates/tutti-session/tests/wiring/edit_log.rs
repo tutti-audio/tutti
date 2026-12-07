@@ -3,6 +3,7 @@
 
 use crate::filters::filters;
 use tutti_buffers::ChannelLayout;
+use tutti_session::Target;
 use tutti_session::{ChangedBy, EditLog, EditMark, Session};
 use tutti_units::{Hz, Q, SampleRate, UndoSteps};
 

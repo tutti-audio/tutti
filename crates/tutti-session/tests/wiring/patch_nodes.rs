@@ -7,6 +7,7 @@
 use tutti_buffers::ChannelLayout;
 use tutti_graph::Fade;
 use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status, Stepped};
+use tutti_session::Target;
 use tutti_session::{
     ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,
     ValueErrorKind,

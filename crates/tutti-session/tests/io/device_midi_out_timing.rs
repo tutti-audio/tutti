@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tutti_platform::Instant;
 use tutti_rt::Mutex;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};

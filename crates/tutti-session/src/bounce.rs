@@ -2429,6 +2429,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Modulatable;
+    use crate::Target;
     use crate::{InputPort, MainOutput, Phase, PhaseCx};
     use tutti_export::Stage;
     use tutti_fixtures::{WavePlanes, block_on};

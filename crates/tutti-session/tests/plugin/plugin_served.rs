@@ -8,6 +8,7 @@
 //! -p tutti-plugin-probe`.
 
 use std::time::Duration;
+use tutti_session::Target;
 
 use tutti_platform::Instant;
 

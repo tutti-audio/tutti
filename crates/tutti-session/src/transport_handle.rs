@@ -75,22 +75,22 @@ impl TransportHandle {
     /// The project's tempo, a target of [`Session::set`](crate::Session::set)
     /// and [`Session::get`](crate::Session::get).
     #[must_use]
-    pub const fn tempo(&self) -> crate::TempoTarget {
-        crate::TempoTarget::new()
+    pub const fn tempo(&self) -> crate::SlotTarget<crate::TempoKind> {
+        crate::SlotTarget::new(())
     }
 
     /// The project's meter, a target of [`Session::set`](crate::Session::set)
     /// and [`Session::get`](crate::Session::get).
     #[must_use]
-    pub const fn meter(&self) -> crate::MeterTarget {
-        crate::MeterTarget::new()
+    pub const fn meter(&self) -> crate::SlotTarget<crate::MeterKind> {
+        crate::SlotTarget::new(())
     }
 
     /// The loop region, a target of [`Session::set`](crate::Session::set)
     /// and [`Session::get`](crate::Session::get).
     #[must_use]
-    pub const fn looping(&self) -> crate::LoopTarget {
-        crate::LoopTarget::new()
+    pub const fn looping(&self) -> crate::SlotTarget<crate::LoopKind> {
+        crate::SlotTarget::new(())
     }
 
     /// The playhead as the engine's last block wrote it; the default while no

@@ -13,6 +13,7 @@
 
 use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
+use tutti::Target;
 use tutti::codec::Encoding;
 use tutti::modulation::Lfo;
 use tutti::nodes::{FreeverbConfig, SvfFilterConfig, SvfType};

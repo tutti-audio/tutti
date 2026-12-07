@@ -15,6 +15,7 @@ use crate::common::declared::{
     lfo_patch, lfo_patch_in, lfo_tolerance, render_lfo, settle,
 };
 use crate::offline::offline_48k;
+use tutti_session::Target;
 
 use std::sync::Arc;
 
@@ -928,10 +929,10 @@ fn wire_gain() -> tutti_session::GainEnd<&'static str> {
 /// The slots a wire's declarations make live: depth, polarity, curve, range,
 /// automation, and the polarity of a scaled route's scale.
 struct GainTargets {
-    depth: tutti_session::DepthTarget,
-    polarity: tutti_session::PolarityTarget,
-    scale_polarity: tutti_session::PolarityTarget,
-    curve: tutti_session::CurveTarget,
+    depth: tutti_session::SlotTarget<tutti_session::DepthKind>,
+    polarity: tutti_session::SlotTarget<tutti_session::PolarityKind>,
+    scale_polarity: tutti_session::SlotTarget<tutti_session::PolarityKind>,
+    curve: tutti_session::SlotTarget<tutti_session::CurveKind>,
     range: tutti_session::RangeTarget<Gain>,
     automation: tutti_session::AutomationTarget<Gain>,
 }

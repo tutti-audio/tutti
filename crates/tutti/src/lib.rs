@@ -205,11 +205,11 @@ pub use tutti_session::{
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeTarget, CurveTarget,
-    DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead, LoopTarget,
-    MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, OutputPolicyTarget, ParamTarget,
-    PolarityTarget, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo,
-    TempoTarget, ValueError, ValueErrorKind, Values,
+    AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeKind, CurveKind,
+    DepthKind, Effective, GainKind, GainTargetError, Info, IntoAssign, IntoRead, LoopKind,
+    MeterKind, MixKind, ModeKind, Modify, Modulatable, OutputPolicyKind, ParamTarget, PolarityKind,
+    RangeTarget, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget, Target, TargetInfo,
+    TempoKind, ValueError, ValueErrorKind, Values,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
@@ -245,23 +245,21 @@ pub use tutti_session::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,
     IntoWatched, SavedValues, Watchable, Watcher,
 };
-#[cfg(all(feature = "session", feature = "midi"))]
-pub use tutti_session::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLatencyTarget};
 #[cfg(all(feature = "session", feature = "device"))]
 pub use tutti_session::{Device, DeviceClock, DeviceEvent, LiveSession};
-#[cfg(all(feature = "session", feature = "sampler"))]
-pub use tutti_session::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
 #[cfg(all(feature = "session", feature = "midi", feature = "analyze"))]
 pub use tutti_session::{
     LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
-    MidiMap, PluginAutomationModeTarget, PluginMidiMapTarget, PluginParamRefusal,
-    PluginParamTarget, PluginTrackInfoTarget, PluginUnit, UnitError,
+    MidiMap, PluginAutomationModeKind, PluginMidiMapTarget, PluginParamRefusal, PluginParamTarget,
+    PluginTrackInfoKind, PluginUnit, UnitError,
 };
 #[cfg(all(feature = "session", feature = "midi-hardware"))]
-pub use tutti_session::{MidiPolicyTarget, Mpe11Target};
+pub use tutti_session::{MidiPolicyKind, Mpe11Kind};
+#[cfg(all(feature = "session", feature = "midi"))]
+pub use tutti_session::{MpeModeKind, OutputLatencyKind};
 #[cfg(all(feature = "session", feature = "sampler"))]
 pub use tutti_session::{OpenStream, OpenStreamError, OpenedStream, OpeningStream};
 #[cfg(all(feature = "session", feature = "plugin"))]

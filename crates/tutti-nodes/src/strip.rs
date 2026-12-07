@@ -5,7 +5,7 @@
 //! the [`ParamSet`](tutti_graph_node::ParamSet) it is inserted with, so a host sets it with the same
 //! generic machinery it uses for a filter cutoff and needs no downcast. A
 //! strip's mute is not here: muting is graph state, `NodeMode::Muted`
-//! (a session's `ModeTarget`), the same for every node.
+//! (a session's `ModeKind`), the same for every node.
 //!
 //! Every scalar lives in a cell the node's [`ParamSet`](tutti_graph_node::ParamSet) addresses by
 //! [`UnitParam`] — the same shape every other node in this crate uses — so a

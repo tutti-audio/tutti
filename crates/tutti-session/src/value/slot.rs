@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph_node::{ErasedPublished, Initials, NodeKey, SettingCell};
+use tutti_graph_node::{Initials, NodeKey, SettingCell};
 use tutti_music::MeterMap;
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
 use tutti_rt::{AtomicCell, AtomicWord, Mutex};
@@ -17,10 +17,13 @@ use tutti_tempo::TempoMap;
 use tutti_timeline::{LoopEdit, LoopRegion, ProjectMeter, Transport, TransportSettings};
 use tutti_units::{Amplitude, At};
 
+use super::assign::AnyAssign;
 use super::error::SetRefusal;
-use super::saved::{capture, published_slot};
+use super::published::published_slot;
+use super::saved::capture;
+use super::slot_target::{ClickVolumeKind, SlotTarget};
 use super::state::Params;
-use super::target::{AnyAssign, Modulatable, Target, TargetId, sealed, target_builders};
+use super::target::{Target, TargetId, sealed};
 use tutti_modulation::{RouteKey, SignalKey, TargetKey, TimeKey};
 
 use crate::ChannelEdge;
@@ -359,449 +362,6 @@ impl Params {
     }
 }
 
-/// Writes the target, `Target`, `Store` and builders of a slot target whose
-/// value type is fixed.
-macro_rules! slot_target {
-    (moved $(#[$meta:meta])* $name:ident, $value:ty, $id:expr) => {
-        slot_target!(@define [$(#[$meta])*] $name, $value, $id);
-        target_builders!(moved [] $name);
-    };
-    ($(#[$meta:meta])* $name:ident, $value:ty, $id:expr) => {
-        slot_target!(@define [$(#[$meta])*] $name, $value, $id);
-        target_builders!([] $name);
-    };
-    (@define [$(#[$meta:meta])*] $name:ident, $value:ty, $id:expr) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct $name(());
-
-        impl $name {
-            pub(crate) const fn new() -> Self {
-                Self(())
-            }
-        }
-
-        impl sealed::Sealed for $name {
-            fn id(self) -> TargetId {
-                TargetId::Slot($id)
-            }
-        }
-        impl Target for $name {
-            type Value = $value;
-        }
-        impl sealed::Store for $name {
-            type Cell = SlotCell<$value>;
-
-            crate::value::no_host_gesture!();
-
-            fn resolve(self, params: &Params) -> Option<(Self::Cell, $value)> {
-                let cell = params.slot::<$value>($id)?;
-                let base = cell.load();
-                Some((cell, base))
-            }
-
-            fn check(cell: &Self::Cell, value: &$value) -> Result<(), SetRefusal> {
-                cell.check(value)
-            }
-
-            fn store(cell: &Self::Cell, value: &$value) {
-                cell.store(value);
-            }
-        }
-    };
-}
-
-slot_target!(
-    moved
-    /// The project's tempo: the map the engine takes at the first block after
-    /// the next [`Session::update`](crate::Session::update), as
-    /// `session.transport_handle().tempo()` names it.
-    ///
-    /// A constant tempo is a one-step map, `tempo.to(TempoMap::constant(bpm)?)`;
-    /// a map by value works as it stands. The value is the **base**, the map
-    /// the app writes: a write is read back at once, and the update publishes
-    /// it with the meter and the other staged values. A live tempo the session
-    /// follows ([`Midi::follow_tempo`](crate::Midi::follow_tempo)) lies over
-    /// the base: [`effective`](Self::effective) reads the map the engine uses,
-    /// the base up to the first live step and the live steps after it, and the
-    /// base while nothing is followed.
-    TempoTarget,
-    Arc<TempoMap>,
-    SlotId::Tempo
-);
-
-slot_target!(
-    moved
-    /// The project's meter, which the metronome and every hosted plugin read
-    /// once per block, as `session.transport_handle().meter()` names it. The
-    /// value is the **base**, as the tempo's is: a write is read back at once
-    /// and published by the next [`Session::update`](crate::Session::update),
-    /// and [`effective`](Self::effective) reads the meter in force, with the
-    /// time signatures a followed source set.
-    MeterTarget,
-    Arc<MeterMap>,
-    SlotId::Meter
-);
-
-impl Modulatable for TempoTarget {}
-impl Modulatable for MeterTarget {}
-
-impl sealed::Lane for TempoTarget {
-    fn delivered(self, params: &Params) -> Option<Arc<TempoMap>> {
-        params
-            .slot::<Arc<TempoMap>>(SlotId::Tempo)
-            .map(|cell| cell.effective())
-    }
-}
-
-impl sealed::Lane for MeterTarget {
-    fn delivered(self, params: &Params) -> Option<Arc<MeterMap>> {
-        params
-            .slot::<Arc<MeterMap>>(SlotId::Meter)
-            .map(|cell| cell.effective())
-    }
-}
-
-slot_target!(
-    /// The loop region: its bounds, kept while looping is disarmed, and
-    /// whether looping is armed ([`LoopRegion`]), as
-    /// `session.transport_handle().looping()` names it.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update) as one edit for the next
-    /// block, so the engine takes the bounds and the arming together; a
-    /// read answers the pending region, else the one sent and not yet
-    /// applied, else the one the engine last published. Disarm
-    /// with `looping.modify(|r| LoopRegion::new(r.bounds(), false))`. A
-    /// change at a frame or beat is a [`LoopEdit`] scheduled on the
-    /// transport.
-    LoopTarget,
-    LoopRegion,
-    SlotId::Loop
-);
-
-slot_target!(
-    /// The click's level, `0.0..=1.0` in linear [`Amplitude`], as
-    /// `session.click().volume()` names it. NaN and infinity are refused with
-    /// [`SetRefusal::NotFinite`], a finite level outside the range with
-    /// [`SetRefusal::OutOfRange`].
-    ClickVolumeTarget,
-    Amplitude,
-    SlotId::ClickVolume
-);
-
-slot_target!(
-    /// Where the mix lands ([`OutputPolicy`](crate::OutputPolicy)), as
-    /// `session.policy::<OutputPolicy>()` names it. A write is checked
-    /// against the device and the main output now, staged, and applied by the next
-    /// [`Session::update`](crate::Session::update), live. It is refused with
-    /// [`SetRefusal::OutputPolicy`] when it has no place.
-    OutputPolicyTarget,
-    crate::OutputPolicy,
-    SlotId::OutputPolicy
-);
-
-#[cfg(feature = "midi-hardware")]
-slot_target!(
-    /// Who the session is on the MIDI wire ([`MidiPolicy`](crate::MidiPolicy)),
-    /// as `session.policy::<MidiPolicy>()` names it. A write is applied by the
-    /// next [`Session::update`](crate::Session::update), and is refused with
-    /// [`SetRefusal::MidiPolicy`] for an identity on a session with no OS
-    /// MIDI layer.
-    MidiPolicyTarget,
-    crate::MidiPolicy,
-    SlotId::MidiPolicy
-);
-
-#[cfg(feature = "midi")]
-slot_target!(
-    /// The MIDI outputs' own latency and offset: what a MIDI device takes to
-    /// sound an event, and a trim on top, as `session.midi().output_latency()`
-    /// names it. It applies from the next drain, to every output: it is one
-    /// setting of the session, not an output's.
-    OutputLatencyTarget,
-    tutti_midi_runtime::OutputLatency,
-    SlotId::OutputLatency
-);
-
-/// Writes the target, `Target`, `Store` and builders of a slot target whose
-/// `SlotId` is built from a key of the thing it is on (`$key`), with the
-/// value type fixed.
-macro_rules! keyed_slot_target {
-    ($(#[$meta:meta])* $name:ident, $value:ty, $key:ty, $id:ident) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct $name($key);
-
-        impl $name {
-            pub(crate) const fn new(key: $key) -> Self {
-                Self(key)
-            }
-        }
-
-        impl sealed::Sealed for $name {
-            fn id(self) -> TargetId {
-                TargetId::Slot(SlotId::$id(self.0))
-            }
-        }
-        impl Target for $name {
-            type Value = $value;
-        }
-        impl sealed::Store for $name {
-            type Cell = SlotCell<$value>;
-
-            crate::value::no_host_gesture!();
-
-            fn resolve(self, params: &Params) -> Option<(Self::Cell, $value)> {
-                let cell = params.slot::<$value>(SlotId::$id(self.0))?;
-                let base = cell.load();
-                Some((cell, base))
-            }
-
-            fn check(cell: &Self::Cell, value: &$value) -> Result<(), SetRefusal> {
-                cell.check(value)
-            }
-
-            fn store(cell: &Self::Cell, value: &$value) {
-                cell.store(value);
-            }
-        }
-        target_builders!([] $name);
-    };
-}
-pub(super) use keyed_slot_target;
-
-/// Writes the target, `Target`, `Store` and builders of a slot target on a node
-/// of the graph: its `SlotId` names the node, and the value type is fixed.
-#[cfg(any(feature = "midi", feature = "sampler"))]
-macro_rules! node_slot_target {
-    ($(#[$meta:meta])* $name:ident, $value:ty, $id:ident) => {
-        keyed_slot_target!($(#[$meta])* $name, $value, NodeKey, $id);
-
-        impl $name {
-            /// The node the target is on.
-            #[must_use]
-            pub const fn node(self) -> NodeKey {
-                self.0
-            }
-        }
-    };
-}
-
-#[cfg(feature = "midi")]
-node_slot_target!(
-    /// The events a MIDI clip node plays, as `clip.events()` names them: a
-    /// [`ClipEvents`](tutti_midi_runtime::ClipEvents), built by collecting
-    /// [`TimedMidiEvent`](tutti_midi_runtime::TimedMidiEvent)s, which sorts
-    /// them, pairs each note-off with its note-on and builds the chase table
-    /// where the clip is built.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update); the clip is the node's
-    /// from its next block after that, which ends the notes the last one left
-    /// sounding. A value equal to the clip in force (the same events and note
-    /// pairing) changes nothing, so rebuilding the same clip cuts no note. A
-    /// read answers the staged clip, else the one in force. A write to a node
-    /// removed before the update is dropped.
-    ClipEventsTarget,
-    Arc<tutti_midi_runtime::ClipEvents>,
-    ClipEvents
-);
-
-#[cfg(feature = "midi")]
-node_slot_target!(
-    /// The chord and scale changes a harmony node sends, as `harmony.changes()`
-    /// names them: [`HarmonyChanges`](tutti_midi_runtime::HarmonyChanges),
-    /// built by collecting [`TimedHarmony`](tutti_midi_runtime::TimedHarmony)s
-    /// in any order.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update); the changes are the node's
-    /// from its next block after that, which re-states the context in force
-    /// on that block's first frame. A value equal to the changes in force
-    /// changes nothing. A read answers the staged changes, else the ones in
-    /// force.
-    HarmonyTarget,
-    Arc<tutti_midi_runtime::HarmonyChanges>,
-    Harmony
-);
-
-#[cfg(feature = "sampler")]
-node_slot_target!(
-    /// Where a placed sampler voice sits on the transport, as `sampler.window()`
-    /// names it: a [`VoiceWindow`](tutti_sampler::VoiceWindow) moves it. A
-    /// voice is placed or free-running for its node's life, so only a placed
-    /// voice has a window: a write to a free-running voice's names a value the
-    /// node does not have and fails at the call. Stretch applies only to a
-    /// placed voice.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update); the voice reads the window
-    /// from its next block after that. A read answers the staged window, else
-    /// the one in force. A write to a node removed before the update is
-    /// dropped.
-    WindowTarget,
-    tutti_sampler::VoiceWindow,
-    Window
-);
-
-#[cfg(feature = "sampler")]
-node_slot_target!(
-    /// A sampler voice's loop, as `sampler.looping()` names it: `Some` plays
-    /// the [`Loop`](tutti_sampler::Loop), `None` plays once.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update). The voice's node applies
-    /// it to a resident source at its next block after that. For a streamed
-    /// voice the streamer reads the same cell on its next cycle and applies
-    /// the loop to the ring's layout, which the node reads: the session
-    /// forwards nothing. A read answers the staged loop, else the one in
-    /// force. A write to a node removed before the update is dropped.
-    LoopingTarget,
-    Option<tutti_sampler::Loop>,
-    Looping
-);
-
-#[cfg(feature = "sampler")]
-node_slot_target!(
-    /// Which way a sampler voice plays, as `sampler.direction()` names it:
-    /// [`Direction::Reverse`](tutti_sampler::PlayDirection) reads the source from
-    /// its end and ignores the loop.
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update), and lands as the loop's
-    /// does: a resident voice at its next block, a streamed one through the
-    /// streamer's next cycle. A free-running voice (no window) turned mid-play
-    /// jumps rather than continuing: its cursor `p` then reads the file
-    /// mirrored, frame `len - 1 - p`, and goes on backwards from there. A read
-    /// answers the staged direction, else the one in force. A write to a node removed before the update is dropped.
-    DirectionTarget,
-    tutti_sampler::PlayDirection,
-    Direction
-);
-
-#[cfg(feature = "sampler")]
-node_slot_target!(
-    /// A sampler voice's varispeed, as `sampler.speed()` names it: the rate
-    /// the voice reads its source at, pitch following it
-    /// ([`PlaybackRate::UNITY`](tutti_units::PlaybackRate) is normal speed).
-    /// A rate that is not finite is refused with [`SetRefusal::NotFinite`],
-    /// and one outside [`MIN`](tutti_units::PlaybackRate::MIN)..=
-    /// [`MAX`](tutti_units::PlaybackRate::MAX) with [`SetRefusal::OutOfRange`].
-    ///
-    /// A write is staged and published by the next
-    /// [`Session::update`](crate::Session::update); the voice's node reads it
-    /// at its next block after that, on either tier (a streamed voice's node
-    /// hands it on to the stream's playback cells). A read answers the staged
-    /// rate, else the one in force. A write to a node removed before the
-    /// update is dropped.
-    SpeedTarget,
-    tutti_units::PlaybackRate,
-    Speed
-);
-
-/// Generates a [`Key`](crate::Key)'s method for each published kind, from the
-/// node's [`HasPublished`](tutti_graph_node::HasPublished): only a node that
-/// publishes the kind has the method.
-macro_rules! published_methods {
-    ($($(#[$cfg:meta])* $name:ident, $target:ident => $kind:ty, $doc:literal;)+) => {
-        impl<N: ?Sized> crate::Key<N> {$(
-            #[doc = $doc]
-            $(#[$cfg])*
-            #[must_use]
-            pub const fn $name(self) -> $target
-            where
-                N: tutti_graph_node::HasPublished<$kind>,
-            {
-                $target::new(self.erase())
-            }
-        )+}
-    };
-}
-
-// A published kind is listed three times: here (its key method), in `SlotId`
-// (its slot) and in `published_kinds!` (registration and the patch's write).
-// A new kind goes in all three.
-published_methods! {
-    #[cfg(feature = "midi")]
-    events, ClipEventsTarget => tutti_midi_runtime::ClipEventsKind,
-        "The events the clip plays (only a node that publishes them has this method).";
-    #[cfg(feature = "midi")]
-    changes, HarmonyTarget => tutti_midi_runtime::HarmonyChangesKind,
-        "The chord and scale changes the node sends (only a node that publishes them has this method).";
-    #[cfg(feature = "sampler")]
-    window, WindowTarget => tutti_sampler::WindowKind,
-        "The window the voice plays on the transport (only a node that publishes it has this method).";
-    #[cfg(feature = "sampler")]
-    looping, LoopingTarget => tutti_sampler::LoopingKind,
-        "The voice's loop (only a node that publishes it has this method).";
-    #[cfg(feature = "sampler")]
-    direction, DirectionTarget => tutti_sampler::DirectionKind,
-        "Which way the voice plays (only a node that publishes it has this method).";
-    #[cfg(feature = "sampler")]
-    speed, SpeedTarget => tutti_sampler::SpeedKind,
-        "The voice's varispeed (only a node that publishes it has this method).";
-}
-
-#[cfg(feature = "midi")]
-slot_target!(
-    /// The session's MPE mode ([`MpeMode`](tutti_midi_protocol::MpeMode)), as
-    /// `session.mpe()` names it: how the hardware inputs are read and how
-    /// every clip's MIDI is transformed. It begins as the builder's
-    /// ([`SessionBuilder::mpe_mode`](crate::SessionBuilder::mpe_mode)),
-    /// `Disabled` by default.
-    ///
-    /// It is one value for everything that follows it: each input's input node
-    /// and each clip's MPE transform (the node [`Midi::play_clip`](crate::Midi::play_clip)
-    /// wires between a clip and its target) adopts it at its next block, and
-    /// a clip played later starts in it. A new mode stops and resets the
-    /// channels that enter or leave MPE control, and the others keep their
-    /// notes; the mode in force changes nothing. The transforms are the one
-    /// holder of the zones: an instrument, whenever it was added, reads
-    /// per-note and per-channel messages and no zone. A MIDI source played
-    /// into an instrument by hand is not classic MPE and is not transformed.
-    ///
-    /// A device that enables the MIDI-CI MPE Profile (M2-120) is not under this
-    /// mode: its input follows the Profile's zones and rules, in the Groups it
-    /// enabled them on, until it disables the Profile or goes. The session
-    /// does that from the peer's Profile reports (`MidiEvent::CiProfiles`).
-    MpeModeTarget,
-    tutti_midi_protocol::MpeMode,
-    SlotId::MpeMode
-);
-
-#[cfg(feature = "midi-hardware")]
-keyed_slot_target!(
-    /// The MPE 1.1 (M1-100) zones an app chooses for one Group of a MIDI output
-    /// port's device, as `Mpe11Target::of(&output, group)` names them:
-    /// `Some` sends the Configuration Message of each zone and then MPE to it,
-    /// `None` ends the zones (a Configuration Message with no Member Channels).
-    /// It is the alternate translation M2-104 D.4.2 allows for a device that
-    /// has no MPE Profile: an MPE Profile the device enables takes precedence
-    /// while it is enabled, and the zones here are used again after it ends.
-    ///
-    /// A write lands in the next [`Session::update`](crate::Session::update).
-    /// The value is kept across an unplug and a replug of the port: the device
-    /// that returns is sent the zones in force. A read answers the value last
-    /// written, `None` before any. The target exists while the node is a MIDI
-    /// output port of the session ([`MidiOutput`](crate::MidiOutput));
-    /// a call that names any other node, or a port that has left, fails with
-    /// `NoSuchTarget`.
-    Mpe11Target,
-    Option<tutti_midi_protocol::Mpe11Zones>,
-    (NodeKey, tutti_ump::MidiGroup),
-    Mpe11
-);
-
-#[cfg(feature = "midi-hardware")]
-impl Mpe11Target {
-    /// The zones of `group` of the device output port `output`.
-    #[must_use]
-    pub fn of(output: &crate::MidiOutput, group: tutti_ump::MidiGroup) -> Self {
-        Self::new((output.node(), group))
-    }
-}
-
 /// A setting held in one atomic word ([`AtomicWord`]): the click's
 /// [`MetronomeMode`], as `session.click().mode()` names it. The audio thread reads it
 /// once per block; a write lands at once.
@@ -858,8 +418,6 @@ impl<T: AtomicWord + PartialEq + Send + Sync + 'static> Target for SettingTarget
 impl<T: AtomicWord + PartialEq + Send + Sync + 'static> sealed::Store for SettingTarget<T> {
     type Cell = SlotCell<SettingWord>;
 
-    crate::value::no_host_gesture!();
-
     /// A slot whose word is another enum's is no target of `T`'s.
     fn resolve(self, params: &Params) -> Option<(Self::Cell, T)> {
         let cell = params.slot::<SettingWord>(self.id)?;
@@ -878,7 +436,7 @@ impl<T: AtomicWord + PartialEq + Send + Sync + 'static> sealed::Store for Settin
         cell.store(&SettingWord::of(*value));
     }
 }
-target_builders!([T: AtomicWord + PartialEq + Send + Sync + 'static] SettingTarget<T>);
+impl<T: AtomicWord + PartialEq + Send + Sync + 'static> crate::Watchable for SettingTarget<T> {}
 
 // The session's cells.
 
@@ -954,108 +512,6 @@ impl<C: Held> Stage for PublishedSlot<C> {
         }
     }
 }
-
-/// A node's published cell as a slot's control side: what the node handed its
-/// [`NodeParts`](tutti_graph_node::NodeParts) as a [`Published`](tutti_graph_node::Published).
-#[cfg(any(feature = "midi", feature = "sampler"))]
-pub(crate) struct NodeCell<V>(Arc<dyn tutti_graph_node::Published<Value = V>>);
-
-#[cfg(any(feature = "midi", feature = "sampler"))]
-impl<V: Clone + PartialEq + Send + Sync + 'static> Held for NodeCell<V> {
-    type Value = V;
-
-    fn current(&self) -> V {
-        self.0.current()
-    }
-
-    fn replace(&self, value: &V) -> bool {
-        self.0.replace(value);
-        true
-    }
-}
-
-/// `cell` as the slot of its value type.
-#[cfg(any(feature = "midi", feature = "sampler"))]
-fn node_cell<V: Clone + PartialEq + Send + Sync + 'static>(
-    cell: Arc<dyn tutti_graph_node::Published<Value = V>>,
-) -> Erased {
-    erase_staged::<V, _>(PublishedSlot::new(NodeCell(cell)))
-}
-
-/// The slot a node's published cell is registered as under `node`, when its
-/// kind is one the session knows (each kind here has the value type its
-/// session target holds): a node that publishes another kind has nothing that
-/// can address its value, and is left out.
-#[cfg_attr(
-    not(any(feature = "midi", feature = "sampler")),
-    allow(unused_variables, reason = "no kind is addressed without a feature")
-)]
-pub(crate) fn slot_of(node: NodeKey, entry: &ErasedPublished) -> Option<(SlotId, Erased)> {
-    published_kinds!(K, id => Some((id(node), node_cell(entry.cell::<K>()?))))
-}
-
-/// The first `Some` that `$body` answers for a published kind the session
-/// addresses, with `$kind` the kind's type and `$id` the function that makes
-/// its slot of a node: the one list of those kinds. A node that publishes
-/// another kind has nothing that can address its value, and the session
-/// leaves it out.
-// A new kind also goes in `published_methods!` and `SlotId`.
-macro_rules! published_kinds {
-    ($kind:ident, $id:ident => $body:expr) => {{
-        #[allow(unused_mut, reason = "no kind is addressed without a feature")]
-        let mut answer = None;
-        #[cfg(feature = "midi")]
-        {
-            answer = answer.or_else(|| {
-                type $kind = tutti_midi_runtime::ClipEventsKind;
-                let $id: fn(NodeKey) -> SlotId = SlotId::ClipEvents;
-                (|| $body)()
-            });
-            answer = answer.or_else(|| {
-                type $kind = tutti_midi_runtime::HarmonyChangesKind;
-                let $id: fn(NodeKey) -> SlotId = SlotId::Harmony;
-                (|| $body)()
-            });
-        }
-        #[cfg(feature = "sampler")]
-        {
-            answer = answer.or_else(|| {
-                type $kind = tutti_sampler::WindowKind;
-                let $id: fn(NodeKey) -> SlotId = SlotId::Window;
-                (|| $body)()
-            });
-            answer = answer.or_else(|| {
-                type $kind = tutti_sampler::LoopingKind;
-                let $id: fn(NodeKey) -> SlotId = SlotId::Looping;
-                (|| $body)()
-            });
-            answer = answer.or_else(|| {
-                type $kind = tutti_sampler::DirectionKind;
-                let $id: fn(NodeKey) -> SlotId = SlotId::Direction;
-                (|| $body)()
-            });
-            answer = answer.or_else(|| {
-                type $kind = tutti_sampler::SpeedKind;
-                let $id: fn(NodeKey) -> SlotId = SlotId::Speed;
-                (|| $body)()
-            });
-            // A pool's voices, at each float a session runs in: one slot, the
-            // value type of the kind the node published.
-            answer = answer.or_else(|| {
-                type $kind = tutti_sampler::VoiceTableKind<f32>;
-                let $id: fn(NodeKey) -> SlotId = SlotId::VoiceTable;
-                (|| $body)()
-            });
-            answer = answer.or_else(|| {
-                type $kind = tutti_sampler::VoiceTableKind<f64>;
-                let $id: fn(NodeKey) -> SlotId = SlotId::VoiceTable;
-                (|| $body)()
-            });
-        }
-        answer
-    }};
-}
-pub(super) use published_kinds;
 
 /// The tempo map, in the transport's settings.
 pub(crate) struct TempoCell {
@@ -1258,8 +714,8 @@ impl ClickTargets {
 
     /// The click's level.
     #[must_use]
-    pub const fn volume(self) -> ClickVolumeTarget {
-        ClickVolumeTarget::new()
+    pub const fn volume(self) -> SlotTarget<ClickVolumeKind> {
+        SlotTarget::new(())
     }
 
     /// When the click sounds.
@@ -1329,6 +785,7 @@ impl<V: Clone + Send + Sync + 'static> Slot<V> for Cell<V> {
 #[cfg(all(test, feature = "midi"))]
 mod tests {
     use super::*;
+    use crate::value::published::NodeCell;
     use tutti_midi_protocol::MpeMode;
     use tutti_rt::Publisher;
 

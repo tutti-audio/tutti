@@ -13,13 +13,14 @@ use std::sync::{Arc, Weak};
 use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
+use super::assign::Assign;
 use super::batch::{Batch, Failure, Stageable};
 use super::edit_log::{LogSlot, RawMark};
 use super::error::{ValueError, ValueErrorKind};
 use super::saved::Captured;
 use super::state::{Params, ValueState};
 use super::target::{
-    Assign, Target, TargetId,
+    Target, TargetId,
     sealed::{GestureStep, Sealed, Store},
 };
 use crate::AppKey;
@@ -48,7 +49,7 @@ pub enum ChangedBy {
 ///
 /// ```
 /// # fn watchable<T: tutti_session::Watchable>() {}
-/// watchable::<tutti_session::TempoTarget>();
+/// watchable::<tutti_session::SlotTarget<tutti_session::TempoKind>>();
 /// ```
 #[cfg_attr(
     feature = "plugin",
@@ -648,7 +649,7 @@ use seal_watched::Sealed as Watched;
 ///
 /// ```
 /// # fn gestured<T: tutti_session::IntoTargets>() {}
-/// type T = tutti_session::TempoTarget;
+/// type T = tutti_session::SlotTarget<tutti_session::TempoKind>;
 /// gestured::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
 /// ```
 ///
@@ -656,7 +657,7 @@ use seal_watched::Sealed as Watched;
 ///
 /// ```compile_fail
 /// # fn gestured<T: tutti_session::IntoTargets>() {}
-/// type T = tutti_session::TempoTarget;
+/// type T = tutti_session::SlotTarget<tutti_session::TempoKind>;
 /// gestured::<(T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T)>();
 /// ```
 pub trait IntoTargets: Targets + Send + 'static {}
@@ -668,7 +669,7 @@ pub trait IntoTargets: Targets + Send + 'static {}
 ///
 /// ```
 /// # fn watched<T: tutti_session::IntoWatched>() {}
-/// watched::<tutti_session::TempoTarget>();
+/// watched::<tutti_session::SlotTarget<tutti_session::TempoKind>>();
 /// ```
 #[cfg_attr(
     feature = "plugin",
@@ -853,12 +854,12 @@ for_tuples!(target_tuples);
 ///
 /// ```
 /// fn send<T: Send>() {}
-/// send::<tutti_session::Watcher<&'static str, tutti_session::TempoTarget>>();
+/// send::<tutti_session::Watcher<&'static str, tutti_session::SlotTarget<tutti_session::TempoKind>>>();
 /// ```
 ///
 /// ```compile_fail
 /// fn clone<T: Clone>() {}
-/// clone::<tutti_session::Watcher<&'static str, tutti_session::TempoTarget>>();
+/// clone::<tutti_session::Watcher<&'static str, tutti_session::SlotTarget<tutti_session::TempoKind>>>();
 /// ```
 #[derive(OpaqueDebug)]
 pub struct Watcher<K: AppKey, W: IntoWatched> {

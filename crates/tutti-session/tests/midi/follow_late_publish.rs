@@ -4,6 +4,7 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_session::Session;
+use tutti_session::Target;
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_units::{Beat, Bpm, SampleRate};
 

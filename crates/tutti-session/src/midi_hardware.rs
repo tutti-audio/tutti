@@ -135,10 +135,10 @@ pub enum MidiPolicyError {
 }
 
 impl Policy for MidiPolicy {
-    type Target = crate::MidiPolicyTarget;
+    type Target = crate::SlotTarget<crate::MidiPolicyKind>;
 
-    fn target() -> crate::MidiPolicyTarget {
-        crate::MidiPolicyTarget::new()
+    fn target() -> crate::SlotTarget<crate::MidiPolicyKind> {
+        crate::SlotTarget::new(())
     }
 }
 

@@ -592,7 +592,7 @@ impl<K> FeedbackWires<K> for Connected<K, EventWire, ToNode> {}
 impl<K> Chain<K> {
     /// Gives the last wire a gain lane at `gain`: an initial, as a config's
     /// is. A patch that changes it writes the new value, and a `set` on the
-    /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
+    /// wire's [`GainKind`](crate::GainKind) ([`Session::gain`](crate::Session::gain))
     /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
         self.last_wire().initial = Some(gain);
@@ -619,7 +619,7 @@ impl<K: Clone, E> Connected<K, ChannelWire, E> {
 impl<K, W: Weighted, E> Connected<K, W, E> {
     /// Gives the last wire a gain lane at `gain`: an initial, as a config's
     /// is. A patch that changes it writes the new value, and a `set` on the
-    /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
+    /// wire's [`GainKind`](crate::GainKind) ([`Session::gain`](crate::Session::gain))
     /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
         self.last_wire().initial = Some(gain);

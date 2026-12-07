@@ -5,6 +5,7 @@
 use crate::offline::offline_48k;
 use std::sync::Arc;
 use tutti_buffers::Interleaved;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;

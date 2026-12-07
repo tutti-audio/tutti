@@ -263,7 +263,7 @@ impl LoadedMidi {
     ///
     /// ```
     /// use tutti_midi_file::{Layout, LeadTrack, Meta, SmfDivision, StandardMidiFile, Tick, Track};
-    /// use tutti_session::Session;
+    /// use tutti_session::{Session, Target};
     /// use tutti_units::{Beat, Bpm, SampleRate};
     ///
     /// // A file whose tempo track says 100 beats a minute.

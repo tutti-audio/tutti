@@ -5,6 +5,7 @@
 //!
 //! Each test stands on analytic figures (onset frames at 120 BPM and 48 kHz).
 
+use crate::Target;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
