@@ -2,7 +2,9 @@
 
 use proc_macro2::{TokenStream as TokenStream2, TokenTree};
 use quote::quote;
-use syn::{Data, DeriveInput, Fields, Path, Token, Type, parse::ParseStream, spanned::Spanned};
+use syn::{
+    Data, DeriveInput, Fields, Path, Token, Type, Visibility, parse::ParseStream, spanned::Spanned,
+};
 
 fn refusal(span: impl Spanned, ty: &syn::Ident, why: &str) -> syn::Error {
     syn::Error::new(
@@ -84,7 +86,17 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         ));
     }
     let store = match &data.fields {
-        Fields::Unnamed(fields) if fields.unnamed.len() == 1 => &fields.unnamed[0].ty,
+        Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+            let field = &fields.unnamed[0];
+            if !matches!(field.vis, Visibility::Inherited) {
+                return Err(refusal(
+                    &field.vis,
+                    ty,
+                    "its field is private: a public one lets a refused text in",
+                ));
+            }
+            &field.ty
+        }
         _ => {
             return Err(refusal(
                 ty,

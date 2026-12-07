@@ -16,7 +16,7 @@
 //!
 //! [`MIDI_STACK_CAPACITY`]: crate::MIDI_STACK_CAPACITY
 
-use tutti_ump::{Message, NoteKey, NoteKeyEvent, SysexStatus, Ump};
+use tutti_ump::{Message, MidiGroup, MidiSet, NoteKey, NoteKeyEvent, SysexStatus, Ump};
 
 use crate::{MidiEventVec, WireMidi};
 
@@ -28,10 +28,10 @@ use crate::{MidiEventVec, WireMidi};
 pub struct MidiIntake {
     /// Groups whose SysEx message lost a packet and is being skipped to its
     /// end.
-    skipping: u16,
+    skipping: MidiSet<MidiGroup>,
     /// Groups with a multi-packet SysEx passed on and not ended: a `START`
     /// or `CONTINUE` taken, its `END` (or a `SINGLE`) not yet.
-    open: u16,
+    open: MidiSet<MidiGroup>,
     /// The list is full of events a note-off cannot displace (see
     /// [`push_displacing`](Self::push_displacing)); until the next chunk.
     exhausted: bool,
@@ -44,23 +44,22 @@ impl MidiIntake {
     /// Whether `event` passes on: `false` for the rest of a SysEx being
     /// skipped. Notes which messages are open. Never allocates.
     pub fn admit(&mut self, event: &WireMidi) -> bool {
-        let Some(status) = sysex7_status(&event.ump) else {
+        let Some((group, status)) = sysex7(&event.ump) else {
             return true;
         };
-        let bit = group_bit(&event.ump);
         match status {
-            SysexStatus::Start | SysexStatus::Complete => self.skipping &= !bit,
-            SysexStatus::Continue | SysexStatus::End if self.skipping & bit != 0 => {
+            SysexStatus::Start | SysexStatus::Complete => self.skipping.remove(group),
+            SysexStatus::Continue | SysexStatus::End if self.skipping.contains(group) => {
                 if status == SysexStatus::End {
-                    self.skipping &= !bit;
+                    self.skipping.remove(group);
                 }
                 return false;
             }
             _ => {}
         }
         match status {
-            SysexStatus::Start | SysexStatus::Continue => self.open |= bit,
-            _ => self.open &= !bit,
+            SysexStatus::Start | SysexStatus::Continue => self.open.insert(group),
+            _ => self.open.remove(group),
         }
         true
     }
@@ -80,13 +79,9 @@ impl MidiIntake {
         // Refused: a `START` or `CONTINUE` leaves its message with a gap.
         // (A refused `END` or `SINGLE` leaves none: its message's packets
         // all went or none did.)
-        if matches!(
-            sysex7_status(&event.ump),
-            Some(SysexStatus::Start | SysexStatus::Continue)
-        ) {
-            let bit = group_bit(&event.ump);
-            self.skipping |= bit;
-            self.open &= !bit;
+        if let Some((group, SysexStatus::Start | SysexStatus::Continue)) = sysex7(&event.ump) {
+            self.skipping.insert(group);
+            self.open.remove(group);
         }
         false
     }
@@ -163,8 +158,10 @@ impl MidiIntake {
     /// (a whole chunk's MIDI never reached the reassembler, or the node was
     /// reset): skip the rest of every message open in it. Never allocates.
     pub fn lost(&mut self) {
-        self.skipping |= self.open;
-        self.open = 0;
+        for group in self.open.iter() {
+            self.skipping.insert(group);
+        }
+        self.open = MidiSet::EMPTY;
     }
 
     /// `list`, taken through this intake, never reaches the plugin (a chunk
@@ -188,17 +185,12 @@ fn same_note(a: NoteKey, b: NoteKey) -> bool {
     (a.address(), a.note()) == (b.address(), b.note())
 }
 
-/// A SysEx7 packet's status, or `None` for any other message.
-fn sysex7_status(event: &Ump) -> Option<SysexStatus> {
+/// A SysEx7 packet's group and status, or `None` for any other message.
+fn sysex7(event: &Ump) -> Option<(MidiGroup, SysexStatus)> {
     match (*event).decode() {
-        Ok(Message::Sysex7(_, packet)) => Some(packet.status()),
+        Ok(Message::Sysex7(group, packet)) => Some((group, packet.status())),
         _ => None,
     }
-}
-
-/// The bit of a SysEx7 packet's group in the intake's per-group masks.
-fn group_bit(event: &Ump) -> u16 {
-    event.group().map_or(0, |group| 1 << group.get())
 }
 
 #[cfg(test)]
@@ -402,7 +394,7 @@ mod tests {
         let cut = packets(MidiGroup::FIRST, 30);
         let single = packets(MidiGroup::of(1), 4);
         assert_eq!(single.len(), 1, "a SINGLE");
-        assert_ne!(group_bit(&single[0].ump), group_bit(&cut[0].ump));
+        assert_ne!(single[0].ump.group(), cut[0].ump.group());
         let mut intake = MidiIntake::default();
 
         let mut lost = MidiEventVec::new();

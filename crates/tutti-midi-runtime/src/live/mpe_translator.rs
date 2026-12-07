@@ -132,8 +132,8 @@ use tutti_midi_protocol::{
     PitchBendSensitivity, ProfileZone, ProfileZones,
 };
 use tutti_ump::{
-    Address, CCNumber, Message, MidiChannel, MidiChannelSet, MidiGroup, NoteNumber, RegisteredData,
-    Rpn, Ump, Voice2,
+    Address, CCNumber, Message, MidiChannel, MidiGroup, MidiSet, NoteNumber, RegisteredData, Rpn,
+    Ump, Voice2,
 };
 use tutti_ump::{BendValue, ControlValue};
 
@@ -346,7 +346,7 @@ struct GroupState {
     /// The channels the last host-set zone change took into or out of MPE
     /// control, one bit each, whose notes the next
     /// [`zone_defaults`](MpeTranslator::zone_defaults) stops.
-    entered: MidiChannelSet,
+    entered: MidiSet<MidiChannel>,
 }
 
 impl GroupState {
@@ -357,7 +357,7 @@ impl GroupState {
             held: held::HeldNotes::default(),
             told: [Told::default(); MidiChannel::COUNT as usize],
             mono: [false; MidiChannel::COUNT as usize],
-            entered: MidiChannelSet::EMPTY,
+            entered: MidiSet::EMPTY,
         };
         // Every zone starts in the mode its response names.
         for channel in MidiChannel::all() {
@@ -380,8 +380,12 @@ impl GroupState {
     /// bit each): their notes and controls are what M1-100 section 2.2.3 and
     /// M2-120 section 3.3 have a receiver stop and reset, and their record
     /// here goes.
-    fn reconfigure(&mut self, mode: MpeMode, profile: Option<ProfileZones>) -> MidiChannelSet {
-        let mut changed = MidiChannelSet::EMPTY;
+    fn reconfigure(
+        &mut self,
+        mode: MpeMode,
+        profile: Option<ProfileZones>,
+    ) -> MidiSet<MidiChannel> {
+        let mut changed = MidiSet::EMPTY;
         let mut entering = [None; MidiChannel::COUNT as usize];
         for c in 0..MidiChannel::COUNT {
             let channel = MidiChannel::of(c);
@@ -620,7 +624,7 @@ fn control(group: MidiGroup, channel: MidiChannel, controller: CCNumber, offset:
 fn send_stops(
     group: MidiGroup,
     offset: Offset,
-    channels: MidiChannelSet,
+    channels: MidiSet<MidiChannel>,
     out: &mut impl FnMut(UmpAt),
 ) {
     for channel in channels.iter() {
@@ -728,7 +732,7 @@ impl MpeTranslator {
             return;
         }
         let changed = state.reconfigure(state.mode, zones);
-        state.entered = MidiChannelSet::EMPTY;
+        state.entered = MidiSet::EMPTY;
         send_stops(group, offset, changed, &mut out);
         for c in MidiChannel::all() {
             let Some(zone) = state.zone_of(c) else {
@@ -975,7 +979,7 @@ impl MpeTranslator {
         // the other Groups, and the channels that did not change, keep theirs.
         let state = &mut self.groups[group.index()];
         let changed = state.reconfigure(mode, state.profile);
-        state.entered = MidiChannelSet::EMPTY;
+        state.entered = MidiSet::EMPTY;
         send_stops(group, offset, changed, out);
         true
     }
