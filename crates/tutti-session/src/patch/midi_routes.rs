@@ -17,11 +17,11 @@ use crate::{
 /// Where a set of routes takes its events from.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RouteFrom<K> {
-    /// Every input port and network peer the session has, as it opens and
-    /// closes ones.
+    /// Every input port, virtual input and network peer the session has, as
+    /// it opens and closes ones.
     EveryInput,
-    /// One node: an input port's or a peer's end, or an app node's event
-    /// output.
+    /// One node: an input port's, a virtual input's or a peer's end, or an
+    /// app node's event output.
     Node(Owner<K>),
 }
 
@@ -95,7 +95,8 @@ impl<K> MidiRoutes<K> {
         Self::of(RouteFrom::EveryInput)
     }
 
-    /// The routes of `source`, an input port or a peer by reference, or a
+    /// The routes of `source`, an input port, a virtual input or a peer by
+    /// reference, or a
     /// [`Mention`] of an app node whose event outputs carry the input
     /// layout's ports ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
     pub fn from(source: impl RouteSource<K>) -> Self {
