@@ -70,7 +70,7 @@ pub type TransportChanges = ArrayVec<TransportChange, MAX_TRANSPORT_CHANGES>;
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransportInfo {
-    /// Playing / recording.
+    /// Playing / recording / armed.
     pub state: TransportFlags,
     /// Tempo and time signature at the playhead.
     pub timing: MusicalTiming,
@@ -109,9 +109,13 @@ pub struct TransportFlags {
     /// `true` while the transport is rolling.
     pub playing: bool,
     /// `true` while the host is capturing. Independent of
-    /// [`playing`](Self::playing) — a punch-in armed but not yet rolling is
-    /// recording without playing.
+    /// [`playing`](Self::playing); a punch-in armed but not yet capturing is
+    /// `false` here and `true` in [`armed`](Self::armed).
     pub recording: bool,
+    /// `true` while a record start is still pending (record-enabled, not yet
+    /// capturing). Only a format whose flag means record-enabled (AU) reads
+    /// it.
+    pub armed: bool,
 }
 
 /// Tempo and time signature at the playhead.
@@ -287,6 +291,13 @@ impl TransportInfo {
     #[must_use]
     pub fn recording(mut self, recording: bool) -> Self {
         self.state.recording = recording;
+        self
+    }
+
+    /// Sets the armed flag (builder): a record start is still pending.
+    #[must_use]
+    pub fn armed(mut self, armed: bool) -> Self {
+        self.state.armed = armed;
         self
     }
 

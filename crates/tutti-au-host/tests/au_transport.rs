@@ -460,6 +460,27 @@ fn the_two_transport_procs_agree() {
     assert!(v2.recording, "v2 must report recording");
 }
 
+/// **`outIsRecording` is record-enabled: true while armed and not yet
+/// capturing, true while capturing, false for neither.**
+#[test]
+fn out_is_recording_reads_armed_or_recording() {
+    for (armed, recording, want) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        let state = TransportState::new(tutti_fixtures::panic_tally());
+        state.set_transport(&transport().armed(armed).recording(recording), false);
+        let procs = TestProcs::install(&state);
+        assert_eq!(
+            procs.transport_v2().recording,
+            want,
+            "armed {armed}, recording {recording}"
+        );
+    }
+}
+
 /// The locate flag must be consumed exactly once.
 ///
 /// Apple documents `outTransportStateChanged` as "changed since the callback was

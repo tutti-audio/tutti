@@ -384,6 +384,7 @@ impl TransportClock {
                     from.looping,
                 )
                 .with_recording(from.recording())
+                .with_armed(from.armed())
             })
     }
 
