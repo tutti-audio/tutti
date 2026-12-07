@@ -35,9 +35,8 @@ use crate::wire_ends::midi::heard;
 use crate::{EventInputPort, EventOutputPort, EventWire, OutputEnd, Session, SessionEnd};
 
 /// A virtual input's identity in one session: unique among the ones the session
-/// has opened, and never reused. A
-/// [`SessionEnd::MidiVirtual`] names the input
-/// by it.
+/// has opened, and never reused. A [`SessionEnd::MidiVirtual`] names the input by
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, tutti_rt::Id)]
 pub struct VirtualInputId(std::num::NonZeroU64);
 

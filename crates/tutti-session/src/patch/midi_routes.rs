@@ -88,8 +88,8 @@ pub(crate) struct RouteDecl<K> {
 
 impl<K> MidiRoutes<K> {
     /// The routes of every input port, virtual input and network peer, following
-    /// ones opened and closed after the patch: a port that opens later is routed without
-    /// a new patch.
+    /// ones opened and closed after the patch: a port that opens later is routed
+    /// without a new patch.
     pub fn every_input() -> Self {
         Self::of(RouteFrom::EveryInput)
     }
