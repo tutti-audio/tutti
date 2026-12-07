@@ -83,21 +83,6 @@ pub fn write_cell(params: &ParamSet, param: impl Into<UnitAddr>, value: f64) {
     cell.store(value, Ordering::Release);
 }
 
-/// Each stimulus node is its own [`IntoNode`]: forkable by clone, as none
-/// shares state with its clones.
-macro_rules! forks_by_clone {
-    ($($t:ty),*) => {$(
-        impl IntoNode for $t {
-            type Controls = ();
-            fn into_parts(self) -> NodeParts<()> {
-                ForkByClone(self).into_parts()
-            }
-        }
-    )*};
-}
-
-forks_by_clone!(Const, Osc, Through, Split, Sink);
-
 /// A constant source: no inputs, one output per channel, each holding its
 /// value forever.
 ///
@@ -133,6 +118,13 @@ impl Const {
         Self {
             values: values.iter().map(|v| v.convert_to::<f32>()).collect(),
         }
+    }
+}
+
+impl IntoNode for Const {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        ForkByClone(self).into_parts()
     }
 }
 
@@ -279,6 +271,13 @@ impl Osc {
     }
 }
 
+impl IntoNode for Osc {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        ForkByClone(self).into_parts()
+    }
+}
+
 impl Node for Osc {
     /// A generator at zero latency; `Tail::None`, as [`Const`]'s.
     fn shape(&self) -> Shape {
@@ -328,6 +327,13 @@ impl Through {
     }
 }
 
+impl IntoNode for Through {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        ForkByClone(self).into_parts()
+    }
+}
+
 impl Node for Through {
     /// A copy stops with its input: `Tail::None`.
     fn shape(&self) -> Shape {
@@ -359,6 +365,13 @@ impl Split {
         Self {
             layout: layout.into(),
         }
+    }
+}
+
+impl IntoNode for Split {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        ForkByClone(self).into_parts()
     }
 }
 
@@ -402,6 +415,13 @@ impl Sink {
     /// Creates a one-channel sink.
     pub fn mono() -> Self {
         Self::new(ChannelLayout::MONO)
+    }
+}
+
+impl IntoNode for Sink {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        ForkByClone(self).into_parts()
     }
 }
 

@@ -81,10 +81,12 @@ impl Node for Probe {
     fn reset(&mut self) {}
 }
 
+/// The probe's tempo-and-flags value: the flags of its doc, and 8000 armed.
 fn encode(t: &TransportPosition) -> [f32; 2] {
     let flags = 1000.0 * f32::from(u8::from(t.playing))
         + 2000.0 * f32::from(u8::from(t.recording()))
-        + 4000.0 * f32::from(u8::from(t.looping.is_some()));
+        + 4000.0 * f32::from(u8::from(t.looping.is_some()))
+        + 8000.0 * f32::from(u8::from(t.armed()));
     [t.beat().get() as f32, t.tempo.get() as f32 + flags]
 }
 
@@ -274,7 +276,7 @@ fn rolling(beat: f64) -> TransportPosition {
 /// The block-`b` scene for a block of `n` frames after `prev` (the block
 /// before, if any): a plain roll continuing it, a seek, a seek and tempo
 /// change inside the block, a 40-frame loop starting at the block, the loop
-/// continued from where it stood, a stop, and recording.
+/// continued from where it stood, a stop, and recording (armed on every other one).
 fn scene(b: usize, n: usize, prev: Option<&Env>) -> (TransportPosition, TransportChanges) {
     let at = |i: usize| Offset::of(Samples::new(i), Samples::new(n));
     let mut changes = TransportChanges::NONE;
@@ -313,7 +315,9 @@ fn scene(b: usize, n: usize, prev: Option<&Env>) -> (TransportPosition, Transpor
             ))
         }),
         5 => TransportPosition::new(false, Bpm::of(100.0), Beat::new(3.0), None),
-        _ => rolling(32.0 + b as f64).with_recording(true),
+        _ => rolling(32.0 + b as f64)
+            .with_recording(true)
+            .with_armed(b.is_multiple_of(2)),
     };
     (t, changes)
 }

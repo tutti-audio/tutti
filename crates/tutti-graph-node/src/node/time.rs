@@ -37,8 +37,8 @@ use tutti_units::{BeatDuration, Bpm, FramesPerBeat};
 
 /// The transport as the executor saw it at the start of a block.
 ///
-/// Minimal on purpose: play state, tempo, loop points, recording and
-/// position. A node reads it at its
+/// Minimal on purpose: play state, tempo, loop points, the recording, armed
+/// and count-in flags, and position. A node reads it at its
 /// own **compensated** time through [`Cx::arrival`](crate::Cx::arrival). Position is a [`Beat`],
 /// which is `f64`: time is one of the places the graph stays wide.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +59,11 @@ pub struct TransportPosition {
     /// [`recording`](Self::recording). Private, like the position, so a
     /// transport is only ever built through its constructors.
     recording: bool,
+    /// Whether a record start is still pending: session state like
+    /// `recording`, read from the transport's one pending list. `false`
+    /// from every constructor; set it with [`with_armed`](Self::with_armed),
+    /// read it with [`armed`](Self::armed).
+    armed: bool,
     /// Whether the transport is in its count-in: session state like
     /// `recording`, carried because the metronome sounds under it
     /// (`PrerollOnly`, `RecordingOnly`). `false` from every constructor; set
@@ -100,6 +105,7 @@ impl TransportPosition {
             tempo,
             looping,
             recording: false,
+            armed: false,
             count_in: false,
             position: Position::At(beat),
         }
@@ -124,6 +130,7 @@ impl TransportPosition {
             tempo,
             looping,
             recording: false,
+            armed: false,
             count_in: false,
             position: Position::Counted(origin),
         }
@@ -141,6 +148,18 @@ impl TransportPosition {
     /// `kVstTransportRecording`, VST3 `kRecording`, CLAP `IS_RECORDING`).
     pub const fn recording(&self) -> bool {
         self.recording
+    }
+
+    /// This transport, with [`armed`](Self::armed) set to `armed`.
+    #[must_use]
+    pub const fn with_armed(self, armed: bool) -> Self {
+        Self { armed, ..self }
+    }
+
+    /// Whether a record start is still pending: session state rather than
+    /// motion. A hosted AU is told record-enabled by it.
+    pub const fn armed(&self) -> bool {
+        self.armed
     }
 
     /// This transport, with [`count_in`](Self::count_in) set to `count_in`.
@@ -1599,6 +1618,26 @@ mod tests {
                 .recording()
         );
         assert!(!TransportPosition::default().recording());
+    }
+
+    /// `transport_at` keeps the armed flag like the recording flag.
+    #[test]
+    fn transport_at_keeps_armed() {
+        let mut e = env(
+            0,
+            512,
+            TransportPosition::new(true, Bpm::of(120.0), Beat::new(2.0), None).with_armed(true),
+        );
+        assert!(e.transport_at(at(0)).armed());
+        assert!(e.transport_at(at(200)).armed());
+        e.changes
+            .push(
+                at(300),
+                TransportPosition::new(true, Bpm::of(90.0), Beat::new(8.0), None),
+            )
+            .expect("inside");
+        assert!(!e.transport_at(at(400)).armed());
+        assert!(!TransportPosition::default().armed());
     }
 
     /// `segments` cuts at each change; `transport_at` reads the change in

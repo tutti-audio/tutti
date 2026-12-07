@@ -32,7 +32,7 @@ use tutti_graph_node::{Node, ParamNode, Prepare};
 use tutti_node_contract::Direct;
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, LadderFilterConfig, LadderFilterNode,
-    LadderType,
+    LadderType, SimdLanes,
 };
 use tutti_units::{Hz, Resonance, SampleRate, Samples, UnitAddr, UnitParam};
 
@@ -127,67 +127,66 @@ const TYPES: [LadderType; 4] = [
     LadderType::HP24,
 ];
 
+const CUTOFFS: [f32; 7] = [1.0, 20.0, 400.0, 11_900.0, NAN, INF, -5.0];
+const RESONANCES: [f32; 5] = [0.0, 1.0, 5.0, -1.0, NAN];
+const DRIVES: [f32; 9] = [0.0, 1e-30, 1.0, 100.0, 1e30, f32::MAX, NAN, INF, -3.0];
+
+fn sweep<F: Float + SimdLanes>() {
+    for ty in TYPES {
+        let bound = match ty {
+            LadderType::LP12 | LadderType::LP24 => 1.0,
+            LadderType::HP12 => 4.0,
+            _ => 16.0,
+        } * 1.001;
+        for width in [1u16, 2, 9] {
+            for shape in 0..SHAPES {
+                let node = LadderFilterNode::<F>::from(
+                    LadderFilterConfig::new(ChannelLayout::from(width), ty)
+                        .freq(Hz::new(1_000.0))
+                        .res(Resonance::new(0.5)),
+                );
+                let set = node.param_set();
+                let mut rig = Direct::<_, F>::with_format(node, SR, FRAMES);
+                fill(&mut rig);
+                rig.feed(0, Some(&signal(shape, 1.0, 11_900.0, 5_000.0)));
+                rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
+                rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
+                let peak = walk(&mut rig, SR, 240, usize::from(width), |i| {
+                    tutti_nodes::testing::write_cell(
+                        &set,
+                        UnitParam::Cutoff,
+                        f64::from(CUTOFFS[i % CUTOFFS.len()]),
+                    );
+                    tutti_nodes::testing::write_cell(
+                        &set,
+                        UnitParam::Q,
+                        f64::from(RESONANCES[i % RESONANCES.len()]),
+                    );
+                    tutti_nodes::testing::write_cell(
+                        &set,
+                        UnitParam::Drive,
+                        f64::from(DRIVES[i % DRIVES.len()]),
+                    );
+                });
+                let peak = peak
+                    .unwrap_or_else(|| panic!("{ty:?} width {width} signals {shape}: not finite"));
+                assert!(
+                    peak <= bound,
+                    "{ty:?} width {width} signals {shape}: {peak} over {bound}"
+                );
+            }
+        }
+    }
+}
+
 /// The ladder, state `f32` and `f64`, every type, widths 1, 2 and 9, every control signal shape on every
 /// port, the cells moving across their ends each block. The cutoff stays at or under
 /// 11.9 kHz (or is not a number, which the node holds at its last good value); the bound is
 /// the one derived above for a stage gain of at most 1/2.
 #[test]
 fn the_ladder_corners_are_allocation_free_with_every_control_moving() {
-    const CUTOFFS: [f32; 7] = [1.0, 20.0, 400.0, 11_900.0, NAN, INF, -5.0];
-    const RESONANCES: [f32; 5] = [0.0, 1.0, 5.0, -1.0, NAN];
-    const DRIVES: [f32; 9] = [0.0, 1e-30, 1.0, 100.0, 1e30, f32::MAX, NAN, INF, -3.0];
-    macro_rules! sweep {
-        ($f:ty) => {
-            for ty in TYPES {
-                let bound = match ty {
-                    LadderType::LP12 | LadderType::LP24 => 1.0,
-                    LadderType::HP12 => 4.0,
-                    _ => 16.0,
-                } * 1.001;
-                for width in [1u16, 2, 9] {
-                    for shape in 0..SHAPES {
-                        let node = LadderFilterNode::<$f>::from(
-                            LadderFilterConfig::new(ChannelLayout::from(width), ty)
-                                .freq(Hz::new(1_000.0))
-                                .res(Resonance::new(0.5)),
-                        );
-                        let set = node.param_set();
-                        let mut rig = Direct::<_, $f>::with_format(node, SR, FRAMES);
-                        fill(&mut rig);
-                        rig.feed(0, Some(&signal(shape, 1.0, 11_900.0, 5_000.0)));
-                        rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
-                        rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
-                        let peak = walk(&mut rig, SR, 240, usize::from(width), |i| {
-                            tutti_nodes::testing::write_cell(
-                                &set,
-                                UnitParam::Cutoff,
-                                f64::from(CUTOFFS[i % CUTOFFS.len()]),
-                            );
-                            tutti_nodes::testing::write_cell(
-                                &set,
-                                UnitParam::Q,
-                                f64::from(RESONANCES[i % RESONANCES.len()]),
-                            );
-                            tutti_nodes::testing::write_cell(
-                                &set,
-                                UnitParam::Drive,
-                                f64::from(DRIVES[i % DRIVES.len()]),
-                            );
-                        });
-                        let peak = peak.unwrap_or_else(|| {
-                            panic!("{ty:?} width {width} signals {shape}: not finite")
-                        });
-                        assert!(
-                            peak <= bound,
-                            "{ty:?} width {width} signals {shape}: {peak} over {bound}"
-                        );
-                    }
-                }
-            }
-        };
-    }
-    sweep!(f32);
-    sweep!(f64);
+    sweep::<f32>();
+    sweep::<f64>();
 }
 
 /// A cutoff held at the top of the range (1e9, held under 0.998 of Nyquist) with the resonance

@@ -46,6 +46,7 @@ use tutti_timeline::TimeSignatureSlotReader;
 pub(crate) struct Snapshot {
     pub(crate) playing: bool,
     pub(crate) recording: bool,
+    pub(crate) armed: bool,
     pub(crate) tempo: Bpm,
     /// How the tempo moves across the chunk this snapshot opens, in BPM per
     /// sample ([`slope`]): `0.0` until a map says
@@ -432,6 +433,7 @@ impl Snapshot {
         Self {
             playing: t.playing,
             recording: t.recording(),
+            armed: t.armed(),
             tempo: t.tempo,
             tempo_inc: 0.0,
             beat: t.beat(),
@@ -466,6 +468,7 @@ pub(crate) fn transport_info(s: &Snapshot, meter: &MeterMap) -> TransportInfo {
         .tempo_inc(s.tempo_inc)
         .playing(s.playing)
         .recording(s.recording)
+        .armed(s.armed)
         .time_signature(position.signature)
         .bar(position.bar_start, position.bar)
         .beat(s.beat)
@@ -707,14 +710,16 @@ mod tests {
     /// over).
     #[test]
     fn the_snapshot_is_env_at_the_frame() {
-        let t =
-            TransportPosition::new(true, Bpm::of(120.0), Beat::new(2.0), None).with_recording(true);
+        let t = TransportPosition::new(true, Bpm::of(120.0), Beat::new(2.0), None)
+            .with_recording(true)
+            .with_armed(true);
         let e = env(1_000, 64, t, TransportChanges::NONE);
 
         let mut chunks = Chunks::at_120();
         let first = chunks.told(&cx(&e), 0, 1);
         assert!(first.state.playing);
         assert!(first.state.recording);
+        assert!(first.state.armed);
         assert_eq!(first.timing.tempo.get(), 120.0);
         assert_eq!(first.position.beat.get(), 2.0);
         assert_eq!(first.sample_rate.get(), 48_000.0);

@@ -16,6 +16,7 @@ a plugin.
 record transport {
   playing: bool,
   recording: bool,             // capturing: rolling and recording; armed-but-stopped is false
+  armed: bool,                 // a record start is pending: record-enabled, not yet capturing
   tempo: option<bpm>,
   tempo-slope: option<bpm-per-frame>,  // a ramp: tempo change per frame until the next change
   signature: option<time-signature>,   // notated numerator / denominator
@@ -99,7 +100,7 @@ split stays within each format's contract.
 
 | field | CLAP | VST3 | AU (pulled) | VST2 (pulled) |
 |---|---|---|---|---|
-| playing, recording | Mapped `clap.event.transport` flags | Mapped `kPlaying`, `kRecording` | Mapped transport state 2 (recording: v2 proc only); its recording flag means "record-enabled" (v2 `outIsRecording`) or "recording, or prepared to record" (v3 `AUHostTransportStateRecording`), told capturing only; **Missing** the armed state (`armed`, the pending record start: record-enabled and not yet capturing), until its producer exists; **Missing** v3 blocks `AUHostMusicalContextBlock` and `AUHostTransportStateBlock`, named beside the v2 callbacks | Mapped `kVstTransportPlaying`, `kVstTransportRecording` |
+| playing, recording | Mapped `clap.event.transport` flags | Mapped `kPlaying`, `kRecording` | Mapped transport state 2 (recording: v2 proc only); its recording flag means "record-enabled" (v2 `outIsRecording`) or "recording, or prepared to record" (v3 `AUHostTransportStateRecording`), told `recording` or `armed`; **Missing** v3 blocks `AUHostMusicalContextBlock` and `AUHostTransportStateBlock`, named beside the v2 callbacks | Mapped `kVstTransportPlaying`, `kVstTransportRecording` |
 | tempo | Mapped `tempo` | Mapped `tempo` | Mapped beat-and-tempo proc | Mapped `tempo` |
 | tempo-slope | Mapped `tempo_inc` | N/A (`ProcessContext` has `tempo` only, ivstprocesscontext.h) | N/A (the beat-and-tempo callback gives `outCurrentTempo` only, AudioUnitProperties.h) | N/A (`VstTimeInfo` has `tempo` only, aeffectx.h) |
 | signature | Mapped `tsig_num/denom` | Mapped `timeSigNumerator/Denominator` | Mapped musical-time-location proc | Mapped `timeSigNumerator/Denominator` |
@@ -126,13 +127,14 @@ then. SMPTE offset and frame rate need a timecode the app owns (frame rate, offs
 model gains `timecode: option<timecode>` when it exists.
 
 *Note.* Pre-roll is a configured lead before a pending record start (a transport setting;
-`count_in` is produced from it), not the whole approach to the start. `armed` is the
-pending record start, a reading of it and not a second copy. Both fields are **Missing**
-until their producers exist: the graph's `TransportPosition` carries `count_in` and
-nothing sets it, and the plugin node forwards neither.
+`count_in` is produced from it), not the whole approach to the start. `pre-roll` is
+**Missing** until its producer exists: the graph's `TransportPosition` carries `count_in`
+and nothing sets it, and the plugin node forwards it nowhere.
 
-*Note.* Until the `armed` producer exists AU is told capturing only: a stated narrowing of
-its recording flag, which means record-enabled or prepared to record.
+*Note.* `armed` is the pending record start, a reading of it and not a second copy: the
+graph's `TransportPosition` reads it from the transport's pending commands. CLAP, VST3 and
+VST2 flags mean capturing and are told `recording` only; AU's means record-enabled and is
+told `recording` or `armed`.
 
 *Note.* The chord field is a rendering of the one
 harmony source, `ext-vst3-harmony.deliver#2`.
@@ -206,4 +208,4 @@ This chapter raises no notice.
 - AU: a host callback outside a render is unverified (`transport.au#1`).
 - VST2 and VST3 are told one transport per piece of a block, cut at each in-block change (`transport.deliver#4`); AU still gets one per chunk.
 - `TransportInfo` carries `bar.number` 1-based; the model's `bar-index` is 0-based.
-- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`) and the armed state: the graph's `count_in` exists and is never set or forwarded, and no producer reads the pending record start; VST3/VST2 SMPTE and the VST3 chord field are unfilled.
+- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` exists and is never set or forwarded; VST3/VST2 SMPTE and the VST3 chord field are unfilled.
