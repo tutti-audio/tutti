@@ -14,15 +14,57 @@ use tutti_plugin_types::{
     BridgeLosses, BusRole, ChunkOutcomes, PipelineCounts, PluginBus, ServerLosses,
     TerminationReason,
 };
-use tutti_units::{Samples, Tail};
+use tutti_units::{Latency, Tail};
 
 use crate::plugin::HostedPlugin;
 
 /// What the graph holds of a plugin's node: the figures a view is made with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
-    pub(crate) latency: Samples,
+    pub(crate) compensated: Latency,
+    pub(crate) past_limit: bool,
     pub(crate) tail: Tail,
+}
+
+/// A plugin's latency as three figures, read from
+/// [`Diagnostics::latency_reading`]: what the plugin reports, what its hosting
+/// adds, and what the graph compensates.
+///
+/// The reading is the same in either hosting; only the hosting's figure
+/// differs. The plugin's own figure is what a plugin reports of itself, so it
+/// moves the moment the plugin says so ([`PluginChange::LatencyChanged`](crate::PluginChange::LatencyChanged)
+/// follows it alone); the graph's moves at the next update after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LatencyReading {
+    /// The latency the plugin itself reports, as it last said it, before the
+    /// graph takes it.
+    pub plugin: Latency,
+    /// What the plugin's hosting adds to the plugin's own figure: the chunk of
+    /// the pipeline that carries a served plugin's audio, and zero for a
+    /// plugin that runs in this process.
+    pub hosting: Latency,
+    /// The latency the graph compensates for the plugin's node, as of the last
+    /// update: `plugin` and `hosting` together, but never more than what the
+    /// graph can compensate for a node (`past_limit`).
+    pub compensated: Latency,
+    /// Whether `plugin` and `hosting` together are past what the graph can
+    /// compensate for a node, so that `compensated` is that limit and the
+    /// plugin's audio is late by the rest
+    /// ([`PluginChange::LatencyPastLimit`](crate::PluginChange::LatencyPastLimit)).
+    pub past_limit: bool,
+}
+
+/// The plugin's own latency and its hosting's, as `hosted` reports them now.
+///
+/// The cell holds a [`Samples`](tutti_units::Samples) count that the pipeline's
+/// chunk is added to; both become a [`Latency`] here, once.
+pub(crate) fn declared_latency(hosted: &HostedPlugin) -> (Latency, Latency) {
+    let hosting = hosted
+        .controls
+        .as_ref()
+        .map_or(Latency::ZERO, |controls| Latency::new(controls.pipeline()));
+    (Latency::new(hosted.node.latency()), hosting)
 }
 
 /// A hosted plugin's counts and figures, lent by
@@ -160,24 +202,17 @@ impl<'a> Diagnostics<'a> {
         self.hosted.panicked_callbacks()
     }
 
-    /// The latency the graph compensates for this plugin's node, as of the last
-    /// update: the plugin's own, and out of process one chunk of the pipeline
-    /// that carries its audio.
-    pub fn latency(&self) -> Samples {
-        self.figures.latency
-    }
-
-    /// The latency the plugin itself reports, before the graph takes it and
-    /// without the pipeline's chunk: what [`latency`](Self::latency) is made of.
-    /// Out of process it is the figure the bridge last heard from the plugin,
-    /// so it moves the moment the plugin says so (the graph's moves at the next
-    /// update); in process there is no pipeline and the node declares the
-    /// plugin's figure, so it is [`latency`](Self::latency).
-    pub fn reported_latency(&self) -> Samples {
-        self.hosted.controls.as_ref().map_or(
-            self.figures.latency,
-            tutti_plugin_host::PluginControls::latency,
-        )
+    /// The plugin's latency as three figures, in either hosting: the plugin's
+    /// own, its hosting's and the graph's. Asks the plugin nothing: it reads
+    /// what the plugin last reported and the graph last took.
+    pub fn latency_reading(&self) -> LatencyReading {
+        let (plugin, hosting) = declared_latency(self.hosted);
+        LatencyReading {
+            plugin,
+            hosting,
+            compensated: self.figures.compensated,
+            past_limit: self.figures.past_limit,
+        }
     }
 
     /// Whether the chunk the node submitted last, and has not played yet, has

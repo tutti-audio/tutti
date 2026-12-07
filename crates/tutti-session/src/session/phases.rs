@@ -29,7 +29,7 @@ pub enum Phase {
     /// snapshots (feature `plugin`): what the plugin tasks sent lands first; a dead
     /// plugin's node stays at its
     /// key, silent (`PluginChange::Died`), a moved latency handed to the graph
-    /// (`PluginChange::LatencyChanged`), a due snapshot, a parameter
+    /// (`PluginChange::LatencyChanged`, `PluginChange::LatencyPastLimit`), a due snapshot, a parameter
     /// read and a reload started on the session's executor (their results land in
     /// the next `Phase::Plugins`).
     Plugins,

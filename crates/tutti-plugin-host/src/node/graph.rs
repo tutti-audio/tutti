@@ -70,14 +70,9 @@ where
         let rate = this.sample_rate;
         // The plugin's figures as the control side last re-read them, whether
         // or not it holds the instance now: nothing is dispatched to the
-        // plugin here.
-        let (latency, tail) = match &this.controls {
-            // A served plugin's, re-reported by the bridge's thread into the
-            // controls' cells, which also hold the pipeline's chunk.
-            Some(controls) => (controls.latency(), controls.tail()),
-            // An in-process plugin's, published by its instance at every step.
-            None => this.figures.get(),
-        };
+        // plugin here. In process the instance publishes them at every step; a
+        // served plugin's bridge thread re-reports them.
+        let (latency, tail) = this.figures.get();
         // The plugin's own latency, and what the Processor adds to it (the
         // served pipeline's chunk).
         let latency = Latency::new(Samples::new(latency.get() + this.pipeline.get()));
@@ -767,6 +762,7 @@ impl<L: InProcess, F: Float> InProcessClient<L, F> {
             self.transport.meter(),
             self.params.counters(),
             self.midi_translation(),
+            std::sync::Arc::clone(&self.figures),
         )
     }
 }

@@ -93,7 +93,7 @@ fn a_plugins_latency_is_the_sessions_and_follows_the_plugin() {
             !out.iter().any(|e| matches!(
                 e,
                 SessionEvent::Plugin(PluginEvent {
-                    change: PluginChange::LatencyChanged { .. },
+                    change: PluginChange::LatencyChanged,
                     ..
                 })
             )),
@@ -149,9 +149,11 @@ fn request() -> Bounce<tutti_graph_node::NodeKey, ToMemory> {
 /// **A latency the plugin reports reaches the graph through the session's
 /// phase.** The reference plugin adds `TUTTI_CLAP_PROBE_OFFLINE_EXTRA_LATENCY`
 /// frames to its latency while it renders offline and says so (`latency.changed`):
-/// a bounce in flight is that report. It is `diagnostics().reported_latency()` at
-/// once, and the graph's (`latency()`, the report plus the pipeline's chunk) at
-/// the next update, with a `LatencyChanged`.
+/// a bounce in flight is that report. It is the reading's plugin figure at
+/// once, and the graph's (`compensated`, the report plus the pipeline's chunk)
+/// at the next update, with a `LatencyChanged`.
+///
+/// Spec: tutti.timing.notice#1
 #[test]
 fn a_latency_the_plugin_reports_reaches_the_graph() {
     // The plugin's file is probed before its variables are set.
@@ -160,22 +162,16 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
     let mut s = offline();
     let node = add_probe_on_outputs(&mut s);
     let own = tutti_clap_test_plugin::REPORTED_LATENCY_SAMPLES as usize;
-    assert_eq!(
-        diagnostics_of(&s, node).reported_latency(),
-        Samples::new(own)
-    );
-    assert_eq!(
-        diagnostics_of(&s, node).latency(),
-        Samples::new(own + BLOCK)
-    );
+    assert_eq!(plugin_figure(&s, node), Samples::new(own));
+    assert_eq!(compensated(&s, node), Samples::new(own + BLOCK));
 
     let _job = s.bounce(request()).expect("the bounce starts");
     tutti_fixtures::wait_until("the report to arrive", tutti_fixtures::HANG_GUARD, || {
         round_trip(&s, node);
-        diagnostics_of(&s, node).reported_latency() == Samples::new(own + 300)
+        plugin_figure(&s, node) == Samples::new(own + 300)
     });
     assert_eq!(
-        diagnostics_of(&s, node).latency(),
+        compensated(&s, node),
         Samples::new(own + BLOCK),
         "the graph has not taken it yet"
     );
@@ -186,15 +182,12 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
         Samples::new(own + 300 + BLOCK),
         "a changed plugin latency reaches the graph"
     );
-    assert_eq!(
-        diagnostics_of(&s, node).latency(),
-        Samples::new(own + 300 + BLOCK)
-    );
+    assert_eq!(compensated(&s, node), Samples::new(own + 300 + BLOCK));
     assert!(
         events.iter().any(|e| matches!(
             e,
-            SessionEvent::Plugin(PluginEvent { key: n, change: PluginChange::LatencyChanged { latency }, .. })
-                if *n == PROBE && *latency == Samples::new(own + 300 + BLOCK)
+            SessionEvent::Plugin(PluginEvent { key: n, change: PluginChange::LatencyChanged, .. })
+                if *n == PROBE
         )),
         "{events:?}"
     );
@@ -397,6 +390,19 @@ fn diagnostics_of(
     node: impl Into<tutti_graph_node::NodeKey>,
 ) -> tutti_session::Diagnostics<'_> {
     s.plugin_view(node).expect("hosted").diagnostics()
+}
+
+/// The plugin's own figure of the node's latency reading.
+fn plugin_figure(s: &Session, node: impl Into<tutti_graph_node::NodeKey>) -> Samples {
+    diagnostics_of(s, node).latency_reading().plugin.samples()
+}
+
+/// The figure the graph compensates, of the node's latency reading.
+fn compensated(s: &Session, node: impl Into<tutti_graph_node::NodeKey>) -> Samples {
+    diagnostics_of(s, node)
+        .latency_reading()
+        .compensated
+        .samples()
 }
 
 /// One control round trip to the probe's server: the server sends the

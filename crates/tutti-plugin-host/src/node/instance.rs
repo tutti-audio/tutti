@@ -25,7 +25,7 @@ use tutti_rt::Mutex;
 use tutti_rt::Rt;
 
 use super::rebind::{RebindError, Settlement};
-use crate::MidiTranslation;
+use crate::{Figures, MidiTranslation};
 
 use tutti_plugin_types::ParamEdit;
 use tutti_plugin_types::PluginTail;
@@ -223,23 +223,6 @@ impl Lost {
     /// Latches `cause`; `false` when the plugin was lost already.
     fn latch(&self, cause: PluginFailure) -> bool {
         self.0.set(cause).is_ok()
-    }
-}
-
-/// The latency and tail the control side last read, readable while the
-/// instance is locked: what a node's `shape` declares to the graph compile.
-/// Copied in and out under a lock that is never held across a plugin call.
-#[derive(Debug, Default)]
-pub(super) struct Figures(Mutex<(Samples, PluginTail)>);
-
-impl Figures {
-    /// The latency and tail as last published.
-    pub(super) fn get(&self) -> (Samples, PluginTail) {
-        *self.0.lock()
-    }
-
-    fn publish(&self, latency: Samples, tail: PluginTail) {
-        *self.0.lock() = (latency, tail);
     }
 }
 
