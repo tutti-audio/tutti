@@ -12,11 +12,11 @@ use tutti_platform::Instant;
 use tutti_buffers::Float;
 use tutti_units::{SampleRate, Samples};
 
+use crate::MidiPolicy;
 use crate::SessionEvent;
 use crate::builder::Parts;
 use crate::graph::Graph;
 use crate::midi::MidiState;
-use crate::value::ValueTable;
 
 /// No OS MIDI layer.
 #[derive(Debug)]
@@ -27,12 +27,15 @@ impl Hardware {
         (Self, state)
     }
 
-    /// No policy cell.
-    pub(crate) fn provide_values(&self, _: &ValueTable) {}
+    /// No OS MIDI layer: the policy's store and offer have no device to serve on.
+    pub(crate) fn attached(&self) -> bool {
+        false
+    }
 
     /// No device to step.
     pub(crate) fn poll<F: Float>(
         &mut self,
+        _: &MidiPolicy,
         _: &mut MidiState,
         _: &mut Graph<F>,
         _: Instant,

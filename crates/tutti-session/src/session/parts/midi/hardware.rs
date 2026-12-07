@@ -25,7 +25,6 @@ use crate::builder::Parts;
 use crate::graph::Graph;
 use crate::midi::MidiState;
 use crate::midi_link::MidiLink;
-use crate::value::{Cell, SlotCell, SlotId, ValueTable};
 
 /// The OS MIDI layer and the identity the session presents on it.
 #[derive(Debug)]
@@ -34,8 +33,6 @@ pub(crate) struct Hardware {
     _task: Option<Task<()>>,
     /// The OS MIDI layer, shared with the MIDI-CI task.
     pub(crate) io: Option<Arc<MidiLink>>,
-    /// Who the session is on the wire, as set ([`Session::policy`](crate::Session::policy)).
-    policy: Arc<Cell<MidiPolicy>>,
     /// The store the layer serves now, as the policy held it.
     served: Option<Arc<ResourceStore>>,
     /// The Profiles the layer offers now, as the policy held them.
@@ -53,13 +50,11 @@ impl Hardware {
         if let Some(link) = &io {
             parts.adopt(&**link.lock().ports().inlets());
         }
-        let policy = crate::midi_hardware::policy_cell(io.is_some());
         let state = state.with_device_events(parts.device_events.take());
         (
             Self {
                 _task: task,
                 io,
-                policy,
                 served: None,
                 offered: ProfileOffer::default(),
             },
@@ -79,42 +74,38 @@ impl Hardware {
         self.io.as_deref()
     }
 
-    /// Registers the policy cell in `table`.
-    pub(crate) fn provide_values(&self, table: &ValueTable) {
-        table.provide(
-            SlotId::MidiPolicy,
-            Arc::clone(&self.policy) as SlotCell<MidiPolicy>,
-        );
+    /// Whether an OS MIDI layer is open: the policy's store and offer have a
+    /// device to serve on.
+    pub(crate) fn attached(&self) -> bool {
+        self.io.is_some()
     }
 
-    /// Makes the OS MIDI layer present what the policy says, then steps the
+    /// Makes the OS MIDI layer present what `policy` says, then steps the
     /// devices: a device that connected is heard from the plan that holds its
     /// inlet. Whether the graph was edited.
     pub(crate) fn poll<F: Float>(
         &mut self,
+        policy: &MidiPolicy,
         state: &mut MidiState,
         graph: &mut Graph<F>,
         now: Instant,
         out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        self.apply_policy(state.input_ports);
+        self.apply_policy(policy, state.input_ports);
         state.midi_input_phase(self.link(), graph, now, out)
     }
 
     /// Makes the layer present the policy's identity, serve its store and offer
-    /// its Profiles. The policy is cloned once per poll on the control side (an
-    /// `Arc` clone for the store, a copy of the offer's entries), the store is
-    /// handed to the layer only when it is not the one served (`None` serves the
-    /// empty store), and the offer only when it differs by content from the one
-    /// offered. A peer's switch of a Profile never comes back here: the policy is
-    /// the app's alone.
-    fn apply_policy(&mut self, input_ports: MidiInputPorts) {
-        let policy = self.policy.current();
+    /// its Profiles. The store is handed to the layer only when it is not the one
+    /// served (`None` serves the empty store), and the offer only when it differs
+    /// by content from the one offered. A peer's switch of a Profile never comes
+    /// back here: the policy is the app's alone.
+    fn apply_policy(&mut self, policy: &MidiPolicy, input_ports: MidiInputPorts) {
         let groups = input_ports.groups();
         let wanted = policy
             .identity
             .map(|identity: MidiIdentity| Presented { identity, groups });
-        let serve = !crate::midi_hardware::same_store(&policy.properties, &self.served);
+        let serve = !crate::midi_policy::same_store(&policy.properties, &self.served);
         let offer = policy.profiles != self.offered;
         let Some(mut io) = self.locked() else {
             return;
@@ -130,10 +121,10 @@ impl Hardware {
         }
         drop(io);
         if serve {
-            self.served = policy.properties;
+            self.served.clone_from(&policy.properties);
         }
         if offer {
-            self.offered = policy.profiles;
+            self.offered.clone_from(&policy.profiles);
         }
     }
 

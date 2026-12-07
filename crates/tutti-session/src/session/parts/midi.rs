@@ -6,6 +6,8 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use std::sync::Arc;
+
 use crate::SessionEvent;
 use tutti_platform::Instant;
 
@@ -22,8 +24,9 @@ use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::midi::{Feeds, KeyNodes, Midi, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
+use crate::midi_policy::{MidiPolicy, policy_cell};
 use crate::patch::{PatchFloat, RouteDecls};
-use crate::value::{SlotCell, SlotId, ValueTable};
+use crate::value::{Cell, SlotCell, SlotId, ValueTable};
 use crate::{Playhead, TransportHandle};
 
 #[cfg(feature = "midi-hardware")]
@@ -43,6 +46,9 @@ pub(crate) struct MidiPart<K> {
     pub(crate) feeds: Feeds<K>,
     /// The OS MIDI layer and who the session is on the wire.
     pub(crate) hardware: Hardware,
+    /// Who the session is on the wire, as set ([`Session::policy`](crate::Session::policy)):
+    /// the one record the OS layer and the networks both read.
+    policy: Arc<Cell<MidiPolicy>>,
 }
 
 impl<K> MidiPart<K> {
@@ -83,6 +89,7 @@ impl<K: Ord + Clone> MidiPart<K> {
         let part = Self {
             state,
             feeds: Feeds::default(),
+            policy: policy_cell(hardware.attached()),
             hardware,
         };
         part.provide_values(table);
@@ -91,7 +98,10 @@ impl<K: Ord + Clone> MidiPart<K> {
 
     /// Registers the MIDI cells in `table`.
     fn provide_values(&self, table: &ValueTable) {
-        self.hardware.provide_values(table);
+        table.provide(
+            SlotId::MidiPolicy,
+            Arc::clone(&self.policy) as SlotCell<MidiPolicy>,
+        );
         table.provide(
             SlotId::OutputLatency,
             self.state.output_latency_cell() as SlotCell<tutti_midi_runtime::OutputLatency>,
@@ -126,8 +136,15 @@ impl<K: Ord + Clone> MidiPart<K> {
         now: Instant,
         out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        let networks = self.state.midi_network_phase(graph, out);
-        let devices = self.hardware.poll(&mut self.state, graph, now, out);
+        let policy = self.policy.current();
+        let networks = self.state.midi_network_phase(
+            graph,
+            policy.identity.as_ref().map(|identity| identity.device),
+            out,
+        );
+        let devices = self
+            .hardware
+            .poll(&policy, &mut self.state, graph, now, out);
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
             self.state.compile_feeds_for(&self.feeds, node_of, graph);

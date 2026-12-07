@@ -47,6 +47,9 @@ mod midi_input_losses;
 // Who the session is on the wire (`MidiPolicy`): its Endpoint and MIDI-CI identity.
 #[cfg(feature = "midi-hardware")]
 mod midi_policy;
+// `MidiPolicy` with no OS MIDI layer: an identity held, a store and an offer refused.
+#[cfg(feature = "midi")]
+mod midi_policy_unattached;
 // Route rules: the union of two on one target, and a disabled one.
 #[cfg(feature = "midi-hardware")]
 mod midi_routes;
