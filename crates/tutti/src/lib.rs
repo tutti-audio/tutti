@@ -1166,8 +1166,8 @@ pub mod midi {
     /// peer's resources, read, written and subscribed to through the session.
     /// Without `midi-hardware` it holds the `MediaType` a `PeerState` carries, the
     /// `ResourceStore` an app declares and fills with its Resources and the types its
-    /// signatures name, and the `ProfileOffer` closure; the calls, transactions, events
-    /// and responder types need `midi-hardware`.
+    /// signatures name; the calls, transactions, events and responder types need
+    /// `midi-hardware`.
     pub mod property {
         pub use tutti_midi_ci::MediaType;
         #[cfg(feature = "midi-hardware")]
