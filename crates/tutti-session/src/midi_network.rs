@@ -911,7 +911,7 @@ impl Net {
                 debug_assert!(changed.is_ok(), "an identity change never refuses");
                 self.refused += entry.send(shared, entry.addr, &told);
             } else {
-                entry.endpoint = endpoint(&entry.identity, cx).in_use(entry.endpoint.active());
+                entry.endpoint = endpoint(&self.identity, cx).in_use(entry.endpoint.active());
                 if std::mem::take(&mut entry.told_identity) {
                     out.push(
                         NetworkEvent::IdentityWithdrawn {

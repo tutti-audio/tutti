@@ -1311,6 +1311,7 @@ fn a_withdrawn_identity_leaves_the_configuration_and_names_each_told_peer_once()
     told.barrier(2);
     let before = told.after_update(&mut s, 3);
     assert_eq!(identities(&before), [device_identity(2)]);
+    let hosted = answered(&before);
     let [granted, reported] = configurations(&before)[..] else {
         panic!("the request's Notification and the Discovery's: {before:?}");
     };
@@ -1340,6 +1341,11 @@ fn a_withdrawn_identity_leaves_the_configuration_and_names_each_told_peer_once()
     let after = told.after_update(&mut s, 5);
     assert_eq!(identities(&after), []);
     assert_eq!(configurations(&after), [granted], "the configuration held");
+    assert_eq!(
+        answered(&after),
+        hosted,
+        "the rebuilt Endpoint is still the host's, not the peer's"
+    );
     drop(unasked);
 }
 
