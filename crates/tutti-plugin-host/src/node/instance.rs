@@ -43,6 +43,8 @@ pub(crate) struct Changes {
     /// The plugin raised [`Request::IoChanged`](tutti_plugin_types::Request::IoChanged): its pin counts or latency
     /// may differ.
     pub(super) io: bool,
+    /// The plugin has transport requests waiting for the application.
+    pub(super) transport: bool,
     /// What the instance has to say of the plugin itself since the last
     /// pump, in the order it happened: a refused rate, the rate taken again
     /// after one, a restart that would not stop, the plugin's death.
@@ -1130,6 +1132,11 @@ impl<L: Loaded> Instance<L> {
             wake.notify();
         }
         let mut changes = std::mem::take(&mut self.changes);
+        changes.transport = self
+            .lifecycle
+            .driven()
+            .and_then(|driven| driven.transport_cells())
+            .is_some_and(|cells| !cells.is_empty());
         changes.reports = self.take_reports();
         changes
     }

@@ -98,8 +98,8 @@ fn controls::PluginControls::sources_now
 fn controls::PluginControls::with_chunks
 fn controls::PluginReports::take_report
 fn facets::PluginHandle::facet
-fn facets::clap_transport_control::ClapTransportFacet::changed
-fn facets::clap_transport_control::ClapTransportFacet::overflow
+fn facets::clap_transport_control::ClapTransportControl::changed
+fn facets::clap_transport_control::ClapTransportControl::overflow
 fn fork_state::ForkState::has_preset
 fn fork_state::ForkState::new
 fn fork_state::ForkState::offline
@@ -195,8 +195,9 @@ struct controls::ForkedSources
 struct controls::NodeControls
 struct controls::PluginControls
 struct controls::PluginReports
+struct facets::Door
+struct facets::Facet
 struct facets::clap_transport_control::ClapTransportControl
-struct facets::clap_transport_control::ClapTransportFacet
 struct fork_state::ForkState
 struct in_process_erased::AnyInProcessClient
 struct in_process_erased::Commit

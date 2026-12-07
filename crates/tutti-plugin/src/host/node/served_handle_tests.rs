@@ -110,6 +110,7 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
                 | IpcEvent::IoLayout(_)
                 | IpcEvent::Told(_)
                 | IpcEvent::ProcessRequested
+                | IpcEvent::TransportQueued
                 | IpcEvent::MidiMapChanged { .. }
                 | IpcEvent::Crashed { .. } => {}
             })));
@@ -434,13 +435,7 @@ fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted(
     use tutti_units::Losses;
 
     let rows = TransportCells::CAPACITY + 1;
-    let request = |i: usize| {
-        if i.is_multiple_of(2) {
-            TransportRequest::Start
-        } else {
-            TransportRequest::Stop
-        }
-    };
+    let request = |i: usize| TransportRequest::Jump(tutti_units::Beat::new(i as f64));
     let (handle, _bridge, _bridge_thread, _server_thread) =
         handle_with_scripted_server(editor_wiring(), move |msg| match msg {
             ControlRequest::GetParameterList => (0..rows)

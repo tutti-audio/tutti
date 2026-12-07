@@ -187,6 +187,9 @@ fn c_string::write_c_chars
 fn c_string::write_c_str
 fn c_string::write_utf16_str
 fn c_string::write_utf16_units
+fn capability::BellSlot::attach
+fn capability::BellSlot::detach
+fn capability::BellSlot::ring
 fn channels::ChannelTable::of_planes
 fn channels::ChannelTable::of_planes_mut
 fn channels::sanitize
@@ -217,6 +220,7 @@ fn descriptor::AuComponentType::from_code
 fn descriptor::AuComponentType::role
 fn descriptor::Described::new
 fn descriptor::EditorPresence::measured
+fn descriptor::PluginClass::format
 fn descriptor::PluginClass::format_name
 fn descriptor::PluginClass::host_edit
 fn descriptor::PluginClass::role
@@ -280,8 +284,6 @@ fn editor::WindowHandle::embeds_across_processes
 fn editor::WindowHandle::from_remote
 fn editor::WindowHandle::from_u64
 fn editor::WindowHandle::from_window
-fn ext::clap::transport_control::TransportCells::attach
-fn ext::clap::transport_control::TransportCells::detach
 fn ext::clap::transport_control::TransportCells::is_empty
 fn ext::clap::transport_control::TransportCells::new
 fn ext::clap::transport_control::TransportCells::pop
@@ -698,6 +700,8 @@ struct answer::AnswerSender
 struct automation::ParameterChanges
 struct automation::ParameterPoint
 struct automation::ParameterQueue
+struct capability::Attached
+struct capability::BellSlot
 struct channels::ChannelTable
 struct channels::PluginTooWide
 struct classification::Vst3SubCategories
@@ -720,7 +724,6 @@ struct editor::InvalidContentScale
 struct editor::KeyEvent
 struct editor::ResizeHints
 struct editor::WindowHandle
-struct ext::clap::transport_control::Attached
 struct ext::clap::transport_control::TransportCells
 struct fake::FakeController
 struct fake::FakeLoaded

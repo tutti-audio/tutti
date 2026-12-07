@@ -138,11 +138,14 @@ pub(crate) struct ControlBackend {
     pub(crate) work: MainWorkHandle,
 }
 
-/// The listener what a pump finds is delivered to: the invalidations
-/// ([`InvalidateSink`](crate::InvalidateSink)).
+/// Where what a pump finds is delivered: the invalidations
+/// ([`InvalidateSink`](crate::InvalidateSink)) and the bell of the taker of the
+/// plugin's transport requests.
 #[derive(Clone, Debug)]
 pub(crate) struct Reporting {
     pub(crate) invalidate: crate::InvalidateSink,
+    /// The taker's bell, rung by a pump that finds a transport request waiting.
+    pub(crate) transport: tutti_plugin_types::BellSlot,
     /// Deliver only what the instance reports of a setting (a refused rate,
     /// its restoring, a mode not applied): an out-of-process plugin's own
     /// listener reports the rest.
@@ -152,7 +155,7 @@ pub(crate) struct Reporting {
 impl Reporting {
     /// Delivers what a pump found, in the order the plugin did it: what the
     /// instance reported of itself (a refused rate, a death), the figures an
-    /// activation re-read, then the pins. Never under
+    /// activation re-read, the pins, then the transport bell. Never under
     /// the instance's lock: a callback may call back.
     pub(super) fn deliver(&self, changes: Changes) {
         use tutti_plugin_types::PluginInvalidation;
@@ -160,6 +163,7 @@ impl Reporting {
             latency,
             tail,
             io,
+            transport,
             reports,
         } = changes;
         for report in reports {
@@ -186,6 +190,9 @@ impl Reporting {
         }
         if io {
             self.invalidate.fire(PluginInvalidation::Io);
+        }
+        if transport {
+            self.transport.ring();
         }
     }
 }
@@ -1070,6 +1077,7 @@ mod inform_tests {
             edits: post,
             reporting: Reporting {
                 invalidate: crate::InvalidateSink::new(),
+                transport: tutti_plugin_types::BellSlot::default(),
                 settings_only: false,
             },
             class: descriptor.class,

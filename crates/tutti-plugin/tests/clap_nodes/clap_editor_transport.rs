@@ -16,13 +16,13 @@ use tutti_clap_test_plugin::{
     HOSTEXT_CMD_TEMPO, HOSTEXT_CMD_TIME_SIGNATURE,
 };
 use tutti_music::TimeSignature;
-use tutti_plugin_host::{ClapTransportControl, ClapTransportFacet, PluginHandle};
+use tutti_plugin_host::{ClapTransportControl, Facet, PluginHandle};
 use tutti_plugin_types::{ContentScale, TransportRequest};
 use tutti_rt::Bells;
 use tutti_units::{Bpm, Losses};
 
 /// The facet of `handle`'s transport requests, over bells that outlive the call.
-fn take_facet(handle: &PluginHandle) -> (Bells, ClapTransportFacet) {
+fn take_facet(handle: &PluginHandle) -> (Bells, Facet<ClapTransportControl>) {
     let bells = Bells::new(&tutti_platform::Executor::new()).expect("the bells start");
     let facet = handle
         .facet::<ClapTransportControl>(&bells.handle())
@@ -31,7 +31,7 @@ fn take_facet(handle: &PluginHandle) -> (Bells, ClapTransportFacet) {
 }
 
 /// What the facet holds now, oldest first.
-fn taken(facet: &mut ClapTransportFacet) -> Vec<TransportRequest> {
+fn taken(facet: &mut Facet<ClapTransportControl>) -> Vec<TransportRequest> {
     std::iter::from_fn(|| facet.next()).collect()
 }
 
@@ -135,7 +135,7 @@ fn in_process_a_request_the_plugin_makes_reaches_subscribers() {
 fn flood(
     probe: &ClapProbe,
     handle: &PluginHandle,
-    facet: &mut ClapTransportFacet,
+    facet: &mut Facet<ClapTransportControl>,
 ) -> (usize, Losses) {
     let main = main_thread();
     probe.hostext_command_via_callback(HOSTEXT_CMD_START_BURST, 100, 0);

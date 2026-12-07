@@ -1747,9 +1747,12 @@ impl<'a> Plugin<'a> {
     /// # Errors
     ///
     /// [`Absent::NotExpressible`](crate::Absent::NotExpressible) when the plugin's format has no `A`,
+    /// [`Absent::Unclassified`](crate::Absent::Unclassified) when the plugin has no known format,
     /// [`Absent::Taken`](crate::Absent::Taken) while a facet of `A` of this plugin lives, and
     /// [`Absent::Unbuilt`](crate::Absent::Unbuilt) when the hosting built nothing to carry it.
-    pub fn facet<A: tutti_plugin_host::Ability>(&self) -> Result<A::Facet, crate::Absent> {
+    pub fn facet<A: tutti_plugin_host::Ability>(
+        &self,
+    ) -> Result<tutti_plugin_host::Facet<A>, crate::Absent> {
         self.hosted.handle.facet::<A>(&self.bells.handle())
     }
 
@@ -3943,7 +3946,7 @@ mod tests {
     }
 
     /// **A hosted plugin gives its abilities through the session's view**: a plugin
-    /// that is not CLAP answers `Absent::NotExpressible`, naming its format.
+    /// with no known format answers `Absent::Unclassified`.
     /// Spec: tutti.ext-clap-transport-control.model#1
     #[test]
     fn a_view_answers_a_facet_a_plugin_of_another_format_cannot_give() {
@@ -3952,10 +3955,9 @@ mod tests {
         assert_eq!(
             view.facet::<tutti_plugin_host::ClapTransportControl>()
                 .unwrap_err(),
-            tutti_plugin_types::Absent::NotExpressible {
-                ability: tutti_plugin_types::AbilityId::ClapTransportControl,
-                format: "unknown",
-            }
+            tutti_plugin_types::Absent::Unclassified(
+                tutti_plugin_types::AbilityId::ClapTransportControl
+            )
         );
     }
 

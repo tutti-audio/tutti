@@ -22,7 +22,7 @@ use tutti_plugin_types::{
     ParamWriteError, ParameterInfo, PluginFailure, PluginState, PluginValue, RenderMode,
     StateError, TerminationReason, WindowHandle, bypass_value,
 };
-use tutti_plugin_types::{Attached, BypassWrite, PipelineCounts, TransportCells};
+use tutti_plugin_types::{Attached, BellSlot, BypassWrite, PipelineCounts, TransportCells};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
 use tutti_plugin_types::{EditorOpened, TrackInfo};
 use tutti_plugin_types::{
@@ -101,6 +101,44 @@ pub(crate) enum Hosting {
     /// the bridge, and its bypass is a parameter. A render mode goes through
     /// the plugin's lifecycle.
     OutOfProcess(Served),
+}
+
+impl Hosting {
+    /// Makes `bell` the one the plugin's transport requests ring, and returns
+    /// where they wait. `None` when the hosting built no queue; an error while
+    /// a bell is attached already.
+    pub(crate) fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Option<Result<TransportLine, Attached>> {
+        match self {
+            Hosting::InProcess(plugin) => plugin.transport_cells.as_ref().map(|cells| {
+                let slot = plugin.reporting.transport.clone();
+                slot.attach(bell)?;
+                Ok(TransportLine {
+                    cells: cells.clone(),
+                    slot,
+                    served: None,
+                })
+            }),
+            Hosting::OutOfProcess(served) => Some(served.calls.attach_transport(bell).map(
+                |(cells, slot)| TransportLine {
+                    cells,
+                    slot,
+                    served: Some(served.calls.clone()),
+                },
+            )),
+        }
+    }
+}
+
+/// What a taker of a plugin's transport requests holds: where they wait, the
+/// slot of the bell that tells it, and the plugin's server when it runs in
+/// another process (which counts the requests it refused).
+pub(crate) struct TransportLine {
+    pub(crate) cells: TransportCells,
+    pub(crate) slot: BellSlot,
+    pub(crate) served: Option<IpcController>,
 }
 
 /// What a handle over a plugin in a plugin-server process reaches it through.
@@ -532,26 +570,9 @@ impl PluginHandle {
         self.loaded.features.contains(Features::EDITOR)
     }
 
-    /// Makes `bell` the one the plugin's transport requests ring, and returns
-    /// the queue they wait in with the plugin's server when it runs in another
-    /// process (which counts the requests it refused). `None` when the hosting
-    /// built no queue; an error while a bell is attached already.
-    pub(crate) fn attach_transport(
-        &self,
-        bell: tutti_rt::Bell,
-    ) -> Option<Result<(TransportCells, Option<IpcController>), Attached>> {
-        match &self.hosting {
-            Hosting::InProcess(plugin) => plugin.transport_cells.as_ref().map(|cells| {
-                cells.attach(bell)?;
-                Ok((cells.clone(), None))
-            }),
-            Hosting::OutOfProcess(served) => Some(
-                served
-                    .calls
-                    .attach_transport(bell)
-                    .map(|cells| (cells, Some(served.calls.clone()))),
-            ),
-        }
+    /// Where the plugin runs and what it reaches through.
+    pub(crate) fn hosting(&self) -> &Hosting {
+        &self.hosting
     }
 
     /// Returns the plugin's catalog identity (id, name, vendor, version, class,
@@ -1160,7 +1181,7 @@ mod off_main_tests;
 mod tests {
     use super::*;
     use tutti_plugin_types::fake::{FakeLoaded, FakePlugin};
-    use tutti_plugin_types::{InProcess, PluginPreset, PresetId};
+    use tutti_plugin_types::{PluginPreset, PresetId};
     use tutti_units::ParamId;
 
     /// The node of the fake, prepared and driven by hand.
@@ -1171,14 +1192,7 @@ mod tests {
     /// handle's plugin is shared with. A call off the main thread is answered by
     /// a thread that stands in for the main thread's tick.
     fn fake() -> (PluginHandle, FakePlugin, Unit) {
-        let (plugin, loaded) = FakePlugin::new();
-        let (client, handle) = crate::load_client::<FakeLoaded, f32>(
-            tutti_fixtures::main_thread(),
-            &tutti_fixtures::pumped_work(),
-            InProcess::origin(&loaded),
-            tutti_units::SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
+        let (handle, plugin, client) = crate::test_fake::load_fake(|_| {});
         let unit = Unit::new(
             client.bind(tutti_fixtures::tempo()),
             tutti_units::SampleRate::SR_48K,

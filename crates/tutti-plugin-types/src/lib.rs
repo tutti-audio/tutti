@@ -288,7 +288,7 @@ pub use c_string::{
     c_str_prefix, read_c_chars, read_c_str, read_utf16_str, write_c_chars, write_c_str,
     write_utf16_str, write_utf16_units,
 };
-pub use capability::{AbilityId, Absent};
+pub use capability::{AbilityId, Absent, Attached, BellSlot};
 pub use channels::{ChannelTable, MAX_BLOCK_CHANNELS, PluginTooWide, sanitize, silence};
 pub use classification::{ClapFeature, PluginRole, Vst2Category, Vst3PlugType, Vst3SubCategories};
 pub use descriptor::{AuComponentType, Described, EditorPresence, PluginClass, PluginDescriptor};
@@ -302,7 +302,7 @@ pub use editor::{
     EditorSize, EditorUnit, InvalidContentScale, KeyEvent, KeyUse, ModifierConvention,
     NotAnEditorSize, ResizeHints, WindowHandle,
 };
-pub use ext::clap::transport_control::{Attached, TransportCells, TransportRequest};
+pub use ext::clap::transport_control::{TransportCells, TransportRequest};
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
 pub use host::{

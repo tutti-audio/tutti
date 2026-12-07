@@ -1,33 +1,19 @@
 //! The facet door over an in-process fake plugin: what a CLAP instance's host
 //! built (`FakePlugin::with_transport_cells`) is what the facet takes.
 
-use super::{ClapTransportControl, ClapTransportFacet};
+use super::{ClapTransportControl, Facet};
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
-use tutti_plugin_types::fake::{FakeLoaded, FakePlugin};
-use tutti_plugin_types::{AbilityId, Absent, InProcess, TransportCells, TransportRequest};
+use tutti_plugin_types::fake::FakePlugin;
+use tutti_plugin_types::{AbilityId, Absent, PluginFormat, TransportCells, TransportRequest};
 use tutti_rt::Bells;
-use tutti_units::{Losses, SampleRate};
+use tutti_units::{Beat, Losses};
 
-use crate::{InProcessClient, PluginHandle};
-
-/// A handle over a fake plugin, loaded in process after `configure` set what its
-/// host built; the client is kept so the plugin stays loaded.
-fn loaded(configure: impl FnOnce(&FakePlugin)) -> (PluginHandle, InProcessClient<FakeLoaded, f32>) {
-    let (plugin, loaded) = FakePlugin::new();
-    configure(&plugin);
-    let (client, handle) = crate::load_client::<FakeLoaded, f32>(
-        tutti_fixtures::main_thread(),
-        &tutti_fixtures::pumped_work(),
-        InProcess::origin(&loaded),
-        SampleRate::SR_48K,
-    )
-    .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
-    (handle, client)
-}
+use crate::PluginHandle;
+use crate::test_fake::load_fake;
 
 /// Bells over an executor that lives as long as they do: the set drops first.
 fn bells() -> (Bells, tutti_platform::Executor) {
@@ -35,7 +21,7 @@ fn bells() -> (Bells, tutti_platform::Executor) {
     (Bells::new(&executor).expect("the bells start"), executor)
 }
 
-fn take(handle: &PluginHandle, bells: &Bells) -> Result<ClapTransportFacet, Absent> {
+fn take(handle: &PluginHandle, bells: &Bells) -> Result<Facet<ClapTransportControl>, Absent> {
     handle.facet::<ClapTransportControl>(&bells.handle())
 }
 
@@ -50,24 +36,21 @@ impl Wake for Woken {
 }
 
 /// **A plugin whose class is not CLAP answers `NotExpressible`, naming its
-/// format.**
+/// format, and one with no class answers `Unclassified`.**
 /// Spec: tutti.ext-clap-transport-control.model#1
 #[test]
 fn a_plugin_of_another_format_gives_no_facet() {
-    let (handle, _client) = loaded(|_| {});
+    let (handle, _plugin, _client) = load_fake(|_| {});
     assert_eq!(
         take(&handle, &bells().0).unwrap_err(),
-        Absent::NotExpressible {
-            ability: AbilityId::ClapTransportControl,
-            format: "unknown"
-        }
+        Absent::Unclassified(AbilityId::ClapTransportControl)
     );
-    let (au, _client) = loaded(FakePlugin::with_host_gestures);
+    let (au, _plugin, _client) = load_fake(FakePlugin::with_host_gestures);
     assert_eq!(
         take(&au, &bells().0).unwrap_err(),
         Absent::NotExpressible {
             ability: AbilityId::ClapTransportControl,
-            format: "au"
+            format: PluginFormat::AudioUnit,
         }
     );
 }
@@ -75,7 +58,7 @@ fn a_plugin_of_another_format_gives_no_facet() {
 /// **A CLAP plugin whose hosting built no cells answers `Unbuilt`.**
 #[test]
 fn a_clap_plugin_with_no_cells_answers_unbuilt() {
-    let (handle, _client) = loaded(FakePlugin::as_clap);
+    let (handle, _plugin, _client) = load_fake(FakePlugin::as_clap);
     assert_eq!(
         take(&handle, &bells().0).unwrap_err(),
         Absent::Unbuilt(AbilityId::ClapTransportControl)
@@ -86,7 +69,7 @@ fn a_clap_plugin_with_no_cells_answers_unbuilt() {
 /// the facet is taken again.**
 #[test]
 fn a_second_facet_while_one_lives_is_taken() {
-    let (handle, _client) = loaded(|plugin| {
+    let (handle, _plugin, _client) = load_fake(|plugin| {
         plugin.with_transport_cells();
     });
     let (bells, _executor) = bells();
@@ -99,47 +82,45 @@ fn a_second_facet_while_one_lives_is_taken() {
     assert!(take(&handle, &bells).is_ok(), "given back at the drop");
 }
 
+/// A handle over a CLAP fake whose host built transport cells, with the cells.
+fn clap_with_cells() -> (
+    PluginHandle,
+    TransportCells,
+    crate::InProcessClient<tutti_plugin_types::fake::FakeLoaded, f32>,
+) {
+    let cells = std::cell::OnceCell::new();
+    let (handle, _plugin, client) = load_fake(|plugin| {
+        let _ = cells.set(plugin.with_transport_cells());
+    });
+    (handle, cells.into_inner().expect("built"), client)
+}
+
 /// **Requests come out in the order made, none merged; the 65th is refused, 64
 /// are kept in order, and `overflow` counts the one.**
 /// Spec: tutti.ext-clap-transport-control.model#2, tutti.ext-clap-transport-control.deliver#2, tutti.ext-clap-transport-control.counter#1
 #[test]
 fn requests_keep_their_order_and_the_65th_is_refused_and_counted() {
-    let cells = std::cell::OnceCell::new();
-    let (handle, _client) = loaded(|plugin| {
-        let _ = cells.set(plugin.with_transport_cells());
-    });
-    let cells = cells.into_inner().expect("built");
+    let (handle, cells, _client) = clap_with_cells();
     let mut facet = take(&handle, &bells().0).expect("taken");
+    let made = |i: usize| TransportRequest::Jump(Beat::new(i as f64));
     for i in 0..TransportCells::CAPACITY {
-        let request = if i % 2 == 0 {
-            TransportRequest::TogglePlay
-        } else {
-            TransportRequest::ToggleLoop
-        };
-        assert_eq!(cells.push(request), Ok(()));
+        assert_eq!(cells.push(made(i)), Ok(()));
     }
     assert!(cells.push(TransportRequest::Stop).is_err());
     let taken: Vec<_> = facet.by_ref().collect();
-    assert_eq!(taken.len(), TransportCells::CAPACITY);
-    assert!(
-        taken
-            .chunks(2)
-            .all(|pair| pair == [TransportRequest::TogglePlay, TransportRequest::ToggleLoop]),
-        "the order made, none merged"
+    assert_eq!(
+        taken,
+        (0..TransportCells::CAPACITY).map(made).collect::<Vec<_>>()
     );
     assert_eq!(facet.overflow(), Losses::refused(1));
 }
 
 /// **`changed` resolves once a request waits: one queued before the facet was
-/// taken resolves it at once, and one made after rings its bell.**
+/// taken resolves it at once, and one a pump finds after rings its bell.**
 /// Spec: tutti.ext-clap-transport-control.deliver#3
 #[test]
 fn changed_resolves_for_a_request_queued_before_and_one_made_after() {
-    let cells = std::cell::OnceCell::new();
-    let (handle, _client) = loaded(|plugin| {
-        let _ = cells.set(plugin.with_transport_cells());
-    });
-    let cells = cells.into_inner().expect("built");
+    let (handle, cells, _client) = clap_with_cells();
     assert_eq!(cells.push(TransportRequest::Start), Ok(()));
     let (bells, _executor) = bells();
     let mut facet = take(&handle, &bells).expect("taken");
@@ -157,8 +138,10 @@ fn changed_resolves_for_a_request_queued_before_and_one_made_after() {
     let mut waiting = pin!(facet.changed());
     assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Pending);
     assert_eq!(cells.push(TransportRequest::Stop), Ok(()));
+    // The push alone rings nothing: the pump of the handle's tick finds it.
+    handle.editor_idle(tutti_fixtures::main_thread());
     tutti_fixtures::wait_until(
-        "the push to wake the waiting future",
+        "the pump to wake the waiting future",
         tutti_fixtures::HANG_GUARD,
         || woken.0.load(Ordering::Acquire),
     );

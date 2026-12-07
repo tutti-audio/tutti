@@ -4,9 +4,8 @@
 //! request callback is decoded into, and [`TransportCells`] is the ordered
 //! queue it waits in until the application takes it.
 
-use std::sync::Arc;
 use tutti_music::TimeSignature;
-use tutti_rt::{Bell, Mutex, PushError, Queue, TallyWriter};
+use tutti_rt::{PushError, Queue, TallyWriter};
 use tutti_units::{Beat, BeatDuration, Bpm, Losses};
 
 /// One transport request from a plugin (CLAP `transport-control`).
@@ -55,23 +54,14 @@ pub enum TransportRequest {
 ///
 /// A clone is another handle to the same queue and count. A request waits in
 /// the order it was made, none merged; one past the capacity is the newest, and
-/// it is refused and counted while the queued ones keep their order.
-///
-/// One taker holds a [`Bell`] on the queue at a time ([`attach`](Self::attach)):
-/// a request pushed while it is attached rings it.
+/// it is refused and counted while the queued ones keep their order. A push
+/// never waits, so the audio thread may make one; the taker is told by a
+/// [`BellSlot`](crate::BellSlot) the host rings from the control side.
 #[derive(Debug, Clone)]
 pub struct TransportCells {
     queue: Queue<TransportRequest>,
     refused: TallyWriter<Losses>,
-    /// The taker's bell, rung by a push. Pushers are the host's callback
-    /// threads and the bridge's lane, never the audio thread.
-    bell: Arc<Mutex<Option<Bell>>>,
 }
-
-/// A bell was attached to a [`TransportCells`] already.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("a bell is attached to the transport cells already")]
-pub struct Attached;
 
 impl TransportCells {
     /// How many requests wait at most.
@@ -83,34 +73,7 @@ impl TransportCells {
         Self {
             queue: Queue::new(Self::CAPACITY),
             refused: tutti_rt::tally().writer(),
-            bell: Arc::new(Mutex::new(None)),
         }
-    }
-
-    /// Makes `bell` the one a push rings, and rings it at once when requests
-    /// wait: the taker hears what was queued before it came.
-    ///
-    /// # Errors
-    ///
-    /// [`Attached`] when a bell is attached: the cells have one taker, until
-    /// [`detach`](Self::detach).
-    pub fn attach(&self, bell: Bell) -> Result<(), Attached> {
-        let mut slot = self.bell.lock();
-        if slot.is_some() {
-            return Err(Attached);
-        }
-        if !self.queue.is_empty() {
-            bell.ring();
-        }
-        *slot = Some(bell);
-        Ok(())
-    }
-
-    /// Ends the taker's attachment: no push rings a bell until the next
-    /// [`attach`](Self::attach). Drops the bell: call it on the control side.
-    pub fn detach(&self) {
-        let bell = self.bell.lock().take();
-        drop(bell);
     }
 
     /// Queues `request` after the ones waiting.
@@ -123,11 +86,7 @@ impl TransportCells {
         self.queue.push(request).map_err(|returned| {
             self.refused.add(Losses::refused(1));
             returned.error
-        })?;
-        if let Some(bell) = &*self.bell.lock() {
-            bell.ring();
-        }
-        Ok(())
+        })
     }
 
     /// The oldest waiting request.
@@ -167,17 +126,17 @@ mod tests {
     fn a_full_queue_refuses_the_newest_and_keeps_the_order() {
         let cells = TransportCells::new();
         let reader = cells.clone();
-        for _ in 0..TransportCells::CAPACITY {
-            assert_eq!(cells.push(TransportRequest::TogglePlay), Ok(()));
+        let made = |i: usize| TransportRequest::Jump(Beat::new(i as f64));
+        for i in 0..TransportCells::CAPACITY {
+            assert_eq!(cells.push(made(i)), Ok(()));
         }
         assert_eq!(cells.push(TransportRequest::Stop), Err(PushError::Full));
         assert_eq!(reader.refused(), Losses::refused(1));
-        let mut taken = Vec::new();
-        while let Some(request) = reader.pop() {
-            taken.push(request);
-        }
-        assert_eq!(taken.len(), TransportCells::CAPACITY);
-        assert!(taken.iter().all(|r| *r == TransportRequest::TogglePlay));
+        let taken: Vec<_> = std::iter::from_fn(|| reader.pop()).collect();
+        assert_eq!(
+            taken,
+            (0..TransportCells::CAPACITY).map(made).collect::<Vec<_>>()
+        );
         assert!(cells.is_empty());
     }
 }

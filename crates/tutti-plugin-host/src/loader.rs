@@ -126,6 +126,7 @@ where
     // A pump the node's rebinder runs reports through the handle's listeners too.
     let reporting = Reporting {
         invalidate: crate::InvalidateSink::new(),
+        transport: tutti_plugin_types::BellSlot::default(),
         settings_only: false,
     };
     match load_wired::<L, F>(

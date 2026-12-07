@@ -470,9 +470,9 @@ impl IpcController {
         self.link.counters.server_losses().panicked_callbacks
     }
 
-    /// Makes `bell` the one a transport request rings, and returns the queue
-    /// the plugin's requests wait in, as they arrive from the server and the
-    /// editor instance.
+    /// Makes `bell` the one a queued transport request rings, and returns the
+    /// queue the plugin's requests wait in, as they arrive from the server and
+    /// the editor instance, and the slot the bell is in.
     ///
     /// # Errors
     ///
@@ -480,7 +480,13 @@ impl IpcController {
     pub fn attach_transport(
         &self,
         bell: tutti_rt::Bell,
-    ) -> Result<tutti_plugin_types::TransportCells, tutti_plugin_types::Attached> {
+    ) -> Result<
+        (
+            tutti_plugin_types::TransportCells,
+            tutti_plugin_types::BellSlot,
+        ),
+        tutti_plugin_types::Attached,
+    > {
         self.link.bridge.audio().attach_transport(bell)
     }
 

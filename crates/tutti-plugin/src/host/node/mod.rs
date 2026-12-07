@@ -269,6 +269,8 @@ impl EventRoute {
             // The wake it raises is bound through `Driven::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
+            // `Ipc` already rang the bell of the facet that takes them.
+            IpcEvent::TransportQueued => {}
             // The table arrived in the news: `Ipc` already stored it and raised
             // `Request::MidiCcAssignmentChanged`.
             IpcEvent::MidiMapChanged { .. } => {}

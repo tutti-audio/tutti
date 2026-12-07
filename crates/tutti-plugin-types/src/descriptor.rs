@@ -233,6 +233,19 @@ impl PluginClass {
         }
     }
 
+    /// The format this class is of; `None` for [`Unknown`](Self::Unknown),
+    /// which never named one.
+    #[must_use]
+    pub fn format(&self) -> Option<crate::PluginFormat> {
+        match self {
+            PluginClass::Unknown => None,
+            PluginClass::Vst2 { .. } => Some(crate::PluginFormat::Vst2),
+            PluginClass::Vst3 { .. } => Some(crate::PluginFormat::Vst3),
+            PluginClass::Clap { .. } => Some(crate::PluginFormat::Clap),
+            PluginClass::Au { .. } => Some(crate::PluginFormat::AudioUnit),
+        }
+    }
+
     /// Returns the plugin format's short name: `"vst2"`, `"vst3"`, `"clap"`,
     /// `"au"`, or `"unknown"`.
     pub fn format_name(&self) -> &'static str {

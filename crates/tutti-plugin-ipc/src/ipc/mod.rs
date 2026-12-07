@@ -252,6 +252,7 @@ impl Events {
             IpcEvent::Crashed { .. } => {
                 self.audio.invalidate_host_edits();
             }
+            IpcEvent::TransportQueued => self.audio.ring_transport(),
             _ => {}
         }
         let forward = self.forward.lock().clone();

@@ -932,6 +932,7 @@ mod tests {
         let heard: Arc<Mutex<Vec<PluginInvalidation>>> = Arc::default();
         let reporting = Reporting {
             invalidate: crate::InvalidateSink::new(),
+            transport: tutti_plugin_types::BellSlot::default(),
             settings_only: false,
         };
         let sink = Arc::clone(&heard);
