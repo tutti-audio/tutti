@@ -44,10 +44,10 @@ pub(crate) mod sealed {
 /// Only a `Tracked` target has `reading`:
 ///
 /// ```
-/// use tutti_session::{PluginMidiMapTarget, Tracked};
+/// use tutti_session::Tracked;
 ///
-/// fn read(map: PluginMidiMapTarget) {
-///     let _ = map.reading();
+/// fn read<T: Tracked>(target: T) {
+///     let _ = target.reading();
 /// }
 /// ```
 ///
