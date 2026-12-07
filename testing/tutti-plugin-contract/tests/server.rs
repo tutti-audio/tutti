@@ -668,7 +668,7 @@ mod node_midi_map {
     use tutti_plugin_contract::Kind;
     use tutti_plugin_host::PluginHandle;
     use tutti_plugin_types::ChannelLayout;
-    use tutti_units::Samples;
+    use tutti_units::{Messages, Samples};
 
     /// The word of the Control Change sent: a quarter of the 32-bit scale.
     const WORD: u32 = 0x4000_0000;
@@ -928,6 +928,86 @@ mod node_midi_map {
     #[test]
     fn the_apps_map_is_translated_the_same_in_process_and_served_for_clap() {
         the_apps_map_is_translated_the_same_in_process_and_served::<Clap>(clap_path());
+    }
+
+    /// A program change on channel 2, which no table maps.
+    fn program_change() -> tutti_ump::Ump {
+        tutti_fixtures::midi::program_change(tutti_ump::MidiChannel::of(2), 5, None)
+    }
+
+    /// The app's one entry, a program change on any channel: the host applies it
+    /// and cannot translate it.
+    fn program_entry() -> tutti_plugin_types::MidiAssignment {
+        tutti_plugin_types::MidiAssignment {
+            channel: None,
+            source: tutti_plugin_types::MidiSource::ProgramChange,
+            param: Param::Level.id(),
+        }
+    }
+
+    /// **A write is pending until a block takes its table, and a message the host
+    /// cannot translate is counted once**, in process and served: a map of only a
+    /// program-change entry reads pending after the write, and once a block ran the
+    /// translation reads it applied and counts the one program change.
+    ///
+    /// Spec: tutti.midimap.set#4, tutti.midimap.translate#3, tutti.midimap.counter#1
+    fn a_written_map_is_applied_by_a_block_and_an_untranslatable_message_is_counted<F: Format>(
+        path: PathBuf,
+    ) where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, _handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path.clone()),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let translation = client.midi_translation();
+        let written = translation.write_app(&[program_entry()]);
+        assert!(
+            !translation.applied().0.has_reached(written),
+            "{}: pending with no block",
+            F::NAME
+        );
+        one_block_with(client, program_change());
+        assert!(translation.applied().0.has_reached(written), "{}", F::NAME);
+        assert_eq!(translation.untranslated(), Messages::new(1), "{}", F::NAME);
+
+        let client = served_client::<F>(path);
+        let translation = client.controls().midi_translation().clone();
+        let written = translation.write_app(&[program_entry()]);
+        assert!(!translation.applied().0.has_reached(written));
+        let (mut renderer, mut writer, inputs) = graph(client.bind(tutti_fixtures::tempo()));
+        writer
+            .push(Stamp::NextBlock, program_change())
+            .expect("room");
+        let guard = HangGuard::new();
+        while !translation.applied().0.has_reached(written) {
+            guard.check("a served block never took the written table");
+            render(&mut renderer, inputs);
+        }
+        assert_eq!(
+            translation.untranslated(),
+            Messages::new(1),
+            "{}: served",
+            F::NAME
+        );
+    }
+
+    #[test]
+    fn a_written_map_is_applied_by_a_block_and_a_program_change_is_counted_for_vst3() {
+        a_written_map_is_applied_by_a_block_and_an_untranslatable_message_is_counted::<Vst3>(
+            bundle_of(&vst3_module()),
+        );
+    }
+
+    #[test]
+    fn a_written_map_is_applied_by_a_block_and_a_program_change_is_counted_for_clap() {
+        a_written_map_is_applied_by_a_block_and_an_untranslatable_message_is_counted::<Clap>(
+            clap_path(),
+        );
     }
 
     /// **A served fork's node translates the app's entries**: an entry the app set

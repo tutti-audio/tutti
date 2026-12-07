@@ -15,13 +15,14 @@ use tutti_plugin_types::{
     ParamRole, ParamUnit, ParamWriteError, ParameterInfo, PlainMap, PlainUnit, TrackInfo,
     effective_midi_map,
 };
-use tutti_rt::{Mutex, PushError};
+use tutti_rt::{Generation, Mutex, PushError};
 use tutti_units::{
     Amplitude, ArcDegrees, BeatDuration, Bpm, Cents, Db, Hz, Mix, Normalized, Pan, ParamId,
     PlaybackRate, Seconds, Semitones,
 };
 
 use super::error::{PluginParamRefusal, SetRefusal, UnitError};
+use super::reading::{Reading, Tracked, sealed as sealed_reading};
 use super::slot::{Slot, SlotCell, SlotId};
 use super::slot_target::kind;
 use super::state::Params;
@@ -387,6 +388,9 @@ pub(crate) struct PluginEntry {
     /// `writable`: shared with the plugin's record, which counts the lost ones
     /// in its losses, sends the owed ones again and tells of the refused ones.
     ledger: Arc<WriteLedger>,
+    /// The app's MIDI map of the plugin: the one slot the value table registers
+    /// and the entry reads its applied state from.
+    midi_map: Arc<MidiMapSlot>,
 }
 
 /// The host writes to one plugin that its handle did not take, by cause. A
@@ -550,6 +554,7 @@ impl PluginEntry {
         mirror: &PluginParamValues,
         carried: Option<&[CarriedParam]>,
         ledger: Arc<WriteLedger>,
+        midi_map: Arc<MidiMapSlot>,
     ) -> Self {
         let declared = if mirror.is_ready() {
             Some(
@@ -582,7 +587,13 @@ impl PluginEntry {
             reporter: mirror.reporter(),
             declared,
             ledger,
+            midi_map,
         }
+    }
+
+    /// The app's MIDI map, as the value table's slot of it.
+    pub(crate) fn midi_map(&self) -> SlotCell<MidiMap> {
+        self.midi_map.clone()
     }
 
     /// The parameter `id`, when the plugin's read has landed and declares it.
@@ -882,15 +893,21 @@ impl From<MidiMap> for Vec<MidiAssignment> {
 ///
 /// A write is held and handed to the node's [`MidiTranslation`] at the call,
 /// which compiles and publishes it on the writing thread: the node translates it
-/// from its next block, with no update between.
+/// from its next block, with no update between. The slot keeps the write's
+/// generation, which the translation has reached once a block took the table
+/// ([`reading`](Self::reading)); a write while no block runs reads pending.
+#[derive(Debug)]
 pub(crate) struct MidiMapSlot {
     held: Mutex<Held>,
 }
 
 /// The map the app wants and the translation of the node that applies it.
+#[derive(Debug)]
 struct Held {
     map: MidiMap,
     translation: MidiTranslation,
+    /// The generation of the translation's write of `map`.
+    mark: Generation,
 }
 
 impl MidiMapSlot {
@@ -901,6 +918,7 @@ impl MidiMapSlot {
             held: Mutex::new(Held {
                 map: MidiMap::default(),
                 translation,
+                mark: Generation::new(0),
             }),
         })
     }
@@ -909,8 +927,23 @@ impl MidiMapSlot {
     /// writes it the held map once.
     pub(crate) fn link(&self, translation: MidiTranslation) {
         let mut held = self.held.lock();
-        translation.write_app(held.map.assignments());
+        held.mark = translation.write_app(held.map.assignments());
         held.translation = translation;
+    }
+
+    /// The map the app wants and whether the node's translation has taken it.
+    fn reading(&self) -> Reading<MidiMap> {
+        let held = self.held.lock();
+        let (reached, applied) = held.translation.applied();
+        let wanted = held.map.clone();
+        if reached.has_reached(held.mark) {
+            Reading::Applied(wanted)
+        } else {
+            Reading::Pending {
+                wanted,
+                applied: MidiMap::new(applied),
+            }
+        }
     }
 }
 
@@ -926,7 +959,7 @@ impl Slot<MidiMap> for MidiMapSlot {
     fn store(&self, value: &MidiMap) {
         let mut held = self.held.lock();
         held.map = value.clone();
-        held.translation.write_app(value.assignments());
+        held.mark = held.translation.write_app(value.assignments());
     }
 }
 
@@ -943,6 +976,11 @@ impl Slot<MidiMap> for MidiMapSlot {
 /// no [`Session::update`](crate::Session::update) between, for every plugin format;
 /// a new plugin at the node is given the held map. The map is saved with the
 /// project's values.
+///
+/// `get(target.reading())` answers a [`Reading`]: `Applied` once a block took the
+/// table of the last write, else `Pending` with the entries the node applies
+/// until then. A map written while no block runs reads pending until one does,
+/// and so does a map given to a new plugin until its first block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PluginMidiMapTarget(NodeKey);
 
@@ -1005,6 +1043,14 @@ impl sealed::Store for PluginMidiMapTarget {
 }
 
 impl crate::Watchable for PluginMidiMapTarget {}
+
+impl Tracked for PluginMidiMapTarget {}
+
+impl sealed_reading::Applies for PluginMidiMapTarget {
+    fn current(self, params: &Params) -> Option<Reading<MidiMap>> {
+        Some(params.plugin(self.0)?.midi_map.reading())
+    }
+}
 
 impl SlotId {
     /// The slot of the app's MIDI map of the plugin at `node`.

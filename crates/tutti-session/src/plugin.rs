@@ -1624,11 +1624,12 @@ impl HostedPlugin {
             &self.mirror,
             self.carried.as_deref(),
             Arc::clone(&self.writes),
+            self.midi_map.clone(),
         );
         let mode = self
             .takes_automation_mode()
             .then(|| crate::value::AutomationModeSlot::cell(self.handle.clone()));
-        table.provide_plugin(node, entry, mode, self.track.clone(), self.midi_map.clone());
+        table.provide_plugin(node, entry, mode, self.track.clone());
     }
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the

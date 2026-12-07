@@ -513,7 +513,7 @@ impl ValueTable {
 
     /// Registers the plugin hosted at `node`, replacing the entry it had: its
     /// parameter targets, its automation mode where the plugin takes one
-    /// (`mode`), its track info (`track`) and the app's MIDI map (`midi_map`).
+    /// (`mode`), its track info (`track`) and the app's MIDI map (the entry's).
     /// Control thread.
     #[cfg(feature = "plugin")]
     pub(crate) fn provide_plugin(
@@ -522,8 +522,8 @@ impl ValueTable {
         entry: super::PluginEntry,
         mode: Option<SlotCell<tutti_plugin_types::AutomationMode>>,
         track: SlotCell<tutti_plugin_types::TrackInfo>,
-        midi_map: SlotCell<super::MidiMap>,
     ) {
+        let midi_map = entry.midi_map();
         let mut params = self.params.lock();
         let slot = SlotId::automation_mode(node);
         let old = (

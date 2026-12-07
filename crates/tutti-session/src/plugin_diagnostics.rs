@@ -120,6 +120,18 @@ impl<'a> Diagnostics<'a> {
         self.hosted.failed_snapshots.get()
     }
 
+    /// The messages the app's [`midi_map`](crate::Plugin::midi_map) names that
+    /// the host cannot translate (a program change or polyphonic pressure on a
+    /// channel an entry the host applies names it for), counted once per
+    /// message and cumulative over the plugin at this node: the message reaches
+    /// the plugin as MIDI. Unlike [`block_losses`](Self::block_losses), it starts
+    /// again at zero when the plugin is swapped
+    /// ([`Session::swap_plugin`](crate::Session::swap_plugin)), as the new plugin
+    /// has a translation of its own.
+    pub fn untranslated_messages(&self) -> tutti_units::Messages {
+        self.hosted.node.midi_translation().untranslated()
+    }
+
     /// Parameters a [`PluginDecl`](crate::PluginDecl) declared an initial for
     /// that were not written because the plugin no longer lists them (a rescan
     /// dropped them), over the life of the node. A later patch that declares one

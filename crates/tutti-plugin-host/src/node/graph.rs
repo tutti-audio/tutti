@@ -179,6 +179,10 @@ where
         // (stopped) when the control side recalled it. Taken once, here, so
         // its chunk (`Processor::chunk`) is read from the one the block runs.
         let mut processor = this.rt.poll(Processor::stop);
+        // The write of the last controller table the block lent.
+        let mut table_written: Option<tutti_rt::Generation> = None;
+        // Whether a Processor ran a piece of the block.
+        let mut ran = false;
         // A plugin that asked to be processed again is not reported idle by
         // this block, whatever it answers.
         let asked = processor.is_some() && this.requested.take();
@@ -246,6 +250,7 @@ where
                 let mut midi_dropped = 0u64;
                 // The controller map, lent for this piece's walk.
                 let table = this.midi_map.lend();
+                table_written = Some(table.generation());
                 param_input::take(
                     events.as_slice(),
                     events.params(),
@@ -345,6 +350,7 @@ where
                     this.causes.take(&this.out, why, start);
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
+                ran |= rendered == Rendered::Ran;
                 if rendered == Rendered::Ran {
                     // In the chunk the Processor holds until it ships it.
                     this.chunk_midi += piece_midi as u64;
@@ -404,6 +410,11 @@ where
                 at += n;
             }
             this.phase = Samples::new(phase);
+            // The block took the table of `table_written`; a block no
+            // Processor ran lost its points, which no write reaches.
+            if ran && let Some(written) = table_written {
+                this.midi_map.publish(written);
+            }
             drop(block);
             this.transport.advance(size);
             io.count_lost(lost);
@@ -450,6 +461,7 @@ where
         let mut harmony_dropped = 0u64;
         // The controller map, lent for this block's walk.
         let table = this.midi_map.lend();
+        table_written = Some(table.generation());
         param_input::take(
             events.as_slice(),
             events.params(),
@@ -535,6 +547,9 @@ where
         };
         let (rendered, slept) = rendered;
         let processed = rendered == Rendered::Ran;
+        if processed && let Some(written) = table_written {
+            this.midi_map.publish(written);
+        }
         this.causes.begin();
         if rendered != Rendered::Unlent {
             let why = match rendered {

@@ -4,12 +4,16 @@
 //! The plugin is `tutti_plugin_types::fake`'s; the translation is the node's
 //! control side, which the fake's controls carry.
 
+use super::losses::client_sharing;
 use super::plugin_params::declaring;
-use super::{await_tasks, host, load_fake};
+use super::{await_tasks, insert, load_fake, record_of};
 use crate::Target;
 
-use crate::{MidiMap, PluginParamRefusal, Session, SetRefusal, ValueError, ValueErrorKind};
-use tutti_graph_node::{ForkByClone, NodeKey};
+use crate::{
+    MidiMap, PluginParamRefusal, Reading, Session, SetRefusal, ValueError, ValueErrorKind,
+};
+use tutti_graph_node::{ForkByClone, Node, NodeKey};
+use tutti_node_contract::Direct;
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::MidiTranslation;
 use tutti_plugin_types::fake::FakePlugin;
@@ -47,6 +51,18 @@ fn hosting_reporting() -> (
     FakePlugin,
     tutti_plugin_host::InvalidateSink,
 ) {
+    let (s, node, fake, invalidate, _unit) = hosting_rendering();
+    (s, node, fake, invalidate)
+}
+
+/// [`hosting_reporting`], and the node that renders the plugin.
+fn hosting_rendering() -> (
+    Session,
+    NodeKey,
+    FakePlugin,
+    tutti_plugin_host::InvalidateSink,
+    Direct<dyn Node>,
+) {
     let invalidate = tutti_plugin_host::InvalidateSink::new();
     let (fake, loaded) = declaring();
     let mut s = Session::builder()
@@ -56,18 +72,19 @@ fn hosting_reporting() -> (
         .expect("an offline session builds");
     let handle = load_fake(&s, &loaded).invalidate_sink(invalidate.clone());
     let node = s.graph.add(ForkByClone(Const::mono(0.0)));
-    host(
-        &mut s,
-        node,
-        handle,
-        tutti_plugin_types::PluginRef::file("fake.clap"),
-    );
+    let (record, controls) = record_of(handle, tutti_plugin_types::PluginRef::file("fake.clap"));
+    insert(&mut s, node.erase(), record);
+    // A node over the controls the session's record holds: its blocks take the
+    // tables the session writes.
+    let client = client_sharing(&controls, tutti_plugin_types::HostGates::default());
+    let boxed: Box<dyn Node> = Box::new(client.bind(tutti_fixtures::tempo()));
+    let unit = Direct::boxed(boxed, SampleRate::SR_48K, 64);
     s.commit();
     let node = node.erase();
     update(&mut s);
     await_tasks(&s);
     update(&mut s);
-    (s, node, fake, invalidate)
+    (s, node, fake, invalidate, unit)
 }
 
 /// The control side of the node's translation at `node`, whose app entries are
@@ -106,6 +123,75 @@ fn a_set_midi_map_is_written_to_the_translation_at_the_call_and_reads_back() {
     s.set(target.to(MidiMap::new(app_map()))).unwrap();
     assert_eq!(translation(&s, node).app(), app_map(), "no update was made");
     assert_eq!(s.get(target).unwrap().assignments(), app_map());
+}
+
+/// **The reading answers the wanted map and what the node applies, over one
+/// write**: applied while nothing was written, pending with the map the node
+/// still applies after the set, applied again once a block took the table, and
+/// a second write before a block supersedes the first. `get` of the target
+/// answers the wanted map throughout.
+///
+/// Spec: tutti.midimap.set#4
+#[test]
+fn the_reading_is_pending_until_a_block_takes_the_written_map() {
+    use crate::Tracked;
+
+    let (mut s, node, _fake, _invalidate, mut unit) = hosting_rendering();
+    let target = s.plugin_view(node).unwrap().midi_map();
+    assert_eq!(
+        s.get(target.reading()).unwrap(),
+        Reading::Applied(MidiMap::default())
+    );
+
+    let first = MidiMap::new(app_map());
+    s.set(target.to(first.clone())).unwrap();
+    let second = MidiMap::new([entry(None, cc(1), LEVEL)]);
+    s.set(target.to(second.clone())).unwrap();
+    assert_eq!(
+        s.get(target.reading()).unwrap(),
+        Reading::Pending {
+            wanted: second.clone(),
+            applied: MidiMap::default()
+        }
+    );
+    assert_eq!(s.get(target).unwrap(), second);
+
+    unit.block();
+    assert_eq!(
+        s.get(target.reading()).unwrap(),
+        Reading::Applied(second.clone())
+    );
+    assert_eq!(s.get(target).unwrap(), second);
+    update(&mut s);
+}
+
+/// **A program change the app's map names is counted once per message in the
+/// plugin's diagnostics**, read through the session.
+///
+/// Spec: tutti.midimap.counter#1
+#[test]
+fn diagnostics_count_the_messages_the_host_cannot_translate() {
+    use tutti_graph_node::{Event, Offset};
+    use tutti_units::{Messages, Samples};
+
+    let (s, node, _fake, _invalidate, mut unit) = hosting_rendering();
+    let target = s.plugin_view(node).unwrap().midi_map();
+    s.set(target.to(MidiMap::new([entry(
+        None,
+        MidiSource::ProgramChange,
+        LEVEL,
+    )])))
+    .unwrap();
+    let port = unit.node.shape().event_input(0).expect("an event input");
+    let program = tutti_fixtures::midi::program_change(MidiChannel::of(1), 9, None);
+    let at = |frame| Offset::of(Samples::new(frame), Samples::new(64));
+    unit.events(
+        port,
+        &[Event::midi(at(0), program), Event::midi(at(1), program)],
+    );
+    unit.block();
+    let diagnostics = s.plugin_view(node).unwrap().diagnostics();
+    assert_eq!(diagnostics.untranslated_messages(), Messages::new(2));
 }
 
 /// **A map naming a parameter the plugin does not list is refused at the call

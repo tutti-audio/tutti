@@ -14,7 +14,7 @@ use tutti_plugin_types::{
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;
 use tutti_ump::{CCNumber, MidiChannel, U7};
-use tutti_units::{Bpm, ParamId, SampleRate, Samples};
+use tutti_units::{Bpm, Messages, ParamId, SampleRate, Samples};
 
 use super::client::PluginNode;
 use super::instance::Instance;
@@ -224,4 +224,97 @@ fn a_declared_winner_the_unit_applies_reaches_the_unit_and_the_apps_entry_takes_
     slot.write_app(&[any_channel_cc74]);
     block(&mut unit, &[(0, cc(0, CCNumber::BRIGHTNESS, u32::MAX))]);
     assert_eq!(params(&fake), [(LEVEL, 1.0)], "a host-applied table wins");
+}
+
+/// **A write is pending until a block a Processor ran takes its table**: it
+/// stays pending with no block, applies after the first block (the second
+/// write superseding the first), and a successor node holding no Processor
+/// reads it pending until a block it runs.
+///
+/// Spec: tutti.midimap.set#4
+#[test]
+fn a_write_is_applied_once_a_block_with_a_processor_took_the_table() {
+    let (_fake, mut unit, _inner, slot) = rig(&[]);
+    let first = slot.write_app(&[cc74(LEVEL)]);
+    let second = slot.write_app(&[cc74(OTHER)]);
+    let (reached, entries) = slot.applied();
+    assert!(!reached.has_reached(first), "no block has run");
+    assert!(entries.is_empty());
+
+    block(&mut unit, &[]);
+    let (reached, entries) = slot.applied();
+    assert!(reached.has_reached(first) && reached.has_reached(second));
+    assert_eq!(
+        entries,
+        [cc74(OTHER)],
+        "the second write superseded the first"
+    );
+
+    let (mut successor, _pending) = unit
+        .node
+        .client
+        .rebinder(tempo())
+        .prepare()
+        .expect("a successor");
+    assert!(successor.client.rt_unlent(), "no Processor yet");
+    assert!(
+        !slot.applied().0.has_reached(second),
+        "a successor's watch reads pending until its first block"
+    );
+    let mut successor = Direct::new(successor, SR, BLOCK);
+    block(&mut successor, &[]);
+    assert!(
+        !slot.applied().0.has_reached(second),
+        "a block with no Processor loses its points"
+    );
+}
+
+/// **A program change or polyphonic pressure a mapped entry names is counted
+/// once per message and still reaches the plugin**; a mapped controller, an
+/// unmapped message and a message of another group count nothing.
+///
+/// Spec: tutti.midimap.translate#3, tutti.midimap.counter#1
+#[test]
+fn a_message_the_host_cannot_translate_is_counted_and_reaches_the_plugin() {
+    let (fake, mut unit, _inner, slot) = rig(&[]);
+    slot.write_app(&[MidiAssignment {
+        channel: None,
+        source: MidiSource::ProgramChange,
+        param: LEVEL,
+    }]);
+    let channel = MidiChannel::of(3);
+    let program = midi::program_change(channel, 5, None);
+    let poly = midi::poly_pressure(channel, 60, 1);
+    let other_group = midi::program_change(
+        tutti_ump::Address {
+            group: tutti_ump::MidiGroup::of(1),
+            channel,
+        },
+        5,
+        None,
+    );
+    let note = midi::note_on(channel, 60, 100);
+    block(
+        &mut unit,
+        &[
+            (0, program),
+            (1, program),
+            (2, poly),
+            (3, other_group),
+            (4, note),
+        ],
+    );
+    assert_eq!(slot.untranslated(), Messages::new(2), "the program changes");
+    assert_eq!(midi_seen(&fake), 5, "every message reached the plugin");
+
+    slot.write_app(&[cc74(LEVEL)]);
+    block(
+        &mut unit,
+        &[(0, program), (1, cc(0, CCNumber::BRIGHTNESS, 1))],
+    );
+    assert_eq!(
+        slot.untranslated(),
+        Messages::new(2),
+        "no entry names one now"
+    );
 }

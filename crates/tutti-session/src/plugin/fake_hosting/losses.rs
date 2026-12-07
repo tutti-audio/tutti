@@ -217,7 +217,7 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
 
 /// A client over a new fake plugin that also sends `gates`, sharing
 /// `controls` with the node the session hosts.
-fn client_sharing(
+pub(super) fn client_sharing(
     controls: &PluginControls,
     gates: tutti_plugin_types::HostGates,
 ) -> tutti_plugin_host::InProcessClient<tutti_plugin_types::fake::FakeLoaded, f32> {
