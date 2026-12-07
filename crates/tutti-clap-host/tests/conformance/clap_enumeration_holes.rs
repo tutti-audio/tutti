@@ -79,7 +79,6 @@ struct Probe {
     _lock: MutexGuard<'static, ()>,
     _lib: libloading::Library,
     set_port_hole: unsafe extern "C" fn(u32),
-    set_param_hole: unsafe extern "C" fn(u32),
     clear_holes: unsafe extern "C" fn(),
     set_port_layout: unsafe extern "C" fn(u32),
     param_reset: unsafe extern "C" fn(),
@@ -98,9 +97,6 @@ impl Probe {
             let set_port_hole = *lib
                 .get::<unsafe extern "C" fn(u32)>(b"tutti_test_plugin_set_port_hole\0")
                 .expect("set_port_hole symbol present");
-            let set_param_hole = *lib
-                .get::<unsafe extern "C" fn(u32)>(b"tutti_test_plugin_set_param_hole\0")
-                .expect("set_param_hole symbol present");
             let clear_holes = *lib
                 .get::<unsafe extern "C" fn()>(b"tutti_test_plugin_clear_holes\0")
                 .expect("clear_holes symbol present");
@@ -123,7 +119,6 @@ impl Probe {
                 _lock: lock,
                 _lib: lib,
                 set_port_hole,
-                set_param_hole,
                 clear_holes,
                 set_port_layout,
                 param_reset,
@@ -137,7 +132,7 @@ impl Probe {
     }
 
     fn param_hole(&self, index: u32) {
-        unsafe { (self.set_param_hole)(index) }
+        support::ParamHole::set(&self._lib, index)
     }
 
     fn layout(&self, mode: u32) {

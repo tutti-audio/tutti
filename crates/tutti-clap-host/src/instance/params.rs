@@ -44,8 +44,9 @@ pub(crate) struct ReportLane {
     /// for the ids that survive: handed out before the new lane's. Control side.
     staged: Vec<ParamEdit>,
     /// What the lane did not deliver and no drain counts: the edits of a
-    /// parameter a rebuild removed, the edits of an undeclared id the sink
-    /// refused, and the refusals of the lanes a rebuild replaced.
+    /// parameter a rebuild removed, the edits of an undeclared id a send here
+    /// or a returning Processor's sink refused, and the refusals of the lanes
+    /// a rebuild replaced.
     lost: Losses,
 }
 
@@ -77,16 +78,21 @@ impl ReportLane {
 
     /// Takes the sink back from a Processor that ended, over the ids the table
     /// declares now: a rescan during the activation changed the table and not
-    /// the lane.
-    pub(super) fn restore(&mut self, sink: EditSink, ids: ParamIds) {
+    /// the lane. The undeclared ids the Processor's sink refused and no block
+    /// reported are counted here.
+    pub(super) fn restore(&mut self, mut sink: EditSink, ids: ParamIds) {
+        self.lost += Losses::refused(sink.take_undeclared() as u64);
         self.sink = Some(sink);
         self.rebuild(ids);
     }
 
-    /// Sends `edit` when the sink is here. A refusal is counted by the lane.
+    /// Sends `edit` when the sink is here. A refusal is counted by the lane: a
+    /// full carrier by its drain, an undeclared id here.
     fn send(&mut self, edit: ParamEdit) {
-        if let Some(sink) = &mut self.sink {
-            let _ = sink.send(edit);
+        if let Some(sink) = &mut self.sink
+            && sink.send(edit).is_err()
+        {
+            self.lost += Losses::refused(sink.take_undeclared() as u64);
         }
     }
 
@@ -96,15 +102,11 @@ impl ReportLane {
     /// The unread edits of the old lane are read out first: an edit of a
     /// parameter still declared is staged for the next [`take`](Self::take),
     /// and an edit of one `ids` no longer holds is dropped and counted, as are
-    /// the old lane's refusals and the edits its sink refused as undeclared.
+    /// the old lane's refusals.
     pub(super) fn rebuild(&mut self, ids: ParamIds) {
-        let Some(old) = self.sink.as_mut() else {
-            return;
-        };
-        if self.ids == ids {
+        if self.sink.is_none() || self.ids == ids {
             return;
         }
-        self.lost += Losses::refused(old.take_undeclared() as u64);
         let mut unread = std::mem::take(&mut self.staged);
         self.drain.drain(|edit| unread.push(edit));
         let (kept, removed): (Vec<_>, Vec<_>) = unread
@@ -118,13 +120,8 @@ impl ReportLane {
         self.drain = drain;
     }
 
-    /// Appends the edits not yet taken to `out`, oldest first, and counts the
-    /// undeclared ids the sink refused since the last call (the Processor
-    /// counts them while it holds the sink).
+    /// Appends the edits not yet taken to `out`, oldest first.
     pub(super) fn take(&mut self, out: &mut Vec<ParamEdit>) {
-        if let Some(sink) = &mut self.sink {
-            self.lost += Losses::refused(sink.take_undeclared() as u64);
-        }
         out.append(&mut self.staged);
         self.drain.drain(|edit| out.push(edit));
     }

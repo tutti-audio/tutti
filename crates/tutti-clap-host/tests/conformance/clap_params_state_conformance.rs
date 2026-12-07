@@ -28,7 +28,7 @@ use tutti_rt::Mutex;
 
 use crate::support;
 use support::active::{Activate, Active, ActiveExt, drive_block};
-use support::main_thread;
+use support::{ParamHole, main_thread};
 
 use tutti_clap_host::types::StateContext;
 use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions, ParameterChanges};
@@ -1212,8 +1212,6 @@ fn unpolled_flushes_past_the_change_room_are_counted_once() {
 /// queue and reports none of it. This pins the difference `parameters.md` §12
 /// states: only a block's output is reported while an activation holds the
 /// sink.
-///
-/// Spec: tutti.params.edit#6
 #[test]
 fn a_direct_flush_on_an_active_instance_reports_none() {
     let probe = Probe::acquire();
@@ -1225,34 +1223,6 @@ fn a_direct_flush_on_an_active_instance_reports_none() {
     assert_eq!(flushed.events().len(), 3, "the caller has the events");
     assert!(reported(&mut inst).is_empty());
     assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
-}
-
-/// Holds the probe's enumeration hole at an index, and clears it on drop.
-struct ParamHole;
-
-impl ParamHole {
-    fn at(index: u32) -> Self {
-        Self::set(index);
-        ParamHole
-    }
-
-    fn set(index: u32) {
-        type F = unsafe extern "C" fn(u32);
-        unsafe {
-            let lib = libloading::Library::new(tutti_fixtures::clap_probe())
-                .expect("re-open reference plugin");
-            let f: libloading::Symbol<F> = lib
-                .get(b"tutti_test_plugin_set_param_hole\0")
-                .expect("param hole symbol present");
-            f(index);
-        }
-    }
-}
-
-impl Drop for ParamHole {
-    fn drop(&mut self) {
-        Self::set(tutti_clap_test_plugin::HOLE_NONE);
-    }
 }
 
 /// A rescan that removes a parameter rebuilds the lane: the unread edits of the
@@ -1306,8 +1276,11 @@ fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
     probe.queue_output(OUT_GESTURE_END, ghost, 0.0);
     let _ = loaded.flush_params(main_thread(), Vec::new());
 
-    assert!(reported_by(&mut loaded).is_empty());
-    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 2);
+    assert_eq!(
+        EditPasses::dropped_reported_edits(&loaded),
+        2,
+        "counted where the flush sent them, with no take between"
+    );
 
     let mut inst = loaded
         .activate_at::<f32>(48_000.0, 512)
@@ -1316,6 +1289,35 @@ fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
     let mut out = tutti_plugin_types::ProcessOutput::default();
     render_block(&mut inst, &mut out);
     assert_eq!(out.faults().iter().count(), 0, "not carried into the block");
+}
+
+/// A rescan during an activation takes effect at the rejoin: a parameter the
+/// rescan declared is reported once the instance is inactive again.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_rescan_during_an_activation_takes_effect_at_the_rejoin() {
+    let probe = Probe::acquire();
+    let hole = ParamHole::at(2);
+    let loaded = probe.load();
+    let mut inst = loaded
+        .activate_at::<f32>(48_000.0, 512)
+        .map_err(|(_, e)| e)
+        .expect("activates");
+    drop(hole);
+    EditPasses::rescan_parameters(inst.controller_mut(), main_thread(), RescanScope::Info);
+    let mut loaded = inst.deactivate();
+
+    let added = param(2);
+    queue_drag(&probe, added, added.default);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    assert_eq!(
+        reported_by(&mut loaded).len(),
+        3,
+        "the new parameter's drag"
+    );
+    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 0);
 }
 
 // ---------------------------------------------------------------------------

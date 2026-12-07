@@ -394,8 +394,9 @@ impl EditPasses for ClapLoaded {
 
     /// The events [`flush_params`](ClapLoaded::flush_params) output past its
     /// room, plus the lane's losses: changes it refused for want of room, the
-    /// edits of an undeclared id (read here, not at a later activation's
-    /// block), and the edits of a parameter a rescan removed.
+    /// edits of an undeclared id (counted where the flush sent them, never at a
+    /// later activation's block), and the edits of a parameter a rescan
+    /// removed.
     fn dropped_reported_edits(&self) -> u64 {
         self.flush_lost + self.lane.dropped()
     }
