@@ -119,7 +119,7 @@ impl ReportLane {
     /// the old lane's refusals. A removed parameter whose gesture the app holds
     /// open gets one `End` after the staged edits, so the app's open gestures
     /// agree with the plugin's. The staged edits are bounded by one lane's room:
-    /// past it the oldest changes go, then the oldest whole gestures, counted.
+    /// past it the oldest superseded changes go, then the oldest whole gestures, counted.
     /// The new lane starts with the gestures the app holds open after the staged
     /// edits, so a refused `End` of one is still delivered.
     pub(super) fn rebuild(&mut self, ids: ParamIds) {
@@ -149,7 +149,7 @@ impl ReportLane {
             .count();
         self.lost += self.drain.lost() + Losses::lost(removed as u64);
         self.staged = staged;
-        self.bound_staged(REPORT_CAPACITY + 2 * ids.len());
+        self.bound_staged(&ids);
         let mut open = self.open.clone();
         for drained in &self.staged {
             track_open(&mut open, &drained.edit());
@@ -162,14 +162,31 @@ impl ReportLane {
         self.drain = drain;
     }
 
-    /// Keeps at most `room` staged edits, never splitting a gesture: drops the
-    /// oldest changes first, then the oldest `Begin` with its `End` whole,
-    /// counting each that no lane counted.
-    fn bound_staged(&mut self, room: usize) {
+    /// Keeps at most one lane's room of staged edits, never splitting a
+    /// gesture: drops the oldest superseded changes first (a change a later
+    /// staged change of the same parameter replaces, so each parameter's latest
+    /// value stays), then the oldest `Begin` with its `End` whole, counting
+    /// each that no lane counted.
+    fn bound_staged(&mut self, ids: &ParamIds) {
+        let room = REPORT_CAPACITY + 2 * ids.len();
         let mut excess = self.staged.len().saturating_sub(room);
         let mut dropped = 0;
+        let mut seen = vec![false; ids.len()];
+        let mut superseded: Vec<bool> = self
+            .staged
+            .iter()
+            .rev()
+            .map(|drained| match drained.edit() {
+                ParamEdit::Change { id, .. } => ids
+                    .position(id)
+                    .is_some_and(|at| std::mem::replace(&mut seen[at], true)),
+                _ => false,
+            })
+            .collect();
+        superseded.reverse();
+        let mut superseded = superseded.into_iter();
         self.staged.retain(|drained| {
-            let drop = excess > 0 && matches!(drained.edit(), ParamEdit::Change { .. });
+            let drop = superseded.next() == Some(true) && excess > 0;
             if drop {
                 excess -= 1;
                 dropped += u64::from(matches!(drained, Drained::Queued(_)));

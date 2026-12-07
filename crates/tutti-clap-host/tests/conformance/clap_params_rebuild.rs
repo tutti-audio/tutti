@@ -362,3 +362,33 @@ fn a_rescan_during_an_activation_takes_effect_at_the_rejoin() {
     );
     assert_eq!(EditPasses::dropped_reported_edits(&loaded), 0);
 }
+
+/// Bounding the staged edits drops only superseded changes: the one value of a
+/// parameter, older than a flood of another's, is still delivered.
+///
+/// Spec: tutti.params.edit#3
+#[test]
+fn a_rebuild_keeps_the_latest_value_of_each_parameter_past_the_staged_room() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let (flooded, once) = (param(0), param(1));
+    probe.queue_output(OUT_PARAM_VALUE, once.id, once.default);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    overfill_lane(&probe, &mut loaded, flooded);
+    for _ in 0..200 {
+        probe.queue_output(OUT_GESTURE_BEGIN, flooded.id, 0.0);
+        probe.queue_output(OUT_GESTURE_END, flooded.id, 0.0);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+    let _hole = ParamHole::at(3);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+
+    let id = ParamId::new(once.id);
+    assert_eq!(
+        reported_by(&mut loaded)
+            .iter()
+            .filter(|e| e.id() == id)
+            .count(),
+        1
+    );
+}
