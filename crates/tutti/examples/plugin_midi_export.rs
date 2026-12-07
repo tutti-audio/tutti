@@ -34,13 +34,12 @@ use tutti::Target;
 mod support;
 
 use std::path::{Path, PathBuf};
-use tutti::codec::Encoding;
 
 use tutti::midi::{MidiChannel, MidiFile, NoteNumber, StandardMidiFile, Tick, Timebase, Track};
 use tutti::{
-    Beat, Bounce, Bpm, Declarations, Format, LoadPlugin, MainOutput, MaxBlock, Mention, Pcm,
-    PeerState, PluginDecl, Range, SampleRate, Samples, Saved, Session, SessionEvent, WireStart,
-    Written,
+    Beat, Bounce, Bpm, Declarations, Encoding, Format, LoadPlugin, MainOutput, MaxBlock, Mention,
+    Pcm, PeerState, PluginDecl, Range, SampleRate, Samples, Saved, Session, SessionEvent, ToFile,
+    WireStart, Written,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
@@ -153,7 +152,7 @@ fn play_to_file(
 ) -> Result<Written, Box<dyn std::error::Error>> {
     let (mut s, bounce) = play(main, plugin, state, midi)?;
     // `replace`: a rerun overwrites the output of the last one.
-    let to = tutti::codec::ToFile::new(
+    let to = ToFile::new(
         out,
         Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
     )

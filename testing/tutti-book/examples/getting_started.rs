@@ -5,15 +5,14 @@
 //! ```
 
 use std::path::Path;
-use tutti::codec::Encoding;
 
 // ANCHOR: imports
 use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::nodes::{OscillatorConfig, OscillatorWave};
 use tutti::{
-    Amplitude, Bounce, ChannelLayout, Format, Hz, MainOutput, Mention, NodeDecl, SampleRate,
-    Seconds, Session, WireStart as _,
+    Amplitude, Bounce, ChannelLayout, Encoding, Format, Hz, MainOutput, Mention, NodeDecl,
+    SampleRate, Seconds, Session, ToFile, WireStart as _,
 };
 // ANCHOR_END: imports
 
@@ -58,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = tone()?;
     let rendering = session.bounce(
         two_seconds().main_output(
-            tutti::codec::ToFile::new(
+            ToFile::new(
                 &path, // Left and right.
                 Encoding::new(Format::from_path(&path)?).width(ChannelLayout::STEREO),
             )

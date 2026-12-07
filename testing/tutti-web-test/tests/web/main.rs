@@ -5,15 +5,15 @@
 
 use std::sync::Arc;
 use tutti::ToMemory;
-use tutti::codec::{Encoding, encode, read_wave};
+use tutti::codec::{encode, read_wave};
 use tutti::measure::PeakConfig;
 use tutti::midi::MidiFile;
 use tutti::sampler::{MemorySourceConfig, StreamStart, VoiceNodeConfig, VoiceWindow};
 use tutti::session::{BackgroundWork, SamplerError};
 use tutti::types::FloatWidth;
 use tutti::{
-    Bounce, ChannelLayout, Format, Interleaved, MainOutput, MaxBlock, Mention, NodeDecl, Pcm,
-    Range, SampleRate, Samples, Seconds, Session, Wave, WireStart as _, Wires as _,
+    Bounce, ChannelLayout, Encoding, Format, Interleaved, MainOutput, MaxBlock, Mention, NodeDecl,
+    Pcm, Range, SampleRate, Samples, Seconds, Session, Wave, WireStart as _, Wires as _,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 

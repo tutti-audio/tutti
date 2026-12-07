@@ -62,6 +62,8 @@ mod scip;
 mod unused_public;
 // Read by `check-umbrella`.
 mod umbrella_collisions;
+// Run beside `umbrella` by `check-umbrella`.
+mod umbrella_root;
 mod use_tree;
 mod value_traits;
 mod values;
@@ -123,6 +125,12 @@ impl Report {
         let line = line.into();
         self.findings.push(line.clone());
         self.out.push(line);
+    }
+
+    /// Adds what `other` said and found.
+    fn absorb(&mut self, other: Report) {
+        self.out.extend(other.out);
+        self.findings.extend(other.findings);
     }
 
     pub(crate) fn passed(&self) -> bool {
@@ -226,7 +234,11 @@ pub(crate) const GATES: &[GateDef] = &[
     gate("check-public-items", true, |r| {
         public_items::check(&r.tree, public_items::MIN_ITEMS)
     }),
-    gate("check-umbrella", true, |r| umbrella::check(&r.tree)),
+    gate("check-umbrella", true, |r| {
+        let mut report = umbrella::check(&r.tree);
+        report.absorb(umbrella_root::check(&r.tree));
+        report
+    }),
     gate("check-logging", true, |r| {
         logging::check(&r.tree, logging::ALLOW)
     }),
@@ -923,6 +935,11 @@ mod tests {
                 "umbrella-collisions",
                 |t| umbrella_collisions::check(t),
                 umbrella_collisions::ALLOW,
+            ),
+            (
+                "umbrella-root",
+                |t| umbrella_root::check(t),
+                umbrella_root::LIST,
             ),
         ]
     }

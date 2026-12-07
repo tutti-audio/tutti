@@ -59,35 +59,37 @@
 //!
 //! ## Where a name lives
 //!
-//! Every item is reachable at one path. What an application names is at the
+//! Every item is reachable at one path. What an application writes is at the
 //! crate's root, so one `use tutti::{Session, SessionEvent, MainOutput, Samples};`
-//! covers a program. The rest is in a module that groups it by what it is, each
-//! item listed by name:
+//! covers a program: the root is the shrink-only list `xtask/umbrella-root.txt`, held
+//! by `cargo xtask check-umbrella`, and a name joins it when a program writes it. The
+//! rest is in a module that groups it by what it is, each item listed by name:
 //!
 //! | module | what it holds | feature |
 //! |---|---|---|
 //! | `tutti::nodes` | the node catalogue an app names: oscillators, filters, delays, dynamics, reverbs, mixing, panners, automation lanes, with their configs, nodes, enums and errors | always |
 //! | `tutti::nodes::kernel` | writing a node over the kernels: `Kernel`, `KernelNode`, each node's kernel, control set and controls | always |
 //! | `tutti::dsp` | the algorithms the nodes are built from: filters and their designs, banks, envelopes, delay lines, convolvers | always |
-//! | `tutti::types` | the unit vocabulary and edge traits not at the root: `Moment`, `Note`, `Param`, `Tail`, `Latency`, `Source`, `Sink`, `Pull`, layouts, channel folds | always |
+//! | `tutti::types` | the unit vocabulary and edge traits not at the root: `Moment`, `Note`, `Param`, `Tail`, `Latency`, `Source`, `Sink`, `Pull`, `PushError`, layouts, channel folds | always |
 //! | `tutti::tempo` | the project's tempo map and the pieces it is built from | always |
-//! | `tutti::graph` | what a node author names: `Node`, `Shape`, `Io`, `Prepare`, `Env`, `ForkByClone`, `Unforkable`, `declare_params!` | always |
-//! | `tutti::session` | the session's host plumbing: phases, recovery, main-thread plugin sessions, handles and errors a host reads | `session` |
+//! | `tutti::graph` | what a node author names: `Node`, `Shape`, `Io`, `Prepare`, `Env`, `ForkByClone`, `Unforkable`, `declare_params!`; the taps, inlets and transport values a session hands out (`TapId`, `InletNode`, `NodeMode`, `LoopRegion`) | always |
+//! | `tutti::session` | the session's host plumbing: phases, recovery, main-thread plugin sessions, the value targets and readings (`Assign`, `Reading`, the `*Kind` markers), the wiring ends and declarations a patch is built from, handles and errors a host reads | `session` |
 //! | `tutti::midi` | the common MIDI path: files, messages, keys, routes, devices, profiles | `midi` |
-//! | `tutti::codec` | audio file settings: `Spec`, `FlacLevel`, `IntPcm`, `IntDepth` and the decode errors | `codec` |
+//! | `tutti::codec` | audio file settings: `Spec`, `FlacLevel`, `IntPcm`, `IntDepth`, `AnyWave` and the decode errors | `codec` |
 //! | `tutti::sampler` | sample playback voices and loops | `sampler` |
 //! | `tutti::measure` | the analyses `Session::analyze` runs: loudness, peaks, silence, onsets, spectrum, chroma, the vectorscope, notes, pitch, tempo, beats, chords, key, alignment | `analyze` |
 //! | `tutti::modulation` | modulation sources, curves and their errors | always |
 //! | `tutti::polysynth` | the polyphonic synth node and its configs | `synth` |
 //! | `tutti::voicing` | the note logic instruments are played by | `synth` |
 //! | `tutti::soundfont` | the SoundFont playback node and its config | `soundfont` |
-//! | `tutti::plugin` | hosting settings, the main-thread proof and the plugin catalog | `plugin` + a format |
+//! | `tutti::plugin` | hosting settings, the main-thread proof, the plugin catalog and the state, preset and failure types a plugin call reports | `plugin` + a format |
 //!
 //! `cargo xtask check-umbrella` holds the rule: no crate is re-exported whole,
 //! and no item is exported twice.
-//! Every type in the signature of an exported item is nameable here, bar the
-//! internals of the engine, the graph compiler and the plugin host that a few
-//! items still name; `cargo xtask umbrella-api` lists them for their owners.
+//! Every type in the signature of an exported item is nameable somewhere in the
+//! umbrella, not necessarily at the root, bar the internals of the engine, the
+//! graph compiler and the plugin host that a few items still name;
+//! `cargo xtask umbrella-api` lists them for their owners.
 //!
 //! ## Features
 //!
@@ -127,145 +129,53 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-// --- the application's names, at the root -----------------------------------
+// --- the application's names, at the root ----------------------------------
 //
-// What an application names, listed here by name, so a program imports from one
-// place: `use tutti::{Session, SessionEvent, MainOutput, Samples};`. There is no
-// prelude and no glob: this file is the surface. Each group is behind the
-// feature that gates it. A name here is in no module below. `Result`, `Sample`
-// and `Unit` are not here: each would shadow a name a program already has.
+// What a program writes, listed here by name, so it imports from one place:
+// `use tutti::{Session, SessionEvent, MainOutput, Samples};`. There is no prelude and
+// no glob. A name is here when an example, the book or a test writes it, or when a
+// program authors a binding or signature over it; the host plumbing and the types
+// only a signature reaches are in the modules below. Each group is behind the feature
+// that gates it. `xtask/umbrella-root.txt` lists the names, and `check-umbrella` holds
+// the list. A name here is in no module below. `Result`, `Sample` and `Unit` are not
+// here: each would shadow a name a program already has.
 
-// The one error a common-path call returns: decode, sampler placement, wiring,
-// transport, bounce and the rest each convert into it, so
-// `fn main() -> Result<(), tutti::Error>` takes `?` across a whole program.
-#[cfg(feature = "session")]
-pub use tutti_session::Error;
-
-// The graph's vocabulary a session hands out.
-pub use tutti_curve::DECLICK;
-pub use tutti_graph::{
-    EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, InletNode, InletRing, Level, MeterReader, NodeMode, PlanTap, ReaderGone, Stamp, TapAlign,
-    TapEvent, TapId, TapOptions, TapReader, TapWriter,
-};
-pub use tutti_graph_node::FadeLaw;
-pub use tutti_rt::PushError;
-// The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.
-#[cfg(feature = "session")]
-pub use tutti_engine::{BlockCounts, Load};
-pub use tutti_timeline::{
-    AfterLocate, FadeOut, LoopRegion, MotionCommand, MotionState, TransportCommand,
-};
-
-// Units, channels, buffers and the musical meter.
-pub use tutti_buffers::{
-    ChannelLayout, ChannelSet, ChannelTopology, Interleaved, InterleavedMut, MaxBlock,
-};
-pub use tutti_music::{Meter, MeterMap, TimeSignature};
-pub use tutti_units::{
-    Amplitude, At, BarNumber, Beat, Bipolar, Bpm, Cents, Db, Frame, Hz, Losses, Normalized,
-    ParamId, Q, SampleRate, Samples, Seconds, Semitones, TextError,
-};
-
-// The device handle and a device's identity.
-#[cfg(feature = "device")]
-pub use tutti_cpal::{AudioHost, DeviceId};
-
-// The sampler nodes `Session::handle` reaches by key.
-#[cfg(feature = "sampler")]
-pub use tutti_session::Handled;
-
-// A decoded wave, and what a bounce writes.
 #[cfg(feature = "codec")]
-pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, Wave, WrongFormat};
+pub use tutti_buffers::Wave;
+pub use tutti_buffers::{ChannelLayout, ChannelTopology, Interleaved, InterleavedMut, MaxBlock};
 #[cfg(feature = "codec")]
 pub use tutti_codec::{Format, Pcm};
-
-// The session, its wiring and its requests.
-#[cfg(feature = "session")]
-pub use tutti_graph::{EventInputPort, EventOutputPort};
-#[cfg(feature = "session")]
-pub use tutti_graph_node::NodeKey;
+pub use tutti_graph::{EventCapacity, EventTapReader, Stamp, TapReader};
+pub use tutti_music::{Meter, MeterMap};
 #[cfg(feature = "plugin")]
-pub use tutti_plugin::catalog::ResolvedHosting;
+pub use tutti_plugin_db::Catalog;
 #[cfg(feature = "plugin")]
-pub use tutti_plugin_db::{Catalog, Hosting};
-#[cfg(feature = "plugin")]
-pub use tutti_plugin_types::{
-    ParamAskError, PluginFailure, PluginRef, PluginState, PresetError, PresetId, StateUse,
-};
-#[cfg(all(feature = "session", feature = "plugin"))]
-pub use tutti_session::PluginParams;
-#[cfg(all(feature = "session", feature = "analyze", feature = "sampler"))]
-pub use tutti_session::windows_from_signal;
-#[cfg(all(feature = "session", feature = "analyze"))]
-pub use tutti_session::{
-    Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
-    MeterBindError,
-};
-#[cfg(feature = "session")]
-pub use tutti_session::{
-    AnyAssign, AnyTarget, AppliedReading, Assign, AutomationTarget, ClickTargets, ClickVolumeKind,
-    CurveKind, DepthKind, DimEngagedKind, DimGainKind, DimTargets, Effective, GainKind,
-    GainTargetError, Info, IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify,
-    Modulatable, OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, OutputTargets,
-    ParamTarget, PolarityKind, RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget,
-    SlotKind, SlotTarget, Target, TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind,
-    Values,
-};
-#[cfg(all(feature = "session", feature = "plugin"))]
-pub use tutti_session::{
-    AnyPlugin, Diagnostics, IntoPeerError, LatencyReading, ListedPreset, LoadInProcess,
-    LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses,
-    PluginCall, PluginChange, PluginDecl, PluginEvent, PluginHealth, PluginInfo, PluginInstance,
-    PluginParamEnd, PluginPatchError, PluginPresets, PortCounts, PresetStartError, SaveState,
-    Saved, StateStartError, SwapPluginError,
-};
-#[cfg(feature = "session")]
-pub use tutti_session::{
-    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Click, Clock,
-    ConnectError, Connected, Declarations, End, Ends, EventInletDecl, EventTapEnd, FeedbackWires,
-    GainEnd, InletDecl, InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError,
-    MainChannel, MainOutput, Mention, MixEnd, ModEnd, ModProblem, ModTargetError, Modulation,
-    ModulatorDecl, NoSuchNode, NodeDecl, NodeFacts, Offline, OfflineSession, OutputEnd, OutputPort,
-    Owner, ParamEnd, PatchError, PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section,
-    Session, SessionBuilder, SessionEnd, SessionEvent, SessionFloat, SystemClock, SystemSession,
-    TapEndError, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Wires, Workers,
-};
+pub use tutti_plugin_types::{PluginRef, StateUse};
 #[cfg(all(feature = "session", feature = "export"))]
-pub use tutti_session::{
-    Bounce, BounceError, BounceLatency, BounceTail, Bounced, Range, Stem, StemGain, ToMemory,
-    ToSink, Written,
-};
-#[cfg(all(feature = "session", feature = "capture"))]
-pub use tutti_session::{
-    Capture, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind, Punch, Record,
-    Recorded, Take, TakeError,
-};
+pub use tutti_session::{Bounce, Range, ToMemory, Written};
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,
-    IntoWatched, SavedValues, Watchable, Watcher,
+    Declarations, Error, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
+    SessionEvent, Target, Values, WireStart, Wires,
 };
 #[cfg(all(feature = "session", feature = "device"))]
-pub use tutti_session::{Device, DeviceClock, DeviceEvent, LiveSession};
-#[cfg(all(feature = "session", feature = "midi", feature = "analyze"))]
-pub use tutti_session::{
-    LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords,
-};
+pub use tutti_session::{DeviceClock, LiveSession};
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
-    MidiMap, PluginAutomationModeKind, PluginMidiMapTarget, PluginParamRefusal, PluginParamTarget,
-    PluginTrackInfoKind, PluginUnit, UnitError,
+    LoadPlugin, LoadedPlugin, PeerState, PluginDecl, PluginEvent, Saved, SavedPeer,
 };
-#[cfg(all(feature = "session", feature = "midi-hardware"))]
-pub use tutti_session::{MidiPolicyKind, Mpe11Kind};
-#[cfg(all(feature = "session", feature = "midi"))]
-pub use tutti_session::{MpeModeKind, OutputLatencyKind};
-#[cfg(all(feature = "session", feature = "sampler"))]
-pub use tutti_session::{OpenStream, OpenStreamError, OpenedStream, OpeningStream};
-#[cfg(all(feature = "session", feature = "plugin"))]
-pub use tutti_session::{OtherPeer, PeerState, SavedPeer};
+pub use tutti_timeline::{MotionCommand, TransportCommand};
+pub use tutti_units::{
+    Amplitude, At, BarNumber, Beat, Bipolar, Bpm, Cents, Db, Frame, Hz, ParamId, Q, SampleRate,
+    Samples, Seconds,
+};
+// What a bounce writes a file with.
+#[cfg(any(
+    feature = "encode-wav",
+    feature = "encode-flac",
+    feature = "encode-aiff"
+))]
+pub use tutti_codec::{Encoding, ToFile};
 
 // --- the modules ------------------------------------------------------------
 
@@ -429,6 +339,7 @@ pub mod dsp {
 /// addresses, shape terms (`Tail`, `Latency`), the edge traits (`Source`,
 /// `Sink`, `Pull`), channel folds and the range errors.
 pub mod types {
+    pub use tutti_buffers::ChannelSet;
     pub use tutti_buffers::{
         AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrderOutOfRange,
         AmbisonicOrdering, Bed, ChannelIndex, ChannelIndexOutOfRange, InvalidMaxBlock, LayoutError,
@@ -444,9 +355,11 @@ pub mod types {
         StereoPlanes, Stop,
     };
     pub use tutti_curve::Breakpoint;
+    pub use tutti_curve::DECLICK;
     pub use tutti_curve::{
         Curvature, CurvatureError, Exponent, ExponentError, FrameProgress, Law, Piece,
     };
+    pub use tutti_music::TimeSignature;
     pub use tutti_music::{
         Adsr, BarPosition, BeatsPerBar, ClockPass, ClockPassEnd, FRAME_TOLERANCE, FrameClock,
         InvalidBeatsPerBar, InvalidNoteValue, LoopRange, LoopRangeError, MeterChange,
@@ -459,6 +372,7 @@ pub mod types {
         Asset, FileStamp, Identity, Instant, Open, Panicked, PriorityRequest, ReadSeek, Staged,
         StagedCommitError, StagedFile, StagedKeep, WriteTarget,
     };
+    pub use tutti_rt::PushError;
     pub use tutti_rt::{
         Adopt, AtomicCell, AtomicWord, Collector, Count, Counter, CounterWriter, Drained, Gauge,
         GaugeWord, GaugeWriter, LevelSpan, PosFrame, Reclaim, RingFloat, RingSample, Tally,
@@ -482,6 +396,7 @@ pub mod types {
     pub use tutti_units::{
         Blocks, Calls, Chunks, Messages, Phase, Quantity, Real, Resyncs, UndoSteps,
     };
+    pub use tutti_units::{Losses, Normalized, Semitones, TextError};
 }
 
 /// The project's tempo (`tutti-tempo`): `TempoMap`, the points and builder it is
@@ -500,13 +415,21 @@ pub mod tempo {
 /// `Renderer`. The graph's compiler, editor and executor are the session's;
 /// a program that builds one directly depends on `tutti-graph`.
 pub mod graph {
+    #[cfg(feature = "device")]
+    pub use tutti_cpal::{AudioHost, DeviceId};
     pub use tutti_graph::{
         CompileError, CycleEdge, Edge, EffectiveCell, GraphInvalid, Pass, PortSource, VerifyError,
     };
     pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix};
+    pub use tutti_graph::{
+        EventInletNode, EventInletWriter, EventTapId, EventTapOptions, Fade, InletNode, InletRing,
+        Level, MeterReader, NodeMode, PlanTap, ReaderGone, TapAlign, TapEvent, TapId, TapOptions,
+        TapWriter,
+    };
     pub use tutti_graph::{FADE_CAPACITY, QUEUE_CAPACITY};
     #[cfg(feature = "export")]
     pub use tutti_graph::{GraphBuilder, Renderer};
+    pub use tutti_graph_node::FadeLaw;
     pub use tutti_graph_node::RangeView;
     pub use tutti_graph_node::{
         Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ForkByClone, HasParam,
@@ -529,11 +452,13 @@ pub mod graph {
         MAX_BUSES, MAX_EVENT_PORT_CAPACITY, MAX_NODE_LATENCY, MAX_NODE_TAIL, MAX_PORTS,
         MAX_TRANSPORT_CHANGES, MIN_EVENT_PORT_CAPACITY,
     };
+    pub use tutti_timeline::{AfterLocate, FadeOut, LoopRegion, MotionState};
 }
 
 /// The session's host plumbing (`tutti-session`): what a host that runs the
 /// phases itself or a plugin editor names, rather than an application
-/// that calls `Session::update`. The application's own names are at the root.
+/// that calls `Session::update`, with the types only a `Session` signature names. What an
+/// application writes is at the root.
 #[cfg(feature = "session")]
 pub mod session {
     #[cfg(feature = "device")]
@@ -619,6 +544,43 @@ pub mod session {
     #[cfg(feature = "capture")]
     pub use tutti_timeline::TakeId;
     // `load_audio` decodes a file, so it needs a decoder.
+    pub use tutti_engine::{BlockCounts, Load};
+    pub use tutti_graph::{EventInputPort, EventOutputPort};
+    pub use tutti_graph_node::NodeKey;
+    #[cfg(all(feature = "analyze", feature = "sampler"))]
+    pub use tutti_session::windows_from_signal;
+    #[cfg(feature = "analyze")]
+    pub use tutti_session::{
+        Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
+        MeterBindError,
+    };
+    pub use tutti_session::{
+        AnyAssign, AnyTarget, AppKey, AppliedReading, Assign, AudioFeed, AutomateDecl,
+        AutomationTarget, BlockDates, Chain, Change, ChangedBy, ChannelEdge, ChannelEnds, Click,
+        ClickTargets, ClickVolumeKind, Clock, ConnectError, Connected, CurveKind, DepthKind,
+        DimEngagedKind, DimGainKind, DimTargets, EditLog, EditMark, Effective, End, Ends,
+        EventInletDecl, EventTapEnd, FeedbackWires, GainEnd, GainKind, GainTargetError, Gesture,
+        GestureId, GestureState, Info, InletDecl, InletLeaseError, InputEnd, InputPort, IntoAssign,
+        IntoPatch, IntoRead, IntoTargets, IntoWatched, KeyError, LoopKind, MainChannel, MeterKind,
+        MixEnd, MixKind, ModEnd, ModProblem, ModTargetError, ModeKind, Modify, Modulatable,
+        Modulation, NoSuchNode, NodeFacts, Offline, OfflineSession, OutputEnd, OutputGainKind,
+        OutputMuteKind, OutputPolicyKind, OutputPort, OutputSoloKind, OutputTargets, Owner,
+        ParamEnd, ParamTarget, PatchError, PatchTarget, Patched, Playhead, PolarityKind,
+        RangeTarget, Reading, RealTime, SavedValues, ScalarTarget, Section, SessionBuilder,
+        SessionEnd, SessionFloat, SetRefusal, SettingTarget, SlotKind, SlotTarget, SystemClock,
+        SystemSession, TapEndError, TargetInfo, TempoKind, ToNode, ToOutput, Tracked,
+        TransportHandle, ValueError, ValueErrorKind, Watchable, Watcher, WireEnd, WireEnds,
+        Workers,
+    };
+    #[cfg(feature = "plugin")]
+    pub use tutti_session::{
+        AnyPlugin, Diagnostics, IntoPeerError, LatencyReading, ListedPreset, LoadInProcess,
+        LoadOutOfProcess, LoadingPlugin, MidiMap, Opened, OtherPeer, Plugin,
+        PluginAutomationModeKind, PluginBuses, PluginCall, PluginChange, PluginHealth, PluginInfo,
+        PluginInstance, PluginMidiMapTarget, PluginParamEnd, PluginParamRefusal, PluginParamTarget,
+        PluginParams, PluginPatchError, PluginPresets, PluginTrackInfoKind, PluginUnit, PortCounts,
+        PresetStartError, SaveState, StateStartError, SwapPluginError, UnitError,
+    };
     #[cfg(all(
         feature = "sampler",
         any(
@@ -636,6 +598,17 @@ pub mod session {
         Backoff, DeviceLatency, DevicePolicy, DeviceRestart, DeviceRestarted, DeviceWatch, Follow,
         FollowEvent, RestartError, RestartOutcome,
     };
+    #[cfg(feature = "export")]
+    pub use tutti_session::{
+        BounceError, BounceLatency, BounceTail, Bounced, Stem, StemGain, ToSink,
+    };
+    #[cfg(feature = "capture")]
+    pub use tutti_session::{
+        Capture, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind, Punch,
+        Record, Recorded, Take, TakeError,
+    };
+    #[cfg(feature = "device")]
+    pub use tutti_session::{Device, DeviceEvent};
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
         Editor, EditorCallError, GiveUp, HangPolicy, PluginCause, PluginParam, PluginPorts,
@@ -646,10 +619,21 @@ pub mod session {
     pub use tutti_session::{FinalizeError, PumpLoop, PumpLoopError, PumpPass};
     #[cfg(feature = "soundfont")]
     pub use tutti_session::{GeneralMidi, LoadSoundFont, LoadedSoundFont, LoadingSoundFont};
+    #[cfg(feature = "sampler")]
+    pub use tutti_session::{Handled, OpenStream, OpenStreamError, OpenedStream, OpeningStream};
+    #[cfg(all(feature = "midi", feature = "analyze"))]
+    pub use tutti_session::{
+        LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords,
+    };
+    #[cfg(feature = "midi-hardware")]
+    pub use tutti_session::{MidiPolicyKind, Mpe11Kind};
+    #[cfg(feature = "midi")]
+    pub use tutti_session::{MpeModeKind, OutputLatencyKind};
 }
 
 /// Audio file settings (`tutti-codec`): the `Spec` a file is written with, the
-/// bit depth and FLAC level a `Format` takes, and the decode errors.
+/// bit depth and FLAC level a `Format` takes, and the decode errors. `Encoding` and
+/// `ToFile`, what a bounce writes a file with, are at the root.
 /// The decoders, encoders and `FileIn`/`EncoderSink` are `tutti-codec`'s. Feature
 /// `codec`.
 #[cfg(feature = "codec")]
@@ -660,8 +644,9 @@ pub mod codec {
         feature = "encode-flac",
         feature = "encode-aiff"
     ))]
-    pub use tutti_codec::{Converter, Encoding, Landed, Resample, ToFile, encode, write};
+    pub use tutti_codec::{Converter, Landed, Resample, encode, write};
     // The noise shape an `IntPcm` names.
+    pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, WrongFormat};
     pub use tutti_codec::{
         DecodeError, FlacLevel, IntDepth, IntPcm, Spec, SpecError, can_decode, decodable_extensions,
     };
@@ -889,9 +874,15 @@ pub mod plugin {
     pub use tutti_plugin_types::{MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal};
     pub use tutti_plugin_types::{Timeouts, ZeroTimeout};
 
+    pub use tutti_plugin_db::Hosting;
+    pub use tutti_plugin_types::{
+        ParamAskError, PluginFailure, PluginState, PresetError, PresetId,
+    };
+
     /// The plugin catalog: scanning, the database and the descriptors it
     /// holds.
     pub mod catalog {
+        pub use tutti_plugin::catalog::ResolvedHosting;
         pub use tutti_plugin_db::{
             CatalogConfig, FormatMismatch, PluginDb, Probed, SaveCatalog, ScanError, ScanFuture,
             ScanPlugins, ScanProgressReader, ScanReport, ScannedPlugins, StaleScan,

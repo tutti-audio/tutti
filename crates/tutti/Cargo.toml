@@ -130,8 +130,8 @@ decode-aiff = ["codec", "tutti-codec/decode-aiff"]
 decode-flac = ["codec", "tutti-codec/decode-flac"]
 decode-mp3 = ["codec", "tutti-codec/decode-mp3"]
 decode-ogg = ["codec", "tutti-codec/decode-ogg"]
-# The encoders `tutti-codec` writes (the codec's own names). None implies
-# `export`: a recording writes through them too.
+# The encoders `tutti-codec` writes (the codec's own names; `Encoding` and `ToFile` are at
+# the root). None implies `export`: a recording writes through them too.
 encode-wav = ["codec", "tutti-codec/encode-wav"]
 encode-flac = ["codec", "tutti-codec/encode-flac"]
 encode-aiff = ["codec", "tutti-codec/encode-aiff"]

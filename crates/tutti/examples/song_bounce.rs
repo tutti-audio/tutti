@@ -14,14 +14,13 @@
 use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::Target;
-use tutti::codec::Encoding;
 use tutti::modulation::Lfo;
 use tutti::nodes::{FreeverbConfig, SvfFilterConfig, SvfType};
 use tutti::sampler::{MemorySourceConfig, VoiceNodeConfig, VoiceWindow};
 use tutti::{
-    Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Declarations, Error, Format, Hz,
-    MainOutput, MaxBlock, Mention, ModulatorDecl, NodeDecl, Pcm, Q, RangeDecl, SampleRate, Samples,
-    Session, SessionEvent, Wave, WireStart as _, Written,
+    Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Declarations, Encoding, Error, Format,
+    Hz, MainOutput, MaxBlock, Mention, ModulatorDecl, NodeDecl, Pcm, Q, RangeDecl, SampleRate,
+    Samples, Session, SessionEvent, ToFile, Wave, WireStart as _, Written,
 };
 use tutti_buffers::Interleaved;
 use tutti_codec::IntDepth;
@@ -141,7 +140,7 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
         Bounce::new()
             .range(Beat::new(0.0)..Beat::new(8.0))
             .main_output(
-                tutti::codec::ToFile::new(
+                ToFile::new(
                     &path,
                     Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
                 )

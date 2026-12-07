@@ -18,6 +18,10 @@
 //!    item at two paths, is a finding unless a row of `xtask/umbrella-collisions-baseline.txt`
 //!    or `-allow.txt` covers it ([`super::umbrella_collisions`]).
 //!
+//! 4. **A small root**: a name exported at the root of the umbrella is a row of
+//!    `xtask/umbrella-root.txt`, the names a program writes; the list only shrinks
+//!    ([`super::umbrella_root`], run beside this check by the recipe).
+//!
 //! Each finding of 1 and 2 names the file and line. The rule reads source paths, so one item
 //! reached through two crates (a type `tutti_nodes` re-exports from `tutti_dsp`,
 //! exported from both) is not seen.
