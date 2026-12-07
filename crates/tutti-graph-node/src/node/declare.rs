@@ -24,6 +24,14 @@
 //!   the graph may modulate; `set` makes it reachable by address only, and `whole`
 //!   keeps the graph from smoothing its base (a node that smooths its own params,
 //!   or one whose value cannot be interpolated).
+//! - `#[param(Kind, count = len, default = ..)]` on a `Vec<unit>`: as many indices as
+//!   the `#[required]` field `len` holds (any `Copy + Into<usize>`), each at
+//!   `default`, a fn `(index, count) -> unit`. The cells are a `Box<[Param<unit>]>` and
+//!   the config's `new` refuses a count of 0 or one past the row's cap (`MAX_PARAM_PORTS`
+//!   for a port, 256 for a `set` row) with a named panic, as it does a node whose
+//!   port rows together pass `MAX_PARAM_PORTS`. The config has no chained option for
+//!   the field, so the length is the count. Rows are field-major, and a node reads
+//!   one by kind and index (`declared_param_at`), never by port.
 //! - `#[param(Kind, stepped, default = ..)]`: a [`Stepped`] value (a `bool`, a
 //!   `#[derive(Stepped)]` enum or an integer word) held as its step index in a
 //!   [`LiveWriter`](crate::LiveWriter). It is reached by address and is no port.
@@ -502,6 +510,19 @@ impl<C: OwnedCell, const N: usize> OwnedCell for [C; N] {
     }
 }
 
+/// A sized row's cells: as many as the values it is built from.
+impl<C: OwnedCell> OwnedCell for Box<[C]> {
+    type Value = Vec<C::Value>;
+
+    fn from_value(value: Vec<C::Value>) -> Self {
+        value.into_iter().map(C::from_value).collect()
+    }
+
+    fn detached(&self) -> Self {
+        self.iter().map(C::detached).collect()
+    }
+}
+
 impl<C: OwnedCell> OwnedCell for Option<C> {
     type Value = Option<C::Value>;
 
@@ -582,6 +603,17 @@ impl<U: Scalar, const N: usize> Initial for [U; N] {
             .enumerate()
             .fold(initials, |initials, (index, value)| {
                 // The macro's `N` is a kind's index count, at most a byte.
+                initials.param(UnitAddr::new(kind, index as u8), value.to_cell())
+            })
+    }
+}
+
+impl<U: Scalar> Initial for &[U] {
+    fn extend(self, kind: UnitParam, initials: crate::Initials) -> crate::Initials {
+        self.iter()
+            .enumerate()
+            .fold(initials, |initials, (index, value)| {
+                // The derive's `new` bounds a sized row's count by a kind's index count.
                 initials.param(UnitAddr::new(kind, index as u8), value.to_cell())
             })
     }
@@ -739,12 +771,21 @@ pub fn row<U: ParamValue, C: Cells<U>>(
 
 /// The ports a declaration gives the node's shape: its params that are
 /// ports, in the order declared.
+///
+/// # Panics
+///
+/// If the declaration has more than [`MAX_PARAM_PORTS`] ports; the derive's `new` refuses
+/// such a config first.
 #[doc(hidden)]
 pub fn ports(walk: impl FnOnce(Visit<'_>) -> bool) -> ParamPorts {
     let mut addrs = [UnitAddr::first(tutti_units::UnitParam::Cutoff); MAX_PARAM_PORTS];
     let (mut n, mut whole) = (0, 0u32);
     walk(&mut |row| {
         if row.port {
+            assert!(
+                n < MAX_PARAM_PORTS,
+                "a declaration has more modulatable params than MAX_PARAM_PORTS"
+            );
             addrs[n] = row.addr;
             whole |= u32::from(row.whole) << n;
             n += 1;

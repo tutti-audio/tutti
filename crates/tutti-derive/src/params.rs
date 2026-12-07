@@ -33,6 +33,8 @@ enum Shape<'a> {
     Optional(&'a Type),
     /// `len` rows at indices `0..len`, each of the unit.
     Counted(&'a Type, &'a Expr),
+    /// As many rows as the required field `count` holds, each of the unit.
+    Sized(&'a Type, Ident),
 }
 
 struct Row<'a> {
@@ -123,6 +125,19 @@ fn shape_of(ty: &Type) -> Shape<'_> {
     }
 }
 
+/// `T` of a `Vec<T>`.
+fn vec_elem(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else { return None };
+    let segment = path.path.segments.last().filter(|s| s.ident == "Vec")?;
+    let PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
+    };
+    match args.args.first() {
+        Some(GenericArgument::Type(inner)) => Some(inner),
+        _ => None,
+    }
+}
+
 fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
     let name = field.ident.as_ref().expect("a named field");
     let mut entry = None;
@@ -155,11 +170,13 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
             })?;
             entry = Some(Entry::Option(default));
         } else if attr.path().is_ident("param") {
-            let (mut kind, mut default) = (None, None);
+            let (mut kind, mut default, mut count) = (None, None, None);
             let (mut set, mut whole, mut stepped) = (false, false, false);
             attr.parse_nested_meta(|meta| {
                 if meta.path.is_ident("default") {
                     default = Some(default_expr(meta.value()?)?);
+                } else if meta.path.is_ident("count") {
+                    count = Some(meta.value()?.parse::<Ident>()?);
                 } else if meta.path.is_ident("set") {
                     set = true;
                 } else if meta.path.is_ident("whole") {
@@ -168,14 +185,31 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
                     stepped = true;
                 } else {
                     kind = Some(meta.path.get_ident().cloned().ok_or_else(|| {
-                        meta.error("expected a `UnitParam` kind, `default = ..`, `set`, `whole` or `stepped`")
+                        meta.error("expected a `UnitParam` kind, `default = ..`, `count = ..`, `set`, `whole` or `stepped`")
                     })?);
                 }
                 Ok(())
             })?;
             let kind =
                 kind.ok_or_else(|| refusal(attr, cfg, &format!("param `{name}` names no kind")))?;
-            let shape = shape_of(&field.ty);
+            let shape = match (vec_elem(&field.ty), count) {
+                (Some(unit), Some(count)) => Shape::Sized(unit, count),
+                (Some(_), None) => {
+                    return Err(refusal(
+                        attr,
+                        cfg,
+                        &format!("param `{name}` is a `Vec` and needs `count = <required field>`"),
+                    ));
+                }
+                (None, Some(_)) => {
+                    return Err(refusal(
+                        attr,
+                        cfg,
+                        &format!("`count` on param `{name}` needs a `Vec` field"),
+                    ));
+                }
+                (None, None) => shape_of(&field.ty),
+            };
             if stepped && (set || whole || !matches!(shape, Shape::One(_))) {
                 return Err(refusal(
                     attr,
@@ -249,6 +283,35 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    for (item, row) in items.iter().filter_map(|item| match &item.entry {
+        Entry::Param(row) => Some((item, row)),
+        _ => None,
+    }) {
+        let Shape::Sized(_, count) = &row.shape else {
+            continue;
+        };
+        let target = items.iter().find(|other| other.name == count);
+        match target.map(|other| &other.entry) {
+            Some(Entry::Required) => {}
+            Some(_) => {
+                return Err(refusal(
+                    count,
+                    cfg,
+                    &format!(
+                        "`count = {count}` of param `{}` names a field that is not `#[required]`",
+                        item.name
+                    ),
+                ));
+            }
+            None => {
+                return Err(refusal(
+                    count,
+                    cfg,
+                    &format!("`count = {count}` of param `{}` names no field", item.name),
+                ));
+            }
+        }
+    }
     Ok(Written {
         cfg,
         generics: &input.generics,
@@ -293,6 +356,8 @@ impl<'a> Written<'a> {
             let ty = item.ty;
             if let (true, Shape::One(unit)) = (row.stepped, &row.shape) {
                 quote!(#graph::LiveWriter<#unit>)
+            } else if let Shape::Sized(unit, _) = &row.shape {
+                quote!(::std::boxed::Box<[<#unit as #graph::__private::ParamEntry>::Cell]>)
             } else {
                 quote!(<#ty as #graph::__private::ParamEntry>::Cell)
             }
@@ -301,6 +366,8 @@ impl<'a> Written<'a> {
             let name = item.name;
             if row.stepped {
                 quote!(#name: #graph::LiveWriter::new(config.#name))
+            } else if matches!(row.shape, Shape::Sized(..)) {
+                quote!(#name: #graph::__private::OwnedCell::from_value(config.#name.clone()))
             } else {
                 quote!(#name: #graph::__private::OwnedCell::from_value(config.#name))
             }
@@ -366,10 +433,12 @@ impl<'a> Written<'a> {
             let (name, ty) = (i.name, i.ty);
             quote!(#name: impl ::core::convert::Into<#ty>)
         });
-        let req_init = required.iter().map(|i| {
-            let name = i.name;
-            quote!(#name: #name.into())
+        let req_let = required.iter().map(|i| {
+            let (name, ty) = (i.name, i.ty);
+            quote!(let #name: #ty = #name.into();)
         });
+        let req_names = required.iter().map(|i| i.name);
+        let (counts, panics, total) = self.counts();
         let defaults = self.items.iter().filter_map(|item| {
             let name = item.name;
             match &item.entry {
@@ -379,6 +448,10 @@ impl<'a> Written<'a> {
                     let default = match (&row.shape, &row.default) {
                         (Shape::Optional(_), None) => quote!(::core::option::Option::None),
                         (Shape::Counted(_, len), Some(d)) => quote!([#d; #len]),
+                        (Shape::Sized(..), Some(d)) => {
+                            let n = sized_len(name);
+                            quote!((0..#n).map(|__i| (#d)(__i, #n)).collect())
+                        }
                         (_, Some(d)) => d.clone(),
                         (_, None) => unreachable!("a default is checked when the field is read"),
                     };
@@ -389,7 +462,11 @@ impl<'a> Written<'a> {
         let chained = self
             .items
             .iter()
-            .filter(|i| !matches!(i.entry, Entry::Required))
+            .filter(|i| match &i.entry {
+                Entry::Required => false,
+                Entry::Param(row) => !matches!(row.shape, Shape::Sized(..)),
+                Entry::Option(_) => true,
+            })
             .map(|item| {
                 let (name, ty) = (item.name, item.ty);
                 let doc = match item.entry {
@@ -409,15 +486,91 @@ impl<'a> Written<'a> {
             impl #ig #cfg #tg #wc {
                 /// The configuration from its required values, every param and option at its
                 /// declared default.
+                #(#[doc = #panics])*
                 #[must_use]
                 #[allow(clippy::new_without_default)]
                 pub fn new(#(#args),*) -> Self {
-                    Self { #(#req_init,)* #(#defaults,)* }
+                    #(#req_let)*
+                    #counts
+                    #total
+                    Self { #(#req_names,)* #(#defaults,)* }
                 }
 
                 #(#chained)*
             }
         }
+    }
+
+    /// What `new` checks of the row counts: each sized row's count converted and bounded, the
+    /// `# Panics` doc lines for those checks, and the bound on the node's port rows in all.
+    ///
+    /// A port row is capped at `MAX_PARAM_PORTS` and a set-only row at the address's `u8` index
+    /// bound; the port rows together are capped at `MAX_PARAM_PORTS`, an optional row counted
+    /// as present. The total is a compile-time assertion when no row is sized.
+    fn counts(&self) -> (TokenStream2, Vec<String>, TokenStream2) {
+        let (graph, cfg) = (graph_crate(), self.cfg);
+        let max = quote!(#graph::MAX_PARAM_PORTS);
+        let (mut checks, mut panics, mut terms) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut sized, mut const_checks) = (false, Vec::new());
+        for (item, row) in self.rows() {
+            let name = item.name;
+            match &row.shape {
+                Shape::One(_) | Shape::Optional(_) if row.port => terms.push(quote!(1usize)),
+                Shape::One(_) | Shape::Optional(_) => {}
+                Shape::Counted(_, len) if row.port => terms.push(quote!(#len)),
+                Shape::Counted(_, len) => {
+                    let why = format!(
+                        "counted param `{name}` has more indices than the address's `u8` index holds"
+                    );
+                    const_checks.push(quote!(const { assert!(#len <= 256, #why) }));
+                }
+                Shape::Sized(_, count) => {
+                    sized = true;
+                    let n = sized_len(name);
+                    let cap = if row.port {
+                        max.clone()
+                    } else {
+                        quote!(256usize)
+                    };
+                    let bound = if row.port { "MAX_PARAM_PORTS" } else { "256" };
+                    let why =
+                        format!("`{cfg}`: `{count}` is {{}}, but `{name}` takes 1 to {{}} indices");
+                    checks.push(quote! {
+                        let #n: usize = ::core::convert::Into::<usize>::into(#count);
+                        assert!((1..=#cap).contains(&#n), #why, #n, #cap);
+                    });
+                    panics.push(format!(
+                        "If `{count}` is 0 or more than {bound} (`{name}`)."
+                    ));
+                    if row.port {
+                        terms.push(quote!(#n));
+                    }
+                }
+            }
+        }
+        let total = if terms.is_empty() {
+            quote!()
+        } else if sized {
+            let why =
+                format!("`{cfg}`: its modulatable params are {{}}, but a node has at most {{}}");
+            panics.push("If the modulatable params together are more than `MAX_PARAM_PORTS`, an optional one counted as present.".to_owned());
+            quote! {
+                let __ports: usize = 0usize #(+ #terms)*;
+                assert!(__ports <= #max, #why, __ports, #max);
+            }
+        } else {
+            let why = format!("`{cfg}` has more modulatable params than `MAX_PARAM_PORTS`");
+            quote! {
+                const {
+                    let __ports: usize = 0usize #(+ #terms)*;
+                    assert!(__ports <= #max, #why)
+                }
+            }
+        };
+        if !panics.is_empty() {
+            panics.splice(0..0, ["".to_owned(), "# Panics".to_owned(), "".to_owned()]);
+        }
+        (quote!(#(#const_checks)* #(#checks)*), panics, total)
     }
 
     /// The node's declared rows: ports, set, base and the driven read.
@@ -429,15 +582,18 @@ impl<'a> Written<'a> {
             let (name, kind) = (item.name, &row.kind);
             let (port, whole) = (row.port, row.whole);
             let unit = match &row.shape {
-                Shape::One(unit) | Shape::Optional(unit) | Shape::Counted(unit, _) => unit,
+                Shape::One(unit)
+                | Shape::Optional(unit)
+                | Shape::Counted(unit, _)
+                | Shape::Sized(unit, _) => unit,
             };
-            match &row.shape {
-                Shape::Counted(_, len) => {
-                    let why = format!(
-                        "counted param `{name}` has more indices than the address's `u8` index holds"
-                    );
-                    quote! {
-                    const { assert!(#len <= 256, #why) }
+            let indices = match &row.shape {
+                Shape::Counted(_, len) => Some(quote!(#len)),
+                Shape::Sized(..) => Some(quote!(n.cells.#name.len())),
+                _ => None,
+            };
+            match indices {
+                Some(len) => quote! {
                     for i in 0..#len {
                         if !#private::row::<#unit, _>(
                             &mut *visit,
@@ -449,8 +605,7 @@ impl<'a> Written<'a> {
                             return false;
                         }
                     }
-                    }
-                }
+                },
                 _ => quote! {
                     if !#private::row::<#unit, _>(
                         &mut *visit,
@@ -549,10 +704,12 @@ impl<'a> Written<'a> {
             let name = item.name;
             match &item.entry {
                 Entry::Required | Entry::Option(_) => Some(quote!(&& self.#name == other.#name)),
-                Entry::Param(row) if !row.stepped => Some(quote! {
-                    && #private::Initial::present(self.#name)
-                        == #private::Initial::present(other.#name)
-                }),
+                Entry::Param(row) if !row.stepped && !matches!(row.shape, Shape::Sized(..)) => {
+                    Some(quote! {
+                        && #private::Initial::present(self.#name)
+                            == #private::Initial::present(other.#name)
+                    })
+                }
                 Entry::Param(_) => None,
             }
         });
@@ -566,9 +723,14 @@ impl<'a> Written<'a> {
                     );
                 }
             } else {
+                let value = if matches!(row.shape, Shape::Sized(..)) {
+                    quote!(self.#name.as_slice())
+                } else {
+                    quote!(self.#name)
+                };
                 quote! {
                     let initials = #private::Initial::extend(
-                        self.#name,
+                        #value,
                         #private::UnitParam::#kind,
                         initials,
                     );
@@ -642,7 +804,7 @@ impl<'a> Written<'a> {
             let kind = &row.kind;
             let (unit, counted) = match &row.shape {
                 Shape::One(unit) | Shape::Optional(unit) => (unit, false),
-                Shape::Counted(unit, _) => (unit, true),
+                Shape::Counted(unit, _) | Shape::Sized(unit, _) => (unit, true),
             };
             let kind = quote!({ #graph::__private::UnitParam::#kind as u16 });
             let counted = counted.then(|| {
@@ -663,4 +825,9 @@ impl<'a> Written<'a> {
         });
         quote!(#(#impls)*)
     }
+}
+
+/// The local `new` holds a sized row's converted count under this name.
+fn sized_len(field: &Ident) -> Ident {
+    quote::format_ident!("__len_{field}")
 }
