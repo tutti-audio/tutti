@@ -3,7 +3,7 @@ use crate::midi_port::render;
 use crate::wire_ends::WireStart as _;
 use crate::{
     Declarations, FollowKind, FollowMachineControl, FollowTempo, Graph, MidiEvent, MidiRouteRule,
-    MidiRoutes, NodeDecl, PatchError, SessionEvent, TapEndError, UnfollowCause,
+    MidiRoutes, Modulatable, NodeDecl, PatchError, SessionEvent, TapEndError, UnfollowCause,
 };
 use tutti_fixtures::Record;
 use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader};
