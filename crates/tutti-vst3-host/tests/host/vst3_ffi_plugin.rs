@@ -28,6 +28,14 @@ fn setup() -> ProcessSetup {
 
 /// A probe plugin, initialized and not yet set up.
 fn plugin() -> (Arc<Module>, Plugin) {
+    let (module, plugin, _off_context) = counted_plugin();
+    (module, plugin)
+}
+
+/// [`plugin`], and the tally its handler's off-main `main` callbacks count
+/// into.
+fn counted_plugin() -> (Arc<Module>, Plugin, tutti_rt::Tally<tutti_units::Calls>) {
+    let off_context = tutti_rt::tally();
     let module = Module::open(&probe_path(), crate::active::panics()).expect("the probe loads");
     let class = module
         .classes()
@@ -39,12 +47,13 @@ fn plugin() -> (Arc<Module>, Plugin) {
             &tutti_fixtures::detached_work(),
             &class.cid,
             tutti_fixtures::panic_tally(),
+            off_context.writer(),
         )
         .expect("a plugin");
     plugin
         .initialize_component(main_thread())
         .expect("initialize");
-    (module, plugin)
+    (module, plugin, off_context)
 }
 
 /// Sets up and activates the plugin, as the host's activation does.
@@ -286,4 +295,101 @@ fn a_failed_open_does_not_deadlock_the_next() {
         .expect("the opens finished: a failed open did not release the lock");
     assert!(refused, "a system library is not a VST3 module");
     assert!(opened);
+}
+
+/// **A plugin driven from another marker-holding thread counts against that
+/// thread**: built on thread A and driven from B, a handler callback on B
+/// counts 0 and one on A counts 1; the next entry on A homes it there again.
+/// Spec: tutti.fund.context#9, tutti.fund.counter#3
+#[test]
+fn a_moved_plugins_handler_counts_against_the_thread_that_drives_it() {
+    use vst3::Steinberg::Vst::IComponentHandlerTrait;
+
+    let (_module, plugin, count) = counted_plugin();
+    // SAFETY: a live handler; the arguments are valid for the call.
+    unsafe { plugin.handler().performEdit(1, 0.5) };
+    assert_eq!(count.get().get(), 0, "on A");
+
+    let (plugin, count) = std::thread::spawn(move || {
+        let _ = plugin.has_editor(main_thread());
+        // SAFETY: as above.
+        unsafe { plugin.handler().performEdit(1, 0.5) };
+        assert_eq!(count.get().get(), 0, "on B");
+        (plugin, count)
+    })
+    .join()
+    .unwrap();
+
+    // SAFETY: as above.
+    unsafe { plugin.handler().performEdit(1, 0.5) };
+    assert_eq!(count.get().get(), 1, "on A, moved");
+    let _ = plugin.has_editor(main_thread());
+}
+
+/// **The control reads the handler's count**: a call the plugin makes on a
+/// thread other than the main one reaches `Control::off_context_calls`, which
+/// is what a served plugin tells its host as news.
+/// Spec: tutti.fund.counter#3
+#[test]
+fn the_control_reads_the_handlers_off_context_calls() {
+    use tutti_plugin_types::Control;
+    use tutti_vst3_host::{LoadOptions, Vst3Loaded, host::conformance};
+
+    let loaded = Vst3Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        probe_path(),
+        LoadOptions::new(),
+    )
+    .expect("the probe loads");
+    conformance::plugin_restart_component(&loaded, 0);
+    assert_eq!(Control::off_context_calls(&loaded).get(), 0, "on main");
+    let loaded = std::thread::spawn(move || {
+        conformance::plugin_restart_component(&loaded, 0);
+        loaded
+    })
+    .join()
+    .unwrap();
+    assert_eq!(Control::off_context_calls(&loaded).get(), 1, "off main");
+}
+
+/// **A rebuild keeps the count**: a plugin that asks for `kReloadComponent`
+/// from its process thread is reloaded, and the reading is still the breach
+/// that caused it, which later breaches add to.
+/// Spec: tutti.fund.counter#3
+#[test]
+fn a_rebuild_keeps_the_off_context_calls() {
+    use tutti_plugin_types::{Control, Loaded};
+    use tutti_vst3_host::{LoadOptions, Vst3Loaded, host::conformance};
+
+    let loaded = Vst3Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        probe_path(),
+        LoadOptions::new(),
+    )
+    .expect("the probe loads");
+    let loaded = std::thread::spawn(move || {
+        conformance::plugin_restart_component(&loaded, 0);
+        loaded
+    })
+    .join()
+    .unwrap();
+    assert_eq!(Control::off_context_calls(&loaded).get(), 1, "before");
+    let Ok(rebuilt) = Loaded::rebuild(loaded, main_thread()) else {
+        panic!("the probe rebuilds");
+    };
+    let loaded = rebuilt.plugin;
+    assert_eq!(
+        Control::off_context_calls(&loaded).get(),
+        1,
+        "after the rebuild"
+    );
+    let loaded = std::thread::spawn(move || {
+        conformance::plugin_restart_component(&loaded, 0);
+        loaded
+    })
+    .join()
+    .unwrap();
+    assert_eq!(Control::off_context_calls(&loaded).get(), 2, "one more");
 }

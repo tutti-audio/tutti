@@ -53,6 +53,7 @@ fn create_for(module: &Arc<Module>, work: &tutti_plugin_types::MainWorkHandle) -
             work,
             &class.cid,
             tutti_fixtures::panic_tally(),
+            tutti_rt::tally().writer(),
         )
         .expect("a plugin")
 }
@@ -254,6 +255,7 @@ fn a_plugin_whose_initialize_failed_is_not_terminated() {
             &tutti_fixtures::detached_work(),
             &class.cid,
             tutti_fixtures::panic_tally(),
+            tutti_rt::tally().writer(),
         )
         .expect("a plugin");
     assert!(plugin.initialize_component(main_thread()).is_err());

@@ -139,6 +139,9 @@ fn job_gate::JobGate::with_waits
 fn level_cell::LevelReader::take
 fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
+fn main_thread::MainThread::is_current
+fn main_thread::MainThread::new
+fn main_thread::MainThread::rehome
 fn mint::Mint::mint
 fn mint::Mint::new
 fn one_shot::OneShot::get
@@ -345,6 +348,7 @@ struct job_gate::JobGate
 struct level_cell::LevelReader
 struct level_cell::LevelSpan
 struct level_cell::LevelWriter
+struct main_thread::MainThread
 struct mint::Mint
 struct one_shot::OneShot
 struct panic_guard::Fuse

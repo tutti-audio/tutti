@@ -767,7 +767,7 @@ mod event_route_tests {
         route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
             commands_refused: 2,
             edits_refused: 1,
-            refused_off_thread_calls: tutti_units::Calls::new(4),
+            off_context_calls: tutti_units::Calls::new(4),
             detached_tasks: 3,
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
@@ -780,7 +780,7 @@ mod event_route_tests {
             tutti_plugin_types::ServerLosses {
                 commands_refused: 2,
                 edits_refused: 1,
-                refused_off_thread_calls: tutti_units::Calls::new(4),
+                off_context_calls: tutti_units::Calls::new(4),
                 detached_tasks: 3,
                 lanes_lost: 1,
                 nonfinite_blocks: tutti_units::Blocks::new(6),
@@ -792,7 +792,7 @@ mod event_route_tests {
         route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
             commands_refused: 5,
             edits_refused: 1,
-            refused_off_thread_calls: tutti_units::Calls::new(4),
+            off_context_calls: tutti_units::Calls::new(4),
             detached_tasks: 3,
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),

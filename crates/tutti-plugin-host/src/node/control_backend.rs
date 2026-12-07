@@ -805,8 +805,8 @@ impl ControlBackend {
         )
     }
 
-    pub(crate) fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.with_control(|c| c.refused_off_thread_calls())
+    pub(crate) fn off_context_calls(&self) -> tutti_units::Calls {
+        self.with_control(|c| c.off_context_calls())
             .unwrap_or(tutti_units::Calls::ZERO)
     }
 
