@@ -34,8 +34,8 @@
 //! The spec tags `beginEdit`, `performEdit`, `endEdit`, `restartComponent`,
 //! `IProgress`, `IUnitHandler`'s notifications, `requestOpenEditor` and
 //! `createContextMenu` as `main`. Each of them, arriving on a thread other than
-//! the plugin's main thread ([`MainThread`]), is counted once on its handler
-//! ([`ComponentHandler::off_context_calls`]) and then handled as on the main
+//! the plugin's main thread ([`MainThread`]), is counted once into the tally its handler
+//! was built with ([`ComponentHandler::new`]) and then handled as on the main
 //! thread: the call is kept, because the host part is wait-free. `setDirty`,
 //! `startGroupEdit`, `finishGroupEdit` and `requestBusActivation` carry no such
 //! tag and never count.
@@ -470,13 +470,6 @@ impl ComponentHandler {
     /// life; a host polls it to learn that it read too rarely.
     pub fn dropped_notifications(&self) -> u64 {
         self.dropped.get()
-    }
-
-    /// The spec-tagged `main` callbacks the plugin made from another thread,
-    /// over the handler's life. Each was kept; the count is the plugin's
-    /// breach of the thread rule, not a loss.
-    pub fn off_context_calls(&self) -> Calls {
-        self.off_context.get()
     }
 
     /// Counts the callback being handled when it is not on the main thread.

@@ -14,11 +14,21 @@ fn main_thread() -> Arc<MainThread> {
 
 /// A handler whose main thread is `main`.
 fn homed_handler(main: &Arc<MainThread>) -> ComWrapper<ComponentHandler> {
-    ComponentHandler::new(
+    counted_handler(main).0
+}
+
+/// A handler whose main thread is `main`, and the tally its off-main `main`
+/// callbacks count into.
+fn counted_handler(
+    main: &Arc<MainThread>,
+) -> (ComWrapper<ComponentHandler>, tutti_rt::Tally<Calls>) {
+    let off_context = tutti_rt::tally();
+    let handler = ComponentHandler::new(
         tutti_fixtures::panic_tally(),
         main.clone(),
-        tutti_rt::tally().writer(),
-    )
+        off_context.writer(),
+    );
+    (handler, off_context)
 }
 
 /// Everything queued so far, oldest first.
@@ -549,10 +559,10 @@ unsafe fn tagged_calls(handler: &ComponentHandler, param: ParamID) {
 /// Spec: tutti.fund.context#9, tutti.fund.counter#3, tutti.ext-vst3-progress.deliver#3, tutti.ext-vst3-units.op#6, tutti.ext-vst3-editor-extras.op#5, tutti.ext-vst3-context-menu.op#7
 #[test]
 fn a_tagged_callback_off_the_main_thread_is_counted_once_and_kept() {
-    let handler = homed_handler(&main_thread());
+    let (handler, count) = counted_handler(&main_thread());
     // SAFETY: a live handler; the arguments are valid for each call.
     unsafe { tagged_calls(&handler, 1) };
-    assert_eq!(handler.off_context_calls().get(), 0, "from main");
+    assert_eq!(count.get().get(), 0, "from main");
     drain(&handler);
     handler.take_restart();
 
@@ -562,7 +572,7 @@ fn a_tagged_callback_off_the_main_thread_is_counted_once_and_kept() {
             unsafe { tagged_calls(&handler, 7) };
         });
     });
-    assert_eq!(handler.off_context_calls().get(), 12);
+    assert_eq!(count.get().get(), 12);
     let got = drain(&handler);
     assert!(matches!(
         got[..3],
@@ -582,7 +592,7 @@ fn a_tagged_callback_off_the_main_thread_is_counted_once_and_kept() {
 /// Spec: tutti.fund.context#9
 #[test]
 fn an_untagged_callback_off_the_main_thread_is_never_counted() {
-    let handler = homed_handler(&main_thread());
+    let (handler, count) = counted_handler(&main_thread());
     std::thread::scope(|s| {
         s.spawn(|| {
             // SAFETY: a live handler; the arguments are valid for each call.
@@ -599,24 +609,8 @@ fn an_untagged_callback_off_the_main_thread_is_never_counted() {
             }
         });
     });
-    assert_eq!(handler.off_context_calls().get(), 0);
+    assert_eq!(count.get().get(), 0);
     assert_eq!(drain(&handler).len(), 4, "all four were kept");
-}
-
-/// **The count is per handler**: a call off the main thread on one handler
-/// leaves another's at 0.
-/// Spec: tutti.fund.counter#3
-#[test]
-fn two_handlers_count_apart() {
-    let (one, other) = (homed_handler(&main_thread()), homed_handler(&main_thread()));
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            // SAFETY: a live handler.
-            unsafe { one.performEdit(1, 0.5) };
-        });
-    });
-    assert_eq!(one.off_context_calls().get(), 1);
-    assert_eq!(other.off_context_calls().get(), 0);
 }
 
 /// **The count follows the main thread**: after a thread holding a marker
@@ -626,16 +620,16 @@ fn two_handlers_count_apart() {
 #[test]
 fn a_rehomed_main_thread_is_counted_against_the_new_thread() {
     let main = main_thread();
-    let handler = homed_handler(&main);
+    let (handler, count) = counted_handler(&main);
     std::thread::scope(|s| {
         s.spawn(|| {
             main.rehome(marker());
             // SAFETY: a live handler.
             unsafe { handler.performEdit(1, 0.5) };
-            assert_eq!(handler.off_context_calls().get(), 0, "the new main thread");
+            assert_eq!(count.get().get(), 0, "the new main thread");
         });
     });
     // SAFETY: a live handler.
     unsafe { handler.performEdit(1, 0.5) };
-    assert_eq!(handler.off_context_calls().get(), 1, "the old thread");
+    assert_eq!(count.get().get(), 1, "the old thread");
 }

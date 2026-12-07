@@ -811,7 +811,8 @@ pub enum News {
         /// One-way edits the plugin refused: an automation state, a track's
         /// info or a parameter write.
         edits_refused: u64,
-        /// `[main-thread]` callbacks the plugin made off its context, which
+        /// Callbacks the format tags for the main thread (CLAP
+        /// `[main-thread]`, VST3 `main`) that the plugin made off it, which
         /// the server kept or refused.
         off_context_calls: tutti_units::Calls,
         /// Tasks of the server's that did not stop within their patience and

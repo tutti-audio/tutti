@@ -28,6 +28,14 @@ fn setup() -> ProcessSetup {
 
 /// A probe plugin, initialized and not yet set up.
 fn plugin() -> (Arc<Module>, Plugin) {
+    let (module, plugin, _off_context) = counted_plugin();
+    (module, plugin)
+}
+
+/// [`plugin`], and the tally its handler's off-main `main` callbacks count
+/// into.
+fn counted_plugin() -> (Arc<Module>, Plugin, tutti_rt::Tally<tutti_units::Calls>) {
+    let off_context = tutti_rt::tally();
     let module = Module::open(&probe_path(), crate::active::panics()).expect("the probe loads");
     let class = module
         .classes()
@@ -39,13 +47,13 @@ fn plugin() -> (Arc<Module>, Plugin) {
             &tutti_fixtures::detached_work(),
             &class.cid,
             tutti_fixtures::panic_tally(),
-            tutti_rt::tally().writer(),
+            off_context.writer(),
         )
         .expect("a plugin");
     plugin
         .initialize_component(main_thread())
         .expect("initialize");
-    (module, plugin)
+    (module, plugin, off_context)
 }
 
 /// Sets up and activates the plugin, as the host's activation does.
@@ -297,24 +305,24 @@ fn a_failed_open_does_not_deadlock_the_next() {
 fn a_moved_plugins_handler_counts_against_the_thread_that_drives_it() {
     use vst3::Steinberg::Vst::IComponentHandlerTrait;
 
-    let (_module, plugin) = plugin();
+    let (_module, plugin, count) = counted_plugin();
     // SAFETY: a live handler; the arguments are valid for the call.
     unsafe { plugin.handler().performEdit(1, 0.5) };
-    assert_eq!(plugin.handler().off_context_calls().get(), 0, "on A");
+    assert_eq!(count.get().get(), 0, "on A");
 
-    let plugin = std::thread::spawn(move || {
+    let (plugin, count) = std::thread::spawn(move || {
         let _ = plugin.has_editor(main_thread());
         // SAFETY: as above.
         unsafe { plugin.handler().performEdit(1, 0.5) };
-        assert_eq!(plugin.handler().off_context_calls().get(), 0, "on B");
-        plugin
+        assert_eq!(count.get().get(), 0, "on B");
+        (plugin, count)
     })
     .join()
     .unwrap();
 
     // SAFETY: as above.
     unsafe { plugin.handler().performEdit(1, 0.5) };
-    assert_eq!(plugin.handler().off_context_calls().get(), 1, "on A, moved");
+    assert_eq!(count.get().get(), 1, "on A, moved");
     let _ = plugin.has_editor(main_thread());
 }
 

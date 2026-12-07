@@ -447,8 +447,8 @@ impl Module {
     /// processor and its edit controller, not yet initialized. `main` is the
     /// thread the plugin lives on, `work` is where a drop with an editor
     /// open off that thread hands its teardown, and `panics` contains a panic
-    /// in any callback the plugin makes into the host, and the plugin's
-    /// `main`-tagged callbacks that arrive off its main thread count in
+    /// in any callback the plugin makes into the host. The plugin's
+    /// `main`-tagged callbacks that arrive off its main thread count into
     /// `off_context`.
     ///
     /// # Errors
