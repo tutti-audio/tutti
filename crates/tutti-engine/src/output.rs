@@ -616,8 +616,8 @@ impl<F: Float> OutputControl<F> {
     /// clicks and no fold is swapped. A write lands at the call and the callback
     /// reads it once per block, so two writes can be heard a block apart, inside
     /// the ramp. `None` for an output the engine has no channel for
-    /// ([`MAX_CHANNELS`]). The cell refuses a gain that is NaN, infinite or
-    /// negative ([`GainRefused`](tutti_units::GainRefused)).
+    /// ([`MAX_CHANNELS`]). The cell refuses what [`Amplitude::check_gain`](tutti_units::Amplitude::check_gain)
+    /// refuses ([`GainRefused`](tutti_units::GainRefused)).
     #[must_use]
     pub fn gain(&self, output: ChannelIndex) -> Option<&GainCell> {
         self.stage.gain.get(output.get())

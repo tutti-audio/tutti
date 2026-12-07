@@ -319,7 +319,12 @@ fn a_gain_is_finite_and_not_negative() {
         Err(GainRefused::NotFinite)
     );
     assert_eq!(
+        Amplitude::new(f64::NEG_INFINITY).check_gain(),
+        Err(GainRefused::NotFinite)
+    );
+    assert_eq!(
         Amplitude::new(-0.5).check_gain(),
         Err(GainRefused::OutOfRange)
     );
+    assert_eq!(GainRefused::OutOfRange.to_string(), "the gain is negative");
 }

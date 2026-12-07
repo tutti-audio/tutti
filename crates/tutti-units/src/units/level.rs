@@ -116,7 +116,7 @@ pub enum GainRefused {
     #[error("the value is not a finite number")]
     NotFinite,
     /// The gain is negative.
-    #[error("the value is outside the target's range")]
+    #[error("the gain is negative")]
     OutOfRange,
 }
 

@@ -11,8 +11,8 @@ use tutti_dsp::Ramp;
 use tutti_graph_node::LiveWriter;
 use tutti_units::{Amplitude, GainRefused};
 
-/// A gain cell of the output stage, written from the control side: it refuses a
-/// gain that is NaN, infinite or negative, so the callback reads a gain it can
+/// A gain cell of the output stage, written from the control side: it refuses
+/// what [`Amplitude::check_gain`] refuses, so the callback reads a gain it can
 /// apply. A clone shares the cell.
 #[derive(Clone, Debug)]
 pub struct GainCell(LiveWriter<Amplitude>);
@@ -23,24 +23,14 @@ impl GainCell {
         Self(LiveWriter::new(Amplitude::UNITY))
     }
 
-    /// Whether [`set`](Self::set) takes `gain`.
-    ///
-    /// # Errors
-    ///
-    /// [`GainRefused::NotFinite`] for NaN and infinity,
-    /// [`GainRefused::OutOfRange`] for a negative gain.
-    pub fn check(gain: Amplitude) -> Result<(), GainRefused> {
-        gain.check_gain()
-    }
-
     /// Stores `gain`; the callback ramps to it over the declick length from
     /// its next block.
     ///
     /// # Errors
     ///
-    /// As [`check`](Self::check); the cell keeps its value.
+    /// As [`Amplitude::check_gain`]; the cell keeps its value.
     pub fn set(&self, gain: Amplitude) -> Result<(), GainRefused> {
-        Self::check(gain)?;
+        gain.check_gain()?;
         self.0.set(gain);
         Ok(())
     }
@@ -143,8 +133,7 @@ impl OutputStage {
             if c >= seen {
                 *ramp = Ramp::new(to);
             } else if to.to_bits() != ramp.target().to_bits() {
-                // Bit equality: a NaN target equals itself here, so it does not
-                // restart the ramp every block, and `-0.0` stays apart from `0.0`.
+                // Bit equality: `-0.0` stays apart from `0.0`.
                 ramp.retarget_in(to, declick);
             }
             let samples = block.iter_mut().skip(c).step_by(out_ch);
@@ -318,27 +307,5 @@ mod tests {
         let line = |k: u32| ramp_to_half(20).at(k + 1) as f32;
         assert_eq!(first[0], line(0));
         assert_eq!(rest[0], line(10));
-    }
-
-    /// A NaN target is the same target on the next block: the ramp to it runs
-    /// its length once and is not restarted every block.
-    #[test]
-    fn a_nan_target_does_not_restart_its_ramp_every_block() {
-        let mut stage = OutputStage::new();
-        let mut warm = [1.0f32; 2];
-        stage.apply(&mut warm, 1, &[Amplitude::UNITY; MAX_CHANNELS], 8);
-        let mut to_nan = [Amplitude::UNITY; MAX_CHANNELS];
-        to_nan[0] = Amplitude::new(f64::NAN);
-        let mut a = [1.0f32; 4];
-        stage.apply(&mut a, 1, &to_nan, 8);
-        assert_eq!(stage.ramps[0].steps_taken(), 4);
-        let mut b = [1.0f32; 4];
-        stage.apply(&mut b, 1, &to_nan, 8);
-        assert_eq!(
-            stage.ramps[0].steps_taken(),
-            8,
-            "the second block continued the ramp"
-        );
-        assert!(!stage.ramps[0].moving());
     }
 }

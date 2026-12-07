@@ -110,7 +110,6 @@ fn routing::OutputMap::channels
 fn routing::OutputMap::identity
 fn routing::OutputMap::targets
 fn routing::Routing::fold
-fn stage::GainCell::check
 fn stage::GainCell::get
 fn stage::GainCell::set
 fn stream::OutputQuantum::max_block

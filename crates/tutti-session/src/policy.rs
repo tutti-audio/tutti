@@ -212,7 +212,7 @@ impl Slot<Amplitude> for Level<GainCell> {
     }
 
     fn check(&self, gain: &Amplitude) -> Result<(), SetRefusal> {
-        GainCell::check(*gain).map_err(gain_refusal)?;
+        gain.check_gain().map_err(gain_refusal)?;
         self.placed()
     }
 
