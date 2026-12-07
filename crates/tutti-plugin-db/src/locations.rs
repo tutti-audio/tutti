@@ -43,11 +43,19 @@ impl StandardLocations {
     /// Every folder once, CLAP's then VST3's then the Audio Units'. Within CLAP
     /// the defaults come before the `CLAP_PATH` entries.
     pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        let mut seen: Vec<&Path> = Vec::new();
         self.clap
             .iter()
             .chain(&self.vst3)
             .chain(&self.audio_unit)
             .map(PathBuf::as_path)
+            .filter(move |folder| {
+                let fresh = !seen.contains(folder);
+                if fresh {
+                    seen.push(folder);
+                }
+                fresh
+            })
     }
 }
 
@@ -118,7 +126,9 @@ fn folders_of(rows: &[Row], os: Os, env: &Env) -> Vec<PathBuf> {
                 Base::LocalAppData => &env.local_app_data,
                 Base::CommonProgramFiles => &env.common_program_files,
             };
-            root.as_ref().map(|root| Path::new(root).join(suffix))
+            root.as_ref()
+                .filter(|root| !root.is_empty())
+                .map(|root| Path::new(root).join(suffix))
         })
         .collect()
 }
@@ -253,6 +263,7 @@ mod tests {
         );
     }
 
+    /// Spec: tutti.load.locations#1
     #[test]
     fn clap_path_follows_the_defaults_without_empty_entries_or_repeats() {
         let list = std::env::join_paths(["/opt/clap", "", "/usr/lib/clap", "/srv/clap"])
@@ -267,6 +278,7 @@ mod tests {
         );
     }
 
+    /// Spec: tutti.load.locations#1
     #[test]
     fn an_unset_variable_drops_exactly_the_folders_it_builds() {
         let no_home = Env {
@@ -290,8 +302,74 @@ mod tests {
             ..env()
         };
         let found = tables(Os::Windows, &no_common);
-        assert_eq!(found.clap.len(), 1);
-        assert_eq!(found.vst3.len(), 1);
+        let local = Path::new("/local");
+        assert_eq!(
+            found.clap,
+            [local.join("Programs").join("Common").join("CLAP")]
+        );
+        assert_eq!(
+            found.vst3,
+            [local.join("Programs").join("Common").join("VST3")]
+        );
+    }
+
+    /// Spec: tutti.load.locations#1
+    #[test]
+    fn an_empty_variable_counts_as_unset() {
+        let empty = || Some(OsString::new());
+        let no_home = Env {
+            home: empty(),
+            ..env()
+        };
+        let found = tables(Os::Unix, &no_home);
+        assert_eq!(found.clap, paths(&["/usr/lib/clap"]));
+        assert_eq!(found.vst3, paths(&["/usr/lib/vst3", "/usr/local/lib/vst3"]));
+
+        let no_local = Env {
+            local_app_data: empty(),
+            ..env()
+        };
+        let found = tables(Os::Windows, &no_local);
+        assert_eq!(found.clap, [Path::new("/common").join("CLAP")]);
+        assert_eq!(found.vst3, [Path::new("/common").join("VST3")]);
+
+        let no_common = Env {
+            common_program_files: empty(),
+            ..env()
+        };
+        let found = tables(Os::Windows, &no_common);
+        let local = Path::new("/local");
+        assert_eq!(
+            found.clap,
+            [local.join("Programs").join("Common").join("CLAP")]
+        );
+        assert_eq!(
+            found.vst3,
+            [local.join("Programs").join("Common").join("VST3")]
+        );
+    }
+
+    /// Spec: tutti.load.locations#1
+    #[test]
+    fn a_folder_two_formats_name_is_yielded_once() {
+        let env = Env {
+            clap_path: Some("/usr/lib/vst3".into()),
+            ..env()
+        };
+        let found = tables(Os::Unix, &env);
+        assert_eq!(
+            found.clap.last().map(PathBuf::as_path),
+            Some(Path::new("/usr/lib/vst3"))
+        );
+        let all: Vec<&Path> = found.folders().collect();
+        assert_eq!(all.len(), 5);
+        assert_eq!(
+            all.iter()
+                .filter(|p| **p == Path::new("/usr/lib/vst3"))
+                .count(),
+            1
+        );
+        assert_eq!(all[2], Path::new("/usr/lib/vst3"), "first occurrence wins");
     }
 
     #[test]

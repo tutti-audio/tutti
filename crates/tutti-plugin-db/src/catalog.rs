@@ -4,7 +4,7 @@
 //! the load asks the catalog's blacklist where it opens the plugin.
 //!
 //! The caller supplies the persistence and which directories to scan, whether
-//! its own or [`StandardLocations`]' OS folders; the crate has no opinion on app
+//! its own or the OS folders of [`StandardLocations`](crate::StandardLocations); the crate has no opinion on app
 //! names or file formats. The persistence is a closure from `&PluginDb` to a typed `Result`; with the
 //! `serde` feature a `PluginDb` is `Serialize` and `Deserialize`, so the app
 //! picks the format and where the bytes live.
