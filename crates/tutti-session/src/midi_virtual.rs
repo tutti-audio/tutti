@@ -32,7 +32,8 @@ use tutti_units::Losses;
 use crate::apply::{Cut, Sealed};
 use crate::midi::{Claim, Departure, Held, Retiring, Sweepable, sweep_dropped};
 use crate::midi_follow::sealed;
-use crate::midi_port::{MidiOpenError, MidiPortError, NoHardware, poll_start};
+use crate::midi_policy::NoHardware;
+use crate::midi_port::{MidiOpenError, MidiPortError, poll_start};
 use crate::wire_ends::midi::heard;
 use crate::{EventInputPort, EventOutputPort, EventWire, OutputEnd, Session, SessionEnd};
 

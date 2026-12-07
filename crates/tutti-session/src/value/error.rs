@@ -88,7 +88,7 @@ pub enum SetRefusal {
     #[error(transparent)]
     OutputPolicy(#[from] crate::OutputPolicyError),
     /// The MIDI policy has no place on the session's MIDI layer.
-    #[cfg(feature = "midi-hardware")]
+    #[cfg(feature = "midi")]
     #[error(transparent)]
     MidiPolicy(#[from] crate::MidiPolicyError),
 }

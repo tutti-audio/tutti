@@ -55,7 +55,7 @@ pub enum SlotId {
     /// Whether the dim is engaged.
     DimEngaged,
     /// Who the session is on the MIDI wire.
-    #[cfg(feature = "midi-hardware")]
+    #[cfg(feature = "midi")]
     MidiPolicy,
     /// The MIDI outputs' own latency and offset.
     #[cfg(feature = "midi")]
@@ -130,7 +130,7 @@ impl SlotId {
             | Self::OutputSolo(_)
             | Self::DimGain
             | Self::DimEngaged => false,
-            #[cfg(feature = "midi-hardware")]
+            #[cfg(feature = "midi")]
             Self::MidiPolicy => false,
             #[cfg(feature = "midi")]
             Self::OutputLatency => false,
@@ -205,7 +205,7 @@ impl SlotId {
             | Self::Gain(_)
             | Self::Range(_)
             | Self::RouteDepth(_) => None,
-            #[cfg(feature = "midi-hardware")]
+            #[cfg(feature = "midi")]
             Self::MidiPolicy => None,
             #[cfg(feature = "midi")]
             Self::OutputLatency | Self::MpeMode => None,

@@ -115,8 +115,6 @@ mod midi_ci;
 mod midi_event;
 #[cfg(feature = "midi")]
 mod midi_follow;
-#[cfg(feature = "midi-hardware")]
-mod midi_hardware;
 #[cfg(feature = "midi")]
 mod midi_held;
 #[cfg(feature = "midi-hardware")]
@@ -135,6 +133,8 @@ mod handled;
     path = "midi_network_none.rs"
 )]
 mod midi_network;
+#[cfg(feature = "midi")]
+mod midi_policy;
 #[cfg(feature = "midi-hardware")]
 mod midi_port;
 #[cfg(all(feature = "midi", not(feature = "midi-hardware")))]
@@ -285,7 +285,7 @@ pub use midi_load::{
 };
 #[cfg(feature = "midi-hardware")]
 pub use midi_port::{
-    MidiInput, MidiInputInfo, MidiOpenError, MidiOutput, MidiOutputInfo, MidiPortError, NoHardware,
+    MidiInput, MidiInputInfo, MidiOpenError, MidiOutput, MidiOutputInfo, MidiPortError,
     OpenedMidiInput, OpenedMidiOutput, OpeningMidiInput, OpeningMidiOutput, PortCause,
 };
 pub use tutti_graph::{EventInputPort, EventOutputPort, EventTapPort};
@@ -328,8 +328,8 @@ pub use plugin::{
 use hang::HangDetector;
 #[cfg(feature = "plugin")]
 pub use hang::HangPolicy;
-#[cfg(feature = "midi-hardware")]
-pub use midi_hardware::{MidiPolicy, MidiPolicyError};
+#[cfg(feature = "midi")]
+pub use midi_policy::{MidiPolicy, MidiPolicyError, MidiPolicyKind, NoHardware};
 pub use node_facts::NodeFacts;
 #[cfg(feature = "midi-network")]
 pub use patch::PeerEnd;
@@ -395,6 +395,8 @@ pub use tutti_graph_node::{Mask, Wired, WiredTag};
 pub use tutti_timeline::TakeId;
 #[cfg(feature = "midi")]
 pub use tutti_ump::{MidiChannel, MidiGroup};
+#[cfg(feature = "midi-hardware")]
+pub use value::Mpe11Kind;
 pub use value::{
     AnyAssign, AnyTarget, AppliedReading, Assign, AutomationTarget, ClickTargets, ClickVolumeKind,
     CurveKind, DepthKind, DimEngagedKind, DimGainKind, Effective, GainKind, GainTargetError, Info,
@@ -412,8 +414,6 @@ pub use value::{
     MidiMap, PluginAutomationModeKind, PluginMidiMapTarget, PluginParamRefusal, PluginParamTarget,
     PluginTrackInfoKind, PluginUnit, UnitError,
 };
-#[cfg(feature = "midi-hardware")]
-pub use value::{MidiPolicyKind, Mpe11Kind};
 #[cfg(feature = "midi")]
 pub use value::{MpeModeKind, OutputLatencyKind};
 #[cfg(feature = "device")]

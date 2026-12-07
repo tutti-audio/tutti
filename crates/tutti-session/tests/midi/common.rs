@@ -8,10 +8,15 @@ use tutti_fixtures::midi;
 use tutti_graph_node::{
     Cx, Event, EventKind, ForkByClone, Io, Node, NodeKey, Offset, Prepare, Shape, Status, UmpAt,
 };
+use tutti_midi_device::MidiIdentity;
 use tutti_midi_runtime::{ClipEvents, MidiOut, Outgoing, Taken, TimedMidiEvent};
 use tutti_rt::Mutex;
+use tutti_session::MidiPolicy;
 use tutti_session::{Declarations, Graph, NodeDecl, Offline, Session};
-use tutti_ump::{Address, CCNumber, MidiGroup};
+use tutti_ump::{
+    Address, CCNumber, DeviceIdentity, EndpointName, ManufacturerId, MidiGroup, SoftwareRevision,
+    U7,
+};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Beat, BeatDuration};
 
@@ -26,6 +31,28 @@ pub(crate) const MF: u16 = 0x8000;
 #[cfg(feature = "midi-hardware")]
 pub(crate) fn next_block() -> tutti_platform::Instant {
     tutti_platform::Instant::now() - std::time::Duration::from_secs(10)
+}
+
+/// A Device Identity of the non-commercial manufacturer, whose model is `model`.
+pub(crate) fn device_identity(model: u8) -> DeviceIdentity {
+    DeviceIdentity {
+        manufacturer: ManufacturerId::NON_COMMERCIAL,
+        family: [U7::of(1); 2],
+        model: [U7::of(model); 2],
+        revision: SoftwareRevision::from([U7::of(3); 4]),
+    }
+}
+
+/// A policy that presents [`device_identity`]`(model)` as `name`, and serves nothing.
+pub(crate) fn policy_of(model: u8, name: &str) -> MidiPolicy {
+    MidiPolicy {
+        identity: Some(MidiIdentity {
+            device: device_identity(model),
+            name: EndpointName::new(name).unwrap(),
+            instance: None,
+        }),
+        ..MidiPolicy::default()
+    }
 }
 
 /// `(absolute frame, event)` of every MIDI event a [`Tap`] received.
