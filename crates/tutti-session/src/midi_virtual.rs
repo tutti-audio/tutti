@@ -44,17 +44,40 @@ pub struct VirtualInputId(std::num::NonZeroU64);
 /// The session's receive end of a virtual endpoint: [`Session::open_midi_virtual`].
 ///
 /// `Clone` and `Send`. Clones share the end, and it retires when the last clone
-/// is dropped, at the session's next [`update`](Session::update) or open; the
-/// endpoint is the app's and stays until the app drops it.
+/// is dropped, at the session's next [`update`](Session::update) or open. The
+/// endpoint is the app's and stays until the app drops it; dropping it first
+/// leaves the end open and silent, and its handles still wire.
 ///
-/// It counts nothing: the producer the session minted is moved into the
-/// endpoint, so the end has no timing or loss readings of its own. What the
+/// The end has no device, so it has no timing or loss cells: the producer the
+/// session minted is moved into the endpoint when the work runs. What the
 /// endpoint's peers send is heard through [`channel`](Self::channel) and
 /// [`channelless`](Self::channelless).
 ///
-/// To send from the endpoint, the app writes a [`MidiOut`](tutti_midi_runtime::MidiOut)
-/// that forwards to [`VirtualEndpoint::sender`] and opens it with
-/// [`Session::open_midi_sink`]; a wire into the sink then reaches the peers.
+/// To send from the endpoint, the app writes a [`MidiOut`](tutti_midi_runtime::MidiOut) that forwards to
+/// [`VirtualEndpoint::sender`] and opens it with [`Session::open_midi_sink`]; a
+/// wire into the sink then reaches the peers.
+///
+/// ```no_run
+/// use std::sync::Arc;
+/// use tutti_midi_hardware::VirtualSender;
+/// use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
+/// use tutti_session::Session;
+///
+/// struct ToPeers(VirtualSender);
+///
+/// impl MidiOut for ToPeers {
+///     fn queue_timed(&self, events: &[Outgoing]) -> Taken {
+///         // Stops at the first packet the endpoint refuses: a prefix is taken.
+///         let sent = events.iter().take_while(|e| self.0.send(e.ump).is_ok()).count();
+///         Taken::within(events, sent)
+///     }
+/// }
+///
+/// # fn open(session: &mut Session, sender: VirtualSender) {
+/// let sink = session.open_midi_sink(Arc::new(ToPeers(sender))).open();
+/// # drop(sink);
+/// # }
+/// ```
 #[derive(Clone, Debug)]
 pub struct VirtualMidiInput {
     claim: Arc<Claim<VirtualInputId>>,

@@ -1,10 +1,13 @@
 use super::*;
 use crate::TapEndError;
+use crate::wire_ends::WireStart as _;
+use crate::{Declarations, Graph};
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader};
 use tutti_midi_hardware::test_support::FakeBackend;
+use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
 use tutti_ump::MidiChannel;
-use tutti_ump::{Address, EndpointName, NoteKeyEvent};
+use tutti_ump::{Address, EndpointName, NoteKeyEvent, Ump};
 
 fn render(s: &mut Session, blocks: usize) {
     let mut buf = vec![0.0f32; 512 * 2];
@@ -148,6 +151,82 @@ fn a_handle_dropped_before_the_work_ran_leaks_nothing() {
     retire(&mut s, input);
     assert!(left(&mut s, node));
     drop(work);
+}
+
+/// **A virtual input's retirement follows its handles, never its endpoint**: the endpoint (here
+/// the work that would publish it, which owns the producer) dropped first leaves the end open
+/// and silent, its handles still wire and tap, and only the last handle's drop retires it.
+#[test]
+fn an_endpoint_dropped_first_leaves_the_end_open_until_its_handles_drop() {
+    let (mut s, input, mut work) = rig();
+    let node = s.midi.state.ports.virtuals.ports[0].node;
+    let end = input.end();
+    let mut heard = tap(&mut s, input.channel(MidiGroup::FIRST, MidiChannel::of(3)));
+    push(&mut work, ch(3), 60);
+    drop(work);
+    s.play().expect("room");
+    render(&mut s, 8);
+    let _ = s.update();
+    assert_eq!(
+        notes(&mut heard),
+        vec![(true, 60)],
+        "what the producer pushed is heard once, and nothing after its drop"
+    );
+    assert!(s.midi.state.end_node(&end).is_some(), "the end stays open");
+    assert!(
+        !left(&mut s, node),
+        "the end is not retired by the endpoint"
+    );
+    let again = s.open_event_tap(
+        input.channel::<&str>(MidiGroup::FIRST, MidiChannel::of(4)),
+        EventTapOptions::new(EventCapacity::of(8)),
+    );
+    assert!(again.is_ok(), "its handles still tap");
+    drop(again);
+    retire(&mut s, input);
+    assert!(left(&mut s, node));
+    assert_eq!(s.midi.state.end_node(&end), None);
+}
+
+/// Keeps every packet a sink hands it: what an app's `MidiOut` that forwards to
+/// [`VirtualEndpoint::sender`] receives.
+#[derive(Default)]
+struct Forward(Arc<tutti_rt::Mutex<Vec<Ump>>>);
+
+impl MidiOut for Forward {
+    fn queue_timed(&self, events: &[Outgoing]) -> Taken {
+        self.0.lock().extend(events.iter().map(|e| e.ump));
+        Taken::within(events, events.len())
+    }
+}
+
+/// **A `MidiSink` over an app's forwarding `MidiOut`, wired from a graph source, hands the
+/// forward the events whole and in order**: three Note Ons the producer is pushed come out of the
+/// wired end as the same three packets.
+#[test]
+fn a_sink_forwards_what_a_wired_end_hears_whole_and_in_order() {
+    let (mut s, input, mut work) = rig();
+    let forward = Forward::default();
+    let got = forward.0.clone();
+    let sink = s.open_midi_sink(Arc::new(forward)).open();
+    let wire = input
+        .channel::<&str>(MidiGroup::FIRST, MidiChannel::of(3))
+        .connect(&sink);
+    s.patch((Declarations::<&str, Graph>::default(), wire))
+        .expect("patches");
+    let _ = s.update();
+    for key in [60, 62, 64] {
+        push(&mut work, ch(3), key);
+    }
+    s.play().expect("room");
+    for _ in 0..16 {
+        render(&mut s, 1);
+        let _ = s.update();
+    }
+    let pushed: Vec<Ump> = [60, 62, 64]
+        .map(|key| tutti_fixtures::midi::note_on(ch(3), key, 0x8000))
+        .into();
+    assert_eq!(*got.lock(), pushed);
 }
 
 /// The start a tap names `end` by.

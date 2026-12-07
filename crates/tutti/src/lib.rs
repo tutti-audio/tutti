@@ -1049,7 +1049,8 @@ pub mod midi {
     pub use tutti_midi_ci::Whole;
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_device::{
-        DeviceInfo, Learned, Match, MidiDeviceId, MidiIdentity, SavedDevice,
+        BlockError, BlockField, DeviceInfo, FunctionBlock, FunctionBlockBuilder, Learned, Match,
+        MidiDeviceId, MidiIdentity, SavedDevice,
     };
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_hardware::{
@@ -1064,7 +1065,9 @@ pub mod midi {
         RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
     };
     #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
-    pub use tutti_ump::{EndpointName, InstanceIdError, Name, NameError, ProductInstanceId};
+    pub use tutti_ump::{
+        BlockName, EndpointName, InstanceIdError, Name, NameError, ProductInstanceId,
+    };
     /// Network MIDI 2.0 (M2-124) as the session's MIDI: a Client or a Host bound by
     /// `Midi::open_network_client` and `open_network_host`, its peers' input nodes and its output node, and the
     /// Hosts found by mDNS. Not on the web, which has no UDP sockets. Feature
