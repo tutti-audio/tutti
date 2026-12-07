@@ -51,8 +51,7 @@ pub fn line(lo: f64, hi: f64) -> tutti_units::ParamRange {
 }
 
 /// `param` of `node` as a [`ParamIn`](crate::ParamIn), for a test that wires
-/// a declared param (a bare [`UnitParam`](tutti_units::UnitParam) is its
-/// index-0 address: `param.into()`). Panics for the mix address.
+/// a declared param. Panics for the mix address.
 pub fn param_in(node: NodeKey, param: impl Into<tutti_units::UnitAddr>) -> crate::ParamIn {
     crate::ParamIn::new(node, param.into()).expect("a declared param, not the mix")
 }
@@ -1045,15 +1044,25 @@ impl<F: Float> Harness<F> {
 
     /// Sets the range an input (a param port or a node's mix) of a node placed
     /// by the next switch starts with.
-    pub fn start_param_range<I: crate::RangedInput>(
+    pub fn start_param_range(
         &mut self,
-        at: I,
+        at: impl Into<crate::RangedInput>,
         range: tutti_units::ParamRange,
-    ) where
-        Editor<F>: crate::edit::editor::RangeStore<I>,
-    {
-        let view = crate::edit::editor::Sealed::view(at, range).expect("the range fits the input");
-        crate::edit::editor::RangeStore::put(&mut self.editor, at, view);
+    ) {
+        use crate::RangedInput;
+        let values = self.editor.values_mut();
+        match at.into() {
+            RangedInput::Param(at) => values.set_range(
+                at,
+                crate::model::param_cells::range_view(range, at.param().param)
+                    .expect("the range fits the input"),
+            ),
+            RangedInput::Mix(at) => values.set_mix_range(
+                at,
+                crate::model::param_cells::range_view(range, tutti_units::UnitParam::Wet)
+                    .expect("the range fits the input"),
+            ),
+        }
     }
 
     /// As [`start_mode`](Self::start_mode), for the mix.
@@ -1091,11 +1100,17 @@ impl<F: Float> Harness<F> {
 
     /// Move an input's range, as a host narrowing a send's knob: the editor's
     /// `set_param_range` (a store, no commit).
-    pub fn set_param_range<I: crate::RangedInput>(&mut self, at: I, range: tutti_units::ParamRange)
-    where
-        Editor<F>: crate::edit::editor::RangeStore<I>,
-    {
-        self.know(crate::edit::editor::Sealed::node(at));
+    pub fn set_param_range(
+        &mut self,
+        at: impl Into<crate::RangedInput>,
+        range: tutti_units::ParamRange,
+    ) {
+        use crate::RangedInput;
+        let at = at.into();
+        self.know(match at {
+            RangedInput::Param(at) => at.node(),
+            RangedInput::Mix(at) => at.0,
+        });
         self.editor
             .set_param_range(at, range)
             .expect("the harness's editor holds the graph's nodes");

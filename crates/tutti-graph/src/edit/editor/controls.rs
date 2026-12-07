@@ -12,91 +12,11 @@ use crate::EdgeId;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
-use crate::model::param_cells::{EffectiveCell, MixIn, ParamIn, ParamRangeError, range_view};
+use crate::model::param_cells::{
+    EffectiveCell, MixIn, ParamIn, ParamRangeError, RangedInput, range_view,
+};
 use crate::model::pass::Pass;
-use tutti_graph_node::{NodeKey, ParamRangeCell, RangeView};
-
-mod sealed {
-    use tutti_graph_node::{NodeKey, RangeView};
-    use tutti_units::ParamRange;
-
-    use crate::model::param_cells::ParamRangeError;
-
-    /// What the two kinds of ranged input differ in; the module is private,
-    /// so no other crate names it.
-    pub trait Sealed: Copy {
-        /// The node the input is on.
-        fn node(self) -> NodeKey;
-        /// `range` as the cells hold it, or `None` for an arc the input
-        /// cannot take.
-        fn view(self, range: ParamRange) -> Option<RangeView>;
-    }
-
-    /// A holder of ranges that records `view` for input `at` in its table and
-    /// the staged unit's cell, and names the refusal of an arc for it. It is
-    /// the inputs' only link to the holder, and names none of them.
-    pub trait RangeStore<I> {
-        /// Records `view` as `at`'s range.
-        fn put(&mut self, at: I, view: RangeView);
-        /// The refusal of an arc as `at`'s range.
-        fn refusal(at: I) -> ParamRangeError;
-    }
-}
-
-/// An input whose driven value has a range: a [`ParamIn`] or a [`MixIn`], the
-/// two [`Editor::set_param_range`] takes. Sealed.
-pub trait RangedInput: sealed::Sealed {}
-
-pub(crate) use sealed::RangeStore;
-#[cfg(feature = "testing")]
-pub(crate) use sealed::Sealed;
-
-impl RangedInput for ParamIn {}
-impl RangedInput for MixIn {}
-
-impl sealed::Sealed for ParamIn {
-    fn node(self) -> NodeKey {
-        ParamIn::node(self)
-    }
-
-    fn view(self, range: ParamRange) -> Option<RangeView> {
-        range_view(range, self.param().param)
-    }
-}
-
-impl<F: Float> sealed::RangeStore<ParamIn> for Editor<F> {
-    fn put(&mut self, at: ParamIn, view: RangeView) {
-        self.values.set_range(at, view);
-        self.entries.store_range(at, view);
-    }
-
-    fn refusal(at: ParamIn) -> ParamRangeError {
-        ParamRangeError::InvalidRange { at }
-    }
-}
-
-impl sealed::Sealed for MixIn {
-    fn node(self) -> NodeKey {
-        self.0
-    }
-
-    fn view(self, range: ParamRange) -> Option<RangeView> {
-        range_view(range, UnitParam::Wet)
-    }
-}
-
-impl<F: Float> sealed::RangeStore<MixIn> for Editor<F> {
-    fn put(&mut self, at: MixIn, view: RangeView) {
-        self.values.set_mix_range(at, view);
-        if let Some(cell) = self.entries.mode(at.0) {
-            cell.store_range(view);
-        }
-    }
-
-    fn refusal(at: MixIn) -> ParamRangeError {
-        ParamRangeError::InvalidMixRange { at }
-    }
-}
+use tutti_graph_node::{NodeKey, ParamRangeCell};
 
 impl<F: Float> Editor<F> {
     /// Sets `at`'s range, a param port's or a node's mix: what its driven value is
@@ -138,20 +58,41 @@ impl<F: Float> Editor<F> {
     /// on a param that is not circular, [`ParamRangeError::InvalidMixRange`]
     /// for an arc on a mix, and [`ParamRangeError::NoSuchNode`] for a key with
     /// no node.
-    pub fn set_param_range<I: RangedInput>(
+    pub fn set_param_range(
         &mut self,
-        at: I,
+        at: impl Into<RangedInput>,
         range: ParamRange,
-    ) -> Result<(), ParamRangeError>
-    where
-        Self: sealed::RangeStore<I>,
-    {
-        let view = at.view(range).ok_or_else(|| Self::refusal(at))?;
-        if !self.spec.topology.nodes.contains_key(&at.node()) {
-            return Err(ParamRangeError::NoSuchNode { node: at.node() });
+    ) -> Result<(), ParamRangeError> {
+        let at = at.into();
+        let (node, view, refusal) = match at {
+            RangedInput::Param(at) => (
+                at.node(),
+                range_view(range, at.param().param),
+                ParamRangeError::InvalidRange { at },
+            ),
+            RangedInput::Mix(at) => (
+                at.0,
+                range_view(range, UnitParam::Wet),
+                ParamRangeError::InvalidMixRange { at },
+            ),
+        };
+        let view = view.ok_or(refusal)?;
+        if !self.spec.topology.nodes.contains_key(&node) {
+            return Err(ParamRangeError::NoSuchNode { node });
         }
         self.touch();
-        self.put(at, view);
+        match at {
+            RangedInput::Param(at) => {
+                self.values.set_range(at, view);
+                self.entries.store_range(at, view);
+            }
+            RangedInput::Mix(at) => {
+                self.values.set_mix_range(at, view);
+                if let Some(cell) = self.entries.mode(at.0) {
+                    cell.store_range(view);
+                }
+            }
+        }
         Ok(())
     }
 

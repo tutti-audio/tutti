@@ -74,6 +74,7 @@ enum model::mode::ModeError
 enum model::mode::NodeMix
 enum model::mode::NodeMode
 enum model::param_cells::ParamRangeError
+enum model::param_cells::RangedInput
 enum model::pass::PassError
 enum model::spec::EventEdge
 enum model::spec::GraphInvalid
@@ -633,9 +634,6 @@ struct testing::TestPool
 trait compile::latency::LatencyGraph
 trait compile::tail::TailGraph
 trait edit::editor::MainOutputGate
-trait edit::editor::controls::RangedInput
-trait edit::editor::controls::sealed::RangeStore
-trait edit::editor::controls::sealed::Sealed
 trait exec::par::Pool
 trait testing::WireDeclared
 trait testing::Word

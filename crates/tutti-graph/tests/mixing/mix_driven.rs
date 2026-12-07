@@ -474,7 +474,7 @@ fn a_late_lane_delays_the_audio_to_the_node() {
 
 /// A lane that arrives **early** is delayed to the node's arrival: the source
 /// declares 48 frames of latency it does not realise, so the lane gets a
-/// 48-frame event ring (`EventDelayKey::ParamEvent` at the mix's address) and its
+/// 48-frame event ring (`EventDelayKey::MixEvent`) and its
 /// event stamped `f` lands on frame `f + 48`; until then the lane reads the
 /// base (the set mix).
 #[test]
@@ -604,12 +604,20 @@ fn a_param_in_is_never_the_mix_address() {
         UnitAddr::from(UnitParam::Cutoff),
     ]);
     let declared: Vec<_> = ParamIn::declared(key(3), &ports).collect();
-    let want: Vec<_> = ports
-        .as_slice()
-        .iter()
-        .zip(0u16..)
-        .map(|(&addr, k)| (k, param_in(key(3), addr)))
-        .collect();
+    let want = vec![
+        (
+            0,
+            ParamIn::new(key(3), UnitAddr::from(UnitParam::Q)).unwrap(),
+        ),
+        (
+            1,
+            ParamIn::new(key(3), UnitAddr::new(UnitParam::Cutoff, 1)).unwrap(),
+        ),
+        (
+            2,
+            ParamIn::new(key(3), UnitAddr::from(UnitParam::Cutoff)).unwrap(),
+        ),
+    ];
     assert_eq!(declared, want);
 }
 

@@ -13,7 +13,7 @@ use tutti_session::{
 };
 use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Voice1};
 use tutti_units::LineRange;
-use tutti_units::{BeatsPerCycle, Bipolar, Frame, Hz};
+use tutti_units::{BeatsPerCycle, Bipolar, Frame, Hz, Mix};
 
 pub(crate) const RATE: f64 = 48_000.0;
 /// A lane's control step (`tutti_modulation::CONTROL_GRID`).
@@ -216,6 +216,8 @@ pub struct Hum {
 pub struct HumConfig {
     #[param(Cutoff, default = Hz::new(1_000.0))]
     cutoff: Hz,
+    #[param(Wet, default = Mix::new(1.0))]
+    wet: [Mix; 2],
 }
 
 impl From<HumConfig> for Hum {

@@ -158,15 +158,9 @@ impl GraphValues {
         }
     }
 
-    /// Keeps the range of the ports `keep` accepts, and of the mixes of the
-    /// nodes `keep_mix` accepts.
-    pub(crate) fn retain_ranges(
-        &mut self,
-        mut keep: impl FnMut(ParamIn) -> bool,
-        mut keep_mix: impl FnMut(MixIn) -> bool,
-    ) {
+    /// Keeps the range of the ports `keep` accepts.
+    pub(crate) fn retain_ranges(&mut self, mut keep: impl FnMut(ParamIn) -> bool) {
         self.ranges.retain(|&at, _| keep(at));
-        self.mix_ranges.retain(|&at, _| keep_mix(at));
     }
 
     /// Drops everything held for `node`: its mode, mix and port ranges. The

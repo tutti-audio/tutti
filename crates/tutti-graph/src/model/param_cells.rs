@@ -24,9 +24,6 @@ pub struct ParamIn {
 impl ParamIn {
     /// `param` of `node`; `None` for [`ParamPorts::MIX_ADDR`], the address the
     /// graph reserves for a node's mix (see [`MixIn`]). Never clamps.
-    ///
-    /// There is no `TryFrom<(NodeKey, UnitAddr)>`: the mix address is the one
-    /// way a pair is refused, which the `Option` states whole.
     #[must_use]
     pub fn new(node: NodeKey, param: UnitAddr) -> Option<Self> {
         (param != ParamPorts::MIX_ADDR).then_some(Self { node, param })
@@ -38,8 +35,7 @@ impl ParamIn {
         self.node
     }
 
-    /// Which of its declared params (a bare [`UnitParam`] is its index-0
-    /// address, `param.into()`).
+    /// Which of its declared params.
     #[must_use]
     pub fn param(self) -> UnitAddr {
         self.param
@@ -67,6 +63,28 @@ impl ParamIn {
 /// mix cell ([`Editor::set_mix`](crate::Editor::set_mix)) as the base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MixIn(pub NodeKey);
+
+/// An input whose driven value has a range: the two kinds
+/// [`Editor::set_param_range`](crate::Editor::set_param_range) takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangedInput {
+    /// A param port.
+    Param(ParamIn),
+    /// A node's mix.
+    Mix(MixIn),
+}
+
+impl From<ParamIn> for RangedInput {
+    fn from(at: ParamIn) -> Self {
+        Self::Param(at)
+    }
+}
+
+impl From<MixIn> for RangedInput {
+    fn from(at: MixIn) -> Self {
+        Self::Mix(at)
+    }
+}
 
 /// Why [`Editor::set_param_range`](crate::Editor::set_param_range) refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

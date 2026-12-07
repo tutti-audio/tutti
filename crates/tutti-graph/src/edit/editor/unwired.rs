@@ -168,7 +168,7 @@ impl<F: Float> Editor<F> {
         let params = &mut spec.params;
         let undeclared =
             |at: &ParamIn| at.node() == key && shape.params.index_of(at.param()).is_none();
-        values.retain_ranges(|at| !undeclared(&at), |_| true);
+        values.retain_ranges(|at| !undeclared(&at));
         params.retain(|at, from| {
             let undeclared = undeclared(at);
             if undeclared {
