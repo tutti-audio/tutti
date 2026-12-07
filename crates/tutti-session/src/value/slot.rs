@@ -9,6 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use tutti_buffers::ChannelIndex;
 use tutti_graph_node::{Initials, NodeKey, SettingCell};
 use tutti_music::MeterMap;
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
@@ -43,6 +44,16 @@ pub enum SlotId {
     ClickMode,
     /// Where the mix lands.
     OutputPolicy,
+    /// The gain of a device output's strip.
+    OutputGain(ChannelIndex),
+    /// Whether a device output's strip is muted.
+    OutputMute(ChannelIndex),
+    /// Whether a device output's strip is soloed.
+    OutputSolo(ChannelIndex),
+    /// The gain the dim scales the heard outputs by.
+    DimGain,
+    /// Whether the dim is engaged.
+    DimEngaged,
     /// Who the session is on the MIDI wire.
     #[cfg(feature = "midi-hardware")]
     MidiPolicy,
@@ -106,13 +117,18 @@ pub enum SlotId {
 
 impl SlotId {
     /// Whether a project saves the value: the one answer, which
-    /// [`SavedValues`](crate::SavedValues) captures by. A policy, a MIDI
-    /// device's latency and a plugin's automation mode and track info are the session's
+    /// [`SavedValues`](crate::SavedValues) captures by. A policy, the output
+    /// strips and dim, a MIDI device's latency and a plugin's automation mode and track info are the session's
     /// setup of a place, not of the project, so a project moved to another
     /// machine or another plugin does not carry them.
     pub(crate) const fn saved(self) -> bool {
         match self {
-            Self::OutputPolicy => false,
+            Self::OutputPolicy
+            | Self::OutputGain(_)
+            | Self::OutputMute(_)
+            | Self::OutputSolo(_)
+            | Self::DimGain
+            | Self::DimEngaged => false,
             #[cfg(feature = "midi-hardware")]
             Self::MidiPolicy => false,
             #[cfg(feature = "midi")]
@@ -178,6 +194,11 @@ impl SlotId {
             | Self::ClickVolume
             | Self::ClickMode
             | Self::OutputPolicy
+            | Self::OutputGain(_)
+            | Self::OutputMute(_)
+            | Self::OutputSolo(_)
+            | Self::DimGain
+            | Self::DimEngaged
             | Self::RoutePolarity(_)
             | Self::RouteCurve(_)
             | Self::Gain(_)

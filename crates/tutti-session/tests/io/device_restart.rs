@@ -12,7 +12,7 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::{ManualStream, ManualStreamDriver};
 use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Osc;
-use tutti_session::{Error, FeedbackWires, LiveSession, MainOutput, Session, Wires};
+use tutti_session::{Error, FeedbackWires, LiveSession, MainOutput, Session, Target as _, Wires};
 use tutti_units::{Hz, SampleRate, Samples};
 
 #[path = "../support/device_rig.rs"]
@@ -194,6 +194,32 @@ fn a_restart_onto_a_wider_device_leaves_the_main_output_as_declared() {
         (period(&out[4_800..]) - 48.0).abs() < 0.01,
         "the six fold to the stereo device, the sine on the left"
     );
+}
+
+/// **A strip's cell past a narrower device keeps its value**: the write past
+/// the device is refused at the call, the cell is not read there, and the wider
+/// device the session goes back to reads what the cell kept.
+#[test]
+fn a_strip_past_a_narrower_device_keeps_its_value() {
+    let (mut s, _old) = engine();
+    let four = tutti_buffers::ChannelIndex::of(4);
+    s.set(s.output(four).mute().to(true)).unwrap_err();
+    let (driver, _six) = ManualStreamDriver::new();
+    s.restart_on(spec_with(NEW, 6), driver, None, None)
+        .expect("restarts");
+    s.set(s.output(four).mute().to(true)).unwrap();
+    let (driver, _stereo) = ManualStreamDriver::new();
+    s.restart_on(spec_at(NEW), driver, None, None)
+        .expect("restarts");
+    assert!(
+        s.set(s.output(four).mute().to(false)).is_err(),
+        "refused past the stereo device"
+    );
+    assert!(s.get(s.output(four).mute()).unwrap(), "the cell kept it");
+    let (driver, _six) = ManualStreamDriver::new();
+    s.restart_on(spec_with(NEW, 6), driver, None, None)
+        .expect("restarts");
+    assert!(s.get(s.output(four).mute()).unwrap());
 }
 
 /// **A crossfade asked for right after a restart lands at once, at the new

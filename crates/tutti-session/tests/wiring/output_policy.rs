@@ -7,8 +7,8 @@
 use crate::sources::feed;
 use tutti_buffers::Float;
 use tutti_buffers::InterleavedMut;
-use tutti_buffers::{Bed, ChannelLayout, MaxBlock};
-use tutti_engine::{OutputMap, OutputStrip, RoutingError};
+use tutti_buffers::{Bed, ChannelIndex, ChannelLayout, MaxBlock};
+use tutti_engine::{OutputMap, RoutingError};
 use tutti_session::Target;
 use tutti_session::{
     OutputPolicy, OutputPolicyError, Session, SessionBuilder, SetRefusal, ValueError,
@@ -85,8 +85,7 @@ fn monitoring_changes_what_is_heard_and_never_the_main_output() {
 }
 
 /// The policy is checked against the device when it is set: a map that names an
-/// output the device lacks, a width that is not what is heard, a strip past the
-/// device. Nothing is kept.
+/// output the device lacks, a width that is not what is heard. Nothing is kept.
 #[test]
 fn a_policy_that_does_not_fit_the_device_is_refused_when_set() {
     let s = offline(Session::builder(), 2);
@@ -113,15 +112,6 @@ fn a_policy_that_does_not_fit_the_device_is_refused_when_set() {
             heard: ChannelLayout::STEREO
         })
     );
-    let mut strip = OutputPolicy::default();
-    strip.outputs.set_strip(2, OutputStrip::default()).unwrap();
-    assert_eq!(
-        refused(s.set(s.policy::<OutputPolicy>().to(strip))),
-        OutputPolicyError::StripPast {
-            output: 2,
-            device: ChannelLayout::STEREO
-        }
-    );
     assert_eq!(
         s.get(s.policy::<OutputPolicy>()).unwrap(),
         OutputPolicy::default()
@@ -129,57 +119,112 @@ fn a_policy_that_does_not_fit_the_device_is_refused_when_set() {
 }
 
 /// A mute ramps to silence over the declick length and the dim scales the
-/// rest, live, applied by `update`: the frames in between are the ramp.
+/// rest, live, written at the call: the frames in between are the shared ramp's
+/// closed form (frame `k` reads step `k + 1`) and each ends on its target.
 #[test]
 fn a_mute_and_a_dim_ramp_and_settle() {
     let mut s = offline(Session::builder(), 2);
     feed(&mut s, &[1.0, 1.0]);
     assert_eq!(last_frame(&mut s, 2, 64), [1.0, 1.0]);
 
-    let mut policy = OutputPolicy::default();
-    policy
-        .outputs
-        .set_strip(
-            0,
-            OutputStrip {
-                mute: true,
-                ..OutputStrip::default()
-            },
-        )
-        .unwrap();
-    policy.outputs = std::mem::take(&mut policy.outputs)
-        .with_dim(Some(Amplitude::new(0.5)))
-        .unwrap();
-    s.set(s.policy::<OutputPolicy>().to(policy)).unwrap();
+    s.set((
+        s.output(ChannelIndex::of(0)).mute().to(true),
+        s.dim().gain().to(Amplitude::new(0.5)),
+        s.dim().engaged().to(true),
+    ))
+    .unwrap();
+    assert!(s.get(s.output(ChannelIndex::of(0)).mute()).unwrap());
+    assert_eq!(s.get(s.dim().gain()).unwrap(), Amplitude::new(0.5));
     let _ = s.update();
     let n = tutti_graph_node::declick_frames(RATE).get();
     let mut out = vec![0.0f32; 2 * (n + 8)];
     s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
     // Left ramps from unity to silence; right from unity to the dim.
-    for k in 0..n {
-        // The ramp renders in `f32` as `from + (to - from) * (k + 1) / n`: one
-        // rounding each for the ratio, the product and the sum, plus the ends'
-        // narrowing, at most 4 ulp of the ramp's scale `max(|from|, |to|)` = 1
-        // (the left ramp cancels toward 0, so its scale is the end it left, not
-        // its value). The last frame is the target exactly.
-        let t = (k + 1) as f64 / n as f64;
-        let (left, right) = (1.0 + (0.0 - 1.0) * t, 1.0 + (0.5 - 1.0) * t);
-        if k + 1 >= n {
-            assert_eq!(out[2 * k], 0.0, "left, frame {k}");
-            assert_eq!(out[2 * k + 1], 0.5, "right, frame {k}");
-        } else {
-            let tolerance = 4.0 * f64::from(f32::EPSILON) * 1.0;
-            assert!(
-                (f64::from(out[2 * k]) - left).abs() <= tolerance,
-                "left, frame {k}"
-            );
-            assert!(
-                (f64::from(out[2 * k + 1]) - right).abs() <= tolerance,
-                "right, frame {k}"
-            );
-        }
+    let ramp = |to: f64| {
+        let mut ramp = tutti_dsp::Ramp::new(1.0f64);
+        ramp.retarget_in(to, u32::try_from(n).unwrap());
+        ramp
+    };
+    let (left, right) = (ramp(0.0), ramp(0.5));
+    for k in 0..n + 8 {
+        let step = u32::try_from(k + 1).unwrap();
+        assert_eq!(out[2 * k], left.at(step) as f32, "left, frame {k}");
+        assert_eq!(out[2 * k + 1], right.at(step) as f32, "right, frame {k}");
     }
     assert_eq!(&out[2 * n..2 * n + 2], [0.0, 0.5]);
+}
+
+/// A gain that is NaN, infinite or negative is refused at the call by name,
+/// for a strip and for the dim, and nothing is stored; silence is a gain.
+#[test]
+fn a_gain_that_is_not_a_gain_is_refused_at_the_call() {
+    let s = offline(Session::builder(), 2);
+    let strip = s.output(ChannelIndex::of(1)).gain();
+    let dim = s.dim().gain();
+    let kind = |result: Result<(), ValueError<&'static str>>| result.unwrap_err().kind;
+    for (bad, refusal) in [
+        (f64::NAN, SetRefusal::NotFinite),
+        (f64::INFINITY, SetRefusal::NotFinite),
+        (f64::NEG_INFINITY, SetRefusal::NotFinite),
+        (-1.0, SetRefusal::OutOfRange),
+    ] {
+        let bad = Amplitude::new(bad);
+        assert_eq!(kind(s.set(strip.to(bad))), ValueErrorKind::Refused(refusal));
+        assert_eq!(kind(s.set(dim.to(bad))), ValueErrorKind::Refused(refusal));
+    }
+    assert_eq!(s.get(strip).unwrap(), Amplitude::UNITY);
+    assert_eq!(s.get(dim).unwrap(), Amplitude::UNITY);
+    s.set((strip.to(Amplitude::SILENT), dim.to(Amplitude::SILENT)))
+        .unwrap();
+    assert_eq!(s.get(strip).unwrap(), Amplitude::SILENT);
+}
+
+/// A cell of an output the device does not have is refused at the call, by
+/// name, for each of a strip's three targets, and the strip of an output it has
+/// is written; a whole batch with one such write lands none of it.
+#[test]
+fn a_strip_past_the_device_is_refused_at_the_call() {
+    let s = offline(Session::builder(), 2);
+    let past = ChannelIndex::of(2);
+    let want = ValueErrorKind::Refused(SetRefusal::OutputPast {
+        output: past,
+        device: ChannelLayout::STEREO,
+    });
+    let strip = s.output(past);
+    assert_eq!(
+        s.set(strip.gain().to(Amplitude::UNITY)).unwrap_err().kind,
+        want
+    );
+    assert_eq!(s.set(strip.mute().to(true)).unwrap_err().kind, want);
+    assert_eq!(s.set(strip.solo().to(true)).unwrap_err().kind, want);
+    let held = s.output(ChannelIndex::of(1)).mute();
+    let batch = s.set((held.to(true), strip.solo().to(true)));
+    assert_eq!(batch.unwrap_err().kind, want);
+    assert!(!s.get(held).unwrap(), "the batch landed none of it");
+    s.set(held.to(true)).unwrap();
+    assert!(s.get(held).unwrap());
+}
+
+/// Mute beats solo and a solo silences the others, heard through the session:
+/// the figures settle on the targets once the declick has run.
+#[test]
+fn a_solo_silences_the_others_and_a_mute_beats_it() {
+    let mut s = offline(Session::builder(), 2);
+    feed(&mut s, &[1.0, 1.0]);
+    assert_eq!(last_frame(&mut s, 2, 64), [1.0, 1.0]);
+    let (left, right) = (ChannelIndex::of(0), ChannelIndex::of(1));
+    s.set(s.output(right).solo().to(true)).unwrap();
+    assert_eq!(last_frame(&mut s, 2, 512), [0.0, 1.0]);
+    s.set(s.output(right).mute().to(true)).unwrap();
+    assert_eq!(last_frame(&mut s, 2, 512), [0.0, 0.0], "mute beats solo");
+    s.set((
+        s.output(right).solo().to(false),
+        s.output(right).mute().to(false),
+    ))
+    .unwrap();
+    s.set(s.output(left).gain().to(Amplitude::new(0.25)))
+        .unwrap();
+    assert_eq!(last_frame(&mut s, 2, 512), [0.25, 1.0]);
 }
 
 /// A level that is not a gain is refused when the policy is set, even with no

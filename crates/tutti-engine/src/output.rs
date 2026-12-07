@@ -61,13 +61,16 @@
 //! refused where it is made (a declaration, a commit, a restart), and the
 //! silent block is the last resort for a device swapped under the session.
 
-use crate::routing::{OutputLevels, Routing, RoutingError, StageTargets};
+use crate::routing::{Routing, RoutingError};
+use crate::stage::StageCells;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::{BufferError, Float, Fold, FoldError};
-use tutti_buffers::{ChannelLayout, ChannelSet, MAX_CHANNELS, Placement, Speaker};
+use tutti_buffers::{ChannelIndex, ChannelLayout, ChannelSet, MAX_CHANNELS, Placement, Speaker};
 use tutti_graph::{MainOutputError, MainOutputId};
+use tutti_graph_node::LiveWriter;
 use tutti_rt::{Adopt, Collector, Mutex, Publisher};
+use tutti_units::Amplitude;
 
 /// The widest device an engine can render into without being told
 /// ([`Engine::support_output`](crate::Engine::support_output)).
@@ -337,8 +340,8 @@ impl OutputPlacement {
 #[derive(Debug, Clone)]
 pub struct OutputControl<F: Float = f32> {
     cell: Publisher<OutputFolds<F>>,
-    /// The gain each device output is ramped to, lent beside the folds.
-    stage: Publisher<StageTargets>,
+    /// The cells the output stage reads each block, written at the call.
+    stage: Arc<StageCells>,
     writer: Arc<Mutex<()>>,
     /// The main output of the plan the last block rendered, written by the audio
     /// thread: the older main outputs' folds are done with.
@@ -360,7 +363,7 @@ impl<F: Float> OutputControl<F> {
     pub(crate) fn new(folds: OutputFolds<F>) -> Self {
         Self {
             cell: Publisher::new(folds),
-            stage: Publisher::new(StageTargets::UNITY),
+            stage: Arc::new(StageCells::new()),
             writer: Arc::default(),
             installed: Arc::default(),
             routing_ended: Arc::default(),
@@ -397,7 +400,7 @@ impl<F: Float> OutputControl<F> {
         &self.cell
     }
 
-    pub(crate) fn stage(&self) -> &Publisher<StageTargets> {
+    pub(crate) fn stage(&self) -> &Arc<StageCells> {
         &self.stage
     }
 
@@ -608,15 +611,44 @@ impl<F: Float> OutputControl<F> {
         self.cell.current().routing.clone()
     }
 
-    /// Sets the gain of each device output from `levels`: the callback ramps
-    /// each output to its new gain over the declick length ([`declick_frames`](tutti_graph_node::declick_frames)), so a
-    /// change never clicks and no fold is swapped. Control side.
-    pub fn set_levels(&self, levels: &OutputLevels) {
-        let targets = levels.targets();
-        let _writer = self.writer.lock();
-        if *self.stage.current() != targets {
-            self.stage.publish(targets);
-        }
+    /// The gain cell of device output `output`, which the callback ramps the
+    /// output to over the declick length
+    /// ([`declick_frames`](tutti_graph_node::declick_frames)), so a change never
+    /// clicks and no fold is swapped. A write lands at the call and the callback
+    /// reads it once per block, so two writes can be heard a block apart, inside
+    /// the ramp. `None` for an output the engine has no channel for
+    /// ([`MAX_CHANNELS`]). The caller refuses a gain that is NaN, infinite or
+    /// negative.
+    #[must_use]
+    pub fn gain(&self, output: ChannelIndex) -> Option<&LiveWriter<Amplitude>> {
+        self.stage.gain.get(output.get())
+    }
+
+    /// The mute cell of device output `output`: silences it, whatever else is
+    /// set. As [`gain`](Self::gain).
+    #[must_use]
+    pub fn mute(&self, output: ChannelIndex) -> Option<&LiveWriter<bool>> {
+        self.stage.mute.get(output.get())
+    }
+
+    /// The solo cell of device output `output`: while any output of the device
+    /// is soloed, only the soloed ones are heard. As [`gain`](Self::gain).
+    #[must_use]
+    pub fn solo(&self, output: ChannelIndex) -> Option<&LiveWriter<bool>> {
+        self.stage.solo.get(output.get())
+    }
+
+    /// The gain the dim scales every heard output by while it is engaged
+    /// ([`dim_engaged`](Self::dim_engaged)).
+    #[must_use]
+    pub fn dim_gain(&self) -> &LiveWriter<Amplitude> {
+        &self.stage.dim_gain
+    }
+
+    /// Whether the dim is engaged.
+    #[must_use]
+    pub fn dim_engaged(&self) -> &LiveWriter<bool> {
+        &self.stage.dim_engaged
     }
 
     /// First the main outputs a plan of a later main output has rendered
@@ -658,11 +690,10 @@ impl<F: Float> OutputControl<F> {
 }
 
 impl<F: Float> Adopt for OutputControl<F> {
-    /// Adopts the folds and the stage targets, which every clone shares: the
+    /// Adopts the folds, which every clone shares: the
     /// session's graph does once, where it keeps the control.
     fn adopt(&self, collector: &mut Collector) {
         self.cell.adopt(collector);
-        self.stage.adopt(collector);
     }
 }
 

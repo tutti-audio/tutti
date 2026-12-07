@@ -1,104 +1,118 @@
-//! The gain stage after the fold: each device output ramps to the gain the
-//! control side published, over the declick length, never by a swap.
+//! The gain stage after the fold: each device output ramps to the gain its
+//! cells say, over the declick length, never by a swap.
+//!
+//! The cells ([`StageCells`]) are the control side's: a strip's gain, mute and
+//! solo and the dim's gain and switch, each written at the call. The callback
+//! reads them once per block ([`StageCells::targets`], the one place the solo
+//! rule lives) and the stage ramps each output to its target.
 
-use crate::routing::StageTargets;
-use tutti_buffers::Float;
-use tutti_buffers::MAX_CHANNELS;
-use tutti_graph_node::ramp_in;
-use tutti_units::{Amplitude, Samples};
+use tutti_buffers::{Float, MAX_CHANNELS};
+use tutti_dsp::Ramp;
+use tutti_graph_node::LiveWriter;
+use tutti_units::Amplitude;
 
-/// One output's ramp: from the gain it left off at to the target, `done` of
-/// `frames` frames along.
-#[derive(Clone, Copy)]
-struct Ramp {
-    from: Amplitude,
-    to: Amplitude,
-    now: Amplitude,
-    done: usize,
-    /// The length this ramp was started with: a ramp keeps its own, so a
-    /// declick length that changes (a re-prepare at another rate) neither
-    /// restarts a finished ramp nor stretches one in flight.
-    frames: usize,
+/// The cells the output stage reads: one set per device output the engine can
+/// render, and the dim over all of them. A cell past a narrower device keeps
+/// its value and is not read.
+#[derive(Debug)]
+pub(crate) struct StageCells {
+    pub(crate) gain: [LiveWriter<Amplitude>; MAX_CHANNELS],
+    pub(crate) mute: [LiveWriter<bool>; MAX_CHANNELS],
+    pub(crate) solo: [LiveWriter<bool>; MAX_CHANNELS],
+    pub(crate) dim_gain: LiveWriter<Amplitude>,
+    pub(crate) dim_engaged: LiveWriter<bool>,
 }
 
-impl Ramp {
-    const STEADY: Self = Self {
-        from: Amplitude::UNITY,
-        to: Amplitude::UNITY,
-        now: Amplitude::UNITY,
-        done: 0,
-        frames: 0,
-    };
+impl StageCells {
+    /// Every output at unity, none muted or soloed, the dim released (its gain at unity).
+    pub(crate) fn new() -> Self {
+        Self {
+            gain: std::array::from_fn(|_| LiveWriter::new(Amplitude::UNITY)),
+            mute: std::array::from_fn(|_| LiveWriter::new(false)),
+            solo: std::array::from_fn(|_| LiveWriter::new(false)),
+            dim_gain: LiveWriter::new(Amplitude::UNITY),
+            dim_engaged: LiveWriter::new(false),
+        }
+    }
+
+    /// The gain each of the first `width` outputs is heard at, read from the
+    /// cells once: its strip's gain, silent when muted or when another output
+    /// of the device is soloed and it is not, times the dim while the dim is
+    /// engaged. Outputs past `width` are unity and not applied.
+    pub(crate) fn targets(&self, width: usize) -> [Amplitude; MAX_CHANNELS] {
+        let width = width.min(MAX_CHANNELS);
+        let any_solo = self.solo[..width].iter().any(LiveWriter::get);
+        let dim = if self.dim_engaged.get() {
+            self.dim_gain.get()
+        } else {
+            Amplitude::UNITY
+        };
+        let mut targets = [Amplitude::UNITY; MAX_CHANNELS];
+        let strips = self.gain.iter().zip(&self.mute).zip(&self.solo);
+        for (target, ((gain, mute), solo)) in targets.iter_mut().zip(strips).take(width) {
+            *target = if mute.get() || (any_solo && !solo.get()) {
+                Amplitude::SILENT
+            } else {
+                // Two finite gains, so the product is finite unless it
+                // overflows: kept at the largest finite gain.
+                (gain.get() * dim.get()).min(Amplitude::new(f64::MAX))
+            };
+        }
+        targets
+    }
 }
 
 /// The audio thread's side of the output gains: where each output's gain
 /// stands. Fixed size, so applying it never allocates.
 pub(crate) struct OutputStage {
-    ramps: [Ramp; MAX_CHANNELS],
+    ramps: [Ramp<f64>; MAX_CHANNELS],
+    /// How many outputs a block has been applied to: an output seen for the
+    /// first time lands on its target whole, as a graph's param does.
+    seen: usize,
 }
 
 impl OutputStage {
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            ramps: [Ramp::STEADY; MAX_CHANNELS],
+            ramps: [Ramp::new(1.0); MAX_CHANNELS],
+            seen: 0,
         }
     }
 
     /// Applies the gains to `block`, interleaved `out_ch` wide. An output whose
-    /// target changed starts a ramp of `frames` frames (the declick length now)
-    /// from where it stands, so a change in mid-ramp turns smoothly; an output
-    /// at unity and steady is not touched.
+    /// target changed starts a ramp of `declick` frames from where it stands, so
+    /// a change in mid-ramp turns smoothly; a ramp keeps the length it began
+    /// with. An output at unity and steady is not touched.
     pub(crate) fn apply<F: Float>(
         &mut self,
         block: &mut [F],
         out_ch: usize,
-        targets: &StageTargets,
-        frames: usize,
+        targets: &[Amplitude; MAX_CHANNELS],
+        declick: u32,
     ) {
-        for (c, ramp) in self.ramps.iter_mut().enumerate().take(out_ch) {
-            let to = targets.gain(c);
-            // Bit equality: a NaN target equals itself here, so it does not
-            // restart the ramp every block, and `-0.0` stays apart from `0.0`.
-            if to.get().to_bits() != ramp.to.get().to_bits() {
-                *ramp = Ramp {
-                    from: ramp.now,
-                    to,
-                    now: ramp.now,
-                    done: 0,
-                    frames: frames.max(1),
-                };
+        let frames =
+            u32::try_from(block.len().checked_div(out_ch).unwrap_or(0)).unwrap_or(u32::MAX);
+        let seen = self.seen;
+        self.seen = seen.max(out_ch.min(MAX_CHANNELS));
+        for (c, (ramp, target)) in self.ramps.iter_mut().zip(targets).enumerate().take(out_ch) {
+            let to = target.get();
+            if c >= seen {
+                *ramp = Ramp::new(to);
+            } else if to.to_bits() != ramp.target().to_bits() {
+                // Bit equality: a NaN target equals itself here, so it does not
+                // restart the ramp every block, and `-0.0` stays apart from `0.0`.
+                ramp.retarget_in(to, declick);
             }
-            if ramp.done >= ramp.frames {
-                if ramp.now != Amplitude::UNITY {
-                    let gain = F::from_unit(ramp.now);
-                    block
-                        .iter_mut()
-                        .skip(c)
-                        .step_by(out_ch)
-                        .for_each(|s| *s *= gain);
+            let samples = block.iter_mut().skip(c).step_by(out_ch);
+            if ramp.moving() {
+                let taken = ramp.steps_taken();
+                for (k, s) in (taken..).zip(samples) {
+                    *s *= F::from_unit(Amplitude::new(ramp.at(k.saturating_add(1))));
                 }
-                continue;
-            }
-            // The ramp renders in `F`, as an edge weight's does; the gain it
-            // ends the block on is where the next target starts from.
-            let (from, to) = (F::from_unit(ramp.from), F::from_unit(ramp.to));
-            let mut last = None;
-            for s in block.iter_mut().skip(c).step_by(out_ch) {
-                let gain = ramp_in(
-                    None,
-                    from,
-                    to,
-                    Samples::new(ramp.done),
-                    Samples::new(ramp.frames),
-                );
-                if ramp.done < ramp.frames {
-                    ramp.done += 1;
-                }
-                *s *= gain;
-                last = Some(gain);
-            }
-            if let Some(gain) = last {
-                ramp.now = Amplitude::new(gain.into());
+                ramp.advance(frames);
+            } else if ramp.target().to_bits() != 1.0f64.to_bits() {
+                let gain = F::from_unit(Amplitude::new(ramp.target()));
+                samples.for_each(|s| *s *= gain);
             }
         }
     }
@@ -107,12 +121,103 @@ impl OutputStage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_units::Amplitude;
 
-    fn targets(first: f64) -> StageTargets {
-        let mut t = StageTargets::UNITY;
-        t.0[0] = Amplitude::new(first);
+    fn targets_of(cells: &StageCells, width: usize) -> Vec<f64> {
+        cells
+            .targets(width)
+            .iter()
+            .take(4)
+            .map(|a| a.get())
+            .collect()
+    }
+
+    /// Mute wins over solo; solo silences every output of the device that is not
+    /// soloed; the dim scales what is heard; a product past the largest finite
+    /// gain is held there.
+    #[test]
+    fn the_solo_rule_makes_the_targets() {
+        let cells = StageCells::new();
+        assert_eq!(targets_of(&cells, 4), [1.0, 1.0, 1.0, 1.0]);
+        cells.gain[1].set(Amplitude::new(0.25));
+        assert_eq!(targets_of(&cells, 4), [1.0, 0.25, 1.0, 1.0]);
+        cells.solo[2].set(true);
+        assert_eq!(targets_of(&cells, 4), [0.0, 0.0, 1.0, 0.0]);
+        cells.mute[2].set(true);
+        assert_eq!(targets_of(&cells, 4), [0.0; 4], "mute wins over solo");
+        cells.mute[2].set(false);
+        cells.solo[2].set(false);
+        cells.dim_gain.set(Amplitude::new(0.1));
+        assert_eq!(targets_of(&cells, 4), [1.0, 0.25, 1.0, 1.0], "released");
+        cells.dim_engaged.set(true);
+        assert_eq!(targets_of(&cells, 4), [0.1, 0.025, 0.1, 0.1]);
+        cells.gain[0].set(Amplitude::new(f64::MAX));
+        cells.dim_gain.set(Amplitude::new(4.0));
+        assert_eq!(cells.targets(1)[0].get(), f64::MAX, "overflow is capped");
+    }
+
+    /// A solo past the device's width is not read: it silences no output of
+    /// the device.
+    #[test]
+    fn a_solo_past_the_device_width_silences_no_output() {
+        let cells = StageCells::new();
+        cells.solo[3].set(true);
+        assert_eq!(targets_of(&cells, 2)[..2], [1.0, 1.0]);
+        assert_eq!(targets_of(&cells, 4), [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// The shared ramp the stage must read: unity to one half in `n` steps.
+    fn ramp_to_half(n: u32) -> Ramp<f64> {
+        let mut ramp = Ramp::new(1.0);
+        ramp.retarget_in(0.5, n);
+        ramp
+    }
+
+    fn at_half() -> [Amplitude; MAX_CHANNELS] {
+        let mut t = [Amplitude::UNITY; MAX_CHANNELS];
+        t[0] = Amplitude::new(0.5);
         t
+    }
+
+    /// A target set before the first block lands whole: a mute is silent from
+    /// frame 0 and no ramp runs.
+    #[test]
+    fn the_first_target_lands_whole() {
+        let mut stage = OutputStage::new();
+        let mut t = [Amplitude::UNITY; MAX_CHANNELS];
+        t[0] = Amplitude::SILENT;
+        let mut block = [1.0f32; 8];
+        stage.apply(&mut block, 2, &t, 100);
+        assert_eq!([block[0], block[2], block[6]], [0.0; 3]);
+        assert_eq!([block[1], block[3], block[7]], [1.0; 3]);
+        assert!(!stage.ramps[0].moving());
+    }
+
+    /// An output's ramp is the shared `Ramp`'s closed form, frame `k` reading
+    /// step `k + 1`, narrowed once to the render's float, and ends exactly on the
+    /// target: checked in `f32` and in `f64`.
+    #[test]
+    fn a_ramp_is_the_shared_ramps_closed_form() {
+        let n = 10;
+        let oracle = |k: u32| ramp_to_half(n).at(k + 1);
+        let mut stage = OutputStage::new();
+        let mut warm = [1.0f32; 2];
+        stage.apply(&mut warm, 1, &[Amplitude::UNITY; MAX_CHANNELS], n);
+        let mut a = [1.0f32; 14];
+        stage.apply(&mut a, 1, &at_half(), n);
+        for (k, s) in a.iter().enumerate() {
+            let want = oracle(u32::try_from(k).unwrap());
+            assert_eq!(*s, want as f32, "f32 frame {k}");
+        }
+        assert_eq!(a[9], 0.5);
+
+        let mut stage = OutputStage::new();
+        let mut warm = [1.0f64; 2];
+        stage.apply(&mut warm, 1, &[Amplitude::UNITY; MAX_CHANNELS], n);
+        let mut b = [1.0f64; 14];
+        stage.apply(&mut b, 1, &at_half(), n);
+        for (k, s) in b.iter().enumerate() {
+            assert_eq!(*s, oracle(u32::try_from(k).unwrap()), "f64 frame {k}");
+        }
     }
 
     /// A finished ramp is steady at its target whatever length the next call
@@ -121,7 +226,9 @@ mod tests {
     #[test]
     fn a_ramp_keeps_its_own_length_across_a_rate_change() {
         let mut stage = OutputStage::new();
-        let to_half = targets(0.5);
+        let mut warm = [1.0f32; 2];
+        stage.apply(&mut warm, 1, &[Amplitude::UNITY; MAX_CHANNELS], 100);
+        let to_half = at_half();
         // A 100-frame ramp, run to its end across two calls.
         let mut a = [1.0f32; 60];
         stage.apply(&mut a, 1, &to_half, 100);
@@ -136,6 +243,7 @@ mod tests {
 
         // A ramp in flight keeps the length it began with.
         let mut stage = OutputStage::new();
+        stage.apply(&mut warm, 1, &[Amplitude::UNITY; MAX_CHANNELS], 20);
         let mut first = [1.0f32; 10];
         stage.apply(&mut first, 1, &to_half, 20);
         let mut rest = [1.0f32; 10];
@@ -144,7 +252,7 @@ mod tests {
             rest[9], 0.5,
             "ended at its own 20th frame, not the new 2000"
         );
-        let line = |k: usize| 1.0 + (0.5 - 1.0) * ((k + 1) as f32 / 20.0);
+        let line = |k: u32| ramp_to_half(20).at(k + 1) as f32;
         assert_eq!(first[0], line(0));
         assert_eq!(rest[0], line(10));
     }
@@ -154,15 +262,20 @@ mod tests {
     #[test]
     fn a_nan_target_does_not_restart_its_ramp_every_block() {
         let mut stage = OutputStage::new();
-        let to_nan = targets(f64::NAN);
+        let mut warm = [1.0f32; 2];
+        stage.apply(&mut warm, 1, &[Amplitude::UNITY; MAX_CHANNELS], 8);
+        let mut to_nan = [Amplitude::UNITY; MAX_CHANNELS];
+        to_nan[0] = Amplitude::new(f64::NAN);
         let mut a = [1.0f32; 4];
         stage.apply(&mut a, 1, &to_nan, 8);
-        assert_eq!(stage.ramps[0].done, 4);
+        assert_eq!(stage.ramps[0].steps_taken(), 4);
         let mut b = [1.0f32; 4];
         stage.apply(&mut b, 1, &to_nan, 8);
         assert_eq!(
-            stage.ramps[0].done, 8,
+            stage.ramps[0].steps_taken(),
+            8,
             "the second block continued the ramp"
         );
+        assert!(!stage.ramps[0].moving());
     }
 }

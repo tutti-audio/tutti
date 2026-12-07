@@ -69,12 +69,8 @@ tutti-curve  with-prefix  crates/tutti-curve/src/trajectory.rs::Trajectory::with
 # tutti-dsp
 
 # tutti-engine
-tutti-engine  with-prefix  crates/tutti-engine/src/routing.rs::OutputLevels::with_dim
 tutti-engine  with-prefix  crates/tutti-engine/src/stream.rs::OutputSpec::with_quantum
-tutti-engine  chain-result  crates/tutti-engine/src/routing.rs::OutputLevels::with_dim
-tutti-engine  setter  crates/tutti-engine/src/output.rs::OutputControl::set_levels
 tutti-engine  setter  crates/tutti-engine/src/output.rs::OutputControl::set_routing
-tutti-engine  setter  crates/tutti-engine/src/routing.rs::OutputLevels::set_strip
 tutti-engine  ctor-result  crates/tutti-engine/src/engine.rs::Engine::new
 tutti-engine  ctor-result  crates/tutti-engine/src/engine.rs::Engine::with_capacity
 tutti-engine  ctor-result  crates/tutti-engine/src/routing.rs::OutputMap::channels

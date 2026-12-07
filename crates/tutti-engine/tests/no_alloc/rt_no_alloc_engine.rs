@@ -724,12 +724,13 @@ fn a_declared_main_output_into_a_stated_device_is_allocation_free() {
 /// A routing set live (a stereo monitor on outputs 3 and 4) and output gains
 /// ramping (a mute and a dim, retargeted in mid-ramp) are applied without
 /// allocating: the 64-frame blocks through both ramps and after them are
-/// guarded, each `set_levels` (which publishes on the control side) runs
-/// between guarded calls, and the settled figures are checked.
+/// guarded, each cell write runs between guarded calls, and the settled figures
+/// are checked.
 #[test]
 fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
     use tutti_buffers::Bed;
-    use tutti_engine::{OutputLevels, OutputMap, OutputStrip, Routing};
+    use tutti_buffers::ChannelIndex;
+    use tutti_engine::{OutputMap, Routing};
     use tutti_graph::{Editor, OutputPort, PortSource};
     use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_units::Amplitude;
@@ -764,21 +765,18 @@ fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
             ..Routing::default()
         })
         .expect("the routing places the main outputs");
-    let strip = |mute| OutputStrip {
-        mute,
-        ..OutputStrip::default()
-    };
-    let mut levels = OutputLevels::new();
-    levels.set_strip(2, strip(true)).unwrap();
-    control.set_levels(&levels.clone().with_dim(Some(Amplitude::new(0.5))).unwrap());
+    let output = ChannelIndex::of;
+    control.mute(output(2)).unwrap().set(true);
+    control.dim_gain().set(Amplitude::new(0.5));
+    control.dim_engaged().set(true);
     // Two blocks into the first ramp...
     block(&engine);
     block(&engine);
     // ...the targets turn: output 2 is heard again and output 3 is muted, at
     // another dim.
-    levels.set_strip(2, strip(false)).unwrap();
-    levels.set_strip(3, strip(true)).unwrap();
-    control.set_levels(&levels.with_dim(Some(Amplitude::new(0.25))).unwrap());
+    control.mute(output(2)).unwrap().set(false);
+    control.mute(output(3)).unwrap().set(true);
+    control.dim_gain().set(Amplitude::new(0.25));
     for _ in 0..8 {
         block(&engine);
     }

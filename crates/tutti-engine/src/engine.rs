@@ -115,8 +115,7 @@ use tutti_graph_node::{
 use crate::block_clock::{BlockClock, BlockClockReader, BlockDates, DateKeeper, Pose};
 use crate::load::{self, BlockCounts, Budget, Load, Writers};
 use crate::output::{DEFAULT_DEVICE_WIDTHS, OutputControl, OutputFolds};
-use crate::routing::StageTargets;
-use crate::stage::OutputStage;
+use crate::stage::{OutputStage, StageCells};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::ChannelLayout;
@@ -130,7 +129,7 @@ use tutti_timeline::{
     AudioTaken, FadeOut, IMMEDIATE_RESERVE, MotionCommand, SCHEDULE_CAPACITY, TransportAudio,
     TransportCommand,
 };
-use tutti_units::{At, Frame};
+use tutti_units::{Amplitude, At, Frame};
 use tutti_units::{SampleRate, Samples, Seconds};
 
 /// The block capacity an engine sizes its fold scratch for unless given
@@ -207,8 +206,8 @@ pub struct Engine<F: Float = f32> {
     output: OutputControl<F>,
     /// The audio thread's reader of `output`, lent once per call.
     folds: AudioThreadCell<Reader<OutputFolds<F>>>,
-    /// The gain each device output is ramped to, published beside the folds.
-    stage: AudioThreadCell<Reader<StageTargets>>,
+    /// The cells the output gains are read from, once per block.
+    stage: Arc<StageCells>,
     /// The audio thread's reader of the project's tempo map, lent once per
     /// segment: the one loan the segment's walk and render both read.
     tempo: AudioThreadCell<tutti_timeline::TempoReader>,
@@ -276,12 +275,12 @@ struct RoutingRun {
 }
 
 /// What the control side published, lent for one segment: the folds, the
-/// gains the outputs ramp to and the tempo map the segment's walk ran on, so
+/// gains the outputs ramp to (read once for the block) and the tempo map the segment's walk ran on, so
 /// the nodes' `Cx::project` tempo is the map their transport position came from.
 #[derive(Clone, Copy)]
 struct Lent<'a, F: Float> {
     folds: &'a OutputFolds<F>,
-    stage: &'a StageTargets,
+    stage: &'a [Amplitude; MAX_CHANNELS],
     tempo: &'a tutti_tempo::TempoMap,
 }
 
@@ -524,7 +523,7 @@ impl<F: Float> Engine<F> {
         ));
         editor.set_main_output_gate(Arc::new(output.clone()));
         let folds = AudioThreadCell::new(output.cell().reader());
-        let stage = AudioThreadCell::new(output.stage().reader());
+        let stage = Arc::clone(output.stage());
         let tempo = AudioThreadCell::new(audio.tempo_reader());
         Ok(Self {
             graph: AudioThreadCell::new(GraphRender {
@@ -765,7 +764,6 @@ impl<F: Float> Engine<F> {
         // the fader is private to this method, and the pending list is
         // reached only under the graph borrow (here, or `apply_pending`'s).
         let mut reader = self.folds.borrow_mut();
-        let mut stages = self.stage.borrow_mut();
         let mut tempos = self.tempo.borrow_mut();
         let declared = reader.lend().has_device(out_ch);
         let graph = self.graph.try_borrow_mut();
@@ -778,6 +776,9 @@ impl<F: Float> Engine<F> {
             return;
         };
         let g = &mut *graph;
+        // The output cells are read once for the block: a write the control
+        // side makes while it renders is heard from the next block.
+        let stage = self.stage.targets(out_ch);
         let mut done = 0;
         let mut unplaced = false;
         let mut budget = Budget::new();
@@ -819,7 +820,7 @@ impl<F: Float> Engine<F> {
             // the main output's folds were published before the commit that
             // carries its id, so a snapshot taken now holds them. The loan
             // ends with the segment.
-            let (folds, stage) = (reader.lend(), stages.lend());
+            let folds = reader.lend();
             let lent = Lent {
                 folds: &folds,
                 stage: &stage,
@@ -1556,6 +1557,7 @@ impl<F: Float> GraphRender<F> {
                 }
                 // The output gains, ramped over the declick length.
                 let ramp = declick_frames(self.exec.prepare().sample_rate()).get();
+                let ramp = u32::try_from(ramp).unwrap_or(u32::MAX);
                 self.stage
                     .apply(device.samples_mut(), out_ch, lent.stage, ramp);
                 true
@@ -1576,6 +1578,7 @@ impl<F: Float> GraphRender<F> {
 mod tests {
     use super::*;
     use tutti_buffers::Bed;
+    use tutti_buffers::ChannelIndex;
     use tutti_buffers::MaxBlock;
     use tutti_buffers::Placement;
     use tutti_buffers::{ChannelSet, ChannelTopology};
@@ -1922,7 +1925,7 @@ mod tests {
     /// `width` outputs, channel `c` holding `10 * width + c + 1`.
     struct Ramp(u16);
 
-    impl tutti_graph_node::Node for Ramp {
+    impl<F: Float> tutti_graph_node::Node<F> for Ramp {
         fn shape(&self) -> tutti_graph_node::Shape {
             tutti_graph_node::Shape::source_unassigned(tutti_buffers::ChannelLayout::from_count(
                 self.0,
@@ -1933,10 +1936,11 @@ mod tests {
         fn process(
             &mut self,
             _: &tutti_graph_node::Cx<'_>,
-            mut io: tutti_graph_node::Io<'_>,
+            mut io: tutti_graph_node::Io<'_, F>,
         ) -> tutti_graph_node::Status {
             for c in 0..usize::from(self.0) {
-                io.output(c).fill((10 * usize::from(self.0) + c + 1) as f32);
+                io.output(c)
+                    .fill(F::lit((10 * usize::from(self.0) + c + 1) as f64));
             }
             tutti_graph_node::Status::Modified
         }
@@ -1945,7 +1949,7 @@ mod tests {
 
     /// Wire the main outputs to a `Ramp` of `width` at key 1, replacing any, and
     /// commit.
-    fn rewire(ed: &mut Editor, width: u16) {
+    fn rewire<F: Float>(ed: &mut Editor<F>, width: u16) {
         use tutti_graph::{OutputPort, PortSource};
         use tutti_graph_node::NodeKey;
         ed.insert(
@@ -2016,8 +2020,7 @@ mod tests {
         // the gap is not in this snapshot, and its plan is not installed.
         let mut reader = engine.folds.borrow_mut();
         let folds = reader.lend();
-        let mut stages = engine.stage.borrow_mut();
-        let stage = stages.lend();
+        let stage = engine.stage.targets(out_ch);
         let mut tempos = engine.tempo.borrow_mut();
         let generation = g.transport.tempo_generation();
         let map = tempos.lend();
@@ -2757,35 +2760,38 @@ mod tests {
         );
     }
 
-    /// A gain change ramps over the declick length, linearly, across segments,
-    /// and swaps no fold: the published fold set is the same allocation after
-    /// it. Frame `k` of the ramp is `from + (to - from) * (k + 1) / n`, and it
-    /// ends exactly at the target.
-    #[test]
-    fn an_output_gain_ramps_over_the_declick_and_swaps_no_fold() {
-        use crate::{OutputLevels, OutputStrip};
-        use tutti_units::Amplitude;
+    /// An engine over a main output of `width` ramp channels, no block rendered.
+    fn engine_of(width: u16) -> Engine {
         let transport = Transport::new(SampleRate::SR_48K);
         let (mut ed, exec) = Editor::new(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(64)),
         ));
-        rewire(&mut ed, 2);
-        let engine = Engine::new(&transport, &mut ed, exec).expect("empty graph");
+        rewire(&mut ed, width);
+        Engine::new(&transport, &mut ed, exec).expect("empty graph")
+    }
+
+    /// The shared ramp the stage reads: from `from` to `to` in `n` steps, frame
+    /// `k` of a block reading step `k + 1`.
+    fn stage_ramp(from: f64, to: f64, n: usize) -> tutti_dsp::Ramp<f64> {
+        let mut ramp = tutti_dsp::Ramp::new(from);
+        ramp.retarget_in(to, u32::try_from(n).unwrap());
+        ramp
+    }
+
+    /// A gain change ramps over the declick length, linearly, across segments,
+    /// and swaps no fold: the published fold set is the same allocation after
+    /// it. Frame `k` of the ramp is the shared `Ramp`'s step `k + 1` of
+    /// `from -> to` in `n` steps, narrowed once, and it ends exactly at the
+    /// target.
+    #[test]
+    fn an_output_gain_ramps_over_the_declick_and_swaps_no_fold() {
+        let engine = engine_of(2);
         let _ = first_frame(&engine, 2);
         let control = engine.output_control();
         let folds = control.cell().current();
-        let mut levels = OutputLevels::new();
-        levels
-            .set_strip(
-                0,
-                OutputStrip {
-                    gain: Amplitude::new(0.5),
-                    ..OutputStrip::default()
-                },
-            )
-            .unwrap();
-        control.set_levels(&levels);
+        let first = ChannelIndex::of(0);
+        control.gain(first).unwrap().set(Amplitude::new(0.5));
         assert!(
             Arc::ptr_eq(&folds, &control.cell().current()),
             "no fold was swapped"
@@ -2794,40 +2800,104 @@ mod tests {
         let frames = n + 64;
         let mut out = vec![-9.0f32; frames * 2];
         engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        let ramp = stage_ramp(1.0, 0.5, n);
         for k in 0..frames {
-            // The ramp renders in `f32` as `from + (to - from) * (k + 1) / n`: one
-            // rounding each for the ratio, the product and the sum, plus the ends'
-            // narrowing, at most 4 ulp of the value (the gain stays within 0.5..=1,
-            // so the value is the scale).
-            let gain = if k + 1 >= n {
-                0.5
-            } else {
-                1.0 + (0.5 - 1.0) * ((k + 1) as f64 / n as f64)
-            };
-            let want = 21.0 * gain;
-            assert!(
-                (f64::from(out[2 * k]) - want).abs() <= 4.0 * f64::from(f32::EPSILON) * want.abs(),
-                "left, frame {k}: {} against {want}",
-                out[2 * k]
-            );
+            let gain = ramp.at(u32::try_from(k + 1).unwrap()) as f32;
+            assert_eq!(out[2 * k], 21.0 * gain, "left, frame {k}");
             assert_eq!(out[2 * k + 1], 22.0, "right is untouched, frame {k}");
         }
+        assert_eq!(out[2 * (frames - 1)], 10.5, "it ends on the target");
         // Muted, it ramps down from where it stands, and the dim scales the rest.
-        levels
-            .set_strip(
-                0,
-                OutputStrip {
-                    mute: true,
-                    ..OutputStrip::default()
-                },
-            )
-            .unwrap();
-        control.set_levels(&levels.with_dim(Some(Amplitude::new(0.5))).unwrap());
+        control.mute(first).unwrap().set(true);
+        control.dim_gain().set(Amplitude::new(0.5));
+        control.dim_engaged().set(true);
         let mut out = vec![-9.0f32; frames * 2];
         engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
         assert_eq!(out[2 * (frames - 1)], 0.0);
         assert_eq!(out[2 * (frames - 1) + 1], 22.0 * 0.5);
-        assert!(out[0] > 0.0 && out[0] < 21.0 * 0.5, "mid-ramp: {}", out[0]);
+        let ramp = stage_ramp(0.5, 0.0, n);
+        assert_eq!(out[0], 21.0 * ramp.at(1) as f32, "from where it stands");
+    }
+
+    /// The same ramp through an `f64` engine: the stage narrows the figure
+    /// once, to the render's float, and the render keeps the full width.
+    #[test]
+    fn an_f64_engine_ramps_an_output_gain_in_f64() {
+        let transport = Transport::new(SampleRate::SR_48K);
+        let (mut ed, exec) = Editor::<f64>::with_format(Prepare::new(
+            SampleRate::SR_48K,
+            MaxBlock::of(Samples::new(64)),
+        ));
+        rewire(&mut ed, 2);
+        let engine = Engine::<f64>::new(&transport, &mut ed, exec).expect("empty graph");
+        let mut out = vec![-9.0f64; 16];
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        engine
+            .output_control()
+            .gain(ChannelIndex::of(1))
+            .unwrap()
+            .set(Amplitude::new(0.1));
+        let n = declick_frames(SampleRate::SR_48K).get();
+        let mut out = vec![-9.0f64; (n + 8) * 2];
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        let ramp = stage_ramp(1.0, 0.1, n);
+        for k in 0..n + 8 {
+            let want = 22.0 * ramp.at(u32::try_from(k + 1).unwrap());
+            assert_eq!(out[2 * k + 1], want, "right, frame {k}");
+            assert_eq!(out[2 * k], 21.0, "left is untouched, frame {k}");
+        }
+    }
+
+    /// A mute written before the first block is silent from its frame 0: the
+    /// first target lands whole, with no ramp from unity.
+    #[test]
+    fn a_mute_set_before_the_first_block_is_silent_from_frame_zero() {
+        let engine = engine_of(2);
+        engine
+            .output_control()
+            .mute(ChannelIndex::of(0))
+            .unwrap()
+            .set(true);
+        let _ = first_frame(&engine, 2);
+        let mut out = vec![-9.0f32; 16];
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        assert_eq!(out[0], 0.0, "silent from frame 0, not ramped from unity");
+        assert_eq!(out[1], 22.0);
+    }
+
+    /// The callback reads the cells once per block: two writes made a block
+    /// apart are heard at most one block apart, so a pair written together is
+    /// heard whole or split by one block, inside the ramp.
+    #[test]
+    fn a_pair_of_writes_is_heard_in_one_block_or_split_by_one() {
+        let engine = engine_of(2);
+        let _ = first_frame(&engine, 2);
+        let control = engine.output_control();
+        // The first write is before the block's snapshot, the second after it.
+        let first = block_with(&engine, 2, || {
+            control
+                .gain(ChannelIndex::of(0))
+                .unwrap()
+                .set(Amplitude::new(0.5));
+            control
+                .gain(ChannelIndex::of(1))
+                .unwrap()
+                .set(Amplitude::new(0.5));
+        });
+        assert_eq!(
+            [first[0], first[1]],
+            [21.0, 22.0],
+            "both writes are after the snapshot: neither is heard in this block"
+        );
+        let next = block_with(&engine, 2, || {});
+        assert!(
+            next[0] < 21.0 && next[1] < 22.0,
+            "both heard in the next: {next:?}"
+        );
+        let n = declick_frames(SampleRate::SR_48K).get();
+        let ramp = stage_ramp(1.0, 0.5, n);
+        assert_eq!(next[0], 21.0 * ramp.at(1) as f32);
+        assert_eq!(next[1], 22.0 * ramp.at(1) as f32);
     }
 
     /// A main output with no fold into the device (five buses into three) is

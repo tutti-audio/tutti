@@ -92,11 +92,12 @@ pub(crate) use saved::declared_param;
 pub(crate) use slot::Redeclared;
 pub(crate) use slot::{
     Cell, ClickVolumeSlot, DepthKey, LoopCell, PublishedSlot, SettingSlot, SettingWord, ShapeKey,
-    SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
+    Slot, SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
 };
 pub use slot::{ClickTargets, SettingTarget};
 pub use slot_target::{
-    ClickVolumeKind, LoopKind, MeterKind, OutputPolicyKind, SlotKind, SlotTarget, TempoKind,
+    ClickVolumeKind, DimEngagedKind, DimGainKind, LoopKind, MeterKind, OutputGainKind,
+    OutputMuteKind, OutputPolicyKind, OutputSoloKind, SlotKind, SlotTarget, TempoKind,
 };
 #[cfg(feature = "midi-hardware")]
 pub use slot_target::{MidiPolicyKind, Mpe11Kind};

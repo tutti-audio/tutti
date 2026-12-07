@@ -30,6 +30,8 @@ tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
 # `TempoMap`, lent once per segment to the walk and the render.
 tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
+# `Ramp`, the one linear ramp, the output stage's gain approach to its target.
+tutti-dsp = { version = "0.0.1", path = "../tutti-dsp", default-features = false }
 
 [dev-dependencies]
 # The same crate as the dependency above, with its `testing` module on.
