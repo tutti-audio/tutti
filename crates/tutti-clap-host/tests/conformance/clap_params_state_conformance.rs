@@ -1358,7 +1358,7 @@ fn a_gesture_open_across_a_rescan_is_ended_when_the_new_lane_refuses_its_end() {
 
     let _hole = ParamHole::at(2);
     EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    overfill_lane(&probe, &mut loaded, &dragged);
+    overfill_lane(&probe, &mut loaded, dragged);
     for _ in 0..200 {
         probe.queue_output(OUT_GESTURE_BEGIN, dragged.id, 0.0);
         probe.queue_output(OUT_GESTURE_END, dragged.id, 0.0);
@@ -1415,7 +1415,7 @@ fn a_rebuilt_lane_closes_a_gesture_whose_end_was_refused() {
     let probe = Probe::acquire();
     let mut loaded = probe.load();
     let (dragged, held) = (param(0), param(1));
-    overfill_lane(&probe, &mut loaded, &dragged);
+    overfill_lane(&probe, &mut loaded, dragged);
     // One gesture stays open across the others, so the lane fills on a begin.
     probe.queue_output(OUT_GESTURE_BEGIN, held.id, 0.0);
     for _ in 0..GESTURES {
