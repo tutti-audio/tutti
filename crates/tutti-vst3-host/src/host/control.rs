@@ -69,13 +69,13 @@ pub(super) fn descriptor_of(info: &PluginInfo, editor: EditorPresence) -> Plugin
 }
 
 impl Vst3Loaded {
-    /// [`Writes::load_state`], keeping the writes the blob carried: applied to
-    /// the controller already, and owed to the component's next block.
+    /// [`Writes::load_state`]: drops the writes waiting in `carried`, then
+    /// restores the blob.
     pub(super) fn restore_state(
         &mut self,
         main: MainThreadMarker,
         bytes: &[u8],
-    ) -> PluginResult<Vec<(ParamId, Normalized)>> {
+    ) -> PluginResult<()> {
         self.carried.clear();
         self.write_state(main, bytes).map_err(plugin_error)
     }
@@ -491,16 +491,14 @@ impl Writes for Vst3Loaded {
     }
 
     /// Restores the state. The writes a rejoin carried are older than it, and
-    /// are dropped; the writes the blob itself carries wait in `carried`, for the
-    /// next activation, or (active) for the Controller to queue to the Processor.
+    /// are dropped.
     fn load_state(
         &mut self,
         main: MainThreadMarker,
         bytes: &[u8],
         _: StateUse,
     ) -> PluginResult<()> {
-        self.carried = self.restore_state(main, bytes)?;
-        Ok(())
+        self.restore_state(main, bytes)
     }
 
     fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
