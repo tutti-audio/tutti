@@ -26,10 +26,13 @@
 //! the controllers VST3 can drive a parameter with. A program change or polyphonic
 //! pressure has no such slot (VST3 defines those two numbers for its legacy
 //! output event only, and a polyphonic pressure names a key as well): an entry
-//! naming one is not translatable, is left out of the table, and is counted by
-//! [`MidiTranslation::untranslatable`]; the message itself reaches the plugin as
-//! MIDI. Only UMP Group 0 maps, as the declared table is the plugin's answer
-//! for its first event bus.
+//! naming one is not translatable and is left out of the table; each such message
+//! on a channel an entry names is counted
+//! ([`MidiTranslation::untranslatable`]) when the node walks it in a block its
+//! plugin ran (a block with no Processor loses the message, which the block
+//! losses count), and the message itself reaches the plugin as MIDI. Only UMP
+//! Group 0 maps, as the declared table is the plugin's answer for its first event
+//! bus.
 //!
 //! # Values
 //!
@@ -49,6 +52,22 @@
 //! instance's collector adopts the cell and frees the retired tables on its
 //! control tick. The audio side never allocates, locks or logs: a point that
 //! does not fit is counted by the node's [`ParamDelivery`].
+//!
+//! # Applied
+//!
+//! A write is a [`Generation`] ([`MidiTranslation::write_app`]) and the table
+//! compiled for it carries it. The node publishes the generation of the table it
+//! lent after its walk of a block that a processor took
+//! ([`MidiTranslator::publish`]), so
+//! [`applied`](MidiTranslation::applied) answers what the node has taken: the
+//! write's table was read by a block, not that the plugin was called with its
+//! points (a chunked processor ships a piece's points when its chunk completes).
+//! A block with no processor loses its points and leaves the write unapplied. A
+//! node built over the translation has a watch of its own, which reads 0 until
+//! its first block; the translation follows it from
+//! [`install`](MidiTranslation::install), the node's entering service, so a
+//! node that is built and dropped changes no reading. The control side keeps the entries of each write the watch
+//! has not passed; while no block runs they grow with the writes.
 
 use std::sync::Arc;
 use tutti_derive::OpaqueDebug;
@@ -57,9 +76,12 @@ use tutti_midi_protocol::channel_voice;
 use tutti_plugin_types::{
     MidiAssignment, MidiMapApplied, MidiSource, PluginWiring, unshadowed_declared,
 };
-use tutti_rt::{Loan, Mutex, Publisher, Reader};
+use tutti_rt::{
+    Generation, GenerationPublisher, GenerationWatch, Loan, Mutex, Publisher, Reader, Tally,
+    TallyWriter, generation_watch, tally,
+};
 use tutti_ump::{Address, MidiChannel, MidiGroup, U7, Ump, Voice2};
-use tutti_units::{Bipolar, Normalized, ParamId};
+use tutti_units::{Bipolar, Messages, Normalized, ParamId};
 
 use crate::param_delivery::{ParamDelivery, chunk_offset};
 
@@ -90,22 +112,52 @@ fn index(channel: MidiChannel, source: MidiSource) -> Option<usize> {
 pub(crate) struct MidiTable {
     /// `index(channel, source)` to the parameter it drives.
     slots: Box<[Option<ParamId>]>,
-    /// Whether no slot is mapped: the audio side skips decoding then.
+    /// Per channel, whether an entry the host applies names a program change.
+    program_change: [bool; CHANNELS],
+    /// Per channel, whether an entry the host applies names polyphonic pressure.
+    poly_pressure: [bool; CHANNELS],
+    /// Whether nothing is mapped or counted: the audio side skips decoding then.
     empty: bool,
+    /// The write this table was compiled for.
+    generation: Generation,
+}
+
+/// The channels of a table.
+const CHANNELS: usize = MidiChannel::COUNT as usize;
+
+/// What a message is to a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// Mapped: a point is written and the message is left out of the plugin's MIDI.
+    Mapped,
+    /// A program change or polyphonic pressure an entry names, which the host
+    /// cannot translate: the message reaches the plugin.
+    Untranslatable,
+    /// Not mapped: the message reaches the plugin.
+    Unmapped,
 }
 
 impl MidiTable {
     /// A table that maps nothing. Allocates: control side.
-    fn empty() -> Self {
+    fn empty(generation: Generation) -> Self {
         Self {
-            slots: vec![None; MidiChannel::COUNT as usize * SOURCES].into(),
+            slots: vec![None; CHANNELS * SOURCES].into(),
+            program_change: [false; CHANNELS],
+            poly_pressure: [false; CHANNELS],
             empty: true,
+            generation,
         }
     }
 
-    /// The one table of the declared entries and the app's, and how many of the
-    /// entries the host applies have no row in it
-    /// ([`MidiTranslation::untranslatable`]).
+    /// The write this table was compiled for.
+    pub(crate) fn generation(&self) -> Generation {
+        self.generation
+    }
+
+    /// The one table of the declared entries and the app's, for the write
+    /// `generation`. An entry the host applies that names a program change or
+    /// polyphonic pressure has no row: the table records its channels, so a
+    /// message of that kind is counted ([`Taken::Untranslatable`]).
     ///
     /// **Precedence** is `tutti_plugin_types::effective_midi_map`'s: an app entry
     /// replaces a declared one for the same channel and message. **Channel
@@ -120,18 +172,17 @@ impl MidiTable {
         declared: &[MidiAssignment],
         declared_applied: MidiMapApplied,
         app: &[MidiAssignment],
-    ) -> (Self, usize) {
+        generation: Generation,
+    ) -> Self {
         let by_unit = declared_applied == MidiMapApplied::Plugin;
-        let mut table = Self::empty();
+        let mut table = Self::empty(generation);
         let mut unit_rows = vec![false; table.slots.len()];
-        let mut untranslatable = 0;
         for any_channel in [true, false] {
             let entries = unshadowed_declared(declared, app)
                 .map(|entry| (entry, by_unit))
                 .chain(app.iter().map(|entry| (*entry, false)))
                 .filter(|(entry, _)| entry.channel.is_none() == any_channel);
             for (entry, unit_applies) in entries {
-                let mut translatable = false;
                 for channel in MidiChannel::all() {
                     if entry.channel.is_some_and(|only| only != channel) {
                         continue;
@@ -139,10 +190,18 @@ impl MidiTable {
                     if let Some(i) = index(channel, entry.source) {
                         table.slots[i] = Some(entry.param);
                         unit_rows[i] = unit_applies;
-                        translatable = true;
+                    } else {
+                        match entry.source {
+                            MidiSource::ProgramChange => {
+                                table.program_change[channel.index()] = !unit_applies;
+                            }
+                            MidiSource::PolyPressure => {
+                                table.poly_pressure[channel.index()] = !unit_applies;
+                            }
+                            _ => {}
+                        }
                     }
                 }
-                untranslatable += usize::from(!translatable && !unit_applies);
             }
         }
         for (slot, unit_row) in table.slots.iter_mut().zip(unit_rows) {
@@ -150,8 +209,10 @@ impl MidiTable {
                 *slot = None;
             }
         }
-        table.empty = table.slots.iter().all(Option::is_none);
-        (table, untranslatable)
+        table.empty = table.slots.iter().all(Option::is_none)
+            && !table.program_change.contains(&true)
+            && !table.poly_pressure.contains(&true);
+        table
     }
 
     /// The parameter `source` on `channel` drives.
@@ -160,18 +221,20 @@ impl MidiTable {
     }
 
     /// Takes `ump` into `params` when the map names its controller: a point at
-    /// chunk frame `frame`, and `true` for the caller to leave the message out of
-    /// the plugin's MIDI. A message nothing maps changes nothing and gives `false`.
-    /// Allocation-free.
-    pub(crate) fn take(&self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
+    /// chunk frame `frame`, answered [`Mapped`](Taken::Mapped) for the caller to
+    /// leave the message out of the plugin's MIDI. A message nothing maps changes
+    /// nothing and is [`Unmapped`](Taken::Unmapped), or
+    /// [`Untranslatable`](Taken::Untranslatable) when an entry names its kind on
+    /// its channel. Allocation-free.
+    pub(crate) fn take(&self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> Taken {
         if self.empty {
-            return false;
+            return Taken::Unmapped;
         }
         let Some((Address { group, channel }, voice)) = channel_voice(ump) else {
-            return false;
+            return Taken::Unmapped;
         };
         if group != MidiGroup::FIRST {
-            return false;
+            return Taken::Unmapped;
         }
         let (source, value) = match voice {
             Voice2::ControlChange { controller, value } => (
@@ -182,15 +245,21 @@ impl MidiTable {
                 (MidiSource::ChannelPressure, pressure.normalized())
             }
             Voice2::PitchBend(bend) => (MidiSource::PitchBend, bend_as_unit(bend.bipolar())),
-            _ => return false,
+            Voice2::ProgramChange { .. } if self.program_change[channel.index()] => {
+                return Taken::Untranslatable;
+            }
+            Voice2::PolyPressure { .. } if self.poly_pressure[channel.index()] => {
+                return Taken::Untranslatable;
+            }
+            _ => return Taken::Unmapped,
         };
         let Some(param) = self.lookup(channel, source) else {
-            return false;
+            return Taken::Unmapped;
         };
         // A parameter the plugin does not list refuses the point, counted by
         // the delivery; the message was mapped all the same.
         params.point(param, chunk_offset(frame), value.get());
-        true
+        Taken::Mapped
     }
 }
 
@@ -210,13 +279,26 @@ struct State {
     /// `declared`, which the table is recompiled over when the plugin re-declares
     /// its own. The session's slot is the wanted record.
     app: Vec<MidiAssignment>,
-    /// Entries of the translated tables the table has no row for.
-    untranslatable: usize,
+    /// The generation of the last write of `app`.
+    generation: Generation,
+    /// The entries of the writes before the last, newest last, from the newest
+    /// one `watch` has reached: what the node has taken while a later write is
+    /// not yet. It grows with each write until a block of an installed node
+    /// runs and `watch` reaches one.
+    earlier: Vec<(Generation, Vec<MidiAssignment>)>,
+    /// What the node being served has published.
+    watch: GenerationWatch,
+    /// The watch of the node built last, which `watch` becomes at
+    /// [`MidiTranslation::install`].
+    built: Option<GenerationWatch>,
 }
 
 struct Shared {
     state: Mutex<State>,
     cell: Publisher<MidiTable>,
+    /// The messages the host could not translate, across the nodes built over
+    /// the translation.
+    untranslatable: Tally<Messages>,
 }
 
 /// The control side of a plugin node's controller map: what the plugin
@@ -242,27 +324,50 @@ impl MidiTranslation {
     /// block when the host applies it, with no app entries. Allocates.
     #[must_use]
     pub fn new(wiring: &PluginWiring) -> Self {
-        let mut state = State {
+        let (_, watch) = generation_watch();
+        let state = State {
             declared: wiring.assignments.clone(),
             declared_applied: wiring.assignments_applied,
             app: Vec::new(),
-            untranslatable: 0,
+            generation: Generation::new(0),
+            earlier: Vec::new(),
+            watch,
+            built: None,
         };
-        let (table, untranslatable) = Self::compile(&state);
-        state.untranslatable = untranslatable;
+        let table = Self::compile(&state);
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(state),
                 cell: Publisher::new(table),
+                untranslatable: tally(),
             }),
         }
     }
 
-    /// The node's end: the one reader of the published table. Control side,
-    /// where the node is built.
+    /// The node's end: the one reader of the published table, the publisher of
+    /// what it has taken and a writer of the untranslatable count. Its watch
+    /// waits for [`install`](Self::install): the node before it keeps the
+    /// reading until then. Control side, where the node is built.
     pub(crate) fn translator(&self) -> MidiTranslator {
+        let (applied, watch) = generation_watch();
+        self.shared.state.lock().built = Some(watch);
         MidiTranslator {
             reader: self.shared.cell.reader(),
+            applied,
+            untranslatable: self.shared.untranslatable.writer(),
+        }
+    }
+
+    /// Makes [`applied`](Self::applied) follow the node built last, which has
+    /// published nothing yet: every write reads pending until its first block.
+    /// Call it where that node replaces the one before it (the node a host puts
+    /// in service, a successor once its swap is committed), never for a node
+    /// that is built and dropped. Does nothing when no node was built since
+    /// the last call. Control side.
+    pub fn install(&self) {
+        let mut state = self.shared.state.lock();
+        if let Some(watch) = state.built.take() {
+            state.watch = watch;
         }
     }
 
@@ -278,11 +383,59 @@ impl MidiTranslation {
     /// Takes the app's entries, replacing the last set, and publishes the table
     /// the host applies: the node translates them from its next block, with no
     /// tick between. Compiles and publishes on the calling thread, which any
-    /// control thread may be.
-    pub fn write_app(&self, app: &[MidiAssignment]) {
+    /// control thread may be. The [`Generation`] is the write's:
+    /// [`applied`](Self::applied) reaches it once a block took the table.
+    pub fn write_app(&self, app: &[MidiAssignment]) -> Generation {
         let mut state = self.shared.state.lock();
-        state.app = app.to_vec();
+        let reached = state.watch.get();
+        let before = (
+            state.generation,
+            std::mem::replace(&mut state.app, app.to_vec()),
+        );
+        state.earlier.push(before);
+        if let Some(at) = state
+            .earlier
+            .iter()
+            .rposition(|(written, _)| reached.has_reached(*written))
+        {
+            state.earlier.drain(..at);
+        }
+        state.generation = Generation::new(state.generation.get().wrapping_add(1));
         self.publish(&mut state);
+        state.generation
+    }
+
+    /// The last write the node being served has taken, and the app's entries as
+    /// of it: the entries of the newest write that generation has reached, none
+    /// before the node's first block. A write is applied once the generation
+    /// [has reached](Generation::has_reached) its own. Applied means the table
+    /// was read by a block a processor took, not that the plugin was called with
+    /// its points.
+    #[must_use]
+    pub fn applied(&self) -> (Generation, Vec<MidiAssignment>) {
+        let state = self.shared.state.lock();
+        let reached = state.watch.get();
+        let entries = if reached.has_reached(state.generation) {
+            state.app.clone()
+        } else {
+            state
+                .earlier
+                .iter()
+                .rfind(|(written, _)| reached.has_reached(*written))
+                .map(|(_, entries)| entries.clone())
+                .unwrap_or_default()
+        };
+        (reached, entries)
+    }
+
+    /// The messages the map names that the host cannot translate (a program
+    /// change or polyphonic pressure on a channel an entry the host applies
+    /// names it for), counted once per message, across the nodes built over the
+    /// translation, when the node walks it in a block its plugin ran. The
+    /// message reaches the plugin as MIDI.
+    #[must_use]
+    pub fn untranslatable(&self) -> Messages {
+        self.shared.untranslatable.get()
     }
 
     /// The app's entries, as last written: what a fork of the node replays.
@@ -291,37 +444,86 @@ impl MidiTranslation {
         self.shared.state.lock().app.clone()
     }
 
-    /// Entries of the declared table and the app's that no controller of the
-    /// table carries (a program change, polyphonic pressure): not translated,
-    /// the message reaches the plugin as MIDI. A declared entry the unit applies
-    /// is not counted. Zero while the map is empty.
-    #[must_use]
-    pub fn untranslatable(&self) -> usize {
-        self.shared.state.lock().untranslatable
-    }
-
-    fn compile(state: &State) -> (MidiTable, usize) {
-        MidiTable::effective(&state.declared, state.declared_applied, &state.app)
+    fn compile(state: &State) -> MidiTable {
+        MidiTable::effective(
+            &state.declared,
+            state.declared_applied,
+            &state.app,
+            state.generation,
+        )
     }
 
     fn publish(&self, state: &mut State) {
-        let (table, untranslatable) = Self::compile(state);
-        state.untranslatable = untranslatable;
-        self.shared.cell.publish(table);
+        self.shared.cell.publish(Self::compile(state));
     }
 }
 
 /// The audio side of the map, held by the node: the reader of the published
-/// table.
+/// table, the publisher of the write it has taken and the writer of the
+/// untranslatable count.
 pub(crate) struct MidiTranslator {
     reader: Reader<MidiTable>,
+    applied: GenerationPublisher,
+    untranslatable: TallyWriter<Messages>,
 }
 
 impl MidiTranslator {
     /// The table as published now, for one block or one piece of it. Drop the
-    /// loan before the call returns.
-    pub(crate) fn lend(&mut self) -> Loan<'_, MidiTable> {
-        self.reader.lend()
+    /// lent table before the call returns.
+    pub(crate) fn lend(&mut self) -> Lent<'_> {
+        Lent {
+            table: self.reader.lend(),
+            untranslatable: Messages::ZERO,
+        }
+    }
+
+    /// Tells the control side the node has taken the table of write `generation`.
+    /// Call after the walk of a block a processor took. Wait-free.
+    pub(crate) fn publish(&mut self, generation: Generation) {
+        self.applied.publish(generation);
+    }
+
+    /// Counts the messages of a walk the plugin ran its block over. Wait-free.
+    pub(crate) fn count(&self, untranslatable: Messages) {
+        self.untranslatable.add(untranslatable);
+    }
+}
+
+/// The table lent for a walk, tallying the messages it cannot translate.
+pub(crate) struct Lent<'a> {
+    table: Loan<'a, MidiTable>,
+    untranslatable: Messages,
+}
+
+/// What a walk found: the write of the table it lent, and the messages that table
+/// cannot translate. The node reports both once the plugin has run the block.
+#[derive(Clone, Copy)]
+pub(crate) struct Walked {
+    pub(crate) generation: Generation,
+    pub(crate) untranslatable: Messages,
+}
+
+impl Lent<'_> {
+    /// [`MidiTable::take`], tallying an untranslatable message for
+    /// [`finish`](Self::finish): `true` when the message is mapped and left out of
+    /// the plugin's MIDI. Allocation-free.
+    pub(crate) fn take(&mut self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
+        match self.table.take(params, frame, ump) {
+            Taken::Mapped => true,
+            Taken::Untranslatable => {
+                self.untranslatable += Messages::new(1);
+                false
+            }
+            Taken::Unmapped => false,
+        }
+    }
+
+    /// Ends the walk, releasing the table: what it found.
+    pub(crate) fn finish(self) -> Walked {
+        Walked {
+            generation: self.table.generation(),
+            untranslatable: self.untranslatable,
+        }
     }
 }
 
@@ -349,11 +551,11 @@ mod tests {
         applied: MidiMapApplied,
         app: &[MidiAssignment],
     ) -> MidiTable {
-        MidiTable::effective(declared, applied, app).0
+        MidiTable::effective(declared, applied, app, Generation::new(0))
     }
 
     fn table(declared: &[MidiAssignment], app: &[MidiAssignment]) -> MidiTable {
-        MidiTable::effective(declared, MidiMapApplied::Host, app).0
+        MidiTable::effective(declared, MidiMapApplied::Host, app, Generation::new(0))
     }
 
     /// A delivery with parameters 1 and 2, closed, and its counters.
@@ -375,6 +577,11 @@ mod tests {
             .flat_map(|q| q.points.iter())
             .map(|p| (p.sample_offset.get(), p.value.get()))
             .collect()
+    }
+
+    /// Whether `t` maps `ump`, as the node leaves it out of the plugin's MIDI.
+    fn mapped(t: &MidiTable, d: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
+        t.take(d, frame, ump) == Taken::Mapped
     }
 
     fn ump_cc(channel: u8, controller: CCNumber, word: u32) -> Ump {
@@ -440,21 +647,44 @@ mod tests {
         );
     }
 
-    /// **A program change or polyphonic pressure entry is not translatable**:
-    /// counted, absent from the table, and its message passes through.
+    /// **A program change or polyphonic pressure the app names is counted once per
+    /// message, and passes through**: a program change on a channel an entry names
+    /// it for, polyphonic pressure likewise, and a table of only such an entry is
+    /// not empty. A mapped controller, an unmapped message, another channel and
+    /// another group count nothing.
+    ///
+    /// Spec: tutti.midimap.translate#3
     #[test]
-    fn a_program_change_or_poly_pressure_entry_is_counted_and_not_mapped() {
-        let entries = [
-            assign(None, MidiSource::ProgramChange, 1),
-            assign(Some(2), MidiSource::PolyPressure, 1),
-            assign(Some(2), cc(7), 2),
-        ];
-        let (t, untranslatable) = MidiTable::effective(&entries, MidiMapApplied::Host, &[]);
-        assert_eq!(untranslatable, 2);
-        assert_eq!(t.lookup(MidiChannel::of(2), cc(7)), Some(ParamId::new(2)));
+    fn a_program_change_or_poly_pressure_the_app_names_is_counted_per_message() {
+        let t = table(
+            &[],
+            &[
+                assign(None, MidiSource::ProgramChange, 1),
+                assign(Some(2), MidiSource::PolyPressure, 1),
+                assign(Some(2), cc(7), 2),
+            ],
+        );
         let (mut d, _) = delivery();
-        let program = tutti_fixtures::midi::program_change(MidiChannel::of(2), 5, None);
-        assert!(!t.take(&mut d, 0, program));
+        let program =
+            |channel| tutti_fixtures::midi::program_change(MidiChannel::of(channel), 5, None);
+        let poly = |channel| tutti_fixtures::midi::poly_pressure(MidiChannel::of(channel), 60, 1);
+        assert_eq!(t.take(&mut d, 0, program(9)), Taken::Untranslatable);
+        assert_eq!(t.take(&mut d, 0, poly(2)), Taken::Untranslatable);
+        assert_eq!(t.take(&mut d, 0, poly(3)), Taken::Unmapped);
+        let cc7 = tutti_fixtures::midi::cc(MidiChannel::of(2), CCNumber::of(7), 7);
+        assert_eq!(t.take(&mut d, 0, cc7), Taken::Mapped);
+        let other_group = tutti_fixtures::midi::program_change(
+            Address {
+                group: MidiGroup::of(1),
+                channel: MidiChannel::of(9),
+            },
+            5,
+            None,
+        );
+        assert_eq!(t.take(&mut d, 0, other_group), Taken::Unmapped);
+
+        let only = table(&[], &[assign(None, MidiSource::ProgramChange, 1)]);
+        assert_eq!(only.take(&mut d, 0, program(0)), Taken::Untranslatable);
     }
 
     /// **A MIDI 1.0 controller reads on the MIDI 2.0 scale of M2-115**: 0 is 0,
@@ -474,7 +704,7 @@ mod tests {
                 CCNumber::BRIGHTNESS,
                 U7::of(value),
             );
-            assert!(t.take(&mut d, 17, ump));
+            assert!(mapped(&t, &mut d, 17, ump));
             let got = points(&d, 1);
             assert_eq!(got.len(), 1, "{value}: {got:?}");
             assert_eq!(got[0].0, at_frame(17).get());
@@ -489,7 +719,7 @@ mod tests {
         let t = table(&[assign(Some(0), cc(74), 1)], &[]);
         let word = 0x8000_0001_u32;
         let (mut d, _) = delivery();
-        assert!(t.take(&mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
+        assert!(mapped(&t, &mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
         let got = points(&d, 1);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].1, f64::from(word) / f64::from(u32::MAX));
@@ -511,13 +741,13 @@ mod tests {
             MidiChannel::of(0),
             ControlValue::from(U7::of(127)).get(),
         );
-        assert!(t.take(&mut d, 3, full));
+        assert!(mapped(&t, &mut d, 3, full));
         assert_eq!(points(&d, 1), [(at_frame(3).get(), 1.0)]);
         let centre = tutti_fixtures::midi::pitch_bend(
             MidiChannel::of(4),
             BendValue::from(U14::of(8192)).get(),
         );
-        assert!(t.take(&mut d, 4, centre));
+        assert!(mapped(&t, &mut d, 4, centre));
         let bend = points(&d, 2);
         assert_eq!(bend.len(), 1);
         assert!((bend[0].1 - 0.5).abs() < 1e-3, "{bend:?}");
@@ -532,9 +762,14 @@ mod tests {
         let (mut d, _) = delivery();
         let word = ControlValue::from(U7::of(100)).get();
         let note = tutti_fixtures::midi::note_on(MidiChannel::of(0), 60, 100);
-        assert!(!t.take(&mut d, 0, note));
-        assert!(!t.take(&mut d, 0, ump_cc(0, CCNumber::MOD_WHEEL, word)));
-        assert!(!t.take(&mut d, 0, ump_cc(1, CCNumber::BRIGHTNESS, word)));
+        assert!(!mapped(&t, &mut d, 0, note));
+        assert!(!mapped(&t, &mut d, 0, ump_cc(0, CCNumber::MOD_WHEEL, word)));
+        assert!(!mapped(
+            &t,
+            &mut d,
+            0,
+            ump_cc(1, CCNumber::BRIGHTNESS, word)
+        ));
         assert!(d.chunk().queues.is_empty(), "no point was written");
     }
 
@@ -545,7 +780,7 @@ mod tests {
         let t = table(&[assign(Some(0), cc(74), 99)], &[]);
         let (mut d, counters) = delivery();
         let word = ControlValue::from(U7::of(100)).get();
-        assert!(t.take(&mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
+        assert!(mapped(&t, &mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
         assert_eq!(counters.snapshot().points_dropped, 1);
     }
 
@@ -562,20 +797,20 @@ mod tests {
         let translation = MidiTranslation::new(&wiring);
         let mut translator = translation.translator();
         assert_eq!(
-            translator.lend().lookup(MidiChannel::of(0), cc(74)),
+            translator.lend().table.lookup(MidiChannel::of(0), cc(74)),
             Some(ParamId::new(1)),
             "the declared table from the first block"
         );
         translation.write_app(&[assign(Some(0), cc(74), 2)]);
         assert_eq!(
-            translator.lend().lookup(MidiChannel::of(0), cc(74)),
+            translator.lend().table.lookup(MidiChannel::of(0), cc(74)),
             Some(ParamId::new(2)),
             "the next lend sees the write, with no tick"
         );
         assert_eq!(translation.app(), [assign(Some(0), cc(74), 2)]);
         translation.write_app(&[]);
         assert_eq!(
-            translator.lend().lookup(MidiChannel::of(0), cc(74)),
+            translator.lend().table.lookup(MidiChannel::of(0), cc(74)),
             Some(ParamId::new(1))
         );
     }
@@ -594,28 +829,136 @@ mod tests {
         let by_unit = table_applied(&declared, MidiMapApplied::Plugin, &app);
         let (mut d, _) = delivery();
         let word = ControlValue::from(U7::of(100)).get();
-        assert!(!by_unit.take(&mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
+        assert!(!mapped(
+            &by_unit,
+            &mut d,
+            0,
+            ump_cc(0, CCNumber::BRIGHTNESS, word)
+        ));
         assert!(d.chunk().queues.is_empty(), "the unit gets the message");
-        assert!(by_unit.take(&mut d, 0, ump_cc(1, CCNumber::BRIGHTNESS, word)));
+        assert!(mapped(
+            &by_unit,
+            &mut d,
+            0,
+            ump_cc(1, CCNumber::BRIGHTNESS, word)
+        ));
         assert_eq!(points(&d, 2).len(), 1);
         assert!(points(&d, 1).is_empty());
 
         let by_host = table_applied(&declared, MidiMapApplied::Host, &app);
         let (mut d, _) = delivery();
-        assert!(by_host.take(&mut d, 0, ump_cc(0, CCNumber::BRIGHTNESS, word)));
+        assert!(mapped(
+            &by_host,
+            &mut d,
+            0,
+            ump_cc(0, CCNumber::BRIGHTNESS, word)
+        ));
         assert_eq!(points(&d, 1).len(), 1);
     }
 
-    /// **A declared entry the unit applies is not counted untranslatable; an app
-    /// entry is counted by its own translatability.**
+    /// **A declared program change the unit applies counts nothing; the same
+    /// entry from the app counts a message.**
+    ///
+    /// Spec: tutti.midimap.translate#3
     #[test]
-    fn untranslatable_leaves_out_the_declared_entries_the_unit_applies() {
-        let declared = [assign(None, MidiSource::ProgramChange, 1)];
-        let app = [assign(None, MidiSource::PolyPressure, 2)];
-        let (_, by_unit) = MidiTable::effective(&declared, MidiMapApplied::Plugin, &app);
-        assert_eq!(by_unit, 1, "the app's entry only");
-        let (_, by_host) = MidiTable::effective(&declared, MidiMapApplied::Host, &app);
-        assert_eq!(by_host, 2);
+    fn a_declared_program_change_the_unit_applies_is_not_counted() {
+        let entry = [assign(None, MidiSource::ProgramChange, 1)];
+        let program = tutti_fixtures::midi::program_change(MidiChannel::of(0), 5, None);
+        let (mut d, _) = delivery();
+        let by_unit = table_applied(&entry, MidiMapApplied::Plugin, &[]);
+        assert_eq!(by_unit.take(&mut d, 0, program), Taken::Unmapped);
+        let by_host = table_applied(&entry, MidiMapApplied::Host, &[]);
+        assert_eq!(by_host.take(&mut d, 0, program), Taken::Untranslatable);
+        let by_app = table_applied(&[], MidiMapApplied::Plugin, &entry);
+        assert_eq!(by_app.take(&mut d, 0, program), Taken::Untranslatable);
+        let on_two = [assign(Some(2), MidiSource::ProgramChange, 1)];
+        let on_any = [assign(None, MidiSource::ProgramChange, 2)];
+        let both = table_applied(&on_two, MidiMapApplied::Plugin, &on_any);
+        let two = tutti_fixtures::midi::program_change(MidiChannel::of(2), 5, None);
+        assert_eq!(
+            both.take(&mut d, 0, two),
+            Taken::Unmapped,
+            "the unit's channel entry wins"
+        );
+        assert_eq!(both.take(&mut d, 0, program), Taken::Untranslatable);
+    }
+
+    /// **A write is applied once the node's published generation reaches it, and
+    /// reads the entries of the last write the node took until then**: a second
+    /// write before a block supersedes the first, a declared re-read keeps the
+    /// mark, and a node built later reads 0 until its first block.
+    ///
+    /// Spec: tutti.midimap.set#4
+    #[test]
+    fn a_write_is_applied_once_the_node_publishes_its_generation() {
+        let translation = MidiTranslation::new(&PluginWiring::default());
+        let mut translator = translation.translator();
+        translation.install();
+        let (reached, entries) = translation.applied();
+        assert!(reached.has_reached(Generation::new(0)) && entries.is_empty());
+
+        let first = [assign(Some(0), cc(1), 1)];
+        let second = [assign(Some(0), cc(2), 2)];
+        let one = translation.write_app(&first);
+        assert!(!translation.applied().0.has_reached(one), "no block ran");
+        let two = translation.write_app(&second);
+        assert!(translation.applied().1.is_empty());
+
+        let written = translator.lend().finish().generation;
+        assert_eq!(written, two, "a block reads the newest table");
+        translator.publish(written);
+        let (reached, entries) = translation.applied();
+        assert!(reached.has_reached(one) && reached.has_reached(two));
+        assert_eq!(entries, second, "the first write was superseded");
+
+        translation.declare(&PluginWiring::default());
+        let (reached, entries) = translation.applied();
+        assert!(
+            reached.has_reached(two),
+            "a declared re-read keeps the mark"
+        );
+        assert_eq!(entries, second);
+
+        let three = translation.write_app(&first);
+        assert!(!translation.applied().0.has_reached(three));
+        assert_eq!(
+            translation.applied().1,
+            second,
+            "the node still has the old table"
+        );
+
+        // A successor that is built and dropped changes no reading.
+        drop(translation.translator());
+        let walked = translator.lend().finish();
+        translator.publish(walked.generation);
+        let (reached, entries) = translation.applied();
+        assert!(
+            reached.has_reached(three),
+            "the node in service still reads"
+        );
+        assert_eq!(entries, first, "and names the map it applies");
+
+        // A successor that is installed starts pending until its first block.
+        let four = translation.write_app(&second);
+        let mut successor = translation.translator();
+        assert!(
+            !translation.applied().0.has_reached(four),
+            "the node in service has not taken the write"
+        );
+        let walked = translator.lend().finish();
+        translator.publish(walked.generation);
+        assert!(
+            translation.applied().0.has_reached(four),
+            "built, not yet installed"
+        );
+        assert_eq!(translation.applied().1, second);
+        translation.install();
+        let (reached, entries) = translation.applied();
+        assert!(!reached.has_reached(four), "pending until its first block");
+        assert!(entries.is_empty());
+        let walked = successor.lend().finish();
+        successor.publish(walked.generation);
+        assert_eq!(translation.applied().1, second);
     }
 
     /// **A re-declared table replaces the declared one and keeps the app's.**
@@ -631,9 +974,9 @@ mod tests {
         let mut translator = translation.translator();
         translation.declare(&wiring(MidiMapApplied::Plugin, 1));
         let lent = translator.lend();
-        assert_eq!(lent.lookup(MidiChannel::of(0), cc(74)), None);
+        assert_eq!(lent.table.lookup(MidiChannel::of(0), cc(74)), None);
         assert_eq!(
-            lent.lookup(MidiChannel::of(2), cc(1)),
+            lent.table.lookup(MidiChannel::of(2), cc(1)),
             Some(ParamId::new(2))
         );
     }

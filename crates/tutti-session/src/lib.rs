@@ -396,11 +396,11 @@ pub use tutti_timeline::TakeId;
 #[cfg(feature = "midi")]
 pub use tutti_ump::{MidiChannel, MidiGroup};
 pub use value::{
-    AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeKind, CurveKind,
-    DepthKind, Effective, GainKind, GainTargetError, Info, IntoAssign, IntoRead, LoopKind,
-    MeterKind, MixKind, ModeKind, Modify, Modulatable, OutputPolicyKind, ParamTarget, PolarityKind,
-    RangeTarget, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget, Target, TargetInfo,
-    TempoKind, ValueError, ValueErrorKind, Values,
+    AnyAssign, AnyTarget, AppliedReading, Assign, AutomationTarget, ClickTargets, ClickVolumeKind,
+    CurveKind, DepthKind, Effective, GainKind, GainTargetError, Info, IntoAssign, IntoRead,
+    LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable, OutputPolicyKind, ParamTarget,
+    PolarityKind, RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget, SlotKind,
+    SlotTarget, Target, TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind, Values,
 };
 pub use value::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,

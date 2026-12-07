@@ -1,5 +1,5 @@
-//! The count units: [`Blocks`], [`Calls`], [`Chunks`], [`Recoveries`], [`Resyncs`] and
-//! [`UndoSteps`].
+//! The count units: [`Blocks`], [`Calls`], [`Chunks`], [`Messages`], [`Recoveries`],
+//! [`Resyncs`] and [`UndoSteps`].
 //!
 //! One count unit per thing counted, so none can be added to a count of frames
 //! ([`Samples`](crate::Samples)) or of any other thing. Like `Samples` each is
@@ -44,6 +44,12 @@ unit! {
     /// A count of transfer chunks: how many chunks of a pipelined transfer
     /// something happened to.
     pub struct Chunks(u64): Display, Counted;
+}
+
+unit! {
+    /// A count of MIDI messages: how many messages something happened to (a
+    /// message the host cannot translate for a map entry).
+    pub struct Messages(u64): Display, Counted, Saturating;
 }
 
 unit! {
@@ -92,6 +98,12 @@ mod tests {
             Recoveries::new(u64::MAX)
         );
         assert_eq!(UndoSteps::new(2) + UndoSteps::new(1), UndoSteps::new(3));
+        assert_eq!(Messages::new(2).to_string(), "2");
+        assert_eq!(Messages::new(2) + Messages::new(1), Messages::new(3));
+        assert_eq!(
+            Messages::new(u64::MAX) + Messages::new(1),
+            Messages::new(u64::MAX)
+        );
         assert_eq!(
             UndoSteps::new(u64::MAX) + UndoSteps::new(1),
             UndoSteps::new(u64::MAX)
@@ -103,6 +115,7 @@ mod tests {
         assert_eq!(Blocks::ZERO, Blocks::new(0));
         assert_eq!(Calls::ZERO, Calls::new(0));
         assert_eq!(Chunks::ZERO, Chunks::new(0));
+        assert_eq!(Messages::ZERO, Messages::new(0));
         assert_eq!(Resyncs::ZERO, Resyncs::new(0));
         assert_eq!(UndoSteps::ZERO, UndoSteps::new(0));
         assert_eq!(crate::Samples::ZERO, crate::Samples::new(0));

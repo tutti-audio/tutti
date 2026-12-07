@@ -330,6 +330,7 @@ struct bars::BarNumber
 struct counts::Blocks
 struct counts::Calls
 struct counts::Chunks
+struct counts::Messages
 struct counts::Recoveries
 struct counts::Resyncs
 struct counts::UndoSteps

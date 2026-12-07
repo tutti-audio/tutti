@@ -11,6 +11,7 @@ use std::any::Any;
 
 use super::assign::{AnyAssign, Assign, Info, Modify};
 use super::error::{SetRefusal, ValueErrorKind};
+use super::reading::{AppliedReading, Reading, Tracked};
 use super::state::Params;
 use super::target::Effective;
 use super::target::{
@@ -354,6 +355,19 @@ impl<T: Store + Lane + Modulatable> Readable for Effective<T> {
     }
 }
 impl<T: Store + Lane + Modulatable> IntoRead for Effective<T> {}
+
+impl<T: Tracked> Readable for AppliedReading<T> {
+    type Output = Reading<T::Value>;
+
+    fn read(self, batch: &mut Batch<'_>) -> Result<Reading<T::Value>, Failure> {
+        let reading = self
+            .target
+            .current(batch.params())
+            .ok_or_else(|| (self.target.id(), ValueErrorKind::NoSuchTarget));
+        batch.finish_read(reading)
+    }
+}
+impl<T: Tracked> IntoRead for AppliedReading<T> {}
 
 /// What a target's [`Info`] answers.
 pub trait Describe {
