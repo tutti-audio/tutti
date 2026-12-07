@@ -56,7 +56,7 @@ use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
 #[cfg(feature = "plugin")]
 use tutti_graph::{LatencyError, TailError};
 use tutti_graph::{MeterId, MeterSpec, MissingSource, NotEditable, TapId};
-use tutti_graph_node::{ErasedPublished, ErasedSetting, IntoNode, NodeKey, Prepare, RenderMode};
+use tutti_graph_node::{ErasedPublished, IntoNode, NodeKey, Prepare, RenderMode};
 use tutti_graph_node::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 use tutti_rt::{Adopt, Collector, Exclusive};
@@ -208,8 +208,6 @@ struct Held {
     /// Registered as the node's slots, each under its kind: an entry of a kind
     /// the session does not address has no slot.
     published: Vec<ErasedPublished>,
-    /// Registered as the node's slots, each under its kind.
-    settings: Vec<ErasedSetting>,
 }
 
 impl Held {
@@ -225,7 +223,7 @@ impl Held {
         if let Some(set) = &self.params {
             values.address(node, self.owner, set.clone(), outgoing);
         }
-        values.provide_node(node, &self.published, &self.settings, outgoing, redeclared);
+        values.provide_node(node, &self.published, outgoing, redeclared);
     }
 }
 
@@ -239,7 +237,6 @@ pub(crate) struct Kept<C> {
     published: Vec<ErasedPublished>,
     /// The published cells the node owns, adopted with `cells`.
     adopted: Vec<std::sync::Arc<dyn tutti_rt::Adopt + Send + Sync>>,
-    settings: Vec<ErasedSetting>,
 }
 
 /// What a swap does with a fade over a node that does not fit the running
@@ -900,19 +897,6 @@ impl<F: Float> Graph<F> {
         key
     }
 
-    /// The enum the setting of `kind` on `node` holds, as its cell declares it.
-    pub(crate) fn setting_enum(
-        &self,
-        node: NodeKey,
-        kind: tutti_units::SettingKind,
-    ) -> Option<std::any::TypeId> {
-        let held = self.nodes.get(&node)?.controls.as_ref()?;
-        held.settings
-            .iter()
-            .find(|s| s.kind() == kind)
-            .map(tutti_graph_node::ErasedSetting::word)
-    }
-
     /// The controls `add` kept for the node at `key`; `None` when
     /// the node is gone.
     pub(crate) fn controls<N: IntoNode<F, Controls: Send + 'static> + Send + 'static>(
@@ -996,7 +980,6 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
             reclaimer,
             published,
             adopted,
-            settings,
         } = node.into_parts();
         Self {
             parts: NodeParts::new(node, (), fork, None),
@@ -1007,7 +990,6 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
                 reclaimer,
                 published,
                 adopted,
-                settings,
             },
         }
     }
@@ -1116,7 +1098,6 @@ impl<F: Float> Graph<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         } = placed;
         let collector = self.collector.get_mut();
         if let Some(cells) = &cells {
@@ -1131,7 +1112,6 @@ impl<F: Float> Graph<F> {
             params,
             reclaimer,
             published,
-            settings,
         };
         if let Some(entry) = self.nodes.get_mut(&node) {
             held.provide(&self.values, node, outgoing, redeclared);
@@ -1453,7 +1433,7 @@ impl<F: Float> Graph<F> {
     /// the call, under the value lock, each param the two declare at one
     /// address in one unit takes the outgoing node's value when both were
     /// declared at the same initial value and the value is finite; a changed
-    /// declaration keeps its new initial. A kinded setting and a published
+    /// declaration keeps its new initial. A published
     /// value (a clip's window, loop, direction and speed, a MIDI clip's events
     /// and harmony) of the same kind take the outgoing node's value, the
     /// session's base for a published one, whatever either was declared at

@@ -87,7 +87,7 @@ impl Fading {
 ///
 /// The key names the node for as long as the app declares it. A patch that
 /// declares the key again with an equal config changes nothing; with a config
-/// that differs only in its values (params and kinded settings) it writes the
+/// that differs only in its values (its params) it writes the
 /// differing values to the running node; with another structure it swaps the
 /// node, crossfaded unless [`unfaded`](Self::unfaded); with a config of
 /// another type it removes the node and adds the new one. A patch without the

@@ -200,7 +200,7 @@ mod tests {
             let n = node();
             assert_eq!(n.param_set().set(UnitParam::Frequency, hz), Ok(()));
             let mut n = prepared(n, RATE, 64);
-            reported_tail(&mut n, &[&impulse, &impulse])
+            reported_tail(&mut n, &[&impulse, &impulse], &[])
         };
         let set = ModalBankSet {
             start: ModalControls {

@@ -14,8 +14,7 @@
 
 use tutti_buffers::ChannelTopology;
 use tutti_music::NoteDuration;
-use tutti_rt::AtomicWord;
-use tutti_units::{Feedback, Seconds};
+use tutti_units::{DelaySync, Feedback, Seconds};
 
 use super::max_delay::MaxDelay;
 use super::notes::{NoteTimes, NoteTimesError};
@@ -38,18 +37,6 @@ pub const DELAY_SLEW: f64 = 0.125;
 
 /// The most channels a delay has: a bus's.
 pub const MAX_DELAY_CHANNELS: usize = MAX_WIDTH;
-
-/// Where a running delay's times come from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, AtomicWord)]
-#[repr(u8)]
-pub enum DelaySync {
-    /// Seconds: channel 0's time is [`DelayControls::time`], and the channels past the first
-    /// follow it or hold [`ChannelTimes`] of their own.
-    #[default]
-    Free,
-    /// Notes: each channel is delayed by its note ([`NoteTimes`]) at the tempo.
-    Synced,
-}
 
 /// The controls of a delay.
 #[derive(Clone, Copy, Debug, PartialEq)]

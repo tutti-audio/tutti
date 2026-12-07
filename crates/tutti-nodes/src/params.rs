@@ -17,9 +17,7 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
 use atomic_float::AtomicF64;
 use tutti_buffers::Float;
-use tutti_graph_node::{
-    DeclaredUnit, ErasedSetting, Initials, Io, MAX_PARAM_PORTS, ParamSetBuilder,
-};
+use tutti_graph_node::{DeclaredUnit, Initials, Io, MAX_PARAM_PORTS, ParamSetBuilder};
 use tutti_units::UnitAddr;
 
 use crate::kernel::MAX_SIGNALS;
@@ -30,26 +28,22 @@ use crate::last_good::LastGood;
 const MAX_CONTROLS: usize = MAX_PARAM_PORTS;
 
 /// The initials of a kernel config whose cells `set` addresses at `controls`: each
-/// cell's raw at its address, and each setting the set holds as its word.
+/// cell's raw at its address.
 pub(crate) fn kernel_initials<S: ControlSet>(set: &S, controls: &S::Controls) -> Initials {
     let addrs = set.addrs();
     let mut raw = vec![0.0; addrs.len()];
     set.flatten(controls, &mut raw);
-    let initials = addrs
+    addrs
         .iter()
         .zip(raw)
         .fold(Initials::new(), |initials, (addr, raw)| {
             initials.param(*addr, raw)
-        });
-    set.settings().iter().fold(initials, |initials, setting| {
-        initials.setting(setting.kind(), setting.cell().load_word())
-    })
+        })
 }
 
-/// `own`'s controls with every value of `other`'s written over them: `other`'s cells
-/// and settings, assembled over `own`'s base, which keeps `own`'s structure words.
-/// `None` when the two sets address different cells or hold different settings, which
-/// only two structures do.
+/// `own`'s controls with every value of `other`'s written over them: `other`'s cells,
+/// assembled over `own`'s base, which keeps `own`'s structure words. `None` when the two
+/// sets address different cells, which only two structures do.
 pub(crate) fn values_over<S: ControlSet>(
     own: &S,
     other: &S,
@@ -58,15 +52,6 @@ pub(crate) fn values_over<S: ControlSet>(
     let addrs = own.addrs();
     if addrs != other.addrs() {
         return None;
-    }
-    let (mine, theirs) = (own.settings(), other.settings());
-    if mine.len() != theirs.len() {
-        return None;
-    }
-    for (m, t) in mine.iter().zip(&theirs) {
-        if m.kind() != t.kind() || !m.cell().store_word(t.cell().load_word()) {
-            return None;
-        }
     }
     let mut raw = vec![0.0; addrs.len()];
     other.flatten(other_controls, &mut raw);
@@ -214,18 +199,6 @@ pub trait ControlSet: Clone + core::fmt::Debug + Send + 'static {
     fn moved(&self, applied: &Self::Controls, target: &Self::Controls) -> bool {
         applied != target
     }
-
-    /// The cells of the settings the set holds, each under its kind: what a session's key
-    /// sets and reads. Allocates; called on the control side when the node's parts are built.
-    /// None by default; a set that holds one also implements
-    /// [`HasSetting`](tutti_graph_node::HasSetting) for its kind.
-    fn settings(&self) -> Vec<ErasedSetting> {
-        Vec::new()
-    }
-
-    /// Stops sharing what the set shares besides the cells (a setting's word), keeping its
-    /// value: a fork's own. A set that shares nothing has nothing to do, the default.
-    fn detach(&mut self) {}
 }
 
 /// The [`ControlSet`] of a kernel with no controls: no cells, and the unit `()` for its
@@ -708,12 +681,6 @@ impl<S: ControlSet> Params<S> {
         for cell in &mut self.cells {
             *cell = Arc::new(AtomicF64::new(cell.load(Acquire)));
         }
-        self.set.detach();
-    }
-
-    /// The set the cells are addressed by.
-    pub(crate) fn set(&self) -> &S {
-        &self.set
     }
 
     /// Whether `target` is far enough from `applied` to design again ([`ControlSet::moved`]).

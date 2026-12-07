@@ -1284,7 +1284,7 @@ fn the_synced_delay_following_a_moving_tempo_is_allocation_free_and_finite() {
         .build()
         .unwrap();
     let node = DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
-        sync: tutti_nodes::DelaySync::Synced,
+        sync: tutti_units::DelaySync::Synced,
         feedback: Feedback::new(0.5),
         cross_feedback: Feedback::new(0.25),
         ..DelayControls::DEFAULT

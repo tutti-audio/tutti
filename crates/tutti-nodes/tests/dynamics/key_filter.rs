@@ -13,11 +13,11 @@ use tutti_fixtures::signal::sine;
 use tutti_units::{Amplitude, Samples};
 
 use tutti_buffers::ChannelTopology;
-use tutti_dsp::{CompressorControls, GateControls, KeyFilter};
-use tutti_graph_node::{ErasedSetting, Node, ParamNode};
+use tutti_dsp::{CompressorControls, GateControls};
+use tutti_graph_node::{Node, ParamNode, ParamSet};
 use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{CompressorConfig, CompressorNode, GateConfig, GateNode, KeySource};
-use tutti_units::{CompressionRatio, Db, Hz, Q, SampleRate, SettingKind, UnitParam};
+use tutti_units::{CompressionRatio, Db, Hz, KeyFilter, Q, SampleRate, UnitParam};
 
 const SR: SampleRate = SampleRate::SR_48K;
 const FS: f64 = 48_000.0;
@@ -412,9 +412,9 @@ fn the_gate_applies_its_gain_to_the_unfiltered_audio() {
     }
 }
 
-/// A compressor and a gate declare the cutoff and Q after their other params, eight each,
-/// whatever filter they start at; the cutoff and Q start at the controls' values and the other
-/// controls keep theirs.
+/// A compressor and a gate declare the cutoff and Q after their other params, and the key
+/// filter's step last, nine each, whatever filter they start at; the cutoff and Q start at the
+/// controls' values, the step at the filter, and the other controls keep theirs.
 #[test]
 fn a_node_declares_the_cutoff_and_q_whatever_its_filter() {
     let controls = CompressorControls {
@@ -432,43 +432,51 @@ fn a_node_declares_the_cutoff_and_q_whatever_its_filter() {
         );
         assert_eq!(
             &node.shape().params.as_slice()[6..],
-            &[UnitParam::Cutoff, UnitParam::Q][..],
+            &[UnitParam::Cutoff, UnitParam::Q, UnitParam::KeyFilter][..],
             "{filter:?}"
         );
-        assert_eq!(node.shape().params.len(), 8, "{filter:?}");
-        let bases: Vec<_> = (0..8).map(|k| node.param_base(k)).collect();
+        assert_eq!(node.shape().params.len(), 9, "{filter:?}");
+        let bases: Vec<_> = (0..9).map(|k| node.param_base(k)).collect();
         assert_eq!(
             bases,
-            [-40.0, 0.0, 4.0, 0.0, 0.0, 3.0, 2_000.0, 1.5].map(Some),
+            [
+                -40.0,
+                0.0,
+                4.0,
+                0.0,
+                0.0,
+                3.0,
+                2_000.0,
+                1.5,
+                f64::from(filter as u8)
+            ]
+            .map(Some),
             "{filter:?}"
         );
         let gate = gate(filter, -30.0, 100.0, 1.0);
-        assert_eq!(gate.shape().params.len(), 8, "{filter:?}");
+        assert_eq!(gate.shape().params.len(), 9, "{filter:?}");
         assert_eq!(
             &gate.shape().params.as_slice()[6..],
-            &[UnitParam::Cutoff, UnitParam::Q][..],
+            &[UnitParam::Cutoff, UnitParam::Q, UnitParam::KeyFilter][..],
             "{filter:?}"
         );
     }
 }
 
-/// The cell of the node's key filter setting, as the session's key reaches it.
-fn key_filter_word<N: ParamNode>(node: &N) -> ErasedSetting {
-    node.settings()
-        .into_iter()
-        .find(|setting| setting.kind() == SettingKind::KeyFilter)
-        .expect("the node has a key filter setting")
+/// `filter`'s step, the value of the node's key filter param.
+fn step(filter: KeyFilter) -> f64 {
+    f64::from(filter as u8)
 }
 
-/// A running compressor follows its filter word: a 250 Hz key reduces by the curve at its full
-/// level while off, at its level through the high-pass once the word is stored as high-pass
+/// A running compressor follows its filter step: a 250 Hz key reduces by the curve at its full
+/// level while off, at its level through the high-pass once the step is written as high-pass
 /// (at the cutoff the param was moved to while the filter was off, not the one it started
 /// with), and back at the full level when it is stored off again.
 #[test]
-fn a_running_compressor_follows_its_key_filter_word_and_keeps_the_cutoff_set_while_off() {
+fn a_running_compressor_follows_its_key_filter_step_and_keeps_the_cutoff_set_while_off() {
     let (f, started, moved, q, a) = (250.0, 100.0, 1_000.0, BUTTERWORTH, 0.5);
     let node = compressor(KeyFilter::Off, started, q);
-    let (word, set) = (key_filter_word(&node), node.param_set());
+    let set = node.param_set();
     let mut node = prepared(node, SR, 1_024);
     let key = tone(f, a, 24_000);
     let off = curve_db(amplitude_db(a), THRESHOLD, RATIO);
@@ -483,7 +491,7 @@ fn a_running_compressor_follows_its_key_filter_word_and_keeps_the_cutoff_set_whi
     assert_eq!(set.set(UnitParam::Cutoff, moved), Ok(()));
     assert!((deepest_reduction_db(&run(&mut node, &key)) - off).abs() < tolerance);
     for (filter, want) in [(KeyFilter::HighPass, on), (KeyFilter::Off, off)] {
-        assert!(word.store(filter));
+        assert_eq!(set.set(UnitParam::KeyFilter, step(filter)), Ok(()));
         let got = deepest_reduction_db(&run(&mut node, &key));
         assert!(
             (got - want).abs() < tolerance,
@@ -492,18 +500,27 @@ fn a_running_compressor_follows_its_key_filter_word_and_keeps_the_cutoff_set_whi
     }
 }
 
-/// A fork holds a filter word of its own, at the value at the fork: a store on the node's word
-/// after the fork does not reach it, and a clone shares the node's.
+/// A fork holds a filter step of its own, at the value at the fork: a write on the node's
+/// param after the fork does not reach it, and a clone shares the node's.
 #[test]
-fn a_fork_holds_its_own_key_filter_word_and_a_clone_shares_it() {
+fn a_fork_holds_its_own_key_filter_step_and_a_clone_shares_it() {
+    let read = |set: &ParamSet| set.get(UnitParam::KeyFilter);
     let node = compressor(KeyFilter::BandPass, 100.0, BUTTERWORTH);
     let (fork, clone) = (node.fork_fresh(), node.clone());
-    assert!(key_filter_word(&node).store(KeyFilter::Off));
-    assert_eq!(key_filter_word(&fork).load(), Some(KeyFilter::BandPass));
-    assert_eq!(key_filter_word(&clone).load(), Some(KeyFilter::Off));
+    assert_eq!(
+        node.param_set()
+            .set(UnitParam::KeyFilter, step(KeyFilter::Off)),
+        Ok(())
+    );
+    assert_eq!(read(&fork.param_set()), Some(step(KeyFilter::BandPass)));
+    assert_eq!(read(&clone.param_set()), Some(step(KeyFilter::Off)));
     let node = gate(KeyFilter::HighPass, -30.0, 100.0, 1.0);
     let (fork, clone) = (node.fork_fresh(), node.clone());
-    assert!(key_filter_word(&node).store(KeyFilter::Off));
-    assert_eq!(key_filter_word(&fork).load(), Some(KeyFilter::HighPass));
-    assert_eq!(key_filter_word(&clone).load(), Some(KeyFilter::Off));
+    assert_eq!(
+        node.param_set()
+            .set(UnitParam::KeyFilter, step(KeyFilter::Off)),
+        Ok(())
+    );
+    assert_eq!(read(&fork.param_set()), Some(step(KeyFilter::HighPass)));
+    assert_eq!(read(&clone.param_set()), Some(step(KeyFilter::Off)));
 }

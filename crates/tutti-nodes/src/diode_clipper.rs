@@ -230,7 +230,7 @@ mod tests {
         let impulse = tutti_fixtures::signal::impulse::<f32>(tutti_units::Samples::new(64));
         let reported = |drive: f64| {
             let mut n = node(1_000.0, drive);
-            crate::test_support::reported_tail(&mut n, &[&impulse])
+            crate::test_support::reported_tail(&mut n, &[&impulse], &[])
         };
         assert_eq!(
             crate::test_support::non_ringing(&DiodeClipperSet),

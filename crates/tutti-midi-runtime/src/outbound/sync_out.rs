@@ -157,8 +157,7 @@ impl SyncOut {
 /// What a [`SyncOut`] is made from: the [`MidiGroup`] it sends on and what it
 /// sends from its first block. The Group is structure (the node's clock and
 /// Machine Control state are the Group's), so a config on another Group makes
-/// another node. The messages are a setting with no
-/// [`SettingKind`](tutti_units::SettingKind), so nothing writes them to a
+/// another node. The messages are a setting, which has no address, so nothing writes them to a
 /// running node: a config with other messages makes another node too. A running
 /// node's messages change live through [`SyncOutControls::messages`].
 ///
@@ -234,7 +233,7 @@ impl<F: Float> NodeConfig<F> for SyncOutConfig {
         self.group == other.group && self.settings.messages == other.settings.messages
     }
 
-    /// None: the one setting, `messages`, has no [`SettingKind`](tutti_units::SettingKind).
+    /// None: the one setting, `messages`, has no address.
     fn initials(&self) -> Initials {
         Initials::new()
     }

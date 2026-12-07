@@ -273,8 +273,12 @@ pub(crate) fn drive_kernel<K: Kernel>(
 }
 
 /// The tail `node` reports for one block of `inputs` (one slice per input port) at frame 0,
-/// its params at their bases.
-pub(crate) fn reported_tail(node: &mut dyn Node, inputs: &[&[f32]]) -> Option<tutti_units::Tail> {
+/// its params at their bases but those `params` drives.
+pub(crate) fn reported_tail(
+    node: &mut dyn Node,
+    inputs: &[&[f32]],
+    params: &[Option<&[f32]>],
+) -> Option<tutti_units::Tail> {
     use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportPosition};
     let env = Env {
         frame: tutti_units::Frame::new(0),
@@ -284,8 +288,16 @@ pub(crate) fn reported_tail(node: &mut dyn Node, inputs: &[&[f32]]) -> Option<tu
         changes: TransportChanges::NONE,
         play: PlayClock::ZERO,
     };
-    tutti_node_contract::drive_input(node, &env, Planes::new(inputs).unwrap(), &[], &[])
+    tutti_node_contract::drive_input(node, &env, Planes::new(inputs).unwrap(), params, &[])
         .reported_tail
+}
+
+/// `node` (audio and key in) driven on param port `port` over one block reports no tail.
+pub(crate) fn assert_driven_row_reports_no_tail(node: &mut dyn Node, port: usize) {
+    let (lane, audio) = ([1.0f32; 64], [0.5f32; 64]);
+    let mut driven = vec![None; port + 1];
+    driven[port] = Some(&lane[..]);
+    assert_eq!(reported_tail(node, &[&audio, &audio], &driven), None);
 }
 
 /// The addresses of the controls `set` flags `no_ring`, in port order.

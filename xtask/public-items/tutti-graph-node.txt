@@ -115,7 +115,6 @@ fn node::NodeParts::params
 fn node::NodeParts::published
 fn node::NodeParts::published_shared
 fn node::NodeParts::reclaimer
-fn node::NodeParts::settings
 fn node::Prepare::declick
 fn node::Prepare::enter_rt_scope
 fn node::Prepare::max_block
@@ -162,8 +161,6 @@ fn node::config::Initials::param
 fn node::config::Initials::params
 fn node::config::Initials::published
 fn node::config::Initials::published_values
-fn node::config::Initials::setting
-fn node::config::Initials::settings
 fn node::config::PublishedInitial::value
 fn node::config::Shared::arc
 fn node::config::Shared::new
@@ -336,12 +333,6 @@ fn node::rates::SampleRates::min
 fn node::rates::SampleRates::new
 fn node::rates::SampleRates::of
 fn node::render_mode::RenderMode::is_offline
-fn node::setting::ErasedSetting::cell
-fn node::setting::ErasedSetting::kind
-fn node::setting::ErasedSetting::load
-fn node::setting::ErasedSetting::new
-fn node::setting::ErasedSetting::store
-fn node::setting::ErasedSetting::word
 fn node::shape::Shape::audio_in
 fn node::shape::Shape::audio_out
 fn node::shape::Shape::buses
@@ -497,7 +488,6 @@ struct node::param_event::ParamSegment
 struct node::param_event::SegmentTiming
 struct node::play::PlayClock
 struct node::rates::SampleRates
-struct node::setting::ErasedSetting
 struct node::shape::MainPorts
 struct node::shape::Shape
 struct node::time::BeatCrossings
@@ -532,7 +522,6 @@ trait node::declare::sealed::Sealed
 trait node::fork::ForkHealth
 trait node::fork::ForkSource
 trait node::instrument::InstrumentNode
-trait node::setting::HasSetting
 trait node::setting::SettingCell
 trait published::HasPublished
 trait published::Published

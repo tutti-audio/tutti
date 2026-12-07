@@ -735,7 +735,6 @@ impl tutti_graph_node::IntoNode for BoundPlugin {
                     reclaimer,
                     published,
                     adopted,
-                    settings,
                 } = tutti_graph_node::IntoNode::into_parts(*c);
                 tutti_graph_node::NodeParts {
                     node,
@@ -746,7 +745,6 @@ impl tutti_graph_node::IntoNode for BoundPlugin {
                     reclaimer,
                     published,
                     adopted,
-                    settings,
                 }
             }
             // The controls are the client's, shared with this node's cells: the
@@ -765,7 +763,6 @@ impl tutti_graph_node::IntoNode for BoundPlugin {
                     reclaimer,
                     published,
                     adopted,
-                    settings,
                     controls: _,
                 } = node.into_parts();
                 tutti_graph_node::NodeParts {
@@ -777,7 +774,6 @@ impl tutti_graph_node::IntoNode for BoundPlugin {
                     reclaimer,
                     published,
                     adopted,
-                    settings,
                 }
             }
         }

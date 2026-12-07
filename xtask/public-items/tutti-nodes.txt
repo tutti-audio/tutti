@@ -420,6 +420,7 @@ struct karplus_strong::KarplusStrongSet
 struct kernel::ControlSignals
 struct kernel::KernelConfig
 struct kernel::KernelNode
+struct lfo::LfoConfig
 struct lfo::LfoNode
 struct mid_side::MidSideConfig
 struct mid_side::MidSideNode

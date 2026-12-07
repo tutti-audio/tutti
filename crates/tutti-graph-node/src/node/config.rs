@@ -8,7 +8,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-use tutti_units::{SettingKind, UnitAddr};
+use tutti_units::UnitAddr;
 
 use crate::published::PublishedKind;
 
@@ -23,11 +23,10 @@ use crate::node::IntoNode;
 ///
 /// A config is compared by its structure, not its values. A field that decides
 /// what the node is (the `#[required]` and `#[option]` fields, each
-/// `PartialEq`) is structure: a change builds a new node. A setting with no
-/// [`SettingKind`] has no address, so nothing can write a changed initial to a
-/// running node: it is structure too. A declared param, a kinded setting and a
-/// published value are values: a change is a write to the running node, which
-/// keeps its state.
+/// `PartialEq`) is structure: a change builds a new node. A `settings`
+/// entry has no address, so nothing can write a changed initial to a running node: it is
+/// structure too. A declared param and a published value are values: a change is a write
+/// to the running node, which keeps its state.
 pub trait NodeConfig<F: Float = f32>: Clone + Send + 'static {
     /// What the config makes.
     type Node: IntoNode<F> + Send + 'static;
@@ -39,31 +38,28 @@ pub trait NodeConfig<F: Float = f32>: Clone + Send + 'static {
     /// The cells form's `build` has no use for it.
     fn build(&self, host: &HostValues) -> Self::Node;
 
-    /// Whether `other` makes the same node but for its values (params and kinded settings):
+    /// Whether `other` makes the same node but for its values (its params):
     /// `false` means a new node, `true` means the running node stays and the
     /// differing [`initials`](Self::initials) are written to it.
     fn same_structure(&self, other: &Self) -> bool;
 
-    /// The initial value of each declared param, kinded setting and published
+    /// The initial value of each declared param and published
     /// value the config gives. Read from the config's fields, never by building the node.
     fn initials(&self) -> Initials;
 }
 
 /// The initial values a config gives, by address: each declared param's raw in its
-/// unit, each setting that has a [`SettingKind`] as its encoded word, and each
-/// published value by its [`PublishedKind`].
+/// unit, and each published value by its [`PublishedKind`].
 ///
-/// A param left out has no value (an `Option` param given none). A setting with
-/// no kind has no address, so it is not listed: it is structure, compared by
+/// A param left out has no value (an `Option` param given none). A `settings`
+/// entry has no address, so it is not listed: it is structure, compared by
 /// [`NodeConfig::same_structure`].
 ///
 /// Listed in declaration order, and two lists of one config type compare in that
-/// order: a hand-written [`NodeConfig::initials`] lists its params and settings in
-/// one fixed order.
+/// order: a hand-written [`NodeConfig::initials`] lists its params in one fixed order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Initials {
     params: Vec<(UnitAddr, f64)>,
-    settings: Vec<(SettingKind, u64)>,
     published: Vec<PublishedInitial>,
 }
 
@@ -121,8 +117,7 @@ impl fmt::Debug for PublishedInitial {
 }
 
 impl Initials {
-    /// No initial values: a config adds its own with [`param`](Self::param) and
-    /// [`setting`](Self::setting).
+    /// No initial values: a config adds its own with [`param`](Self::param).
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -132,14 +127,6 @@ impl Initials {
     #[must_use]
     pub fn param(mut self, addr: UnitAddr, raw: f64) -> Self {
         self.params.push((addr, raw));
-        self
-    }
-
-    /// Also `word` ([`AtomicWord::to_word`](tutti_rt::AtomicWord::to_word) of the
-    /// value) as the initial value of the setting of `kind`.
-    #[must_use]
-    pub fn setting(mut self, kind: SettingKind, word: u64) -> Self {
-        self.settings.push((kind, word));
         self
     }
 
@@ -160,13 +147,6 @@ impl Initials {
     #[must_use]
     pub fn params(&self) -> &[(UnitAddr, f64)] {
         &self.params
-    }
-
-    /// The settings' initial words ([`AtomicWord::to_word`](tutti_rt::AtomicWord::to_word)),
-    /// in declaration order.
-    #[must_use]
-    pub fn settings(&self) -> &[(SettingKind, u64)] {
-        &self.settings
     }
 }
 

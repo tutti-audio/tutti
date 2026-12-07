@@ -509,7 +509,7 @@ pub use node::param_event::{ParamEvent, ParamKind, ParamRamp, ParamSegment, Segm
 pub use node::play::PlayClock;
 pub use node::rates::SampleRates;
 pub use node::render_mode::RenderMode;
-pub use node::setting::{ErasedSetting, HasSetting, SettingCell};
+pub use node::setting::SettingCell;
 pub use node::shape::{MainPorts, Shape};
 pub use node::time::{
     BeatCrossings, Continuity, Due, Env, MAX_TRANSPORT_CHANGES, Offset, TransportChange,
@@ -541,7 +541,7 @@ pub mod __private {
     pub use std::sync::Arc;
     pub use tutti_buffers::Float;
     pub use tutti_rt::{AtomicCell, AtomicWord, Param};
-    pub use tutti_units::{Setting, UnitAddr, UnitParam};
+    pub use tutti_units::{UnitAddr, UnitParam};
 }
 
 #[cfg(test)]

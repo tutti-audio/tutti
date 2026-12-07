@@ -2,8 +2,9 @@
 //! the running node, which is kept, and its structure swaps the node.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_nodes::{DelayConfig, DelayControls, DelayLayout, DelaySync, MaxDelay};
+use tutti_nodes::{DelayConfig, DelayControls, DelayLayout, MaxDelay};
 use tutti_session::{KeyError, NodeDecl, Patched, Session};
+use tutti_units::DelaySync;
 use tutti_units::{Feedback, SampleRate, Seconds};
 
 const MAX: MaxDelay = MaxDelay::of(Seconds::new(1.0));
@@ -32,7 +33,7 @@ fn declare(s: &mut Session, config: DelayConfig) -> Patched<&'static str> {
 }
 
 /// **A delay declared again with new values keeps its node**: the feedback and the
-/// kinded sync are written to it, nothing is rebuilt, and the key is the same.
+/// stepped sync are written to it, nothing is rebuilt, and the key is the same.
 #[test]
 fn a_delays_changed_values_are_written_to_the_kept_node() {
     let mut s = session();
