@@ -23,43 +23,71 @@ fn system(message: System) -> Ump {
     Message::System(G, message).into()
 }
 
-/// What a follower said to the messages fed to it.
-macro_rules! rig {
-    ($name:ident, $follower:ty, $event:ty) => {
-        struct $name {
-            follower: $follower,
-            heard: Vec<$event>,
-        }
-
-        impl $name {
-            fn new() -> Self {
-                Self {
-                    follower: <$follower>::new(),
-                    heard: Vec::new(),
-                }
-            }
-
-            fn feed(&mut self, ump: Ump, seconds: f64) {
-                let heard = &mut self.heard;
-                self.follower.step(ump, at(seconds), &mut |e| heard.push(e));
-            }
-
-            fn poll(&mut self, seconds: f64) {
-                let heard = &mut self.heard;
-                self.follower.poll(at(seconds), &mut |e| heard.push(e));
-            }
-
-            fn take(&mut self) -> Vec<$event> {
-                std::mem::take(&mut self.heard)
-            }
-        }
-    };
+/// The two followers' shared surface in these tests: the library gives them inherent
+/// methods over their own event types.
+trait Follower {
+    type Event;
+    fn new() -> Self;
+    fn step(&mut self, ump: Ump, at: Seconds, out: &mut impl FnMut(Self::Event));
+    fn poll(&mut self, now: Seconds, out: &mut impl FnMut(Self::Event));
 }
 
-rig!(BeatRig, BeatClockFollower, BeatClockEvent);
-rig!(MtcRig, MtcFollower, MtcEvent);
+impl Follower for BeatClockFollower {
+    type Event = BeatClockEvent;
+    fn new() -> Self {
+        Self::new()
+    }
+    fn step(&mut self, ump: Ump, at: Seconds, out: &mut impl FnMut(BeatClockEvent)) {
+        self.step(ump, at, out);
+    }
+    fn poll(&mut self, now: Seconds, out: &mut impl FnMut(BeatClockEvent)) {
+        self.poll(now, out);
+    }
+}
 
-impl BeatRig {
+impl Follower for MtcFollower {
+    type Event = MtcEvent;
+    fn new() -> Self {
+        Self::new()
+    }
+    fn step(&mut self, ump: Ump, at: Seconds, out: &mut impl FnMut(MtcEvent)) {
+        self.step(ump, at, out);
+    }
+    fn poll(&mut self, now: Seconds, out: &mut impl FnMut(MtcEvent)) {
+        self.poll(now, out);
+    }
+}
+
+/// What a follower said to the messages fed to it.
+struct Rig<F: Follower> {
+    follower: F,
+    heard: Vec<F::Event>,
+}
+
+impl<F: Follower> Rig<F> {
+    fn new() -> Self {
+        Self {
+            follower: F::new(),
+            heard: Vec::new(),
+        }
+    }
+
+    fn feed(&mut self, ump: Ump, seconds: f64) {
+        let heard = &mut self.heard;
+        self.follower.step(ump, at(seconds), &mut |e| heard.push(e));
+    }
+
+    fn poll(&mut self, seconds: f64) {
+        let heard = &mut self.heard;
+        self.follower.poll(at(seconds), &mut |e| heard.push(e));
+    }
+
+    fn take(&mut self) -> Vec<F::Event> {
+        std::mem::take(&mut self.heard)
+    }
+}
+
+impl Rig<BeatClockFollower> {
     fn tempos(&self) -> Vec<Bpm> {
         self.heard
             .iter()
@@ -72,7 +100,7 @@ impl BeatRig {
 }
 
 /// `count` ticks from `start` seconds, `period` apart; the time after the last.
-fn ticks(rig: &mut BeatRig, start: f64, period: f64, count: usize) -> f64 {
+fn ticks(rig: &mut Rig<BeatClockFollower>, start: f64, period: f64, count: usize) -> f64 {
     let mut t = start;
     for _ in 0..count {
         rig.feed(system(System::TimingClock), t);
@@ -97,7 +125,7 @@ fn beat_locate(e: &BeatClockEvent) -> Option<f64> {
 #[test]
 fn a_steady_clock_gives_its_exact_bpm() {
     for bpm in [30.0, 60.0, 90.0, 120.0, 133.5, 180.0, 240.0, 300.0] {
-        let mut rig = BeatRig::new();
+        let mut rig = Rig::<BeatClockFollower>::new();
         ticks(&mut rig, 0.0, period_of(bpm), 48);
         let tempos = rig.tempos();
         assert_eq!(tempos.len(), 1, "{bpm}: {tempos:?}");
@@ -113,7 +141,7 @@ fn a_steady_clock_gives_its_exact_bpm() {
 /// reports `Locked` on the `LOCK_TICKS`-th tick and not before.
 #[test]
 fn it_locks_on_the_lock_ticks_th_consistent_tick() {
-    let mut rig = BeatRig::new();
+    let mut rig = Rig::<BeatClockFollower>::new();
     let p = period_of(120.0);
     ticks(&mut rig, 0.0, p, MidiClockDecoder::LOCK_TICKS - 1);
     assert!(!rig.follower.locked());
@@ -182,7 +210,7 @@ fn a_jittered_clock_converges_within_the_bound() {
 /// once only.
 #[test]
 fn a_tempo_change_is_announced_once_the_fit_has_moved() {
-    let mut rig = BeatRig::new();
+    let mut rig = Rig::<BeatClockFollower>::new();
     let t = ticks(&mut rig, 0.0, period_of(120.0), 96);
     assert_eq!(rig.tempos().len(), 1, "steady: announced once");
     ticks(&mut rig, t, period_of(150.0), 96);
@@ -202,7 +230,7 @@ fn a_tempo_change_is_announced_once_the_fit_has_moved() {
 /// the lock is released at it and taken again after a quarter note more.
 #[test]
 fn a_missed_tick_unlocks_and_the_clock_locks_again() {
-    let mut rig = BeatRig::new();
+    let mut rig = Rig::<BeatClockFollower>::new();
     let p = period_of(120.0);
     let t = ticks(&mut rig, 0.0, p, 30);
     assert!(rig.follower.locked());
@@ -223,7 +251,7 @@ fn a_missed_tick_unlocks_and_the_clock_locks_again() {
 /// neither, and the unlock is said once.
 #[test]
 fn a_dropout_unlocks_and_stops_a_started_transport() {
-    let mut rig = BeatRig::new();
+    let mut rig = Rig::<BeatClockFollower>::new();
     let p = period_of(120.0);
     rig.feed(system(System::Start), 0.0);
     let t = ticks(&mut rig, 0.0, p, 48);
@@ -260,7 +288,7 @@ fn song_position_pointer_sixteenths_map_to_beats() {
         (0x0123, 72.75),
         (0x3FFF, 4095.75),
     ] {
-        let mut rig = BeatRig::new();
+        let mut rig = Rig::<BeatClockFollower>::new();
         rig.feed(system(System::SongPosition(U14::of(sixteenths))), 0.0);
         let located: Vec<f64> = rig.heard.iter().filter_map(beat_locate).collect();
         assert_eq!(located, [beats], "pointer {sixteenths}");
@@ -273,7 +301,7 @@ fn song_position_pointer_sixteenths_map_to_beats() {
 /// pointer plus the clocks counted, and a Start after it begins at 0 again.
 #[test]
 fn start_continue_and_stop_drive_play_state() {
-    let mut rig = BeatRig::new();
+    let mut rig = Rig::<BeatClockFollower>::new();
     rig.feed(system(System::SongPosition(U14::of(16))), 0.0);
     rig.take();
     rig.feed(system(System::Continue), 0.1);
@@ -307,14 +335,14 @@ fn start_continue_and_stop_drive_play_state() {
 /// Beat Clock follower, a Timing Clock to an MTC one.
 #[test]
 fn messages_of_the_other_kind_are_ignored() {
-    let mut clock = BeatRig::new();
+    let mut clock = Rig::<BeatClockFollower>::new();
     clock.feed(
         midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000),
         0.0,
     );
     clock.feed(quarter(0, 0), 0.0);
     assert!(clock.heard.is_empty());
-    let mut mtc = MtcRig::new();
+    let mut mtc = Rig::<MtcFollower>::new();
     for i in 0..48 {
         mtc.feed(system(System::TimingClock), f64::from(i) * period_of(120.0));
     }
@@ -356,7 +384,14 @@ fn cycle(h: u8, m: u8, s: u8, f: u8, rate: u8, fps: f64, start: f64) -> Vec<(Ump
 
 /// Feeds `cycles` consecutive cycles from `h:m:s:f` (non-drop, within the
 /// second); returns the time after the last piece's slot.
-fn run_mtc(rig: &mut MtcRig, rate: (u8, f64), s: u8, f: u8, start: f64, cycles: u8) -> f64 {
+fn run_mtc(
+    rig: &mut Rig<MtcFollower>,
+    rate: (u8, f64),
+    s: u8,
+    f: u8,
+    start: f64,
+    cycles: u8,
+) -> f64 {
     let (code, fps) = rate;
     let mut t = start;
     for c in 0..cycles {
@@ -368,7 +403,7 @@ fn run_mtc(rig: &mut MtcRig, rate: (u8, f64), s: u8, f: u8, start: f64, cycles: 
     t
 }
 
-fn time_locates(rig: &MtcRig) -> Vec<f64> {
+fn time_locates(rig: &Rig<MtcFollower>) -> Vec<f64> {
     rig.heard
         .iter()
         .filter_map(|e| match e {
@@ -386,7 +421,7 @@ fn time_locates(rig: &MtcRig) -> Vec<f64> {
 #[test]
 fn quarter_frames_give_the_position_at_every_frame_rate() {
     for rate in RATES {
-        let mut rig = MtcRig::new();
+        let mut rig = Rig::<MtcFollower>::new();
         // 1 s, frames 4, then two cycles on: the third locks.
         run_mtc(&mut rig, rate, 1, 4, 0.0, 3);
         let located = time_locates(&rig);
@@ -427,7 +462,7 @@ fn quarter_frames_give_the_position_at_every_frame_rate() {
 /// **Three consistent cycles lock, two do not**: the first two make no event.
 #[test]
 fn mtc_locks_after_three_consistent_cycles() {
-    let mut rig = MtcRig::new();
+    let mut rig = Rig::<MtcFollower>::new();
     run_mtc(
         &mut rig,
         RATES[1],
@@ -448,7 +483,7 @@ fn mtc_locks_after_three_consistent_cycles() {
 #[test]
 fn a_jump_while_playing_locates_and_a_steady_run_does_not() {
     let rate = RATES[1];
-    let mut rig = MtcRig::new();
+    let mut rig = Rig::<MtcFollower>::new();
     let t = run_mtc(&mut rig, rate, 0, 0, 0.0, 6);
     assert_eq!(time_locates(&rig).len(), 1, "the lock's own");
     rig.take();
@@ -471,7 +506,7 @@ fn full_frame(h: u8, m: u8, s: u8, f: u8, rate: u8) -> Vec<Ump> {
 #[test]
 fn a_full_message_locates() {
     for (code, fps) in RATES {
-        let mut rig = MtcRig::new();
+        let mut rig = Rig::<MtcFollower>::new();
         for ump in full_frame(1, 2, 3, 4, code) {
             rig.feed(ump, 0.0);
         }
@@ -510,7 +545,7 @@ fn a_full_message_locates() {
 #[test]
 fn a_full_message_while_playing_locates_once() {
     let rate = RATES[1];
-    let mut rig = MtcRig::new();
+    let mut rig = Rig::<MtcFollower>::new();
     let t = run_mtc(&mut rig, rate, 0, 0, 0.0, 4);
     rig.take();
     for ump in full_frame(0, 0, 30, 0, 1) {
@@ -531,7 +566,7 @@ fn a_full_message_while_playing_locates_once() {
 #[test]
 fn an_mtc_dropout_unlocks_and_stops() {
     let rate = RATES[3];
-    let mut rig = MtcRig::new();
+    let mut rig = Rig::<MtcFollower>::new();
     let t = run_mtc(&mut rig, rate, 0, 0, 0.0, 5);
     let last = t - 2.0 / 30.0 + 7.0 / 120.0;
     assert!(rig.follower.locked());

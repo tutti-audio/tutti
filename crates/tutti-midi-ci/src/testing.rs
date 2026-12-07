@@ -135,19 +135,32 @@ pub(super) trait Action {
     fn message(&self) -> Option<&CiMessage>;
 }
 
-macro_rules! action {
-    ($($action:ident),*) => {$(
-        impl Action for $action {
-            fn message(&self) -> Option<&CiMessage> {
-                match self {
-                    Self::Send(message) => Some(message),
-                    _ => None,
-                }
-            }
+impl Action for CiAction {
+    fn message(&self) -> Option<&CiMessage> {
+        match self {
+            Self::Send(message) => Some(message),
+            _ => None,
         }
-    )*};
+    }
 }
-action!(CiAction, ProcessAction, ProfileAction);
+
+impl Action for ProcessAction {
+    fn message(&self) -> Option<&CiMessage> {
+        match self {
+            Self::Send(message) => Some(message),
+            _ => None,
+        }
+    }
+}
+
+impl Action for ProfileAction {
+    fn message(&self) -> Option<&CiMessage> {
+        match self {
+            Self::Send(message) => Some(message),
+            _ => None,
+        }
+    }
+}
 
 /// The messages among `actions`, in order.
 pub(super) fn sent<A: Action>(actions: &[A]) -> Vec<&CiMessage> {

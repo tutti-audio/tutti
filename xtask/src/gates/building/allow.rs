@@ -19,7 +19,6 @@ pub(in crate::gates) struct Allow {
 pub(super) const FFI: &str = "crates/*-ffi/";
 
 pub(super) const CTOR: &[Rule] = &[Rule::CtorResult];
-const RANGE: &[Rule] = &[Rule::RangeMacro];
 const SETTER: &[Rule] = &[Rule::Setter];
 pub(super) const WIDTH: &[Rule] = &[Rule::ConfigWidth];
 const DEFAULT_ENUM: &[Rule] = &[Rule::DefaultEnumArg];
@@ -398,12 +397,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "reading OS entropy: the failure is the OS's, not a value's",
     ),
     ty(
-        "crates/tutti-midi-ci/src/pe/resource/fields.rs",
-        "",
-        RANGE,
-        "text_enum! writes a closed enum keyed by its spec text, not a number range; `new(text)` returns the variant or `None`",
-    ),
-    ty(
         "crates/tutti-midi-ci/",
         "PeData::decode",
         CTOR,
@@ -655,12 +648,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "ProfileInitiator::set_off",
         SETTER,
         "the spec's Set Profile Off message (M2-102): a request to the peer, not a setter of the initiator",
-    ),
-    ty(
-        "crates/tutti-midi-ci/src/pe/limits.rs",
-        "",
-        RANGE,
-        "text_type! writes a text newtype over `Text` or `String` keyed by an alphabet and a byte bound, not a number range; `new(text)` returns the value or `None`",
     ),
     ty(
         "crates/tutti-midi-file/src/file.rs",

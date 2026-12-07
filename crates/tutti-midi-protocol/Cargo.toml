@@ -22,6 +22,7 @@ default = []
 serde = ["dep:serde", "tutti-ump/serde"]
 
 [dependencies]
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 tutti-units = { version = "0.0.1", path = "../tutti-units", default-features = false }
 tutti-music = { version = "0.0.1", path = "../tutti-music", default-features = false }
 tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }

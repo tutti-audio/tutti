@@ -4,7 +4,8 @@
 //! over a user's enum or struct. It depends on no tutti crate; the code it writes names
 //! `::tutti_rt` (`AtomicWord`, `Id`), the graph crate (`Params`, `Stepped`: spelled once, in
 //! `graph_crate`) or the units crate (`Ranged`: `units_crate`), which the deriving crate
-//! depends on. `OpaqueDebug` writes `::core` paths only.
+//! depends on. `OpaqueDebug`, `Kinded`, `WireEnum`, `TextEnum` and `Payloads` write `::core`
+//! paths and the user's own types only; `CheckedText` also names `::std`'s `String`.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
@@ -220,6 +221,86 @@ pub fn derive_kinded(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Writes `from_wire` and `wire` for a fieldless enum whose variants each stand for one byte.
+///
+/// The byte is a variant attribute, `#[wire(0x01)]`, an integer literal that fits a `u8`.
+/// `const fn from_wire(u8) -> Option<Self>` is `None` for a byte no variant has, and
+/// `const fn wire(self) -> u8` is the variant's byte. The enum writes its own `derive`
+/// list (`Clone, Copy, Debug, PartialEq, Eq, Hash`). It is a different derive from
+/// [`TextEnum`]: the two write different methods, and one derive would choose which by the
+/// kind of the literal.
+///
+/// A struct, a union, a generic enum, an empty enum, a variant with fields, a variant
+/// without exactly one `#[wire(..)]`, a value that is no byte and a byte two variants share
+/// are compile errors that name the type and the reason.
+#[proc_macro_derive(WireEnum, attributes(wire))]
+pub fn derive_wire_enum(input: TokenStream) -> TokenStream {
+    valued_enum::expand_wire(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Writes `as_str`, `new` and `TryFrom<&str>` for a fieldless enum whose variants each stand
+/// for one text.
+///
+/// The text is a variant attribute, `#[text("cc")]`, a string literal, and
+/// `#[text_enum(error = UnlistedText)]` on the enum names the error struct, which has one
+/// field `allowed: &'static [&'static str]`: every text in declaration order. `const fn
+/// as_str(self) -> &'static str` is the variant's text, `new(&str) -> Option<Self>` and
+/// `TryFrom<&str>` read a text back. The enum writes its own `derive` list (`Clone, Copy,
+/// Debug, PartialEq, Eq, Hash`). See [`WireEnum`] for why this is a derive of its own.
+///
+/// A struct, a union, a generic enum, an empty enum, a variant with fields, a variant
+/// without exactly one `#[text(..)]`, a value that is no string, a missing `error` and a
+/// text two variants share are compile errors that name the type and the reason.
+#[proc_macro_derive(TextEnum, attributes(text, text_enum))]
+pub fn derive_text_enum(input: TokenStream) -> TokenStream {
+    valued_enum::expand_text(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Writes a checked text type's `new`, `as_str`, `TryFrom<&str>`, `TryFrom<String>`,
+/// `From<Self> for String` and `Display`.
+///
+/// It is written on a tuple struct `Name(Store)` with one private field and no generics.
+/// The type writes its own `derive` list (`Clone, Debug, PartialEq, Eq, Hash`) and, where it
+/// is stored, `cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(try_from =
+/// "String", into = "String"))`: a derive cannot add derives.
+/// `#[checked_text(error = Err, held = Held, check = ..)]` names the error type (it
+/// implements `From` of what the store refuses), the trait whose `fn hold(&str) ->
+/// Result<Store, StoreError>` makes the store from the text, and the check: a closure or fn
+/// path that is a `fn(&str) -> Result<(), Err>`. The check runs first, so a character the
+/// type does not allow is named before a length, then `hold` makes the store and refuses a
+/// length.
+///
+/// An enum, a union, a named-field, unit or multi-field struct, a generic type and a missing,
+/// repeated or incomplete attribute are compile errors that name the type and the reason.
+/// The code it writes names `::core` and `::std`'s `String` and `ToOwned`.
+#[proc_macro_derive(CheckedText, attributes(checked_text))]
+pub fn derive_checked_text(input: TokenStream) -> TokenStream {
+    checked_text::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Writes `From<Payload> for Enum` and `TryFrom<Enum> for Payload` for each variant of an
+/// enum whose variants are all newtypes.
+///
+/// The `TryFrom` error is the enum itself, handed back when it holds another variant. The
+/// payload types are compared by their tokens, so a type written two ways is not seen as one;
+/// a repeat the compiler finds is a conflicting impl.
+///
+/// A struct, a union, a generic enum, an empty enum, a variant that is not a one-field tuple
+/// and two variants with the same payload type are compile errors that name the type and
+/// the variants.
+#[proc_macro_derive(Payloads)]
+pub fn derive_payloads(input: TokenStream) -> TokenStream {
+    payloads::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// The graph crate's path as derived code names it: the one place a derive spells the crate
 /// that owns `Params`' and `Stepped`'s traits and support items.
 fn graph_crate() -> TokenStream2 {
@@ -232,12 +313,15 @@ fn units_crate() -> TokenStream2 {
     quote!(::tutti_units)
 }
 
+mod checked_text;
 mod id;
 mod kinded;
 mod opaque_debug;
 mod params;
+mod payloads;
 mod ranged;
 mod stepped;
+mod valued_enum;
 
 #[cfg(test)]
 mod tests;

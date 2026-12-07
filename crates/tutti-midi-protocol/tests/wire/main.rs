@@ -11,3 +11,4 @@ mod time;
 mod tuning;
 mod ump_ranges;
 mod universal;
+mod wire_enums;

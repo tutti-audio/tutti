@@ -1,6 +1,7 @@
 //! The values MIDI Machine Control commands and information fields are made
 //! of: time code, speeds, track bitmaps, user bits and names (RP-013 pp.8 to 12).
 
+use tutti_derive::WireEnum;
 use tutti_ump::{U4, U7, first_non_seven_bit};
 
 use super::MmcBytes;
@@ -10,62 +11,27 @@ use tutti_units::{Seconds, TimecodeFrames};
 use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;
 
-/// Declares a fieldless enum with a wire byte for each variant.
-macro_rules! wire_enum {
-    (
-        $(#[$meta:meta])*
-        $name:ident {
-            $($(#[$vmeta:meta])* $variant:ident = $value:literal),+ $(,)?
-        }
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum $name {
-            $($(#[$vmeta])* $variant),+
-        }
-
-        impl $name {
-            /// The variant a wire byte names, or `None` for a byte the
-            /// specification leaves undefined.
-            #[must_use]
-            pub const fn from_wire(byte: u8) -> Option<Self> {
-                match byte {
-                    $($value => Some(Self::$variant),)+
-                    _ => None,
-                }
-            }
-
-            /// The wire byte of the variant.
-            #[must_use]
-            pub const fn wire(self) -> u8 {
-                match self {
-                    $(Self::$variant => $value),+
-                }
-            }
-        }
-    };
-}
-pub(super) use wire_enum;
-
-wire_enum! {
-    /// The direction of a speed or a step (RP-013 pp.11 and 30): the `g` bit.
-    MmcDirection {
-        /// `0`: forward.
-        Forward = 0,
-        /// `1`: reverse.
-        Reverse = 1,
-    }
+/// The direction of a speed or a step (RP-013 pp.11 and 30): the `g` bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcDirection {
+    /// `0`: forward.
+    #[wire(0)]
+    Forward,
+    /// `1`: reverse.
+    #[wire(1)]
+    Reverse,
 }
 
-wire_enum! {
-    /// The sign of a time code or short time code (RP-013 pp.8 and 9): the
-    /// `g` bit of the frames byte.
-    MmcSign {
-        /// `0`: zero or above.
-        Positive = 0,
-        /// `1`: below zero, where the field permits signed time code.
-        Negative = 1,
-    }
+/// The sign of a time code or short time code (RP-013 pp.8 and 9): the
+/// `g` bit of the frames byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcSign {
+    /// `0`: zero or above.
+    #[wire(0)]
+    Positive,
+    /// `1`: below zero, where the field permits signed time code.
+    #[wire(1)]
+    Negative,
 }
 
 tutti_units::ranged! {

@@ -1,51 +1,66 @@
 //! Information fields: what a MIDI Machine Control response carries and a WRITE
 //! loads (RP-013 pp.44 to 74).
 
+use tutti_derive::WireEnum;
 use tutti_ump::U7;
 
 use crate::smpte::MtcRate;
 
 use super::values::{
     MmcFragment, MmcName, MmcPosition, MmcSegmentBytes, MmcShortTimeCode, MmcSlot, MmcSpeed,
-    MmcTimeCode, MmcTrackBitmap, MmcUserBits, wire_enum,
+    MmcTimeCode, MmcTrackBitmap, MmcUserBits,
 };
 use super::{MmcCommands, MmcNames};
 
-wire_enum! {
-    /// The time code fields of five bytes (names `01` to `0F`, RP-013 pp.44 to 47);
-    /// the short form of each is its name plus `20`.
-    MmcTimeCodeName {
-        /// `01`, read/write.
-        SelectedTimeCode = 0x01,
-        /// `02`, read only.
-        SelectedMasterCode = 0x02,
-        /// `03`, read/write.
-        RequestedOffset = 0x03,
-        /// `04`, read only.
-        ActualOffset = 0x04,
-        /// `05`, read only.
-        LockDeviation = 0x05,
-        /// `06`, read/write.
-        GeneratorTimeCode = 0x06,
-        /// `07`, read only.
-        MidiTimeCodeInput = 0x07,
-        /// `08`: general purpose register 0, the locate point.
-        Gp0 = 0x08,
-        /// `09`: general purpose register 1.
-        Gp1 = 0x09,
-        /// `0A`: general purpose register 2.
-        Gp2 = 0x0A,
-        /// `0B`: general purpose register 3.
-        Gp3 = 0x0B,
-        /// `0C`: general purpose register 4.
-        Gp4 = 0x0C,
-        /// `0D`: general purpose register 5.
-        Gp5 = 0x0D,
-        /// `0E`: general purpose register 6.
-        Gp6 = 0x0E,
-        /// `0F`: general purpose register 7.
-        Gp7 = 0x0F,
-    }
+/// The time code fields of five bytes (names `01` to `0F`, RP-013 pp.44 to 47);
+/// the short form of each is its name plus `20`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcTimeCodeName {
+    /// `01`, read/write.
+    #[wire(0x01)]
+    SelectedTimeCode,
+    /// `02`, read only.
+    #[wire(0x02)]
+    SelectedMasterCode,
+    /// `03`, read/write.
+    #[wire(0x03)]
+    RequestedOffset,
+    /// `04`, read only.
+    #[wire(0x04)]
+    ActualOffset,
+    /// `05`, read only.
+    #[wire(0x05)]
+    LockDeviation,
+    /// `06`, read/write.
+    #[wire(0x06)]
+    GeneratorTimeCode,
+    /// `07`, read only.
+    #[wire(0x07)]
+    MidiTimeCodeInput,
+    /// `08`: general purpose register 0, the locate point.
+    #[wire(0x08)]
+    Gp0,
+    /// `09`: general purpose register 1.
+    #[wire(0x09)]
+    Gp1,
+    /// `0A`: general purpose register 2.
+    #[wire(0x0A)]
+    Gp2,
+    /// `0B`: general purpose register 3.
+    #[wire(0x0B)]
+    Gp3,
+    /// `0C`: general purpose register 4.
+    #[wire(0x0C)]
+    Gp4,
+    /// `0D`: general purpose register 5.
+    #[wire(0x0D)]
+    Gp5,
+    /// `0E`: general purpose register 6.
+    #[wire(0x0E)]
+    Gp6,
+    /// `0F`: general purpose register 7.
+    #[wire(0x0F)]
+    Gp7,
 }
 
 impl From<MmcTimeCodeName> for MmcName {
@@ -54,76 +69,96 @@ impl From<MmcTimeCodeName> for MmcName {
     }
 }
 
-wire_enum! {
-    /// Success of a motion state (`aaa` of the tally's status byte, RP-013 pp.56 and 57).
-    McsSuccess {
-        /// `000`: transition in progress.
-        InTransition = 0,
-        /// `001`: completely stopped, motion achieved, resolved, ejected or step completed.
-        Achieved = 1,
-        /// `010`: failure.
-        Failure = 2,
-        /// `011`: motion deduced, not commanded (STOP, FAST FORWARD, REWIND, PLAY).
-        Deduced = 3,
-        /// `100`: STEP in progress.
-        StepInProgress = 4,
-        /// `101`: playing but not resolved.
-        NotResolved = 5,
-    }
+/// Success of a motion state (`aaa` of the tally's status byte, RP-013 pp.56 and 57).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum McsSuccess {
+    /// `000`: transition in progress.
+    #[wire(0)]
+    InTransition,
+    /// `001`: completely stopped, motion achieved, resolved, ejected or step completed.
+    #[wire(1)]
+    Achieved,
+    /// `010`: failure.
+    #[wire(2)]
+    Failure,
+    /// `011`: motion deduced, not commanded (STOP, FAST FORWARD, REWIND, PLAY).
+    #[wire(3)]
+    Deduced,
+    /// `100`: STEP in progress.
+    #[wire(4)]
+    StepInProgress,
+    /// `101`: playing but not resolved.
+    #[wire(5)]
+    NotResolved,
 }
 
-wire_enum! {
-    /// Success of a motion process (`bbb` of the tally's status byte, RP-013 p.57).
-    McpSuccess {
-        /// `000`: actively locating, or chasing in play.
-        Active = 0,
-        /// `001`: locate complete, or synchronized.
-        Complete = 1,
-        /// `010`: failure.
-        Failure = 2,
-        /// `100`: locating with DEFERRED PLAY pending, or chasing in non-play mode.
-        DeferredPlayPending = 4,
-        /// `110`: locating with DEFERRED VARIABLE PLAY pending, or parked in a chase.
-        DeferredVariablePlayPending = 6,
-    }
+/// Success of a motion process (`bbb` of the tally's status byte, RP-013 p.57).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum McpSuccess {
+    /// `000`: actively locating, or chasing in play.
+    #[wire(0)]
+    Active,
+    /// `001`: locate complete, or synchronized.
+    #[wire(1)]
+    Complete,
+    /// `010`: failure.
+    #[wire(2)]
+    Failure,
+    /// `100`: locating with DEFERRED PLAY pending, or chasing in non-play mode.
+    #[wire(4)]
+    DeferredPlayPending,
+    /// `110`: locating with DEFERRED VARIABLE PLAY pending, or parked in a chase.
+    #[wire(6)]
+    DeferredVariablePlayPending,
 }
 
-wire_enum! {
-    /// The motion control state a tally names (RP-013 p.56).
-    MotionControlState {
-        /// `01`.
-        Stop = 0x01,
-        /// `02`.
-        Play = 0x02,
-        /// `04`.
-        FastForward = 0x04,
-        /// `05`.
-        Rewind = 0x05,
-        /// `09`.
-        Pause = 0x09,
-        /// `0A`.
-        Eject = 0x0A,
-        /// `45`.
-        VariablePlay = 0x45,
-        /// `46`.
-        Search = 0x46,
-        /// `47`.
-        Shuttle = 0x47,
-        /// `48`.
-        Step = 0x48,
-    }
+/// The motion control state a tally names (RP-013 p.56).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MotionControlState {
+    /// `01`.
+    #[wire(0x01)]
+    Stop,
+    /// `02`.
+    #[wire(0x02)]
+    Play,
+    /// `04`.
+    #[wire(0x04)]
+    FastForward,
+    /// `05`.
+    #[wire(0x05)]
+    Rewind,
+    /// `09`.
+    #[wire(0x09)]
+    Pause,
+    /// `0A`.
+    #[wire(0x0A)]
+    Eject,
+    /// `45`.
+    #[wire(0x45)]
+    VariablePlay,
+    /// `46`.
+    #[wire(0x46)]
+    Search,
+    /// `47`.
+    #[wire(0x47)]
+    Shuttle,
+    /// `48`.
+    #[wire(0x48)]
+    Step,
 }
 
-wire_enum! {
-    /// The motion control process a tally names (RP-013 p.56).
-    MotionProcess {
-        /// `0B`.
-        Chase = 0x0B,
-        /// `44`.
-        Locate = 0x44,
-        /// `7F`: no process is active.
-        None = 0x7F,
-    }
+/// The motion control process a tally names (RP-013 p.56).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MotionProcess {
+    /// `0B`.
+    #[wire(0x0B)]
+    Chase,
+    /// `44`.
+    #[wire(0x44)]
+    Locate,
+    /// `7F`: no process is active.
+    #[wire(0x7F)]
+    None,
 }
 
 /// MOTION CONTROL TALLY (`48`, RP-013 pp.56 and 57).
@@ -139,80 +174,98 @@ pub struct MotionControlTally {
     pub process_success: McpSuccess,
 }
 
-wire_enum! {
-    /// SELECTED TIME CODE SOURCE (`46`, RP-013 p.55).
-    MmcTimeCodeSource {
-        /// `00`: longitudinal time code.
-        Ltc = 0x00,
-        /// `01`: vertical interval time code.
-        Vitc = 0x01,
-        /// `02`: the tape counter.
-        TapeCounter = 0x02,
-        /// `04`: VITC or LTC, whichever is there.
-        AutoVitcLtc = 0x04,
-        /// `7F`: as defined locally (write only).
-        Local = 0x7F,
-    }
+/// SELECTED TIME CODE SOURCE (`46`, RP-013 p.55).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcTimeCodeSource {
+    /// `00`: longitudinal time code.
+    #[wire(0x00)]
+    Ltc,
+    /// `01`: vertical interval time code.
+    #[wire(0x01)]
+    Vitc,
+    /// `02`: the tape counter.
+    #[wire(0x02)]
+    TapeCounter,
+    /// `04`: VITC or LTC, whichever is there.
+    #[wire(0x04)]
+    AutoVitcLtc,
+    /// `7F`: as defined locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// STOP MODE (`4A`, RP-013 p.58).
-    MmcStopMode {
-        /// `00`: no monitoring.
-        Disabled = 0x00,
-        /// `01`: monitoring.
-        Enabled = 0x01,
-        /// `7F`: as defined locally (write only).
-        Local = 0x7F,
-    }
+/// STOP MODE (`4A`, RP-013 p.58).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcStopMode {
+    /// `00`: no monitoring.
+    #[wire(0x00)]
+    Disabled,
+    /// `01`: monitoring.
+    #[wire(0x01)]
+    Enabled,
+    /// `7F`: as defined locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// FAST MODE (`4B`, RP-013 p.59).
-    MmcFastMode {
-        /// `00`: maximum velocity, no monitoring.
-        Unmonitored = 0x00,
-        /// `01`: the highest velocity that still monitors.
-        Monitored = 0x01,
-        /// `7F`: as defined locally (write only).
-        Local = 0x7F,
-    }
+/// FAST MODE (`4B`, RP-013 p.59).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcFastMode {
+    /// `00`: maximum velocity, no monitoring.
+    #[wire(0x00)]
+    Unmonitored,
+    /// `01`: the highest velocity that still monitors.
+    #[wire(0x01)]
+    Monitored,
+    /// `7F`: as defined locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// RECORD MODE (`4C`, RP-013 p.60).
-    MmcRecordMode {
-        /// `00`.
-        Disabled = 0x00,
-        /// `01`: ATR record, VTR insert.
-        Insert = 0x01,
-        /// `02`: ATR record, VTR assemble.
-        Assemble = 0x02,
-        /// `04`.
-        Rehearse = 0x04,
-        /// `05`: ATR record, VTR crash or full record.
-        CrashRecord = 0x05,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// RECORD MODE (`4C`, RP-013 p.60).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcRecordMode {
+    /// `00`.
+    #[wire(0x00)]
+    Disabled,
+    /// `01`: ATR record, VTR insert.
+    #[wire(0x01)]
+    Insert,
+    /// `02`: ATR record, VTR assemble.
+    #[wire(0x02)]
+    Assemble,
+    /// `04`.
+    #[wire(0x04)]
+    Rehearse,
+    /// `05`: ATR record, VTR crash or full record.
+    #[wire(0x05)]
+    CrashRecord,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// The activity of RECORD STATUS (`aaaa`, RP-013 p.61).
-    MmcRecordActivity {
-        /// `0`.
-        None = 0,
-        /// `1`: ATR recording, VTR insert recording.
-        Recording = 1,
-        /// `2`: VTR assemble recording.
-        Assembling = 2,
-        /// `4`.
-        Rehearsing = 4,
-        /// `5`: VTR crash or full record.
-        CrashRecording = 5,
-        /// `6`.
-        RecordPause = 6,
-    }
+/// The activity of RECORD STATUS (`aaaa`, RP-013 p.61).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcRecordActivity {
+    /// `0`.
+    #[wire(0)]
+    None,
+    /// `1`: ATR recording, VTR insert recording.
+    #[wire(1)]
+    Recording,
+    /// `2`: VTR assemble recording.
+    #[wire(2)]
+    Assembling,
+    /// `4`.
+    #[wire(4)]
+    Rehearsing,
+    /// `5`: VTR crash or full record.
+    #[wire(5)]
+    CrashRecording,
+    /// `6`.
+    #[wire(6)]
+    RecordPause,
 }
 
 /// RECORD STATUS (`4D`, RP-013 p.61).
@@ -228,129 +281,150 @@ pub struct MmcRecordStatus {
     pub no_tracks_active: bool,
 }
 
-wire_enum! {
-    /// GLOBAL MONITOR (`50`, RP-013 p.62).
-    MmcGlobalMonitor {
-        /// `00`: synchronous playback.
-        PlaybackSynchronous = 0x00,
-        /// `01`: input, full.
-        Input = 0x01,
-        /// `02`: repro playback.
-        PlaybackRepro = 0x02,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// GLOBAL MONITOR (`50`, RP-013 p.62).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcGlobalMonitor {
+    /// `00`: synchronous playback.
+    #[wire(0x00)]
+    PlaybackSynchronous,
+    /// `01`: input, full.
+    #[wire(0x01)]
+    Input,
+    /// `02`: repro playback.
+    #[wire(0x02)]
+    PlaybackRepro,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// RECORD MONITOR (`51`, RP-013 p.63).
-    MmcRecordMonitor {
-        /// `00`.
-        RecordOnly = 0x00,
-        /// `01`.
-        RecordOrNonPlay = 0x01,
-        /// `02`.
-        RecordOrRecordReady = 0x02,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// RECORD MONITOR (`51`, RP-013 p.63).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcRecordMonitor {
+    /// `00`.
+    #[wire(0x00)]
+    RecordOnly,
+    /// `01`.
+    #[wire(0x01)]
+    RecordOrNonPlay,
+    /// `02`.
+    #[wire(0x02)]
+    RecordOrRecordReady,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// PLAY SPEED REFERENCE (`55`, RP-013 p.65).
-    MmcPlaySpeedReference {
-        /// `00`.
-        Internal = 0x00,
-        /// `01`.
-        External = 0x01,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// PLAY SPEED REFERENCE (`55`, RP-013 p.65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcPlaySpeedReference {
+    /// `00`.
+    #[wire(0x00)]
+    Internal,
+    /// `01`.
+    #[wire(0x01)]
+    External,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// LIFTER DEFEAT (`57`, RP-013 p.66).
-    MmcLifterDefeat {
-        /// `00`: lifters work.
-        NoDefeat = 0x00,
-        /// `01`: lifters defeated.
-        Defeat = 0x01,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// LIFTER DEFEAT (`57`, RP-013 p.66).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcLifterDefeat {
+    /// `00`: lifters work.
+    #[wire(0x00)]
+    NoDefeat,
+    /// `01`: lifters defeated.
+    #[wire(0x01)]
+    Defeat,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// CONTROL DISABLE (`58`, RP-013 p.66).
-    MmcControlDisable {
-        /// `00`: control enabled.
-        Enable = 0x00,
-        /// `01`: transport control and synchronization commands ignored.
-        Disable = 0x01,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// CONTROL DISABLE (`58`, RP-013 p.66).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcControlDisable {
+    /// `00`: control enabled.
+    #[wire(0x00)]
+    Enable,
+    /// `01`: transport control and synchronization commands ignored.
+    #[wire(0x01)]
+    Disable,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// RESOLVED PLAY MODE (`59`, RP-013 p.67).
-    MmcResolvedPlayMode {
-        /// `00`.
-        Normal = 0x00,
-        /// `01`.
-        FreeResolve = 0x01,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// RESOLVED PLAY MODE (`59`, RP-013 p.67).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcResolvedPlayMode {
+    /// `00`.
+    #[wire(0x00)]
+    Normal,
+    /// `01`.
+    #[wire(0x01)]
+    FreeResolve,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// CHASE MODE (`5A`, RP-013 p.67).
-    MmcChaseMode {
-        /// `00`.
-        AbsoluteStandard = 0x00,
-        /// `01`.
-        AbsoluteResolve = 0x01,
-        /// `7F`: as selected locally (write only).
-        Local = 0x7F,
-    }
+/// CHASE MODE (`5A`, RP-013 p.67).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcChaseMode {
+    /// `00`.
+    #[wire(0x00)]
+    AbsoluteStandard,
+    /// `01`.
+    #[wire(0x01)]
+    AbsoluteResolve,
+    /// `7F`: as selected locally (write only).
+    #[wire(0x7F)]
+    Local,
 }
 
-wire_enum! {
-    /// The action of GENERATOR COMMAND (`4A`, RP-013 p.31) and the command
-    /// GENERATOR COMMAND TALLY reports.
-    GeneratorAction {
-        /// `00`.
-        Stop = 0x00,
-        /// `01`: run, frame locked as the set up says.
-        Run = 0x01,
-        /// `02`: copy or jam the source time code.
-        CopyJam = 0x02,
-    }
+/// The action of GENERATOR COMMAND (`4A`, RP-013 p.31) and the command
+/// GENERATOR COMMAND TALLY reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum GeneratorAction {
+    /// `00`.
+    #[wire(0x00)]
+    Stop,
+    /// `01`: run, frame locked as the set up says.
+    #[wire(0x01)]
+    Run,
+    /// `02`: copy or jam the source time code.
+    #[wire(0x02)]
+    CopyJam,
 }
 
-wire_enum! {
-    /// The action of MIDI TIME CODE COMMAND (`4B`, RP-013 p.31) and the command
-    /// MIDI TIME CODE COMMAND TALLY reports.
-    MtcAction {
-        /// `00`.
-        Off = 0x00,
-        /// `02`: follow the time code the set up defines.
-        Follow = 0x02,
-    }
+/// The action of MIDI TIME CODE COMMAND (`4B`, RP-013 p.31) and the command
+/// MIDI TIME CODE COMMAND TALLY reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MtcAction {
+    /// `00`.
+    #[wire(0x00)]
+    Off,
+    /// `02`: follow the time code the set up defines.
+    #[wire(0x02)]
+    Follow,
 }
 
-wire_enum! {
-    /// The success level of a generator or MIDI time code command
-    /// (RP-013 pp.68 and 69).
-    MmcCommandSuccess {
-        /// `000`.
-        InTransition = 0,
-        /// `001`.
-        Successful = 1,
-        /// `010`.
-        Failure = 2,
-    }
+/// The success level of a generator or MIDI time code command
+/// (RP-013 pp.68 and 69).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcCommandSuccess {
+    /// `000`.
+    #[wire(0)]
+    InTransition,
+    /// `001`.
+    #[wire(1)]
+    Successful,
+    /// `010`.
+    #[wire(2)]
+    Failure,
 }
 
 /// GENERATOR COMMAND TALLY (`5B`, RP-013 p.68).
@@ -375,42 +449,49 @@ pub struct MtcTally {
     pub success: MmcCommandSuccess,
 }
 
-wire_enum! {
-    /// The frame sync reference for run mode (`nnn` of GENERATOR SET UP, RP-013 p.68).
-    RunReference {
-        /// `000`: internal crystal, standard.
-        Standard = 0,
-        /// `001`: a locally defined external frame reference.
-        External = 1,
-        /// `010`: internal crystal, drop A.
-        DropA = 2,
-        /// `011`: internal crystal, drop B.
-        DropB = 3,
-        /// `111`: as locally defined (write only).
-        Local = 7,
-    }
+/// The frame sync reference for run mode (`nnn` of GENERATOR SET UP, RP-013 p.68).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum RunReference {
+    /// `000`: internal crystal, standard.
+    #[wire(0)]
+    Standard,
+    /// `001`: a locally defined external frame reference.
+    #[wire(1)]
+    External,
+    /// `010`: internal crystal, drop A.
+    #[wire(2)]
+    DropA,
+    /// `011`: internal crystal, drop B.
+    #[wire(3)]
+    DropB,
+    /// `111`: as locally defined (write only).
+    #[wire(7)]
+    Local,
 }
 
-wire_enum! {
-    /// The frame sync reference for copy or jam (`yyy` of GENERATOR SET UP, RP-013 p.68).
-    JamReference {
-        /// `000`: the time code source's frame edges.
-        SourceFrameEdges = 0,
-        /// `001`: a locally defined external frame reference.
-        External = 1,
-        /// `111`: as locally defined (write only).
-        Local = 7,
-    }
+/// The frame sync reference for copy or jam (`yyy` of GENERATOR SET UP, RP-013 p.68).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum JamReference {
+    /// `000`: the time code source's frame edges.
+    #[wire(0)]
+    SourceFrameEdges,
+    /// `001`: a locally defined external frame reference.
+    #[wire(1)]
+    External,
+    /// `111`: as locally defined (write only).
+    #[wire(7)]
+    Local,
 }
 
-wire_enum! {
-    /// The copy or jam mode of GENERATOR SET UP (RP-013 p.68).
-    JamMode {
-        /// `00`: stop when the source stops.
-        StopWithSource = 0,
-        /// `01`: keep running when the source stops.
-        FreeRun = 1,
-    }
+/// The copy or jam mode of GENERATOR SET UP (RP-013 p.68).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum JamMode {
+    /// `00`: stop when the source stops.
+    #[wire(0)]
+    StopWithSource,
+    /// `01`: keep running when the source stops.
+    #[wire(1)]
+    FreeRun,
 }
 
 /// GENERATOR SET UP (`5C`, RP-013 p.68).
@@ -475,16 +556,18 @@ pub struct MmcEventFlags {
     pub keep: bool,
 }
 
-wire_enum! {
-    /// The direction modes of an event (`dd`, RP-013 p.36).
-    MmcEventDirection {
-        /// `00`: forward only.
-        Forward = 0,
-        /// `01`: reverse only.
-        Reverse = 1,
-        /// `10`: either.
-        Either = 2,
-    }
+/// The direction modes of an event (`dd`, RP-013 p.36).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcEventDirection {
+    /// `00`: forward only.
+    #[wire(0)]
+    Forward,
+    /// `01`: reverse only.
+    #[wire(1)]
+    Reverse,
+    /// `10`: either.
+    #[wire(2)]
+    Either,
 }
 
 /// EVENT RESPONSE (`61`, RP-013 p.71).
@@ -521,14 +604,15 @@ pub enum MmcProcedureResponse {
     },
 }
 
-wire_enum! {
-    /// Where a segment sits in its string (RP-013 p.5): the `f` bit.
-    MmcSegmentPlace {
-        /// `0`: a later segment.
-        Later = 0,
-        /// `1`: the first segment.
-        First = 1,
-    }
+/// Where a segment sits in its string (RP-013 p.5): the `f` bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcSegmentPlace {
+    /// `0`: a later segment.
+    #[wire(0)]
+    Later,
+    /// `1`: the first segment.
+    #[wire(1)]
+    First,
 }
 
 tutti_units::ranged! {
@@ -581,74 +665,104 @@ impl MmcSegment {
     }
 }
 
-wire_enum! {
-    /// The error codes of COMMAND ERROR (RP-013 pp.52 and 53). `01` to `09` are
-    /// major errors, `20` to `26` immediate operational ones, `40` to `63` implementation
-    /// ones.
-    MmcErrorKind {
-        /// `01`: receive buffer overflow.
-        ReceiveBufferOverflow = 0x01,
-        /// `02`: the Sysex ends or a status byte comes off a message boundary.
-        CommandSysexLength = 0x02,
-        /// `03`: a command's count disagrees with the Sysex length.
-        CommandCount = 0x03,
-        /// `04`: a field's count disagrees with the Sysex length during WRITE.
-        FieldCountDuringWrite = 0x04,
-        /// `05`: a group named `7F`.
-        IllegalGroupName = 0x05,
-        /// `06`: a procedure named `7F`.
-        IllegalProcedureName = 0x06,
-        /// `07`: an event named `7F`.
-        IllegalEventName = 0x07,
-        /// `08`: a name extended past the second level.
-        IllegalNameExtension = 0x08,
-        /// `09`: segmentation error.
-        Segmentation = 0x09,
-        /// `20`: UPDATE list overflow.
-        UpdateListOverflow = 0x20,
-        /// `21`: GROUP buffer overflow.
-        GroupBufferOverflow = 0x21,
-        /// `22`: undefined procedure.
-        UndefinedProcedure = 0x22,
-        /// `23`: PROCEDURE buffer overflow.
-        ProcedureBufferOverflow = 0x23,
-        /// `24`: undefined event.
-        UndefinedEvent = 0x24,
-        /// `25`: EVENT buffer overflow.
-        EventBufferOverflow = 0x25,
-        /// `26`: blank time code.
-        BlankTimeCode = 0x26,
-        /// `40`: unsupported command.
-        UnsupportedCommand = 0x40,
-        /// `41`: unrecognized sub-command.
-        UnrecognizedSubCommand = 0x41,
-        /// `42`: unrecognized command data.
-        UnrecognizedCommandData = 0x42,
-        /// `43`: unsupported information field name in command data.
-        UnsupportedFieldInCommandData = 0x43,
-        /// `44`: unsupported information field name in a READ or UPDATE within a procedure.
-        UnsupportedFieldInProcedure = 0x44,
-        /// `45`: event trigger source unavailable or unsupported.
-        EventTriggerUnavailable = 0x45,
-        /// `46`: nested PROCEDURE assemble.
-        NestedProcedureAssemble = 0x46,
-        /// `47`: recursive PROCEDURE execute.
-        RecursiveProcedureExecute = 0x47,
-        /// `48`: nested EVENT define.
-        NestedEventDefine = 0x48,
-        /// `49`: PROCEDURE assemble within EVENT define.
-        ProcedureAssembleInEventDefine = 0x49,
-        /// `60`: a WRITE to an unsupported field.
-        WriteToUnsupportedField = 0x60,
-        /// `61`: a WRITE to a read-only field.
-        WriteToReadOnlyField = 0x61,
-        /// `62`: unrecognized field data during WRITE.
-        UnrecognizedFieldData = 0x62,
-        /// `63`: unsupported field name in field data during WRITE.
-        UnsupportedFieldInFieldData = 0x63,
-        /// `7F`: no errors since power up or MMC RESET.
-        NoErrors = 0x7F,
-    }
+/// The error codes of COMMAND ERROR (RP-013 pp.52 and 53). `01` to `09` are
+/// major errors, `20` to `26` immediate operational ones, `40` to `63` implementation
+/// ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, WireEnum)]
+pub enum MmcErrorKind {
+    /// `01`: receive buffer overflow.
+    #[wire(0x01)]
+    ReceiveBufferOverflow,
+    /// `02`: the Sysex ends or a status byte comes off a message boundary.
+    #[wire(0x02)]
+    CommandSysexLength,
+    /// `03`: a command's count disagrees with the Sysex length.
+    #[wire(0x03)]
+    CommandCount,
+    /// `04`: a field's count disagrees with the Sysex length during WRITE.
+    #[wire(0x04)]
+    FieldCountDuringWrite,
+    /// `05`: a group named `7F`.
+    #[wire(0x05)]
+    IllegalGroupName,
+    /// `06`: a procedure named `7F`.
+    #[wire(0x06)]
+    IllegalProcedureName,
+    /// `07`: an event named `7F`.
+    #[wire(0x07)]
+    IllegalEventName,
+    /// `08`: a name extended past the second level.
+    #[wire(0x08)]
+    IllegalNameExtension,
+    /// `09`: segmentation error.
+    #[wire(0x09)]
+    Segmentation,
+    /// `20`: UPDATE list overflow.
+    #[wire(0x20)]
+    UpdateListOverflow,
+    /// `21`: GROUP buffer overflow.
+    #[wire(0x21)]
+    GroupBufferOverflow,
+    /// `22`: undefined procedure.
+    #[wire(0x22)]
+    UndefinedProcedure,
+    /// `23`: PROCEDURE buffer overflow.
+    #[wire(0x23)]
+    ProcedureBufferOverflow,
+    /// `24`: undefined event.
+    #[wire(0x24)]
+    UndefinedEvent,
+    /// `25`: EVENT buffer overflow.
+    #[wire(0x25)]
+    EventBufferOverflow,
+    /// `26`: blank time code.
+    #[wire(0x26)]
+    BlankTimeCode,
+    /// `40`: unsupported command.
+    #[wire(0x40)]
+    UnsupportedCommand,
+    /// `41`: unrecognized sub-command.
+    #[wire(0x41)]
+    UnrecognizedSubCommand,
+    /// `42`: unrecognized command data.
+    #[wire(0x42)]
+    UnrecognizedCommandData,
+    /// `43`: unsupported information field name in command data.
+    #[wire(0x43)]
+    UnsupportedFieldInCommandData,
+    /// `44`: unsupported information field name in a READ or UPDATE within a procedure.
+    #[wire(0x44)]
+    UnsupportedFieldInProcedure,
+    /// `45`: event trigger source unavailable or unsupported.
+    #[wire(0x45)]
+    EventTriggerUnavailable,
+    /// `46`: nested PROCEDURE assemble.
+    #[wire(0x46)]
+    NestedProcedureAssemble,
+    /// `47`: recursive PROCEDURE execute.
+    #[wire(0x47)]
+    RecursiveProcedureExecute,
+    /// `48`: nested EVENT define.
+    #[wire(0x48)]
+    NestedEventDefine,
+    /// `49`: PROCEDURE assemble within EVENT define.
+    #[wire(0x49)]
+    ProcedureAssembleInEventDefine,
+    /// `60`: a WRITE to an unsupported field.
+    #[wire(0x60)]
+    WriteToUnsupportedField,
+    /// `61`: a WRITE to a read-only field.
+    #[wire(0x61)]
+    WriteToReadOnlyField,
+    /// `62`: unrecognized field data during WRITE.
+    #[wire(0x62)]
+    UnrecognizedFieldData,
+    /// `63`: unsupported field name in field data during WRITE.
+    #[wire(0x63)]
+    UnsupportedFieldInFieldData,
+    /// `7F`: no errors since power up or MMC RESET.
+    #[wire(0x7F)]
+    NoErrors,
 }
 
 /// The error code of a COMMAND ERROR: one of the table, or a code of an
