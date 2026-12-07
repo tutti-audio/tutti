@@ -9,7 +9,7 @@ use super::table::ParamTable;
 use crate::events::ParamBounds;
 use crate::events::{ClapEvent, FlushEvents, OutputEventList, OutputRooms};
 use crate::types::ParameterChanges;
-use tutti_plugin_types::{EditDrain, EditSink, ParamEdit, ParamIds, edit_lane};
+use tutti_plugin_types::{Drained, EditDrain, EditSink, ParamEdit, ParamIds, edit_lane};
 use tutti_units::{Losses, ParamId};
 
 /// The events other than parameter values one `params.flush` may output.
@@ -41,12 +41,14 @@ pub(crate) struct ReportLane {
     sink: Option<EditSink>,
     drain: EditDrain,
     /// The unread edits of a lane [`rebuilt`](Self::rebuild) over other ids,
-    /// for the ids that survive, each with whether it replays a change the old
-    /// lane's ring refused (counted already): handed out before the new lane's.
-    /// Control side.
-    staged: Vec<(ParamEdit, bool)>,
+    /// for the ids that survive, a replay of a change the old lane's ring
+    /// refused (counted already) told apart from the rest: handed out before
+    /// the new lane's. Control side.
+    staged: Vec<Drained>,
     /// The parameters whose gesture [`take`](Self::take) has handed out the
-    /// `Begin` of and no `End`: what the app holds open. Control side.
+    /// `Begin` of and no `End`: what the app holds open, the app's view of the
+    /// gestures. The ring's own record of them is the carrier's; a rebuild seeds
+    /// the new ring's from this one. Control side.
     open: Vec<ParamId>,
     /// The `End`s the rebuilds owe for the open gestures of the ids they removed,
     /// handed out after `staged`; one stays owed through a later rebuild that
@@ -124,12 +126,15 @@ impl ReportLane {
             return;
         }
         let mut unread = std::mem::take(&mut self.staged);
-        self.drain.drain(|edit, replay| unread.push((edit, replay)));
+        self.drain.drain(|drained| unread.push(drained));
         let (kept, removed): (Vec<_>, Vec<_>) = unread
             .into_iter()
-            .partition(|(edit, _)| ids.position(edit.id()).is_some());
+            .partition(|drained| ids.position(drained.edit().id()).is_some());
         // A refused change that was removed is counted by its old lane.
-        let removed = removed.iter().filter(|(_, replay)| !replay).count();
+        let removed = removed
+            .iter()
+            .filter(|drained| matches!(drained, Drained::Queued(_)))
+            .count();
         self.lost += self.drain.lost() + Losses::lost(removed as u64);
         self.staged = kept;
         self.bound_staged(REPORT_CAPACITY + 2 * ids.len());
@@ -140,8 +145,8 @@ impl ReportLane {
             }
         }
         let mut open = self.open.clone();
-        for (edit, _) in &self.staged {
-            track_open(&mut open, edit);
+        for drained in &self.staged {
+            track_open(&mut open, &drained.edit());
         }
         open.retain(|id| declared(id) && !self.closing.contains(id));
         let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, open);
@@ -150,30 +155,24 @@ impl ReportLane {
         self.drain = drain;
     }
 
-    /// Keeps at most `room` staged edits: drops the oldest changes, then the
-    /// oldest begin with its end, counting each that no lane counted.
+    /// Keeps at most `room` staged edits, never splitting a gesture: drops the
+    /// oldest changes first, then the oldest `Begin` with its `End` whole,
+    /// counting each that no lane counted.
     fn bound_staged(&mut self, room: usize) {
         let mut excess = self.staged.len().saturating_sub(room);
         let mut dropped = 0;
-        self.staged.retain(|(edit, replay)| {
-            let drop = excess > 0 && matches!(edit, ParamEdit::Change { .. });
+        self.staged.retain(|drained| {
+            let drop = excess > 0 && matches!(drained.edit(), ParamEdit::Change { .. });
             if drop {
                 excess -= 1;
-                dropped += u64::from(!replay);
+                dropped += u64::from(matches!(drained, Drained::Queued(_)));
             }
             !drop
         });
         while self.staged.len() > room {
-            let pair = self.staged.iter().enumerate().find_map(|(at, (edit, _))| {
-                let ParamEdit::Begin(id) = edit else {
-                    return None;
-                };
-                let end = self.staged[at..]
-                    .iter()
-                    .position(|(later, _)| *later == ParamEdit::End(*id))?;
-                Some((at, at + end))
-            });
-            let Some((begin, end)) = pair else { break };
+            let Some((begin, end)) = self.oldest_gesture() else {
+                break;
+            };
             self.staged.remove(end);
             self.staged.remove(begin);
             dropped += 2;
@@ -181,12 +180,28 @@ impl ReportLane {
         self.lost += Losses::lost(dropped);
     }
 
+    /// The positions of the oldest staged `Begin` and the first `End` of its
+    /// parameter after it, when no other `Begin` of it comes between.
+    fn oldest_gesture(&self) -> Option<(usize, usize)> {
+        self.staged.iter().enumerate().find_map(|(begin, drained)| {
+            let ParamEdit::Begin(id) = drained.edit() else {
+                return None;
+            };
+            let end = self.staged[begin + 1..]
+                .iter()
+                .map(|later| later.edit())
+                .position(|later| later == ParamEdit::End(id) || later == ParamEdit::Begin(id))?;
+            (self.staged[begin + 1 + end].edit() == ParamEdit::End(id))
+                .then_some((begin, begin + 1 + end))
+        })
+    }
+
     /// Appends the edits not yet taken to `out`, oldest first.
     pub(super) fn take(&mut self, out: &mut Vec<ParamEdit>) {
         let from = out.len();
-        out.extend(self.staged.drain(..).map(|(edit, _)| edit));
+        out.extend(self.staged.drain(..).map(Drained::edit));
         out.extend(self.closing.drain(..).map(ParamEdit::End));
-        self.drain.drain(|edit, _| out.push(edit));
+        self.drain.drain(|drained| out.push(drained.edit()));
         for edit in &out[from..] {
             track_open(&mut self.open, edit);
         }

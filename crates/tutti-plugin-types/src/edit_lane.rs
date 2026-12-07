@@ -58,6 +58,27 @@ impl AtomicWord for Level {
     }
 }
 
+/// One edit [`EditDrain::drain`] delivers, and how it got there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drained {
+    /// The edit went through the ring, or is the `Begin` or `End` a refused one
+    /// left missing.
+    Queued(ParamEdit),
+    /// The latest value of a parameter whose change the ring refused: the
+    /// refusal is in [`EditDrain::lost`] already.
+    Replayed(ParamEdit),
+}
+
+impl Drained {
+    /// The edit, however it was delivered.
+    #[must_use]
+    pub fn edit(self) -> ParamEdit {
+        match self {
+            Self::Queued(edit) | Self::Replayed(edit) => edit,
+        }
+    }
+}
+
 /// A lane of `ids`' parameters whose ring holds up to `change_room` changes
 /// beside the reserve a gesture's ends use, as its sending and draining ends.
 ///
@@ -143,20 +164,17 @@ impl EditDrain {
     /// what the producer pushes meanwhile waits for the next call, so a hot
     /// producer cannot extend it. Then the `Begin` and `End` a refused one left
     /// missing, then the latest value of each parameter whose change was refused.
-    /// The flag says the edit is such a replay: its refusal is
-    /// [`lost`](Self::lost) already.
-    pub fn drain(&mut self, mut apply: impl FnMut(ParamEdit, bool)) {
+    /// Each is a [`Drained`], which says whether the edit is such a replay: its
+    /// refusal is [`lost`](Self::lost) already.
+    pub fn drain(&mut self, mut apply: impl FnMut(Drained)) {
         let ids = &self.ids;
         self.lane.drain(|delivery| match delivery {
-            Delivery::Queued(edit) => apply(edit, false),
-            Delivery::Repair { key, open } => apply(
-                if open {
-                    ParamEdit::Begin(ids.at(key))
-                } else {
-                    ParamEdit::End(ids.at(key))
-                },
-                false,
-            ),
+            Delivery::Queued(edit) => apply(Drained::Queued(edit)),
+            Delivery::Repair { key, open } => apply(Drained::Queued(if open {
+                ParamEdit::Begin(ids.at(key))
+            } else {
+                ParamEdit::End(ids.at(key))
+            })),
             Delivery::Level { key, level } => {
                 let change = ParamEdit::change(ids.at(key), level.value);
                 let change = if level.record {
@@ -164,7 +182,7 @@ impl EditDrain {
                 } else {
                     change.unrecorded()
                 };
-                apply(change, true);
+                apply(Drained::Replayed(change));
             }
         });
     }
@@ -192,7 +210,7 @@ mod tests {
 
     fn drained(drain: &mut EditDrain) -> Vec<ParamEdit> {
         let mut got = Vec::new();
-        drain.drain(|e, _| got.push(e));
+        drain.drain(|d| got.push(d.edit()));
         got
     }
 

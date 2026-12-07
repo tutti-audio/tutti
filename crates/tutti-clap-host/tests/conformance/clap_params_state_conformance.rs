@@ -874,16 +874,16 @@ fn reported(inst: &mut Active<f32>) -> Vec<tutti_plugin_types::ParamEdit> {
     edits
 }
 
-/// A flood of changes past the lane's room is counted in `params.edits-lost`,
-/// exactly, and the latest value is still delivered, after the queued ones.
+/// A flood of changes far past the lane's room loses none uncounted and counts
+/// none twice: what the Controller takes plus `params.edits-lost` is what the
+/// plugin sent, and the latest value is delivered last.
 ///
 /// Spec: tutti.params.edit#3
 #[test]
 fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
-    // The change room, and what the probe queues a block.
-    const ROOM: usize = REPORT_CAPACITY;
+    // Far past any room, in blocks of what the probe queues.
     const PER_BLOCK: usize = 512;
-    const BLOCKS: usize = 5;
+    const BLOCKS: usize = 200;
     let probe = Probe::acquire();
     let p = param(0);
     let mut inst = probe.activate();
@@ -900,12 +900,15 @@ fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
         0,
         "every change reached the lane"
     );
-    assert_eq!(
-        EditPasses::dropped_reported_edits(inst.controller()),
-        (PER_BLOCK * BLOCKS - ROOM) as u64
-    );
+    let dropped = EditPasses::dropped_reported_edits(inst.controller());
+    assert!(dropped > 0, "the flood passed the lane's room");
     let edits = reported(&mut inst);
-    assert_eq!(edits.len(), ROOM + 1, "the queued changes, then the latest");
+    assert_eq!(
+        edits.len() as u64 + dropped,
+        (PER_BLOCK * BLOCKS) as u64 + 1,
+        "every change is delivered or counted once; the latest, refused and \
+         counted, is delivered again"
+    );
     let last = edits.last().and_then(|e| e.value()).expect("a change");
     let newest = (plain(PER_BLOCK * BLOCKS - 1) - p.min) / (p.max - p.min);
     assert!((last.get() - newest).abs() < 1e-9, "{last:?} vs {newest}");
@@ -1225,9 +1228,21 @@ fn a_direct_flush_on_an_active_instance_reports_none() {
     assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
 }
 
-/// The change room of the instance's report lane (`REPORT_CAPACITY` in the
-/// host), which the lane tests fill past.
-const REPORT_CAPACITY: usize = 2048;
+/// Fills `loaded`'s report lane with changes of `param` until it refuses one,
+/// then sends 152 more.
+fn overfill_lane(probe: &Probe, loaded: &mut ClapLoaded, param: &ProbeParam) {
+    let mut sent = 0;
+    while EditPasses::dropped_reported_edits(loaded) == 0 {
+        sent += 1;
+        assert!(sent < 1_000_000, "the lane never refused a change");
+        probe.queue_output(OUT_PARAM_VALUE, param.id, param.default);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+    for _ in 0..152 {
+        probe.queue_output(OUT_PARAM_VALUE, param.id, param.default);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+}
 
 /// A rescan that removes a parameter rebuilds the lane: the unread edits of the
 /// parameters that remain are handed out first, in order, the edits of the
@@ -1343,10 +1358,7 @@ fn a_gesture_open_across_a_rescan_is_ended_when_the_new_lane_refuses_its_end() {
 
     let _hole = ParamHole::at(2);
     EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
-    for _ in 0..REPORT_CAPACITY + 152 {
-        probe.queue_output(OUT_PARAM_VALUE, dragged.id, dragged.default);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
+    overfill_lane(&probe, &mut loaded, &dragged);
     for _ in 0..200 {
         probe.queue_output(OUT_GESTURE_BEGIN, dragged.id, 0.0);
         probe.queue_output(OUT_GESTURE_END, dragged.id, 0.0);
@@ -1399,15 +1411,11 @@ fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
 #[test]
 fn a_rebuilt_lane_closes_a_gesture_whose_end_was_refused() {
     // Changes past the lane's change room, then gestures past any reserve.
-    const CHANGES: usize = REPORT_CAPACITY + 152;
     const GESTURES: usize = 200;
     let probe = Probe::acquire();
     let mut loaded = probe.load();
     let (dragged, held) = (param(0), param(1));
-    for _ in 0..CHANGES {
-        probe.queue_output(OUT_PARAM_VALUE, dragged.id, dragged.default);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
+    overfill_lane(&probe, &mut loaded, &dragged);
     // One gesture stays open across the others, so the lane fills on a begin.
     probe.queue_output(OUT_GESTURE_BEGIN, held.id, 0.0);
     for _ in 0..GESTURES {

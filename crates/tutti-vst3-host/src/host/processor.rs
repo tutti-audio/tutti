@@ -1326,7 +1326,7 @@ mod tests {
         let (mut sink, mut drain) = edit_lane(&ids, capacity, []);
         report_points(&changes, &mut sink);
         let mut delivered = Vec::new();
-        drain.drain(|edit, _| delivered.push(edit.id().get()));
+        drain.drain(|d| delivered.push(d.edit().id().get()));
         let want: Vec<u32> = (0..total as u32).collect();
         assert_eq!(delivered, want, "queued in order, then the parked ones");
         assert_eq!(drain.lost().dropped(), 44, "each refused change is counted");
@@ -1343,7 +1343,7 @@ mod tests {
         let (mut sink, mut drain) = edit_lane(&ids, 4, []);
         report_points(&changes_of([1, 77, 78]), &mut sink);
         let mut delivered = Vec::new();
-        drain.drain(|edit, _| delivered.push(edit.id().get()));
+        drain.drain(|d| delivered.push(d.edit().id().get()));
         assert_eq!(delivered, [1]);
         assert_eq!(drain.lost().dropped(), 0);
         let mut out = tutti_plugin_types::ProcessOutput::default();
