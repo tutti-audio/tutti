@@ -96,10 +96,10 @@ impl RawBits for f64 {
 /// A gauge's word: the one 64-bit word a [`Gauge`] holds a value as.
 ///
 /// `from_bits(to_bits(v))` is `v`, and every `u64` decodes (the encoding is
-/// total), unlike [`AtomicWord`](crate::AtomicWord), whose `from_word` is partial. Every `tutti_units` unit whose raw number
-/// is `f32` or `f64` is a `GaugeWord`; the owner of any other
-/// measurement implements it for its own type. Do not implement it for a bare
-/// number: a quantity has a unit.
+/// total), unlike [`AtomicWord`](crate::AtomicWord), whose `from_word` is
+/// partial. Every `tutti_units` unit whose raw number is `f32` or `f64` is a
+/// `GaugeWord`; the owner of any other measurement implements it for its own
+/// type. Do not implement it for a bare number: a quantity has a unit.
 pub trait GaugeWord: Copy + Send + Sync + 'static {
     /// The value as a word.
     fn to_bits(self) -> u64;
