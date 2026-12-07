@@ -1199,8 +1199,8 @@ fn unpolled_flushes_past_the_change_room_are_counted_once() {
     let is_change = |e: &&ParamEdit| matches!(e, ParamEdit::Change { .. });
     let delivered = edits.iter().filter(is_change).count() as u64;
     let total = changes + flush_lost;
-    assert!(delivered + dropped >= total, "no change vanished uncounted");
-    assert!(delivered <= total, "no change arrived twice");
+    // Each parameter's refusals are counted and its latest value replayed once.
+    assert_eq!(delivered + dropped, total + probe_params().len() as u64);
     let id = ParamId::new(param(0).id);
     assert!(edits.contains(&ParamEdit::Begin(id)), "the begin arrived");
     assert!(edits.contains(&ParamEdit::End(id)), "the end arrived");
