@@ -394,7 +394,7 @@ pub mod types {
     pub use tutti_units::{
         Blocks, Calls, Chunks, Messages, Phase, Quantity, Real, Resyncs, UndoSteps,
     };
-    pub use tutti_units::{Losses, Normalized, Semitones, TextError};
+    pub use tutti_units::{GainRefused, Losses, Normalized, Semitones, TextError};
 }
 
 /// The project's tempo (`tutti-tempo`): `TempoMap`, the points and builder it is
