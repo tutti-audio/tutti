@@ -64,7 +64,9 @@ fn live::device_generation::DeviceGeneration::is_present
 fn live::device_generation::DeviceGeneration::new
 fn live::device_generation::GenerationWriter::arrive
 fn live::device_generation::GenerationWriter::depart
+fn live::input_inlets::DeviceInput::count_driver
 fn live::input_inlets::DeviceInput::counts
+fn live::input_inlets::DeviceInput::driver_lost
 fn live::input_inlets::DeviceInput::id
 fn live::input_inlets::DeviceInput::push
 fn live::input_inlets::DeviceWriters::unread

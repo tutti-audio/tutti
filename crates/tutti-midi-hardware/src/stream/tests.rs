@@ -625,6 +625,36 @@ fn a_gap_in_the_stream_ring_never_joins_an_identity_reply() {
     assert!(matches!(answered.as_slice(), [(_, s)] if s.basis() == Basis::Inquired));
 }
 
+/// **An event the driver could not read is a gap too**: the Start of an
+/// Identity Reply, one lost event the driver delivered, and the rest of the
+/// reply leave a hole, so the packets around it answer nothing.
+#[test]
+fn an_event_the_driver_could_not_read_never_joins_an_identity_reply() {
+    let mut wire = midi1_wire();
+    assert!(wire.session.poll(wire.at(0)).next().is_none());
+    let valid = [
+        0x7E, 0x7F, 0x06, 0x02, 0x41, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+    ];
+    let packets: Vec<Ump> =
+        tutti_ump::Sysex7Packets::from_payload(tutti_ump::MidiGroup::FIRST, &valid)
+            .unwrap()
+            .collect();
+    assert!(packets.len() >= 3, "a Start, a Continue and an End");
+    reply_at(&wire, vec![packets[0]], 1);
+    assert!(wire.counters.count_lost(wire.raw));
+    assert!(wire.session.poll(wire.at(2)).next().is_none());
+    reply_at(&wire, packets[1..].to_vec(), 3);
+    assert!(wire.session.poll(wire.at(4)).next().is_none());
+    assert_eq!(
+        wire.session.stream(&wire.id).unwrap().basis(),
+        Basis::Described,
+        "a reply with a lost packet in it is no reply"
+    );
+    reply_at(&wire, identity_reply(0), 5);
+    let answered = streams(wire.session.poll(wire.at(6)));
+    assert!(matches!(answered.as_slice(), [(_, s)] if s.basis() == Basis::Inquired));
+}
+
 /// A late reply (after the inquiry gave up) and a SysEx that is not an Identity
 /// Reply (here General MIDI System On, M1 p.52) leave the device as it was.
 #[test]

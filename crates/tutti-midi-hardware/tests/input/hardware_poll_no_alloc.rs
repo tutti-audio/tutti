@@ -208,6 +208,38 @@ fn hardware_input_over_capacity_is_allocation_free() {
     );
 }
 
+/// A virtual input's refusal of Stream messages and a driver's lost count write
+/// the shared cell on the driver's thread without allocating.
+#[test]
+fn a_virtual_input_refusing_stream_messages_is_allocation_free() {
+    let inputs = inputs(64);
+    let (writers, readers) = InputWriters::new();
+    let (mut port, inlet) = inputs.open_virtual_input_port_with("Virtual", writers.split().0);
+    let mut rig = Rig::new(&inputs, vec![inlet]);
+    rig.run(64);
+    let stream = Ump::from(Message::Stream(tutti_ump::Stream::EndpointDiscovery {
+        version: tutti_midi_device::UMP_VERSION,
+        filter: tutti_ump::DiscoveryFilter {
+            endpoint_info: true,
+            device_identity: false,
+            endpoint_name: false,
+            product_instance_id: false,
+            stream_configuration: false,
+        },
+    }));
+    let at = rig.time_of(rig.frames + 10);
+    assert_no_alloc::assert_no_alloc(|| {
+        for _ in 0..1_000 {
+            let _ = port.push(stream, at);
+            port.count_lost();
+        }
+    });
+    assert_eq!(
+        readers.driver_lost.get(),
+        tutti_units::Losses::refused(1_000) + tutti_units::Losses::lost(1_000)
+    );
+}
+
 /// A block size sweep, since the inlet resolves each event against the block's
 /// length.
 #[test]
@@ -322,7 +354,7 @@ fn hardware_input_timed_by_jr_is_allocation_free() {
     assert!(rig.carried > 0);
     let info = inputs.port_info(port.port()).unwrap();
     assert!(
-        info.jr_restarted.get() > 0 && info.losses.late > 0,
+        info.jr_restarted.get() > 0 && info.jr_late.late > 0,
         "{info:?}"
     );
 }

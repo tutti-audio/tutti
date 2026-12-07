@@ -246,8 +246,7 @@ field-leak tutti_midi_hardware::ci::Member::process
 field-leak tutti_midi_hardware::ci::Member::properties
 field-leak tutti_midi_hardware::ci::Running::members
 field-leak tutti_midi_hardware::devices::DeviceEvents::initial
-field-leak tutti_midi_hardware::port::async_port::HardwareMidiInput::active
-field-leak tutti_midi_hardware::port::async_port::HardwareMidiInput::hear_sysex
+field-leak tutti_midi_hardware::port::async_port::StreamRing::hear_sysex
 field-leak tutti_midi_hardware::wire::Wire::out
 field-leak tutti_midi_runtime::outbound::clock_master::ClockMaster::refused
 field-leak tutti_midi_runtime::outbound::machine_control_out::MachineControlSender::rate

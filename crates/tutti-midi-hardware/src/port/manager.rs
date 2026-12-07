@@ -16,7 +16,9 @@ use tutti_midi_runtime::{DeviceWriters, InputId, InputInlets};
 use tutti_units::Losses;
 use tutti_units::Resyncs;
 
-use super::async_port::{HardwareMidiInput, InputProducerHandle, StreamDrain};
+use super::async_port::{
+    HardwareMidiInput, InputProducerHandle, StreamDrain, StreamEnd, StreamRing,
+};
 use crate::InputTiming;
 
 /// An [`InputId`] that names no open port: the port closed, or the id came from
@@ -40,14 +42,22 @@ pub struct PortInfo {
     /// Whether the port delivers. An inactive port's events are discarded at
     /// the driver's thread, not queued.
     pub active: bool,
-    /// What the port lost since it opened: `lost` counts the UMP Stream
-    /// messages its stream ring had no room for and the events the driver
-    /// delivered that could not be read
-    /// ([`InputProducerHandle::count_lost`](crate::InputProducerHandle::count_lost)), and `late` the JR Clock
-    /// messages ignored as late (reordered, repeated, or from a clock that
-    /// stepped back), counted only while the port is timed by the device's JR
-    /// Timestamps.
+    /// What the driver delivered that the port did not take, as
+    /// [`InputReaders::driver_lost`](tutti_midi_runtime::InputReaders::driver_lost)
+    /// counts it, cumulative across the connections that fed the cell: `lost`
+    /// is the events it delivered that could not be read
+    /// ([`InputProducerHandle::count_lost`](crate::InputProducerHandle::count_lost)),
+    /// `refused` the Stream messages a virtual port is given and does not take.
     pub losses: Losses,
+    /// The UMP Stream messages the port's stream ring had no room for since the
+    /// port opened (`lost`): each is dropped from the ring, asked for again by
+    /// whoever waited on it, and is not an event the app lost. A virtual port
+    /// has no ring and reads none.
+    pub stream_overflowed: Losses,
+    /// The JR Clock messages ignored as late (`late`: reordered, repeated, or
+    /// from a clock that stepped back), since the port opened. Counted only
+    /// while the port is timed by the device's JR Timestamps.
+    pub jr_late: Losses,
     /// How many JR Clock messages restarted the sender's clock, since the port
     /// opened: each is a jump the clock could not follow, or a silence of a
     /// second. Counted only while the port is timed by the device's JR
@@ -56,12 +66,14 @@ pub struct PortInfo {
 }
 
 impl PortInfo {
-    fn of(id: InputId, port: &HardwareMidiInput) -> Self {
+    fn of(id: InputId, port: &HardwareMidiInput, ring: Option<&StreamRing>) -> Self {
         Self {
             id,
             name: port.name().to_string(),
             active: port.is_active(),
             losses: port.losses(),
+            stream_overflowed: ring.map_or(Losses::NONE, StreamRing::overflowed),
+            jr_late: port.jr_late(),
             jr_restarted: port.jr_restarted(),
         }
     }
@@ -88,6 +100,8 @@ pub struct HardwareMidiInputs {
 #[derive(Default)]
 struct Ports {
     live: BTreeMap<InputId, Arc<HardwareMidiInput>>,
+    /// The stream ring of each device port: a virtual port has none.
+    rings: BTreeMap<InputId, Arc<StreamRing>>,
 }
 
 impl HardwareMidiInputs {
@@ -149,6 +163,21 @@ impl HardwareMidiInputs {
         self.open_input_port_with(name, DeviceWriters::unread())
     }
 
+    /// [`open_input_port_with`](Self::open_input_port_with) for a virtual
+    /// input, an end that has no device: it has no stream ring, so each UMP
+    /// Stream message its handle is given is refused and counted in
+    /// [`Losses::refused`] of
+    /// [`InputReaders::driver_lost`](tutti_midi_runtime::InputReaders::driver_lost);
+    /// the port has nothing to drain and no SysEx7 copy.
+    #[must_use = "the handle is the port's only producer, and the node its graph side: dropping either leaves the port fed by nothing"]
+    pub fn open_virtual_input_port_with(
+        &self,
+        name: impl Into<String>,
+        writers: DeviceWriters,
+    ) -> (InputProducerHandle, EventInletNode) {
+        self.open(name.into(), writers, |_, _| StreamEnd::Refused)
+    }
+
     /// [`open_input_port`](Self::open_input_port), the port's clock map
     /// reporting to `writers` (see [`DeviceWriters`]).
     #[must_use = "the handle is the port's only producer, and the node its graph side: dropping either leaves the port fed by nothing"]
@@ -157,11 +186,25 @@ impl HardwareMidiInputs {
         name: impl Into<String>,
         writers: DeviceWriters,
     ) -> (InputProducerHandle, EventInletNode) {
-        let name = name.into();
+        self.open(name.into(), writers, |id, ports| {
+            let (ring, end) = StreamRing::new(self.bell.clone());
+            ports.rings.insert(id, Arc::new(ring));
+            end
+        })
+    }
+
+    /// Opens a port whose stream end `stream` makes, given the port's id.
+    fn open(
+        &self,
+        name: String,
+        writers: DeviceWriters,
+        stream: impl FnOnce(InputId, &mut Ports) -> StreamEnd,
+    ) -> (InputProducerHandle, EventInletNode) {
         let mut ports = self.ports();
         let (input, node) = self.inlets.open_with(writers);
         let id = input.id();
-        let (port, handle) = HardwareMidiInput::new(name, input, self.bell.clone());
+        let end = stream(id, &mut ports);
+        let (port, handle) = HardwareMidiInput::new(name, input, end);
         ports.live.insert(id, Arc::new(port));
         (handle, node)
     }
@@ -176,6 +219,7 @@ impl HardwareMidiInputs {
     /// it pushes is lost. Control side.
     pub fn remove_input_port(&self, id: InputId) -> bool {
         let mut ports = self.ports();
+        ports.rings.remove(&id);
         ports.live.remove(&id).is_some()
     }
 
@@ -190,17 +234,29 @@ impl HardwareMidiInputs {
         self.ports().live.get(&id).cloned()
     }
 
+    /// The stream ring of the device port `id` names, if it has one.
+    fn stream_ring(&self, id: InputId) -> Option<Arc<StreamRing>> {
+        self.ports().rings.get(&id).cloned()
+    }
+
     /// A snapshot of one port, or `None` when `id` names no live port.
     pub fn port_info(&self, id: InputId) -> Option<PortInfo> {
-        self.port(id).map(|port| PortInfo::of(id, &port))
+        let ports = self.ports();
+        let port = ports.live.get(&id)?;
+        Some(PortInfo::of(
+            id,
+            port,
+            ports.rings.get(&id).map(Arc::as_ref),
+        ))
     }
 
     /// Every input port, in index order.
     pub fn list_input_ports(&self) -> Vec<PortInfo> {
-        self.ports()
+        let ports = self.ports();
+        ports
             .live
             .iter()
-            .map(|(id, port)| PortInfo::of(*id, port))
+            .map(|(id, port)| PortInfo::of(*id, port, ports.rings.get(id).map(Arc::as_ref)))
             .collect()
     }
 
@@ -211,7 +267,7 @@ impl HardwareMidiInputs {
     /// caller may do what it likes with each message. Control side, one reader
     /// at a time.
     pub(crate) fn drain_stream(&self, id: InputId) -> StreamDrain {
-        StreamDrain::new(self.port(id))
+        StreamDrain::new(self.stream_ring(id))
     }
 
     /// Sets whether the port `id` names delivers.
@@ -245,11 +301,12 @@ impl HardwareMidiInputs {
     /// Whether the stream ring of the port `id` names also takes a copy of the
     /// SysEx7 packets the device sends (`drain_stream` then yields them beside
     /// the Stream messages), for a control side that is waiting for an Identity
-    /// Reply. The packets still reach the graph. `false` for a stale id.
+    /// Reply. The packets still reach the graph. `false` for a stale id and
+    /// for a virtual port, which has no ring.
     pub(crate) fn hear_sysex(&self, id: InputId, hear: bool) -> bool {
-        match self.port(id) {
-            Some(port) => {
-                port.set_hear_sysex(hear);
+        match self.stream_ring(id) {
+            Some(ring) => {
+                ring.set_hear_sysex(hear);
                 true
             }
             None => false,

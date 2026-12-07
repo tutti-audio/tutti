@@ -1,5 +1,6 @@
 use super::*;
 use crate::Delivered;
+use crate::port::async_port::STREAM_CAPACITY;
 use crate::testing::{RATE, Rig, ports};
 use std::time::Duration;
 use tutti_platform::Instant;
@@ -302,6 +303,79 @@ fn a_full_inlet_counts_what_it_drops() {
         Losses::lost(6),
         "a removed port's drops stay"
     );
+}
+
+fn stream_message() -> Ump {
+    use tutti_ump::{DiscoveryFilter, Stream};
+    Ump::from(Message::Stream(Stream::EndpointDiscovery {
+        version: tutti_midi_device::UMP_VERSION,
+        filter: DiscoveryFilter {
+            endpoint_info: true,
+            device_identity: false,
+            endpoint_name: false,
+            product_instance_id: false,
+            stream_configuration: false,
+        },
+    }))
+}
+
+/// **A device port's ring overflow is the ring's count, not the app's loss**:
+/// `STREAM_CAPACITY + k` Stream messages with no drain overflow by `k`, read as
+/// `stream_overflowed`; the shared driver cell counts nothing; a drained ring
+/// has room again.
+#[test]
+fn a_device_ports_ring_overflow_is_counted_apart_from_the_drivers_losses() {
+    const K: u64 = 5;
+    let manager = ports();
+    let (writers, readers) = InputWriters::new();
+    let (mut handle, _inlet) = manager.open_input_port_with("Dev", writers.split().0);
+    let id = handle.port();
+    for _ in 0..STREAM_CAPACITY as u64 + K {
+        assert_eq!(
+            handle.push(stream_message(), now()),
+            Ok(Delivered::Diverted)
+        );
+    }
+    let info = manager.port_info(id).expect("open");
+    assert_eq!(info.stream_overflowed, Losses::lost(K));
+    assert_eq!(info.losses, Losses::NONE);
+    assert_eq!(readers.driver_lost.get(), Losses::NONE);
+    assert_eq!(manager.drain_stream(id).count(), STREAM_CAPACITY);
+    handle.count_lost();
+    assert_eq!(readers.driver_lost.get(), Losses::lost(1));
+    assert_eq!(manager.port_info(id).expect("open").losses, Losses::lost(1));
+}
+
+/// **A virtual port keeps no stream ring and refuses each Stream message**:
+/// `STREAM_CAPACITY + k` of them are `refused` in the shared cell, none is
+/// drained, and a note still reaches the inlet.
+#[test]
+fn a_virtual_port_refuses_each_stream_message_it_is_given() {
+    const K: u64 = 3;
+    let n = STREAM_CAPACITY as u64 + K;
+    let (manager, mut rig) = rig(16, Duration::ZERO);
+    let (writers, readers) = InputWriters::new();
+    let (mut handle, inlet) = manager.open_virtual_input_port_with("Virt", writers.split().0);
+    rig.attach(inlet);
+    let id = handle.port();
+    for _ in 0..n {
+        assert_eq!(
+            handle.push(stream_message(), now()),
+            Ok(Delivered::Diverted)
+        );
+    }
+    assert_eq!(readers.driver_lost.get(), Losses::refused(n));
+    assert_eq!(manager.drain_stream(id).count(), 0);
+    let info = manager.port_info(id).expect("open");
+    assert_eq!(info.losses, Losses::refused(n));
+    assert_eq!(info.stream_overflowed, Losses::NONE);
+    assert!(
+        !manager.hear_sysex(id, true),
+        "a virtual port has no ring to copy to"
+    );
+    assert_eq!(handle.push(note(60), now()), Ok(Delivered::Sent));
+    assert_eq!(readers.inlet.get(), Losses::NONE);
+    assert_eq!(readers.driver_lost.get(), Losses::refused(n));
 }
 
 /// **The stream drain is lazy**: it takes a message per step, so a caller that

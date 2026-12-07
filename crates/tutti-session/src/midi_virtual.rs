@@ -25,7 +25,7 @@ use tutti_midi_hardware::{
 };
 use tutti_midi_runtime::{InputId, InputWriters, MidiInputControls};
 use tutti_platform::{MainThreadMarker, WeakExecutor};
-use tutti_rt::Tally;
+use tutti_rt::{Counter, Tally};
 use tutti_ump::{MidiChannel, MidiGroup};
 use tutti_units::Losses;
 
@@ -95,6 +95,8 @@ struct VirtualShared {
     id: VirtualInputId,
     /// What the inlet refused or evicted.
     inlet: Tally<Losses>,
+    /// What the endpoint's peers sent that the input did not take.
+    driver_lost: Counter<Losses>,
     /// What the input node's mailbox had no room for.
     input: MidiInputControls,
 }
@@ -115,10 +117,15 @@ impl VirtualMidiInput {
     /// [`late`](Losses::late) are events the inlet emitted at the first frame of
     /// the block that found them (they sound, late), and
     /// [`refused`](Losses::refused) are translated events its input node's
-    /// mailbox had no room for in one block.
+    /// mailbox had no room for in one block, and the UMP Stream messages the
+    /// endpoint's peers send, which a virtual input does not take. A
+    /// [`lost`](Losses::lost) also counts events the endpoint's driver
+    /// delivered that could not be read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.claim.shared.input.losses() + self.claim.shared.inlet.get()
+        self.claim.shared.input.losses()
+            + self.claim.shared.inlet.get()
+            + self.claim.shared.driver_lost.get()
     }
 
     /// The start of the events of `channel` in `group` the endpoint's peers send.
@@ -295,7 +302,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         let (device, _) = writers.split();
         let (producer, inlet) = io
             .ports()
-            .open_input_port_with(spec.name().as_str(), device);
+            .open_virtual_input_port_with(spec.name().as_str(), device);
         let (departure, generation) = Departure::new();
         let config = tutti_midi_runtime::MidiInputConfig::new()
             .hearing(self.state.input_ports)
@@ -319,6 +326,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         let shared = Arc::new(VirtualShared {
             id,
             inlet: readers.inlet,
+            driver_lost: readers.driver_lost,
             input,
         });
         let (claim, held) = Held::new(shared, node);

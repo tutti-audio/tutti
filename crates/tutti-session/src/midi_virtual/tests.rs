@@ -362,6 +362,35 @@ fn losses_count_what_the_full_inlet_refused() {
     assert_eq!(input.losses(), Losses::lost(3));
 }
 
+/// **A virtual input refuses each UMP Stream message it is given**: the producer is
+/// pushed 600 of them (more than a device port's ring holds), the input reads 600
+/// refused, and the note pushed after them is heard.
+#[test]
+fn losses_count_the_stream_messages_the_input_does_not_take() {
+    const N: u64 = 600;
+    let (_s, input, mut work) = rig();
+    let at = *BEFORE_ANY_SESSION.get().expect("a rig was built");
+    let stream = Ump::from(Message::Stream(tutti_ump::Stream::EndpointDiscovery {
+        version: tutti_midi_device::UMP_VERSION,
+        filter: tutti_ump::DiscoveryFilter {
+            endpoint_info: true,
+            device_identity: false,
+            endpoint_name: false,
+            product_instance_id: false,
+            stream_configuration: false,
+        },
+    }));
+    for _ in 0..N {
+        assert_eq!(
+            work.producer.push(stream, at),
+            Ok(tutti_midi_hardware::Delivered::Diverted)
+        );
+    }
+    assert_eq!(input.losses(), Losses::refused(N));
+    push(&mut work, ch(3), 60);
+    assert_eq!(input.losses(), Losses::refused(N), "a note is no loss");
+}
+
 /// Pushes a Flex Set Tempo of 90 bpm on Group 0 and renders until the follower reports it.
 fn push_ninety_bpm(s: &mut Session, work: &mut OpenVirtualEndpoint) {
     let field = FlexTempo::new((6.0e9 / 90.0) as u32);
