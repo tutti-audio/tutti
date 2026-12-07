@@ -80,10 +80,10 @@ impl FoldLevels {
     ///
     /// # Errors
     ///
-    /// [`FoldError::NotAGain`] naming the first level that is NaN, infinite or
-    /// negative.
+    /// [`FoldError::NotAGain`] naming the first level [`Amplitude::check_gain`]
+    /// refuses.
     pub fn check(&self) -> Result<(), FoldError> {
-        let gain = |a: Amplitude| a.get().is_finite() && a.get() >= 0.0;
+        let gain = |a: Amplitude| a.check_gain().is_ok();
         let levels = [
             (FoldLevel::Centre, Some(self.centre)),
             (FoldLevel::Surround, Some(self.surround)),
