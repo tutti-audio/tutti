@@ -89,6 +89,35 @@ impl Amplitude {
     pub fn to_db(self) -> Db {
         Db::from_amplitude(self)
     }
+
+    /// Whether this amplitude is a gain a stage can apply: finite and not
+    /// negative. The one owner of that rule.
+    ///
+    /// # Errors
+    ///
+    /// [`GainRefused::NotFinite`] for NaN and infinity,
+    /// [`GainRefused::OutOfRange`] for a negative amplitude.
+    pub fn check_gain(self) -> Result<(), GainRefused> {
+        let v = self.get();
+        if !v.is_finite() {
+            Err(GainRefused::NotFinite)
+        } else if v < 0.0 {
+            Err(GainRefused::OutOfRange)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Why an [`Amplitude`] is no gain ([`Amplitude::check_gain`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum GainRefused {
+    /// The gain is NaN or an infinity.
+    #[error("the value is not a finite number")]
+    NotFinite,
+    /// The gain is negative.
+    #[error("the value is outside the target's range")]
+    OutOfRange,
 }
 
 // Silence converts to `-inf`, per `Db::from_amplitude` — the floor belongs to

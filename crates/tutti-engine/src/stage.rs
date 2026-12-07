@@ -9,24 +9,13 @@
 use tutti_buffers::{Float, MAX_CHANNELS};
 use tutti_dsp::Ramp;
 use tutti_graph_node::LiveWriter;
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, GainRefused};
 
 /// A gain cell of the output stage, written from the control side: it refuses a
 /// gain that is NaN, infinite or negative, so the callback reads a gain it can
 /// apply. A clone shares the cell.
 #[derive(Clone, Debug)]
 pub struct GainCell(LiveWriter<Amplitude>);
-
-/// Why a [`GainCell`] refused a gain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum GainRefused {
-    /// The gain is NaN or an infinity.
-    #[error("the value is not a finite number")]
-    NotFinite,
-    /// The gain is negative.
-    #[error("the value is outside the target's range")]
-    OutOfRange,
-}
 
 impl GainCell {
     /// A cell at unity.
@@ -41,14 +30,7 @@ impl GainCell {
     /// [`GainRefused::NotFinite`] for NaN and infinity,
     /// [`GainRefused::OutOfRange`] for a negative gain.
     pub fn check(gain: Amplitude) -> Result<(), GainRefused> {
-        let gain = gain.get();
-        if !gain.is_finite() {
-            Err(GainRefused::NotFinite)
-        } else if gain < 0.0 {
-            Err(GainRefused::OutOfRange)
-        } else {
-            Ok(())
-        }
+        gain.check_gain()
     }
 
     /// Stores `gain`; the callback ramps to it over the declick length from

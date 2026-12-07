@@ -13,10 +13,10 @@ use tutti_buffers::FoldLevels;
 use tutti_buffers::{
     ChannelIndex, ChannelLayout, ChannelSet, ChannelTopology, Float, MAX_CHANNELS,
 };
-use tutti_engine::{GainCell, GainRefused, OutputControl, OutputMap, Routing, RoutingError};
+use tutti_engine::{GainCell, OutputControl, OutputMap, Routing, RoutingError};
 use tutti_graph_node::LiveWriter;
 use tutti_rt::Mutex;
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, GainRefused};
 
 use crate::value::{
     Cell, DimEngagedKind, DimGainKind, OutputGainKind, OutputMuteKind, OutputSoloKind, SetRefusal,

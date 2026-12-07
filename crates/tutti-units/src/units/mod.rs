@@ -88,7 +88,7 @@ pub use angles::{
 pub use ballistics::Ballistics;
 pub use distance::{Metres, MetresOutOfRange, Speed, SpeedOutOfRange};
 pub use frames::{ReadPosition, SampleSpan, SampleSpanOutOfRange};
-pub use level::{Amplitude, Db, Gain};
+pub use level::{Amplitude, Db, Gain, GainRefused};
 pub use measures::{Confidence, Correlation, StereoBalance, Velocity};
 pub use modulation::{
     FrequencyRatio, FrequencyRatioOutOfRange, ModulationIndex, ModulationIndexOutOfRange,

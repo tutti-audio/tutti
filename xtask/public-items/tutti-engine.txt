@@ -16,7 +16,6 @@ enum faults::BackendErrorKind
 enum faults::StreamFaultKind
 enum routing::OutputMapError
 enum routing::RoutingError
-enum stage::GainRefused
 enum stream::StartError
 enum timer::TimerError
 fn block_clock::BlockClockReader::playhead
