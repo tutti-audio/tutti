@@ -348,7 +348,7 @@ pub use plugin_diagnostics::{Diagnostics, LatencyReading, PluginBuses};
 pub use plugin_params::{PluginParam, PluginParams};
 #[cfg(feature = "plugin")]
 pub use plugin_presets::{ListedPreset, PluginPresets};
-pub use policy::{OutputPolicy, OutputPolicyError, Policy};
+pub use policy::{DimTargets, OutputPolicy, OutputPolicyError, OutputTargets, Policy};
 pub use preroll::PrerollTable;
 #[cfg(feature = "record")]
 pub use recorder::{FinalizeError, PumpLoop, PumpLoopError, PumpPass};
@@ -397,10 +397,11 @@ pub use tutti_timeline::TakeId;
 pub use tutti_ump::{MidiChannel, MidiGroup};
 pub use value::{
     AnyAssign, AnyTarget, AppliedReading, Assign, AutomationTarget, ClickTargets, ClickVolumeKind,
-    CurveKind, DepthKind, Effective, GainKind, GainTargetError, Info, IntoAssign, IntoRead,
-    LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable, OutputPolicyKind, ParamTarget,
-    PolarityKind, RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget, SlotKind,
-    SlotTarget, Target, TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind, Values,
+    CurveKind, DepthKind, DimEngagedKind, DimGainKind, Effective, GainKind, GainTargetError, Info,
+    IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable,
+    OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, ParamTarget, PolarityKind,
+    RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget, Target,
+    TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind, Values,
 };
 pub use value::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,

@@ -5,6 +5,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use tutti_buffers::ChannelIndex;
 use tutti_graph_node::NodeKey;
 use tutti_music::MeterMap;
 use tutti_tempo::TempoMap;
@@ -20,7 +21,7 @@ use super::target::{Modulatable, Target, TargetId, sealed};
 /// Nothing outside the crate can name it, so nothing outside the crate makes a
 /// kind.
 pub(crate) mod kind {
-    use super::SlotId;
+    use super::{Params, SetRefusal, SlotId};
 
     /// The type of a kind's value, the key it is at (`()` for a value of the
     /// session) and the slot that names it.
@@ -34,6 +35,13 @@ pub(crate) mod kind {
 
         /// The slot the value at `key` is registered under.
         fn id(key: Self::Key) -> SlotId;
+
+        /// Why the value at `key` is no slot, when the key is there but the
+        /// session has no cell for it (an output past what the engine can
+        /// render); `None` is a value that is gone.
+        fn unresolved(_: Self::Key, _: &Params) -> Option<SetRefusal> {
+            None
+        }
     }
 }
 
@@ -130,6 +138,10 @@ impl<K: SlotKind> sealed::Store for SlotTarget<K> {
         let cell = params.slot::<K::Value>(K::id(self.key))?;
         let base = cell.load();
         Some((cell, base))
+    }
+
+    fn unresolved(self, params: &Params) -> Option<SetRefusal> {
+        K::unresolved(self.key, params)
     }
 
     fn check(cell: &Self::Cell, value: &K::Value) -> Result<(), SetRefusal> {
@@ -256,6 +268,95 @@ impl kind::Sealed for OutputPolicyKind {
 
     fn id((): ()) -> SlotId {
         SlotId::OutputPolicy
+    }
+}
+
+/// The gain of one device output's strip, in linear [`Amplitude`], as
+/// `session.output(channel).gain()` names it. A write lands at the call and
+/// the callback ramps the output to it over the declick length, whole or a
+/// block later. NaN and infinity are refused with [`SetRefusal::NotFinite`], a
+/// negative gain with [`SetRefusal::OutOfRange`], and an output past the
+/// device's width with [`SetRefusal::OutputPast`].
+#[derive(Clone, Copy, Debug)]
+pub enum OutputGainKind {}
+
+impl kind::Sealed for OutputGainKind {
+    type Value = Amplitude;
+    type Key = ChannelIndex;
+
+    fn id(output: ChannelIndex) -> SlotId {
+        SlotId::OutputGain(output)
+    }
+
+    fn unresolved(output: ChannelIndex, params: &Params) -> Option<SetRefusal> {
+        params.output_past(output)
+    }
+}
+
+/// Whether one device output is muted, as `session.output(channel).mute()`
+/// names it: a muted output is silent, whatever else is set. Landing and the
+/// refusal of an output past the device as for [`OutputGainKind`].
+#[derive(Clone, Copy, Debug)]
+pub enum OutputMuteKind {}
+
+impl kind::Sealed for OutputMuteKind {
+    type Value = bool;
+    type Key = ChannelIndex;
+
+    fn id(output: ChannelIndex) -> SlotId {
+        SlotId::OutputMute(output)
+    }
+
+    fn unresolved(output: ChannelIndex, params: &Params) -> Option<SetRefusal> {
+        params.output_past(output)
+    }
+}
+
+/// Whether one device output is soloed, as `session.output(channel).solo()`
+/// names it: while any output of the device is soloed, only the soloed ones
+/// are heard, and a mute still silences a soloed one. Landing and the
+/// refusal of an output past the device as for [`OutputGainKind`].
+#[derive(Clone, Copy, Debug)]
+pub enum OutputSoloKind {}
+
+impl kind::Sealed for OutputSoloKind {
+    type Value = bool;
+    type Key = ChannelIndex;
+
+    fn id(output: ChannelIndex) -> SlotId {
+        SlotId::OutputSolo(output)
+    }
+
+    fn unresolved(output: ChannelIndex, params: &Params) -> Option<SetRefusal> {
+        params.output_past(output)
+    }
+}
+
+/// The gain the dim scales every heard output by while it is engaged, as
+/// `session.dim().gain()` names it. Refusals as for [`OutputGainKind`], except
+/// that no output is named.
+#[derive(Clone, Copy, Debug)]
+pub enum DimGainKind {}
+
+impl kind::Sealed for DimGainKind {
+    type Value = Amplitude;
+    type Key = ();
+
+    fn id((): ()) -> SlotId {
+        SlotId::DimGain
+    }
+}
+
+/// Whether the dim is engaged, as `session.dim().engaged()` names it.
+#[derive(Clone, Copy, Debug)]
+pub enum DimEngagedKind {}
+
+impl kind::Sealed for DimEngagedKind {
+    type Value = bool;
+    type Key = ();
+
+    fn id((): ()) -> SlotId {
+        SlotId::DimEngaged
     }
 }
 

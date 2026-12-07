@@ -60,6 +60,10 @@ pub struct Params {
     /// The session's own values, by what they are: each a
     /// [`SlotCell`] of its value type.
     pub(super) slots: BTreeMap<SlotId, slot::Erased>,
+    /// What the output policy and the output strips are checked against,
+    /// which the graph publishes. A lock of its own: a check reads it under
+    /// the value lock.
+    output: crate::policy::FactsCell,
     /// Each node's mode and mix, which its two targets share.
     controls: BTreeMap<NodeKey, Arc<NodeControl>>,
     /// What each gain lane last delivered.
@@ -70,6 +74,17 @@ pub struct Params {
 }
 
 impl Params {
+    /// The refusal of a strip's `output` the engine has no cell for: it is
+    /// past the device, whatever its width. `None` before the graph has
+    /// published the device.
+    pub(super) fn output_past(
+        &self,
+        output: tutti_buffers::ChannelIndex,
+    ) -> Option<super::SetRefusal> {
+        let device = self.output.lock().as_ref()?.device.width();
+        Some(super::SetRefusal::OutputPast { output, device })
+    }
+
     /// `addr`'s cell on `node`, when the node is of the type `owner` names.
     pub fn cell(&self, node: NodeKey, addr: UnitAddr, owner: TypeId) -> Option<ParamCell> {
         let node = self.nodes.get(&node).filter(|n| n.owner == owner)?;
@@ -164,9 +179,6 @@ thread_local! {
 #[derive(Default)]
 pub(crate) struct ValueTable {
     params: Mutex<Params>,
-    /// What the output policy is checked against, which the graph publishes.
-    /// A lock of its own: a check reads it under the value lock.
-    output: crate::policy::FactsCell,
     /// The controls written since the last update, for the graph's editor.
     queue: Arc<Queue>,
     /// Every change a write made, for the watchers.
@@ -239,7 +251,7 @@ impl ValueTable {
 
     /// The cell the graph publishes the output device and main output to.
     pub(crate) fn output_facts(&self) -> crate::policy::FactsCell {
-        Arc::clone(&self.output)
+        Arc::clone(&self.params.lock().output)
     }
 
     /// Addresses `node`'s params, replacing any it had, and seeds each from

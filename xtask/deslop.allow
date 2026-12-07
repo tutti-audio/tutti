@@ -370,7 +370,6 @@ field-leak tutti_session::midi::UmpOut::drained
 field-leak tutti_session::midi_record::Record::lost
 field-leak tutti_session::midi_sink::Sinks::ports
 field-leak tutti_session::policy::OutputPolicy::levels
-field-leak tutti_session::policy::OutputPolicy::outputs
 field-leak tutti_session::session::parts::midi::MidiPart::state
 field-leak tutti_session::session::parts::output::OutputPart::main_output_refusal
 field-leak tutti_session::session::parts::output::OutputPart::main_output_request

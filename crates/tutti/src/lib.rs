@@ -206,10 +206,12 @@ pub use tutti_session::{
 #[cfg(feature = "session")]
 pub use tutti_session::{
     AnyAssign, AnyTarget, AppliedReading, Assign, AutomationTarget, ClickTargets, ClickVolumeKind,
-    CurveKind, DepthKind, Effective, GainKind, GainTargetError, Info, IntoAssign, IntoRead,
-    LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable, OutputPolicyKind, ParamTarget,
-    PolarityKind, RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget, SlotKind,
-    SlotTarget, Target, TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind, Values,
+    CurveKind, DepthKind, DimEngagedKind, DimGainKind, DimTargets, Effective, GainKind,
+    GainTargetError, Info, IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify,
+    Modulatable, OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, OutputTargets,
+    ParamTarget, PolarityKind, RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget,
+    SlotKind, SlotTarget, Target, TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind,
+    Values,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
@@ -546,9 +548,9 @@ pub mod session {
     };
     pub use tutti_engine::{
         BackendErrorKind, CallbackFrames, CallbackSpan, GraphEngineError, LOAD_MEAN_TIME_CONSTANT,
-        Lagging, OpenedOutput, OutputLevelError, OutputLevels, OutputMap, OutputMapError,
-        OutputQuantum, OutputSpec, OutputStrip, QuantumOutOfRange, Routing, RoutingError,
-        StartError, StreamFault, StreamFaultKind, StreamFaults, StreamLatency, TimerError,
+        Lagging, OpenedOutput, OutputMap, OutputMapError, OutputQuantum, OutputSpec,
+        QuantumOutOfRange, Routing, RoutingError, StartError, StreamFault, StreamFaultKind,
+        StreamFaults, StreamLatency, TimerError,
     };
     #[cfg(feature = "export")]
     pub use tutti_export::{

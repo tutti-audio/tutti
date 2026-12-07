@@ -166,9 +166,8 @@ pub use load::{BlockCounts, LOAD_MEAN_TIME_CONSTANT, Load};
 pub use manual::{ManualRunning, ManualStream, ManualStreamDriver};
 pub use output::{MAX_PENDING_MAIN_OUTPUTS, OutputControl, OutputPlacement};
 pub use restart::{Stopped, StreamHost};
-pub use routing::{
-    OutputLevelError, OutputLevels, OutputMap, OutputMapError, OutputStrip, Routing, RoutingError,
-};
+pub use routing::{OutputMap, OutputMapError, Routing, RoutingError};
+pub use stage::{GainCell, GainRefused};
 pub use stream::{
     OpenedOutput, OutputQuantum, OutputSpec, OutputStream, QuantumOutOfRange, RunningStream,
     StartError, StreamDriver,

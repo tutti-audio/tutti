@@ -76,6 +76,14 @@ pub enum SetRefusal {
     #[cfg(feature = "plugin")]
     #[error(transparent)]
     Plugin(#[from] PluginParamRefusal),
+    /// A strip's cell is addressed past the device's width.
+    #[error("output {output:?} is past the {device:?} device")]
+    OutputPast {
+        /// The refused output.
+        output: tutti_buffers::ChannelIndex,
+        /// The device's width.
+        device: tutti_buffers::ChannelLayout,
+    },
     /// The output policy has no place on the main output and the device.
     #[error(transparent)]
     OutputPolicy(#[from] crate::OutputPolicyError),
