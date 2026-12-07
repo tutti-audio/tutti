@@ -1046,7 +1046,7 @@ impl crate::Watchable for PluginMidiMapTarget {}
 
 impl Tracked for PluginMidiMapTarget {}
 
-impl sealed_reading::Applies for PluginMidiMapTarget {
+impl sealed_reading::Sealed for PluginMidiMapTarget {
     fn current(self, params: &Params) -> Option<Reading<MidiMap>> {
         Some(params.plugin(self.0)?.midi_map.reading())
     }

@@ -1112,7 +1112,7 @@ trait value::batch::seal::stage::Sealed
 trait value::plugin::PluginUnit
 trait value::plugin::unit_sealed::Sealed
 trait value::reading::Tracked
-trait value::reading::sealed::Applies
+trait value::reading::sealed::Sealed
 trait value::slot::Slot
 trait value::slot_target::SlotKind
 trait value::slot_target::kind::Sealed

@@ -32,7 +32,7 @@ pub(crate) mod sealed {
     use crate::value::target::sealed::Store;
 
     /// A target whose applied state the session tracks.
-    pub trait Applies: Store {
+    pub trait Sealed: Store {
         /// The reading now, or `None` when the target is gone.
         fn current(self, params: &Params) -> Option<Reading<Self::Value>>;
     }
@@ -58,7 +58,7 @@ pub(crate) mod sealed {
 ///     let _ = target.reading();
 /// }
 /// ```
-pub trait Tracked: Target + sealed::Applies {
+pub trait Tracked: Target + sealed::Sealed {
     /// The value's [`Reading`], for [`Session::get`](crate::Session::get).
     fn reading(self) -> AppliedReading<Self> {
         AppliedReading { target: self }
