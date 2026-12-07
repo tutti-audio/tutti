@@ -57,7 +57,7 @@
 //!   `DcBlockerConfig`.
 //! - **Modulation sources** — `LfoNode`, the per-sample LFO over
 //!   `tutti_modulation::Waveform`, the wave a control lane evaluates: an audio generator, whose output feeds a node's
-//!   audio input. Its `LfoSync` is a setting a running node reads: free (a rate in `Hz`, a param) or
+//!   audio input. Its `LfoSync` is a stepped param (`key.sync()`) a running node reads: free (a rate in `Hz`, a param) or
 //!   synced to the transport beat (a span from its config); a switch to synced slews onto the beat lock
 //!   over `LFO_SYNC_RAMP`. Its depth and rate are read per frame.
 //! - **Oscillator** — [`OscillatorNode`], a mono source: a sine, or a saw, square or triangle
