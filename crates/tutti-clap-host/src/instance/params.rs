@@ -10,7 +10,7 @@ use crate::events::ParamBounds;
 use crate::events::{ClapEvent, FlushEvents, OutputEventList, OutputRooms};
 use crate::types::ParameterChanges;
 use tutti_plugin_types::{EditDrain, EditSink, ParamEdit, ParamIds, edit_lane};
-use tutti_units::Losses;
+use tutti_units::{Losses, ParamId};
 
 /// The events other than parameter values one `params.flush` may output.
 const FLUSH_EVENT_CAPACITY: usize = 256;
@@ -41,8 +41,16 @@ pub(crate) struct ReportLane {
     sink: Option<EditSink>,
     drain: EditDrain,
     /// The unread edits of a lane [`rebuilt`](Self::rebuild) over other ids,
-    /// for the ids that survive: handed out before the new lane's. Control side.
-    staged: Vec<ParamEdit>,
+    /// for the ids that survive, each with whether it replays a change the old
+    /// lane's ring refused (counted already): handed out before the new lane's.
+    /// Control side.
+    staged: Vec<(ParamEdit, bool)>,
+    /// The parameters whose gesture [`take`](Self::take) has handed out the
+    /// `Begin` of and no `End`: what the app holds open. Control side.
+    open: Vec<ParamId>,
+    /// The `End`s a rebuild owes for the open gestures of the ids it removed,
+    /// handed out after `staged`.
+    closing: Vec<ParamId>,
     /// What the lane did not deliver and no drain counts: the edits of a
     /// parameter a rebuild removed, the edits of an undeclared id a send here
     /// or a returning Processor's sink refused, and the refusals of the lanes
@@ -52,12 +60,14 @@ pub(crate) struct ReportLane {
 
 impl ReportLane {
     pub(super) fn new(ids: ParamIds) -> Self {
-        let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY);
+        let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, []);
         Self {
             ids,
             sink: Some(sink),
             drain,
             staged: Vec::new(),
+            open: Vec::new(),
+            closing: Vec::new(),
             lost: Losses::NONE,
         }
     }
@@ -102,33 +112,99 @@ impl ReportLane {
     /// The unread edits of the old lane are read out first: an edit of a
     /// parameter still declared is staged for the next [`take`](Self::take),
     /// and an edit of one `ids` no longer holds is dropped and counted, as are
-    /// the old lane's refusals.
+    /// the old lane's refusals. A removed parameter whose gesture the app holds
+    /// open gets one `End` after the staged edits, so the app's open gestures
+    /// agree with the plugin's. The staged edits are bounded by one lane's room:
+    /// past it the oldest changes go, then the oldest whole gestures, counted.
+    /// The new lane starts with the gestures the app holds open after the staged
+    /// edits, so a refused `End` of one is still delivered.
     pub(super) fn rebuild(&mut self, ids: ParamIds) {
         if self.sink.is_none() || self.ids == ids {
             return;
         }
         let mut unread = std::mem::take(&mut self.staged);
-        self.drain.drain(|edit| unread.push(edit));
+        self.drain
+            .drain_replays(|edit, replay| unread.push((edit, replay)));
         let (kept, removed): (Vec<_>, Vec<_>) = unread
             .into_iter()
-            .partition(|edit| ids.position(edit.id()).is_some());
+            .partition(|(edit, _)| ids.position(edit.id()).is_some());
+        // A refused change that was removed is counted by its old lane.
+        let removed = removed.iter().filter(|(_, replay)| !replay).count();
+        self.lost += self.drain.lost() + Losses::lost(removed as u64);
         self.staged = kept;
-        self.lost += self.drain.lost() + Losses::lost(removed.len() as u64);
-        let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY);
+        self.bound_staged(REPORT_CAPACITY + 2 * ids.len());
+        let declared = |id: &ParamId| ids.position(*id).is_some();
+        self.closing = self
+            .open
+            .iter()
+            .copied()
+            .filter(|id| !declared(id))
+            .collect();
+        let mut open = self.open.clone();
+        for (edit, _) in &self.staged {
+            track_open(&mut open, edit);
+        }
+        open.retain(declared);
+        let (sink, drain) = edit_lane(&ids, REPORT_CAPACITY, open);
         self.ids = ids;
         self.sink = Some(sink);
         self.drain = drain;
     }
 
+    /// Keeps at most `room` staged edits: drops the oldest changes, then the
+    /// oldest begin with its end, counting each that no lane counted.
+    fn bound_staged(&mut self, room: usize) {
+        let mut excess = self.staged.len().saturating_sub(room);
+        let mut dropped = 0;
+        self.staged.retain(|(edit, replay)| {
+            let drop = excess > 0 && matches!(edit, ParamEdit::Change { .. });
+            if drop {
+                excess -= 1;
+                dropped += u64::from(!replay);
+            }
+            !drop
+        });
+        while self.staged.len() > room {
+            let pair = self.staged.iter().enumerate().find_map(|(at, (edit, _))| {
+                let ParamEdit::Begin(id) = edit else {
+                    return None;
+                };
+                let end = self.staged[at..]
+                    .iter()
+                    .position(|(later, _)| *later == ParamEdit::End(*id))?;
+                Some((at, at + end))
+            });
+            let Some((begin, end)) = pair else { break };
+            self.staged.remove(end);
+            self.staged.remove(begin);
+            dropped += 2;
+        }
+        self.lost += Losses::lost(dropped);
+    }
+
     /// Appends the edits not yet taken to `out`, oldest first.
     pub(super) fn take(&mut self, out: &mut Vec<ParamEdit>) {
-        out.append(&mut self.staged);
+        let from = out.len();
+        out.extend(self.staged.drain(..).map(|(edit, _)| edit));
+        out.extend(self.closing.drain(..).map(ParamEdit::End));
         self.drain.drain(|edit| out.push(edit));
+        for edit in &out[from..] {
+            track_open(&mut self.open, edit);
+        }
     }
 
     /// The edits the lane did not deliver, cumulative.
     pub(super) fn dropped(&self) -> u64 {
         (self.lost + self.drain.lost()).dropped()
+    }
+}
+
+/// Follows `open`, the parameters whose gesture is open, across `edit`.
+fn track_open(open: &mut Vec<ParamId>, edit: &ParamEdit) {
+    match *edit {
+        ParamEdit::Begin(id) if !open.contains(&id) => open.push(id),
+        ParamEdit::End(id) => open.retain(|held| *held != id),
+        ParamEdit::Begin(_) | ParamEdit::Change { .. } => {}
     }
 }
 
@@ -164,7 +240,6 @@ impl Flushed {
 use crate::types::{ClapParamFlags, ClapParamInfo};
 use crate::types::{Color, ParamAutomationState};
 use tutti_plugin_types::MainThreadMarker;
-use tutti_units::ParamId;
 
 fn color_to_clap(color: Color) -> clap_sys::color::clap_color {
     clap_sys::color::clap_color {

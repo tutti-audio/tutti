@@ -880,8 +880,8 @@ fn reported(inst: &mut Active<f32>) -> Vec<tutti_plugin_types::ParamEdit> {
 /// Spec: tutti.params.edit#3
 #[test]
 fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
-    // The change room `REPORT_CAPACITY`, and what the probe queues a block.
-    const ROOM: usize = 2048;
+    // The change room, and what the probe queues a block.
+    const ROOM: usize = REPORT_CAPACITY;
     const PER_BLOCK: usize = 512;
     const BLOCKS: usize = 5;
     let probe = Probe::acquire();
@@ -953,7 +953,7 @@ fn a_gesture_end_survives_a_flood_of_changes() {
 /// Spec: tutti.params.edit#1
 #[test]
 fn a_flood_of_gesture_begins_delivers_the_end_last() {
-    // The change room `REPORT_CAPACITY` and what the probe queues a block.
+    // The change room and what the probe queues a block.
     const ROOM: usize = 2048;
     const PER_BLOCK: usize = 512;
     let probe = Probe::acquire();
@@ -1225,6 +1225,10 @@ fn a_direct_flush_on_an_active_instance_reports_none() {
     assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
 }
 
+/// The change room of the instance's report lane (`REPORT_CAPACITY` in the
+/// host), which the lane tests fill past.
+const REPORT_CAPACITY: usize = 2048;
+
 /// A rescan that removes a parameter rebuilds the lane: the unread edits of the
 /// parameters that remain are handed out first, in order, the edits of the
 /// removed one are dropped and counted once, and the lane goes on over the
@@ -1258,6 +1262,82 @@ fn a_rescan_that_removes_a_parameter_keeps_the_edits_of_the_others() {
         EditPasses::dropped_reported_edits(&loaded),
         2,
         "counted once"
+    );
+}
+
+/// A rescan that removes a parameter the app holds open ends its gesture, once:
+/// the app is handed one `End` whether the plugin's own `End` was unread when
+/// the lane was rebuilt (dropped, counted) or was flushed after it (refused as
+/// undeclared, counted).
+///
+/// Spec: tutti.params.edit#1
+fn removed_parameter_gesture_is_ended(end_before_rescan: bool) {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let removed = ParamId::new(param(2).id);
+    probe.queue_output(OUT_GESTURE_BEGIN, removed.get(), 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    assert_eq!(reported_by(&mut loaded), [ParamEdit::Begin(removed)]);
+
+    if end_before_rescan {
+        probe.queue_output(OUT_GESTURE_END, removed.get(), 0.0);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+    let _hole = ParamHole::at(2);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    if !end_before_rescan {
+        probe.queue_output(OUT_GESTURE_END, removed.get(), 0.0);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+
+    assert_eq!(reported_by(&mut loaded), [ParamEdit::End(removed)]);
+    assert_eq!(reported_by(&mut loaded), [], "ended once");
+    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 1);
+}
+
+#[test]
+fn a_rescan_ends_the_gesture_of_a_removed_parameter_whose_end_was_unread() {
+    removed_parameter_gesture_is_ended(true);
+}
+
+#[test]
+fn a_rescan_ends_the_gesture_of_a_removed_parameter_whose_end_came_after() {
+    removed_parameter_gesture_is_ended(false);
+}
+
+/// A gesture the app holds open on a parameter that survives a rescan is still
+/// ended when the new, full lane refuses its `End`.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn a_gesture_open_across_a_rescan_is_ended_when_the_new_lane_refuses_its_end() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let (dragged, held) = (param(0), param(1));
+    let held_id = ParamId::new(held.id);
+    probe.queue_output(OUT_GESTURE_BEGIN, held.id, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    let mut seen = reported_by(&mut loaded);
+
+    let _hole = ParamHole::at(2);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    for _ in 0..REPORT_CAPACITY + 152 {
+        probe.queue_output(OUT_PARAM_VALUE, dragged.id, dragged.default);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+    for _ in 0..200 {
+        probe.queue_output(OUT_GESTURE_BEGIN, dragged.id, 0.0);
+        probe.queue_output(OUT_GESTURE_END, dragged.id, 0.0);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+    probe.queue_output(OUT_GESTURE_END, held.id, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    seen.extend(reported_by(&mut loaded));
+
+    let of_held: Vec<_> = seen.iter().filter(|e| e.id() == held_id).collect();
+    assert_eq!(
+        of_held,
+        [&ParamEdit::Begin(held_id), &ParamEdit::End(held_id)]
     );
 }
 
@@ -1297,7 +1377,7 @@ fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
 #[test]
 fn a_rebuilt_lane_closes_a_gesture_whose_end_was_refused() {
     // Changes past the lane's change room, then gestures past any reserve.
-    const CHANGES: usize = 2200;
+    const CHANGES: usize = REPORT_CAPACITY + 152;
     const GESTURES: usize = 200;
     let probe = Probe::acquire();
     let mut loaded = probe.load();

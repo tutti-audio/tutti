@@ -488,7 +488,7 @@ fn panic_guards_add_no_allocation() {
 fn reserve_ring_steady_state_is_allocation_free() {
     use tutti_rt::{Mark, reserve_ring};
 
-    let (mut writer, mut reader) = reserve_ring::<u32, u64>(4, 2);
+    let (mut writer, mut reader) = reserve_ring::<u32, u64>(4, 2, []);
     let mut delivered = 0usize;
     assert_no_alloc::assert_no_alloc(|| {
         for block in 0..200u64 {

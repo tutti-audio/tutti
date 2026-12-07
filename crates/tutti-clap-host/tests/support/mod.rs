@@ -47,6 +47,8 @@ pub(crate) struct ParamHole(libloading::Library);
 
 impl ParamHole {
     pub(crate) fn at(index: u32) -> Self {
+        // SAFETY: the probe is this repo's own plugin; loading it runs only its
+        // static initializers, which touch nothing the test holds.
         let lib = unsafe { libloading::Library::new(tutti_fixtures::clap_probe()) }
             .expect("open reference plugin");
         Self::set(&lib, index);
@@ -55,9 +57,13 @@ impl ParamHole {
 
     /// Sets the hole in the image `lib` holds; `HOLE_NONE` clears it.
     pub(crate) fn set(lib: &libloading::Library, index: u32) {
+        // SAFETY: the probe exports `tutti_test_plugin_set_param_hole` as
+        // `extern "C" fn(u32)`, and `lib` keeps the image loaded while `f` lives.
         let f: libloading::Symbol<unsafe extern "C" fn(u32)> =
             unsafe { lib.get(b"tutti_test_plugin_set_param_hole\0") }
                 .expect("param hole symbol present");
+        // SAFETY: the function stores `index` in a probe global and has no other
+        // precondition.
         unsafe { f(index) }
     }
 }

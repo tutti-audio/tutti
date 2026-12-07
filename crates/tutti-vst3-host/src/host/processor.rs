@@ -1323,7 +1323,7 @@ mod tests {
         let total = capacity + 44;
         let changes = changes_of(0..total as u32);
         let ids = ParamIds::new((0..total as u32).map(ParamId::new));
-        let (mut sink, mut drain) = edit_lane(&ids, capacity);
+        let (mut sink, mut drain) = edit_lane(&ids, capacity, []);
         report_points(&changes, &mut sink);
         let mut delivered = Vec::new();
         drain.drain(|edit| delivered.push(edit.id().get()));
@@ -1340,7 +1340,7 @@ mod tests {
     #[test]
     fn an_undeclared_change_is_refused_and_tallied_for_the_block() {
         let ids = ParamIds::new([ParamId::new(1)]);
-        let (mut sink, mut drain) = edit_lane(&ids, 4);
+        let (mut sink, mut drain) = edit_lane(&ids, 4, []);
         report_points(&changes_of([1, 77, 78]), &mut sink);
         let mut delivered = Vec::new();
         drain.drain(|edit| delivered.push(edit.id().get()));

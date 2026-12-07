@@ -430,7 +430,8 @@ impl Vst3Loaded {
         // One slot per declared parameter: the list changes only across a
         // reactivation, so the table cannot go stale while this activation lasts.
         let (mut sink, drain) = tutti_plugin_types::edit_slots(declared.iter().map(|&(id, _)| id));
-        let (reports_in, reports_out) = tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY);
+        let (reports_in, reports_out) =
+            tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY, []);
         // The carried writes the plugin declares go through the slots like any
         // write, so the first block takes them and the Controller's record of
         // them is told apart by generation; the rest are refused and counted.

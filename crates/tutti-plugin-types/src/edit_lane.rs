@@ -27,7 +27,7 @@
 //! activation's slots are built to agree with.
 
 use tutti_rt::{AtomicWord, Delivery, Mark, ReserveReader, ReserveWriter, reserve_ring};
-use tutti_units::{Losses, Normalized};
+use tutti_units::{Losses, Normalized, ParamId};
 
 use crate::{ParamEdit, ParamIds, UnknownParam};
 
@@ -61,12 +61,21 @@ impl AtomicWord for Level {
 /// A lane of `ids`' parameters whose ring holds up to `change_room` changes
 /// beside the reserve a gesture's ends use, as its sending and draining ends.
 ///
+/// The ids of `open` are the parameters whose gesture the consumer holds open
+/// already: an `End` the ring refuses for one is repaired as an `End`, though
+/// the lane delivered no `Begin`. An id `ids` does not declare is ignored.
+///
 /// # Panics
 ///
 /// If `change_room` is zero.
 #[must_use]
-pub fn edit_lane(ids: &ParamIds, change_room: usize) -> (EditSink, EditDrain) {
-    let (writer, reader) = reserve_ring(ids.len(), change_room);
+pub fn edit_lane(
+    ids: &ParamIds,
+    change_room: usize,
+    open: impl IntoIterator<Item = ParamId>,
+) -> (EditSink, EditDrain) {
+    let open = open.into_iter().filter_map(|id| ids.position(id));
+    let (writer, reader) = reserve_ring(ids.len(), change_room, open);
     (
         EditSink {
             ids: ids.clone(),
@@ -135,21 +144,32 @@ impl EditDrain {
     /// producer cannot extend it. Then the `Begin` and `End` a refused one left
     /// missing, then the latest value of each parameter whose change was refused.
     pub fn drain(&mut self, mut apply: impl FnMut(ParamEdit)) {
+        self.drain_replays(|edit, _| apply(edit));
+    }
+
+    /// As [`drain`](Self::drain), with whether each edit is a replay: the latest
+    /// value of a parameter whose change the ring refused, which
+    /// [`lost`](Self::lost) counts already.
+    pub fn drain_replays(&mut self, mut apply: impl FnMut(ParamEdit, bool)) {
         let ids = &self.ids;
         self.lane.drain(|delivery| match delivery {
-            Delivery::Queued(edit) => apply(edit),
-            Delivery::Repair { key, open } => apply(if open {
-                ParamEdit::Begin(ids.at(key))
-            } else {
-                ParamEdit::End(ids.at(key))
-            }),
+            Delivery::Queued(edit) => apply(edit, false),
+            Delivery::Repair { key, open } => apply(
+                if open {
+                    ParamEdit::Begin(ids.at(key))
+                } else {
+                    ParamEdit::End(ids.at(key))
+                },
+                false,
+            ),
             Delivery::Level { key, level } => {
                 let change = ParamEdit::change(ids.at(key), level.value);
-                apply(if level.record {
+                let change = if level.record {
                     change
                 } else {
                     change.unrecorded()
-                });
+                };
+                apply(change, true);
             }
         });
     }
@@ -201,7 +221,7 @@ mod tests {
     #[test]
     fn edits_round_trip_in_order() {
         let ids = ParamIds::new([id(u32::MAX), id(2)]);
-        let (mut sink, mut drain) = edit_lane(&ids, 4);
+        let (mut sink, mut drain) = edit_lane(&ids, 4, []);
         let sent = [
             ParamEdit::Begin(id(u32::MAX)),
             ParamEdit::change(id(u32::MAX), Normalized::of(0.3)),
@@ -221,7 +241,7 @@ mod tests {
     /// Spec: tutti.params.edit#1, tutti.params.edit#3
     #[test]
     fn a_full_lane_never_refuses_a_gesture_end_and_delivers_the_latest_change() {
-        let (mut sink, mut drain) = edit_lane(&table(2), 3);
+        let (mut sink, mut drain) = edit_lane(&table(2), 3, []);
         sink.send(ParamEdit::Begin(id(0))).unwrap();
         for step in 0..10 {
             let value = Normalized::of(f64::from(step) / 10.0);
@@ -244,7 +264,7 @@ mod tests {
     /// Spec: tutti.params.edit#3
     #[test]
     fn a_flood_of_changes_counts_the_refused_and_delivers_the_latest_per_parameter() {
-        let (mut sink, mut drain) = edit_lane(&table(2), 4);
+        let (mut sink, mut drain) = edit_lane(&table(2), 4, []);
         for step in 0..20 {
             let value = Normalized::of(f64::from(step) / 40.0);
             sink.send(ParamEdit::change(id(step % 2), value)).unwrap();
@@ -267,7 +287,7 @@ mod tests {
     /// Spec: tutti.params.edit#3
     #[test]
     fn a_parked_change_keeps_its_flag() {
-        let (mut sink, mut drain) = edit_lane(&table(1), 1);
+        let (mut sink, mut drain) = edit_lane(&table(1), 1, []);
         sink.send(ParamEdit::change(id(0), Normalized::of(0.1)))
             .unwrap();
         sink.send(ParamEdit::change(id(0), Normalized::of(0.2)).unrecorded())
@@ -286,7 +306,7 @@ mod tests {
     #[test]
     fn a_flood_of_gestures_delivers_every_end_in_order_and_counts_nothing() {
         let ids = table(2);
-        let (mut sink, mut drain) = edit_lane(&ids, 1);
+        let (mut sink, mut drain) = edit_lane(&ids, 1, []);
         let capacity = 1 + 2 * ids.len() + 16;
         sink.send(ParamEdit::Begin(id(1))).unwrap();
         for _ in 1..capacity {
@@ -303,11 +323,30 @@ mod tests {
         assert_eq!(drain.lost(), Losses::NONE, "the repair is counted nowhere");
     }
 
+    /// A lane built with a gesture open repairs a refused `End` of it as an
+    /// `End`, though it delivered no `Begin`; an undeclared id in `open` is
+    /// ignored.
+    ///
+    /// Spec: tutti.params.edit#1
+    #[test]
+    fn a_lane_built_with_a_gesture_open_repairs_its_refused_end() {
+        let ids = table(2);
+        let (mut sink, mut drain) = edit_lane(&ids, 1, [id(1), id(99)]);
+        let capacity = 1 + 2 * ids.len() + 16;
+        for _ in 0..capacity {
+            sink.send(ParamEdit::Begin(id(0))).unwrap();
+        }
+        sink.send(ParamEdit::End(id(1))).unwrap();
+        let got = drained(&mut drain);
+        assert_eq!(got.last(), Some(&ParamEdit::End(id(1))));
+        assert_eq!(drain.lost(), Losses::NONE);
+    }
+
     /// An undeclared id is refused for a change, a begin and an end: named,
     /// tallied once for the block, never queued, parked, or counted as lost.
     #[test]
     fn an_undeclared_id_is_refused_and_tallied_not_lost() {
-        let (mut sink, mut drain) = edit_lane(&table(2), 4);
+        let (mut sink, mut drain) = edit_lane(&table(2), 4, []);
         let ghost = id(99);
         assert_eq!(
             sink.send(ParamEdit::change(ghost, Normalized::of(0.5))),
@@ -339,7 +378,7 @@ mod tests {
     /// test binary installs `RtAllocCheck`).
     #[test]
     fn sending_allocates_nothing() {
-        let (mut sink, _drain) = edit_lane(&table(4), 2);
+        let (mut sink, _drain) = edit_lane(&table(4), 2, []);
         assert_no_alloc::assert_no_alloc(|| {
             for step in 0..64 {
                 let edit = ParamEdit::change(id(step % 4), Normalized::of(0.5));
