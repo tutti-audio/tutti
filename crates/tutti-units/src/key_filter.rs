@@ -1,7 +1,7 @@
 //! [`KeyFilter`]: the filter on a detector's key.
 
-/// The filter a compressor's or a gate's detector hears its key through: a setting a
-/// running bank reads, switched in and out like a front-panel button.
+/// The filter a compressor's or a gate's detector hears its key through, switched in and
+/// out of a running bank like a front-panel button.
 ///
 /// The filter is on the **key only**. The detector measures the filtered key; the signal
 /// the gain is applied to is never filtered. A high-pass keeps bass out of the detector (a

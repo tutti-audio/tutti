@@ -804,8 +804,7 @@ impl Mpe11Target {
 
 /// A setting held in one atomic word ([`AtomicWord`]): the click's
 /// [`MetronomeMode`], as `session.click().mode()` names it. The audio thread reads it
-/// once per block; a write lands at once. A node's `sync` and `key_filter` are stepped
-/// params (`key.sync()`), not settings.
+/// once per block; a write lands at once.
 pub struct SettingTarget<T> {
     id: SlotId,
     value: PhantomData<fn() -> T>,
