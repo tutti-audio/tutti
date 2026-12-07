@@ -1,18 +1,18 @@
 //! [`MainThread`]: which thread currently plays a plugin's main thread, readable
 //! from any thread.
 
-use std::hash::{Hash, Hasher};
 use tutti_platform::MainThreadMarker;
 
-use crate::sync::{AtomicU64, Ordering, ThreadId, current};
+use crate::sync::{AtomicU64, Ordering, with_thread_slot};
 
 /// The thread a [`MainThreadMarker`] was last held on, as one atomic word.
 ///
 /// A marker proves the holder is on the main thread but cannot be shared, so a
 /// callback that arrives on any thread asks this cell instead whether it is on
-/// the main thread. [`is_current`](Self::is_current) is one load of a hash and
-/// one hash of the caller's id: it never locks, waits or allocates, so the audio
-/// thread may ask. The cell is a single word, so a reader sees a whole value
+/// the main thread. [`is_current`](Self::is_current) is one load and one
+/// compare against the caller's thread id, an exact number each thread mints
+/// once and no other thread ever holds: it never locks, waits or allocates, so
+/// the audio thread may ask. The cell is a single word, so a reader sees a whole value
 /// and needs no fence: nothing else is published through it.
 ///
 /// An embedder's main thread need not be the OS's, and a plugin may move to
@@ -40,29 +40,34 @@ impl MainThread {
     #[must_use]
     pub fn new(_main: MainThreadMarker) -> Self {
         Self {
-            home: AtomicU64::new(current_hash()),
+            home: AtomicU64::new(current_id()),
         }
     }
 
     /// Whether the calling thread is the one the cell is homed on.
     #[must_use]
     pub fn is_current(&self) -> bool {
-        self.home.load(Ordering::Acquire) == current_hash()
+        self.home.load(Ordering::Acquire) == current_id()
     }
 
     /// Homes the cell on the calling thread, which the marker proves is the
     /// main thread now.
     pub fn rehome(&self, _main: MainThreadMarker) {
-        self.home.store(current_hash(), Ordering::Release);
+        self.home.store(current_id(), Ordering::Release);
     }
 }
 
-/// A hash of the calling thread's id, never 0.
-fn current_hash() -> u64 {
-    let id: ThreadId = current().id();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    id.hash(&mut hasher);
-    hasher.finish().max(1)
+/// The calling thread's id: minted from a process-wide counter that starts at 1
+/// on the thread's first call and held for its life, so two threads never share
+/// one and it is never 0.
+fn current_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    with_thread_slot(|id| {
+        if id.get() == 0 {
+            id.set(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        }
+        id.get()
+    })
 }
 
 #[cfg(all(test, not(loom)))]

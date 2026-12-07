@@ -102,7 +102,7 @@ impl HostCallbacks for HostState {
     }
 
     fn off_context_call(&self) {
-        self.off_context_calls.add(1);
+        self.off_context_calls.add(tutti_units::Calls::new(1));
     }
 
     fn request_restart(&self) {

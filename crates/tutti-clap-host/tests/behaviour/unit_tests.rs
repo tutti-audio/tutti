@@ -16,7 +16,7 @@ use tutti_clap_host::{
 };
 use tutti_graph_node::Offset;
 use tutti_ump::{ControlValue, Message, MidiChannel, NoteKeyEvent, NoteNumber, U7, Voice2};
-use tutti_units::Samples;
+use tutti_units::{Calls, Samples};
 
 /// A block long enough for every offset these tests use.
 const BLOCK: usize = 1_000;
@@ -1043,7 +1043,11 @@ fn an_off_main_call_counts_on_its_own_instance_and_a_pure_request_is_kept() {
         tutti_plugin_types::RescanScope::Values
     )));
     assert!(raised.contains(&tutti_plugin_types::Request::IoChanged) && dirty);
-    assert_eq!(one.off_context_calls.get(), 0, "from the main thread");
+    assert_eq!(
+        one.off_context_calls.get(),
+        Calls::ZERO,
+        "from the main thread"
+    );
 
     let registered = std::thread::scope(|s| s.spawn(call_all).join().unwrap());
     assert!(!registered, "a timer is refused off the main thread");
@@ -1055,6 +1059,10 @@ fn an_off_main_call_counts_on_its_own_instance_and_a_pure_request_is_kept() {
         raised.contains(&tutti_plugin_types::Request::IoChanged) && dirty,
         "kept"
     );
-    assert_eq!(one.off_context_calls.get(), 4, "each call, on its instance");
-    assert_eq!(other.off_context_calls.get(), 0);
+    assert_eq!(
+        one.off_context_calls.get(),
+        Calls::new(4),
+        "each call, on its instance"
+    );
+    assert_eq!(other.off_context_calls.get(), Calls::ZERO);
 }

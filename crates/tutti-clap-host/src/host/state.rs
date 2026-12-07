@@ -327,7 +327,7 @@ pub struct HostState {
     pub(crate) lines: LineSink,
     /// The `[main-thread]` callbacks the plugin made off the main thread, kept
     /// or refused. Added to from any thread.
-    pub off_context_calls: tutti_rt::TallyWriter<u64>,
+    pub off_context_calls: tutti_rt::TallyWriter<tutti_units::Calls>,
     /// The plugin's calls into a host callback that panicked, each contained.
     /// Added to from any thread.
     pub panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,

@@ -964,3 +964,42 @@ fn the_servers_losses_are_told_to_the_host_when_they_change() {
         "cumulative"
     );
 }
+
+/// **A served VST3 plugin's off-main handler call reaches the host as news**:
+/// a `restartComponent` made from a spawned thread is kept and counted on its
+/// instance, and the next poll tells the cumulative count once.
+/// Spec: tutti.fund.counter#3
+#[test]
+fn an_off_main_handler_call_is_told_to_the_host_as_an_off_context_count() {
+    let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+    let mut instance = Vst3Instance::load_first(
+        main_thread(),
+        Path::new(vst3_plugin()),
+        48_000.0,
+        128,
+        FloatWidth::F32,
+    )
+    .expect("the vendored VST3 probe loads");
+    let told = |news: &[News]| {
+        news.iter()
+            .filter_map(|news| match news {
+                News::ServerLosses {
+                    off_context_calls, ..
+                } => Some(off_context_calls.get()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        told(&instance.poll(main_thread())).is_empty(),
+        "nothing counted yet"
+    );
+    let mut instance = std::thread::spawn(move || {
+        instance.plugin_restart_component(0);
+        instance
+    })
+    .join()
+    .unwrap();
+    assert_eq!(told(&instance.poll(main_thread())), [1]);
+    assert!(told(&instance.poll(main_thread())).is_empty(), "told once");
+}

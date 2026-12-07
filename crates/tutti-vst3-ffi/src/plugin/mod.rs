@@ -362,7 +362,7 @@ impl std::fmt::Debug for Parts {
 // the component's buses and state, and the lifecycle calls are main-thread by
 // spec: each of those entries takes a `MainThreadMarker`, which only the main
 // thread holds. `Home` stores the marker and hands it out only on the thread
-// that last held one: a marker-taking entry on another thread moves the home to
+// that last held one, compared by an exact thread id: a marker-taking entry on another thread moves the home to
 // that thread, so moving `Parts` does not carry the proof along. The tokenless
 // entries are `latency_samples` and `tail_samples`
 // (plain getters; see their docs), `is_active`, `set_processing` and

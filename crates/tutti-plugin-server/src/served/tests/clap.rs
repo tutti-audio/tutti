@@ -2805,9 +2805,13 @@ fn the_off_context_calls_are_told_to_the_host_when_they_change() {
     };
     assert!(
         told(&instance.poll(main_thread())).is_empty(),
-        "nothing refused yet"
+        "nothing counted yet"
     );
-    instance.clap_loaded().host_state().off_context_calls.add(3);
+    instance
+        .clap_loaded()
+        .host_state()
+        .off_context_calls
+        .add(tutti_units::Calls::new(3));
     assert_eq!(
         told(&instance.poll(main_thread())),
         [tutti_units::Calls::new(3)]

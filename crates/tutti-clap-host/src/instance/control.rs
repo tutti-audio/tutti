@@ -591,7 +591,7 @@ impl Control for ClapLoaded {
     /// The `[main-thread]` callbacks the plugin made off the main thread, kept
     /// or refused (`HostCallbacks::off_context_call`).
     fn off_context_calls(&self) -> tutti_units::Calls {
-        tutti_units::Calls::new(self.host_state.off_context_calls.get())
+        self.host_state.off_context_calls.get()
     }
 
     /// The plugin's calls into a host callback that panicked, each contained.
