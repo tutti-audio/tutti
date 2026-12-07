@@ -71,6 +71,7 @@ fn port::manager::HardwareMidiInputs::list_input_ports
 fn port::manager::HardwareMidiInputs::new
 fn port::manager::HardwareMidiInputs::open_input_port
 fn port::manager::HardwareMidiInputs::open_input_port_with
+fn port::manager::HardwareMidiInputs::open_virtual_input_port_with
 fn port::manager::HardwareMidiInputs::port_info
 fn port::manager::HardwareMidiInputs::remove_input_port
 fn port::manager::HardwareMidiInputs::ringing
@@ -169,6 +170,7 @@ fn test_support::FakeBackend::build_accepting
 fn test_support::FakeBackend::build_with
 fn test_support::FakeCounters::connected_inputs
 fn test_support::FakeCounters::connected_outputs
+fn test_support::FakeCounters::count_lost
 fn test_support::FakeCounters::fail_watch
 fn test_support::FakeCounters::kill_input_reader
 fn test_support::FakeCounters::most_output_connections

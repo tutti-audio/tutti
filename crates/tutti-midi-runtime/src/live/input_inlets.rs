@@ -31,8 +31,9 @@
 //! ([`open_with`](InputInlets::open_with)): a gauge of the latest correction its
 //! map made (signed, positive when a reading came late), a counter of its
 //! re-anchors, a [`Resyncs`] each, a counter of the pushes its ring had no room
-//! for, and the totals of what its inlet evicted, refused and emitted late
-//! ([`Tally`]). The MIDI-CI refusals of the device's output are the
+//! for, the events the driver delivered that the input could not take (a
+//! [`Counter`]), and the totals of what its inlet evicted, refused and emitted
+//! late ([`Tally`]). The MIDI-CI refusals of the device's output are the
 //! stream's own cell, the other half of [`InputWriters`].
 //!
 //! The readers ([`InputReaders`]) are made once, by [`InputWriters::new`], and
@@ -166,6 +167,8 @@ impl InputInlets {
             map: None,
             timing: writers.timing,
             resyncs: writers.resyncs,
+            driver_lost: writers.driver_lost,
+            driver_lost_reader: writers.driver_lost_reader,
         };
         (input, node)
     }
@@ -192,13 +195,17 @@ pub struct InputWriters {
 }
 
 /// The cells a [`DeviceInput`] writes: the latest correction its clock map made,
-/// the count of its re-anchors, and what its inlet lost (the totals of pushes
-/// the ring refused and events evicted from the waiting list).
+/// the count of its re-anchors, what the driver delivered that the input could
+/// not take, and what its inlet lost (the totals of pushes the ring refused and
+/// events evicted from the waiting list).
 #[derive(Debug)]
 #[must_use = "the writers are how an input reports its timing and its losses"]
 pub struct DeviceWriters {
     timing: GaugeWriter<Seconds>,
     resyncs: CounterWriter<Resyncs>,
+    driver_lost: CounterWriter<Losses>,
+    /// A reading of `driver_lost`, which the device's port reads.
+    driver_lost_reader: Counter<Losses>,
     inlet: Tally<Losses>,
 }
 
@@ -210,6 +217,11 @@ pub struct InputReaders {
     pub timing: Gauge<Seconds>,
     /// The clock map's re-anchors.
     pub resyncs: Counter<Resyncs>,
+    /// What the driver delivered that the input did not take, cumulative across
+    /// connections: [`Losses::lost`] counts the events it delivered but the
+    /// input could not read, [`Losses::refused`] the messages a virtual input
+    /// is given and does not take (UMP Stream messages).
+    pub driver_lost: Counter<Losses>,
     /// The events the inlets lost: pushes their rings refused and events
     /// dropped from their waiting lists for room, totals the successive inlets
     /// share.
@@ -224,6 +236,7 @@ impl InputWriters {
     pub fn new() -> (Self, InputReaders) {
         let (timing, timing_reader) = gauge(Seconds::ZERO);
         let (resyncs, resyncs_reader) = counter();
+        let (driver_lost, driver_lost_reader) = counter();
         let (ci_refused, ci_refused_reader) = counter();
         let inlet = tally();
         (
@@ -231,6 +244,8 @@ impl InputWriters {
                 device: DeviceWriters {
                     timing,
                     resyncs,
+                    driver_lost,
+                    driver_lost_reader: driver_lost_reader.clone(),
                     inlet: inlet.clone(),
                 },
                 ci_refused,
@@ -238,6 +253,7 @@ impl InputWriters {
             InputReaders {
                 timing: timing_reader,
                 resyncs: resyncs_reader,
+                driver_lost: driver_lost_reader,
                 inlet,
                 ci_refused: ci_refused_reader,
             },
@@ -254,6 +270,8 @@ impl InputWriters {
             device: DeviceWriters {
                 timing: readers.timing.reopen()?,
                 resyncs: readers.resyncs.reopen()?,
+                driver_lost: readers.driver_lost.reopen()?,
+                driver_lost_reader: readers.driver_lost.clone(),
                 inlet: readers.inlet.clone(),
             },
             ci_refused: readers.ci_refused.reopen()?,
@@ -292,6 +310,9 @@ pub struct DeviceInput {
     timing: GaugeWriter<Seconds>,
     /// The map's re-anchors.
     resyncs: CounterWriter<Resyncs>,
+    /// What the driver delivered that the input did not take.
+    driver_lost: CounterWriter<Losses>,
+    driver_lost_reader: Counter<Losses>,
 }
 
 impl std::fmt::Debug for DeviceInput {
@@ -316,6 +337,20 @@ impl DeviceInput {
     #[must_use]
     pub fn counts(&self) -> InletCounts {
         self.counts.clone()
+    }
+
+    /// Adds `by` to what the driver delivered that the input did not take
+    /// ([`InputReaders::driver_lost`]). Lock-free and allocation-free.
+    #[inline]
+    pub fn count_driver(&mut self, by: Losses) {
+        self.driver_lost.add(by);
+    }
+
+    /// A reading of [`InputReaders::driver_lost`], the cell
+    /// [`count_driver`](Self::count_driver) writes.
+    #[must_use]
+    pub fn driver_lost(&self) -> Counter<Losses> {
+        self.driver_lost_reader.clone()
     }
 
     /// Pushes `ump`, which the OS delivered at `arrival`, for the frame the

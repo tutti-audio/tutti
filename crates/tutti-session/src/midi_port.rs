@@ -622,6 +622,8 @@ impl MidiInput {
     /// in one block, and the MIDI-CI messages its conversation sent that the
     /// device's output refused (a refused message is
     /// not sent again, so the count is how many a peer may never have heard).
+    /// [`lost`](Losses::lost) also counts the events its device's driver
+    /// delivered that could not be read, across connections.
     /// The CI count is the input's because the input owns the conversation, its
     /// peers and Profiles ([`MidiInputInfo::peers`]); the session's MIDI
     /// output never carries it.
@@ -630,6 +632,7 @@ impl MidiInput {
         self.claim.shared.input.losses()
             + self.claim.shared.cells.inlet.get()
             + self.claim.shared.cells.ci_refused.get()
+            + self.claim.shared.cells.driver_lost.get()
     }
 }
 

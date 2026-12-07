@@ -227,6 +227,18 @@ impl FakeCounters {
             .is_some_and(|(_, producer)| producer.push(ump, arrival) != Err(PushError::Full))
     }
 
+    /// Counts one event the driver delivered to `id`'s connection that could not
+    /// be read ([`InputProducerHandle::count_lost`]). `false` when no connection
+    /// to `id` is open.
+    pub fn count_lost(&self, id: EndpointId) -> bool {
+        let mut producers = self.producers.lock();
+        producers
+            .iter_mut()
+            .find(|(device, _)| *device == id)
+            .map(|(_, producer)| producer.count_lost())
+            .is_some()
+    }
+
     /// Input ports opened so far.
     #[must_use]
     pub fn opens(&self) -> usize {

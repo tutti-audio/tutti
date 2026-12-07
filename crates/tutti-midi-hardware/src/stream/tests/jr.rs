@@ -358,7 +358,7 @@ fn a_repeated_clock_and_a_jump_are_counted_once_each() {
     let slot = wire.session.ports().list_input_ports()[0].id;
     let counts = |wire: &Wire| {
         let info = wire.session.ports().port_info(slot).unwrap();
-        (info.losses, info.jr_restarted)
+        (info.jr_late, info.jr_restarted)
     };
     let before = counts(&wire);
     let send = |ticks: JrTicks, ms: u64| {

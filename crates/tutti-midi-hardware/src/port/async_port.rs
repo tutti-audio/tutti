@@ -183,17 +183,71 @@ pub struct InputProducerHandle {
     /// Whether the port delivers: shared with the port's entry.
     active: Arc<AtomicBool>,
     /// Where the device's UMP Stream messages go: not into the graph.
-    stream: RingWriter<Ump>,
-    /// Whether the control side wants a copy of the SysEx7 packets the device
-    /// sends (it is waiting for an Identity Reply): shared with the port's entry.
-    hear_sysex: Arc<AtomicBool>,
+    stream: Box<dyn StreamEnd>,
     /// Where event times come from: shared with the port's entry.
     timing: Arc<SharedTiming>,
     jr: JrInput,
-    /// Rung after a write to `stream`, for whoever waits to read it.
+}
+
+/// Where a port's UMP Stream messages go, by the kind of port: a device's
+/// port keeps them in a ring for the control side ([`RingEnd`]), a virtual
+/// input has no consumer for them and refuses each ([`NoStream`]).
+pub(crate) trait StreamEnd: Send {
+    /// Takes a Stream message; `false` when this end takes none.
+    fn take(&mut self, message: Ump) -> bool;
+
+    /// Offers a SysEx7 packet the graph also gets, for the control side that
+    /// waits for an Identity Reply; an end that keeps no ring is offered none.
+    fn copy(&mut self, packet: Ump);
+}
+
+/// A device port's stream end: the ring's writer, the flag that turns the
+/// SysEx7 copy on, and the bell rung after a write.
+pub(crate) struct RingEnd {
+    ring: RingWriter<Ump>,
+    /// Whether the control side wants a copy of the SysEx7 packets the device
+    /// sends: shared with the port's [`StreamRing`].
+    hear_sysex: Arc<AtomicBool>,
     bell: Option<Bell>,
-    /// Counts the events the driver delivered that could not be read.
-    driver_lost: CounterWriter<Losses>,
+}
+
+impl RingEnd {
+    #[inline]
+    fn write(&mut self, message: Ump) {
+        // A message the ring has no room for is counted by the ring.
+        let _ = self.ring.push(message);
+        if let Some(bell) = &self.bell {
+            bell.ring();
+        }
+    }
+}
+
+impl StreamEnd for RingEnd {
+    #[inline]
+    fn take(&mut self, message: Ump) -> bool {
+        self.write(message);
+        true
+    }
+
+    #[inline]
+    fn copy(&mut self, packet: Ump) {
+        if self.hear_sysex.load(Ordering::Relaxed) {
+            self.write(packet);
+        }
+    }
+}
+
+/// A virtual input's stream end: it has no ring, so it takes no message.
+pub(crate) struct NoStream;
+
+impl StreamEnd for NoStream {
+    #[inline]
+    fn take(&mut self, _message: Ump) -> bool {
+        false
+    }
+
+    #[inline]
+    fn copy(&mut self, _packet: Ump) {}
 }
 
 /// How many UMP Stream messages a port holds between two looks of the control
@@ -222,8 +276,11 @@ impl InputProducerHandle {
     /// port's stream ring, which the control side reads
     /// (`HardwareMidiInputs::drain_stream`),
     /// and one the ring has no room for is counted
-    /// ([`PortInfo::losses`](super::PortInfo::losses)) and is
-    /// `Diverted` all the same: it was not lost from the inlet.
+    /// ([`PortInfo::stream_overflowed`](super::PortInfo::stream_overflowed)) and is
+    /// `Diverted` all the same: it was not lost from the inlet. A virtual
+    /// input has no ring: each Stream message it is given is `Diverted` and
+    /// counted in [`Losses::refused`] of
+    /// [`InputReaders::driver_lost`](tutti_midi_runtime::InputReaders::driver_lost).
     ///
     /// A **SysEx7 packet** (type `0x3`) is music's too, and goes to the graph
     /// whatever else happens to it; but while the control side is waiting for a
@@ -271,9 +328,9 @@ impl InputProducerHandle {
             return Ok(Delivered::Diverted);
         }
         if event.is_stream() {
-            // A message the ring has no room for is counted by the ring.
-            let _ = self.stream.push(event);
-            self.ring();
+            if !self.stream.take(event) {
+                self.input.count_driver(Losses::refused(1));
+            }
             return Ok(Delivered::Diverted);
         }
         self.jr.follow(self.timing.get());
@@ -283,9 +340,8 @@ impl InputProducerHandle {
             }
             return Ok(Delivered::Diverted);
         }
-        if event.message_type() == MessageType::Sysex7 && self.hear_sysex.load(Ordering::Relaxed) {
-            let _ = self.stream.push(event);
-            self.ring();
+        if event.message_type() == MessageType::Sysex7 {
+            self.stream.copy(event);
         }
         self.input
             .push(event, self.jr.place(timestamp))
@@ -293,19 +349,12 @@ impl InputProducerHandle {
     }
 
     /// Counts one event the driver delivered that could not be read, so it never reached
-    /// [`push`](Self::push): it is lost, in [`PortInfo::losses`](super::PortInfo::losses).
+    /// [`push`](Self::push): it is lost, in [`Losses::lost`] of
+    /// [`InputReaders::driver_lost`](tutti_midi_runtime::InputReaders::driver_lost).
     /// Lock-free and allocation-free, like `push`.
     #[inline]
     pub fn count_lost(&mut self) {
-        self.driver_lost.add(Losses::lost(1));
-    }
-
-    /// Rings the bell, if the port has one: the stream ring has something to read.
-    #[inline]
-    fn ring(&self) {
-        if let Some(bell) = &self.bell {
-            bell.ring();
-        }
+        self.input.count_driver(Losses::lost(1));
     }
 
     /// The identity of the port this handle feeds: the key to pass to
@@ -334,12 +383,12 @@ pub enum Delivered {
 /// one ring lock per step, none held across the caller's work.
 #[derive(Debug)]
 pub struct StreamDrain {
-    port: Option<Arc<HardwareMidiInput>>,
+    ring: Option<Arc<StreamRing>>,
 }
 
 impl StreamDrain {
-    pub(super) fn new(port: Option<Arc<HardwareMidiInput>>) -> Self {
-        Self { port }
+    pub(super) fn new(ring: Option<Arc<StreamRing>>) -> Self {
+        Self { ring }
     }
 }
 
@@ -347,7 +396,7 @@ impl Iterator for StreamDrain {
     type Item = Ump;
 
     fn next(&mut self) -> Option<Ump> {
-        self.port.as_ref()?.pop_stream()
+        self.ring.as_ref()?.pop()
     }
 }
 
@@ -357,59 +406,83 @@ impl Iterator for StreamDrain {
 pub(crate) struct HardwareMidiInput {
     name: String,
     active: Arc<AtomicBool>,
-    /// The reading end of the stream ring; control side, one reader at a time.
-    stream: Mutex<RingReader<Ump>>,
-    hear_sysex: Arc<AtomicBool>,
     timing: Arc<SharedTiming>,
     jr_counts: JrCounts,
-    /// The events the driver delivered that never reached the handle.
+    /// What the driver delivered that the input did not take: the shared
+    /// [`InputReaders::driver_lost`](tutti_midi_runtime::InputReaders::driver_lost).
     driver_lost: Counter<Losses>,
 }
 
-impl HardwareMidiInput {
-    /// A port named `name` over `input`, and the producer handle for it.
-    pub(crate) fn new(
-        name: impl Into<String>,
-        input: DeviceInput,
-        bell: Option<Bell>,
-    ) -> (Self, InputProducerHandle) {
-        let active = Arc::new(AtomicBool::new(true));
+/// The reading end of a device port's stream ring: control side, one reader at
+/// a time. A virtual input has none.
+#[derive(Debug)]
+pub(crate) struct StreamRing {
+    reader: Mutex<RingReader<Ump>>,
+    hear_sysex: Arc<AtomicBool>,
+}
+
+impl StreamRing {
+    /// A ring of [`STREAM_CAPACITY`] and the end that writes it, ringing `bell`
+    /// after each write.
+    pub(crate) fn new(bell: Option<Bell>) -> (Self, Box<dyn StreamEnd>) {
+        let (writer, reader) = ring(STREAM_CAPACITY, Overflow::DropNewest);
         let hear_sysex = Arc::new(AtomicBool::new(false));
-        let timing = Arc::new(SharedTiming::new());
-        let (jr_counts, jr_writers) = JrCounts::new();
-        let (driver_writer, driver_lost) = counter();
-        let (stream_in, stream_out) = ring(STREAM_CAPACITY, Overflow::DropNewest);
         (
             Self {
-                name: name.into(),
-                active: Arc::clone(&active),
-                stream: Mutex::new(stream_out),
+                reader: Mutex::new(reader),
                 hear_sysex: Arc::clone(&hear_sysex),
-                timing: Arc::clone(&timing),
-                jr_counts,
-                driver_lost,
             },
-            InputProducerHandle {
-                input,
-                active,
-                stream: stream_in,
+            Box::new(RingEnd {
+                ring: writer,
                 hear_sysex,
-                timing,
-                jr: JrInput::new(jr_writers),
                 bell,
-                driver_lost: driver_writer,
-            },
+            }),
         )
     }
 
     /// How many Stream messages the ring had no room for.
-    pub(crate) fn stream_lost(&self) -> u64 {
-        self.stream.lock().lost()
+    pub(crate) fn overflowed(&self) -> Losses {
+        Losses::lost(self.reader.lock().lost())
     }
 
-    /// Whether the stream ring also takes a copy of the SysEx7 packets.
+    /// Whether the ring also takes a copy of the SysEx7 packets.
     pub(crate) fn set_hear_sysex(&self, hear: bool) {
         self.hear_sysex.store(hear, Ordering::Relaxed);
+    }
+
+    /// The oldest Stream message held, if any.
+    pub(crate) fn pop(&self) -> Option<Ump> {
+        self.reader.lock().pop()
+    }
+}
+
+impl HardwareMidiInput {
+    /// A port named `name` over `input`, and the producer handle for it, whose
+    /// Stream messages go to `stream`.
+    pub(crate) fn new(
+        name: impl Into<String>,
+        input: DeviceInput,
+        stream: Box<dyn StreamEnd>,
+    ) -> (Self, InputProducerHandle) {
+        let active = Arc::new(AtomicBool::new(true));
+        let timing = Arc::new(SharedTiming::new());
+        let (jr_counts, jr_writers) = JrCounts::new();
+        (
+            Self {
+                name: name.into(),
+                active: Arc::clone(&active),
+                timing: Arc::clone(&timing),
+                jr_counts,
+                driver_lost: input.driver_lost(),
+            },
+            InputProducerHandle {
+                input,
+                active,
+                stream,
+                timing,
+                jr: JrInput::new(jr_writers),
+            },
+        )
     }
 
     /// How many JR Clock messages restarted the sender's clock.
@@ -417,21 +490,20 @@ impl HardwareMidiInput {
         self.jr_counts.restarted.get()
     }
 
-    /// The port's losses: the Stream messages the ring had no room for, the
-    /// JR Clock messages ignored as late, and the events the driver delivered
-    /// that could not be read.
+    /// What the driver delivered that the input did not take: the cell the
+    /// session reads too.
     pub(crate) fn losses(&self) -> Losses {
-        Losses::lost(self.stream_lost()) + self.jr_counts.late.get() + self.driver_lost.get()
+        self.driver_lost.get()
+    }
+
+    /// The JR Clock messages ignored as late.
+    pub(crate) fn jr_late(&self) -> Losses {
+        self.jr_counts.late.get()
     }
 
     /// Where the port's event times come from from now on.
     pub(crate) fn set_timing(&self, timing: InputTiming) {
         self.timing.set(timing);
-    }
-
-    /// The oldest Stream message held, if any.
-    pub(crate) fn pop_stream(&self) -> Option<Ump> {
-        self.stream.lock().pop()
     }
 
     pub(crate) fn name(&self) -> &str {

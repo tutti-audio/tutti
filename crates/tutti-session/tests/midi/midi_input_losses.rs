@@ -110,6 +110,36 @@ fn the_lost_count_survives_an_unplug_and_keeps_counting_after_the_replug() {
     );
 }
 
+/// **What the driver delivered but could not be read is the port's lost count,
+/// across a replug**: three counted events read as `lost == 3` through the
+/// handle, the same after an unplug, and four more after the replug make seven.
+#[test]
+fn an_event_the_driver_could_not_read_is_lost_and_counts_across_a_replug() {
+    let raw = EndpointId::from_raw(u64::from(KEYS));
+    let (mut s, fake) = session();
+    plug(&fake);
+    let _ = s.update();
+    let saved = keys(&mut s);
+    let port = s.open_input(saved).expect("opens");
+    let _ = s.update();
+    for _ in 0..3 {
+        assert!(fake.count_lost(raw));
+    }
+    assert_eq!(port.losses(), Losses::lost(3));
+
+    fake.unplug(raw);
+    let _ = s.update();
+    assert_eq!(port.losses(), Losses::lost(3), "the count stays while away");
+
+    plug(&fake);
+    let _ = s.update();
+    blocks(&mut s, 4);
+    for _ in 0..4 {
+        assert!(fake.count_lost(raw));
+    }
+    assert_eq!(port.losses(), Losses::lost(7));
+}
+
 /// `n` events from the device stamped ten seconds ahead (one reading of the
 /// clock for all), so they wait in the inlet's list for their frame.
 fn push_ahead(fake: &FakeCounters, n: u64) {

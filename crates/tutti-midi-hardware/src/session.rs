@@ -69,7 +69,7 @@ const _: () = {
 };
 use tutti_midi_device::{DeviceInfo, Learned, MidiDeviceId, MidiIdentity, SavedDevice};
 use tutti_midi_protocol::{ProfileZone, ProfileZones};
-use tutti_midi_runtime::InputWriters;
+use tutti_midi_runtime::{InputId, InputWriters};
 use tutti_ump::ProductInstanceId;
 use tutti_ump::{GroupSpan, MidiGroup};
 
@@ -176,6 +176,15 @@ impl MidiHardwareConfig {
     }
 }
 
+/// How many events the port `slot` names has lost that a packet-by-packet
+/// reader (a SysEx or MIDI-CI assembly) would miss: the Stream messages its ring
+/// had no room for, and the events the driver delivered that could not be read.
+fn gap_count(ports: &HardwareMidiInputs, slot: InputId) -> u64 {
+    ports
+        .port_info(slot)
+        .map_or(0, |p| p.stream_overflowed.lost + p.losses.lost)
+}
+
 /// One open input, and the UMP Stream negotiation of its device.
 ///
 /// The negotiation drops first: it holds the output it asks on, and the input
@@ -185,7 +194,8 @@ struct Held {
     /// Whether the port's input edge is copying SysEx7 packets to the stream
     /// ring, for the Identity Request or MIDI-CI.
     hearing: bool,
-    /// How many stream-ring packets the port had lost when it was last read.
+    /// How many events the port had lost, stream-ring packets and events the
+    /// driver could not read, when it was last read.
     lost_seen: u64,
     input: OpenInput,
 }
@@ -426,7 +436,7 @@ impl MidiSession {
         let held = Held {
             stream,
             hearing: false,
-            lost_seen: 0,
+            lost_seen: gap_count(&self.ports, input.port()),
             input,
         };
         follow_timing(&self.ports, &held, timing);
@@ -629,11 +639,10 @@ impl MidiSession {
             // and before MIDI-CI starts, which a step decides a poll ahead
             // (`Ci::Idle`), and off once nothing listens.
             sync_hearing(ports, held, ci);
-            // The ring's loss is read either side of the drain (`Heard`).
-            let lost = || ports.port_info(slot).map_or(0, |p| p.losses.lost);
-            let before = lost();
+            // The loss is read either side of the drain (`Heard`).
+            let before = gap_count(ports, slot);
             let said: Vec<_> = ports.drain_stream(slot).collect();
-            let after = lost();
+            let after = gap_count(ports, slot);
             let heard = Heard {
                 packets: &said,
                 lost_before: before > held.lost_seen,
