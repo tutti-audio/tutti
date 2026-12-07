@@ -1350,8 +1350,7 @@ fn a_withdrawn_identity_leaves_the_configuration_and_names_each_told_peer_once()
 }
 
 /// **An identity the link refuses is counted refused and tells the peer nothing**:
-/// a peer whose Session ended while the policy changed takes none, and nothing is
-/// withdrawn from it later.
+/// a peer whose Session ended while the policy changed takes none.
 ///
 /// Spec: m2-104/7.1.3#1
 #[test]

@@ -1164,41 +1164,44 @@ pub mod midi {
 
     /// MIDI-CI Property Exchange (M2-103 and its resource specifications): a
     /// peer's resources, read, written and subscribed to through the session.
-    /// Under `plugin` alone it holds only the `MediaType` a `PeerState` carries.
-    #[cfg(any(feature = "midi", feature = "plugin"))]
+    /// Without `midi-hardware` it holds the `MediaType` a `PeerState` carries, the
+    /// `ResourceStore` an app declares and fills with its Resources and the types its
+    /// signatures name, and the `ProfileOffer` closure; the calls, transactions, events
+    /// and responder types need `midi-hardware`.
     pub mod property {
         pub use tutti_midi_ci::MediaType;
-        pub use tutti_midi_ci::ResourceStore;
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_ci::mcoded7::Mcoded7Error;
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_ci::{
-            AckStatus, ActionError, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex,
-            ChunkNo, ClusterKind, ColumnSource, ConfirmIcon, ConfirmType, Confirmation,
+            AckStatus, ActionError, BodyLimit, BufferLimit, CallError, CallId, ChunkNo,
+            NotABodyLimit, NotABufferLimit, NotAChunkNo, NotARequestId, NotASimultaneousRequests,
+            NotAStreamLimit, NotATimeoutWait, PaginationFault, PartialError, PartialUpdate,
+            PartialValue, PeAnswer, PeBodyError, PeCacheTime, PeCapabilities,
+            PeCapabilitiesFailure, PeChunkError, PeEndedBy, PeError, PeExtra, PeExtraError,
+            PeFlowControl, PeHeaderError, PeHeaderTooLong, PeMessage, PeOutcome, PePage,
+            PeReassemblyError, PeReply, PeRequestId, PeResponse, PeSignal, PeStatus, PeStatusClass,
+            PeTerminator, PeTransaction, PeUnreadable, PeVersion, RefusedAt, ResourceEvent,
+            ResourceFailure, ResourceGet, ResourceSet, ResponderEvent, SetBody,
+            SimultaneousRequests, StateStamp, StreamLimit, SubscribeId, TimeoutWait, UpdateKind,
+        };
+        pub use tutti_midi_ci::{
+            CanSet, CcIndex, ClusterKind, ColumnSource, ConfirmIcon, ConfirmType, Confirmation,
             ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind, CustomResource,
             EntryError, EntryList, ExtensionError, InvalidValue, JsonPointer, LinkRole,
-            ListedTwice, ModeId, NotABodyLimit, NotABufferLimit, NotAChunkNo, NotAPeChannel,
-            NotAPeMidiMode, NotAPriority, NotARequestId, NotASimultaneousRequests, NotAStateSize,
-            NotAStepCount, NotAStreamLimit, NotATimeoutWait, NotSignificantBits, NotUnixSeconds,
-            OpaqueBody, PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate,
-            PartialValue, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx,
-            PeBasicChannelTx, PeBinary, PeBodyError, PeCacheTime, PeCapabilities,
-            PeCapabilitiesFailure, PeChCtrlEntry, PeChannel, PeChannelEntry, PeChannelMode,
-            PeChunkError, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode,
-            PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy,
-            PeError, PeExtensions, PeExternalSync, PeExtra, PeExtraError, PeFlowControl,
-            PeHeaderError, PeHeaderTooLong, PeJson, PeJsonError, PeJsonSchema, PeLink, PeLocalOn,
-            PeMessage, PeMidiMode, PeModeEntry, PeObject, PeOpaque, PeOutcome, PePage,
-            PeProgramEntry, PeReassemblyError, PeReply, PeRequestId, PeResource, PeResourceList,
-            PeResponse, PeSetScope, PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass,
-            PeTerminator, PeText, PeTextError, PeTransaction, PeUnreadable, PeVersion, Place,
-            Priority, PropertyName, PropertyNameError, RefusedAt, RequestRefused, ResIdUse,
-            ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure,
-            ResourceGet, ResourceId, ResourceName, ResourceSet, ResourceTarget, ResponderEvent,
-            RoleName, SelectorAction, SetBody, SignificantBits, SimpleAction, SimultaneousRequests,
-            StandardResource, StateId, StateRev, StateSize, StateStamp, StepCount, StoreError,
-            StreamLimit, SubscribeId, TimeoutWait, TypeHint, UnixSeconds, UnlistedText,
-            UnmodelledResource, UntypedResource, UpdateKind,
+            ListedTwice, ModeId, NotAPeChannel, NotAPeMidiMode, NotAPriority, NotAStateSize,
+            NotAStepCount, NotSignificantBits, NotUnixSeconds, OpaqueBody, ParamPath,
+            ParamPathError, PeAllCtrlEntry, PeBankProgram, PeBasicChannelRx, PeBasicChannelTx,
+            PeBinary, PeChCtrlEntry, PeChannel, PeChannelEntry, PeChannelMode, PeCluster, PeColumn,
+            PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode, PeData, PeDataError, PeDataFault,
+            PeDecimal, PeDeviceInfo, PeEncoding, PeExtensions, PeExternalSync, PeJson, PeJsonError,
+            PeJsonSchema, PeLink, PeLocalOn, PeMidiMode, PeModeEntry, PeObject, PeOpaque,
+            PeProgramEntry, PeResource, PeResourceList, PeSetScope, PeState, PeStateEntry, PeText,
+            PeTextError, Place, Priority, PropertyName, PropertyNameError, RequestRefused,
+            ResIdUse, ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceId,
+            ResourceName, ResourceStore, ResourceTarget, RoleName, SelectorAction, SignificantBits,
+            SimpleAction, StandardResource, StateId, StateRev, StateSize, StepCount, StoreError,
+            TypeHint, UnixSeconds, UnlistedText, UnmodelledResource, UntypedResource,
         };
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_hardware::{PropertyAsk, PropertyCall, PropertyChange, PropertyPeer};
