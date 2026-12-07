@@ -3,9 +3,10 @@
 //! the wiring to the ports it keeps stays as it was, and the next commit
 //! goes through.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     BusOutputPort, Edge, EdgeFade, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort,
-    Executor, FeedbackFrom, InputPort, NodeBus, OutputPort, PortSource, TapAlign, TapId,
+    Executor, FeedbackFrom, InputPort, MixIn, NodeBus, OutputPort, PortSource, TapAlign, TapId,
     TapOptions, TapSpec, Unwired, testing as common, testing::WireDeclared,
 };
 
@@ -382,24 +383,15 @@ fn param_drivers_on_lost_ports_are_released_and_listed() {
     // `X` declares a param the narrow shape will not.
     let declares = Ported(ported(3, 3).0.params(&[UnitParam::Volume]));
     ed.insert(X, "ported", Unforkable(declares));
-    let undeclared = tutti_graph::ParamIn {
-        node: X,
-        param: UnitAddr::first(UnitParam::Volume),
-    };
-    let mix = tutti_graph::ParamIn {
-        node: B,
-        param: tutti_graph::NodeMix::ADDR,
-    };
+    let undeclared = param_in(X, UnitAddr::first(UnitParam::Volume));
+    let mix = MixIn(B);
     ed.connect_param(undeclared, eout(A, 0)).unwrap();
-    ed.connect_param(mix, eout(X, 2)).unwrap();
+    ed.connect_mix(mix, eout(X, 2)).unwrap();
     let placed = ed.insert(X, "ported", Unforkable(narrow()));
-    let mut listed = placed.unwired.params.clone();
-    listed.sort();
-    let mut want = vec![(undeclared, eout(A, 0)), (mix, eout(X, 2))];
-    want.sort();
-    assert_eq!(listed, want);
+    assert_eq!(placed.unwired.params, [(undeclared, eout(A, 0))]);
+    assert_eq!(placed.unwired.mixes, [(mix, eout(X, 2))]);
     assert!(!ed.spec().params.contains_key(&undeclared));
-    assert!(!ed.spec().params.contains_key(&mix));
+    assert!(!ed.spec().mixes.contains_key(&mix));
     ed.commit().expect("nothing names a port X lacks");
 }
 

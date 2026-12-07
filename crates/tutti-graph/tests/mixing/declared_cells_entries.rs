@@ -6,8 +6,9 @@
 //! rendered samples show which port each read took. `Switched` and `Lonely`
 //! have no params and render a setting and a required value.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
-    Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource, testing as common,
+    Editor, EventOutputPort, Executor, OutputPort, PortSource, testing as common,
     testing::WireDeclared,
 };
 
@@ -100,14 +101,8 @@ fn render(sparse: Sparse, to: &[(UnitAddr, f64)]) -> [Vec<f32>; 3] {
     )
     .unwrap();
     for &(addr, _) in to {
-        ed.connect_param(
-            ParamIn {
-                node: NODE,
-                param: addr,
-            },
-            EventOutputPort::new(SRC, 0),
-        )
-        .unwrap();
+        ed.connect_param(param_in(NODE, addr), EventOutputPort::new(SRC, 0))
+            .unwrap();
     }
     ed.commit().expect("commits");
     exec.apply_pending();

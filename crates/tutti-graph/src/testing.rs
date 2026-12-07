@@ -50,6 +50,12 @@ pub fn line(lo: f64, hi: f64) -> tutti_units::ParamRange {
         .into()
 }
 
+/// `param` of `node` as a [`ParamIn`](crate::ParamIn), for a test that wires
+/// a declared param. Panics for the mix address.
+pub fn param_in(node: NodeKey, param: impl Into<tutti_units::UnitAddr>) -> crate::ParamIn {
+    crate::ParamIn::new(node, param.into()).expect("a declared param, not the mix")
+}
+
 /// Makes `edges` exactly the sources of audio input `at`, through the editor's
 /// wiring calls.
 pub fn feed_input<F: Float>(
@@ -970,8 +976,14 @@ impl<F: Float> Harness<F> {
             self.editor.spec_mut().topology = graph.topology().clone();
             self.editor.enter_gains(graph.gains().clone());
         }
-        if !graph.params().is_empty() || !self.editor.spec_mut().params.is_empty() {
-            self.editor.spec_mut().params = graph.params().clone();
+        let spec = self.editor.spec_mut();
+        if !graph.params().is_empty()
+            || !graph.mixes().is_empty()
+            || !spec.params.is_empty()
+            || !spec.mixes.is_empty()
+        {
+            spec.params = graph.params().clone();
+            spec.mixes = graph.mixes().clone();
         }
         // A lane the graph no longer has takes its base and range with it.
         self.editor
@@ -1030,11 +1042,27 @@ impl<F: Float> Harness<F> {
         self.editor.values_mut().set_gain_range(id, range);
     }
 
-    /// Sets the range a port of a node placed by the next switch starts with.
-    pub fn start_param_range(&mut self, at: crate::ParamIn, range: tutti_units::ParamRange) {
-        let view = crate::model::param_cells::range_view(range, at.param.param)
-            .expect("the range fits the param");
-        self.editor.values_mut().set_range(at, view);
+    /// Sets the range an input (a param port or a node's mix) of a node placed
+    /// by the next switch starts with.
+    pub fn start_param_range(
+        &mut self,
+        at: impl Into<crate::RangedInput>,
+        range: tutti_units::ParamRange,
+    ) {
+        use crate::RangedInput;
+        let values = self.editor.values_mut();
+        match at.into() {
+            RangedInput::Param(at) => values.set_range(
+                at,
+                crate::model::param_cells::range_view(range, at.param().param)
+                    .expect("the range fits the input"),
+            ),
+            RangedInput::Mix(at) => values.set_mix_range(
+                at,
+                crate::model::param_cells::range_view(range, tutti_units::UnitParam::Wet)
+                    .expect("the range fits the input"),
+            ),
+        }
     }
 
     /// As [`start_mode`](Self::start_mode), for the mix.
@@ -1070,14 +1098,19 @@ impl<F: Float> Harness<F> {
             .expect("the harness's editor holds the graph's nodes");
     }
 
-    /// Move `key`'s mix range, as a host narrowing a send's knob: the
-    /// editor's `set_param_range` at the mix's address (a store, no commit).
-    pub fn set_mix_range(&mut self, key: NodeKey, range: tutti_units::ParamRange) {
-        self.know(key);
-        let at = crate::ParamIn {
-            node: key,
-            param: crate::NodeMix::ADDR,
-        };
+    /// Move an input's range, as a host narrowing a send's knob: the editor's
+    /// `set_param_range` (a store, no commit).
+    pub fn set_param_range(
+        &mut self,
+        at: impl Into<crate::RangedInput>,
+        range: tutti_units::ParamRange,
+    ) {
+        use crate::RangedInput;
+        let at = at.into();
+        self.know(match at {
+            RangedInput::Param(at) => at.node(),
+            RangedInput::Mix(at) => at.0,
+        });
         self.editor
             .set_param_range(at, range)
             .expect("the harness's editor holds the graph's nodes");

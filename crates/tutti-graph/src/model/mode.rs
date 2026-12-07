@@ -70,8 +70,8 @@
 //!
 //! # A driven mix
 //!
-//! A control lane can drive a node's mix: `connect_param` at
-//! `ParamIn { node, NodeMix::ADDR }` (a reserved address no node declares).
+//! A control lane can drive a node's mix: `connect_mix` at `MixIn(node)` (the
+//! mix is no declared param, and has its own entry in the spec).
 //! The compiler lists it as the **last** entry of the node op's `params`, at
 //! the sentinel port [`ParamPortOp::MIX_PORT`](crate::ParamPortOp::MIX_PORT),
 //! aligns its source to the node's arrival as any param's, and counts it in the
@@ -192,14 +192,14 @@ pub enum ModeError {
 pub enum NodeMix {}
 
 impl NodeMix {
-    /// The address a driving lane's ramps and segments carry, and the
-    /// [`ParamIn`](crate::ParamIn) key of the mix in
-    /// [`GraphSpec::params`](crate::GraphSpec::connect_param): a node's mix
-    /// is addressed by its node, never by a kind and an index it declares
+    /// The address a driving lane's ramps and segments carry, and the address
+    /// of the mix's port in a node op: a node's mix is keyed by its node
+    /// ([`MixIn`](crate::MixIn)), never by a kind and an index it declares
     /// (index 255 of [`UnitParam::Wet`](tutti_units::UnitParam::Wet) is reserved:
-    /// [`ParamPortsError::Reserved`](tutti_graph_node::ParamPortsError::Reserved)), so
-    /// the events that drive it name this one fixed address. A control lane
-    /// for a mix is built with `UnitLaneConfig::new(NodeMix::ADDR, ..)`.
+    /// [`ParamPortsError::Reserved`](tutti_graph_node::ParamPortsError::Reserved), and
+    /// [`ParamIn::new`](crate::ParamIn::new) refuses it), so the events that
+    /// drive it name this one fixed address. A control lane for a mix is built
+    /// with `UnitLaneConfig::new(NodeMix::ADDR, ..)`.
     pub const ADDR: UnitAddr = ParamPorts::MIX_ADDR;
 
     /// The range a mix's port gets without an entry: the whole blend.

@@ -3,8 +3,9 @@
 //! in `f64`; the edge-weight and mix lanes ramp in `f64`. A param event's ramp
 //! or segment is rendered from its `f64` payload.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
-    EdgeId, Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource, testing as common,
+    EdgeId, Editor, EventOutputPort, Executor, OutputPort, PortSource, testing as common,
     testing::WireDeclared,
 };
 
@@ -115,10 +116,7 @@ fn render(ramp: Ramp, range: Option<ParamRange>) -> Vec<f64> {
     let (mut ed, mut exec): (Editor<f64>, Executor<f64>) = Editor::with_format(prepare(FRAMES));
     ed.insert(LANE, "lane", Lane::from(LaneConfig::new()));
     ed.insert(SRC, "ramp", ForkByClone(ramp));
-    let at = ParamIn {
-        node: LANE,
-        param: UnitParam::Cutoff.into(),
-    };
+    let at = param_in(LANE, UnitParam::Cutoff);
     ed.wire_declared_outputs([PortSource::Node(OutputPort::new(LANE, 0))])
         .unwrap();
     ed.connect_param(at, EventOutputPort::new(SRC, 0)).unwrap();
@@ -238,10 +236,7 @@ fn a_range_change_lands_on_the_next_block() {
             len: 1,
         }),
     );
-    let at = ParamIn {
-        node: LANE,
-        param: UnitParam::Cutoff.into(),
-    };
+    let at = param_in(LANE, UnitParam::Cutoff);
     ed.wire_declared_outputs([PortSource::Node(OutputPort::new(LANE, 0))])
         .unwrap();
     ed.connect_param(at, EventOutputPort::new(SRC, 0)).unwrap();
@@ -428,14 +423,8 @@ fn render_segment(
     ed.insert(SRC, "segment", ForkByClone(Segment(segment)));
     ed.wire_declared_outputs([PortSource::Node(OutputPort::new(LANE, 0))])
         .unwrap();
-    ed.connect_param(
-        ParamIn {
-            node: LANE,
-            param: param.into(),
-        },
-        EventOutputPort::new(SRC, 0),
-    )
-    .unwrap();
+    ed.connect_param(param_in(LANE, param), EventOutputPort::new(SRC, 0))
+        .unwrap();
     ed.commit().expect("commits");
     exec.apply_pending();
     block(&mut exec, &mut ed)

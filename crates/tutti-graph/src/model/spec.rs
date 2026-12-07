@@ -25,7 +25,7 @@ use tutti_buffers::{ChannelLayout, ChannelSet};
 use tutti_graph_node::{NodeKey, Resolution};
 use tutti_units::Samples;
 
-use crate::model::param_cells::ParamIn;
+use crate::model::param_cells::{MixIn, ParamIn};
 
 /// An event **input** port of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -179,6 +179,12 @@ pub struct GraphSpec {
     /// port with no entry reads its base. A port's range is a value the editor
     /// holds ([`Editor::set_param_range`](crate::Editor::set_param_range)).
     pub params: BTreeMap<ParamIn, EventOutputPort>,
+    /// Driven mixes, keyed on the node (see
+    /// [`connect_mix`](Self::connect_mix)): each one's event source. A mix with
+    /// no entry reads its base ([`Editor::set_mix`](crate::Editor::set_mix)). Its
+    /// range is a value the editor holds
+    /// ([`Editor::set_param_range`](crate::Editor::set_param_range)).
+    pub mixes: BTreeMap<MixIn, EventOutputPort>,
     /// Edge gains: an entry makes the edge a
     /// **weighted lane** of its sink's sum. An edge with no entry is plain.
     ///
@@ -238,6 +244,7 @@ impl GraphSpec {
             generations: BTreeMap::new(),
             required_resolution: BTreeMap::new(),
             params: BTreeMap::new(),
+            mixes: BTreeMap::new(),
             gains: BTreeMap::new(),
             bus_edges: BTreeMap::new(),
             main_output,
@@ -520,27 +527,31 @@ impl GraphSpec {
     ///   its inputs: a source that arrives earlier is delayed
     ///   ([`EventDelayKey::ParamEvent`](crate::EventDelayKey::ParamEvent)), and a later
     ///   one raises the node's arrival.
-    /// - **A node's mix is a port too.** [`ParamIn`] at
-    ///   [`NodeMix::ADDR`](crate::NodeMix::ADDR) drives the node's
-    ///   [`Mix`](tutti_units::Mix), which no node declares: the same rules
-    ///   (one source, replaces the base, the declick, PDC), with the mix cell
-    ///   (`Editor::set_mix`) as the base and the value clamped to `0..=1`
-    ///   whatever range [`Editor::set_param_range`](crate::Editor::set_param_range)
-    ///   is given.
     pub fn connect_param(&mut self, at: ParamIn, from: EventOutputPort) -> Option<EventOutputPort> {
-        self.params.insert(at, from)
+        drive(&mut self.params, at, from)
     }
 
     /// Stops driving param port `at` from `from`. Returns whether `from`
     /// was its source. The port keeps its range; with no source it reads its
     /// base.
     pub fn disconnect_param(&mut self, at: ParamIn, from: EventOutputPort) -> bool {
-        if self.params.get(&at) == Some(&from) {
-            self.params.remove(&at);
-            true
-        } else {
-            false
-        }
+        undrive(&mut self.params, at, from)
+    }
+
+    /// Drives `at`'s mix from event output `from`: the rules of
+    /// [`connect_param`](Self::connect_param) (one source, which replaces the
+    /// base, the declick, PDC), with the mix cell as the base and the value
+    /// clamped to `0..=1` whatever range
+    /// [`Editor::set_param_range`](crate::Editor::set_param_range) is given. Returns the
+    /// source it replaced.
+    pub fn connect_mix(&mut self, at: MixIn, from: EventOutputPort) -> Option<EventOutputPort> {
+        drive(&mut self.mixes, at, from)
+    }
+
+    /// Stops driving `at`'s mix from `from`. Returns whether `from` was its
+    /// source; with no source the mix reads its base.
+    pub fn disconnect_mix(&mut self, at: MixIn, from: EventOutputPort) -> bool {
+        undrive(&mut self.mixes, at, from)
     }
 
     /// Whether `self` and `other` compile to the same plan: every field is
@@ -554,6 +565,7 @@ impl GraphSpec {
             generations,
             required_resolution,
             params,
+            mixes,
             gains,
             bus_edges,
             main_output,
@@ -569,6 +581,7 @@ impl GraphSpec {
             && *generations == other.generations
             && *required_resolution == other.required_resolution
             && *params == other.params
+            && *mixes == other.mixes
             && *gains == other.gains
     }
 
@@ -609,6 +622,7 @@ impl GraphSpec {
             edges: &self.topology.edges,
             events: &self.events,
             params: &self.params,
+            mixes: &self.mixes,
             gains: &self.gains,
             buses: &self.bus_edges,
         };
@@ -667,9 +681,16 @@ impl GraphSpec {
             }
         }
         for (&at, from) in &self.params {
-            for node in [at.node, from.node] {
+            for node in [at.node(), from.node] {
                 if !nodes.contains_key(&node) {
                     errs.push(GraphInvalid::UnknownParamNode { at, missing: node });
+                }
+            }
+        }
+        for (&at, from) in &self.mixes {
+            for node in [at.0, from.node] {
+                if !nodes.contains_key(&node) {
+                    errs.push(GraphInvalid::UnknownMixNode { at, missing: node });
                 }
             }
         }
@@ -706,6 +727,7 @@ impl GraphSpec {
                 generations: self.generations.clone(),
                 required_resolution: self.required_resolution.clone(),
                 params: self.params.clone(),
+                mixes: self.mixes.clone(),
                 gains: self.gains.clone(),
                 main_output_id: self.main_output_id,
                 main_output: self.main_output,
@@ -759,6 +781,13 @@ pub enum GraphInvalid {
         /// The key that is not there.
         missing: NodeKey,
     },
+    /// A mix edge names a node that is not in the topology.
+    UnknownMixNode {
+        /// The mix whose entry names it.
+        at: MixIn,
+        /// The key that is not there.
+        missing: NodeKey,
+    },
     /// A gain entry names an edge that is not in the graph: a stale entry,
     /// which would otherwise weight nothing, or weight a later edge that
     /// reuses the key. [`GraphSpec::disconnect`] removes the entry with the
@@ -798,6 +827,7 @@ pub struct ValidGraph {
     generations: BTreeMap<NodeKey, u32>,
     required_resolution: BTreeMap<(EventInputPort, EventOutputPort), Resolution>,
     params: BTreeMap<ParamIn, EventOutputPort>,
+    mixes: BTreeMap<MixIn, EventOutputPort>,
     gains: BTreeMap<EdgeId, EdgeGain>,
     main_output_id: crate::MainOutputId,
     main_output: tutti_buffers::ChannelSet,
@@ -857,6 +887,11 @@ impl ValidGraph {
         &self.params
     }
 
+    /// The checked driven mixes: each node's mix source.
+    pub fn mixes(&self) -> &BTreeMap<MixIn, EventOutputPort> {
+        &self.mixes
+    }
+
     /// The checked edge gains: each names an edge of the topology.
     pub fn gains(&self) -> &BTreeMap<EdgeId, EdgeGain> {
         &self.gains
@@ -887,7 +922,7 @@ impl LatencyGraph for GraphSpec {
     /// Direct event sources (a feedback edge carries last block's events, so
     /// nothing along this block's path) and param sources.
     fn other_sources(&self, node: NodeKey) -> impl Iterator<Item = NodeKey> {
-        driving_nodes(&self.events, &self.params, &self.gains, node)
+        driving_nodes(&self.events, &self.params, &self.mixes, &self.gains, node)
     }
 
     fn output_sources(&self) -> impl Iterator<Item = NodeKey> {
@@ -916,7 +951,7 @@ impl LatencyGraph for ValidGraph {
     }
 
     fn other_sources(&self, node: NodeKey) -> impl Iterator<Item = NodeKey> {
-        driving_nodes(&self.events, &self.params, &self.gains, node)
+        driving_nodes(&self.events, &self.params, &self.mixes, &self.gains, node)
     }
 
     fn output_sources(&self) -> impl Iterator<Item = NodeKey> {
@@ -936,6 +971,7 @@ impl LatencyGraph for ValidGraph {
 fn driving_nodes<'a>(
     events: &'a BTreeMap<EventInputPort, Vec<EventEdge>>,
     params: &'a BTreeMap<ParamIn, EventOutputPort>,
+    mixes: &'a BTreeMap<MixIn, EventOutputPort>,
     gains: &'a BTreeMap<EdgeId, EdgeGain>,
     node: NodeKey,
 ) -> impl Iterator<Item = NodeKey> + 'a {
@@ -952,7 +988,11 @@ fn driving_nodes<'a>(
         });
     let param_sources = params
         .iter()
-        .filter(move |(at, _)| at.node == node)
+        .filter(move |(at, _)| at.node() == node)
+        .map(|(_, from)| from.node);
+    let mix_sources = mixes
+        .iter()
+        .filter(move |(at, _)| at.0 == node)
         .map(|(_, from)| from.node);
     // The lane that drives the gain of an edge into one of the node's ports
     // is aligned to the node's arrival, as a param's source is.
@@ -960,7 +1000,32 @@ fn driving_nodes<'a>(
         .iter()
         .filter(move |(id, _)| matches!(id, EdgeId::Port { at, .. } if at.node == node))
         .filter_map(|(_, g)| g.source.map(|s| s.node));
-    event_sources.chain(param_sources).chain(gain_sources)
+    event_sources
+        .chain(param_sources)
+        .chain(mix_sources)
+        .chain(gain_sources)
+}
+
+/// Sets `at`'s source in `drives`, returning the one it replaced.
+fn drive<K: Ord>(
+    drives: &mut BTreeMap<K, EventOutputPort>,
+    at: K,
+    from: EventOutputPort,
+) -> Option<EventOutputPort> {
+    drives.insert(at, from)
+}
+
+/// Removes `at`'s entry when `from` is its source; whether it was.
+fn undrive<K: Ord>(
+    drives: &mut BTreeMap<K, EventOutputPort>,
+    at: K,
+    from: EventOutputPort,
+) -> bool {
+    let driven = drives.get(&at) == Some(&from);
+    if driven {
+        drives.remove(&at);
+    }
+    driven
 }
 
 /// The nodes that drive the gain of an edge into a main output channel:

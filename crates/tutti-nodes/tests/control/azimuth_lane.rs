@@ -5,6 +5,7 @@
 //!
 //! Against closed forms written here, never another render.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     EdgeId, Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource,
     testing::declare_outputs,
@@ -65,10 +66,7 @@ impl Node for Probe {
 const PROBE: u64 = 2;
 
 fn at(p: UnitParam) -> ParamIn {
-    ParamIn {
-        node: NodeKey(PROBE),
-        param: p.into(),
-    }
+    param_in(NodeKey(PROBE), p)
 }
 
 /// A probe with `azimuth` and `elevation` port ranges, committed.

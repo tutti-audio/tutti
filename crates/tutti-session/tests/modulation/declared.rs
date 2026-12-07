@@ -508,6 +508,26 @@ fn a_param_of_another_node_type_is_refused() {
     nothing_applied(&s);
 }
 
+/// **A param route at the address a node's mix is driven at is refused at the
+/// patch**: the mix has its own end (`NodeDecl::mix`), and no param is there.
+#[test]
+fn a_param_route_at_the_mix_address_is_refused() {
+    let mut s = offline_48k();
+    let hum = NodeDecl::new("hum", HumConfig::new());
+    let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
+    let route = lfo.modulate(hum.ends().wet_at(u8::MAX), Bipolar::of(0.1));
+    let mut d = Parts::default();
+    d.extend([hum]);
+    d.extend([lfo]);
+    d.extend([route]);
+    let err = s.patch(d).unwrap_err();
+    assert!(
+        matches!(err, PatchError::NoSuchParam(End::Param("hum", addr)) if addr == UnitAddr::new(UnitParam::Wet, u8::MAX)),
+        "{err:?}"
+    );
+    nothing_applied(&s);
+}
+
 /// **A route into a param with no declared range is refused.**
 #[test]
 fn a_route_into_a_param_without_a_range_is_refused() {

@@ -1,6 +1,6 @@
 //! A node's mix is a modulation target: an event output (a control lane) drives it through
-//! `GraphSpec::connect_param` at `NodeMix::ADDR`, with the param port's rules,
-//! its source is aligned to the node (`EventDelayKey::ParamEvent`), and the mix cell
+//! `GraphSpec::connect_mix` at its `MixIn`, with the param port's rules,
+//! its source is aligned to the node (`EventDelayKey::MixEvent`), and the mix cell
 //! is the lane's one knob (`Editor::mix_cell`).
 //!
 //! Every figure is analytic: the expected render is `y * m + x̂ * (1 - m)` with
@@ -12,10 +12,12 @@
     reason = "a frame index reads several outputs and the signal at that frame"
 )]
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     CompileError, CycleEdge, Edge, EdgeId, Editor, EventOutputPort, ForkTarget, GraphInvalid,
-    GraphSpec, InputPort, NodeMix, NodeMode, OutputPort, ParamIn, PortSource, Topology, ValidGraph,
-    compile, testing as common, testing::WireDeclared,
+    GraphSpec, InputPort, MissingSource, MixIn, NodeMix, NodeMode, OutputPort, ParamIn,
+    ParamRangeError, PortSource, Topology, ValidGraph, WireError, compile, testing as common,
+    testing::WireDeclared,
 };
 
 use common::spec_of;
@@ -23,10 +25,10 @@ use common::spec_of;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
-use common::{Harness, Kind, SpecBehaviour, driver_value, input_signal, prepare};
+use common::{Harness, Kind, SpecBehaviour, TestNode, driver_value, input_signal, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
-    NodeKey, ParamPorts, ParamPortsError, RangeView, RenderMode, TransportPosition,
+    NodeKey, ParamPorts, ParamPortsError, RangeView, RenderMode, TransportPosition, Unforkable,
 };
 use tutti_units::ParamRange;
 use tutti_units::{Mix, Tail, UnitAddr, UnitParam};
@@ -52,11 +54,8 @@ fn lane_out(node: u64) -> EventOutputPort {
     EventOutputPort::new(key(node), 0)
 }
 
-fn mix_of(node: u64) -> ParamIn {
-    ParamIn {
-        node: key(node),
-        param: NodeMix::ADDR,
-    }
+fn mix_of(node: u64) -> MixIn {
+    MixIn(key(node))
 }
 
 /// `3 * x`, no latency: the node under test.
@@ -143,7 +142,7 @@ impl Rig {
         }
         t.set_outputs(vec![Some(out(2))]);
         let mut spec = GraphSpec::new(t);
-        spec.connect_param(mix_of(2), lane_out(1));
+        spec.connect_mix(mix_of(2), lane_out(1));
         Self {
             kinds,
             spec,
@@ -288,7 +287,7 @@ fn a_driven_mix_is_clamped_to_its_range_and_to_the_blend() {
     }
 }
 
-/// A range moved between blocks (`set_param_range` at the mix's address)
+/// A range moved between blocks (`set_param_range`)
 /// clamps from the next block on, the cell the editor writes being the one the
 /// lane reads.
 #[test]
@@ -297,7 +296,7 @@ fn a_range_moved_between_blocks_clamps_from_the_next() {
     let mut harness = Harness::new(BLOCK);
     harness.switch(&rig.graph(), &rig.kinds);
     let (first, _) = run(&mut harness, 0, 2);
-    harness.set_mix_range(key(2), tutti_graph::testing::line(0.5, 0.5));
+    harness.set_param_range(mix_of(2), tutti_graph::testing::line(0.5, 0.5));
     let (second, x) = run(&mut harness, 2 * BLOCK, 2);
     let (_, x0) = (0, input_signal(0, 2 * BLOCK));
     for (n, &g) in first.iter().enumerate() {
@@ -350,7 +349,7 @@ fn a_source_that_goes_is_declicked_to_the_base() {
             "held, frame {n}"
         );
     }
-    rig.spec.disconnect_param(mix_of(2), lane_out(1));
+    rig.spec.disconnect_mix(mix_of(2), lane_out(1));
     harness.switch(&rig.graph(), &rig.kinds);
     let d = common::declick();
     let (got, x) = run(&mut harness, 2 * BLOCK, d / BLOCK + 2);
@@ -454,7 +453,7 @@ fn a_late_lane_delays_the_audio_to_the_node() {
     assert_eq!(
         event_delay_of(
             &plan,
-            tutti_graph::EventDelayKey::ParamEvent {
+            tutti_graph::EventDelayKey::MixEvent {
                 at: mix_of(2),
                 from: lane_out(1)
             }
@@ -475,7 +474,7 @@ fn a_late_lane_delays_the_audio_to_the_node() {
 
 /// A lane that arrives **early** is delayed to the node's arrival: the source
 /// declares 48 frames of latency it does not realise, so the lane gets a
-/// 48-frame event ring (`EventDelayKey::ParamEvent` at the mix's address) and its
+/// 48-frame event ring (`EventDelayKey::MixEvent`) and its
 /// event stamped `f` lands on frame `f + 48`; until then the lane reads the
 /// base (the set mix).
 #[test]
@@ -486,7 +485,7 @@ fn an_early_lane_is_delayed_to_the_node() {
     assert_eq!(
         event_delay_of(
             &plan,
-            tutti_graph::EventDelayKey::ParamEvent {
+            tutti_graph::EventDelayKey::MixEvent {
                 at: mix_of(2),
                 from: lane_out(1)
             }
@@ -504,27 +503,26 @@ fn an_early_lane_is_delayed_to_the_node() {
 // The refusals.
 // ---------------------------------------------------------------------------
 
-/// `connect_param` at the mix's address is refused as any param is, and the
-/// address is the graph's alone: a lane at a node that is not there is
-/// `UnknownParamNode`, a source port the node does
-/// not have `ParamSourceOutOfRange`, a lane from a node the mix feeds a cycle
-/// (a param edge in it), a node that declares the reserved address cannot
-/// (`ParamPortsError::Reserved`), and an address no node declares other than
-/// the mix's is still `UnknownParam`.
+/// `connect_mix` is refused as `connect_param` is, and the mix address is the
+/// graph's alone: a lane at a node that is not there is `UnknownMixNode`, a
+/// source port the node does not have `MixSourceOutOfRange`, a lane from a
+/// node the mix feeds a cycle (a mix edge in it), a node that declares the
+/// reserved address cannot (`ParamPortsError::Reserved`), and an address no
+/// node declares other than the mix's is still `UnknownParam`.
 #[test]
 fn the_mix_port_is_refused_as_a_param_is() {
     let rig = Rig::new(plain(), 0, None);
     let shapes = common::shapes_of(&rig.kinds);
 
     let mut ghost = rig.spec.clone();
-    ghost.connect_param(mix_of(9), lane_out(1));
+    ghost.connect_mix(mix_of(9), lane_out(1));
     assert!(matches!(
         ghost.validate().unwrap_err()[..],
-        [GraphInvalid::UnknownParamNode { missing, .. }] if missing == key(9)
+        [GraphInvalid::UnknownMixNode { missing, .. }] if missing == key(9)
     ));
 
     let mut port = rig.spec.clone();
-    port.connect_param(mix_of(2), EventOutputPort::new(key(1), 3));
+    port.connect_mix(mix_of(2), EventOutputPort::new(key(1), 3));
     let err = compile(
         &port.validate().expect("valid"),
         &shapes,
@@ -532,7 +530,7 @@ fn the_mix_port_is_refused_as_a_param_is() {
         None,
     )
     .expect_err("the driver has one event output");
-    assert!(matches!(err, CompileError::ParamSourceOutOfRange { at, .. } if at == mix_of(2)));
+    assert!(matches!(err, CompileError::MixSourceOutOfRange { at, .. } if at == mix_of(2)));
 
     // Node 2 emits events too (`Emitter`); a lane from it into node 1's mix,
     // with node 1's lane into node 2's, is a loop.
@@ -551,7 +549,7 @@ fn the_mix_port_is_refused_as_a_param_is() {
         .insert(key(2), spec_of(&loop_rig.kinds[&key(2)]));
     loop_rig.spec.topology.edges.clear();
     loop_rig.spec.topology.set_outputs(vec![Some(out(2))]);
-    loop_rig.spec.connect_param(mix_of(1), lane_out(2));
+    loop_rig.spec.connect_mix(mix_of(1), lane_out(2));
     let err = compile(
         &loop_rig.graph(),
         &common::shapes_of(&loop_rig.kinds),
@@ -562,19 +560,12 @@ fn the_mix_port_is_refused_as_a_param_is() {
     let CompileError::Cycle { edges } = err else {
         panic!("not a cycle: {err:?}");
     };
-    assert!(
-        edges
-            .iter()
-            .any(|e| matches!(e, CycleEdge::Param { at, .. } if at.param == NodeMix::ADDR))
-    );
+    assert!(edges.iter().any(|e| matches!(e, CycleEdge::Mix { .. })));
 
     // Another address nothing declares is as it was.
     let mut other = rig.spec.clone();
     other.connect_param(
-        ParamIn {
-            node: key(2),
-            param: UnitAddr::new(UnitParam::Wet, 254),
-        },
+        param_in(key(2), UnitAddr::new(UnitParam::Wet, 254)),
         lane_out(1),
     );
     let err = compile(
@@ -592,6 +583,88 @@ fn the_mix_port_is_refused_as_a_param_is() {
         Err(ParamPortsError::Reserved(NodeMix::ADDR))
     );
     assert!(ParamPorts::try_of(&[UnitAddr::new(UnitParam::Wet, 254)]).is_ok());
+}
+
+/// The mix is no `ParamIn`: `ParamIn::new` refuses its address and takes any
+/// other, and `declared` yields each port of a list in port order.
+#[test]
+fn a_param_in_is_never_the_mix_address() {
+    assert_eq!(ParamIn::new(key(1), NodeMix::ADDR), None);
+    for addr in [
+        UnitAddr::from(UnitParam::Cutoff),
+        UnitAddr::new(UnitParam::Wet, 254),
+        UnitAddr::new(UnitParam::Wet, 0),
+    ] {
+        let at = ParamIn::new(key(7), addr).expect("not the mix address");
+        assert_eq!((at.node(), at.param()), (key(7), addr));
+    }
+    let ports = ParamPorts::of(&[
+        UnitAddr::from(UnitParam::Q),
+        UnitAddr::new(UnitParam::Cutoff, 1),
+        UnitAddr::from(UnitParam::Cutoff),
+    ]);
+    let declared: Vec<_> = ParamIn::declared(key(3), &ports).collect();
+    let want = vec![
+        (
+            0,
+            ParamIn::new(key(3), UnitAddr::from(UnitParam::Q)).unwrap(),
+        ),
+        (
+            1,
+            ParamIn::new(key(3), UnitAddr::new(UnitParam::Cutoff, 1)).unwrap(),
+        ),
+        (
+            2,
+            ParamIn::new(key(3), UnitAddr::from(UnitParam::Cutoff)).unwrap(),
+        ),
+    ];
+    assert_eq!(declared, want);
+}
+
+/// A call naming a node that is not there fails at the call, by name:
+/// `connect_mix` with `MissingSource::Node`, `set_param_range` on a mix with
+/// `ParamRangeError::NoSuchNode`; an arc is `InvalidMixRange` (a mix is not
+/// circular), and nothing changes in either case.
+#[test]
+fn the_mix_calls_refuse_a_missing_node_and_an_arc() {
+    let (mut ed, _exec) = Editor::new(prepare(BLOCK));
+    ed.insert(key(1), "triple", Unforkable(TestNode::new(plain())));
+    ed.insert(key(2), "driver", Unforkable(TestNode::new(driver(0))));
+    assert_eq!(
+        ed.connect_mix(mix_of(9), lane_out(2)),
+        Err(WireError::Missing(MissingSource::Node { node: key(9) }))
+    );
+    assert_eq!(
+        ed.connect_mix(mix_of(1), lane_out(9)),
+        Err(WireError::Missing(MissingSource::Node { node: key(9) }))
+    );
+    assert!(ed.spec().mixes.is_empty());
+    assert_eq!(
+        ed.set_param_range(mix_of(9), tutti_graph::testing::line(0.0, 1.0)),
+        Err(ParamRangeError::NoSuchNode { node: key(9) })
+    );
+    let arc: ParamRange = tutti_units::ArcRange::new(
+        tutti_units::Azimuth::new(0.0),
+        tutti_units::ArcDegrees::new(10.0),
+    )
+    .expect("an arc")
+    .into();
+    assert_eq!(
+        ed.set_param_range(mix_of(1), arc),
+        Err(ParamRangeError::InvalidMixRange { at: mix_of(1) })
+    );
+    assert_eq!(ed.connect_mix(mix_of(1), lane_out(2)), Ok(true));
+    assert_eq!(ed.connect_mix(mix_of(1), lane_out(2)), Ok(false));
+    assert!(ed.disconnect_mix(mix_of(1), lane_out(2)));
+    assert!(ed.spec().mixes.is_empty());
+
+    // Removing the mix's node, or its source's, drops the entry.
+    for gone in [key(1), key(2)] {
+        ed.connect_mix(mix_of(1), lane_out(2)).expect("wires");
+        ed.remove(gone);
+        assert!(ed.spec().mixes.is_empty(), "removed {gone:?}");
+        ed.insert(gone, "again", Unforkable(TestNode::new(driver(0))));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -707,7 +780,7 @@ fn the_mix_cell_is_the_one_writer() {
     }
     // And its range is the mode cell's.
     let at = mix_of(1);
-    let range = ed.param_range_cell(at).expect("the mix has a range cell");
+    let range = ed.mix_range_cell(at).expect("the mix has a range cell");
     assert_eq!(range.current(), NodeMix::DEFAULT_RANGE);
     ed.set_param_range(at, tutti_graph::testing::line(-3.0, 3.0))
         .expect("set");

@@ -1120,8 +1120,8 @@ impl<F: Float> Graph<F> {
             entry.controls = Some(held);
         }
         self.values.bind_lanes(node, |param| {
-            self.editor
-                .param_effective_cell(tutti_graph::ParamIn { node, param })
+            tutti_graph::ParamIn::new(node, param)
+                .and_then(|at| self.editor.param_effective_cell(at))
         });
     }
 }
@@ -2433,7 +2433,7 @@ impl<F: Float> Graph<F> {
             decl,
             own,
             &mut self.editor,
-            &|at| values.cell(at.node, at.param),
+            &|at| values.cell(at.node(), at.param()),
             &mirror,
             now,
         )?;

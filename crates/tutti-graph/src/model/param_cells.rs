@@ -10,14 +10,80 @@ use tutti_units::{ArcDegrees, Azimuth, ParamRange, UnitAddr, UnitParam};
 
 use tutti_graph_node::{NodeKey, ParamPorts, ParamRangeCell, ParamRangeReader, RangeView};
 
-/// A modulatable param of a node: the sink of a param edge.
+/// A modulatable param of a node: the sink of a param edge. A node's mix is
+/// no `ParamIn`: it is a [`MixIn`].
+///
+/// Built by [`new`](Self::new), which refuses the address a node's mix is
+/// driven at, or by [`declared`](Self::declared) over a node's own list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ParamIn {
+    node: NodeKey,
+    param: UnitAddr,
+}
+
+impl ParamIn {
+    /// `param` of `node`; `None` for [`ParamPorts::MIX_ADDR`], the address the
+    /// graph reserves for a node's mix (see [`MixIn`]). Never clamps.
+    #[must_use]
+    pub fn new(node: NodeKey, param: UnitAddr) -> Option<Self> {
+        (param != ParamPorts::MIX_ADDR).then_some(Self { node, param })
+    }
+
     /// The node.
-    pub node: NodeKey,
-    /// Which of its declared params: a bare [`UnitParam`] converts to its
-    /// index-0 address (`param.into()`).
-    pub param: UnitAddr,
+    #[must_use]
+    pub fn node(self) -> NodeKey {
+        self.node
+    }
+
+    /// Which of its declared params.
+    #[must_use]
+    pub fn param(self) -> UnitAddr {
+        self.param
+    }
+
+    /// Each param `ports` declares for `node`, as its port index and key, in
+    /// port order. A declared list never holds the mix address
+    /// ([`ParamPortsError::Reserved`](tutti_graph_node::ParamPortsError::Reserved)),
+    /// so every entry is a valid key.
+    pub fn declared(
+        node: NodeKey,
+        ports: &ParamPorts,
+    ) -> impl Iterator<Item = (u16, ParamIn)> + '_ {
+        ports
+            .as_slice()
+            .iter()
+            .zip(0u16..)
+            .map(move |(&param, k)| (k, Self { node, param }))
+    }
+}
+
+/// A node's mix as the sink of a mix edge: the drive of its
+/// [`Mix`](tutti_units::Mix), which no node declares. It follows the rules of
+/// a param port (one source, replaces the base, the declick, PDC) with the
+/// mix cell ([`Editor::set_mix`](crate::Editor::set_mix)) as the base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MixIn(pub NodeKey);
+
+/// An input whose driven value has a range: the two kinds
+/// [`Editor::set_param_range`](crate::Editor::set_param_range) takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangedInput {
+    /// A param port.
+    Param(ParamIn),
+    /// A node's mix.
+    Mix(MixIn),
+}
+
+impl From<ParamIn> for RangedInput {
+    fn from(at: ParamIn) -> Self {
+        Self::Param(at)
+    }
+}
+
+impl From<MixIn> for RangedInput {
+    fn from(at: MixIn) -> Self {
+        Self::Mix(at)
+    }
 }
 
 /// Why [`Editor::set_param_range`](crate::Editor::set_param_range) refused.
@@ -36,6 +102,12 @@ pub enum ParamRangeError {
     InvalidRange {
         /// The param port.
         at: ParamIn,
+    },
+    /// The range is an arc on a node's mix; a mix is not circular.
+    #[error("the range of {at:?} is an arc, and a mix is not circular")]
+    InvalidMixRange {
+        /// The mix.
+        at: MixIn,
     },
 }
 

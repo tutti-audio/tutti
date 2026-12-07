@@ -6,9 +6,8 @@
 //! so a call that changes the graph without moving it would leave the
 //! apply behind (a lane on a removed node, a range cell never fetched).
 
-use tutti_graph::{
-    EdgeId, Editor, Fade, OutputPort, ParamIn, PortSource, testing::declare_outputs,
-};
+use tutti_graph::testing::param_in;
+use tutti_graph::{EdgeId, Editor, Fade, OutputPort, PortSource, testing::declare_outputs};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
@@ -79,10 +78,7 @@ fn every_edit_moves_the_revision_and_nothing_else_does() {
     });
     moves(&mut ed, "set_param_range", |ed| {
         ed.set_param_range(
-            ParamIn {
-                node: one,
-                param: UnitParam::Cutoff.into(),
-            },
+            param_in(one, UnitParam::Cutoff),
             tutti_graph::testing::line(0.0, 1.0),
         )
         .expect("a node");

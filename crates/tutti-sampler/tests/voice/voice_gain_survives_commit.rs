@@ -36,6 +36,7 @@ use std::sync::atomic::Ordering;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
+use tutti_graph::testing::param_in;
 use tutti_graph::{EventOutputPort, ForkTarget, ParamIn, Renderer};
 use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_modulation::{Amount, ControlProgramBuilder, Law, Layer, LayerClock, LayerId, Polarity};
@@ -221,10 +222,7 @@ fn a_lane_drives_the_voice_gain_around_its_cell() {
     let (mut s, key, voice) = solo_voice();
     assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let knob = voice.params().cell(UnitParam::Volume).expect("the gain");
-    let at = ParamIn {
-        node: key,
-        param: UnitParam::Volume.into(),
-    };
+    let at = param_in(key, UnitParam::Volume);
     drive_volume(s.editor_mut(), at, knob.clone(), 0.5);
 
     let out = block(&mut s);
@@ -302,10 +300,7 @@ fn a_lane_drives_a_memory_sources_gain_around_its_cell() {
     s.set_transport_fn(rolling);
     assert_eq!(controls.set(UnitParam::Volume, 0.25), Ok(()));
     let knob = controls.cell(UnitParam::Volume).expect("the gain");
-    let at = ParamIn {
-        node: key,
-        param: UnitParam::Volume.into(),
-    };
+    let at = param_in(key, UnitParam::Volume);
     drive_volume(s.editor_mut(), at, knob.clone(), 0.5);
     let out = s.render(BLOCK).swap_remove(0);
     assert!(

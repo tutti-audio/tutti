@@ -556,8 +556,8 @@ pub mod session {
     };
     pub use tutti_graph::{
         BusError, BusOutputPort, CloseError, CommitError, EdgeGainError, Inserted, MissingSource,
-        MixError, ModeError, NotEditable, ParamRangeError, PassError, ReplaceError, Rewired,
-        Unwired,
+        MixError, MixIn, ModeError, NotEditable, ParamRangeError, PassError, RangedInput,
+        ReplaceError, Rewired, Unwired,
     };
     pub use tutti_graph::{
         BusFeed, BusFold, BusSide, EdgeFade, EdgeId, EventCapacityError, ForkError, InletCounts,

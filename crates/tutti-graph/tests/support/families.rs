@@ -33,8 +33,8 @@ impl Desc {
                 harness.start_edge_gain_range(*id, range);
             }
         }
-        for (&at, &range) in &self.port_ranges {
-            if self.spec.topology.nodes.contains_key(&at.node) {
+        for (&at, &range) in &self.mix_ranges {
+            if self.spec.topology.nodes.contains_key(&at.0) {
                 harness.start_param_range(at, range);
             }
         }
@@ -299,11 +299,8 @@ pub(crate) fn pick_mix(desc: &Desc, rng: &mut Rng) -> Option<(NodeKey, tutti_uni
 const MIX_LANE_KEYS: u64 = 2_000_000;
 
 /// The address of `key`'s mix.
-pub(crate) fn mix_port(key: NodeKey) -> tutti_graph::ParamIn {
-    tutti_graph::ParamIn {
-        node: key,
-        param: tutti_graph::NodeMix::ADDR,
-    }
+pub(crate) fn mix_port(key: NodeKey) -> tutti_graph::MixIn {
+    tutti_graph::MixIn(key)
 }
 
 /// Adds the mix lane nodes (once) and, for about a third of the nodes, a
@@ -331,13 +328,13 @@ pub(crate) fn drive_mixes(desc: &mut Desc, rng: &mut Rng) {
                 NodeKey(MIX_LANE_KEYS + rng.below(LANE_LATENCIES.len() as u64)),
                 0,
             );
-            desc.spec.connect_param(at, from);
+            desc.spec.connect_mix(at, from);
         } else {
-            desc.spec.params.remove(&at);
+            desc.spec.mixes.remove(&at);
         }
         if rng.chance(50) {
             let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
-            desc.port_ranges.insert(at, common::line(min, max));
+            desc.mix_ranges.insert(at, common::line(min, max));
         }
     }
 }
@@ -345,9 +342,7 @@ pub(crate) fn drive_mixes(desc: &mut Desc, rng: &mut Rng) {
 /// Drops the lanes of nodes `mutate` removed.
 pub(crate) fn prune_mix_lanes(desc: &mut Desc) {
     let nodes = &desc.spec.topology.nodes;
-    desc.spec
-        .params
-        .retain(|at, _| nodes.contains_key(&at.node));
+    desc.spec.mixes.retain(|at, _| nodes.contains_key(&at.0));
 }
 
 // ---- bus edges --------------------------------------------------------------
@@ -597,8 +592,8 @@ impl Desc {
             self.spec.gains.values().any(|g| g.source.is_some()),
         );
         f.note("clamped lanes", !self.gain_ranges.is_empty());
-        f.note("driven mixes", !self.spec.params.is_empty());
-        f.note("clamped mixes", !self.port_ranges.is_empty());
+        f.note("driven mixes", !self.spec.mixes.is_empty());
+        f.note("clamped mixes", !self.mix_ranges.is_empty());
         f
     }
 }

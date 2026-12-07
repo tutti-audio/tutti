@@ -253,7 +253,7 @@ pub use model::graph::{
     Topology, Valid,
 };
 pub use model::mode::{MixError, ModeError, NodeMix, NodeMode};
-pub use model::param_cells::{EffectiveCell, ParamIn, ParamRangeError};
+pub use model::param_cells::{EffectiveCell, MixIn, ParamIn, ParamRangeError, RangedInput};
 pub use model::pass::{Pass, PassError};
 pub use model::spec::{
     EventEdge, EventInputPort, EventOutputPort, GraphInvalid, GraphSpec, ValidGraph,

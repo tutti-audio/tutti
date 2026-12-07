@@ -14,7 +14,7 @@
 
 use tutti_graph::{
     CommitError, Edge, EdgeId, Editor, EventOutputPort, ForkTarget, GraphSpec, InputPort, MixError,
-    NodeMix, NodeMode, OutputPort, ParamIn, PassError, PortSource, Topology, testing as common,
+    MixIn, NodeMode, OutputPort, PassError, PortSource, Topology, testing as common,
     testing::WireDeclared,
 };
 
@@ -882,14 +882,11 @@ fn a_mix_of_a_node_with_no_pass_is_refused() {
     ed.set_mode(key(1), NodeMode::Active)
         .expect("Active needs no pass");
 
-    let mix = ParamIn {
-        node: key(1),
-        param: NodeMix::ADDR,
-    };
+    let mix = MixIn(key(1));
     let lane = EventOutputPort::new(key(2), 0);
-    ed.connect_param(mix, lane).unwrap();
+    ed.connect_mix(mix, lane).unwrap();
     assert_eq!(ed.commit(), refused, "a lane on the mix");
-    ed.disconnect_param(mix, lane);
+    ed.disconnect_mix(mix, lane);
 
     ed.commit().expect("nothing hears its pass again");
 }

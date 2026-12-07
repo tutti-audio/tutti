@@ -1,7 +1,6 @@
 //! Compiler pass 1: the units of a graph, each shape checked against its spec.
 
 use crate::Edge;
-use crate::NodeMix;
 use crate::compile::ids::{Id, PlanUnitTag, Table};
 use crate::compile::{CompileError, CycleEdge, Shapes};
 use crate::model::spec::{EventEdge, ValidGraph};
@@ -106,15 +105,24 @@ pub(super) fn check(
         }
     }
 
-    // Params: each is declared by its node, and each source is an output of
-    // its own.
+    // Params and mixes: each param is declared by its node, and each source is
+    // an output of its own.
     for (&at, &from) in graph.params() {
-        if at.param != NodeMix::ADDR && units.shape_of(at.node).params.index_of(at.param).is_none()
+        if units
+            .shape_of(at.node())
+            .params
+            .index_of(at.param())
+            .is_none()
         {
             return Err(CompileError::UnknownParam { at });
         }
         if from.port >= units.shape_of(from.node).event_out {
             return Err(CompileError::ParamSourceOutOfRange { at, from });
+        }
+    }
+    for (&at, &from) in graph.mixes() {
+        if from.port >= units.shape_of(from.node).event_out {
+            return Err(CompileError::MixSourceOutOfRange { at, from });
         }
     }
     // Edge gains: each driving source is an output of its node.

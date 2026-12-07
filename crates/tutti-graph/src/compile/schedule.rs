@@ -8,7 +8,7 @@ use crate::compile::{CompileError, CycleEdge};
 use crate::model::spec::{EventEdge, ValidGraph};
 use crate::{
     BusFeed, BusOutputPort, Edge, EdgeGain, EdgeId, EventInputPort, EventOutputPort, InputPort,
-    NodeBus, ParamIn, PortSource,
+    MixIn, NodeBus, ParamIn, PortSource,
 };
 use std::collections::BTreeMap;
 use tutti_graph_node::NodeKey;
@@ -23,12 +23,13 @@ pub(crate) struct Dependencies {
     preds: Vec<Vec<usize>>,
 }
 
-/// The wiring a dependency is read from: the audio, event, param and gain
+/// The wiring a dependency is read from: the audio, event, param, mix and gain
 /// edges of a spec, and its bus edges when it is not lowered.
 pub(crate) struct Wiring<'a> {
     pub(crate) edges: &'a BTreeMap<InputPort, Vec<Edge>>,
     pub(crate) events: &'a BTreeMap<EventInputPort, Vec<EventEdge>>,
     pub(crate) params: &'a BTreeMap<ParamIn, EventOutputPort>,
+    pub(crate) mixes: &'a BTreeMap<MixIn, EventOutputPort>,
     pub(crate) gains: &'a BTreeMap<EdgeId, EdgeGain>,
     /// The unlowered bus edges, read at node level; empty over a lowered graph.
     pub(crate) buses: &'a BTreeMap<NodeBus, Vec<BusFeed>>,
@@ -73,7 +74,10 @@ pub(crate) fn dependencies(
         }
     }
     for (&at, &from) in wiring.params {
-        depend(from.node, at.node, CycleEdge::Param { at, from });
+        depend(from.node, at.node(), CycleEdge::Param { at, from });
+    }
+    for (&at, &from) in wiring.mixes {
+        depend(from.node, at.0, CycleEdge::Mix { at, from });
     }
     // A lane that drives the gain of an edge into a node's port runs before
     // the sum at that port, so before the node. (One into an output channel
@@ -129,6 +133,7 @@ pub(super) fn acyclic(graph: &ValidGraph, units: &Units) -> Result<Dependencies,
         edges: &graph.topology().edges,
         events: graph.events(),
         params: graph.params(),
+        mixes: graph.mixes(),
         gains: graph.gains(),
         buses: &BTreeMap::new(),
     };

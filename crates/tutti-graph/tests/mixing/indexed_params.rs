@@ -16,6 +16,7 @@
 //! The kind-and-index encoding itself is pinned in `tutti-units`
 //! (`unit_param.rs`); the session side in its own suites.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Editor, EventOutputPort, ForkTarget, OutputPort, ParamIn, PortSource, testing as common,
     testing::WireDeclared,
@@ -117,10 +118,7 @@ const BANDS: NodeKey = NodeKey(1);
 const SRC: NodeKey = NodeKey(2);
 
 fn param(addr: UnitAddr) -> ParamIn {
-    ParamIn {
-        node: BANDS,
-        param: addr,
-    }
+    param_in(BANDS, addr)
 }
 
 fn src_out() -> EventOutputPort {

@@ -4,8 +4,7 @@
 use super::{Editor, write};
 use crate::model::bus_edge::{BusFeed, BusOutputPort, NodeBus};
 use crate::model::gain::EdgeFade;
-use crate::model::mode::NodeMix;
-use crate::model::param_cells::ParamIn;
+use crate::model::param_cells::{MixIn, ParamIn};
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
 use crate::model::values::GraphValues;
 use crate::{Edge, EdgeId, FeedbackFrom, PortSource};
@@ -52,6 +51,9 @@ pub struct Unwired {
     /// source is cleared; a param the shape no longer declares loses its
     /// entry.
     pub params: Vec<(ParamIn, EventOutputPort)>,
+    /// Mixes a source drove whose source port is gone: the mix, and the
+    /// event output that drove it. The mix reads its base.
+    pub mixes: Vec<(MixIn, EventOutputPort)>,
     /// Edge gains driven from an event output the shape lacks: the edge, and
     /// the output that drove it. The edge keeps its gain entry and reads its
     /// base.
@@ -164,9 +166,8 @@ impl<F: Float> Editor<F> {
         // Param ports: a param the shape no longer declares loses its entry,
         // and a source whose port is gone stops driving.
         let params = &mut spec.params;
-        let undeclared = |at: &ParamIn| {
-            at.node == key && at.param != NodeMix::ADDR && shape.params.index_of(at.param).is_none()
-        };
+        let undeclared =
+            |at: &ParamIn| at.node() == key && shape.params.index_of(at.param()).is_none();
         values.retain_ranges(|at| !undeclared(&at));
         params.retain(|at, from| {
             let undeclared = undeclared(at);
@@ -179,6 +180,14 @@ impl<F: Float> Editor<F> {
             let gone = from.node == key && from.port >= eout;
             if gone {
                 out.params.push((*at, *from));
+            }
+            !gone
+        });
+
+        spec.mixes.retain(|at, from| {
+            let gone = from.node == key && from.port >= eout;
+            if gone {
+                out.mixes.push((*at, *from));
             }
             !gone
         });

@@ -3,7 +3,8 @@
 
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelTopology, MaxBlock};
-use tutti_graph::{EventOutputPort, GraphBuilder, ParamIn};
+use tutti_graph::testing::param_in;
+use tutti_graph::{EventOutputPort, GraphBuilder};
 use tutti_graph_node::{
     Cx, IntoNode, Io, Node, NodeParts, OutEvents, ParamEvent, ParamSegment, Prepare, Shape, Status,
 };
@@ -76,10 +77,7 @@ fn render(sends: Vec<(u64, ParamSegment)>, block: usize) -> Vec<f32> {
             MaxBlock::of(Samples::new(block)),
         ))
         .expect("builds");
-    let at = ParamIn {
-        node: c,
-        param: UnitParam::Ratio.into(),
-    };
+    let at = param_in(c, UnitParam::Ratio);
     r.editor_mut()
         .connect_param(at, EventOutputPort::new(s, 0))
         .unwrap();

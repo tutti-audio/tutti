@@ -246,6 +246,7 @@ impl<F: Float> PendingFork<F> {
         fork.events = spec.events;
         fork.required_resolution = spec.required_resolution;
         fork.params = spec.params;
+        fork.mixes = spec.mixes;
         editor.enter_gains(spec.gains);
         if let Err(e) = editor.commit() {
             let remains = ForkRemains {
@@ -653,7 +654,13 @@ impl<F: Float> Editor<F> {
             params: live
                 .params
                 .iter()
-                .filter(|(at, _)| keys.contains(&at.node))
+                .filter(|(at, _)| keys.contains(&at.node()))
+                .map(|(at, from)| (*at, *from))
+                .collect(),
+            mixes: live
+                .mixes
+                .iter()
+                .filter(|(at, _)| keys.contains(&at.0))
                 .map(|(at, from)| (*at, *from))
                 .collect(),
             gains: BTreeMap::new(),
@@ -823,7 +830,12 @@ impl<F: Float> Editor<F> {
             let params = spec
                 .params
                 .iter()
-                .filter(|(at, _)| at.node == node)
+                .filter(|(at, _)| at.node() == node)
+                .map(|(_, from)| from.node);
+            let mixes = spec
+                .mixes
+                .iter()
+                .filter(|(at, _)| at.0 == node)
                 .map(|(_, from)| from.node);
             // The lanes that drive the gain of an edge into the node.
             let gains = spec
@@ -834,6 +846,7 @@ impl<F: Float> Editor<F> {
             for from in audio
                 .chain(events)
                 .chain(params)
+                .chain(mixes)
                 .chain(gains)
                 .collect::<Vec<_>>()
             {

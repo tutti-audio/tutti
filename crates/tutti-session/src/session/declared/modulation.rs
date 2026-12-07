@@ -242,6 +242,10 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             Placed::Param { key, owner, .. } if config_type(key) != Some(*owner) => {
                 Err(PatchError::NoSuchParam(at.end()))
             }
+            // A node's mix is a mix route, never a param.
+            Placed::Param { addr, .. } if *addr == tutti_graph::NodeMix::ADDR => {
+                Err(PatchError::NoSuchParam(at.end()))
+            }
             // A patch keeps one edge, direct or feedback, on a pair of ports
             // (`Graph::held_edge_id_in`), so the ends name the wire.
             Placed::Gain(ends) if !declares_channel(wires, ends) => {

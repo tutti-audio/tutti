@@ -74,7 +74,7 @@ use tutti_units::{Latency, Samples, Tail};
 
 use crate::compile::place::Placed;
 use crate::compile::plan::{Delta, Plan};
-use crate::model::param_cells::ParamIn;
+use crate::model::param_cells::{MixIn, ParamIn};
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
 
 pub use verify::VerifyError;
@@ -100,6 +100,14 @@ pub enum CycleEdge {
     Param {
         /// The param port.
         at: ParamIn,
+        /// The event output that drives it.
+        from: EventOutputPort,
+    },
+    /// A mix edge from `from` into `at`'s mix. Like a param edge, always
+    /// direct.
+    Mix {
+        /// The node whose mix it drives.
+        at: MixIn,
         /// The event output that drives it.
         from: EventOutputPort,
     },
@@ -218,16 +226,24 @@ pub enum CompileError {
     },
     /// A modulated param its node does not declare
     /// ([`Shape::params`](tutti_graph_node::Shape::params)).
-    #[error("node {} does not declare {:?} modulatable", .at.node.0, .at.param)]
+    #[error("node {} does not declare {:?} modulatable", .at.node().0, .at.param())]
     UnknownParam {
         /// The param port.
         at: ParamIn,
     },
     /// A param source names an event output its node does not have.
-    #[error("param {:?} of node {}: source {from:?} is not an output of its node", .at.param, .at.node.0)]
+    #[error("param {:?} of node {}: source {from:?} is not an output of its node", .at.param(), .at.node().0)]
     ParamSourceOutOfRange {
         /// The param port.
         at: ParamIn,
+        /// The source.
+        from: EventOutputPort,
+    },
+    /// A mix source names an event output its node does not have.
+    #[error("mix of node {}: source {from:?} is not an output of its node", .at.0.0)]
+    MixSourceOutOfRange {
+        /// The mix.
+        at: MixIn,
         /// The source.
         from: EventOutputPort,
     },

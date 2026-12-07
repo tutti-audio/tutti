@@ -37,7 +37,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_graph::{
     Edge, EdgeGain, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
-    InputPort, NodeSpec, OutputPort, ParamIn, PortSource, ScheduleError,
+    InputPort, MixIn, NodeMix, NodeSpec, OutputPort, ParamIn, PortSource, ScheduleError,
 };
 use tutti_graph_node::{EventKind, ForkByClone, NodeKey, Scalar};
 use tutti_modulation::{
@@ -529,7 +529,9 @@ fn ask<F: Float>(
             let node = NodeKey(node);
             match param.as_unit() {
                 Some(param) => {
-                    let at = ParamIn { node, param };
+                    let Some(at) = ParamIn::new(node, param) else {
+                        return Some(None);
+                    };
                     (Drive::Port(at), cell(at), None)
                 }
                 None => {
@@ -568,13 +570,13 @@ fn resolve_target<F: Float>(
     };
     match resolved.drive {
         Drive::Port(at) => {
-            let Some(shape) = editor.shapes().get(&at.node) else {
+            let Some(shape) = editor.shapes().get(&at.node()) else {
                 return Ok(None);
             };
-            if shape.params.index_of(at.param).is_none() {
+            if shape.params.index_of(at.param()).is_none() {
                 return Err(Refusal::NoSuchParam(target));
             }
-            resolved.generation = editor.spec().generation(at.node);
+            resolved.generation = editor.spec().generation(at.node());
         }
         Drive::Mix(node) => {
             // A node that is not in the graph (yet): no lane.
@@ -694,10 +696,11 @@ fn check_cycle<F: Float>(
         let out = EventOutputPort::new(key, 0);
         spec.topology.nodes.insert(key, node());
         match plan.resolved.drive {
-            Drive::Port(_) | Drive::Mix(_) => {
-                if let Some(at) = plan.resolved.drive.port() {
-                    spec.connect_param(at, out);
-                }
+            Drive::Port(at) => {
+                spec.connect_param(at, out);
+            }
+            Drive::Mix(node) => {
+                spec.connect_mix(MixIn(node), out);
             }
             Drive::Gain(id) => {
                 spec.connect_edge_gain(id, out);
@@ -752,7 +755,9 @@ fn strip(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
         !gone.contains(&at.node())
     });
     spec.params
-        .retain(|at, from| !gone.contains(&at.node) && !gone.contains(&from.node()));
+        .retain(|at, from| !gone.contains(&at.node()) && !gone.contains(&from.node()));
+    spec.mixes
+        .retain(|at, from| !gone.contains(&at.0) && !gone.contains(&from.node()));
     for gain in spec.gains.values_mut() {
         if gain.source.is_some_and(|from| gone.contains(&from.node())) {
             gain.source = None;
@@ -804,14 +809,35 @@ fn store_range<F: Float>(
         (Drive::Plugin { .. }, Controls::Foreign(controls)) => {
             controls.publish_range(line_of(range));
         }
-        (Drive::Port(_) | Drive::Mix(_) | Drive::Plugin { .. }, _) => {
-            if let Some(at) = drive.port() {
-                editor
-                    .set_param_range(at, range)
-                    .expect("checked: a node, and a range of the unit's own kind");
-            }
+        (Drive::Port(at), _) => {
+            editor
+                .set_param_range(*at, range)
+                .expect("checked: a node, and a range of the unit's own kind");
         }
+        (Drive::Mix(node), _) => {
+            editor
+                .set_param_range(MixIn(*node), range)
+                .expect("checked: a node, and a range of the unit's own kind");
+        }
+        (Drive::Plugin { .. }, _) => {}
     }
+}
+
+/// Inserts the lane of `config` at `key`, on `knob` when it has one.
+fn insert_lane<F: Float>(
+    editor: &mut Editor<F>,
+    key: NodeKey,
+    mut config: UnitLaneConfig,
+    knob: Option<ParamCell>,
+) -> Controls {
+    if let Some(knob) = knob {
+        config = config.knob(knob);
+    }
+    Controls::Lane(
+        editor
+            .insert(key, "control-lane", ControlLaneNode::from(config))
+            .controls,
+    )
 }
 
 /// Inserts the lane of `plan` at `key`, wired into its drive, with the cells
@@ -855,27 +881,32 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
                 .expect("checked: the edge, and the lane's output");
             Controls::Lane(controls)
         }
-        Drive::Port(_) | Drive::Mix(_) => {
-            let at = resolved
-                .drive
-                .port()
-                .expect("a port or mix drive has its port");
+        Drive::Port(at) => {
             editor
                 .set_param_range(at, plan.range)
                 .expect("checked: a node, and a range of the unit's own kind");
             let cell = editor.param_range_cell(at);
-            let mut config = UnitLaneConfig::new(at.param, program)
+            let config = UnitLaneConfig::new(at.param(), program)
                 .range(cell.expect("a bound param has its range cell from its staging"));
-            if let Some(knob) = resolved.knob.clone() {
-                config = config.knob(knob);
-            }
-            let controls = editor
-                .insert(key, "control-lane", ControlLaneNode::from(config))
-                .controls;
+            let controls = insert_lane(editor, key, config, resolved.knob.clone());
             editor
                 .connect_param(at, out)
                 .expect("checked: the port's node, and the lane's output");
-            Controls::Lane(controls)
+            controls
+        }
+        Drive::Mix(node) => {
+            let at = MixIn(node);
+            editor
+                .set_param_range(at, plan.range)
+                .expect("checked: a node, and a range of the unit's own kind");
+            let cell = editor.mix_range_cell(at);
+            let config = UnitLaneConfig::new(NodeMix::ADDR, program)
+                .range(cell.expect("a bound mix has its range cell from its staging"));
+            let controls = insert_lane(editor, key, config, resolved.knob.clone());
+            editor
+                .connect_mix(at, out)
+                .expect("checked: the mix's node, and the lane's output");
+            controls
         }
     };
     Lane {

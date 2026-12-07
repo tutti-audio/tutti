@@ -12,7 +12,8 @@ use atomic_float::AtomicF64;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_dsp::{FreeverbBank, FreeverbControls};
 use tutti_fixtures::Noise;
-use tutti_graph::{GraphBuilder, ParamIn};
+use tutti_graph::GraphBuilder;
+use tutti_graph::testing::param_in;
 use tutti_graph_node::{
     Env, IntoNode, Node, ParamFork, ParamNode, Prepare, Status, TransportChanges, TransportPosition,
 };
@@ -558,10 +559,7 @@ fn a_lane_driving_the_room_changes_how_long_it_rings() {
         let mut r = g
             .renderer(Prepare::new(SR, MaxBlock::of(Samples::new(100))))
             .expect("the graph builds");
-        let at = ParamIn {
-            node: n,
-            param: UnitAddr::first(UnitParam::RoomSize),
-        };
+        let at = param_in(n, UnitAddr::first(UnitParam::RoomSize));
         let program = ControlProgramBuilder::new().build().expect("a program");
         let lane = ControlLaneNode::from(
             UnitLaneConfig::new(UnitParam::RoomSize, program)

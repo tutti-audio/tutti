@@ -17,9 +17,10 @@
 //! stated rather than implied: a node that allocates is the node's bug,
 //! which this test catches only for the nodes it runs.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, EventTapOptions, Fade,
-    FeedbackFrom, InputPort, OutputPort, PortSource, Scheduled, testing as common,
+    FeedbackFrom, InputPort, MixIn, OutputPort, PortSource, Scheduled, testing as common,
     testing::{WireDeclared, declare_outputs},
     testing::{feed_input, feed_output},
 };
@@ -876,7 +877,6 @@ impl Node for RampEvery {
 /// blocks without a commit. The declicks the commits start, and every block
 /// that reads a moved range, run inside the gate.
 fn modulated_params_are_allocation_free_on(workers: usize) {
-    use tutti_graph::ParamIn;
     let (mut ed, mut exec) = Editor::new(prepare(256));
     common::pooled_fresh(&mut exec, workers);
     ed.resize_inputs(ChannelLayout::MONO);
@@ -898,14 +898,8 @@ fn modulated_params_are_allocation_free_on(workers: usize) {
         ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(1), 0))])
             .unwrap();
     }
-    let cut = ParamIn {
-        node: NodeKey(1),
-        param: tutti_units::UnitParam::Cutoff.into(),
-    };
-    let q = ParamIn {
-        node: NodeKey(1),
-        param: tutti_units::UnitParam::Q.into(),
-    };
+    let cut = param_in(NodeKey(1), tutti_units::UnitParam::Cutoff);
+    let q = param_in(NodeKey(1), tutti_units::UnitParam::Q);
     // The ramps are the early path: the sink sits behind the lag's PDC, so
     // the plan delays its event source.
     let ramps = EventOutputPort::new(NodeKey(4), 0);
@@ -1244,7 +1238,6 @@ impl Node for SeamEvery {
 /// allocates nothing.
 #[test]
 fn an_azimuth_param_port_is_allocation_free() {
-    use tutti_graph::ParamIn;
     use tutti_units::ParamRange;
     use tutti_units::{ArcDegrees, ArcRange, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
@@ -1252,10 +1245,7 @@ fn an_azimuth_param_port_is_allocation_free() {
     ed.insert(NodeKey(4), "segs", Unforkable(SeamEvery));
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(1), 0))])
         .unwrap();
-    let azimuth = ParamIn {
-        node: NodeKey(1),
-        param: tutti_units::UnitParam::Azimuth.into(),
-    };
+    let azimuth = param_in(NodeKey(1), tutti_units::UnitParam::Azimuth);
     ed.connect_param(azimuth, EventOutputPort::new(NodeKey(4), 0))
         .unwrap();
     ed.commit().expect("commits");
@@ -1291,17 +1281,14 @@ fn an_azimuth_param_port_is_allocation_free() {
 #[test]
 fn a_range_published_while_blocks_render_is_allocation_free() {
     use std::sync::atomic::AtomicBool;
-    use tutti_graph::ParamIn;
+
     use tutti_units::{ArcDegrees, ArcRange, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
     ed.insert(NodeKey(4), "segs", Unforkable(SeamEvery));
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(1), 0))])
         .unwrap();
-    let azimuth = ParamIn {
-        node: NodeKey(1),
-        param: tutti_units::UnitParam::Azimuth.into(),
-    };
+    let azimuth = param_in(NodeKey(1), tutti_units::UnitParam::Azimuth);
     ed.connect_param(azimuth, EventOutputPort::new(NodeKey(4), 0))
         .unwrap();
     ed.commit().expect("commits");
@@ -1344,17 +1331,13 @@ fn a_range_published_while_blocks_render_is_allocation_free() {
 /// freed by the control side's `collect`, never inside a block.
 #[test]
 fn removing_a_node_with_a_moved_range_frees_nothing_on_the_audio_thread() {
-    use tutti_graph::ParamIn;
     use tutti_units::{ArcDegrees, ArcRange, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
     ed.insert(NodeKey(4), "segs", Unforkable(SeamEvery));
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(1), 0))])
         .unwrap();
-    let azimuth = ParamIn {
-        node: NodeKey(1),
-        param: tutti_units::UnitParam::Azimuth.into(),
-    };
+    let azimuth = param_in(NodeKey(1), tutti_units::UnitParam::Azimuth);
     ed.connect_param(azimuth, EventOutputPort::new(NodeKey(4), 0))
         .unwrap();
     ed.commit().expect("commits");
@@ -1994,7 +1977,7 @@ on_workers! {
 /// warm-up, a parked node and a lane that has just been let go (a source
 /// disconnected halfway, its fade running out). Blocks of four lengths.
 fn driven_mixes_are_allocation_free_on(workers: usize) {
-    use tutti_graph::{NodeMix, NodeMode, ParamIn};
+    use tutti_graph::NodeMode;
     use tutti_units::Mix;
     let (mut ed, mut exec) = mode_graph(workers);
     for (i, latency) in [0usize, 0, 40, 150].into_iter().enumerate() {
@@ -2007,13 +1990,10 @@ fn driven_mixes_are_allocation_free_on(workers: usize) {
             })),
         );
     }
-    let port = |k: u64| ParamIn {
-        node: NodeKey(k),
-        param: NodeMix::ADDR,
-    };
+    let port = |k: u64| MixIn(NodeKey(k));
     let lane = |k: u64| EventOutputPort::new(NodeKey(5000 + k % 4), 0);
     for k in 5..=9u64 {
-        ed.connect_param(port(k), lane(k)).unwrap();
+        ed.connect_mix(port(k), lane(k)).unwrap();
     }
     ed.commit().expect("commits");
     exec.apply_pending();
@@ -2028,7 +2008,7 @@ fn driven_mixes_are_allocation_free_on(workers: usize) {
         if block == 60 {
             // Let go of two sources: their lanes fade to the base.
             for k in [6u64, 8] {
-                ed.disconnect_param(port(k), lane(k));
+                ed.disconnect_mix(port(k), lane(k));
             }
             ed.commit().expect("commits");
             exec.apply_pending();

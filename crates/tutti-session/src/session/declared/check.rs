@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     BusOutputPort, CycleEdge, Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
-    NodeMix, NodeSpec, ParamIn, PortSource,
+    MixIn, NodeSpec, ParamIn, PortSource,
 };
 use tutti_graph_node::{MAX_PORTS, NodeKey, Shape};
 use tutti_units::Samples;
@@ -81,7 +81,9 @@ fn forget_nodes(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
         !gone.contains(&at.node()) && !edges.is_empty()
     });
     spec.params
-        .retain(|at, from| !gone.contains(&at.node) && !gone.contains(&from.node()));
+        .retain(|at, from| !gone.contains(&at.node()) && !gone.contains(&from.node()));
+    spec.mixes
+        .retain(|at, from| !gone.contains(&at.0) && !gone.contains(&from.node()));
     spec.gains.retain(|id, _| match id {
         EdgeId::Port { at, from } => !gone.contains(&at.node()) && !edge_gone(from),
         EdgeId::Output { from, .. } => !edge_gone(&Edge::Direct(*from)),
@@ -498,22 +500,13 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
         let out = EventOutputPort::new(lane, 0);
         match &route.at {
             Placed::Param { addr, .. } => {
-                spec.connect_param(
-                    ParamIn {
-                        node: target,
-                        param: *addr,
-                    },
-                    out,
-                );
+                // `check_mods` refused the mix address before this.
+                if let Some(at) = ParamIn::new(target, *addr) {
+                    spec.connect_param(at, out);
+                }
             }
             Placed::Mix(_) => {
-                spec.connect_param(
-                    ParamIn {
-                        node: target,
-                        param: NodeMix::ADDR,
-                    },
-                    out,
-                );
+                spec.connect_mix(MixIn(target), out);
             }
             Placed::Gain(ends) => {
                 // The wire's edge, with the wire's own delay: a patch keeps

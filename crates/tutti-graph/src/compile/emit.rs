@@ -22,7 +22,7 @@ use crate::compile::plan::{
 use crate::compile::program::{ARef, ByValue, Capacities, ERef, Program};
 use crate::compile::shapes::Units;
 use crate::compile::timing::Timing;
-use crate::model::param_cells::ParamIn;
+use crate::model::param_cells::{MixIn, ParamIn};
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, ValidGraph};
 use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, OutputPort, PortSource};
 use tutti_graph_node::{InPlaceTag, MAX_PORTS, Mask, NodeKey, Prepare, Shape};
@@ -692,28 +692,31 @@ impl<'a> Emitter<'a> {
     ) -> Vec<ParamPortOp<ERef>> {
         let graph = self.graph;
         let arrival = self.timing.arrival[n];
-        let declared = shape
-            .params
-            .as_slice()
-            .iter()
-            .enumerate()
-            .map(|(k, &param)| (k as u16, param));
-        let mix = std::iter::once((ParamPortOp::<ERef>::MIX_PORT, NodeMix::ADDR));
-        declared
-            .chain(mix)
-            .filter_map(|(port, param)| {
-                let at = ParamIn { node: key, param };
+        let mut ops: Vec<ParamPortOp<ERef>> = ParamIn::declared(key, &shape.params)
+            .filter_map(|(port, at)| {
                 let from = graph.params().get(&at).copied()?;
                 let value =
                     self.align_event_source(from, arrival, EventDelayKey::ParamEvent { at, from });
                 Some(ParamPortOp {
                     port,
-                    param,
+                    param: at.param(),
                     from,
                     slot: value.into(),
                 })
             })
-            .collect()
+            .collect();
+        let at = MixIn(key);
+        if let Some(from) = graph.mixes().get(&at).copied() {
+            let value =
+                self.align_event_source(from, arrival, EventDelayKey::MixEvent { at, from });
+            ops.push(ParamPortOp {
+                port: ParamPortOp::<ERef>::MIX_PORT,
+                param: NodeMix::ADDR,
+                from,
+                slot: value.into(),
+            });
+        }
+        ops
     }
 
     /// The lanes of a tap or meter: one per source, silence for a port that
