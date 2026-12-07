@@ -17,7 +17,7 @@ use tutti_units::Losses;
 use tutti_units::Resyncs;
 
 use super::async_port::{
-    HardwareMidiInput, InputProducerHandle, NoStream, StreamDrain, StreamEnd, StreamRing,
+    HardwareMidiInput, InputProducerHandle, StreamDrain, StreamEnd, StreamRing,
 };
 use crate::InputTiming;
 
@@ -175,7 +175,7 @@ impl HardwareMidiInputs {
         name: impl Into<String>,
         writers: DeviceWriters,
     ) -> (InputProducerHandle, EventInletNode) {
-        self.open(name.into(), writers, |_, _| Box::new(NoStream))
+        self.open(name.into(), writers, |_, _| StreamEnd::Refused)
     }
 
     /// [`open_input_port`](Self::open_input_port), the port's clock map
@@ -198,7 +198,7 @@ impl HardwareMidiInputs {
         &self,
         name: String,
         writers: DeviceWriters,
-        stream: impl FnOnce(InputId, &mut Ports) -> Box<dyn StreamEnd>,
+        stream: impl FnOnce(InputId, &mut Ports) -> StreamEnd,
     ) -> (InputProducerHandle, EventInletNode) {
         let mut ports = self.ports();
         let (input, node) = self.inlets.open_with(writers);

@@ -183,22 +183,18 @@ pub struct InputProducerHandle {
     /// Whether the port delivers: shared with the port's entry.
     active: Arc<AtomicBool>,
     /// Where the device's UMP Stream messages go: not into the graph.
-    stream: Box<dyn StreamEnd>,
+    stream: StreamEnd,
     /// Where event times come from: shared with the port's entry.
     timing: Arc<SharedTiming>,
     jr: JrInput,
 }
 
 /// Where a port's UMP Stream messages go, by the kind of port: a device's
-/// port keeps them in a ring for the control side ([`RingEnd`]), a virtual
-/// input has no consumer for them and refuses each ([`NoStream`]).
-pub(crate) trait StreamEnd: Send {
-    /// Takes a Stream message; `false` when this end takes none.
-    fn take(&mut self, message: Ump) -> bool;
-
-    /// Offers a SysEx7 packet the graph also gets, for the control side that
-    /// waits for an Identity Reply; an end that keeps no ring is offered none.
-    fn copy(&mut self, packet: Ump);
+/// port keeps them in a ring for the control side, a virtual input has no
+/// consumer for them and refuses each.
+pub(crate) enum StreamEnd {
+    Ring(RingEnd),
+    Refused,
 }
 
 /// A device port's stream end: the ring's writer, the flag that turns the
@@ -220,34 +216,15 @@ impl RingEnd {
             bell.ring();
         }
     }
-}
 
-impl StreamEnd for RingEnd {
-    #[inline]
-    fn take(&mut self, message: Ump) -> bool {
-        self.write(message);
-        true
-    }
-
+    /// Offers a SysEx7 packet the graph also gets, for the control side that
+    /// waits for an Identity Reply.
     #[inline]
     fn copy(&mut self, packet: Ump) {
         if self.hear_sysex.load(Ordering::Relaxed) {
             self.write(packet);
         }
     }
-}
-
-/// A virtual input's stream end: it has no ring, so it takes no message.
-pub(crate) struct NoStream;
-
-impl StreamEnd for NoStream {
-    #[inline]
-    fn take(&mut self, _message: Ump) -> bool {
-        false
-    }
-
-    #[inline]
-    fn copy(&mut self, _packet: Ump) {}
 }
 
 /// How many UMP Stream messages a port holds between two looks of the control
@@ -328,8 +305,9 @@ impl InputProducerHandle {
             return Ok(Delivered::Diverted);
         }
         if event.is_stream() {
-            if !self.stream.take(event) {
-                self.input.count_driver(Losses::refused(1));
+            match &mut self.stream {
+                StreamEnd::Ring(ring) => ring.write(event),
+                StreamEnd::Refused => self.input.count_driver(Losses::refused(1)),
             }
             return Ok(Delivered::Diverted);
         }
@@ -340,8 +318,10 @@ impl InputProducerHandle {
             }
             return Ok(Delivered::Diverted);
         }
-        if event.message_type() == MessageType::Sysex7 {
-            self.stream.copy(event);
+        if event.message_type() == MessageType::Sysex7
+            && let StreamEnd::Ring(ring) = &mut self.stream
+        {
+            ring.copy(event);
         }
         self.input
             .push(event, self.jr.place(timestamp))
@@ -424,7 +404,7 @@ pub(crate) struct StreamRing {
 impl StreamRing {
     /// A ring of [`STREAM_CAPACITY`] and the end that writes it, ringing `bell`
     /// after each write.
-    pub(crate) fn new(bell: Option<Bell>) -> (Self, Box<dyn StreamEnd>) {
+    pub(crate) fn new(bell: Option<Bell>) -> (Self, StreamEnd) {
         let (writer, reader) = ring(STREAM_CAPACITY, Overflow::DropNewest);
         let hear_sysex = Arc::new(AtomicBool::new(false));
         (
@@ -432,7 +412,7 @@ impl StreamRing {
                 reader: Mutex::new(reader),
                 hear_sysex: Arc::clone(&hear_sysex),
             },
-            Box::new(RingEnd {
+            StreamEnd::Ring(RingEnd {
                 ring: writer,
                 hear_sysex,
                 bell,
@@ -462,7 +442,7 @@ impl HardwareMidiInput {
     pub(crate) fn new(
         name: impl Into<String>,
         input: DeviceInput,
-        stream: Box<dyn StreamEnd>,
+        stream: StreamEnd,
     ) -> (Self, InputProducerHandle) {
         let active = Arc::new(AtomicBool::new(true));
         let timing = Arc::new(SharedTiming::new());
