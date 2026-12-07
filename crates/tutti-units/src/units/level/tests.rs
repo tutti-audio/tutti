@@ -304,3 +304,27 @@ fn an_amplitude_lerp_is_its_ends_at_zero_and_one_and_the_mean_at_a_half() {
     assert_eq!(a.lerp(b, Normalized::of(1.0)), b);
     assert_eq!(a.lerp(b, Normalized::of(0.5)), Amplitude(1.0));
 }
+
+#[test]
+fn a_gain_is_finite_and_not_negative() {
+    use super::GainRefused;
+    assert_eq!(Amplitude::new(0.0).check_gain(), Ok(()));
+    assert_eq!(Amplitude::new(4.0).check_gain(), Ok(()));
+    assert_eq!(
+        Amplitude::new(f64::NAN).check_gain(),
+        Err(GainRefused::NotFinite)
+    );
+    assert_eq!(
+        Amplitude::new(f64::INFINITY).check_gain(),
+        Err(GainRefused::NotFinite)
+    );
+    assert_eq!(
+        Amplitude::new(f64::NEG_INFINITY).check_gain(),
+        Err(GainRefused::NotFinite)
+    );
+    assert_eq!(
+        Amplitude::new(-0.5).check_gain(),
+        Err(GainRefused::OutOfRange)
+    );
+    assert_eq!(GainRefused::OutOfRange.to_string(), "the gain is negative");
+}
