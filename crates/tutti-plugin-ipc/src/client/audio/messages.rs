@@ -411,12 +411,6 @@ pub enum IpcEvent {
     /// The plugin asked to be processed again (CLAP's `request_process`, after
     /// it slept). Carries no payload: the host wakes the node it parked.
     ProcessRequested,
-    /// The plugin asked the host's transport to do something, in the order it
-    /// asked.
-    Transport {
-        /// What it asked.
-        request: tutti_plugin_types::TransportRequest,
-    },
     /// The plugin was rebuilt and did not take the state it was saved with: it is
     /// at its defaults. Follows the [`Resync`](Self::Resync) of
     /// [`Reloaded`](ResyncKind::Reloaded).
@@ -431,7 +425,9 @@ pub enum IpcEvent {
         reason: String,
     },
     /// What the server's own work lost, cumulative.
-    ServerLosses(ServerLosses),
+    ///
+    /// Boxed: the counts are wider than any other event.
+    ServerLosses(Box<ServerLosses>),
     /// What the plugin answered to the rate or the render mode the host told
     /// it: taken, or refused and what it was left as.
     Told(tutti_plugin_types::Told),
@@ -458,9 +454,6 @@ pub enum IpcEvent {
         cause: PluginFailure,
     },
 }
-
-/// How many transport requests [`Unsolicited`] holds between two drains.
-pub(super) const UNSOLICITED_TRANSPORT: usize = 64;
 
 /// How many parameter events [`Unsolicited`] holds between two drains.
 pub(super) const UNSOLICITED_PARAMS: usize = 128;
@@ -559,9 +552,8 @@ pub(super) struct Unsolicited {
     /// before the structural resyncs.
     midi_map: Option<(Vec<MidiAssignment>, MidiMapApplied)>,
     process_requested: bool,
-    /// Transport requests, oldest first. Every one counts, so none is merged:
-    /// past [`UNSOLICITED_TRANSPORT`] the oldest is dropped.
-    transport: std::collections::VecDeque<tutti_plugin_types::TransportRequest>,
+    /// Where the plugin's transport requests go, in the order it made them.
+    transport: tutti_plugin_types::TransportCells,
     /// Events dropped (a parameter edit past the queue, a layout no plugin
     /// has) since the last [`take_dropped`](Self::take_dropped).
     dropped: u64,
@@ -586,7 +578,7 @@ impl Unsolicited {
             param_values: false,
             midi_map: None,
             process_requested: false,
-            transport: std::collections::VecDeque::with_capacity(UNSOLICITED_TRANSPORT),
+            transport: tutti_plugin_types::TransportCells::new(),
             dropped: 0,
         }
     }
@@ -612,8 +604,12 @@ impl Unsolicited {
     }
 
     /// An inbox whose late rate answers are applied to `lifecycle`.
-    pub(super) fn with_lifecycle(lifecycle: super::lifecycle::Lifecycle) -> Self {
+    pub(super) fn with_lifecycle(
+        lifecycle: super::lifecycle::Lifecycle,
+        transport: tutti_plugin_types::TransportCells,
+    ) -> Self {
         Self {
+            transport,
             lifecycle: Some(lifecycle),
             ..Self::new()
         }
@@ -647,12 +643,11 @@ impl Unsolicited {
         self.process_requested = true;
     }
 
-    /// Queue a transport request, dropping the oldest when full.
-    pub(super) fn transport(&mut self, request: tutti_plugin_types::TransportRequest) {
-        if self.transport.len() == UNSOLICITED_TRANSPORT {
-            self.transport.pop_front();
-        }
-        self.transport.push_back(request);
+    /// Queues a transport request after the ones waiting; a full queue
+    /// refuses the newest and counts it.
+    pub(super) fn transport(&self, request: tutti_plugin_types::TransportRequest) {
+        // A refusal is counted by the cells.
+        let _ = self.transport.push(request);
     }
 
     /// What the plugin answered to a setting it was told. A rate's answer
@@ -742,10 +737,6 @@ impl Unsolicited {
             .take()
             .map(|samples| IpcEvent::LatencyChanged { samples });
         let tail = self.tail.take().map(|tail| IpcEvent::TailChanged { tail });
-        let transport = self
-            .transport
-            .drain(..)
-            .map(|request| IpcEvent::Transport { request });
         let rate = self.rate.take().map(IpcEvent::Told);
         let modes = std::mem::take(&mut self.modes)
             .into_iter()
@@ -767,7 +758,10 @@ impl Unsolicited {
             .would_not_stop
             .take()
             .map(|reason| IpcEvent::WouldNotStop { reason });
-        let losses = self.server_losses.take().map(IpcEvent::ServerLosses);
+        let losses = self
+            .server_losses
+            .take()
+            .map(|losses| IpcEvent::ServerLosses(Box::new(losses)));
         layout
             .into_iter()
             .chain(midi_map)
@@ -778,7 +772,6 @@ impl Unsolicited {
             .chain(params)
             .chain(latency)
             .chain(tail)
-            .chain(transport)
             .chain(rate)
             .chain(modes)
             .chain(refresh.into_iter().flatten())
@@ -927,7 +920,6 @@ mod tests {
                 IpcEvent::LatencyChanged { samples } => format!("latency {}", samples.get()),
                 IpcEvent::TailChanged { .. } => "tail".to_owned(),
                 IpcEvent::ProcessRequested => "process".to_owned(),
-                IpcEvent::Transport { request } => format!("transport {request:?}"),
                 IpcEvent::Resync(kind) => format!("{kind:?}"),
                 IpcEvent::IoLayout(_) => "io layout".to_owned(),
                 other => panic!("unexpected {other:?}"),
@@ -1090,5 +1082,23 @@ mod tests {
             ]
         );
         assert!(labels(&mut inbox).is_empty(), "every slot was taken");
+    }
+
+    /// **A transport request the server told waits in the cells in the order
+    /// made, none merged, and the one past the capacity is the one refused and
+    /// counted.** Spec: tutti.ext-clap-transport-control.deliver#2
+    #[test]
+    fn transport_news_waits_in_order_and_the_newest_past_the_capacity_is_counted() {
+        use tutti_plugin_types::{TransportCells, TransportRequest};
+        let inbox = Unsolicited::new();
+        let cells = inbox.transport.clone();
+        for _ in 0..TransportCells::CAPACITY {
+            inbox.transport(TransportRequest::TogglePlay);
+        }
+        inbox.transport(TransportRequest::Start);
+        assert_eq!(cells.refused(), tutti_units::Losses::refused(1));
+        let taken: Vec<_> = std::iter::from_fn(|| cells.pop()).collect();
+        assert_eq!(taken.len(), TransportCells::CAPACITY);
+        assert!(taken.iter().all(|r| *r == TransportRequest::TogglePlay));
     }
 }

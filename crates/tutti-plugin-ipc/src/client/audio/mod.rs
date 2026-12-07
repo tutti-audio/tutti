@@ -145,6 +145,10 @@ pub struct AudioBridge {
     channels: Channels,
     payloads: PayloadPool,
     lifecycle: Lifecycle,
+    /// The plugin's transport requests, in the order it made them: the server's
+    /// news and the editor instance's own join here, and the app's facet takes
+    /// them.
+    transport: tutti_plugin_types::TransportCells,
     listener: ListenerSlot,
     /// The count of audio responses the response ring lost to being full.
     responses_lost: tutti_rt::Counter<u64>,
@@ -294,6 +298,7 @@ impl AudioBridge {
         );
         let lifecycle = Lifecycle::new(watch, timeouts);
         let listener: ListenerSlot = Arc::new(Mutex::new(None));
+        let transport = tutti_plugin_types::TransportCells::new();
         let (responses, replies, responses_lost) = response_ring();
         let thread = IpcThread::spawn(
             executor,
@@ -302,6 +307,7 @@ impl AudioBridge {
             waits,
             payloads.clone(),
             lifecycle.clone(),
+            transport.clone(),
             Arc::clone(&listener),
             audio,
             control,
@@ -310,6 +316,7 @@ impl AudioBridge {
             channels,
             payloads,
             lifecycle,
+            transport,
             listener,
             responses_lost,
             host_edits: Arc::default(),
@@ -346,14 +353,28 @@ impl AudioBridge {
         }
     }
 
-    /// Tells the listener of a transport request made in the editor instance
-    /// the host holds (it is not the server's to report), on the calling
-    /// thread, as it tells one the server sent.
+    /// Makes `bell` the one a transport request rings, and returns the queue
+    /// the requests wait in: the server's, as its news arrive, and the editor
+    /// instance's the host holds, as [`report_transport`](Self::report_transport)
+    /// pushes them.
+    ///
+    /// # Errors
+    ///
+    /// [`Attached`](tutti_plugin_types::Attached) when a bell is attached.
+    pub(crate) fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Result<tutti_plugin_types::TransportCells, tutti_plugin_types::Attached> {
+        self.transport.attach(bell)?;
+        Ok(self.transport.clone())
+    }
+
+    /// Queues a transport request made in the editor instance the host holds
+    /// (it is not the server's to report), after the server's own. A full queue
+    /// refuses and counts the newest.
     pub(super) fn report_transport(&self, request: tutti_plugin_types::TransportRequest) {
-        let listener = self.listener.lock().clone();
-        if let Some(listener) = listener {
-            listener(IpcEvent::Transport { request });
-        }
+        // A refusal is counted by the cells.
+        let _ = self.transport.push(request);
     }
 
     /// Whether the server died or the bridge lost it. Latched.
@@ -1507,6 +1528,7 @@ mod tests {
             ),
             channels,
             lifecycle: Lifecycle::new(Arc::new(ServerWatch::new()), Timeouts::default()),
+            transport: tutti_plugin_types::TransportCells::new(),
             listener: Arc::new(Mutex::new(None)),
             responses_lost: channels::response_ring().2,
             host_edits: Arc::default(),

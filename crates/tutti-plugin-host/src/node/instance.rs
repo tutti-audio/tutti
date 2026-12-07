@@ -43,8 +43,6 @@ pub(crate) struct Changes {
     /// The plugin raised [`Request::IoChanged`](tutti_plugin_types::Request::IoChanged): its pin counts or latency
     /// may differ.
     pub(super) io: bool,
-    /// What the plugin asked the transport to do, in the order it asked.
-    pub(super) transport: Vec<tutti_plugin_types::TransportRequest>,
     /// What the instance has to say of the plugin itself since the last
     /// pump, in the order it happened: a refused rate, the rate taken again
     /// after one, a restart that would not stop, the plugin's death.
@@ -503,7 +501,6 @@ impl<L: Loaded> Instance<L> {
                     Notice::LatencyChanged(latency) => changes.latency = Some(latency),
                     Notice::TailChanged(tail) => changes.tail = Some(tail),
                     Notice::IoChanged => changes.io = true,
-                    Notice::Transport(request) => changes.transport.push(request),
                     Notice::Refused {
                         rate,
                         reason,

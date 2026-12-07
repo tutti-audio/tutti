@@ -28,6 +28,7 @@
 
 mod control_handle;
 mod controls;
+mod facets;
 mod fork_state;
 mod in_process_erased;
 mod listeners;
@@ -51,13 +52,13 @@ mod walk_tests;
 pub use control_handle::{PluginHandle, PluginStatus};
 pub(crate) use controls::Figures;
 pub use controls::{ForkedSources, NodeControls, PluginControls, PluginReports};
+pub use facets::{Ability, ClapTransportControl, ClapTransportFacet};
 pub use fork_state::ForkState;
 pub use in_process_erased::{
     AnyInProcessClient, Commit, InProcessNode, InProcessRebinder, InProcessRebuilt,
 };
 pub use listeners::{
     InvalidateSink, Listener, ParameterChangeSink, PluginSignal, RefreshSink, Subscription,
-    TransportSink,
 };
 pub use liveness::{Liveness, LivenessVerdict};
 pub use loader::{

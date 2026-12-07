@@ -470,6 +470,27 @@ impl IpcController {
         self.link.counters.server_losses().panicked_callbacks
     }
 
+    /// Makes `bell` the one a transport request rings, and returns the queue
+    /// the plugin's requests wait in, as they arrive from the server and the
+    /// editor instance.
+    ///
+    /// # Errors
+    ///
+    /// [`Attached`](tutti_plugin_types::Attached) while a bell is attached.
+    pub fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Result<tutti_plugin_types::TransportCells, tutti_plugin_types::Attached> {
+        self.link.bridge.audio().attach_transport(bell)
+    }
+
+    /// The transport requests the server refused at a full queue, as its
+    /// latest `News::ServerLosses` told. The requests this side refused are
+    /// [`attach_transport`](Self::attach_transport)'s queue's.
+    pub fn transport_refused(&self) -> tutti_units::Losses {
+        self.link.counters.server_losses().transport_refused
+    }
+
     /// The plugin's log lines lost before the node could log them: what
     /// the server lost before a reply carried them, as its latest
     /// `News::ServerLosses` told, and what this side lost between a

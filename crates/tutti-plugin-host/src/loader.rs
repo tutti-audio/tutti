@@ -126,7 +126,6 @@ where
     // A pump the node's rebinder runs reports through the handle's listeners too.
     let reporting = Reporting {
         invalidate: crate::InvalidateSink::new(),
-        transport: crate::TransportSink::new(),
         settings_only: false,
     };
     match load_wired::<L, F>(
@@ -173,9 +172,8 @@ where
         loaded,
     } = wired;
     let param_sink = ParameterChangeSink::new();
-    let (invalidate_sink, transport_sink) =
-        (reporting.invalidate.clone(), reporting.transport.clone());
-    let (lost, refused, host_edits) = {
+    let invalidate_sink = reporting.invalidate.clone();
+    let (lost, refused, host_edits, transport_cells) = {
         let mut instance = inner.lock();
         let refused = instance
             .control()
@@ -183,7 +181,10 @@ where
         let host_edits = instance
             .control()
             .and_then(|control| control.host_edits().cloned());
-        (instance.lost_latch(), refused, host_edits)
+        let transport_cells = instance
+            .control()
+            .and_then(|control| control.transport_cells().cloned());
+        (instance.lost_latch(), refused, host_edits, transport_cells)
     };
     let backend = Arc::new(ControlBackend {
         inner: Arc::<Mutex<Instance<L>>>::clone(&inner),
@@ -193,6 +194,7 @@ where
         lost,
         refused,
         host_edits,
+        transport_cells,
         class: descriptor.class.clone(),
         work: work.clone(),
     });
@@ -200,8 +202,7 @@ where
     // The one backend serves every call, so a mode set through the handle
     // reaches the very instance the node renders.
     let handle = PluginHandle::in_process(backend, descriptor, loaded, param_sink)
-        .invalidate_sink(invalidate_sink)
-        .transport_sink(transport_sink);
+        .invalidate_sink(invalidate_sink);
 
     (client, handle)
 }

@@ -61,7 +61,6 @@ fn control_handle::PluginHandle::set_track_info
 fn control_handle::PluginHandle::status
 fn control_handle::PluginHandle::subscribe
 fn control_handle::PluginHandle::terminate
-fn control_handle::PluginHandle::transport_sink
 fn control_handle::PluginHandle::wiring
 fn control_handle::PluginHandle::with_server_pid
 fn control_handle::PluginStatus::cause
@@ -98,6 +97,9 @@ fn controls::PluginControls::set_pipeline
 fn controls::PluginControls::sources_now
 fn controls::PluginControls::with_chunks
 fn controls::PluginReports::take_report
+fn facets::PluginHandle::facet
+fn facets::clap_transport_control::ClapTransportFacet::changed
+fn facets::clap_transport_control::ClapTransportFacet::overflow
 fn fork_state::ForkState::has_preset
 fn fork_state::ForkState::new
 fn fork_state::ForkState::offline
@@ -193,6 +195,8 @@ struct controls::ForkedSources
 struct controls::NodeControls
 struct controls::PluginControls
 struct controls::PluginReports
+struct facets::clap_transport_control::ClapTransportControl
+struct facets::clap_transport_control::ClapTransportFacet
 struct fork_state::ForkState
 struct in_process_erased::AnyInProcessClient
 struct in_process_erased::Commit
@@ -219,8 +223,8 @@ struct param_values::ParamSnapshot
 struct param_values::PluginParamValues
 struct param_values::ReadingParams
 struct time_signature::PluginTimeSignature
+trait facets::Ability
 trait node::client::ModeAnnouncer
 type listeners::InvalidateSink
 type listeners::ParameterChangeSink
 type listeners::RefreshSink
-type listeners::TransportSink

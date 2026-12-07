@@ -894,7 +894,9 @@ pub fn handle_with_scripted_server(
         name: "Test Plugin".into(),
         vendor: String::new(),
         version: tutti_plugin_types::PluginVersion::Absent,
-        class: PluginClass::Unknown,
+        class: PluginClass::Clap {
+            features: Vec::new(),
+        },
         editor: EditorPresence::Present,
         measured: None,
         widths: None,

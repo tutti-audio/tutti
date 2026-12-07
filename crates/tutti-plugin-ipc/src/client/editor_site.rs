@@ -556,7 +556,7 @@ impl InProcessEditor {
     /// Where a request the editor instance made goes. The editor instance is
     /// never active and its audio is the server's, so the requests an `Editor`
     /// yields (`Editor::take_requests`) are the ones the application answers:
-    /// a transport request reaches the listener as the server's own do. The
+    /// a transport request joins the server's own in the one queue. The
     /// others are the audio instance's to raise, and the server raises them
     /// there; an editor that yielded one would be asking for a restart, a
     /// re-read or a timer of an instance that has none.
@@ -629,7 +629,7 @@ impl InProcessEditor {
             // Forward GUI-originated parameter changes to the audio bridge.
             self.forward_edits(gui.poll_edits(main));
             // What the editor instance asked of the host. A transport request
-            // goes where the server's own go.
+            // joins the server's own.
             let mut asked = Vec::new();
             gui.take_requests(main, &mut asked);
             for request in asked {

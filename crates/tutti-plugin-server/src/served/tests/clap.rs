@@ -2688,10 +2688,9 @@ fn a_clap_tail_change_reaches_the_event_list() {
 }
 
 /// **A transport request the plugin makes reaches the host over the wire, each
-/// one, in the order made.** The lifecycle passes it on as a notice and the
-/// server sends it; a latency would be merged, a request to start and then
-/// stop must not be.
-/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature
+/// one, in the order made.** The server drains the plugin's queue into its news;
+/// a latency would be merged, a request to start and then stop must not be.
+/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature, tutti.ext-clap-transport-control.model#2, tutti.ext-clap-transport-control.hosting#1
 #[test]
 fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
     use tutti_clap_test_plugin::{
@@ -2730,7 +2729,7 @@ fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
             .loaded_mut_unwrapped()
             .on_main_thread(main_thread());
     }
-    instance.service_requests();
+    instance.forward_transport();
 
     let sent: Vec<TransportRequest> = instance
         .events
@@ -2750,6 +2749,45 @@ fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
             TransportRequest::TimeSignature(TimeSignature::of(7, 8)),
         ]
     );
+}
+
+/// **A flood of transport requests is bounded at the queue's capacity, and the
+/// ones refused are told to the host as the server's count**: the first 64 reach
+/// the news in order, the other 36 are `ServerLosses::transport_refused`.
+/// Spec: tutti.ext-clap-transport-control.deliver#2, tutti.ext-clap-transport-control.counter#1
+#[test]
+fn a_flood_of_transport_requests_is_bounded_and_the_refusals_are_told() {
+    use tutti_clap_test_plugin::HOSTEXT_CMD_START_BURST;
+    use tutti_plugin_types::TransportCells;
+
+    let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+    let path = Path::new(clap_plugin());
+    let mut instance =
+        ClapInstance::load_first(main_thread(), path, 44100.0, 512, FloatWidth::F32).expect("load");
+    let probe = crate::test_utils::clap();
+    probe.hostext_reset();
+    instance.events.clear();
+
+    probe.hostext_command(HOSTEXT_CMD_START_BURST, 100, 0);
+    instance
+        .loaded_mut_unwrapped()
+        .on_main_thread(main_thread());
+    let news = instance.poll(main_thread());
+    let rows = news
+        .iter()
+        .filter(|news| matches!(news, News::TransportRequested { .. }))
+        .count();
+    assert_eq!(rows, TransportCells::CAPACITY);
+    let refused: Vec<u64> = news
+        .iter()
+        .filter_map(|news| match news {
+            News::ServerLosses {
+                transport_refused, ..
+            } => Some(*transport_refused),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refused, [100 - TransportCells::CAPACITY as u64]);
 }
 
 /// **What the host says of the track reaches the plugin the server hosts**, and

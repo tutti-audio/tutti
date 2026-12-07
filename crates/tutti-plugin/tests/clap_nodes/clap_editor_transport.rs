@@ -2,7 +2,7 @@
 //! served plugin's editor is a second instance in the host's process
 //! (`OutOfProcess::Editor`): the plugin's own buttons call `request_start` and
 //! the rest on the host of that instance, not on the server's. The request
-//! must come out where the server's own come out, `PluginHandle::subscribe`.
+//! must come out where the server's own come out, the plugin's transport facet.
 //!
 //! Needs `cargo build -p tutti-plugin-server` first.
 
@@ -11,23 +11,35 @@
 use crate::clap_probe::{SAMPLE_RATE, load_probe};
 use tutti_fixtures::{StandInWindow, machine_lock, main_thread};
 
-use std::sync::Arc;
-use tutti_rt::Mutex;
-
 use tutti_clap_test_plugin::{
-    ClapProbe, GuiMode, HOSTEXT_CMD_START, HOSTEXT_CMD_STOP, HOSTEXT_CMD_TEMPO,
-    HOSTEXT_CMD_TIME_SIGNATURE,
+    ClapProbe, GuiMode, HOSTEXT_CMD_START, HOSTEXT_CMD_START_BURST, HOSTEXT_CMD_STOP,
+    HOSTEXT_CMD_TEMPO, HOSTEXT_CMD_TIME_SIGNATURE,
 };
 use tutti_music::TimeSignature;
-use tutti_plugin_host::PluginSignal;
+use tutti_plugin_host::{ClapTransportControl, ClapTransportFacet, PluginHandle};
 use tutti_plugin_types::{ContentScale, TransportRequest};
-use tutti_units::Bpm;
+use tutti_rt::Bells;
+use tutti_units::{Bpm, Losses};
 
-/// **A request made in the served plugin's editor instance is a
-/// `PluginSignal::Transport`, each one, in order.** The plugin asks for its
+/// The facet of `handle`'s transport requests, over bells that outlive the call.
+fn take_facet(handle: &PluginHandle) -> (Bells, ClapTransportFacet) {
+    let bells = Bells::new(&tutti_platform::Executor::new()).expect("the bells start");
+    let facet = handle
+        .facet::<ClapTransportControl>(&bells.handle())
+        .expect("a CLAP instance gives its transport facet");
+    (bells, facet)
+}
+
+/// What the facet holds now, oldest first.
+fn taken(facet: &mut ClapTransportFacet) -> Vec<TransportRequest> {
+    std::iter::from_fn(|| facet.next()).collect()
+}
+
+/// **A request made in the served plugin's editor instance reaches the facet,
+/// each one, in order.** The plugin asks for its
 /// `on_main_thread` and calls the host from it; the editor's idle serves the
 /// callback and then takes what it raised.
-/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature
+/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature, tutti.ext-clap-transport-control.model#2, tutti.ext-clap-transport-control.deliver#3, tutti.ext-clap-transport-control.deliver#4
 #[test]
 fn served_a_request_the_editor_instance_makes_reaches_subscribers_in_order() {
     let _lock = machine_lock();
@@ -38,15 +50,7 @@ fn served_a_request_the_editor_instance_makes_reaches_subscribers_in_order() {
     probe.set_gui_mode(GuiMode::Embeddable);
     let loaded = load_probe(SAMPLE_RATE);
     let main = main_thread();
-    let heard = Arc::new(Mutex::new(Vec::new()));
-    let _subscription = loaded.handle.subscribe({
-        let heard = Arc::clone(&heard);
-        move |notice| {
-            if let PluginSignal::Transport(request) = notice {
-                heard.lock().push(request);
-            }
-        }
-    });
+    let (_bells, mut facet) = take_facet(&loaded.handle);
     let opened = loaded
         .handle
         .open_editor(main, StandInWindow.handle(), ContentScale::IDENTITY)
@@ -71,7 +75,7 @@ fn served_a_request_the_editor_instance_makes_reaches_subscribers_in_order() {
     }
 
     assert_eq!(
-        *heard.lock(),
+        taken(&mut facet),
         [
             TransportRequest::Start,
             TransportRequest::Stop,
@@ -81,10 +85,10 @@ fn served_a_request_the_editor_instance_makes_reaches_subscribers_in_order() {
     );
 }
 
-/// **In process, a request the plugin makes is a `PluginSignal::Transport` too**,
-/// through the same subscription: the instance that renders is the one that
-/// shows the editor, and its idle is the pass that takes the request.
-/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature
+/// **In process, a request the plugin makes reaches the facet too**: the
+/// instance that renders is the one that shows the editor, and its host callback
+/// queues the request where the facet takes it.
+/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature, tutti.ext-clap-transport-control.model#2, tutti.ext-clap-transport-control.deliver#3
 #[test]
 fn in_process_a_request_the_plugin_makes_reaches_subscribers() {
     use tutti_clap_host::ClapLoaded;
@@ -103,15 +107,7 @@ fn in_process_a_request_the_plugin_makes_reaches_subscribers() {
         SampleRate::of(SAMPLE_RATE),
     )
     .expect("the reference plugin loads in process");
-    let heard = Arc::new(Mutex::new(Vec::new()));
-    let _subscription = handle.subscribe({
-        let heard = Arc::clone(&heard);
-        move |notice| {
-            if let PluginSignal::Transport(request) = notice {
-                heard.lock().push(request);
-            }
-        }
-    });
+    let (_bells, mut facet) = take_facet(&handle);
 
     for (cmd, a, b) in [
         (HOSTEXT_CMD_START, 0, 0),
@@ -125,11 +121,58 @@ fn in_process_a_request_the_plugin_makes_reaches_subscribers() {
     }
 
     assert_eq!(
-        *heard.lock(),
+        taken(&mut facet),
         [
             TransportRequest::Start,
             TransportRequest::Tempo(Bpm::of(140.0)),
             TransportRequest::TimeSignature(TimeSignature::of(7, 8)),
         ]
+    );
+}
+
+/// A hundred requests made at once, taken from the facet: how many it holds and
+/// what it counts as refused.
+fn flood(
+    probe: &ClapProbe,
+    handle: &PluginHandle,
+    facet: &mut ClapTransportFacet,
+) -> (usize, Losses) {
+    let main = main_thread();
+    probe.hostext_command_via_callback(HOSTEXT_CMD_START_BURST, 100, 0);
+    // The first idle serves the callback, the second takes what it raised.
+    handle.editor_idle(main);
+    handle.editor_idle(main);
+    (facet.by_ref().count(), facet.overflow())
+}
+
+/// **In process, the queue holds 64 requests and refuses the newest past them,
+/// counted in `overflow`.** The served server's own queue and the bridge's are
+/// held to the same capacity and count by the server's and the bridge's unit
+/// tests (a served plugin's instance is in the server's process, out of this
+/// test's reach).
+/// Spec: tutti.ext-clap-transport-control.deliver#2, tutti.ext-clap-transport-control.counter#1
+#[test]
+fn in_process_a_flood_is_bounded_and_counted() {
+    use tutti_clap_host::ClapLoaded;
+    use tutti_units::SampleRate;
+
+    let _lock = machine_lock();
+    let probe = ClapProbe::open(
+        &tutti_fixtures::cdylib("tutti_clap_test_plugin", "tutti-clap-test-plugin"),
+        tutti_fixtures::clap_probe(),
+    );
+    let (_client, handle) = tutti_plugin_host::load_client::<ClapLoaded, f32>(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
+        SampleRate::of(SAMPLE_RATE),
+    )
+    .expect("the reference plugin loads in process");
+    let (_bells, mut facet) = take_facet(&handle);
+
+    let capacity = tutti_plugin_types::TransportCells::CAPACITY;
+    assert_eq!(
+        flood(&probe, &handle, &mut facet),
+        (capacity, Losses::refused(100 - capacity as u64))
     );
 }

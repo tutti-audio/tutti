@@ -10,8 +10,7 @@
 use crate::ModeAnnouncer;
 use crate::node::ControlBackend;
 use crate::{
-    InvalidateSink, ParameterChangeSink, PluginSignal, RefreshSink, Subscription, TransportSink,
-    service_now,
+    InvalidateSink, ParameterChangeSink, PluginSignal, RefreshSink, Subscription, service_now,
 };
 use dpi::Size;
 use std::sync::Arc;
@@ -23,7 +22,7 @@ use tutti_plugin_types::{
     ParamWriteError, ParameterInfo, PluginFailure, PluginState, PluginValue, RenderMode,
     StateError, TerminationReason, WindowHandle, bypass_value,
 };
-use tutti_plugin_types::{BypassWrite, PipelineCounts};
+use tutti_plugin_types::{Attached, BypassWrite, PipelineCounts, TransportCells};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
 use tutti_plugin_types::{EditorOpened, TrackInfo};
 use tutti_plugin_types::{
@@ -32,7 +31,7 @@ use tutti_plugin_types::{
 };
 use tutti_plugin_types::{MainThreadMarker, StateUse};
 #[cfg(doc)]
-use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
+use tutti_plugin_types::{PluginInvalidation, PluginRefresh};
 use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -211,7 +210,6 @@ pub struct PluginHandle {
     param_sink: ParameterChangeSink,
     refresh_sink: RefreshSink,
     invalidate_sink: InvalidateSink,
-    transport_sink: TransportSink,
     server_pid: Option<u32>,
     /// Whether an editor this handle opened is open: shared by every clone, set
     /// by a successful open and cleared by `close_editor`.
@@ -229,7 +227,6 @@ impl std::fmt::Debug for PluginHandle {
             .field("param_sink", &self.param_sink)
             .field("refresh_sink", &self.refresh_sink)
             .field("invalidate_sink", &self.invalidate_sink)
-            .field("transport_sink", &self.transport_sink)
             .field("server_pid", &self.server_pid)
             .finish_non_exhaustive()
     }
@@ -284,7 +281,6 @@ impl PluginHandle {
             // and raises invalidations through `invalidate_sink`.
             refresh_sink: RefreshSink::default(),
             invalidate_sink: InvalidateSink::default(),
-            transport_sink: TransportSink::default(),
             // No subprocess to name unless `with_server_pid` says so.
             server_pid: None,
             editor_open: Arc::new(AtomicBool::new(false)),
@@ -299,15 +295,6 @@ impl PluginHandle {
     /// Public for `tutti-plugin`'s out-of-process-plugin handle, which also hears invalidations over its wire.
     pub fn invalidate_sink(mut self, sink: InvalidateSink) -> Self {
         self.invalidate_sink = sink;
-        self
-    }
-
-    /// This handle with `sink` as the one `subscribe` hears: how a backend
-    /// delivers the plugin's [`TransportRequest`]s.
-    ///
-    /// Public for `tutti-plugin`'s out-of-process-plugin handle, which hears them over its wire.
-    pub fn transport_sink(mut self, sink: TransportSink) -> Self {
-        self.transport_sink = sink;
         self
     }
 
@@ -543,6 +530,28 @@ impl PluginHandle {
     #[must_use]
     pub fn has_editor(&self) -> bool {
         self.loaded.features.contains(Features::EDITOR)
+    }
+
+    /// Makes `bell` the one the plugin's transport requests ring, and returns
+    /// the queue they wait in with the plugin's server when it runs in another
+    /// process (which counts the requests it refused). `None` when the hosting
+    /// built no queue; an error while a bell is attached already.
+    pub(crate) fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Option<Result<(TransportCells, Option<IpcController>), Attached>> {
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.transport_cells.as_ref().map(|cells| {
+                cells.attach(bell)?;
+                Ok((cells.clone(), None))
+            }),
+            Hosting::OutOfProcess(served) => Some(
+                served
+                    .calls
+                    .attach_transport(bell)
+                    .map(|cells| (cells, Some(served.calls.clone()))),
+            ),
+        }
     }
 
     /// Returns the plugin's catalog identity (id, name, vendor, version, class,
@@ -1132,7 +1141,7 @@ impl PluginHandle {
     /// a push of its own subscribes through the session.
     pub fn subscribe<F: Fn(PluginSignal) + Send + Sync + 'static>(&self, f: F) -> Subscription {
         let f = Arc::new(f);
-        let (a, b, c, d) = (f.clone(), f.clone(), f.clone(), f);
+        let (a, b, c) = (f.clone(), f.clone(), f);
         Subscription::all([
             self.param_sink
                 .subscribe(move |e| a(PluginSignal::Param(e))),
@@ -1140,8 +1149,6 @@ impl PluginHandle {
                 .subscribe(move |e| b(PluginSignal::Refresh(e))),
             self.invalidate_sink
                 .subscribe(move |e| c(PluginSignal::Invalidate(e))),
-            self.transport_sink
-                .subscribe(move |e| d(PluginSignal::Transport(e))),
         ])
     }
 }

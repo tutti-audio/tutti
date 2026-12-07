@@ -13,6 +13,7 @@ const editor::ContentScale::IDENTITY
 const editor::EditorUnit::DEFAULT_EXTENT
 const editor::EditorUnit::WINDOWING
 const editor::ModifierConvention::HOST
+const ext::clap::transport_control::TransportCells::CAPACITY
 const fault::MAX_FAULTS
 const features::probed::AU
 const features::probed::CLAP
@@ -47,6 +48,8 @@ enum bridge_error::PluginForkError
 enum bundle::ModuleKind
 enum bypass::BypassWrite
 enum bypass::OwnBypass
+enum capability::AbilityId
+enum capability::Absent
 enum classification::ClapFeature
 enum classification::PluginRole
 enum classification::Vst2Category
@@ -69,6 +72,7 @@ enum editor::ModifierConvention
 enum error::PluginError
 enum error::PresetError
 enum error::StateError
+enum ext::clap::transport_control::TransportRequest
 enum failure::PluginFailure
 enum failure::TerminationReason
 enum fake::Call
@@ -129,7 +133,6 @@ enum state_frame::Opened
 enum state_frame::StateFrameError
 enum state_use::StateUse
 enum track_info::TrackKind
-enum transport_request::TransportRequest
 enum version::PluginVersion
 enum wire_error::ResultError
 enum wire_error::SlabAccessError
@@ -277,12 +280,20 @@ fn editor::WindowHandle::embeds_across_processes
 fn editor::WindowHandle::from_remote
 fn editor::WindowHandle::from_u64
 fn editor::WindowHandle::from_window
+fn ext::clap::transport_control::TransportCells::attach
+fn ext::clap::transport_control::TransportCells::detach
+fn ext::clap::transport_control::TransportCells::is_empty
+fn ext::clap::transport_control::TransportCells::new
+fn ext::clap::transport_control::TransportCells::pop
+fn ext::clap::transport_control::TransportCells::push
+fn ext::clap::transport_control::TransportCells::refused
 fn failure::PluginFailure::from_stream
 fn fake::FakePlugin::activated_quantum
 fn fake::FakePlugin::activated_width
 fn fake::FakePlugin::answer_preset_load
 fn fake::FakePlugin::answer_track_info
 fn fake::FakePlugin::apply_midi_map
+fn fake::FakePlugin::as_clap
 fn fake::FakePlugin::blocks_at
 fn fake::FakePlugin::calls
 fn fake::FakePlugin::clear_calls
@@ -328,6 +339,7 @@ fn fake::FakePlugin::with_editor_scale
 fn fake::FakePlugin::with_host_gestures
 fn fake::FakePlugin::with_presets
 fn fake::FakePlugin::with_state
+fn fake::FakePlugin::with_transport_cells
 fn fake::FakePlugin::without_plain_map
 fn fake::at_frame
 fn fake::unit_value
@@ -708,6 +720,8 @@ struct editor::InvalidContentScale
 struct editor::KeyEvent
 struct editor::ResizeHints
 struct editor::WindowHandle
+struct ext::clap::transport_control::Attached
+struct ext::clap::transport_control::TransportCells
 struct fake::FakeController
 struct fake::FakeLoaded
 struct fake::FakePlugin

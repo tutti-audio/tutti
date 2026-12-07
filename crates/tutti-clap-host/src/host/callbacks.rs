@@ -9,14 +9,14 @@
 //! plugin that notifies the host from inside its own `process` from
 //! re-entering itself.
 
-use super::state::{HostState, PosixFdEntry, TRANSPORT_QUEUE, TimerEntry};
+use super::state::{HostState, PosixFdEntry, TimerEntry};
 use std::sync::atomic::Ordering;
 use tutti_clap_ffi::{
     AudioPortsRescanFlags, HostCallbacks, LogSeverity, ParamsRescanFlags, TransportRefusal,
 };
 use tutti_graph_node::{RtLevel, RtRecord, RtTarget};
 use tutti_plugin_ipc_ffi::FdId;
-use tutti_plugin_types::{Request, RescanScope, TrackInfo, TransportRequest};
+use tutti_plugin_types::{Request, RescanScope, TrackInfo, TransportCells, TransportRequest};
 
 /// The graph's level for a CLAP severity: the one mapping, whether the line is
 /// emitted as a `tracing` event or carried to the node's log. Both misbehaving
@@ -216,11 +216,12 @@ impl HostCallbacks for HostState {
         // is logged as the plugin misbehaving.
         match request {
             Ok(request) => {
-                if !self.transport.push(request) {
+                if self.transport.push(request).is_err() {
                     self.log(
                         LogSeverity::PluginMisbehaving,
                         &format!(
-                            "transport request {request:?} refused: {TRANSPORT_QUEUE} already wait"
+                            "transport request {request:?} refused: {} already wait",
+                            TransportCells::CAPACITY
                         ),
                     );
                 }

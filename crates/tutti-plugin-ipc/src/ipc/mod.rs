@@ -252,8 +252,6 @@ impl Events {
             IpcEvent::Crashed { .. } => {
                 self.audio.invalidate_host_edits();
             }
-            // A transport request reaches the application through the
-            // listener, in order; nothing is queued for it here.
             _ => {}
         }
         let forward = self.forward.lock().clone();

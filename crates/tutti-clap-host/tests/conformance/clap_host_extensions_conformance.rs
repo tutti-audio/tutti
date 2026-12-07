@@ -23,9 +23,9 @@ use tutti_clap_test_plugin::{
 };
 use tutti_music::TimeSignature;
 use tutti_plugin_types::{
-    ChannelLayout, Control, Driven, Request, TrackInfo, TrackKind, TransportRequest,
+    ChannelLayout, Control, Driven, TrackInfo, TrackKind, TransportCells, TransportRequest,
 };
-use tutti_units::{Beat, BeatDuration, Bpm};
+use tutti_units::{Beat, BeatDuration, Bpm, Losses};
 
 /// `clap_beattime` is 2^31 units to the beat (`fixedpoint.h`); pinned here so a
 /// failure names the wire value the plugin sent.
@@ -118,10 +118,11 @@ fn set_track(inst: &mut ClapLoaded, info: &TrackInfo) {
     );
 }
 
-fn requests(inst: &mut ClapLoaded) -> Vec<Request> {
-    let mut out = Vec::new();
-    inst.take_requests(main_thread(), &mut out);
-    out
+/// The transport requests the plugin made since the last call, oldest first,
+/// taken from the instance's cells.
+fn requests(inst: &ClapLoaded) -> Vec<TransportRequest> {
+    let cells = Driven::transport_cells(inst).expect("a CLAP instance has transport cells");
+    std::iter::from_fn(|| cells.pop()).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -299,17 +300,17 @@ fn an_unchanged_track_does_not_tell_the_plugin() {
 
 /// Issues `cmd` from the plugin's main thread and returns what the host
 /// raised.
-fn asked(cmd: u32, a: i64, b: i64) -> Vec<Request> {
+fn asked(cmd: u32, a: i64, b: i64) -> Vec<TransportRequest> {
     let probe = Probe::acquire();
     let mut inst = probe.load();
-    let _ = requests(&mut inst);
+    let _ = requests(&inst);
     probe.command(&mut inst, cmd, a, b);
     assert!(probe.capture().transport_offered, "the host offers it");
-    requests(&mut inst)
+    requests(&inst)
 }
 
-fn transport(request: TransportRequest) -> Vec<Request> {
-    vec![Request::Transport(request)]
+fn transport(request: TransportRequest) -> Vec<TransportRequest> {
+    vec![request]
 }
 
 /// Spec: clap.ext.transport_control.host.request_start
@@ -465,7 +466,7 @@ fn the_host_offers_transport_control_version_2() {
 fn an_invalid_tempo_or_time_signature_is_logged_and_not_delivered() {
     let probe = Probe::acquire();
     let mut inst = probe.load();
-    let _ = requests(&mut inst);
+    let _ = requests(&inst);
     let tempos = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -90.0];
     let meters = [(0, 4), (4, 0), (4, 3), (65, 4), (4, 128)];
 
@@ -478,7 +479,7 @@ fn an_invalid_tempo_or_time_signature_is_logged_and_not_delivered() {
             probe.command(&mut inst, HOSTEXT_CMD_TIME_SIGNATURE, num, denom);
         }
         probe.command(&mut inst, HOSTEXT_CMD_START, 0, 0);
-        delivered = requests(&mut inst);
+        delivered = requests(&inst);
     });
 
     assert_eq!(delivered, transport(TransportRequest::Start));
@@ -503,14 +504,14 @@ fn transport_requests_are_taken_once_and_in_order() {
     probe.command(&mut inst, HOSTEXT_CMD_PAUSE, 0, 0);
 
     assert_eq!(
-        requests(&mut inst),
+        requests(&inst),
         [
-            Request::Transport(TransportRequest::Start),
-            Request::Transport(TransportRequest::Stop),
-            Request::Transport(TransportRequest::Pause),
+            TransportRequest::Start,
+            TransportRequest::Stop,
+            TransportRequest::Pause,
         ]
     );
-    assert!(requests(&mut inst).is_empty(), "taken once");
+    assert!(requests(&inst).is_empty(), "taken once");
 }
 
 /// The extension is `[main-thread]`: a request the plugin makes from its audio
@@ -534,9 +535,7 @@ fn a_transport_request_from_the_audio_thread_is_refused() {
 
     assert!(probe.capture().transport_offered, "the plugin did ask");
     assert!(
-        !requests(inst.loaded_mut())
-            .iter()
-            .any(|r| matches!(r, Request::Transport(_))),
+        requests(inst.loaded_mut()).is_empty(),
         "nothing is queued from the audio thread"
     );
 }
@@ -553,7 +552,7 @@ fn a_flood_of_transport_requests_is_bounded_and_each_refusal_is_logged() {
     let mut sent = 0;
     let logged = plugin_events(|| {
         probe.command(&mut inst, HOSTEXT_CMD_START_BURST, 100, 0);
-        sent = requests(&mut inst).len();
+        sent = requests(&inst).len();
     });
 
     assert_eq!(sent, 64);
@@ -565,4 +564,9 @@ fn a_flood_of_transport_requests_is_bounded_and_each_refusal_is_logged() {
         })
         .count();
     assert_eq!(refused, 100 - 64, "every refused request is logged once");
+    assert_eq!(
+        Driven::transport_cells(&inst).map(TransportCells::refused),
+        Some(Losses::refused(100 - 64)),
+        "and counted"
+    );
 }

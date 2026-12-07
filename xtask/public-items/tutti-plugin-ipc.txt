@@ -90,6 +90,7 @@ fn ipc::IpcController::bridge
 fn ipc::IpcController::layout
 fn ipc::IpcController::server_pid
 fn ipc::LaunchSpec::reopen
+fn ipc::control::IpcController::attach_transport
 fn ipc::control::IpcController::block_counts
 fn ipc::control::IpcController::close_editor
 fn ipc::control::IpcController::crash_cause
@@ -128,6 +129,7 @@ fn ipc::control::IpcController::set_parameter_value
 fn ipc::control::IpcController::set_render_mode
 fn ipc::control::IpcController::set_track_info
 fn ipc::control::IpcController::terminate
+fn ipc::control::IpcController::transport_refused
 fn offline_wait::OfflineWait::armed
 fn offline_wait::OfflineWait::budget
 fn offline_wait::OfflineWait::death

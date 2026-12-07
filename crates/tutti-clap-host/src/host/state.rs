@@ -13,7 +13,7 @@ use tutti_clap_ffi::ThreadRoles;
 use tutti_graph_node::RtRecord;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
-    AtomicRequestFlags, MainThreadMarker, ProcessWake, TrackInfo, TransportRequest,
+    AtomicRequestFlags, MainThreadMarker, ProcessWake, TrackInfo, TransportCells,
 };
 use tutti_rt::AtomicCell;
 use tutti_rt::Mutex;
@@ -241,48 +241,6 @@ impl PosixFdState {
     }
 }
 
-/// How many transport requests wait between two takes. A plugin asks from the
-/// main thread, one request per user action, so a take every pass leaves the
-/// queue near empty; past this the newest are refused, which keeps the
-/// queue's memory fixed against a plugin that asks in a loop.
-pub(crate) const TRANSPORT_QUEUE: usize = 64;
-
-/// What the plugin asked the transport to do (`CLAP_EXT_TRANSPORT_CONTROL`),
-/// in the order it asked. The extension is `[main-thread]`, and the FFI crate
-/// refuses a call from anywhere else, so the queue has one writer and one
-/// reader, both the main thread: the lock is never contended and the audio
-/// thread never reaches it.
-#[derive(Debug)]
-pub struct TransportState {
-    queue: Mutex<Vec<TransportRequest>>,
-}
-
-impl TransportState {
-    fn new() -> Self {
-        Self {
-            queue: Mutex::new(Vec::with_capacity(TRANSPORT_QUEUE)),
-        }
-    }
-
-    /// Queues `request`; `false` when it was refused, because
-    /// [`TRANSPORT_QUEUE`] are waiting.
-    #[must_use]
-    pub(crate) fn push(&self, request: TransportRequest) -> bool {
-        let mut queue = self.queue.lock();
-        if queue.len() < TRANSPORT_QUEUE {
-            queue.push(request);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Moves what is queued to `out`, oldest first.
-    pub(crate) fn drain_into(&self, out: &mut Vec<TransportRequest>) {
-        out.append(&mut self.queue.lock());
-    }
-}
-
 /// What the host says of the plugin's track (`CLAP_EXT_TRACK_INFO`), read by
 /// the plugin's `get`, which is `[main-thread]`.
 #[derive(Debug)]
@@ -339,7 +297,7 @@ pub struct HostState {
     /// Descriptors the plugin registered for the host to watch.
     pub posix_fds: PosixFdState,
     /// Transport requests the plugin made, waiting for the host's pass.
-    pub transport: TransportState,
+    pub transport: TransportCells,
     /// What the host says of the plugin's track.
     pub track: TrackState,
 }
@@ -371,7 +329,7 @@ impl HostState {
             plugin_id: OnceLock::new(),
             timer: TimerState::new(),
             posix_fds: PosixFdState::new(),
-            transport: TransportState::new(),
+            transport: TransportCells::new(),
             track: TrackState::new(),
         }
     }

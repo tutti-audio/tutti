@@ -111,7 +111,6 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
                 | IpcEvent::Told(_)
                 | IpcEvent::ProcessRequested
                 | IpcEvent::MidiMapChanged { .. }
-                | IpcEvent::Transport { .. }
                 | IpcEvent::Crashed { .. } => {}
             })));
     }
@@ -420,4 +419,60 @@ fn an_out_of_process_parameter_bypass_sends_the_write_to_the_plugin() {
         );
         assert_eq!(flushed_writes(&record), [(bypass, value)]);
     }
+}
+
+/// **A served plugin's transport requests reach the facet in the order the
+/// server told them, and the one past the capacity is refused and counted.** The
+/// server tells 65 requests: the facet holds 64 in order, and counts 1. (The
+/// server's own refusals join `overflow` through the node's event route, which
+/// this rig has none of: `EventRoute`'s test pins them.)
+/// Spec: tutti.ext-clap-transport-control.deliver#2, tutti.ext-clap-transport-control.deliver#3, tutti.ext-clap-transport-control.hosting#1, tutti.ext-clap-transport-control.counter#1
+#[test]
+fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted() {
+    use tutti_plugin_host::ClapTransportControl;
+    use tutti_plugin_types::{TransportCells, TransportRequest};
+    use tutti_units::Losses;
+
+    let rows = TransportCells::CAPACITY + 1;
+    let request = |i: usize| {
+        if i.is_multiple_of(2) {
+            TransportRequest::Start
+        } else {
+            TransportRequest::Stop
+        }
+    };
+    let (handle, _bridge, _bridge_thread, _server_thread) =
+        handle_with_scripted_server(editor_wiring(), move |msg| match msg {
+            ControlRequest::GetParameterList => (0..rows)
+                .map(|i| {
+                    Say::from(News::TransportRequested {
+                        request: request(i),
+                    })
+                })
+                .chain([Say::from(ControlReply::ParameterList {
+                    parameters: Vec::new(),
+                })])
+                .collect(),
+            _ => Vec::new(),
+        });
+    let executor = tutti_platform::Executor::new();
+    let bells = tutti_rt::Bells::new(&executor).expect("the bells start");
+    let mut facet = handle
+        .facet::<ClapTransportControl>(&bells.handle())
+        .expect("a CLAP handle gives its facet");
+
+    assert!(handle.parameter_descriptors().is_some());
+    futures_lite::future::block_on(facet.changed());
+    tutti_fixtures::wait_until(
+        "the 65th request to be refused",
+        tutti_fixtures::HANG_GUARD,
+        || facet.overflow() == Losses::refused(1),
+    );
+    let taken: Vec<_> = facet.by_ref().collect();
+    assert_eq!(
+        taken,
+        (0..TransportCells::CAPACITY)
+            .map(request)
+            .collect::<Vec<_>>()
+    );
 }

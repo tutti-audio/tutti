@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 89;
+pub const PROTOCOL_VERSION: u32 = 90;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -418,7 +418,8 @@ mod tests {
                 nonfinite_blocks: tutti_units::Blocks::ZERO,
                 flushes_failed: tutti_units::Calls::ZERO,
                 panicked_callbacks: tutti_units::Calls::ZERO,
-                log_lines_lost: 0
+                log_lines_lost: 0,
+                transport_refused: 0
             }),
             13
         );

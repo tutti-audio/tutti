@@ -430,9 +430,6 @@ impl<L: ServerSide> Server<L> {
                 self.push_midi_map();
                 self.events.push(News::PluginReloaded);
             }
-            Notice::Transport(request) => {
-                self.events.push(News::TransportRequested { request });
-            }
             // The wire carries no note-expression change, and nothing here acts
             // on one: the host reads the list when it opens a session.
             Notice::NoteExpressionChanged => {}
@@ -585,6 +582,23 @@ impl<L: ServerSide> Server<L> {
         self.edits = edits;
     }
 
+    /// Moves the transport requests the plugin made to the host's news, oldest
+    /// first. The plugin's queue holds [`TransportCells::CAPACITY`](tutti_plugin_types::TransportCells::CAPACITY) at most, so
+    /// a pass tells no more rows than that; a request the full queue refused is
+    /// counted in the losses the poll tells.
+    fn forward_transport(&mut self) {
+        if let Some(cells) = self
+            .lifecycle
+            .driven()
+            .and_then(|driven| driven.transport_cells())
+        {
+            self.events.extend(
+                std::iter::from_fn(|| cells.pop())
+                    .map(|request| News::TransportRequested { request }),
+            );
+        }
+    }
+
     /// Deactivates and activates at `wanted`, as a rate or mode change does.
     /// The core activates again at the configuration the plugin accepted when
     /// `wanted` is refused, and the failure says whether that took.
@@ -633,6 +647,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
     fn poll(&mut self, main: MainThreadMarker) -> Vec<News> {
         self.serve(main);
         self.forward_edits(main);
+        self.forward_transport();
         if self.ties.bell.take() {
             self.events.push(News::ProcessRequested);
         }
@@ -660,6 +675,11 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 .map_or(self.told_losses.panicked_callbacks, |c| {
                     c.panicked_callbacks()
                 }),
+            transport_refused: self
+                .lifecycle
+                .driven()
+                .and_then(|driven| driven.transport_cells())
+                .map_or(self.told_losses.transport_refused, |cells| cells.refused()),
         };
         if losses != self.told_losses {
             self.told_losses = losses;
@@ -673,6 +693,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 flushes_failed: losses.flushes_failed,
                 panicked_callbacks: losses.panicked_callbacks,
                 log_lines_lost: losses.log_lines_lost.lost,
+                transport_refused: losses.transport_refused.refused,
             });
         }
         std::mem::take(&mut self.events)

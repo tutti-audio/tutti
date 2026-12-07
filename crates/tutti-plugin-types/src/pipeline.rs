@@ -63,6 +63,9 @@ pub struct ServerLosses {
     /// The plugin's own log lines the server lost before its reply carried
     /// them ([`Control::log_lines_lost`](crate::Control::log_lines_lost)).
     pub log_lines_lost: tutti_units::Losses,
+    /// The transport requests the plugin made that the server refused at a
+    /// full queue ([`TransportCells::refused`](crate::TransportCells::refused)).
+    pub transport_refused: tutti_units::Losses,
 }
 
 /// What became of the chunks a served plugin's pipeline did not have answered
@@ -225,6 +228,8 @@ pub struct ChunkCounters {
     server_panicked_callbacks: TallyWriter<u64>,
     /// The server's told count of plugin log lines it lost.
     server_log_lines_lost: TallyWriter<u64>,
+    /// The server's told count of transport requests it refused.
+    server_transport_refused: TallyWriter<u64>,
     /// Plugin log lines this side lost between a reply and the node's call: the
     /// replies of one collect held more than a block carries, or the block had
     /// no room for what they held. Counted by the batcher, on the audio thread.
@@ -272,6 +277,7 @@ impl Default for ChunkCounters {
             server_flushes_failed: tally().writer(),
             server_panicked_callbacks: tally().writer(),
             server_log_lines_lost: tally().writer(),
+            server_transport_refused: tally().writer(),
             lines_lost: tally().writer(),
             answered: OnceLock::new(),
         }
@@ -367,6 +373,10 @@ impl ChunkCounters {
             losses.panicked_callbacks.get(),
         );
         rise_to(&self.server_log_lines_lost, losses.log_lines_lost.lost);
+        rise_to(
+            &self.server_transport_refused,
+            losses.transport_refused.refused,
+        );
     }
 
     /// Counts `n` plugin log lines this side lost between a reply and the
@@ -423,6 +433,7 @@ impl ChunkCounters {
             flushes_failed: Calls::new(self.server_flushes_failed.get()),
             panicked_callbacks: Calls::new(self.server_panicked_callbacks.get()),
             log_lines_lost: tutti_units::Losses::lost(self.server_log_lines_lost.get()),
+            transport_refused: tutti_units::Losses::refused(self.server_transport_refused.get()),
         }
     }
 
