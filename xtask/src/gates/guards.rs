@@ -505,7 +505,32 @@ mod tests {
             .filter(|n| MAIN_REFUSED.contains(n))
             .collect();
         assert!(both.is_empty(), "in both lists: {both:?}");
-        assert_eq!(MAIN_KEPT.len() + MAIN_REFUSED.len(), 29);
+        let text = include_str!("../../../crates/tutti-clap-ffi/src/host.rs");
+        let raw = production(text);
+        let code = blank(raw);
+        let mut in_source: Vec<&str> = Vec::new();
+        for (at, _) in raw.match_indices("trampoline!(") {
+            let rest = &raw[at + "trampoline!(".len()..];
+            let after_ws = rest.trim_start();
+            let name = ident(after_ws);
+            let open = at + "trampoline!(".len() + (rest.len() - after_ws.len()) + name.len();
+            if name.is_empty() || !raw[open..].starts_with('(') || code.as_bytes()[at] == b' ' {
+                continue;
+            }
+            let kind =
+                matching(&code, open, b'(', b')').and_then(|end| trampoline_kind(&code[end + 1..]));
+            if matches!(kind, Some("main_kept" | "main_only")) {
+                in_source.push(name);
+            }
+        }
+        assert!(!in_source.is_empty(), "no main-thread trampoline found");
+        let mut listed: Vec<&str> = MAIN_KEPT.iter().chain(MAIN_REFUSED).copied().collect();
+        in_source.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(
+            listed, in_source,
+            "the lists are not the source's main-thread trampolines"
+        );
     }
 
     #[test]
