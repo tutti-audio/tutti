@@ -912,7 +912,7 @@ pub mod plugin {
 /// followers (`FollowTempo`, `FollowClock`, `FollowMachineControl`), the
 /// sync node that sends the transport (`SyncOut`, `SyncMessages`), a host's own output (`MidiSink`, `OpenMidiSink`, `Stamping`), and under `midi-hardware` a device (`MidiDeviceId`,
 /// `DeviceInfo`), the ports a session opens for them
-/// (`MidiInput`, `MidiOutput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
+/// (`MidiInput`, `MidiOutput`), an endpoint the app publishes (`VirtualSpec`, `VirtualEndpoint`, with the session's end of it, `VirtualMidiInput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
 /// its MIDI-CI peers support and how to switch one (`PeerProfiles`,
 /// `ListedProfile`, `SwitchRefusal`, `ProfilesChange`). The translation layer
 /// (`Midi2Translator`, `Midi1Translator`), the runtime's clock sync and the MIDI-CI codec
@@ -1023,6 +1023,10 @@ pub mod midi {
     pub use tutti_ump::{Held, HeldControllers, KeyBitset};
     pub use tutti_ump::{Join, PacketSpan, Spans};
 
+    #[cfg(feature = "midi-hardware")]
+    pub use tutti_midi_hardware::{
+        OpeningVirtualEndpoint, VirtualEndpoint, VirtualProtocol, VirtualSender, VirtualSpec,
+    };
     /// The session's one MIDI error: each cause (hardware, send) is its
     /// source.
     #[cfg(feature = "session")]
@@ -1037,15 +1041,17 @@ pub mod midi {
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
-        MidiInput, MidiOpenError, MidiOutput, OpenedMidiInput, OpenedMidiOutput, OpeningMidiInput,
-        OpeningMidiOutput,
+        MidiInput, MidiOpenError, MidiOutput, OpenVirtualEndpoint, OpenedMidiInput,
+        OpenedMidiOutput, OpenedVirtualMidiInput, OpeningMidiInput, OpeningMidiOutput,
+        OpeningVirtualMidiInput, VirtualInputId, VirtualMidiInput,
     };
 
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_ci::Whole;
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_device::{
-        DeviceInfo, Learned, Match, MidiDeviceId, MidiIdentity, SavedDevice,
+        BlockError, BlockField, DeviceInfo, FunctionBlock, FunctionBlockBuilder, Learned, Match,
+        MidiDeviceId, MidiIdentity, SavedDevice,
     };
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_hardware::{
@@ -1060,7 +1066,9 @@ pub mod midi {
         RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
     };
     #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
-    pub use tutti_ump::{EndpointName, InstanceIdError, Name, NameError, ProductInstanceId};
+    pub use tutti_ump::{
+        BlockName, EndpointName, InstanceIdError, Name, NameError, ProductInstanceId,
+    };
     /// Network MIDI 2.0 (M2-124) as the session's MIDI: a Client or a Host bound by
     /// `Midi::open_network_client` and `open_network_host`, its peers' input nodes and its output node, and the
     /// Hosts found by mDNS. Not on the web, which has no UDP sockets. Feature

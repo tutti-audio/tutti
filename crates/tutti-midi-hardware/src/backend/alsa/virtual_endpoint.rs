@@ -148,11 +148,21 @@ impl EndpointBackend for AlsaVirtualEndpoint {
     }
 }
 
+/// The endpoint [`endpoint`] publishes, as the virtual-endpoint machinery holds it.
+pub(crate) fn open(
+    executor: &Executor,
+    spec: &VirtualSpec,
+    producer: InputProducerHandle,
+) -> Result<(Box<dyn EndpointBackend>, VirtualProtocol)> {
+    endpoint(executor, spec, producer)
+        .map(|(endpoint, protocol)| (Box::new(endpoint) as _, protocol))
+}
+
 /// Publishes a virtual endpoint for `spec`: one client with one UMP Endpoint
 /// record and one port that is readable, writable and subscribable. What peers
 /// write to it is read by a pump into `producer`, each event stamped by the
 /// kernel as it arrives; what the app sends goes to the port's subscribers.
-pub(crate) fn endpoint(
+fn endpoint(
     executor: &Executor,
     spec: &VirtualSpec,
     producer: InputProducerHandle,

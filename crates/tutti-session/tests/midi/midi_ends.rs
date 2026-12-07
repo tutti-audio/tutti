@@ -326,4 +326,35 @@ mod ports {
             Some(TapEndError::NoSuchEnd(SessionEnd::MidiPort(port_id)))
         );
     }
+
+    /// **A wire from a virtual input's end patches while it is open, and fails the patch with
+    /// the end once it retired**; the old wire left with the patch that dropped it.
+    #[test]
+    fn a_wire_from_a_retired_virtual_input_names_its_end() {
+        let (mut s, _fake) = session();
+        let spec = tutti_midi_hardware::VirtualSpec::new(
+            tutti_ump::EndpointName::new("tutti-ends-virtual").unwrap(),
+            tutti_fixtures::midi::device_identity(),
+            None,
+        );
+        let opened = crate::common::ready(s.open_midi_virtual(spec).expect("begins"));
+        let (input, _work) = s.apply(opened).expect("opens");
+        let id = input.id();
+        let from = input.channelless::<&str>(MidiGroup::FIRST);
+        let (d, _) = tap_decls(["tap"]);
+        let wire = from.connect(Mention::new("tap").event_input(0));
+        s.patch((d, wire.clone())).expect("patches while open");
+        drop(input);
+        let _ = s.update();
+        blocks(&mut s, 3);
+        let _ = s.update();
+        let (d, _) = tap_decls(["tap"]);
+        s.patch(d)
+            .expect("the patch that drops the old wire applies");
+        let (d, _) = tap_decls(["tap"]);
+        let Err(PatchError::NoSuchEnd(end)) = s.patch((d, wire)) else {
+            panic!("the wire names an end that is gone");
+        };
+        assert_eq!(end, SessionEnd::MidiVirtual(id));
+    }
 }

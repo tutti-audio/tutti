@@ -43,7 +43,10 @@ impl Listener {
     /// As [`over`](Self::over), with the engine's input node between the
     /// inlets and the log: a MIDI 1.0 message arrives translated.
     #[cfg_attr(
-        midi_backend = "midi_services",
+        any(
+            midi_backend = "midi_services",
+            all(midi_backend = "alsa", not(alsa_ump_create))
+        ),
         allow(
             dead_code,
             reason = "only the suites of a backend with a virtual endpoint use it"
@@ -120,7 +123,10 @@ impl Listener {
     /// returns what arrived. The wait is for the events, not a span guessed to
     /// be long enough for a loaded machine.
     #[cfg_attr(
-        midi_backend = "midi_services",
+        any(
+            midi_backend = "midi_services",
+            all(midi_backend = "alsa", not(alsa_ump_create))
+        ),
         allow(
             dead_code,
             reason = "only the suites of a backend with a virtual endpoint use it"

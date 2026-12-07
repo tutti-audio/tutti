@@ -63,6 +63,9 @@ mod plugin_event_sources {
     /// No case here: the editor embeds into an X11 window id.
     pub(crate) const CASES: &[(&str, fn())] = &[];
 }
+// A virtual MIDI input's work: the main thread's proof, and a session that is gone.
+#[cfg(feature = "midi-hardware")]
+mod midi_virtual;
 // A hosted plugin exported through a fork of its own server: fails without
 // `plugin-server`, by design.
 #[cfg(all(feature = "export", feature = "clap"))]
@@ -83,6 +86,8 @@ fn main() {
     #[cfg(feature = "clap")]
     cases.extend_from_slice(plugin_decl::CASES);
     cases.extend_from_slice(plugin_event_sources::CASES);
+    #[cfg(feature = "midi-hardware")]
+    cases.extend_from_slice(midi_virtual::CASES);
     #[cfg(all(feature = "export", feature = "clap"))]
     cases.extend_from_slice(export_fork_plugin::CASES);
     tutti_fixtures::main_thread_cases(&cases);

@@ -55,6 +55,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// Why the sans-IO surface of a network `Client` and `Host` is internal.
 const SANS_IO: &str = "the sans-IO surface of `Client` and `Host`, named by the umbrella only as a handle's parameter";
 
+/// Why the parts of `VirtualEndpoint::open` are internal.
+const VIRTUAL_OPEN: &str = "named only by `VirtualEndpoint::open`, which tutti-session calls from `OpenVirtualEndpoint::run`; an app never calls it";
+
 /// `(crate, type, why)` rows: internals of their crate (the engine, the executor,
 /// the compiler) that the umbrella does not name. An exported item whose signature
 /// names one is a finding for its owner, listed in [`Analysis::leaks`]. A type of
@@ -99,6 +102,11 @@ const INTERNAL: &[(&str, &str, &str)] = &[
         "PluginHandle",
         "the host's control handle of a plugin; `Plugin` wraps it",
     ),
+    ("tutti_platform", "Executor", VIRTUAL_OPEN),
+    ("tutti_midi_hardware", "Started", VIRTUAL_OPEN),
+    ("tutti_midi_hardware", "InputProducerHandle", VIRTUAL_OPEN),
+    ("tutti_midi_hardware", "Delivered", VIRTUAL_OPEN),
+    ("tutti_midi_runtime", "InputId", VIRTUAL_OPEN),
     (
         "tutti_graph",
         "Executor",

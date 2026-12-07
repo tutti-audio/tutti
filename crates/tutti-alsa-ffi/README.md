@@ -2,7 +2,7 @@
 
 This crate is a small wrapper that lets tutti call the Linux ALSA sequencer and its MIDI 2.0 (UMP) interface from safe Rust.
 
-It is an internal building block of `tutti-midi-hardware`. It needs ALSA 1.2.10 or newer and is empty on other systems. Most people will use it through the `tutti` crate rather than directly.
+It is an internal building block of `tutti-midi-hardware`. It needs ALSA 1.2.10 or newer (1.2.13 to publish its own UMP Endpoint) and is empty on other systems. Most people will use it through the `tutti` crate rather than directly.
 
 This crate is part of [tutti](https://github.com/tutti-audio/tutti), a real-time audio engine for Rust.
 
