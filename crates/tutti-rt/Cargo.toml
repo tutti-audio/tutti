@@ -56,7 +56,7 @@ futures-lite.workspace = true
 tracing.workspace = true
 # `Sample`, the formats `PosRing` is generic over, and `ChannelLayout`, the width it is written in.
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
-# `Reading` for every `Unit`: a `Gauge<Db>` holds a unit, and the unit vocabulary is below this crate.
+# `GaugeWord` for every `Unit`: a `Gauge<Db>` holds a unit, and the unit vocabulary is below this crate.
 # `#[derive(Ranged)]`, which writes `RequestFlag`, reached through this crate's re-export.
 tutti-units = { version = "0.0.1", path = "../tutti-units", default-features = false }
 

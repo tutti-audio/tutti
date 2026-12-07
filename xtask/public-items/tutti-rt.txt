@@ -406,7 +406,7 @@ trait adopt::Adopt
 trait atomic_cell::AtomicWord
 trait fault_latch::Cause
 trait gauge::Count
-trait gauge::Reading
+trait gauge::GaugeWord
 trait gauge::Words
 trait gauge::bits::RawBits
 trait gauge::bits::Sealed

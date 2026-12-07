@@ -244,8 +244,8 @@ pub use dirty_set::{DirtyIndex, DirtySet, Taken};
 pub use exclusive::Exclusive;
 pub use fault_latch::{Cause, Drained, FaultLatch};
 pub use gauge::{
-    Count, Counter, CounterWriter, Gauge, GaugeWriter, Reading, Tally, TallyWriter, Words, counter,
-    gauge, tally,
+    Count, Counter, CounterWriter, Gauge, GaugeWord, GaugeWriter, Tally, TallyWriter, Words,
+    counter, gauge, tally,
 };
 pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;

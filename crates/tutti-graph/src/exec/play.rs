@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_graph_node::{Env, Offset, PlayClock};
-use tutti_rt::{GaugeWriter, Reading};
+use tutti_rt::{GaugeWord, GaugeWriter};
 use tutti_units::{Frame, PlayReading, Samples};
 
 /// The process-wide epoch counter. Starts at 1, so the [`PlayClock::ZERO`]
@@ -99,7 +99,7 @@ impl PlayState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Played(pub(crate) PlayReading);
 
-impl Reading for Played {
+impl GaugeWord for Played {
     fn to_bits(self) -> u64 {
         self.0.pack()
     }

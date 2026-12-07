@@ -1,7 +1,7 @@
 //! A variable-ratio windowed-sinc resampler and the PI loop that steers it.
 
 use tutti_buffers::{ChannelLayout, Float, Planes, PlanesMut};
-use tutti_rt::Reading;
+use tutti_rt::GaugeWord;
 use tutti_units::{ReadPosition, ReadRate, Samples};
 
 use super::{ResampleError, WindowedSinc};
@@ -40,7 +40,7 @@ impl VariableRate {
 }
 
 /// A ratio is a reading a node publishes: its `f64` bits.
-impl Reading for VariableRate {
+impl GaugeWord for VariableRate {
     fn to_bits(self) -> u64 {
         self.get().to_bits()
     }
