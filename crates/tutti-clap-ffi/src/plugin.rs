@@ -99,6 +99,7 @@ use clap_sys::ext::track_info::{
     CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT, clap_plugin_track_info,
 };
 use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_plugin_voice_info};
+use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::clap_plugin;
 
 use crate::gui::EditorKind;
@@ -198,12 +199,48 @@ pub(crate) struct Core {
     layout: Mutex<Arc<PortLayout>>,
 }
 
-/// The channels of each audio port, input and output, as the plugin declared
-/// them at activation.
+/// The channels of each audio port, input and output, and the pairs that
+/// process in place, as the plugin declared them at activation.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct PortLayout {
     pub(crate) inputs: Vec<u32>,
     pub(crate) outputs: Vec<u32>,
+    pub(crate) pairs: Vec<InPlace>,
+}
+
+/// An input port and an output port that share one buffer in `process`:
+/// each names the other as its `in_place_pair` and both have the same
+/// channels. A pair declared any other way is not one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InPlace {
+    /// The input port's index.
+    pub(crate) input: usize,
+    /// The output port's index.
+    pub(crate) output: usize,
+}
+
+impl PortLayout {
+    /// The layout of the ports `inputs` and `outputs` describe.
+    fn of(inputs: &[AudioPortInfo], outputs: &[AudioPortInfo]) -> Self {
+        let pairs = inputs
+            .iter()
+            .enumerate()
+            .filter_map(|(input, port)| {
+                let output = outputs.iter().position(|other| {
+                    port.in_place_pair != CLAP_INVALID_ID
+                        && other.id == port.in_place_pair
+                        && other.in_place_pair == port.id
+                        && other.channel_count == port.channel_count
+                })?;
+                Some(InPlace { input, output })
+            })
+            .collect();
+        Self {
+            inputs: inputs.iter().map(|p| p.channel_count).collect(),
+            outputs: outputs.iter().map(|p| p.channel_count).collect(),
+            pairs,
+        }
+    }
 }
 
 // SAFETY: `Core` is shared by `Plugin` and `AudioSide` under the rules in the
@@ -486,10 +523,7 @@ impl Plugin {
         // Read before the plugin is activated: these are the ports the host
         // configured its buffers against, and `[!active]` entries such as
         // `audio-ports-config` can only change them while it is inactive.
-        let layout = PortLayout {
-            inputs: self.port_channels(main, true),
-            outputs: self.port_channels(main, false),
-        };
+        let layout = PortLayout::of(&self.port_infos(main, true), &self.port_infos(main, false));
         // SAFETY: the instance is alive.
         let Some(activate) = (unsafe { (*self.core.raw()).activate }) else {
             return Err(ActivateError::Refused);
@@ -542,12 +576,9 @@ impl Plugin {
     /// refuses, the prefix a host can present (the host crate truncates there
     /// too, so a hole in the plugin's enumeration is a shorter layout, never a
     /// shifted one).
-    fn port_channels(&self, main: MainThreadMarker, is_input: bool) -> Vec<u32> {
+    fn port_infos(&self, main: MainThreadMarker, is_input: bool) -> Vec<AudioPortInfo> {
         (0..self.audio_port_count(main, is_input))
-            .map_while(|i| {
-                self.audio_port_info(main, i, is_input)
-                    .map(|p| p.channel_count)
-            })
+            .map_while(|i| self.audio_port_info(main, i, is_input))
             .collect()
     }
 
@@ -1560,5 +1591,50 @@ impl crate::AudioSide {
             });
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    fn port(id: u32, channels: u32, pair: u32) -> AudioPortInfo {
+        AudioPortInfo {
+            id,
+            name: String::new(),
+            flags: crate::AudioPortFlags::empty(),
+            channel_count: channels,
+            port_type: PortKind::Unspecified,
+            in_place_pair: pair,
+        }
+    }
+
+    /// `ports.inplace#1`: only a pair that names each other with equal
+    /// channels is one; a one-sided or mismatched declaration, or the
+    /// invalid id, leaves the ports separate.
+    #[test]
+    fn a_pair_is_used_only_when_mutual_and_equally_wide() {
+        let inputs = [
+            port(1, 2, 10),
+            port(2, 2, 11),
+            port(3, 2, 12),
+            port(4, 2, CLAP_INVALID_ID),
+        ];
+        let outputs = [
+            port(10, 2, 1),
+            port(11, 2, CLAP_INVALID_ID),
+            port(12, 1, 3),
+            port(CLAP_INVALID_ID, 2, 4),
+        ];
+        let layout = PortLayout::of(&inputs, &outputs);
+        assert_eq!(
+            layout.pairs,
+            [InPlace {
+                input: 0,
+                output: 0
+            }]
+        );
+        assert_eq!(layout.inputs, [2, 2, 2, 2]);
+        assert_eq!(layout.outputs, [2, 2, 1, 2]);
     }
 }

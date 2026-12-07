@@ -387,6 +387,12 @@ pub const FAULT_HANG: u32 = 2;
 /// The behaviour that is no fault: the plugin records on which thread it closed
 /// (`FAULT_RECORD_CLOSE`).
 pub const FAULT_RECORD_CLOSE: u32 = 3;
+/// The ports behaviour that raises the output port's silence flag over the audio the
+/// plugin wrote, in every block (`PORTS_RAISE_OUTPUT_FLAG`, bit 6 of the mode word).
+pub const PORTS_RAISE_OUTPUT_FLAG: u32 = 1;
+/// The ports behaviour that declares the input and output port a pair that processes in
+/// place (`PORTS_PAIRED`, bit 7 of the mode word).
+pub const PORTS_PAIRED: u32 = 2;
 /// How long a ring lasts after an impulse at frame 0: its last frame is this one.
 /// It equals [`TAIL`] on purpose, so the plugin is honest unless a case says not.
 pub const RING: Samples = Samples::new(8191);
@@ -560,6 +566,10 @@ pub struct Surface {
     /// Whether the shell reads the state's tail byte (fourth byte of the mode
     /// word): every shell of ours.
     pub selects_tail: bool,
+    /// Whether the shell raises the output port's silence flag when the state selects
+    /// [`PORTS_RAISE_OUTPUT_FLAG`]: every shell with a flag on a buffer (CLAP's
+    /// `constant_mask`, VST3's `silenceFlags`), not the AU's or VST2's.
+    pub raises_output_flag: bool,
     /// What the format reports when the plugin states its infinite marker
     /// (`TAIL_INFINITE`): `Unbounded` where the format has one (CLAP's
     /// `u32::MAX`, VST3's `kInfiniteTail`), nothing where the plugin cannot say
@@ -719,6 +729,7 @@ pub const CLAP: Surface = Surface {
     edits: &[],
     tone: TONE_LINEAR,
     selects_tail: true,
+    raises_output_flag: true,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Parameter,
     aux_group: "Voices/Oscillator/Filter",
@@ -752,6 +763,7 @@ pub const VST2: Surface = Surface {
     edits: &[Edit::Change(Param::Level, 0.5)],
     tone: TONE_NORMALIZED,
     selects_tail: true,
+    raises_output_flag: false,
     infinite_tail: None,
     bypass: Bypass::None,
     aux_group: "",
@@ -786,6 +798,7 @@ pub const VST3: Surface = Surface {
     edits: &AUX_EDITED,
     tone: TONE_CURVED,
     selects_tail: true,
+    raises_output_flag: true,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Parameter,
     aux_group: "Voices/Oscillator/Filter",
@@ -820,6 +833,7 @@ pub const VST3_CPP: Surface = Surface {
     edits: &AUX_EDITED,
     tone: TONE_CURVED,
     selects_tail: true,
+    raises_output_flag: true,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Parameter,
     aux_group: "Voices/Oscillator/Filter",
@@ -857,6 +871,7 @@ pub const AU: Surface = Surface {
     edits: &[],
     tone: TONE_LINEAR,
     selects_tail: true,
+    raises_output_flag: false,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Property,
     aux_group: "Filter",

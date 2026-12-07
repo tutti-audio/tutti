@@ -37,7 +37,7 @@ pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_mo
 pub use transcript::{
     CLOSED_ON_CREATOR, Kind, Logged, Shell, ThroughController, Told, Transcript, close_record_path,
     find_blob, patch_level, patch_lines, patch_mode, replace_blob, select, select_table, set_level,
-    set_mode, state_with_fault, state_with_rings, transcript,
+    set_mode, set_ports, state_with_fault, state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 pub use tutti_plugin_types::{InProcess, OutOfProcess};
@@ -102,6 +102,7 @@ macro_rules! contract {
             f64_carries_same_audio,
             overflowing_log_fails_the_oracle,
             the_last_handle_dropped_off_the_main_thread_closes_on_the_main_thread,
+            an_output_flag_is_never_trusted_over_the_buffer,
             process_does_not_allocate);
     };
     (@each $fmt:ty, $gaps:expr, [$($only:ident),*], $($case:ident),*) => {

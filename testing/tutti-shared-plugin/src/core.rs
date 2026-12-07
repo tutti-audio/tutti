@@ -72,7 +72,7 @@
 //!
 //! # Faults
 //!
-//! The high nibble of the mode word's low byte (`mode | fault << 4`) makes
+//! Bits 4 and 5 of the mode word (`mode | fault << 4`) make
 //! `process` fail, for a probe that measures a plugin which dies rendering:
 //! `FAULT_CRASH` aborts the process in the first block,
 //! `FAULT_HANG` never returns from it. Loading and describing are untouched.
@@ -82,7 +82,19 @@
 //! (`transcript::CLOSED_ON_CREATOR`, `transcript::CLOSED_OFF_CREATOR`), the
 //! witness a host's close has when the plugin is gone.
 //!
+//! # Ports
+//!
+//! Bits 6 and 7 of the mode word (`mode | fault << 4 | ports << 6`, the fault being
+//! two bits) are the port behaviour: `PORTS_RAISE_OUTPUT_FLAG` raises the output
+//! port's silence flag over the audio written (every shell but the AU's and the
+//! VST2's, which have none), and `PORTS_PAIRED` makes the CLAP shell declare the
+//! input and output port each other's `in_place_pair`. The plugin records, of the
+//! first input port in every block and as the host sent it, the constant mask
+//! (CLAP `constant_mask`) and the channels whose buffer is the output's, in the 16
+//! bytes that end the blob (`Transcript::ports`); the C++ twin leaves them out.
+//!
 //! # Rings
+//!
 //!
 //!
 //! What the plugin **does** with its tail, for the probe that measures one:
@@ -260,6 +272,8 @@
 //! magic.
 
 use std::sync::Mutex;
+
+use crate::transcript::PortsSeen;
 use std::sync::atomic::{
     AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
 };
@@ -415,6 +429,12 @@ pub const FAULT_HANG: u32 = 2;
 pub const FAULT_RECORD_CLOSE: u32 = 3;
 /// Number of fault behaviours.
 pub const FAULTS: u32 = 4;
+/// The plugin raises its output's silence flag over the audio it wrote, in every block
+/// (`CLAP` `constant_mask`, `VST3` `silenceFlags`): a bit of the state's ports field.
+pub const PORTS_RAISE_OUTPUT_FLAG: u32 = 1;
+/// The plugin declares its input and output port a pair that processes in place (CLAP's
+/// `in_place_pair`): a bit of the state's ports field.
+pub const PORTS_PAIRED: u32 = 2;
 /// The plugin renders its modes (the tag and all), the default.
 pub const RINGS_NONE: u32 = 0;
 /// The plugin rings [`RING_FRAMES`] after its trigger.
@@ -656,6 +676,9 @@ pub struct Core {
     program: AtomicU32,
     mode: AtomicU32,
     fault: AtomicU32,
+    ports: AtomicU32,
+    seen_constant: AtomicU64,
+    seen_aliased: AtomicU64,
     editor: AtomicU32,
     lines: AtomicU32,
     notice: AtomicU32,
@@ -797,6 +820,9 @@ impl Core {
             program: AtomicU32::new(0),
             mode: z(),
             fault: z(),
+            ports: z(),
+            seen_constant: AtomicU64::new(0),
+            seen_aliased: AtomicU64::new(0),
             editor: z(),
             lines: z(),
             notice: z(),
@@ -1338,6 +1364,7 @@ impl Core {
         b.extend_from_slice(&MAGIC.to_le_bytes());
         let word = self.mode.load(Relaxed)
             | self.fault.load(Relaxed) << 4
+            | self.ports.load(Relaxed) << 6
             | self.editor.load(Relaxed) << 8
             | self.lines.load(Relaxed) << 12
             | self.notice.load(Relaxed) << 16
@@ -1380,7 +1407,22 @@ impl Core {
         }
         b.extend_from_slice(&self.automation_n.load(Relaxed).to_le_bytes());
         b.extend_from_slice(&self.automation_last.load(Relaxed).to_le_bytes());
+        b.extend_from_slice(&self.seen_constant.load(Relaxed).to_le_bytes());
+        b.extend_from_slice(&self.seen_aliased.load(Relaxed).to_le_bytes());
         b
+    }
+
+    /// The port behaviour the state selected (`PORTS_*` bits).
+    pub fn ports(&self) -> u32 {
+        self.ports.load(Relaxed)
+    }
+
+    /// Records what the host sent of the first input port in a block, as it
+    /// arrived: its constant mask, and the channels whose buffer is the
+    /// output's.
+    pub fn note_ports(&self, seen: PortsSeen) {
+        self.seen_constant.store(seen.constant_mask, Relaxed);
+        self.seen_aliased.store(seen.aliased, Relaxed);
     }
 
     /// Restores the persistent part of a state blob.
@@ -1412,8 +1454,9 @@ impl Core {
             (word(4) >> 20) & 0xF,
             (word(4) >> 24) & 0xF,
             word(4) >> 28,
-            (word(4) >> 4) & 0xF,
+            (word(4) >> 4) & 0x3,
         );
+        let ports = (word(4) >> 6) & 0x3;
         let (level, aux) = (float(8), float(16));
         if mode >= MODES
             || editor >= EDITORS
@@ -1437,6 +1480,7 @@ impl Core {
         self.tail.store(tail, Relaxed);
         self.rings.store(rings, Relaxed);
         self.fault.store(fault, Relaxed);
+        self.ports.store(ports, Relaxed);
         self.gesture_due
             .store(u32::from(notice == NOTICE_GESTURE_ON_LOAD), Relaxed);
         self.set_param(LEVEL, level);
@@ -1668,19 +1712,19 @@ mod tests {
         core.load(&blob).expect("loads");
     }
 
-    /// **The fault nibble shares the mode byte without disturbing the mode**, and
-    /// out of range is refused. (A fault itself ends the process or hangs it: the
+    /// **The fault and ports bits share the mode byte without disturbing the
+    /// mode or each other.** (A fault itself ends the process or hangs it: the
     /// probe tests run it in a separate process.)
     #[test]
-    fn the_fault_nibble_round_trips_beside_the_mode() {
+    fn the_fault_and_ports_bits_round_trip_beside_the_mode() {
         let core = Core::new();
         let mut blob = core.save();
-        blob[4..8].copy_from_slice(&(3 | FAULT_HANG << 4).to_le_bytes());
+        let word = 3 | FAULT_HANG << 4 | PORTS_PAIRED << 6;
+        blob[4..8].copy_from_slice(&word.to_le_bytes());
         core.load(&blob).expect("loads");
         assert_eq!(core.param(MODE), Some(0.75));
-        assert_eq!(&core.save()[4..8], &(3 | FAULT_HANG << 4).to_le_bytes());
-        blob[4..8].copy_from_slice(&(FAULTS << 4).to_le_bytes());
-        assert!(core.load(&blob).is_err());
+        assert_eq!(core.ports(), PORTS_PAIRED);
+        assert_eq!(&core.save()[4..8], &word.to_le_bytes());
     }
 
     /// An impulse on both channels at frame 0, then silence, rendered in blocks

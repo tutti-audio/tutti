@@ -14,7 +14,7 @@ use tutti_buffers::FloatWidth;
 use tutti_buffers::{Planes, PlanesMut};
 
 use crate::events::{EventSink, EventSource, with_input, with_output};
-use crate::plugin::{Core, PortLayout};
+use crate::plugin::{Core, InPlace, PortLayout};
 use crate::pool::{PoolHandle, PoolRequest};
 use crate::roles::Refused;
 
@@ -95,34 +95,71 @@ struct Capacity {
 // `T: Send`.
 unsafe impl<T: Width> Send for Typed<T> {}
 
+/// The ports of one block: the channels of each, and the input and output
+/// ports that process in place.
+#[derive(Debug, Clone, Copy)]
+struct Ports<'a> {
+    inputs: &'a [u32],
+    outputs: &'a [u32],
+    pairs: &'a [InPlace],
+}
+
+/// The index of port `port`'s first channel among `ports`' channels.
+fn first_channel(ports: &[u32], port: usize) -> usize {
+    ports[..port].iter().map(|&c| c as usize).sum()
+}
+
+/// `clap_audio_buffer::constant_mask` for a port of `channels` channels from
+/// channel `first` on, of which the caller supplied the first `supplied`:
+/// bit `c` is set for each channel the caller did not supply, which is
+/// silence. CLAP's mask has 64 bits, so a channel past 63 is never flagged.
+fn pad_mask(first: usize, channels: usize, supplied: usize) -> u64 {
+    (0..channels.min(64))
+        .filter(|c| first + c >= supplied)
+        .fold(0, |mask, c| mask | 1 << c)
+}
+
 /// A sample width CLAP carries: `f32` through `data32`, `f64` through
 /// `data64`. A fixed fact of each type; the width a scratch holds is the
 /// runtime [`FloatWidth`] in its [`Pool`].
 trait Width: tutti_buffers::Float {
-    /// A port buffer over `channel_count` channel pointers at `ptrs`.
-    fn port_buffer(ptrs: *mut *mut Self, channel_count: u32) -> clap_audio_buffer;
+    /// A port buffer over `channel_count` channel pointers at `ptrs`, whose
+    /// channels `constant_mask` flags as constant (bit `c` is channel `c`).
+    fn port_buffer(
+        ptrs: *mut *mut Self,
+        channel_count: u32,
+        constant_mask: u64,
+    ) -> clap_audio_buffer;
 }
 
 impl Width for f32 {
-    fn port_buffer(ptrs: *mut *mut f32, channel_count: u32) -> clap_audio_buffer {
+    fn port_buffer(
+        ptrs: *mut *mut f32,
+        channel_count: u32,
+        constant_mask: u64,
+    ) -> clap_audio_buffer {
         clap_audio_buffer {
             data32: ptrs,
             data64: ptr::null_mut(),
             channel_count,
             latency: 0,
-            constant_mask: 0,
+            constant_mask,
         }
     }
 }
 
 impl Width for f64 {
-    fn port_buffer(ptrs: *mut *mut f64, channel_count: u32) -> clap_audio_buffer {
+    fn port_buffer(
+        ptrs: *mut *mut f64,
+        channel_count: u32,
+        constant_mask: u64,
+    ) -> clap_audio_buffer {
         clap_audio_buffer {
             data32: ptr::null_mut(),
             data64: ptrs,
             channel_count,
             latency: 0,
-            constant_mask: 0,
+            constant_mask,
         }
     }
 }
@@ -172,16 +209,25 @@ impl<T: Width> Typed<T> {
     }
 
     /// Points the tables at this block's channels, padding the missing ones
-    /// with silence. `None` when a view is shorter than the block or
-    /// the pad cannot cover the layout.
+    /// with silence. An input channel the caller did not supply is flagged
+    /// constant on its port; a caller's channel never is. A pair in `pairs`
+    /// shares one buffer: the input channels are copied into the output
+    /// channels and the input pointers name them, so the plugin reads the
+    /// caller's input and then overwrites it, and its input is not flagged.
+    /// `Err` when a view is shorter than the block or the pad cannot cover the
+    /// layout.
     fn bind(
         &mut self,
         inputs: Planes<'_, T>,
         outputs: &mut PlanesMut<'_, '_, T>,
-        input_ports: &[u32],
-        output_ports: &[u32],
+        ports: Ports<'_>,
         frames: usize,
     ) -> Result<(), ProcessError> {
+        let Ports {
+            inputs: input_ports,
+            outputs: output_ports,
+            pairs,
+        } = ports;
         let wanted_in: usize = input_ports.iter().map(|&c| c as usize).sum();
         let wanted_out: usize = output_ports.iter().map(|&c| c as usize).sum();
         let used_in = inputs.channels().min(wanted_in);
@@ -238,18 +284,47 @@ impl<T: Width> Typed<T> {
             self.output_ptrs.push(channel.as_mut_ptr());
         }
 
+        for pair in pairs {
+            let (Some(&channels), Some(_)) =
+                (input_ports.get(pair.input), output_ports.get(pair.output))
+            else {
+                return Err(ProcessError::PortsMismatch);
+            };
+            let input_first = first_channel(input_ports, pair.input);
+            let output_first = first_channel(output_ports, pair.output);
+            for c in 0..channels as usize {
+                let (Some(&source), Some(&target)) = (
+                    self.input_ptrs.get(input_first + c),
+                    self.output_ptrs.get(output_first + c),
+                ) else {
+                    return Err(ProcessError::PortsMismatch);
+                };
+                // SAFETY: both channels hold at least `frames` samples (the
+                // caller's views were checked above and a pad channel is as
+                // long as the block); `copy` allows the two to overlap.
+                unsafe { ptr::copy(source, target, frames) };
+                self.input_ptrs[input_first + c] = target;
+            }
+        }
+
         // The tables are final: take the base pointers only now, so no later
         // push can move them.
         let mut offset = 0usize;
-        for &channels in input_ports {
+        for (port, &channels) in input_ports.iter().enumerate() {
             let base = self.input_ptrs.as_mut_ptr().wrapping_add(offset);
-            self.input_bufs.push(T::port_buffer(base, channels));
+            let aliased = pairs.iter().any(|pair| pair.input == port);
+            let mask = if aliased {
+                0
+            } else {
+                pad_mask(offset, channels as usize, used_in)
+            };
+            self.input_bufs.push(T::port_buffer(base, channels, mask));
             offset += channels as usize;
         }
         let mut offset = 0usize;
         for &channels in output_ports {
             let base = self.output_ptrs.as_mut_ptr().wrapping_add(offset);
-            self.output_bufs.push(T::port_buffer(base, channels));
+            self.output_bufs.push(T::port_buffer(base, channels, 0));
             offset += channels as usize;
         }
         Ok(())
@@ -541,13 +616,18 @@ impl AudioSide {
         // The width is matched here, once per block, and only to bind the
         // typed slices into the scratch's port tables. Everything after is
         // width-independent: the tables are `clap_audio_buffer`s.
+        let ports = Ports {
+            inputs: input_ports,
+            outputs: output_ports,
+            pairs: &self.layout.pairs,
+        };
         let (input_bufs, output_bufs) = match (&mut scratch.pool, &mut audio) {
             (Pool::F32(typed), Planar::F32 { inputs, outputs }) => {
-                typed.bind(*inputs, outputs, input_ports, output_ports, frames as usize)?;
+                typed.bind(*inputs, outputs, ports, frames as usize)?;
                 typed.tables()
             }
             (Pool::F64(typed), Planar::F64 { inputs, outputs }) => {
-                typed.bind(*inputs, outputs, input_ports, output_ports, frames as usize)?;
+                typed.bind(*inputs, outputs, ports, frames as usize)?;
                 typed.tables()
             }
             // Unreachable: the widths were compared above.
@@ -631,16 +711,29 @@ mod tests {
             input_ports: &[u32],
             output_ports: &[u32],
             frames: usize,
-        ) -> Result<(), ProcessError>;
-    }
+        ) -> Result<(), ProcessError> {
+            self.bind_paired(inputs, outputs, input_ports, output_ports, &[], frames)
+        }
 
-    impl<T: Width> BindSlices<T> for Typed<T> {
-        fn bind_slices(
+        fn bind_paired(
             &mut self,
             inputs: &[&[T]],
             outputs: &mut [&mut [T]],
             input_ports: &[u32],
             output_ports: &[u32],
+            pairs: &[InPlace],
+            frames: usize,
+        ) -> Result<(), ProcessError>;
+    }
+
+    impl<T: Width> BindSlices<T> for Typed<T> {
+        fn bind_paired(
+            &mut self,
+            inputs: &[&[T]],
+            outputs: &mut [&mut [T]],
+            input_ports: &[u32],
+            output_ports: &[u32],
+            pairs: &[InPlace],
             frames: usize,
         ) -> Result<(), ProcessError> {
             let input = if inputs.is_empty() {
@@ -653,7 +746,12 @@ mod tests {
             } else {
                 PlanesMut::new(outputs).expect("equal planes")
             };
-            self.bind(input, &mut output, input_ports, output_ports, frames)
+            let ports = Ports {
+                inputs: input_ports,
+                outputs: output_ports,
+                pairs,
+            };
+            self.bind(input, &mut output, ports, frames)
         }
     }
 
@@ -864,5 +962,91 @@ mod tests {
             mono.bind_slices(&short_in, &mut one_out, &[1], &[1], 256),
             Err(ProcessError::BufferTooShort)
         );
+    }
+
+    /// `ports.silence#1`, `ports.unfed#1`: an input channel the caller did not
+    /// supply is flagged constant on its port over a valid zeroed buffer, and
+    /// a channel the caller did supply is not; an output is never flagged.
+    #[test]
+    fn only_an_unfed_input_channel_is_flagged_constant() {
+        let (input_ports, output_ports) = ([2, 2], [2]);
+        let mut scratch = Typed::<f32>::new();
+        scratch.resize_for(&input_ports, &output_ports, 64);
+        for channel in &mut scratch.pad {
+            channel.fill(1.0);
+        }
+        // Three input channels fed of four: port 0 whole, port 1's first.
+        let fed = [0.5f32; 64];
+        let inputs: [&[f32]; 3] = [&fed, &fed, &fed];
+        let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+        let mut outputs: [&mut [f32]; 2] = [&mut left, &mut right];
+        scratch
+            .bind_slices(&inputs, &mut outputs, &input_ports, &output_ports, 64)
+            .unwrap();
+        let masks: Vec<u64> = scratch.input_bufs.iter().map(|b| b.constant_mask).collect();
+        assert_eq!(masks, [0b00, 0b10]);
+        assert!(scratch.output_bufs.iter().all(|b| b.constant_mask == 0));
+        // SAFETY: the pointer table was bound for four channels of 64 frames.
+        let unfed = unsafe { std::slice::from_raw_parts(scratch.input_ptrs[3], 64) };
+        assert!(unfed.iter().all(|&s| s == 0.0));
+    }
+
+    /// `ports.inplace#1`: a pair's input channels name the output channels'
+    /// buffers, which hold the caller's input (silence for an unfed channel)
+    /// whatever the output held, and neither side is flagged; an unpaired
+    /// port keeps its own buffers.
+    #[test]
+    fn a_pair_shares_one_buffer_holding_the_callers_input() {
+        let (input_ports, output_ports) = ([2, 1], [2, 1]);
+        let pairs = [InPlace {
+            input: 0,
+            output: 0,
+        }];
+        let mut scratch = Typed::<f32>::new();
+        scratch.resize_for(&input_ports, &output_ports, 64);
+        let (a, b, c) = ([0.25f32; 64], [0.5f32; 64], [0.75f32; 64]);
+        let inputs: [&[f32]; 3] = [&a, &b, &c];
+        // The output holds a seed the plugin must never read as input.
+        let (mut o0, mut o1, mut o2) = ([9.0f32; 64], [9.0f32; 64], [9.0f32; 64]);
+        let mut outputs: [&mut [f32]; 3] = [&mut o0, &mut o1, &mut o2];
+        scratch
+            .bind_paired(
+                &inputs,
+                &mut outputs,
+                &input_ports,
+                &output_ports,
+                &pairs,
+                64,
+            )
+            .unwrap();
+        assert_eq!(scratch.input_ptrs[..2], scratch.output_ptrs[..2]);
+        assert_ne!(scratch.input_ptrs[2], scratch.output_ptrs[2]);
+        assert!(scratch.input_bufs.iter().all(|b| b.constant_mask == 0));
+        assert_eq!(o0, a);
+        assert_eq!(o1, b);
+        assert_eq!(o2, [9.0; 64], "an unpaired output is not touched");
+    }
+
+    /// A paired input the caller did not supply is silence in the shared
+    /// buffer, not whatever the output held.
+    #[test]
+    fn an_unfed_paired_input_is_silence_in_the_shared_buffer() {
+        let ports = [2];
+        let pairs = [InPlace {
+            input: 0,
+            output: 0,
+        }];
+        let mut scratch = Typed::<f64>::new();
+        scratch.resize_for(&ports, &ports, 64);
+        let (mut o0, mut o1) = ([9.0f64; 64], [9.0f64; 64]);
+        let mut outputs: [&mut [f64]; 2] = [&mut o0, &mut o1];
+        assert_no_alloc::assert_no_alloc(|| {
+            scratch
+                .bind_paired(&[], &mut outputs, &ports, &ports, &pairs, 64)
+                .unwrap();
+        });
+        assert_eq!(o0, [0.0; 64]);
+        assert_eq!(o1, [0.0; 64]);
+        assert_eq!(scratch.input_bufs[0].constant_mask, 0);
     }
 }

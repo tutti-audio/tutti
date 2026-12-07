@@ -34,21 +34,6 @@ use crate::ranges::RangeTable;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 
-/// Whether the AU raised `OutputIsSilence` for the block just rendered.
-///
-/// A bool would do, but the flag's meaning is the opposite of what a bare
-/// `true` reads as at the call site: it says the output buffers hold *nothing
-/// trustworthy*, not that they hold zeros. Naming the states keeps a caller
-/// from emitting the scratch on the strength of "it rendered fine".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Silence {
-    /// The AU declared the block silent; the scratch contents are stale and the
-    /// destination must be zeroed instead of copied into.
-    Declared,
-    /// A normal block: emit the scratch.
-    No,
-}
-
 /// What an initialized unit holds beside its loaded state.
 ///
 /// Field order is drop order. The guard goes first: it uninitializes the unit
@@ -775,13 +760,9 @@ impl AuProcessor {
         self.rendering
             .renderer
             .stage_input(input.slice(frames_of(input.channels())));
-        let silent = self.render_frames(frames)? == Silence::Declared;
+        self.render_frames(frames)?;
         let mut part = output.slice_mut(frames_of(output.channels()));
-        if silent {
-            part.silence();
-        } else {
-            self.rendering.renderer.emit_output(&mut part);
-        }
+        self.rendering.renderer.emit_output(&mut part);
         Ok(())
     }
 
@@ -796,12 +777,10 @@ impl AuProcessor {
         Ok(())
     }
 
-    /// The width-agnostic half of a render: bounds-check, `AudioUnitRender`, and
-    /// the silence-flag read.
-    ///
-    /// Split out so the f32 and f64 entry points cannot drift on any of it:
-    /// notably the `OutputIsSilence` handling. Allocation-free on the success path.
-    fn render_frames(&mut self, num_frames: u32) -> Result<Silence> {
+    /// The width-agnostic half of a render: bounds-check and `AudioUnitRender`.
+    /// The unit's `OutputIsSilence` flag is not read: the buffer is emitted
+    /// whatever it says. Allocation-free on the success path.
+    fn render_frames(&mut self, num_frames: u32) -> Result<()> {
         self.check_block(num_frames)?;
         // The render callback is installed ONCE at activation off the renderer's
         // stable heap scratch, deliberately NOT here: re-installing per block is
@@ -809,15 +788,7 @@ impl AuProcessor {
         // a failed render carries only its status: the unit's
         // last render error is a property read, left to the control side
         // (`Unit::last_render_error`).
-        let silent = self.rendering.renderer.render(num_frames)?;
-        // When the AU declares the block silent its output buffers are not
-        // guaranteed to be zeroed, so the caller forces the destination to
-        // silence rather than emit stale scratch.
-        Ok(if silent {
-            Silence::Declared
-        } else {
-            Silence::No
-        })
+        self.rendering.renderer.render(num_frames)
     }
 
     /// Publishes the transport of one render (`frames` long) for the AU to pull
