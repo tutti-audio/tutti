@@ -47,7 +47,7 @@ fn run_on_a_dropped_session_is_shut_down() {
     assert!(matches!(work.run(main), Err(MidiPortError::ShutDown)));
 }
 
-/// **An open applied to another session is `Stale`**, and changes neither session.
+/// **An open applied to another session is `Stale`**.
 fn an_open_applied_to_another_session_is_stale() {
     let first = session();
     let mut other = session();

@@ -326,6 +326,7 @@ mod ports {
             Some(TapEndError::NoSuchEnd(SessionEnd::MidiPort(port_id)))
         );
     }
+
     /// **A wire from a virtual input's end patches while it is open, and fails the patch with
     /// the end once it retired**; the old wire left with the patch that dropped it.
     #[test]

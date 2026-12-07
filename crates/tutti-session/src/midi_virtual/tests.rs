@@ -169,7 +169,7 @@ fn an_endpoint_dropped_first_leaves_the_end_open_until_its_handles_drop() {
     assert_eq!(
         notes(&mut heard),
         vec![(true, 60)],
-        "what the producer pushed is heard once, and nothing after its drop"
+        "what the producer pushed before its drop is heard once"
     );
     assert!(s.midi.state.end_node(&end).is_some(), "the end stays open");
     assert!(
