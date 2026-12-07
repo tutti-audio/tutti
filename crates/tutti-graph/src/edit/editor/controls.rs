@@ -12,15 +12,95 @@ use crate::EdgeId;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
-use crate::model::param_cells::{
-    EffectiveCell, MixIn, MixRangeError, ParamIn, ParamRangeError, range_view,
-};
+use crate::model::param_cells::{EffectiveCell, MixIn, ParamIn, ParamRangeError, range_view};
 use crate::model::pass::Pass;
-use tutti_graph_node::{NodeKey, ParamRangeCell};
+use tutti_graph_node::{NodeKey, ParamRangeCell, RangeView};
+
+mod sealed {
+    use tutti_graph_node::{NodeKey, RangeView};
+    use tutti_units::ParamRange;
+
+    use crate::model::param_cells::ParamRangeError;
+
+    /// What the two kinds of ranged input differ in; the module is private,
+    /// so no other crate names it.
+    pub trait Sealed: Copy {
+        /// The node the input is on.
+        fn node(self) -> NodeKey;
+        /// `range` as the cells hold it, or `None` for an arc the input
+        /// cannot take.
+        fn view(self, range: ParamRange) -> Option<RangeView>;
+    }
+
+    /// A holder of ranges that records `view` for input `at` in its table and
+    /// the staged unit's cell, and names the refusal of an arc for it. It is
+    /// the inputs' only link to the holder, and names none of them.
+    pub trait RangeStore<I> {
+        /// Records `view` as `at`'s range.
+        fn put(&mut self, at: I, view: RangeView);
+        /// The refusal of an arc as `at`'s range.
+        fn refusal(at: I) -> ParamRangeError;
+    }
+}
+
+/// An input whose driven value has a range: a [`ParamIn`] or a [`MixIn`], the
+/// two [`Editor::set_param_range`] takes. Sealed.
+pub trait RangedInput: sealed::Sealed {}
+
+pub(crate) use sealed::RangeStore;
+#[cfg(feature = "testing")]
+pub(crate) use sealed::Sealed;
+
+impl RangedInput for ParamIn {}
+impl RangedInput for MixIn {}
+
+impl sealed::Sealed for ParamIn {
+    fn node(self) -> NodeKey {
+        ParamIn::node(self)
+    }
+
+    fn view(self, range: ParamRange) -> Option<RangeView> {
+        range_view(range, self.param().param)
+    }
+}
+
+impl<F: Float> sealed::RangeStore<ParamIn> for Editor<F> {
+    fn put(&mut self, at: ParamIn, view: RangeView) {
+        self.values.set_range(at, view);
+        self.entries.store_range(at, view);
+    }
+
+    fn refusal(at: ParamIn) -> ParamRangeError {
+        ParamRangeError::InvalidRange { at }
+    }
+}
+
+impl sealed::Sealed for MixIn {
+    fn node(self) -> NodeKey {
+        self.0
+    }
+
+    fn view(self, range: ParamRange) -> Option<RangeView> {
+        range_view(range, UnitParam::Wet)
+    }
+}
+
+impl<F: Float> sealed::RangeStore<MixIn> for Editor<F> {
+    fn put(&mut self, at: MixIn, view: RangeView) {
+        self.values.set_mix_range(at, view);
+        if let Some(cell) = self.entries.mode(at.0) {
+            cell.store_range(view);
+        }
+    }
+
+    fn refusal(at: MixIn) -> ParamRangeError {
+        ParamRangeError::InvalidMixRange { at }
+    }
+}
 
 impl<F: Float> Editor<F> {
-    /// Sets param port `at`'s range — what its driven value is clamped
-    /// to — **without a commit**: the editor records it, and the running unit
+    /// Sets `at`'s range, a param port's or a node's mix: what its driven value is
+    /// clamped to, **without a commit**: the editor records it, and the running unit
     /// clamps to it from its next block on, as it reads a base moved through
     /// its control. Nothing is compiled or sent, so a host may call this
     /// for every move of a range control.
@@ -49,56 +129,34 @@ impl<F: Float> Editor<F> {
     ///   the old one once no block holds it); nothing
     ///   on the audio thread but the per-block lend it always makes.
     /// - A port its node does not declare is recorded and clamps nothing.
+    /// - A mix is clamped to `0..=1` whatever range is given (a mix off the
+    ///   ends is not a blend).
     ///
     /// # Errors
     ///
     /// Refused, changing nothing: [`ParamRangeError::InvalidRange`] for an arc
-    /// on a param that is not circular, and
-    /// [`ParamRangeError::NoSuchNode`] for a key with no node.
-    pub fn set_param_range(
+    /// on a param that is not circular, [`ParamRangeError::InvalidMixRange`]
+    /// for an arc on a mix, and [`ParamRangeError::NoSuchNode`] for a key with
+    /// no node.
+    pub fn set_param_range<I: RangedInput>(
         &mut self,
-        at: ParamIn,
+        at: I,
         range: ParamRange,
-    ) -> Result<(), ParamRangeError> {
-        let Some(view) = range_view(range, at.param().param) else {
-            return Err(ParamRangeError::InvalidRange { at });
-        };
+    ) -> Result<(), ParamRangeError>
+    where
+        Self: sealed::RangeStore<I>,
+    {
+        let view = at.view(range).ok_or_else(|| Self::refusal(at))?;
         if !self.spec.topology.nodes.contains_key(&at.node()) {
             return Err(ParamRangeError::NoSuchNode { node: at.node() });
         }
         self.touch();
-        self.values.set_range(at, view);
-        self.entries.store_range(at, view);
-        Ok(())
-    }
-
-    /// Limits what `at`'s driven mix is clamped to, **without a commit**: the
-    /// range of [`set_param_range`](Self::set_param_range) for a node's mix.
-    /// The value is clamped to `0..=1` whatever range is given (a mix off the
-    /// ends is not a blend), and a range set before a commit is the initial
-    /// range of the unit the commit places.
-    ///
-    /// # Errors
-    ///
-    /// Refused, changing nothing: [`MixRangeError::InvalidRange`] for an arc
-    /// and [`MixRangeError::NoSuchNode`] for a key with no node.
-    pub fn limit_mix(&mut self, at: MixIn, range: ParamRange) -> Result<(), MixRangeError> {
-        let Some(view) = range_view(range, UnitParam::Wet) else {
-            return Err(MixRangeError::InvalidRange { at });
-        };
-        if !self.spec.topology.nodes.contains_key(&at.0) {
-            return Err(MixRangeError::NoSuchNode { node: at.0 });
-        }
-        self.touch();
-        self.values.set_mix_range(at, view);
-        if let Some(cell) = self.entries.mode(at.0) {
-            cell.store_range(view);
-        }
+        self.put(at, view);
         Ok(())
     }
 
     /// A read-only handle on `at`'s live mix range cell, the very cell its
-    /// lane clamps to and [`limit_mix`](Self::limit_mix) publishes to, for a
+    /// lane clamps to and [`set_param_range`](Self::set_param_range) publishes to, for a
     /// control lane (see [`param_range_cell`](Self::param_range_cell)).
     /// Control side. `None` for a node not staged.
     pub fn mix_range_cell(&self, at: MixIn) -> Option<ParamRangeCell> {

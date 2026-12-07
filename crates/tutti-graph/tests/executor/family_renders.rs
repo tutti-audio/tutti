@@ -340,7 +340,7 @@ fn driven_mixes(seed: u64, which: usize, workers: usize) -> Trace {
         {
             let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
             let range = common::line(min, max);
-            harness.limit_mix(key, range);
+            harness.set_param_range(mix_port(key), range);
             desc.mix_ranges.insert(mix_port(key), range);
         }
         if rng.chance(8)

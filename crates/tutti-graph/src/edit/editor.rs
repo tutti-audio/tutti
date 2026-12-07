@@ -89,6 +89,9 @@ mod taps;
 mod unwired;
 mod wiring;
 use cells::GainCells;
+pub use controls::RangedInput;
+#[cfg(feature = "testing")]
+pub(crate) use controls::{RangeStore, Sealed};
 use entries::Entries;
 pub use errors::{
     CloseError, CommitError, LatencyError, MissingSource, NotEditable, ReplaceError, TailError,

@@ -35,7 +35,7 @@ impl Desc {
         }
         for (&at, &range) in &self.mix_ranges {
             if self.spec.topology.nodes.contains_key(&at.0) {
-                harness.start_mix_range(at.0, range);
+                harness.start_param_range(at, range);
             }
         }
     }

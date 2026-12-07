@@ -816,7 +816,7 @@ fn store_range<F: Float>(
         }
         (Drive::Mix(node), _) => {
             editor
-                .limit_mix(MixIn(*node), range)
+                .set_param_range(MixIn(*node), range)
                 .expect("checked: a node, and a range of the unit's own kind");
         }
         (Drive::Plugin { .. }, _) => {}
@@ -897,7 +897,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
         Drive::Mix(node) => {
             let at = MixIn(node);
             editor
-                .limit_mix(at, plan.range)
+                .set_param_range(at, plan.range)
                 .expect("checked: a node, and a range of the unit's own kind");
             let cell = editor.mix_range_cell(at);
             let config = UnitLaneConfig::new(NodeMix::ADDR, program)

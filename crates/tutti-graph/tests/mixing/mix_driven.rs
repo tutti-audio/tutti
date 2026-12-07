@@ -15,8 +15,8 @@
 use tutti_graph::testing::param_in;
 use tutti_graph::{
     CompileError, CycleEdge, Edge, EdgeId, Editor, EventOutputPort, ForkTarget, GraphInvalid,
-    GraphSpec, InputPort, MissingSource, MixIn, MixRangeError, NodeMix, NodeMode, OutputPort,
-    ParamIn, PortSource, Topology, ValidGraph, WireError, compile, testing as common,
+    GraphSpec, InputPort, MissingSource, MixIn, NodeMix, NodeMode, OutputPort, ParamIn,
+    ParamRangeError, PortSource, Topology, ValidGraph, WireError, compile, testing as common,
     testing::WireDeclared,
 };
 
@@ -176,7 +176,7 @@ fn render_both(rig: &Rig, blocks: usize) -> (Vec<f32>, Vec<f32>) {
                 harness.start_mix(key(2), base);
             }
             if let Some(range) = rig.range {
-                harness.start_mix_range(key(2), range);
+                harness.start_param_range(mix_of(2), range);
             }
             harness.switch(&rig.graph(), &rig.kinds);
             run(&mut harness, 0, blocks)
@@ -287,7 +287,7 @@ fn a_driven_mix_is_clamped_to_its_range_and_to_the_blend() {
     }
 }
 
-/// A range moved between blocks (`limit_mix`)
+/// A range moved between blocks (`set_param_range`)
 /// clamps from the next block on, the cell the editor writes being the one the
 /// lane reads.
 #[test]
@@ -296,7 +296,7 @@ fn a_range_moved_between_blocks_clamps_from_the_next() {
     let mut harness = Harness::new(BLOCK);
     harness.switch(&rig.graph(), &rig.kinds);
     let (first, _) = run(&mut harness, 0, 2);
-    harness.limit_mix(key(2), tutti_graph::testing::line(0.5, 0.5));
+    harness.set_param_range(mix_of(2), tutti_graph::testing::line(0.5, 0.5));
     let (second, x) = run(&mut harness, 2 * BLOCK, 2);
     let (_, x0) = (0, input_signal(0, 2 * BLOCK));
     for (n, &g) in first.iter().enumerate() {
@@ -614,8 +614,8 @@ fn a_param_in_is_never_the_mix_address() {
 }
 
 /// A call naming a node that is not there fails at the call, by name:
-/// `connect_mix` with `MissingSource::Node`, `limit_mix` with
-/// `MixRangeError::NoSuchNode`; an arc is `InvalidRange` (a mix is not
+/// `connect_mix` with `MissingSource::Node`, `set_param_range` on a mix with
+/// `ParamRangeError::NoSuchNode`; an arc is `InvalidMixRange` (a mix is not
 /// circular), and nothing changes in either case.
 #[test]
 fn the_mix_calls_refuse_a_missing_node_and_an_arc() {
@@ -632,8 +632,8 @@ fn the_mix_calls_refuse_a_missing_node_and_an_arc() {
     );
     assert!(ed.spec().mixes.is_empty());
     assert_eq!(
-        ed.limit_mix(mix_of(9), tutti_graph::testing::line(0.0, 1.0)),
-        Err(MixRangeError::NoSuchNode { node: key(9) })
+        ed.set_param_range(mix_of(9), tutti_graph::testing::line(0.0, 1.0)),
+        Err(ParamRangeError::NoSuchNode { node: key(9) })
     );
     let arc: ParamRange = tutti_units::ArcRange::new(
         tutti_units::Azimuth::new(0.0),
@@ -642,8 +642,8 @@ fn the_mix_calls_refuse_a_missing_node_and_an_arc() {
     .expect("an arc")
     .into();
     assert_eq!(
-        ed.limit_mix(mix_of(1), arc),
-        Err(MixRangeError::InvalidRange { at: mix_of(1) })
+        ed.set_param_range(mix_of(1), arc),
+        Err(ParamRangeError::InvalidMixRange { at: mix_of(1) })
     );
     assert_eq!(ed.connect_mix(mix_of(1), lane_out(2)), Ok(true));
     assert_eq!(ed.connect_mix(mix_of(1), lane_out(2)), Ok(false));
@@ -774,14 +774,14 @@ fn the_mix_cell_is_the_one_writer() {
     let at = mix_of(1);
     let range = ed.mix_range_cell(at).expect("the mix has a range cell");
     assert_eq!(range.current(), NodeMix::DEFAULT_RANGE);
-    ed.limit_mix(at, tutti_graph::testing::line(-3.0, 3.0))
+    ed.set_param_range(at, tutti_graph::testing::line(-3.0, 3.0))
         .expect("set");
     assert_eq!(
         range.current(),
         RangeView::Line { lo: 0.0, hi: 1.0 },
         "narrowed to the blend"
     );
-    ed.limit_mix(at, tutti_graph::testing::line(0.25, 0.5))
+    ed.set_param_range(at, tutti_graph::testing::line(0.25, 0.5))
         .expect("set");
     assert_eq!(range.current(), RangeView::Line { lo: 0.25, hi: 0.5 });
 }

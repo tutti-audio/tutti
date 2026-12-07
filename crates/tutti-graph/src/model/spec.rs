@@ -183,7 +183,7 @@ pub struct GraphSpec {
     /// [`connect_mix`](Self::connect_mix)): each one's event source. A mix with
     /// no entry reads its base ([`Editor::set_mix`](crate::Editor::set_mix)). Its
     /// range is a value the editor holds
-    /// ([`Editor::limit_mix`](crate::Editor::limit_mix)).
+    /// ([`Editor::set_param_range`](crate::Editor::set_param_range)).
     pub mixes: BTreeMap<MixIn, EventOutputPort>,
     /// Edge gains: an entry makes the edge a
     /// **weighted lane** of its sink's sum. An edge with no entry is plain.
@@ -542,7 +542,7 @@ impl GraphSpec {
     /// [`connect_param`](Self::connect_param) (one source, which replaces the
     /// base, the declick, PDC), with the mix cell as the base and the value
     /// clamped to `0..=1` whatever range
-    /// [`Editor::limit_mix`](crate::Editor::limit_mix) is given. Returns the
+    /// [`Editor::set_param_range`](crate::Editor::set_param_range) is given. Returns the
     /// source it replaced.
     pub fn connect_mix(&mut self, at: MixIn, from: EventOutputPort) -> Option<EventOutputPort> {
         drive(&mut self.mixes, at, from)

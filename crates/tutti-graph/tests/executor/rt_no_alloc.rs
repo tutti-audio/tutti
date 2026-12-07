@@ -2020,7 +2020,7 @@ fn driven_mixes_are_allocation_free_on(workers: usize) {
                 .expect("a node");
             if k >= 5 && block % 11 == k as usize {
                 let (min, max) = ranges[(block / 11 + k as usize) % ranges.len()];
-                ed.limit_mix(port(k), tutti_graph::testing::line(min, max))
+                ed.set_param_range(port(k), tutti_graph::testing::line(min, max))
                     .expect("a node");
             }
             if k % 3 == 0 {

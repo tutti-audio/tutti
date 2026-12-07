@@ -1043,20 +1043,17 @@ impl<F: Float> Harness<F> {
         self.editor.values_mut().set_gain_range(id, range);
     }
 
-    /// Sets the range a port of a node placed by the next switch starts with.
-    pub fn start_param_range(&mut self, at: crate::ParamIn, range: tutti_units::ParamRange) {
-        let view = crate::model::param_cells::range_view(range, at.param().param)
-            .expect("the range fits the param");
-        self.editor.values_mut().set_range(at, view);
-    }
-
-    /// As [`start_param_range`](Self::start_param_range), for `key`'s mix.
-    pub fn start_mix_range(&mut self, key: NodeKey, range: tutti_units::ParamRange) {
-        let view = crate::model::param_cells::range_view(range, tutti_units::UnitParam::Wet)
-            .expect("the range fits the mix");
-        self.editor
-            .values_mut()
-            .set_mix_range(crate::MixIn(key), view);
+    /// Sets the range an input (a param port or a node's mix) of a node placed
+    /// by the next switch starts with.
+    pub fn start_param_range<I: crate::RangedInput>(
+        &mut self,
+        at: I,
+        range: tutti_units::ParamRange,
+    ) where
+        Editor<F>: crate::edit::editor::RangeStore<I>,
+    {
+        let view = crate::edit::editor::Sealed::view(at, range).expect("the range fits the input");
+        crate::edit::editor::RangeStore::put(&mut self.editor, at, view);
     }
 
     /// As [`start_mode`](Self::start_mode), for the mix.
@@ -1092,12 +1089,15 @@ impl<F: Float> Harness<F> {
             .expect("the harness's editor holds the graph's nodes");
     }
 
-    /// Move `key`'s mix range, as a host narrowing a send's knob: the
-    /// editor's `limit_mix` (a store, no commit).
-    pub fn limit_mix(&mut self, key: NodeKey, range: tutti_units::ParamRange) {
-        self.know(key);
+    /// Move an input's range, as a host narrowing a send's knob: the editor's
+    /// `set_param_range` (a store, no commit).
+    pub fn set_param_range<I: crate::RangedInput>(&mut self, at: I, range: tutti_units::ParamRange)
+    where
+        Editor<F>: crate::edit::editor::RangeStore<I>,
+    {
+        self.know(crate::edit::editor::Sealed::node(at));
         self.editor
-            .limit_mix(crate::MixIn(key), range)
+            .set_param_range(at, range)
             .expect("the harness's editor holds the graph's nodes");
     }
 

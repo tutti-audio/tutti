@@ -73,7 +73,6 @@ enum model::mode::MixError
 enum model::mode::ModeError
 enum model::mode::NodeMix
 enum model::mode::NodeMode
-enum model::param_cells::MixRangeError
 enum model::param_cells::ParamRangeError
 enum model::pass::PassError
 enum model::spec::EventEdge
@@ -298,7 +297,6 @@ fn edit::editor::controls::Editor::edge_gain_range
 fn edit::editor::controls::Editor::edge_gain_range_cell
 fn edit::editor::controls::Editor::edge_is_live
 fn edit::editor::controls::Editor::finish_fades
-fn edit::editor::controls::Editor::limit_mix
 fn edit::editor::controls::Editor::main_output_fade_running
 fn edit::editor::controls::Editor::mix
 fn edit::editor::controls::Editor::mix_cell
@@ -486,7 +484,6 @@ fn testing::Harness::block
 fn testing::Harness::block_at
 fn testing::Harness::block_with_changes
 fn testing::Harness::channels
-fn testing::Harness::limit_mix
 fn testing::Harness::new
 fn testing::Harness::run
 fn testing::Harness::run_with
@@ -494,10 +491,10 @@ fn testing::Harness::set_edge_gain
 fn testing::Harness::set_edge_gain_range
 fn testing::Harness::set_mix
 fn testing::Harness::set_mode
+fn testing::Harness::set_param_range
 fn testing::Harness::start_edge_gain
 fn testing::Harness::start_edge_gain_range
 fn testing::Harness::start_mix
-fn testing::Harness::start_mix_range
 fn testing::Harness::start_mode
 fn testing::Harness::start_param_range
 fn testing::Harness::switch
@@ -636,6 +633,9 @@ struct testing::TestPool
 trait compile::latency::LatencyGraph
 trait compile::tail::TailGraph
 trait edit::editor::MainOutputGate
+trait edit::editor::controls::RangedInput
+trait edit::editor::controls::sealed::RangeStore
+trait edit::editor::controls::sealed::Sealed
 trait exec::par::Pool
 trait testing::WireDeclared
 trait testing::Word

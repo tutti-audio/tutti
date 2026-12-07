@@ -68,24 +68,6 @@ impl ParamIn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MixIn(pub NodeKey);
 
-/// Why [`Editor::limit_mix`](crate::Editor::limit_mix) refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum MixRangeError {
-    /// The spec has no node at the key.
-    #[error("no node {} to limit the mix of", .node.0)]
-    NoSuchNode {
-        /// The key.
-        node: NodeKey,
-    },
-    /// The range is an arc ([`ParamRange::Circular`]); a mix is not circular.
-    #[error("the range of {at:?} is an arc, and a mix is not circular")]
-    InvalidRange {
-        /// The mix.
-        at: MixIn,
-    },
-}
-
 /// Why [`Editor::set_param_range`](crate::Editor::set_param_range) refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -102,6 +84,12 @@ pub enum ParamRangeError {
     InvalidRange {
         /// The param port.
         at: ParamIn,
+    },
+    /// The range is an arc on a node's mix; a mix is not circular.
+    #[error("the range of {at:?} is an arc, and a mix is not circular")]
+    InvalidMixRange {
+        /// The mix.
+        at: MixIn,
     },
 }
 

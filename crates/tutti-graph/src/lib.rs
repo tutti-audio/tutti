@@ -215,7 +215,7 @@ pub use edges::event_tap::{EventTapOptions, EventTapReader, EventTapWriter, TapE
 pub use edit::builder::{GraphBuilder, Renderer};
 pub use edit::editor::{
     CloseError, CommitError, Editor, Inserted, LatencyError, Limits, MainOutputGate, MissingSource,
-    NotEditable, ReplaceError, TailError, Unwired, WireError,
+    NotEditable, RangedInput, ReplaceError, TailError, Unwired, WireError,
 };
 pub use edit::fork::{ForkError, ForkRemains, ForkTarget, PendingFork};
 pub use exec::command::{CANCEL_CAPACITY, COMMAND_CAPACITY, CommandId, ScheduleError, Scheduled};
@@ -253,7 +253,7 @@ pub use model::graph::{
     Topology, Valid,
 };
 pub use model::mode::{MixError, ModeError, NodeMix, NodeMode};
-pub use model::param_cells::{EffectiveCell, MixIn, MixRangeError, ParamIn, ParamRangeError};
+pub use model::param_cells::{EffectiveCell, MixIn, ParamIn, ParamRangeError};
 pub use model::pass::{Pass, PassError};
 pub use model::spec::{
     EventEdge, EventInputPort, EventOutputPort, GraphInvalid, GraphSpec, ValidGraph,
@@ -273,7 +273,6 @@ mod error_bounds {
         err::<crate::EventCapacityError>();
         err::<crate::ForkError>();
         err::<crate::ParamRangeError>();
-        err::<crate::MixRangeError>();
         err::<crate::EdgeGainError>();
         err::<crate::VerifyError>();
     }
