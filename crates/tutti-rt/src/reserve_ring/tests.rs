@@ -3,7 +3,7 @@ use super::*;
 type Lane = (ReserveWriter<char, u64>, ReserveReader<char, u64>);
 
 fn lane(keys: usize, room: usize) -> Lane {
-    reserve_ring(keys, room)
+    reserve_ring(keys, room, [])
 }
 
 fn drained(reader: &mut ReserveReader<char, u64>) -> Vec<Delivery<char, u64>> {
@@ -133,6 +133,35 @@ fn a_refused_open_and_close_are_repaired_in_order() {
         "the edges the ring refused arrive, in key order, after what it held"
     );
     assert_eq!(reader.lost(), Losses::NONE);
+}
+
+/// A lane built with a key open repairs a refused close of it as a close, though
+/// the lane delivered no open; the only repair is that one.
+#[test]
+fn a_refused_close_of_a_key_the_lane_was_built_open_is_repaired() {
+    let (mut writer, mut reader) = reserve_ring::<char, u64>(2, 1, [0]);
+    // The ring holds 1 + 2 * 2 + 16 = 21: fill it with brackets of key 1.
+    for _ in 0..10 {
+        writer.send(1, 'o', Mark::Open).unwrap();
+        writer.send(1, 'c', Mark::Close).unwrap();
+    }
+    writer.send(1, 'o', Mark::Open).unwrap();
+    writer.send(0, 'c', Mark::Close).unwrap();
+    let got = drained(&mut reader);
+    assert_eq!(
+        got[got.len() - 1],
+        Delivery::Repair {
+            key: 0,
+            open: false
+        },
+        "the refused close of the seeded key arrives, after what the ring held"
+    );
+    assert_eq!(
+        got.iter()
+            .filter(|d| matches!(d, Delivery::Repair { .. }))
+            .count(),
+        1
+    );
 }
 
 /// A refused close then an open of one key delivers both, in order: the close

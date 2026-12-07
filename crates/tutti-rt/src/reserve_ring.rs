@@ -138,14 +138,18 @@ fn mark(set: &DirtySet, key: usize) {
 /// A lane of `keys` keys whose ring holds `change_room` levels beside the reserve
 /// of `2 * keys + 16` that edges use, as its sending and draining ends.
 ///
+/// The keys of `open` start as keys whose bracket the consumer already holds
+/// open: a refused close of one is repaired as a close, though no open was
+/// delivered by this lane.
+///
 /// # Panics
 ///
-/// If `change_room` is zero.
+/// If `change_room` is zero, or a key of `open` is past the lane's keys.
 ///
 /// ```
 /// use tutti_rt::{Delivery, Mark, reserve_ring};
 ///
-/// let (mut sender, mut taker) = reserve_ring::<char, u64>(1, 1);
+/// let (mut sender, mut taker) = reserve_ring::<char, u64>(1, 1, []);
 /// sender.send(0, 'o', Mark::Open).unwrap();
 /// for step in 0..40 {
 ///     sender.send(0, 'v', Mark::Level(step)).unwrap();
@@ -162,8 +166,13 @@ fn mark(set: &DirtySet, key: usize) {
 pub fn reserve_ring<T: Copy + Send, L: AtomicWord>(
     keys: usize,
     change_room: usize,
+    open: impl IntoIterator<Item = usize>,
 ) -> (ReserveWriter<T, L>, ReserveReader<T, L>) {
     assert!(change_room > 0, "a reserve ring holds at least one level");
+    let mut seen_open = vec![false; keys];
+    for key in open {
+        seen_open[key] = true;
+    }
     let reserve = 2 * keys + 16;
     let shared = Arc::new(Shared {
         levels: (0..keys).map(|_| AtomicU64::new(0)).collect(),
@@ -186,7 +195,7 @@ pub fn reserve_ring<T: Copy + Send, L: AtomicWord>(
             shared,
             reader,
             lost,
-            seen_open: vec![false; keys].into(),
+            seen_open: seen_open.into(),
             due_repairs: vec![false; keys].into(),
             due_parked: vec![false; keys].into(),
             _level: std::marker::PhantomData,
@@ -270,7 +279,8 @@ pub struct ReserveReader<T, L> {
     shared: Arc<Shared>,
     reader: RingReader<Entry<T>>,
     lost: Counter<Losses>,
-    /// Which keys' brackets the drain has delivered as open.
+    /// Which keys' brackets the consumer holds open: those the lane was built
+    /// with, and those the drain has delivered as open.
     seen_open: Box<[bool]>,
     /// The repairs and parked levels taken at the start of the current drain.
     due_repairs: Box<[bool]>,

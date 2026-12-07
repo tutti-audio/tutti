@@ -10,6 +10,7 @@
 use super::ClapLoaded;
 use super::config::{AudioScratch, INPUT_NOTE_EXPRESSIONS, RangeTable};
 use super::controller::ClapController;
+use super::params::declared_ids;
 use super::processor::{ClapProcessor, ProcessorParts};
 use super::thread_pool::PoolCell;
 use crate::error::{ClapError, LoadStage, Result};
@@ -37,10 +38,6 @@ const OUTPUT_EVENT_CAPACITY: usize = 256;
 /// output fills (one per distinct param_id it emits in a block). The
 /// reservation is the plugin's parameter count when that is larger.
 const PARAM_QUEUE_CAPACITY: usize = 16;
-/// How many of the plugin's own parameter changes (its output events) the lane
-/// to the Controller holds between two drains: a preset that touches every
-/// parameter in one burst. A gesture's ends have a reserve beside it.
-pub(crate) const REPORT_CAPACITY: usize = 2048;
 
 /// A `ClapError` as the shared vocabulary's error.
 pub(crate) fn plugin_error(error: ClapError) -> PluginError {
@@ -196,7 +193,7 @@ impl ClapLoaded {
             .in_note_expressions
             .reserve_exact(INPUT_NOTE_EXPRESSIONS);
 
-        let declared: Vec<_> = table.ranges.iter().map(|b| b.id).collect();
+        let declared = declared_ids(&self.params);
         let ranges = Publisher::new(table);
         let pools = Publisher::new(PoolCell(self.pool_snapshot()));
         let channels = |ports: &tutti_plugin_types::BusChannels| -> Vec<u32> {
@@ -208,15 +205,16 @@ impl ClapLoaded {
             .plugin
             .audio_side()
             .expect("an activated plugin has an audio half");
-        // One slot per declared parameter: the list changes only across a
-        // reactivation, so the table cannot go stale while this activation lasts.
-        let (sink, drain) = tutti_plugin_types::edit_slots(declared);
-        let (reports, reported) = tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY);
-        // Past every refusal: a refused activation keeps the reader.
+        // One slot per declared parameter, and the lane over the same ids: the
+        // list changes only across a reactivation, so the table cannot go stale
+        // while this activation lasts.
+        let (sink, drain) = tutti_plugin_types::edit_slots(declared.iter());
+        // Past every refusal: a refused activation keeps the reader and the sink.
         let lines = self
             .lines
             .take()
             .expect("a plugin that is not active holds its log reader");
+        let reports = self.lane.lend(declared);
         let processor = ClapProcessor::new(ProcessorParts {
             audio_side,
             pool: pools.reader(),
@@ -229,7 +227,7 @@ impl ClapLoaded {
             reports,
             lines,
         });
-        let controller = ClapController::new(self, sink, ranges, pools, reported);
+        let controller = ClapController::new(self, sink, ranges, pools);
         Ok(Activation {
             processor,
             controller,

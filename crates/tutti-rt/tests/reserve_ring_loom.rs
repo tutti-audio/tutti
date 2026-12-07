@@ -77,7 +77,7 @@ fn fill(sender: &mut tutti_rt::ReserveWriter<Item, u64>) {
 #[test]
 fn a_refused_edge_is_repaired_and_the_newest_level_arrives() {
     loom::model(|| {
-        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 1);
+        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 1, []);
         fill(&mut sender);
         let producer = thread::spawn(move || {
             sender.send(0, ('o', 0), Mark::Open).unwrap();
@@ -100,11 +100,46 @@ fn a_refused_edge_is_repaired_and_the_newest_level_arrives() {
     });
 }
 
+/// A lane built with key 0 open, its ring filled to the last slot by key 1's
+/// edges: key 0's close is refused or lands while the drain races it, and the
+/// drains deliver exactly one close of key 0, never an open, though no open of
+/// key 0 was delivered by this lane.
+#[test]
+fn a_refused_close_of_a_seeded_open_key_is_repaired() {
+    loom::model(|| {
+        let (mut sender, mut reader) = reserve_ring::<Item, u64>(2, 1, [0]);
+        for _ in 0..10 {
+            sender.send(1, ('o', 1), Mark::Open).unwrap();
+            sender.send(1, ('c', 1), Mark::Close).unwrap();
+        }
+        sender.send(1, ('o', 1), Mark::Open).unwrap();
+        let producer = thread::spawn(move || sender.send(0, ('c', 0), Mark::Close).unwrap());
+        let mut closes = 0;
+        let mut drain = |reader: &mut ReserveReader<Item, u64>| {
+            reader.drain(|d| match d {
+                Delivery::Queued(('c', 0))
+                | Delivery::Repair {
+                    key: 0,
+                    open: false,
+                } => {
+                    closes += 1;
+                }
+                Delivery::Repair { key: 0, open: true } => panic!("opened"),
+                _ => {}
+            })
+        };
+        drain(&mut reader);
+        producer.join().unwrap();
+        drain(&mut reader);
+        assert_eq!(closes, 1);
+    });
+}
+
 /// The sender's last edge is an open: the delivered side ends open.
 #[test]
 fn the_last_open_is_delivered_when_the_ring_is_full() {
     loom::model(|| {
-        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 1);
+        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 1, []);
         fill(&mut sender);
         let producer = thread::spawn(move || {
             sender.send(0, ('o', 0), Mark::Open).unwrap();
@@ -125,7 +160,7 @@ fn the_last_open_is_delivered_when_the_ring_is_full() {
 #[test]
 fn no_edge_is_refused_while_a_reserve_slot_is_free() {
     loom::model(|| {
-        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 2);
+        let (mut sender, mut reader) = reserve_ring::<Item, u64>(1, 2, []);
         let producer = thread::spawn(move || {
             for step in 0..4 {
                 sender.send(0, ('v', step), Mark::Level(step)).unwrap();
