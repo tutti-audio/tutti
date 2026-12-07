@@ -1168,7 +1168,7 @@ struct OutputPort {
     link: OutLink,
     /// The proof the open brought, which every reopen of the port's device takes.
     started: Started,
-    /// The MPE 1.1 zones written for each Group ([`Mpe11Target`](crate::Mpe11Target)),
+    /// The MPE 1.1 zones written for each Group ([`Mpe11Kind`](crate::Mpe11Kind)),
     /// by [`MidiGroup::index`].
     mpe11: [Mpe11Cell; MidiGroup::COUNT as usize],
 }

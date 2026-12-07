@@ -395,30 +395,25 @@ pub use tutti_graph_node::{Mask, Wired, WiredTag};
 pub use tutti_timeline::TakeId;
 #[cfg(feature = "midi")]
 pub use tutti_ump::{MidiChannel, MidiGroup};
-#[cfg(feature = "midi-hardware")]
-pub use value::MidiPolicyTarget;
-#[cfg(feature = "midi-hardware")]
-pub use value::Mpe11Target;
-pub use value::OutputPolicyTarget;
 pub use value::{
-    AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeTarget, CurveTarget,
-    DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead, LoopTarget,
-    MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, ParamTarget, PolarityTarget,
-    RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo, TempoTarget,
-    ValueError, ValueErrorKind, Values,
+    AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeKind, CurveKind,
+    DepthKind, Effective, GainKind, GainTargetError, Info, IntoAssign, IntoRead, LoopKind,
+    MeterKind, MixKind, ModeKind, Modify, Modulatable, OutputPolicyKind, ParamTarget, PolarityKind,
+    RangeTarget, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget, Target, TargetInfo,
+    TempoKind, ValueError, ValueErrorKind, Values,
 };
 pub use value::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,
     IntoWatched, SavedValues, Watchable, Watcher,
 };
-#[cfg(feature = "midi")]
-pub use value::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLatencyTarget};
-#[cfg(feature = "sampler")]
-pub use value::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
 #[cfg(feature = "plugin")]
 pub use value::{
-    MidiMap, PluginAutomationModeTarget, PluginMidiMapTarget, PluginParamRefusal,
-    PluginParamTarget, PluginTrackInfoTarget, PluginUnit, UnitError,
+    MidiMap, PluginAutomationModeKind, PluginMidiMapTarget, PluginParamRefusal, PluginParamTarget,
+    PluginTrackInfoKind, PluginUnit, UnitError,
 };
+#[cfg(feature = "midi-hardware")]
+pub use value::{MidiPolicyKind, Mpe11Kind};
+#[cfg(feature = "midi")]
+pub use value::{MpeModeKind, OutputLatencyKind};
 #[cfg(feature = "device")]
 pub use watch::{Backoff, DevicePolicy, DeviceWatch, Follow, FollowEvent};

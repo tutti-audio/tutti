@@ -1,4 +1,4 @@
-//! The session's node modes: `ModeTarget`, `key.mode()`, over the executor's
+//! The session's node modes: the mode target, `key.mode()`, over the executor's
 //! `NodeMode` (M1, `tutti-graph/tests/mixing/mode.rs`, pins the fades, the bypass
 //! line and the parking; this suite pins what the session adds: the write
 //! reaches the running unit, is a control and not an edit, reads back through
@@ -11,7 +11,10 @@
 
 use crate::committed::committed;
 use crate::halve_rig::{A, all_are, rig};
-use tutti_session::{NodeMode, ValueErrorKind};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{BuildHasher, BuildHasherDefault};
+use tutti_graph_node::NodeKey;
+use tutti_session::{ModeKind, NodeMode, SlotTarget, Target, ValueErrorKind};
 
 /// Each mode's steady output, through the session: active `A / 2`, bypassed
 /// `A`, muted `+0.0`, and active again `A / 2`.
@@ -71,4 +74,19 @@ fn a_removed_node_is_refused() {
         r.s.get(r.halve.mode()).unwrap_err().kind,
         ValueErrorKind::NoSuchTarget
     );
+}
+
+/// A slot target is its kind at its key: `of` a node is the key's own mode
+/// target, equal and hashing alike, and it names the node.
+#[test]
+fn a_mode_target_of_a_node_is_the_keys_target() {
+    let r = rig();
+    let by_key = r.halve.mode();
+    let by_node = SlotTarget::<ModeKind>::of(r.halve);
+    assert_eq!(by_key, by_node);
+    assert_eq!(by_node.node(), NodeKey::from(r.halve));
+    let hash = |target: SlotTarget<ModeKind>| {
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(target)
+    };
+    assert_eq!(hash(by_key), hash(by_node));
 }

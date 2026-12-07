@@ -14,6 +14,7 @@ use tutti_graph_node::{
     NodeConfig, NodeParts, Prepare, Shape, Status,
 };
 use tutti_midi_runtime::TimedMidiEvent;
+use tutti_session::Target;
 use tutti_session::{
     EventInletDecl, InstrumentDecl, MainOutput, Mention, MidiError, NodeDecl, Session, Stamp,
     WireStart, Wires,

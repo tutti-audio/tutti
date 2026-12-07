@@ -1,13 +1,13 @@
 //! The session's value verbs: [`Session::set`], [`Session::get`] and
 //! [`Session::values`].
 
+use super::assign::AnyAssign;
 use super::batch::{IntoAssign, IntoRead};
 use super::edit_log::EditLog;
 use super::error::ValueError;
 use super::gesture::Gesture;
 use super::saved::SavedValues;
 use super::state::{ValueState, Values};
-use super::target::AnyAssign;
 use super::watcher::{IntoTargets, IntoWatched, Watcher};
 use crate::{AppKey, Clock, Session};
 
@@ -37,7 +37,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// ```
     /// use tutti_buffers::ChannelLayout;
     /// use tutti_nodes::{SvfFilterConfig, SvfType};
-    /// use tutti_session::{NodeDecl, Session};
+    /// use tutti_session::{NodeDecl, Session, Target};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();
@@ -56,7 +56,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// Reads `read` in its own shape: a target answers its base value, and a
     /// tuple, array, `Vec` or `Option` of them answers the same shape. A
-    /// target's [`info`](crate::ParamTarget::info) answers what a control
+    /// target's [`info`](crate::Target::info) answers what a control
     /// shows of it.
     ///
     /// # Errors
@@ -89,7 +89,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// ```
     /// use tutti_buffers::ChannelLayout;
     /// use tutti_nodes::{SvfFilterConfig, SvfType};
-    /// use tutti_session::{NodeDecl, Session};
+    /// use tutti_session::{NodeDecl, Session, Target};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();
@@ -166,7 +166,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// ```
     /// use tutti_buffers::ChannelLayout;
     /// use tutti_nodes::{SvfFilterConfig, SvfType};
-    /// use tutti_session::{NodeDecl, Session};
+    /// use tutti_session::{NodeDecl, Session, Target};
     /// use tutti_units::Hz;
     ///
     /// let mut session = Session::builder().build().unwrap();
@@ -198,7 +198,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// ```
     /// use tutti_buffers::ChannelLayout;
     /// use tutti_nodes::{SvfFilterConfig, SvfType};
-    /// use tutti_session::{NodeDecl, Session};
+    /// use tutti_session::{NodeDecl, Session, Target};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();

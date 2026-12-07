@@ -11,6 +11,7 @@
 use crate::common;
 use crate::common::declared::{BLOCK, LevelConfig, Parts, settle};
 use crate::offline::offline_48k;
+use tutti_session::{Modulatable, Target};
 
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;

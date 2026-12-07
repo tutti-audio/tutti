@@ -16,6 +16,7 @@ use crate::common::declared::{
     assert_holds, last, lfo_tolerance, lfo_value, macro_patch, settle,
 };
 use crate::offline::offline_48k;
+use tutti_session::{Modulatable, Target};
 
 use std::sync::Arc;
 

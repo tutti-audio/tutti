@@ -1,7 +1,7 @@
 //! The project's tempo, written and read through the session's `tempo` target.
 
 use std::sync::Arc;
-use tutti_session::{Session, ValueError};
+use tutti_session::{Modulatable, Session, Target, ValueError};
 use tutti_tempo::TempoMap;
 use tutti_units::Bpm;
 

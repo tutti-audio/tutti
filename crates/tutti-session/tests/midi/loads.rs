@@ -7,6 +7,7 @@
 //! microseconds is a quarter note in half a second.
 
 use std::path::{Path, PathBuf};
+use tutti_session::Target;
 
 use crate::common::{offline, tap};
 use crate::midi::{note_ons, roll};

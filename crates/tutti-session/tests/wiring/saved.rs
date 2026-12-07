@@ -4,6 +4,7 @@
 
 use crate::filters::filters;
 use tutti_buffers::ChannelLayout;
+use tutti_session::Target;
 use tutti_session::{ChangedBy, NodeDecl, OutputPolicy, Session, ValueErrorKind};
 use tutti_tempo::TempoMap;
 use tutti_units::{Bpm, Hz, Q, SampleRate};

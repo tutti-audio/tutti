@@ -17,6 +17,7 @@
 //! ([`MidiHardwareConfig::ci`](tutti::midi::MidiHardwareConfig::ci) and the peers a
 //! [`MidiInput`](tutti::midi::MidiInput) lists), which needs a peer device.
 
+use tutti::Target;
 use tutti::midi::{
     InstrumentDecl, Layout, LeadTrack, MemberCount, Message, MidiChannel, MidiGroup,
     MidiHardwareConfig, MidiRouteRule, MidiRoutes, Mpe11Zone, Mpe11Zones, MpeMode, NoteNumber,

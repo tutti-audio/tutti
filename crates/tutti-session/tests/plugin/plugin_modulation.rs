@@ -16,6 +16,7 @@ use crate::support;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::WavePlanes;
 use tutti_session::MainOutput;
+use tutti_session::Target;
 use tutti_session::ToMemory;
 use tutti_session::{
     Declarations, End, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, PluginDecl,

@@ -3,6 +3,7 @@
 //! watcher sees, and a patch that declares the same one writes nothing.
 
 use std::sync::Arc;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{

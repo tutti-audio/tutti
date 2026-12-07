@@ -4,6 +4,7 @@
 
 use crate::common::declared::{LevelConfig, Parts, cutoff, macro_patch, settle};
 use crate::offline::offline_48k;
+use tutti_session::Target;
 
 use tutti_session::RangeDecl;
 use tutti_units::{Hz, LineRange};

@@ -3,6 +3,7 @@
 
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
+use tutti_session::Target;
 use tutti_session::{Offline, Session, Workers};
 use tutti_units::{Amplitude, Samples};
 

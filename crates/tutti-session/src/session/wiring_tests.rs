@@ -9,6 +9,7 @@
     reason = "a node declared with the cells form is the `Node` of its pub config, so it is pub"
 )]
 
+use crate::Target;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -234,7 +235,7 @@ fn settled(s: &mut Session) -> f32 {
 }
 
 /// The gain target of the wire from `"src"` to `"relay"`.
-fn gain_target(s: &Session) -> crate::GainTarget {
+fn gain_target(s: &Session) -> crate::SlotTarget<crate::GainKind> {
     let src = s.key::<ForkByClone<Const>>(&"src").unwrap();
     let relay = s.key::<RelayConfig>(&"relay").unwrap();
     s.graph

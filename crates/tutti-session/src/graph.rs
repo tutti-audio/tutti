@@ -80,7 +80,9 @@ use crate::InletError;
 use crate::key::{
     BusEnd, BusInputPort, Connection, Disconnection, InEnd, Inlet, MainSink, Outlet, Removal, Wire,
 };
-use crate::value::{GainTarget, GainTargetError, Outgoing, Redeclared, ValueTable, Write};
+use crate::value::{
+    GainKind, GainTargetError, Outgoing, Redeclared, SlotTarget, ValueTable, Write,
+};
 use crate::{
     ChannelEdge, ConnectError, DeclarationError, InputPort, Key, NoSuchNode, OutputPort,
     RemoveError, SetRateError,
@@ -2875,7 +2877,7 @@ impl<F: Float> Graph<F> {
     /// wire (its `initial_gain`), which is
     /// structural, as a plain edge aliases where a lane needs a sum. An edge
     /// that has one keeps it at `gain`. The lane's value is then the
-    /// [`GainTarget`]'s.
+    /// [`GainKind`]'s.
     pub(crate) fn declare_edge_gain(
         &mut self,
         edge: ChannelEdge,
@@ -2930,7 +2932,7 @@ impl<F: Float> Graph<F> {
         &self,
         from: OutputPort,
         to: InputPort,
-    ) -> Result<GainTarget, GainTargetError> {
+    ) -> Result<SlotTarget<GainKind>, GainTargetError> {
         let edge = ChannelEdge::new(from, to);
         let id = self
             .held_edge_id(edge)
@@ -2948,7 +2950,7 @@ impl<F: Float> Graph<F> {
         if let Some(cell) = self.editor.edge_gain_effective_cell(id) {
             self.values.bind_gain_lane(edge, cell);
         }
-        Ok(GainTarget::new(edge))
+        Ok(SlotTarget::new(edge))
     }
 
     pub(crate) fn clear_edge_gain_of(&mut self, edge: ChannelEdge) -> bool {
@@ -3083,7 +3085,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// `node`'s mode as the editor holds it, [`Active`](tutti_graph::NodeMode::Active) for a node
-    /// never given one: [`ModeTarget`](crate::ModeTarget) holds the value a
+    /// never given one: the [`ModeKind`](crate::ModeKind) target holds the value a
     /// write has just made, which the editor takes at the next update.
     ///
     /// # Errors

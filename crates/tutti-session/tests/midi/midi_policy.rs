@@ -3,6 +3,7 @@
 //! the fake's sink, what the peer says is the input's producer.
 
 use std::time::Duration;
+use tutti_session::Target;
 
 use tutti_platform::Instant;
 

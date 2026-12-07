@@ -14,6 +14,7 @@ use tutti_nodes::{
     CompressorConfig, CompressorControls, DelayConfig, DelayControls, DelayLayout, DelayNode,
     GateConfig, GateControls, KeySource, LfoConfig, LfoShape, LfoSync, MaxDelay, NoteTimes,
 };
+use tutti_session::Target;
 use tutti_session::{
     Declarations, Graph, IntoPatch, Key, MainOutput, Mention, NodeDecl, Session, ValueErrorKind,
     WireStart, Wires,

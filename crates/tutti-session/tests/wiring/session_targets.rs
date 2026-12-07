@@ -3,6 +3,7 @@
 //! bar and beat a click accents, and what a refusal leaves.
 
 use std::sync::Arc;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;

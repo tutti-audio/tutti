@@ -99,10 +99,10 @@ pub enum OutputPolicyError {
 }
 
 impl Policy for OutputPolicy {
-    type Target = crate::OutputPolicyTarget;
+    type Target = crate::SlotTarget<crate::OutputPolicyKind>;
 
-    fn target() -> crate::OutputPolicyTarget {
-        crate::OutputPolicyTarget::new()
+    fn target() -> crate::SlotTarget<crate::OutputPolicyKind> {
+        crate::SlotTarget::new(())
     }
 }
 

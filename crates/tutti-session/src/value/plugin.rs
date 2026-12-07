@@ -1,6 +1,6 @@
 //! Targets on a hosted plugin: [`PluginParamTarget`] for a parameter's position
-//! [`PluginAutomationModeTarget`] for the host's automation mode and
-//! [`PluginTrackInfoTarget`] for what it says of the plugin's track and
+//! [`PluginAutomationModeKind`] for the host's automation mode and
+//! [`PluginTrackInfoKind`] for what it says of the plugin's track and
 //! [`PluginMidiMapTarget`] for the app's controller map.
 
 use std::collections::BTreeMap;
@@ -22,9 +22,10 @@ use tutti_units::{
 };
 
 use super::error::{PluginParamRefusal, SetRefusal, UnitError};
-use super::slot::{Slot, SlotCell, SlotId, keyed_slot_target};
+use super::slot::{Slot, SlotCell, SlotId};
+use super::slot_target::kind;
 use super::state::Params;
-use super::target::{Modulatable, Target, TargetId, sealed, sealed::GestureStep, target_builders};
+use super::target::{Target, TargetId, sealed, sealed::GestureStep};
 use crate::plugin_params::Driven;
 
 /// One parameter of the plugin hosted at a node: what `key.param(id)` returns,
@@ -130,7 +131,6 @@ impl<U> sealed::Sealed for PluginParamTarget<U> {
 impl Target for PluginParamTarget {
     type Value = Normalized;
 }
-impl Modulatable for PluginParamTarget {}
 
 /// What a plugin parameter is written through: the plugin's table entry and the
 /// parameter's id.
@@ -168,8 +168,6 @@ impl sealed::Store for PluginParamTarget {
         cell.entry.write(cell.id, *value);
     }
 }
-
-target_builders!(unwatched [] PluginParamTarget);
 
 /// A parameter's map between its position and its plain value in a declared
 /// unit, as the declaration read at the call gives it.
@@ -293,7 +291,7 @@ mod unit_sealed {
 /// A tutti unit a plugin parameter is a target in
 /// ([`PluginParam::unit`](crate::PluginParam::unit)): the [`PlainUnit`]s with a
 /// target, sealed so the units that make a target are the units that store.
-pub trait PluginUnit: PlainUnit + unit_sealed::Sealed {}
+pub trait PluginUnit: PlainUnit + PartialEq + Send + Sync + 'static + unit_sealed::Sealed {}
 
 /// What a plugin parameter in a unit is written through: its cell and the
 /// conversion read when the write was staged.
@@ -303,65 +301,15 @@ pub struct UnitCell {
     conversion: Conversion,
 }
 
-/// The targets of a parameter in each of the units a plugin declares
-/// ([`PlainUnit`]): one impl per type, since a blanket impl over
-/// [`PluginUnit`] overlaps `Normalized`'s under coherence.
-macro_rules! unit_targets {
+/// Marks each unit a plugin parameter is a target in ([`PlainUnit`]).
+macro_rules! plugin_units {
     ($($ty:ty),+ $(,)?) => {$(
         impl unit_sealed::Sealed for $ty {}
         impl PluginUnit for $ty {}
-
-        impl Target for PluginParamTarget<$ty> {
-            type Value = $ty;
-        }
-
-        impl sealed::Store for PluginParamTarget<$ty> {
-            type Cell = UnitCell;
-
-            fn gesture_step(self, params: &Params, step: GestureStep<&$ty>) {
-                let edit = match step {
-                    GestureStep::Begin => ParamEdit::Begin(self.id),
-                    GestureStep::End => ParamEdit::End(self.id),
-                    GestureStep::Wrote(value) => {
-                        let position = params
-                            .plugin(self.node)
-                            .and_then(|entry| entry.conversion::<$ty>(self.id)?.ok())
-                            .and_then(|conversion| conversion.position(*value).ok());
-                        let Some(position) = position else {
-                            return;
-                        };
-                        ParamEdit::change(self.id, position)
-                    }
-                };
-                self.hold(params, edit);
-            }
-
-            fn resolve(self, params: &Params) -> Option<(UnitCell, $ty)> {
-                self.resolve_unit(params)
-            }
-
-            fn unresolved(self, params: &Params) -> Option<SetRefusal> {
-                self.unresolved_unit(params)
-            }
-
-            fn check(cell: &UnitCell, value: &$ty) -> Result<(), SetRefusal> {
-                cell.conversion.position(*value)?;
-                cell.cell.entry.writable(cell.cell.id).map_err(SetRefusal::Plugin)
-            }
-
-            fn store(cell: &UnitCell, value: &$ty) {
-                // `check` passed on this value and conversion.
-                if let Ok(position) = cell.conversion.position(*value) {
-                    cell.cell.entry.write(cell.cell.id, position);
-                }
-            }
-        }
-
-        target_builders!(unwatched [] PluginParamTarget<$ty>);
     )+};
 }
 
-unit_targets!(
+plugin_units!(
     Amplitude,
     ArcDegrees,
     BeatDuration,
@@ -375,6 +323,55 @@ unit_targets!(
     Seconds,
     Semitones,
 );
+
+impl<U: PluginUnit> Target for PluginParamTarget<U> {
+    type Value = U;
+}
+
+impl<U: PluginUnit> sealed::Store for PluginParamTarget<U> {
+    type Cell = UnitCell;
+
+    fn gesture_step(self, params: &Params, step: GestureStep<&U>) {
+        let edit = match step {
+            GestureStep::Begin => ParamEdit::Begin(self.id),
+            GestureStep::End => ParamEdit::End(self.id),
+            GestureStep::Wrote(value) => {
+                let position = params
+                    .plugin(self.node)
+                    .and_then(|entry| entry.conversion::<U>(self.id)?.ok())
+                    .and_then(|conversion| conversion.position(*value).ok());
+                let Some(position) = position else {
+                    return;
+                };
+                ParamEdit::change(self.id, position)
+            }
+        };
+        self.hold(params, edit);
+    }
+
+    fn resolve(self, params: &Params) -> Option<(UnitCell, U)> {
+        self.resolve_unit(params)
+    }
+
+    fn unresolved(self, params: &Params) -> Option<SetRefusal> {
+        self.unresolved_unit(params)
+    }
+
+    fn check(cell: &UnitCell, value: &U) -> Result<(), SetRefusal> {
+        cell.conversion.position(*value)?;
+        cell.cell
+            .entry
+            .writable(cell.cell.id)
+            .map_err(SetRefusal::Plugin)
+    }
+
+    fn store(cell: &UnitCell, value: &U) {
+        // `check` passed on this value and conversion.
+        if let Ok(position) = cell.conversion.position(*value) {
+            cell.cell.entry.write(cell.cell.id, position);
+        }
+    }
+}
 
 /// A hosted plugin as the value table holds it: what a write to one of its
 /// parameters needs, and a lock-free copy of the value the plugin's mirror
@@ -658,7 +655,7 @@ impl PluginEntry {
 }
 
 /// A hosted plugin's automation mode: the [`Slot`] of its
-/// [`PluginAutomationModeTarget`].
+/// [`PluginAutomationModeKind`]'s target.
 pub(crate) struct AutomationModeSlot {
     handle: PluginHandle,
     mode: Mutex<AutomationMode>,
@@ -691,25 +688,22 @@ impl Slot<AutomationMode> for AutomationModeSlot {
     }
 }
 
-keyed_slot_target!(
-    /// What the host tells a plugin it is doing with automation (reading it,
-    /// writing it, both or neither), so the plugin's editor can show it, as
-    /// [`Plugin::automation_mode`](crate::Plugin::automation_mode) names it.
-    /// The plugin does nothing audible with it.
-    ///
-    /// The target holds the mode the host last set, which starts as
-    /// [`AutomationMode::Off`]; a write is passed on to the plugin at once.
-    PluginAutomationModeTarget,
-    AutomationMode,
-    NodeKey,
-    PluginAutomationMode
-);
+/// What the host tells a plugin it is doing with automation (reading it,
+/// writing it, both or neither), so the plugin's editor can show it, as
+/// [`Plugin::automation_mode`](crate::Plugin::automation_mode) names it.
+/// The plugin does nothing audible with it.
+///
+/// The target holds the mode the host last set, which starts as
+/// [`AutomationMode::Off`]; a write is passed on to the plugin at once.
+#[derive(Clone, Copy, Debug)]
+pub enum PluginAutomationModeKind {}
 
-impl PluginAutomationModeTarget {
-    /// The plugin's node.
-    #[must_use]
-    pub const fn node(self) -> NodeKey {
-        self.0
+impl kind::Sealed for PluginAutomationModeKind {
+    type Value = AutomationMode;
+    type Key = NodeKey;
+
+    fn id(node: NodeKey) -> SlotId {
+        SlotId::PluginAutomationMode(node)
     }
 }
 
@@ -721,7 +715,7 @@ impl SlotId {
 }
 
 /// What the host says of the track a hosted plugin sits on: the [`Slot`] of its
-/// [`PluginTrackInfoTarget`].
+/// [`PluginTrackInfoKind`]'s target.
 ///
 /// A write is held and owed to the plugin: the main thread's next
 /// [`Phase::Plugins`](crate::Phase::Plugins) delivers it, because only that
@@ -774,30 +768,27 @@ impl Slot<TrackInfo> for TrackInfoSlot {
     }
 }
 
-keyed_slot_target!(
-    /// What the host tells a plugin about the track it sits on (its name,
-    /// colour, width and kind), as
-    /// [`Plugin::track_info`](crate::Plugin::track_info) names it. A format with
-    /// no place for it takes it and drops it.
-    ///
-    /// The target holds the [`TrackInfo`] the host last set, which starts as the
-    /// default. A write is delivered to the plugin on the main thread by the
-    /// next [`Session::update`](crate::Session::update) made there, once per
-    /// write; a write the plugin's transport could not take is delivered again
-    /// at the update after. A new plugin at the node is told the held value.
-    /// The value is advisory, like the automation mode's: a write never fails
-    /// for what the plugin does with it, and the plugin does nothing audible.
-    PluginTrackInfoTarget,
-    TrackInfo,
-    NodeKey,
-    PluginTrackInfo
-);
+/// What the host tells a plugin about the track it sits on (its name,
+/// colour, width and kind), as
+/// [`Plugin::track_info`](crate::Plugin::track_info) names it. A format with
+/// no place for it takes it and drops it.
+///
+/// The target holds the [`TrackInfo`] the host last set, which starts as the
+/// default. A write is delivered to the plugin on the main thread by the
+/// next [`Session::update`](crate::Session::update) made there, once per
+/// write; a write the plugin's transport could not take is delivered again
+/// at the update after. A new plugin at the node is told the held value.
+/// The value is advisory, like the automation mode's: a write never fails
+/// for what the plugin does with it, and the plugin does nothing audible.
+#[derive(Clone, Copy, Debug)]
+pub enum PluginTrackInfoKind {}
 
-impl PluginTrackInfoTarget {
-    /// The plugin's node.
-    #[must_use]
-    pub const fn node(self) -> NodeKey {
-        self.0
+impl kind::Sealed for PluginTrackInfoKind {
+    type Value = TrackInfo;
+    type Key = NodeKey;
+
+    fn id(node: NodeKey) -> SlotId {
+        SlotId::PluginTrackInfo(node)
     }
 }
 
@@ -994,8 +985,6 @@ impl std::fmt::Debug for MidiMapCell {
 impl sealed::Store for PluginMidiMapTarget {
     type Cell = MidiMapCell;
 
-    crate::value::no_host_gesture!();
-
     fn resolve(self, params: &Params) -> Option<(MidiMapCell, MidiMap)> {
         let entry = params.plugin(self.0)?;
         let slot = params.slot::<MidiMap>(SlotId::PluginMidiMap(self.0))?;
@@ -1015,7 +1004,7 @@ impl sealed::Store for PluginMidiMapTarget {
     }
 }
 
-target_builders!([] PluginMidiMapTarget);
+impl crate::Watchable for PluginMidiMapTarget {}
 
 impl SlotId {
     /// The slot of the app's MIDI map of the plugin at `node`.

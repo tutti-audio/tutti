@@ -28,6 +28,7 @@
 
 // The server lookup `tutti-session`'s plugin suite uses (its reference-probe
 // lookup is for that suite).
+use tutti::Target;
 #[allow(dead_code)]
 #[path = "../../tutti-session/tests/support/mod.rs"]
 mod support;

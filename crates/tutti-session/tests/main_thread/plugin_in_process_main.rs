@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_platform::Instant;
+use tutti_session::Target;
 
 use tutti_clap_test_plugin::{ClapProbe, ClapSwitch, Site, ThreadAnswer};
 
@@ -918,16 +919,19 @@ fn a_plugin_that_grows_wider_than_a_block_is_refused_by_name() {
 /// **A node muted before its plugin changes ports is still muted after:** the
 /// swap keeps the mode of the key.
 fn a_muted_node_stays_muted_through_a_port_change() {
-    use tutti_session::{ModeTarget, NodeMode};
+    use tutti_session::{ModeKind, NodeMode, SlotTarget, Target};
     let mut r = rebound(0);
     let node = r.node;
-    r.s.set(ModeTarget::of(node).to(NodeMode::Muted))
+    r.s.set(SlotTarget::<ModeKind>::of(node).to(NodeMode::Muted))
         .expect("a node can be muted");
     r.change_ports(1);
     let _ = r.until("the wider node", |s| {
         s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3)
     });
-    assert_eq!(r.s.get(ModeTarget::of(node)).unwrap(), NodeMode::Muted);
+    assert_eq!(
+        r.s.get(SlotTarget::<ModeKind>::of(node)).unwrap(),
+        NodeMode::Muted
+    );
     r.s.close(tutti_fixtures::main_thread());
 }
 
@@ -936,11 +940,11 @@ fn a_muted_node_stays_muted_through_a_port_change() {
 /// wider node is at the key, still bypassed, and holds the Processor (it renders the
 /// plugin once un-bypassed).
 fn a_bypassed_plugin_node_is_re_inserted_and_takes_its_processor() {
-    use tutti_session::{ModeTarget, NodeMode};
+    use tutti_session::{ModeKind, NodeMode, SlotTarget, Target};
     let mut r = rebound(0);
     let node = r.node;
     r.until("a block", |s| s.node(&PLUGIN).is_ok());
-    r.s.set(ModeTarget::of(node).to(NodeMode::Bypassed))
+    r.s.set(SlotTarget::<ModeKind>::of(node).to(NodeMode::Bypassed))
         .expect("a node can be bypassed");
     let _ = r.s.update();
     for _ in 0..8 {
@@ -948,10 +952,13 @@ fn a_bypassed_plugin_node_is_re_inserted_and_takes_its_processor() {
     }
     r.change_ports(1);
     r.until_commit_carries_successor(|s| s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3));
-    assert_eq!(r.s.get(ModeTarget::of(node)).unwrap(), NodeMode::Bypassed);
+    assert_eq!(
+        r.s.get(SlotTarget::<ModeKind>::of(node)).unwrap(),
+        NodeMode::Bypassed
+    );
     // The commit cut the node that held the Processor: the plugin's tags
     // reach the output only through a successor that holds it.
-    r.s.set(ModeTarget::of(node).to(NodeMode::Active))
+    r.s.set(SlotTarget::<ModeKind>::of(node).to(NodeMode::Active))
         .expect("a node can be un-bypassed");
     r.until_renders_lead();
     r.s.close(tutti_fixtures::main_thread());

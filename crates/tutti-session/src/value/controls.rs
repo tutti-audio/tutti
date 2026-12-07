@@ -16,11 +16,10 @@ use tutti_rt::Mutex;
 use tutti_units::{Gain, Mix};
 
 use super::error::SetRefusal;
-use super::slot::{Slot, SlotCell, SlotId, keyed_slot_target};
+use super::slot::{Slot, SlotId};
+use super::slot_target::{SlotTarget, kind};
 use super::state::Params;
-use super::target::{
-    Effective, Modulatable, ScalarTarget, Target, TargetId, sealed, target_builders,
-};
+use super::target::{Modulatable, ScalarTarget, sealed};
 use crate::ChannelEdge;
 
 /// A control written and not yet handed to the editor.
@@ -125,7 +124,7 @@ impl NodeControl {
     }
 }
 
-/// A node's mode: the [`Slot`] of its [`ModeTarget`].
+/// A node's mode: the [`Slot`] of its [`ModeKind`]'s target.
 pub(crate) struct ModeSlot(pub(crate) Arc<NodeControl>);
 
 impl Slot<NodeMode> for ModeSlot {
@@ -149,7 +148,7 @@ impl Slot<NodeMode> for ModeSlot {
     }
 }
 
-/// A node's mix: the [`Slot`] of its [`MixTarget`].
+/// A node's mix: the [`Slot`] of its [`MixKind`]'s target.
 pub(crate) struct MixSlot(pub(crate) Arc<NodeControl>);
 
 impl Slot<Mix> for MixSlot {
@@ -176,7 +175,7 @@ impl Slot<Mix> for MixSlot {
     }
 }
 
-/// One edge's gain lane: the [`Slot`] of its [`GainTarget`].
+/// One edge's gain lane: the [`Slot`] of its [`GainKind`]'s target.
 pub(crate) struct GainSlot {
     edge: ChannelEdge,
     value: Mutex<Gain>,
@@ -211,126 +210,105 @@ impl Slot<Gain> for GainSlot {
     }
 }
 
-keyed_slot_target!(
-    /// A node's [`NodeMode`], as [`Key::mode`](crate::Key::mode) names it:
-    /// [`Active`](NodeMode::Active) runs the node,
-    /// [`Bypassed`](NodeMode::Bypassed) passes its input through, delayed by
-    /// its declared latency, and [`Muted`](NodeMode::Muted) silences its
-    /// outputs while it keeps running. A change fades over
-    /// [`DECLICK`](tutti_graph_node::DECLICK).
-    ///
-    /// A write is stored at once (a read answers it) and reaches the node
-    /// with the commit of the next [`Session::update`](crate::Session::update),
-    /// as a control: the graph is not recompiled and nothing is marked
-    /// edited. A bypass of a node with no pass
-    /// ([`PassError`]: its buses do not say where its input goes) is refused
-    /// with [`SetRefusal::Unplaced`].
-    ModeTarget,
-    NodeMode,
-    NodeKey,
-    Mode
-);
+/// A node's [`NodeMode`], as [`Key::mode`](crate::Key::mode) names it:
+/// [`Active`](NodeMode::Active) runs the node,
+/// [`Bypassed`](NodeMode::Bypassed) passes its input through, delayed by
+/// its declared latency, and [`Muted`](NodeMode::Muted) silences its
+/// outputs while it keeps running. A change fades over
+/// [`DECLICK`](tutti_graph_node::DECLICK).
+///
+/// A write is stored at once (a read answers it) and reaches the node
+/// with the commit of the next [`Session::update`](crate::Session::update),
+/// as a control: the graph is not recompiled and nothing is marked
+/// edited. A bypass of a node with no pass
+/// ([`PassError`]: its buses do not say where its input goes) is refused
+/// with [`SetRefusal::Unplaced`].
+#[derive(Clone, Copy, Debug)]
+pub enum ModeKind {}
 
-keyed_slot_target!(
-    /// A node's [`Mix`], its blend with its own aligned input
-    /// (`out = y * m + x̂ * (1 - m)`), as [`Key::mix`](crate::Key::mix) names
-    /// it: [`Mix::WET`] is the node alone and [`Mix::DRY`] its input alone,
-    /// with the node still running. The mode wins: a bypassed or muted node
-    /// ignores it. A route onto the mix ([`MixEnd`](crate::MixEnd)) modulates
-    /// around this value.
-    ///
-    /// Stored and landed as [`ModeTarget`] is. NaN and infinity are refused
-    /// with [`SetRefusal::NotFinite`], a mix outside `0..=1` with
-    /// [`SetRefusal::OutOfRange`], and one short of [`Mix::WET`] on a node
-    /// with no pass with [`SetRefusal::Unplaced`].
-    MixTarget,
-    Mix,
-    NodeKey,
-    Mix
-);
+impl kind::Sealed for ModeKind {
+    type Value = NodeMode;
+    type Key = NodeKey;
+
+    fn id(node: NodeKey) -> SlotId {
+        SlotId::Mode(node)
+    }
+}
+
+/// A node's [`Mix`], its blend with its own aligned input
+/// (`out = y * m + x̂ * (1 - m)`), as [`Key::mix`](crate::Key::mix) names
+/// it: [`Mix::WET`] is the node alone and [`Mix::DRY`] its input alone,
+/// with the node still running. The mode wins: a bypassed or muted node
+/// ignores it. A route onto the mix ([`MixEnd`](crate::MixEnd)) modulates
+/// around this value.
+///
+/// Stored and landed as [`ModeKind`]'s target is. NaN and infinity are refused
+/// with [`SetRefusal::NotFinite`], a mix outside `0..=1` with
+/// [`SetRefusal::OutOfRange`], and one short of [`Mix::WET`] on a node
+/// with no pass with [`SetRefusal::Unplaced`].
+#[derive(Clone, Copy, Debug)]
+pub enum MixKind {}
+
+impl kind::Sealed for MixKind {
+    type Value = Mix;
+    type Key = NodeKey;
+
+    fn id(node: NodeKey) -> SlotId {
+        SlotId::Mix(node)
+    }
+}
 
 impl<N: ?Sized> crate::Key<N> {
     /// The node's mode.
     #[must_use]
-    pub const fn mode(self) -> ModeTarget {
-        ModeTarget::new(self.erase())
+    pub const fn mode(self) -> SlotTarget<ModeKind> {
+        SlotTarget::new(self.erase())
     }
 
     /// The node's mix.
     #[must_use]
-    pub const fn mix(self) -> MixTarget {
-        MixTarget::new(self.erase())
+    pub const fn mix(self) -> SlotTarget<MixKind> {
+        SlotTarget::new(self.erase())
     }
 }
 
-impl ModeTarget {
-    /// The mode of `node`, whose key a plugin or an erased handle holds. The
-    /// target is `NoSuchTarget` once the node is not in the graph.
-    #[must_use]
-    pub fn of(node: impl Into<NodeKey>) -> Self {
-        Self::new(node.into())
-    }
+/// The gain of one audio edge, a weight of the sum its sink holds, as
+/// [`Session::gain`](crate::Session::gain) names it: `1.0` is the plain sum, `0.0` mutes the
+/// edge and a negative gain inverts it. A route onto the edge
+/// ([`ChannelEdge`]) moves the gain around this value.
+///
+/// Stored and landed as [`ModeKind`]'s target is, and a move ramps over one
+/// block. NaN and infinity are refused with [`SetRefusal::NotFinite`].
+/// The edge has the target while it has a gain lane; a call that names
+/// an edge whose lane is gone fails with `NoSuchTarget`.
+#[derive(Clone, Copy, Debug)]
+pub enum GainKind {}
 
-    /// The node whose mode it is.
-    #[must_use]
-    pub const fn node(self) -> NodeKey {
-        self.0
-    }
-}
+impl kind::Sealed for GainKind {
+    type Value = Gain;
+    type Key = ChannelEdge;
 
-impl MixTarget {
-    /// The mix of `node`, whose key a plugin or an erased handle holds. The
-    /// target is `NoSuchTarget` once the node is not in the graph.
-    #[must_use]
-    pub fn of(node: impl Into<NodeKey>) -> Self {
-        Self::new(node.into())
-    }
-
-    /// The node whose mix it is.
-    #[must_use]
-    pub const fn node(self) -> NodeKey {
-        self.0
+    fn id(edge: ChannelEdge) -> SlotId {
+        SlotId::Gain(edge)
     }
 }
 
-keyed_slot_target!(
-    /// The gain of one audio edge, a weight of the sum its sink holds, as
-    /// [`Session::gain`](crate::Session::gain) names it: `1.0` is the plain sum, `0.0` mutes the
-    /// edge and a negative gain inverts it. A route onto the edge
-    /// ([`ChannelEdge`]) moves the gain around this value.
-    ///
-    /// Stored and landed as [`ModeTarget`] is, and a move ramps over one
-    /// block. NaN and infinity are refused with [`SetRefusal::NotFinite`].
-    /// The edge has the target while it has a gain lane; a call that names
-    /// an edge whose lane is gone fails with `NoSuchTarget`.
-    GainTarget,
-    Gain,
-    ChannelEdge,
-    Gain
-);
-
-impl Modulatable for GainTarget {}
-impl ScalarTarget for GainTarget {
+impl Modulatable for SlotTarget<GainKind> {}
+impl ScalarTarget for SlotTarget<GainKind> {
     type Unit = Gain;
 }
 
-impl sealed::Lane for GainTarget {
+impl sealed::Lane for SlotTarget<GainKind> {
     fn delivered(self, params: &Params) -> Option<Gain> {
-        params.gain_lane(self.0).map(Gain::new)
+        params.gain_lane(self.edge()).map(Gain::new)
     }
 }
 
-impl GainTarget {
-    /// The value the audio thread uses, which a route onto the edge may have
-    /// moved from the base.
-    pub fn effective(self) -> Effective<Self> {
-        Effective { target: self }
-    }
-
+impl SlotTarget<GainKind> {
     /// The edge the gain is of.
     #[must_use]
     pub const fn edge(self) -> ChannelEdge {
-        self.0
+        self.key()
     }
 }
 

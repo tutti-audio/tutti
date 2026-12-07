@@ -3,6 +3,7 @@
 //! devices.
 
 use tutti_platform::Instant;
+use tutti_session::Target;
 
 use crate::common::OpenPorts as _;
 use crate::common::{
@@ -1769,14 +1770,14 @@ fn lower_zone(members: u8) -> tutti_midi_protocol::Mpe11Zones {
 /// with no Member Channels (M1-100 section 2.2.1).
 #[test]
 fn an_mpe11_zone_written_for_an_output_is_sent_as_its_configuration_message() {
-    use tutti_session::Mpe11Target;
+    use tutti_session::{Mpe11Kind, SlotTarget};
     let (mut s, fake) = session();
     plug(&fake, 1, "Synth", PortDirection::Output);
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let port = output(&mut s, &synth);
     let _ = fake.take_sent(EndpointId::from_raw(1));
-    let target = Mpe11Target::of(&port, MidiGroup::of(1));
+    let target = SlotTarget::<Mpe11Kind>::of(&port, MidiGroup::of(1));
 
     s.set(target.to(Some(lower_zone(7)))).expect("an output");
     assert_eq!(s.get(target), Ok(Some(lower_zone(7))));
@@ -1805,14 +1806,14 @@ fn an_mpe11_zone_written_for_an_output_is_sent_as_its_configuration_message() {
 /// value written while it was away waits for it.
 #[test]
 fn an_mpe11_zone_is_sent_again_to_a_device_that_returns() {
-    use tutti_session::Mpe11Target;
+    use tutti_session::{Mpe11Kind, SlotTarget};
     let (mut s, fake) = session();
     plug(&fake, 1, "Synth", PortDirection::Output);
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let port = output(&mut s, &synth);
-    let first = Mpe11Target::of(&port, MidiGroup::FIRST);
-    let second = Mpe11Target::of(&port, MidiGroup::of(2));
+    let first = SlotTarget::<Mpe11Kind>::of(&port, MidiGroup::FIRST);
+    let second = SlotTarget::<Mpe11Kind>::of(&port, MidiGroup::of(2));
     s.set(first.to(Some(lower_zone(7)))).expect("an output");
     let _ = s.update();
 
@@ -1833,17 +1834,17 @@ fn an_mpe11_zone_is_sent_again_to_a_device_that_returns() {
 
 /// **A write for an output port that has left fails at the call**: the target
 /// names the port, and once the port has retired nothing answers to it. (An
-/// input port or another node cannot name the target: `Mpe11Target::of` takes a
+/// input port or another node cannot name the target: `SlotTarget::<Mpe11Kind>::of` takes a
 /// `&MidiOutput`.)
 #[test]
 fn an_mpe11_write_for_a_port_that_has_left_fails_at_the_call() {
-    use tutti_session::{Mpe11Target, ValueErrorKind};
+    use tutti_session::{Mpe11Kind, SlotTarget, ValueErrorKind};
     let (mut s, fake) = session();
     plug(&fake, 1, "Synth", PortDirection::Duplex);
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let port = output(&mut s, &synth);
-    let target = Mpe11Target::of(&port, MidiGroup::FIRST);
+    let target = SlotTarget::<Mpe11Kind>::of(&port, MidiGroup::FIRST);
     s.set(target.to(Some(lower_zone(7))))
         .expect("the port is open");
     drop(port);

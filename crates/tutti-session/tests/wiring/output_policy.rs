@@ -9,6 +9,7 @@ use tutti_buffers::Float;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{Bed, ChannelLayout, MaxBlock};
 use tutti_engine::{OutputMap, OutputStrip, RoutingError};
+use tutti_session::Target;
 use tutti_session::{
     OutputPolicy, OutputPolicyError, Session, SessionBuilder, SetRefusal, ValueError,
     ValueErrorKind,

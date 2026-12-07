@@ -5,6 +5,7 @@
 //! [`PluginDecl::instrument`](crate::PluginDecl::instrument)). The session keeps
 //! the parts by the key and lends the keys once ([`Session::take_keys`]).
 
+use crate::Target;
 use thiserror::Error;
 use tutti_buffers::ChannelTopology;
 use tutti_graph::InletCounts;

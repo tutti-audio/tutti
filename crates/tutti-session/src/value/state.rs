@@ -17,14 +17,16 @@ use tutti_rt::Mutex;
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
 
+use super::assign::AnyAssign;
 use super::batch::{Batch, Failure, IntoAssign, IntoRead, Readable, Stageable};
 use super::controls::{GainSlot, MixSlot, ModeSlot, NodeControl, Queue, Write};
 use super::edit_log::EditLog;
 use super::error::{ValueError, ValueErrorKind};
 use super::gesture::{Deferred, Ending, Gesture};
+use super::published;
 use super::saved::SavedValues;
 use super::slot::{self, Redeclared, SlotCell, SlotId};
-use super::target::{AnyAssign, AnyTarget};
+use super::target::AnyTarget;
 use super::watcher::{Feed, Grouping, IntoTargets, IntoWatched, Watcher};
 use crate::AppKey;
 
@@ -374,7 +376,7 @@ impl ValueTable {
         let mut params = self.params.lock();
         let slots = published
             .iter()
-            .filter_map(|entry| slot::slot_of(node, entry));
+            .filter_map(|entry| published::slot_of(node, entry));
         for (id, slot) in slots {
             if let Some(old) = outgoing.slots.get(&id)
                 && !redeclared.holds(id)
@@ -806,6 +808,7 @@ impl<K: AppKey> fmt::Debug for Values<K> {
 #[cfg(all(test, feature = "midi"))]
 mod tests {
     use super::*;
+    use crate::Target;
 
     /// **A write from a thread that holds the value lock is `Reentrant`**,
     /// the whole call's error, and changes nothing: what `Midi::play_clip`

@@ -6,6 +6,7 @@
 
 use super::plugin_params::declaring;
 use super::{await_tasks, host, load_fake};
+use crate::Target;
 
 use crate::{MidiMap, PluginParamRefusal, Session, SetRefusal, ValueError, ValueErrorKind};
 use tutti_graph_node::{ForkByClone, NodeKey};

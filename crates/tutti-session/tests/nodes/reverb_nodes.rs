@@ -4,6 +4,7 @@
 
 use tutti_buffers::MaxBlock;
 use tutti_nodes::{FdnConfig, PlateReverbConfig};
+use tutti_session::Target;
 use tutti_session::{NodeDecl, Session};
 use tutti_units::{Mix, Samples, Seconds, Tail};
 

@@ -4,6 +4,7 @@
 //! `tutti_plugin_types::fake`'s, which records the `TrackInfo` it is handed.
 
 use super::{host, load_fake};
+use crate::Target;
 
 use crate::Session;
 use tutti_buffers::ChannelLayout;

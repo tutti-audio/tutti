@@ -35,6 +35,7 @@
 
 use std::future::IntoFuture as _;
 use std::path::PathBuf;
+use tutti::Target;
 use tutti::codec::Encoding;
 
 use futures_lite::future::block_on;

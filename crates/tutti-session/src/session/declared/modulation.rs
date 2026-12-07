@@ -31,8 +31,8 @@ use crate::value::{
     SlotId, SourceRef, ValueTable,
 };
 use crate::{
-    AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, GainEnd, GainTarget,
-    PolarityTarget, RangeTarget, Session,
+    AppKey, AutomationTarget, ChannelEdge, CurveKind, DepthKind, GainEnd, GainKind, PolarityKind,
+    RangeTarget, Session, SlotTarget,
 };
 
 /// What the last patch declared of one source: the key its derived node and
@@ -775,9 +775,9 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         &self,
         source: &K,
         end: &E,
-    ) -> Result<DepthTarget, ModTargetError<K>> {
+    ) -> Result<SlotTarget<DepthKind>, ModTargetError<K>> {
         let ids = self.route_ids(source, end)?;
-        Ok(DepthTarget::new(DepthKey(ids.source, ids.target)))
+        Ok(SlotTarget::new(DepthKey(ids.source, ids.target)))
     }
 
     /// The polarity of the route the last patch declared from `source` into
@@ -791,8 +791,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         &self,
         source: &K,
         end: &E,
-    ) -> Result<PolarityTarget, ModTargetError<K>> {
-        Ok(PolarityTarget::new(ShapeKey::Route(
+    ) -> Result<SlotTarget<PolarityKind>, ModTargetError<K>> {
+        Ok(SlotTarget::new(ShapeKey::Route(
             self.route_ids(source, end)?.route,
         )))
     }
@@ -808,7 +808,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         &self,
         source: &K,
         end: &E,
-    ) -> Result<PolarityTarget, ModTargetError<K>> {
+    ) -> Result<SlotTarget<PolarityKind>, ModTargetError<K>> {
         let ids = self.route_ids(source, end)?;
         let scaled = self
             .declared
@@ -817,7 +817,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
             .get(&(source.clone(), end_of(end)))
             .is_some_and(|route| route.scale.is_some());
         if scaled {
-            Ok(PolarityTarget::new(ShapeKey::Scale(ids.route)))
+            Ok(SlotTarget::new(ShapeKey::Scale(ids.route)))
         } else {
             Err(ModTargetError::NoScale {
                 modulator: source.clone(),
@@ -837,8 +837,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         &self,
         source: &K,
         end: &E,
-    ) -> Result<CurveTarget, ModTargetError<K>> {
-        Ok(CurveTarget::new(ShapeKey::Route(
+    ) -> Result<SlotTarget<CurveKind>, ModTargetError<K>> {
+        Ok(SlotTarget::new(ShapeKey::Route(
             self.route_ids(source, end)?.route,
         )))
     }
@@ -873,7 +873,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     ///
     /// [`ModTargetError::NoGain`] when the last patch declared no such wire,
     /// or declared it without an initial gain.
-    pub fn gain(&self, end: &GainEnd<K>) -> Result<GainTarget, ModTargetError<K>> {
+    pub fn gain(&self, end: &GainEnd<K>) -> Result<SlotTarget<GainKind>, ModTargetError<K>> {
         declared_edge(&self.declared, &end.0)
             .and_then(|edge| self.graph.gain_target(edge.source(), edge.sink()).ok())
             .ok_or_else(|| ModTargetError::NoGain(end_of(end)))

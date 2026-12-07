@@ -1,17 +1,18 @@
 //! A modulation route onto the **mix of a declared node** (`node.mix()`) gives
 //! the node a driven mix lane, as a route onto a param gives a port one, and the
-//! mix cell is the lane's knob (`MixTarget` is the one writer).
+//! mix cell is the lane's knob (the mix target is the one writer).
 //!
 //! The figures are analytic. A constant `A` through a node that halves it: the
 //! node's output is `y = A / 2`, its aligned input `x̂ = A` (the node has no
 //! latency), and the render is `y * m + x̂ * (1 - m)` with `m` the lane's value
-//! (a bipolar linear route: the knob, the mix `MixTarget` holds, plus
+//! (a bipolar linear route: the knob, which the mix target holds, plus
 //! `depth * macro * span`, clamped to the range; every figure is exact in
 //! `f32`).
 
 use crate::common::declared::{BLOCK, HalveConfig, LevelConfig, Parts, SpreadConfig, settle};
 use crate::common::render;
 use crate::offline::offline;
+use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
@@ -60,13 +61,13 @@ fn figure(s: &mut Session, m: f32, what: &str) {
 }
 
 /// A route onto a node's mix is the blend at the analytic mix, and the mix has
-/// one writer: `MixTarget` is the knob whether or not the node is routed. A mix
+/// one writer: the mix target is the knob whether or not the node is routed. A mix
 /// of `0.25` stays the base when a route arrives (the lane modulates around it),
 /// the route moves it by `depth * macro * span` (over the range `0..=1`, macro
 /// `0.5` at depth `0.5`: `0.25 + 0.25 = 0.5`), a base moved while routed moves
 /// the modulated figure (`0.5 + 0.25 = 0.75`), the macro declared at another
 /// value is the offset moved (`0.5 - 0.25 = 0.25`), a value past the range is
-/// clamped (the knob written through `MixTarget` to `0.875` and the macro back
+/// clamped (the knob written through the mix target to `0.875` and the macro back
 /// to `0.5` is `1.125`, clamped to `1.0`), and with the route left out the mix
 /// returns to the base the knob left, `0.875`, once the lane's source goes (the
 /// declick), not to WET.
@@ -135,7 +136,7 @@ fn a_swapped_node_keeps_its_mix_route() {
 }
 
 /// **A route onto the mix of a node with no pass is a problem naming the end and
-/// what the node would need to declare**, as `MixTarget` refuses the same mix:
+/// what the node would need to declare**, as the mix target refuses the same mix:
 /// the lane would blend in a dry signal the graph would have to guess. The node
 /// itself runs.
 #[test]

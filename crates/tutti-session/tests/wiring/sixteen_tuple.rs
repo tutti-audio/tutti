@@ -5,6 +5,7 @@
 use crate::filters::filters;
 use tutti_buffers::ChannelLayout;
 use tutti_nodes::SvfFilterNode;
+use tutti_session::Target;
 use tutti_session::{Change, IntoAssign, Key, ParamTarget, Session};
 use tutti_units::{Hz, Q, SampleRate};
 

@@ -164,8 +164,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// and read with [`get`](Self::get).
     #[cfg(feature = "midi")]
     #[must_use]
-    pub const fn mpe(&self) -> crate::MpeModeTarget {
-        crate::MpeModeTarget::new()
+    pub const fn mpe(&self) -> crate::SlotTarget<crate::MpeModeKind> {
+        crate::SlotTarget::new(())
     }
 
     /// The metronome's targets: its level and when it sounds, written with

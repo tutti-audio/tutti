@@ -36,6 +36,7 @@
 //! [`Session::get`]: crate::Session::get
 //! [`Session::update`]: crate::Session::update
 
+mod assign;
 mod base;
 mod batch;
 mod controls;
@@ -47,22 +48,25 @@ mod param;
 #[cfg(feature = "plugin")]
 mod plugin;
 mod program;
+mod published;
 mod range;
 mod saved;
 mod slot;
+mod slot_target;
 mod state;
 mod target;
 mod verbs;
 mod watcher;
 
+pub use assign::{AnyAssign, Assign, Info, Modify};
 #[cfg(feature = "midi")]
 pub(crate) use base::Steps;
 pub(crate) use base::{BaseSlot, Bases};
 pub use batch::{IntoAssign, IntoRead};
 pub(crate) use controls::Write;
-pub use controls::{GainTarget, GainTargetError, MixTarget, ModeTarget};
+pub use controls::{GainKind, GainTargetError, MixKind, ModeKind};
+pub use depth::DepthKind;
 pub(crate) use depth::DepthSlot;
-pub use depth::DepthTarget;
 pub use edit_log::{EditLog, EditMark};
 #[cfg(feature = "plugin")]
 pub use error::{PluginParamRefusal, UnitError};
@@ -75,38 +79,32 @@ pub(crate) use plugin::{
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    MidiMap, PluginAutomationModeTarget, PluginMidiMapTarget, PluginParamTarget,
-    PluginTrackInfoTarget, PluginUnit,
+    MidiMap, PluginAutomationModeKind, PluginMidiMapTarget, PluginParamTarget, PluginTrackInfoKind,
+    PluginUnit,
 };
 pub(crate) use program::{Automation, AutomationCell, AutomationField, Declared, Edited, Field};
-pub use program::{AutomationTarget, CurveTarget, PolarityTarget};
+pub use program::{AutomationTarget, CurveKind, PolarityKind};
+pub(crate) use published::declared_published;
 pub use range::RangeTarget;
 pub(crate) use range::{Bounds, RangeSlot};
 pub use saved::SavedValues;
-pub(crate) use saved::{declared_param, declared_published};
-#[cfg(feature = "midi-hardware")]
-pub use slot::MidiPolicyTarget;
-#[cfg(feature = "midi-hardware")]
-pub use slot::Mpe11Target;
+pub(crate) use saved::declared_param;
 pub(crate) use slot::Redeclared;
 pub(crate) use slot::{
     Cell, ClickVolumeSlot, DepthKey, LoopCell, PublishedSlot, SettingSlot, SettingWord, ShapeKey,
     SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
 };
-pub use slot::{
-    ClickTargets, ClickVolumeTarget, LoopTarget, MeterTarget, OutputPolicyTarget, SettingTarget,
-    TempoTarget,
+pub use slot::{ClickTargets, SettingTarget};
+pub use slot_target::{
+    ClickVolumeKind, LoopKind, MeterKind, OutputPolicyKind, SlotKind, SlotTarget, TempoKind,
 };
+#[cfg(feature = "midi-hardware")]
+pub use slot_target::{MidiPolicyKind, Mpe11Kind};
 #[cfg(feature = "midi")]
-pub use slot::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLatencyTarget};
-#[cfg(feature = "sampler")]
-pub use slot::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
+pub use slot_target::{MpeModeKind, OutputLatencyKind};
 pub use state::Values;
-pub(crate) use state::{Outgoing, Params, ValueState, ValueTable};
-pub use target::{
-    AnyAssign, AnyTarget, Assign, Effective, Info, Modify, Modulatable, ScalarTarget, Target,
-};
-pub(crate) use target::{no_host_gesture, sealed::GestureStep, target_builders};
+pub(crate) use state::{Outgoing, ValueState, ValueTable};
+pub use target::{AnyTarget, Effective, Modulatable, ScalarTarget, Target};
 pub use watcher::{
     Change, ChangedBy, GestureId, GestureState, IntoTargets, IntoWatched, Watchable, Watcher,
 };

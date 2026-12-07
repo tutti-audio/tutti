@@ -134,6 +134,7 @@
 //! plugin is told per `tutti_plugin_host::needs_notify`: on a change of
 //! mode, or if it was never told.
 
+use crate::Target;
 use std::future::{Future as _, IntoFuture as _};
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
@@ -1851,8 +1852,8 @@ impl<'a> Plugin<'a> {
     /// The target of what the host tells the plugin about the track it sits on.
     /// A format with no place for it takes it and drops it.
     #[must_use]
-    pub fn track_info(&self) -> crate::PluginTrackInfoTarget {
-        crate::PluginTrackInfoTarget::new(self.node)
+    pub fn track_info(&self) -> crate::SlotTarget<crate::PluginTrackInfoKind> {
+        crate::SlotTarget::new(self.node)
     }
 
     /// The controller table the plugin declares (VST3 `IMidiMapping`, AU's
@@ -1878,10 +1879,10 @@ impl<'a> Plugin<'a> {
     /// for a plugin whose format has no such channel
     /// ([`Features::AUTOMATION_STATE`](tutti_plugin_types::Features) clear).
     #[must_use]
-    pub fn automation_mode(&self) -> Option<crate::PluginAutomationModeTarget> {
+    pub fn automation_mode(&self) -> Option<crate::SlotTarget<crate::PluginAutomationModeKind>> {
         self.hosted
             .takes_automation_mode()
-            .then(|| crate::PluginAutomationModeTarget::new(self.node))
+            .then(|| crate::SlotTarget::new(self.node))
     }
 }
 

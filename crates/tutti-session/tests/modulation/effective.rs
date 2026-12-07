@@ -6,6 +6,7 @@
 use crate::common;
 use crate::common::declared::{BLOCK, LevelConfig, Parts, cutoff, macro_patch, settle};
 use crate::offline::offline_48k;
+use tutti_session::{Modulatable, Target};
 
 use tutti_session::{KeyError, Session, ValueErrorKind};
 use tutti_units::{Hz, LineRange};

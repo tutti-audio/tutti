@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tutti_session::Target;
 
 use crate::common::{MF, Seen, Tap, blocks, note, offline, play};
 use tutti_buffers::ChannelLayout;

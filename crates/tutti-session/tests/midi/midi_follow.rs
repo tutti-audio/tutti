@@ -11,6 +11,7 @@ use tutti_fixtures::WavePlanes;
 use tutti_platform::Instant;
 #[cfg(feature = "export")]
 use tutti_session::ToMemory;
+use tutti_session::{Modulatable, Target};
 
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};

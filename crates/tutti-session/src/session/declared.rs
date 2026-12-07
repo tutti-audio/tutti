@@ -27,7 +27,7 @@ use crate::patch::{
 #[cfg(any(feature = "capture", feature = "plugin"))]
 use crate::single_use::check_single_use;
 use crate::value::{Redeclared, declared_param, declared_published};
-use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
+use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session, Target};
 
 mod check;
 #[cfg(feature = "midi")]
