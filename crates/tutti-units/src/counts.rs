@@ -48,7 +48,7 @@ unit! {
 
 unit! {
     /// A count of MIDI messages: how many messages something happened to (a
-    /// mapped message the host cannot translate).
+    /// message the host cannot translate for a map entry).
     pub struct Messages(u64): Display, Counted, Saturating;
 }
 

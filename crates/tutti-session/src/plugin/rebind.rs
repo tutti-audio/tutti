@@ -206,11 +206,13 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
         } = staged;
         commit.commit(main);
         // The record follows the node that holds the Processor.
-        if let Some(controls) = &controls {
-            self.graph.adopt(&controls.meter());
-        }
-        if let Some(hosted) = self.graph.plugins.get_mut(&node) {
-            hosted.take_over(controls);
+        if self.graph.plugins.contains_key(&node) {
+            if let Some(controls) = &controls {
+                self.graph.adopt(&controls.meter());
+            }
+            if let Some(hosted) = self.graph.plugins.get_mut(&node) {
+                hosted.take_over(controls);
+            }
         }
         RebindState::Settling { rebinder, laid_out }
     }

@@ -859,7 +859,7 @@ fn a_midi_map_reading_stays_on_the_old_node_when_the_graph_fails_the_swap() {
     let mut refused = false;
     while !refused {
         assert!(Instant::now() < deadline, "no refusal was reported");
-        refused = r.until("an update", |_| true).iter().any(|e| {
+        refused = r.s.update().into_iter().any(|e| {
             matches!(
                 e,
                 SessionEvent::Plugin(PluginEvent {
@@ -868,6 +868,8 @@ fn a_midi_map_reading_stays_on_the_old_node_when_the_graph_fails_the_swap() {
                 })
             )
         });
+        let _ = r.channel(0);
+        thread::yield_now();
     }
     assert_eq!(r.s.node(&PLUGIN).unwrap().outputs(), 2, "the node stays");
     r.until(
