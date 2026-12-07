@@ -253,7 +253,7 @@ pub use model::graph::{
     Topology, Valid,
 };
 pub use model::mode::{MixError, ModeError, NodeMix, NodeMode};
-pub use model::param_cells::{EffectiveCell, ParamIn, ParamRangeError};
+pub use model::param_cells::{EffectiveCell, MixIn, MixRangeError, ParamIn, ParamRangeError};
 pub use model::pass::{Pass, PassError};
 pub use model::spec::{
     EventEdge, EventInputPort, EventOutputPort, GraphInvalid, GraphSpec, ValidGraph,
@@ -273,6 +273,7 @@ mod error_bounds {
         err::<crate::EventCapacityError>();
         err::<crate::ForkError>();
         err::<crate::ParamRangeError>();
+        err::<crate::MixRangeError>();
         err::<crate::EdgeGainError>();
         err::<crate::VerifyError>();
     }

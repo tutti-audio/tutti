@@ -5,6 +5,7 @@
 //! fork have no ramp, and a port leaving its source is carried by the
 //! source's declick alone.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Editor, EventOutputPort, Executor, ForkTarget, OutputPort, ParamIn, PortSource,
     testing as common, testing::WireDeclared,
@@ -130,10 +131,9 @@ impl<F: Float> Node<F> for Speak {
 
 const KNOB: NodeKey = NodeKey(1);
 const SRC: NodeKey = NodeKey(2);
-const CUTOFF: ParamIn = ParamIn {
-    node: KNOB,
-    param: tutti_units::UnitAddr::first(UnitParam::Cutoff),
-};
+fn cutoff_port() -> ParamIn {
+    param_in(KNOB, UnitParam::Cutoff)
+}
 
 /// The declick in frames at the test rate.
 fn declick() -> usize {
@@ -292,7 +292,7 @@ fn smoothing_is_not_driven_and_the_effective_cell_shows_the_base() {
     let mut rig = Rig::<f64>::new(64, 1.0, 3.0);
     let cell = rig
         .ed
-        .param_effective_cell(CUTOFF)
+        .param_effective_cell(cutoff_port())
         .expect("a declared param");
     let _ = rig.run(128);
     rig.smooth.store(Hz::new(2.0));
@@ -309,7 +309,7 @@ fn smoothing_is_not_driven_and_the_effective_cell_shows_the_base() {
         }),
     );
     rig.ed
-        .connect_param(CUTOFF, EventOutputPort::new(SRC, 0))
+        .connect_param(cutoff_port(), EventOutputPort::new(SRC, 0))
         .unwrap();
     rig.ed.commit().expect("connects");
     rig.exec.apply_pending();
@@ -380,7 +380,7 @@ fn a_source_removed_leaves_the_declick_crossfade_alone() {
     rig.ed
         .insert(SRC, "say", ForkByClone(Speak { at: 10, value: 7.0 }));
     rig.ed
-        .connect_param(CUTOFF, EventOutputPort::new(SRC, 0))
+        .connect_param(cutoff_port(), EventOutputPort::new(SRC, 0))
         .unwrap();
     rig.ed.commit().expect("connects");
     rig.exec.apply_pending();
@@ -392,7 +392,7 @@ fn a_source_removed_leaves_the_declick_crossfade_alone() {
     rig.smooth.store(Hz::new(2.0));
     assert!(
         rig.ed
-            .disconnect_param(CUTOFF, EventOutputPort::new(SRC, 0))
+            .disconnect_param(cutoff_port(), EventOutputPort::new(SRC, 0))
     );
     rig.ed.commit().expect("disconnects");
     rig.exec.apply_pending();
@@ -441,7 +441,7 @@ fn a_crossfade_block_steps_its_params_once() {
         }),
     );
     rig.ed
-        .connect_param(CUTOFF, EventOutputPort::new(SRC, 0))
+        .connect_param(cutoff_port(), EventOutputPort::new(SRC, 0))
         .unwrap();
     rig.ed
         .replace(

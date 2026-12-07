@@ -7,6 +7,7 @@
 //! parallel and no-allocation gates are in `rt_no_alloc_modulation.rs`,
 //! beside the gated pool they share.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget,
     InputPort, OutputPort, ParamIn, PortSource, testing::declare_outputs, testing::feed_output,
@@ -360,10 +361,7 @@ fn tap(ed: &mut Editor, from: u64, tap: u64) {
 }
 
 fn cutoff(node: u64) -> ParamIn {
-    ParamIn {
-        node: NodeKey(node),
-        param: UnitParam::Cutoff.into(),
-    }
+    param_in(NodeKey(node), UnitParam::Cutoff)
 }
 
 /// A probe at `probe` (cutoff ranged `0..=1`) fed by a lane at `lane`

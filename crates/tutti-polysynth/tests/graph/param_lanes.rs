@@ -4,8 +4,9 @@
 //!
 //! A note at frame 0 into a saw synth, 120 BPM at 48 kHz.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, OutputPort, ParamIn, PortSource, Renderer,
+    Editor, EventEdge, EventInputPort, EventOutputPort, OutputPort, PortSource, Renderer,
     testing::WireDeclared,
 };
 
@@ -129,10 +130,7 @@ fn render_with_knob(synth: PolySynth<f32>, drive: Option<Drive>) -> ([Vec<f32>; 
     ed.commit().expect("commits");
     let driven = drive.as_ref().map(|d| d.param);
     if let Some(d) = drive {
-        let at = ParamIn {
-            node: SYNTH,
-            param: d.param.into(),
-        };
+        let at = param_in(SYNTH, d.param);
         ed.set_param_range(at, d.range)
             .expect("the synth is placed");
         let range = ed

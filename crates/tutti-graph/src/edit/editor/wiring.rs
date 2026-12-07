@@ -4,8 +4,8 @@
 use tutti_buffers::{ChannelLayout, ChannelSet, Float};
 
 use super::{Editor, MissingSource, WireError};
-use crate::model::mode::NodeMix;
-use crate::model::param_cells::ParamIn;
+
+use crate::model::param_cells::{MixIn, ParamIn};
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
 use crate::{Edge, EdgeId, InputPort, MainOutputId, PortSource, Topology};
 use tutti_graph_node::{Resolution, Shape};
@@ -122,19 +122,18 @@ impl<F: Float> Editor<F> {
     ///
     /// Refused, changing nothing: [`WireError::Missing`] for `at`'s node or
     /// `from`'s not existing ([`MissingSource::Node`]), a param the node does
-    /// not declare ([`MissingSource::Param`]; a node's mix is declared by
-    /// every node) or `from` past its node's event outputs
+    /// not declare ([`MissingSource::Param`]) or `from` past its node's event outputs
     /// ([`MissingSource::EventPort`]).
     ///
     /// Returns whether the port's source changed: wiring the source it
     /// already has changes nothing.
     pub fn connect_param(&mut self, at: ParamIn, from: EventOutputPort) -> Result<bool, WireError> {
-        let shape = self.shape_of(at.node)?;
+        let shape = self.shape_of(at.node())?;
         // The declaration `compile` checks (`UnknownParam`).
-        if at.param != NodeMix::ADDR && shape.params.index_of(at.param).is_none() {
+        if shape.params.index_of(at.param()).is_none() {
             return Err(MissingSource::Param {
-                node: at.node,
-                param: at.param,
+                node: at.node(),
+                param: at.param(),
             }
             .into());
         }
@@ -150,6 +149,34 @@ impl<F: Float> Editor<F> {
     /// again. Returns whether `from` was its source.
     pub fn disconnect_param(&mut self, at: ParamIn, from: EventOutputPort) -> bool {
         self.spec.params.get(&at) == Some(&from) && self.spec_mut().disconnect_param(at, from)
+    }
+
+    /// Drives `at`'s mix from event output `from`, in place of any source it
+    /// had ([`GraphSpec::connect_mix`](crate::GraphSpec::connect_mix) states
+    /// how a driven mix is computed).
+    ///
+    /// # Errors
+    ///
+    /// Refused, changing nothing: [`WireError::Missing`] for `at`'s node or
+    /// `from`'s not existing ([`MissingSource::Node`]) or `from` past its
+    /// node's event outputs ([`MissingSource::EventPort`]).
+    ///
+    /// Returns whether the mix's source changed: wiring the source it
+    /// already has changes nothing.
+    pub fn connect_mix(&mut self, at: MixIn, from: EventOutputPort) -> Result<bool, WireError> {
+        self.shape_of(at.0)?;
+        self.check_event_out(from)?;
+        if self.spec.mixes.get(&at) == Some(&from) {
+            return Ok(false);
+        }
+        self.spec_mut().connect_mix(at, from);
+        Ok(true)
+    }
+
+    /// Stops driving `at`'s mix from `from`: the mix reads its base again.
+    /// Returns whether `from` was its source.
+    pub fn disconnect_mix(&mut self, at: MixIn, from: EventOutputPort) -> bool {
+        self.spec.mixes.get(&at) == Some(&from) && self.spec_mut().disconnect_mix(at, from)
     }
 
     /// Drives edge `id`'s gain from event output `from`

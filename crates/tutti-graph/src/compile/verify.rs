@@ -929,10 +929,7 @@ mod tests {
         ]);
         let mut spec = GraphSpec::new(t);
         let _ = spec.connect_param(
-            ParamIn {
-                node: NodeKey(2),
-                param: UnitParam::Cutoff.into(),
-            },
+            ParamIn::new(NodeKey(2), UnitParam::Cutoff.into()).expect("a declared address"),
             EventOutputPort::new(NodeKey(3), 0),
         );
         let valid = spec.validate().expect("valid");

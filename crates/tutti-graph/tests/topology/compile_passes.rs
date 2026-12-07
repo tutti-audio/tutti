@@ -4,11 +4,11 @@
 //! Thirteen fixed shapes (`shapes()`) cover the latency cases.
 //! `tutti_graph` is the pure pass the plan's delays must equal.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     AudioDelayKey, BusOutputPort, CompileError, CycleEdge, Edge, EventEdge, EventInputPort,
     EventOutputPort, FeedbackFrom, GraphInvalid, GraphSpec, InputPort, Invalid, NodeBus, NodeSpec,
-    Op, OutputPort, ParamIn, PortSource, Shapes, Topology, compile, delays, latency_plan,
-    testing as common,
+    Op, OutputPort, PortSource, Shapes, Topology, compile, delays, latency_plan, testing as common,
 };
 
 use std::collections::BTreeMap;
@@ -590,10 +590,7 @@ fn a_cycle_through_an_event_edge_is_an_error_naming_its_edges() {
 /// and an acyclic spec has none.
 #[test]
 fn a_spec_names_the_cycle_a_param_edge_closes() {
-    let param = ParamIn {
-        node: A,
-        param: UnitParam::Cutoff.into(),
-    };
+    let param = param_in(A, UnitParam::Cutoff);
     let mut g = two_node_spec();
     edge(&mut g.topology, at(B, 0), out(A, 0));
     assert_eq!(g.cycle(), None, "a chain is acyclic");
@@ -644,10 +641,7 @@ fn a_spec_names_the_cycle_a_param_edge_closes() {
 /// edge there is none. A feed from the main input is no dependency.
 #[test]
 fn a_spec_names_the_cycle_an_unlowered_bus_edge_closes() {
-    let param = ParamIn {
-        node: A,
-        param: UnitParam::Cutoff.into(),
-    };
+    let param = param_in(A, UnitParam::Cutoff);
     let (source, sink) = (NodeBus::new(A, 0), NodeBus::new(B, 0));
     let mut g = two_node_spec();
     g.connect_bus(BusOutputPort::Node(source), sink);

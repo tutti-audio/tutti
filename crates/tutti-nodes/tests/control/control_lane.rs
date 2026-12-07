@@ -6,6 +6,7 @@
 //! one-participant == parallel and no-allocation gates are in
 //! `rt_no_alloc_modulation.rs`, beside the gated pool they share.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkTarget, OutputPort,
     ParamIn, PortSource, testing::declare_outputs, testing::feed_output,
@@ -153,10 +154,7 @@ impl Node for Feed {
 // ---------------------------------------------------------------- rigs ---
 
 fn cutoff(node: u64) -> ParamIn {
-    ParamIn {
-        node: NodeKey(node),
-        param: UnitParam::Cutoff.into(),
-    }
+    param_in(NodeKey(node), UnitParam::Cutoff)
 }
 
 fn out(node: u64, port: u16) -> PortSource {

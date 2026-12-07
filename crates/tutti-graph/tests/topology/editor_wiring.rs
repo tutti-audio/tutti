@@ -3,9 +3,10 @@
 //! node, port or channel that does not exist fails at the call, the graph
 //! as it was.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Edge, EdgeGainError, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor,
-    InputPort, MissingSource, OutputPort, ParamIn, PortSource, WireError,
+    InputPort, MissingSource, OutputPort, PortSource, WireError,
     testing::{WireDeclared, declare_outputs, feed_output},
 };
 
@@ -334,19 +335,13 @@ fn param_and_edge_gain_sources_are_written_and_taken_out() {
     ed.connect_edge(wire).expect("wires");
     let driver = EventOutputPort::new(key(2), 0);
 
-    let at = ParamIn {
-        node: key(1),
-        param: UnitParam::Volume.into(),
-    };
+    let at = param_in(key(1), UnitParam::Volume);
     ed.connect_param(at, driver).expect("wires");
     assert_eq!(ed.spec().params[&at], driver);
     assert!(!ed.disconnect_param(at, EventOutputPort::new(key(2), 5)));
     assert!(ed.disconnect_param(at, driver));
     assert!(ed.spec().params.is_empty());
-    let undeclared = ParamIn {
-        node: key(1),
-        param: UnitParam::Drive.into(),
-    };
+    let undeclared = param_in(key(1), UnitParam::Drive);
     assert_eq!(
         ed.connect_param(undeclared, driver),
         Err(WireError::Missing(MissingSource::Param {
@@ -356,7 +351,7 @@ fn param_and_edge_gain_sources_are_written_and_taken_out() {
     );
     assert!(ed.spec().params.is_empty());
     assert_eq!(
-        ed.connect_param(ParamIn { node: key(9), ..at }, driver),
+        ed.connect_param(param_in(key(9), at.param()), driver),
         Err(WireError::Missing(MissingSource::Node { node: key(9) })),
     );
 
@@ -408,10 +403,7 @@ fn a_wiring_call_that_changes_nothing_leaves_the_revision() {
     ed.insert(key(2), "events", Unforkable(Events));
     let wire = into_output(0, out(1));
     let driver = EventOutputPort::new(key(2), 0);
-    let at = ParamIn {
-        node: key(1),
-        param: UnitParam::Volume.into(),
-    };
+    let at = param_in(key(1), UnitParam::Volume);
     let sink = EventInputPort::new(key(2), 0);
     let edge = EventEdge::Direct(driver);
     let topology = ChannelSet::from(tutti_buffers::ChannelTopology::STEREO);

@@ -5,14 +5,16 @@ use std::collections::BTreeMap;
 
 use tutti_buffers::Float;
 use tutti_rt::ParamCell;
-use tutti_units::{Gain, LineRange, Mix, ParamRange};
+use tutti_units::{Gain, LineRange, Mix, ParamRange, UnitParam};
 
 use super::{CommitError, Editor, write};
 use crate::EdgeId;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
-use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRangeError, range_view};
+use crate::model::param_cells::{
+    EffectiveCell, MixIn, MixRangeError, ParamIn, ParamRangeError, range_view,
+};
 use crate::model::pass::Pass;
 use tutti_graph_node::{NodeKey, ParamRangeCell};
 
@@ -58,23 +60,49 @@ impl<F: Float> Editor<F> {
         at: ParamIn,
         range: ParamRange,
     ) -> Result<(), ParamRangeError> {
-        let Some(view) = range_view(range, at.param.param) else {
+        let Some(view) = range_view(range, at.param().param) else {
             return Err(ParamRangeError::InvalidRange { at });
         };
-        if !self.spec.topology.nodes.contains_key(&at.node) {
-            return Err(ParamRangeError::NoSuchNode { node: at.node });
+        if !self.spec.topology.nodes.contains_key(&at.node()) {
+            return Err(ParamRangeError::NoSuchNode { node: at.node() });
         }
         self.touch();
         self.values.set_range(at, view);
-        if at.param == NodeMix::ADDR {
-            // The node's mix: its range is the mode cell's.
-            if let Some(cell) = self.entries.mode(at.node) {
-                cell.store_range(view);
-            }
-        } else {
-            self.entries.store_range(at, view);
+        self.entries.store_range(at, view);
+        Ok(())
+    }
+
+    /// Limits what `at`'s driven mix is clamped to, **without a commit**: the
+    /// range of [`set_param_range`](Self::set_param_range) for a node's mix.
+    /// The value is clamped to `0..=1` whatever range is given (a mix off the
+    /// ends is not a blend), and a range set before a commit is the initial
+    /// range of the unit the commit places.
+    ///
+    /// # Errors
+    ///
+    /// Refused, changing nothing: [`MixRangeError::InvalidRange`] for an arc
+    /// and [`MixRangeError::NoSuchNode`] for a key with no node.
+    pub fn limit_mix(&mut self, at: MixIn, range: ParamRange) -> Result<(), MixRangeError> {
+        let Some(view) = range_view(range, UnitParam::Wet) else {
+            return Err(MixRangeError::InvalidRange { at });
+        };
+        if !self.spec.topology.nodes.contains_key(&at.0) {
+            return Err(MixRangeError::NoSuchNode { node: at.0 });
+        }
+        self.touch();
+        self.values.set_mix_range(at, view);
+        if let Some(cell) = self.entries.mode(at.0) {
+            cell.store_range(view);
         }
         Ok(())
+    }
+
+    /// A read-only handle on `at`'s live mix range cell, the very cell its
+    /// lane clamps to and [`limit_mix`](Self::limit_mix) publishes to, for a
+    /// control lane (see [`param_range_cell`](Self::param_range_cell)).
+    /// Control side. `None` for a node not staged.
+    pub fn mix_range_cell(&self, at: MixIn) -> Option<ParamRangeCell> {
+        self.entries.mode(at.0).map(ModeCell::range_cell)
     }
 
     /// A read-only handle on `at`'s live range cell, the very cell its port
@@ -92,9 +120,6 @@ impl<F: Float> Editor<F> {
     /// a range set reaches the new unit's cells only: the old unit, still
     /// running, keeps the range it had.
     pub fn param_range_cell(&self, at: ParamIn) -> Option<ParamRangeCell> {
-        if at.param == NodeMix::ADDR {
-            return self.entries.mode(at.node).map(ModeCell::range_cell);
-        }
         self.entries.range_cell(at)
     }
 
@@ -103,14 +128,11 @@ impl<F: Float> Editor<F> {
     /// it through `Session::get(target.effective())`.
     ///
     /// `None` for a node not staged, one whose unit does not declare
-    /// `at.param`, and a node's mix. As with
+    /// `at.param`. As with
     /// [`param_range_cell`](Self::param_range_cell), staging a unit with
     /// another list of params gives the key fresh cells: ask again after such
     /// a replace.
     pub fn param_effective_cell(&self, at: ParamIn) -> Option<EffectiveCell> {
-        if at.param == NodeMix::ADDR {
-            return None;
-        }
         self.entries.effective(at)
     }
 
@@ -454,10 +476,7 @@ impl<F: Float> Editor<F> {
         let heard = |key: NodeKey| {
             (self.values.mode(key) == NodeMode::Bypassed && !self.bypasses_itself(key))
                 || self.values.mix(key) != Mix::WET
-                || self.spec.params.contains_key(&ParamIn {
-                    node: key,
-                    param: NodeMix::ADDR,
-                })
+                || self.spec.mixes.contains_key(&MixIn(key))
         };
         for &key in self.spec.topology.nodes.keys() {
             if heard(key)

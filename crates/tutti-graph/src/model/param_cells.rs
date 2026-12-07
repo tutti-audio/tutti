@@ -10,14 +10,80 @@ use tutti_units::{ArcDegrees, Azimuth, ParamRange, UnitAddr, UnitParam};
 
 use tutti_graph_node::{NodeKey, ParamPorts, ParamRangeCell, ParamRangeReader, RangeView};
 
-/// A modulatable param of a node: the sink of a param edge.
+/// A modulatable param of a node: the sink of a param edge. A node's mix is
+/// no `ParamIn`: it is a [`MixIn`].
+///
+/// Built by [`new`](Self::new), which refuses the address a node's mix is
+/// driven at, or by [`declared`](Self::declared) over a node's own list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ParamIn {
+    node: NodeKey,
+    param: UnitAddr,
+}
+
+impl ParamIn {
+    /// `param` of `node`; `None` for [`ParamPorts::MIX_ADDR`], the address the
+    /// graph reserves for a node's mix (see [`MixIn`]). Never clamps.
+    ///
+    /// There is no `TryFrom<(NodeKey, UnitAddr)>`: the mix address is the one
+    /// way a pair is refused, which the `Option` states whole.
+    #[must_use]
+    pub fn new(node: NodeKey, param: UnitAddr) -> Option<Self> {
+        (param != ParamPorts::MIX_ADDR).then_some(Self { node, param })
+    }
+
     /// The node.
-    pub node: NodeKey,
-    /// Which of its declared params: a bare [`UnitParam`] converts to its
-    /// index-0 address (`param.into()`).
-    pub param: UnitAddr,
+    #[must_use]
+    pub fn node(self) -> NodeKey {
+        self.node
+    }
+
+    /// Which of its declared params (a bare [`UnitParam`] is its index-0
+    /// address, `param.into()`).
+    #[must_use]
+    pub fn param(self) -> UnitAddr {
+        self.param
+    }
+
+    /// Each param `ports` declares for `node`, as its port index and key, in
+    /// port order. A declared list never holds the mix address
+    /// ([`ParamPortsError::Reserved`](tutti_graph_node::ParamPortsError::Reserved)),
+    /// so every entry is a valid key.
+    pub fn declared(
+        node: NodeKey,
+        ports: &ParamPorts,
+    ) -> impl Iterator<Item = (u16, ParamIn)> + '_ {
+        ports
+            .as_slice()
+            .iter()
+            .zip(0u16..)
+            .map(move |(&param, k)| (k, Self { node, param }))
+    }
+}
+
+/// A node's mix as the sink of a mix edge: the drive of its
+/// [`Mix`](tutti_units::Mix), which no node declares. It follows the rules of
+/// a param port (one source, replaces the base, the declick, PDC) with the
+/// mix cell ([`Editor::set_mix`](crate::Editor::set_mix)) as the base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MixIn(pub NodeKey);
+
+/// Why [`Editor::limit_mix`](crate::Editor::limit_mix) refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MixRangeError {
+    /// The spec has no node at the key.
+    #[error("no node {} to limit the mix of", .node.0)]
+    NoSuchNode {
+        /// The key.
+        node: NodeKey,
+    },
+    /// The range is an arc ([`ParamRange::Circular`]); a mix is not circular.
+    #[error("the range of {at:?} is an arc, and a mix is not circular")]
+    InvalidRange {
+        /// The mix.
+        at: MixIn,
+    },
 }
 
 /// Why [`Editor::set_param_range`](crate::Editor::set_param_range) refused.

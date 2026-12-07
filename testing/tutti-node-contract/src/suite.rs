@@ -963,7 +963,11 @@ impl Row {
             )))));
             g.connect(lat, 0, n, 0);
         }
-        g.connect_param(ParamIn { node: n, param }, EventOutputPort::new(src, 0));
+        let at = ParamIn::declared(n, &shape.params)
+            .map(|(_, at)| at)
+            .find(|at| at.param() == param)
+            .expect("the declared param was asserted above");
+        g.connect_param(at, EventOutputPort::new(src, 0));
         g.connect_output(n, self.output as usize, 0);
         let (ed, exec) = g
             .build(Prepare::new(

@@ -3,6 +3,7 @@
 //! and 200 lanes of every layer kind with republishes, knob writes and range edits between
 //! blocks. The LFO, the delays and the modulation effects are rows of the table.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     EdgeId,
     testing::{WireDeclared, declare_outputs},
@@ -68,7 +69,7 @@ impl tutti_nodes::automation::Curve for SineCurve {
 /// (the linear fallback), and a curve with no pieces.
 fn lane_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use std::sync::Arc;
-    use tutti_graph::{EventOutputPort, OutputPort, ParamIn, PortSource};
+    use tutti_graph::{EventOutputPort, OutputPort, PortSource};
     use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_modulation::ControlProgram;
     use tutti_nodes::automation::Exponent;
@@ -114,14 +115,8 @@ fn lane_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
         let (l, p) = (NodeKey(10 + k as u64), NodeKey(20 + k as u64));
         ed.insert(l, "lane", lane);
         ed.insert(p, "probe", Unforkable(ParamProbe));
-        ed.connect_param(
-            ParamIn {
-                node: p,
-                param: UnitParam::Cutoff.into(),
-            },
-            EventOutputPort::new(l, 0),
-        )
-        .unwrap();
+        ed.connect_param(param_in(p, UnitParam::Cutoff), EventOutputPort::new(l, 0))
+            .unwrap();
         outputs.push(PortSource::Node(OutputPort::new(p, 0)));
     }
     ed.wire_declared_outputs(outputs).unwrap();
@@ -400,17 +395,14 @@ fn lanes_200(
     tutti_graph::Executor,
     Vec<(tutti_nodes::automation::LaneControls, tutti_rt::ParamCell)>,
 ) {
-    use tutti_graph::{EventOutputPort, OutputPort, ParamIn, PortSource};
+    use tutti_graph::{EventOutputPort, OutputPort, PortSource};
     use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_units::Samples;
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
         SampleRate::SR_48K,
         MaxBlock::of(Samples::new(max)),
     ));
-    let at = |k: usize| ParamIn {
-        node: NodeKey(1000 + (k / 8) as u64),
-        param: PROBE8[k % 8].into(),
-    };
+    let at = |k: usize| param_in(NodeKey(1000 + (k / 8) as u64), PROBE8[k % 8]);
     for j in 0..25u64 {
         ed.insert(NodeKey(1000 + j), "probe", Unforkable(Probe8));
         for p in 0..8 {
@@ -451,7 +443,6 @@ fn lane_moves(
     controls: &[(tutti_nodes::automation::LaneControls, tutti_rt::ParamCell)],
     block: usize,
 ) {
-    use tutti_graph::ParamIn;
     use tutti_graph_node::NodeKey;
     if block % 10 == 9 {
         for (k, (c, _)) in controls.iter().enumerate() {
@@ -466,10 +457,7 @@ fn lane_moves(
     }
     if block % 15 == 14 {
         for k in (block % 9..200).step_by(9) {
-            let at = ParamIn {
-                node: NodeKey(1000 + (k / 8) as u64),
-                param: PROBE8[k % 8].into(),
-            };
+            let at = param_in(NodeKey(1000 + (k / 8) as u64), PROBE8[k % 8]);
             let hi = 800.0 + ((k + block) % 5) as f32 * 100.0;
             ed.set_param_range(at, tutti_graph::testing::line(0.0, f64::from(hi)))
                 .expect("a probe");
@@ -685,8 +673,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use atomic_float::AtomicF64;
     use std::sync::Arc;
     use tutti_graph::{
-        Edge, EventEdge, EventInputPort, EventOutputPort, InputPort, OutputPort, ParamIn,
-        PortSource,
+        Edge, EventEdge, EventInputPort, EventOutputPort, InputPort, OutputPort, PortSource,
     };
     use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
     use tutti_modulation::{
@@ -703,10 +690,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
         MaxBlock::of(Samples::new(max)),
     ));
     let probe = |k: usize| NodeKey(5000 + k as u64);
-    let cutoff = |k: usize| ParamIn {
-        node: probe(k),
-        param: UnitParam::Cutoff.into(),
-    };
+    let cutoff = |k: usize| param_in(probe(k), UnitParam::Cutoff);
     for k in 0..2 * CHAINS {
         ed.insert(probe(k), "probe", ForkByClone(ParamProbe));
         {
@@ -968,7 +952,7 @@ fn signal_sources_are_allocation_free_serial_and_on_a_pool() {
 /// path.)
 #[test]
 fn a_republished_program_is_allocation_free_on_the_audio_thread() {
-    use tutti_graph::{Edge, Editor, EventOutputPort, InputPort, OutputPort, ParamIn, PortSource};
+    use tutti_graph::{Edge, Editor, EventOutputPort, InputPort, OutputPort, PortSource};
     use tutti_graph_node::{ForkByClone, NodeKey, Prepare, TransportPosition};
     use tutti_modulation::{
         Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, RouteSource, TargetDecl,
@@ -1054,10 +1038,7 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     };
     let mut compiled =
         compile(&decl, None, ed.play_reading(), ed.prepare().sample_rate()).expect("compiles");
-    let at = ParamIn {
-        node: filter,
-        param: UnitParam::Cutoff.into(),
-    };
+    let at = param_in(filter, UnitParam::Cutoff);
     ed.set_param_range(at, tutti_graph::testing::line(100.0, 4_000.0))
         .expect("the filter's cutoff");
     let range = ed.param_range_cell(at).expect("its range cell");
@@ -1066,8 +1047,8 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
             lane,
             "control-lane",
             ControlLaneNode::from(
-                UnitLaneConfig::new(at.param, compiled.programs[&cutoff].clone())
-                    .knob(params.cell(at.param).expect("the cutoff has a cell"))
+                UnitLaneConfig::new(at.param(), compiled.programs[&cutoff].clone())
+                    .knob(params.cell(at.param()).expect("the cutoff has a cell"))
                     .range(range),
             ),
         )

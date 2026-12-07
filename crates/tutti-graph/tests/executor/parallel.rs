@@ -11,6 +11,7 @@
 //! on random graphs as well; this file is the direct comparison, on one graph
 //! that has everything at once.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, FeedbackFrom,
     ForkTarget, InputPort, OutputPort, ParamIn, PortSource, testing as common,
@@ -319,14 +320,8 @@ fn build(ed: &mut Editor) {
         EventEdge::Direct(ev_out(21)),
     )
     .unwrap();
-    let cut = ParamIn {
-        node: NodeKey(30),
-        param: tutti_units::UnitParam::Cutoff.into(),
-    };
-    let q = ParamIn {
-        node: NodeKey(30),
-        param: tutti_units::UnitParam::Q.into(),
-    };
+    let cut = param_in(NodeKey(30), tutti_units::UnitParam::Cutoff);
+    let q = param_in(NodeKey(30), tutti_units::UnitParam::Q);
     ed.connect_param(cut, ev_out(31)).unwrap();
     ed.connect_param(q, ev_out(32)).unwrap();
     ed.commit().expect("the graph commits");
@@ -359,10 +354,8 @@ fn render(ed: &mut Editor, exec: &mut Executor, blocks: &[usize]) -> Vec<Vec<f32
 
 /// The param sink's two ports.
 fn sink_ports() -> [ParamIn; 2] {
-    [tutti_units::UnitParam::Cutoff, tutti_units::UnitParam::Q].map(|param| ParamIn {
-        node: NodeKey(30),
-        param: param.into(),
-    })
+    [tutti_units::UnitParam::Cutoff, tutti_units::UnitParam::Q]
+        .map(|param| param_in(NodeKey(30), param))
 }
 
 /// [`render`], moving the param sink's ranges between blocks

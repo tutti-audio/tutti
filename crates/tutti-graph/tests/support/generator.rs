@@ -62,8 +62,8 @@ pub(crate) struct Desc {
     pub bases: BTreeMap<EdgeId, Gain>,
     /// The range of each gain lane.
     pub gain_ranges: BTreeMap<EdgeId, tutti_units::LineRange<tutti_units::Gain>>,
-    /// The range of each node's mix port.
-    pub port_ranges: BTreeMap<tutti_graph::ParamIn, tutti_units::ParamRange>,
+    /// The range of each node's mix.
+    pub mix_ranges: BTreeMap<tutti_graph::MixIn, tutti_units::ParamRange>,
 }
 
 pub(crate) fn random_kind(rng: &mut Rng) -> Kind {
@@ -312,7 +312,7 @@ pub(crate) fn random_graph(seed: u64) -> Desc {
         rng: Rng::new(0),
         bases: BTreeMap::new(),
         gain_ranges: BTreeMap::new(),
-        port_ranges: BTreeMap::new(),
+        mix_ranges: BTreeMap::new(),
         spec: GraphSpec::new(Topology {
             inputs: ChannelLayout::from_count(1 + u16::try_from(rng.below(3)).expect("below 3")),
             ..Topology::default()

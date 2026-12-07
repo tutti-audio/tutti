@@ -26,8 +26,11 @@ use tutti_fixtures::Noise;
 
 use atomic_float::AtomicF64;
 use tutti_curve::Law;
-use tutti_graph::{Editor, EventOutputPort, GraphBuilder, NodeMix, ParamIn, Renderer};
-use tutti_graph_node::{IntoNode, NodeKey, NodeParts, ParamNode, Prepare, declick_frames};
+use tutti_graph::testing::param_in;
+use tutti_graph::{Editor, EventOutputPort, GraphBuilder, MixIn, NodeMix, ParamIn, Renderer};
+use tutti_graph_node::{
+    IntoNode, NodeKey, NodeParts, ParamNode, ParamRangeCell, Prepare, declick_frames,
+};
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, Polarity, Waveform,
 };
@@ -115,18 +118,28 @@ fn konst(depth: f64) -> Layer {
 /// have been committed); one without sends its knob, unranged.
 fn drive(ed: &mut Editor, at: ParamIn, knob: impl Into<ParamCell>, layers: Vec<Layer>) {
     let range = (!layers.is_empty()).then(|| ed.param_range_cell(at).expect("committed"));
+    insert_lane(ed, at.param(), knob, layers, range);
+    ed.connect_param(at, EventOutputPort::new(LANE, 0)).unwrap();
+    ed.commit().expect("the lane commits");
+}
+
+/// The lane at [`LANE`] that sends `addr`: `knob` and `layers` on `range`.
+fn insert_lane(
+    ed: &mut Editor,
+    addr: UnitAddr,
+    knob: impl Into<ParamCell>,
+    layers: Vec<Layer>,
+    range: Option<ParamRangeCell>,
+) {
     let program = ControlProgramBuilder::new()
         .layers(layers)
         .build()
         .expect("a valid program");
-    let mut config = UnitLaneConfig::new(at.param, program).knob(knob.into());
+    let mut config = UnitLaneConfig::new(addr, program).knob(knob.into());
     if let Some(range) = range {
         config = config.range(range);
     }
-    let lane = ControlLaneNode::from(config);
-    ed.insert(LANE, "lane", lane);
-    ed.connect_param(at, EventOutputPort::new(LANE, 0)).unwrap();
-    ed.commit().expect("the lane commits");
+    ed.insert(LANE, "lane", ControlLaneNode::from(config));
 }
 
 /// `node` with every input on a main input carrying noise, its outputs
@@ -161,10 +174,7 @@ fn render(
         ))
         .expect("builds");
     if let Some((param, v)) = fed {
-        let at = ParamIn {
-            node: n,
-            param: param.into(),
-        };
+        let at = param_in(n, param);
         drive(
             r.editor_mut(),
             at,
@@ -187,7 +197,7 @@ enum MixIs {
 }
 
 /// [`render`] with the node's mix, the graph's: a mix is not a node's param,
-/// but a port at a reserved address (`NodeMix::ADDR`) a lane drives like any.
+/// but its own entry of the spec (`MixIn`) a lane drives like a port.
 fn render_mix(node: NodeParts<()>, mix: MixIs) -> Vec<Vec<f32>> {
     let shape = node.node.shape();
     let (ins, outs) = (
@@ -215,16 +225,12 @@ fn render_mix(node: NodeParts<()>, mix: MixIs) -> Vec<Vec<f32>> {
         ))
         .expect("builds");
     if let MixIs::Fed(v) = mix {
-        let at = ParamIn {
-            node: n,
-            param: NodeMix::ADDR,
-        };
-        drive(
-            r.editor_mut(),
-            at,
-            Arc::new(AtomicF64::new(f64::from(v))),
-            vec![],
-        );
+        let ed = r.editor_mut();
+        let knob = Arc::new(AtomicF64::new(f64::from(v)));
+        insert_lane(ed, NodeMix::ADDR, knob, vec![], None);
+        ed.connect_mix(MixIn(n), EventOutputPort::new(LANE, 0))
+            .unwrap();
+        ed.commit().expect("the lane commits");
     }
     let input: Vec<Vec<f32>> = (0..ins).map(|c| noise(c as u32 + 7)).collect();
     let refs: Vec<&[f32]> = input.iter().map(Vec::as_slice).collect();
@@ -1080,10 +1086,7 @@ fn an_authored_write_moves_the_base_under_modulation() {
     let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
     let (n, _) = g.add_with_controls(node);
     g.connect_input(0, n, 0).connect_output(n, 0, 0);
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::Drive.into(),
-    };
+    let at = param_in(n, UnitParam::Drive);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
@@ -1153,10 +1156,7 @@ fn an_unmodulated_param_adds_nothing_to_the_plan() {
     assert!(plan.param_ports().is_empty(), "no param step at all");
     let generation = plan.unit(n).expect("the distortion").generation;
 
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::Drive.into(),
-    };
+    let at = param_in(n, UnitParam::Drive);
     let from = EventOutputPort::new(LANE, 0);
     r.editor_mut().connect_param(at, from).unwrap();
     r.editor_mut().commit().expect("connects");
@@ -1208,10 +1208,7 @@ fn a_fork_modulates_as_the_live_graph_does() {
     g.connect_input(0, n, 0).connect_output(n, 0, 0);
     let prepare = Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(100)));
     let (mut editor, _exec) = g.build(prepare).expect("builds");
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::Drive.into(),
-    };
+    let at = param_in(n, UnitParam::Drive);
     drive(&mut editor, at, Arc::new(AtomicF64::new(3.0)), vec![]);
     let (fed, fexec) = editor
         .fork(tutti_graph::ForkTarget::MainOutput, prepare)

@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{EdgeId, EventInputPort, EventOutputPort, NodeMix, ParamIn, PassError};
+use tutti_graph::{EdgeId, EventInputPort, EventOutputPort, ParamIn, PassError};
 use tutti_graph_node::NodeKey;
 use tutti_modulation::{
     Compiled, ControlProgram, Declarations, ProgramCompileError, SignalKey, SignalSource, TargetKey,
@@ -42,20 +42,6 @@ pub(crate) enum Drive {
         /// The parameter.
         id: ParamId,
     },
-}
-
-impl Drive {
-    /// The param port the lane's events go to, for a drive that is one.
-    pub(crate) fn port(&self) -> Option<ParamIn> {
-        match *self {
-            Self::Port(at) => Some(at),
-            Self::Mix(node) => Some(ParamIn {
-                node,
-                param: NodeMix::ADDR,
-            }),
-            Self::Gain(_) | Self::Plugin { .. } => None,
-        }
-    }
 }
 
 /// A target resolved: what its lane drives, and the cells it starts from.

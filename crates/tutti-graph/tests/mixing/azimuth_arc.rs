@@ -8,6 +8,7 @@
 //!   and a value past the bound is clamped;
 //! - an arc on a line param is refused.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Editor, EventOutputPort, Executor, OutputPort, ParamIn, ParamRangeError, PortSource,
     testing as common, testing::WireDeclared,
@@ -92,10 +93,7 @@ impl Node for Sender {
 }
 
 fn at(p: UnitParam) -> ParamIn {
-    ParamIn {
-        node: NodeKey(PROBE),
-        param: p.into(),
-    }
+    param_in(NodeKey(PROBE), p)
 }
 
 /// A graph with the probe, driven by `sends`, with each param's `range`.
@@ -327,10 +325,7 @@ fn declick(base: f32, target: f32, workers: usize) -> Vec<f32> {
     );
     for k in 0..WIDTH {
         ed.connect_param(
-            ParamIn {
-                node: probe(k),
-                param: UnitParam::Azimuth.into(),
-            },
+            param_in(probe(k), UnitParam::Azimuth),
             EventOutputPort::new(NodeKey(SENDER), 0),
         )
         .unwrap();

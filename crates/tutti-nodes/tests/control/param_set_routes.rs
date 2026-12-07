@@ -11,9 +11,9 @@
 //! The address checks write through `ParamSet::set`, and the end-to-end check
 //! drives a control lane whose knob is the filter's cell.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
-    Editor, EventOutputPort, GraphBuilder, OutputPort, ParamIn, PortSource, Renderer,
-    testing::WireDeclared,
+    Editor, EventOutputPort, GraphBuilder, OutputPort, PortSource, Renderer, testing::WireDeclared,
 };
 
 use std::sync::atomic::Ordering;
@@ -136,10 +136,7 @@ fn an_lfo_lane_sweeps_around_a_real_filters_cutoff_cell() {
     ed.insert(probe, "probe", Unforkable(Probe));
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(probe, 0))])
         .unwrap();
-    let at = ParamIn {
-        node: probe,
-        param: UnitParam::Cutoff.into(),
-    };
+    let at = param_in(probe, UnitParam::Cutoff);
     ed.set_param_range(at, tutti_graph::testing::line(lo, hi))
         .expect("a probe");
     ed.commit().expect("commits");
@@ -222,10 +219,7 @@ fn render_chorus(
         .connect_input(1, n, 1)
         .connect_output(n, 0, 0)
         .connect_output(n, 1, 1);
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::Rate.into(),
-    };
+    let at = param_in(n, UnitParam::Rate);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
@@ -401,10 +395,7 @@ fn render_lfo(param: UnitParam, range: ParamRange, depth: f64) -> (Vec<f32>, f64
     );
     let (n, params) = g.add_with_controls(lfo);
     g.connect_output(n, 0, 0);
-    let at = ParamIn {
-        node: n,
-        param: param.into(),
-    };
+    let at = param_in(n, param);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
@@ -507,10 +498,7 @@ where
     let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
     let (n, params) = g.add_with_controls(node);
     g.connect_input(0, n, 0).connect_output(n, 0, 0);
-    let at = ParamIn {
-        node: n,
-        param: param.into(),
-    };
+    let at = param_in(n, param);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
@@ -739,10 +727,7 @@ fn an_lfo_reads_a_driven_depth_per_frame() {
         1.0,
     )));
     g.connect_param(
-        ParamIn {
-            node: n,
-            param: UnitParam::Depth.into(),
-        },
+        param_in(n, UnitParam::Depth),
         EventOutputPort::new(pulse, 0),
     );
     let mut r = g
@@ -769,10 +754,7 @@ fn shelf_handed_back(block: usize) -> Vec<f32> {
     let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
     let (n, params) = g.add_with_controls(shelf);
     g.connect_input(0, n, 0).connect_output(n, 0, 0);
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::GainDb.into(),
-    };
+    let at = param_in(n, UnitParam::GainDb);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,

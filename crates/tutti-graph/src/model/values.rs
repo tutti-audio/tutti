@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::model::mode::{NodeMix, NodeMode};
-use crate::model::param_cells::ParamIn;
+use crate::model::param_cells::{MixIn, ParamIn};
 use crate::{EdgeFade, EdgeGain, EdgeId};
 use tutti_graph_node::{NodeKey, RangeView};
 use tutti_units::{Gain, LineRange, Mix};
@@ -25,6 +25,7 @@ pub(crate) struct GraphValues {
     modes: BTreeMap<NodeKey, NodeMode>,
     mixes: BTreeMap<NodeKey, Mix>,
     ranges: BTreeMap<ParamIn, RangeView>,
+    mix_ranges: BTreeMap<MixIn, RangeView>,
     bases: BTreeMap<EdgeId, Gain>,
     gain_ranges: BTreeMap<EdgeId, LineRange<Gain>>,
     fades: BTreeMap<EdgeId, EdgeFade>,
@@ -41,11 +42,7 @@ fn set<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V, default
 
 /// The range a port without an entry has.
 fn default_range(at: ParamIn) -> RangeView {
-    if at.param == NodeMix::ADDR {
-        NodeMix::DEFAULT_RANGE
-    } else {
-        RangeView::unbounded(at.param.param)
-    }
+    RangeView::unbounded(at.param().param)
 }
 
 impl GraphValues {
@@ -73,8 +70,7 @@ impl GraphValues {
         }
     }
 
-    /// Port `at`'s range: unbounded unless one was set, and the whole blend
-    /// for a node's mix.
+    /// Port `at`'s range: unbounded unless one was set.
     pub(crate) fn range(&self, at: ParamIn) -> RangeView {
         self.ranges
             .get(&at)
@@ -85,6 +81,19 @@ impl GraphValues {
     /// Sets port `at`'s range.
     pub(crate) fn set_range(&mut self, at: ParamIn, range: RangeView) {
         set(&mut self.ranges, at, range, default_range(at));
+    }
+
+    /// `at`'s mix range: the whole blend unless one was set.
+    pub(crate) fn mix_range(&self, at: MixIn) -> RangeView {
+        self.mix_ranges
+            .get(&at)
+            .copied()
+            .unwrap_or(NodeMix::DEFAULT_RANGE)
+    }
+
+    /// Sets `at`'s mix range.
+    pub(crate) fn set_mix_range(&mut self, at: MixIn, range: RangeView) {
+        set(&mut self.mix_ranges, at, range, NodeMix::DEFAULT_RANGE);
     }
 
     /// Edge `id`'s base: unity unless one was set.
@@ -138,15 +147,26 @@ impl GraphValues {
     /// Copies into `to` the range of every port of the nodes `keep` accepts.
     pub(crate) fn copy_ranges(&self, to: &mut Self, mut keep: impl FnMut(NodeKey) -> bool) {
         for (&at, &range) in &self.ranges {
-            if keep(at.node) {
+            if keep(at.node()) {
                 to.set_range(at, range);
+            }
+        }
+        for (&at, &range) in &self.mix_ranges {
+            if keep(at.0) {
+                to.set_mix_range(at, range);
             }
         }
     }
 
-    /// Keeps the range of the ports `keep` accepts.
-    pub(crate) fn retain_ranges(&mut self, mut keep: impl FnMut(ParamIn) -> bool) {
+    /// Keeps the range of the ports `keep` accepts, and of the mixes of the
+    /// nodes `keep_mix` accepts.
+    pub(crate) fn retain_ranges(
+        &mut self,
+        mut keep: impl FnMut(ParamIn) -> bool,
+        mut keep_mix: impl FnMut(MixIn) -> bool,
+    ) {
         self.ranges.retain(|&at, _| keep(at));
+        self.mix_ranges.retain(|&at, _| keep_mix(at));
     }
 
     /// Drops everything held for `node`: its mode, mix and port ranges. The
@@ -154,7 +174,8 @@ impl GraphValues {
     pub(crate) fn forget(&mut self, node: NodeKey) {
         self.modes.remove(&node);
         self.mixes.remove(&node);
-        self.ranges.retain(|at, _| at.node != node);
+        self.ranges.retain(|at, _| at.node() != node);
+        self.mix_ranges.remove(&MixIn(node));
     }
 
     /// Keeps the values of the nodes `keep` accepts.
@@ -162,7 +183,8 @@ impl GraphValues {
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(NodeKey) -> bool) {
         self.modes.retain(|&k, _| keep(k));
         self.mixes.retain(|&k, _| keep(k));
-        self.ranges.retain(|at, _| keep(at.node));
+        self.ranges.retain(|at, _| keep(at.node()));
+        self.mix_ranges.retain(|at, _| keep(at.0));
     }
 
     /// Whether every value is the default.

@@ -8,12 +8,11 @@ use std::sync::Arc;
 
 use tutti_rt::Collector;
 
-use super::cells::mix_at;
 use crate::compile::plan::Plan;
 use crate::exec::param_state::ParamState;
 use crate::model::fade::Fade;
 use crate::model::mode::{ModeCell, ModeState, NodeMode};
-use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRanges};
+use crate::model::param_cells::{EffectiveCell, MixIn, ParamIn, ParamRanges};
 use crate::model::values::GraphValues;
 use tutti_buffers::Float;
 use tutti_graph_node::{
@@ -237,19 +236,19 @@ impl<F: Float> Entries<F> {
 
     /// Stores `range` into `at`'s cell, if a unit declaring it is staged.
     pub(super) fn store_range(&self, at: ParamIn, range: RangeView) {
-        if let Some(cells) = self.0.get(&at.node).and_then(|e| e.ranges.as_ref()) {
-            cells.store(at.param, range);
+        if let Some(cells) = self.0.get(&at.node()).and_then(|e| e.ranges.as_ref()) {
+            cells.store(at.param(), range);
         }
     }
 
     /// A read-only handle on `at`'s range cell.
     pub(super) fn range_cell(&self, at: ParamIn) -> Option<ParamRangeCell> {
-        self.ranges(at.node)?.cell(at.param)
+        self.ranges(at.node())?.cell(at.param())
     }
 
     /// A handle on the value `at`'s lane last delivered.
     pub(super) fn effective(&self, at: ParamIn) -> Option<EffectiveCell> {
-        self.ranges(at.node)?.lane(at.param)
+        self.ranges(at.node())?.lane(at.param())
     }
 
     fn ranges(&self, key: NodeKey) -> Option<&Arc<ParamRanges>> {
@@ -263,11 +262,11 @@ impl<F: Float> Entries<F> {
         for (&node, e) in &self.0 {
             if let Some(cell) = &e.mode {
                 cell.store(values.mode(node));
-                cell.store_range(values.range(mix_at(node)));
+                cell.store_range(values.mix_range(MixIn(node)));
             }
             if let Some(cells) = &e.ranges {
-                for &param in cells.declared().as_slice() {
-                    cells.store(param, values.range(ParamIn { node, param }));
+                for (_, at) in ParamIn::declared(node, &cells.declared()) {
+                    cells.store(at.param(), values.range(at));
                 }
             }
         }
@@ -289,7 +288,7 @@ impl<F: Float> Entries<F> {
             .mode
             .get_or_insert_with(|| ModeCell::new(NodeMode::Active, values.mix(key), collector));
         mode.store(values.mode(key));
-        mode.store_range(values.range(mix_at(key)));
+        mode.store_range(values.mix_range(MixIn(key)));
         if declared.is_empty() {
             e.ranges = None;
             return;
@@ -298,8 +297,8 @@ impl<F: Float> Entries<F> {
             Some(c) if c.declared() == declared => c,
             slot => slot.insert(ParamRanges::new(declared, collector)),
         };
-        for &param in declared.as_slice() {
-            cells.store(param, values.range(ParamIn { node: key, param }));
+        for (_, at) in ParamIn::declared(key, &declared) {
+            cells.store(at.param(), values.range(at));
         }
     }
 
@@ -326,7 +325,7 @@ impl<F: Float> Entries<F> {
         for (&key, e) in &mut self.0 {
             if plan.unit(key).is_some() {
                 if let Some(cell) = &e.mode {
-                    cell.store_range(values.range(mix_at(key)));
+                    cell.store_range(values.mix_range(MixIn(key)));
                 }
             } else {
                 e.mode = None;

@@ -16,8 +16,9 @@
 //! within a tolerance (the curve's `powf`, `sqrt` and the port's `f32`
 //! progress differ in the last bits).
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
-    Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource, testing::WireDeclared,
+    Editor, EventOutputPort, Executor, OutputPort, PortSource, testing::WireDeclared,
 };
 
 use std::sync::Arc;
@@ -85,10 +86,7 @@ fn graph(lane: ControlLaneNode<PortLane>) -> (Editor, Executor) {
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(2), 0))])
         .unwrap();
     ed.connect_param(
-        ParamIn {
-            node: NodeKey(2),
-            param: UnitParam::Cutoff.into(),
-        },
+        param_in(NodeKey(2), UnitParam::Cutoff),
         EventOutputPort::new(NodeKey(1), 0),
     )
     .unwrap();

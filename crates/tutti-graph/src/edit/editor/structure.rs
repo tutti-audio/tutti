@@ -70,10 +70,8 @@ fn sends(ed: &mut Editor) -> bool {
 #[test]
 fn a_value_control_leaves_the_structure_and_the_commit_sends_nothing() {
     let (mut ed, _exec, feed) = committed();
-    let at = crate::ParamIn {
-        node: NodeKey(2),
-        param: tutti_units::UnitParam::Volume.into(),
-    };
+    let at = crate::ParamIn::new(NodeKey(2), tutti_units::UnitParam::Volume.into())
+        .expect("a declared address");
     let structure = ed.structure.moves;
     assert!(!ed.edited(), "a sent commit clears the flag");
     ed.set_param_range(at, tutti_units::ParamRange::UNBOUNDED)

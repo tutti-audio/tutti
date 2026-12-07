@@ -234,7 +234,7 @@ pub enum AudioDelayKey {
 /// Pending events of a delay whose key disappears are flushed to the sink at
 /// the start of its next block if the sink survives (a dropped note-off would
 /// be a stuck note), and dropped with it otherwise; a
-/// [`ParamEvent`](Self::ParamEvent), an [`EdgeGain`](Self::EdgeGain) and an
+/// [`ParamEvent`](Self::ParamEvent), a [`MixEvent`](Self::MixEvent), an [`EdgeGain`](Self::EdgeGain) and an
 /// [`EventTap`](Self::EventTap) are not flushed: the events a tap's delay holds
 /// when the next plan does not carry it (the rate changed, or the delay or its
 /// source is gone) are counted in the lost count of the reader that tap had.
@@ -255,6 +255,15 @@ pub enum EventDelayKey {
     ParamEvent {
         /// The param port.
         at: ParamIn,
+        /// The event output that drives it.
+        from: EventOutputPort,
+    },
+    /// The event source of a driven mix, delayed to the node's arrival like a
+    /// param's source ([`ParamEvent`](Self::ParamEvent), whose rules it has)
+    /// (see [`GraphSpec::connect_mix`](crate::GraphSpec::connect_mix)).
+    MixEvent {
+        /// The node whose mix it drives.
+        at: crate::MixIn,
         /// The event output that drives it.
         from: EventOutputPort,
     },
@@ -286,6 +295,7 @@ impl EventDelayKey {
         match self {
             Self::Edge { from, .. }
             | Self::ParamEvent { from, .. }
+            | Self::MixEvent { from, .. }
             | Self::EdgeGain { from, .. } => crate::EventTapPort::Out(from),
             Self::EventTap { from, .. } => from,
         }

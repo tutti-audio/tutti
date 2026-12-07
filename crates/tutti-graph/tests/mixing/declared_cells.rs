@@ -7,9 +7,10 @@
 //! `Threshold`; the node's outputs show which param each read took. An
 //! old-form node in the same graph is driven through its own declaration.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
-    Editor, EventOutputPort, Executor, ForkTarget, OutputPort, ParamIn, PortSource,
-    testing as common, testing::WireDeclared,
+    Editor, EventOutputPort, Executor, ForkTarget, OutputPort, PortSource, testing as common,
+    testing::WireDeclared,
 };
 
 use common::prepare;
@@ -152,14 +153,8 @@ fn render(to: &[(UnitAddr, f64)]) -> [Vec<f32>; 4] {
     )
     .unwrap();
     for &(addr, _) in to {
-        ed.connect_param(
-            ParamIn {
-                node: NODE,
-                param: addr,
-            },
-            EventOutputPort::new(SRC, 0),
-        )
-        .unwrap();
+        ed.connect_param(param_in(NODE, addr), EventOutputPort::new(SRC, 0))
+            .unwrap();
     }
     ed.commit().expect("commits");
     exec.apply_pending();
@@ -336,18 +331,12 @@ fn an_old_form_node_and_a_new_form_node_share_a_graph() {
     .unwrap();
     // `Cutoff` drives the old node only; band 1 drives the bank only.
     ed.connect_param(
-        ParamIn {
-            node: OLD,
-            param: UnitAddr::from(UnitParam::Cutoff),
-        },
+        param_in(OLD, UnitAddr::from(UnitParam::Cutoff)),
         EventOutputPort::new(SRC, 0),
     )
     .unwrap();
     ed.connect_param(
-        ParamIn {
-            node: NODE,
-            param: UnitAddr::new(UnitParam::Threshold, 1),
-        },
+        param_in(NODE, UnitAddr::new(UnitParam::Threshold, 1)),
         EventOutputPort::new(SRC, 0),
     )
     .unwrap();

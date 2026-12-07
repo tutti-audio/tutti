@@ -53,7 +53,7 @@ use tutti_units::{Frame, Mix, Samples};
 use crate::edit::editor::{CommitError, Editor};
 use crate::exec::Executor;
 use crate::model::mode::NodeMix;
-use crate::model::param_cells::ParamIn;
+use crate::model::param_cells::{MixIn, ParamIn};
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, GraphSpec};
 use crate::model::values::GraphValues;
 use tutti_buffers::{Float, Planes, PlanesMut};
@@ -601,9 +601,22 @@ impl<F: Float> GraphBuilder<F> {
     ///
     /// If either node is not in the builder.
     pub fn connect_param(&mut self, at: ParamIn, from: EventOutputPort) -> &mut Self {
-        self.check_node(at.node);
+        self.check_node(at.node());
         self.check_node(from.node);
         self.spec.connect_param(at, from);
+        self
+    }
+
+    /// Drives `at`'s mix from `from`, replacing its source
+    /// ([`GraphSpec::connect_mix`], which states the rules).
+    ///
+    /// # Panics
+    ///
+    /// If either node is not in the builder.
+    pub fn connect_mix(&mut self, at: MixIn, from: EventOutputPort) -> &mut Self {
+        self.check_node(at.0);
+        self.check_node(from.node);
+        self.spec.connect_mix(at, from);
         self
     }
 
@@ -639,6 +652,7 @@ impl<F: Float> GraphBuilder<F> {
             generations: _,
             required_resolution,
             params,
+            mixes,
             gains,
             bus_edges,
             main_output,
@@ -652,6 +666,7 @@ impl<F: Float> GraphBuilder<F> {
         live.events = events;
         live.required_resolution = required_resolution;
         live.params = params;
+        live.mixes = mixes;
         live.bus_edges = bus_edges;
         live.main_output = main_output;
         live.main_output_id = main_output_id;

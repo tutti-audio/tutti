@@ -38,6 +38,7 @@
 //! `tests/executor/contract.rs`'s `param_echo`, and the allocation gate
 //! `tests/rt_no_alloc.rs`'s `modulated_params_are_allocation_free`.
 
+use tutti_graph::testing::param_in;
 use tutti_graph::{
     Edge, EdgeId, Editor, EventOutputPort, Executor, ForkTarget, InputPort, OutputPort, ParamIn,
     ParamRangeError, PortSource, testing as common, testing::WireDeclared,
@@ -433,10 +434,7 @@ fn ev(node: u64) -> EventOutputPort {
 }
 
 fn param(node: u64, p: UnitParam) -> ParamIn {
-    ParamIn {
-        node: NodeKey(node),
-        param: p.into(),
-    }
+    param_in(NodeKey(node), p)
 }
 
 const PROBE: u64 = 10;
@@ -1351,7 +1349,10 @@ fn removing_a_modulated_target_leaves_the_graph_committable() {
 
     ed.remove(NodeKey(PROBE));
     assert!(
-        ed.spec().params.keys().all(|at| at.node != NodeKey(PROBE)),
+        ed.spec()
+            .params
+            .keys()
+            .all(|at| at.node() != NodeKey(PROBE)),
         "no entry names the removed target"
     );
     ed.commit().expect("the graph without the target commits");
@@ -2472,10 +2473,7 @@ fn render_generated(g: &Gen, workers: usize) -> Vec<Vec<Vec<f32>>> {
     let mut rendered = Vec::new();
     for (step, &n) in g.blocks.iter().enumerate() {
         for e in &g.edges {
-            let at = ParamIn {
-                node: NodeKey(300 + e.probe as u64),
-                param: PARAMS[e.param].into(),
-            };
+            let at = param_in(NodeKey(300 + e.probe as u64), PARAMS[e.param]);
             let from = match e.source {
                 Ok(s) => ev(100 + s as u64),
                 Err(r) => ev(200 + r as u64),
@@ -2513,10 +2511,7 @@ fn render_generated(g: &Gen, workers: usize) -> Vec<Vec<Vec<f32>>> {
         // Range moves, after the commit: a control each.
         for &(s, p, k, r) in &g.ranges {
             if s == step {
-                let at = ParamIn {
-                    node: NodeKey(300 + p as u64),
-                    param: PARAMS[k].into(),
-                };
+                let at = param_in(NodeKey(300 + p as u64), PARAMS[k]);
                 let r = r.map_or(ParamRange::UNBOUNDED, |(lo, hi)| {
                     tutti_graph::testing::line(lo, hi)
                 });

@@ -596,7 +596,9 @@ impl<F: Float> Editor<F> {
         spec.required_resolution
             .retain(|(at, from), _| at.node != key && from.node != key);
         spec.params
-            .retain(|at, from| at.node != key && from.node != key);
+            .retain(|at, from| at.node() != key && from.node != key);
+        spec.mixes
+            .retain(|at, from| at.0 != key && from.node != key);
         // A lane the node drove stops driving: its edge keeps its entry and
         // reads its base.
         for g in spec.gains.values_mut() {

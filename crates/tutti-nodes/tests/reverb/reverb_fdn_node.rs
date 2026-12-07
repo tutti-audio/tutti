@@ -11,7 +11,8 @@ use tutti_buffers::Planes;
 use atomic_float::AtomicF64;
 use tutti_buffers::ChannelLayout;
 use tutti_dsp::{FdnBank, FdnControls, FdnLayout, FreezeControls, MaxDecay, Network, System};
-use tutti_graph::{GraphBuilder, ParamIn};
+use tutti_graph::GraphBuilder;
+use tutti_graph::testing::param_in;
 use tutti_graph_node::{
     Env, Node, ParamNode, PlayClock, Prepare, Status, TransportChanges, TransportPosition,
 };
@@ -409,10 +410,7 @@ fn a_lane_driving_the_decay_changes_how_long_it_rings() {
         let mut r = g
             .renderer(Prepare::new(SR, MaxBlock::of(Samples::new(100))))
             .expect("the graph builds");
-        let at = ParamIn {
-            node: n,
-            param: UnitAddr::new(UnitParam::Decay, 0),
-        };
+        let at = param_in(n, UnitAddr::new(UnitParam::Decay, 0));
         let program = ControlProgramBuilder::new().build().expect("a program");
         let lane = ControlLaneNode::from(
             UnitLaneConfig::new(UnitParam::Decay, program)
@@ -513,10 +511,7 @@ fn a_source_that_has_not_spoken_leaves_the_decay_tail_as_unwired() {
                 block: 0,
             };
             editor.insert(key, "source", tutti_graph_node::Unforkable(src));
-            let to = ParamIn {
-                node: n,
-                param: UnitAddr::new(UnitParam::Decay, 0),
-            };
+            let to = param_in(n, UnitAddr::new(UnitParam::Decay, 0));
             editor
                 .connect_param(to, tutti_graph::EventOutputPort::new(key, 0))
                 .unwrap();
