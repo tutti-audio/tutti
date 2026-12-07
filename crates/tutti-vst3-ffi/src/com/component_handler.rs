@@ -417,8 +417,14 @@ impl Class for ComponentHandler {
 
 impl ComponentHandler {
     /// A handler with an empty, preallocated notification queue, its callbacks
-    /// contained by `panics` and counted against `main` when they arrive off it.
-    pub fn new(panics: PanicTally, main: Arc<MainThread>) -> ComWrapper<Self> {
+    /// contained by `panics` and counted into `off_context` when they arrive
+    /// off `main`. Handlers that share one `off_context` tally (a plugin
+    /// rebuilt in place) add to one total.
+    pub fn new(
+        panics: PanicTally,
+        main: Arc<MainThread>,
+        off_context: TallyWriter<Calls>,
+    ) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             notifications: ArrayQueue::new(NOTIFICATION_CAPACITY),
             dropped: Lost::new(),
@@ -427,7 +433,7 @@ impl ComponentHandler {
             next_progress_id: AtomicU64::new(1),
             panics,
             main,
-            off_context: tutti_rt::tally().writer(),
+            off_context,
         })
     }
 

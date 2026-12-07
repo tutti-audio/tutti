@@ -14,7 +14,11 @@ fn main_thread() -> Arc<MainThread> {
 
 /// A handler whose main thread is `main`.
 fn homed_handler(main: &Arc<MainThread>) -> ComWrapper<ComponentHandler> {
-    ComponentHandler::new(tutti_fixtures::panic_tally(), main.clone())
+    ComponentHandler::new(
+        tutti_fixtures::panic_tally(),
+        main.clone(),
+        tutti_rt::tally().writer(),
+    )
 }
 
 /// Everything queued so far, oldest first.

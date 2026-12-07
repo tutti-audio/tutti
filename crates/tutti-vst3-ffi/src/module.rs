@@ -447,7 +447,9 @@ impl Module {
     /// processor and its edit controller, not yet initialized. `main` is the
     /// thread the plugin lives on, `work` is where a drop with an editor
     /// open off that thread hands its teardown, and `panics` contains a panic
-    /// in any callback the plugin makes into the host.
+    /// in any callback the plugin makes into the host, and the plugin's
+    /// `main`-tagged callbacks that arrive off its main thread count in
+    /// `off_context`.
     ///
     /// # Errors
     ///
@@ -459,9 +461,10 @@ impl Module {
         work: &MainWorkHandle,
         cid: &[i8; 16],
         panics: PanicTally,
+        off_context: tutti_rt::TallyWriter<tutti_units::Calls>,
     ) -> Result<Plugin, CreateError> {
         let component = self.create_component(cid).map_err(CreateError::Create)?;
-        Plugin::assemble(self, component, main, work.clone(), panics)
+        Plugin::assemble(self, component, main, work.clone(), panics, off_context)
     }
 
     /// Creates the edit controller of a component whose controller is a

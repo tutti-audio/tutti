@@ -697,10 +697,10 @@ impl Control for Vst3Loaded {
         self.apply_automation_state(main, mode);
     }
 
-    /// The handler's count of spec-tagged `main` callbacks that arrived off the
-    /// plugin's main thread, each kept.
+    /// The spec-tagged `main` callbacks that arrived off the plugin's main
+    /// thread, each kept, over the plugin's life: a rebuild keeps the count.
     fn off_context_calls(&self) -> tutti_units::Calls {
-        self.plugin.handler().off_context_calls()
+        self.off_context.get()
     }
 
     /// The plugin's calls into a host callback that panicked, each contained.

@@ -305,9 +305,16 @@ impl Plugin {
         main: MainThreadMarker,
         work: MainWorkHandle,
         panics: PanicTally,
+        off_context: tutti_rt::TallyWriter<tutti_units::Calls>,
     ) -> Result<Self, CreateError> {
         Ok(Self {
-            parts: ManuallyDrop::new(Parts::assemble(module, component, main, panics)?),
+            parts: ManuallyDrop::new(Parts::assemble(
+                module,
+                component,
+                main,
+                panics,
+                off_context,
+            )?),
             work,
         })
     }
@@ -379,6 +386,7 @@ impl Parts {
         component: Component,
         main: MainThreadMarker,
         panics: PanicTally,
+        off_context: tutti_rt::TallyWriter<tutti_units::Calls>,
     ) -> Result<Self, CreateError> {
         let component = component.0;
         let processor = component
@@ -411,7 +419,7 @@ impl Parts {
             processor,
             controller,
             ext,
-            handler: ComponentHandler::new(panics.clone(), thread.clone()),
+            handler: ComponentHandler::new(panics.clone(), thread.clone(), off_context),
             application: module.new_host_application(owner, panics.clone()),
             editor: None,
             home: Home::new(main, thread),

@@ -39,6 +39,7 @@ fn plugin() -> (Arc<Module>, Plugin) {
             &tutti_fixtures::detached_work(),
             &class.cid,
             tutti_fixtures::panic_tally(),
+            tutti_rt::tally().writer(),
         )
         .expect("a plugin");
     plugin
@@ -342,4 +343,45 @@ fn the_control_reads_the_handlers_off_context_calls() {
     .join()
     .unwrap();
     assert_eq!(Control::off_context_calls(&loaded).get(), 1, "off main");
+}
+
+/// **A rebuild keeps the count**: a plugin that asks for `kReloadComponent`
+/// from its process thread is reloaded, and the reading is still the breach
+/// that caused it, which later breaches add to.
+/// Spec: tutti.fund.counter#3
+#[test]
+fn a_rebuild_keeps_the_off_context_calls() {
+    use tutti_plugin_types::{Control, Loaded};
+    use tutti_vst3_host::{LoadOptions, Vst3Loaded, host::conformance};
+
+    let loaded = Vst3Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        probe_path(),
+        LoadOptions::new(),
+    )
+    .expect("the probe loads");
+    let loaded = std::thread::spawn(move || {
+        conformance::plugin_restart_component(&loaded, 0);
+        loaded
+    })
+    .join()
+    .unwrap();
+    assert_eq!(Control::off_context_calls(&loaded).get(), 1, "before");
+    let Ok(rebuilt) = Loaded::rebuild(loaded, main_thread()) else {
+        panic!("the probe rebuilds");
+    };
+    let loaded = rebuilt.plugin;
+    assert_eq!(
+        Control::off_context_calls(&loaded).get(),
+        1,
+        "after the rebuild"
+    );
+    let loaded = std::thread::spawn(move || {
+        conformance::plugin_restart_component(&loaded, 0);
+        loaded
+    })
+    .join()
+    .unwrap();
+    assert_eq!(Control::off_context_calls(&loaded).get(), 2, "one more");
 }

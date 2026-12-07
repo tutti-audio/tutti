@@ -638,7 +638,14 @@ impl Loaded for Vst3Loaded {
             }
             _ => super::loaded::LoadOptions::new(),
         };
-        let mut fresh = match Vst3Loaded::load(main, &self.work, self.origin.path(), options) {
+        let mut fresh = match Vst3Loaded::load_counting(
+            main,
+            &self.work,
+            self.origin.path(),
+            options,
+            self.panicked_callbacks.clone(),
+            self.off_context.clone(),
+        ) {
             Ok(fresh) => fresh,
             Err(error) => {
                 return Err(Refused {
