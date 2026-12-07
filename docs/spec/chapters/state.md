@@ -7,7 +7,7 @@ Extensions named: `tutti.ext.vst3.stream-attributes` (the optional `meta` argume
 
 ```wit
 enum state-context { project, duplicate, preset }
-record plugin-state { bytes: list<u8>, pending: list<tuple<param-id, normalized>> }
+record plugin-state { plugin: plugin-id, context: state-context, bytes: list<u8>, pending: list<tuple<param-id, normalized>> }
 ```
 
 1. A plugin's state is bytes the plugin owns, inside an envelope the host versions
@@ -24,6 +24,14 @@ record plugin-state { bytes: list<u8>, pending: list<tuple<param-id, normalized>
 6. In VST2 a state is one program: its chunk where the plugin has chunks, else the values
    of the program, which a plugin without chunks keeps in every program. The bank state
    is **Missing**. `state.model#6`
+7. A state carries the plugin it came from and the context it was saved in; `state.save`'s
+   `context` argument chooses what is saved and is the one source of the record's
+   `context`. A converter's output names the destination plugin as `plugin` (the
+   destination descriptor's `plugin-id`, `ext-clap-plugin-state-converter.model#2`, `#4`,
+   `#6`) and keeps the input's `context`; a load's initial state is a state of the entry
+   being loaded, its `plugin` the entry's own id, else it is refused by name
+   (`state.model#3`, `state.initial#1`). Neither carries the source's `plugin` over.
+   `state.model#7`
 
 ## 2. Operations (on the plugin handle; every format)
 
@@ -55,6 +63,8 @@ signature: load(plugin: borrow<plugin>, state: plugin-state, meta: option<stream
 4. The optional `meta` is the extension's `stream-meta`, as in `state.save#4`; it reaches
    the instance where the format has the extension; elsewhere it is not used.
    (`ext-vst3-stream-attributes.model#4`) `state.load#4`
+5. The state's `context` reaches the instance as in `state.save#2`; elsewhere the
+   instance's one state is loaded. `state.load#5`
 
 ### state.initial   [draft]
 ```
