@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// the entries of `CLAP_PATH`.
 ///
 /// A value an app reads and may hand to
-/// [`CatalogConfig::scan_dirs`](crate::CatalogConfig); a scan reads only
+/// [`CatalogConfig::scan_dirs`](crate::CatalogConfig::scan_dirs); a scan reads only
 /// `scan_dirs`, so the host looks where the app says and nowhere else. A folder
 /// that is absent on disk is skipped by the scan.
 ///
@@ -280,73 +280,40 @@ mod tests {
 
     /// Spec: tutti.load.locations#1
     #[test]
-    fn an_unset_variable_drops_exactly_the_folders_it_builds() {
-        let no_home = Env {
-            home: None,
-            ..env()
-        };
-        let found = tables(Os::Unix, &no_home);
-        assert_eq!(found.clap, paths(&["/usr/lib/clap"]));
-        assert_eq!(found.vst3, paths(&["/usr/lib/vst3", "/usr/local/lib/vst3"]));
-
-        let no_local = Env {
-            local_app_data: None,
-            ..env()
-        };
-        let found = tables(Os::Windows, &no_local);
-        assert_eq!(found.clap, [Path::new("/common").join("CLAP")]);
-        assert_eq!(found.vst3, [Path::new("/common").join("VST3")]);
-
-        let no_common = Env {
-            common_program_files: None,
-            ..env()
-        };
-        let found = tables(Os::Windows, &no_common);
+    fn an_unset_or_empty_variable_drops_exactly_the_folders_it_builds() {
         let local = Path::new("/local");
-        assert_eq!(
-            found.clap,
-            [local.join("Programs").join("Common").join("CLAP")]
-        );
-        assert_eq!(
-            found.vst3,
-            [local.join("Programs").join("Common").join("VST3")]
-        );
-    }
+        let common = Path::new("/common");
+        for absent in [None, Some(OsString::new())] {
+            let no_home = Env {
+                home: absent.clone(),
+                ..env()
+            };
+            let found = tables(Os::Unix, &no_home);
+            assert_eq!(found.clap, paths(&["/usr/lib/clap"]));
+            assert_eq!(found.vst3, paths(&["/usr/lib/vst3", "/usr/local/lib/vst3"]));
 
-    /// Spec: tutti.load.locations#1
-    #[test]
-    fn an_empty_variable_counts_as_unset() {
-        let empty = || Some(OsString::new());
-        let no_home = Env {
-            home: empty(),
-            ..env()
-        };
-        let found = tables(Os::Unix, &no_home);
-        assert_eq!(found.clap, paths(&["/usr/lib/clap"]));
-        assert_eq!(found.vst3, paths(&["/usr/lib/vst3", "/usr/local/lib/vst3"]));
+            let no_local = Env {
+                local_app_data: absent.clone(),
+                ..env()
+            };
+            let found = tables(Os::Windows, &no_local);
+            assert_eq!(found.clap, [common.join("CLAP")]);
+            assert_eq!(found.vst3, [common.join("VST3")]);
 
-        let no_local = Env {
-            local_app_data: empty(),
-            ..env()
-        };
-        let found = tables(Os::Windows, &no_local);
-        assert_eq!(found.clap, [Path::new("/common").join("CLAP")]);
-        assert_eq!(found.vst3, [Path::new("/common").join("VST3")]);
-
-        let no_common = Env {
-            common_program_files: empty(),
-            ..env()
-        };
-        let found = tables(Os::Windows, &no_common);
-        let local = Path::new("/local");
-        assert_eq!(
-            found.clap,
-            [local.join("Programs").join("Common").join("CLAP")]
-        );
-        assert_eq!(
-            found.vst3,
-            [local.join("Programs").join("Common").join("VST3")]
-        );
+            let no_common = Env {
+                common_program_files: absent,
+                ..env()
+            };
+            let found = tables(Os::Windows, &no_common);
+            assert_eq!(
+                found.clap,
+                [local.join("Programs").join("Common").join("CLAP")]
+            );
+            assert_eq!(
+                found.vst3,
+                [local.join("Programs").join("Common").join("VST3")]
+            );
+        }
     }
 
     /// Spec: tutti.load.locations#1

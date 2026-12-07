@@ -101,7 +101,7 @@ fn a_scan_with_no_scan_dirs_lists_no_file() {
         |_| Ok(()),
     );
     let report = scan(&mut catalog);
-    assert_eq!(report.scanned(), 0, "no default location is scanned");
+    assert_eq!(report.scanned(), 0, "the pedal directory is not scanned");
     assert_eq!(catalog.db().rows().count(), 0);
 }
 
