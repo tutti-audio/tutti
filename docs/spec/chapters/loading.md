@@ -89,7 +89,7 @@ is an answer the app awaits from any thread (`fund.hosting#5`).
 |---|---|---|---|---|
 | describe reads | factory descriptors (entry `init` runs) | factory and class info | registry, `Info.plist` | Mapped by loading the effect and closing it (`load.vst2#1`; aeffect.h defines no call before the effect exists) |
 | stale sources | file; **Missing** `tutti.ext.clap.plugin-invalidation` (draft) | file; **Missing** `kClassesDiscardable`, `moduleinfo.json` | file; **Missing** registrations-changed | file |
-| locations | **Missing** `entry.h` paths, `CLAP_PATH` | **Missing** SDK paths | **Missing** component folders | N/A (aeffect.h and aeffectx.h name no plugin location) |
+| locations | Mapped: `entry.h` paths and `CLAP_PATH` (`StandardLocations`) | Mapped: the SDK's `module_*` hosting paths (`StandardLocations`) | Mapped: the `Components` folders, from Apple's Audio Unit documentation (`StandardLocations`) | N/A (aeffect.h and aeffectx.h name no plugin location) |
 | entry | `clap_entry.init`, version check | `ModuleEntry`/`bundleEntry`/`InitDll` | N/A (AudioComponent.h has no module entry: a component is found and instantiated through the registry) | `VSTPluginMain`, magic |
 | create | `create_plugin` | `createInstance` | `AudioComponentInstanceNew`; **Missing** async | the entry call; shell by current id |
 | init | `plugin.init` | `initialize` | (at activation) | `effOpen` |
@@ -172,7 +172,6 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   (`PluginDescriptor.widths`), which `load.describe#2` forbids; a scan cannot show widths before a
   load. AU describe leaves out a unit the system
   has not registered (`load.describe#3`). A file the scan could not read is listed by name with no id.
-- No standard locations; `CLAP_PATH` unread.
 - Load causes are text; classes are mixed.
 - The code keeps one state for a user's exclusion and a crash's blacklisting, so a changed
   file lifts an exclusion (`load.resolve#2`).

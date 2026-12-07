@@ -894,6 +894,7 @@ pub mod plugin {
         pub use tutti_plugin_db::{
             CatalogConfig, FormatMismatch, PluginDb, Probed, SaveCatalog, ScanError, ScanFuture,
             ScanPlugins, ScanProgressReader, ScanReport, ScannedPlugins, StaleScan,
+            StandardLocations,
         };
         pub use tutti_plugin_ipc::AudioConfig;
         pub use tutti_plugin_types::{
