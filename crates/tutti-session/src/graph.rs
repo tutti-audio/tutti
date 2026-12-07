@@ -3522,7 +3522,7 @@ impl<F: Float> Graph<F> {
 
     /// A node's latency moved at runtime (a plugin's latency cell): hand
     /// `latency` — the figure the node's `Shape` declares now, which for a
-    /// plugin is `PluginControls::declared_latency` — to the editor
+    /// plugin is its own latency plus its hosting's — to the editor
     /// (`Editor::set_latency`), clamped to what PDC compensates, so the next
     /// commit moves PDC to it without touching the running node.
     ///
