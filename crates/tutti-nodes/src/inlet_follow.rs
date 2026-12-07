@@ -4,16 +4,16 @@ use tutti_buffers::{ChannelLayout, Float, MaxBlock, Wave};
 use tutti_dsp::{FillController, LoopBandwidth, VariableRate, VariableResampler};
 use tutti_graph::{InletRing, TapReader};
 use tutti_graph_node::{Cx, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status};
-use tutti_rt::{Counter, CounterWriter, Gauge, GaugeWriter, Reading, counter, gauge};
+use tutti_rt::{Counter, CounterWriter, Gauge, GaugeWord, GaugeWriter, counter, gauge};
 use tutti_units::{Latency, Losses, SampleRate, Samples, Tail};
 
-/// The frames a ring holds, as a gauge reads them. `Samples` itself is no `Reading`:
+/// The frames a ring holds, as a gauge reads them. `Samples` itself is no `GaugeWord`:
 /// `tutti-units` cannot name the trait, and an impl in `tutti-rt` overlaps its blanket impl
 /// over every `Unit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Fill(Samples);
 
-impl Reading for Fill {
+impl GaugeWord for Fill {
     fn to_bits(self) -> u64 {
         self.0.get() as u64
     }

@@ -1,6 +1,6 @@
 use tutti_units::{Db, Losses, SamplePosition, Samples};
 
-use super::{Count, Counter, CounterWriter, Gauge, GaugeWriter, Reading, counter, gauge, tally};
+use super::{Count, Counter, CounterWriter, Gauge, GaugeWord, GaugeWriter, counter, gauge, tally};
 
 /// A count of dropped events, as an owner would name one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,7 +37,7 @@ impl Count for Two {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pair([u32; 2]);
 
-impl Reading for Pair {
+impl GaugeWord for Pair {
     fn to_bits(self) -> u64 {
         u64::from(self.0[0]) << 32 | u64::from(self.0[1])
     }

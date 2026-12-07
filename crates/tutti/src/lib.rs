@@ -461,7 +461,7 @@ pub mod types {
     };
     pub use tutti_rt::{
         Adopt, AtomicCell, AtomicWord, Collector, Count, Counter, CounterWriter, Drained, Gauge,
-        GaugeWriter, LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally,
+        GaugeWord, GaugeWriter, LevelSpan, PosFrame, Reclaim, RingFloat, RingSample, Tally,
         TallyWriter, Words,
     };
     pub use tutti_rt::{Mint, Param, ParamCell};
