@@ -4,7 +4,8 @@
 //! [`OpenVirtualEndpoint`] the app runs on its main thread.
 //!
 //! The end needs no device: it is an input node fed by the endpoint's producer,
-//! and it lives while a clone of the handle does. The endpoint is the app's, a
+//! a [`FollowedInput`](crate::FollowedInput) like an input port, and it lives
+//! while a clone of the handle does. The endpoint is the app's, a
 //! `!Send` [`VirtualEndpoint`] the app polls and drops; the session never holds
 //! one, so a handle's drop never touches it. The last clone's drop retires the
 //! end as an input port retires: its inlet leaves, the node releases the notes it
@@ -30,6 +31,7 @@ use tutti_units::Losses;
 
 use crate::apply::{Cut, Sealed};
 use crate::midi::{Claim, Departure, Held, Retiring, Sweepable, sweep_dropped};
+use crate::midi_follow::sealed;
 use crate::midi_port::{MidiOpenError, MidiPortError, NoHardware, poll_start};
 use crate::wire_ends::midi::heard;
 use crate::{EventInputPort, EventOutputPort, EventWire, OutputEnd, Session, SessionEnd};
@@ -51,7 +53,11 @@ pub struct VirtualInputId(std::num::NonZeroU64);
 ///
 /// The producer the session minted is moved into the endpoint when the work
 /// runs. What the endpoint's peers send is heard through
-/// [`channel`](Self::channel) and [`channelless`](Self::channelless).
+/// [`channel`](Self::channel) and [`channelless`](Self::channelless), and
+/// followed as an input port's is: [`FollowTempo::new`](crate::FollowTempo::new) and
+/// [`MidiRoutes::from`](crate::MidiRoutes::from) take it by reference. A follower
+/// or route set on it ends with [`UnfollowCause::InputGone`](crate::UnfollowCause::InputGone)
+/// when the last clone drops.
 ///
 /// To send from the endpoint, the app writes a [`MidiOut`](tutti_midi_runtime::MidiOut) that forwards to
 /// [`VirtualEndpoint::sender`] and opens it with [`Session::open_midi_sink`]; a
@@ -121,16 +127,18 @@ impl VirtualMidiInput {
     /// not hear is refused by the patch that wires it.
     #[must_use]
     pub fn channel<K>(&self, group: MidiGroup, channel: MidiChannel) -> OutputEnd<K, EventWire> {
-        heard(self.end(), group, Some(channel))
+        heard(sealed::FollowedInput::end(self), group, Some(channel))
     }
 
     /// The start of the messages of `group` the endpoint's peers send that have
     /// no channel (System, SysEx, Flex).
     #[must_use]
     pub fn channelless<K>(&self, group: MidiGroup) -> OutputEnd<K, EventWire> {
-        heard(self.end(), group, None)
+        heard(sealed::FollowedInput::end(self), group, None)
     }
+}
 
+impl sealed::FollowedInput for VirtualMidiInput {
     fn end(&self) -> SessionEnd {
         SessionEnd::MidiVirtual(self.id())
     }
