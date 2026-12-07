@@ -37,8 +37,8 @@ use tutti_units::{BeatDuration, Bpm, FramesPerBeat};
 
 /// The transport as the executor saw it at the start of a block.
 ///
-/// Minimal on purpose: play state, tempo, loop points, recording and
-/// position. A node reads it at its
+/// Minimal on purpose: play state, tempo, loop points, the recording, armed
+/// and count-in flags, and position. A node reads it at its
 /// own **compensated** time through [`Cx::arrival`](crate::Cx::arrival). Position is a [`Beat`],
 /// which is `f64`: time is one of the places the graph stays wide.
 #[derive(Clone, Copy, Debug, PartialEq)]

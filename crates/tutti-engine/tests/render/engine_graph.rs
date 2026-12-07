@@ -474,10 +474,10 @@ fn a_takes_recording_commands_reach_a_nodes_env_on_their_frame() {
     );
 }
 
-/// **A start sent in a block, its frame inside that block, is armed on the
-/// piece before its frame.** The walk drains the sent commands before it reads
-/// the block's transport, so the first piece (frames 0..100) reads armed and
-/// the last frame reads recording.
+/// **A start sent in a block, its frame inside that block, is armed at the
+/// block's first frame.** The walk drains the sent commands before it reads
+/// the block's transport, so the first frame reads armed and the last frame
+/// reads recording.
 #[test]
 fn a_start_sent_this_block_reads_armed_before_its_frame() {
     let transport = Transport::new(SampleRate::of(SR));
@@ -494,6 +494,29 @@ fn a_start_sent_this_block_reads_armed_before_its_frame() {
         log.as_slice(),
         vec![
             ((false, true), (true, false)),
+            ((true, false), (true, false)),
+        ]
+    );
+}
+
+/// **A start sent for the next block never reads armed in the engine.** It is
+/// applied at the block's first frame, so that frame reads recording.
+#[test]
+fn a_next_block_start_reads_recording_and_never_armed() {
+    let transport = Transport::new(SampleRate::of(SR));
+    let log = Record::new();
+    let (engine, _ed) = graph_engine(&transport, 256, Unforkable(RecLog(log.clone())), 1);
+    let take = transport.motion().next_take_id();
+    transport
+        .motion()
+        .schedule(At::NextBlock, Recording::Start(take))
+        .expect("room");
+    render(&engine, ChannelLayout::MONO, &[256; 2]);
+    let log = log.lock().expect("log");
+    assert_eq!(
+        log.as_slice(),
+        vec![
+            ((true, false), (true, false)),
             ((true, false), (true, false)),
         ]
     );
