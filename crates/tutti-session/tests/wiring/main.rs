@@ -79,3 +79,7 @@ mod bounced;
 // What an `update`'s events say it sent.
 #[path = "../support/committed.rs"]
 mod committed;
+
+// A node whose `prepare` panics above 90 kHz, which poisons the editor.
+#[path = "../support/grenade.rs"]
+mod grenade;

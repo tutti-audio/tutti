@@ -205,12 +205,13 @@ pub use tutti_session::{
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeKind, CurveKind,
-    DepthKind, DimEngagedKind, DimGainKind, DimTargets, Effective, GainKind, GainTargetError, Info,
-    IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable,
-    OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, OutputTargets, ParamTarget,
-    PolarityKind, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget,
-    Target, TargetInfo, TempoKind, ValueError, ValueErrorKind, Values,
+    AnyAssign, AnyTarget, AppliedReading, Assign, AutomationTarget, ClickTargets, ClickVolumeKind,
+    CurveKind, DepthKind, DimEngagedKind, DimGainKind, DimTargets, Effective, GainKind,
+    GainTargetError, Info, IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify,
+    Modulatable, OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, OutputTargets,
+    ParamTarget, PolarityKind, RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget,
+    SlotKind, SlotTarget, Target, TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind,
+    Values,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
@@ -478,7 +479,9 @@ pub mod types {
         StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange,
         Velocity,
     };
-    pub use tutti_units::{Blocks, Calls, Chunks, Phase, Quantity, Real, Resyncs, UndoSteps};
+    pub use tutti_units::{
+        Blocks, Calls, Chunks, Messages, Phase, Quantity, Real, Resyncs, UndoSteps,
+    };
 }
 
 /// The project's tempo (`tutti-tempo`): `TempoMap`, the points and builder it is

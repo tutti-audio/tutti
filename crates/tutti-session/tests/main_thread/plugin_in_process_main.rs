@@ -716,6 +716,170 @@ fn the_plugin_moves_to_its_successor_when_a_commit_succeeds() {
     r.s.close(tutti_fixtures::main_thread());
 }
 
+/// A MIDI map that sends controller `cc` to parameter 101.
+fn cc_map(cc: u8) -> tutti_session::MidiMap {
+    use tutti_plugin_types::{MidiAssignment, MidiSource};
+    tutti_session::MidiMap::new([MidiAssignment {
+        channel: None,
+        source: MidiSource::ControlChange(tutti_ump::U7::of(cc)),
+        param: tutti_units::ParamId::new(101),
+    }])
+}
+
+impl Rebound {
+    /// Writes a MIDI map to the plugin and renders a block that takes it.
+    fn write_map(&mut self) -> (tutti_session::PluginMidiMapTarget, tutti_session::MidiMap) {
+        self.until("a block", |s| s.node(&PLUGIN).is_ok());
+        let target = self.s.plugin_view(self.node).unwrap().midi_map();
+        let map = cc_map(1);
+        self.s.set(target.to(map.clone())).unwrap();
+        assert!(self.renders_lead(), "the node renders the plugin");
+        (target, map)
+    }
+
+    /// Writes the map of controller `cc` and updates and renders until it reads
+    /// applied: the node in service takes a write after a refused swap.
+    fn writes_and_applies(&mut self, target: tutti_session::PluginMidiMapTarget, cc: u8) {
+        use tutti_session::{Reading, Tracked as _};
+        let map = cc_map(cc);
+        self.s.set(target.to(map.clone())).unwrap();
+        self.until(
+            "the second map applied",
+            |s| matches!(s.get(target.reading()), Ok(Reading::Applied(m)) if m == map),
+        );
+    }
+}
+
+/// **A write to the app's MIDI map reads applied by the node that renders the
+/// plugin until its successor is installed, and pending from then until the
+/// successor's first block.** The successor is built and staged, and the node
+/// that holds the Processor keeps the reading (the map it applies) until the
+/// update that hands the plugin over moves it.
+///
+/// Spec: tutti.midimap.set#4
+fn a_midi_map_reading_follows_the_node_that_renders_until_its_successor_is_installed() {
+    use tutti_session::{Reading, Tracked as _};
+    let mut r = rebound(0);
+    let (target, map) = r.write_map();
+    assert_eq!(
+        r.s.get(target.reading()).unwrap(),
+        Reading::Applied(map.clone())
+    );
+
+    r.change_ports(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // Whether the reading was applied while the successor stood staged.
+    let mut applied_while_staged = false;
+    loop {
+        let _ = r.s.update();
+        let staged = r.s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3);
+        match r.s.get(target.reading()).expect("the target stays") {
+            Reading::Pending { wanted, applied } => {
+                assert!(applied_while_staged, "a built successor took the reading");
+                assert_eq!(wanted, map);
+                assert_eq!(
+                    applied,
+                    tutti_session::MidiMap::default(),
+                    "the successor took nothing"
+                );
+                break;
+            }
+            Reading::Applied(applied) => {
+                assert_eq!(applied, map, "the node in service");
+                applied_while_staged |= staged;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the successor was never installed"
+        );
+        let _ = r.channel(0);
+    }
+    r.until("the successor's first block", |s| {
+        matches!(s.get(target.reading()), Ok(Reading::Applied(_)))
+    });
+    r.s.close(tutti_fixtures::main_thread());
+}
+
+/// **A rebuild the graph answers Busy keeps the reading on the node that
+/// renders.** The sample-rate change is between its two commits, so the swap is
+/// refused and asked again: until the successor is installed the reading is the
+/// map the old node applies.
+///
+/// Spec: tutti.midimap.set#4
+fn a_midi_map_reading_stays_on_the_old_node_while_the_graph_refuses_the_swap_as_busy() {
+    use tutti_session::{Reading, Tracked as _};
+    let mut r = rebound(0);
+    let (target, map) = r.write_map();
+    r.s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+    assert_eq!(r.s.commit(), Committed::Retry, "mid re-prepare");
+    r.change_ports(1);
+    // No block runs, so the re-prepare stays between its commits and every
+    // update's swap is answered Busy.
+    for _ in 0..16 {
+        let _ = r.s.update();
+        assert_eq!(r.s.node(&PLUGIN).unwrap().outputs(), 2, "nothing staged");
+        assert_eq!(
+            r.s.get(target.reading()).unwrap(),
+            Reading::Applied(map.clone())
+        );
+    }
+    r.until("the wider node", |s| {
+        s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3)
+    });
+    r.until(
+        "the successor's first block",
+        |s| matches!(s.get(target.reading()), Ok(Reading::Applied(m)) if m == map),
+    );
+    r.writes_and_applies(target, 2);
+    r.s.close(tutti_fixtures::main_thread());
+}
+
+/// **A rebuild the graph refuses for good keeps the reading on the node that
+/// renders.** The editor is poisoned, the swap fails and the refusal is
+/// reported: the reading is the map the node in service applies.
+///
+/// Spec: tutti.midimap.set#4
+fn a_midi_map_reading_stays_on_the_old_node_when_the_graph_fails_the_swap() {
+    use tutti_session::{PluginChange, PluginEvent, Reading, Tracked as _};
+    let mut r = rebound(0);
+    let (target, map) = r.write_map();
+    let mut d = rebound_parts(&r.loaded);
+    d.extend([tutti_session::NodeDecl::new(
+        "grenade",
+        tutti_graph_node::ForkByClone(crate::grenade::Grenade),
+    )]);
+    r.s.patch(d).expect("declares the grenade");
+    // The grenade is staged and not yet sent, so the re-prepare's first half
+    // prepares it: its panic poisons the editor.
+    r.s.set_sample_rate(SampleRate::SR_96K)
+        .expect_err("the grenade poisons the editor");
+    r.change_ports(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut refused = false;
+    while !refused {
+        assert!(Instant::now() < deadline, "no refusal was reported");
+        refused = r.s.update().into_iter().any(|e| {
+            matches!(
+                e,
+                SessionEvent::Plugin(PluginEvent {
+                    change: PluginChange::PortsRefused { .. },
+                    ..
+                })
+            )
+        });
+        let _ = r.channel(0);
+        thread::yield_now();
+    }
+    assert_eq!(r.s.node(&PLUGIN).unwrap().outputs(), 2, "the node stays");
+    r.until(
+        "a block",
+        |s| matches!(s.get(target.reading()), Ok(Reading::Applied(m)) if m == map),
+    );
+    r.writes_and_applies(target, 2);
+    r.s.close(tutti_fixtures::main_thread());
+}
+
 /// **From the block that applies the cut to the update that hands the plugin
 /// over, the successor renders silence and nothing is reported.** The commit
 /// that carries the successor cuts the node that held the Processor, which
@@ -1099,6 +1263,7 @@ fn render_until(
 /// plugin into a new slab, pipeline and node, the node declares three outputs,
 /// nothing is refused, and the tags of its first two outputs still play.
 fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
+    use tutti_session::{Reading, Tracked as _};
     // The server inherits these: it renders each output channel's tag, and
     // changes its ports when the file appears.
     // Removed when the case ends, so the next case probes with none set.
@@ -1129,6 +1294,19 @@ fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
     let mut refused = false;
     refused |= render_until(&mut s, "the stereo tags", &mut |_, t| t == [1.0, 2.0]);
     assert_eq!(s.node(&PLUGIN).unwrap().outputs(), 2);
+    // The map applied before the change is applied, and so is one written
+    // after the new node renders: the successor's reading is installed.
+    let target = s
+        .plugin_view(s.plugin_key(&PLUGIN).expect("declared"))
+        .unwrap()
+        .midi_map();
+    let first = cc_map(1);
+    s.set(target.to(first.clone())).unwrap();
+    refused |= render_until(
+        &mut s,
+        "the first map applied",
+        &mut |s, _| matches!(s.get(target.reading()), Ok(Reading::Applied(m)) if m == first),
+    );
     std::fs::write(port_change_file(), "1").expect("the change is asked");
     refused |= render_until(&mut s, "the wider node", &mut |s, _| {
         s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3)
@@ -1136,6 +1314,13 @@ fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
     refused |= render_until(&mut s, "the tags through the new node", &mut |s, t| {
         t == [1.0, 2.0] && s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3)
     });
+    let second = cc_map(2);
+    s.set(target.to(second.clone())).unwrap();
+    refused |= render_until(
+        &mut s,
+        "the second map applied",
+        &mut |s, _| matches!(s.get(target.reading()), Ok(Reading::Applied(m)) if m == second),
+    );
     // Another change, to two mono buses: every layer (slab, pipeline, node)
     // follows the later layout, so the second output plays the second bus's tag.
     std::fs::write(port_change_file(), "3").expect("the change is asked");
@@ -1161,6 +1346,9 @@ a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost,
 a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge,
 the_predecessor_still_renders_the_plugin_while_the_commit_that_carries_its_successor_is_refused,
 the_plugin_moves_to_its_successor_when_a_commit_succeeds,
+a_midi_map_reading_follows_the_node_that_renders_until_its_successor_is_installed,
+a_midi_map_reading_stays_on_the_old_node_while_the_graph_refuses_the_swap_as_busy,
+a_midi_map_reading_stays_on_the_old_node_when_the_graph_fails_the_swap,
 the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over,
 a_plugin_that_grows_wider_than_a_block_is_refused_by_name,
 a_muted_node_stays_muted_through_a_port_change,

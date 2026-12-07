@@ -123,7 +123,7 @@ mod text;
 mod unit_param;
 
 pub use bars::{BarCount, BarNumber};
-pub use counts::{Blocks, Calls, Chunks, Recoveries, Resyncs, UndoSteps};
+pub use counts::{Blocks, Calls, Chunks, Messages, Recoveries, Resyncs, UndoSteps};
 pub use delay_sync::DelaySync;
 pub use frame::{At, Frame, Moment};
 pub use key_filter::KeyFilter;

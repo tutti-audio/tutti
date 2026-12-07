@@ -58,25 +58,6 @@ const BUILT_WITH: f64 = 1.0;
 
 // ---- stimulus nodes ---------------------------------------------------------
 
-/// A node that cannot run above 90 kHz: its `prepare` panics there, which is
-/// how a re-prepare poisons an editor.
-#[derive(Clone, PartialEq)]
-struct Grenade;
-
-impl Node for Grenade {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO)
-    }
-    fn prepare(&mut self, prepare: &Prepare) {
-        assert!(prepare.sample_rate().get() < 90_000.0, "no such rate");
-    }
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.0);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
 /// A source whose one output is its `Drive` param, declared by a config, so a patch
 /// declares it under a key: its
 /// `generation` is structure (a change swaps the node), `events` its event
@@ -500,7 +481,7 @@ fn a_replace_on_a_poisoned_graph_is_refused() {
     let patch = |generation| {
         (
             NodeDecl::new("pot", PotConfig::new().generation(generation)),
-            NodeDecl::new("grenade", ForkByClone(Grenade)),
+            NodeDecl::new("grenade", ForkByClone(crate::grenade::Grenade)),
         )
     };
     s.patch(patch(0)).unwrap();

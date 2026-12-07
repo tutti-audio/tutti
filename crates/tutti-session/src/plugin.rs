@@ -1206,6 +1206,8 @@ impl HostedPlugin {
         let (notices, hearing) = hear(&handle);
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         let assignments = handle.loaded().assignments.clone();
+        // The node is in service: the map's reading follows it.
+        node.midi_translation().install();
         let midi_map = crate::value::MidiMapSlot::new(node.midi_translation().clone());
         Self {
             placement,
@@ -1372,12 +1374,18 @@ impl HostedPlugin {
         Retired::of(self.placement, self)
     }
 
-    /// The node's controls, `node` in place of the ones held: what the held
-    /// ones counted is banked first.
-    pub(crate) fn set_node(&mut self, node: NodeControls) {
-        self.banked += self.node_losses();
-        self.banked_blocks += self.node_block_losses();
-        self.node = node;
+    /// The successor of a rebuilt node enters service: with new controls they
+    /// replace the ones held (what the held ones counted is banked first), and
+    /// a successor that shares the held controls takes the map's reading
+    /// through them. Either way the successor's translation is installed, so
+    /// the map's reading follows the node that renders.
+    pub(crate) fn take_over(&mut self, node: Option<NodeControls>) {
+        if let Some(node) = node {
+            self.banked += self.node_losses();
+            self.banked_blocks += self.node_block_losses();
+            self.node = node;
+        }
+        self.node.midi_translation().install();
     }
 
     /// What the node lost, as the one reading of the plugin's losses that
@@ -1514,7 +1522,7 @@ impl HostedPlugin {
         // The incoming plugin has been told nothing of its track.
         self.track.resend();
         self.midi_map.link(node.midi_translation().clone());
-        self.set_node(node);
+        self.take_over(Some(node));
         // The writes owed or untold were the outgoing plugin's.
         self.writes.end_epoch();
         self.snapshot = None;
@@ -1624,11 +1632,12 @@ impl HostedPlugin {
             &self.mirror,
             self.carried.as_deref(),
             Arc::clone(&self.writes),
+            self.midi_map.clone(),
         );
         let mode = self
             .takes_automation_mode()
             .then(|| crate::value::AutomationModeSlot::cell(self.handle.clone()));
-        table.provide_plugin(node, entry, mode, self.track.clone(), self.midi_map.clone());
+        table.provide_plugin(node, entry, mode, self.track.clone());
     }
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the

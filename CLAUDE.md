@@ -334,7 +334,7 @@ touched.
   `tutti_buffers::{ChannelLayout, ChannelTopology, ChannelSet}` for channels, and
   `tutti_curve::Trajectory<U>` for an automation curve.
 - A counted event is a `tutti_units` count, never a bare integer: `Losses`, `Calls`,
-  `Blocks`, `Chunks`, `Recoveries`, `Resyncs`, `UndoSteps`. A span of frames is `Samples`, a frame on
+  `Blocks`, `Chunks`, `Messages`, `Recoveries`, `Resyncs`, `UndoSteps`. A span of frames is `Samples`, a frame on
   the clock is `Frame`. Processing latency is `tutti_units::Latency` and a ring-out is
   `Tail`, never a `Samples` a node means as one.
 - Beats become frames only through `tutti_units::FramesPerBeat`; a playhead is a

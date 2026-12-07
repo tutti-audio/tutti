@@ -127,6 +127,7 @@ enum value::plugin::PluginAutomationModeKind
 enum value::plugin::PluginTrackInfoKind
 enum value::program::CurveKind
 enum value::program::PolarityKind
+enum value::reading::Reading
 enum value::slot::ShapeKey
 enum value::slot::SlotId
 enum value::slot_target::ClickVolumeKind
@@ -579,6 +580,7 @@ fn plugin_diagnostics::Diagnostics::server_pid
 fn plugin_diagnostics::Diagnostics::tail
 fn plugin_diagnostics::Diagnostics::terminate
 fn plugin_diagnostics::Diagnostics::unlisted_initials
+fn plugin_diagnostics::Diagnostics::untranslatable_messages
 fn plugin_diagnostics::PluginBuses::input
 fn plugin_diagnostics::PluginBuses::input_count
 fn plugin_diagnostics::PluginBuses::main_input
@@ -1038,6 +1040,7 @@ struct value::plugin::PluginParamTarget
 struct value::plugin::UnitCell
 struct value::program::AutomationTarget
 struct value::range::RangeTarget
+struct value::reading::AppliedReading
 struct value::saved::SavedValues
 struct value::slot::ClickTargets
 struct value::slot::DepthKey
@@ -1122,6 +1125,8 @@ trait value::batch::seal::read::Sealed
 trait value::batch::seal::stage::Sealed
 trait value::plugin::PluginUnit
 trait value::plugin::unit_sealed::Sealed
+trait value::reading::Tracked
+trait value::reading::sealed::Sealed
 trait value::slot::Slot
 trait value::slot_target::SlotKind
 trait value::slot_target::kind::Sealed
