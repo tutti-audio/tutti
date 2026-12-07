@@ -1,4 +1,4 @@
-//! The session's node mixes: `MixKind` over the executor's blend
+//! The session's node mixes: the mix target over the executor's blend
 //! of a node's output with its aligned input (`tutti-graph/tests/mixing/mix.rs` pins
 //! the formula, the ramp, the ends and the composition with modes; this suite
 //! pins what the session adds: the call reaches the running unit, is a

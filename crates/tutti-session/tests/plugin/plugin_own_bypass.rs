@@ -1,5 +1,5 @@
 //! A hosted plugin with a bypass of its own is bypassed by the host writing it:
-//! setting its `ModeKind` writes the plugin's bypass, `1` for
+//! setting its mode target writes the plugin's bypass, `1` for
 //! `Bypassed` and `0` for any other mode, once per change. The shared test
 //! plugin (CLAP, in a real `plugin-server`) lists its bypass as a flagged
 //! parameter; the value the plugin reads back is the witness.

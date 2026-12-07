@@ -1,5 +1,5 @@
-//! What the builders of [`Target`] make: [`Assign`], [`Modify`], [`Effective`](crate::Effective)
-//! and [`Info`], and [`AnyAssign`], an assignment with its target erased.
+//! What the builders of [`Target`] make: [`Assign`], [`Modify`] and [`Info`],
+//! and [`AnyAssign`], an assignment with its target erased.
 
 use std::fmt;
 use std::sync::Arc;

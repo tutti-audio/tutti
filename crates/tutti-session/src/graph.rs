@@ -3085,7 +3085,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// `node`'s mode as the editor holds it, [`Active`](tutti_graph::NodeMode::Active) for a node
-    /// never given one: [`ModeKind`](crate::ModeKind) holds the value a
+    /// never given one: the [`ModeKind`](crate::ModeKind) target holds the value a
     /// write has just made, which the editor takes at the next update.
     ///
     /// # Errors

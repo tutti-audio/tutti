@@ -63,9 +63,7 @@ impl<K: SlotKind> SlotTarget<K> {
             kind: PhantomData,
         }
     }
-}
 
-impl<K: SlotKind> SlotTarget<K> {
     /// What names the value among those of its kind.
     pub(crate) const fn key(self) -> K::Key {
         self.key

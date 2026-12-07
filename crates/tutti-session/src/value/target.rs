@@ -1,5 +1,5 @@
-//! [`Target`], what holds a value, and the builders every target gets:
-//! [`Assign`], [`Modify`], [`Effective`] and [`Info`].
+//! [`Target`], what holds a value, with the builders every target gets, and
+//! [`Modulatable`] with [`Effective`], the read of a target something moves.
 
 use std::any::TypeId;
 use std::fmt;
@@ -144,7 +144,7 @@ pub trait Target: Copy + Send + Sync + 'static + sealed::Sealed {
 /// ```
 ///
 /// ```compile_fail
-/// use tutti_session::Target;
+/// use tutti_session::{Modulatable, Target};
 ///
 /// fn read<T: Target>(target: T) {
 ///     let _ = target.effective();
