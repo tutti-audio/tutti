@@ -412,7 +412,7 @@ mod tests {
             news(News::ServerLosses {
                 commands_refused: 0,
                 edits_refused: 0,
-                refused_off_thread_calls: tutti_units::Calls::ZERO,
+                off_context_calls: tutti_units::Calls::ZERO,
                 detached_tasks: 0,
                 lanes_lost: 0,
                 nonfinite_blocks: tutti_units::Blocks::ZERO,

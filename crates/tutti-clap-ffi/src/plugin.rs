@@ -1126,7 +1126,7 @@ impl Drop for Plugin {
     fn drop(&mut self) {
         // Rule 4: retire, then wait out the audio side, then stop, deactivate
         // and destroy, on this (the main) thread, once.
-        if !self.collected && std::thread::current().id() != self.core.roles.main_thread_id() {
+        if !self.collected && !self.core.roles.is_main_thread() {
             // A drop has no token. Off the main thread, `gui.destroy` and the
             // plugin's `destroy` would run on the wrong thread, which a plugin
             // may not survive, and skipping them leaks the instance, its host

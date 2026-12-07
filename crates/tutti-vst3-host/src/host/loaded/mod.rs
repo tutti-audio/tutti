@@ -88,6 +88,10 @@ pub struct Vst3Loaded {
     /// the guard of every host object the plugin holds counts into it
     /// ([`panics`](Self::panics)). The Control reads it.
     pub(super) panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
+    /// The spec-tagged `main` callbacks the plugin made off its main thread,
+    /// each kept: every handler of an in-place rebuild adds to this one tally.
+    /// The Control reads it.
+    pub(super) off_context: tutti_rt::Tally<tutti_units::Calls>,
     /// What the plugin declared when it was activated, and what each parameter
     /// declares of its writability, sorted by id: the table the Processor drops
     /// writes against. `None` while inactive. A write is answered from it while

@@ -954,12 +954,12 @@ pub(crate) struct HostedPlugin {
     /// Declared initials that came due after the plugin stopped listing the
     /// parameter: [`Diagnostics::unlisted_initials`].
     pub(crate) unlisted_initials: tutti_rt::TallyWriter<tutti_units::Calls>,
-    /// What the plugins before the held one had refused off their thread:
+    /// What the plugins before the held one had counted off their context:
     /// banked when a plugin is replaced, so
-    /// [`Diagnostics::refused_off_thread_calls`] only grows.
-    banked_off_thread: tutti_units::Calls,
+    /// [`Diagnostics::off_context_calls`] only grows.
+    banked_off_context: tutti_units::Calls,
     /// What the plugins before the held one had panicked in a host callback:
-    /// banked with `banked_off_thread`, so
+    /// banked with `banked_off_context`, so
     /// [`Diagnostics::panicked_callbacks`] only grows.
     banked_panicked: tutti_units::Calls,
     liveness: Liveness,
@@ -1236,7 +1236,7 @@ impl HostedPlugin {
             banked_blocks: tutti_plugin_host::BlockLosses::default(),
             failed_snapshots: tutti_rt::tally().writer(),
             unlisted_initials: tutti_rt::tally().writer(),
-            banked_off_thread: tutti_units::Calls::ZERO,
+            banked_off_context: tutti_units::Calls::ZERO,
             banked_panicked: tutti_units::Calls::ZERO,
             liveness: Liveness::new(),
             hang: HangDetector::default(),
@@ -1458,11 +1458,11 @@ impl HostedPlugin {
         self.banked_blocks + self.node_block_losses()
     }
 
-    /// The callbacks the plugin made from a thread its format forbids, which
-    /// the host refused, over the record's life: the held plugin's and the
+    /// The callbacks the plugin made off the context its format allows, over the
+    /// record's life: the held plugin's and the
     /// ones before it.
-    pub(crate) fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.banked_off_thread + self.handle.refused_off_thread_calls()
+    pub(crate) fn off_context_calls(&self) -> tutti_units::Calls {
+        self.banked_off_context + self.handle.off_context_calls()
     }
 
     /// The calls into a host callback that panicked, over the record's life:
@@ -1510,7 +1510,7 @@ impl HostedPlugin {
         placement: Placement,
     ) -> Outgoing {
         self.banked += self.handle.dropped_parameter_events() + self.handle.refused_edits();
-        self.banked_off_thread += self.handle.refused_off_thread_calls();
+        self.banked_off_context += self.handle.off_context_calls();
         self.banked_panicked += self.handle.panicked_callbacks();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         self.mirror = mirror;

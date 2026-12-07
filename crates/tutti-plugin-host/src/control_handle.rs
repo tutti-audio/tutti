@@ -687,14 +687,14 @@ impl PluginHandle {
         }
     }
 
-    /// How many callbacks the plugin made from a thread its format's rules
-    /// forbid, which the host refused, over the plugin's life; the plugin's
-    /// `refused_off_thread_calls`. A served plugin's is the
+    /// How many callbacks the plugin made off the context its format's rules
+    /// allow, kept or refused, over the plugin's life; the plugin's
+    /// `off_context_calls`. A served plugin's is the
     /// server's, as it last told. Not for the audio thread.
-    pub fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+    pub fn off_context_calls(&self) -> tutti_units::Calls {
         match &self.hosting {
-            Hosting::InProcess(plugin) => plugin.refused_off_thread_calls(),
-            Hosting::OutOfProcess(served) => served.calls.refused_off_thread_calls(),
+            Hosting::InProcess(plugin) => plugin.off_context_calls(),
+            Hosting::OutOfProcess(served) => served.calls.off_context_calls(),
         }
     }
 

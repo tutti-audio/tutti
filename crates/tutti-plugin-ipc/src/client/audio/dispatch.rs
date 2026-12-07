@@ -1413,7 +1413,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
         News::ServerLosses {
             commands_refused,
             edits_refused,
-            refused_off_thread_calls,
+            off_context_calls,
             detached_tasks,
             lanes_lost,
             nonfinite_blocks,
@@ -1424,7 +1424,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
         } => inbox.server_losses(ServerLosses {
             commands_refused,
             edits_refused,
-            refused_off_thread_calls,
+            off_context_calls,
             detached_tasks,
             lanes_lost,
             nonfinite_blocks,

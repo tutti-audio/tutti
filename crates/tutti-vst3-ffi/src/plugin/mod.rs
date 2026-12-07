@@ -38,7 +38,7 @@ use tutti_plugin_types::{
     ContentScale, EditorCapabilities, MainThreadMarker, MainWorkHandle, WindowHandle,
     read_utf16_str, write_c_chars, write_utf16_str,
 };
-use tutti_rt::PanicTally;
+use tutti_rt::{MainThread, PanicTally};
 use tutti_units::ParamId;
 
 use crate::audio::{Arrangement, AudioSide, Setup, Shared};
@@ -194,32 +194,36 @@ struct Extensions {
     audio_presentation_latency: Option<ComPtr<IAudioPresentationLatency>>,
 }
 
-/// The thread a plugin was made on, under a `MainThreadMarker`, and that proof: a
-/// drop has no token, and on this thread the stored one is the caller's.
+/// The plugin's main thread, and the proof of it: the thread that last held a
+/// `MainThreadMarker` for the plugin, shared with the component handler, which
+/// counts the callbacks that arrive elsewhere. A drop has no token, and on this
+/// thread the stored one is the caller's.
 struct Home {
-    thread: std::thread::ThreadId,
-    main: MainThreadMarker,
+    thread: Arc<MainThread>,
+    main: Cell<MainThreadMarker>,
 }
 
 impl Home {
-    fn new(main: MainThreadMarker) -> Self {
+    fn new(main: MainThreadMarker, thread: Arc<MainThread>) -> Self {
         Self {
-            thread: std::thread::current().id(),
-            main,
+            thread,
+            main: Cell::new(main),
         }
     }
 
-    /// The token, when the caller is the thread it was made on.
+    /// The token, when the caller is the plugin's main thread.
     fn here(&self) -> Option<MainThreadMarker> {
-        (std::thread::current().id() == self.thread).then_some(self.main)
+        self.thread.is_current().then(|| self.main.get())
     }
 
-    /// Makes the calling thread the home, under `main`, the collector's token:
-    /// a plugin handed to the main thread's collector is torn down there, with
-    /// the proof that thread holds, whichever thread made it.
-    fn collected(&mut self, main: MainThreadMarker) {
-        self.thread = std::thread::current().id();
-        self.main = main;
+    /// Makes the calling thread the home, under `main`, which that thread
+    /// holds: every entry that takes a marker does, so a plugin driven from a
+    /// thread other than the one that made it counts against the thread that
+    /// drives it. A plugin handed to the main thread's collector is torn down
+    /// there, with the proof that thread holds, whichever thread made it.
+    fn rehome(&self, main: MainThreadMarker) {
+        self.thread.rehome(main);
+        self.main.set(main);
     }
 }
 
@@ -237,7 +241,7 @@ pub struct Parts {
     handler: ComWrapper<ComponentHandler>,
     application: ComWrapper<HostApplication>,
     editor: Option<Editor>,
-    /// The thread the plugin was made on, and the proof it held there.
+    /// The plugin's main thread, and the proof it held there.
     home: Home,
     /// This plugin's claim on the module's run loop: what it registers there is
     /// taken back when its editor closes and when it drops.
@@ -301,9 +305,16 @@ impl Plugin {
         main: MainThreadMarker,
         work: MainWorkHandle,
         panics: PanicTally,
+        off_context: tutti_rt::TallyWriter<tutti_units::Calls>,
     ) -> Result<Self, CreateError> {
         Ok(Self {
-            parts: ManuallyDrop::new(Parts::assemble(module, component, main, panics)?),
+            parts: ManuallyDrop::new(Parts::assemble(
+                module,
+                component,
+                main,
+                panics,
+                off_context,
+            )?),
             work,
         })
     }
@@ -322,10 +333,10 @@ impl Drop for Plugin {
             // (`MainWorkHandle::defer`, "Never from an audio thread"). The audio half holds
             // the shared claim, not this value.
             self.work.defer_drop(move |main| {
-                let mut parts = parts;
+                let parts = parts;
                 // The collector's thread runs the teardown, so the editor closes
                 // and `terminate` runs under its token.
-                parts.home.collected(main);
+                parts.home.rehome(main);
                 drop(parts);
             });
         }
@@ -357,9 +368,10 @@ impl std::fmt::Debug for Parts {
 // and touch atomics, queues and mutexes only. The editor view, the controller,
 // the component's buses and state, and the lifecycle calls are main-thread by
 // spec: each of those entries takes a `MainThreadMarker`, which only the main
-// thread holds. `Home` stores the marker but hands it out only on the thread it
-// was made on (thread ids are never reused), so moving it to another thread
-// does not move the proof. The tokenless entries are `latency_samples` and `tail_samples`
+// thread holds. `Home` stores the marker and hands it out only on the thread
+// that last held one, compared by an exact thread id: a marker-taking entry on another thread moves the home to
+// that thread, so moving `Parts` does not carry the proof along. The tokenless
+// entries are `latency_samples` and `tail_samples`
 // (plain getters; see their docs), `is_active`, `set_processing` and
 // `audio_side` (audio-half bookkeeping under the claim), and the
 // `MidiLearn` handle, which forwards live MIDI. `Plugin`'s `Drop` has no token:
@@ -374,6 +386,7 @@ impl Parts {
         component: Component,
         main: MainThreadMarker,
         panics: PanicTally,
+        off_context: tutti_rt::TallyWriter<tutti_units::Calls>,
     ) -> Result<Self, CreateError> {
         let component = component.0;
         let processor = component
@@ -400,15 +413,16 @@ impl Parts {
         };
         let shared = Arc::new(Shared::new(&processor));
         let owner = crate::com::Owner::next();
+        let thread = Arc::new(MainThread::new(main));
         Ok(Self {
             component,
             processor,
             controller,
             ext,
-            handler: ComponentHandler::new(panics.clone()),
+            handler: ComponentHandler::new(panics.clone(), thread.clone(), off_context),
             application: module.new_host_application(owner, panics.clone()),
             editor: None,
-            home: Home::new(main),
+            home: Home::new(main, thread),
             owner,
             component_initialized: false,
             controller_initialized: false,
@@ -428,6 +442,7 @@ impl Parts {
     /// registers lazily (in `onSize`, on an event, from a controller call), not
     /// only inside `attached`.
     pub(super) fn scoped(&self, main: MainThreadMarker) -> crate::com::OwnedScope {
+        self.home.rehome(main);
         self.module.run_loop().scope_owned(self.owner, main)
     }
 

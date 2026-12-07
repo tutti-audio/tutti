@@ -5,17 +5,22 @@
 //! object's job: the claim on the `[audio-thread]` role is a [`Claim`], which
 //! the audio thread takes without locking, waiting or allocating, and holding
 //! it publishes the claiming thread's identity.
+//!
+//! The main thread is a [`MainThread`] cell. A `[main-thread]` callback from
+//! any other thread, or from the main one while it holds the audio claim (which
+//! makes it the `[audio-thread]` role), is off context: the host counts it,
+//! and refuses it when its host part does work.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::ThreadId;
-use tutti_rt::{Claim, ClaimGuard};
+use tutti_rt::{Claim, ClaimGuard, MainThread};
 
 use tutti_plugin_types::MainThreadMarker;
 
 /// The thread roles of one plugin instance.
 #[derive(Debug)]
 pub struct ThreadRoles {
-    main: ThreadId,
+    main: MainThread,
     // An `ArcSwapOption<ThreadId>` would not do: `store` waits for readers and
     // can run the retired `Arc`'s deallocation on the audio thread, and a
     // one-slot `Arc` cache is evicted whenever a GUI thread claims the role
@@ -125,18 +130,12 @@ impl ThreadRoles {
     /// is the one place the main thread is named, and the `thread-check`
     /// answer, the host shims and `Plugin`'s drop all read it.
     #[must_use]
-    pub fn new(_main: MainThreadMarker) -> Self {
+    pub fn new(main: MainThreadMarker) -> Self {
         Self {
-            main: std::thread::current().id(),
+            main: MainThread::new(main),
             audio: AtomicU64::new(NO_AUDIO_THREAD),
             claim: Claim::new(()),
         }
-    }
-
-    /// The thread that built these roles.
-    #[must_use]
-    pub(crate) fn main_thread_id(&self) -> ThreadId {
-        self.main
     }
 
     /// Claim the `[audio-thread]` role, waiting until any other claim has
@@ -191,7 +190,7 @@ impl ThreadRoles {
     /// thread: a claim held by another thread does not demote this one.
     #[must_use]
     pub fn is_main_thread(&self) -> bool {
-        std::thread::current().id() == self.main && !self.is_audio_thread()
+        self.main.is_current() && !self.is_audio_thread()
     }
 }
 

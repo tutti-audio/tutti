@@ -295,7 +295,7 @@ struct Shared {
     /// The edits the fake reports the host did not hear
     /// (`FakePlugin::drop_reported_edits`).
     dropped_edits: AtomicU64,
-    refused_off_thread: AtomicU64,
+    off_context_calls: AtomicU64,
     panicked_callbacks: AtomicU64,
     /// The parameters the fake declares and whether each is read-only. None
     /// until [`FakePlugin::declare`]: the fake refuses a write to an id it does
@@ -454,7 +454,7 @@ impl FakePlugin {
             told_mode: AtomicU8::new(0),
             process_wake: std::sync::OnceLock::new(),
             dropped_edits: AtomicU64::new(0),
-            refused_off_thread: AtomicU64::new(0),
+            off_context_calls: AtomicU64::new(0),
             panicked_callbacks: AtomicU64::new(0),
             declared: Mutex::new(Vec::new()),
             values: ValueTable::new(),
@@ -676,10 +676,10 @@ impl FakePlugin {
         }
     }
 
-    /// The plugin reports `n` more callbacks the host refused for their thread
-    /// ([`Control::refused_off_thread_calls`]).
-    pub fn refuse_off_thread_calls(&self, n: u64) {
-        self.0.refused_off_thread.fetch_add(n, Ordering::Relaxed);
+    /// The plugin reports `n` more callbacks that arrived off their context
+    /// ([`Control::off_context_calls`]).
+    pub fn count_off_context_calls(&self, n: u64) {
+        self.0.off_context_calls.fetch_add(n, Ordering::Relaxed);
     }
 
     /// The plugin reports `n` more callbacks that panicked
@@ -1190,9 +1190,9 @@ impl Control for FakeLoaded {
         Ok(self.shared.state.lock().clone())
     }
 
-    /// As [`FakePlugin::refuse_off_thread_calls`] counted them.
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        tutti_units::Calls::new(self.shared.refused_off_thread.load(Ordering::Relaxed))
+    /// As [`FakePlugin::count_off_context_calls`] counted them.
+    fn off_context_calls(&self) -> tutti_units::Calls {
+        tutti_units::Calls::new(self.shared.off_context_calls.load(Ordering::Relaxed))
     }
 
     /// As [`FakePlugin::panic_callbacks`] counted them.

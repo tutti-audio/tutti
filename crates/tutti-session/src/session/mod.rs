@@ -357,7 +357,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// counted per session, in [`deferred_plugin_drops`](Self::deferred_plugin_drops), which
     /// is read before the close. The
     /// main-thread callbacks a plugin made from another thread are per plugin:
-    /// [`Diagnostics::refused_off_thread_calls`](crate::Diagnostics::refused_off_thread_calls).
+    /// [`Diagnostics::off_context_calls`](crate::Diagnostics::off_context_calls).
     #[cfg(feature = "plugin")]
     pub fn close(self, main: tutti_plugin_types::MainThreadMarker) {
         let mut session = self;

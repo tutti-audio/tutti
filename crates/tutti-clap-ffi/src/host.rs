@@ -95,11 +95,11 @@ pub trait HostCallbacks: Send + Sync + 'static {
     fn log(&self, severity: LogSeverity, message: &str) {
         let _ = (severity, message);
     }
-    /// A `[main-thread]` callback the plugin made from another thread (or from
-    /// the main thread while it holds the audio claim) was refused. Any thread;
-    /// wait-free: count it, nothing more. Required, because a host that drops
+    /// A `[main-thread]` callback arrived off the main thread (or on it while it
+    /// holds the audio claim), kept or refused. Any thread; wait-free: count it,
+    /// nothing more. Required, because a host that drops
     /// the count hides a plugin that breaks CLAP's thread rules.
-    fn refused_off_thread_call(&self);
+    fn off_context_call(&self);
     /// `clap.log` from a thread that holds the instance's audio claim (the
     /// one `clap.thread-check` answers `[audio-thread]` for): `process`,
     /// `reset`, `stop`, `params.flush`, or the main thread's own flush.
@@ -334,13 +334,13 @@ fn guarded<R: Copy>(
     }
 }
 
-/// [`guarded`] for a callback CLAP marks `[main-thread]`: off the instance's
-/// main thread (or on it while it holds the audio claim) the call is refused,
-/// answering `fallback` and counted through
-/// [`HostCallbacks::refused_off_thread_call`]; the embedding crate sees nothing
-/// else. A plugin that
-/// calls one from `process` or a pool task would otherwise have the host take
-/// locks and allocate there, or race the main thread's own state.
+/// [`guarded`] for a callback CLAP marks `[main-thread]` whose host part does
+/// work: off the instance's main thread (or on it while it holds the audio
+/// claim) the call is refused, answering `fallback` and counted through
+/// [`HostCallbacks::off_context_call`]; the embedding crate sees nothing
+/// else. A plugin that calls one from `process` or a pool task would otherwise
+/// have the host take locks and allocate there, or race the main thread's own
+/// state.
 fn main_only<R: Copy>(
     host: *const clap_host,
     fallback: R,
@@ -350,9 +350,26 @@ fn main_only<R: Copy>(
         if cb.is_main_thread() {
             f(cb)
         } else {
-            cb.refused_off_thread_call();
+            cb.off_context_call();
             fallback
         }
+    })
+}
+
+/// [`guarded`] for a callback CLAP marks `[main-thread]` whose host part is
+/// wait-free (raises a request or a flag): the call is kept from any thread, and
+/// off the instance's main thread (or on it while it holds the audio claim) it
+/// is first counted through [`HostCallbacks::off_context_call`].
+fn main_kept<R: Copy>(
+    host: *const clap_host,
+    fallback: R,
+    f: impl FnOnce(&dyn HostCallbacks) -> R,
+) -> R {
+    guarded(host, fallback, |cb| {
+        if !cb.is_main_thread() {
+            cb.off_context_call();
+        }
+        f(cb)
     })
 }
 
@@ -360,9 +377,10 @@ fn main_only<R: Copy>(
 /// [`HostCallbacks`] its `host` names and runs `$body` on them under the panic
 /// guard, answering `$fallback` for an unwired vtable or a panic.
 ///
-/// `guarded` forwards on any thread; `main_only` also refuses the call off the
-/// main thread (see [`main_only`]). `cargo xtask check-guards` holds every
-/// `trampoline!` to one of the two.
+/// `guarded` forwards on any thread; `main_only` refuses the call off the main
+/// thread and `main_kept` counts it and forwards it (see [`main_only`],
+/// [`main_kept`]). `cargo xtask check-guards` holds every `trampoline!` to one
+/// of the three.
 macro_rules! trampoline {
     (
         $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $(-> $ret:ty)?,
@@ -492,7 +510,7 @@ static HOST_PARAMS: clap_host_params = clap_host_params {
     request_flush: Some(host_params_request_flush),
 };
 
-trampoline!(host_params_rescan(flags: u32), main_only, (), |cb| cb
+trampoline!(host_params_rescan(flags: u32), main_kept, (), |cb| cb
     .params_rescan(ParamsRescanFlags::from_bits_retain(flags)));
 
 extern "C" fn host_params_clear(_host: *const clap_host, _param_id: u32, _flags: u32) {}
@@ -504,14 +522,14 @@ static HOST_STATE: clap_host_state = clap_host_state {
     mark_dirty: Some(host_state_mark_dirty),
 };
 
-trampoline!(host_state_mark_dirty(), main_only, (), |cb| cb
+trampoline!(host_state_mark_dirty(), main_kept, (), |cb| cb
     .state_mark_dirty());
 
 static HOST_LATENCY: clap_host_latency = clap_host_latency {
     changed: Some(host_latency_changed),
 };
 
-trampoline!(host_latency_changed(), main_only, (), |cb| cb
+trampoline!(host_latency_changed(), main_kept, (), |cb| cb
     .latency_changed());
 
 static HOST_TAIL: clap_host_tail = clap_host_tail {
@@ -573,7 +591,7 @@ extern "C" fn host_audio_ports_is_rescan_flag_supported(host: *const clap_host, 
     })
 }
 
-trampoline!(host_audio_ports_rescan(flags: u32), main_only, (), |cb| cb
+trampoline!(host_audio_ports_rescan(flags: u32), main_kept, (), |cb| cb
     .audio_ports_rescan(AudioPortsRescanFlags::from_bits_retain(flags)));
 
 static HOST_NOTE_PORTS: clap_host_note_ports = clap_host_note_ports {
@@ -585,7 +603,7 @@ extern "C" fn host_note_ports_supported_dialects(_host: *const clap_host) -> u32
     CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI
 }
 
-trampoline!(host_note_ports_rescan(_flags: u32), main_only, (), |cb| cb
+trampoline!(host_note_ports_rescan(_flags: u32), main_kept, (), |cb| cb
     .note_ports_rescan());
 
 static HOST_TIMER_SUPPORT: clap_host_timer_support = clap_host_timer_support {
@@ -808,14 +826,14 @@ static HOST_NOTE_NAME: clap_host_note_name = clap_host_note_name {
     changed: Some(host_note_name_changed),
 };
 
-trampoline!(host_note_name_changed(), main_only, (), |cb| cb
+trampoline!(host_note_name_changed(), main_kept, (), |cb| cb
     .note_names_changed());
 
 static HOST_VOICE_INFO: clap_host_voice_info = clap_host_voice_info {
     changed: Some(host_voice_info_changed),
 };
 
-trampoline!(host_voice_info_changed(), main_only, (), |cb| cb
+trampoline!(host_voice_info_changed(), main_kept, (), |cb| cb
     .voice_info_changed());
 
 static HOST_PRESET_LOAD: clap_host_preset_load = clap_host_preset_load {
@@ -845,7 +863,7 @@ static HOST_AUDIO_PORTS_CONFIG: clap_host_audio_ports_config = clap_host_audio_p
     rescan: Some(host_audio_ports_config_rescan),
 };
 
-trampoline!(host_audio_ports_config_rescan(), main_only, (), |cb| cb
+trampoline!(host_audio_ports_config_rescan(), main_kept, (), |cb| cb
     .audio_ports_config_rescan());
 
 static HOST_EVENT_REGISTRY: clap_host_event_registry = clap_host_event_registry {
@@ -871,14 +889,14 @@ static HOST_AMBISONIC: clap_host_ambisonic = clap_host_ambisonic {
     changed: Some(host_ambisonic_changed),
 };
 
-trampoline!(host_ambisonic_changed(), main_only, (), |cb| cb
+trampoline!(host_ambisonic_changed(), main_kept, (), |cb| cb
     .ambisonic_changed());
 
 static HOST_SURROUND: clap_host_surround = clap_host_surround {
     changed: Some(host_surround_changed),
 };
 
-trampoline!(host_surround_changed(), main_only, (), |cb| cb
+trampoline!(host_surround_changed(), main_kept, (), |cb| cb
     .surround_changed());
 
 static HOST_THREAD_POOL: clap_host_thread_pool = clap_host_thread_pool {
@@ -971,7 +989,7 @@ mod tests {
     struct Count(AtomicU32);
 
     impl HostCallbacks for Count {
-        fn refused_off_thread_call(&self) {}
+        fn off_context_call(&self) {}
 
         fn is_main_thread(&self) -> bool {
             true
@@ -1075,7 +1093,7 @@ mod tests {
     struct Spy {
         main: std::sync::atomic::AtomicBool,
         reached: AtomicU32,
-        refused: AtomicU32,
+        counted: AtomicU32,
     }
 
     impl HostCallbacks for Spy {
@@ -1087,8 +1105,8 @@ mod tests {
             false
         }
 
-        fn refused_off_thread_call(&self) {
-            self.refused.fetch_add(1, Ordering::SeqCst);
+        fn off_context_call(&self) {
+            self.counted.fetch_add(1, Ordering::SeqCst);
         }
 
         fn request_callback(&self) {
@@ -1128,7 +1146,7 @@ mod tests {
             self.audio.load(Ordering::SeqCst)
         }
 
-        fn refused_off_thread_call(&self) {}
+        fn off_context_call(&self) {}
 
         fn log(&self, severity: LogSeverity, message: &str) {
             self.emitted.lock().push((severity, message.to_owned()));
@@ -1143,7 +1161,7 @@ mod tests {
     struct Panicking;
 
     impl HostCallbacks for Panicking {
-        fn refused_off_thread_call(&self) {}
+        fn off_context_call(&self) {}
 
         fn is_main_thread(&self) -> bool {
             true
@@ -1215,13 +1233,15 @@ mod tests {
         assert_eq!(carried.len(), 2);
     }
 
-    /// A plugin's call to a host entry CLAP marks `[main-thread]` reaches the
-    /// embedder only on the thread `thread-check` calls main; elsewhere it is
-    /// refused (`false`, or nothing for a void entry), so a plugin that
-    /// registers a timer or a descriptor from `process` makes the host take no
-    /// lock and allocate nothing. A `[thread-safe]` entry is never gated.
+    /// A plugin's call to a host entry CLAP marks `[main-thread]` is counted on
+    /// its own instance when it arrives off the main thread. A work-doing entry
+    /// (timer, fd) is then refused (`false`) and never reaches the embedder, so
+    /// a plugin that registers one from `process` makes the host take no lock and
+    /// allocate nothing; a wait-free request (`state.mark_dirty`) is kept and
+    /// reaches it. A `[thread-safe]` entry is never counted.
+    /// Spec: tutti.fund.context#9, tutti.fund.counter#3
     #[test]
-    fn main_thread_entries_reach_the_embedder_only_on_the_main_thread() {
+    fn an_off_main_entry_is_counted_and_only_a_pure_request_is_kept() {
         use clap_sys::ext::posix_fd_support::{
             CLAP_EXT_POSIX_FD_SUPPORT, clap_host_posix_fd_support,
         };
@@ -1250,23 +1270,23 @@ mod tests {
             assert!(!(fds.register_fd.unwrap())(raw, 3, 1));
             assert_eq!(
                 spy.reached.load(Ordering::SeqCst),
-                0,
-                "refused off the main thread"
+                1,
+                "only the wait-free request is kept off the main thread"
             );
             assert_eq!(
-                spy.refused.load(Ordering::SeqCst),
+                spy.counted.load(Ordering::SeqCst),
                 3,
-                "each refused call is counted on the instance that made it"
+                "each off-context call is counted on the instance that made it"
             );
             assert_eq!(
-                bystander.refused.load(Ordering::SeqCst),
+                bystander.counted.load(Ordering::SeqCst),
                 0,
                 "another instance's count is untouched"
             );
             ((*raw).request_callback.unwrap())(raw);
             assert_eq!(
                 spy.reached.load(Ordering::SeqCst),
-                1,
+                2,
                 "thread-safe entries are not gated"
             );
 
@@ -1274,12 +1294,78 @@ mod tests {
             assert!((timers.register_timer.unwrap())(raw, 10, &mut id));
             (state.mark_dirty.unwrap())(raw);
             assert!((fds.register_fd.unwrap())(raw, 3, 1));
-            assert_eq!(spy.reached.load(Ordering::SeqCst), 4);
+            assert_eq!(spy.reached.load(Ordering::SeqCst), 5);
             assert_eq!(
-                spy.refused.load(Ordering::SeqCst),
+                spy.counted.load(Ordering::SeqCst),
                 3,
-                "an admitted call is not counted"
+                "a call on the main thread is not counted"
             );
         }
+    }
+
+    /// Roles-backed callbacks: the answers `thread-check` gives.
+    struct Claimed {
+        roles: crate::roles::ThreadRoles,
+        counted: AtomicU32,
+    }
+
+    impl HostCallbacks for Claimed {
+        fn is_main_thread(&self) -> bool {
+            self.roles.is_main_thread()
+        }
+
+        fn is_audio_thread(&self) -> bool {
+            self.roles.is_audio_thread()
+        }
+
+        fn off_context_call(&self) {
+            self.counted.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// **A call from the main thread while it holds the audio claim is off
+    /// context**: it is the `[audio-thread]` role, so a pure request is counted
+    /// (and kept) and a work-doing call is counted and refused; on the main
+    /// thread without the claim neither counts.
+    /// Spec: tutti.fund.context#9, tutti.fund.counter#3
+    #[test]
+    fn a_call_from_the_main_thread_inside_an_audio_claim_is_counted() {
+        use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
+        use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_host_timer_support};
+
+        let claimed = Arc::new(Claimed {
+            roles: crate::roles::ThreadRoles::new(tutti_fixtures::main_thread()),
+            counted: AtomicU32::new(0),
+        });
+        let host = Host::new(claimed.clone(), tutti_fixtures::panic_tally());
+        let raw = host.as_raw();
+        let calls = || {
+            // SAFETY: `raw` is the live vtable `host` built; each extension
+            // pointer is the static table `get_extension` answers for its id.
+            unsafe {
+                let get_ext = (*raw).get_extension.unwrap();
+                let state = &*get_ext(raw, CLAP_EXT_STATE.as_ptr()).cast::<clap_host_state>();
+                let timers = &*get_ext(raw, CLAP_EXT_TIMER_SUPPORT.as_ptr())
+                    .cast::<clap_host_timer_support>();
+                (state.mark_dirty.unwrap())(raw);
+                (timers.register_timer.unwrap())(raw, 10, &mut 0)
+            }
+        };
+        assert!(
+            !calls(),
+            "no `timer_register` override: the default answers none"
+        );
+        assert_eq!(
+            claimed.counted.load(Ordering::SeqCst),
+            0,
+            "on the main thread"
+        );
+        let _claim = claimed.roles.claim();
+        assert!(!calls());
+        assert_eq!(
+            claimed.counted.load(Ordering::SeqCst),
+            2,
+            "inside the claim"
+        );
     }
 }

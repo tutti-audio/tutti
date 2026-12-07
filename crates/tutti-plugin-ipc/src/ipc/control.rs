@@ -458,10 +458,10 @@ impl IpcController {
         tutti_units::Losses::lost(self.link.bridge.audio().dropped_parameter_events())
     }
 
-    /// The off-thread callbacks the plugin server refused, as its
+    /// The off-context callbacks the plugin server counted, as its
     /// latest `News::ServerLosses` told.
-    pub fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.link.counters.server_losses().refused_off_thread_calls
+    pub fn off_context_calls(&self) -> tutti_units::Calls {
+        self.link.counters.server_losses().off_context_calls
     }
 
     /// The callbacks the plugin server contained a panic in, as its

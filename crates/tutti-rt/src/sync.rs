@@ -12,6 +12,15 @@ mod imp {
     };
     pub(crate) use loom::sync::{Arc, Mutex, MutexGuard};
     pub(crate) use loom::thread::{Thread, ThreadId, current, park, yield_now};
+
+    /// The calling thread's own cell, 0 until first set; loom's thread-local
+    /// takes no `const` initializer.
+    pub(crate) fn with_thread_slot<R>(f: impl FnOnce(&std::cell::Cell<u64>) -> R) -> R {
+        loom::thread_local! {
+            static SLOT: std::cell::Cell<u64> = std::cell::Cell::new(0);
+        }
+        SLOT.with(f)
+    }
 }
 
 #[cfg(not(loom))]
@@ -22,6 +31,14 @@ mod imp {
     };
     pub(crate) use std::sync::{Arc, Mutex, MutexGuard};
     pub(crate) use std::thread::{Thread, ThreadId, current, park, yield_now};
+
+    /// The calling thread's own cell, 0 until first set.
+    pub(crate) fn with_thread_slot<R>(f: impl FnOnce(&std::cell::Cell<u64>) -> R) -> R {
+        thread_local! {
+            static SLOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        }
+        SLOT.with(f)
+    }
 
     /// `loom`'s `UnsafeCell` API over `std`'s, so a type is written once: an
     /// access is a closure over the raw pointer.

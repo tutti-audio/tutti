@@ -663,11 +663,11 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 .lifecycle
                 .control()
                 .map_or(self.told_losses.log_lines_lost, |c| c.log_lines_lost()),
-            refused_off_thread_calls: self
+            off_context_calls: self
                 .lifecycle
                 .control()
-                .map_or(self.told_losses.refused_off_thread_calls, |c| {
-                    c.refused_off_thread_calls()
+                .map_or(self.told_losses.off_context_calls, |c| {
+                    c.off_context_calls()
                 }),
             panicked_callbacks: self
                 .lifecycle
@@ -686,7 +686,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             self.events.push(News::ServerLosses {
                 commands_refused: losses.commands_refused,
                 edits_refused: losses.edits_refused,
-                refused_off_thread_calls: losses.refused_off_thread_calls,
+                off_context_calls: losses.off_context_calls,
                 detached_tasks: losses.detached_tasks,
                 lanes_lost: losses.lanes_lost,
                 nonfinite_blocks: losses.nonfinite_blocks,

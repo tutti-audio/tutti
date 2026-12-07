@@ -41,9 +41,9 @@ pub struct ServerLosses {
     pub commands_refused: u64,
     /// One-way edits the plugin refused.
     pub edits_refused: u64,
-    /// Callbacks the plugin made from a thread its format forbids, which the
-    /// server refused.
-    pub refused_off_thread_calls: Calls,
+    /// Callbacks the plugin made off the context its format allows, which the
+    /// server kept or refused.
+    pub off_context_calls: Calls,
     /// Tasks of the server's (the render lane, the load's beat) that did not
     /// stop within their patience and were left running.
     pub detached_tasks: u64,
@@ -220,7 +220,7 @@ pub struct ChunkCounters {
     /// hears the server: its read-then-add is sound only with that one writer.
     server_refused_commands: TallyWriter<u64>,
     server_refused_edits: TallyWriter<u64>,
-    server_refused_off_thread_calls: TallyWriter<u64>,
+    server_off_context_calls: TallyWriter<u64>,
     server_detached_tasks: TallyWriter<u64>,
     server_lanes_lost: TallyWriter<u64>,
     server_nonfinite_blocks: TallyWriter<u64>,
@@ -270,7 +270,7 @@ impl Default for ChunkCounters {
             unapplied_settings: OnceLock::new(),
             server_refused_commands: tally().writer(),
             server_refused_edits: tally().writer(),
-            server_refused_off_thread_calls: tally().writer(),
+            server_off_context_calls: tally().writer(),
             server_detached_tasks: tally().writer(),
             server_lanes_lost: tally().writer(),
             server_nonfinite_blocks: tally().writer(),
@@ -359,8 +359,8 @@ impl ChunkCounters {
             count.add(told.saturating_sub(count.get()));
         }
         rise_to(
-            &self.server_refused_off_thread_calls,
-            losses.refused_off_thread_calls.get(),
+            &self.server_off_context_calls,
+            losses.off_context_calls.get(),
         );
         rise_to(&self.server_refused_commands, losses.commands_refused);
         rise_to(&self.server_refused_edits, losses.edits_refused);
@@ -426,7 +426,7 @@ impl ChunkCounters {
         ServerLosses {
             commands_refused: self.server_refused_commands.get(),
             edits_refused: self.server_refused_edits.get(),
-            refused_off_thread_calls: Calls::new(self.server_refused_off_thread_calls.get()),
+            off_context_calls: Calls::new(self.server_off_context_calls.get()),
             detached_tasks: self.server_detached_tasks.get(),
             lanes_lost: self.server_lanes_lost.get(),
             nonfinite_blocks: Blocks::new(self.server_nonfinite_blocks.get()),

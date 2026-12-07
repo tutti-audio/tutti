@@ -107,6 +107,7 @@ fn ipc::control::IpcController::load_preset
 fn ipc::control::IpcController::load_state
 fn ipc::control::IpcController::log_lines_lost
 fn ipc::control::IpcController::mirror_state
+fn ipc::control::IpcController::off_context_calls
 fn ipc::control::IpcController::open_editor
 fn ipc::control::IpcController::open_floating_editor
 fn ipc::control::IpcController::panicked_callbacks
@@ -120,7 +121,6 @@ fn ipc::control::IpcController::poll_editor_resize_request
 fn ipc::control::IpcController::presets
 fn ipc::control::IpcController::rate_refusal
 fn ipc::control::IpcController::refused_edits
-fn ipc::control::IpcController::refused_off_thread_calls
 fn ipc::control::IpcController::save_state
 fn ipc::control::IpcController::set_automation_mode
 fn ipc::control::IpcController::set_editor_scale
