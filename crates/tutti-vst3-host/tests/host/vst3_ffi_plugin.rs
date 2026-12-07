@@ -287,3 +287,59 @@ fn a_failed_open_does_not_deadlock_the_next() {
     assert!(refused, "a system library is not a VST3 module");
     assert!(opened);
 }
+
+/// **A plugin driven from another marker-holding thread counts against that
+/// thread**: built on thread A and driven from B, a handler callback on B
+/// counts 0 and one on A counts 1; the next entry on A homes it there again.
+/// Spec: tutti.fund.context#9, tutti.fund.counter#3
+#[test]
+fn a_moved_plugins_handler_counts_against_the_thread_that_drives_it() {
+    use vst3::Steinberg::Vst::IComponentHandlerTrait;
+
+    let (_module, plugin) = plugin();
+    // SAFETY: a live handler; the arguments are valid for the call.
+    unsafe { plugin.handler().performEdit(1, 0.5) };
+    assert_eq!(plugin.handler().off_context_calls().get(), 0, "on A");
+
+    let plugin = std::thread::spawn(move || {
+        let _ = plugin.has_editor(main_thread());
+        // SAFETY: as above.
+        unsafe { plugin.handler().performEdit(1, 0.5) };
+        assert_eq!(plugin.handler().off_context_calls().get(), 0, "on B");
+        plugin
+    })
+    .join()
+    .unwrap();
+
+    // SAFETY: as above.
+    unsafe { plugin.handler().performEdit(1, 0.5) };
+    assert_eq!(plugin.handler().off_context_calls().get(), 1, "on A, moved");
+    let _ = plugin.has_editor(main_thread());
+}
+
+/// **The control reads the handler's count**: a call the plugin makes on a
+/// thread other than the main one reaches `Control::off_context_calls`, which
+/// is what a served plugin tells its host as news.
+/// Spec: tutti.fund.counter#3
+#[test]
+fn the_control_reads_the_handlers_off_context_calls() {
+    use tutti_plugin_types::Control;
+    use tutti_vst3_host::{LoadOptions, Vst3Loaded, host::conformance};
+
+    let loaded = Vst3Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        probe_path(),
+        LoadOptions::new(),
+    )
+    .expect("the probe loads");
+    conformance::plugin_restart_component(&loaded, 0);
+    assert_eq!(Control::off_context_calls(&loaded).get(), 0, "on main");
+    let loaded = std::thread::spawn(move || {
+        conformance::plugin_restart_component(&loaded, 0);
+        loaded
+    })
+    .join()
+    .unwrap();
+    assert_eq!(Control::off_context_calls(&loaded).get(), 1, "off main");
+}

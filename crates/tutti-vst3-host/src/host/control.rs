@@ -697,9 +697,10 @@ impl Control for Vst3Loaded {
         self.apply_automation_state(main, mode);
     }
 
-    /// VST3 has no host-side main-thread refusal: none is counted.
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        tutti_units::Calls::ZERO
+    /// The handler's count of spec-tagged `main` callbacks that arrived off the
+    /// plugin's main thread, each kept.
+    fn off_context_calls(&self) -> tutti_units::Calls {
+        self.plugin.handler().off_context_calls()
     }
 
     /// The plugin's calls into a host callback that panicked, each contained.

@@ -1,6 +1,21 @@
 use super::*;
+use tutti_rt::MainThread;
 use vst3::Steinberg::Vst::RestartFlags_;
 use vst3::Steinberg::kInvalidArgument;
+
+fn marker() -> tutti_platform::MainThreadMarker {
+    tutti_fixtures::main_thread()
+}
+
+/// The plugin's main thread, homed on the calling thread.
+fn main_thread() -> Arc<MainThread> {
+    Arc::new(MainThread::new(marker()))
+}
+
+/// A handler whose main thread is `main`.
+fn homed_handler(main: &Arc<MainThread>) -> ComWrapper<ComponentHandler> {
+    ComponentHandler::new(tutti_fixtures::panic_tally(), main.clone())
+}
 
 /// Everything queued so far, oldest first.
 fn drain(handler: &ComponentHandler) -> Vec<PluginNotification> {
@@ -13,7 +28,7 @@ fn drain(handler: &ComponentHandler) -> Vec<PluginNotification> {
 /// Spec: vst3.IComponentHandler.beginEdit, vst3.IComponentHandler.performEdit, vst3.IComponentHandler.endEdit
 #[test]
 fn edit_gestures_forward_in_order_with_their_operands() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -47,7 +62,7 @@ fn edit_gestures_forward_in_order_with_their_operands() {
 /// Spec: vst3.IComponentHandler.restartComponent
 #[test]
 fn restart_component_forwards_the_raw_flag_word() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -67,7 +82,7 @@ fn restart_component_forwards_the_raw_flag_word() {
 /// the host as their union, and a take leaves nothing behind for the next.
 #[test]
 fn restart_flags_merge_across_calls_and_reset_on_take() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -108,7 +123,7 @@ fn restart_flags_merge_across_calls_and_reset_on_take() {
 /// grows nor evicts what is already queued.
 #[test]
 fn overflow_is_counted_and_keeps_the_queued_events() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     let extra = 3;
@@ -150,7 +165,7 @@ fn overflow_is_counted_and_keeps_the_queued_events() {
 /// poll calls.
 #[test]
 fn callbacks_and_the_host_drain_do_not_allocate() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let edit = handler.to_com_ptr::<IComponentHandler>().unwrap();
     let edit2 = handler.to_com_ptr::<IComponentHandler2>().unwrap();
     let bus = handler
@@ -227,7 +242,7 @@ fn restart_flags_are_the_header_bits() {
 /// flags it names.
 #[test]
 fn restart_component_drops_bits_the_sdk_does_not_define() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -244,7 +259,7 @@ fn restart_component_drops_bits_the_sdk_does_not_define() {
 /// Spec: vst3.IProgress.start, vst3.IProgress.update, vst3.IProgress.finish
 #[test]
 fn progress_start_mints_an_id_that_update_and_finish_quote_back() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IProgress>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -314,7 +329,7 @@ fn a_long_progress_description_is_truncated_at_a_char_boundary() {
 /// the handler must read it as empty rather than dereferencing it.
 #[test]
 fn progress_start_accepts_a_null_description() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IProgress>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -335,7 +350,7 @@ fn progress_start_accepts_a_null_description() {
 /// Spec: vst3.IUnitHandler.notifyUnitSelection, vst3.IUnitHandler.notifyProgramListChange
 #[test]
 fn unit_selection_and_program_list_changes_forward_their_ids() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IUnitHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -366,7 +381,7 @@ fn unit_selection_and_program_list_changes_forward_their_ids() {
 /// unit change the plugin made *before* an edit is read before it.
 #[test]
 fn notifications_keep_their_order_across_kinds() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let edit = handler.to_com_ptr::<IComponentHandler>().unwrap();
     let progress = handler.to_com_ptr::<IProgress>().unwrap();
     let unit = handler.to_com_ptr::<IUnitHandler>().unwrap();
@@ -391,7 +406,7 @@ fn notifications_keep_their_order_across_kinds() {
 #[test]
 #[cfg_attr(miri, ignore = "threaded stress test")]
 fn concurrent_edits_all_reach_the_host() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
     let ptr_addr = ptr.as_ptr() as usize;
 
@@ -423,7 +438,7 @@ fn concurrent_edits_all_reach_the_host() {
 /// a plugin's `f64` is clamped at the edge, as `addPoint`'s is.
 #[test]
 fn an_edit_value_is_clamped_to_the_unit_interval() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
     // SAFETY: COM calls on a live object the test owns, with valid arguments.
     unsafe {
@@ -447,7 +462,7 @@ fn an_edit_value_is_clamped_to_the_unit_interval() {
 /// Spec: vst3.IComponentHandlerBusActivation.requestBusActivation
 #[test]
 fn an_undefined_bus_activation_is_refused_and_not_forwarded() {
-    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
+    let handler = homed_handler(&main_thread());
     let bus = handler
         .to_com_ptr::<IComponentHandlerBusActivation>()
         .unwrap();
@@ -493,4 +508,130 @@ fn a_progress_kind_names_the_sdk_values_and_carries_the_rest() {
     );
     assert_eq!(ProgressKind::from_raw(1), ProgressKind::UiBackgroundTask);
     assert_eq!(ProgressKind::from_raw(77), ProgressKind::Other(77));
+}
+
+/// Every spec-tagged `main` callback of the handler, once.
+///
+/// # Safety
+///
+/// `handler` is a live object and the arguments are valid for each call.
+unsafe fn tagged_calls(handler: &ComponentHandler, param: ParamID) {
+    // SAFETY: the caller's contract; the out-parameter is a live local.
+    unsafe {
+        handler.beginEdit(param);
+        handler.performEdit(param, 0.5);
+        handler.endEdit(param);
+        handler.restartComponent(RestartFlags_::kLatencyChanged);
+        handler.requestOpenEditor(std::ptr::null());
+        let mut id: ID = 0;
+        handler.start(0, std::ptr::null(), &mut id);
+        handler.update(id, 0.5);
+        handler.finish(id);
+        handler.notifyUnitSelection(2);
+        handler.notifyProgramListChange(3, 0);
+        handler.notifyUnitByBusChange();
+        assert!(
+            handler
+                .createContextMenu(std::ptr::null_mut(), std::ptr::null())
+                .is_null()
+        );
+    }
+}
+
+/// **A spec-tagged `main` callback that arrives off the main thread is counted
+/// once on its handler and kept**: each of the twelve counts 1 from another
+/// thread and 0 from the main one, edits still reach the host in order, and the
+/// menu is still null.
+/// Spec: tutti.fund.context#9, tutti.fund.counter#3, tutti.ext-vst3-progress.deliver#3, tutti.ext-vst3-units.op#6, tutti.ext-vst3-editor-extras.op#5, tutti.ext-vst3-context-menu.op#7
+#[test]
+fn a_tagged_callback_off_the_main_thread_is_counted_once_and_kept() {
+    let handler = homed_handler(&main_thread());
+    // SAFETY: a live handler; the arguments are valid for each call.
+    unsafe { tagged_calls(&handler, 1) };
+    assert_eq!(handler.off_context_calls().get(), 0, "from main");
+    drain(&handler);
+    handler.take_restart();
+
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // SAFETY: as above.
+            unsafe { tagged_calls(&handler, 7) };
+        });
+    });
+    assert_eq!(handler.off_context_calls().get(), 12);
+    let got = drain(&handler);
+    assert!(matches!(
+        got[..3],
+        [
+            PluginNotification::Edit(ParameterEditEvent::BeginEdit(7)),
+            PluginNotification::Edit(ParameterEditEvent::PerformEdit { param_id: 7, .. }),
+            PluginNotification::Edit(ParameterEditEvent::EndEdit(7)),
+        ]
+    ));
+    assert_eq!(got.len(), 10, "edits, open-editor, progress and unit news");
+    assert_eq!(handler.take_restart(), RestartFlags::LATENCY_CHANGED);
+}
+
+/// **A callback the spec does not tag `main` never counts**: `setDirty`, the
+/// group edits and `requestBusActivation` off the main thread leave the count
+/// at 0 and are kept.
+/// Spec: tutti.fund.context#9
+#[test]
+fn an_untagged_callback_off_the_main_thread_is_never_counted() {
+    let handler = homed_handler(&main_thread());
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // SAFETY: a live handler; the arguments are valid for each call.
+            unsafe {
+                handler.setDirty(1);
+                handler.startGroupEdit();
+                handler.finishGroupEdit();
+                handler.requestBusActivation(
+                    crate::MediaType::Audio.raw(),
+                    crate::BusDirection::Input.raw(),
+                    0,
+                    1,
+                );
+            }
+        });
+    });
+    assert_eq!(handler.off_context_calls().get(), 0);
+    assert_eq!(drain(&handler).len(), 4, "all four were kept");
+}
+
+/// **The count is per handler**: a call off the main thread on one handler
+/// leaves another's at 0.
+/// Spec: tutti.fund.counter#3
+#[test]
+fn two_handlers_count_apart() {
+    let (one, other) = (homed_handler(&main_thread()), homed_handler(&main_thread()));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // SAFETY: a live handler.
+            unsafe { one.performEdit(1, 0.5) };
+        });
+    });
+    assert_eq!(one.off_context_calls().get(), 1);
+    assert_eq!(other.off_context_calls().get(), 0);
+}
+
+/// **The count follows the main thread**: after a thread holding a marker
+/// rehomes the shared cell, the handler counts the old thread's calls and not
+/// the new one's.
+/// Spec: tutti.fund.context#9
+#[test]
+fn a_rehomed_main_thread_is_counted_against_the_new_thread() {
+    let main = main_thread();
+    let handler = homed_handler(&main);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            main.rehome(marker());
+            // SAFETY: a live handler.
+            unsafe { handler.performEdit(1, 0.5) };
+            assert_eq!(handler.off_context_calls().get(), 0, "the new main thread");
+        });
+    });
+    // SAFETY: a live handler.
+    unsafe { handler.performEdit(1, 0.5) };
+    assert_eq!(handler.off_context_calls().get(), 1, "the old thread");
 }

@@ -1042,7 +1042,7 @@ fn the_servers_loss_counts_are_heard() {
             vec![News::ServerLosses {
                 commands_refused: 3,
                 edits_refused: 2,
-                refused_off_thread_calls: tutti_units::Calls::new(5),
+                off_context_calls: tutti_units::Calls::new(5),
                 detached_tasks: 4,
                 lanes_lost: 1,
                 nonfinite_blocks: tutti_units::Blocks::new(6),
@@ -1063,7 +1063,7 @@ fn the_servers_loss_counts_are_heard() {
             sink.lock().push((
                 losses.commands_refused,
                 losses.edits_refused,
-                losses.refused_off_thread_calls.get(),
+                losses.off_context_calls.get(),
                 losses.detached_tasks,
                 losses.lanes_lost,
                 losses.nonfinite_blocks.get(),

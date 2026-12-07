@@ -406,12 +406,12 @@ fn assert_counted_per_plugin(
     );
 }
 
-/// **A plugin's refused off-thread callbacks are counted per plugin.**
+/// **A plugin's off-context callbacks are counted per plugin.**
 #[test]
-fn refused_off_thread_calls_are_counted_per_plugin() {
+fn off_context_calls_are_counted_per_plugin() {
     assert_counted_per_plugin(
-        |d| d.refused_off_thread_calls(),
-        |fake, n| fake.refuse_off_thread_calls(n),
+        |d| d.off_context_calls(),
+        |fake, n| fake.count_off_context_calls(n),
     );
 }
 

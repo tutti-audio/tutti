@@ -62,6 +62,7 @@ impl Parts {
 
     /// Detaches and releases the editor, if one is open.
     pub fn close_editor(&mut self, main: MainThreadMarker) {
+        self.home.rehome(main);
         self.release_editor(Some(main));
     }
 
@@ -113,7 +114,8 @@ impl Parts {
     }
 
     /// The latest size the editor asked the host for, taken.
-    pub fn take_editor_resize_request(&self, _main: MainThreadMarker) -> Option<Size> {
+    pub fn take_editor_resize_request(&self, main: MainThreadMarker) -> Option<Size> {
+        self.home.rehome(main);
         self.editor.as_ref()?.plug_frame.take_resize_request()
     }
 
@@ -225,6 +227,7 @@ impl Parts {
         ready: &[tutti_plugin_ipc_ffi::Ready],
         now: tutti_platform::Instant,
     ) {
+        self.home.rehome(main);
         self.module.run_loop().dispatch(main, ready, now);
     }
 
@@ -232,6 +235,7 @@ impl Parts {
     /// descriptors and the clock, and runs what is ready. What a host does where
     /// it has no main loop of its own to wait in.
     pub fn run_editor_loop_iteration(&self, main: MainThreadMarker) {
+        self.home.rehome(main);
         self.module.run_loop().run_iteration(main);
     }
 

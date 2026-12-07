@@ -446,7 +446,7 @@ touched.
   with its text; `gaps = N` is a ratchet. Never `#[ignore]`.
 - Every host callback a plugin can call (an `extern "C" fn`, a COM method, the VST2
   audioMaster) runs its body under the panic guard, and a CLAP `[main-thread]` callback
-  under `main_only`: a panic out of one aborts the host (`cargo xtask check-guards`).
+  under `main_only` or `main_kept`: a panic out of one aborts the host (`cargo xtask check-guards`).
 
 ### Style
 

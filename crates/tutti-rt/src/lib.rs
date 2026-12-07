@@ -45,6 +45,7 @@
 //! - [`tally()`] — a count with many writers ([`Tally`], [`TallyWriter`]):
 //!   `Clone` writers that `fetch_add`, for owners whose writers overlap.
 //!
+//! - [`MainThread`] — the thread a [`MainThreadMarker`](tutti_platform::MainThreadMarker) was last held on, asked from any thread by one load.
 //! - [`Param`] / [`ParamCell`] — a unit held in an atomic cell, shared and cloned by
 //!   handle ([`Param`], addressed without its unit as a [`ParamCell`]); an
 //!   [`AtomicCell`] holds a unit inline.
@@ -207,6 +208,7 @@ mod blocking;
 mod id;
 mod job_gate;
 mod level_cell;
+mod main_thread;
 mod mint;
 mod one_shot;
 mod panic_guard;
@@ -250,6 +252,7 @@ pub use gauge::{
 pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
+pub use main_thread::MainThread;
 pub use mint::Mint;
 pub use one_shot::OneShot;
 pub use panic_guard::{Fuse, Fused, PanicTally};

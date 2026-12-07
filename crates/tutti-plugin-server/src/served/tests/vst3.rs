@@ -919,8 +919,9 @@ fn test_vst3_process_f32_with_note() {
 }
 
 /// **The server's counts reach the host as news, once per change**: a command
-/// the render thread was not given and an edit the plugin refused are told with
-/// their cumulative totals at the next poll, and a poll after tells nothing.
+/// the render thread was not given and an edit the plugin refused are told
+/// with their cumulative totals at the next poll, and a poll after tells
+/// nothing.
 #[test]
 fn the_servers_losses_are_told_to_the_host_when_they_change() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
@@ -938,13 +939,9 @@ fn the_servers_losses_are_told_to_the_host_when_they_change() {
                 News::ServerLosses {
                     commands_refused,
                     edits_refused,
-                    refused_off_thread_calls,
+                    off_context_calls,
                     ..
-                } => Some((
-                    *commands_refused,
-                    *edits_refused,
-                    refused_off_thread_calls.get(),
-                )),
+                } => Some((*commands_refused, *edits_refused, off_context_calls.get())),
                 _ => None,
             })
             .collect::<Vec<_>>()

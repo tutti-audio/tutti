@@ -193,7 +193,6 @@ counted in `fund.off-context-calls` (`fund.counter#3`).
 ## 9. Differences from the code today
 
 - VST2: the host's latency answers are 0 (`services.vst2#2`, `services.amb#1`).
-- VST3 off-thread requests are kept but not counted; CLAP's are counted but not kept.
 - VST3 progress is Mapped as the spec's target (`tutti.ext.vst3.progress`); only the format
   host's queue receives it today, a queue it shares with the plugin's edits (512 slots,
   the newest dropped), so a `started` or a `finished` can be lost against

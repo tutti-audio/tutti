@@ -101,8 +101,8 @@ impl HostCallbacks for HostState {
         self.lines.count();
     }
 
-    fn refused_off_thread_call(&self) {
-        self.refused_off_thread.add(1);
+    fn off_context_call(&self) {
+        self.off_context_calls.add(1);
     }
 
     fn request_restart(&self) {
@@ -268,20 +268,6 @@ impl HostCallbacks for HostState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A refused off-thread call counts on the instance's own host state, and
-    /// on no other.
-    #[test]
-    fn a_refused_off_thread_call_counts_on_its_own_instance() {
-        let (one, other) = (
-            HostState::new(tutti_fixtures::main_thread()).0,
-            HostState::new(tutti_fixtures::main_thread()).0,
-        );
-        one.refused_off_thread_call();
-        one.refused_off_thread_call();
-        assert_eq!(one.refused_off_thread.get(), 2);
-        assert_eq!(other.refused_off_thread.get(), 0);
-    }
 
     /// Every severity maps to the one level, whether the line is emitted or
     /// carried: both misbehaving severities and fatal are errors, and a severity

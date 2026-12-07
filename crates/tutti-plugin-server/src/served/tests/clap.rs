@@ -2784,11 +2784,11 @@ fn the_track_the_host_sends_reaches_the_served_plugin() {
     assert_eq!(cap.track_at_changed.name_str(), "Drums");
 }
 
-/// **A served CLAP plugin's refused off-thread callbacks reach the host as news,
+/// **A served CLAP plugin's off-context callbacks reach the host as news,
 /// once per change**: the count the instance's host state holds is told with
 /// its cumulative total at the next poll, and a poll after tells nothing.
 #[test]
-fn the_refused_off_thread_calls_are_told_to_the_host_when_they_change() {
+fn the_off_context_calls_are_told_to_the_host_when_they_change() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(clap_plugin());
     let mut instance =
@@ -2797,9 +2797,8 @@ fn the_refused_off_thread_calls_are_told_to_the_host_when_they_change() {
         news.iter()
             .filter_map(|news| match news {
                 News::ServerLosses {
-                    refused_off_thread_calls,
-                    ..
-                } => Some(*refused_off_thread_calls),
+                    off_context_calls, ..
+                } => Some(*off_context_calls),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -2808,11 +2807,7 @@ fn the_refused_off_thread_calls_are_told_to_the_host_when_they_change() {
         told(&instance.poll(main_thread())).is_empty(),
         "nothing refused yet"
     );
-    instance
-        .clap_loaded()
-        .host_state()
-        .refused_off_thread
-        .add(3);
+    instance.clap_loaded().host_state().off_context_calls.add(3);
     assert_eq!(
         told(&instance.poll(main_thread())),
         [tutti_units::Calls::new(3)]

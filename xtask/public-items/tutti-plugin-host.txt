@@ -35,6 +35,7 @@ fn control_handle::PluginHandle::loaded
 fn control_handle::PluginHandle::log_lines_lost
 fn control_handle::PluginHandle::mirror_state
 fn control_handle::PluginHandle::name
+fn control_handle::PluginHandle::off_context_calls
 fn control_handle::PluginHandle::open_editor
 fn control_handle::PluginHandle::open_floating_editor
 fn control_handle::PluginHandle::out_of_process
@@ -49,7 +50,6 @@ fn control_handle::PluginHandle::preset_support
 fn control_handle::PluginHandle::presets
 fn control_handle::PluginHandle::refresh_sink
 fn control_handle::PluginHandle::refused_edits
-fn control_handle::PluginHandle::refused_off_thread_calls
 fn control_handle::PluginHandle::save_state
 fn control_handle::PluginHandle::send_parameter
 fn control_handle::PluginHandle::server_pid

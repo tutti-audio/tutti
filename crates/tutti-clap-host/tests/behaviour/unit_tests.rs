@@ -990,3 +990,71 @@ fn each_log_severity_maps_to_its_tracing_level() {
             .all(|e| e.plugin.as_deref() == Some("org.example.synth") && e.message == "line")
     );
 }
+
+/// **An off-main `[main-thread]` call is counted on its own instance**: a
+/// wait-free request (`params.rescan`, `state.mark_dirty`,
+/// `note-ports.rescan`) is kept, so it raises its request or flag and counts
+/// 1 from another thread and 0 from the main one; `timer.register` is
+/// refused, answers false and counts 1; another instance
+/// stays 0.
+/// Spec: tutti.fund.context#9, tutti.fund.counter#3
+#[test]
+fn an_off_main_call_counts_on_its_own_instance_and_a_pure_request_is_kept() {
+    use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, clap_host_note_ports};
+    use clap_sys::ext::params::{CLAP_EXT_PARAMS, CLAP_PARAM_RESCAN_VALUES, clap_host_params};
+    use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state};
+    use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_host_timer_support};
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let one = Arc::new(HostState::new(main_thread()).0);
+    let other = Arc::new(HostState::new(main_thread()).0);
+    let host = ClapHost::new(one.clone());
+    let _bystander = ClapHost::new(other.clone());
+
+    // Every one of the four entries, once, through the host's vtable.
+    let call_all = || {
+        let raw = host.as_raw();
+        // SAFETY: `raw` is the live vtable `host` built; each extension
+        // pointer is the static table `get_extension` answers for its id.
+        unsafe {
+            let get = (*raw).get_extension.unwrap();
+            let params = &*get(raw, CLAP_EXT_PARAMS.as_ptr()).cast::<clap_host_params>();
+            let state = &*get(raw, CLAP_EXT_STATE.as_ptr()).cast::<clap_host_state>();
+            let ports = &*get(raw, CLAP_EXT_NOTE_PORTS.as_ptr()).cast::<clap_host_note_ports>();
+            let timers =
+                &*get(raw, CLAP_EXT_TIMER_SUPPORT.as_ptr()).cast::<clap_host_timer_support>();
+            (params.rescan.unwrap())(raw, CLAP_PARAM_RESCAN_VALUES);
+            (state.mark_dirty.unwrap())(raw);
+            (ports.rescan.unwrap())(raw, 0);
+            let mut id = 0;
+            (timers.register_timer.unwrap())(raw, 10, &mut id)
+        }
+    };
+    let kept = |state: &HostState| {
+        let raised: Vec<_> = tutti_plugin_types::taken(&state.requests).collect();
+        let dirty = state.state_dirty.swap(false, Ordering::Acquire);
+        (raised, dirty)
+    };
+
+    assert!(call_all(), "the timer is registered on the main thread");
+    let (raised, dirty) = kept(&one);
+    assert!(raised.contains(&tutti_plugin_types::Request::RescanParams(
+        tutti_plugin_types::RescanScope::Values
+    )));
+    assert!(raised.contains(&tutti_plugin_types::Request::IoChanged) && dirty);
+    assert_eq!(one.off_context_calls.get(), 0, "from the main thread");
+
+    let registered = std::thread::scope(|s| s.spawn(call_all).join().unwrap());
+    assert!(!registered, "a timer is refused off the main thread");
+    let (raised, dirty) = kept(&one);
+    assert!(raised.contains(&tutti_plugin_types::Request::RescanParams(
+        tutti_plugin_types::RescanScope::Values
+    )));
+    assert!(
+        raised.contains(&tutti_plugin_types::Request::IoChanged) && dirty,
+        "kept"
+    );
+    assert_eq!(one.off_context_calls.get(), 4, "each call, on its instance");
+    assert_eq!(other.off_context_calls.get(), 0);
+}

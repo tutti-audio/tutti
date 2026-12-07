@@ -48,6 +48,7 @@ fn bus_buffers::BusBuffers::num_buses
 fn bus_buffers::BusBuffers::width
 fn com::component_handler::ComponentHandler::dropped_notifications
 fn com::component_handler::ComponentHandler::new
+fn com::component_handler::ComponentHandler::off_context_calls
 fn com::component_handler::ComponentHandler::pending_notifications
 fn com::component_handler::ComponentHandler::pop_notification
 fn com::component_handler::ComponentHandler::requests

@@ -497,13 +497,12 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
         Ok(())
     }
 
-    /// How many callbacks the plugin made from a thread its format's rules
-    /// forbid, which the host refused and answered with the callback's
-    /// fallback, over the plugin's life. Monotonic. A nonzero count is a plugin
-    /// that breaks its format's thread rules. Required, because zero is a
-    /// claim: a format whose host refuses no callback by thread says `0` in
-    /// its own impl.
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls;
+    /// How many callbacks the plugin made that arrived off the context its
+    /// format's rules allow, kept or refused, over the plugin's life.
+    /// Monotonic. A nonzero count is a plugin that breaks its format's thread
+    /// rules. Required, because zero is a claim: a format that tags no host
+    /// callback to a context says `0` in its own impl.
+    fn off_context_calls(&self) -> tutti_units::Calls;
 
     /// How many calls of the plugin into a host callback panicked, each
     /// contained and answered with the callback's fallback, over the plugin's

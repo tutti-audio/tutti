@@ -325,9 +325,9 @@ pub struct HostState {
     pub gui: GuiState,
     /// Where the plugin's `clap.log` lines from the audio claim's threads go.
     pub(crate) lines: LineSink,
-    /// The `[main-thread]` callbacks the plugin made from another thread,
-    /// refused. Added to from any thread.
-    pub refused_off_thread: tutti_rt::TallyWriter<u64>,
+    /// The `[main-thread]` callbacks the plugin made off the main thread, kept
+    /// or refused. Added to from any thread.
+    pub off_context_calls: tutti_rt::TallyWriter<u64>,
     /// The plugin's calls into a host callback that panicked, each contained.
     /// Added to from any thread.
     pub panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
@@ -366,7 +366,7 @@ impl HostState {
             flush_requested: AtomicBool::new(false),
             gui: GuiState::new(),
             lines: LineSink::new(writer),
-            refused_off_thread: tutti_rt::tally().writer(),
+            off_context_calls: tutti_rt::tally().writer(),
             panicked_callbacks: tutti_rt::tally(),
             plugin_id: OnceLock::new(),
             timer: TimerState::new(),
