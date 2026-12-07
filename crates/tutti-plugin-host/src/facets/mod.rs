@@ -3,7 +3,7 @@
 //!
 //! [`PluginHandle::facet`] asks a handle for an [`Ability`]. A plugin that
 //! cannot give it answers [`Absent`], saying whether its format has no such
-//! thing, whether the ability has its one taker already, or whether the hosting
+//! thing, whether its format is not known, whether the ability has its one taker already, or whether the hosting
 //! built nothing to carry it. The facet is the taker's end: dropping it gives
 //! the ability back.
 

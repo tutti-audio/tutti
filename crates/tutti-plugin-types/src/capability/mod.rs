@@ -3,7 +3,9 @@
 //! An ability is one thing a format's plugin can do that the others cannot
 //! (CLAP's transport requests). The app asks a loaded plugin for it as a
 //! facet, and a plugin that cannot give it answers [`Absent`], saying which
-//! of three reasons it is.
+//! of four reasons it is: its format cannot express the ability, its format is
+//! not known, the ability has its one taker already, or the hosting built
+//! nothing to carry it.
 
 use crate::PluginFormat;
 use std::sync::Arc;
