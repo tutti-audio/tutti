@@ -237,7 +237,7 @@ impl TransportState {
             .store(info.timing.signature.note_value().get(), Ordering::Relaxed);
         self.playing.store(info.state.playing, Ordering::Relaxed);
         self.recording
-            .store(info.state.recording, Ordering::Relaxed);
+            .store(info.state.recording || info.state.armed, Ordering::Relaxed);
         self.cycling
             .store(info.loop_region.is_some(), Ordering::Relaxed);
         if changed {

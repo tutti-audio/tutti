@@ -634,6 +634,7 @@ fn transport::PlayheadWatch::new
 fn transport::PlayheadWatch::observe
 fn transport::PlayheadWatch::reset
 fn transport::TransportInfo::advanced
+fn transport::TransportInfo::armed
 fn transport::TransportInfo::bar
 fn transport::TransportInfo::beat
 fn transport::TransportInfo::continuous_samples

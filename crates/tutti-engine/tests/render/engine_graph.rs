@@ -415,9 +415,12 @@ impl Node for DcLog {
     fn reset(&mut self) {}
 }
 
-/// Logs `Env`'s recording flag once per block, at the block's first frame
-/// and at its last (through `transport_at`).
-struct RecLog(Record<(bool, bool)>);
+/// A reading of the transport's `(recording, armed)` flags.
+type Flags = (bool, bool);
+
+/// Logs `Env`'s `(recording, armed)` flags once per block, at the block's
+/// first frame and at its last (through `transport_at`).
+struct RecLog(Record<(Flags, Flags)>);
 
 impl Node for RecLog {
     fn shape(&self) -> Shape {
@@ -427,10 +430,11 @@ impl Node for RecLog {
     fn process(&mut self, cx: &Cx<'_>, _: Io<'_>) -> Status {
         let env = *cx.env;
         let last = env.offsets().last().expect("a block has a frame");
-        self.0.lock().expect("log").push((
-            env.transport.recording(),
-            env.transport_at(last).recording(),
-        ));
+        let flags = |t: tutti_graph_node::TransportPosition| (t.recording(), t.armed());
+        self.0
+            .lock()
+            .expect("log")
+            .push((flags(env.transport), flags(env.transport_at(last))));
         Status::Modified
     }
     fn reset(&mut self) {}
@@ -441,6 +445,7 @@ impl Node for RecLog {
 /// blocks: each block's first frame (`env.transport`) and last
 /// (`transport_at`) read recording exactly when the command's frame is at or
 /// before it, so the flag turns on inside block 1 and off inside block 2.
+/// The start reads armed, not recording, until its frame.
 #[test]
 fn a_takes_recording_commands_reach_a_nodes_env_on_their_frame() {
     let transport = Transport::new(SampleRate::of(SR));
@@ -461,10 +466,35 @@ fn a_takes_recording_commands_reach_a_nodes_env_on_their_frame() {
         log.as_slice(),
         vec![
             // 0..256, 256..512 (starts at 300), 512..768 (stops at 700), 768..
-            (false, false),
-            (false, true),
-            (true, false),
-            (false, false)
+            ((false, true), (false, true)),
+            ((false, true), (true, false)),
+            ((true, false), (false, false)),
+            ((false, false), (false, false)),
+        ]
+    );
+}
+
+/// **A start sent in a block, its frame inside that block, is armed on the
+/// piece before its frame.** The walk drains the sent commands before it reads
+/// the block's transport, so the first piece (frames 0..100) reads armed and
+/// the last frame reads recording.
+#[test]
+fn a_start_sent_this_block_reads_armed_before_its_frame() {
+    let transport = Transport::new(SampleRate::of(SR));
+    let log = Record::new();
+    let (engine, _ed) = graph_engine(&transport, 256, Unforkable(RecLog(log.clone())), 1);
+    let take = transport.motion().next_take_id();
+    transport
+        .motion()
+        .schedule(At::Frame(Frame::new(100)), Recording::Start(take))
+        .expect("room");
+    render(&engine, ChannelLayout::MONO, &[256; 2]);
+    let log = log.lock().expect("log");
+    assert_eq!(
+        log.as_slice(),
+        vec![
+            ((false, true), (true, false)),
+            ((true, false), (true, false)),
         ]
     );
 }

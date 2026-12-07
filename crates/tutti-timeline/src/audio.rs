@@ -152,8 +152,9 @@ impl TransportAudio {
     /// Moves the commands the control thread sent
     /// ([`schedule`](super::MotionFsm::schedule), and
     /// [`send`](super::MotionFsm::send), which is `At::NextBlock`)
-    /// into the pending list, dropping what it cancelled. Call at the start
-    /// of each walk.
+    /// into the pending list, dropping what it cancelled. Call before
+    /// [`begin_block`](Self::begin_block), which reads the pending record
+    /// starts as `armed`.
     pub fn drain_commands(&mut self) {
         self.schedule.drain_commands();
     }
@@ -275,7 +276,14 @@ impl TransportAudio {
 
     fn begin(&mut self, take_seek: bool, map: &TempoMap) -> tutti_graph_node::TransportPosition {
         let control = self.control;
-        self.with_map(map, |clock, map| clock.begin(&control, take_seek, map))
+        let position = self.with_map(map, |clock, map| clock.begin(&control, take_seek, map));
+        let armed = self
+            .least_pending(|c| match c.command() {
+                TransportCommand::Recording(Recording::Start(_)) => Some(()),
+                _ => None,
+            })
+            .is_some();
+        position.with_armed(armed)
     }
 
     /// The project's meter, lent for one rendered piece and handed to the
@@ -653,6 +661,52 @@ mod tests {
         assert_eq!(a.pending()[0].command(), Recording::Start(take(2)).into());
         assert_eq!(t.motion.scheduled_outstanding(), 1, "the credit came back");
         assert_eq!(t.motion.late_command_count(), 0);
+    }
+
+    /// **A record start still ahead is `armed`, not `recording`; from its frame
+    /// it is `recording`, not `armed`.** A stop sent before the punch leaves
+    /// neither, and a start applied at the block's first frame never reads
+    /// armed.
+    #[test]
+    fn a_record_start_still_ahead_reads_armed_until_its_frame() {
+        let t = Transport::new(SampleRate::SR_48K);
+        let mut a = t.audio(SampleRate::SR_48K).expect("first");
+        a.drain_commands();
+        let idle = a.lend_begin_block();
+        assert!(!idle.armed() && !idle.recording(), "nothing pending");
+        send(
+            &t,
+            At::Frame(Frame::new(1_000_000)),
+            Recording::Start(take(1)),
+        );
+        a.drain_commands();
+        for _ in 0..2 {
+            let ahead = a.lend_begin_block();
+            assert!(ahead.armed(), "the start waits");
+            assert!(!ahead.recording());
+        }
+        let punched = fire(&mut a, Recording::Start(take(1)));
+        assert!(punched.recording());
+        assert!(!punched.armed(), "taken: recording replaces armed");
+        assert!(!a.lend_begin_block().armed());
+
+        send(
+            &t,
+            At::Frame(Frame::new(2_000_000)),
+            Recording::Start(take(2)),
+        );
+        send(&t, At::NextBlock, Recording::Stop(take(2)));
+        let stopped = fire(&mut a, Recording::Stop(take(2)));
+        assert!(!stopped.armed(), "the stop dropped the waiting start");
+        assert!(stopped.recording(), "take 1 still records");
+        assert!(!a.lend_begin_block().armed());
+
+        send(&t, At::NextBlock, Recording::Start(take(3)));
+        let now = fire(&mut a, Recording::Start(take(3)));
+        assert!(
+            now.recording() && !now.armed(),
+            "a next-block start never reads armed"
+        );
     }
 
     /// A cancel takes back what waits for a time but spares a take's start,

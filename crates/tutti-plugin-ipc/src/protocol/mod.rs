@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 88;
+pub const PROTOCOL_VERSION: u32 = 89;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -1119,7 +1119,18 @@ mod tests {
         assert_eq!(u32::from(info.timing.signature.note_value()), 4);
         assert!(!info.state.playing);
         assert!(!info.state.recording);
+        assert!(!info.state.armed);
         assert!(info.loop_region.is_none());
+    }
+
+    /// The armed flag travels with the transport, apart from recording.
+    #[test]
+    fn a_transport_info_round_trips_its_armed_flag() {
+        let info = TransportInfo::new(SampleRate::SR_48K).armed(true);
+        let bytes = postcard::to_allocvec(&info).expect("serialize");
+        let back: TransportInfo = postcard::from_bytes(&bytes).expect("deserialize");
+        assert!(back.state.armed);
+        assert!(!back.state.recording);
     }
 
     /// The harmony inputs (chord / scale / text / int) must survive a postcard
