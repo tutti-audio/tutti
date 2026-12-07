@@ -7,6 +7,8 @@ static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 mod beats_per_cycle_range;
 mod bits_range;
 mod bpm_range;
+mod count_in_beats_range;
+mod count_in_seconds_range;
 mod distance_range;
 mod frames_per_beat_range;
 mod modulation_range;
