@@ -15,7 +15,7 @@ use std::sync::{Arc, Weak};
 use tutti_buffers::Float;
 use tutti_graph::{EventInletWriter, Stamp};
 use tutti_graph_node::{HostValues, NodeConfig, NodeKey};
-use tutti_midi_device::{Capabilities, Endpoint, EndpointReply, Supports};
+use tutti_midi_device::{Capabilities, Endpoint, EndpointChange, EndpointReply, Supports};
 pub use tutti_midi_network::EndpointIdentity;
 use tutti_midi_network::{
     Admission, AuthFailure, ByeReason, Client, Credentials, EndedBy, Event, FoundHost, Host,
@@ -26,7 +26,7 @@ use tutti_midi_runtime::{
 };
 use tutti_platform::{Executor, Instant};
 use tutti_rt::Mutex;
-use tutti_ump::Ump;
+use tutti_ump::{DeviceIdentity, Message, Stream, Ump};
 use tutti_units::Losses;
 
 use crate::graph::Graph;
@@ -260,6 +260,14 @@ pub enum NetworkEvent {
         by: EndedBy,
         /// The reason given.
         reason: ByeReason,
+    },
+    /// The session's Device Identity was withdrawn from its policy. The peer was
+    /// told one in its Session and still holds it, since no spec text withdraws a
+    /// Device Identity; its next Endpoint Discovery reads none. The app may end
+    /// that Session.
+    IdentityWithdrawn {
+        /// The peer that still holds the identity it was told.
+        identity: EndpointIdentity,
     },
     /// A Client's authentication did not succeed.
     AuthenticationFailed {
@@ -560,12 +568,16 @@ const SUPPORTS: Supports = Supports::of(Capabilities {
 
 /// The Endpoint a peer's Stream requests are answered as: the name and Product
 /// Instance Id the TXT record and the Invitation carry, over the Groups the
-/// session's inputs hear. It has no Device Identity, so it sends no Device
-/// Identity Notification.
-fn endpoint(identity: &EndpointIdentity, groups: tutti_ump::GroupSpan) -> Endpoint {
-    Endpoint::local(SUPPORTS, groups, None)
+/// session's inputs hear, and the Device Identity of the policy when it has one
+/// (`cx.identity`): with none it sends no Device Identity Notification.
+fn endpoint(identity: &EndpointIdentity, cx: &InputCx<'_>) -> Endpoint {
+    let endpoint = Endpoint::local(SUPPORTS, cx.layout.groups(), None)
         .named(*identity.name())
-        .instanced(*identity.instance_id())
+        .instanced(*identity.instance_id());
+    match cx.identity {
+        Some(device) => endpoint.identified(device),
+        None => endpoint,
+    }
 }
 
 /// One peer's input as the session keeps it: made at the peer's first Session and
@@ -588,6 +600,9 @@ struct Entry {
     /// Moves the node's generation on when the peer leaves, and again when it
     /// returns.
     departure: Departure,
+    /// Whether a Device Identity Notification went to the peer in its Session: a
+    /// peer told one keeps it, and no spec text withdraws it.
+    told_identity: bool,
 }
 
 /// One network as the session keeps it.
@@ -655,12 +670,13 @@ impl std::fmt::Debug for Networks {
     }
 }
 
-/// What a poll builds an input node with: the session's MPE mode and which Groups
-/// an input hears.
+/// What a poll builds an input node with: the session's MPE mode, which Groups
+/// an input hears, and the Device Identity every peer's Endpoint declares.
 #[derive(Clone, Copy)]
 struct InputCx<'a> {
     host: &'a HostValues,
     layout: MidiInputPorts,
+    identity: Option<DeviceIdentity>,
 }
 
 impl Entry {
@@ -692,6 +708,7 @@ impl Entry {
             writer,
             empty,
             departure,
+            told_identity: false,
         }
     }
 
@@ -721,6 +738,7 @@ impl Entry {
     /// never plays it. The edit is whether the inlet was replaced.
     fn leave<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
         let _ = self.departure.depart();
+        self.told_identity = false;
         // The ring is the one record of what no block has taken: a block takes
         // its events off it as it starts, so a push after that start is still
         // there. A count read mid-take is low, and the inlet is then replaced.
@@ -734,6 +752,21 @@ impl Entry {
             (self.inlet, self.writer, self.empty) = Self::open_inlet(graph, self.node);
         }
         replace
+    }
+
+    /// Sends `replies` to the peer at `peer`: how many the link did not take. A
+    /// Device Identity Notification among those it took is told.
+    fn send(&mut self, shared: &NetShared, peer: SocketAddr, replies: &[Ump]) -> u64 {
+        if replies.is_empty() {
+            return 0;
+        }
+        if !shared.link.send(&[peer], replies) {
+            return replies.len() as u64;
+        }
+        self.told_identity |= replies
+            .iter()
+            .any(|ump| matches!(ump.decode(), Ok(Message::Stream(Stream::DeviceIdentity(_)))));
+        0
     }
 
     /// The peer has a Session at `addr`: the node starts empty, with what an
@@ -826,9 +859,14 @@ impl Networks {
         graph: &mut Graph<F>,
         host: &HostValues,
         layout: MidiInputPorts,
+        identity: Option<DeviceIdentity>,
         out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        let cx = InputCx { host, layout };
+        let cx = InputCx {
+            host,
+            layout,
+            identity,
+        };
         let mut edited = false;
         let mut at = 0;
         while at < self.nets.len() {
@@ -851,6 +889,41 @@ impl Networks {
 }
 
 impl Net {
+    /// Brings each established peer's Endpoint to the Device Identity wanted
+    /// (`cx.identity`). A new identity is told to the peer at once; none is
+    /// rebuilt away, keeping the active Stream Configuration, so the peer's next
+    /// Discovery reads none (the Groups are read again too), and a peer that was
+    /// told one is reported as [`NetworkEvent::IdentityWithdrawn`]. A peer with no
+    /// Session is brought at its next one.
+    fn sync_identity(&mut self, cx: &InputCx<'_>, out: &mut Vec<SessionEvent<NodeKey>>) {
+        let shared = &self.shared;
+        for entry in &mut self.entries {
+            if entry.endpoint.identity().copied() == cx.identity
+                || !shared.is_established(&entry.identity)
+            {
+                continue;
+            }
+            if let Some(device) = cx.identity {
+                let mut told = Vec::new();
+                let changed = entry
+                    .endpoint
+                    .change(EndpointChange::Identity(device), &mut told);
+                debug_assert!(changed.is_ok(), "an identity change never refuses");
+                self.refused += entry.send(shared, entry.addr, &told);
+            } else {
+                entry.endpoint = endpoint(&self.identity, cx).in_use(entry.endpoint.active());
+                if std::mem::take(&mut entry.told_identity) {
+                    out.push(
+                        NetworkEvent::IdentityWithdrawn {
+                            identity: entry.identity,
+                        }
+                        .into(),
+                    );
+                }
+            }
+        }
+    }
+
     /// Reads what the link queued. Whether the graph was edited.
     fn step<F: Float>(
         &mut self,
@@ -860,6 +933,7 @@ impl Net {
     ) -> bool {
         let mut edited = false;
         let shared = Arc::clone(&self.shared);
+        self.sync_identity(cx, out);
         for event in shared.link.pending() {
             match event {
                 Event::Confirm { peer, remote } => {
@@ -889,7 +963,7 @@ impl Net {
                             edited |= entry.leave(graph);
                         }
                     }
-                    let endpoint = endpoint(&self.identity, cx.layout.groups());
+                    let endpoint = endpoint(&self.identity, cx);
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.identity == remote) {
                         entry.rejoin(peer, endpoint);
                     } else {
@@ -935,9 +1009,9 @@ impl Net {
                         // A full inlet counts the loss itself; a removed node
                         // has nowhere to send.
                         let _ = entry.writer.push(Stamp::NextBlock, packet);
-                    } else if !shared.link.send(&[peer], &replies) {
-                        // Not retried: the peer asks again.
-                        self.refused += replies.len() as u64;
+                    } else {
+                        // Not retried when refused: the peer asks again.
+                        self.refused += entry.send(&shared, peer, &replies);
                     }
                 }
                 Event::Closed {

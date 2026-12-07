@@ -54,7 +54,6 @@ enum midi_follow::ClockKind
 enum midi_follow::ClockOffset
 enum midi_follow::FollowKind
 enum midi_follow::UnfollowCause
-enum midi_hardware::MidiPolicyError
 enum midi_load::NoCommonTimelineError
 enum midi_load::TrackError
 enum midi_load::Unplayed
@@ -62,6 +61,8 @@ enum midi_network::NetworkError
 enum midi_network::NetworkEvent
 enum midi_network_none::EndpointIdentity
 enum midi_network_none::NetworkEvent
+enum midi_policy::MidiPolicyError
+enum midi_policy::MidiPolicyKind
 enum midi_port::MidiOpenError
 enum midi_port::MidiPortError
 enum midi_port::PortCause
@@ -135,7 +136,6 @@ enum value::slot_target::DimEngagedKind
 enum value::slot_target::DimGainKind
 enum value::slot_target::LoopKind
 enum value::slot_target::MeterKind
-enum value::slot_target::MidiPolicyKind
 enum value::slot_target::Mpe11Kind
 enum value::slot_target::MpeModeKind
 enum value::slot_target::OutputGainKind
@@ -378,7 +378,6 @@ fn midi_follow::FollowClock::new
 fn midi_follow::FollowMachineControl::new
 fn midi_follow::FollowTempo::meter
 fn midi_follow::FollowTempo::new
-fn midi_hardware::Midi::devices
 fn midi_held::HeldReader::id
 fn midi_held::HeldReader::update
 fn midi_load::LoadReport::is_clean
@@ -406,6 +405,7 @@ fn midi_network::OpenHost::max_sessions
 fn midi_network::OpenHost::new
 fn midi_network::PeerSource::channel
 fn midi_network::PeerSource::channelless
+fn midi_port::Midi::devices
 fn midi_port::MidiInput::losses
 fn midi_port::MidiInput::resyncs
 fn midi_port::MidiInput::timing
@@ -914,7 +914,6 @@ struct midi_ci::subscription::Subscription
 struct midi_follow::FollowClock
 struct midi_follow::FollowMachineControl
 struct midi_follow::FollowTempo
-struct midi_hardware::MidiPolicy
 struct midi_held::HeldReader
 struct midi_load::LoadMidi
 struct midi_load::LoadReport
@@ -926,11 +925,12 @@ struct midi_network::OpenClient
 struct midi_network::OpenHost
 struct midi_network::PeerSource
 struct midi_network_none::NetworkId
+struct midi_policy::MidiPolicy
+struct midi_policy::NoHardware
 struct midi_port::MidiInput
 struct midi_port::MidiInputInfo
 struct midi_port::MidiOutput
 struct midi_port::MidiOutputInfo
-struct midi_port::NoHardware
 struct midi_port::OpenedMidiInput
 struct midi_port::OpenedMidiOutput
 struct midi_port::OpeningMidiInput

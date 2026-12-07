@@ -360,25 +360,6 @@ impl kind::Sealed for DimEngagedKind {
     }
 }
 
-/// Who the session is on the MIDI wire ([`MidiPolicy`](crate::MidiPolicy)),
-/// as `session.policy::<MidiPolicy>()` names it. A write is applied by the
-/// next [`Session::update`](crate::Session::update), and is refused with
-/// [`SetRefusal::MidiPolicy`] for an identity on a session with no OS
-/// MIDI layer.
-#[cfg(feature = "midi-hardware")]
-#[derive(Clone, Copy, Debug)]
-pub enum MidiPolicyKind {}
-
-#[cfg(feature = "midi-hardware")]
-impl kind::Sealed for MidiPolicyKind {
-    type Value = crate::MidiPolicy;
-    type Key = ();
-
-    fn id((): ()) -> SlotId {
-        SlotId::MidiPolicy
-    }
-}
-
 /// The MIDI outputs' own latency and offset: what a MIDI device takes to
 /// sound an event, and a trim on top, as `session.midi().output_latency()`
 /// names it. It applies from the next drain, to every output: it is one
