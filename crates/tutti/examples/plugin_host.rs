@@ -4,7 +4,7 @@
 //! ```text
 //! cargo build -p tutti-plugin-server -p tutti-plugin-probe
 //! cargo run -p tutti --features clap,export --example plugin_host -- \
-//!     "Plugin Name" out.wav /path/to/plugin/dir [more dirs...]
+//!     "Plugin Name" out.wav [/path/to/plugin/dir...]
 //! ```
 //!
 //! The scan puts every plugin it finds in a [`Catalog`]; the catalog says what
@@ -41,7 +41,7 @@ use futures_lite::future::block_on;
 
 use tutti::midi::{Address, Message, MidiChannel, NoteNumber, TimedMidiEvent, U7, Ump, Voice1};
 use tutti::plugin::PresetSupport;
-use tutti::plugin::catalog::{CatalogConfig, PluginDb};
+use tutti::plugin::catalog::{CatalogConfig, PluginDb, StandardLocations};
 use tutti::session::Peer as _;
 use tutti::{
     Beat, Bounce, Catalog, Format, LoadPlugin, MainOutput, MaxBlock, Mention, ParamId, Pcm,
@@ -57,11 +57,18 @@ const RATE: SampleRate = SampleRate::SR_48K;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let (Some(name), Some(out)) = (args.next(), args.next()) else {
-        return Err("usage: plugin_host NAME OUT.wav DIR [DIR...]".into());
+        return Err("usage: plugin_host NAME OUT.wav [DIR...]".into());
     };
     let name = name.to_string_lossy().into_owned();
     let out = PathBuf::from(out);
-    let dirs: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    let mut dirs: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    if dirs.is_empty() {
+        // No directory named: scan the formats' own plugin folders.
+        dirs = StandardLocations::from_environment()
+            .folders()
+            .map(PathBuf::from)
+            .collect();
+    }
 
     // 0. The offline session the plugin is loaded into. The scan runs on its
     //    executor, so it is built first.

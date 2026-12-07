@@ -1,7 +1,8 @@
 //! [`CatalogConfig`]: where plugins live and what a scan does with them.
 //!
-//! The caller supplies `pedal_dir` and `scan_dirs`: this library has no opinion
-//! on OS conventions or app names.
+//! The caller supplies `pedal_dir` and `scan_dirs`; `scan_dirs` is the only
+//! thing a scan reads and has no default. [`StandardLocations`](crate::StandardLocations)
+//! offers the formats' own folders for the app to pass in.
 
 use crate::probe::DEFAULT_PROBE_TIMEOUT;
 use crate::probing::DEFAULT_MEASURE_TIMEOUT;

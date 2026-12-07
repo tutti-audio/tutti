@@ -29,7 +29,9 @@
 //!   [`Loadable`]. Its probe spawns `plugin-probe` on a file, waits under a
 //!   deadline ([`DEFAULT_PROBE_TIMEOUT`], [`DEFAULT_MEASURE_TIMEOUT`]) and reads
 //!   the result file, killing the child at the deadline or when the scan drops. A
-//!   [`CatalogConfig`] says where plugins live and what a scan does.
+//!   [`CatalogConfig`] says where plugins live and what a scan does;
+//!   [`StandardLocations`] is the value of the formats' own plugin folders and
+//!   `CLAP_PATH`, which an app may hand to its `scan_dirs`.
 //!
 //! The crate never loads a plugin and never touches the audio thread.
 
@@ -47,6 +49,7 @@ mod config;
 mod facts;
 mod fs;
 mod loadable;
+mod locations;
 mod mtime;
 mod os_path;
 mod pedal;
@@ -62,6 +65,7 @@ pub use config::CatalogConfig;
 pub use facts::FileFacts;
 pub use fs::canonical_path;
 pub use loadable::{BindError, Hosting, Loadable, Resolved};
+pub use locations::StandardLocations;
 pub use mtime::{BeforeEpoch, Mtime};
 pub use pedal::{CrashRecoveryFailure, PedalError, Recovered};
 pub use probe::DEFAULT_PROBE_TIMEOUT;

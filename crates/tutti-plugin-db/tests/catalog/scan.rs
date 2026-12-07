@@ -86,6 +86,25 @@ fn catalog_with_one_plugin(dir: &tempfile::TempDir) -> (Catalog, std::path::Path
     catalog_over_one_plugin(dir, CatalogConfig::new(dir.path()))
 }
 
+/// **A scan reads only `scan_dirs`**: a plugin sits in a directory the config
+/// does not name (its pedal directory) and the scan lists no file.
+///
+/// Spec: tutti.load.locations#1
+#[test]
+fn a_scan_with_no_scan_dirs_lists_no_file() {
+    let dir = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::copy(tutti_fixtures::clap_probe(), dir.path().join("Only.clap"))
+        .expect("drop a plugin in");
+    let mut catalog = Catalog::new(
+        PluginDb::new(),
+        CatalogConfig::new(dir.path()).probe_locator(Locator::at(tutti_fixtures::plugin_probe())),
+        |_| Ok(()),
+    );
+    let report = scan(&mut catalog);
+    assert_eq!(report.scanned(), 0, "no default location is scanned");
+    assert_eq!(catalog.db().rows().count(), 0);
+}
+
 /// [`catalog_with_one_plugin`] under `config`, whose scan directories and probe
 /// locator it sets.
 fn catalog_over_one_plugin(
