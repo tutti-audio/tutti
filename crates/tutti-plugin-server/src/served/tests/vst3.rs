@@ -1002,4 +1002,24 @@ fn an_off_main_handler_call_is_told_to_the_host_as_an_off_context_count() {
     .unwrap();
     assert_eq!(told(&instance.poll(main_thread())), [1]);
     assert!(told(&instance.poll(main_thread())).is_empty(), "told once");
+
+    // `kReloadComponent` from main rebuilds the instance: the count is
+    // carried, so the host's total never goes down and a later breach adds.
+    instance.plugin_restart_component(1);
+    let news = instance.poll(main_thread());
+    assert!(
+        news.iter().any(|news| matches!(news, News::PluginReloaded)),
+        "the instance was rebuilt: {news:?}"
+    );
+    assert!(
+        told(&news).iter().all(|count| *count == 1),
+        "a rebuild never lowers the count: {news:?}"
+    );
+    let mut instance = std::thread::spawn(move || {
+        instance.plugin_restart_component(0);
+        instance
+    })
+    .join()
+    .unwrap();
+    assert_eq!(told(&instance.poll(main_thread())), [2], "adds to it");
 }
