@@ -420,7 +420,7 @@ impl Source<'_> {
         Some(item)
     }
 
-    /// A macro invocation at module level (`ranged!(..)`, `midi_set! { .. }`): the
+    /// A macro invocation at module level (`ranged!(..)`, `declare_params! { .. }`): the
     /// macro's name, its arguments on one line, and the first paragraph of the docs
     /// inside them when it has none of its own.
     fn invocation(

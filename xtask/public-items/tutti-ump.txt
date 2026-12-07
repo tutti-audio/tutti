@@ -79,6 +79,8 @@ const midi_group::MidiGroup::COUNT
 const midi_group::MidiGroup::FIRST
 const midi_group::MidiGroup::LAST
 const midi_set::FunctionBlockSet::EMPTY
+const midi_set::MidiSet::ALL
+const midi_set::MidiSet::EMPTY
 const mixed_data::MdsChunkSize::HEADER_ONLY
 const mpe_zone::MpeZoneSet::MAX
 const name::BLOCK_NAME_BYTES
@@ -112,8 +114,16 @@ const sysex::UNIVERSAL_REAL_TIME
 enum articulation::Articulation
 enum articulation::ArticulationError
 enum articulation::Classification
+enum articulation::ColorSound
+enum articulation::CoreSound
 enum articulation::CustomClassification
+enum articulation::EffectSound
+enum articulation::GestureSound
+enum articulation::IntervallicTrill
 enum articulation::NoteEnding
+enum articulation::RunSound
+enum articulation::SameNoteSound
+enum articulation::ShortSound
 enum articulation::StringAssignment
 enum articulation::Stroke
 enum channel_state::ChannelEffect
@@ -369,6 +379,11 @@ fn midi_group::MidiGroup::index
 fn midi_group::MidiGroup::numbered
 fn midi_set::FunctionBlockSet::covers
 fn midi_set::FunctionBlockSet::insert
+fn midi_set::MidiSet::contains
+fn midi_set::MidiSet::insert
+fn midi_set::MidiSet::is_empty
+fn midi_set::MidiSet::iter
+fn midi_set::MidiSet::remove
 fn midi_translation::ExtremeValues::assignable
 fn midi_translation::ExtremeValues::fourteen
 fn midi_translation::ExtremeValues::registered
@@ -567,6 +582,7 @@ struct midi1::Framed
 struct midi1::Midi1Bytes
 struct midi1::Midi1Parser
 struct midi_set::FunctionBlockSet
+struct midi_set::MidiSet
 struct mixed_data::MdsIdentity
 struct mixed_data::MixedDataAssembler
 struct mixed_data::MixedDataPackets
@@ -603,5 +619,7 @@ struct text::StreamTextAssembler
 struct text::TextPackets
 struct ump::NoteKey
 struct ump::Ump
+trait midi_set::MidiSlot
+trait midi_set::sealed::Sealed
 type name::BlockName
 type name::EndpointName

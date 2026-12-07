@@ -40,7 +40,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_protocol::{Midi2Translator, MpeMode};
 use tutti_rt::{Counter, CounterWriter, Publisher, Reader, counter};
-use tutti_ump::{MidiGroup, MidiGroupSet};
+use tutti_ump::{MidiGroup, MidiSet};
 use tutti_units::Losses;
 
 use super::input_node::{MIDI_INPUT_EVENT_CAPACITY, MIDI_INPUT_PORT_CAPACITY, Staging};
@@ -79,9 +79,9 @@ pub struct MpeTransformNode {
     /// The events a block translates and the port holds.
     capacity: NonZeroU32,
     /// The Groups that have carried an event.
-    active: MidiGroupSet,
+    active: MidiSet<MidiGroup>,
     /// The Groups that were sent the mode in force.
-    told: MidiGroupSet,
+    told: MidiSet<MidiGroup>,
     /// Translated events a block had no room for.
     dropped: CounterWriter<Losses>,
     /// The reading end of `dropped`, given to the controls.
@@ -102,7 +102,7 @@ impl std::fmt::Debug for MpeTransformNode {
 /// event.
 fn tell(
     mpe: &MpeTranslator,
-    told: &mut MidiGroupSet,
+    told: &mut MidiSet<MidiGroup>,
     group: MidiGroup,
     at: Offset,
     staging: &mut Staging<'_>,
@@ -166,8 +166,8 @@ impl<F: Float> NodeConfig<F> for MpeTransformConfig {
             request,
             out: vec![BLANK; note_off_room(MIDI_INPUT_EVENT_CAPACITY)].into_boxed_slice(),
             capacity: MIDI_INPUT_PORT_CAPACITY,
-            active: MidiGroupSet::EMPTY,
-            told: MidiGroupSet::EMPTY,
+            active: MidiSet::EMPTY,
+            told: MidiSet::EMPTY,
             dropped,
             dropped_reader,
         };
@@ -244,7 +244,7 @@ impl<F: Float> Node<F> for MpeTransformNode {
         if requested != self.mode {
             self.mode = requested;
             self.mpe.set_mode(requested);
-            self.told = MidiGroupSet::EMPTY;
+            self.told = MidiSet::EMPTY;
             for group in self.active.iter() {
                 tell(&self.mpe, &mut self.told, group, Offset::ZERO, &mut staging);
             }
@@ -290,7 +290,7 @@ impl<F: Float> Node<F> for MpeTransformNode {
     fn reset(&mut self) {
         self.translator.reset();
         self.mpe.reset();
-        self.told = MidiGroupSet::EMPTY;
+        self.told = MidiSet::EMPTY;
     }
 }
 
