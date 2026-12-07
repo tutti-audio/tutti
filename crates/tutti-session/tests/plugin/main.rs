@@ -50,6 +50,9 @@ mod plugin_executor_drop;
 // A served plugin through the session: lost, recovered, saved, and swapped at its node:
 // the reference CLAP bundle in a real `plugin-server`.
 #[cfg(feature = "clap")]
+#[path = "../support/grenade.rs"]
+mod grenade;
+#[cfg(feature = "clap")]
 mod plugin_served;
 // A plugin as a load: a handle, a node from it, and the plugin closing with the last clone:
 // the reference CLAP bundle in a real `plugin-server`.

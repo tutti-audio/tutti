@@ -179,6 +179,8 @@ where
         // (stopped) when the control side recalled it. Taken once, here, so
         // its chunk (`Processor::chunk`) is read from the one the block runs.
         let mut processor = this.rt.poll(Processor::stop);
+        // The write of the table the last piece a Processor ran lent.
+        let mut table_taken: Option<tutti_rt::Generation> = None;
         // A plugin that asked to be processed again is not reported idle by
         // this block, whatever it answers.
         let asked = processor.is_some() && this.requested.take();
@@ -245,7 +247,7 @@ where
                 let (chords, scales) = (&mut this.chords, &mut this.scales);
                 let mut midi_dropped = 0u64;
                 // The controller map, lent for this piece's walk.
-                let table = this.midi_map.lend();
+                let mut table = this.midi_map.lend();
                 param_input::take(
                     events.as_slice(),
                     events.params(),
@@ -275,7 +277,7 @@ where
                         EventKind::Resync => {}
                     },
                 );
-                drop(table);
+                let walked = table.finish();
                 this.params.count_midi_dropped(midi_dropped);
                 lost += midi_dropped;
 
@@ -346,6 +348,9 @@ where
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
                 if rendered == Rendered::Ran {
+                    // The plugin took this piece's table and its points.
+                    table_taken = Some(walked.generation);
+                    this.midi_map.count(walked.untranslatable);
                     // In the chunk the Processor holds until it ships it.
                     this.chunk_midi += piece_midi as u64;
                     this.params.refused(this.out.params_refused() as u64);
@@ -404,6 +409,11 @@ where
                 at += n;
             }
             this.phase = Samples::new(phase);
+            // The block took the table of the last piece a Processor ran; a
+            // block none ran lost its points, which no write reaches.
+            if let Some(taken) = table_taken {
+                this.midi_map.publish(taken);
+            }
             drop(block);
             this.transport.advance(size);
             io.count_lost(lost);
@@ -449,7 +459,7 @@ where
         let mut midi_dropped = 0u64;
         let mut harmony_dropped = 0u64;
         // The controller map, lent for this block's walk.
-        let table = this.midi_map.lend();
+        let mut table = this.midi_map.lend();
         param_input::take(
             events.as_slice(),
             events.params(),
@@ -478,7 +488,7 @@ where
                 EventKind::Resync => {}
             },
         );
-        drop(table);
+        let walked = table.finish();
         this.params.count_midi_dropped(midi_dropped);
         this.params.losses().harmony.add(harmony_dropped);
         io.count_lost(midi_dropped);
@@ -535,6 +545,10 @@ where
         };
         let (rendered, slept) = rendered;
         let processed = rendered == Rendered::Ran;
+        if processed {
+            this.midi_map.count(walked.untranslatable);
+            this.midi_map.publish(walked.generation);
+        }
         this.causes.begin();
         if rendered != Rendered::Unlent {
             let why = match rendered {

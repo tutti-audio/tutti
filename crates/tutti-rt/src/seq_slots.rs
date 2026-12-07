@@ -200,8 +200,9 @@ impl EpochWatch {
 /// The holder of the reader publishes `swept` once that call has returned, so a
 /// watch that has reached a write shows the value processed.
 ///
-/// A watch belongs to one slot array: its order is that writer's count, from 0.
-/// Slots built again count from 0 again, so they take a new watch.
+/// A watch belongs to one counted sequence of writes, a slot array's or a
+/// table's: its order is that writer's count, from 0. A sequence built again
+/// counts from 0 again, so it takes a new watch.
 #[must_use]
 pub fn generation_watch() -> (GenerationPublisher, GenerationWatch) {
     let word = Arc::new(AtomicU32::new(0));

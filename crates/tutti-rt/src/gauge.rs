@@ -290,6 +290,19 @@ impl Count for tutti_units::Chunks {
     }
 }
 
+/// MIDI messages, as a [`Counter`] counts them.
+impl Count for tutti_units::Messages {
+    type Words = [u64; 1];
+    #[inline]
+    fn to_words(self) -> [u64; 1] {
+        [self.get()]
+    }
+    #[inline]
+    fn from_words([count]: [u64; 1]) -> Self {
+        Self::new(count)
+    }
+}
+
 /// Calls, as a [`Counter`] counts them.
 impl Count for tutti_units::Calls {
     type Words = [u64; 1];

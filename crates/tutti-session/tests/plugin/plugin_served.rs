@@ -16,7 +16,7 @@ use crate::loading::Perform as _;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::{CommitError, NotEditable};
-use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::ForkByClone;
 use tutti_plugin_db::Catalog;
 use tutti_plugin_types::StateUse;
 use tutti_plugin_types::{PluginFailure, TerminationReason};
@@ -581,25 +581,6 @@ fn a_swap_replaces_the_plugin_at_the_node() {
     );
 }
 
-/// A node that cannot run above 90 kHz: its `prepare` panics there, which
-/// poisons the graph's editor.
-#[derive(Clone, PartialEq)]
-struct Grenade;
-
-impl Node for Grenade {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO)
-    }
-    fn prepare(&mut self, prepare: &Prepare) {
-        assert!(prepare.sample_rate().get() < 90_000.0, "no such rate");
-    }
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.0);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
 /// One session with the first plugin loaded and in a node.
 fn with_node(catalog: &Catalog) -> (Session, tutti_session::Key<tutti_session::AnyPlugin>) {
     with_node_in(session(true), catalog)
@@ -836,7 +817,7 @@ fn a_graph_that_refuses_the_swap_is_named_and_the_node_keeps_its_plugin() {
         // `NodeDecl` takes a config (`ForkByClone` or `Params`), never an
         // `Unforkable` node; the grenade's state is fieldless, so a fork of it
         // is harmless to this test.
-        NodeDecl::new("grenade", ForkByClone(Grenade)),
+        NodeDecl::new("grenade", ForkByClone(crate::grenade::Grenade)),
     ))
     .expect("the grenade is declared beside the plugin");
     // The grenade is staged and not yet sent, so the re-prepare's first half

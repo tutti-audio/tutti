@@ -108,6 +108,15 @@ struct Rig {
     poison: AtomicBool,
     /// Panic in the control side's idle flush.
     panic_in_flush: AtomicBool,
+    /// The `process` calls so far.
+    calls: AtomicUsize,
+    /// Fail the second `process` call.
+    fail_second: AtomicBool,
+    /// After the first `process` call, tell a writer thread to go (`go`) and
+    /// wait until it is `done`: a write between two pieces of one block.
+    hold_for_writer: AtomicBool,
+    go: AtomicBool,
+    done: AtomicBool,
 }
 
 impl Rig {
@@ -133,6 +142,11 @@ impl Rig {
             emit: AtomicUsize::new(0),
             poison: AtomicBool::new(false),
             panic_in_flush: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+            fail_second: AtomicBool::new(false),
+            hold_for_writer: AtomicBool::new(false),
+            go: AtomicBool::new(false),
+            done: AtomicBool::new(false),
         })
     }
 
@@ -425,7 +439,10 @@ impl RecProcessor {
         ctx: &ProcessContext<'_>,
         out: &mut ProcessOutput,
     ) -> PluginResult<()> {
-        if self.rig.fail.load(Ordering::Relaxed) {
+        let call = self.rig.calls.fetch_add(1, Ordering::Relaxed);
+        if self.rig.fail.load(Ordering::Relaxed)
+            || (call == 1 && self.rig.fail_second.load(Ordering::Relaxed))
+        {
             return Err(PluginError::Block(FAILURE));
         }
         if self.rig.refuse.load(Ordering::Relaxed) {
@@ -483,6 +500,16 @@ impl RecProcessor {
                         .unwrap_or_default()
                 }),
             });
+        }
+        if call == 0 && self.rig.hold_for_writer.load(Ordering::Relaxed) {
+            self.rig.go.store(true, Ordering::Release);
+            // A generous bound that only guards a hang.
+            let mut spins = 0u64;
+            while !self.rig.done.load(Ordering::Acquire) {
+                spins += 1;
+                assert!(spins < 10_000_000_000, "the writer never finished");
+                std::hint::spin_loop();
+            }
         }
         if let Some(chunk) = self.rig.chunk {
             self.pos += frames;
@@ -1650,4 +1677,75 @@ fn lines_the_node_had_no_room_for_are_counted_unless_the_filter_drops_them() {
         assert_eq!(unit.logged().len(), logged, "filter {filter:?}");
         assert_eq!(unit.log_lost(), lost, "filter {filter:?}");
     }
+}
+
+/// **A chunked block publishes the table of the last piece the plugin ran**:
+/// the first piece runs over write 1's table, a write lands, and the second
+/// piece, which lends write 2's table, fails. The translation reads write 1
+/// applied and write 2 pending, and counts the program change of the piece that
+/// ran and not the one of the piece that failed.
+///
+/// Spec: tutti.midimap.set#4, tutti.midimap.counter#1
+#[test]
+fn a_chunked_block_publishes_the_table_of_the_last_piece_that_ran() {
+    use tutti_plugin_types::{MidiAssignment, MidiSource};
+    let program = MidiAssignment {
+        channel: None,
+        source: MidiSource::ProgramChange,
+        param: PARAM,
+    };
+    let controller = MidiAssignment {
+        channel: Some(MidiChannel::of(0)),
+        source: MidiSource::ControlChange(U7::of(1)),
+        param: PARAM,
+    };
+    let rig = Rig::new(Some(64), transport());
+    let (mut unit, controls) = node(&rig, 128, tempo(None));
+    let translation = controls.midi_translation().clone();
+    translation.install();
+    let first = translation.write_app(&[program]);
+    rig.fail_second.store(true, Ordering::Relaxed);
+    rig.hold_for_writer.store(true, Ordering::Relaxed);
+    let port = unit.node.shape().event_input(0).expect("an event input");
+    let change = |frame| {
+        Event::midi(
+            at(frame, 128),
+            tutti_fixtures::midi::program_change(MidiChannel::of(0), 5, None),
+        )
+    };
+    unit.events(port, &[change(3), change(70)]);
+    let writer = {
+        let (rig, translation) = (Arc::clone(&rig), translation.clone());
+        tutti_fixtures::executor()
+            .spawn_dedicated("midimap-writer", None, async move {
+                // A generous bound that only guards a hang.
+                let mut spins = 0u64;
+                while !rig.go.load(Ordering::Acquire) {
+                    spins += 1;
+                    assert!(spins < 10_000_000_000, "the block never started");
+                    std::thread::yield_now();
+                }
+                let second = translation.write_app(&[program, controller]);
+                rig.done.store(true, Ordering::Release);
+                second
+            })
+            .expect("a thread starts")
+    };
+    run_block(&mut unit, 0, 128);
+    let second = tutti_fixtures::block_on(writer);
+    let (reached, entries) = translation.applied();
+    assert!(
+        reached.has_reached(first),
+        "the piece that ran took write 1"
+    );
+    assert!(
+        !reached.has_reached(second),
+        "the piece that failed took no table"
+    );
+    assert_eq!(entries, [program]);
+    assert_eq!(
+        translation.untranslatable(),
+        tutti_units::Messages::new(1),
+        "the failed piece's message is not counted"
+    );
 }
