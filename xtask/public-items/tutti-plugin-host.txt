@@ -127,8 +127,9 @@ fn loader::load_client
 fn loader::load_client_restoring
 fn midi_map::MidiTranslation::app
 fn midi_map::MidiTranslation::applied
+fn midi_map::MidiTranslation::install
 fn midi_map::MidiTranslation::new
-fn midi_map::MidiTranslation::untranslated
+fn midi_map::MidiTranslation::untranslatable
 fn midi_map::MidiTranslation::write_app
 fn node::client::InProcessClient::adopt_wait_switch
 fn node::client::InProcessClient::bind

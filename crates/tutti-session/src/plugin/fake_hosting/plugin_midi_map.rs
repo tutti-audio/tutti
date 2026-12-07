@@ -77,6 +77,8 @@ fn hosting_rendering() -> (
     // A node over the controls the session's record holds: its blocks take the
     // tables the session writes.
     let client = client_sharing(&controls, tutti_plugin_types::HostGates::default());
+    // It is the node in service: the map's reading follows it.
+    controls.midi_translation().install();
     let boxed: Box<dyn Node> = Box::new(client.bind(tutti_fixtures::tempo()));
     let unit = Direct::boxed(boxed, SampleRate::SR_48K, 64);
     s.commit();
@@ -191,7 +193,7 @@ fn diagnostics_count_the_messages_the_host_cannot_translate() {
     );
     unit.block();
     let diagnostics = s.plugin_view(node).unwrap().diagnostics();
-    assert_eq!(diagnostics.untranslated_messages(), Messages::new(2));
+    assert_eq!(diagnostics.untranslatable_messages(), Messages::new(2));
 }
 
 /// **A map naming a parameter the plugin does not list is refused at the call

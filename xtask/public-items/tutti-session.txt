@@ -575,7 +575,7 @@ fn plugin_diagnostics::Diagnostics::server_pid
 fn plugin_diagnostics::Diagnostics::tail
 fn plugin_diagnostics::Diagnostics::terminate
 fn plugin_diagnostics::Diagnostics::unlisted_initials
-fn plugin_diagnostics::Diagnostics::untranslated_messages
+fn plugin_diagnostics::Diagnostics::untranslatable_messages
 fn plugin_diagnostics::PluginBuses::input
 fn plugin_diagnostics::PluginBuses::input_count
 fn plugin_diagnostics::PluginBuses::main_input

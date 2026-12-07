@@ -152,13 +152,18 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
                 match self.graph.replace_rebound(node, bound) {
                     // Staged: the executor runs the node it replaces until a
                     // commit sends the plan that carries this one.
-                    Ok(()) => RebindState::Staged(Staged {
-                        rebinder,
-                        laid_out: now,
-                        commit,
-                        controls,
-                        sent: self.graph.sent_plan(),
-                    }),
+                    Ok(()) => {
+                        // The swap retired the values of the node it replaces;
+                        // the plugin's record stays, and so do its targets.
+                        self.graph.provide_plugin(node);
+                        RebindState::Staged(Staged {
+                            rebinder,
+                            laid_out: now,
+                            commit,
+                            controls,
+                            sent: self.graph.sent_plan(),
+                        })
+                    }
                     // Between a re-prepare's two commits: asked again next update.
                     Err(SwapRefused::Busy(_)) => state.idle(laid_out),
                     Err(SwapRefused::Failed(why)) => {

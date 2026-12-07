@@ -28,9 +28,11 @@
 //! output event only, and a polyphonic pressure names a key as well): an entry
 //! naming one is not translatable and is left out of the table; each such message
 //! on a channel an entry names is counted
-//! ([`MidiTranslation::untranslated`]), and the message itself reaches the plugin
-//! as MIDI. Only UMP Group 0 maps, as the declared table is the plugin's answer
-//! for its first event bus.
+//! ([`MidiTranslation::untranslatable`]) when the node walks it in a block its
+//! plugin ran (a block with no Processor loses the message, which the block
+//! losses count), and the message itself reaches the plugin as MIDI. Only UMP
+//! Group 0 maps, as the declared table is the plugin's answer for its first event
+//! bus.
 //!
 //! # Values
 //!
@@ -61,8 +63,10 @@
 //! write's table was read by a block, not that the plugin was called with its
 //! points (a chunked processor ships a piece's points when its chunk completes).
 //! A block with no processor loses its points and leaves the write unapplied. A
-//! node built over the translation takes a watch of its own, which reads 0 until
-//! its first block. The control side keeps the entries of each write the watch
+//! node built over the translation has a watch of its own, which reads 0 until
+//! its first block; the translation follows it from
+//! [`install`](MidiTranslation::install), the node's entering service, so a
+//! node that is built and dropped changes no reading. The control side keeps the entries of each write the watch
 //! has not passed; while no block runs they grow with the writes.
 
 use std::sync::Arc;
@@ -283,6 +287,9 @@ struct State {
     earlier: Vec<(Generation, Vec<MidiAssignment>)>,
     /// What the node being served has published.
     watch: GenerationWatch,
+    /// The watch of the node built last, which `watch` becomes at
+    /// [`MidiTranslation::install`].
+    built: Option<GenerationWatch>,
 }
 
 struct Shared {
@@ -290,7 +297,7 @@ struct Shared {
     cell: Publisher<MidiTable>,
     /// The messages the host could not translate, across the nodes built over
     /// the translation.
-    untranslated: Tally<Messages>,
+    untranslatable: Tally<Messages>,
 }
 
 /// The control side of a plugin node's controller map: what the plugin
@@ -324,28 +331,42 @@ impl MidiTranslation {
             generation: Generation::new(0),
             earlier: Vec::new(),
             watch,
+            built: None,
         };
         let table = Self::compile(&state);
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(state),
                 cell: Publisher::new(table),
-                untranslated: tally(),
+                untranslatable: tally(),
             }),
         }
     }
 
     /// The node's end: the one reader of the published table, the publisher of
-    /// what it has taken and a writer of the untranslated count. It replaces the
-    /// watch of the node before it, so a write reads as not applied until the
-    /// new node's first block. Control side, where the node is built.
+    /// what it has taken and a writer of the untranslatable count. Its watch
+    /// waits for [`install`](Self::install): the node before it keeps the
+    /// reading until then. Control side, where the node is built.
     pub(crate) fn translator(&self) -> MidiTranslator {
         let (applied, watch) = generation_watch();
-        self.shared.state.lock().watch = watch;
+        self.shared.state.lock().built = Some(watch);
         MidiTranslator {
             reader: self.shared.cell.reader(),
             applied,
-            untranslated: self.shared.untranslated.writer(),
+            untranslatable: self.shared.untranslatable.writer(),
+        }
+    }
+
+    /// Makes [`applied`](Self::applied) follow the node built last, which has
+    /// published nothing yet: every write reads pending until its first block.
+    /// Call it where that node replaces the one before it (the node a host puts
+    /// in service, a successor once its swap is committed), never for a node
+    /// that is built and dropped. Does nothing when no node was built since
+    /// the last call. Control side.
+    pub fn install(&self) {
+        let mut state = self.shared.state.lock();
+        if let Some(watch) = state.built.take() {
+            state.watch = watch;
         }
     }
 
@@ -409,10 +430,11 @@ impl MidiTranslation {
     /// The messages the map names that the host cannot translate (a program
     /// change or polyphonic pressure on a channel an entry the host applies
     /// names it for), counted once per message, across the nodes built over the
-    /// translation. The message reaches the plugin as MIDI.
+    /// translation, when the node walks it in a block its plugin ran. The
+    /// message reaches the plugin as MIDI.
     #[must_use]
-    pub fn untranslated(&self) -> Messages {
-        self.shared.untranslated.get()
+    pub fn untranslatable(&self) -> Messages {
+        self.shared.untranslatable.get()
     }
 
     /// The app's entries, as last written: what a fork of the node replays.
@@ -437,11 +459,11 @@ impl MidiTranslation {
 
 /// The audio side of the map, held by the node: the reader of the published
 /// table, the publisher of the write it has taken and the writer of the
-/// untranslated count.
+/// untranslatable count.
 pub(crate) struct MidiTranslator {
     reader: Reader<MidiTable>,
     applied: GenerationPublisher,
-    untranslated: TallyWriter<Messages>,
+    untranslatable: TallyWriter<Messages>,
 }
 
 impl MidiTranslator {
@@ -450,7 +472,7 @@ impl MidiTranslator {
     pub(crate) fn lend(&mut self) -> Lent<'_> {
         Lent {
             table: self.reader.lend(),
-            untranslated: &self.untranslated,
+            untranslatable: Messages::ZERO,
         }
     }
 
@@ -459,31 +481,48 @@ impl MidiTranslator {
     pub(crate) fn publish(&mut self, generation: Generation) {
         self.applied.publish(generation);
     }
+
+    /// Counts the messages of a walk the plugin ran its block over. Wait-free.
+    pub(crate) fn count(&self, untranslatable: Messages) {
+        self.untranslatable.add(untranslatable);
+    }
 }
 
-/// The table lent for a walk, counting the messages it cannot translate.
+/// The table lent for a walk, tallying the messages it cannot translate.
 pub(crate) struct Lent<'a> {
     table: Loan<'a, MidiTable>,
-    untranslated: &'a TallyWriter<Messages>,
+    untranslatable: Messages,
+}
+
+/// What a walk found: the write of the table it lent, and the messages that table
+/// cannot translate. The node reports both once the plugin has run the block.
+#[derive(Clone, Copy)]
+pub(crate) struct Walked {
+    pub(crate) generation: Generation,
+    pub(crate) untranslatable: Messages,
 }
 
 impl Lent<'_> {
-    /// [`MidiTable::take`], counting an untranslatable message: `true` when the
-    /// message is mapped and left out of the plugin's MIDI. Allocation-free.
-    pub(crate) fn take(&self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
+    /// [`MidiTable::take`], tallying an untranslatable message for
+    /// [`finish`](Self::finish): `true` when the message is mapped and left out of
+    /// the plugin's MIDI. Allocation-free.
+    pub(crate) fn take(&mut self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
         match self.table.take(params, frame, ump) {
             Taken::Mapped => true,
             Taken::Untranslatable => {
-                self.untranslated.add(Messages::new(1));
+                self.untranslatable += Messages::new(1);
                 false
             }
             Taken::Unmapped => false,
         }
     }
 
-    /// The write the lent table was compiled for.
-    pub(crate) fn generation(&self) -> Generation {
-        self.table.generation()
+    /// Ends the walk, releasing the table: what it found.
+    pub(crate) fn finish(self) -> Walked {
+        Walked {
+            generation: self.table.generation(),
+            untranslatable: self.untranslatable,
+        }
     }
 }
 
@@ -843,6 +882,7 @@ mod tests {
     fn a_write_is_applied_once_the_node_publishes_its_generation() {
         let translation = MidiTranslation::new(&PluginWiring::default());
         let mut translator = translation.translator();
+        translation.install();
         let (reached, entries) = translation.applied();
         assert!(reached.has_reached(Generation::new(0)) && entries.is_empty());
 
@@ -853,10 +893,8 @@ mod tests {
         let two = translation.write_app(&second);
         assert!(translation.applied().1.is_empty());
 
-        let lent = translator.lend();
-        assert_eq!(lent.generation(), two, "a block reads the newest table");
-        let written = lent.generation();
-        drop(lent);
+        let written = translator.lend().finish().generation;
+        assert_eq!(written, two, "a block reads the newest table");
         translator.publish(written);
         let (reached, entries) = translation.applied();
         assert!(reached.has_reached(one) && reached.has_reached(two));
@@ -878,12 +916,38 @@ mod tests {
             "the node still has the old table"
         );
 
-        let mut successor = translation.translator();
+        // A successor that is built and dropped changes no reading.
+        drop(translation.translator());
+        let walked = translator.lend().finish();
+        translator.publish(walked.generation);
         let (reached, entries) = translation.applied();
-        assert!(!reached.has_reached(three), "pending until its first block");
+        assert!(
+            reached.has_reached(three),
+            "the node in service still reads"
+        );
+        assert_eq!(entries, first, "and names the map it applies");
+
+        // A successor that is installed starts pending until its first block.
+        let four = translation.write_app(&second);
+        let mut successor = translation.translator();
+        assert!(
+            !translation.applied().0.has_reached(four),
+            "the node in service has not taken the write"
+        );
+        let walked = translator.lend().finish();
+        translator.publish(walked.generation);
+        assert!(
+            translation.applied().0.has_reached(four),
+            "built, not yet installed"
+        );
+        assert_eq!(translation.applied().1, second);
+        translation.install();
+        let (reached, entries) = translation.applied();
+        assert!(!reached.has_reached(four), "pending until its first block");
         assert!(entries.is_empty());
-        successor.publish(three);
-        assert_eq!(translation.applied().1, first);
+        let walked = successor.lend().finish();
+        successor.publish(walked.generation);
+        assert_eq!(translation.applied().1, second);
     }
 
     /// **A re-declared table replaces the declared one and keeps the app's.**

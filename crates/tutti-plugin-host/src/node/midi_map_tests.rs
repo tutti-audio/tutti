@@ -87,6 +87,7 @@ fn rig_answering(
     .expect("the fake is narrow");
     let inner = Arc::clone(&client.inner);
     let slot = client.midi_translation();
+    slot.install();
     let unit = Direct::new(client.bind(tempo()), SR, BLOCK);
     (fake, unit, inner, slot)
 }
@@ -227,9 +228,8 @@ fn a_declared_winner_the_unit_applies_reaches_the_unit_and_the_apps_entry_takes_
 }
 
 /// **A write is pending until a block a Processor ran takes its table**: it
-/// stays pending with no block, applies after the first block (the second
-/// write superseding the first), and a successor node holding no Processor
-/// reads it pending until a block it runs.
+/// stays pending with no block and applies after the first block (the second
+/// write superseding the first).
 ///
 /// Spec: tutti.midimap.set#4
 #[test]
@@ -249,7 +249,40 @@ fn a_write_is_applied_once_a_block_with_a_processor_took_the_table() {
         [cc74(OTHER)],
         "the second write superseded the first"
     );
+}
 
+/// **A successor that is built follows no reading until it is installed**: a
+/// successor that is built and dropped (a swap the graph refused) leaves the
+/// reading with the node that renders, applied after its next block and naming
+/// the map it applies; one that is installed reads every write pending until a
+/// block a Processor ran, which a block with no Processor does not give.
+///
+/// Spec: tutti.midimap.set#4
+#[test]
+fn a_successor_takes_the_reading_when_installed_and_not_when_built() {
+    let (_fake, mut unit, _inner, slot) = rig(&[]);
+    let first = slot.write_app(&[cc74(LEVEL)]);
+    block(&mut unit, &[]);
+    let second = slot.write_app(&[cc74(OTHER)]);
+
+    let dropped = unit
+        .node
+        .client
+        .rebinder(tempo())
+        .prepare()
+        .expect("a successor");
+    drop(dropped);
+    assert!(!slot.applied().0.has_reached(second), "not yet taken");
+    assert_eq!(slot.applied().1, [cc74(LEVEL)], "what the node applies");
+    block(&mut unit, &[]);
+    let (reached, entries) = slot.applied();
+    assert!(
+        reached.has_reached(second),
+        "the node in service still reads"
+    );
+    assert_eq!(entries, [cc74(OTHER)]);
+
+    let third = slot.write_app(&[cc74(LEVEL)]);
     let (mut successor, _pending) = unit
         .node
         .client
@@ -257,14 +290,19 @@ fn a_write_is_applied_once_a_block_with_a_processor_took_the_table() {
         .prepare()
         .expect("a successor");
     assert!(successor.client.rt_unlent(), "no Processor yet");
+    block(&mut unit, &[]);
     assert!(
-        !slot.applied().0.has_reached(second),
-        "a successor's watch reads pending until its first block"
+        slot.applied().0.has_reached(third),
+        "built, not yet installed: the node in service reads"
     );
+    slot.install();
+    let (reached, entries) = slot.applied();
+    assert!(!reached.has_reached(first), "pending until its first block");
+    assert!(entries.is_empty());
     let mut successor = Direct::new(successor, SR, BLOCK);
     block(&mut successor, &[]);
     assert!(
-        !slot.applied().0.has_reached(second),
+        !slot.applied().0.has_reached(third),
         "a block with no Processor loses its points"
     );
 }
@@ -304,7 +342,11 @@ fn a_message_the_host_cannot_translate_is_counted_and_reaches_the_plugin() {
             (4, note),
         ],
     );
-    assert_eq!(slot.untranslated(), Messages::new(2), "the program changes");
+    assert_eq!(
+        slot.untranslatable(),
+        Messages::new(2),
+        "the program changes"
+    );
     assert_eq!(midi_seen(&fake), 5, "every message reached the plugin");
 
     slot.write_app(&[cc74(LEVEL)]);
@@ -313,7 +355,7 @@ fn a_message_the_host_cannot_translate_is_counted_and_reaches_the_plugin() {
         &[(0, program), (1, cc(0, CCNumber::BRIGHTNESS, 1))],
     );
     assert_eq!(
-        slot.untranslated(),
+        slot.untranslatable(),
         Messages::new(2),
         "no entry names one now"
     );

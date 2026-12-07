@@ -716,6 +716,62 @@ fn the_plugin_moves_to_its_successor_when_a_commit_succeeds() {
     r.s.close(tutti_fixtures::main_thread());
 }
 
+/// **A write to the app's MIDI map reads applied by the node that renders the
+/// plugin until its successor is installed, and pending from then until the
+/// successor's first block.** The successor is built and staged, and the node
+/// that holds the Processor keeps the reading (the map it applies) until the
+/// update that hands the plugin over moves it.
+///
+/// Spec: tutti.midimap.set#4
+fn a_midi_map_reading_follows_the_node_that_renders_until_its_successor_is_installed() {
+    use tutti_plugin_types::{MidiAssignment, MidiSource};
+    use tutti_session::{MidiMap, Reading, Tracked as _};
+    let mut r = rebound(0);
+    r.until("a block", |s| s.node(&PLUGIN).is_ok());
+    let target = r.s.plugin_view(r.node).unwrap().midi_map();
+    let map = MidiMap::new([MidiAssignment {
+        channel: None,
+        source: MidiSource::ControlChange(tutti_ump::U7::of(1)),
+        param: tutti_units::ParamId::new(101),
+    }]);
+    r.s.set(target.to(map.clone())).unwrap();
+    assert!(r.renders_lead(), "the node renders the plugin");
+    assert_eq!(
+        r.s.get(target.reading()).unwrap(),
+        Reading::Applied(map.clone())
+    );
+
+    r.change_ports(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // Whether the reading was applied while the successor stood staged.
+    let mut applied_while_staged = false;
+    loop {
+        let _ = r.s.update();
+        let staged = r.s.node(&PLUGIN).is_ok_and(|n| n.outputs() == 3);
+        match r.s.get(target.reading()).expect("the target stays") {
+            Reading::Pending { wanted, applied } => {
+                assert!(applied_while_staged, "a built successor took the reading");
+                assert_eq!(wanted, map);
+                assert_eq!(applied, MidiMap::default(), "the successor took nothing");
+                break;
+            }
+            Reading::Applied(applied) => {
+                assert_eq!(applied, map, "the node in service");
+                applied_while_staged |= staged;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the successor was never installed"
+        );
+        let _ = r.channel(0);
+    }
+    r.until("the successor's first block", |s| {
+        matches!(s.get(target.reading()), Ok(Reading::Applied(_)))
+    });
+    r.s.close(tutti_fixtures::main_thread());
+}
+
 /// **From the block that applies the cut to the update that hands the plugin
 /// over, the successor renders silence and nothing is reported.** The commit
 /// that carries the successor cuts the node that held the Processor, which
@@ -1161,6 +1217,7 @@ a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost,
 a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge,
 the_predecessor_still_renders_the_plugin_while_the_commit_that_carries_its_successor_is_refused,
 the_plugin_moves_to_its_successor_when_a_commit_succeeds,
+a_midi_map_reading_follows_the_node_that_renders_until_its_successor_is_installed,
 the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over,
 a_plugin_that_grows_wider_than_a_block_is_refused_by_name,
 a_muted_node_stays_muted_through_a_port_change,

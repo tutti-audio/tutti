@@ -1206,6 +1206,8 @@ impl HostedPlugin {
         let (notices, hearing) = hear(&handle);
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         let assignments = handle.loaded().assignments.clone();
+        // The node is in service: the map's reading follows it.
+        node.midi_translation().install();
         let midi_map = crate::value::MidiMapSlot::new(node.midi_translation().clone());
         Self {
             placement,
@@ -1373,10 +1375,12 @@ impl HostedPlugin {
     }
 
     /// The node's controls, `node` in place of the ones held: what the held
-    /// ones counted is banked first.
+    /// ones counted is banked first, and the map's reading follows the new
+    /// node, which has taken no table yet.
     pub(crate) fn set_node(&mut self, node: NodeControls) {
         self.banked += self.node_losses();
         self.banked_blocks += self.node_block_losses();
+        node.midi_translation().install();
         self.node = node;
     }
 

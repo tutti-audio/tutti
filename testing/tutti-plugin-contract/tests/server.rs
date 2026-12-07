@@ -81,6 +81,26 @@ fn saved(handle: &tutti_plugin_host::PluginHandle) -> tutti_plugin_types::Plugin
         .expect("saves")
 }
 
+/// The plugin at `path` loaded in process, with its node's client and its handle.
+fn load_in_process<F: Format>(
+    path: PathBuf,
+) -> (
+    tutti_plugin_host::InProcessClient<F::L>,
+    tutti_plugin_host::PluginHandle,
+)
+where
+    F::L: tutti_plugin_types::InProcess + 'static,
+    <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+{
+    tutti_plugin_host::load_client::<F::L, f32>(
+        main_thread(),
+        &tutti_fixtures::pumped_work(),
+        &tutti_plugin_types::PluginRef::file(path),
+        SampleRate::SR_48K,
+    )
+    .unwrap_or_else(|_| panic!("{}: loads", F::NAME))
+}
+
 fn through_server<F: Format>(path: PathBuf) {
     // SAFETY: set before any thread of this test reads it.
     unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
@@ -848,13 +868,7 @@ mod node_midi_map {
         F::L: tutti_plugin_types::InProcess + 'static,
         <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
     {
-        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
-            main_thread(),
-            &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(path),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let (client, handle) = load_in_process::<F>(path);
         client.midi_translation().write_app(&[spec::APP_ENTRY]);
         one_block_with(client, app_controller());
         distinct(aux_points::<F>(&handle))
@@ -935,7 +949,7 @@ mod node_midi_map {
         tutti_fixtures::midi::program_change(tutti_ump::MidiChannel::of(2), 5, None)
     }
 
-    /// The app's one entry, a program change on any channel: the host applies it
+    /// The app's entry for a program change on any channel: the host applies it
     /// and cannot translate it.
     fn program_entry() -> tutti_plugin_types::MidiAssignment {
         tutti_plugin_types::MidiAssignment {
@@ -945,68 +959,199 @@ mod node_midi_map {
         }
     }
 
-    /// **A write is pending until a block takes its table, and a message the host
-    /// cannot translate is counted once**, in process and served: a map of only a
-    /// program-change entry reads pending after the write, and once a block ran the
-    /// translation reads it applied and counts the one program change.
-    ///
-    /// Spec: tutti.midimap.set#4, tutti.midimap.translate#3, tutti.midimap.counter#1
-    fn a_written_map_is_applied_by_a_block_and_an_untranslatable_message_is_counted<F: Format>(
-        path: PathBuf,
-    ) where
+    /// The entry for a polyphonic pressure on channel 2, which the host cannot
+    /// translate either.
+    fn poly_entry() -> tutti_plugin_types::MidiAssignment {
+        tutti_plugin_types::MidiAssignment {
+            channel: Some(tutti_ump::MidiChannel::of(2)),
+            source: tutti_plugin_types::MidiSource::PolyPressure,
+            param: Param::Level.id(),
+        }
+    }
+
+    /// A note on, which no table names and the plugin records: the marker that
+    /// the block's MIDI reached it.
+    fn marker() -> tutti_ump::Ump {
+        tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::of(0), 60, 100)
+    }
+
+    /// The notes on the plugin recorded.
+    fn markers_seen<F: Format>(handle: &PluginHandle) -> usize {
+        let state = saved(handle).bytes;
+        Transcript::parse(&F::extract_blob(&state))
+            .of(Kind::NoteOn)
+            .count()
+    }
+
+    /// A node under test: its translation, the plugin it hosts and a step that
+    /// feeds it messages and renders one block.
+    struct Rig {
+        translation: tutti_plugin_host::MidiTranslation,
+        handle: PluginHandle,
+        step: Box<dyn FnMut(&[tutti_ump::Ump])>,
+    }
+
+    impl Rig {
+        /// Renders until `done`, failing when it never holds.
+        fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
+            let guard = HangGuard::new();
+            while !done(self) {
+                guard.check(what);
+                (self.step)(&[]);
+            }
+        }
+    }
+
+    /// The node over the plugin in process, on a node of its own.
+    fn in_process_rig<F: Format>(path: PathBuf) -> Rig
+    where
         F::L: tutti_plugin_types::InProcess + 'static,
         <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
     {
-        let (client, _handle) = tutti_plugin_host::load_client::<F::L, f32>(
-            main_thread(),
-            &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(path.clone()),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        use tutti_node_contract::Direct;
+        let (client, handle) = load_in_process::<F>(path);
         let translation = client.midi_translation();
-        let written = translation.write_app(&[program_entry()]);
+        translation.install();
+        let mut unit = Direct::new(
+            client.bind(tutti_fixtures::tempo()),
+            SampleRate::SR_48K,
+            BLOCK,
+        );
+        let port = tutti_graph_node::Node::shape(&*unit.node)
+            .event_input(0)
+            .expect("an event input");
+        let step = move |messages: &[tutti_ump::Ump]| {
+            let events: Vec<_> = messages
+                .iter()
+                .enumerate()
+                .map(|(i, ump)| {
+                    tutti_graph_node::Event::midi(
+                        tutti_graph_node::Offset::of(Samples::new(3 + i), Samples::new(BLOCK)),
+                        *ump,
+                    )
+                })
+                .collect();
+            unit.events(port, &events);
+            unit.block();
+        };
+        Rig {
+            translation,
+            handle,
+            step: Box::new(step),
+        }
+    }
+
+    /// The node over the plugin served, in a graph.
+    fn served_rig<F: Format>(path: PathBuf) -> Rig {
+        let client = served_client::<F>(path);
+        let handle = client.handle();
+        let translation = client.controls().midi_translation().clone();
+        translation.install();
+        let (mut renderer, mut writer, inputs) = graph(client.bind(tutti_fixtures::tempo()));
+        let step = move |messages: &[tutti_ump::Ump]| {
+            for ump in messages {
+                writer.push(Stamp::NextBlock, *ump).expect("room");
+            }
+            render(&mut renderer, inputs);
+        };
+        Rig {
+            translation,
+            handle,
+            step: Box::new(step),
+        }
+    }
+
+    /// **A write is pending until a block takes its table, a later write
+    /// supersedes an earlier one, and a message the host cannot translate is
+    /// counted once**, in process and served. A map of a program-change entry, a
+    /// polyphonic-pressure entry and the app's Control Change entry reads pending
+    /// after the write; a block that holds a program change, a polyphonic pressure,
+    /// the mapped controller and a program change of group 1 reads it applied and
+    /// counts the first two only, and the block's MIDI reaches the plugin (a note on
+    /// beside them). Two writes before the next block read the second applied,
+    /// which names neither, so a program change and a pressure after it count
+    /// nothing.
+    ///
+    /// Spec: tutti.midimap.set#4, tutti.midimap.translate#3, tutti.midimap.counter#1
+    fn a_written_map_is_applied_by_a_block_and_untranslatable_messages_are_counted<F: Format>(
+        mut rig: Rig,
+    ) {
+        let poly = tutti_fixtures::midi::poly_pressure(tutti_ump::MidiChannel::of(2), 60, 1);
+        let other_group = tutti_fixtures::midi::program_change(
+            tutti_ump::Address {
+                group: tutti_ump::MidiGroup::of(1),
+                channel: tutti_ump::MidiChannel::of(2),
+            },
+            5,
+            None,
+        );
+        let first = [program_entry(), poly_entry(), spec::APP_ENTRY];
+        let written = rig.translation.write_app(&first);
         assert!(
-            !translation.applied().0.has_reached(written),
+            !rig.translation.applied().0.has_reached(written),
             "{}: pending with no block",
             F::NAME
         );
-        one_block_with(client, program_change());
-        assert!(translation.applied().0.has_reached(written), "{}", F::NAME);
-        assert_eq!(translation.untranslated(), Messages::new(1), "{}", F::NAME);
-
-        let client = served_client::<F>(path);
-        let translation = client.controls().midi_translation().clone();
-        let written = translation.write_app(&[program_entry()]);
-        assert!(!translation.applied().0.has_reached(written));
-        let (mut renderer, mut writer, inputs) = graph(client.bind(tutti_fixtures::tempo()));
-        writer
-            .push(Stamp::NextBlock, program_change())
-            .expect("room");
-        let guard = HangGuard::new();
-        while !translation.applied().0.has_reached(written) {
-            guard.check("a served block never took the written table");
-            render(&mut renderer, inputs);
-        }
+        (rig.step)(&[
+            program_change(),
+            poly,
+            app_controller(),
+            other_group,
+            marker(),
+        ]);
+        rig.until("the first block never took the table", |rig| {
+            rig.translation.applied().0.has_reached(written) && markers_seen::<F>(&rig.handle) == 1
+        });
+        assert_eq!(rig.translation.applied().1, first, "{}", F::NAME);
         assert_eq!(
-            translation.untranslated(),
-            Messages::new(1),
-            "{}: served",
+            rig.translation.untranslatable(),
+            Messages::new(2),
+            "{}: the program change and the polyphonic pressure",
+            F::NAME
+        );
+
+        rig.translation.write_app(&[program_entry(), poly_entry()]);
+        let second = [spec::APP_ENTRY];
+        let superseding = rig.translation.write_app(&second);
+        (rig.step)(&[program_change(), poly, marker()]);
+        rig.until("the second write was never taken", |rig| {
+            rig.translation.applied().0.has_reached(superseding)
+                && markers_seen::<F>(&rig.handle) == 2
+        });
+        assert_eq!(rig.translation.applied().1, second, "{}", F::NAME);
+        assert_eq!(
+            rig.translation.untranslatable(),
+            Messages::new(2),
+            "{}: no entry names a program change or a pressure now",
             F::NAME
         );
     }
 
     #[test]
-    fn a_written_map_is_applied_by_a_block_and_a_program_change_is_counted_for_vst3() {
-        a_written_map_is_applied_by_a_block_and_an_untranslatable_message_is_counted::<Vst3>(
-            bundle_of(&vst3_module()),
+    fn a_written_map_is_applied_and_untranslatable_messages_are_counted_in_process_for_vst3() {
+        a_written_map_is_applied_by_a_block_and_untranslatable_messages_are_counted::<Vst3>(
+            in_process_rig::<Vst3>(bundle_of(&vst3_module())),
         );
     }
 
     #[test]
-    fn a_written_map_is_applied_by_a_block_and_a_program_change_is_counted_for_clap() {
-        a_written_map_is_applied_by_a_block_and_an_untranslatable_message_is_counted::<Clap>(
-            clap_path(),
+    fn a_written_map_is_applied_and_untranslatable_messages_are_counted_in_process_for_clap() {
+        a_written_map_is_applied_by_a_block_and_untranslatable_messages_are_counted::<Clap>(
+            in_process_rig::<Clap>(clap_path()),
+        );
+    }
+
+    #[test]
+    fn a_written_map_is_applied_and_untranslatable_messages_are_counted_served_for_vst3() {
+        a_written_map_is_applied_by_a_block_and_untranslatable_messages_are_counted::<Vst3>(
+            served_rig::<Vst3>(bundle_of(&vst3_module())),
+        );
+    }
+
+    #[test]
+    fn a_written_map_is_applied_and_untranslatable_messages_are_counted_served_for_clap() {
+        a_written_map_is_applied_by_a_block_and_untranslatable_messages_are_counted::<Clap>(
+            served_rig::<Clap>(clap_path()),
         );
     }
 
@@ -1090,13 +1235,7 @@ mod node_midi_map {
         <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
     {
         use tutti_node_contract::Direct;
-        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
-            main_thread(),
-            &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(path),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let (client, handle) = load_in_process::<F>(path);
         let mut unit = Direct::new(
             client.bind(tutti_fixtures::tempo()),
             SampleRate::SR_48K,
@@ -1317,13 +1456,7 @@ mod faults {
         F::L: tutti_plugin_types::InProcess + 'static,
         <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
     {
-        let (client, _handle) = tutti_plugin_host::load_client::<F::L, f32>(
-            main_thread(),
-            &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(path),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let (client, _handle) = load_in_process::<F>(path);
         let unit = Direct::boxed(
             Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
             SampleRate::SR_48K,
@@ -1425,13 +1558,7 @@ mod lines {
         F::L: tutti_plugin_types::InProcess + 'static,
         <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
     {
-        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
-            main_thread(),
-            &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(path),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let (client, handle) = load_in_process::<F>(path);
         with_lines::<F>(&handle, lines);
         let unit = Direct::boxed(
             Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
