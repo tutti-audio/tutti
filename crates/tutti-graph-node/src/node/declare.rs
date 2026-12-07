@@ -1,6 +1,5 @@
 //! A node's params, declared once (`#[derive(Params)]`, or
-//! [`declare_params!`](crate::declare_params) for `settings` and `published`
-//! values), and the typed vocabulary they are declared in: [`ParamValue`],
+//! [`declare_params!`](crate::declare_params) for `settings`), and the typed vocabulary they are declared in: [`ParamValue`],
 //! [`Stepped`], [`HasParam`].
 //!
 //! A node with params says three things about them: which the graph may
@@ -875,7 +874,7 @@ pub fn input<'a, F: Float>(
 /// [`HasParam`] impls on each config named, from the same rows. A config is
 /// float-free in what it declares, so a key's param method needs no float to name
 /// it. The cells form writes them on its config itself. A config states the params
-/// only: the published and derived values stay the node's.
+/// only: the derived values stay the node's.
 ///
 /// # Settings
 ///
@@ -948,7 +947,7 @@ pub fn input<'a, F: Float>(
 ///
 /// # The cells form
 ///
-/// `declare_params!([generics] Type, #[attr] Config<generics>, Cells<generics> { required { .. } params { .. } options { .. } settings { .. } published { .. } })`
+/// `declare_params!([generics] Type, #[attr] Config<generics>, Cells<generics> { required { .. } params { .. } options { .. } settings { .. } })`
 /// writes the node's cells and its config from one list, so the node is added
 /// bare (`graph.add(node)`, never `Params(node)`). Every block is optional, so
 /// a node with no params states `settings`, `required` or nothing. Each `params`
@@ -979,22 +978,6 @@ pub fn input<'a, F: Float>(
 ///   initial to a running node: it is structure, compared by
 ///   [`NodeConfig::same_structure`](crate::NodeConfig::same_structure) (its type
 ///   must be `PartialEq`), and a change builds a new node.
-///
-/// - **A published value**, `published { events: ClipEventsKind }`
-///   (`name: Kind`), is a value a session writes at `update()` and the node
-///   reads once per block. The [`PublishedKind`](crate::PublishedKind) names
-///   what it is and fixes the type it holds, `Kind::Value`. `Cells` holds it as
-///   a [`PublishedCell`](crate::PublishedCell) (a clone shares the publisher
-///   and registers a reader of its own; a fork gets its own at the value it
-///   holds), `cells.events()` hands the cell out and the node calls `lend()` on
-///   it once per block, never keeping the `Loan` across blocks. The value starts
-///   at `Kind::Value`'s `Default`; `events: ClipEventsKind = expr` starts at
-///   `expr` and gives the config a chained option `.events(value)`. The macro
-///   writes the node's [`HasPublished`](crate::HasPublished) for the kind, which
-///   the session's key method for the kind needs, and puts each cell in the
-///   node's [`NodeParts`](crate::NodeParts) as a published entry, which the
-///   session writes and adopts. A published value is no param: it has no address and cannot be
-///   modulated.
 ///
 /// - **An option**, `options { seed: u64 = 0 }`, is a plain value of the config
 ///   with a default: it is no cell and no param, and not shared. The node reads
@@ -1035,7 +1018,7 @@ pub fn input<'a, F: Float>(
 /// its cells with `Cells::from_config`.
 ///
 /// `#[derive(Params)]` (the module docs) writes the same items for a config of
-/// `params`, `required` and `options`; it has no `settings` or `published` entry,
+/// `params`, `required` and `options`; it has no `settings` entry,
 /// which only this form declares.
 ///
 /// # Reading a driven param
@@ -1095,46 +1078,15 @@ macro_rules! declare_params {
         $(params { $($ptoks:tt)* })?
         $(options { $($oname:ident : $oty:ty = $odefault:expr),+ $(,)? })?
         $(settings { $($sname:ident $(@ $skind:ty)? : $sty:ty = $sdefault_value:expr),+ $(,)? })?
-        $(published { $($pubtoks:tt)* })?
     }) => {
-        $crate::declare_params!(@pub {
+        $crate::declare_params!(@gather {
             [$($g)*] [$($g)*] $ty,
             [$(#[$cattr])*] $cfg [$($($cn : $cb,)+)?] [$($($cn,)+)?],
             $cells [$($($ln : $lb,)+)?] [$($($ln,)+)?] [$(marker $($ln,)+)?],
             [$($($req : $rty,)*)?]
             [$($($oname : $oty = $odefault,)+)?]
             [$($($sname [$($skind)?] : $sty = $sdefault_value,)+)?]
-        } { $($($ptoks)*)? } [] [] @ $($($pubtoks)*)?);
-    };
-
-    // The `published` entries, one at a time: `name: Kind` starts at
-    // `Kind::Value`'s default, `name: Kind = expr` starts at `expr` and has a
-    // config option. The first list holds the entries with no default,
-    // the second the entries with one.
-    (@pub { $($top:tt)* } { $($pt:tt)* } [$($nd:tt)*] [$($d:tt)*] @) => {
-        $crate::declare_params!(@gather { [$($nd)*] [$($d)*] $($top)* } [] port @ $($pt)*);
-    };
-    (@pub $top:tt $pt:tt [$($nd:tt)*] [$($d:tt)*] @ , $($rest:tt)*) => {
-        $crate::declare_params!(@pub $top $pt [$($nd)*] [$($d)*] @ $($rest)*);
-    };
-    (@pub $top:tt $pt:tt [$($nd:tt)*] [$($d:tt)*] @
-        $name:ident : $kind:ty = $default:expr , $($rest:tt)*) => {
-        $crate::declare_params!(@pub $top $pt [$($nd)*] [$($d)* [$name $kind [$default]]]
-            @ $($rest)*);
-    };
-    (@pub $top:tt $pt:tt [$($nd:tt)*] [$($d:tt)*] @
-        $name:ident : $kind:ty = $default:expr) => {
-        $crate::declare_params!(@pub $top $pt [$($nd)*] [$($d)* [$name $kind [$default]]]
-            @);
-    };
-    (@pub $top:tt $pt:tt [$($nd:tt)*] [$($d:tt)*] @
-        $name:ident : $kind:ty , $($rest:tt)*) => {
-        $crate::declare_params!(@pub $top $pt [$($nd)* [$name $kind]] [$($d)*]
-            @ $($rest)*);
-    };
-    (@pub $top:tt $pt:tt [$($nd:tt)*] [$($d:tt)*] @
-        $name:ident : $kind:ty) => {
-        $crate::declare_params!(@pub $top $pt [$($nd)* [$name $kind]] [$($d)*] @);
+        } [] port @ $($($ptoks)*)?);
     };
 
     // The `params` tokens, an entry at a time: `[]` holds the entries so far,
@@ -1184,8 +1136,6 @@ macro_rules! declare_params {
     };
 
     (@cells {
-        [$([$pn:ident $pk:ty])*]
-        [$([$dn:ident $dk:ty [$dd:expr]])*]
         $gall:tt [$($g:tt)*] $ty:ty,
         [$($cattr:tt)*] $cfg:ident [$($cd:tt)*] [$($cu:tt)*],
         $cells:ident [$($ld:tt)*] [$($lu:tt)*] [$(marker $($lm:ident,)+)?],
@@ -1200,8 +1150,6 @@ macro_rules! declare_params {
         pub struct $cells<$($ld)*> {
             $($field: $cell,)*
             $($sname: $crate::__private::Arc<$crate::__private::AtomicCell<$sty>>,)*
-            $($pn: $crate::PublishedCell<<$pk as $crate::PublishedKind>::Value>,)*
-            $($dn: $crate::PublishedCell<<$dk as $crate::PublishedKind>::Value>,)*
             $(__generics: ::core::marker::PhantomData<fn() -> ($($lm,)+)>,)?
         }
 
@@ -1216,10 +1164,6 @@ macro_rules! declare_params {
                     $($sname: $crate::__private::Arc::new(
                         $crate::__private::AtomicCell::new(config.$sname)
                     ),)*
-                    $($pn: $crate::PublishedCell::new(
-                        <<$pk as $crate::PublishedKind>::Value as ::core::default::Default>::default()
-                    ),)*
-                    $($dn: $crate::PublishedCell::new(config.$dn.clone()),)*
                     $(__generics: ::core::marker::PhantomData::<fn() -> ($($lm,)+)>,)?
                 }
             }
@@ -1233,8 +1177,6 @@ macro_rules! declare_params {
                     $($sname: $crate::__private::Arc::new(
                         $crate::__private::AtomicCell::new(self.$sname.load())
                     ),)*
-                    $($pn: self.$pn.detached(),)*
-                    $($dn: self.$dn.detached(),)*
                     $(__generics: ::core::marker::PhantomData::<fn() -> ($($lm,)+)>,)?
                 }
             }
@@ -1244,22 +1186,6 @@ macro_rules! declare_params {
                 #[must_use]
                 pub fn $sname(&self) -> &$crate::__private::AtomicCell<$sty> {
                     &self.$sname
-                }
-            )*
-
-            $(
-                #[doc = concat!("The published value `", stringify!($pn), "`: `lend` it once per block on the audio side.")]
-                #[must_use]
-                pub fn $pn(&mut self) -> &mut $crate::PublishedCell<<$pk as $crate::PublishedKind>::Value> {
-                    &mut self.$pn
-                }
-            )*
-
-            $(
-                #[doc = concat!("The published value `", stringify!($dn), "`: `lend` it once per block on the audio side.")]
-                #[must_use]
-                pub fn $dn(&mut self) -> &mut $crate::PublishedCell<<$dk as $crate::PublishedKind>::Value> {
-                    &mut self.$dn
                 }
             )*
         }
@@ -1272,7 +1198,6 @@ macro_rules! declare_params {
             $($field: $value,)*
             $($oname: $oty,)*
             $($sname: $sty,)*
-            $($dn: <$dk as $crate::PublishedKind>::Value,)*
         }
 
         impl<$($cd)*> $cfg<$($cu)*> {
@@ -1285,7 +1210,6 @@ macro_rules! declare_params {
                     $($field: $crate::declare_params!(@fill [$($count)?] $default),)*
                     $($oname: $odefault,)*
                     $($sname: $sdefault,)*
-                    $($dn: $dd,)*
                 }
             }
 
@@ -1315,15 +1239,6 @@ macro_rules! declare_params {
                     self
                 }
             )*
-
-            $(
-                #[doc = concat!("The initial value of the published value `", stringify!($dn), "`.")]
-                #[must_use]
-                pub fn $dn(mut self, value: <$dk as $crate::PublishedKind>::Value) -> Self {
-                    self.$dn = value;
-                    self
-                }
-            )*
         }
 
         $crate::declare_params!(@munch [$($g)*] $ty, n, [[$($cd)*] $cfg<$($cu)*>], [];
@@ -1333,7 +1248,6 @@ macro_rules! declare_params {
             $ty, $cfg [$($cu)*],
             [$($req : $rty,)*] [$($oname : $oty,)*]
             [$($kind $field,)*] [$($sname [$($skind)?] : $sty,)*]
-            [$($dn : $dk,)*]
         });
 
         impl<__LaneF: $crate::__private::Float, $($g)*> $crate::ParamNode<__LaneF> for $ty
@@ -1365,9 +1279,6 @@ macro_rules! declare_params {
 
         $($($crate::declare_params!(@keyed $gall $ty, $skind, $sty);)?)*
 
-        $($crate::declare_params!(@has $gall $ty, $pk);)*
-        $($crate::declare_params!(@has $gall $ty, $dk);)*
-
         impl<__LaneF: $crate::__private::Float, $($g)*> $crate::IntoNode<__LaneF> for $ty
         where
             $ty: $crate::ParamNode<__LaneF> + Clone,
@@ -1375,23 +1286,7 @@ macro_rules! declare_params {
             type Controls = $crate::ParamSet;
 
             fn into_parts(self) -> $crate::NodeParts<$crate::ParamSet, __LaneF> {
-                // The published cells, shared with the node's: the session
-                // writes and adopts them.
-                #[allow(unused_variables, unused_mut)]
-                let cells = self.cells.clone();
-                #[allow(unused_mut)]
-                let mut parts = $crate::param_parts(self);
-                $(
-                    parts = parts.published::<$ty, $pk>(
-                        $crate::__private::Arc::new(cells.$pn.publisher().clone()),
-                    );
-                )*
-                $(
-                    parts = parts.published::<$ty, $dk>(
-                        $crate::__private::Arc::new(cells.$dn.publisher().clone()),
-                    );
-                )*
-                parts
+                $crate::param_parts(self)
             }
         }
     };
@@ -1413,7 +1308,6 @@ macro_rules! declare_params {
         $ty:ty, $cfg:ident [$($cu:tt)*],
         [$($req:ident : $rty:ty,)*] [$($oname:ident : $oty:ty,)*]
         [$($kind:ident $field:ident,)*] [$($sname:ident [$($skind:ty)?] : $sty:ty,)*]
-        [$($dn:ident : $dk:ty,)*]
     }) => {
         impl<$($ig)*> $crate::NodeConfig<$float> for $cfg<$($cu)*>
         where
@@ -1456,7 +1350,6 @@ macro_rules! declare_params {
                     <$skind as $crate::__private::Setting>::KIND,
                     $crate::__private::AtomicWord::to_word(self.$sname),
                 );)?)*
-                $(let initials = initials.published::<$dk>(::core::clone::Clone::clone(&self.$dn));)*
                 initials
             }
         }
@@ -1467,11 +1360,6 @@ macro_rules! declare_params {
         impl<$($g)*> $crate::HasSetting<$kind> for $ty {
             type Word = $word;
         }
-    };
-
-    // `$ty` publishes a value of the kind `$kind`.
-    (@has [$($g:tt)*] $ty:ty, $kind:ty) => {
-        impl<$($g)*> $crate::HasPublished<$kind> for $ty {}
     };
 
     // The cells form's rows, written as the rows form: a kind with a count is

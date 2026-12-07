@@ -2,18 +2,20 @@
 //! `NodeParts`: its params are addressed from the parts, a write through its
 //! key reaches the cell the node reads, and a fork starts from the values set.
 //! The node implements nothing for the session: a patch declares it by its
-//! config. A `published` value, which a node declares with `declare_params!`,
-//! is written through its key and lands at the update.
+//! config. A published value, which a node declares with its `HasPublished`
+//! and its config's initials, is written through its key and lands at the
+//! update.
 
 #[cfg(feature = "export")]
 use crate::bounced::first_frames;
+use crate::patch_published::{Player, PlayerConfig};
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 #[cfg(feature = "export")]
 use tutti_fixtures::WavePlanes;
 #[cfg(feature = "export")]
 use tutti_fixtures::block_on;
-use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status, declare_params};
-use tutti_midi_runtime::{ClipEvents, ClipEventsKind, TimedMidiEvent};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti_midi_runtime::{ClipEvents, TimedMidiEvent};
 use tutti_session::{
     Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
 };
@@ -126,40 +128,6 @@ fn a_cells_node_forks_from_the_values_set() {
     assert_eq!(forked, [[0.5]]);
 }
 
-/// A source of how many events its published `events` hold, on one channel.
-#[derive(Clone)]
-pub struct Count {
-    cells: CountCells,
-}
-
-declare_params!([] Count, CountConfig, CountCells {
-    published { events: ClipEventsKind }
-});
-
-impl From<CountConfig> for Count {
-    fn from(config: CountConfig) -> Self {
-        Self {
-            cells: CountCells::from_config(&config),
-        }
-    }
-}
-
-impl Node for Count {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let events = self.cells.events().lend();
-        io.output(0).fill(events.len() as f32);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-    fn param_base(&self, port: usize) -> Option<f64> {
-        self.declared_base(port)
-    }
-}
-
 fn events_of(count: u8) -> ClipEvents {
     (0..count)
         .map(|n| {
@@ -169,9 +137,9 @@ fn events_of(count: u8) -> ClipEvents {
         .collect()
 }
 
-fn session_with_count() -> (Session, tutti_session::Key<Count>) {
-    let s = with_node(CountConfig::new());
-    let count = s.key::<CountConfig>(&"n").expect("declared");
+fn session_with_count() -> (Session, tutti_session::Key<Player>) {
+    let s = with_node(PlayerConfig::new());
+    let count = s.key::<PlayerConfig>(&"n").expect("declared");
     (s, count)
 }
 
