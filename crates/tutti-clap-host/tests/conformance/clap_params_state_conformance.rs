@@ -1231,16 +1231,13 @@ fn a_direct_flush_on_an_active_instance_reports_none() {
 /// Fills `loaded`'s report lane with changes of `param` until it refuses one,
 /// then sends 152 more.
 fn overfill_lane(probe: &Probe, loaded: &mut ClapLoaded, param: &ProbeParam) {
-    let mut sent = 0;
-    while EditPasses::dropped_reported_edits(loaded) == 0 {
-        sent += 1;
+    let (mut sent, mut extra) = (0, 0);
+    while extra < 152 {
         assert!(sent < 1_000_000, "the lane never refused a change");
+        extra += usize::from(EditPasses::dropped_reported_edits(loaded) > 0);
         probe.queue_output(OUT_PARAM_VALUE, param.id, param.default);
         let _ = loaded.flush_params(main_thread(), Vec::new());
-    }
-    for _ in 0..152 {
-        probe.queue_output(OUT_PARAM_VALUE, param.id, param.default);
-        let _ = loaded.flush_params(main_thread(), Vec::new());
+        sent += 1;
     }
 }
 
