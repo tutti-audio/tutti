@@ -17,18 +17,15 @@ ChannelLayout
 ChannelTopology
 Db
 Declarations
-DeviceClock
 Encoding
 Error
 EventCapacity
-EventTapReader
 Format
 Frame
 Hz
 Interleaved
 InterleavedMut
 Key
-LiveSession
 LoadPlugin
 LoadedPlugin
 MainOutput
@@ -62,7 +59,6 @@ Target
 ToFile
 ToMemory
 TransportCommand
-Values
 Wave
 WireStart
 Wires

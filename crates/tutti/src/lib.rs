@@ -145,7 +145,7 @@ pub use tutti_buffers::Wave;
 pub use tutti_buffers::{ChannelLayout, ChannelTopology, Interleaved, InterleavedMut, MaxBlock};
 #[cfg(feature = "codec")]
 pub use tutti_codec::{Format, Pcm};
-pub use tutti_graph::{EventCapacity, EventTapReader, Stamp, TapReader};
+pub use tutti_graph::{EventCapacity, Stamp, TapReader};
 pub use tutti_music::{Meter, MeterMap};
 #[cfg(feature = "plugin")]
 pub use tutti_plugin_db::Catalog;
@@ -156,10 +156,8 @@ pub use tutti_session::{Bounce, Range, ToMemory, Written};
 #[cfg(feature = "session")]
 pub use tutti_session::{
     Declarations, Error, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    SessionEvent, Target, Values, WireStart, Wires,
+    SessionEvent, Target, WireStart, Wires,
 };
-#[cfg(all(feature = "session", feature = "device"))]
-pub use tutti_session::{DeviceClock, LiveSession};
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
     LoadPlugin, LoadedPlugin, PeerState, PluginDecl, PluginEvent, Saved, SavedPeer,
@@ -420,7 +418,7 @@ pub mod graph {
     pub use tutti_graph::{
         CompileError, CycleEdge, Edge, EffectiveCell, GraphInvalid, Pass, PortSource, VerifyError,
     };
-    pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix};
+    pub use tutti_graph::{EdgeGain, EventTapReader, FeedbackFrom, Invalid, NodeMix};
     pub use tutti_graph::{
         EventInletNode, EventInletWriter, EventTapId, EventTapOptions, Fade, InletNode, InletRing,
         Level, MeterReader, NodeMode, PlanTap, ReaderGone, TapAlign, TapEvent, TapId, TapOptions,
@@ -492,8 +490,6 @@ pub mod session {
     };
     pub use tutti_graph_node::InstrumentNode;
     pub use tutti_graph_node::Wired;
-    #[cfg(feature = "device")]
-    pub use tutti_session::ClockError;
     #[cfg(any(
         feature = "plugin",
         feature = "soundfont",
@@ -511,6 +507,8 @@ pub mod session {
         RemoveError, Reopened, ReplaceRefused, Resource, ResourceFact, SetRateError, Weighted,
         Wire, main_output_width,
     };
+    #[cfg(feature = "device")]
+    pub use tutti_session::{ClockError, DeviceClock, LiveSession};
     pub use tutti_timeline::{
         AudioTaken, LoopEdit, OfflineTimeline, OfflineTimelineConfig, OfflineTransport, TimedError,
         Timeline,
@@ -518,8 +516,45 @@ pub mod session {
 
     #[cfg(feature = "export")]
     pub use tutti_dsp::FftFloat;
+    pub use tutti_engine::{BlockCounts, Load};
+    pub use tutti_graph::{EventInputPort, EventOutputPort};
+    pub use tutti_graph_node::NodeKey;
     #[cfg(feature = "sampler")]
     pub use tutti_session::SamplerError;
+    #[cfg(all(feature = "analyze", feature = "sampler"))]
+    pub use tutti_session::windows_from_signal;
+    #[cfg(feature = "analyze")]
+    pub use tutti_session::{
+        Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
+        MeterBindError,
+    };
+    pub use tutti_session::{
+        AnyAssign, AnyTarget, AppKey, AppliedReading, Assign, AudioFeed, AutomateDecl,
+        AutomationTarget, BlockDates, Chain, Change, ChangedBy, ChannelEdge, ChannelEnds, Click,
+        ClickTargets, ClickVolumeKind, Clock, ConnectError, Connected, CurveKind, DepthKind,
+        DimEngagedKind, DimGainKind, DimTargets, EditLog, EditMark, Effective, End, Ends,
+        EventInletDecl, EventTapEnd, FeedbackWires, GainEnd, GainKind, GainTargetError, Gesture,
+        GestureId, GestureState, Info, InletDecl, InletLeaseError, InputEnd, InputPort, IntoAssign,
+        IntoPatch, IntoRead, IntoTargets, IntoWatched, KeyError, LoopKind, MainChannel, MeterKind,
+        MixEnd, MixKind, ModEnd, ModProblem, ModTargetError, ModeKind, Modify, Modulatable,
+        Modulation, NoSuchNode, NodeFacts, Offline, OfflineSession, OutputEnd, OutputGainKind,
+        OutputMuteKind, OutputPolicyKind, OutputPort, OutputSoloKind, OutputTargets, Owner,
+        ParamEnd, ParamTarget, PatchError, PatchTarget, Patched, Playhead, PolarityKind,
+        RangeTarget, Reading, RealTime, SavedValues, ScalarTarget, Section, SessionBuilder,
+        SessionEnd, SessionFloat, SetRefusal, SettingTarget, SlotKind, SlotTarget, SystemClock,
+        SystemSession, TapEndError, TargetInfo, TempoKind, ToNode, ToOutput, Tracked,
+        TransportHandle, ValueError, ValueErrorKind, Values, Watchable, Watcher, WireEnd, WireEnds,
+        Workers,
+    };
+    #[cfg(feature = "plugin")]
+    pub use tutti_session::{
+        AnyPlugin, Diagnostics, IntoPeerError, LatencyReading, ListedPreset, LoadInProcess,
+        LoadOutOfProcess, LoadingPlugin, MidiMap, Opened, OtherPeer, Plugin,
+        PluginAutomationModeKind, PluginBuses, PluginCall, PluginChange, PluginHealth, PluginInfo,
+        PluginInstance, PluginMidiMapTarget, PluginParamEnd, PluginParamRefusal, PluginParamTarget,
+        PluginParams, PluginPatchError, PluginPresets, PluginTrackInfoKind, PluginUnit, PortCounts,
+        PresetStartError, SaveState, StateStartError, SwapPluginError, UnitError,
+    };
     #[cfg(feature = "capture")]
     pub use tutti_session::{
         Armed, InFlight, InputOpener, OpenedInput, PunchError, Rolling, TakeEnd, TakePlacement,
@@ -544,43 +579,6 @@ pub mod session {
     #[cfg(feature = "capture")]
     pub use tutti_timeline::TakeId;
     // `load_audio` decodes a file, so it needs a decoder.
-    pub use tutti_engine::{BlockCounts, Load};
-    pub use tutti_graph::{EventInputPort, EventOutputPort};
-    pub use tutti_graph_node::NodeKey;
-    #[cfg(all(feature = "analyze", feature = "sampler"))]
-    pub use tutti_session::windows_from_signal;
-    #[cfg(feature = "analyze")]
-    pub use tutti_session::{
-        Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
-        MeterBindError,
-    };
-    pub use tutti_session::{
-        AnyAssign, AnyTarget, AppKey, AppliedReading, Assign, AudioFeed, AutomateDecl,
-        AutomationTarget, BlockDates, Chain, Change, ChangedBy, ChannelEdge, ChannelEnds, Click,
-        ClickTargets, ClickVolumeKind, Clock, ConnectError, Connected, CurveKind, DepthKind,
-        DimEngagedKind, DimGainKind, DimTargets, EditLog, EditMark, Effective, End, Ends,
-        EventInletDecl, EventTapEnd, FeedbackWires, GainEnd, GainKind, GainTargetError, Gesture,
-        GestureId, GestureState, Info, InletDecl, InletLeaseError, InputEnd, InputPort, IntoAssign,
-        IntoPatch, IntoRead, IntoTargets, IntoWatched, KeyError, LoopKind, MainChannel, MeterKind,
-        MixEnd, MixKind, ModEnd, ModProblem, ModTargetError, ModeKind, Modify, Modulatable,
-        Modulation, NoSuchNode, NodeFacts, Offline, OfflineSession, OutputEnd, OutputGainKind,
-        OutputMuteKind, OutputPolicyKind, OutputPort, OutputSoloKind, OutputTargets, Owner,
-        ParamEnd, ParamTarget, PatchError, PatchTarget, Patched, Playhead, PolarityKind,
-        RangeTarget, Reading, RealTime, SavedValues, ScalarTarget, Section, SessionBuilder,
-        SessionEnd, SessionFloat, SetRefusal, SettingTarget, SlotKind, SlotTarget, SystemClock,
-        SystemSession, TapEndError, TargetInfo, TempoKind, ToNode, ToOutput, Tracked,
-        TransportHandle, ValueError, ValueErrorKind, Watchable, Watcher, WireEnd, WireEnds,
-        Workers,
-    };
-    #[cfg(feature = "plugin")]
-    pub use tutti_session::{
-        AnyPlugin, Diagnostics, IntoPeerError, LatencyReading, ListedPreset, LoadInProcess,
-        LoadOutOfProcess, LoadingPlugin, MidiMap, Opened, OtherPeer, Plugin,
-        PluginAutomationModeKind, PluginBuses, PluginCall, PluginChange, PluginHealth, PluginInfo,
-        PluginInstance, PluginMidiMapTarget, PluginParamEnd, PluginParamRefusal, PluginParamTarget,
-        PluginParams, PluginPatchError, PluginPresets, PluginTrackInfoKind, PluginUnit, PortCounts,
-        PresetStartError, SaveState, StateStartError, SwapPluginError, UnitError,
-    };
     #[cfg(all(
         feature = "sampler",
         any(
@@ -638,6 +636,7 @@ pub mod session {
 /// `codec`.
 #[cfg(feature = "codec")]
 pub mod codec {
+    pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, WrongFormat};
     pub use tutti_codec::{Codec, EncodeError, Kept, Unfinished};
     #[cfg(any(
         feature = "encode-wav",
@@ -645,8 +644,6 @@ pub mod codec {
         feature = "encode-aiff"
     ))]
     pub use tutti_codec::{Converter, Landed, Resample, encode, write};
-    // The noise shape an `IntPcm` names.
-    pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, WrongFormat};
     pub use tutti_codec::{
         DecodeError, FlacLevel, IntDepth, IntPcm, Spec, SpecError, can_decode, decodable_extensions,
     };
@@ -658,6 +655,7 @@ pub mod codec {
         feature = "decode-ogg"
     ))]
     pub use tutti_codec::{WaveMetadata, read_any, read_wave, read_wave_metadata};
+    // The noise shape an `IntPcm` names.
     pub use tutti_dsp::DitherShape;
 }
 

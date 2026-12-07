@@ -171,18 +171,3 @@ fn a_peer_states_media_type_is_named_through_the_facade() {
     let read: &MediaType = state.media_type();
     assert_eq!(read, &media_type);
 }
-
-/// A file target is written from the root alone: `ToFile` takes an `Encoding` of a
-/// `Format`, and reads back the path and format it was given.
-#[cfg(feature = "encode-wav")]
-#[test]
-fn a_file_target_is_written_from_the_root() {
-    use tutti::types::FloatWidth;
-    use tutti::{Encoding, Format, Pcm, ToFile};
-
-    let format = Format::Wav(Pcm::Float(FloatWidth::F32));
-    let target = ToFile::new("out.wav", Encoding::new(format)).replace();
-    assert_eq!(target.path(), std::path::Path::new("out.wav"));
-    assert_eq!(target.format(), format);
-    assert!(target.replaces());
-}

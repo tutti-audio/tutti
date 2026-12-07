@@ -31,7 +31,7 @@ tutti-modulation = { version = "0.0.1", path = "../tutti-modulation", default-fe
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
 tutti-curve = { version = "0.0.1", path = "../tutti-curve" }
-# The graph (`tutti::graph`) and the graph's vocabulary at the root, with the node contract.
+# The graph (`tutti::graph`) and the node contract; `EventCapacity`, `Stamp` and `TapReader` are at the root.
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
 tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
