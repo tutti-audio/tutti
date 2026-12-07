@@ -108,27 +108,19 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
 fn shape_of(ty: &Type) -> Shape<'_> {
     match ty {
         Type::Array(array) => Shape::Counted(&array.elem, &array.len),
-        Type::Path(path) => path
-            .path
-            .segments
-            .last()
-            .filter(|segment| segment.ident == "Option")
-            .and_then(|segment| match &segment.arguments {
-                PathArguments::AngleBracketed(args) => match args.args.first() {
-                    Some(GenericArgument::Type(inner)) => Some(Shape::Optional(inner)),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .unwrap_or(Shape::One(ty)),
-        _ => Shape::One(ty),
+        _ => first_type_arg(ty, "Option").map_or(Shape::One(ty), Shape::Optional),
     }
 }
 
 /// `T` of a `Vec<T>`.
 fn vec_elem(ty: &Type) -> Option<&Type> {
+    first_type_arg(ty, "Vec")
+}
+
+/// `T` of a path type whose last segment is `name<T, ..>`.
+fn first_type_arg<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
     let Type::Path(path) = ty else { return None };
-    let segment = path.path.segments.last().filter(|s| s.ident == "Vec")?;
+    let segment = path.path.segments.last().filter(|s| s.ident == name)?;
     let PathArguments::AngleBracketed(args) = &segment.arguments else {
         return None;
     };

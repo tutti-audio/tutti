@@ -599,12 +599,7 @@ impl<U: Scalar> Initial for Option<U> {
 
 impl<U: Scalar, const N: usize> Initial for [U; N] {
     fn extend(self, kind: UnitParam, initials: crate::Initials) -> crate::Initials {
-        self.into_iter()
-            .enumerate()
-            .fold(initials, |initials, (index, value)| {
-                // The macro's `N` is a kind's index count, at most a byte.
-                initials.param(UnitAddr::new(kind, index as u8), value.to_cell())
-            })
+        self.as_slice().extend(kind, initials)
     }
 }
 
@@ -613,7 +608,7 @@ impl<U: Scalar> Initial for &[U] {
         self.iter()
             .enumerate()
             .fold(initials, |initials, (index, value)| {
-                // The derive's `new` bounds a sized row's count by a kind's index count.
+                // A kind's index count is at most a byte: the derive's `new` bounds a row's count by it.
                 initials.param(UnitAddr::new(kind, index as u8), value.to_cell())
             })
     }
