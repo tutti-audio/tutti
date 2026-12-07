@@ -449,8 +449,7 @@ mod state_container_tests {
     }
 
     /// A container that does not read is refused by name, never read as the component's own
-    /// stream: a field cut short, a length past the end, a version this host does not know
-    /// (a version 2 container, which a pending table made, among them).
+    /// stream: a field cut short, a length past the end, a version this host does not know.
     ///
     /// Spec: tutti.state.model#2
     #[test]
