@@ -268,3 +268,38 @@ fn a_set_only_row_past_the_index_bound_is_refused_at_new() {
 fn a_count_of_zero_is_refused_at_new() {
     let _ = SetConfig::new(0_u16);
 }
+
+/// A rows-form declaration: one port per cell, with no config to bound the count.
+pub struct Rows {
+    cells: Vec<tutti_rt::Param<Db>>,
+}
+
+tutti_graph_node::declare_params!([] Rows, n {
+    [i in 0..n.cells.len()] {
+        Threshold => Db = &n.cells[i],
+    },
+});
+
+fn rows(count: usize) -> Rows {
+    Rows {
+        cells: (0..count)
+            .map(|_| tutti_rt::Param::new(Db::new(0.0)))
+            .collect(),
+    }
+}
+
+/// A declaration that fills the node's ports gives them all.
+#[test]
+fn a_declaration_at_the_port_cap_gives_every_port() {
+    assert_eq!(
+        rows(MAX_PARAM_PORTS).declared_ports().as_slice().len(),
+        MAX_PARAM_PORTS
+    );
+}
+
+/// A declaration past the node's port cap is refused by name, never truncated.
+#[test]
+#[should_panic(expected = "a declaration has more modulatable params than MAX_PARAM_PORTS")]
+fn a_declaration_past_the_port_cap_panics_by_name() {
+    let _ = rows(MAX_PARAM_PORTS + 1).declared_ports();
+}
