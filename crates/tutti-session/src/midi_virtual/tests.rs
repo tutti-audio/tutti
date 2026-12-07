@@ -1,14 +1,20 @@
 use super::*;
 use crate::midi_port::render;
 use crate::wire_ends::WireStart as _;
-use crate::{Declarations, Graph, MidiRouteRule, MidiRoutes, NodeDecl, TapEndError};
+use crate::{
+    Declarations, FollowKind, FollowMachineControl, FollowTempo, Graph, MidiEvent, MidiRouteRule,
+    MidiRoutes, NodeDecl, PatchError, SessionEvent, TapEndError, UnfollowCause,
+};
 use tutti_fixtures::Record;
 use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader};
 use tutti_graph_node::{Cx, EventKind, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_hardware::test_support::FakeBackend;
+use tutti_midi_protocol::SysexDeviceId;
 use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
 use tutti_ump::MidiChannel;
 use tutti_ump::{Address, EndpointName, NoteKeyEvent, Ump};
+use tutti_ump::{Flex, FlexTempo, Message};
+use tutti_units::{Beat, Bpm};
 
 /// The process's earliest reading, taken before any rig builds a session: an arrival
 /// before the session's frame 0, which the inlet places in the next block.
@@ -121,11 +127,26 @@ fn left(s: &mut Session, node: NodeKey) -> bool {
 
 /// Drops `input` and renders until the graph has rendered past the drop and the session
 /// took the node out.
-fn retire(s: &mut Session, input: VirtualMidiInput) {
+fn retire(s: &mut Session, input: VirtualMidiInput) -> Vec<MidiEvent> {
     drop(input);
-    let _ = s.update();
+    let mut events = midi_events(s);
     render(s, 4);
-    let _ = s.update();
+    for _ in 0..4 {
+        events.extend(midi_events(s));
+        render(s, 1);
+    }
+    events
+}
+
+/// The MIDI events one update reports.
+fn midi_events(s: &mut Session) -> Vec<MidiEvent> {
+    s.update()
+        .into_iter()
+        .filter_map(|e| match e {
+            SessionEvent::Midi(e) => Some(e),
+            _ => None,
+        })
+        .collect()
 }
 
 /// **A note held at the last handle's drop is released at the wired node, and then the end,
@@ -135,7 +156,7 @@ fn retire(s: &mut Session, input: VirtualMidiInput) {
 fn the_last_drop_releases_held_notes_then_retires_the_end() {
     let (mut s, input, mut work) = rig();
     let node = s.midi.state.ports.input_nodes()[0];
-    let end = input.end();
+    let end = sealed::FollowedInput::end(&input);
     let mut heard = tap(&mut s, input.channel(MidiGroup::FIRST, MidiChannel::of(3)));
     push(&mut work, ch(3), 60);
     s.play().expect("room");
@@ -175,7 +196,7 @@ fn a_handle_dropped_before_the_work_ran_leaks_nothing() {
 fn an_endpoint_dropped_first_leaves_the_end_open_until_its_handles_drop() {
     let (mut s, input, mut work) = rig();
     let node = s.midi.state.ports.input_nodes()[0];
-    let end = input.end();
+    let end = sealed::FollowedInput::end(&input);
     let mut heard = tap(&mut s, input.channel(MidiGroup::FIRST, MidiChannel::of(3)));
     push(&mut work, ch(3), 60);
     drop(work);
@@ -339,4 +360,127 @@ fn losses_count_what_the_full_inlet_refused() {
     }
     assert_eq!(refused, 3, "the inlet filled");
     assert_eq!(input.losses(), Losses::lost(3));
+}
+
+/// Pushes a Flex Set Tempo of 90 bpm on Group 0 and renders until the follower reports it.
+fn push_ninety_bpm(s: &mut Session, work: &mut OpenVirtualEndpoint) {
+    let field = FlexTempo::new((6.0e9 / 90.0) as u32);
+    let at = *BEFORE_ANY_SESSION.get().expect("a rig was built");
+    s.play().expect("room");
+    for _ in 0..8 {
+        render(s, 1);
+        let _ = s.update();
+    }
+    let set: Ump = Message::Flex(MidiGroup::FIRST, Flex::SetTempo(field)).into();
+    work.producer.push(set, at).expect("room");
+    let mut heard = false;
+    for _ in 0..64 {
+        render(s, 1);
+        heard = midi_events(s)
+            .iter()
+            .any(|e| matches!(e, MidiEvent::TempoFollowed { .. }));
+        if heard {
+            break;
+        }
+    }
+    assert!(heard, "the follower heard the Set Tempo");
+}
+
+/// **A virtual input is followed as a port is**: a Flex Set Tempo of 90 bpm (6.0e9 / 90
+/// ten-nanosecond units per quarter, M2-104 7.5.3) steps the effective tempo, and the last
+/// handle's drop ends the follower once with `InputGone` and returns the app's 120 bpm.
+#[test]
+fn a_tempo_follower_on_a_virtual_input_follows_then_ends_with_its_last_drop() {
+    let (mut s, input, mut work) = rig();
+    s.midi()
+        .follow_tempo(FollowTempo::new(&input, MidiGroup::FIRST))
+        .expect("follows");
+    push_ninety_bpm(&mut s, &mut work);
+    let tempo = s
+        .get(s.transport_handle().tempo().effective())
+        .expect("the session's own");
+    // The field's whole units per quarter are the figure's resolution.
+    let followed = tempo.tempo_at(Beat::new(1.0e6)).get();
+    assert!((followed - 90.0).abs() < 1.0e-5, "followed {followed} bpm");
+    let events = retire(&mut s, input);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [MidiEvent::Unfollowed {
+                follower: FollowKind::Tempo,
+                cause: UnfollowCause::InputGone
+            }]
+        ),
+        "one end, named, with its cause; got {events:?}"
+    );
+    let _ = midi_events(&mut s);
+    let tempo = s
+        .get(s.transport_handle().tempo().effective())
+        .expect("the session's own");
+    assert_eq!(
+        tempo.constant_tempo(),
+        Some(Bpm::of(120.0)),
+        "the app's tempo"
+    );
+}
+
+/// **A machine-control follower on a virtual input ends with `InputGone` at the last drop.**
+/// The Beat Clock follower is covered by the port's table of followers, which a copy here
+/// would clone.
+#[test]
+fn a_machine_control_follower_on_a_virtual_input_ends_with_its_last_drop() {
+    let (mut s, input, _work) = rig();
+    s.midi()
+        .follow_machine_control(FollowMachineControl::new(
+            &input,
+            MidiGroup::FIRST,
+            SysexDeviceId::of(5),
+        ))
+        .expect("follows");
+    let clone = input.clone();
+    let held = retire(&mut s, input);
+    assert!(held.is_empty(), "a clone holds it; got {held:?}");
+    let events = retire(&mut s, clone);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [MidiEvent::Unfollowed {
+                follower: FollowKind::MachineControl,
+                cause: UnfollowCause::InputGone
+            }]
+        ),
+        "one end, named, with its cause; got {events:?}"
+    );
+}
+
+/// **A route set from a virtual input delivers its notes to the rule's target**, and once
+/// the input retires a patch naming it is refused with its end.
+#[test]
+fn a_route_from_a_virtual_input_delivers_then_the_closed_input_is_refused() {
+    let (mut s, input, mut work) = rig();
+    let id = input.id();
+    let seen = Hears::default();
+    let mut d = Declarations::<&str, Graph>::default();
+    d.extend([NodeDecl::new("tap", ForkByClone(seen.clone()))]);
+    s.patch((
+        d,
+        MidiRoutes::from(&input).rule(MidiRouteRule::new().to("tap")),
+    ))
+    .expect("patches");
+    let _ = s.update();
+    push(&mut work, ch(3), 60);
+    s.play().expect("room");
+    render(&mut s, 8);
+    assert_eq!(
+        seen.0.lock().expect("the log is not poisoned").as_slice(),
+        [tutti_fixtures::midi::note_on(ch(3), 60, 0x8000)],
+        "the target heard the note once"
+    );
+    let again = MidiRoutes::<&str>::from(&input).rule(MidiRouteRule::new().to("tap"));
+    let _ = retire(&mut s, input);
+    let refused = s.patch((Declarations::<&str, Graph>::default(), again));
+    assert_eq!(
+        refused.err(),
+        Some(PatchError::NoSuchEnd(SessionEnd::MidiVirtual(id)))
+    );
 }

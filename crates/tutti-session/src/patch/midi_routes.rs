@@ -37,7 +37,8 @@ mod sealed {
 
 /// A node whose events a [`MidiRoutes`] routes: an input port
 /// ([`MidiInput`](crate::MidiInput)) or a network peer
-/// ([`PeerSource`](crate::PeerSource)) by reference, or a [`Mention`] of an
+/// ([`PeerSource`](crate::PeerSource)) or a virtual input (feature
+/// `midi-hardware`) by reference, or a [`Mention`] of an
 /// app node with an event output. Sealed.
 pub trait RouteSource<K>: sealed::RouteSource<K> {}
 
