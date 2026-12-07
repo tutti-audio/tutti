@@ -215,7 +215,7 @@ impl Parts {
     /// descriptors a plugin registered event handlers for and the earliest of its
     /// timers, added to `out`; nothing elsewhere, where the OS has the loop.
     pub fn editor_wakeups(&self, main: MainThreadMarker, out: &mut tutti_plugin_types::Wakeups) {
-        let _ = main;
+        self.home.rehome(main);
         self.module.run_loop().describe(out);
     }
 
