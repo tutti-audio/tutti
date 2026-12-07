@@ -1291,6 +1291,56 @@ fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
     assert_eq!(out.faults().iter().count(), 0, "not carried into the block");
 }
 
+/// A gesture whose end the full lane refused is still closed after a rescan
+/// rebuilds the lane: the rebuild reads the old lane's repairs out with its
+/// unread edits, so every begin the app is handed has its end, in order.
+#[test]
+fn a_rebuilt_lane_closes_a_gesture_whose_end_was_refused() {
+    // Changes past the lane's change room, then gestures past any reserve.
+    const CHANGES: usize = 2200;
+    const GESTURES: usize = 200;
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let (dragged, held) = (param(0), param(1));
+    for _ in 0..CHANGES {
+        probe.queue_output(OUT_PARAM_VALUE, dragged.id, dragged.default);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+    // One gesture stays open across the others, so the lane fills on a begin.
+    probe.queue_output(OUT_GESTURE_BEGIN, held.id, 0.0);
+    for _ in 0..GESTURES {
+        probe.queue_output(OUT_GESTURE_BEGIN, dragged.id, 0.0);
+        probe.queue_output(OUT_GESTURE_END, dragged.id, 0.0);
+        let _ = loaded.flush_params(main_thread(), Vec::new());
+    }
+
+    let _hole = ParamHole::at(2);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    probe.queue_output(OUT_GESTURE_END, held.id, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    let edits = reported_by(&mut loaded);
+    for p in [dragged, held] {
+        let id = ParamId::new(p.id);
+        let mut open = false;
+        for edit in edits.iter().filter(|e| e.id() == id) {
+            match edit {
+                ParamEdit::Begin(_) => {
+                    assert!(!open, "no begin inside an open gesture");
+                    open = true;
+                }
+                ParamEdit::End(_) => {
+                    assert!(open, "no end without its begin");
+                    open = false;
+                }
+                ParamEdit::Change { .. } => {}
+            }
+        }
+        assert!(!open, "the last gesture of {} is closed", p.id);
+    }
+    assert!(edits.contains(&ParamEdit::End(ParamId::new(held.id))));
+}
+
 /// A rescan during an activation takes effect at the rejoin: a parameter the
 /// rescan declared is reported once the instance is inactive again.
 ///
