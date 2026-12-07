@@ -22,7 +22,7 @@
 //! app awaits them with `futures_lite::future::block_on`; a host with a frame
 //! loop hands them to its own executor.
 //!
-//! The plugin is a [`Plugin`](tutti::Plugin) view (`session.plugin_view(node)`), and what happens to
+//! The plugin is a [`Plugin`](tutti::session::Plugin) view (`session.plugin_view(node)`), and what happens to
 //! it is a [`PluginEvent`] in `update()`'s events. The host makes the token on its
 //! main thread and calls `session.update()`, which services the
 //! editors it opened (`session.editor(node, &main)?.open(&window, scale)`, with a
