@@ -1209,8 +1209,9 @@ fn unpolled_flushes_past_the_change_room_are_counted_once() {
 }
 
 /// A flush called directly on an active instance consumes the plugin's output
-/// queue and reports none of it: the block reports what a block's flush
-/// outputs.
+/// queue and reports none of it. This pins the difference `parameters.md` §12
+/// states: only a block's output is reported while an activation holds the
+/// sink.
 ///
 /// Spec: tutti.params.edit#6
 #[test]

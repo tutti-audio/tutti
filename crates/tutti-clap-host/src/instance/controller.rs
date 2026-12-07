@@ -228,7 +228,7 @@ impl ClapLoaded {
             .take()
             .expect("a Controller holds its plugin until it is consumed");
         loaded.lines = Some(lines);
-        loaded.lane.reclaim(reports, declared_ids(&loaded.params));
+        loaded.lane.restore(reports, declared_ids(&loaded.params));
         loaded.deactivate_plugin(main);
         loaded.drain_lines();
         // An inactive plugin takes a `params.flush` on the main thread, so the

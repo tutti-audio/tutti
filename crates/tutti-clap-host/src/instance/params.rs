@@ -78,7 +78,7 @@ impl ReportLane {
     /// Takes the sink back from a Processor that ended, over the ids the table
     /// declares now: a rescan during the activation changed the table and not
     /// the lane.
-    pub(super) fn reclaim(&mut self, sink: EditSink, ids: ParamIds) {
+    pub(super) fn restore(&mut self, sink: EditSink, ids: ParamIds) {
         self.sink = Some(sink);
         self.rebuild(ids);
     }
@@ -159,9 +159,6 @@ impl Flushed {
     /// for want of room in the flush: refused, or a parameter value past the
     /// room that a later one replaced or that no list carries. Zero while the
     /// plugin stays within the room.
-    /// Summed in
-    /// [`dropped_reported_edits`](tutti_plugin_types::EditPasses::dropped_reported_edits)
-    /// once, by the instance.
     #[must_use]
     pub fn lost(&self) -> u64 {
         self.lost
