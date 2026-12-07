@@ -37,7 +37,8 @@ pub struct NoHardware;
 /// next [`Session::update`](crate::Session::update), and a later peer reads it from
 /// its Discovery. An identity set back to `None` is not told to a peer that was
 /// told one: no spec text withdraws a Device Identity, so that peer keeps it, a
-/// `NetworkEvent::IdentityWithdrawn` (feature `midi-network`) names it, and the peer's next Discovery reads none.
+/// `NetworkEvent::IdentityWithdrawn` (feature `midi-network`) names it, and the
+/// peer's next Discovery reads none.
 ///
 /// A session with neither an OS MIDI layer nor a network accepts an identity and
 /// holds it as the wanted record: nothing applies it until a network opens. A

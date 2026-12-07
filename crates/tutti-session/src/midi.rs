@@ -29,7 +29,7 @@ use tutti_midi_runtime::{
     OutputPlan, OutputTerms, Placement, RouteRule, SendAt, TimedMidiEvent, compile_routes,
 };
 use tutti_rt::Mint;
-use tutti_ump::{MidiChannel, MidiGroup, Ump};
+use tutti_ump::{DeviceIdentity, MidiChannel, MidiGroup, Ump};
 use tutti_units::{Beat, BeatDuration, Frame, Moment, SampleRate, Samples};
 
 use crate::graph::{Feeder, Graph};
@@ -1202,13 +1202,14 @@ impl MidiState {
     }
 
     /// `Phase::Poll`, for the network endpoints: reads what their links queued and
-    /// reports it into `out`, with each peer's Endpoint declaring `identity`. Whether the graph was edited, which is also whether
-    /// the set of input nodes changed: the caller compiles the routes again, once
-    /// with the devices' changes.
+    /// reports it into `out`, with each peer's Endpoint declaring `identity`.
+    /// Whether the graph was edited, which is also whether the set of input nodes
+    /// changed: the caller compiles the routes again, once with the devices'
+    /// changes.
     pub(crate) fn midi_network_phase<F: Float>(
         &mut self,
         graph: &mut Graph<F>,
-        identity: Option<tutti_ump::DeviceIdentity>,
+        identity: Option<DeviceIdentity>,
         out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> bool {
         let edited = self
