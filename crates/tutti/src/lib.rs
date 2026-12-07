@@ -163,8 +163,8 @@ pub use tutti_buffers::{
 };
 pub use tutti_music::{Meter, MeterMap, TimeSignature};
 pub use tutti_units::{
-    Amplitude, At, BarNumber, Beat, Bipolar, Bpm, Cents, Db, Frame, Hz, Losses, Normalized,
-    ParamId, Q, SampleRate, Samples, Seconds, Semitones, TextError,
+    Amplitude, At, BarNumber, Beat, Bipolar, Bpm, Cents, Db, Frame, GainRefused, Hz, Losses,
+    Normalized, ParamId, Q, SampleRate, Samples, Seconds, Semitones, TextError,
 };
 
 // The device handle and a device's identity.

@@ -16,7 +16,6 @@ enum faults::BackendErrorKind
 enum faults::StreamFaultKind
 enum routing::OutputMapError
 enum routing::RoutingError
-enum stage::GainRefused
 enum stream::StartError
 enum timer::TimerError
 fn block_clock::BlockClockReader::playhead
@@ -111,7 +110,6 @@ fn routing::OutputMap::channels
 fn routing::OutputMap::identity
 fn routing::OutputMap::targets
 fn routing::Routing::fold
-fn stage::GainCell::check
 fn stage::GainCell::get
 fn stage::GainCell::set
 fn stream::OutputQuantum::max_block

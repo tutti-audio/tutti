@@ -100,6 +100,7 @@ enum tail::Tail
 enum text::TextError
 enum unit_param::ParamAddr
 enum unit_param::UnitParam
+enum units::level::GainRefused
 fn bars::BarCount::get
 fn bars::BarCount::new
 fn bars::BarNumber::from_index
@@ -236,6 +237,7 @@ fn units::frames::SampleSpan::scaled
 fn units::frames::SampleSpan::to_samples_ceil
 fn units::frames::SampleSpan::to_samples_floor
 fn units::frames::SampleSpan::to_seconds
+fn units::level::Amplitude::check_gain
 fn units::level::Amplitude::lerp
 fn units::level::Amplitude::to_db
 fn units::level::Db::from_amplitude
