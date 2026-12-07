@@ -269,7 +269,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         );
         let id = VirtualInputId::mint(&self.state.minted);
         let (claim, held) = Held::new(Arc::new(id), node);
-        self.state.ports.virtuals.ports.push(VirtualPort {
+        self.state.ports.add_virtual(VirtualPort {
             id,
             claim: held,
             node,
@@ -291,7 +291,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
 // --- The session's table of virtual inputs ---
 
 /// One virtual input as the session keeps it.
-struct VirtualPort {
+pub(crate) struct VirtualPort {
     id: VirtualInputId,
     /// Upgrades while a handle of the input lives.
     claim: Held<VirtualInputId>,
@@ -331,6 +331,11 @@ pub(crate) struct VirtualInputs {
 }
 
 impl VirtualInputs {
+    /// Adds the open input `port`.
+    pub(crate) fn add(&mut self, port: VirtualPort) {
+        self.ports.push(port);
+    }
+
     /// The input node of the open input `id`: `None` once its handles were all
     /// dropped.
     pub(crate) fn node_of(&self, id: VirtualInputId) -> Option<NodeKey> {

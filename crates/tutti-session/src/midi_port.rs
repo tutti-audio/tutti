@@ -1202,7 +1202,7 @@ pub(crate) struct Ports {
     alive: Arc<()>,
     inputs: Vec<InputPort>,
     /// The virtual inputs, which have no device.
-    pub(crate) virtuals: crate::midi_virtual::VirtualInputs,
+    virtuals: crate::midi_virtual::VirtualInputs,
     outputs: Vec<OutputPort>,
     /// The input nodes going.
     retiring: Vec<Retiring<()>>,
@@ -1379,6 +1379,20 @@ impl Ports {
                 .find(|port| port.shared.id == id && port.claim.is_held())
                 .map(|port| port.node)
         })
+    }
+
+    /// The node of the open virtual input `id`: `None` once its handles were all
+    /// dropped.
+    pub(crate) fn virtual_node_of(
+        &self,
+        id: crate::midi_virtual::VirtualInputId,
+    ) -> Option<NodeKey> {
+        self.virtuals.node_of(id)
+    }
+
+    /// Adds the virtual input `port` to the session's inputs.
+    pub(crate) fn add_virtual(&mut self, port: crate::midi_virtual::VirtualPort) {
+        self.virtuals.add(port);
     }
 
     /// The input nodes of the ports, and of those going, for the routes to read.
@@ -2275,6 +2289,18 @@ impl Ports {
     ) -> bool {
         crate::midi::sweep_dropped(&mut self.outputs, &mut self.retiring_outputs, |_| {});
         self.settle_outputs(graph, timing, |_| false)
+    }
+}
+
+/// Renders `blocks` stereo blocks of `s` into a scratch buffer.
+#[cfg(test)]
+pub(crate) fn render(s: &mut Session, blocks: usize) {
+    let mut buf = vec![0.0f32; 512 * 2];
+    for _ in 0..blocks {
+        s.render(
+            &mut tutti_buffers::InterleavedMut::new(&mut buf, tutti_buffers::ChannelLayout::STEREO)
+                .unwrap(),
+        );
     }
 }
 

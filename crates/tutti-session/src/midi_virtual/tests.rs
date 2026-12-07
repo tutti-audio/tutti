@@ -1,23 +1,22 @@
 use super::*;
 use crate::TapEndError;
+use crate::midi_port::render;
 use crate::wire_ends::WireStart as _;
 use crate::{Declarations, Graph};
-use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader};
 use tutti_midi_hardware::test_support::FakeBackend;
 use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
 use tutti_ump::MidiChannel;
 use tutti_ump::{Address, EndpointName, NoteKeyEvent, Ump};
 
-fn render(s: &mut Session, blocks: usize) {
-    let mut buf = vec![0.0f32; 512 * 2];
-    for _ in 0..blocks {
-        s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-    }
-}
+/// The process's earliest reading, taken before any rig builds a session: an arrival
+/// before the session's frame 0, which the inlet places in the next block.
+static BEFORE_ANY_SESSION: std::sync::OnceLock<tutti_platform::Instant> =
+    std::sync::OnceLock::new();
 
 /// A session over a fake OS hearing Groups 0 and 1, with a virtual input applied.
 fn rig() -> (Session, VirtualMidiInput, OpenVirtualEndpoint) {
+    BEFORE_ANY_SESSION.get_or_init(tutti_platform::Instant::now);
     let (backend, _) = FakeBackend::build_with(vec![], vec![], usize::MAX);
     let mut s = Session::builder()
         .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
@@ -61,7 +60,7 @@ fn notes(tap: &mut EventTapReader) -> Vec<(bool, u8)> {
 }
 
 fn push(work: &mut OpenVirtualEndpoint, address: Address, key: u8) {
-    let at = tutti_platform::Instant::now() - std::time::Duration::from_secs(10);
+    let at = *BEFORE_ANY_SESSION.get().expect("a rig was built");
     let note = tutti_fixtures::midi::note_on(address, key, 0x8000);
     work.producer.push(note, at).expect("room");
 }
@@ -105,7 +104,7 @@ fn left(s: &mut Session, node: NodeKey) -> bool {
     let listed = io.ports().list_input_ports().len();
     drop(io);
     let ports = &s.midi.state.ports;
-    listed == 0 && ports.virtuals.ports.is_empty() && !s.graph.contains(node)
+    listed == 0 && ports.input_nodes().is_empty() && !s.graph.contains(node)
 }
 
 /// Drops `input` and renders until the graph has rendered past the drop and the session
@@ -123,7 +122,7 @@ fn retire(s: &mut Session, input: VirtualMidiInput) {
 #[test]
 fn the_last_drop_releases_held_notes_then_retires_the_end() {
     let (mut s, input, mut work) = rig();
-    let node = s.midi.state.ports.virtuals.ports[0].node;
+    let node = s.midi.state.ports.input_nodes()[0];
     let end = input.end();
     let mut heard = tap(&mut s, input.channel(MidiGroup::FIRST, MidiChannel::of(3)));
     push(&mut work, ch(3), 60);
@@ -147,7 +146,7 @@ fn the_last_drop_releases_held_notes_then_retires_the_end() {
 #[test]
 fn a_handle_dropped_before_the_work_ran_leaks_nothing() {
     let (mut s, input, work) = rig();
-    let node = s.midi.state.ports.virtuals.ports[0].node;
+    let node = s.midi.state.ports.input_nodes()[0];
     retire(&mut s, input);
     assert!(left(&mut s, node));
     drop(work);
@@ -159,7 +158,7 @@ fn a_handle_dropped_before_the_work_ran_leaks_nothing() {
 #[test]
 fn an_endpoint_dropped_first_leaves_the_end_open_until_its_handles_drop() {
     let (mut s, input, mut work) = rig();
-    let node = s.midi.state.ports.virtuals.ports[0].node;
+    let node = s.midi.state.ports.input_nodes()[0];
     let end = input.end();
     let mut heard = tap(&mut s, input.channel(MidiGroup::FIRST, MidiChannel::of(3)));
     push(&mut work, ch(3), 60);
