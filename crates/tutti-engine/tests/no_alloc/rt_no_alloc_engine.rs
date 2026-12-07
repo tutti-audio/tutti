@@ -767,7 +767,7 @@ fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
         .expect("the routing places the main outputs");
     let output = ChannelIndex::of;
     control.mute(output(2)).unwrap().set(true);
-    control.dim_gain().set(Amplitude::new(0.5));
+    control.dim_gain().set(Amplitude::new(0.5)).unwrap();
     control.dim_engaged().set(true);
     // Two blocks into the first ramp...
     block(&engine);
@@ -776,7 +776,7 @@ fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
     // another dim.
     control.mute(output(2)).unwrap().set(false);
     control.mute(output(3)).unwrap().set(true);
-    control.dim_gain().set(Amplitude::new(0.25));
+    control.dim_gain().set(Amplitude::new(0.25)).unwrap();
     for _ in 0..8 {
         block(&engine);
     }

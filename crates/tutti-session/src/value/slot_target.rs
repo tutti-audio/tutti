@@ -21,7 +21,7 @@ use super::target::{Modulatable, Target, TargetId, sealed};
 /// Nothing outside the crate can name it, so nothing outside the crate makes a
 /// kind.
 pub(crate) mod kind {
-    use super::SlotId;
+    use super::{Params, SetRefusal, SlotId};
 
     /// The type of a kind's value, the key it is at (`()` for a value of the
     /// session) and the slot that names it.
@@ -35,6 +35,13 @@ pub(crate) mod kind {
 
         /// The slot the value at `key` is registered under.
         fn id(key: Self::Key) -> SlotId;
+
+        /// Why the value at `key` is no slot, when the key is there but the
+        /// session has no cell for it (an output past what the engine can
+        /// render); `None` is a value that is gone.
+        fn unresolved(_: Self::Key, _: &Params) -> Option<SetRefusal> {
+            None
+        }
     }
 }
 
@@ -131,6 +138,10 @@ impl<K: SlotKind> sealed::Store for SlotTarget<K> {
         let cell = params.slot::<K::Value>(K::id(self.key))?;
         let base = cell.load();
         Some((cell, base))
+    }
+
+    fn unresolved(self, params: &Params) -> Option<SetRefusal> {
+        K::unresolved(self.key, params)
     }
 
     fn check(cell: &Self::Cell, value: &K::Value) -> Result<(), SetRefusal> {
@@ -276,6 +287,10 @@ impl kind::Sealed for OutputGainKind {
     fn id(output: ChannelIndex) -> SlotId {
         SlotId::OutputGain(output)
     }
+
+    fn unresolved(output: ChannelIndex, params: &Params) -> Option<SetRefusal> {
+        params.output_past(output)
+    }
 }
 
 /// Whether one device output is muted, as `session.output(channel).mute()`
@@ -290,6 +305,10 @@ impl kind::Sealed for OutputMuteKind {
 
     fn id(output: ChannelIndex) -> SlotId {
         SlotId::OutputMute(output)
+    }
+
+    fn unresolved(output: ChannelIndex, params: &Params) -> Option<SetRefusal> {
+        params.output_past(output)
     }
 }
 
@@ -306,6 +325,10 @@ impl kind::Sealed for OutputSoloKind {
 
     fn id(output: ChannelIndex) -> SlotId {
         SlotId::OutputSolo(output)
+    }
+
+    fn unresolved(output: ChannelIndex, params: &Params) -> Option<SetRefusal> {
+        params.output_past(output)
     }
 }
 

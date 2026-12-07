@@ -62,7 +62,7 @@
 //! silent block is the last resort for a device swapped under the session.
 
 use crate::routing::{Routing, RoutingError};
-use crate::stage::StageCells;
+use crate::stage::{GainCell, StageCells};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::{BufferError, Float, Fold, FoldError};
@@ -70,7 +70,6 @@ use tutti_buffers::{ChannelIndex, ChannelLayout, ChannelSet, MAX_CHANNELS, Place
 use tutti_graph::{MainOutputError, MainOutputId};
 use tutti_graph_node::LiveWriter;
 use tutti_rt::{Adopt, Collector, Mutex, Publisher};
-use tutti_units::Amplitude;
 
 /// The widest device an engine can render into without being told
 /// ([`Engine::support_output`](crate::Engine::support_output)).
@@ -617,10 +616,10 @@ impl<F: Float> OutputControl<F> {
     /// clicks and no fold is swapped. A write lands at the call and the callback
     /// reads it once per block, so two writes can be heard a block apart, inside
     /// the ramp. `None` for an output the engine has no channel for
-    /// ([`MAX_CHANNELS`]). The caller refuses a gain that is NaN, infinite or
-    /// negative.
+    /// ([`MAX_CHANNELS`]). The cell refuses a gain that is NaN, infinite or
+    /// negative ([`GainRefused`](crate::GainRefused)).
     #[must_use]
-    pub fn gain(&self, output: ChannelIndex) -> Option<&LiveWriter<Amplitude>> {
+    pub fn gain(&self, output: ChannelIndex) -> Option<&GainCell> {
         self.stage.gain.get(output.get())
     }
 
@@ -641,7 +640,7 @@ impl<F: Float> OutputControl<F> {
     /// The gain the dim scales every heard output by while it is engaged
     /// ([`dim_engaged`](Self::dim_engaged)).
     #[must_use]
-    pub fn dim_gain(&self) -> &LiveWriter<Amplitude> {
+    pub fn dim_gain(&self) -> &GainCell {
         &self.stage.dim_gain
     }
 

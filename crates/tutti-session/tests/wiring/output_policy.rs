@@ -7,7 +7,7 @@
 use crate::sources::feed;
 use tutti_buffers::Float;
 use tutti_buffers::InterleavedMut;
-use tutti_buffers::{Bed, ChannelIndex, ChannelLayout, MaxBlock};
+use tutti_buffers::{Bed, ChannelIndex, ChannelLayout, MAX_CHANNELS, MaxBlock};
 use tutti_engine::{OutputMap, RoutingError};
 use tutti_session::Target;
 use tutti_session::{
@@ -135,7 +135,6 @@ fn a_mute_and_a_dim_ramp_and_settle() {
     .unwrap();
     assert!(s.get(s.output(ChannelIndex::of(0)).mute()).unwrap());
     assert_eq!(s.get(s.dim().gain()).unwrap(), Amplitude::new(0.5));
-    let _ = s.update();
     let n = tutti_graph_node::declick_frames(RATE).get();
     let mut out = vec![0.0f32; 2 * (n + 8)];
     s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
@@ -203,6 +202,19 @@ fn a_strip_past_the_device_is_refused_at_the_call() {
     assert!(!s.get(held).unwrap(), "the batch landed none of it");
     s.set(held.to(true)).unwrap();
     assert!(s.get(held).unwrap());
+
+    // An output the engine has no cell for is past the device the same way.
+    let beyond = ChannelIndex::new(MAX_CHANNELS).unwrap();
+    let want = ValueErrorKind::Refused(SetRefusal::OutputPast {
+        output: beyond,
+        device: ChannelLayout::STEREO,
+    });
+    assert_eq!(
+        s.set(s.output(beyond).gain().to(Amplitude::UNITY))
+            .unwrap_err()
+            .kind,
+        want
+    );
 }
 
 /// Mute beats solo and a solo silences the others, heard through the session:

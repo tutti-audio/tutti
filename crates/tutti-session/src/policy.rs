@@ -13,8 +13,8 @@ use tutti_buffers::FoldLevels;
 use tutti_buffers::{
     ChannelIndex, ChannelLayout, ChannelSet, ChannelTopology, Float, MAX_CHANNELS,
 };
-use tutti_engine::{OutputControl, OutputMap, Routing, RoutingError};
-use tutti_graph_node::{LiveWriter, ParamValue};
+use tutti_engine::{GainCell, GainRefused, OutputControl, OutputMap, Routing, RoutingError};
+use tutti_graph_node::LiveWriter;
 use tutti_rt::Mutex;
 use tutti_units::Amplitude;
 
@@ -168,16 +168,25 @@ pub(crate) fn output_cell(facts: FactsCell) -> Arc<Cell<OutputPolicy>> {
     })
 }
 
+impl From<GainRefused> for SetRefusal {
+    fn from(refused: GainRefused) -> Self {
+        match refused {
+            GainRefused::NotFinite => Self::NotFinite,
+            GainRefused::OutOfRange => Self::OutOfRange,
+        }
+    }
+}
+
 /// A cell of the output stage as a slot: the value the stage reads, checked
 /// against the device's width where it names an output.
-pub(crate) struct Level<T: ParamValue> {
-    cell: LiveWriter<T>,
+pub(crate) struct Level<C> {
+    cell: C,
     /// The output the cell is of; `None` for the dim's.
     output: Option<ChannelIndex>,
     facts: FactsCell,
 }
 
-impl<T: ParamValue> Level<T> {
+impl<C> Level<C> {
     /// Whether the device has the cell's output.
     fn placed(&self) -> Result<(), SetRefusal> {
         let Some(output) = self.output else {
@@ -196,27 +205,22 @@ impl<T: ParamValue> Level<T> {
     }
 }
 
-impl Slot<Amplitude> for Level<Amplitude> {
+impl Slot<Amplitude> for Level<GainCell> {
     fn load(&self) -> Amplitude {
         self.cell.get()
     }
 
     fn check(&self, gain: &Amplitude) -> Result<(), SetRefusal> {
-        if !gain.get().is_finite() {
-            return Err(SetRefusal::NotFinite);
-        }
-        if gain.get() < 0.0 {
-            return Err(SetRefusal::OutOfRange);
-        }
+        GainCell::check(*gain)?;
         self.placed()
     }
 
     fn store(&self, gain: &Amplitude) {
-        self.cell.set(*gain);
+        self.cell.set(*gain).expect("`check` accepted the gain");
     }
 }
 
-impl Slot<bool> for Level<bool> {
+impl Slot<bool> for Level<LiveWriter<bool>> {
     fn load(&self) -> bool {
         self.cell.get()
     }
@@ -233,14 +237,11 @@ impl Slot<bool> for Level<bool> {
 /// Registers the output stage's cells in `table`, once, as the session is
 /// built: a gain, mute and solo per output the engine can render, and the dim.
 pub(crate) fn provide_levels<F: Float>(table: &ValueTable, control: &OutputControl<F>) {
-    fn level<T: ParamValue>(
-        cell: Option<&LiveWriter<T>>,
+    fn level<C: Clone>(
+        cell: Option<&C>,
         output: Option<ChannelIndex>,
         facts: &FactsCell,
-    ) -> Arc<Level<T>>
-    where
-        Level<T>: Slot<T>,
-    {
+    ) -> Arc<Level<C>> {
         Arc::new(Level {
             cell: cell.expect("the engine has a cell for the output").clone(),
             output,

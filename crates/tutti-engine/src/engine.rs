@@ -275,8 +275,9 @@ struct RoutingRun {
 }
 
 /// What the control side published, lent for one segment: the folds, the
-/// gains the outputs ramp to (read once for the block) and the tempo map the segment's walk ran on, so
-/// the nodes' `Cx::project` tempo is the map their transport position came from.
+/// gains the outputs ramp to (read once for the block) and the tempo map the
+/// segment's walk ran on, so the nodes' `Cx::project` tempo is the map their
+/// transport position came from.
 #[derive(Clone, Copy)]
 struct Lent<'a, F: Float> {
     folds: &'a OutputFolds<F>,
@@ -1577,6 +1578,8 @@ impl<F: Float> GraphRender<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GainCell;
+    use std::sync::OnceLock;
     use tutti_buffers::Bed;
     use tutti_buffers::ChannelIndex;
     use tutti_buffers::MaxBlock;
@@ -2791,7 +2794,11 @@ mod tests {
         let control = engine.output_control();
         let folds = control.cell().current();
         let first = ChannelIndex::of(0);
-        control.gain(first).unwrap().set(Amplitude::new(0.5));
+        control
+            .gain(first)
+            .unwrap()
+            .set(Amplitude::new(0.5))
+            .unwrap();
         assert!(
             Arc::ptr_eq(&folds, &control.cell().current()),
             "no fold was swapped"
@@ -2809,7 +2816,7 @@ mod tests {
         assert_eq!(out[2 * (frames - 1)], 10.5, "it ends on the target");
         // Muted, it ramps down from where it stands, and the dim scales the rest.
         control.mute(first).unwrap().set(true);
-        control.dim_gain().set(Amplitude::new(0.5));
+        control.dim_gain().set(Amplitude::new(0.5)).unwrap();
         control.dim_engaged().set(true);
         let mut out = vec![-9.0f32; frames * 2];
         engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
@@ -2836,7 +2843,8 @@ mod tests {
             .output_control()
             .gain(ChannelIndex::of(1))
             .unwrap()
-            .set(Amplitude::new(0.1));
+            .set(Amplitude::new(0.1))
+            .unwrap();
         let n = declick_frames(SampleRate::SR_48K).get();
         let mut out = vec![-9.0f64; (n + 8) * 2];
         engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
@@ -2858,46 +2866,120 @@ mod tests {
             .mute(ChannelIndex::of(0))
             .unwrap()
             .set(true);
-        let _ = first_frame(&engine, 2);
         let mut out = vec![-9.0f32; 16];
         engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
         assert_eq!(out[0], 0.0, "silent from frame 0, not ramped from unity");
         assert_eq!(out[1], 22.0);
     }
 
-    /// The callback reads the cells once per block: two writes made a block
-    /// apart are heard at most one block apart, so a pair written together is
-    /// heard whole or split by one block, inside the ramp.
+    /// A source that writes the two output gain cells from inside its process
+    /// call, as the control thread could mid-callback: the writes it makes are
+    /// the bits `fire` holds when armed (1 the first output's, 2 the second's).
+    struct Writes {
+        cells: Arc<OnceLock<[GainCell; 2]>>,
+        fire: Arc<std::sync::atomic::AtomicU8>,
+    }
+
+    impl<F: Float> tutti_graph_node::Node<F> for Writes {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
+                .tail(tutti_units::Tail::Unbounded)
+        }
+        fn prepare(&mut self, _: &Prepare) {}
+        fn process(
+            &mut self,
+            _: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_, F>,
+        ) -> tutti_graph_node::Status {
+            let fire = self.fire.swap(0, std::sync::atomic::Ordering::AcqRel);
+            if let Some(cells) = self.cells.get() {
+                for (bit, cell) in cells.iter().enumerate() {
+                    if fire & (1 << bit) != 0 {
+                        cell.set(Amplitude::new(0.5)).unwrap();
+                    }
+                }
+            }
+            io.output(0).fill(F::lit(21.0));
+            io.output(1).fill(F::lit(22.0));
+            tutti_graph_node::Status::Modified
+        }
+        fn reset(&mut self) {}
+    }
+
+    /// The callback reads the output cells once, before its first segment: a
+    /// gain written while it renders (here from a node, in the callback's first
+    /// segment) is not heard in any of its two segments, and the callback after
+    /// it ramps to it from its first frame. Two writes split around the read
+    /// are heard a callback apart: the one written before the callback ramps in
+    /// it, the one written during it one callback later.
     #[test]
-    fn a_pair_of_writes_is_heard_in_one_block_or_split_by_one() {
-        let engine = engine_of(2);
-        let _ = first_frame(&engine, 2);
+    fn a_gain_written_during_a_callback_is_heard_from_the_next_callback() {
+        let transport = Transport::new(SampleRate::SR_48K);
+        let (mut ed, exec) = Editor::new(Prepare::new(
+            SampleRate::SR_48K,
+            MaxBlock::of(Samples::new(64)),
+        ));
+        let (cells, fire) = (Arc::new(OnceLock::new()), Arc::default());
+        ed.insert(
+            tutti_graph_node::NodeKey(1),
+            "writes",
+            tutti_graph_node::Unforkable(Writes {
+                cells: Arc::clone(&cells),
+                fire: Arc::clone(&fire),
+            }),
+        );
+        ed.wire_declared_outputs((0..2).map(|port| {
+            tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(
+                tutti_graph_node::NodeKey(1),
+                port,
+            ))
+        }))
+        .unwrap();
+        ed.commit().expect("commits");
+        let engine = Engine::new(&transport, &mut ed, exec).expect("empty graph");
         let control = engine.output_control();
-        // The first write is before the block's snapshot, the second after it.
-        let first = block_with(&engine, 2, || {
-            control
-                .gain(ChannelIndex::of(0))
-                .unwrap()
-                .set(Amplitude::new(0.5));
-            control
-                .gain(ChannelIndex::of(1))
-                .unwrap()
-                .set(Amplitude::new(0.5));
-        });
-        assert_eq!(
-            [first[0], first[1]],
-            [21.0, 22.0],
-            "both writes are after the snapshot: neither is heard in this block"
-        );
-        let next = block_with(&engine, 2, || {});
+        let gain = |c| control.gain(ChannelIndex::of(c)).unwrap().clone();
+        cells.set([gain(0), gain(1)]).unwrap();
+        // 128 frames over a 64-frame bound: two segments.
+        let callback = || {
+            let mut out = vec![-9.0f32; 128 * 2];
+            engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+            out
+        };
+        let _ = callback();
+        let old = [21.0f32, 22.0];
+
+        // Both written during the callback: neither is heard in it.
+        fire.store(0b11, std::sync::atomic::Ordering::Release);
+        let during = callback();
         assert!(
-            next[0] < 21.0 && next[1] < 22.0,
-            "both heard in the next: {next:?}"
+            during.chunks(2).all(|frame| frame == old),
+            "every frame of the callback is at the old gain"
         );
-        let n = declick_frames(SampleRate::SR_48K).get();
-        let ramp = stage_ramp(1.0, 0.5, n);
-        assert_eq!(next[0], 21.0 * ramp.at(1) as f32);
-        assert_eq!(next[1], 22.0 * ramp.at(1) as f32);
+        let ramp = stage_ramp(1.0, 0.5, declick_frames(SampleRate::SR_48K).get());
+        let next = callback();
+        for (k, frame) in next.chunks(2).enumerate() {
+            let want = ramp.at(u32::try_from(k + 1).unwrap()) as f32;
+            assert_eq!(frame, [21.0 * want, 22.0 * want], "frame {k}");
+        }
+
+        // One written before the callback, the other during it.
+        gain(0).set(Amplitude::UNITY).unwrap();
+        gain(1).set(Amplitude::UNITY).unwrap();
+        let _ = callback();
+        let _ = callback();
+        gain(0).set(Amplitude::new(0.5)).unwrap();
+        fire.store(0b10, std::sync::atomic::Ordering::Release);
+        let split = callback();
+        for (k, frame) in split.chunks(2).enumerate() {
+            let want = ramp.at(u32::try_from(k + 1).unwrap()) as f32;
+            assert_eq!(frame, [21.0 * want, 22.0], "frame {k}");
+        }
+        let later = callback();
+        for (k, frame) in later.chunks(2).enumerate() {
+            let want = ramp.at(u32::try_from(k + 1).unwrap()) as f32;
+            assert_eq!(frame[1], 22.0 * want, "the second output, frame {k}");
+        }
     }
 
     /// A main output with no fold into the device (five buses into three) is

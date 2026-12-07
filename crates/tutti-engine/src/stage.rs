@@ -11,15 +11,74 @@ use tutti_dsp::Ramp;
 use tutti_graph_node::LiveWriter;
 use tutti_units::Amplitude;
 
+/// A gain cell of the output stage, written from the control side: it refuses a
+/// gain that is NaN, infinite or negative, so the callback reads a gain it can
+/// apply. A clone shares the cell.
+#[derive(Clone, Debug)]
+pub struct GainCell(LiveWriter<Amplitude>);
+
+/// Why a [`GainCell`] refused a gain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum GainRefused {
+    /// The gain is NaN or an infinity.
+    #[error("the value is not a finite number")]
+    NotFinite,
+    /// The gain is negative.
+    #[error("the value is outside the target's range")]
+    OutOfRange,
+}
+
+impl GainCell {
+    /// A cell at unity.
+    fn new() -> Self {
+        Self(LiveWriter::new(Amplitude::UNITY))
+    }
+
+    /// Whether [`set`](Self::set) takes `gain`.
+    ///
+    /// # Errors
+    ///
+    /// [`GainRefused::NotFinite`] for NaN and infinity,
+    /// [`GainRefused::OutOfRange`] for a negative gain.
+    pub fn check(gain: Amplitude) -> Result<(), GainRefused> {
+        let gain = gain.get();
+        if !gain.is_finite() {
+            Err(GainRefused::NotFinite)
+        } else if gain < 0.0 {
+            Err(GainRefused::OutOfRange)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Stores `gain`; the callback ramps to it over the declick length from
+    /// its next block.
+    ///
+    /// # Errors
+    ///
+    /// As [`check`](Self::check); the cell keeps its value.
+    pub fn set(&self, gain: Amplitude) -> Result<(), GainRefused> {
+        Self::check(gain)?;
+        self.0.set(gain);
+        Ok(())
+    }
+
+    /// The gain the cell holds now.
+    #[must_use]
+    pub fn get(&self) -> Amplitude {
+        self.0.get()
+    }
+}
+
 /// The cells the output stage reads: one set per device output the engine can
 /// render, and the dim over all of them. A cell past a narrower device keeps
 /// its value and is not read.
 #[derive(Debug)]
 pub(crate) struct StageCells {
-    pub(crate) gain: [LiveWriter<Amplitude>; MAX_CHANNELS],
+    pub(crate) gain: [GainCell; MAX_CHANNELS],
     pub(crate) mute: [LiveWriter<bool>; MAX_CHANNELS],
     pub(crate) solo: [LiveWriter<bool>; MAX_CHANNELS],
-    pub(crate) dim_gain: LiveWriter<Amplitude>,
+    pub(crate) dim_gain: GainCell,
     pub(crate) dim_engaged: LiveWriter<bool>,
 }
 
@@ -27,10 +86,10 @@ impl StageCells {
     /// Every output at unity, none muted or soloed, the dim released (its gain at unity).
     pub(crate) fn new() -> Self {
         Self {
-            gain: std::array::from_fn(|_| LiveWriter::new(Amplitude::UNITY)),
+            gain: std::array::from_fn(|_| GainCell::new()),
             mute: std::array::from_fn(|_| LiveWriter::new(false)),
             solo: std::array::from_fn(|_| LiveWriter::new(false)),
-            dim_gain: LiveWriter::new(Amplitude::UNITY),
+            dim_gain: GainCell::new(),
             dim_engaged: LiveWriter::new(false),
         }
     }
@@ -41,16 +100,19 @@ impl StageCells {
     /// engaged. Outputs past `width` are unity and not applied.
     pub(crate) fn targets(&self, width: usize) -> [Amplitude; MAX_CHANNELS] {
         let width = width.min(MAX_CHANNELS);
-        let any_solo = self.solo[..width].iter().any(LiveWriter::get);
+        // Each cell is read once, so a write landing mid-call is heard whole
+        // or not at all, and `any_solo` and every strip agree on one reading.
+        let solo: [bool; MAX_CHANNELS] = std::array::from_fn(|c| c < width && self.solo[c].get());
+        let any_solo = solo.contains(&true);
         let dim = if self.dim_engaged.get() {
             self.dim_gain.get()
         } else {
             Amplitude::UNITY
         };
         let mut targets = [Amplitude::UNITY; MAX_CHANNELS];
-        let strips = self.gain.iter().zip(&self.mute).zip(&self.solo);
+        let strips = self.gain.iter().zip(&self.mute).zip(solo);
         for (target, ((gain, mute), solo)) in targets.iter_mut().zip(strips).take(width) {
-            *target = if mute.get() || (any_solo && !solo.get()) {
+            *target = if mute.get() || (any_solo && !solo) {
                 Amplitude::SILENT
             } else {
                 // Two finite gains, so the product is finite unless it
@@ -138,7 +200,7 @@ mod tests {
     fn the_solo_rule_makes_the_targets() {
         let cells = StageCells::new();
         assert_eq!(targets_of(&cells, 4), [1.0, 1.0, 1.0, 1.0]);
-        cells.gain[1].set(Amplitude::new(0.25));
+        cells.gain[1].set(Amplitude::new(0.25)).unwrap();
         assert_eq!(targets_of(&cells, 4), [1.0, 0.25, 1.0, 1.0]);
         cells.solo[2].set(true);
         assert_eq!(targets_of(&cells, 4), [0.0, 0.0, 1.0, 0.0]);
@@ -146,13 +208,32 @@ mod tests {
         assert_eq!(targets_of(&cells, 4), [0.0; 4], "mute wins over solo");
         cells.mute[2].set(false);
         cells.solo[2].set(false);
-        cells.dim_gain.set(Amplitude::new(0.1));
+        cells.dim_gain.set(Amplitude::new(0.1)).unwrap();
         assert_eq!(targets_of(&cells, 4), [1.0, 0.25, 1.0, 1.0], "released");
         cells.dim_engaged.set(true);
         assert_eq!(targets_of(&cells, 4), [0.1, 0.025, 0.1, 0.1]);
-        cells.gain[0].set(Amplitude::new(f64::MAX));
-        cells.dim_gain.set(Amplitude::new(4.0));
+        cells.gain[0].set(Amplitude::new(f64::MAX)).unwrap();
+        cells.dim_gain.set(Amplitude::new(4.0)).unwrap();
         assert_eq!(cells.targets(1)[0].get(), f64::MAX, "overflow is capped");
+    }
+
+    /// A gain that is NaN, infinite or negative is refused with its reason and
+    /// the cell keeps its value; unity and zero are taken.
+    #[test]
+    fn a_gain_cell_refuses_what_the_callback_cannot_apply() {
+        let cell = GainCell::new();
+        cell.set(Amplitude::new(0.5)).unwrap();
+        for (bad, why) in [
+            (f64::NAN, GainRefused::NotFinite),
+            (f64::INFINITY, GainRefused::NotFinite),
+            (f64::NEG_INFINITY, GainRefused::NotFinite),
+            (-0.5, GainRefused::OutOfRange),
+        ] {
+            assert_eq!(cell.set(Amplitude::new(bad)), Err(why), "{bad}");
+            assert_eq!(cell.get(), Amplitude::new(0.5), "{bad} left the cell");
+        }
+        cell.set(Amplitude::SILENT).unwrap();
+        assert_eq!(cell.get(), Amplitude::SILENT);
     }
 
     /// A solo past the device's width is not read: it silences no output of
