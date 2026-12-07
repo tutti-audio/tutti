@@ -141,11 +141,11 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// What the plugin's server lost of its own work (commands its render
-    /// thread never got, one-way edits the plugin refused, callbacks from a
-    /// thread its format forbids), as the server last told them. Not
+    /// thread never got, one-way edits the plugin refused, callbacks off the
+    /// context its format allows, kept or refused), as the server last told them. Not
     /// [`bridge_losses`](Self::bridge_losses), which are the host side's. All
-    /// zero for a plugin that runs in this process; its refused off-thread
-    /// calls are in [`refused_off_thread_calls`](Self::refused_off_thread_calls),
+    /// zero for a plugin that runs in this process; its off-context
+    /// calls are in [`off_context_calls`](Self::off_context_calls),
     /// which counts them for every hosting. The counts are the current
     /// server's: a recovery starts a new server, whose counts start at zero.
     pub fn server_losses(&self) -> ServerLosses {
@@ -185,13 +185,12 @@ impl<'a> Diagnostics<'a> {
         self.hosted.unlisted_initials.get()
     }
 
-    /// The callbacks the plugin made from a thread its format forbids, which the
-    /// host refused and answered with the callback's fallback, over the life of
-    /// the node: a nonzero count is a plugin that breaks its format's thread
-    /// rules. Only CLAP counts them; a served plugin's is the server's, as it
-    /// last told.
-    pub fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.hosted.refused_off_thread_calls()
+    /// The callbacks the plugin made off the context its format allows, kept or
+    /// refused, over the life of the node: a nonzero count is a plugin that
+    /// breaks its format's thread rules. CLAP and VST3 count them; a served
+    /// plugin's is the server's, as it last told.
+    pub fn off_context_calls(&self) -> tutti_units::Calls {
+        self.hosted.off_context_calls()
     }
 
     /// The plugin's calls into a host callback that panicked over the life of

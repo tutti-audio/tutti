@@ -286,6 +286,7 @@ fn fake::FakePlugin::apply_midi_map
 fn fake::FakePlugin::blocks_at
 fn fake::FakePlugin::calls
 fn fake::FakePlugin::clear_calls
+fn fake::FakePlugin::count_off_context_calls
 fn fake::FakePlugin::declare
 fn fake::FakePlugin::declare_infos
 fn fake::FakePlugin::declare_midi_map
@@ -304,7 +305,6 @@ fn fake::FakePlugin::panic_in_deactivate
 fn fake::FakePlugin::panic_in_latency
 fn fake::FakePlugin::panic_in_rebuild
 fn fake::FakePlugin::refuse_64_bit
-fn fake::FakePlugin::refuse_off_thread_calls
 fn fake::FakePlugin::refuse_rate
 fn fake::FakePlugin::refuse_saves
 fn fake::FakePlugin::report_edit

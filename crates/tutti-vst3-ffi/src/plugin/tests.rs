@@ -51,7 +51,7 @@ fn an_undefined_media_type_or_direction_is_none() {
 }
 
 /// **A plugin handed to the collector is torn down under the collector's
-/// token**: made on one thread, it is no one's home on another, and `collected`
+/// token**: made on one thread, it is no one's home on another, and `rehome`
 /// makes the collecting thread its home with the token that thread holds, so
 /// the editor closes and `terminate` runs there.
 #[test]
@@ -61,12 +61,13 @@ fn a_collected_home_is_the_collecting_thread_with_its_token() {
     // original token is not used there (`here` hands it out only on its own thread).
     unsafe impl Send for Moved {}
 
-    let home = Moved(Home::new(tutti_fixtures::main_thread()));
+    let marker = tutti_fixtures::main_thread();
+    let home = Moved(Home::new(marker, Arc::new(MainThread::new(marker))));
     assert!(home.0.here().is_some(), "home on the thread that made it");
     std::thread::spawn(move || {
-        let mut home = home;
+        let home = home;
         assert!(home.0.here().is_none(), "no home on another thread");
-        home.0.collected(tutti_fixtures::main_thread());
+        home.0.rehome(tutti_fixtures::main_thread());
         assert!(home.0.here().is_some(), "home on the collecting thread");
     })
     .join()

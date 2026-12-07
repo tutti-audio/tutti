@@ -275,7 +275,7 @@ impl Control for Rec {
     ) -> PluginResult<Vec<u8>> {
         Ok(Vec::new())
     }
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+    fn off_context_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
     }
     fn panicked_callbacks(&self) -> tutti_units::Calls {

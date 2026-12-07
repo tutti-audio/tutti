@@ -29,18 +29,30 @@
 //! consumer relied on one: the only reader always folded every restart into a
 //! single coalesced outcome, whatever edits surrounded it.
 //!
+//! # Which thread a callback arrives on
+//!
+//! The spec tags `beginEdit`, `performEdit`, `endEdit`, `restartComponent`,
+//! `IProgress`, `IUnitHandler`'s notifications, `requestOpenEditor` and
+//! `createContextMenu` as `main`. Each of them, arriving on a thread other than
+//! the plugin's main thread ([`MainThread`]), is counted once into the tally its handler
+//! was built with ([`ComponentHandler::new`]) and then handled as on the main
+//! thread: the call is kept, because the host part is wait-free. `setDirty`,
+//! `startGroupEdit`, `finishGroupEdit` and `requestBusActivation` carry no such
+//! tag and never count.
+//!
 //! `IProgress::start`'s description is inline too ([`ProgressDescription`],
 //! truncated at [`PROGRESS_DESCRIPTION_CAPACITY`] bytes), so no callback
 //! allocates, and dropping a queued notification frees nothing.
 
 use super::Lost;
 use crate::guard::Out;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
-use tutti_rt::PanicTally;
+use tutti_rt::{MainThread, PanicTally, TallyWriter};
 
 use tutti_plugin_types::{Request, RescanScope};
 use tutti_rt::AtomicRequestFlags;
-use tutti_units::Normalized;
+use tutti_units::{Calls, Normalized};
 
 use arrayvec::ArrayString;
 use bitflags::bitflags;
@@ -385,6 +397,10 @@ pub struct ComponentHandler {
     next_progress_id: AtomicU64,
     /// Contains a panic in a callback the plugin makes.
     panics: PanicTally,
+    /// The plugin's main thread, shared with its owner, which moves it.
+    main: Arc<MainThread>,
+    /// Spec-tagged `main` callbacks that arrived off `main`, kept.
+    off_context: TallyWriter<Calls>,
 }
 
 impl Class for ComponentHandler {
@@ -401,8 +417,14 @@ impl Class for ComponentHandler {
 
 impl ComponentHandler {
     /// A handler with an empty, preallocated notification queue, its callbacks
-    /// contained by `panics`.
-    pub fn new(panics: PanicTally) -> ComWrapper<Self> {
+    /// contained by `panics` and counted into `off_context` when they arrive
+    /// off `main`. Handlers that share one `off_context` tally (a plugin
+    /// rebuilt in place) add to one total.
+    pub fn new(
+        panics: PanicTally,
+        main: Arc<MainThread>,
+        off_context: TallyWriter<Calls>,
+    ) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             notifications: ArrayQueue::new(NOTIFICATION_CAPACITY),
             dropped: Lost::new(),
@@ -410,6 +432,8 @@ impl ComponentHandler {
             requests: AtomicRequestFlags::new(),
             next_progress_id: AtomicU64::new(1),
             panics,
+            main,
+            off_context,
         })
     }
 
@@ -448,6 +472,15 @@ impl ComponentHandler {
         self.dropped.get()
     }
 
+    /// Counts the callback being handled when it is not on the main thread.
+    /// One load and, off main, one `fetch_add`: wait-free, so the plugin's
+    /// process thread may call.
+    fn counted(&self) {
+        if !self.main.is_current() {
+            self.off_context.add(Calls::new(1));
+        }
+    }
+
     /// Queues `n`, or counts it if the queue is full. Never allocates and
     /// never blocks: the plugin may be calling from its process thread.
     fn push(&self, n: PluginNotification) {
@@ -464,6 +497,7 @@ impl ComponentHandler {
 impl IComponentHandlerTrait for ComponentHandler {
     unsafe fn beginEdit(&self, id: ParamID) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.edit(ParameterEditEvent::BeginEdit(id));
             kResultOk
         })
@@ -471,6 +505,7 @@ impl IComponentHandlerTrait for ComponentHandler {
 
     unsafe fn performEdit(&self, id: ParamID, value_normalized: ParamValue) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.edit(ParameterEditEvent::PerformEdit {
                 param_id: id,
                 // The plugin's `f64` is untrusted, as `addPoint`'s is.
@@ -482,6 +517,7 @@ impl IComponentHandlerTrait for ComponentHandler {
 
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.edit(ParameterEditEvent::EndEdit(id));
             kResultOk
         })
@@ -489,6 +525,7 @@ impl IComponentHandlerTrait for ComponentHandler {
 
     unsafe fn restartComponent(&self, flags: i32) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             // Release pairs with `take_restart`' Acquire; see there.
             let flags = RestartFlags::from_bits_truncate(flags);
             self.restart.fetch_or(flags.bits(), Ordering::Release);
@@ -508,6 +545,7 @@ impl IComponentHandler2Trait for ComponentHandler {
 
     unsafe fn requestOpenEditor(&self, _name: FIDString) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.edit(ParameterEditEvent::RequestOpenEditor);
             kResultOk
         })
@@ -537,7 +575,10 @@ impl IComponentHandler3Trait for ComponentHandler {
         _plug_view: *mut IPlugView,
         _param_id: *const ParamID,
     ) -> *mut IContextMenu {
-        std::ptr::null_mut()
+        self.panics.run(std::ptr::null_mut(), || {
+            self.counted();
+            std::ptr::null_mut()
+        })
     }
 }
 
@@ -579,6 +620,7 @@ impl IProgressTrait for ComponentHandler {
         let out_id = unsafe { Out::new(out_id) };
         out_id.set(0);
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             let id = self.next_progress_id.fetch_add(1, Ordering::SeqCst);
             // SAFETY: the interface passes null or a NUL-terminated string.
             let desc = unsafe { ProgressDescription::from_utf16_nul(optional_description) };
@@ -594,6 +636,7 @@ impl IProgressTrait for ComponentHandler {
 
     unsafe fn update(&self, id: ID, norm_value: ParamValue) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.push(PluginNotification::Progress(ProgressEvent::Updated {
                 id,
                 progress: Normalized::clamped(norm_value).get(),
@@ -604,6 +647,7 @@ impl IProgressTrait for ComponentHandler {
 
     unsafe fn finish(&self, id: ID) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.push(PluginNotification::Progress(ProgressEvent::Finished { id }));
             kResultOk
         })
@@ -613,6 +657,7 @@ impl IProgressTrait for ComponentHandler {
 impl IUnitHandlerTrait for ComponentHandler {
     unsafe fn notifyUnitSelection(&self, unit_id: UnitID) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.push(PluginNotification::Unit(UnitEvent::UnitSelected(unit_id)));
             kResultOk
         })
@@ -624,6 +669,7 @@ impl IUnitHandlerTrait for ComponentHandler {
         program_index: i32,
     ) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.push(PluginNotification::Unit(UnitEvent::ProgramListChanged {
                 list_id,
                 program_index,
@@ -636,6 +682,7 @@ impl IUnitHandlerTrait for ComponentHandler {
 impl IUnitHandler2Trait for ComponentHandler {
     unsafe fn notifyUnitByBusChange(&self) -> tresult {
         self.panics.run(vst3::Steinberg::kInternalError, || {
+            self.counted();
             self.push(PluginNotification::Unit(UnitEvent::UnitByBusChanged));
             kResultOk
         })
@@ -646,6 +693,7 @@ impl std::fmt::Debug for ComponentHandler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ComponentHandler")
             .field("pending", &self.notifications.len())
+            .field("off_context_calls", &self.off_context.get())
             .finish_non_exhaustive()
     }
 }

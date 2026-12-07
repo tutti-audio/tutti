@@ -37,10 +37,14 @@
 //! A `Plugin` dropped on another thread calls nothing there: `gui.destroy` and
 //! `destroy` are main-thread entries too, so the whole value is handed to its
 //! owner's `MainWork` and torn down at that collector's next run. The host
-//! callbacks CLAP marks `[main-thread]` (timers, descriptors, rescans) are refused
-//! when a plugin makes them from another thread, or from inside an audio-side
-//! call such as `process`; `deactivate` and `destroy` run under the roles lock
-//! without becoming the audio thread, so what a plugin calls from them is legal.
+//! callbacks CLAP marks `[main-thread]` come in two kinds. Those whose host part
+//! does work (timers, descriptors, transport requests) are refused, and counted,
+//! when a plugin makes them from another thread or from inside an audio-side call
+//! such as `process`. Those whose host part only raises a request or flag
+//! (rescans, `mark_dirty`, `latency.changed`, the `*_changed` notifications) run
+//! from any thread and are counted when made off the main thread. `deactivate`
+//! and `destroy` run under the roles lock without becoming the audio thread, so
+//! what a plugin calls from them is legal.
 //!
 //! The two halves share one instance through an `Arc` of private state, and the
 //! `unsafe impl Sync` on that state is argued in `plugin.rs`: the entries each half

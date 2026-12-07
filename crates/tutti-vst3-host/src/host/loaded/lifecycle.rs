@@ -103,11 +103,30 @@ impl Vst3Loaded {
         path: impl AsRef<Path>,
         options: LoadOptions,
     ) -> Result<Self> {
+        Self::load_counting(
+            main,
+            work,
+            path.as_ref(),
+            options,
+            tutti_rt::tally(),
+            tutti_rt::tally(),
+        )
+    }
+
+    /// [`load`](Self::load) with the callback counts of an earlier load of the
+    /// same plugin, so an in-place rebuild keeps one total over the plugin's
+    /// life.
+    pub(in crate::host) fn load_counting(
+        main: MainThreadMarker,
+        work: &MainWorkHandle,
+        path: &Path,
+        options: LoadOptions,
+        panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
+        off_context: tutti_rt::Tally<tutti_units::Calls>,
+    ) -> Result<Self> {
         Self::reap_retired();
-        let path = path.as_ref();
         let class_id = options.class_id;
         check_exists(path)?;
-        let panicked_callbacks = tutti_rt::tally();
         let library = Library::load(path, tutti_rt::PanicTally::new(panicked_callbacks.writer()))?;
         ensure_has_classes(&library, path)?;
 
@@ -122,6 +141,7 @@ impl Vst3Loaded {
                 work,
                 &class.cid,
                 tutti_rt::PanicTally::new(panicked_callbacks.writer()),
+                off_context.writer(),
             )
             .map_err(|e| match e {
                 CreateError::NoAudioProcessor => Vst3Error::LoadFailed {
@@ -152,6 +172,7 @@ impl Vst3Loaded {
             origin,
             work.clone(),
             panicked_callbacks,
+            off_context,
         );
         loaded.initialize(main)?;
         // Whether there is an editor is asked of the plugin here, on the main
@@ -170,6 +191,7 @@ impl Vst3Loaded {
         origin: PluginRef,
         work: MainWorkHandle,
         panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
+        off_context: tutti_rt::Tally<tutti_units::Calls>,
     ) -> Self {
         Self {
             _library: library,
@@ -184,6 +206,7 @@ impl Vst3Loaded {
             host_edits: Arc::new(tutti_plugin_types::HostEdits::new()),
             refused: tutti_rt::tally(),
             panicked_callbacks,
+            off_context,
             declared: None,
             assignments: Vec::new(),
             dropped_seen: 0,

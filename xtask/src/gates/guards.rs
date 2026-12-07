@@ -5,10 +5,13 @@
 //! - `tutti-clap-ffi`: each `extern "C" fn NAME(` outside test code (the text
 //!   from the first `#[cfg(test)] mod` of a file on is skipped) runs under
 //!   `panics.run(..)` (the object's `PanicTally`), `guarded(..)`,
-//!   `main_only(..)`, `with_state(..)` or `with_state_mut(..)`. Each `trampoline!(NAME(..), KIND, ..)`
-//!   names `main_only` for a callback CLAP marks `[main-thread]`
-//!   ([`MAIN_THREAD`]) and `guarded` for every other, so a plugin that calls
-//!   one off the main thread is refused and a `[thread-safe]` one never is.
+//!   `main_only(..)`, `main_kept(..)`, `with_state(..)` or `with_state_mut(..)`.
+//!   Each `trampoline!(NAME(..), KIND, ..)` names `main_kept` for a callback CLAP
+//!   marks `[main-thread]` whose host part is wait-free ([`MAIN_KEPT`]),
+//!   `main_only` for one whose host part does work ([`MAIN_REFUSED`]) and
+//!   `guarded` for every other, so a plugin that calls a work-doing one off the
+//!   main thread is refused, a pure request is counted and kept, and a
+//!   `[thread-safe]` one is never counted.
 //! - `tutti-au-ffi`: each `extern "C" fn NAME(` outside test code, the same
 //!   guards.
 //! - `tutti-vst3-ffi`: each `unsafe fn` in an `impl ...Trait for ...` block
@@ -38,16 +41,15 @@ const ALLOW: &[&str] = &[
     "host_note_ports_supported_dialects",
     "host_preset_load_on_error",
     "host_preset_load_loaded",
-    // vst3-ffi
-    "createContextMenu",
     // clap-ffi: no guard on purpose. A panic unwinding out of an `extern "C" fn`
     // aborts the process (Rust 1.81 and later), which is the answer wanted: a
     // `false` would make the plugin rerun tasks the pool already started.
     "host_thread_pool_request_exec",
 ];
 
-/// The host callbacks CLAP marks `[main-thread]` (`ext/*.h`).
-const MAIN_THREAD: &[&str] = &[
+/// The host callbacks CLAP marks `[main-thread]` (`ext/*.h`) whose host part
+/// raises a request or a flag: kept from any thread, counted off the main one.
+const MAIN_KEPT: &[&str] = &[
     "host_ambisonic_changed",
     "host_audio_ports_config_rescan",
     "host_audio_ports_rescan",
@@ -55,11 +57,17 @@ const MAIN_THREAD: &[&str] = &[
     "host_note_name_changed",
     "host_note_ports_rescan",
     "host_params_rescan",
+    "host_state_mark_dirty",
+    "host_surround_changed",
+    "host_voice_info_changed",
+];
+
+/// The host callbacks CLAP marks `[main-thread]` whose host part takes a lock
+/// or answers on the caller: refused and counted off the main thread.
+const MAIN_REFUSED: &[&str] = &[
     "host_posix_fd_modify",
     "host_posix_fd_register",
     "host_posix_fd_unregister",
-    "host_state_mark_dirty",
-    "host_surround_changed",
     "host_timer_register",
     "host_timer_unregister",
     "host_track_info_get",
@@ -76,10 +84,15 @@ const MAIN_THREAD: &[&str] = &[
     "host_transport_toggle_loop",
     "host_transport_toggle_play",
     "host_transport_toggle_record",
-    "host_voice_info_changed",
 ];
 
-const GUARDS: &[&str] = &["guarded", "main_only", "with_state", "with_state_mut"];
+const GUARDS: &[&str] = &[
+    "guarded",
+    "main_only",
+    "main_kept",
+    "with_state",
+    "with_state_mut",
+];
 
 /// The fewest callbacks the real tree must show, or the scan is broken.
 pub(super) const MIN_SEEN: usize = 90;
@@ -139,7 +152,7 @@ fn tally_run(body: &str) -> bool {
     false
 }
 
-/// `\b(guarded|main_only|..)(::<[^(]*>)?\(` in a blanked body, or a call on a
+/// `\b(guarded|main_only|main_kept|..)(::<[^(]*>)?\(` in a blanked body, or a call on a
 /// `PanicTally`.
 fn guarded(body: &str) -> bool {
     tally_run(body)
@@ -259,7 +272,9 @@ impl Scan<'_> {
                     continue;
                 }
                 self.seen += 1;
-                let want = if MAIN_THREAD.contains(&name) {
+                let want = if MAIN_KEPT.contains(&name) {
+                    "main_kept"
+                } else if MAIN_REFUSED.contains(&name) {
                     "main_only"
                 } else {
                     "guarded"
@@ -411,7 +426,8 @@ mod tests {
              extern \"C\" fn typed(h: *const H) { guarded::<u8>(h, 0, |cb| 1) }\n\
              trampoline!(host_request_process(), guarded, (), |cb| cb.p());\n\
              trampoline!(host_thread_check_is_main() -> bool, guarded, false, |cb| cb.m());\n\
-             trampoline!(host_latency_changed(), main_only, (), |cb| cb.l());\n\
+             trampoline!(host_latency_changed(), main_kept, (), |cb| cb.l());\n\
+             trampoline!(host_timer_register() -> bool, main_only, false, |cb| cb.t());\n\
              trampoline!(\n    host_request_callback(),\n    guarded,\n    (),\n    |cb| cb.c()\n);\n\
              // extern \"C\" fn in_a_comment() {}\n\
              #[cfg(test)]\nmod tests {\n    extern \"C\" fn t() {}\n}\n",
@@ -422,7 +438,7 @@ mod tests {
         ),
         (
             VST3,
-            "impl IFooTrait for Foo {\n    unsafe fn getEventCount(&self) -> i32 {\n        guarded(|| 1)\n    }\n    unsafe fn createContextMenu(&self) {}\n}\n\
+            "impl IFooTrait for Foo {\n    unsafe fn getEventCount(&self) -> i32 {\n        guarded(|| 1)\n    }\n    unsafe fn createContextMenu(&self) { guarded(|| 1) }\n}\n\
              impl Foo { unsafe fn not_in_a_trait(&self) {} }\n",
         ),
         (
@@ -445,7 +461,7 @@ mod tests {
         assert!(r.passed(), "{:?}", r.findings);
         assert_eq!(
             r.out,
-            ["check-guards: 11 callbacks, all guarded or allow-listed"]
+            ["check-guards: 12 callbacks, all guarded or allow-listed"]
         );
     }
 
@@ -468,6 +484,11 @@ mod tests {
     fn a_trampoline_must_name_the_kind_its_thread_rule_wants() {
         let wrong_main = "trampoline!(host_latency_changed(), guarded, (), |cb| cb.l());\n";
         assert!(!run(&[(CLAP, wrong_main)]).passed());
+        let kept_refused = "trampoline!(host_latency_changed(), main_only, (), |cb| cb.l());\n";
+        assert!(!run(&[(CLAP, kept_refused)]).passed());
+        let refused_kept =
+            "trampoline!(host_timer_register() -> bool, main_kept, false, |cb| cb.t());\n";
+        assert!(!run(&[(CLAP, refused_kept)]).passed());
         let wrong_safe = "trampoline!(host_request_process(), main_only, (), |cb| cb.l());\n";
         assert!(!run(&[(CLAP, wrong_safe)]).passed());
         let unchecked = "trampoline!(host_request_process(), unchecked, (), |cb| cb.l());\n";
@@ -478,11 +499,51 @@ mod tests {
     }
 
     #[test]
+    fn each_main_thread_trampoline_is_in_exactly_one_list() {
+        let both: Vec<_> = MAIN_KEPT
+            .iter()
+            .filter(|n| MAIN_REFUSED.contains(n))
+            .collect();
+        assert!(both.is_empty(), "in both lists: {both:?}");
+        let text = include_str!("../../../crates/tutti-clap-ffi/src/host.rs");
+        let raw = production(text);
+        let code = blank(raw);
+        let mut in_source: Vec<&str> = Vec::new();
+        for (at, _) in raw.match_indices("trampoline!(") {
+            let rest = &raw[at + "trampoline!(".len()..];
+            let after_ws = rest.trim_start();
+            let name = ident(after_ws);
+            let open = at + "trampoline!(".len() + (rest.len() - after_ws.len()) + name.len();
+            if name.is_empty() || !raw[open..].starts_with('(') || code.as_bytes()[at] == b' ' {
+                continue;
+            }
+            let kind =
+                matching(&code, open, b'(', b')').and_then(|end| trampoline_kind(&code[end + 1..]));
+            if matches!(kind, Some("main_kept" | "main_only")) {
+                in_source.push(name);
+            }
+        }
+        assert!(!in_source.is_empty(), "no main-thread trampoline found");
+        let mut listed: Vec<&str> = MAIN_KEPT.iter().chain(MAIN_REFUSED).copied().collect();
+        in_source.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(
+            listed, in_source,
+            "the lists are not the source's main-thread trampolines"
+        );
+    }
+
+    #[test]
     fn a_vst3_trait_method_and_the_vst2_callback_are_held() {
         let bare = "impl IFooTrait for Foo {\n    unsafe fn getEventCount(&self) -> i32 { 1 }\n}\n";
         assert_eq!(
             run(&[(VST3, bare)]).findings[1],
             format!("  unguarded host callback getEventCount in {VST3}")
+        );
+        let menu = "impl IFooTrait for Foo {\n    unsafe fn createContextMenu(&self) {}\n}\n";
+        assert_eq!(
+            run(&[(VST3, menu)]).findings[1],
+            format!("  unguarded host callback createContextMenu in {VST3}")
         );
         let bare2 = "unsafe extern \"C\" fn callback_wrapper(a: u8) -> isize { 0 }\n";
         assert_eq!(
@@ -502,6 +563,6 @@ mod tests {
         let mut m = Mem::with(CLEAN);
         m.files.remove(AU);
         assert!(check(&m, 1).findings[1].contains("tutti-au-ffi/src matches no file"));
-        assert!(check(&Mem::with(CLEAN), 100).findings[1].contains("only 11 callbacks found"));
+        assert!(check(&Mem::with(CLEAN), 100).findings[1].contains("only 12 callbacks found"));
     }
 }

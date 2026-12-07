@@ -409,8 +409,8 @@ impl Control for Vst2Loaded {
         self.host.set_automation(mode);
     }
 
-    /// VST2 has no host-side main-thread refusal: none is counted.
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+    /// VST2 tags no host callback `main`: none is counted.
+    fn off_context_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
     }
 

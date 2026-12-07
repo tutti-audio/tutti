@@ -668,8 +668,8 @@ impl Control for AuLoaded {
         self.current_preset_figure()
     }
 
-    /// Audio Unit has no host-side main-thread refusal: none is counted.
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+    /// Audio Unit tags no host callback `main`: none is counted.
+    fn off_context_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
     }
 
