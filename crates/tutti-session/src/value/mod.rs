@@ -83,7 +83,7 @@ pub use program::{AutomationTarget, CurveTarget, PolarityTarget};
 pub use range::RangeTarget;
 pub(crate) use range::{Bounds, RangeSlot};
 pub use saved::SavedValues;
-pub(crate) use saved::{declared_param, declared_published, declared_setting};
+pub(crate) use saved::{declared_param, declared_published};
 #[cfg(feature = "midi-hardware")]
 pub use slot::MidiPolicyTarget;
 #[cfg(feature = "midi-hardware")]

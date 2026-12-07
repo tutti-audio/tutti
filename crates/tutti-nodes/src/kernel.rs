@@ -13,11 +13,10 @@ use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Float, InputOutput, Mono, Planes, PlanesMut};
 use tutti_dsp::BlockMismatch;
 use tutti_graph_node::{
-    BusRole, Cx, ErasedSetting, HasParam, HasParams, HasSetting, InBus, IntoNode, Io, MAX_PORTS,
-    Node, NodeParts, Offset, OutBus, ParamNode, ParamPorts, ParamSet, Prepare, RtLevel, Shape,
-    Status,
+    BusRole, Cx, HasParam, HasParams, InBus, IntoNode, Io, MAX_PORTS, Node, NodeParts, Offset,
+    OutBus, ParamNode, ParamPorts, ParamSet, Prepare, RtLevel, Shape, Status,
 };
-use tutti_units::{Bpm, Latency, Real, SampleRate, Samples, Setting, Tail};
+use tutti_units::{Bpm, Latency, Real, SampleRate, Samples, Tail};
 
 use crate::params::{ControlSet, HasControl, HasControls, Params};
 use crate::tail_clock::{Heard, TailClock, tail_frames};
@@ -841,10 +840,6 @@ impl<K: Kernel> ParamNode<K::Float> for KernelNode<K> {
         self.params.bind(ParamSet::builder()).build()
     }
 
-    fn settings(&self) -> Vec<ErasedSetting> {
-        self.params.set().settings()
-    }
-
     /// A clone with every cell detached (at its value now) and silent.
     fn fork_fresh(&self) -> Self {
         let mut fork = self.clone();
@@ -874,14 +869,6 @@ where
 }
 
 impl<K: Kernel, const P: u16> HasParams<P> for KernelConfig<K> where K::Set: HasControls<P> {}
-
-/// A kernel node has the settings its [`ControlSet`] declares.
-impl<K: Kernel, S: Setting> HasSetting<S> for KernelNode<K>
-where
-    K::Set: HasSetting<S>,
-{
-    type Word = <K::Set as HasSetting<S>>::Word;
-}
 
 /// Inserted with its [`ParamSet`] as its controls and a fork that starts from the values
 /// last set through it ([`tutti_graph_node::param_parts`]).

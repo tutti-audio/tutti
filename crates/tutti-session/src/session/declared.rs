@@ -26,7 +26,7 @@ use crate::patch::{
 };
 #[cfg(any(feature = "capture", feature = "plugin"))]
 use crate::single_use::check_single_use;
-use crate::value::{Redeclared, declared_param, declared_published, declared_setting};
+use crate::value::{Redeclared, declared_param, declared_published};
 use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
 
 mod check;
@@ -753,8 +753,7 @@ impl<K: fmt::Debug, F: PatchFloat> fmt::Debug for Kept<K, F> {
 
 /// The assignments of what `new` gives that `old` did not give or gave
 /// another value, to the node at `node`, of the node type `owner`.
-fn declared_writes<F: PatchFloat>(
-    graph: &Graph<F>,
+fn declared_writes(
     node: NodeKey,
     owner: TypeId,
     old: &Initials,
@@ -767,15 +766,6 @@ fn declared_writes<F: PatchFloat>(
             .filter(|given| !old.params().contains(given))
             .map(|&(addr, raw)| declared_param(node, addr, owner, raw)),
     );
-    for &(kind, word) in new.settings() {
-        if old.settings().contains(&(kind, word)) {
-            continue;
-        }
-        let of = graph
-            .setting_enum(node, kind)
-            .expect("a kinded initial names a setting the node holds");
-        writes.push(declared_setting(node, kind, word, of));
-    }
     // A kind the session does not address has no target to write: its node
     // is left out of the session's values, as at insertion.
     writes.extend(
@@ -1425,7 +1415,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     .node()
                     .expect("a kept value-built node is declared by a value");
                 declared_writes(
-                    &self.graph,
                     old.node,
                     new.node_type(),
                     &old_node.initials(),

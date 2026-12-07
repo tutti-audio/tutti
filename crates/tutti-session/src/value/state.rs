@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, MutexGuard, Weak};
 
 use tutti_graph::{EffectiveCell, PassError};
-use tutti_graph_node::{DeclaredUnit, ErasedPublished, ErasedSetting, NodeKey, ParamSet};
+use tutti_graph_node::{DeclaredUnit, ErasedPublished, NodeKey, ParamSet};
 use tutti_modulation::{RouteKey, TargetKey};
 use tutti_rt::Mutex;
 use tutti_rt::ParamCell;
@@ -360,7 +360,7 @@ impl ValueTable {
         }
     }
 
-    /// Registers the published values and settings of `node`, from what its
+    /// Registers the published values of `node`, from what its
     /// parts said of it, each seeded from the `outgoing` node's slot of the
     /// same id as its params are ([`address`](Self::address)): the outgoing
     /// value carries over unless `redeclared` names the slot. Control thread.
@@ -368,15 +368,13 @@ impl ValueTable {
         &self,
         node: NodeKey,
         published: &[ErasedPublished],
-        settings: &[ErasedSetting],
         outgoing: &Outgoing,
         redeclared: &Redeclared,
     ) {
         let mut params = self.params.lock();
         let slots = published
             .iter()
-            .filter_map(|entry| slot::slot_of(node, entry))
-            .chain(settings.iter().map(|entry| slot::setting_of(node, entry)));
+            .filter_map(|entry| slot::slot_of(node, entry));
         for (id, slot) in slots {
             if let Some(old) = outgoing.slots.get(&id)
                 && !redeclared.holds(id)

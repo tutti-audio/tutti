@@ -57,7 +57,7 @@
 //!   `DcBlockerConfig`.
 //! - **Modulation sources** — `LfoNode`, the per-sample LFO over
 //!   `tutti_modulation::Waveform`, the wave a control lane evaluates: an audio generator, whose output feeds a node's
-//!   audio input. Its `LfoSync` is a setting a running node reads: free (a rate in `Hz`, a param) or
+//!   audio input. Its `LfoSync` is a stepped param (`key.sync()`) a running node reads: free (a rate in `Hz`, a param) or
 //!   synced to the transport beat (a span from its config); a switch to synced slews onto the beat lock
 //!   over `LFO_SYNC_RAMP`. Its depth and rate are read per frame.
 //! - **Oscillator** — [`OscillatorNode`], a mono source: a sine, or a saw, square or triangle
@@ -350,7 +350,7 @@ pub use delay::{DelayConfig, DelayKernel, DelayNode, DelaySet};
 // `tutti-dsp`'s only.
 pub use tutti_dsp::{
     ChannelTimes, ChannelTimesError, DelayControls, DelayLayout, DelayLayoutBuilder,
-    DelayLayoutError, DelaySync, FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError,
+    DelayLayoutError, FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError,
     InterpolationMode, MaxDelay, MaxDelayError, NoteTimes, NoteTimesError,
 };
 
@@ -424,8 +424,8 @@ pub use dynamics::{
 // key a compressor or a gate listens to.
 pub use tutti_dsp::{
     ChannelWeightError, CompressorControls, DynamicEqControls, DynamicMode, GateControls,
-    KeyFilter, KeySource, LevellerControls, LimiterControls, Lookahead, MultibandBands,
-    PeakDetection, TransientControls,
+    KeySource, LevellerControls, LimiterControls, Lookahead, MultibandBands, PeakDetection,
+    TransientControls,
 };
 
 // Utilities: polarity, mid/side and stereo width.

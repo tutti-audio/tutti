@@ -19,7 +19,7 @@ use tutti_units::UnitAddr;
 
 use super::batch::{Batch, Failure, IntoAssign, Stageable};
 use super::error::{SetRefusal, ValueError};
-use super::slot::{SettingWord, SlotCell, SlotId, published_kinds};
+use super::slot::{SlotCell, SlotId, published_kinds};
 use super::state::{Params, ValueState, Values};
 use super::target::{
     AnyAssign, AnyTarget, Assign, Target, TargetId,
@@ -312,24 +312,6 @@ pub(crate) fn declared_param(node: NodeKey, addr: UnitAddr, owner: TypeId, raw: 
     Assign {
         target: CellParam { node, addr, owner },
         value: CellValue(raw),
-    }
-    .erase()
-}
-
-/// The assignment of `word` to the setting of `kind` on `node`, whose cell holds
-/// the enum `of`.
-pub(crate) fn declared_setting(
-    node: NodeKey,
-    kind: tutti_units::SettingKind,
-    word: u64,
-    of: TypeId,
-) -> AnyAssign {
-    Assign {
-        target: SlotValue::<SettingWord> {
-            id: SlotId::Setting(node, kind),
-            value: PhantomData,
-        },
-        value: SettingWord::new(word, of),
     }
     .erase()
 }

@@ -169,11 +169,12 @@ impl HardwareMidiInputs {
     /// Retires the port `id` names. Returns `false`, and changes nothing, when
     /// `id` names no live port: one already removed.
     ///
-    /// Events still in its inlet are discarded with it. Close the port's driver
-    /// connection first (drop its [`InputProducerHandle`]), so nothing is still
-    /// pushing; a handle that outlives the port is
-    /// harmless, and whatever it pushes is lost. Control side.
-    pub(crate) fn remove_input_port(&self, id: InputId) -> bool {
+    /// Events still in its inlet are discarded with it. A device's port closes
+    /// its driver connection first (drops its [`InputProducerHandle`]), so
+    /// nothing is still pushing. A handle that outlives the port, as a virtual
+    /// endpoint's does when its receive end retires first, is harmless: whatever
+    /// it pushes is lost. Control side.
+    pub fn remove_input_port(&self, id: InputId) -> bool {
         let mut ports = self.ports();
         ports.live.remove(&id).is_some()
     }

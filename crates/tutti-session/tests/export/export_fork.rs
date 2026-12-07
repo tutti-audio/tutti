@@ -1263,14 +1263,15 @@ fn a_prepare_edit_that_never_runs_drops_on_the_main_thread() {
     all_main("dropped (job dropped before it ran)", &drops);
 }
 
-/// **An export forks a node's setting at the value its key set**: a delay set synced through
+/// **An export forks a node's stepped param at the value its key set**: a delay set synced through
 /// its key echoes a constant at the quarter note of the session's 120 bpm (24 000 frames at
-/// 48 kHz), where the same delay left free echoes at its 0.25 s (12 000), and the live word
+/// 48 kHz), where the same delay left free echoes at its 0.25 s (12 000), and the live step
 /// is the one the key set after the export.
 #[test]
-fn an_export_forks_a_nodes_setting_at_the_value_its_key_set() {
+fn an_export_forks_a_nodes_stepped_param_at_the_value_its_key_set() {
     use tutti_music::NoteDuration;
-    use tutti_nodes::{DelayConfig, DelayControls, DelayLayout, DelaySync, MaxDelay, NoteTimes};
+    use tutti_nodes::{DelayConfig, DelayControls, DelayLayout, MaxDelay, NoteTimes};
+    use tutti_units::DelaySync;
     use tutti_units::Feedback;
 
     let echo = |sync: Option<DelaySync>| {

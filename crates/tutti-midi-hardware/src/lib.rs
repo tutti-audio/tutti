@@ -120,7 +120,7 @@
 //! another thread. What peers write is delivered into an [`InputProducerHandle`],
 //! so its events take the path a device input's do. Where the platform cannot publish what the
 //! spec asks, opening says so: [`MidiHardwareError::Unsupported`] where there is no backend
-//! or the backend publishes no virtual ports (Windows Multimedia, Windows MIDI Services),
+//! or the backend publishes no virtual ports (Windows Multimedia, Windows MIDI Services, Linux with alsa-lib older than 1.2.13),
 //! [`MidiHardwareError::VirtualBlocksUnsupported`] for Function Blocks on macOS before 15,
 //! where an endpoint carries a name and a protocol only (from macOS 15 the endpoint is
 //! a UMP Endpoint that declares its blocks and its identity; CoreMIDI numbers the blocks

@@ -21,8 +21,10 @@
 //!
 //! # What each platform publishes
 //!
-//! - **Linux:** one sequencer client with one UMP Endpoint record and one port
-//!   that is readable and writable.
+//! - **Linux, with alsa-lib 1.2.13 or newer:** one sequencer client with one UMP
+//!   Endpoint record and one port that is readable and writable. Older alsa-lib has
+//!   no call that records the Endpoint, and opening is refused as
+//!   [`MidiHardwareError::Unsupported`] with nothing published.
 //! - **macOS 15 and later, with Function Blocks:** one `MIDIUMPMutableEndpoint`,
 //!   which has a source and a destination, and the OS numbers the blocks itself
 //!   ([`VirtualEndpoint::blocks`] reads the numbers peers see).
@@ -203,29 +205,19 @@ pub(crate) trait SenderBackend: Send + Sync {
 /// [`MidiHardwareError::EndpointGone`]. A clone shares the cell.
 #[derive(Clone, Debug)]
 #[cfg_attr(
-    any(
-        midi_backend = "none",
-        midi_backend = "winmm",
-        midi_backend = "midi_services",
-        midi_backend = "web"
-    ),
+    not(any(midi_backend = "coremidi", all(midi_backend = "alsa", alsa_ump_create))),
     allow(
         dead_code,
-        reason = "only the ALSA and CoreMIDI virtual endpoints use it"
+        reason = "only the ALSA (1.2.13 or newer) and CoreMIDI virtual endpoints use it"
     )
 )]
 pub(crate) struct Live(Arc<tutti_rt::RwLock<bool>>);
 
 #[cfg_attr(
-    any(
-        midi_backend = "none",
-        midi_backend = "winmm",
-        midi_backend = "midi_services",
-        midi_backend = "web"
-    ),
+    not(any(midi_backend = "coremidi", all(midi_backend = "alsa", alsa_ump_create))),
     allow(
         dead_code,
-        reason = "only the ALSA and CoreMIDI virtual endpoints use it"
+        reason = "only the ALSA (1.2.13 or newer) and CoreMIDI virtual endpoints use it"
     )
 )]
 impl Live {
@@ -475,7 +467,8 @@ impl VirtualEndpoint {
     /// A `spec` the platform cannot publish is refused here when the platform
     /// checks it before any OS call (macOS: a reserved protocol, a block CoreMIDI
     /// cannot carry, an OS before 15). Every other refusal (a platform with no
-    /// backend, an OS that refuses the endpoint) is the polls' error
+    /// backend, Linux with an alsa-lib older than 1.2.13, which cannot record a UMP
+    /// Endpoint for the client, an OS that refuses the endpoint) is the polls' error
     /// ([`OpeningVirtualEndpoint::poll`]).
     pub fn open(
         executor: &Executor,

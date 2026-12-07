@@ -721,7 +721,6 @@ impl<F: Float + SimdLanes + Lerp> IntoNode<F> for MultibandCompressorNode<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         } = tutti_graph_node::param_parts(self);
         NodeParts {
             node,
@@ -735,7 +734,6 @@ impl<F: Float + SimdLanes + Lerp> IntoNode<F> for MultibandCompressorNode<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         }
     }
 }

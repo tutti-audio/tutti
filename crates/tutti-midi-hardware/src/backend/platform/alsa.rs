@@ -21,8 +21,7 @@ pub(crate) fn open_virtual_endpoint(
     _started: Started,
     _main: MainThreadMarker,
 ) -> Result<Box<dyn OpeningBackend>> {
-    let made = super::alsa::virtual_endpoint::endpoint(executor, spec, producer)
-        .map(|(endpoint, protocol)| (Box::new(endpoint) as _, protocol));
+    let made = super::alsa::virtual_endpoint::open(executor, spec, producer);
     Ok(Box::new(AtOnce::new(made)))
 }
 

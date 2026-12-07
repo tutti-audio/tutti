@@ -111,7 +111,9 @@ mod real;
 
 mod bars;
 mod counts;
+mod delay_sync;
 mod frame;
+mod key_filter;
 mod latency;
 mod losses;
 mod play;
@@ -122,7 +124,9 @@ mod unit_param;
 
 pub use bars::{BarCount, BarNumber};
 pub use counts::{Blocks, Calls, Chunks, Recoveries, Resyncs, UndoSteps};
+pub use delay_sync::DelaySync;
 pub use frame::{At, Frame, Moment};
+pub use key_filter::KeyFilter;
 pub use latency::Latency;
 pub use losses::Losses;
 pub use normalized::{Normalized, NormalizedOutOfRange};
@@ -220,10 +224,7 @@ pub use text::{Text, TextError};
 /// A type that is already a [`Quantity`] through [`Unit`] adds `no_quantity` to its
 /// `#[ranged(..)]`, so the derive writes none of its own.
 pub use tutti_derive::Ranged;
-pub use unit_param::{
-    KeyFilterSetting, ParamAddr, ParamId, ParamKey, Setting, SettingKind, SyncSetting, UnitAddr,
-    UnitParam, UnitParamOutOfRange,
-};
+pub use unit_param::{ParamAddr, ParamId, ParamKey, UnitAddr, UnitParam, UnitParamOutOfRange};
 pub use units::Quantity;
 pub use units::{
     Amplitude, ArcDegrees, Azimuth, Balance, Ballistics, Beat, BeatDuration, BeatsPerCycle,

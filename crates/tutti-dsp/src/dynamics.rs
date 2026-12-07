@@ -27,7 +27,7 @@ pub use dynamic_eq::{DynamicEqBank, DynamicEqControls, DynamicMode};
 pub use gain_pass::GAIN_RAMP;
 pub(crate) use gain_pass::{floored, key_levels};
 pub use gate::{GateBank, GateControls, GateSignals};
-pub use key_filter::KeyFilter;
+pub use key_filter::{KEY_FILTER_CUTOFF, KEY_FILTER_Q, key_response};
 pub use key_source::KeySource;
 pub use leveller::{LevellerBank, LevellerControls};
 pub use limiter::{

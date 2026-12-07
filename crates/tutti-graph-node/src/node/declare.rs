@@ -385,6 +385,34 @@ macro_rules! stepped_words {
 
 stepped_words!(u8, u16);
 
+/// A unit-level enum of `tutti-units`, whose steps are its variants in declaration order and
+/// whose last variant holds for any index past it (the `#[derive(Stepped)]` form, which a
+/// foreign type cannot take).
+macro_rules! stepped_variants {
+    ($($ty:ident { $($variant:ident),+ })+) => {$(
+        impl Stepped for tutti_units::$ty {
+            const COUNT: u32 = [$(Self::$variant),+].len() as u32;
+
+            fn step(self) -> u32 {
+                [$(Self::$variant),+]
+                    .iter()
+                    .position(|&v| v == self)
+                    .map_or(0, |at| at as u32)
+            }
+
+            fn from_step(index: u32) -> Self {
+                let steps = [$(Self::$variant),+];
+                steps[(index as usize).min(steps.len() - 1)]
+            }
+        }
+    )+};
+}
+
+stepped_variants! {
+    DelaySync { Free, Synced }
+    KeyFilter { Off, HighPass, BandPass }
+}
+
 impl<T: Stepped> sealed::Sealed for T {}
 impl<T: Stepped> ParamValue for T {
     fn to_cell(self) -> f64 {
@@ -584,9 +612,8 @@ pub trait CompareIn<F>: PartialEq {}
 
 impl<F, T: PartialEq> CompareIn<F> for T {}
 
-/// Whether a setting of type `T` is structure, by what its entry names after
-/// `@`: `()` (no kind, no address) compares it, and `(Kind,)` leaves it a value
-/// the running node is written. Only the kindless case needs `T: PartialEq`.
+/// Whether a setting of type `T` is structure: a setting has no address, so `()`
+/// compares it. Only this case needs `T: PartialEq`.
 #[doc(hidden)]
 pub trait SettingStructure<F, T> {
     fn same(a: &T, b: &T) -> bool;
@@ -595,12 +622,6 @@ pub trait SettingStructure<F, T> {
 impl<F, T: CompareIn<F>> SettingStructure<F, T> for () {
     fn same(a: &T, b: &T) -> bool {
         a == b
-    }
-}
-
-impl<F, K, T> SettingStructure<F, T> for (K,) {
-    fn same(_: &T, _: &T) -> bool {
-        true
     }
 }
 
@@ -968,13 +989,8 @@ pub fn input<'a, F: Float>(
 ///   [`AtomicCell`](tutti_rt::AtomicCell) (a clone shares it, a fork gets its
 ///   own at the value it holds), `cells.mode()` hands it out, and the config
 ///   has a chained option `.mode(Mode::On)`; the node reads `cells.mode().load()`
-///   once per block. A setting written `sync @ SyncSetting: LfoSync = LfoSync::Free` (a
-///   [`Setting`](tutti_units::Setting) marker after `@`) is one the session's key
-///   sets and reads (`key.sync()`): the macro writes the node's
-///   [`HasSetting`](crate::HasSetting) for the kind and the cell in
-///   [`ParamNode::settings`](crate::ParamNode::settings), which
-///   [`param_parts`](crate::param_parts) puts in the node's [`NodeParts`](crate::NodeParts).
-///   A setting with no kind has no address, so nothing can write a changed
+///   once per block.
+///   A setting has no address, so nothing can write a changed
 ///   initial to a running node: it is structure, compared by
 ///   [`NodeConfig::same_structure`](crate::NodeConfig::same_structure) (its type
 ///   must be `PartialEq`), and a change builds a new node.
@@ -1077,7 +1093,7 @@ macro_rules! declare_params {
         $(required { $($req:ident : $rty:ty),* $(,)? })?
         $(params { $($ptoks:tt)* })?
         $(options { $($oname:ident : $oty:ty = $odefault:expr),+ $(,)? })?
-        $(settings { $($sname:ident $(@ $skind:ty)? : $sty:ty = $sdefault_value:expr),+ $(,)? })?
+        $(settings { $($sname:ident : $sty:ty = $sdefault_value:expr),+ $(,)? })?
     }) => {
         $crate::declare_params!(@gather {
             [$($g)*] [$($g)*] $ty,
@@ -1085,7 +1101,7 @@ macro_rules! declare_params {
             $cells [$($($ln : $lb,)+)?] [$($($ln,)+)?] [$(marker $($ln,)+)?],
             [$($($req : $rty,)*)?]
             [$($($oname : $oty = $odefault,)+)?]
-            [$($($sname [$($skind)?] : $sty = $sdefault_value,)+)?]
+            [$($($sname : $sty = $sdefault_value,)+)?]
         } [] port @ $($($ptoks)*)?);
     };
 
@@ -1141,7 +1157,7 @@ macro_rules! declare_params {
         $cells:ident [$($ld:tt)*] [$($lu:tt)*] [$(marker $($lm:ident,)+)?],
         [$($req:ident : $rty:ty,)*]
         [$($oname:ident : $oty:ty = $odefault:expr,)*]
-        [$($sname:ident [$($skind:ty)?] : $sty:ty = $sdefault:expr,)*]
+        [$($sname:ident : $sty:ty = $sdefault:expr,)*]
     } [$(
         [$mode:ident $kind:ident $field:ident [$($count:expr)?] [$unit:ty] [$row:ty] [$cell:ty] [$value:ty] [$($flag:ident)?] [$default:expr]]
     )*]) => {
@@ -1247,7 +1263,7 @@ macro_rules! declare_params {
         $crate::declare_params!(@config [$($g)*] [$($cd)*] {
             $ty, $cfg [$($cu)*],
             [$($req : $rty,)*] [$($oname : $oty,)*]
-            [$($kind $field,)*] [$($sname [$($skind)?] : $sty,)*]
+            [$($kind $field,)*] [$($sname : $sty,)*]
         });
 
         impl<__LaneF: $crate::__private::Float, $($g)*> $crate::ParamNode<__LaneF> for $ty
@@ -1264,20 +1280,7 @@ macro_rules! declare_params {
                 $crate::Node::<__LaneF>::reset(&mut fork);
                 fork
             }
-
-            fn settings(&self) -> ::std::vec::Vec<$crate::ErasedSetting> {
-                #[allow(unused_mut)]
-                let mut settings = ::std::vec::Vec::new();
-                $($(
-                    settings.push($crate::ErasedSetting::new::<$ty, $skind>(
-                        $crate::__private::Arc::clone(&self.cells.$sname),
-                    ));
-                )?)*
-                settings
-            }
         }
-
-        $($($crate::declare_params!(@keyed $gall $ty, $skind, $sty);)?)*
 
         impl<__LaneF: $crate::__private::Float, $($g)*> $crate::IntoNode<__LaneF> for $ty
         where
@@ -1307,7 +1310,7 @@ macro_rules! declare_params {
     (@config_impl [$($ig:tt)*] $float:ident {
         $ty:ty, $cfg:ident [$($cu:tt)*],
         [$($req:ident : $rty:ty,)*] [$($oname:ident : $oty:ty,)*]
-        [$($kind:ident $field:ident,)*] [$($sname:ident [$($skind:ty)?] : $sty:ty,)*]
+        [$($kind:ident $field:ident,)*] [$($sname:ident : $sty:ty,)*]
     }) => {
         impl<$($ig)*> $crate::NodeConfig<$float> for $cfg<$($cu)*>
         where
@@ -1315,7 +1318,7 @@ macro_rules! declare_params {
             $cfg<$($cu)*>: Clone + Send + 'static,
             $($rty: $crate::__private::CompareIn<$float>,)*
             $($oty: $crate::__private::CompareIn<$float>,)*
-            $(($($skind,)?): $crate::__private::SettingStructure<$float, $sty>,)*
+            $((): $crate::__private::SettingStructure<$float, $sty>,)*
         {
             type Node = $ty;
 
@@ -1330,7 +1333,7 @@ macro_rules! declare_params {
                 true
                     $(&& self.$req == other.$req)*
                     $(&& self.$oname == other.$oname)*
-                    $(&& <($($skind,)?) as $crate::__private::SettingStructure<$float, $sty>>::same(
+                    $(&& <() as $crate::__private::SettingStructure<$float, $sty>>::same(
                         &self.$sname,
                         &other.$sname,
                     ))*
@@ -1346,19 +1349,8 @@ macro_rules! declare_params {
                     $crate::__private::UnitParam::$kind,
                     initials,
                 );)*
-                $($(let initials = initials.setting(
-                    <$skind as $crate::__private::Setting>::KIND,
-                    $crate::__private::AtomicWord::to_word(self.$sname),
-                );)?)*
                 initials
             }
-        }
-    };
-
-    // `$ty` has a setting of the kind `$kind`, held as the word `$word`.
-    (@keyed [$($g:tt)*] $ty:ty, $kind:ty, $word:ty) => {
-        impl<$($g)*> $crate::HasSetting<$kind> for $ty {
-            type Word = $word;
         }
     };
 

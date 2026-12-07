@@ -169,8 +169,9 @@ pub(crate) mod sealed {
 }
 
 /// A session input whose Groups a follower reads: an input port
-/// ([`MidiInput`](crate::MidiInput)) or a network's peer
-/// ([`PeerSource`](crate::PeerSource)). Sealed: the inputs are this crate's.
+/// ([`MidiInput`](crate::MidiInput)), a network's peer
+/// ([`PeerSource`](crate::PeerSource)) or a virtual input
+/// (`VirtualMidiInput`, feature `midi-hardware`). Sealed: the inputs are this crate's.
 pub trait FollowedInput: sealed::FollowedInput {}
 
 impl<T: sealed::FollowedInput> FollowedInput for T {}

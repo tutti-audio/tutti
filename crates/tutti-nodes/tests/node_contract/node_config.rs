@@ -12,10 +12,10 @@ use tutti_dsp::{
     Algorithm, BedLayout, ButterworthOrder, ClipperDrive, CombDelay, CombForm, CompressorControls,
     CrossoverControls, CutAlignment, CutResponse, DynamicMode, FdnControls, FdnLayout, FmPatch,
     FreeverbControls, FreezeControls, GateControls, GraphicBands, HarmonicNormalization, HopSize,
-    HrirSphere, HysteresisDrive, Inline, KeyFilter, KeySource, LadderSaturation, LadderType,
-    LimiterControls, LinearPhaseDesign, Lookahead, LowestPitch, MatrixResponses, MaxDecay,
-    MaxGrains, ModDelayControls, Mode, Modes, OperatorCount, OperatorFrequency, OperatorSpec,
-    OscillatorWave, OversamplingFactor, PanLaw, Partial, Partials, PeakDetection, PhaserControls,
+    HrirSphere, HysteresisDrive, Inline, KeySource, LadderSaturation, LadderType, LimiterControls,
+    LinearPhaseDesign, Lookahead, LowestPitch, MatrixResponses, MaxDecay, MaxGrains,
+    ModDelayControls, Mode, Modes, OperatorCount, OperatorFrequency, OperatorSpec, OscillatorWave,
+    OversamplingFactor, PanLaw, Partial, Partials, PeakDetection, PhaserControls,
     ReferenceDistance, ShapeKind, ShimmerControls, ShimmerLayout, SpringLength, SpringStages,
     Stages, Tap, TapSet, Tilt, TubeDrive, VelvetDensity, Waveshape, Wavetable,
 };
@@ -25,7 +25,7 @@ use tutti_nodes::{
     AutoPanConfig, BellFilterConfig, BitCrusherConfig, BrickwallLimiterConfig, ClickNodeConfig,
     ClickSettings, CombFilterConfig, CompressorConfig, ConvolverConfig, CrossoverConfig,
     CutFilterConfig, DcBlockerConfig, Decoding, DecorrelatorConfig, DelayConfig, DelayControls,
-    DelayLayout, DelaySync, DiodeClipperConfig, DistanceConfig, DistortionConfig, DynamicEqConfig,
+    DelayLayout, DiodeClipperConfig, DistanceConfig, DistortionConfig, DynamicEqConfig,
     EarlyReflectionsConfig, EnvelopeFilterConfig, EqBandConfig, FdnConfig, FdnNodeControls,
     FirConvolverConfig, FmConfig, FreeverbConfig, FrequencyShifterConfig, GateConfig,
     GranularConfig, GranularSource, GraphicEqConfig, HrtfBinauralConfig, HysteresisConfig,
@@ -38,10 +38,10 @@ use tutti_nodes::{
     WaveguideStringConfig, WavetableConfig,
 };
 use tutti_units::{
-    Amplitude, ArcDegrees, Azimuth, Bipolar, BitDepth, Cents, CompressionRatio, Db, Direction,
-    Drive, Elevation, Feedback, FrequencyRatio, Gain, HoldFactor, Hz, Metres, Mix, ModulationIndex,
-    Normalized, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds, Semitones, Speed, Spread,
-    StereoWidth,
+    Amplitude, ArcDegrees, Azimuth, Bipolar, BitDepth, Cents, CompressionRatio, Db, DelaySync,
+    Direction, Drive, Elevation, Feedback, FrequencyRatio, Gain, HoldFactor, Hz, KeyFilter, Metres,
+    Mix, ModulationIndex, Normalized, Q, Resonance, SampleRate, SampleSpan, Samples, Seconds,
+    Semitones, Speed, Spread, StereoWidth,
 };
 
 use tutti_fixtures::hrir::synthetic_hrir_sphere;
@@ -64,11 +64,11 @@ impl Params for MultibandControls {
 }
 
 /// One config's row: `base`, a variant `values` that moves every value it has (each
-/// param and each kinded setting; `None` for a config that holds none), and variants that
+/// param; `None` for a config that holds none), and variants that
 /// each change one structure field.
 ///
 /// Checks (a) the initials of `base` and `values` are what their built nodes start at,
-/// params and setting words; (b) `values` is the same structure as `base`, both ways,
+/// params; (b) `values` is the same structure as `base`, both ways,
 /// and moves every initial; (c) each structure variant is not, both ways. A config
 /// whose cells do not round-trip their values exactly fails (b), since the structure
 /// compare assembles one config's cells over the other's.
@@ -94,16 +94,6 @@ where
                 "{name}: {addr:?} starts at its initial"
             );
         }
-        let settings = config.build(&HostValues::new()).into_parts().settings;
-        let words: Vec<_> = settings
-            .iter()
-            .map(|s| (s.kind(), s.cell().load_word()))
-            .collect();
-        assert_eq!(
-            words,
-            initials.settings(),
-            "{name}: each setting starts at its word"
-        );
         assert!(
             config.same_structure(config),
             "{name}: a config is its own structure"
@@ -111,10 +101,7 @@ where
     }
     if let Some(values) = values {
         let (was, now) = (base.initials(), values.initials());
-        assert!(
-            !was.params().is_empty() || !was.settings().is_empty(),
-            "{name}: has values"
-        );
+        assert!(!was.params().is_empty(), "{name}: has values");
         assert_eq!(
             was.params().len(),
             now.params().len(),
@@ -123,9 +110,6 @@ where
         for (&(addr, a), &(other, b)) in was.params().iter().zip(now.params()) {
             assert_eq!(addr, other, "{name}: the same params");
             assert_ne!(a, b, "{name}: the values variant moves {addr:?}");
-        }
-        for (a, b) in was.settings().iter().zip(now.settings()) {
-            assert_ne!(a, b, "{name}: the values variant moves setting {a:?}");
         }
         assert!(
             base.same_structure(values),
@@ -148,7 +132,7 @@ where
     }
 }
 
-/// A node with no param and no kinded setting: its config lists no initial value, is its own
+/// A node with no param: its config lists no initial value, is its own
 /// structure, and each variant is a new node.
 fn check_plain<C>(name: &str, base: &C, structures: &[C])
 where
@@ -156,11 +140,9 @@ where
 {
     let initials = base.initials();
     assert!(
-        initials.params().is_empty() && initials.settings().is_empty(),
+        initials.params().is_empty(),
         "{name}: lists no initial value"
     );
-    let parts = base.build(&HostValues::new()).into_parts();
-    assert!(parts.settings.is_empty(), "{name}: the node has no setting");
     assert!(
         base.same_structure(&base.clone()),
         "{name}: a config is its own structure"

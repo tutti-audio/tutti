@@ -63,6 +63,8 @@ fn loadable::Loadable::retargeted
 fn loadable::Loadable::uncatalogued
 fn loadable::Loadable::under
 fn loadable::Resolved::bind
+fn locations::StandardLocations::folders
+fn locations::StandardLocations::from_environment
 fn mtime::Mtime::get
 fn mtime::Mtime::new
 fn scanner::ProbeFailure::blacklistable
@@ -123,6 +125,7 @@ struct catalog::PersistError
 struct catalog::SaveCatalog
 struct config::CatalogConfig
 struct loadable::Loadable
+struct locations::StandardLocations
 struct mtime::BeforeEpoch
 struct mtime::Mtime
 struct pedal::PedalError

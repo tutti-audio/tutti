@@ -383,7 +383,7 @@ fn a_harmony_config_has_no_structure_and_builds_a_node_sending_its_lanes() {
         &HarmonyConfig::default()
     ));
     let initials = NodeConfig::<f32>::initials(&one);
-    assert!(initials.params().is_empty() && initials.settings().is_empty());
+    assert!(initials.params().is_empty());
     let [lanes] = initials.published_values() else {
         panic!("the lanes are the one initial");
     };

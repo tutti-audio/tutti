@@ -3,12 +3,12 @@
 
 use tutti_units::{Gain, Samples};
 
-#[cfg(feature = "midi-hardware")]
-use crate::PeerResourceId;
 #[cfg(feature = "midi")]
 use crate::SinkId;
 #[cfg(feature = "midi-network")]
 use crate::{EndpointIdentity, NetworkId};
+#[cfg(feature = "midi-hardware")]
+use crate::{PeerResourceId, VirtualInputId};
 
 /// A wire's end: a node the app declared under a key, or one the session owns.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -63,6 +63,10 @@ pub enum SessionEnd {
     /// ([`MidiInput`](crate::MidiInput), [`MidiOutput`](crate::MidiOutput)).
     #[cfg(feature = "midi-hardware")]
     MidiPort(PeerResourceId),
+    /// A virtual input's receive end
+    /// ([`VirtualMidiInput`](crate::VirtualMidiInput)), a start.
+    #[cfg(feature = "midi-hardware")]
+    MidiVirtual(VirtualInputId),
     /// A host's sink ([`MidiSink`](crate::MidiSink)), an end.
     #[cfg(feature = "midi")]
     MidiSink(SinkId),

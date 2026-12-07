@@ -35,6 +35,12 @@ mod enumerate;
 mod input;
 mod output;
 mod poll;
+// Publishing a UMP Endpoint needs alsa-lib 1.2.13 (`cfg(alsa_ump_create)`); below it
+// the same surface refuses by name.
+#[cfg(alsa_ump_create)]
+pub(super) mod virtual_endpoint;
+#[cfg(not(alsa_ump_create))]
+#[path = "virtual_endpoint_refused.rs"]
 pub(super) mod virtual_endpoint;
 mod watch;
 

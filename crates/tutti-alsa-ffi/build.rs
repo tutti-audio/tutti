@@ -7,7 +7,9 @@
 //!   Everything the backend actually needs. Emits `DEP_ASOUND_ALSA_UMP=1`.
 //! - **1.2.13** — `snd_seq_create_ump_endpoint` / `snd_seq_create_ump_block`,
 //!   for *publishing* our own UMP endpoint rather than connecting to someone
-//!   else's. Emits `DEP_ASOUND_ALSA_UMP_CREATE=1`.
+//!   else's, and the `snd_ump_endpoint_info_set_*` / `snd_ump_block_info_set_*`
+//!   setters it fills a record with. Sets this crate's `cfg(alsa_ump_create)` and
+//!   emits `DEP_ASOUND_ALSA_UMP_CREATE=1`.
 //!
 //! # It degrades, it does not fail
 //!
@@ -35,6 +37,7 @@ fn main() {
     // This crate's own gate: the externs exist only when the probe succeeded,
     // so a missing alsa-lib means absent symbols, not a link error.
     println!("cargo::rustc-check-cfg=cfg(alsa_ump)");
+    println!("cargo::rustc-check-cfg=cfg(alsa_ump_create)");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
     }
@@ -68,6 +71,7 @@ fn main() {
     println!("cargo::metadata=alsa_ump=1");
 
     if (major, minor, patch) >= (1, 2, 13) {
+        println!("cargo::rustc-cfg=alsa_ump_create");
         println!("cargo::metadata=alsa_ump_create=1");
     } else {
         println!(

@@ -52,7 +52,6 @@ use crate::node::controls::ParamSet;
 use crate::node::fork::ForkSource;
 use crate::node::io::Io;
 use crate::node::render_mode::RenderMode;
-use crate::node::setting::ErasedSetting;
 use crate::node::shape::Shape;
 use crate::node::time::Offset;
 use crate::node::time::{Env, TransportPosition};
@@ -793,9 +792,6 @@ pub struct NodeParts<C, F: Float = f32> {
     /// The published cells the node owns, which the owner's collector adopts
     /// where the node enters, once beside [`cells`](Self::cells).
     pub adopted: Vec<Arc<dyn Adopt + Send + Sync>>,
-    /// The node's settings, one per cell, each under its kind; empty for a
-    /// node with none.
-    pub settings: Vec<ErasedSetting>,
 }
 
 impl<C, F: Float> NodeParts<C, F> {
@@ -832,7 +828,6 @@ impl<C, F: Float> NodeParts<C, F> {
             reclaimer: None,
             published: Vec::new(),
             adopted: Vec::new(),
-            settings: Vec::new(),
         }
     }
 
@@ -849,13 +844,6 @@ impl<C, F: Float> NodeParts<C, F> {
     #[must_use]
     pub fn reclaimer(mut self, reclaimer: Box<dyn Reclaim + Send>) -> Self {
         self.reclaimer = Some(reclaimer);
-        self
-    }
-
-    /// The node's settings: what a session's key sets and reads them through.
-    #[must_use]
-    pub fn settings(mut self, settings: Vec<ErasedSetting>) -> Self {
-        self.settings = settings;
         self
     }
 

@@ -8,7 +8,7 @@ use tutti_graph_node::{
     Prepare, SetError, Shape, Status, Stepped,
 };
 use tutti_rt::RtScope;
-use tutti_units::{Hz, UnitAddr, UnitParam};
+use tutti_units::{DelaySync, Hz, KeyFilter, UnitAddr, UnitParam};
 
 #[derive(Clone, Copy, Debug, PartialEq, Stepped)]
 pub enum Wave {
@@ -64,6 +64,26 @@ fn an_enum_is_stepped_in_declaration_order() {
     );
     assert_eq!(Wave::from_cell(1.4), Wave::Saw);
     assert_eq!(Wave::from_cell(1.6), Wave::Square);
+}
+
+/// The units' own enums are stepped in declaration order too: `DelaySync` and `KeyFilter` are
+/// the steps of the `Sync` and `KeyFilter` params, the last holding past the end.
+#[test]
+fn the_unit_enums_are_stepped_in_declaration_order() {
+    assert_codec(&[DelaySync::Free, DelaySync::Synced]);
+    assert_eq!(DelaySync::COUNT, 2);
+    assert_eq!(
+        [DelaySync::Free, DelaySync::Synced].map(Stepped::step),
+        [0, 1]
+    );
+    assert_codec(&[KeyFilter::Off, KeyFilter::HighPass, KeyFilter::BandPass]);
+    assert_eq!(KeyFilter::COUNT, 3);
+    assert_eq!(
+        [KeyFilter::Off, KeyFilter::HighPass, KeyFilter::BandPass].map(Stepped::step),
+        [0, 1, 2]
+    );
+    assert_eq!(KeyFilter::from_cell(1.6), KeyFilter::BandPass);
+    assert_eq!(KeyFilter::from_cell_checked(0.5), None);
 }
 
 /// A `bool` has two steps and an integer word has all its values.

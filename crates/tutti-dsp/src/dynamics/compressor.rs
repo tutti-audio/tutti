@@ -23,11 +23,11 @@ use crate::BlockMismatch;
 use crate::block::{expect_key_frames, expect_same_width};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, InputOutput, Mono, Planes};
-use tutti_units::{CompressionRatio, Db, Hz, Q, SampleRate, Seconds};
+use tutti_units::{CompressionRatio, Db, Hz, KeyFilter, Q, SampleRate, Seconds};
 
 use super::curves::{db_gain, gain_reduction, level_db};
 use super::gain_pass::{GAIN_RAMP, MAX_KNEE, floored, for_chunks, scale_by_gains};
-use super::key_filter::{KeyFilter, KeyPath};
+use super::key_filter::{KEY_FILTER_CUTOFF, KEY_FILTER_Q, KeyPath};
 use crate::follower::{Follower, Smoothed};
 use crate::{Lerp, Ramp, SimdLanes, Steps};
 
@@ -75,8 +75,8 @@ impl CompressorControls {
         release: Seconds::ZERO,
         makeup: Db::UNITY,
         key_filter: KeyFilter::Off,
-        key_cutoff: KeyFilter::DEFAULT_CUTOFF,
-        key_q: KeyFilter::DEFAULT_Q,
+        key_cutoff: KEY_FILTER_CUTOFF,
+        key_q: KEY_FILTER_Q,
     };
 }
 

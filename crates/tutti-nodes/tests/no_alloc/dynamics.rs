@@ -5,10 +5,10 @@ use crate::harness::{Gate, feeds};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_nodes::{
     BrickwallLimiterConfig, BrickwallLimiterNode, CompressorConfig, CompressorControls,
-    CompressorNode, GateConfig, GateControls, GateNode, KeyFilter, KeySource, LimiterConfig,
-    LimiterControls, LimiterNode, PeakDetection,
+    CompressorNode, GateConfig, GateControls, GateNode, KeySource, LimiterConfig, LimiterControls,
+    LimiterNode, PeakDetection,
 };
-use tutti_units::{CompressionRatio, Db, Seconds};
+use tutti_units::{CompressionRatio, Db, KeyFilter, Seconds};
 
 /// The rows of this file.
 pub(crate) const ROWS: &[fn()] = &[compressors, limiters, brickwall_limiters, gates];

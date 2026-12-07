@@ -15,6 +15,18 @@
 //! param now (a free-running LFO has a rate, a beat-synced one does not) is
 //! the session's, and a write to a param the node lacks is
 //! [`ValueErrorKind::NoSuchTarget`](crate::ValueErrorKind::NoSuchTarget).
+//!
+//! A stepped param (`sync`, `key_filter`) is a param like any other, in its enum as the unit,
+//! and a node that declares no `Sync` has no `sync()`:
+//!
+//! ```compile_fail,E0599
+//! use tutti_nodes::GateConfig;
+//! use tutti_session::Key;
+//!
+//! fn no_sync(gate: Key<GateConfig>) {
+//!     let _ = gate.sync();
+//! }
+//! ```
 
 use std::any::TypeId;
 
@@ -126,4 +138,6 @@ param_methods! {
     freeze, freeze_at => Freeze;
     hold, hold_at => Hold;
     range, range_at => Range;
+    sync, sync_at => Sync;
+    key_filter, key_filter_at => KeyFilter;
 }

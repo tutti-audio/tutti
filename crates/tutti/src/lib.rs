@@ -311,9 +311,9 @@ pub mod nodes {
         ConvolverConfig, ConvolverError, ConvolverNode, CrossoverConfig, CrossoverError,
         CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode, DcBlockerConfig,
         DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode, DelayConfig, DelayLayout,
-        DelayLayoutBuilder, DelayLayoutError, DelayNode, DelaySync, DiodeClipperConfig,
-        DiodeClipperNode, DistanceConfig, DistanceNode, DistortionConfig, DistortionNode,
-        DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
+        DelayLayoutBuilder, DelayLayoutError, DelayNode, DiodeClipperConfig, DiodeClipperNode,
+        DistanceConfig, DistanceNode, DistortionConfig, DistortionNode, DynamicEqConfig,
+        DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
         EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig, EnvelopeFollowerNode,
         EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode, FeedbackRouting,
         FeedbackRoutingBuilder, FeedbackRoutingError, FirConvolverConfig, FmConfig, FmNode,
@@ -321,7 +321,7 @@ pub mod nodes {
         GateNode, GranularConfig, GranularError, GranularNode, GranularSource, GraphicBands,
         GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode, HysteresisConfig,
         HysteresisNode, ImpulseResponses, InletFollowConfig, InletFollowControls, InletFollowNode,
-        InterpolationMode, IrLayout, KarplusStrongConfig, KarplusStrongNode, KeyFilter, KeySource,
+        InterpolationMode, IrLayout, KarplusStrongConfig, KarplusStrongNode, KeySource,
         LadderFilterConfig, LadderFilterNode, LadderType, LevellerConfig, LevellerNode, LfoConfig,
         LfoNode, LfoSync, LimiterConfig, LimiterNode, MatrixLayout, MetronomeMode, MidSideConfig,
         MidSideNode, ModDelayConfig, ModDelayLayout, ModDelayLayoutBuilder, ModDelayNode,
@@ -468,16 +468,16 @@ pub mod types {
     pub use tutti_units::{
         ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
-        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, Direction, Drive,
-        Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, LineBounds,
-        LineRange, Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange,
-        Moment, NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
-        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
-        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
-        SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
-        StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
-        UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
+        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, DelaySync, Direction,
+        Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
+        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilter, Latency, LineBounds, LineRange,
+        Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
+        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
+        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
+        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
+        StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange,
+        Velocity,
     };
     pub use tutti_units::{Blocks, Calls, Chunks, Phase, Quantity, Real, Resyncs, UndoSteps};
 }
@@ -507,13 +507,12 @@ pub mod graph {
     pub use tutti_graph::{GraphBuilder, Renderer};
     pub use tutti_graph_node::RangeView;
     pub use tutti_graph_node::{
-        Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ErasedSetting,
-        ForkByClone, HasParam, HasParams, HasPublished, HasSetting, HostValues, InBus, InEvents,
-        Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
-        ParamNode, ParamSet, ParamSetBuilder, ParamValue, Params, Prepare, ProjectValues,
-        Published, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget, RtValue,
-        SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
-        declare_params, param_parts,
+        Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ForkByClone, HasParam,
+        HasParams, HasPublished, HostValues, InBus, InEvents, Initials, Inputs, IntoNode, Io, Node,
+        NodeConfig, OutBus, OutEvents, Outputs, ParamFork, ParamNode, ParamSet, ParamSetBuilder,
+        ParamValue, Params, Prepare, ProjectValues, Published, PublishedInitial, PublishedKind,
+        RtLevel, RtRecord, RtTarget, RtValue, SampleRates, Scalar, SetError, SettingCell, Shape,
+        Shared, Status, Unforkable, declare_params, param_parts,
     };
     pub use tutti_graph_node::{
         BusInput, BusOutput, Channel, Chase, ConstantTag, Continuity, Due, Event, EventKind,
@@ -894,6 +893,7 @@ pub mod plugin {
         pub use tutti_plugin_db::{
             CatalogConfig, FormatMismatch, PluginDb, Probed, SaveCatalog, ScanError, ScanFuture,
             ScanPlugins, ScanProgressReader, ScanReport, ScannedPlugins, StaleScan,
+            StandardLocations,
         };
         pub use tutti_plugin_ipc::AudioConfig;
         pub use tutti_plugin_types::{
@@ -911,7 +911,7 @@ pub mod plugin {
 /// followers (`FollowTempo`, `FollowClock`, `FollowMachineControl`), the
 /// sync node that sends the transport (`SyncOut`, `SyncMessages`), a host's own output (`MidiSink`, `OpenMidiSink`, `Stamping`), and under `midi-hardware` a device (`MidiDeviceId`,
 /// `DeviceInfo`), the ports a session opens for them
-/// (`MidiInput`, `MidiOutput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
+/// (`MidiInput`, `MidiOutput`), an endpoint the app publishes (`VirtualSpec`, `VirtualEndpoint`, with the session's end of it, `VirtualMidiInput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
 /// its MIDI-CI peers support and how to switch one (`PeerProfiles`,
 /// `ListedProfile`, `SwitchRefusal`, `ProfilesChange`). The translation layer
 /// (`Midi2Translator`, `Midi1Translator`), the runtime's clock sync and the MIDI-CI codec
@@ -1022,6 +1022,10 @@ pub mod midi {
     pub use tutti_ump::{Held, HeldControllers, KeyBitset};
     pub use tutti_ump::{Join, PacketSpan, Spans};
 
+    #[cfg(feature = "midi-hardware")]
+    pub use tutti_midi_hardware::{
+        OpeningVirtualEndpoint, VirtualEndpoint, VirtualProtocol, VirtualSender, VirtualSpec,
+    };
     /// The session's one MIDI error: each cause (hardware, send) is its
     /// source.
     #[cfg(feature = "session")]
@@ -1036,15 +1040,17 @@ pub mod midi {
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
-        MidiInput, MidiOpenError, MidiOutput, OpenedMidiInput, OpenedMidiOutput, OpeningMidiInput,
-        OpeningMidiOutput,
+        MidiInput, MidiOpenError, MidiOutput, OpenVirtualEndpoint, OpenedMidiInput,
+        OpenedMidiOutput, OpenedVirtualMidiInput, OpeningMidiInput, OpeningMidiOutput,
+        OpeningVirtualMidiInput, VirtualInputId, VirtualMidiInput,
     };
 
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_ci::Whole;
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_device::{
-        DeviceInfo, Learned, Match, MidiDeviceId, MidiIdentity, SavedDevice,
+        BlockError, BlockField, DeviceInfo, FunctionBlock, FunctionBlockBuilder, Learned, Match,
+        MidiDeviceId, MidiIdentity, SavedDevice,
     };
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_hardware::{
@@ -1059,7 +1065,9 @@ pub mod midi {
         RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
     };
     #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
-    pub use tutti_ump::{EndpointName, InstanceIdError, Name, NameError, ProductInstanceId};
+    pub use tutti_ump::{
+        BlockName, EndpointName, InstanceIdError, Name, NameError, ProductInstanceId,
+    };
     /// Network MIDI 2.0 (M2-124) as the session's MIDI: a Client or a Host bound by
     /// `Midi::open_network_client` and `open_network_host`, its peers' input nodes and its output node, and the
     /// Hosts found by mDNS. Not on the web, which has no UDP sockets. Feature

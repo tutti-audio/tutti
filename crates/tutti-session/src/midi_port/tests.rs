@@ -1,6 +1,4 @@
 use super::*;
-use tutti_buffers::ChannelLayout;
-use tutti_buffers::InterleavedMut;
 use tutti_midi_device::{EndpointId, PortDirection};
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
 use tutti_units::{Frame, Moment, SampleRate};
@@ -10,13 +8,6 @@ fn ready<T, E: std::fmt::Debug>(wait: impl Future<Output = Result<T, E>>) -> T {
     match std::pin::pin!(wait).poll(&mut Context::from_waker(std::task::Waker::noop())) {
         Poll::Ready(outcome) => outcome.expect("a fake backend starts at once"),
         Poll::Pending => panic!("a fake backend's start is ready on the first poll"),
-    }
-}
-
-fn render(s: &mut Session, blocks: usize) {
-    let mut buf = vec![0.0f32; 512 * 2];
-    for _ in 0..blocks {
-        s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
     }
 }
 

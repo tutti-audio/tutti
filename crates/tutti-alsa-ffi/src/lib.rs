@@ -17,7 +17,7 @@
 //! | | |
 //! |---|---|
 //! | `Client` | an open sequencer client in UMP MIDI-2.0 mode: it closes on drop, and ports, subscriptions, `read_event`, `send_to_subscribers`, `stamp_port` and `list_ports` are methods |
-//! | `UmpEndpoint`, `UmpBlock` | what the sequencer records of a client's UMP Endpoint (the protocol in use as a `tutti_ump::Protocol`, the protocols offered as an `EndpointInfoNotification`) and its Function Blocks (a `FunctionBlockInfo` and a name), from `Client::ump_endpoint`; `Client::publish_ump_endpoint` records them for the client itself |
+//! | `UmpEndpoint`, `UmpBlock` | what the sequencer records of a client's UMP Endpoint (the protocol in use as a `tutti_ump::Protocol`, the protocols offered as an `EndpointInfoNotification`) and its Function Blocks (a `FunctionBlockInfo` and a name), from `Client::ump_endpoint`; with alsa-lib 1.2.13 or newer (`cfg(alsa_ump_create)`), `Client::publish_ump_endpoint` records them for the client itself |
 //! | `QueueClock` | the queue a stamped port reads its timestamps from, and the clock that says what time it is now |
 //! | `Poller`, `ClientHandle` | a client and a stop descriptor it owns, waited on with `poll(2)`: `Client::into_poller`, then `wait` and `wait_for`; a `ClientHandle` sends on the client from another thread without keeping it open |
 //! | `Event`, `Announced` | an event copied out of alsa-lib's buffer (a UMP message, an announcement or a notice), and what an announce-port event says |

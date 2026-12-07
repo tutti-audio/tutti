@@ -27,9 +27,9 @@
 use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{Float, InputOutput, Mono};
-use tutti_units::{Bpm, Feedback, ReadPosition, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Bpm, DelaySync, Feedback, ReadPosition, SampleRate, Samples, Seconds, Tail};
 
-use super::layout::{DELAY_SLEW, DelayControls, DelayLayout, DelaySync, MAX_DELAY_CHANNELS};
+use super::layout::{DELAY_SLEW, DelayControls, DelayLayout, MAX_DELAY_CHANNELS};
 use super::notes::NoteTimes;
 use super::routing::FeedbackRouting;
 use super::taps::{ring_seconds, trips};
