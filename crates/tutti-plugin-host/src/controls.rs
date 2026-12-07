@@ -393,8 +393,8 @@ impl PluginControls {
     }
 
     /// What the plugin's server lost of its own work (commands its render
-    /// thread never got, one-way edits the plugin refused, callbacks from a
-    /// forbidden thread), as the server last told them. Not
+    /// thread never got, one-way edits the plugin refused, callbacks off the
+    /// context its format allows, kept or refused), as the server last told them. Not
     /// [`bridge_losses`](Self::bridge_losses), which are the host side's.
     pub fn server_losses(&self) -> ServerLosses {
         self.chunks.server_losses()

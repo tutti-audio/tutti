@@ -61,10 +61,10 @@ impl MainThread {
 /// on the thread's first call and held for its life, so two threads never share
 /// one and it is never 0.
 fn current_id() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    static NEXT: crate::Mint = crate::Mint::new();
     with_thread_slot(|id| {
         if id.get() == 0 {
-            id.set(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            id.set(NEXT.mint().get());
         }
         id.get()
     })
