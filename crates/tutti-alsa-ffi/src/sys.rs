@@ -16,9 +16,10 @@
 //! # Version floors
 //!
 //! Everything declared here needs alsa-lib 1.2.10, reported by `build.rs` as
-//! `cfg(alsa_ump)` (and `DEP_ASOUND_ALSA_UMP` to dependents). It also detects
-//! 1.2.13 (`DEP_ASOUND_ALSA_UMP_CREATE`), which adds
-//! `snd_seq_create_ump_endpoint`; that is not declared here.
+//! `cfg(alsa_ump)` (and `DEP_ASOUND_ALSA_UMP` to dependents). The record setters
+//! (`snd_ump_endpoint_info_set_*`, `snd_ump_block_info_set_*`) and the calls that
+//! publish a record need 1.2.13, reported as `cfg(alsa_ump_create)`
+//! (`DEP_ASOUND_ALSA_UMP_CREATE`), and are declared only there.
 
 #![allow(
     non_camel_case_types,
@@ -542,6 +543,7 @@ unsafe extern "C" {
     );
 }
 
+#[cfg(alsa_ump_create)]
 unsafe extern "C" {
     /// Publish this client's endpoint record.
     pub(crate) fn snd_seq_set_ump_endpoint_info(seq: *mut snd_seq_t, info: *const c_void) -> c_int;

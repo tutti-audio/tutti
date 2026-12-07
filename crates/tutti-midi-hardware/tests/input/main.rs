@@ -13,7 +13,7 @@ mod hardware_poll_no_alloc;
 ))]
 mod listener;
 #[cfg(any(
-    all(target_os = "linux", feature = "sequencer-tests"),
+    all(target_os = "linux", feature = "sequencer-tests", alsa_ump_create),
     all(target_os = "macos", feature = "coremidi")
 ))]
 mod listing;
@@ -23,7 +23,7 @@ mod listing;
 ))]
 mod loopback;
 #[cfg(any(
-    all(target_os = "linux", feature = "sequencer-tests"),
+    all(target_os = "linux", feature = "sequencer-tests", alsa_ump_create),
     all(target_os = "macos", feature = "coremidi")
 ))]
 mod opening;
@@ -42,10 +42,10 @@ mod output;
 #[cfg_attr(midi_backend = "winmm", path = "target/winmm.rs")]
 #[cfg_attr(midi_backend = "midi_services", path = "target/midi_services.rs")]
 mod target;
-#[cfg(all(target_os = "linux", feature = "sequencer-tests"))]
+#[cfg(all(target_os = "linux", feature = "sequencer-tests", alsa_ump_create))]
 mod virtual_endpoint;
 #[cfg(any(
-    all(target_os = "linux", feature = "sequencer-tests"),
+    all(target_os = "linux", feature = "sequencer-tests", alsa_ump_create),
     all(target_os = "macos", feature = "coremidi")
 ))]
 mod virtual_loopback;

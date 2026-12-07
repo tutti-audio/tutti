@@ -106,6 +106,8 @@ impl VirtualMidiInput {
     /// What the input lost, cumulative: [`lost`](Losses::lost) and
     /// [`evicted`](Losses::evicted) are events its inlet had no room for (a
     /// stalled audio callback with a busy endpoint),
+    /// [`late`](Losses::late) are events the inlet emitted at the first frame of
+    /// the block that found them (they sound, late), and
     /// [`refused`](Losses::refused) are translated events its input node's
     /// mailbox had no room for in one block.
     #[must_use]

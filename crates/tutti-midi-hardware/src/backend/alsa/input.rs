@@ -37,11 +37,25 @@ pub(super) struct AlsaInput {
     /// the future once it returns from `poll`.
     pump: Option<Task<()>>,
     /// The pumped client, for a send on it from another thread.
+    #[cfg_attr(
+        not(alsa_ump_create),
+        allow(
+            dead_code,
+            reason = "only a virtual endpoint, which needs alsa-lib 1.2.13, sends"
+        )
+    )]
     client: ClientHandle,
 }
 
 impl AlsaInput {
     /// A handle that runs a call on the pumped client, alongside the pump's reads.
+    #[cfg_attr(
+        not(alsa_ump_create),
+        allow(
+            dead_code,
+            reason = "only a virtual endpoint, which needs alsa-lib 1.2.13, sends"
+        )
+    )]
     pub(super) fn client(&self) -> ClientHandle {
         self.client.clone()
     }
