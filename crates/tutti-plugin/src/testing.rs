@@ -917,5 +917,13 @@ pub fn handle_with_scripted_server(
         timeout: Duration::from_secs(5),
         origin: None,
     });
+    // The server's told losses reach the counters the controls read, as the
+    // node's event route does.
+    let counters = Arc::clone(ipc.chunk_counters());
+    ipc.forward_events(Some(Arc::new(move |event| {
+        if let tutti_plugin_ipc::IpcEvent::ServerLosses(losses) = event {
+            counters.note_server_losses(*losses);
+        }
+    })));
     (served_handle(&ipc), bridge, bridge_thread, server_thread)
 }

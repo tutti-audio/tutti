@@ -423,10 +423,11 @@ fn an_out_of_process_parameter_bypass_sends_the_write_to_the_plugin() {
 }
 
 /// **A served plugin's transport requests reach the facet in the order the
-/// server told them, and the one past the capacity is refused and counted.** The
-/// server tells 65 requests: the facet holds 64 in order, and counts 1. (The
-/// server's own refusals join `overflow` through the node's event route, which
-/// this rig has none of: `EventRoute`'s test pins them.)
+/// server told them, and its `overflow` is the client's refusals plus the
+/// server's told `transport_refused`.** The server tells 65 requests: the facet
+/// holds 64 in order and has refused 1. The server then tells it refused 3 more
+/// at its own queue, and `overflow` reads 4. (The rig forwards the server's told
+/// losses to the counters as the node's event route does.)
 /// Spec: tutti.ext-clap-transport-control.deliver#2, tutti.ext-clap-transport-control.deliver#3, tutti.ext-clap-transport-control.hosting#1, tutti.ext-clap-transport-control.counter#1
 #[test]
 fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted() {
@@ -434,6 +435,7 @@ fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted(
     use tutti_plugin_types::{TransportCells, TransportRequest};
     use tutti_units::Losses;
 
+    let server_refused = 3;
     let rows = TransportCells::CAPACITY + 1;
     let request = |i: usize| TransportRequest::Jump(tutti_units::Beat::new(i as f64));
     let (handle, _bridge, _bridge_thread, _server_thread) =
@@ -444,6 +446,18 @@ fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted(
                         request: request(i),
                     })
                 })
+                .chain([Say::from(News::ServerLosses {
+                    commands_refused: 0,
+                    edits_refused: 0,
+                    off_context_calls: tutti_units::Calls::new(0),
+                    detached_tasks: 0,
+                    lanes_lost: 0,
+                    nonfinite_blocks: tutti_units::Blocks::new(0),
+                    flushes_failed: tutti_units::Calls::new(0),
+                    panicked_callbacks: tutti_units::Calls::new(0),
+                    log_lines_lost: 0,
+                    transport_refused: server_refused,
+                })])
                 .chain([Say::from(ControlReply::ParameterList {
                     parameters: Vec::new(),
                 })])
@@ -461,7 +475,7 @@ fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted(
     tutti_fixtures::wait_until(
         "the 65th request to be refused",
         tutti_fixtures::HANG_GUARD,
-        || facet.overflow() == Losses::refused(1),
+        || facet.overflow() == Losses::refused(1 + server_refused),
     );
     let taken: Vec<_> = facet.by_ref().collect();
     assert_eq!(
