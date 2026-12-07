@@ -11,7 +11,7 @@
 //! The crate also holds the few pieces the engine shares with the node
 //! contract and nothing else reads: the host-side constructors of [`Io`] and
 //! [`EventWriter`], the audio-thread log record types, [`TransportHistory`]
-//! and the published-value cells ([`Published`], [`PublishedCell`]).
+//! and the published-value cells ([`Published`]).
 //!
 //! # Writing a node
 //!
@@ -520,7 +520,7 @@ pub use node::{
     Chase, ConstantTag, Cx, InPlaceTag, IntoNode, MAX_PORTS, Mask, Node, NodeParts, Prepare,
     Resolution, Scratch, SilenceTag, Status, Wired, WiredTag, narrow_tail,
 };
-pub use published::{ErasedPublished, HasPublished, Published, PublishedCell, PublishedKind};
+pub use published::{ErasedPublished, HasPublished, Published, PublishedKind};
 pub use rtlog::{
     LogFilter, LogSlots, MAX_FIELDS, RtLevel, RtRecord, RtTarget, RtValue, TEXT_CAPACITY,
 };
