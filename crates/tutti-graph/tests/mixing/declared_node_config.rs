@@ -1,6 +1,6 @@
 //! The `NodeConfig` the cells form of `declare_params!` writes: what is
 //! structure (`required`, `options`, whether an optional param is given) and
-//! what is a value (a param's or a setting's initial), the initials by
+//! what is a value (a param's initial), the initials by
 //! address, the node `build` makes, the host's values a build can take, and the
 //! identity an `Shared` compares by.
 
@@ -11,7 +11,7 @@ use tutti_graph_node::{
     Cx, HostValues, IntoNode, Io, Node, NodeConfig, Prepare, Shape, Shared, Status, declare_params,
 };
 use tutti_rt::{AtomicWord, Publisher};
-use tutti_units::{Amplitude, Db, Hz, SettingKind, SyncSetting, UnitAddr, UnitParam};
+use tutti_units::{Amplitude, Db, Hz, UnitAddr, UnitParam};
 
 #[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
@@ -36,7 +36,7 @@ declare_params!([] Voiced, VoicedConfig, VoicedCells {
         Volume => volume: Option<Amplitude> = None,
     }
     options { seed: u64 = 0 }
-    settings { mode @ SyncSetting: Mode = Mode::Off, shape: Mode = Mode::Off }
+    settings { shape: Mode = Mode::Off }
 });
 
 impl From<VoicedConfig> for Voiced {
@@ -69,17 +69,15 @@ fn config() -> VoicedConfig {
     VoicedConfig::new(ChannelLayout::MONO, table.clone())
 }
 
-/// A param's or a setting's initial is a value: a config differing only in
+/// A param's initial is a value: a config differing only in
 /// those makes the same node, and its initials say where.
 #[test]
-fn a_param_or_setting_initial_is_a_value_not_structure() {
+fn a_param_initial_is_a_value_not_structure() {
     let base = config();
-    let louder = config().cutoff(Hz::new(2_000.0)).mode(Mode::On);
+    let louder = config().cutoff(Hz::new(2_000.0));
     assert!(base.same_structure(&louder));
     assert!(louder.same_structure(&base));
     assert_ne!(base.initials().params(), louder.initials().params());
-    assert_eq!(base.initials().settings(), &[(SettingKind::Sync, 0)]);
-    assert_eq!(louder.initials().settings(), &[(SettingKind::Sync, 1)]);
 }
 
 /// A `required` value is structure: a different width, or a different `Shared`,
@@ -158,30 +156,16 @@ fn a_built_node_starts_its_params_at_the_initials() {
     }
 }
 
-/// The node `build` makes starts its setting at the config's initial word.
+/// A setting has no address, so a change cannot be written to a running node: it is
+/// structure.
 #[test]
-fn a_built_node_starts_its_setting_at_the_initial() {
-    let config = config().mode(Mode::On);
-    let node = config.build(&HostValues::new());
-    let settings = IntoNode::<f32>::into_parts(node).settings;
-    assert_eq!(settings.len(), 1);
-    assert_eq!(settings[0].kind(), SettingKind::Sync);
-    assert_eq!(settings[0].load::<Mode>(), Some(Mode::On));
-}
-
-/// A setting with no kind has no address, so a change cannot be written to a
-/// running node: it is structure. A kinded setting stays a value.
-#[test]
-fn a_setting_with_no_kind_is_structure() {
+fn a_setting_is_structure() {
     assert!(!config().same_structure(&config().shape(Mode::On)));
     assert!(
         config()
             .shape(Mode::On)
             .same_structure(&config().shape(Mode::On))
     );
-    assert!(config().same_structure(&config().mode(Mode::On)));
-    // It has no address, so the initials list only the kinded one.
-    assert_eq!(config().shape(Mode::On).initials().settings().len(), 1);
 }
 
 /// A host's value reaches a reader only when provided, and a reader made from

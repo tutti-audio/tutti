@@ -33,8 +33,8 @@ const dynamics::compressor::CompressorControls::DEFAULT
 const dynamics::dynamic_eq::DynamicEqControls::DEFAULT
 const dynamics::gain_pass::GAIN_RAMP
 const dynamics::gate::GateControls::DEFAULT
-const dynamics::key_filter::KeyFilter::DEFAULT_CUTOFF
-const dynamics::key_filter::KeyFilter::DEFAULT_Q
+const dynamics::key_filter::KEY_FILTER_CUTOFF
+const dynamics::key_filter::KEY_FILTER_Q
 const dynamics::leveller::LevellerControls::DEFAULT
 const dynamics::leveller::LevellerControls::MAX_RANGE
 const dynamics::limiter::LimiterBank::TRUE_PEAK_MARGIN
@@ -181,14 +181,12 @@ enum convolver::matrix::MatrixConvolverError
 enum decorrelator::VelvetNoiseError
 enum delay::InterpolationMode
 enum delay::layout::DelayLayoutError
-enum delay::layout::DelaySync
 enum delay::notes::NoteTimesError
 enum delay::position::DelayError
 enum delay::routing::FeedbackRoutingError
 enum delay::times::ChannelTimesError
 enum dither::DitherShape
 enum dynamics::dynamic_eq::DynamicMode
-enum dynamics::key_filter::KeyFilter
 enum dynamics::key_source::KeySource
 enum dynamics::limiter::PeakDetection
 enum early_reflections::EarlyReflectionsError
@@ -426,7 +424,7 @@ fn dynamics::gate::GateBank::new
 fn dynamics::gate::GateBank::process
 fn dynamics::gate::GateBank::reset
 fn dynamics::gate::GateBank::retarget
-fn dynamics::key_filter::KeyFilter::response
+fn dynamics::key_filter::key_response
 fn dynamics::leveller::LevellerBank::gain
 fn dynamics::leveller::LevellerBank::new
 fn dynamics::leveller::LevellerBank::process

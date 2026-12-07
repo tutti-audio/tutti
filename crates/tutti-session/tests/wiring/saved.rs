@@ -199,13 +199,14 @@ fn a_capture_restores_from_the_values_handle_on_another_thread() {
 
 /// **Every saved entry of a removed node is found by the node**: an app that drops a removed
 /// node's entries from a saved map filters by `AnyTarget::node`, and the node's mode, mix and
-/// setting entries are among those it finds, so none survives to land on a node that reuses the
+/// sync entries are among those it finds, so none survives to land on a node that reuses the
 /// key.
 #[test]
-fn a_removed_nodes_mode_mix_and_setting_are_found_by_its_node() {
+fn a_removed_nodes_mode_mix_and_sync_are_found_by_its_node() {
     use tutti_buffers::ChannelTopology;
     use tutti_music::NoteDuration;
-    use tutti_nodes::{DelayConfig, DelayLayout, DelaySync, MaxDelay, NoteTimes};
+    use tutti_nodes::{DelayConfig, DelayLayout, MaxDelay, NoteTimes};
+    use tutti_units::DelaySync;
     use tutti_units::{Mix, Seconds};
 
     let mut s = session();
@@ -231,10 +232,7 @@ fn a_removed_nodes_mode_mix_and_setting_are_found_by_its_node() {
         .collect();
     assert!(ours.iter().any(|t| t.is(delay.mix())), "the mix is found");
     assert!(ours.iter().any(|t| t.is(delay.mode())), "the mode is found");
-    assert!(
-        ours.iter().any(|t| t.is(delay.sync())),
-        "the setting is found"
-    );
+    assert!(ours.iter().any(|t| t.is(delay.sync())), "the sync is found");
     for target in &ours {
         saved.remove(target);
     }

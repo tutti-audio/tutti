@@ -92,14 +92,13 @@ const units::transport::SrcRatio::UNITY
 const units::transport::StretchFactor::MAX
 const units::transport::StretchFactor::MIN
 const units::transport::StretchFactor::UNITY
+enum delay_sync::DelaySync
 enum frame::At
+enum key_filter::KeyFilter
 enum param_range::ParamRange
 enum tail::Tail
 enum text::TextError
-enum unit_param::KeyFilterSetting
 enum unit_param::ParamAddr
-enum unit_param::SettingKind
-enum unit_param::SyncSetting
 enum unit_param::UnitParam
 fn bars::BarCount::get
 fn bars::BarCount::new
@@ -404,7 +403,5 @@ struct units::transport::SrcRatio
 struct units::transport::StretchFactor
 trait real::Real
 trait real::sealed::Sealed
-trait unit_param::Setting
-trait unit_param::sealed::Sealed
 trait units::Quantity
 trait units::Unit

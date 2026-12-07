@@ -218,7 +218,7 @@ impl<F: Float> From<ClickNodeConfig> for ClickNode<F> {
     }
 }
 
-/// A click node has no param and no kinded setting: the settings it shares are its
+/// A click node has no param: the settings it shares are its
 /// structure, so a config over other settings is a new node.
 impl<F: Float> NodeConfig<F> for ClickNodeConfig {
     type Node = ClickNode<F>;

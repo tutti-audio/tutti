@@ -19,11 +19,11 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_dsp::{Lfo, LfoWave};
 use tutti_graph_node::{
-    Continuity, Cx, Env, Io, Node, Offset, Prepare, Shape, Status, TransportPosition,
+    Continuity, Cx, Env, Io, Node, Offset, Params, Prepare, Shape, Status, Stepped,
+    TransportPosition,
 };
-use tutti_rt::AtomicWord;
 use tutti_units::{BeatsPerCycle, Bipolar, Hz, PhaseIncrement, SampleRate, Samples, Seconds};
-use tutti_units::{Latency, SyncSetting, Tail};
+use tutti_units::{Latency, Tail};
 
 // The waveform vocabulary is tutti-modulation's floor, re-exported so `use
 // tutti_nodes::LfoShape` resolves.
@@ -40,9 +40,9 @@ pub const LFO_SYNC_RAMP: Seconds = Seconds::new(0.05);
 
 /// What a running [`LfoNode`]'s phase follows: its own rate, or the transport beat.
 ///
-/// A setting, not a param: it has no port and is not modulated. The node reads the word
-/// once per block, so a store lands at the next block's first frame, never mid-block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, AtomicWord)]
+/// A stepped param ([`UnitParam::Sync`]): it has no port and is not modulated. The node reads
+/// its step once per block, so a write lands at the next block's first frame, never mid-block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Stepped)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum LfoSync {
@@ -151,8 +151,8 @@ fn continues(
 ///
 /// # Free or synced
 ///
-/// A running LFO switches between the two: the node's `sync` setting (`key.sync()`) is the
-/// word it reads, once per block, so a store lands at the next block's first frame. The rate is kept while
+/// A running LFO switches between the two: the node's `sync` param (`key.sync()`) is the
+/// step it reads, once per block, so a write lands at the next block's first frame. The rate is kept while
 /// synced and the beat span ([`beats_per_cycle`](Self::beats_per_cycle), from the config,
 /// not a param) while free. The output is continuous through a switch, and the synced
 /// clock stays the stateless beat lock (the same offline, and equal to a control lane's):
@@ -168,14 +168,14 @@ fn continues(
 ///   piece of a block against the previous piece's rolled on
 ///   ([`TransportPosition::continuity`]).
 ///
-/// **Fork, clone, reset.** A clone shares the sync word and carries the offset and its
+/// **Fork, clone, reset.** A clone shares the sync step and carries the offset and its
 /// remaining frames; a fork ([`ParamNode::fork_fresh`](tutti_graph_node::ParamNode::fork_fresh))
-/// holds a word of its own at the value at the fork and is reset: the free clock at cycle
+/// holds a step of its own at the value at the fork and is reset: the free clock at cycle
 /// zero and no offset. A reset drops the offset.
 #[derive(Clone, Debug)]
 pub struct LfoNode {
     wave: Waveform,
-    /// The rate and the depth, and the sync word.
+    /// The rate, the depth and the sync step.
     cells: LfoCells,
     /// The beat span of the synced clock, kept while free.
     beats_per_cycle: BeatsPerCycle,
@@ -198,29 +198,32 @@ pub struct LfoNode {
     prev: Option<(TransportPosition, Samples)>,
 }
 
-// The params an [`LfoNode`] lets the graph modulate, in port order: its depth and its
-// rate, whatever its sync; and the [`LfoConfig`] it is made from: its shape, its starting
-// depth, rate, beat span, phase and sync. Both params are read per frame. The sync is a
-// setting a running node reads once per block (no port).
-tutti_graph_node::declare_params!([] LfoNode,
-    /// The clock is chosen by `sync`, and the rate and the beat span are kept whichever it
-    /// is: a node keeps both, and a switch of the running node picks one. The default is a
-    /// free node at 1 Hz, one cycle a beat when synced.
-    #[derive(Copy, PartialEq)] LfoConfig, LfoCells {
-    required { shape: LfoShape }
-    params {
-        Depth => depth: Bipolar = Bipolar::MAX,
-        Rate => rate: Hz = Hz::new(1.0),
-    }
-    options {
-        seed: u64 = 0,
-        beats_per_cycle: BeatsPerCycle = BeatsPerCycle::of(1.0),
-        phase_offset: PhaseIncrement = PhaseIncrement::new(0.0)
-    }
-    settings {
-        sync @ SyncSetting: LfoSync = LfoSync::Free,
-    }
-});
+/// The config of an [`LfoNode`]: its shape, its starting depth, rate, beat span, phase and
+/// sync. The clock is chosen by `sync`, and the rate and the beat span are kept whichever it
+/// is: a node keeps both, and a switch of the running node picks one. The default is a free
+/// node at 1 Hz, one cycle a beat when synced.
+///
+/// The params an [`LfoNode`] lets the graph modulate, in port order, are its depth and its
+/// rate, whatever its sync; both are read per frame. The sync is a stepped param a running
+/// node reads once per block (no port).
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = LfoNode, cells = LfoCells)]
+pub struct LfoConfig {
+    #[required]
+    shape: LfoShape,
+    #[param(Depth, default = Bipolar::MAX)]
+    depth: Bipolar,
+    #[param(Rate, default = Hz::new(1.0))]
+    rate: Hz,
+    #[param(Sync, stepped, default = LfoSync::Free)]
+    sync: LfoSync,
+    #[option(default = 0)]
+    seed: u64,
+    #[option(default = BeatsPerCycle::of(1.0))]
+    beats_per_cycle: BeatsPerCycle,
+    #[option(default = PhaseIncrement::new(0.0))]
+    phase_offset: PhaseIncrement,
+}
 
 /// The config for a control-rate LFO's declaration: the same shape, seed,
 /// rate and phase. Beat-synced, it produces the values a control lane
@@ -316,9 +319,9 @@ impl<F: Float> Node<F> for LfoNode {
                 .map_or(depth_cell, |v| v.clamp(F::lit(-1.0), F::lit(1.0)))
         };
         let offset = self.phase_offset;
-        // The sync word is read once per block, never per frame: a store lands at the next
+        // The sync step is read once per block, never per frame: a write lands at the next
         // block's first frame.
-        let sync = self.cells.sync.load();
+        let sync = self.cells.sync.get();
         let previous = self.active.replace(sync);
         match sync {
             LfoSync::Free => {
@@ -469,7 +472,7 @@ mod tests {
     #[test]
     fn a_default_config_runs_free_at_one_hertz_and_keeps_a_one_beat_span() {
         let node = LfoNode::from(LfoConfig::new(LfoShape::Sine));
-        assert_eq!(node.cells.sync().load(), LfoSync::Free);
+        assert_eq!(node.cells.sync.get(), LfoSync::Free);
         assert_eq!(node.cells.rate.load(), Hz::new(1.0));
         assert_eq!(node.beats_per_cycle(), BeatsPerCycle::of(1.0));
         let out = render(node, 100.0, 26);
@@ -492,7 +495,7 @@ mod tests {
                 .sync(LfoSync::Synced),
         ] {
             let lfo = LfoNode::from(config);
-            assert_eq!(lfo.cells.sync().load(), LfoSync::Synced);
+            assert_eq!(lfo.cells.sync.get(), LfoSync::Synced);
             assert_eq!(lfo.beats_per_cycle(), BeatsPerCycle::of(4.0));
             assert_eq!(lfo.cells.rate.load(), Hz::new(2.0));
         }
@@ -501,7 +504,7 @@ mod tests {
                 .beats_per_cycle(BeatsPerCycle::of(4.0))
                 .rate(Hz::new(2.0)),
         );
-        assert_eq!(lfo.cells.sync().load(), LfoSync::Free);
+        assert_eq!(lfo.cells.sync.get(), LfoSync::Free);
         assert_eq!(lfo.beats_per_cycle(), BeatsPerCycle::of(4.0));
         assert_eq!(lfo.cells.rate.load(), Hz::new(2.0));
     }
@@ -509,7 +512,7 @@ mod tests {
     /// A fork starts from the values last set through the node's
     /// `ParamSet` and shares no cell with it (see
     /// `tutti_node_contract::assert_param_fork`). The declared params are the depth and
-    /// the rate whatever the config's sync.
+    /// the rate whatever the config's sync, and the sync, a stepped param with no port.
     #[test]
     fn the_declared_params_are_depth_and_rate_whatever_the_sync() {
         let free = LfoNode::from(LfoConfig::new(LfoShape::Sine).rate(Hz::new(2.0)));
@@ -523,7 +526,7 @@ mod tests {
                 ParamNode::<f32>::param_set(&node)
                     .params()
                     .collect::<Vec<_>>(),
-                [UnitParam::Depth, UnitParam::Rate]
+                [UnitParam::Depth, UnitParam::Rate, UnitParam::Sync]
             );
             assert_param_fork(node);
         }
@@ -800,10 +803,10 @@ mod tests {
             seed: 3,
         };
         let synced = LfoNode::from(LfoConfig::from(lfo));
-        assert_eq!(synced.cells.sync().load(), LfoSync::Synced);
+        assert_eq!(synced.cells.sync.get(), LfoSync::Synced);
         assert_eq!(synced.beats_per_cycle(), BeatsPerCycle::of(2.0));
         let free = LfoNode::from(LfoConfig::from(lfo.rate(Hz::new(187.5))));
-        assert_eq!(free.cells.sync().load(), LfoSync::Free);
+        assert_eq!(free.cells.sync.get(), LfoSync::Free);
         assert_eq!(free.cells.rate.load(), Hz::new(187.5));
         for beat in [0.0, 1.5, 9.0, 33.75] {
             let got = render_at(LfoNode::from(LfoConfig::from(lfo)), stopped_at(beat), 1)[0];
@@ -1001,7 +1004,7 @@ mod tests {
     fn a_switch_to_synced_slews_the_free_phase_onto_the_lock_over_the_ramp() {
         let mut d = saw(LfoSync::Free);
         run(&mut d, 0, 300, rolling);
-        d.node.cells.sync().store(LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Synced);
         let out = run(&mut d, 300, 600, rolling);
         let c0 = carry0(300);
         assert!((c0 - 0.40625).abs() < 1e-12);
@@ -1028,7 +1031,7 @@ mod tests {
     fn the_first_frame_after_a_switch_to_synced_continues_the_free_phase() {
         let mut d = saw(LfoSync::Free);
         let free = run(&mut d, 0, 300, rolling);
-        d.node.cells.sync().store(LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Synced);
         let first = run(&mut d, 300, BLOCK, rolling)[0];
         let step = FREE_HZ / SR;
         assert!(
@@ -1052,7 +1055,7 @@ mod tests {
     fn a_switch_to_free_runs_on_from_the_phase_the_output_is_at() {
         let mut d = saw(LfoSync::Synced);
         run(&mut d, 0, 300, rolling);
-        d.node.cells.sync().store(LfoSync::Free);
+        d.node.cells.sync.set(LfoSync::Free);
         let out = run(&mut d, 300, 300, rolling);
         assert_at(
             &out,
@@ -1068,9 +1071,9 @@ mod tests {
     fn a_switch_to_free_mid_ramp_starts_from_the_offset_phase() {
         let mut d = saw(LfoSync::Free);
         run(&mut d, 0, 300, rolling);
-        d.node.cells.sync().store(LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Synced);
         run(&mut d, 300, 100, rolling);
-        d.node.cells.sync().store(LfoSync::Free);
+        d.node.cells.sync.set(LfoSync::Free);
         let out = run(&mut d, 400, 200, rolling);
         let start = locked(400) + carry0(300) * 140.0 / RAMP as f64;
         assert_at(
@@ -1089,7 +1092,7 @@ mod tests {
         for switch in [100, 500, 1_100] {
             let mut d = saw(LfoSync::Free);
             run(&mut d, 0, switch, rolling);
-            d.node.cells.sync().store(LfoSync::Synced);
+            d.node.cells.sync.set(LfoSync::Synced);
             let out = run(&mut d, switch, RAMP + 400, rolling);
             assert_at(
                 &out[RAMP..],
@@ -1112,7 +1115,7 @@ mod tests {
         assert_eq!(set.set(UnitParam::Rate, 9.0), Ok(()));
         let after = run(&mut d, 300, 300, rolling);
         assert_at(&after, 300, locked, "synced at 9 Hz");
-        d.node.cells.sync().store(LfoSync::Free);
+        d.node.cells.sync.set(LfoSync::Free);
         let free = run(&mut d, 600, 300, rolling);
         assert_at(
             &free,
@@ -1121,7 +1124,7 @@ mod tests {
             "free at 9 Hz",
         );
         assert_eq!(d.node.beats_per_cycle(), BeatsPerCycle::of(4.0));
-        d.node.cells.sync().store(LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Synced);
         let back = run(&mut d, 900, RAMP + 300, rolling);
         assert_at(
             &back[RAMP..],
@@ -1147,7 +1150,7 @@ mod tests {
                 .rate(Hz::new(30.0));
             let mut d = Direct::new(LfoNode::from(config), SampleRate::of(SR), BLOCK);
             run(&mut d, 0, 300, |_| stopped(1.0));
-            d.node.cells.sync().store(LfoSync::Synced);
+            d.node.cells.sync.set(LfoSync::Synced);
             d
         };
         let ramp = |k: usize| 0.25 - 0.375 * (1.0 - k as f64 / RAMP as f64);
@@ -1211,7 +1214,7 @@ mod tests {
     fn a_clone_continues_the_ramp_a_fork_owns_its_word_and_a_reset_drops_the_offset() {
         let mut d = saw(LfoSync::Free);
         run(&mut d, 0, 300, rolling);
-        d.node.cells.sync().store(LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Synced);
         run(&mut d, 300, 100, rolling);
         let c0 = carry0(300);
         let (clone, fork) = ((*d.node).clone(), ParamNode::<f32>::fork_fresh(&*d.node));
@@ -1232,24 +1235,24 @@ mod tests {
             },
             "the clone's remaining steps",
         );
-        assert!(
-            std::ptr::eq(clone.node.cells.sync(), d.node.cells.sync()),
-            "a clone shares the word"
+        // The fork is the lock at once, with a step of its own at the value at the fork.
+        assert_eq!(fork.node.cells.sync.get(), LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Free);
+        assert_eq!(
+            clone.node.cells.sync.get(),
+            LfoSync::Free,
+            "a clone shares the step"
         );
-        // The fork is the lock at once, with a word of its own at the value at the fork.
-        assert_eq!(fork.node.cells.sync().load(), LfoSync::Synced);
-        assert!(!std::ptr::eq(fork.node.cells.sync(), d.node.cells.sync()));
-        d.node.cells.sync().store(LfoSync::Free);
-        assert_eq!(fork.node.cells.sync().load(), LfoSync::Synced);
-        fork.node.cells.sync().store(LfoSync::Free);
-        fork.node.cells.sync().store(LfoSync::Synced);
-        assert_eq!(d.node.cells.sync().load(), LfoSync::Free);
+        assert_eq!(fork.node.cells.sync.get(), LfoSync::Synced);
+        fork.node.cells.sync.set(LfoSync::Free);
+        fork.node.cells.sync.set(LfoSync::Synced);
+        assert_eq!(d.node.cells.sync.get(), LfoSync::Free);
         let locked_out = run(&mut fork, 400, 300, rolling);
         assert_at(&locked_out, 400, locked, "a fork has no offset");
         // A reset drops the offset of a node 100 frames into the ramp.
         let mut d = saw(LfoSync::Free);
         run(&mut d, 0, 300, rolling);
-        d.node.cells.sync().store(LfoSync::Synced);
+        d.node.cells.sync.set(LfoSync::Synced);
         run(&mut d, 300, 100, rolling);
         Node::<f32>::reset(&mut *d.node);
         let after = run(&mut d, 400, 300, rolling);

@@ -21,7 +21,7 @@ fn delay(width: u16, time: f64, feedback: f64, cross: f64) -> DelayNode<f32> {
             MaxDelay::of(Seconds::new(2.0)),
         ))
         .controls(DelayControls {
-            sync: tutti_nodes::DelaySync::Free,
+            sync: tutti_units::DelaySync::Free,
             time: Seconds::new(time),
             feedback: Feedback::new(feedback),
             cross_feedback: Feedback::new(cross),
@@ -44,7 +44,7 @@ fn phaser(width: u16, stages: usize, step: f64) -> PhaserNode<f32> {
 /// The free-running sine, the random-smooth shape (hashed on its own path, fast enough to
 /// step inside the warm-up) and the beat-synced path, which walks the block's `Env` frame by
 /// frame; its quarter-cycle offset puts the stopped transport's beat 0 on the sine's peak.
-/// The synced node's sync word is stored every 20 blocks (under the 2400-frame ramp's 37.5),
+/// The synced node's sync step is written every 20 blocks (under the 2400-frame ramp's 37.5),
 /// so the measured blocks run both clocks, the ramp, and a switch inside the ramp.
 fn lfo() {
     let gate = Gate::new(feeds::silence).warm(32).blocks(5_000);
@@ -57,17 +57,17 @@ fn lfo() {
         .sync(LfoSync::Synced)
         .phase_offset(PhaseIncrement::new(0.25));
     let node = LfoNode::from(beat);
-    let sync = tutti_graph_node::ParamNode::<f32>::settings(&node)
-        .into_iter()
-        .find(|setting| setting.kind() == tutti_units::SettingKind::Sync)
-        .expect("an LFO has a sync setting");
+    let sync = tutti_graph_node::ParamNode::<f32>::param_set(&node);
     gate.run("lfo beat-synced, switching", node, |_, i| {
-        let stored = sync.store(if (i / 20) % 2 == 0 {
+        let step = if (i / 20) % 2 == 0 {
             LfoSync::Synced
         } else {
             LfoSync::Free
-        });
-        assert!(stored);
+        };
+        assert_eq!(
+            sync.set(tutti_units::UnitParam::Sync, f64::from(step as u8)),
+            Ok(())
+        );
     });
 }
 

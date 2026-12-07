@@ -1624,7 +1624,7 @@ fn a_clip_config_has_no_structure_and_builds_a_node_playing_its_events() {
         &MidiClipConfig::default()
     ));
     let initials = NodeConfig::<f32>::initials(&one);
-    assert!(initials.params().is_empty() && initials.settings().is_empty());
+    assert!(initials.params().is_empty());
     let [clip] = initials.published_values() else {
         panic!("the clip is the one initial");
     };

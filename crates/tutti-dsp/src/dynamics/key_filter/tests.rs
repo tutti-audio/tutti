@@ -37,6 +37,14 @@ fn on(filter: KeyFilter) -> KeyPath<f32> {
     path
 }
 
+/// A key filter is the SVF response it is named for, and `Off` has none.
+#[test]
+fn a_key_filter_maps_to_its_svf_response() {
+    assert_eq!(key_response(KeyFilter::Off), None);
+    assert_eq!(key_response(KeyFilter::HighPass), Some(SvfType::HighPass));
+    assert_eq!(key_response(KeyFilter::BandPass), Some(SvfType::BandPass));
+}
+
 /// While off the stage is not run: the level is the key's own magnitude and the integrators
 /// stay at rest, however loud the key. The same key through the stage while on moves them.
 #[test]

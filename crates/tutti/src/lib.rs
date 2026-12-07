@@ -311,9 +311,9 @@ pub mod nodes {
         ConvolverConfig, ConvolverError, ConvolverNode, CrossoverConfig, CrossoverError,
         CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode, DcBlockerConfig,
         DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode, DelayConfig, DelayLayout,
-        DelayLayoutBuilder, DelayLayoutError, DelayNode, DelaySync, DiodeClipperConfig,
-        DiodeClipperNode, DistanceConfig, DistanceNode, DistortionConfig, DistortionNode,
-        DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
+        DelayLayoutBuilder, DelayLayoutError, DelayNode, DiodeClipperConfig, DiodeClipperNode,
+        DistanceConfig, DistanceNode, DistortionConfig, DistortionNode, DynamicEqConfig,
+        DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
         EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig, EnvelopeFollowerNode,
         EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode, FeedbackRouting,
         FeedbackRoutingBuilder, FeedbackRoutingError, FirConvolverConfig, FmConfig, FmNode,
@@ -321,7 +321,7 @@ pub mod nodes {
         GateNode, GranularConfig, GranularError, GranularNode, GranularSource, GraphicBands,
         GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode, HysteresisConfig,
         HysteresisNode, ImpulseResponses, InletFollowConfig, InletFollowControls, InletFollowNode,
-        InterpolationMode, IrLayout, KarplusStrongConfig, KarplusStrongNode, KeyFilter, KeySource,
+        InterpolationMode, IrLayout, KarplusStrongConfig, KarplusStrongNode, KeySource,
         LadderFilterConfig, LadderFilterNode, LadderType, LevellerConfig, LevellerNode, LfoConfig,
         LfoNode, LfoSync, LimiterConfig, LimiterNode, MatrixLayout, MetronomeMode, MidSideConfig,
         MidSideNode, ModDelayConfig, ModDelayLayout, ModDelayLayoutBuilder, ModDelayNode,
@@ -468,16 +468,16 @@ pub mod types {
     pub use tutti_units::{
         ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
-        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, Direction, Drive,
-        Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, LineBounds,
-        LineRange, Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange,
-        Moment, NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
-        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
-        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
-        SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
-        StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
-        UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
+        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, DelaySync, Direction,
+        Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
+        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilter, Latency, LineBounds, LineRange,
+        Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
+        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
+        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
+        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
+        StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange,
+        Velocity,
     };
     pub use tutti_units::{Blocks, Calls, Chunks, Phase, Quantity, Real, Resyncs, UndoSteps};
 }
@@ -507,13 +507,12 @@ pub mod graph {
     pub use tutti_graph::{GraphBuilder, Renderer};
     pub use tutti_graph_node::RangeView;
     pub use tutti_graph_node::{
-        Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ErasedSetting,
-        ForkByClone, HasParam, HasParams, HasPublished, HasSetting, HostValues, InBus, InEvents,
-        Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
-        ParamNode, ParamSet, ParamSetBuilder, ParamValue, Params, Prepare, ProjectValues,
-        Published, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget, RtValue,
-        SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
-        declare_params, param_parts,
+        Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ForkByClone, HasParam,
+        HasParams, HasPublished, HostValues, InBus, InEvents, Initials, Inputs, IntoNode, Io, Node,
+        NodeConfig, OutBus, OutEvents, Outputs, ParamFork, ParamNode, ParamSet, ParamSetBuilder,
+        ParamValue, Params, Prepare, ProjectValues, Published, PublishedInitial, PublishedKind,
+        RtLevel, RtRecord, RtTarget, RtValue, SampleRates, Scalar, SetError, SettingCell, Shape,
+        Shared, Status, Unforkable, declare_params, param_parts,
     };
     pub use tutti_graph_node::{
         BusInput, BusOutput, Channel, Chase, ConstantTag, Continuity, Due, Event, EventKind,

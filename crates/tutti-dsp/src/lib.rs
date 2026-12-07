@@ -47,7 +47,7 @@
 //!   functions, [`amplitude_to_db`]); the compressor ([`CompressorBank`], its threshold a
 //!   control signal, its makeup a [`Ramp`] over [`GAIN_RAMP`]) and the noise gate ([`GateBank`], its
 //!   range ramping likewise), both reading a [`KeySource`] (a side-chain bus or the signal
-//!   itself) through a [`KeyFilter`] that a control switches; the lookahead limiter ([`LimiterBank`],
+//!   itself) through a [`KeyFilter`](tutti_units::KeyFilter) that a control switches; the lookahead limiter ([`LimiterBank`],
 //!   its threshold and ceiling [`LimiterSignals`], its lookahead its latency); the brickwall
 //!   clipper ([`BrickwallBank`], its ceiling a per-frame control signal); the transient shaper
 //!   ([`TransientBank`]: one gain from a fast and a slow one-pole envelope; [`TransientDetector`]:
@@ -285,8 +285,8 @@ pub use decorrelator::{
 pub(crate) use delay::delay_step;
 pub use delay::{
     ChannelTimes, ChannelTimesError, DELAY_SLEW, DelayBank, DelayControls, DelayError, DelayLayout,
-    DelayLayoutBuilder, DelayLayoutError, DelayLine, DelayRamps, DelaySignals, DelaySync,
-    FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError, InterpolationMode, LinePosition,
+    DelayLayoutBuilder, DelayLayoutError, DelayLine, DelayRamps, DelaySignals, FeedbackRouting,
+    FeedbackRoutingBuilder, FeedbackRoutingError, InterpolationMode, LinePosition,
     MAX_DELAY_CHANNELS, MaxDelay, MaxDelayError, NoteTimes, NoteTimesError,
 };
 pub use diode_clipper::{ClipperDrive, ClipperDriveError, DiodeClipper, DiodeClipperControls};
@@ -300,13 +300,13 @@ pub use dither::{DitherNoise, DitherShape};
 pub use dynamics::{
     BandReductions, BandSettings, BankShape, BrickwallBank, BrickwallControls, BrickwallSignals,
     CompressorBank, CompressorControls, CompressorSignals, DynamicEqBank, DynamicEqControls,
-    DynamicMode, GAIN_RAMP, GateBank, GateControls, GateSignals, KeyFilter, KeySource,
-    LevellerBank, LevellerControls, LimiterBank, LimiterControls, LimiterCurve, LimiterSignals,
-    Lookahead, LookaheadError, MultibandBands, MultibandBandsError, MultibandBank,
+    DynamicMode, GAIN_RAMP, GateBank, GateControls, GateSignals, KEY_FILTER_CUTOFF, KEY_FILTER_Q,
+    KeySource, LevellerBank, LevellerControls, LimiterBank, LimiterControls, LimiterCurve,
+    LimiterSignals, Lookahead, LookaheadError, MultibandBands, MultibandBandsError, MultibandBank,
     MultibandSettings, MultibandSignals, PeakDetection, TransientBank, TransientControls,
     TransientDetector, TransientThreshold, TransientThresholdError, TransientTime,
     TransientTimeError, TransientTimes, TransientTimesError, amplitude_to_db,
-    compute_compressor_gain_reduction, compute_limiter_gain,
+    compute_compressor_gain_reduction, compute_limiter_gain, key_response,
 };
 pub use early_reflections::{EarlyReflections, EarlyReflectionsError, MAX_TAP_DELAY};
 pub use envelope::{

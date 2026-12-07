@@ -59,7 +59,6 @@ impl<F: Float> Editor<F> {
             reclaimer: _,
             published: _,
             adopted: _,
-            settings: _,
         } = node.into_parts();
         let wake = Wake::new();
         unit.bind_wake(wake.clone());
@@ -197,7 +196,6 @@ impl<F: Float> Editor<F> {
             reclaimer: _,
             published: _,
             adopted: _,
-            settings: _,
         } = node.into_parts();
         let wake = Wake::new();
         unit.bind_wake(wake.clone());

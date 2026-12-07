@@ -9,13 +9,13 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph_node::{ErasedPublished, ErasedSetting, Initials, NodeKey, SettingCell};
+use tutti_graph_node::{ErasedPublished, Initials, NodeKey, SettingCell};
 use tutti_music::MeterMap;
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
 use tutti_rt::{AtomicCell, AtomicWord, Mutex};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{LoopEdit, LoopRegion, ProjectMeter, Transport, TransportSettings};
-use tutti_units::{Amplitude, At, SettingKind};
+use tutti_units::{Amplitude, At};
 
 use super::error::SetRefusal;
 use super::saved::{capture, published_slot};
@@ -79,8 +79,6 @@ pub enum SlotId {
     RouteCurve(ShapeKey),
     /// A param's automation curve, by the key the compile holds it under.
     Automation(TargetKey),
-    /// A node's setting of a kind, the word it reads once per block.
-    Setting(NodeKey, SettingKind),
     /// A node's mode.
     Mode(NodeKey),
     /// A node's mix.
@@ -130,7 +128,6 @@ impl SlotId {
             | Self::RoutePolarity(_)
             | Self::RouteCurve(_)
             | Self::Automation(_)
-            | Self::Setting(..)
             | Self::Mode(_)
             | Self::Mix(_)
             | Self::Gain(_)
@@ -153,7 +150,7 @@ impl SlotId {
     /// listed, so a new one chooses.
     pub(crate) const fn node(self) -> Option<NodeKey> {
         match self {
-            Self::Setting(node, _) | Self::Mode(node) | Self::Mix(node) => Some(node),
+            Self::Mode(node) | Self::Mix(node) => Some(node),
             #[cfg(feature = "midi")]
             Self::ClipEvents(node) | Self::Harmony(node) => Some(node),
             #[cfg(feature = "sampler")]
@@ -250,16 +247,10 @@ impl FromIterator<SlotId> for Redeclared {
 
 impl Redeclared {
     /// The slots of the node at `node` whose declaration `new` changes from
-    /// `old`'s: a setting or a published value that one lists and the other
+    /// `old`'s: a published value that one lists and the other
     /// does not, or lists at another value. A slot neither lists is as the
     /// node made it and is not redeclared.
     pub(crate) fn between(node: NodeKey, old: &Initials, new: &Initials) -> Self {
-        let settings = old
-            .settings()
-            .iter()
-            .chain(new.settings())
-            .filter(|given| !old.settings().contains(given) || !new.settings().contains(given))
-            .map(|&(kind, _)| SlotId::Setting(node, kind));
         let published = old
             .published_values()
             .iter()
@@ -268,7 +259,7 @@ impl Redeclared {
                 !old.published_values().contains(given) || !new.published_values().contains(given)
             })
             .filter_map(|initial| published_slot(node, initial));
-        settings.chain(published).collect()
+        published.collect()
     }
 
     /// Whether the replace changed `id`'s declaration.
@@ -709,33 +700,6 @@ node_slot_target!(
     Speed
 );
 
-/// Generates a [`Key`](crate::Key)'s method for each setting kind, from the
-/// node's [`HasSetting`](tutti_graph_node::HasSetting): only a node that has the
-/// setting has the method.
-macro_rules! setting_methods {
-    ($($name:ident => $kind:ident, $marker:ident, $doc:literal;)+) => {
-        impl<N: ?Sized> crate::Key<N> {$(
-            #[doc = $doc]
-            #[must_use]
-            pub const fn $name(
-                self,
-            ) -> SettingTarget<<N as tutti_graph_node::HasSetting<tutti_units::$marker>>::Word>
-            where
-                N: tutti_graph_node::HasSetting<tutti_units::$marker>,
-            {
-                SettingTarget::new(SlotId::Setting(self.erase(), SettingKind::$kind))
-            }
-        )+}
-    };
-}
-
-setting_methods! {
-    sync => Sync, SyncSetting,
-        "How the node is timed, free or locked to the beat (only a node with the setting has this method).";
-    key_filter => KeyFilter, KeyFilterSetting,
-        "Which filter the detector hears its key through (only a node with the setting has this method).";
-}
-
 /// Generates a [`Key`](crate::Key)'s method for each published kind, from the
 /// node's [`HasPublished`](tutti_graph_node::HasPublished): only a node that
 /// publishes the kind has the method.
@@ -839,9 +803,9 @@ impl Mpe11Target {
 }
 
 /// A setting held in one atomic word ([`AtomicWord`]): the click's
-/// [`MetronomeMode`], as `session.click().mode()` names it, or a node's, as its
-/// key names it (`key.sync()`, `key.key_filter()`). The audio thread reads it
-/// once per block; a write lands at once.
+/// [`MetronomeMode`], as `session.click().mode()` names it. The audio thread reads it
+/// once per block; a write lands at once. A node's `sync` and `key_filter` are stepped
+/// params (`key.sync()`), not settings.
 pub struct SettingTarget<T> {
     id: SlotId,
     value: PhantomData<fn() -> T>,
@@ -1094,18 +1058,6 @@ macro_rules! published_kinds {
 }
 pub(super) use published_kinds;
 
-/// The slot a node's setting cell is registered as under `node`.
-pub(crate) fn setting_of(node: NodeKey, entry: &ErasedSetting) -> (SlotId, Erased) {
-    let slot = WordSlot {
-        cell: Arc::clone(entry.cell()),
-        of: entry.word(),
-    };
-    (
-        SlotId::Setting(node, entry.kind()),
-        erase(Arc::new(slot) as SlotCell<SettingWord>),
-    )
-}
-
 /// The tempo map, in the transport's settings.
 pub(crate) struct TempoCell {
     pub settings: TransportSettings,
@@ -1235,11 +1187,6 @@ pub struct SettingWord {
 }
 
 impl SettingWord {
-    /// `word` of the enum `of`.
-    pub(crate) fn new(word: u64, of: TypeId) -> Self {
-        Self { word, of }
-    }
-
     fn of<T: AtomicWord + 'static>(value: T) -> Self {
         Self {
             word: value.to_word(),

@@ -350,7 +350,7 @@ pub use delay::{DelayConfig, DelayKernel, DelayNode, DelaySet};
 // `tutti-dsp`'s only.
 pub use tutti_dsp::{
     ChannelTimes, ChannelTimesError, DelayControls, DelayLayout, DelayLayoutBuilder,
-    DelayLayoutError, DelaySync, FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError,
+    DelayLayoutError, FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError,
     InterpolationMode, MaxDelay, MaxDelayError, NoteTimes, NoteTimesError,
 };
 
@@ -424,8 +424,8 @@ pub use dynamics::{
 // key a compressor or a gate listens to.
 pub use tutti_dsp::{
     ChannelWeightError, CompressorControls, DynamicEqControls, DynamicMode, GateControls,
-    KeyFilter, KeySource, LevellerControls, LimiterControls, Lookahead, MultibandBands,
-    PeakDetection, TransientControls,
+    KeySource, LevellerControls, LimiterControls, Lookahead, MultibandBands, PeakDetection,
+    TransientControls,
 };
 
 // Utilities: polarity, mid/side and stereo width.

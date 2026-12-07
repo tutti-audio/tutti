@@ -242,7 +242,6 @@ impl<F: Float> GraphBuilder<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         } = node.into_parts();
         let unit = NodeParts {
             node,
@@ -253,7 +252,6 @@ impl<F: Float> GraphBuilder<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         };
         (self.insert(N::kind(), unit), controls)
     }
@@ -818,7 +816,6 @@ impl<F: Float> Renderer<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         } = node.into_parts();
         let shape = node.shape();
         let mut g = GraphBuilder::<F>::with_format(
@@ -834,7 +831,6 @@ impl<F: Float> Renderer<F> {
             reclaimer,
             published,
             adopted,
-            settings,
         };
         let key = g.insert(N::kind(), unit);
         for c in 0..usize::from(shape.audio_in().count()) {

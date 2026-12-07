@@ -6,22 +6,21 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::Fade;
-use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status, declare_params};
-use tutti_rt::AtomicWord;
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status, Stepped};
 use tutti_session::{
     ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,
     ValueErrorKind,
 };
-use tutti_units::{Hz, SampleRate, Samples, SyncSetting};
+use tutti_units::{Hz, SampleRate, Samples};
 
-#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
+#[derive(Clone, Copy, Debug, PartialEq, Stepped)]
 #[repr(u8)]
 pub enum Mode {
     Off,
     On,
 }
 
-/// A silent source with a cutoff, a kinded setting, and an option and a width
+/// A silent source with a cutoff, a stepped mode, and an option and a width
 /// that are structure.
 #[derive(Clone)]
 pub struct Tone {
@@ -29,12 +28,18 @@ pub struct Tone {
     cells: ToneCells,
 }
 
-declare_params!([] Tone, ToneConfig, ToneCells {
-    required { layout: ChannelLayout }
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-    options { seed: u64 = 0 }
-    settings { mode @ SyncSetting: Mode = Mode::Off }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Tone, cells = ToneCells)]
+pub struct ToneConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Sync, stepped, default = Mode::Off)]
+    mode: Mode,
+    #[option(default = 0)]
+    seed: u64,
+}
 
 impl From<ToneConfig> for Tone {
     fn from(config: ToneConfig) -> Self {
@@ -162,9 +167,9 @@ fn an_unchanged_initial_leaves_a_set_value() {
     assert_eq!(s.get(key.cutoff()).unwrap(), Hz::new(500.0));
 }
 
-/// **A kinded setting's changed initial is written** like a param's.
+/// **A stepped param's changed initial is written** like any param's.
 #[test]
-fn a_changed_setting_initial_is_written() {
+fn a_changed_stepped_initial_is_written() {
     let mut s = session();
     declare(&mut s, tone());
     let key = s.key::<ToneConfig>(&"a").unwrap();

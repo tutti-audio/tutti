@@ -1,27 +1,26 @@
-//! A node's discrete settings through its key: `key.sync()` and `key.key_filter()` set and
-//! read the word the node reads once per block, as `session.click().mode()` does for the
-//! click. Every figure is analytic: the echo of a constant through a delay is its time in
+//! A node's stepped params through its key: `key.sync()` and `key.key_filter()` set and
+//! read the step the node reads once per block. Every figure is analytic: the echo of a constant through a delay is its time in
 //! frames, a high-passed key's reduction is the static curve at the filter's closed-form
 //! magnitude, and a stopped transport locks a beat-synced sawtooth to its first sample.
 
 use core::f64::consts::PI;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
 use tutti_graph_node::{
-    Cx, ForkByClone, Io, Node, NodeConfig, Prepare, Shape, Status, declare_params,
+    Cx, ForkByClone, Io, Node, NodeConfig, Params, Prepare, Shape, Status, Stepped,
 };
 use tutti_music::NoteDuration;
 use tutti_nodes::testing::{Const, Osc};
 use tutti_nodes::{
     CompressorConfig, CompressorControls, DelayConfig, DelayControls, DelayLayout, DelayNode,
-    DelaySync, GateConfig, GateControls, KeyFilter, KeySource, LfoConfig, LfoShape, LfoSync,
-    MaxDelay, NoteTimes,
+    GateConfig, GateControls, KeySource, LfoConfig, LfoShape, LfoSync, MaxDelay, NoteTimes,
 };
 use tutti_session::{
     Declarations, Graph, IntoPatch, Key, MainOutput, Mention, NodeDecl, Session, ValueErrorKind,
     WireStart, Wires,
 };
 use tutti_units::{
-    Amplitude, BeatsPerCycle, CompressionRatio, Db, Feedback, Hz, Q, SampleRate, Seconds,
+    Amplitude, BeatsPerCycle, CompressionRatio, Db, DelaySync, Feedback, Hz, KeyFilter, Q,
+    SampleRate, Seconds,
 };
 
 const RATE: usize = 48_000;
@@ -102,7 +101,7 @@ fn echo_frame(out: &[f32]) -> usize {
     out.iter().position(|&v| v != 0.0).expect("an echo")
 }
 
-/// **A delay's sync set before its first block is the word its first block reads**: free it
+/// **A delay's sync set before its first block is the step its first block reads**: free it
 /// echoes a constant at its 0.25 s (12 000 frames), synced it echoes at the quarter note of the
 /// session's 120 bpm (24 000 frames).
 #[test]
@@ -273,9 +272,9 @@ fn an_lfos_sync_set_through_its_key_locks_it_to_the_beat() {
     }
 }
 
-/// **A setting reads back every word it was set to**, for each setting a node has.
+/// **A stepped param reads back every step it was set to**, for each a node has.
 #[test]
-fn a_setting_reads_back_every_word_it_was_set_to() {
+fn a_stepped_param_reads_back_every_step_it_was_set_to() {
     let (mut s, delay) = delay_rig();
     for word in [DelaySync::Synced, DelaySync::Free] {
         s.set(delay.sync().to(word)).unwrap();
@@ -303,10 +302,10 @@ fn a_setting_reads_back_every_word_it_was_set_to() {
     }
 }
 
-/// **A removed node's setting is refused at the call** with the named error, whatever the
-/// word, and is no longer readable.
+/// **A removed node's stepped param is refused at the call** with the named error, whatever the
+/// step, and is no longer readable.
 #[test]
-fn a_removed_nodes_setting_is_refused() {
+fn a_removed_nodes_stepped_param_is_refused() {
     let (mut s, delay) = delay_rig();
     s.set(delay.sync().to(DelaySync::Synced)).unwrap();
     s.remove(delay).unwrap();
@@ -319,10 +318,10 @@ fn a_removed_nodes_setting_is_refused() {
     );
 }
 
-/// **A saved session keeps a node's setting**: restored over a later write, the word is the
-/// one saved.
+/// **A saved session keeps a node's stepped param**: restored over a later write, the step is
+/// the one saved.
 #[test]
-fn a_restored_session_keeps_the_setting_it_saved() {
+fn a_restored_session_keeps_the_step_it_saved() {
     let (s, delay) = delay_rig();
     s.set(delay.sync().to(DelaySync::Synced)).unwrap();
     let saved = s.saved_values().unwrap();
@@ -331,8 +330,8 @@ fn a_restored_session_keeps_the_setting_it_saved() {
     assert_eq!(s.get(delay.sync()).unwrap(), DelaySync::Synced);
 }
 
-/// A setting enum of the test's own, which the session does not know.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, tutti_rt::AtomicWord)]
+/// A stepped enum of the test's own, which the session does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Stepped)]
 #[repr(u8)]
 pub enum Pace {
     Slow,
@@ -340,16 +339,18 @@ pub enum Pace {
     Frantic,
 }
 
-/// A source whose output is the index of the word its `Sync` setting holds, in the test's own
-/// enum.
+/// A source whose output is the step its `Sync` param holds, in the test's own enum.
 #[derive(Clone)]
 pub struct Metronome {
     cells: MetronomeCells,
 }
 
-declare_params!([] Metronome, MetronomeConfig, MetronomeCells {
-    settings { pace @ tutti_units::SyncSetting: Pace = Pace::Slow }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Metronome, cells = MetronomeCells)]
+pub struct MetronomeConfig {
+    #[param(Sync, stepped, default = Pace::Slow)]
+    pace: Pace,
+}
 
 impl From<MetronomeConfig> for Metronome {
     fn from(config: MetronomeConfig) -> Self {
@@ -365,17 +366,16 @@ impl Node for Metronome {
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(f32::from(self.cells.pace.load() as u8));
+        io.output(0).fill(f32::from(self.cells.pace.get() as u8));
         Status::Modified
     }
     fn reset(&mut self) {}
 }
 
-/// **A node's setting in an enum the session has never heard of is set and read through
-/// `key.sync()`**, and the node's own cell holds what was set: the session addresses the word,
-/// never the node's enum.
+/// **A node's stepped param in an enum the session has never heard of is set and read through
+/// `key.sync()`**, and the node's own cell holds what was set.
 #[test]
-fn a_setting_in_the_nodes_own_enum_is_set_and_read_through_its_key() {
+fn a_step_in_the_nodes_own_enum_is_set_and_read_through_its_key() {
     let mut s = session();
     s.patch((
         NodeDecl::new("metronome", MetronomeConfig::new()),
@@ -383,22 +383,22 @@ fn a_setting_in_the_nodes_own_enum_is_set_and_read_through_its_key() {
     ))
     .expect("patches");
     let node = s.key::<MetronomeConfig>(&"metronome").expect("declared");
-    for word in [Pace::Frantic, Pace::Fast, Pace::Slow] {
-        s.set(node.sync().to(word)).unwrap();
-        assert_eq!(s.get(node.sync()).unwrap(), word);
+    for pace in [Pace::Frantic, Pace::Fast, Pace::Slow] {
+        s.set(node.sync().to(pace)).unwrap();
+        assert_eq!(s.get(node.sync()).unwrap(), pace);
         assert_eq!(
             render(&mut s, BLOCK)[BLOCK - 1],
-            f32::from(word as u8),
+            f32::from(pace as u8),
             "the node's own cell holds what was set"
         );
     }
 }
 
-/// **A redeclaration keeps a setting the app set, unless its declared initial changed**: a
+/// **A redeclaration keeps a stepped param the app set, unless its declared initial changed**: a
 /// delay set to `Synced` and redeclared `Free` (as the first was) reads `Synced`; one declared
 /// `Synced` (a changed declaration) reads its new initial.
 #[test]
-fn a_redeclaration_keeps_a_set_setting_unless_its_initial_changed() {
+fn a_redeclaration_keeps_a_set_step_unless_its_initial_changed() {
     let mut s = session();
     s.patch(delay_decl(0.25, DelaySync::Free)).expect("patches");
     let delay = s.key::<DelayConfig>(&"delay").expect("declared");

@@ -1,17 +1,14 @@
 //! The feed-forward [`CompressorNode`] with an external side-chain, soft knee and
 //! makeup gain.
 
-use std::sync::Arc;
-
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_buffers::{Float, Planes};
 use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, CompressorBank, CompressorControls, CompressorSignals,
-    KeyFilter, KeySource, Lerp, SimdLanes,
+    KeySource, Lerp, SimdLanes,
 };
-use tutti_graph_node::{ErasedSetting, HasSetting, Shape};
-use tutti_rt::AtomicCell;
-use tutti_units::{CompressionRatio, Db, Hz, KeyFilterSetting, Q, SampleRate, Seconds, Tail};
+use tutti_graph_node::Shape;
+use tutti_units::{CompressionRatio, Db, Hz, KeyFilter, Q, SampleRate, Seconds, Tail};
 
 use super::keyed_shape;
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
@@ -46,12 +43,12 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// # The key filter
 ///
 /// The detector hears the key through a [`KeyFilter`], a high-pass or a band-pass, and the
-/// signal the gain is applied to is never filtered. The filter is a setting a running node
-/// switches, off by default ([`CompressorControls::key_filter`] starts it): the node's `key_filter` setting is the word it reads
+/// signal the gain is applied to is never filtered. The filter is a stepped param a running node
+/// switches, off by default ([`CompressorControls::key_filter`] starts it): the node's `key_filter` param is the step it reads
 /// once per grid period (`session.set(key.key_filter().to(KeyFilter::HighPass))`), and [`KeyFilter::Off`] leaves the filter unrun. The node always has
 /// the cutoff ([`UnitParam::Cutoff`](tutti_units::UnitParam::Cutoff), [`Hz`], 100 Hz) and the Q
-/// ([`UnitParam::Q`](tutti_units::UnitParam::Q), [`Q`], Butterworth) after the makeup, so
-/// eight params in all; while the filter is off they are not in use and are kept, and a switch
+/// ([`UnitParam::Q`](tutti_units::UnitParam::Q), [`Q`], Butterworth) after the makeup, and the key filter itself (a stepped param, [`UnitParam::KeyFilter`](tutti_units::UnitParam::KeyFilter)) last,
+/// so nine params in all; while the filter is off they are not in use and are kept, and a switch
 /// in lands on them and starts the filter from silence. The filter's coefficients ramp to a new
 /// cutoff over one grid period.
 ///
@@ -127,9 +124,7 @@ impl CompressorConfig {
 }
 
 kernel_config!(CompressorConfig => CompressorNode<F> where [F: Float + SimdLanes + Lerp],
-set(c): CompressorSet = CompressorSet {
-    key_filter: Arc::new(AtomicCell::new(c.controls.key_filter)),
-});
+set(_): CompressorSet = CompressorSet);
 
 impl<F: Float + SimdLanes + Lerp> From<CompressorConfig> for CompressorNode<F> {
     fn from(config: CompressorConfig) -> Self {
@@ -142,18 +137,12 @@ impl<F: Float + SimdLanes + Lerp> From<CompressorConfig> for CompressorNode<F> {
 }
 
 /// The compressor's controls: threshold, knee, ratio, attack, release and makeup, then the key
-/// filter's cutoff and Q. It holds the key filter's word too, which is not a port: the
-/// controls it assembles read it.
-#[derive(Clone, Debug)]
-pub struct CompressorSet {
-    key_filter: Arc<AtomicCell<KeyFilter>>,
-}
+/// filter's cutoff and Q, then the key filter (the last port, a stepped param).
+#[derive(Clone, Copy, Debug)]
+pub struct CompressorSet;
 
 control_set! {
-    CompressorSet(s): CompressorControls = CompressorControls {
-        key_filter: s.key_filter.load(),
-        ..CompressorControls::DEFAULT
-    };
+    CompressorSet(s): CompressorControls = CompressorControls::DEFAULT;
     live: (all);
     Threshold => Db = threshold { fast },
     Knee => Db = knee { whole },
@@ -165,26 +154,13 @@ control_set! {
     GainDb => Db = makeup { whole },
     // The filter's coefficients ramp in the bank, over one grid period.
     Cutoff => Hz = key_cutoff { whole },
-    Q => Q = key_q { whole };
+    Q => Q = key_q { whole },
+    // A stepped param: the filter starts and stops with a switch, so it lands whole.
+    KeyFilter => KeyFilter = key_filter { whole, no_ring };
 
     fn defaults(&self) -> CompressorControls {
         CompressorControls::DEFAULT
     }
-
-    fn settings(&self) -> Vec<ErasedSetting> {
-        vec![ErasedSetting::new::<Self, KeyFilterSetting>(Arc::clone(&self.key_filter))]
-    }
-
-    fn detach(&mut self) {
-        self.key_filter = Arc::new(AtomicCell::new(self.key_filter.load()));
-    }
-}
-
-/// Which [`KeyFilter`] the detector hears the key through: the node reads it once per grid
-/// period, and a store lands at the next. A clone shares it; a fork holds one of its own, at
-/// the value at the fork.
-impl HasSetting<KeyFilterSetting> for CompressorSet {
-    type Word = KeyFilter;
 }
 
 /// The compressor as a [`Kernel`]: a [`CompressorBank`] sized at the prepared rate, its
@@ -630,7 +606,8 @@ mod tests {
                 UnitParam::Release,
                 UnitParam::GainDb,
                 UnitParam::Cutoff,
-                UnitParam::Q
+                UnitParam::Q,
+                UnitParam::KeyFilter
             ][..]
         );
         assert_eq!(shape.audio_in().count(), 2);
@@ -645,12 +622,38 @@ mod tests {
             0.0,
             100.0,
             Q::BUTTERWORTH.get(),
+            0.0,
         ]
         .into_iter()
         .enumerate()
         {
             assert_eq!(m.param_base(k), Some(base), "control {k}'s base");
         }
+    }
+
+    /// The key filter is the last row: a cell of 1 selects the second step, its tail is never
+    /// read (`no_ring`), and a lane driving it leaves the reported tail `None`.
+    #[test]
+    fn the_key_filter_row_is_last_selects_by_step_and_leaves_the_tail_none() {
+        use crate::ControlSet as _;
+        let set = CompressorSet;
+        assert_eq!(set.addrs().len(), 9);
+        assert_eq!(
+            set.addrs()[8],
+            tutti_units::UnitAddr::first(UnitParam::KeyFilter)
+        );
+        let mut raw = [0.0; 9];
+        set.flatten(&CompressorControls::DEFAULT, &mut raw);
+        raw[8] = 1.0;
+        assert_eq!(set.assemble(&raw).key_filter, KeyFilter::HighPass);
+        assert_eq!(
+            crate::test_support::non_ringing(&set),
+            [tutti_units::UnitAddr::first(UnitParam::KeyFilter)]
+        );
+        crate::test_support::assert_driven_row_reports_no_tail(
+            &mut prepared_at(comp(-20.0, 4.0, 0.0001, 0.1), RATE_44K),
+            8,
+        );
     }
 
     /// A fed threshold is read per frame: a frame fed a lower threshold than the cell's is

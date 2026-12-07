@@ -10,18 +10,15 @@ use tutti_buffers::MaxBlock;
 use tutti_buffers::{Float, InputOutput};
 use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, DelayBank, DelayControls, DelayLayout, DelayRamps, DelaySignals,
-    DelaySync, GAIN_RAMP, Lerp, MaxDelay,
+    GAIN_RAMP, Lerp, MaxDelay,
 };
-use tutti_graph_node::{Cost, ErasedSetting, HasSetting, Shape};
-use tutti_rt::AtomicCell;
-use tutti_units::{Bpm, Feedback, SampleRate, Seconds, SyncSetting, Tail};
+use tutti_graph_node::{Cost, Shape};
+use tutti_units::{Bpm, DelaySync, Feedback, SampleRate, Seconds, Tail};
 
 #[cfg(doc)]
 use tutti_buffers::ChannelTopology;
 #[cfg(doc)]
 use tutti_dsp::{ChannelTimes, FeedbackRouting, InterpolationMode};
-
-use std::sync::Arc;
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
 use crate::tail_clock::frames_tail;
@@ -80,9 +77,9 @@ impl DelayConfig {
 /// # Seconds or notes
 ///
 /// The delay is timed in seconds or in notes, and a running delay switches between the two:
-/// the node's `sync` setting is the word it reads, once per block, [`DelaySync::Free`] or
+/// the node's `sync` param is the step it reads, once per block, [`DelaySync::Free`] or
 /// [`DelaySync::Synced`]; `session.set(key.sync().to(DelaySync::Synced))` sets it. It is a
-/// setting, not a param: it has no port and is not modulated.
+/// stepped param, the last port, and lands whole.
 ///
 /// While synced, each channel is delayed by its [`NoteDuration`](tutti_music::NoteDuration) of
 /// the layout ([`DelayLayoutBuilder::notes`](tutti_dsp::DelayLayoutBuilder::notes), a quarter
@@ -103,7 +100,7 @@ impl DelayConfig {
 ///
 /// # The controls
 ///
-/// The ports are in this order: **time**, **feedback**, **cross-feedback**.
+/// The ports are in this order: **time**, **feedback**, **cross-feedback**, **sync**.
 ///
 /// - The **time** ([`DelayTime`](tutti_units::UnitParam::DelayTime), in seconds) is channel
 ///   0's, and clamped into `0..=max_delay`. The other channels follow it, or hold a time of
@@ -117,11 +114,13 @@ impl DelayConfig {
 ///   that moves ramps over [`GAIN_RAMP`].
 /// - The **cross-feedback** is a cell the stream's 16-frame grid reads, and ramps like the
 ///   feedback.
+/// - The **sync** ([`Sync`](tutti_units::UnitParam::Sync)) is a stepped param, the step of
+///   [`DelaySync`], read once per block.
 ///
 /// # In a graph
 ///
 /// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, its controls are a
-/// [`ParamSet`](tutti_graph_node::ParamSet) over those three, and a fork of it starts from the
+/// [`ParamSet`](tutti_graph_node::ParamSet) over those four, and a fork of it starts from the
 /// values last set through it. The graph prepares it at the device rate, which sizes the
 /// lines (`ceil(max_delay * rate)` frames each), before its first block; a re-prepare
 /// empties them.
@@ -146,7 +145,7 @@ impl DelayConfig {
 pub type DelayNode<F> = KernelNode<DelayKernel<F>>;
 
 kernel_config!(DelayConfig => DelayNode<F> where [F: Float + Lerp],
-    set(c): DelaySet = DelaySet { sync: Arc::new(AtomicCell::new(c.controls.sync)) });
+    set(_): DelaySet = DelaySet);
 
 impl<F: Float + Lerp> From<DelayConfig> for DelayNode<F> {
     /// The lines are sized at the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it,
@@ -161,40 +160,24 @@ impl<F: Float + Lerp> From<DelayConfig> for DelayNode<F> {
 }
 
 /// The delay's controls: the time and the feedback, which are read per frame when the
-/// graph drives them, and the cross-feedback.
+/// graph drives them, the cross-feedback, and the sync, a stepped param.
 ///
-/// The ports are in this order: time, feedback, cross-feedback. It holds the sync word too,
-/// which is not a port: the controls it assembles read it.
-#[derive(Clone, Debug)]
-pub struct DelaySet {
-    sync: Arc<AtomicCell<DelaySync>>,
-}
+/// The ports are in this order: time, feedback, cross-feedback, sync.
+#[derive(Clone, Copy, Debug)]
+pub struct DelaySet;
 
 control_set! {
-    DelaySet(s): DelayControls = DelayControls { sync: s.sync.load(), ..DelayControls::DEFAULT };
+    DelaySet(s): DelayControls = DelayControls::DEFAULT;
     live: (all);
     DelayTime => Seconds = time { fast, longest = MaxDelay::CAP.get() },
     Feedback => Feedback = feedback { fast, longest = Feedback::MAX_STABLE.get() },
-    CrossFeedback => Feedback = cross_feedback { whole, longest = Feedback::MAX_STABLE.get() };
+    CrossFeedback => Feedback = cross_feedback { whole, longest = Feedback::MAX_STABLE.get() },
+    // A stepped param, and a synced delay is the longest the line holds (step 1).
+    Sync => DelaySync = sync { whole, longest = 1.0 };
 
     fn defaults(&self) -> DelayControls {
         DelayControls::DEFAULT
     }
-
-    fn settings(&self) -> Vec<ErasedSetting> {
-        vec![ErasedSetting::new::<Self, SyncSetting>(Arc::clone(&self.sync))]
-    }
-
-    fn detach(&mut self) {
-        self.sync = Arc::new(AtomicCell::new(self.sync.load()));
-    }
-}
-
-/// The word that says whether the delay is timed in seconds or in notes: the node reads it
-/// once per block, and a store lands at the next. A clone shares it; a fork holds one of its
-/// own, at the value at the fork.
-impl HasSetting<SyncSetting> for DelaySet {
-    type Word = DelaySync;
 }
 
 impl DelaySet {
@@ -397,7 +380,7 @@ mod tests {
     }
 
     /// A fork starts from the values last set through the node's `ParamSet` and shares no
-    /// cell with it, and the set has the three controls in the layout's order.
+    /// cell with it, and the set has the four controls in the layout's order.
     #[test]
     fn a_fork_starts_from_the_authored_values_and_shares_nothing() {
         let node = DelayNode::<f32>::from(
@@ -409,18 +392,19 @@ mod tests {
             [
                 UnitParam::DelayTime,
                 UnitParam::Feedback,
-                UnitParam::CrossFeedback
+                UnitParam::CrossFeedback,
+                UnitParam::Sync
             ]
         );
         assert_param_fork(node);
     }
 
-    /// The node declares time, feedback and cross-feedback as its params in that order,
+    /// The node declares time, feedback, cross-feedback and sync as its params in that order,
     /// each with its control as the base, and never changes the arity: a delay is as wide as
     /// it was built, in and out. It declares no latency (musical delay is not processing
     /// delay) and a tail that is unknown, since a feedback loop rings as long as it says.
     #[test]
-    fn the_shape_declares_the_three_controls_and_no_latency() {
+    fn the_shape_declares_the_four_controls_and_no_latency() {
         let d = DelayNode::<f32>::from(
             DelayConfig::new(DelayLayout::new(ChannelTopology::STEREO, MAX))
                 .controls(controls(0.01, 0.5, 0.25)),
@@ -431,7 +415,8 @@ mod tests {
             &[
                 UnitParam::DelayTime,
                 UnitParam::Feedback,
-                UnitParam::CrossFeedback
+                UnitParam::CrossFeedback,
+                UnitParam::Sync
             ][..]
         );
         assert_eq!(
@@ -446,7 +431,8 @@ mod tests {
         );
         assert_eq!(d.param_base(1), Some(0.5));
         assert_eq!(d.param_base(2), Some(0.25));
-        assert_eq!(d.param_base(3), None, "no fourth param");
+        assert_eq!(d.param_base(3), Some(0.0), "the sync's base is its step");
+        assert_eq!(d.param_base(4), None, "no fifth param");
         let wide = DelayNode::<f32>::from(
             DelayConfig::new(DelayLayout::new(bus(6), MAX)).controls(controls(0.01, 0.3, 0.0)),
         );
@@ -720,9 +706,7 @@ mod tests {
     fn the_signal_constants_are_the_fast_rows_of_the_control_set() {
         use crate::{ControlRead, ControlSet};
         use tutti_units::UnitAddr;
-        let set = DelaySet {
-            sync: Arc::new(AtomicCell::new(DelaySync::Free)),
-        };
+        let set = DelaySet;
         let fast: Vec<UnitAddr> = (0..set.addrs().len())
             .filter(|&k| set.control(k).read == ControlRead::Fast)
             .map(|k| set.addrs()[k])
@@ -919,6 +903,42 @@ mod tests {
         assert!(at_bound > cell);
     }
 
+    /// The sync is the last row: a cell of 1 selects the second step, and a lane driving it
+    /// reports the Synced tail (the longest line), never the Free one the cell holds.
+    #[test]
+    fn a_driven_sync_reports_the_synced_tail_and_the_row_is_last() {
+        use crate::{ControlSet as _, Ring};
+        let set = DelaySet;
+        assert_eq!(set.addrs().len(), 4);
+        assert_eq!(
+            set.addrs()[3],
+            tutti_units::UnitAddr::first(UnitParam::Sync)
+        );
+        let mut raw = [0.0; 4];
+        set.flatten(&DelayControls::DEFAULT, &mut raw);
+        raw[3] = 1.0;
+        assert_eq!(set.assemble(&raw).sync, DelaySync::Synced);
+        assert_eq!(set.control(3).ring, Ring::LongestAt(1.0));
+
+        let tail = |controls: DelayControls, params: &[Option<&[f32]>]| {
+            let Some(Tail::Finite(n)) = reported(&mut node_at(controls), &click(64), params) else {
+                panic!("a finite figure at a feedback of 0.5")
+            };
+            n
+        };
+        let free = controls(frames(10.0), 0.5, 0.0);
+        let synced = tail(
+            DelayControls {
+                sync: DelaySync::Synced,
+                ..free
+            },
+            &[],
+        );
+        assert!(synced > tail(free, &[]));
+        let lane = vec![0.0f32; 64];
+        assert_eq!(tail(free, &[None, None, None, Some(&lane)]), synced);
+    }
+
     /// A time a signal drives may take any value after the block, so the block reports what the
     /// loop rings at the longest line (the time's stated longest value, which the line clamps
     /// to its own length) with the feedback as the cell holds it: the figure of the same node
@@ -949,15 +969,18 @@ mod tests {
     #[test]
     fn the_tail_is_longest_at_the_stated_time_and_feedbacks() {
         use tutti_buffers::MaxBlock;
-        let set = DelaySet {
-            sync: Arc::new(AtomicCell::new(DelaySync::Free)),
-        };
+        let set = DelaySet;
         let mut kernel = DelayKernel::<f64>::new(DelayLayout::new(ChannelTopology::STEREO, MAX));
         kernel.prepare(RATE, MaxBlock::of(Samples::new(64)));
         crate::test_support::assert_tail_longest_at_stated(
             &mut kernel,
             &set,
-            &[(0.0, MaxDelay::CAP.get()), (0.0, 0.99), (0.0, 0.99)],
+            &[
+                (0.0, MaxDelay::CAP.get()),
+                (0.0, 0.99),
+                (0.0, 0.99),
+                (0.0, 1.0),
+            ],
         );
     }
 
@@ -1038,24 +1061,21 @@ mod tests {
         }
     }
 
-    /// The cell of the node's sync setting, as the session's key reaches it.
-    fn sync_word(node: &DelayNode<f32>) -> tutti_graph_node::ErasedSetting {
-        tutti_graph_node::ParamNode::<f32>::settings(node)
-            .into_iter()
-            .find(|setting| setting.kind() == tutti_units::SettingKind::Sync)
-            .expect("a delay has a sync setting")
+    /// The step of `sync`, the value of the node's sync param.
+    fn step(sync: DelaySync) -> f64 {
+        f64::from(sync as u8)
     }
 
-    /// The sync word is read by the running node: a delay at 0.25 s (256 frames) echoes there
-    /// while free; after the word is stored as synced its time moves to its quarter note at
+    /// The sync step is read by the running node: a delay at 0.25 s (256 frames) echoes there
+    /// while free; after the step is written as synced its time moves to its quarter note at
     /// 120 bpm (512 frames) at 1/8 frame a frame, which takes 2048 frames, and an impulse after
     /// that echoes at 512. Stored back to free, it returns to the 256 the time control kept.
     #[test]
-    fn a_running_delay_follows_its_sync_word_and_keeps_the_time_it_was_not_using() {
+    fn a_running_delay_follows_its_sync_step_and_keeps_the_time_it_was_not_using() {
         let layout = DelayLayout::new(ChannelTopology::MONO, MaxDelay::of(Seconds::new(4.0)));
         let config = DelayConfig::new(layout).controls(controls(frames(256.0), 0.0, 0.0));
         let mut node = prepared(DelayNode::<f32>::from(config), RATE, 4096);
-        let sync = sync_word(&node);
+        let sync = tutti_graph_node::ParamNode::<f32>::param_set(&node);
         let echo_of = |node: &mut DelayNode<f32>| -> Vec<usize> {
             block_at(node, 120.0, true, &click(2048))
                 .iter()
@@ -1066,25 +1086,29 @@ mod tests {
         };
         assert_eq!(echo_of(&mut node), [256]);
         for (word, echo) in [(DelaySync::Synced, 512), (DelaySync::Free, 256)] {
-            assert!(sync.store(word));
+            assert_eq!(sync.set(UnitParam::Sync, step(word)), Ok(()));
             // The move: 256 frames of delay at 1/8 a frame, with room.
             block_at(&mut node, 120.0, true, &[0.0; 4096]);
             assert_eq!(echo_of(&mut node), [echo], "after a switch to {word:?}");
         }
     }
 
-    /// A fork holds a sync word of its own, at the value at the fork: a store on the node's
-    /// word after the fork does not reach it, and a clone shares the node's.
+    /// A fork holds a sync step of its own, at the value at the fork: a write on the node's
+    /// param after the fork does not reach it, and a clone shares the node's.
     #[test]
-    fn a_fork_holds_its_own_sync_word_and_a_clone_shares_it() {
+    fn a_fork_holds_its_own_sync_step_and_a_clone_shares_it() {
         let layout = DelayLayout::new(ChannelTopology::MONO, MAX);
         let node = DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
             sync: DelaySync::Synced,
             ..DelayControls::DEFAULT
         }));
         let (fork, clone) = (node.fork_fresh(), node.clone());
-        assert!(sync_word(&node).store(DelaySync::Free));
-        assert_eq!(sync_word(&fork).load(), Some(DelaySync::Synced));
-        assert_eq!(sync_word(&clone).load(), Some(DelaySync::Free));
+        let read = |node: &DelayNode<f32>| node.param_set().get(UnitParam::Sync);
+        assert_eq!(
+            node.param_set().set(UnitParam::Sync, step(DelaySync::Free)),
+            Ok(())
+        );
+        assert_eq!(read(&fork), Some(step(DelaySync::Synced)));
+        assert_eq!(read(&clone), Some(step(DelaySync::Free)));
     }
 }

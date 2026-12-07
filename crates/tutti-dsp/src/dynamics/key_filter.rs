@@ -1,59 +1,29 @@
-//! [`KeyFilter`]: the filter on a detector's key, and the stage that runs it.
+//! The stage that runs a detector's [`KeyFilter`].
 
 use core::ops::Range;
 
 use tutti_buffers::{ChannelLayout, MAX_CHANNELS};
 use tutti_buffers::{Float, Planes, PlanesMut};
-use tutti_rt::AtomicWord;
-use tutti_units::{Hz, Q, SampleRate};
+use tutti_units::{Hz, KeyFilter, Q, SampleRate};
 
 use super::gain_pass::{CHUNK, key_levels, level};
 use crate::{
     COEFF_INTERVAL, Lerp, Ramp, SimdLanes, SvfBank, SvfCoefficients, SvfControls, SvfModel, SvfType,
 };
 
-/// The filter a compressor's or a gate's detector hears its key through: a setting a
-/// running bank reads ([`CompressorControls::key_filter`](super::CompressorControls::key_filter)),
-/// switched in and out like a front-panel button.
-///
-/// The filter is on the **key only**. The detector measures the filtered key; the signal
-/// the gain is applied to is never filtered. A high-pass keeps bass out of the detector (a
-/// kick that would pump a mix compressor, a rumble that holds a gate open); a band-pass
-/// makes a de-esser or a frequency-conscious ducker. Its cutoff and Q are controls of the
-/// controls ([`CompressorControls::key_cutoff`](super::CompressorControls::key_cutoff)), which
-/// are kept while the filter is off.
-///
-/// A switch from [`Off`](Self::Off) to a response starts the filter from silence, at the
-/// cutoff and Q the controls hold; a switch between the two responses keeps the filter's
-/// state, which both read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, AtomicWord)]
-#[repr(u8)]
-pub enum KeyFilter {
-    /// The detector hears the key as it is, and the filter is not run.
-    #[default]
-    Off,
-    /// A 12 dB per octave high-pass: the key below the cutoff is attenuated.
-    HighPass,
-    /// A band-pass around the cutoff, the SVF's constant-skirt-gain form
-    /// ([`SvfType::BandPass`]): its peak gain at the cutoff is `Q`.
-    BandPass,
-}
+/// The default cutoff of a key filter: 100 Hz.
+pub const KEY_FILTER_CUTOFF: Hz = Hz::new(100.0);
 
-impl KeyFilter {
-    /// The default cutoff of a key filter: 100 Hz.
-    pub const DEFAULT_CUTOFF: Hz = Hz::new(100.0);
+/// The default Q of a key filter: Butterworth, the flattest high-pass.
+pub const KEY_FILTER_Q: Q = Q::BUTTERWORTH;
 
-    /// The default Q of a key filter: Butterworth, the flattest high-pass.
-    pub const DEFAULT_Q: Q = Q::BUTTERWORTH;
-
-    /// The SVF response this mode is, or `None` for [`Off`](Self::Off).
-    #[must_use]
-    pub const fn response(self) -> Option<SvfType> {
-        match self {
-            Self::Off => None,
-            Self::HighPass => Some(SvfType::HighPass),
-            Self::BandPass => Some(SvfType::BandPass),
-        }
+/// The SVF response `filter` is, or `None` for [`Off`](KeyFilter::Off).
+#[must_use]
+pub const fn key_response(filter: KeyFilter) -> Option<SvfType> {
+    match filter {
+        KeyFilter::Off => None,
+        KeyFilter::HighPass => Some(SvfType::HighPass),
+        KeyFilter::BandPass => Some(SvfType::BandPass),
     }
 }
 
@@ -74,13 +44,8 @@ impl<F: Float + SimdLanes + Lerp> KeyStage<F> {
         Self {
             ty,
             bank: SvfBank::new(width),
-            coefficients: Ramp::new(Self::design(
-                ty,
-                KeyFilter::DEFAULT_CUTOFF,
-                KeyFilter::DEFAULT_Q,
-                rate,
-            ))
-            .steps(COEFF_INTERVAL as u32),
+            coefficients: Ramp::new(Self::design(ty, KEY_FILTER_CUTOFF, KEY_FILTER_Q, rate))
+                .steps(COEFF_INTERVAL as u32),
             rate,
         }
     }
@@ -205,7 +170,7 @@ impl<F: Float + SimdLanes + Lerp> KeyPath<F> {
     /// responses ramps the coefficients over one grid period and keeps the state, which both
     /// read. No allocation.
     pub(super) fn retarget(&mut self, filter: KeyFilter, cutoff: Hz, q: Q) {
-        let Some(ty) = filter.response() else {
+        let Some(ty) = key_response(filter) else {
             self.on = None;
             return;
         };
