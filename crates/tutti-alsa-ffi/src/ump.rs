@@ -120,8 +120,9 @@ pub struct UmpBlock {
 /// here is the Notification's bytes (M2-104 §7.1.3) in the wire's order: the
 /// manufacturer's three System Exclusive id bytes first byte most significant,
 /// and a 16-bit family or model with the Notification's second byte (the most
-/// significant) in the high byte. The one mapping is [`Self::of`] and
-/// [`Self::device`]; the types stop here, at the C record.
+/// significant) in the high byte. The one mapping is [`Self::device`] and, where a
+/// record is published (`cfg(alsa_ump_create)`), its inverse `of`; the types stop
+/// here, at the C record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct IdentityWords {
     manufacturer: u32,
