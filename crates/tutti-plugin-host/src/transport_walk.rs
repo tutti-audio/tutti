@@ -86,6 +86,7 @@ struct Stretch {
     beat: Beat,
     playing: bool,
     recording: bool,
+    armed: bool,
     looping: Option<LoopRange>,
     /// The map points at or before this beat were told already: a stretch a
     /// point started is at that point even when the engine's beat there is
@@ -123,6 +124,7 @@ impl Stretch {
             beat: settled,
             playing: s.playing,
             recording: s.recording,
+            armed: s.armed,
             looping: s.looping,
             told: Beat::new(f64::NEG_INFINITY),
         }
@@ -159,7 +161,7 @@ impl Stretch {
     }
 
     /// Whether the transport `t`, read at chunk frame `frame`, is this stretch
-    /// going on: the same play state, recording flag and loop, at the beat
+    /// going on: the same play state, recording and armed flags and loop, at the beat
     /// the map reaches from the stretch's start, to within two frames of beats
     /// (the executor's own rule for a continuation, so a tempo change, a map
     /// step or a ramp's cell edge, which is not a seek, is one).
@@ -171,7 +173,11 @@ impl Stretch {
     ) -> bool {
         let rate = view.rate().get();
         let looping = t.looping;
-        if t.playing != self.playing || t.recording() != self.recording || looping != self.looping {
+        if t.playing != self.playing
+            || t.recording() != self.recording
+            || t.armed() != self.armed
+            || looping != self.looping
+        {
             return false;
         }
         let there = t.beat().get();

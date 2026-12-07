@@ -872,6 +872,12 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         COPY_WITH_ONE_FIELD,
     ),
     ty(
+        "crates/tutti-graph-node/src/node/time.rs",
+        "TransportPosition::with_armed",
+        &[Rule::WithPrefix],
+        COPY_WITH_ONE_FIELD,
+    ),
+    ty(
         "crates/tutti-graph-node/src/node/param_event.rs",
         "ParamRamp::with_shape",
         &[Rule::WithPrefix],
