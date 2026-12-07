@@ -402,6 +402,10 @@ fn midi_sink::MidiSink::losses
 fn midi_sink::OpenMidiSink::open
 fn midi_sink::OpenMidiSink::stamping
 fn midi_sink::Session::open_midi_sink
+fn midi_virtual::OpenVirtualEndpoint::run
+fn midi_virtual::Session::open_midi_virtual
+fn midi_virtual::VirtualMidiInput::channel
+fn midi_virtual::VirtualMidiInput::channelless
 fn modulation::AutomationTake::finish
 fn modulation::AutomationTake::is_finished
 fn modulation::AutomationTake::new
@@ -901,6 +905,11 @@ struct midi_port::OpeningMidiOutput
 struct midi_sink::MidiSink
 struct midi_sink::OpenMidiSink
 struct midi_sink::SinkId
+struct midi_virtual::OpenVirtualEndpoint
+struct midi_virtual::OpenedVirtualMidiInput
+struct midi_virtual::OpeningVirtualMidiInput
+struct midi_virtual::VirtualInputId
+struct midi_virtual::VirtualMidiInput
 struct modulation::AutomationTake
 struct modulation::state::ModState
 struct node_facts::NodeFacts

@@ -1141,6 +1141,8 @@ impl MidiState {
             crate::SessionEnd::MidiSync => Some(self.sync.0),
             #[cfg(feature = "midi-hardware")]
             crate::SessionEnd::MidiPort(id) => self.ports.node_of(*id),
+            #[cfg(feature = "midi-hardware")]
+            crate::SessionEnd::MidiVirtual(id) => self.ports.virtuals.node_of(*id),
             crate::SessionEnd::MidiSink(id) => self.sinks.node_of(*id),
             #[cfg(feature = "midi-network")]
             crate::SessionEnd::Peer(peer) => self.networks.peer_node(peer.network, &peer.identity),

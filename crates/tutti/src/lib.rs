@@ -911,7 +911,7 @@ pub mod plugin {
 /// followers (`FollowTempo`, `FollowClock`, `FollowMachineControl`), the
 /// sync node that sends the transport (`SyncOut`, `SyncMessages`), a host's own output (`MidiSink`, `OpenMidiSink`, `Stamping`), and under `midi-hardware` a device (`MidiDeviceId`,
 /// `DeviceInfo`), the ports a session opens for them
-/// (`MidiInput`, `MidiOutput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
+/// (`MidiInput`, `MidiOutput`), an endpoint the app publishes (`VirtualSpec`, `VirtualEndpoint`, with the session's end of it, `VirtualMidiInput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
 /// its MIDI-CI peers support and how to switch one (`PeerProfiles`,
 /// `ListedProfile`, `SwitchRefusal`, `ProfilesChange`). The translation layer
 /// (`Midi2Translator`, `Midi1Translator`), the runtime's clock sync and the MIDI-CI codec
@@ -1022,6 +1022,10 @@ pub mod midi {
     pub use tutti_ump::{Held, HeldControllers, KeyBitset};
     pub use tutti_ump::{Join, PacketSpan, Spans};
 
+    #[cfg(feature = "midi-hardware")]
+    pub use tutti_midi_hardware::{
+        OpeningVirtualEndpoint, VirtualEndpoint, VirtualProtocol, VirtualSender, VirtualSpec,
+    };
     /// The session's one MIDI error: each cause (hardware, send) is its
     /// source.
     #[cfg(feature = "session")]
@@ -1036,8 +1040,9 @@ pub mod midi {
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
-        MidiInput, MidiOpenError, MidiOutput, OpenedMidiInput, OpenedMidiOutput, OpeningMidiInput,
-        OpeningMidiOutput,
+        MidiInput, MidiOpenError, MidiOutput, OpenVirtualEndpoint, OpenedMidiInput,
+        OpenedMidiOutput, OpenedVirtualMidiInput, OpeningMidiInput, OpeningMidiOutput,
+        OpeningVirtualMidiInput, VirtualInputId, VirtualMidiInput,
     };
 
     #[cfg(feature = "midi-hardware")]

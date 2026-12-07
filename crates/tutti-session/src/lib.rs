@@ -144,6 +144,8 @@ mod midi_port;
 mod midi_record;
 #[cfg(feature = "midi")]
 mod midi_sink;
+#[cfg(feature = "midi-hardware")]
+mod midi_virtual;
 mod modulation;
 mod node_facts;
 mod params;
@@ -305,6 +307,11 @@ pub use midi_event::MidiEvent;
 pub use midi_network::*;
 #[cfg(feature = "midi")]
 pub use midi_sink::{MidiSink, OpenMidiSink, SinkId};
+#[cfg(feature = "midi-hardware")]
+pub use midi_virtual::{
+    OpenVirtualEndpoint, OpenedVirtualMidiInput, OpeningVirtualMidiInput, VirtualInputId,
+    VirtualMidiInput,
+};
 pub use modulation::{AutomationTake, ModState, Problem};
 pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, ResourceFact};
 #[cfg(any(feature = "plugin", feature = "midi-hardware"))]

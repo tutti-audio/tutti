@@ -138,6 +138,10 @@ pub enum MidiPortError {
     /// the one applying it.
     #[error("the open was made by another session")]
     Stale,
+    /// The session is gone: a virtual endpoint's work found the session's
+    /// executor dropped, so nothing was published.
+    #[error("the session is gone")]
+    ShutDown,
 }
 
 /// What a [`MidiInput`] says of itself: one snapshot, as of the last update
@@ -747,7 +751,10 @@ pub enum MidiOpenError {
 }
 
 /// Polls the start: the proof, or why the backend has none.
-fn poll_start(start: &mut Start, cx: &mut Context<'_>) -> Poll<Result<Started, MidiOpenError>> {
+pub(crate) fn poll_start(
+    start: &mut Start,
+    cx: &mut Context<'_>,
+) -> Poll<Result<Started, MidiOpenError>> {
     Pin::new(start)
         .poll(cx)
         .map(|outcome| outcome.map_err(MidiOpenError::from))
@@ -1194,6 +1201,8 @@ pub(crate) struct Ports {
     /// from an ended session by.
     alive: Arc<()>,
     inputs: Vec<InputPort>,
+    /// The virtual inputs, which have no device.
+    pub(crate) virtuals: crate::midi_virtual::VirtualInputs,
     outputs: Vec<OutputPort>,
     /// The input nodes going.
     retiring: Vec<Retiring<()>>,
@@ -1379,6 +1388,7 @@ impl Ports {
         self.inputs
             .iter()
             .map(|port| port.node)
+            .chain(self.virtuals.nodes())
             .chain(self.retiring.iter().map(|going| going.node))
             .collect()
     }
@@ -1515,6 +1525,7 @@ impl Ports {
             port.end_requests(Shut::Released);
             notices.extend(port.shared.pending.lock().take_notices());
         });
+        let left = self.virtuals.retire(&mut self.retiring, io, graph) || left;
         // The node's block that released the notes has run, or a host removed
         // the node itself.
         let gone = crate::midi::settle(&mut self.retiring, graph, |_| {}, |_| false);

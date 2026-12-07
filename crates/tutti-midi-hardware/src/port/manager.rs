@@ -173,7 +173,7 @@ impl HardwareMidiInputs {
     /// connection first (drop its [`InputProducerHandle`]), so nothing is still
     /// pushing; a handle that outlives the port is
     /// harmless, and whatever it pushes is lost. Control side.
-    pub(crate) fn remove_input_port(&self, id: InputId) -> bool {
+    pub fn remove_input_port(&self, id: InputId) -> bool {
         let mut ports = self.ports();
         ports.live.remove(&id).is_some()
     }
