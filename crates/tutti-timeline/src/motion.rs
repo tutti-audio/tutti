@@ -78,40 +78,69 @@ struct Home {
     recording: Recordings,
 }
 
-/// The takes recording, in a fixed set: no allocation, so it is the audio
-/// thread's to edit.
+/// Where a take is between its count-in and its stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    CountingIn,
+    Recording,
+}
+
+/// What the takes read as, together: the one reading of the set
+/// ([`MotionFsm::takes`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TakesReading {
+    /// Whether any take is recording.
+    pub recording: bool,
+    /// Whether any take is counting in, even while another records.
+    pub counting_in: bool,
+}
+
+/// The takes recording or counting in, in a fixed set: no allocation, so it
+/// is the audio thread's to edit.
 #[derive(Clone, Copy, Debug, Default)]
 struct Recordings {
-    ids: [Option<TakeId>; RECORDING_CAPACITY],
+    takes: [Option<(TakeId, Phase)>; RECORDING_CAPACITY],
 }
 
 impl Recordings {
-    /// Adds `id`; one already in is left as it is. `false` when the set is
-    /// full, which the session's control side keeps from happening.
-    fn insert(&mut self, id: TakeId) -> bool {
-        if self.ids.contains(&Some(id)) {
-            return true;
-        }
-        match self.ids.iter_mut().find(|place| place.is_none()) {
-            Some(place) => {
-                *place = Some(id);
+    /// Puts `id` in `phase`, adding it when it is not in. `false` when the
+    /// set is full, which the session's control side keeps from happening.
+    fn set(&mut self, id: TakeId, phase: Phase) -> bool {
+        let index = self
+            .takes
+            .iter()
+            .position(|place| place.is_some_and(|(taken, _)| taken == id))
+            .or_else(|| self.takes.iter().position(Option::is_none));
+        match index {
+            Some(i) => {
+                self.takes[i] = Some((id, phase));
                 true
             }
             None => false,
         }
     }
 
+    /// Starts `id`'s count-in; a take already in the set is left as it is.
+    fn count_in(&mut self, id: TakeId) -> bool {
+        self.takes.iter().flatten().any(|&(taken, _)| taken == id)
+            || self.set(id, Phase::CountingIn)
+    }
+
     /// Removes `id`; one not in is left alone.
     fn remove(&mut self, id: TakeId) {
-        for place in &mut self.ids {
-            if *place == Some(id) {
+        for place in &mut self.takes {
+            if place.is_some_and(|(taken, _)| taken == id) {
                 *place = None;
             }
         }
     }
 
-    fn any(&self) -> bool {
-        self.ids.iter().any(Option::is_some)
+    fn reading(&self) -> TakesReading {
+        let any = |phase| self.takes.iter().flatten().any(|&(_, p)| p == phase);
+        TakesReading {
+            recording: any(Phase::Recording),
+            counting_in: any(Phase::CountingIn),
+        }
     }
 }
 
@@ -389,8 +418,18 @@ impl MotionAudio {
                     home.owner.apply(edit);
                 }
             }
+            TransportCommand::Recording(Recording::CountIn(id)) => {
+                let room = self
+                    .home
+                    .get()
+                    .is_none_or(|home| home.recording.count_in(id));
+                debug_assert!(room, "the control side admits at most RECORDING_CAPACITY");
+            }
             TransportCommand::Recording(Recording::Start(id)) => {
-                let room = self.home.get().is_none_or(|home| home.recording.insert(id));
+                let room = self
+                    .home
+                    .get()
+                    .is_none_or(|home| home.recording.set(id, Phase::Recording));
                 debug_assert!(room, "the control side admits at most RECORDING_CAPACITY");
             }
             TransportCommand::Recording(Recording::Stop(id)) => {
@@ -401,9 +440,11 @@ impl MotionAudio {
         }
     }
 
-    /// Whether any take is recording.
-    pub(crate) fn recording(&mut self) -> bool {
-        self.home.get().is_some_and(|home| home.recording.any())
+    /// What the takes read as: whether any records and whether any counts in.
+    pub(crate) fn takes(&mut self) -> TakesReading {
+        self.home
+            .get()
+            .map_or_else(TakesReading::default, |home| home.recording.reading())
     }
 
     /// The loop region the engine renders under.

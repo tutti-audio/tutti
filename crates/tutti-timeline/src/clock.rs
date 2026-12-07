@@ -7,6 +7,7 @@
 //! transport from its block's `Env`.
 
 use super::loop_region::LoopRegion;
+use super::motion::TakesReading;
 use super::state::ClockLinks;
 use super::walk::{TempoWalk, UpcomingTempo};
 use std::sync::atomic::Ordering;
@@ -52,41 +53,50 @@ pub(crate) struct Control {
     /// [`Recording`](super::Recording) command moves it on its frame
     /// ([`apply`](Self::apply)).
     pub recording: bool,
+    /// Whether any take is counting in, for the graph's
+    /// [`Transport::count_in`](tutti_graph_node::TransportPosition::count_in): true while
+    /// any take counts in, even while another records. Read and moved with
+    /// [`recording`](Self::recording).
+    pub count_in: bool,
 }
 
 impl Control {
-    /// Read the live inputs, and take the loop region and whether a take is
-    /// recording from the engine and the tempo from the caller, which follows
+    /// Read the live inputs, and take the loop region and what the takes read
+    /// as from the engine and the tempo from the caller, which follows
     /// the published map ([`TransportAudio`](super::TransportAudio)).
     pub(crate) fn read(
         settings: &super::TransportSettings,
         loop_region: LoopRegion,
-        recording: bool,
+        takes: TakesReading,
         tempo: Bpm,
     ) -> Self {
         Self {
             tempo,
             paused: settings.is_paused(),
             loop_region,
-            recording,
+            recording: takes.recording,
+            count_in: takes.counting_in,
         }
     }
 
     /// Carry `command`'s effect, and nothing else. A motion change's effect
     /// is pausedness, which only the motion machine writes, on this thread. A
-    /// loop edit is replayed on this copy of the region, and a take's start
-    /// or stop reads whether any take records now (`recording`, from the
+    /// loop edit is replayed on this copy of the region, and a take's count-in,
+    /// start or stop reads what the takes read as now (`takes`, from the
     /// motion machine that applied it).
     pub(crate) fn apply(
         &mut self,
         command: &super::TransportCommand,
         settings: &super::TransportSettings,
-        recording: bool,
+        takes: TakesReading,
     ) {
         match *command {
             super::TransportCommand::Loop(edit) => self.loop_region = self.loop_region.with(edit),
             super::TransportCommand::Motion(_) => self.paused = settings.is_paused(),
-            super::TransportCommand::Recording(_) => self.recording = recording,
+            super::TransportCommand::Recording(_) => {
+                self.recording = takes.recording;
+                self.count_in = takes.counting_in;
+            }
         }
     }
 }
@@ -322,6 +332,7 @@ impl TransportClock {
             control.loop_region.active(),
         )
         .with_recording(control.recording)
+        .counting_in(control.count_in)
     }
 
     /// Advance `frames` under `from`, the transport the last
@@ -384,6 +395,7 @@ impl TransportClock {
                     from.looping,
                 )
                 .with_recording(from.recording())
+                .counting_in(from.count_in())
                 .with_armed(from.armed())
             })
     }
@@ -478,6 +490,7 @@ impl TransportClock {
             paused: self.links.paused.load(Ordering::Acquire),
             loop_region,
             recording: false,
+            count_in: false,
         };
         let t = self.begin(&control, true, None);
         let first = self.clock.beat();

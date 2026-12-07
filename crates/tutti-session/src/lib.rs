@@ -379,8 +379,8 @@ pub use signal_windows::windows_from_signal;
 pub use switch::ClockError;
 #[cfg(feature = "capture")]
 pub use take::{
-    Armed, Finishing, InFlight, Punch, PunchError, Record, Recorded, Rolling, Take, TakeEnd,
-    TakeError, TakePlacement, Window,
+    Armed, CountIn, Finishing, InFlight, Punch, PunchError, Record, Recorded, Rolling, Take,
+    TakeEnd, TakeError, TakePlacement, Window,
 };
 #[cfg(all(feature = "midi", feature = "analyze"))]
 pub use transcribe::{LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords};

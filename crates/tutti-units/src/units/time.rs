@@ -439,5 +439,41 @@ impl SampleRate {
     }
 }
 
+/// A count-in lead before a frame start, in seconds: finite and not below
+/// zero, so the lead never places the count-in after the start it leads.
+///
+/// `new` and `of` take seconds, and serde reads and writes the bare `f64` and
+/// refuses what `new` refuses. Negative zero is accepted and equals
+/// [`ZERO`](Self::ZERO).
+#[repr(transparent)]
+#[derive(PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = CountInSecondsOutOfRange, what = "a count-in lead: finite and not below zero seconds", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+pub struct CountInSeconds(f64);
+
+// NOT `Sub`, `Neg`, `Mul<f64>`: each can leave the range.
+impl CountInSeconds {
+    /// No lead: the count-in begins where the take starts.
+    pub const ZERO: CountInSeconds = CountInSeconds(0.0);
+
+    /// Returns the lead as [`Seconds`].
+    #[inline]
+    #[must_use]
+    pub const fn span(self) -> Seconds {
+        Seconds(self.0)
+    }
+}
+
+impl TryFrom<Seconds> for CountInSeconds {
+    type Error = CountInSecondsOutOfRange;
+
+    #[inline]
+    fn try_from(span: Seconds) -> Result<Self, CountInSecondsOutOfRange> {
+        Self::try_from(span.0)
+    }
+}
+
 #[cfg(test)]
 mod tests;

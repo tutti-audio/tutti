@@ -380,7 +380,8 @@ pub mod types {
     pub use tutti_units::{
         ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
-        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, DelaySync, Direction,
+        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, CountInBeats,
+        CountInBeatsOutOfRange, CountInSeconds, CountInSecondsOutOfRange, DelaySync, Direction,
         Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
         FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilter, Latency, LineBounds, LineRange,
         Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
@@ -606,8 +607,8 @@ pub mod session {
     };
     #[cfg(feature = "capture")]
     pub use tutti_session::{
-        Capture, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind, Punch,
-        Record, Recorded, Take, TakeError,
+        Capture, CountIn, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind,
+        Punch, Record, Recorded, Take, TakeError,
     };
     #[cfg(feature = "device")]
     pub use tutti_session::{Device, DeviceEvent};
@@ -993,9 +994,8 @@ pub mod midi {
     };
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,
-        Message, Midi1Parser, MidiChannel, MidiChannelSet, MidiGroup, MidiGroupSet, NoteNumber,
-        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28,
-        Ump, Voice1,
+        Message, Midi1Parser, MidiChannel, MidiGroup, MidiSet, NoteNumber, NoteVelocity, Protocol,
+        StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28, Ump, Voice1,
     };
     pub use tutti_ump::{
         Articulation, ArticulationError, Classification, ColorSound, CoreSound,

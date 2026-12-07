@@ -4,8 +4,9 @@
 //! over a user's enum or struct. It depends on no tutti crate; the code it writes names
 //! `::tutti_rt` (`AtomicWord`, `Id`), the graph crate (`Params`, `Stepped`: spelled once, in
 //! `graph_crate`) or the units crate (`Ranged`: `units_crate`), which the deriving crate
-//! depends on. `OpaqueDebug`, `Kinded`, `WireEnum`, `TextEnum` and `Payloads` write `::core`
-//! paths and the user's own types only; `CheckedText` also names `::std`'s `String`.
+//! depends on. `OpaqueDebug`, `Kinded`, `WireEnum`, `RawEnum`, `TextEnum` and `Payloads`
+//! write `::core` paths and the user's own types only; `CheckedText` also names `::std`'s
+//! `String`.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
@@ -31,7 +32,10 @@ pub fn derive_atomic_word(input: TokenStream) -> TokenStream {
 fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let input: DeriveInput = syn::parse2(input)?;
     let ty = &input.ident;
-    let names = fieldless_variants(&input, "AtomicWord", "word")?;
+    let names: Vec<&syn::Ident> = fieldless_variants(&input, "AtomicWord", "word")?
+        .into_iter()
+        .map(|v| &v.ident)
+        .collect();
     Ok(quote! {
         impl ::tutti_rt::AtomicWord for #ty {
             fn to_word(self) -> u64 {
@@ -58,7 +62,7 @@ fn fieldless_variants<'a>(
     input: &'a DeriveInput,
     derive: &str,
     noun: &str,
-) -> syn::Result<Vec<&'a syn::Ident>> {
+) -> syn::Result<Vec<&'a syn::Variant>> {
     let ty = &input.ident;
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new(
@@ -89,7 +93,7 @@ fn fieldless_variants<'a>(
             format!("`{ty}` cannot derive {derive}: variant `{name}` has fields"),
         ));
     }
-    Ok(data.variants.iter().map(|v| &v.ident).collect())
+    Ok(data.variants.iter().collect())
 }
 
 /// Implements `tutti_graph_node::Stepped` for a fieldless enum: its steps are its variants in
@@ -226,16 +230,34 @@ pub fn derive_kinded(input: TokenStream) -> TokenStream {
 /// The byte is a variant attribute, `#[wire(0x01)]`, an integer literal that fits a `u8`.
 /// `const fn from_wire(u8) -> Option<Self>` is `None` for a byte no variant has, and
 /// `const fn wire(self) -> u8` is the variant's byte. The enum writes its own `derive`
-/// list (`Clone, Copy, Debug, PartialEq, Eq, Hash`). It is a different derive from
-/// [`TextEnum`]: the two write different methods, and one derive would choose which by the
-/// kind of the literal.
+/// list (`Clone, Copy, Debug, PartialEq, Eq, Hash`).
 ///
 /// A struct, a union, a generic enum, an empty enum, a variant with fields, a variant
 /// without exactly one `#[wire(..)]`, a value that is no byte and a byte two variants share
-/// are compile errors that name the type and the reason.
+/// are compile errors that name the type and the reason. [`RawEnum`] writes the values over
+/// a range-checked type, and [`TextEnum`] over a string: each is a derive of its own, since
+/// the three write different methods.
 #[proc_macro_derive(WireEnum, attributes(wire))]
 pub fn derive_wire_enum(input: TokenStream) -> TokenStream {
     valued_enum::expand_wire(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Writes `const ALL: &'static [Self]` and two named const methods for a fieldless enum whose
+/// variants each stand for one value of a range-checked type.
+///
+/// The value is a variant attribute, `#[wire(0x1)]`, an integer literal that fits a `u8`.
+/// `#[raw_enum(raw = Raw, to = name, from = name)]` on the enum names the type (`Raw::of(u8)`,
+/// `Raw::get() -> u8`) and the methods: `const fn name(self) -> Raw` and `const fn
+/// name(Raw) -> Option<Self>`. `ALL` lists the variants in declaration order. A value
+/// `Raw::of` refuses is a compile error. The enum writes its own `derive` list.
+///
+/// The refusals of [`WireEnum`] apply, and a missing, incomplete or repeated `#[raw_enum(..)]`
+/// is a compile error that names the type and the reason.
+#[proc_macro_derive(RawEnum, attributes(wire, raw_enum))]
+pub fn derive_raw_enum(input: TokenStream) -> TokenStream {
+    valued_enum::expand_raw(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

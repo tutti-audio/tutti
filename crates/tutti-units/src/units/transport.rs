@@ -733,5 +733,41 @@ impl TryFrom<BeatDuration> for BeatsPerCycle {
     }
 }
 
+/// A count-in lead before a beat start, in beats: finite and not below zero, so
+/// the lead never places the count-in after the start it leads.
+///
+/// `new` and `of` take beats, and serde reads and writes the bare `f64` and
+/// refuses what `new` refuses. Negative zero is accepted and equals
+/// [`ZERO`](Self::ZERO).
+#[repr(transparent)]
+#[derive(PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = CountInBeatsOutOfRange, what = "a count-in lead: finite and not below zero beats", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+pub struct CountInBeats(f64);
+
+// NOT `Sub`, `Neg`, `Mul<f64>`: each can leave the range.
+impl CountInBeats {
+    /// No lead: the count-in begins where the take starts.
+    pub const ZERO: CountInBeats = CountInBeats(0.0);
+
+    /// Returns the lead as a [`BeatDuration`].
+    #[inline]
+    #[must_use]
+    pub const fn span(self) -> BeatDuration {
+        BeatDuration(self.0)
+    }
+}
+
+impl TryFrom<BeatDuration> for CountInBeats {
+    type Error = CountInBeatsOutOfRange;
+
+    #[inline]
+    fn try_from(span: BeatDuration) -> Result<Self, CountInBeatsOutOfRange> {
+        Self::try_from(span.0)
+    }
+}
+
 #[cfg(test)]
 mod tests;

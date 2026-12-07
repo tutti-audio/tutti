@@ -84,7 +84,7 @@ use tutti_graph::EventOutputPort;
 use tutti_midi_protocol::Midi2Translator;
 use tutti_midi_protocol::{MpeMode, ProfileZones};
 use tutti_rt::{Counter, CounterWriter, Mutex, Publisher, Reader, counter};
-use tutti_ump::{Held, Message, MidiChannel, MidiGroup, MidiGroupSet, System, Ump};
+use tutti_ump::{Held, Message, MidiChannel, MidiGroup, MidiSet, System, Ump};
 use tutti_units::{Frame, SampleRate, Samples};
 
 use super::mpe_translator::MpeTranslator;
@@ -353,7 +353,7 @@ struct Device {
     sensing: ActiveSensing,
     /// The Groups (bit `g` for Group `g`) whose release did not fit the
     /// block's room: tried again at the next block's first frame.
-    owing: MidiGroupSet,
+    owing: MidiSet<MidiGroup>,
 }
 
 impl Device {
@@ -367,7 +367,7 @@ impl Device {
             held: Held::new(),
             // Built again for the real rate in `prepare`.
             sensing: ActiveSensing::at_rate(SampleRate::SR_48K),
-            owing: MidiGroupSet::EMPTY,
+            owing: MidiSet::EMPTY,
         }
     }
 
@@ -424,8 +424,8 @@ impl Device {
         match (group, all) {
             (Some(group), true) => owing.remove(group),
             (Some(group), false) => owing.insert(group),
-            (None, true) => *owing = MidiGroupSet::EMPTY,
-            (None, false) => *owing = MidiGroupSet::ALL,
+            (None, true) => *owing = MidiSet::EMPTY,
+            (None, false) => *owing = MidiSet::ALL,
         }
     }
 
@@ -808,7 +808,7 @@ impl<F: Float> Node<F> for MidiInputNode {
         self.device.mpe = MpeTranslator::new(self.device.mode);
         self.device.held.clear();
         self.device.sensing.forget_all();
-        self.device.owing = MidiGroupSet::EMPTY;
+        self.device.owing = MidiSet::EMPTY;
         self.profiles = NO_PROFILES;
         // The cell's first value holds no zones, so number 0 reads the requests
         // again whenever one was published.

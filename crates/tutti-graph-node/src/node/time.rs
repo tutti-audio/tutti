@@ -66,7 +66,8 @@ pub struct TransportPosition {
     armed: bool,
     /// Whether the transport is in its count-in: session state like
     /// `recording`, carried because the metronome sounds under it
-    /// (`PrerollOnly`, `RecordingOnly`). `false` from every constructor; set
+    /// (`PrerollOnly`, `RecordingOnly`). True while any take counts in, even
+    /// while another records. `false` from every constructor; set
     /// it with [`counting_in`](Self::counting_in), read it with
     /// [`count_in`](Self::count_in).
     count_in: bool,
@@ -169,8 +170,8 @@ impl TransportPosition {
     }
 
     /// Whether the transport is in its count-in: session state rather than
-    /// motion. The metronome's `PrerollOnly` and `RecordingOnly` modes read
-    /// it.
+    /// motion, true while any take counts in, even while another records. The
+    /// metronome's `PrerollOnly` and `RecordingOnly` modes read it.
     pub const fn count_in(&self) -> bool {
         self.count_in
     }
