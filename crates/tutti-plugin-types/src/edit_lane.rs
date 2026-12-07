@@ -22,9 +22,9 @@
 //!   queued, parked or counted as lost. The sink tallies it for the block's
 //!   [`PluginFault::UndeclaredParam`](crate::PluginFault::UndeclaredParam).
 //!
-//! The lane is built once per activation from the [`ParamIds`] the slots were
-//! built from, the table the activation keeps until it ends: a rescan changes
-//! neither the slots nor the lane.
+//! A host may keep one lane from load to drop, over the [`ParamIds`] the plugin
+//! declares: its ids change only while no activation holds the sink, which an
+//! activation's slots are built to agree with.
 
 use tutti_rt::{AtomicWord, Delivery, Mark, ReserveReader, ReserveWriter, reserve_ring};
 use tutti_units::{Losses, Normalized};

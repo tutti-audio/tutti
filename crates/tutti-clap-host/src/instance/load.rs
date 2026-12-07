@@ -4,6 +4,7 @@
 use super::ClapLoaded;
 use super::config::{AudioConfig, LifecycleFlags, PortLayout};
 use super::control::descriptor_of;
+use super::params::{ReportLane, declared_ids};
 use super::table::ParamTable;
 use crate::error::{ClapError, LoadStage, Result};
 use crate::host::{ClapHost, HostState};
@@ -177,6 +178,7 @@ impl ClapLoaded {
         };
 
         let params = ParamTable::read(main, &plugin);
+        let lane = ReportLane::new(declared_ids(&params));
         let loaded = Self {
             plugin,
             host_state,
@@ -195,6 +197,7 @@ impl ClapLoaded {
             origin,
             work: work.clone(),
             flush_lost: 0,
+            lane,
             lines: Some(lines),
         };
         Ok(loaded)

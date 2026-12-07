@@ -25,6 +25,7 @@ use tutti_units::ParamId;
 use super::ClapLoaded;
 use super::controller::ClapController;
 use super::lifecycle::plugin_error;
+use super::params::declared_ids;
 use crate::events::ParamBounds;
 use crate::types::{AudioPortFlags, ParamAutomationState, PluginInfo};
 
@@ -248,9 +249,7 @@ impl ClapLoaded {
         // outside a block. An active plugin hands them over in its next
         // `process` (the flush would take the audio claim from the block), so
         // the request wakes the block; an inactive one is flushed here, and
-        // the events its flush outputs are dropped: only a block's output
-        // reaches the reports (`ClapProcessor::report_edits`), and an
-        // inactive plugin has no block.
+        // the events its flush outputs go to the edit lane.
         if self.host_state.take(&self.host_state.flush_requested) {
             if self.flags.active {
                 if let Some(wake) = self.host_state.process_wake.get() {
@@ -373,22 +372,32 @@ impl Driven for ClapLoaded {
 
 impl EditPasses for ClapLoaded {
     /// A rescan of the parameters' info or of everything reads the table
-    /// again; the Processor's ranges are the Controller's to republish.
+    /// again; the Processor's ranges are the Controller's to republish. The
+    /// report lane is rebuilt over the new ids when no activation holds its
+    /// sink, and at the rejoin when one does.
     fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
         if matches!(scope, RescanScope::Info | RescanScope::All) {
             self.params.refresh(main, &self.plugin);
+            // While an activation holds the sink the lane keeps its ids until
+            // the rejoin.
+            self.lane.rebuild(declared_ids(&self.params));
         }
     }
 
-    /// Nothing: CLAP reports the edits a plugin's own editor makes in the
-    /// block's `ProcessOutput`.
-    fn take_reported_edits(&mut self, _main: MainThreadMarker, _out: &mut Vec<ParamEdit>) {}
+    /// The edits the plugin made of its own parameters since the last take,
+    /// oldest first, from the instance's one lane: what a block's output events
+    /// and a [`flush_params`](ClapLoaded::flush_params) while no activation
+    /// holds the sink carried. Any stage.
+    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        self.lane.take(out);
+    }
 
     /// The events [`flush_params`](ClapLoaded::flush_params) output past its
-    /// room. CLAP reports the edits a plugin's own editor makes in the block's
-    /// `ProcessOutput`, not through a queue that can drop them.
+    /// room, plus the lane's losses: changes it refused for want of room, the
+    /// edits of an undeclared id (read here, not at a later activation's
+    /// block), and the edits of a parameter a rescan removed.
     fn dropped_reported_edits(&self) -> u64 {
-        self.flush_lost
+        self.flush_lost + self.lane.dropped()
     }
 }
 
@@ -785,18 +794,6 @@ impl Wraps for ClapController {
     /// The writes queued before the load are stale, voided before it runs.
     fn before_restore(&mut self, _main: MainThreadMarker) {
         self.reset_edits();
-    }
-
-    /// What the plugin's `process` told the host of its own parameters, in
-    /// order: each output `CLAP_EVENT_PARAM_VALUE` as a change, and
-    /// `CLAP_EVENT_PARAM_GESTURE_BEGIN` and `_END` as a gesture's ends, which
-    /// carry no value in CLAP.
-    fn collect_reports(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>, _from: usize) {
-        self.reported.drain(|edit| out.push(edit));
-    }
-
-    fn lost_reports(&self) -> u64 {
-        self.reported.lost().dropped()
     }
 
     /// An `INFO` or `ALL` rescan changed what the parameters are, so the ranges

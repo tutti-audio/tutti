@@ -57,9 +57,11 @@ pub struct ClapProcessor {
     /// flagged `REQUIRES_PROCESS` is never delivered out of band while the
     /// plugin is active.
     pub(crate) held: HeldWrites,
-    /// The plugin's own parameter edits (its output `PARAM_VALUE` and gesture
-    /// events), on their way to the Controller's `take_reported_edits`. It counts
-    /// the changes it refused for want of room, which the Controller reads.
+    /// The sink of the instance's edit lane, held for the activation: the
+    /// plugin's own parameter edits (its output `PARAM_VALUE` and gesture
+    /// events), on their way to `ClapLoaded`'s `take_reported_edits`, which the
+    /// Controller's reads through. The lane counts the changes it refused for
+    /// want of room. The sink goes back to the `ClapLoaded` at the rejoin.
     pub(crate) reports: EditSink,
     /// The plugin's own log lines, queued by `clap.log` from the threads that
     /// hold the audio claim, on their way to the block's `ProcessOutput`.
@@ -316,7 +318,10 @@ impl ClapProcessor {
     }
 
     /// Queues the parameter edits the block's output events carried, in the
-    /// order the plugin pushed them, for the Controller's `take_reported_edits`.
+    /// order the plugin pushed them, into the lane `ClapLoaded::take_reported_edits`
+    /// drains. A flush the Controller's loaded plugin makes directly on an
+    /// active instance (`ClapLoaded::flush_params`) consumes the plugin's
+    /// output queue, so its events never reach a block and are not reported.
     ///
     /// `CLAP_EVENT_PARAM_VALUE` is a change (plain, so normalized against the
     /// declared bounds, as the editor instance's is), and

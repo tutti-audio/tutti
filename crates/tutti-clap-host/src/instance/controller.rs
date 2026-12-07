@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tutti_plugin_types::MainThreadMarker;
 
 use tutti_plugin_types::{
-    Activation, Controller, Driven, EditDrain, EditWriter, Loaded, PluginError, Prepare, Refused,
+    Activation, Controller, Driven, EditWriter, Loaded, PluginError, Prepare, Refused,
     RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_rt::Publisher;
@@ -16,6 +16,7 @@ use tutti_units::ParamId;
 
 use super::ClapLoaded;
 use super::config::RangeTable;
+use super::params::declared_ids;
 use super::processor::ClapProcessor;
 use super::thread_pool::PoolCell;
 
@@ -47,9 +48,6 @@ pub struct ClapController {
     pub(crate) ranges: Publisher<RangeTable>,
     /// The pool the Processor serves `clap.thread-pool` requests on.
     pools: Publisher<PoolCell>,
-    /// The plugin's own parameter edits, which the Processor queued from its
-    /// output events ([`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)).
-    pub(crate) reported: EditDrain,
     /// Adopts the ranges' and the pool's cells where the Controller is built;
     /// [`reclaim`](Self::reclaim) is its tick. Last, so it drops after the
     /// plugin.
@@ -71,7 +69,6 @@ impl ClapController {
         edits: EditWriter,
         ranges: Publisher<RangeTable>,
         pools: Publisher<PoolCell>,
-        reported: EditDrain,
     ) -> Self {
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(&ranges, &mut collector);
@@ -81,7 +78,6 @@ impl ClapController {
             edits,
             ranges,
             pools,
-            reported,
             collector,
             _not_sync: PhantomData,
         }
@@ -224,13 +220,15 @@ impl ClapLoaded {
         // once, nothing is rendering, so none is contended.
         let mut pending = Vec::new();
         processor.take_edits(&mut pending);
-        // The Processor goes, and its reader returns to the plugin.
-        let ClapProcessor { lines, .. } = processor;
+        // The Processor goes, and its reader and report sink return to the
+        // plugin, before the replay below, whose flush output is then reported.
+        let ClapProcessor { lines, reports, .. } = processor;
         let mut loaded = controller
             .loaded
             .take()
             .expect("a Controller holds its plugin until it is consumed");
         loaded.lines = Some(lines);
+        loaded.lane.reclaim(reports, declared_ids(&loaded.params));
         loaded.deactivate_plugin(main);
         loaded.drain_lines();
         // An inactive plugin takes a `params.flush` on the main thread, so the

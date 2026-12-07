@@ -39,7 +39,7 @@ use tutti_clap_test_plugin::{
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{AutomationMode, Control, Driven, EditPasses, StateUse, Writes};
-use tutti_plugin_types::{ParamFlags, ParamSteps, Request, RescanScope};
+use tutti_plugin_types::{ParamEdit, ParamFlags, ParamSteps, Request, RescanScope};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -1010,6 +1010,311 @@ fn an_undeclared_parameter_is_refused_and_reported_as_a_fault() {
     assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
     render_block(&mut inst, &mut out);
     assert_eq!(out.faults().iter().count(), 0, "reported once");
+}
+
+// ---------------------------------------------------------------------------
+// Flush output while not processing (`params.edit#6`)
+// ---------------------------------------------------------------------------
+
+/// What `take_reported_edits` hands out of `loaded` now.
+fn reported_by(loaded: &mut ClapLoaded) -> Vec<ParamEdit> {
+    let mut edits = Vec::new();
+    EditPasses::take_reported_edits(loaded, main_thread(), &mut edits);
+    edits
+}
+
+/// A knob drag of `param`, as the plugin outputs it: begin, a value, end.
+fn queue_drag(probe: &Probe, param: &ProbeParam, plain: f64) {
+    probe.queue_output(OUT_GESTURE_BEGIN, param.id, 0.0);
+    probe.queue_output(OUT_PARAM_VALUE, param.id, plain);
+    probe.queue_output(OUT_GESTURE_END, param.id, 0.0);
+}
+
+/// `param`'s drag to `normalized`, as the app hears it.
+fn drag(param: &ProbeParam, normalized: f64) -> [ParamEdit; 3] {
+    let id = ParamId::new(param.id);
+    [
+        ParamEdit::Begin(id),
+        ParamEdit::change(id, Normalized::of(normalized)),
+        ParamEdit::End(id),
+    ]
+}
+
+/// The plain value of the probe's `Cutoff` (100..1100) that normalizes to 0.25.
+const CUTOFF_QUARTER: f64 = 350.0;
+
+/// A loaded plugin that was never activated: its `request_flush` is served by
+/// the request pass, and what the flush outputs is reported, in order, with the
+/// value normalized against the declared range; taken once.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_loaded_plugins_requested_flush_is_reported() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+
+    probe.command(PARAM_CMD_REQUEST_FLUSH);
+    loaded.on_main_thread(main_thread());
+    let _ = requests(&mut loaded);
+
+    assert_eq!(reported_by(&mut loaded), drag(param(0), 0.25));
+    assert!(reported_by(&mut loaded).is_empty(), "taken once");
+    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 0);
+}
+
+/// An activation's edits wait for the rejoin and arrive once, and a write a
+/// block never took, replayed at the rejoin, reports what its flush outputs:
+/// the sink is back before the replay.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn edits_across_an_activation_and_its_rejoin_are_delivered_once() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+    flush_block(&mut inst);
+    // The probe outputs a value for `Drive` (-12..12) on the replay's flush.
+    probe.queue_output(OUT_PARAM_VALUE, param(1).id, 6.0);
+    Writes::set_parameter(
+        inst.controller_mut(),
+        main_thread(),
+        ParamId::new(param(2).id),
+        Normalized::of(0.5),
+    )
+    .expect("a declared, writable parameter");
+
+    let mut loaded = inst.deactivate();
+
+    let mut expected = drag(param(0), 0.25).to_vec();
+    expected.push(ParamEdit::change(
+        ParamId::new(param(1).id),
+        Normalized::of(0.75),
+    ));
+    assert_eq!(reported_by(&mut loaded), expected);
+    assert!(reported_by(&mut loaded).is_empty(), "delivered once");
+}
+
+/// An activation the plugin refuses leaves the sink where it was: a later
+/// inactive flush still reports.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_refused_activation_keeps_the_report_sink() {
+    let probe = Probe::acquire();
+    let loaded = probe.load();
+    // The probe has no 64-bit ports, which `activate` refuses before it builds
+    // anything.
+    let (mut loaded, _) = loaded
+        .activate_at::<f64>(48_000.0, 512)
+        .expect_err("the probe is 32-bit only");
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+    assert_eq!(reported_by(&mut loaded), drag(param(0), 0.25));
+}
+
+/// A write to a loaded plugin reports what the plugin outputs in response, and
+/// nothing when it outputs none.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn an_inactive_write_reports_what_its_flush_outputs() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let cutoff = ParamId::new(param(0).id);
+    let write = |loaded: &mut ClapLoaded| {
+        Writes::set_parameter(loaded, main_thread(), cutoff, Normalized::of(0.5))
+            .expect("a declared, writable parameter");
+    };
+
+    write(&mut loaded);
+    assert!(reported_by(&mut loaded).is_empty(), "the probe is silent");
+
+    probe.queue_output(OUT_PARAM_VALUE, param(1).id, 6.0);
+    write(&mut loaded);
+    assert_eq!(
+        reported_by(&mut loaded),
+        [ParamEdit::change(
+            ParamId::new(param(1).id),
+            Normalized::of(0.75)
+        )]
+    );
+}
+
+/// `poll_edits` returns what a flush output through the lane.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn an_editors_poll_returns_the_flush_output_through_the_lane() {
+    let probe = Probe::acquire();
+    let mut editor = <ClapLoaded as tutti_plugin_types::OutOfProcess>::load_editor(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
+    )
+    .expect("loads");
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+
+    assert_eq!(
+        tutti_plugin_types::Editor::poll_edits(&mut editor, main_thread()),
+        drag(param(0), 0.25)
+    );
+    assert!(tutti_plugin_types::Editor::poll_edits(&mut editor, main_thread()).is_empty());
+}
+
+/// Flushes nobody polls past the lane's change room count each refused change
+/// once, and keep the gesture's ends.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn unpolled_flushes_past_the_change_room_are_counted_once() {
+    // The lane's change room, and flushes enough to pass it with a few
+    // parameters' values each.
+    const ROOM: u64 = 2048;
+    const FLUSHES: usize = 800;
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let (mut changes, mut flush_lost) = (0u64, 0u64);
+    for _ in 0..FLUSHES {
+        for p in probe_params() {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        let flushed = loaded.flush_params(main_thread(), Vec::new());
+        flush_lost += flushed.lost();
+        changes += flushed
+            .events()
+            .iter()
+            .filter(|e| e.header().type_ == CLAP_EVENT_PARAM_VALUE)
+            .count() as u64;
+    }
+    // The gesture comes with the ring full of changes.
+    probe.queue_output(OUT_GESTURE_BEGIN, param(0).id, 0.0);
+    probe.queue_output(OUT_GESTURE_END, param(0).id, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    assert!(changes > ROOM, "the flushes passed the room");
+    assert_eq!(
+        EditPasses::dropped_reported_edits(&loaded),
+        flush_lost + changes - ROOM
+    );
+    let edits = reported_by(&mut loaded);
+    let id = ParamId::new(param(0).id);
+    assert!(edits.contains(&ParamEdit::Begin(id)), "the begin arrived");
+    assert!(edits.contains(&ParamEdit::End(id)), "the end arrived");
+    assert_eq!(
+        EditPasses::dropped_reported_edits(&loaded),
+        flush_lost + changes - ROOM,
+        "reading the edits does not count the loss again"
+    );
+}
+
+/// A flush called directly on an active instance consumes the plugin's output
+/// queue and reports none of it: the block reports what a block's flush
+/// outputs.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_direct_flush_on_an_active_instance_reports_none() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    queue_drag(&probe, param(0), CUTOFF_QUARTER);
+
+    let flushed = inst.loaded_mut().flush_params(main_thread(), Vec::new());
+
+    assert_eq!(flushed.events().len(), 3, "the caller has the events");
+    assert!(reported(&mut inst).is_empty());
+    assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
+}
+
+/// Holds the probe's enumeration hole at an index, and clears it on drop.
+struct ParamHole;
+
+impl ParamHole {
+    fn at(index: u32) -> Self {
+        Self::set(index);
+        ParamHole
+    }
+
+    fn set(index: u32) {
+        type F = unsafe extern "C" fn(u32);
+        unsafe {
+            let lib = libloading::Library::new(tutti_fixtures::clap_probe())
+                .expect("re-open reference plugin");
+            let f: libloading::Symbol<F> = lib
+                .get(b"tutti_test_plugin_set_param_hole\0")
+                .expect("param hole symbol present");
+            f(index);
+        }
+    }
+}
+
+impl Drop for ParamHole {
+    fn drop(&mut self) {
+        Self::set(tutti_clap_test_plugin::HOLE_NONE);
+    }
+}
+
+/// A rescan that removes a parameter rebuilds the lane: the unread edits of the
+/// parameters that remain are handed out first, in order, the edits of the
+/// removed one are dropped and counted once, and the lane goes on over the
+/// remaining ids.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn a_rescan_that_removes_a_parameter_keeps_the_edits_of_the_others() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let (kept, removed) = (param(0), param(2));
+    probe.queue_output(OUT_GESTURE_BEGIN, kept.id, 0.0);
+    probe.queue_output(OUT_PARAM_VALUE, kept.id, CUTOFF_QUARTER);
+    probe.queue_output(OUT_GESTURE_BEGIN, removed.id, 0.0);
+    probe.queue_output(OUT_PARAM_VALUE, removed.id, removed.default);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    // The enumeration stops at index 2: the third parameter is gone.
+    let _hole = ParamHole::at(2);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    probe.queue_output(OUT_GESTURE_END, kept.id, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    assert_eq!(
+        EditPasses::dropped_reported_edits(&loaded),
+        2,
+        "the removed parameter's begin and change"
+    );
+    assert_eq!(reported_by(&mut loaded), drag(kept, 0.25));
+    assert_eq!(
+        EditPasses::dropped_reported_edits(&loaded),
+        2,
+        "counted once"
+    );
+}
+
+/// The edits of an id the lane does not declare are counted in
+/// `dropped_reported_edits` while inactive, and the next activation's first
+/// block does not report them as a fault.
+///
+/// Spec: tutti.params.edit#6
+#[test]
+fn an_undeclared_id_flushed_while_inactive_is_counted_not_faulted() {
+    let probe = Probe::acquire();
+    let mut loaded = probe.load();
+    let ghost = 777;
+    assert!(probe_params().iter().all(|p| p.id != ghost));
+    probe.queue_output(OUT_GESTURE_BEGIN, ghost, 0.0);
+    probe.queue_output(OUT_GESTURE_END, ghost, 0.0);
+    let _ = loaded.flush_params(main_thread(), Vec::new());
+
+    assert!(reported_by(&mut loaded).is_empty());
+    assert_eq!(EditPasses::dropped_reported_edits(&loaded), 2);
+
+    let mut inst = loaded
+        .activate_at::<f32>(48_000.0, 512)
+        .map_err(|(_, e)| e)
+        .expect("activates");
+    let mut out = tutti_plugin_types::ProcessOutput::default();
+    render_block(&mut inst, &mut out);
+    assert_eq!(out.faults().iter().count(), 0, "not carried into the block");
 }
 
 // ---------------------------------------------------------------------------
