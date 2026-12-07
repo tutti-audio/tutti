@@ -1,6 +1,6 @@
 //! A node's params, declared once (`#[derive(Params)]`, or
-//! [`declare_params!`](crate::declare_params) for `settings`), and the typed vocabulary they are declared in: [`ParamValue`],
-//! [`Stepped`], [`HasParam`].
+//! [`declare_params!`](crate::declare_params) for `settings`), and the typed
+//! vocabulary they are declared in: [`ParamValue`], [`Stepped`], [`HasParam`].
 //!
 //! A node with params says three things about them: which the graph may
 //! modulate (its [`Shape`](crate::Shape)'s ports), which a host reaches by
