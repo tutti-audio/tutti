@@ -996,12 +996,7 @@ impl AudioBridge {
             return Err(StateError::PluginCrashed);
         }
         self.reset_host_edits();
-        if data.len() > tutti_plugin_types::MAX_STATE_BYTES {
-            return Err(StateError::TooLarge {
-                bytes: data.len(),
-                limit: tutti_plugin_types::MAX_STATE_BYTES,
-            });
-        }
+        tutti_plugin_types::check_state_len(data.len())?;
         let blob = Blob::create(data).map_err(|e| {
             StateError::Rejected(format!("the state could not be made into an object: {e}"))
         })?;
