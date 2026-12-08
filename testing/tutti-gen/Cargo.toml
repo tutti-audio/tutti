@@ -15,7 +15,7 @@ workspace = true
 [features]
 # `hrir-convert` and its `convert`.
 hrir = ["dep:hdf5-pure", "dep:thiserror", "dep:tutti-buffers", "dep:tutti-dsp", "dep:tutti-units"]
-# `winmidi2-bindings`.
+# `winmidi2-bindings`. Its tests run only with the feature on: the dark-features job and `test-features` list `-p tutti-gen` with `--all-features`.
 winmidi2 = ["dep:windows-bindgen"]
 
 [[bin]]
