@@ -210,13 +210,13 @@ fn bench_portamento(c: &mut Criterion) {
         ("square-root", Law::PowerIn(Exponent::of(0.5))),
     ] {
         let mut synth = held(
-            config().portamento(
+            config().portamento(Some(
                 PortamentoConfig::new()
                     .mode(PortamentoMode::Always)
                     .curve(curve)
                     .time(GlideTime::of(Seconds::new(10_000.0)))
                     .constant_time(true),
-            ),
+            )),
             1,
         );
         group.bench_function(name, |b| b.iter(|| drive(&mut synth)));

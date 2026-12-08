@@ -56,6 +56,8 @@ struct Item<'a> {
     name: &'a Ident,
     ty: &'a Type,
     entry: Entry<'a>,
+    /// The config writes no chained option for the field.
+    unchained: bool,
 }
 
 fn refusal(span: impl Spanned, ty: &Ident, why: &str) -> syn::Error {
@@ -130,9 +132,10 @@ fn first_type_arg<'a>(ty: &'a Type, name: &str) -> Option<&'a Type> {
     }
 }
 
-fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
+fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)> {
     let name = field.ident.as_ref().expect("a named field");
     let mut entry = None;
+    let mut unchained = false;
     for attr in &field.attrs {
         let states = ["required", "option", "param"]
             .iter()
@@ -151,10 +154,13 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
         } else if attr.path().is_ident("option") {
             let mut default = None;
             attr.parse_nested_meta(|meta| {
-                if !meta.path.is_ident("default") {
-                    return Err(meta.error("expected `default = ..`"));
+                if meta.path.is_ident("default") {
+                    default = Some(default_expr(meta.value()?)?);
+                } else if meta.path.is_ident("unchained") {
+                    unchained = true;
+                } else {
+                    return Err(meta.error("expected `default = ..` or `unchained`"));
                 }
-                default = Some(default_expr(meta.value()?)?);
                 Ok(())
             })?;
             let default = default.ok_or_else(|| {
@@ -175,9 +181,11 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
                     whole = true;
                 } else if meta.path.is_ident("stepped") {
                     stepped = true;
+                } else if meta.path.is_ident("unchained") {
+                    unchained = true;
                 } else {
                     kind = Some(meta.path.get_ident().cloned().ok_or_else(|| {
-                        meta.error("expected a `UnitParam` kind, `default = ..`, `count = ..`, `set`, `whole` or `stepped`")
+                        meta.error("expected a `UnitParam` kind, `default = ..`, `count = ..`, `set`, `whole`, `stepped` or `unchained`")
                     })?);
                 }
                 Ok(())
@@ -235,7 +243,7 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
             &format!("field `{name}` is none of `#[required]`, `#[option(..)]` and `#[param(..)]`"),
         )
     })?;
-    Ok(entry)
+    Ok((entry, unchained))
 }
 
 pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
@@ -268,10 +276,12 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         .named
         .iter()
         .map(|field| {
+            let (entry, unchained) = entry_of(cfg, field)?;
             Ok(Item {
                 name: field.ident.as_ref().expect("a named field"),
                 ty: &field.ty,
-                entry: entry_of(cfg, field)?,
+                entry,
+                unchained,
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
@@ -454,10 +464,13 @@ impl<'a> Written<'a> {
         let chained = self
             .items
             .iter()
-            .filter(|i| match &i.entry {
-                Entry::Required => false,
-                Entry::Param(row) => !matches!(row.shape, Shape::Sized(..)),
-                Entry::Option(_) => true,
+            .filter(|i| {
+                !i.unchained
+                    && match &i.entry {
+                        Entry::Required => false,
+                        Entry::Param(row) => !matches!(row.shape, Shape::Sized(..)),
+                        Entry::Option(_) => true,
+                    }
             })
             .map(|item| {
                 let (name, ty) = (item.name, item.ty);

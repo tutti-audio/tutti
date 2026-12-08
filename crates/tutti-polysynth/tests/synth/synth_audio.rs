@@ -392,17 +392,17 @@ fn mono_mode_holds_one_voice() {
 
 /// The master volume must scale the output.
 ///
-/// `SynthConfig::volume` is the gain a synth is inserted with; this is its effect on
-/// the signal.
+/// The config's `volume` is the gain a synth is inserted with; this is its effect on the
+/// signal.
 #[test]
 fn master_volume_scales_the_output() {
     let mut full = Hand::new(PolySynth::<f32>::from(config(OscillatorType::Sine)));
     full.queue_midi(&[note_on(69, 100)]);
     let loud = render(&mut full, 100);
 
-    let mut half = Hand::new(PolySynth::<f32>::from(config(OscillatorType::Sine).volume(
-        tutti_polysynth::MasterVolume::of(tutti_units::Amplitude::new(0.5)),
-    )));
+    let mut half = Hand::new(PolySynth::<f32>::from(
+        config(OscillatorType::Sine).volume(tutti_units::Amplitude::new(0.5)),
+    ));
     half.queue_midi(&[note_on(69, 100)]);
     let quiet = render(&mut half, 100);
 
@@ -414,9 +414,9 @@ fn master_volume_scales_the_output() {
     );
 
     // Zero must be silence, not merely quiet.
-    let mut muted = Hand::new(PolySynth::<f32>::from(config(OscillatorType::Sine).volume(
-        tutti_polysynth::MasterVolume::of(tutti_units::Amplitude::SILENT),
-    )));
+    let mut muted = Hand::new(PolySynth::<f32>::from(
+        config(OscillatorType::Sine).volume(tutti_units::Amplitude::SILENT),
+    ));
     muted.queue_midi(&[note_on(69, 100)]);
     let silent = render(&mut muted, 100);
     assert!(
@@ -432,9 +432,9 @@ fn master_volume_scales_the_output() {
 #[test]
 fn a_non_finite_master_volume_write_leaves_the_synth_at_its_volume() {
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let mut synth = Hand::new(PolySynth::<f32>::from(config(OscillatorType::Sine).volume(
-            tutti_polysynth::MasterVolume::of(tutti_units::Amplitude::new(0.5)),
-        )));
+        let mut synth = Hand::new(PolySynth::<f32>::from(
+            config(OscillatorType::Sine).volume(tutti_units::Amplitude::new(0.5)),
+        ));
         synth.queue_midi(&[note_on(69, 100)]);
         let before = render(&mut synth, 40);
         // A host writes the cell through the synth's `ParamSet`, which stores

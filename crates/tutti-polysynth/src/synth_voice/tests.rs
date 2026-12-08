@@ -5,17 +5,22 @@ const BASE: Hz = Hz::new(1000.0);
 
 fn voice(lfo_rate: Option<Hz>) -> SynthVoice {
     let filter_mod = FilterModConfig::new().lfo_depth(Bipolar::MAX);
-    let config = SynthConfig::new()
-        .filter(FilterType::Moog {
-            cutoff: BASE,
-            resonance: Resonance::NONE,
-            saturation: tutti_dsp::LadderSaturation::PerStage,
-        })
-        .filter_mod(match lfo_rate {
-            Some(rate) => filter_mod.lfo_rate(rate),
-            None => filter_mod,
-        });
-    SynthVoice::from_config(&config, SampleRate::SR_48K, UnisonVoices::ONE)
+    let filter = FilterType::Moog {
+        cutoff: BASE,
+        resonance: Resonance::NONE,
+        saturation: tutti_dsp::LadderSaturation::PerStage,
+    };
+    let filter_mod = match lfo_rate {
+        Some(rate) => filter_mod.lfo_rate(rate),
+        None => filter_mod,
+    };
+    SynthVoice::from_parts(
+        filter,
+        filter_mod,
+        None,
+        SampleRate::SR_48K,
+        UnisonVoices::ONE,
+    )
 }
 
 /// **A filter LFO with no rate does not move the cutoff**, whatever its depth:
