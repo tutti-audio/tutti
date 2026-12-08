@@ -1520,8 +1520,8 @@ fn a_machine_control_message_is_on_the_frame_of_its_transport_change() {
 
 /// **A Locate with no time code to state is counted, and sends nothing**: a
 /// project with no timecode, and one at a frame rate MTC has no code for (50
-/// fps), refuse each Locate. A transport before zero is no refusal: the 24-hour
-/// clock names it.
+/// fps), refuse each Locate, and so does a transport before zero (no label of
+/// the day names it).
 #[test]
 fn a_machine_control_locate_with_no_time_code_is_counted() {
     let run = |timecode: Option<SmpteTimecode>, beat: f64| {
@@ -1547,9 +1547,7 @@ fn a_machine_control_locate_with_no_time_code_is_counted() {
         (0, 1),
         "no MTC rate code"
     );
-    let (sent, refused) = run(origin(SmpteFrameRate::Fps30), -4.0);
-    assert_eq!(refused, 0, "before zero is 23:59:58:00");
-    assert!(sent > 0, "the Locate goes");
+    assert_eq!(run(origin(SmpteFrameRate::Fps30), -4.0), (0, 1));
 }
 
 /// **A sync node's fork runs**: a bounce's events are data. The fork holds

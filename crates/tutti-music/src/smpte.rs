@@ -401,16 +401,6 @@ impl SmpteTimecode {
         (label.frame_count() == count).then_some(label)
     }
 
-    /// The label of the frame nearest `seconds` at `frame_rate`, the hours
-    /// wrapping at 24: for a generator whose clock runs on past a day, whose
-    /// hours field counts 0 to 23 and starts again (MIDI Time Code, M1 p.53).
-    /// `None` before zero, for NaN and for a time no frame count holds.
-    #[must_use]
-    pub fn from_seconds_wrapping(seconds: Seconds, frame_rate: SmpteFrameRate) -> Option<Self> {
-        let count = nearest_frame(seconds, frame_rate)?;
-        Some(Self::from_frame_count(count, frame_rate))
-    }
-
     /// The label of frame number `count` since `00:00:00:00` at `frame_rate`;
     /// the inverse of [`frame_count`](Self::frame_count). Hours wrap at 24.
     #[must_use]

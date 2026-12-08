@@ -2,9 +2,11 @@
 //!
 //! Every time code a [`SyncOut`](crate::SyncOut) states (the quarter-frames,
 //! the Full Messages and an MMC Locate) is the project timecode plus the
-//! transport's time, summed in whole frames and read on a 24-hour clock (SMPTE
-//! ST 12-1): a sum past `24:00:00:00` wraps, and one before `00:00:00:00`
-//! counts back from it. One stamp states all three, so they cannot disagree.
+//! transport's time, summed in whole frames. A Full Message and a Locate state
+//! a position, so a sum before `00:00:00:00` or at `24:00:00:00` or later is
+//! refused: no label of the day is where the transport is. The quarter-frames
+//! state a clock that runs on, which rolls over midnight (MTC, M1 p.53): their
+//! sum wraps on the 24-hour clock (SMPTE ST 12-1).
 
 use tutti_midi_protocol::{MmcPosition, MtcRate, MtcTimeCode, NoMtcRate, QuarterFrameCycle};
 use tutti_music::SmpteTimecode;
@@ -61,35 +63,38 @@ impl MtcStamp {
         Some((whole.saturating_add_unsigned(self.offset), fraction))
     }
 
-    /// The frame of the day nearest `seconds`: rounding, not flooring, so a
-    /// time a float's width short of a frame boundary reads as that frame.
-    fn nearest(&self, seconds: Seconds) -> Option<u64> {
+    /// The frame nearest `seconds`, offset included and unwrapped: rounding,
+    /// not flooring, so a time a float's width short of a frame boundary reads
+    /// as that frame.
+    fn nearest(&self, seconds: Seconds) -> Option<i64> {
         let (whole, fraction) = self.frames(seconds)?;
-        let rounded = whole.saturating_add(i64::from(fraction.get() >= 0.5));
-        Some(self.rate.frame_rate().frame_of_day(rounded))
+        Some(whole.saturating_add(i64::from(fraction.get() >= 0.5)))
     }
 
     /// The time code of the frame nearest `seconds` of transport time, for a
-    /// Full Message.
+    /// Full Message. `None` when that frame is not in `00:00:00:00` to the
+    /// day's last.
     pub(crate) fn time_code(&self, seconds: Seconds) -> Option<MtcTimeCode> {
-        Some(MtcTimeCode::from_frame_count(
-            self.nearest(seconds)?,
-            self.rate,
-        ))
+        let count = u64::try_from(self.nearest(seconds)?).ok()?;
+        (count < self.rate.frame_rate().frames_per_day())
+            .then(|| MtcTimeCode::from_frame_count(count, self.rate))
     }
 
     /// The eight Quarter Frames of the cycle that starts at `seconds` of
-    /// transport time: the label of the nearest frame, on an even one (a
-    /// cycle's eight pieces span two frames).
+    /// transport time: the label of the nearest frame on the 24-hour clock,
+    /// wrapping past midnight, on an even frame (a cycle's eight pieces span
+    /// two frames).
     pub(crate) fn cycle(&self, seconds: Seconds) -> Option<QuarterFrameCycle> {
-        Some(MtcTimeCode::from_frame_count(self.nearest(seconds)? & !1, self.rate).cycle())
+        let count = self.rate.frame_rate().frame_of_day(self.nearest(seconds)?);
+        Some(MtcTimeCode::from_frame_count(count & !1, self.rate).cycle())
     }
 
     /// The target of a Locate to `seconds` of transport time: the label of the
-    /// frame it falls in and the hundredths of the way through it.
+    /// frame it falls in and the hundredths of the way through it. `None` when
+    /// that frame is not in the day ([`MmcPosition::from_frames`]).
     pub(crate) fn position(&self, seconds: Seconds) -> Option<MmcPosition> {
         let (whole, fraction) = self.frames(seconds)?;
-        Some(MmcPosition::from_frames(whole, fraction, self.rate))
+        MmcPosition::from_frames(whole, fraction, self.rate)
     }
 
     /// The frames one MTC frame lasts at `rate`: the exact frame period, kept
@@ -133,64 +138,120 @@ mod tests {
         MtcStamp::try_from(Some(SmpteTimecode::from_frame_count(count, rate))).expect("an MTC rate")
     }
 
-    /// **A Locate carries the offset plus the position's whole frames, modulo the
-    /// day, exactly**: at every frame of a day at 25, 30 and 30000/1001 fps
-    /// (drop-frame) and an offset near the day's end, the label of a time half
-    /// a frame into frame `n` is the label of frame `(offset + n) mod day`,
-    /// and its subframes are 50 (to a float's width). A frame count a day on, or before zero, wraps
-    /// the same way.
+    /// The seconds a quarter of a frame into frame `n` of the transport.
+    fn quarter_into(rate: SmpteFrameRate, n: i64) -> Seconds {
+        Seconds::new((n as f64 + 0.25) * rate.frame_period().get())
+    }
+
+    /// **A Locate and a Full Message state the offset plus the whole frames
+    /// when that is a frame of the day, and are refused otherwise**: at 25, 30
+    /// and 30000/1001 fps (drop-frame) and three offsets, a time a quarter
+    /// into frame `n` is the label of frame `offset + n` for `0 <= offset + n
+    /// < day`. Exactly `-offset` is `00:00:00:00`, one frame below is refused,
+    /// the day's last frame is stated and one frame on, a day, is refused.
     #[test]
-    fn a_position_is_the_offset_plus_the_whole_frames_modulo_the_day() {
+    fn a_position_is_the_offset_plus_the_whole_frames_inside_the_day() {
         for rate in [
             SmpteFrameRate::Fps25,
             SmpteFrameRate::Fps30,
             SmpteFrameRate::Fps2997Df,
         ] {
-            let day = rate.frames_per_day();
-            let offset = day - 3_001;
-            let stamp = at_frame(offset, rate);
-            let day_signed = i64::try_from(day).unwrap();
-            let seconds_into = |n: i64| Seconds::new((n as f64 + 0.5) * rate.frame_period().get());
-            let edges = [-1, 0, 1, day_signed - 1, day_signed, day_signed + 1];
-            for n in (-day_signed..2 * day_signed).step_by(7).chain(edges) {
-                let position = stamp.position(seconds_into(n)).expect("a frame count");
-                let expected = (i64::try_from(offset).unwrap() + n).rem_euclid(day_signed);
-                assert_eq!(
-                    i64::try_from(position.label.time_code().timecode().frame_count()).unwrap(),
-                    expected,
-                    "{rate:?} frame {n}"
-                );
-                // Half a frame in, to within the float's width.
-                assert!(
-                    (49..=50).contains(&position.subframes.get()),
-                    "{rate:?} frame {n}"
-                );
+            let day = i64::try_from(rate.frames_per_day()).unwrap();
+            for offset in [0, day / 2, day - 3_001] {
+                let stamp = at_frame(u64::try_from(offset).unwrap(), rate);
+                let edges = [
+                    -offset - 1,
+                    -offset,
+                    -offset + 1,
+                    day - offset - 2,
+                    day - offset - 1,
+                    day - offset,
+                    day - offset + 1,
+                ];
+                for n in edges {
+                    let seconds = quarter_into(rate, n);
+                    let position = stamp.position(seconds);
+                    let time_code = stamp.time_code(seconds);
+                    if (0..day).contains(&(offset + n)) {
+                        let position = position.expect("a frame of the day");
+                        let label = position.label.time_code().timecode().frame_count();
+                        assert_eq!(i64::try_from(label).unwrap(), offset + n, "{rate:?} {n}");
+                        // A quarter in, to within the float's width.
+                        assert!(
+                            (24..=25).contains(&position.subframes.get()),
+                            "{rate:?} {n}"
+                        );
+                        let label = time_code.expect("a frame of the day").timecode();
+                        assert_eq!(i64::try_from(label.frame_count()).unwrap(), offset + n);
+                    } else {
+                        assert_eq!(position, None, "{rate:?} offset {offset} frame {n}");
+                        assert_eq!(time_code, None, "{rate:?} offset {offset} frame {n}");
+                    }
+                }
             }
         }
     }
 
-    /// Every frame of one day is a label of its own at each rate: the sweep
-    /// of whole frames the Locate states, none repeated or skipped.
+    /// A pre-roll before the transport's zero is refused when the offset is
+    /// smaller than it, and counts back from the offset otherwise: half a
+    /// second before zero at offset `00:00:00:00` and 25 fps is no position
+    /// (not `23:59:59:12`), and one second before zero at offset `01:00:00:00`
+    /// is `00:59:59:00`.
     #[test]
-    fn every_frame_of_a_day_is_stated_once() {
+    fn a_pre_roll_counts_back_from_the_offset_and_not_past_zero() {
+        let rate = SmpteFrameRate::Fps25;
+        let origin = at_frame(0, rate);
+        assert_eq!(origin.position(Seconds::new(-0.5)), None);
+        assert_eq!(origin.time_code(Seconds::new(-0.5)), None);
+        let hour = at_frame(3_600 * 25, rate);
+        let label = hour
+            .position(Seconds::new(-1.0))
+            .expect("inside the day")
+            .label
+            .time_code()
+            .timecode();
+        assert_eq!(label.to_string(), "00:59:59:00");
+    }
+
+    /// A time that rounds up to the day's end is refused by the Full Message
+    /// though its floor is the day's last frame: a hair under `24:00:00:00` is
+    /// no label of the day, and the Locate (which floors) states the last
+    /// frame.
+    #[test]
+    fn a_full_message_rounds_before_it_checks_the_day() {
+        let rate = SmpteFrameRate::Fps25;
+        let stamp = at_frame(rate.frames_per_day() - 1, rate);
+        let seconds = Seconds::new(0.99 * rate.frame_period().get());
+        assert_eq!(stamp.time_code(seconds), None);
+        let last = stamp.position(seconds).expect("the last frame");
+        assert_eq!(
+            last.label.time_code().timecode().frame_count(),
+            rate.frames_per_day() - 1
+        );
+    }
+
+    /// Every frame of one day is a label of its own at each rate: the sweep
+    /// of whole frames the Locate states from the offset to the day's end,
+    /// none repeated or skipped, and none past it.
+    #[test]
+    fn every_frame_up_to_the_days_end_is_stated_once() {
         for rate in [
             SmpteFrameRate::Fps25,
             SmpteFrameRate::Fps30,
             SmpteFrameRate::Fps2997Df,
         ] {
             let day = rate.frames_per_day();
-            let stamp = at_frame(day / 2 + 1, rate);
-            let mut next = day / 2 + 1;
+            let first = day / 2 + 1;
+            let stamp = at_frame(first, rate);
             for n in 0..day {
                 let seconds = Seconds::new((n as f64 + 0.25) * rate.frame_period().get());
-                let label = stamp
-                    .position(seconds)
-                    .unwrap()
-                    .label
-                    .time_code()
-                    .timecode();
-                assert_eq!(label.frame_count(), next, "{rate:?} frame {n}");
-                next = (next + 1) % day;
+                let position = stamp.position(seconds);
+                if first + n < day {
+                    let label = position.unwrap().label.time_code().timecode();
+                    assert_eq!(label.frame_count(), first + n, "{rate:?} frame {n}");
+                } else {
+                    assert_eq!(position, None, "{rate:?} frame {n}");
+                }
             }
         }
     }

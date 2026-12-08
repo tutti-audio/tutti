@@ -382,13 +382,13 @@ fn a_stop_that_moved_is_only_a_stop() {
     );
 }
 
-/// **A Locate states the project timecode plus the position, in whole frames, on
-/// a 24-hour clock (SMPTE ST 12-1)**: at offset `01:00:00:01` and 25 fps, 1.5 s
+/// **A Locate states the project timecode plus the position, in whole frames,
+/// inside the day (SMPTE ST 12-1)**: at offset `01:00:00:01` and 25 fps, 1.5 s
 /// (frame 37.5) is `01:00:01:13` and 50 hundredths; 1 s before zero at offset
-/// `01:00:00:00` is `00:59:59:00` and 1 s before zero at offset 0 is
-/// `23:59:59:00`; a day and a second past zero is `00:00:01:00`.
+/// `01:00:00:00` is `00:59:59:00`; 1 s before zero at offset 0 and a day and a
+/// second past zero are refused as `Position`, not wrapped.
 #[test]
-fn a_locate_is_the_offset_plus_the_position_on_a_24_hour_clock() {
+fn a_locate_is_the_offset_plus_the_position_inside_the_day() {
     let at = |h, m, sec, f| {
         SmpteTimecode::new(
             TimecodeHours::of(h),
@@ -411,8 +411,17 @@ fn a_locate_is_the_offset_plus_the_position_on_a_24_hour_clock() {
         "01:00:01:13 and 50 hundredths"
     );
     assert_eq!(locate(at(1, 0, 0, 0), -1.0), [0x20, 59, 59, 0, 0]);
-    assert_eq!(locate(at(0, 0, 0, 0), -1.0), [0x37, 59, 59, 0, 0]);
-    assert_eq!(locate(at(0, 0, 0, 0), 86_401.0), [0x20, 0, 1, 0, 0]);
+    for (offset, seconds) in [(at(0, 0, 0, 0), -1.0), (at(0, 0, 0, 0), 86_401.0)] {
+        let mut s = MachineControlSender::new(Recipient::AllCall);
+        let stamp = MtcStamp::try_from(offset);
+        look(&mut s, stamp, false, 0.0, 0);
+        let refused = s.observe(stamp, false, Seconds::new(seconds), Frame::new(480), RATE);
+        assert_eq!(refused.payload, None, "{seconds}");
+        assert_eq!(
+            refused.refused,
+            Some(NoTimeCode::Position(Seconds::new(seconds)))
+        );
+    }
 }
 
 /// **A Locate without a stamp is refused by name, and PLAY and STOP still go**:

@@ -431,7 +431,7 @@ fn a_locate_while_stopped_sends_a_locate_and_no_play() {
 /// **A locate with no project timecode sends nothing and is counted**: the
 /// sync node refuses it, its refused count rises by exactly the one look, and
 /// standing there afterwards adds nothing. With a timecode set, a locate a
-/// day of beats out wraps on the 24-hour clock and is sent.
+/// day of beats out is no time of the day: it is refused and counted too.
 #[test]
 fn a_locate_with_no_project_timecode_is_counted_and_sends_nothing() {
     let wire = Wire::default();
@@ -452,8 +452,16 @@ fn a_locate_with_no_project_timecode_is_counted_and_sends_nothing() {
     s.locate(Beat::new(4_000_000.0)).unwrap();
     blocks(&mut s, 1);
     let _ = s.update();
-    assert_eq!(messages(&wire).len(), 1, "a locate past the day wraps");
-    assert_eq!(refused(&mut s), before + 1);
+    assert!(
+        messages(&wire).is_empty(),
+        "a locate past the day is refused"
+    );
+    assert_eq!(refused(&mut s), before + 2);
+    s.locate(Beat::new(8.0)).unwrap();
+    blocks(&mut s, 1);
+    let _ = s.update();
+    assert_eq!(messages(&wire).len(), 1, "a locate inside the day is sent");
+    assert_eq!(refused(&mut s), before + 2);
 }
 
 /// **Off by default and stoppable**: with nothing set nothing is sent; set back

@@ -1685,7 +1685,7 @@ mod machine_control {
         let at = |seconds: f64| {
             let rate = MtcRate::Fps25;
             let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
-            Some(MmcPosition::from_frames(whole, fraction, rate))
+            MmcPosition::from_frames(whole, fraction, rate)
         };
         let half = at(0.5).unwrap();
         assert_eq!(half.label.time_code().timecode().frames(), 12);
@@ -1704,15 +1704,15 @@ mod machine_control {
         assert_eq!(nearly.subframes.get(), 99);
     }
 
-    /// A position is a time on a 24-hour clock (SMPTE ST 12-1): a day or more
-    /// wraps, a time before zero counts back from the day's end, and only a
-    /// time no frame count holds (NaN, an infinity) names no label.
+    /// A position is a time of the day (SMPTE ST 12-1): a day or more, a time
+    /// before zero and a time no frame count holds (NaN, an infinity) name no
+    /// label.
     #[test]
-    fn a_position_wraps_on_the_24_hour_clock() {
+    fn a_position_outside_the_day_is_refused() {
         let at = |seconds: f64| {
             let rate = MtcRate::Fps30;
             let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
-            Some(MmcPosition::from_frames(whole, fraction, rate))
+            MmcPosition::from_frames(whole, fraction, rate)
         };
         let label = |p: MmcPosition| {
             let t = p.label.time_code().timecode();
@@ -1726,12 +1726,13 @@ mod machine_control {
         assert_eq!(at(f64::NAN), None);
         assert_eq!(at(f64::INFINITY), None);
         assert_eq!(at(1e300), None);
+        assert_eq!(at(86_400.0), None);
+        assert_eq!(at(86_401.5), None);
+        assert_eq!(at(-1.0), None);
+        assert_eq!(at(-0.5), None);
         assert_eq!(label(at(0.0).unwrap()), (0, 0, 0, 0));
         assert_eq!(label(at(86_399.0).unwrap()), (23, 59, 59, 0));
-        assert_eq!(label(at(86_400.0).unwrap()), (0, 0, 0, 0));
-        assert_eq!(label(at(86_401.5).unwrap()), (0, 0, 1, 15));
-        assert_eq!(label(at(-1.0).unwrap()), (23, 59, 59, 0));
-        assert_eq!(label(at(-0.5).unwrap()), (23, 59, 59, 15));
+        assert_eq!(label(at(86_399.99).unwrap()), (23, 59, 59, 29));
     }
 }
 

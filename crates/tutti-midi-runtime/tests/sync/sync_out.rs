@@ -447,12 +447,13 @@ fn an_offset_change_sends_no_locate_and_the_next_one_states_the_offset() {
     );
 }
 
-/// **Past the day the clock wraps in every message (SMPTE ST 12-1)**: at offset
-/// `23:59:59:00` and 25 fps a locate to 2 s is `00:00:01:00` in the Full
-/// Message and the Locate, and to 1 s before zero (beat -2) it is
-/// `23:59:58:00`.
+/// **The Full Message and the Locate refuse a time outside the day, and the
+/// quarter-frames wrap on it (SMPTE ST 12-1, M1 p.53)**: at offset
+/// `23:59:59:00` and 25 fps a locate to 2 s is `00:00:01:00` past the day, so
+/// nothing is sent and each message counts one refusal; to 1 s before zero
+/// (beat -2) it is `23:59:58:00`, stated in both.
 #[test]
-fn the_24_hour_clock_wraps_in_the_full_message_and_the_locate() {
+fn a_locate_past_the_day_is_refused_in_the_full_message_and_the_locate() {
     let mut rig = Rig::new(
         G,
         SyncMessages {
@@ -463,16 +464,12 @@ fn the_24_hour_clock_wraps_in_the_full_message_and_the_locate() {
     )
     .stamped(at_25(23, 59, 59, 0));
     rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
-    let wrapped = sysex(&rig.block(BLOCK, stopped(Beat::new(4.0)), &[]));
+    let past = sysex(&rig.block(BLOCK, stopped(Beat::new(4.0)), &[]));
+    assert_eq!(past, []);
     assert_eq!(
-        wrapped,
-        [
-            (BLOCK as u64, full_message(0x20, 1, 0)),
-            (
-                BLOCK as u64,
-                vec![0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20, 0, 1, 0, 0]
-            )
-        ]
+        rig.controls.losses().refused,
+        2,
+        "the Full Message and the Locate"
     );
     let before = sysex(&rig.block(BLOCK, stopped(Beat::new(-2.0)), &[]));
     assert_eq!(
@@ -488,6 +485,59 @@ fn the_24_hour_clock_wraps_in_the_full_message_and_the_locate() {
             )
         ]
     );
+    assert_eq!(rig.controls.losses().refused, 2, "a stated one is no loss");
+}
+
+/// **A Full Message to a pre-roll below `-offset` sends nothing and counts one
+/// refusal**: at offset `00:00:01:00` and 25 fps, 1 s before zero (beat -2) is
+/// `00:00:00:00` and stated, and half a second before it (beat -3, -1.5 s) is
+/// before the day's start.
+#[test]
+fn a_full_message_before_the_offsets_pre_roll_is_refused_and_counted() {
+    let mut rig = Rig::new(
+        G,
+        SyncMessages {
+            mtc: true,
+            ..SyncMessages::OFF
+        },
+    )
+    .stamped(at_25(0, 0, 1, 0));
+    rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
+    let edge = sysex(&rig.block(BLOCK, stopped(Beat::new(-2.0)), &[]));
+    assert_eq!(edge, [(BLOCK as u64, full_message(0x20, 0, 0))]);
+    assert_eq!(rig.controls.losses().refused, 0);
+    let below = sysex(&rig.block(BLOCK, stopped(Beat::new(-3.0)), &[]));
+    assert_eq!(below, []);
+    assert_eq!(rig.controls.losses().refused, 1);
+}
+
+/// **The quarter-frames roll over midnight (M1 p.53)**: at offset
+/// `23:59:59:00` and 25 fps a transport rolling from zero sends the hours of
+/// `23` (piece 6 `0x67`, piece 7 `0x73`) for the first second, and of `00`
+/// (`0x60`, `0x72`) once the clock passes `24:00:00:00`, with nothing refused.
+#[test]
+fn the_quarter_frames_wrap_at_24_hours() {
+    let mut rig = Rig::new(
+        G,
+        SyncMessages {
+            mtc: true,
+            ..SyncMessages::OFF
+        },
+    )
+    .stamped(at_25(23, 59, 59, 0));
+    let mut pieces = Vec::new();
+    for i in 0..14 {
+        let got = rig.block(BLOCK, rolling(beat(0.0, i * BLOCK)), &[]);
+        pieces.extend(systems(&got, |m| match m {
+            System::TimeCode(piece) => Some(piece.get()),
+            _ => None,
+        }));
+    }
+    let values: Vec<u8> = pieces.iter().map(|p| p.1).collect();
+    for expected in [0x67, 0x73, 0x60, 0x72] {
+        assert!(values.contains(&expected), "{expected:#x} in {values:x?}");
+    }
+    assert_eq!(rig.controls.losses().refused, 0);
 }
 
 /// **Every message is on the node's Group**: the clock's System messages, the

@@ -21,7 +21,7 @@ fn locate_is_the_target_time_code_and_then_deferred_play() {
         .frames_at(Seconds::new(3661.5))
         .split()
         .expect("a time of day");
-    let target = MmcPosition::from_frames(whole, fraction, rate);
+    let target = MmcPosition::from_frames(whole, fraction, rate).expect("a frame of the day");
     let locate = [0x44, 0x06, 0x01, 0x61, 0x01, 0x01, 0x0F, 0x00];
     assert_eq!(MmcCommands::locate(target, false).as_bytes(), locate);
     let mut played = locate.to_vec();
@@ -55,33 +55,29 @@ fn a_list_refuses_the_49th_byte_and_a_byte_above_127_by_name() {
 }
 
 /// Every frame of a day is its own label at 25, 30 and 30000/1001 fps, and
-/// a count a day later or earlier is the same label: the wrap is exact in
-/// whole frames.
+/// a count before zero or at a day or more is no position: the day's last
+/// frame is the last label, and one frame past it is refused.
 #[test]
-fn from_frames_labels_every_frame_of_the_day_once() {
-    use tutti_music::SmpteTimecode;
+fn from_frames_labels_every_frame_of_the_day_once_and_refuses_the_rest() {
     use tutti_units::TimecodeFrames;
     for rate in [MtcRate::Fps25, MtcRate::Fps30, MtcRate::Fps2997Df] {
         let day = i64::try_from(rate.frame_rate().frames_per_day()).unwrap();
         let none = TimecodeFrames::ZERO;
         for whole in 0..day {
-            let position = MmcPosition::from_frames(whole, none, rate);
+            let position = MmcPosition::from_frames(whole, none, rate).expect("in the day");
             let label = position.label.time_code().timecode();
             assert_eq!(
                 i64::try_from(label.frame_count()).unwrap(),
                 whole,
                 "{rate:?}"
             );
-            assert_eq!(MmcPosition::from_frames(whole + day, none, rate), position);
-            assert_eq!(MmcPosition::from_frames(whole - day, none, rate), position);
         }
-        let last = MmcPosition::from_frames(-1, none, rate);
-        assert_eq!(
-            last.label.time_code().timecode(),
-            SmpteTimecode::from_frame_count(
-                rate.frame_rate().frames_per_day() - 1,
-                rate.frame_rate()
-            )
-        );
+        for whole in [-1, i64::MIN, day, day + 1, i64::MAX] {
+            assert_eq!(
+                MmcPosition::from_frames(whole, none, rate),
+                None,
+                "{rate:?} {whole}"
+            );
+        }
     }
 }

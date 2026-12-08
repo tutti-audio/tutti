@@ -834,18 +834,18 @@ fn machine_control_out_of_a_sync_node_processes_without_allocating() {
         // The next block starts away from where the last left off.
         render(&at(true, 3.0), &TransportChanges::NONE, thirty);
         sent += out.poll_into(&mut drain);
-        // A stop, and then a transport before zero standing elsewhere: the
-        // 24-hour clock names it, so each is a locate.
-        for beat in [-4.0, -8.0] {
+        // A stop, and then a transport standing elsewhere, and one before
+        // zero: the first is a locate, the second no label of the day.
+        for beat in [4.0, -4.0] {
             render(&at(false, beat), &TransportChanges::NONE, thirty);
             sent += out.poll_into(&mut drain);
         }
     }
     assert!(
-        sent >= 200 * 6,
-        "play, stop, locate, deferred play and a locate before zero: {sent}"
+        sent >= 200 * 5,
+        "play, stop, locate and deferred play, and a locate: {sent}"
     );
-    assert_eq!(controls.losses().refused, 0);
+    assert_eq!(controls.losses().refused, 200, "the locate before zero");
     // A project with no timecode refuses each locate and counts it.
     for _ in 0..200 {
         render(&at(false, 1.0), &TransportChanges::NONE, None);

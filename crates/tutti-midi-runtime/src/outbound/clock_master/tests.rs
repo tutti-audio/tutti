@@ -1062,13 +1062,14 @@ fn quarter_frames(events: &[UmpAt]) -> Vec<u8> {
         .collect()
 }
 
-/// **A transport before beat 0 states the 24-hour clock (SMPTE ST 12-1)**: a
-/// count-in is time before the offset, so at offset `00:00:00:00` and 25 fps
-/// beat -2.4 (1.2 s, 30 frames, before zero at 120 BPM) is `23:59:58:20`: a Full
-/// Message of it at the start, and the quarter-frames of the cycle that starts
-/// there (an even frame), with nothing refused.
+/// **A transport before the offset's zero refuses the Full Message and wraps
+/// the quarter-frames (SMPTE ST 12-1, M1 p.53)**: a count-in is time before the
+/// offset, so at offset `00:00:00:00` and 25 fps beat -2.4 (1.2 s, 30 frames,
+/// before zero at 120 BPM) is no label of the day: the Full Message is not sent
+/// and is counted refused once, while the quarter-frames of the cycle that
+/// starts there (an even frame) spell the 24-hour clock's `23:59:58:20`.
 #[test]
-fn a_transport_before_beat_0_states_the_24_hour_clock() {
+fn a_transport_before_beat_0_refuses_the_full_message_and_wraps_the_quarter_frames() {
     let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
     rig.messages = SyncMessages {
         mtc: true,
@@ -1078,17 +1079,14 @@ fn a_transport_before_beat_0_states_the_24_hour_clock() {
     transport.set_beat(-2.4);
     rig.tick(4_800);
     let events = drain_all(&cons);
-    // Hours byte `0 01 10111`: the 25 fps code over hour 23.
-    assert_eq!(
-        full_messages(&events),
-        [(0, vec![0x7F, 0x7F, 0x01, 0x01, 0x37, 59, 58, 20])]
-    );
-    // Piece 0 is on frame 0, and the pieces spell `23:59:58:20`.
+    assert_eq!(full_messages(&events), []);
+    // Piece 0 is on frame 0, and the pieces spell `23:59:58:20`; hours byte
+    // `0 01 10111`: the 25 fps code over hour 23.
     assert_eq!(
         quarter_frames(&events)[..8],
         [0x04, 0x11, 0x2A, 0x33, 0x4B, 0x53, 0x67, 0x73]
     );
-    assert_eq!(rig.cm.take_losses(), Losses::NONE);
+    assert_eq!(rig.cm.take_losses(), Losses::refused(1));
 }
 
 /// **A project timecode with an odd frame offset aligns the cycle on the frame

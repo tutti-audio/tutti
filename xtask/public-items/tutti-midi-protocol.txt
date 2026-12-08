@@ -206,7 +206,6 @@ fn universal::MtcFullMessage::payload
 fn universal::MtcFullMessage::rate
 fn universal::MtcFullMessage::seconds
 fn universal::MtcFullMessage::time_code
-fn universal::MtcTimeCode::at
 fn universal::MtcTimeCode::cycle
 fn universal::MtcTimeCode::from_frame_count
 fn universal::MtcTimeCode::from_nibbles

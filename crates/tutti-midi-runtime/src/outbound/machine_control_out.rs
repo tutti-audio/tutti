@@ -25,13 +25,14 @@ use super::mtc_stamp::{MtcStamp, NoStamp};
 use tutti_midi_protocol::{MmcCommands, MmcPayload, Recipient};
 
 /// Why a look at the transport could not be sent as Machine Control: it moved
-/// to a time no frame count holds, or the project has no stamp to state a
+/// to a time no frame of the day holds, or the project has no stamp to state a
 /// time code with. The look is taken (the next one compares against it), and
 /// nothing is sent.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 pub enum NoTimeCode {
-    /// The transport moved to a time no frame count holds (NaN, an infinity,
-    /// 2^53 frames or more).
+    /// The transport moved to a time no frame of the day holds: before
+    /// `00:00:00:00` or at `24:00:00:00` or later once the project timecode is
+    /// added, a NaN, an infinity or 2^53 frames or more.
     #[error("{0:?} has no time code")]
     Position(Seconds),
     /// The project has no stamp: no timecode, or one at a rate MTC has no
@@ -136,7 +137,7 @@ impl MachineControlSender {
     /// `Sysex7Packets::from_payload`. Allocates nothing.
     ///
     /// A Locate with no target is the look's [`refused`](MachineControlLook::refused)
-    /// [`NoTimeCode`]: the transport moved to a time no frame count holds
+    /// [`NoTimeCode`]: the transport moved to a time no frame of the day holds
     /// ([`NoTimeCode::Position`]) or the project has no stamp
     /// ([`NoTimeCode::Stamp`]). The Locate is not sent, and
     /// [`SyncOut`](crate::SyncOut) counts it refused. Play and Stop need no

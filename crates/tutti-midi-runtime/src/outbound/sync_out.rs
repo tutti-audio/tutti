@@ -24,8 +24,10 @@
 //!   no Flex Data.
 //! - **One stamp**: MTC and an MMC LOCATE state time codes from the project
 //!   timecode the host lends the block (`Cx::project`), as one [`MtcStamp`]:
-//!   its offset plus the transport's time, in whole frames, on a 24-hour clock,
-//!   at its rate, so the two cannot disagree. With no timecode, or at a frame
+//!   its offset plus the transport's time, in whole frames, at its rate, so
+//!   the two cannot disagree. A Full Message or LOCATE to a time before
+//!   `00:00:00:00` or at `24:00:00:00` or later is counted refused and not
+//!   sent; the quarter-frames roll over midnight. With no timecode, or at a frame
 //!   rate MTC has no code for, no quarter-frame, Full Message or LOCATE goes
 //!   and each is counted refused; PLAY and STOP still go.
 //!
@@ -33,7 +35,7 @@
 //! ordinary edge; nothing about it is special to a tap. A message goes out as
 //! packets in one run, whole or not at all: a block with no room for all of a
 //! message's packets counts it lost, so an output never carries half a SysEx
-//! run. A transport time no frame count holds (NaN, an infinity) is
+//! run. A transport time no frame of the day holds is
 //! counted refused and sends no MMC LOCATE ([`SyncOutControls::losses`]); a beat
 //! the Song Position Pointer cannot name (before the start, or past its 14-bit
 //! field, 4096 beats) is counted refused and sends no pointer.

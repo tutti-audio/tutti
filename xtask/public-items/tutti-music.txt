@@ -108,7 +108,6 @@ fn smpte::SmpteTimecode::frames
 fn smpte::SmpteTimecode::from_bits
 fn smpte::SmpteTimecode::from_frame_count
 fn smpte::SmpteTimecode::from_seconds
-fn smpte::SmpteTimecode::from_seconds_wrapping
 fn smpte::SmpteTimecode::hours
 fn smpte::SmpteTimecode::minutes
 fn smpte::SmpteTimecode::new

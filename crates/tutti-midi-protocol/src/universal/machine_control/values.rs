@@ -263,18 +263,20 @@ pub struct MmcPosition {
 
 impl MmcPosition {
     /// The position `whole` frames and `fraction` of one after `00:00:00:00`
-    /// at `rate`, on a 24-hour clock (SMPTE ST 12-1): a count of a day or more
-    /// wraps, and one before zero counts back from `24:00:00:00`. The
-    /// fraction is read as hundredths, `0` to `99`.
+    /// at `rate`, or `None` when `whole` is not a frame of the day (before
+    /// zero, or `24:00:00:00` and later): a locate there would name another
+    /// time of day. The fraction is read as hundredths, `0` to `99`.
     #[must_use]
-    pub fn from_frames(whole: i64, fraction: TimecodeFrames, rate: MtcRate) -> Self {
-        let count = rate.frame_rate().frame_of_day(whole);
+    pub fn from_frames(whole: i64, fraction: TimecodeFrames, rate: MtcRate) -> Option<Self> {
+        let count = u64::try_from(whole)
+            .ok()
+            .filter(|count| *count < rate.frame_rate().frames_per_day())?;
         let hundredths = libm::floor(fraction.get() * 100.0).clamp(0.0, 99.0);
-        Self {
+        Some(Self {
             label: MmcTimeLabel::new(MtcTimeCode::from_frame_count(count, rate)),
             // `hundredths` is a whole number in 0..=99 (a NaN reads 0).
             subframes: MmcSubframes::new(hundredths as u8).unwrap_or(MmcSubframes::of(0)),
-        }
+        })
     }
 }
 

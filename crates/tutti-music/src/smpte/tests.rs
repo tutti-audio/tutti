@@ -147,29 +147,6 @@ fn a_time_is_none_before_zero_for_nan_and_past_the_last_label_of_the_day() {
     );
 }
 
-/// MIDI Time Code's hours count 0 to 23 and start again (M1 p.53): the
-/// wrapping form carries a time past a day, and still refuses what is no time.
-#[test]
-fn a_wrapping_time_carries_hours_past_24_and_refuses_before_zero_and_nan() {
-    let at = |s: f64| SmpteTimecode::from_seconds_wrapping(Seconds::new(s), Fps30);
-    assert_eq!(at(86_400.0 + 1.0).unwrap().to_string(), "00:00:01:00");
-    assert_eq!(at(86_400.0 - 1e-9).unwrap().to_string(), "00:00:00:00");
-    assert_eq!(at(-1.0), None);
-    assert_eq!(at(f64::NAN), None);
-    assert_eq!(at(f64::INFINITY), None);
-    // The wrapping form agrees with `from_seconds` on every time `from_seconds`
-    // names, at the day's last label of non-drop 29.97 included.
-    for s in [0.0, 3_661.5, 86_399.0, 86_400.0, 86_486.3] {
-        assert_eq!(
-            SmpteTimecode::from_seconds_wrapping(Seconds::new(s), Fps2997Ndf),
-            SmpteTimecode::from_seconds(Seconds::new(s), Fps2997Ndf),
-            "{s}"
-        );
-    }
-    let past = SmpteTimecode::from_seconds_wrapping(Seconds::new(86_486.4), Fps2997Ndf);
-    assert_eq!(past.unwrap().to_string(), "00:00:00:00");
-}
-
 /// SMPTE 12M: drop-frame labels skip `;00` and `;01` at a minute not divisible
 /// by ten, 17 982 frames to ten minutes, at both drop rates; the labels are the
 /// rule's, whatever the speed.
