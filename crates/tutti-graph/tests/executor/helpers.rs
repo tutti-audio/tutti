@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering:
 
 use tutti_graph::testing::{TestPool, WireDeclared, block_in};
 use tutti_graph::{
-    Edge, EdgeId, Editor, InputPort, OutputPort, Pool, PortSource, testing as common,
+    Edge, EdgeId, Editor, Executor, Fade, InputPort, OutputPort, Pool, PortSource,
+    testing as common,
 };
 
 use tutti_buffers::{ChannelLayout, MaxBlock};
@@ -144,24 +145,37 @@ fn for_each_in_a_realtime_scope_allocates_nothing() {
 
 /// A panic in the caller's own task still waits out every helper inside the
 /// job before it unwinds: nothing is running when the panic arrives.
+///
+/// Every task spins until the caller has panicked, so the helpers are inside
+/// tasks when it does, however the draw of the 64 tasks falls.
 #[test]
 fn a_caller_panic_waits_out_the_helpers() {
     let pool = TestPool::new(4);
     let caller = std::thread::current().id();
-    let (started, in_flight) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let (panicked, in_flight, entered) = (
+        AtomicBool::new(false),
+        AtomicUsize::new(0),
+        AtomicUsize::new(0),
+    );
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         pool.for_each(64, &|_| {
             if std::thread::current().id() == caller {
                 // Hang guard only: a helper that never starts fails the
                 // assertion below.
                 let end = tutti_platform::Instant::now() + std::time::Duration::from_secs(10);
-                while started.load(Acquire) == 0 && tutti_platform::Instant::now() < end {
+                while entered.load(Acquire) == 0 && tutti_platform::Instant::now() < end {
                     std::hint::spin_loop();
                 }
+                panicked.store(true, Release);
                 panic!("the caller's task");
             }
             in_flight.fetch_add(1, AcqRel);
-            started.fetch_add(1, AcqRel);
+            entered.fetch_add(1, AcqRel);
+            // Hang guard only: the caller's panic ends the wait.
+            let end = tutti_platform::Instant::now() + std::time::Duration::from_secs(10);
+            while !panicked.load(Acquire) && tutti_platform::Instant::now() < end {
+                std::hint::spin_loop();
+            }
             let end = tutti_platform::Instant::now() + std::time::Duration::from_millis(2);
             while tutti_platform::Instant::now() < end {
                 std::hint::spin_loop();
@@ -170,7 +184,7 @@ fn a_caller_panic_waits_out_the_helpers() {
         })
     }));
     assert!(unwound.is_err(), "the panic reaches the caller");
-    assert!(started.load(Acquire) > 0, "a helper was inside the job");
+    assert!(entered.load(Acquire) > 0, "a helper was inside the job");
     assert_eq!(in_flight.load(Acquire), 0, "no helper is still in a task");
 }
 
@@ -189,11 +203,18 @@ fn value(i: u32) -> f64 {
 /// order from slots the tasks wrote, on whatever helpers it was lent.
 struct Sum {
     seen: Arc<AtomicUsize>,
+    /// Declares an event input, which compiles the op as `Form::General`.
+    events: bool,
 }
 
 impl Node for Sum {
     fn shape(&self) -> Shape {
-        Shape::through_unassigned(ChannelLayout::MONO)
+        let shape = Shape::through_unassigned(ChannelLayout::MONO);
+        if self.events {
+            shape.events(1, 0)
+        } else {
+            shape
+        }
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
@@ -213,15 +234,14 @@ impl Node for Sum {
     fn reset(&mut self) {}
 }
 
-/// Renders `probes` independent copies of the node `make` builds, for `blocks`
-/// blocks, on a fresh pool of `pool` participants (`None`: no pool). Returns
-/// every node's last `seen` code and the output of the last block.
-fn render<N: Node + 'static>(
+/// An editor and executor holding `probes` independent copies of the node
+/// `make` builds, on a fresh pool of `pool` participants (`None`: no pool),
+/// and each node's `seen` cell.
+fn rig<N: Node + 'static>(
     pool: Option<usize>,
     probes: u64,
-    blocks: usize,
     make: impl Fn(&Arc<AtomicUsize>) -> N,
-) -> (Vec<usize>, Vec<Vec<f32>>) {
+) -> (Editor, Executor, Vec<Arc<AtomicUsize>>) {
     let (mut ed, mut exec) = Editor::new(Prepare::new(
         SampleRate::SR_48K,
         MaxBlock::of(Samples::new(MAX_BLOCK)),
@@ -245,24 +265,50 @@ fn render<N: Node + 'static>(
     .unwrap();
     ed.commit().expect("commits");
     exec.apply_pending();
+    (ed, exec, seen)
+}
 
+/// The output of the last of `blocks` blocks of `probes` outputs.
+fn blocks(exec: &mut Executor, probes: u64, blocks: usize) -> Vec<Vec<f32>> {
     let input = vec![0.5f32; MAX_BLOCK];
     let mut out = Vec::new();
     for _ in 0..blocks {
         out = block_in(
-            &mut exec,
+            exec,
             MAX_BLOCK,
             &[&input],
             probes as usize,
             &TransportPosition::default(),
         );
     }
+    out
+}
+
+/// Renders `blocks` blocks of the rig. Returns every node's last `seen` code
+/// and the output of the last block.
+fn render<N: Node + 'static>(
+    pool: Option<usize>,
+    probes: u64,
+    block_count: usize,
+    make: impl Fn(&Arc<AtomicUsize>) -> N,
+) -> (Vec<usize>, Vec<Vec<f32>>) {
+    let (_ed, mut exec, seen) = rig(pool, probes, make);
+    let out = blocks(&mut exec, probes, block_count);
     (seen.iter().map(|s| s.load(Relaxed)).collect(), out)
 }
 
 fn sum_node(seen: &Arc<AtomicUsize>) -> Sum {
     Sum {
         seen: Arc::clone(seen),
+        events: false,
+    }
+}
+
+/// A `Sum` with an event port, which compiles to the general op form.
+fn sum_node_with_events(seen: &Arc<AtomicUsize>) -> Sum {
+    Sum {
+        events: true,
+        ..sum_node(seen)
     }
 }
 
@@ -270,19 +316,101 @@ fn sum_node(seen: &Arc<AtomicUsize>) -> Sum {
 /// `CallerOnly` (one participant) with no pool and with a pool of one.
 #[test]
 fn a_block_that_does_not_spread_lends_the_pool_or_the_caller() {
-    for (pool, participants) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(4), 4)] {
-        let (seen, _) = render(pool, 1, 2, sum_node);
-        assert_eq!(seen, [1 + participants], "pool {pool:?}");
+    for make in [sum_node, sum_node_with_events] {
+        for (pool, participants) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(4), 4)] {
+            let (seen, _) = render(pool, 1, 2, make);
+            assert_eq!(seen, [1 + participants], "pool {pool:?}");
+        }
     }
+}
+
+/// The outgoing unit of a crossfade is lent the pool or the caller too.
+#[test]
+fn the_outgoing_unit_of_a_crossfade_is_lent_the_pool_or_the_caller() {
+    for (pool, participants) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(4), 4)] {
+        let (mut ed, mut exec, outgoing) = rig(pool, 1, sum_node);
+        blocks(&mut exec, 1, 1);
+        let incoming = Arc::new(AtomicUsize::new(0));
+        ed.replace(
+            NodeKey(1),
+            Unforkable(sum_node(&incoming)),
+            Fade::new(Samples::new(4 * MAX_BLOCK)),
+        )
+        .expect("replaces");
+        ed.commit().expect("commits");
+        exec.apply_pending();
+        outgoing[0].store(0, Relaxed);
+        blocks(&mut exec, 1, 1);
+        assert_eq!(
+            outgoing[0].load(Relaxed),
+            1 + participants,
+            "outgoing, pool {pool:?}"
+        );
+        assert_eq!(
+            incoming.load(Relaxed),
+            1 + participants,
+            "incoming, pool {pool:?}"
+        );
+    }
+}
+
+/// Stores 2 in `seen` when the helpers it is lent run a job, else 1.
+struct RunsJob {
+    seen: Arc<AtomicUsize>,
+}
+
+impl Node for RunsJob {
+    fn shape(&self) -> Shape {
+        Shape::through_unassigned(ChannelLayout::MONO)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        let ran = io.helpers().is_some_and(|h| h.try_run(1, &|_| {}));
+        self.seen.store(1 + usize::from(ran), Relaxed);
+        io.output(0).fill(0.0);
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// A pool of one that another job holds is no helper: the node is lent
+/// `CallerOnly`, whose `try_run` always runs the job.
+#[test]
+fn a_one_participant_pool_held_elsewhere_lends_the_caller() {
+    let pool = TestPool::new(1);
+    let (entered, release) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (_ed, mut exec, seen) = rig(None, 1, |seen| RunsJob {
+        seen: Arc::clone(seen),
+    });
+    exec.set_pool(Some(pool.clone()));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let held = pool.try_run(1, &|_| {
+                entered.store(true, Release);
+                while !release.load(Acquire) {
+                    std::hint::spin_loop();
+                }
+            });
+            assert!(held);
+        });
+        while !entered.load(Acquire) {
+            std::hint::spin_loop();
+        }
+        blocks(&mut exec, 1, 2);
+        release.store(true, Release);
+    });
+    assert_eq!(seen[0].load(Relaxed), 2, "the lent helpers ran the job");
 }
 
 /// Inside a block spread over the pool, every node, on the caller or a helper,
 /// is lent nothing.
 #[test]
 fn a_spread_block_lends_nothing() {
-    for workers in [2, 4] {
-        let (seen, _) = render(Some(workers), 8, 4, sum_node);
-        assert_eq!(seen, vec![1; 8], "{workers} participants");
+    for make in [sum_node, sum_node_with_events] {
+        for workers in [2, 4] {
+            let (seen, _) = render(Some(workers), 8, 4, make);
+            assert_eq!(seen, vec![1; 8], "{workers} participants");
+        }
     }
 }
 
