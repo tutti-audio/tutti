@@ -15,3 +15,4 @@ mod param_reads;
 mod said_at;
 mod vst2_in_process;
 mod vst2_in_process_transport;
+mod vst2_project_time;
