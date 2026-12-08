@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use tutti_buffers::MaxBlock;
 
 use tutti_buffers::{ByWidth, Float, InputOutput};
@@ -83,6 +83,8 @@ fn transport() -> HostGates {
 /// The plugin's script and its record, shared with the test.
 struct Rig {
     chunk: Option<NonZeroUsize>,
+    /// The room of the Processor's event input (`Processor::event_input`).
+    event_room: AtomicU32,
     gates: HostGates,
     features: Features,
     record: bool,
@@ -127,6 +129,7 @@ impl Rig {
     fn with_features(chunk: Option<usize>, gates: HostGates, features: Features) -> Arc<Self> {
         Arc::new(Self {
             chunk: chunk.and_then(NonZeroUsize::new),
+            event_room: AtomicU32::new(tutti_plugin_types::MIDI_STACK_BOUND.get()),
             gates,
             features,
             record: true,
@@ -408,7 +411,8 @@ impl InProcess for Rec {
 
 impl Processor for RecProcessor {
     fn event_input(&self) -> std::num::NonZeroU32 {
-        tutti_plugin_types::MIDI_STACK_BOUND
+        std::num::NonZeroU32::new(self.rig.event_room.load(Ordering::Relaxed))
+            .expect("a room is set non-zero")
     }
 
     fn process<S: Float>(&mut self, io: &mut PluginIo<'_, S>) -> PluginResult<()> {
@@ -616,6 +620,55 @@ fn note_on(frame: usize, len: usize) -> Event {
             Voice2::note_on(NoteNumber::of(60), NoteVelocity::from(U7::of(100))),
         ),
     )
+}
+
+fn note_off(frame: usize, len: usize) -> Event {
+    Event::midi(
+        at(frame, len),
+        Message::midi2(
+            MidiChannel::of(1),
+            Voice2::note_off(NoteNumber::of(60), NoteVelocity::from(U7::of(0))),
+        ),
+    )
+}
+
+/// **The cut of notes past the Processor's input room is the block's, not a
+/// piece's.** The room is 4 notes, so the node declares 4 plus 3 for its one
+/// parameter: 7 events. A block of 128 over a chunk of 64 carries six note-ons
+/// (three in the first piece, three in the second) and a note-off after the
+/// bound is spent. The Processor is handed exactly 4 note-ons (3, then the 1
+/// the bound has left), and the note-off, and the 2 refused are counted lost
+/// once, to the executor. A bound that restarted in each piece would hand it
+/// 6 and lose none; a cut that took note-offs would lose the off.
+#[test]
+fn the_notes_past_the_bound_are_cut_across_the_pieces_of_a_block_and_a_note_off_arrives() {
+    const ROOM: u32 = 4;
+    let rig = Rig::new(Some(64), transport());
+    rig.event_room.store(ROOM, Ordering::Relaxed);
+    let (mut unit, _) = node(&rig, 128, tempo(None));
+    let unit_in = unit
+        .node
+        .shape()
+        .event_input(0)
+        .expect("the node declares an event input");
+    let events = [
+        note_on(1, 128),
+        note_on(2, 128),
+        note_on(3, 128),
+        note_on(65, 128),
+        note_on(66, 128),
+        note_on(67, 128),
+        note_off(70, 128),
+    ];
+    assert_eq!(events.len() as u32, ROOM + 3, "the declared room");
+    unit.events(unit_in, &events);
+    run_block(&mut unit, 0, 128);
+    let seen = rig.seen.lock().unwrap();
+    let midi: Vec<_> = seen.iter().map(|s| s.midi.to_vec()).collect();
+    // The second piece's frames are the block's less 64: the note-on at 65 is
+    // the last the bound lets through, and the note-off at 70 follows it.
+    assert_eq!(midi, [vec![1, 2, 3], vec![1, 6]]);
+    assert_eq!(unit.lost(), Losses::lost(2), "the two refused, once");
 }
 
 /// **A block is cut at the Processor's chunk edges, counted from `prepare`**,

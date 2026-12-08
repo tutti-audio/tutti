@@ -1729,3 +1729,30 @@ impl NoteCut {
         self.cut
     }
 }
+
+#[cfg(test)]
+mod note_cut_tests {
+    use super::NoteCut;
+    use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, U7, Voice2};
+
+    fn ump(voice: Voice2) -> tutti_ump::Ump {
+        tutti_ump::Ump::from(Message::midi2(MidiChannel::of(1), voice))
+    }
+
+    /// **A note-off is admitted at any count and only note-ons spend the
+    /// bound.** Of two note-ons' room, the first two of four are admitted, every
+    /// note-off is, and the cut counts exactly the two note-ons refused.
+    #[test]
+    fn a_note_off_is_admitted_after_the_bound_and_the_cut_counts_the_refused_note_ons() {
+        let key = NoteNumber::of(60);
+        let on = ump(Voice2::note_on(key, NoteVelocity::from(U7::of(100))));
+        let off = ump(Voice2::note_off(key, NoteVelocity::from(U7::of(0))));
+        let mut cut = NoteCut::new(2);
+        let admitted: Vec<bool> = [on, off, on, on, off, on]
+            .iter()
+            .map(|u| cut.admits(u))
+            .collect();
+        assert_eq!(admitted, [true, true, true, false, true, false]);
+        assert_eq!(cut.cut(), 2, "the note-ons refused");
+    }
+}

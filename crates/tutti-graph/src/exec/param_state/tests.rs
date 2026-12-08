@@ -179,9 +179,9 @@ fn corners_are_where_the_trajectory_changes_piece() {
     assert_eq!(corners(&[ParamEvent::ramp(at(20), ramp)]), [20, 22]);
 }
 
-/// An offset, a release or a range addressed to a port's own parameter moves no base:
-/// the port renders its base on every frame, marks no corner and starts no
-/// piece, and a segment on a later frame still moves it.
+/// An offset or a range addressed to a port's own parameter moves no base: the
+/// port renders its base on every frame, marks no corner and starts no piece,
+/// and a segment on a later frame still moves it.
 #[test]
 fn an_offset_and_a_range_leave_the_base_alone_and_a_segment_still_moves_it() {
     use tutti_graph_node::ParamSegment;
