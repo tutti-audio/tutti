@@ -2242,8 +2242,8 @@ where
         if self.bounce.in_flight() {
             return Err(BounceError::InFlight);
         }
-        // The fork renders the project as set: the staged tempo, meter and
-        // loop are published first.
+        // The fork renders the project as set: the staged tempo, meter,
+        // timecode and loop are published first.
         self.values.publish_pending();
         self.graph.apply_controls();
         let Bounce {
@@ -2375,14 +2375,18 @@ where
         // from the range's first beat with the loop off, so a transport-driven
         // node reads what playback gives it.
         let clock = clock.unwrap_or_else(|| {
+            let timeline = OfflineTimeline::new(&OfflineTimelineConfig {
+                start_beat: start,
+                tempo_map: Arc::clone(&map),
+                sample_rate: rate,
+                loop_range: None,
+            })
+            .meter(self.transport.bases.meter.get());
             ExportClock::timeline(Arc::new(
-                OfflineTimeline::new(&OfflineTimelineConfig {
-                    start_beat: start,
-                    tempo_map: Arc::clone(&map),
-                    sample_rate: rate,
-                    loop_range: None,
-                })
-                .meter(self.transport.bases.meter.get()),
+                match self.transport.settings().project_timecode().load() {
+                    Some(timecode) => timeline.timecode(timecode),
+                    None => timeline,
+                },
             ))
         });
         // The edit hook's timeline: the same object the renderer advances, or

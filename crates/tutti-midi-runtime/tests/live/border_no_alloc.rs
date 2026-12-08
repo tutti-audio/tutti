@@ -16,14 +16,14 @@ use tutti_midi_runtime::{
     MidiClipConfig, MidiClipNode, MidiInputConfig, MidiKeys, MidiOutNode, SyncMessages, SyncOut,
     SyncOutConfig, TimedHarmony, TimedMidiEvent,
 };
-use tutti_music::{FrameClock, LoopRange};
+use tutti_music::{FrameClock, LoopRange, SmpteFrameRate, SmpteTimecode};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_ump::{MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Ump};
 use tutti_units::{Beat, Bpm, Frame, Moment, SampleRate, Samples};
 
 use crate::common;
 use tutti_fixtures::midi;
-use tutti_midi_protocol::{MpeMode, MtcRate, Recipient};
+use tutti_midi_protocol::{MpeMode, Recipient};
 use tutti_rt::Publisher;
 use tutti_ump::{Address, BendValue, ControlValue, Flex, Message, NoteKeyEvent, System, Voice2};
 fn note_on(ch: u8, note: u8) -> Ump {
@@ -88,7 +88,6 @@ fn the_border_nodes_process_without_allocating() {
             mmc: Some(Recipient::AllCall),
             flex: true,
             metronome: true,
-            rate: MtcRate::Fps30,
         })),
     );
     let mut out = common::sink(&mut ed, 1, &[(1, 0), (1, 3), (2, 0), (3, 0)]);
@@ -139,6 +138,7 @@ fn the_border_nodes_process_without_allocating() {
             ProjectValues {
                 meter: Some(&*lent),
                 tempo: None,
+                timecode: Some(SmpteTimecode::origin(SmpteFrameRate::Fps30)),
             },
         );
         drop(lent);
@@ -788,7 +788,6 @@ fn machine_control_out_of_a_sync_node_processes_without_allocating() {
             "mmc",
             SyncOut::from(SyncOutConfig::new(MidiGroup::FIRST).sending(SyncMessages {
                 mmc: Some(Recipient::AllCall),
-                rate: MtcRate::Fps30,
                 ..SyncMessages::OFF
             })),
         )
@@ -809,26 +808,50 @@ fn machine_control_out_of_a_sync_node_processes_without_allocating() {
             .unwrap();
     }
     let mut drain = [(0, Ump([0; 4])); 256];
+    let mut render = |transport: &TransportPosition,
+                      changes: &TransportChanges,
+                      timecode: Option<SmpteTimecode>| {
+        exec.apply_pending();
+        exec.render_applied(
+            512,
+            transport,
+            changes,
+            &[],
+            &mut [],
+            ProjectValues {
+                timecode,
+                ..ProjectValues::NONE
+            },
+        );
+    };
+    let thirty = Some(SmpteTimecode::origin(SmpteFrameRate::Fps30));
     // Warm up: the first block only looks.
-    exec.process(512, &at(false, 0.0), &[], &mut []);
+    render(&at(false, 0.0), &TransportChanges::NONE, thirty);
     let mut sent = 0;
     for _ in 0..200 {
-        exec.process_with_changes(512, &at(false, 0.0), &changes, &[], &mut []);
+        render(&at(false, 0.0), &changes, thirty);
         sent += out.poll_into(&mut drain);
         // The next block starts away from where the last left off.
-        exec.process_with_changes(512, &at(true, 3.0), &TransportChanges::NONE, &[], &mut []);
+        render(&at(true, 3.0), &TransportChanges::NONE, thirty);
         sent += out.poll_into(&mut drain);
-        // A stop, and then a transport before zero standing elsewhere: it names
-        // no time code, so it is refused and counted.
-        for beat in [-4.0, -8.0] {
-            exec.process_with_changes(512, &at(false, beat), &TransportChanges::NONE, &[], &mut []);
+        // A stop, and then a transport standing elsewhere, and one before
+        // zero: the first is a locate, the second no label of the day.
+        for beat in [4.0, -4.0] {
+            render(&at(false, beat), &TransportChanges::NONE, thirty);
             sent += out.poll_into(&mut drain);
         }
     }
     assert!(
-        sent >= 200 * 4,
-        "play, stop, locate and deferred play: {sent}"
+        sent >= 200 * 5,
+        "play, stop, locate and deferred play, and a locate: {sent}"
     );
+    assert_eq!(controls.losses().refused, 200, "the locate before zero");
+    // A project with no timecode refuses each locate and counts it.
+    for _ in 0..200 {
+        render(&at(false, 1.0), &TransportChanges::NONE, None);
+        render(&at(false, 5.0), &TransportChanges::NONE, None);
+        out.poll_into(&mut drain);
+    }
     assert!(
         controls.losses().refused >= 200,
         "a refusal each round: {:?}",
@@ -854,9 +877,9 @@ fn resetting_the_border_nodes_allocates_nothing() {
         mmc: Some(Recipient::AllCall),
         flex: true,
         metronome: true,
-        rate: MtcRate::Fps30,
     }));
-    let mut sync = Direct::new(sync, rate, 64);
+    let mut sync =
+        Direct::new(sync, rate, 64).timecode(Some(SmpteTimecode::origin(SmpteFrameRate::Fps30)));
     let sent = |d: &mut Direct<SyncOut>, playing: bool, beat: f64| {
         let out = tutti_graph_node::Node::<f32>::shape(&*d.node)
             .event_output(0)

@@ -1682,7 +1682,11 @@ mod machine_control {
     /// frame is 0, and 24.999 frames is 99, never 100.
     #[test]
     fn a_position_splits_into_a_label_and_hundredths_of_a_frame() {
-        let at = |seconds: f64| MmcPosition::from_seconds(Seconds::new(seconds), MtcRate::Fps25);
+        let at = |seconds: f64| {
+            let rate = MtcRate::Fps25;
+            let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
+            MmcPosition::from_frames(whole, fraction, rate)
+        };
         let half = at(0.5).unwrap();
         assert_eq!(half.label.time_code().timecode().frames(), 12);
         assert_eq!(half.subframes.get(), 50);
@@ -1700,25 +1704,35 @@ mod machine_control {
         assert_eq!(nearly.subframes.get(), 99);
     }
 
-    /// A position is a time from zero up to a day: before zero, NaN and a day
-    /// or more name no label.
+    /// A position is a time of the day (SMPTE ST 12-1): a day or more, a time
+    /// before zero and a time no frame count holds (NaN, an infinity) name no
+    /// label.
     #[test]
-    fn a_position_is_within_one_day() {
-        let at = |seconds: f64| MmcPosition::from_seconds(Seconds::new(seconds), MtcRate::Fps30);
-        assert_eq!(at(-3.0), None);
+    fn a_position_outside_the_day_is_refused() {
+        let at = |seconds: f64| {
+            let rate = MtcRate::Fps30;
+            let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
+            MmcPosition::from_frames(whole, fraction, rate)
+        };
+        let label = |p: MmcPosition| {
+            let t = p.label.time_code().timecode();
+            (
+                t.hours().get(),
+                t.minutes().get(),
+                t.seconds().get(),
+                t.frames(),
+            )
+        };
         assert_eq!(at(f64::NAN), None);
-        assert_eq!(at(0.0).unwrap().label.time_code().timecode().frames(), 0);
-        assert_eq!(
-            at(86_399.0)
-                .unwrap()
-                .label
-                .time_code()
-                .timecode()
-                .hours()
-                .get(),
-            23
-        );
+        assert_eq!(at(f64::INFINITY), None);
+        assert_eq!(at(1e300), None);
         assert_eq!(at(86_400.0), None);
+        assert_eq!(at(86_401.5), None);
+        assert_eq!(at(-1.0), None);
+        assert_eq!(at(-0.5), None);
+        assert_eq!(label(at(0.0).unwrap()), (0, 0, 0, 0));
+        assert_eq!(label(at(86_399.0).unwrap()), (23, 59, 59, 0));
+        assert_eq!(label(at(86_399.99).unwrap()), (23, 59, 59, 29));
     }
 }
 

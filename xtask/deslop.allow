@@ -248,7 +248,6 @@ field-leak tutti_midi_hardware::devices::DeviceEvents::initial
 field-leak tutti_midi_hardware::port::async_port::StreamRing::hear_sysex
 field-leak tutti_midi_hardware::wire::Wire::out
 field-leak tutti_midi_runtime::outbound::clock_master::ClockMaster::refused
-field-leak tutti_midi_runtime::outbound::machine_control_out::MachineControlSender::rate
 field-leak tutti_midi_runtime::outbound::machine_control_out::MachineControlSender::to
 field-leak tutti_midi_runtime::schedule::clip_node::ClipEvents::events
 field-leak tutti_node_contract::rig::Direct::node

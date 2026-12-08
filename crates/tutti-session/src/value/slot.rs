@@ -11,11 +11,13 @@ use std::sync::atomic::Ordering;
 
 use tutti_buffers::ChannelIndex;
 use tutti_graph_node::{Initials, NodeKey, SettingCell};
-use tutti_music::MeterMap;
+use tutti_music::{MeterMap, SmpteTimecode};
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
 use tutti_rt::{AtomicCell, AtomicWord, Mutex};
 use tutti_tempo::TempoMap;
-use tutti_timeline::{LoopEdit, LoopRegion, ProjectMeter, Transport, TransportSettings};
+use tutti_timeline::{
+    LoopEdit, LoopRegion, ProjectMeter, ProjectTimecode, Transport, TransportSettings,
+};
 use tutti_units::{Amplitude, At};
 
 use super::assign::AnyAssign;
@@ -38,6 +40,8 @@ pub enum SlotId {
     Meter,
     /// The loop region.
     Loop,
+    /// The project's timecode.
+    Timecode,
     /// The click's level.
     ClickVolume,
     /// When the click sounds.
@@ -143,6 +147,7 @@ impl SlotId {
             Self::Tempo
             | Self::Meter
             | Self::Loop
+            | Self::Timecode
             | Self::ClickVolume
             | Self::ClickMode
             | Self::RoutePolarity(_)
@@ -192,6 +197,7 @@ impl SlotId {
             | Self::Tempo
             | Self::Meter
             | Self::Loop
+            | Self::Timecode
             | Self::ClickVolume
             | Self::ClickMode
             | Self::OutputPolicy
@@ -563,6 +569,21 @@ impl Held for ProjectMeter {
 
     fn replace(&self, value: &Arc<MeterMap>) -> bool {
         self.set_meter(Arc::clone(value));
+        true
+    }
+}
+
+/// The project's timecode, in the transport's settings: a write is one store
+/// the next block reads.
+impl Held for ProjectTimecode {
+    type Value = Option<SmpteTimecode>;
+
+    fn current(&self) -> Option<SmpteTimecode> {
+        self.load()
+    }
+
+    fn replace(&self, value: &Option<SmpteTimecode>) -> bool {
+        self.store(*value);
         true
     }
 }

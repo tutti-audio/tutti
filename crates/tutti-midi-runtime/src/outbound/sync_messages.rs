@@ -1,6 +1,6 @@
 //! [`SyncMessages`]: what a [`SyncOut`](crate::SyncOut) sends, as one word.
 
-use tutti_midi_protocol::{MtcRate, Recipient};
+use tutti_midi_protocol::Recipient;
 use tutti_rt::AtomicWord;
 use tutti_ump::U7;
 
@@ -9,7 +9,7 @@ use tutti_ump::U7;
 /// two stores.
 ///
 /// ```
-/// use tutti_midi_protocol::{MtcRate, Recipient};
+/// use tutti_midi_protocol::Recipient;
 /// use tutti_midi_runtime::SyncMessages;
 ///
 /// let messages = SyncMessages {
@@ -18,7 +18,6 @@ use tutti_ump::U7;
 ///     mmc: Some(Recipient::AllCall),
 ///     flex: false,
 ///     metronome: false,
-///     rate: MtcRate::Fps30,
 /// };
 /// assert_ne!(messages, SyncMessages::OFF);
 /// ```
@@ -27,11 +26,14 @@ pub struct SyncMessages {
     /// The Beat Clock: Timing Clock (24 a quarter note), Song Position and
     /// Start, Continue and Stop.
     pub clock: bool,
-    /// MIDI Time Code: the quarter-frames, and a Full Message on every locate.
-    /// Sent with or without the Beat Clock.
+    /// MIDI Time Code: the quarter-frames, and a Full Message on every locate,
+    /// stated from the project timecode (`Cx::project`): none is sent, and
+    /// each is counted refused, while the project has none or counts at a
+    /// rate MTC has no code for. Sent with or without the Beat Clock.
     pub mtc: bool,
     /// MIDI Machine Control: Play, Stop and Locate to this recipient, each on
-    /// the frame the transport changes. `None` sends none.
+    /// the frame the transport changes; a Locate states the project timecode
+    /// as `mtc` does, and a Play or Stop needs none. `None` sends none.
     pub mmc: Option<Recipient>,
     /// The Flex Data tempo and meter: a Set Tempo (M2-104 §7.5.3) when the
     /// tempo in force changes, a Set Time Signature (§7.5.4) when the meter
@@ -50,20 +52,16 @@ pub struct SyncMessages {
     /// [`flex`](Self::flex), on the same Group. The meter is the one the host lends
     /// each block (`Cx::project`).
     pub metronome: bool,
-    /// The SMPTE frame rate every time code is stated at: the quarter-frames,
-    /// the Full Messages and an MMC Locate, so they cannot disagree.
-    pub rate: MtcRate,
 }
 
 impl SyncMessages {
-    /// Nothing sent, at 25 frames a second.
+    /// Nothing sent.
     pub const OFF: Self = Self {
         clock: false,
         mtc: false,
         mmc: None,
         flex: false,
         metronome: false,
-        rate: MtcRate::Fps25,
     };
 
     /// Whether the Flex lane (tempo, meter, metronome) has anything on.
@@ -76,7 +74,6 @@ impl SyncMessages {
     const MMC: u64 = 1 << 2;
     const FLEX: u64 = 1 << 3;
     const METRONOME: u64 = 1 << 4;
-    const RATE_SHIFT: u32 = 8;
     const DEVICE_SHIFT: u32 = 16;
 }
 
@@ -87,16 +84,15 @@ impl Default for SyncMessages {
 }
 
 /// The word: bit 0 the Beat Clock, bit 1 MTC, bit 2 MMC present, bit 3 Flex
-/// Data, bit 4 the Flex metronome, bits 8 to 15 the rate's
-/// two-bit code ([`MtcRate::code`]), bits 16 to 22 the MMC recipient's device byte (`0x7F` the all-call; zero while MMC is absent).
+/// Data, bit 4 the Flex metronome, bits 16 to 22 the MMC recipient's device byte
+/// (`0x7F` the all-call; zero while MMC is absent).
 ///
-/// Decoding is total: every word reads as some value, the rate from the low
-/// two bits of its byte ([`MtcRate::masked`]) and the device from the low seven
-/// of its field, so a word no [`to_word`](AtomicWord::to_word) wrote still
-/// reads, and no arm exists for a word that cannot happen.
+/// Decoding is total: every word reads as some value, the device from the low
+/// seven of its field, so a word no [`to_word`](AtomicWord::to_word) wrote
+/// still reads, and no arm exists for a word that cannot happen.
 impl AtomicWord for SyncMessages {
     fn to_word(self) -> u64 {
-        let mut word = u64::from(self.rate.code()) << Self::RATE_SHIFT;
+        let mut word = 0;
         if self.clock {
             word |= Self::CLOCK;
         }
@@ -123,7 +119,6 @@ impl AtomicWord for SyncMessages {
                 .then(|| Recipient::of_byte(U7::masked((word >> Self::DEVICE_SHIFT) as u8))),
             flex: word & Self::FLEX != 0,
             metronome: word & Self::METRONOME != 0,
-            rate: MtcRate::masked((word >> Self::RATE_SHIFT) as u8),
         })
     }
 }

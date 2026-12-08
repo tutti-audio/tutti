@@ -31,6 +31,7 @@ mod loop_region;
 mod motion;
 mod offline;
 mod project_meter;
+mod project_timecode;
 mod settings;
 mod state;
 mod tempo_reader;
@@ -47,6 +48,7 @@ pub use offline::{OfflineTimeline, OfflineTimelineConfig};
 pub use project_meter::{
     ProjectMeter, TimeSignatureCell, TimeSignatureSlot, TimeSignatureSlotReader,
 };
+pub use project_timecode::ProjectTimecode;
 pub use settings::TransportSettings;
 pub use tempo_reader::TempoReader;
 pub use timed::{

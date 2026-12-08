@@ -145,6 +145,7 @@ enum value::slot_target::OutputMuteKind
 enum value::slot_target::OutputPolicyKind
 enum value::slot_target::OutputSoloKind
 enum value::slot_target::TempoKind
+enum value::slot_target::TimecodeKind
 enum value::target::TargetId
 enum value::target::sealed::GestureStep
 enum value::watcher::ChangedBy
@@ -745,6 +746,7 @@ fn transport_handle::TransportHandle::schedule
 fn transport_handle::TransportHandle::scheduled_outstanding
 fn transport_handle::TransportHandle::stop
 fn transport_handle::TransportHandle::tempo
+fn transport_handle::TransportHandle::timecode
 fn value::assign::Assign::erase
 fn value::batch::Batch::new
 fn value::batch::Batch::params

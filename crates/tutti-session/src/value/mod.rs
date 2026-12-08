@@ -104,6 +104,7 @@ pub(crate) use slot_target::kind;
 pub use slot_target::{
     ClickVolumeKind, DimEngagedKind, DimGainKind, LoopKind, MeterKind, OutputGainKind,
     OutputMuteKind, OutputPolicyKind, OutputSoloKind, SlotKind, SlotTarget, TempoKind,
+    TimecodeKind,
 };
 #[cfg(feature = "midi")]
 pub use slot_target::{MpeModeKind, OutputLatencyKind};
