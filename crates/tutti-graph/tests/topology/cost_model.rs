@@ -219,10 +219,21 @@ struct Counting {
     woke: std::sync::atomic::AtomicUsize,
 }
 
-impl tutti_graph::Pool for Counting {
+impl tutti_graph_node::Helpers for Counting {
     fn participants(&self) -> usize {
         self.inner.participants()
     }
+    fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
+        let ran = self.inner.try_run(wake, job);
+        if ran {
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.woke.store(wake, std::sync::atomic::Ordering::Relaxed);
+        }
+        ran
+    }
+}
+
+impl tutti_graph::Pool for Counting {
     fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
         self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.woke.store(wake, std::sync::atomic::Ordering::Relaxed);

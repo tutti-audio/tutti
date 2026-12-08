@@ -22,6 +22,7 @@ use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions};
 use tutti_clap_test_plugin::ThreadPoolCapture;
 use tutti_graph::Pool;
 use tutti_graph::WorkerPool;
+use tutti_graph_node::Helpers;
 
 use crate::support::active::{Activate, Active, ActiveExt};
 use crate::support::main_thread;
@@ -295,17 +296,20 @@ fn a_request_after_process_returns_is_refused() {
 /// `assert_no_alloc`, helpers included.
 struct GatedPool(WorkerPool);
 
-impl Pool for GatedPool {
+impl Helpers for GatedPool {
     fn participants(&self) -> usize {
         self.0.participants()
-    }
-    fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
-        self.0
-            .run(wake, &|i| assert_no_alloc::assert_no_alloc(|| job(i)));
     }
     fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
         self.0
             .try_run(wake, &|i| assert_no_alloc::assert_no_alloc(|| job(i)))
+    }
+}
+
+impl Pool for GatedPool {
+    fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
+        self.0
+            .run(wake, &|i| assert_no_alloc::assert_no_alloc(|| job(i)));
     }
     fn waits(&self) -> tutti_rt::BlockWaits {
         self.0.waits()

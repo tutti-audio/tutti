@@ -26,6 +26,8 @@ tutti-music = { version = "0.0.1", path = "../tutti-music" }
 # `TempoMap`, lent to nodes once per block (`Cx::project`).
 tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
 atomic_float = "1.1"
+# `with_no_denormals`, which `Helpers::for_each` runs every participant under.
+tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
 # `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported from the root.
 tutti-derive = { version = "0.0.1", path = "../tutti-derive" }

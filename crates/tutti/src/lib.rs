@@ -432,11 +432,11 @@ pub mod graph {
     pub use tutti_graph_node::RangeView;
     pub use tutti_graph_node::{
         Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ForkByClone, HasParam,
-        HasParams, HasPublished, HostValues, InBus, InEvents, Initials, Inputs, IntoNode, Io, Node,
-        NodeConfig, OutBus, OutEvents, Outputs, ParamFork, ParamNode, ParamSet, ParamSetBuilder,
-        ParamValue, Params, Prepare, ProjectValues, Published, PublishedInitial, PublishedKind,
-        RtLevel, RtRecord, RtTarget, RtValue, SampleRates, Scalar, SetError, SettingCell, Shape,
-        Shared, Status, Unforkable, declare_params, param_parts,
+        HasParams, HasPublished, Helpers, HostValues, InBus, InEvents, Initials, Inputs, IntoNode,
+        Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork, ParamNode, ParamSet,
+        ParamSetBuilder, ParamValue, Params, Prepare, ProjectValues, Published, PublishedInitial,
+        PublishedKind, RtLevel, RtRecord, RtTarget, RtValue, SampleRates, Scalar, SetError,
+        SettingCell, Shape, Shared, Status, Unforkable, declare_params, param_parts,
     };
     pub use tutti_graph_node::{
         BusInput, BusOutput, Channel, Chase, ConstantTag, Continuity, Due, Event, EventKind,

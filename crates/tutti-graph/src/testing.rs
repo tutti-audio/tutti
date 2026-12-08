@@ -1363,11 +1363,17 @@ impl TestPool {
     }
 }
 
-impl crate::Pool for TestPool {
+impl tutti_graph_node::Helpers for TestPool {
     fn participants(&self) -> usize {
         self.gate.participants()
     }
 
+    fn try_run(&self, _wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
+        self.gate.try_run(job, || {})
+    }
+}
+
+impl crate::Pool for TestPool {
     fn run(&self, _wake: usize, job: &(dyn Fn(usize) + Sync)) {
         self.gate.run(job, || {});
     }
