@@ -23,6 +23,7 @@ use crate::keys::key_code_of;
 use crate::loaded::Vst2Loaded;
 use crate::types::PluginInfo;
 use keyboard_types::KeyState;
+use vst::GetChunkError;
 
 /// An error and its sources, as one line: the shared vocabulary carries text.
 fn error_chain(error: &dyn std::error::Error) -> String {
@@ -50,6 +51,9 @@ pub(crate) fn plugin_error(error: Vst2Error) -> PluginError {
                 error.to_string(),
             ))
         }
+        Vst2Error::ChunkSave(GetChunkError::TooLarge(claimed)) => PluginError::StateFailed(
+            tutti_plugin_types::StateError::too_large(claimed.unsigned_abs()),
+        ),
         state @ (Vst2Error::ChunkSave(_)
         | Vst2Error::NoGetParameter { .. }
         | Vst2Error::TooManyParameters { .. }
@@ -492,5 +496,29 @@ impl EditorWindow for Vst2Loaded {
         _main: tutti_plugin_types::MainThreadMarker,
     ) -> Option<dpi::Size> {
         self.host.take_size_request()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_plugin_types::{MAX_STATE_BYTES, StateError};
+
+    /// A chunk the plugin claims past the limit is the host's `TooLarge` carrying the claimed
+    /// length; a chunk that merely failed stays the plugin's own failure.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_chunk_claimed_past_the_limit_maps_to_state_failed_too_large() {
+        let claimed = isize::try_from(MAX_STATE_BYTES).unwrap() + 1;
+        assert!(matches!(
+            plugin_error(Vst2Error::ChunkSave(GetChunkError::TooLarge(claimed))),
+            PluginError::StateFailed(StateError::TooLarge { bytes, limit })
+                if bytes == MAX_STATE_BYTES + 1 && limit == MAX_STATE_BYTES
+        ));
+        assert!(matches!(
+            plugin_error(Vst2Error::ChunkSave(GetChunkError::Failed(-1))),
+            PluginError::State(_)
+        ));
     }
 }

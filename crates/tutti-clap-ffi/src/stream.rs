@@ -5,6 +5,7 @@
 //! for the span of one extension call ([`Plugin::state_save`](crate::Plugin)
 //! and friends build it on their own stack).
 
+use crate::CallError;
 use crate::guard::ctx_mut;
 use clap_sys::stream::{clap_istream, clap_ostream};
 use std::ffi::c_void;
@@ -16,6 +17,9 @@ use tutti_rt::PanicTally;
 #[derive(Debug)]
 pub struct OutputStream {
     buffer: Vec<u8>,
+    /// The size the state would have had when a write was refused for passing
+    /// the cap: the plugin may ignore the `-1` and still answer `true`.
+    refused_at: Option<usize>,
     panics: PanicTally,
 }
 
@@ -25,7 +29,18 @@ impl OutputStream {
     pub fn new(panics: PanicTally) -> Self {
         Self {
             buffer: Vec::new(),
+            refused_at: None,
             panics,
+        }
+    }
+
+    /// What a save that answered `answered` came to: a refused write is
+    /// `StateTooLarge` whatever the plugin answered.
+    pub(crate) fn saved(&self, answered: bool) -> Result<(), CallError> {
+        match (self.refused_at, answered) {
+            (Some(bytes), _) => Err(CallError::StateTooLarge { bytes }),
+            (None, true) => Ok(()),
+            (None, false) => Err(CallError::Failed),
         }
     }
 
@@ -80,6 +95,7 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
     let out = unsafe { ctx_mut::<OutputStream>((*stream).ctx) };
     let OutputStream {
         buffer: sink,
+        refused_at,
         panics,
     } = out;
     panics.run(-1, || {
@@ -89,10 +105,14 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
         let Ok(len) = usize::try_from(size) else {
             return -1;
         };
-        if len > isize::MAX as usize
-            || len > MAX_STATE_BYTES - sink.len().min(MAX_STATE_BYTES)
-            || sink.try_reserve(len).is_err()
-        {
+        if len > isize::MAX as usize {
+            return -1;
+        }
+        if len > MAX_STATE_BYTES - sink.len().min(MAX_STATE_BYTES) {
+            *refused_at = Some(sink.len().saturating_add(len));
+            return -1;
+        }
+        if sink.try_reserve(len).is_err() {
             return -1;
         }
         // SAFETY: the plugin guarantees `buffer` addresses `size` readable bytes
@@ -270,5 +290,37 @@ mod tests {
             }
         });
         assert_eq!(stream.data(), [7]);
+    }
+
+    /// A write past the cap leaves the size it would have reached, and the bytes at the edge;
+    /// a write that fits leaves nothing.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_write_crossing_the_cap_records_the_size_it_would_reach() {
+        let mut stream = OutputStream::new(tutti_fixtures::panic_tally());
+        let dangling = std::ptr::NonNull::<u8>::dangling()
+            .as_ptr()
+            .cast::<c_void>();
+        stream.with_raw(|raw| {
+            // SAFETY: `raw` is the live stream `with_raw` built; the dangling buffer is
+            // never read, the write is refused first.
+            unsafe {
+                let write = (*raw).write.unwrap();
+                let one = [7u8];
+                assert_eq!(write(raw, one.as_ptr().cast(), 1), 1);
+                assert_eq!(write(raw, dangling, MAX_STATE_BYTES as u64), -1);
+            }
+        });
+        assert_eq!(stream.data(), [7]);
+        assert_eq!(stream.refused_at, Some(MAX_STATE_BYTES + 1));
+        let mut fits = OutputStream::new(tutti_fixtures::panic_tally());
+        fits.with_raw(|raw| {
+            let one = [7u8];
+            // SAFETY: `raw` is the live stream; `one` is readable.
+            let written = unsafe { ((*raw).write.unwrap())(raw, one.as_ptr().cast(), 1) };
+            assert_eq!(written, 1);
+        });
+        assert_eq!(fits.refused_at, None);
     }
 }

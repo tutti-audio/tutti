@@ -48,6 +48,14 @@ pub enum Vst3Error {
     /// does anything.
     #[error("host code panicked while holding the plugin, so it is never called again")]
     Poisoned,
+    /// Not a `tresult`: a write to the state stream passed the state cap
+    /// ([`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES)), whatever the plugin then
+    /// answered: the host refused the state, the plugin rejected nothing.
+    #[error("the saved state would be {bytes} bytes, over the cap")]
+    StateTooLarge {
+        /// The size the state would have reached.
+        bytes: usize,
+    },
     /// Any other code, passed through unmapped.
     #[error("tresult {0}")]
     Other(i32),

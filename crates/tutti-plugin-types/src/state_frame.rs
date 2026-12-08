@@ -15,6 +15,7 @@
 //! CLAP and AU have no container: the plugin's state is the stream the plugin wrote, so a
 //! host passes it through and has no frame to open.
 
+use crate::StateError;
 use thiserror::Error;
 
 /// The most one plugin state holds, in bytes: 1 GiB.
@@ -29,6 +30,20 @@ use thiserror::Error;
 /// (`StateError::TooLarge`) is survivable, unlike an allocation the host
 /// cannot satisfy.
 pub const MAX_STATE_BYTES: usize = 1 << 30;
+
+/// Whether a state of `bytes` bytes is within [`MAX_STATE_BYTES`]: the one check every hosting
+/// of a plugin applies to a saved state.
+///
+/// # Errors
+/// [`StateError::TooLarge`] when `bytes` exceeds the limit. The host refused the state; the
+/// plugin rejected nothing.
+pub fn check_state_len(bytes: usize) -> Result<(), StateError> {
+    if bytes > MAX_STATE_BYTES {
+        Err(StateError::too_large(bytes))
+    } else {
+        Ok(())
+    }
+}
 
 /// A saved state read through a [`StateFrame`] that did not read.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -334,6 +349,21 @@ mod tests {
 
     const BARE: BareFrame = BareFrame::new("TEST", &[b"AAA\x01", b"BBB\x01"]);
     const STRICT: StateFrame = StateFrame::new("TEST", &[b"AAA\x01"]);
+
+    /// A state of exactly the limit is kept, one byte more is `TooLarge` carrying both figures.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_state_one_byte_over_the_limit_is_too_large() {
+        assert_eq!(check_state_len(MAX_STATE_BYTES), Ok(()));
+        assert_eq!(
+            check_state_len(MAX_STATE_BYTES + 1),
+            Err(StateError::TooLarge {
+                bytes: MAX_STATE_BYTES + 1,
+                limit: MAX_STATE_BYTES,
+            })
+        );
+    }
 
     /// A blob opens on the tag it begins with and hands back what follows, whichever tag.
     #[test]

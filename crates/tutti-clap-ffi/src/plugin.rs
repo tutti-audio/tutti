@@ -319,6 +319,14 @@ pub enum CallError {
     /// The entry ran and answered `false`.
     #[error("the entry answered false")]
     Failed,
+    /// A `state.save` write passed the state cap ([`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES)),
+    /// whatever the entry answered: the host refused the state, the plugin
+    /// rejected nothing.
+    #[error("the saved state would be {bytes} bytes, over the cap")]
+    StateTooLarge {
+        /// The size the state would have reached.
+        bytes: usize,
+    },
     /// The entry is only legal in the other activation state (CLAP's
     /// `[!active]` and `[active ? audio-thread : main-thread]` annotations):
     /// nothing was called.
@@ -708,10 +716,12 @@ impl Plugin {
     /// `state.save` into `out`.
     ///
     /// `out` takes at most 1 GiB: a plugin whose state is larger has its write
-    /// refused (`-1`), fails to save, and the call answers `Failed`.
+    /// refused (`-1`), and the call answers `StateTooLarge` whatever the plugin
+    /// answered.
     ///
     /// # Errors
-    /// The extension or entry is missing, or the plugin answered `false`.
+    /// The extension or entry is missing, a write passed the cap
+    /// ([`CallError::StateTooLarge`]), or the plugin answered `false`.
     pub fn state_save(
         &self,
         _main: MainThreadMarker,
@@ -724,9 +734,8 @@ impl Plugin {
             .ok_or(CallError::NoFunction)?;
         // SAFETY: the plugin's own `save` with the instance and a stream valid
         // for the call.
-        out.with_raw(|raw| unsafe { f(self.core.raw(), raw) })
-            .then_some(())
-            .ok_or(CallError::Failed)
+        let saved = out.with_raw(|raw| unsafe { f(self.core.raw(), raw) });
+        out.saved(saved)
     }
 
     /// `state.load` from `input`.
@@ -766,9 +775,8 @@ impl Plugin {
             .save
             .ok_or(CallError::NoFunction)?;
         // SAFETY: as `state_save`.
-        out.with_raw(|raw| unsafe { f(self.core.raw(), raw, context.raw()) })
-            .then_some(())
-            .ok_or(CallError::Failed)
+        let saved = out.with_raw(|raw| unsafe { f(self.core.raw(), raw, context.raw()) });
+        out.saved(saved)
     }
 
     /// `state-context.load` for `context`.

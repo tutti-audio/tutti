@@ -11,6 +11,7 @@
 use crate::editor::EditorError;
 use crate::load_stage::LoadStage;
 use crate::server_error::ServerError;
+use crate::state_frame::MAX_STATE_BYTES;
 
 /// Failure produced by a plugin-instance call.
 ///
@@ -173,7 +174,8 @@ pub enum StateError {
     #[error("this backend has no state route")]
     NoStateRoute,
 
-    /// The state exceeded what the transport will carry, in either direction.
+    /// The state exceeded what the host will carry, in either direction: the transport's limit
+    /// out of process, the in-process stream's the same [`MAX_STATE_BYTES`].
     ///
     /// A distinct variant rather than a [`Rejected`](Self::Rejected) string
     /// because the plugin did **not** reject anything: on save it produced a
@@ -250,4 +252,15 @@ pub enum StateError {
     /// answer.
     #[error("the server answered a state request with another request's reply")]
     UnexpectedReply,
+}
+
+impl StateError {
+    /// The refusal of a state of `bytes` bytes, past [`MAX_STATE_BYTES`].
+    #[must_use]
+    pub fn too_large(bytes: usize) -> Self {
+        Self::TooLarge {
+            bytes,
+            limit: MAX_STATE_BYTES,
+        }
+    }
 }

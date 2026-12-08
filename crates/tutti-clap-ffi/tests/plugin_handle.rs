@@ -361,6 +361,39 @@ fn state_round_trips_through_the_streams() {
     assert_eq!(input.remaining(), 0, "the plugin read all of it");
 }
 
+/// A stream that refused a write for passing the cap answers `StateTooLarge` even when the
+/// plugin, ignoring the `-1`, answers `true`: the host's limit is not the plugin's `Failed`.
+///
+/// Spec: tutti.state.model#4
+#[cfg(feature = "testing")]
+#[test]
+fn a_save_past_the_cap_answers_state_too_large() {
+    let _g = PLUGIN_LOCK.lock();
+    let plugin = load(Arc::default());
+    let mut out = OutputStream::new(tutti_fixtures::panic_tally());
+    let dangling = std::ptr::NonNull::<u8>::dangling()
+        .as_ptr()
+        .cast::<std::ffi::c_void>();
+    let mut slot = None;
+    let raw = out.raw(&mut slot);
+    // SAFETY: `raw` addresses the live stream above; the write passes the cap and is refused
+    // before its buffer is read, so the dangling pointer is never dereferenced.
+    let refused = unsafe {
+        ((*raw).write.unwrap())(
+            raw,
+            dangling,
+            tutti_plugin_types::MAX_STATE_BYTES as u64 + 1,
+        )
+    };
+    assert_eq!(refused, -1);
+    assert_eq!(
+        plugin.state_save(main_thread(), &mut out),
+        Err(CallError::StateTooLarge {
+            bytes: tutti_plugin_types::MAX_STATE_BYTES + 1
+        })
+    );
+}
+
 /// An extension the plugin does not implement is reported as missing, not as a
 /// refusal.
 #[test]

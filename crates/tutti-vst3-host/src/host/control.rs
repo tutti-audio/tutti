@@ -41,6 +41,7 @@ pub(crate) fn plugin_error(error: Vst3Error) -> PluginError {
         },
         Vst3Error::StateError(reason) => PluginError::State(reason),
         Vst3Error::StateFrame(frame) => PluginError::State(frame.to_string()),
+        Vst3Error::StateTooLarge(refusal) => PluginError::StateFailed(refusal),
         Vst3Error::EditorError(reason) => {
             PluginError::Editor(tutti_plugin_types::EditorError::PluginError(reason))
         }
@@ -874,5 +875,29 @@ impl EditorWindow for Vst3Loaded {
     /// ([`Vst3Loaded::poll_editor_resize_request`]).
     fn poll_editor_resize_request(&mut self, main: MainThreadMarker) -> Option<dpi::Size> {
         Vst3Loaded::poll_editor_resize_request(self, main)
+    }
+}
+
+#[cfg(test)]
+mod state_error_tests {
+    use super::*;
+    use tutti_plugin_types::{MAX_STATE_BYTES, StateError};
+
+    /// A refusal for the host's limit reaches the app as `TooLarge`, a plugin's own failure
+    /// stays its rejection.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_state_over_the_limit_maps_to_state_failed_too_large() {
+        let refusal = StateError::too_large(MAX_STATE_BYTES + 1);
+        assert!(matches!(
+            plugin_error(Vst3Error::StateTooLarge(refusal)),
+            PluginError::StateFailed(StateError::TooLarge { bytes, limit })
+                if bytes == MAX_STATE_BYTES + 1 && limit == MAX_STATE_BYTES
+        ));
+        assert!(matches!(
+            plugin_error(Vst3Error::StateError("no".into())),
+            PluginError::State(_)
+        ));
     }
 }

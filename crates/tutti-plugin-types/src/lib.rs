@@ -322,7 +322,7 @@ pub use rate_refusal::{RateRefusal, RateRefusalCause};
 pub use requests::taken;
 pub use server_error::ServerError;
 pub use state_frame::{
-    BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError,
+    BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError, check_state_len,
 };
 pub use state_use::StateUse;
 pub use track_info::{TrackInfo, TrackKind};
