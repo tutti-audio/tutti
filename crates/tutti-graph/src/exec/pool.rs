@@ -76,7 +76,7 @@ use std::time::Duration;
 use tutti_platform::Instant;
 
 use crate::Pool;
-use tutti_graph_node::BlockWaits;
+use tutti_graph_node::{BlockWaits, Helpers};
 use tutti_rt::{JobGate, Parker, Unparker, parker};
 
 type StartHandler = Arc<dyn Fn(usize) + Send + Sync>;
@@ -308,14 +308,9 @@ impl WorkerPool {
     }
 }
 
-impl Pool for WorkerPool {
+impl Helpers for WorkerPool {
     fn participants(&self) -> usize {
         self.shared.gate.participants()
-    }
-
-    fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
-        let shared = &*self.shared;
-        shared.gate.run(job, || shared.wake(wake.saturating_sub(1)));
     }
 
     /// `false` when the gate is busy: another caller's job is open, or this
@@ -325,6 +320,13 @@ impl Pool for WorkerPool {
         shared
             .gate
             .try_run(job, || shared.wake(wake.saturating_sub(1)))
+    }
+}
+
+impl Pool for WorkerPool {
+    fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
+        let shared = &*self.shared;
+        shared.gate.run(job, || shared.wake(wake.saturating_sub(1)));
     }
 
     /// The builder's [`caller_yield_after`](WorkerPoolBuilder::caller_yield_after)

@@ -2928,6 +2928,7 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph",
  "tutti-music",
+ "tutti-platform",
  "tutti-rt",
  "tutti-tempo",
  "tutti-ump",
