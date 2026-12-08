@@ -738,7 +738,7 @@ impl Planner<'_> {
             format!("{check} {}", quoted(&hashes)),
             format!("unzip -o -q {} {WINMIDI2_WINMD} -d {}", quoted(&package), quoted(&dir.join("x"))),
             format!(
-                "cargo run --locked -p tutti-winmidi2-bindgen -- {} crates/tutti-winmidi2-ffi/src/bindings.rs",
+                "cargo run --locked -p tutti-gen --features winmidi2 --bin winmidi2-bindings -- {} crates/tutti-winmidi2-ffi/src/bindings.rs",
                 quoted(&winmd)
             ),
             "cargo fmt -p tutti-winmidi2-ffi".to_owned(),

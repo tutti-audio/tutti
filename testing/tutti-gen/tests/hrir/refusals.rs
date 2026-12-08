@@ -1,7 +1,7 @@
 //! What a file holds that a sphere cannot represent is refused by name.
 
 use tutti_dsp::HrtfBinauralError;
-use tutti_hrir_convert::{SofaError, convert};
+use tutti_gen::{SofaError, convert};
 
 use crate::support::{Sofa, TAPS};
 

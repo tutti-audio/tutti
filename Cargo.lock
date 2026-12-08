@@ -2886,6 +2886,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-gen"
+version = "0.0.0"
+dependencies = [
+ "hdf5-pure",
+ "thiserror 2.0.21",
+ "tutti-buffers",
+ "tutti-dsp",
+ "tutti-gen",
+ "tutti-units",
+ "windows-bindgen",
+]
+
+[[package]]
 name = "tutti-graph"
 version = "0.0.1"
 dependencies = [
@@ -2932,17 +2945,6 @@ dependencies = [
  "tutti-rt",
  "tutti-tempo",
  "tutti-ump",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-hrir-convert"
-version = "0.0.0"
-dependencies = [
- "hdf5-pure",
- "thiserror 2.0.21",
- "tutti-buffers",
- "tutti-dsp",
  "tutti-units",
 ]
 
@@ -3922,13 +3924,6 @@ dependencies = [
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
-]
-
-[[package]]
-name = "tutti-winmidi2-bindgen"
-version = "0.0.0"
-dependencies = [
- "windows-bindgen",
 ]
 
 [[package]]
