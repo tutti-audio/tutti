@@ -325,6 +325,7 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-curve",
             "tutti-tempo",
             "tutti-derive",
+            "tutti-platform",
         ],
     ),
     (

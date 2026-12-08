@@ -115,8 +115,7 @@ pub(crate) struct ControlBackend {
     /// next block (`host_edits`).
     pub(crate) edits: super::host_edits::EditPost,
     /// Where what a pump finds is delivered: a re-read that found the
-    /// plugin's latency, tail or pins moved, what it asked of the transport
-    /// (`PluginHandle::subscribe`).
+    /// plugin's latency, tail or pins moved (`PluginHandle::subscribe`).
     pub(crate) reporting: Reporting,
     /// Whether the plugin is lost, and why: what the handle's health reads.
     pub(crate) lost: Arc<Lost>,
@@ -127,6 +126,11 @@ pub(crate) struct ControlBackend {
     /// that defines one ([`tutti_plugin_types::Driven::host_edits`]); the plugin's own list, read
     /// when it was wired.
     pub(crate) host_edits: Option<Arc<tutti_plugin_types::HostEdits>>,
+    /// The queue of the plugin's transport requests, for a format that has
+    /// them and a host that built one
+    /// ([`tutti_plugin_types::Driven::transport_cells`]); the plugin's own,
+    /// read when it was wired.
+    pub(crate) transport_cells: Option<tutti_plugin_types::TransportCells>,
     /// The plugin's class, which says what host gesture its format defines.
     pub(crate) class: PluginClass,
     /// The collector of the plugin's owner: where an off-main call posts its
@@ -134,13 +138,14 @@ pub(crate) struct ControlBackend {
     pub(crate) work: MainWorkHandle,
 }
 
-/// The listeners what a pump finds is delivered to: the invalidations
-/// ([`InvalidateSink`](crate::InvalidateSink)) and the plugin's requests of the
-/// transport ([`TransportSink`](crate::TransportSink)).
+/// Where what a pump finds is delivered: the invalidations
+/// ([`InvalidateSink`](crate::InvalidateSink)) and the bell of the taker of the
+/// plugin's transport requests.
 #[derive(Clone, Debug)]
 pub(crate) struct Reporting {
     pub(crate) invalidate: crate::InvalidateSink,
-    pub(crate) transport: crate::TransportSink,
+    /// The taker's bell, rung by a pump that finds a transport request waiting.
+    pub(crate) transport: tutti_plugin_types::BellSlot,
     /// Deliver only what the instance reports of a setting (a refused rate,
     /// its restoring, a mode not applied): an out-of-process plugin's own
     /// listener reports the rest.
@@ -150,7 +155,7 @@ pub(crate) struct Reporting {
 impl Reporting {
     /// Delivers what a pump found, in the order the plugin did it: what the
     /// instance reported of itself (a refused rate, a death), the figures an
-    /// activation re-read, the pins, then the transport requests. Never under
+    /// activation re-read, the pins, then the transport bell. Never under
     /// the instance's lock: a callback may call back.
     pub(super) fn deliver(&self, changes: Changes) {
         use tutti_plugin_types::PluginInvalidation;
@@ -186,8 +191,8 @@ impl Reporting {
         if io {
             self.invalidate.fire(PluginInvalidation::Io);
         }
-        for request in transport {
-            self.transport.fire(request);
+        if transport {
+            self.transport.ring();
         }
     }
 }
@@ -1066,12 +1071,13 @@ mod inform_tests {
             lost,
             refused: tutti_rt::tally(),
             host_edits: None,
+            transport_cells: None,
             inner,
             param_sink: ParameterChangeSink::new(),
             edits: post,
             reporting: Reporting {
                 invalidate: crate::InvalidateSink::new(),
-                transport: crate::TransportSink::new(),
+                transport: tutti_plugin_types::BellSlot::default(),
                 settings_only: false,
             },
             class: descriptor.class,

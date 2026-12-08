@@ -275,7 +275,7 @@ impl Wraps for Vst3Controller {
         self.reset_edits();
     }
 
-    /// The writes the state or the program carried (the plugin keeps them in
+    /// The writes the program load carried (the plugin keeps them in
     /// `carried`) are queued to the Processor, which the component's own stream
     /// did not hold, under the epoch the reset made current.
     fn after_restore(&mut self, _main: MainThreadMarker) {

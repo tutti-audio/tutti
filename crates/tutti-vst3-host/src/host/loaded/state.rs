@@ -1,6 +1,5 @@
 //! Programs and units, the compatibility JSON, and the state container.
 
-use std::collections::HashSet;
 use tutti_plugin_types::{BareFrame, MainThreadMarker, Opened, StateFrameError};
 
 use super::*;
@@ -131,8 +130,7 @@ impl Vst3Loaded {
     /// next activation's first block, and one handed to a Processor waits for a
     /// block to take it: the blob does not hold them, and
     /// [`Writes::pending`](tutti_plugin_types::Writes::pending) states them
-    /// beside it. (A blob saved by an earlier version stores them in container
-    /// version 2, and `load_state` still puts them back.) A write a plugin makes
+    /// beside it. A write a plugin makes
     /// itself (`performEdit`) while no block runs is the plugin's to carry; the
     /// host sees it only if the app relays it through `set_parameter`.
     ///
@@ -203,10 +201,6 @@ impl Vst3Loaded {
     ///
     /// An empty blob (from a plugin that had no state to save) is a no-op.
     ///
-    /// Returns the version 2 container's pending writes, already applied to the
-    /// controller: the caller owes the component those that its next block has
-    /// not seen.
-    ///
     /// # Errors
     ///
     /// Returns [`Vst3Error::StateError`] if the blob carries this host's container magic and
@@ -220,20 +214,17 @@ impl Vst3Loaded {
         &mut self,
         main: MainThreadMarker,
         data: &[u8],
-    ) -> Result<Vec<(ParamId, Normalized)>> {
+    ) -> Result<()> {
         if data.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
 
         let Unpacked {
             component,
             controller,
-            pending,
         } = unpack_full(data)?;
 
-        // A plugin with no component state still gets the controller's stream
-        // and the pending writes: the writes are for its separate controller's
-        // parameters, which the component's stream cannot hold.
+        // A plugin with no component state still gets the controller's stream.
         if !component.is_empty() {
             self.plugin
                 .set_component_state(main, component)
@@ -249,18 +240,7 @@ impl Vst3Loaded {
             self.push_controller_own_state(main, controller);
         }
 
-        // The writes the component's stream did not yet hold are newer than it:
-        // back to the controller. Bounded by the plugin's parameter list, not
-        // by the blob: an id this plugin does not list is dropped, and each
-        // parameter is kept once.
-        let listed: HashSet<u32> = (0..self.parameter_count(main))
-            .filter_map(|i| self.parameter_info_at(main, i))
-            .map(|info| info.id())
-            .collect();
-        Ok(latest_listed(pending, &listed)
-            .into_iter()
-            .filter(|&(id, value)| self.write_normalized(main, id, value))
-            .collect())
+        Ok(())
     }
 
     /// Hands the controller its own `setState` stream — the half
@@ -292,15 +272,6 @@ const FRAME: BareFrame = BareFrame::new("VST3", &[STATE_MAGIC]);
 
 /// Container version: the component's length, then the component, then the controller.
 pub(super) const STATE_VERSION: u8 = 1;
-
-/// Container version that also stores the parameter writes the component's
-/// stream does not hold yet. Written only when there are some, so a blob with
-/// nothing pending is version 1's, byte for byte.
-pub(super) const STATE_VERSION_PENDING: u8 = 2;
-
-/// Bytes of one pending write in a version 2 container: a `u32` id and an
-/// `f64` value, little-endian.
-const PENDING_BYTES: usize = 12;
 
 /// Pack the component and controller streams into one opaque blob.
 ///
@@ -362,41 +333,14 @@ fn length_of(len: u64, field: &'static str) -> std::result::Result<u32, StateFra
     })
 }
 
-/// `pending` with each listed parameter once, at its latest value, in the order
-/// each was first written. One pass: a crafted blob of a million duplicates
-/// costs a million steps, not a million times the parameter count.
-fn latest_listed(
-    pending: Vec<(ParamId, Normalized)>,
-    listed: &HashSet<u32>,
-) -> Vec<(ParamId, Normalized)> {
-    let mut at: HashMap<ParamId, usize> = HashMap::new();
-    let mut out: Vec<(ParamId, Normalized)> = Vec::new();
-    for (id, value) in pending
-        .into_iter()
-        .filter(|(id, _)| listed.contains(&id.get()))
-    {
-        match at.entry(id) {
-            std::collections::hash_map::Entry::Occupied(slot) => out[*slot.get()].1 = value,
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(out.len());
-                out.push((id, value));
-            }
-        }
-    }
-    out
-}
-
 /// What [`unpack_full`] found in a blob.
 #[derive(Debug, PartialEq)]
 pub(super) struct Unpacked<'a> {
     pub(super) component: &'a [u8],
     pub(super) controller: Option<&'a [u8]>,
-    /// The version 2 container's writes, oldest first; empty otherwise.
-    pub(super) pending: Vec<(ParamId, Normalized)>,
 }
 
-/// Splits a blob into its component and controller halves and the pending writes of a
-/// version 2 container.
+/// Splits a blob into its component and controller halves.
 ///
 /// A blob without [`STATE_MAGIC`] is the component's own stream ([`FRAME`]). A blob with it
 /// is a container, and one that does not read (an unknown version, a field cut short, a
@@ -413,79 +357,38 @@ pub(super) fn unpack_full(data: &[u8]) -> std::result::Result<Unpacked<'_>, Stat
             return Ok(Unpacked {
                 component,
                 controller: None,
-                pending: Vec::new(),
             });
         }
         Opened::Framed { body, .. } => body,
     };
     let mut reader = FRAME.reader(body);
-    let pending = match reader.u8("version")? {
-        STATE_VERSION => Vec::new(),
-        STATE_VERSION_PENDING => {
-            let count = reader.u32_le("pending count")?;
-            let table = reader.bytes(u64::from(count) * PENDING_BYTES as u64, "pending writes")?;
-            table
-                .as_chunks::<PENDING_BYTES>()
-                .0
-                .iter()
-                .map(|&[i0, i1, i2, i3, v0, v1, v2, v3, v4, v5, v6, v7]| {
-                    (
-                        ParamId::new(u32::from_le_bytes([i0, i1, i2, i3])),
-                        Normalized::clamped(f64::from_le_bytes([v0, v1, v2, v3, v4, v5, v6, v7])),
-                    )
-                })
-                .collect()
-        }
+    match reader.u8("version")? {
+        STATE_VERSION => {}
         found => {
             return Err(StateFrameError::UnknownVersion {
                 format: FRAME.format(),
                 found,
             });
         }
-    };
+    }
     let len = reader.u32_le("component length")?;
     let component = reader.bytes(u64::from(len), "component")?;
     let controller = reader.take_rest();
     Ok(Unpacked {
         component,
         controller: (!controller.is_empty()).then_some(controller),
-        pending,
     })
 }
 
 #[cfg(test)]
 mod state_container_tests {
     use super::{
-        ParamId, STATE_MAGIC, STATE_VERSION, STATE_VERSION_PENDING, StateFrameError, Unpacked,
-        latest_listed, length_of, pack_state as try_pack_state, unpack_full,
+        STATE_MAGIC, STATE_VERSION, StateFrameError, length_of, pack_state as try_pack_state,
+        unpack_full,
     };
-    use tutti_units::Normalized;
 
     fn pack_state(component: &[u8], controller: &Option<Vec<u8>>) -> Vec<u8> {
         try_pack_state(component, controller).unwrap()
-    }
-
-    /// A container as an earlier version wrote it (version 2): the parameter
-    /// writes the component's stream did not hold, then the component and the
-    /// controller as in version 1. The reader still takes it.
-    fn pack_state_with_pending(
-        component: &[u8],
-        controller: &Option<Vec<u8>>,
-        pending: &[(ParamId, Normalized)],
-    ) -> Vec<u8> {
-        let controller = controller.as_deref().unwrap_or_default();
-        let mut out = Vec::new();
-        out.extend_from_slice(STATE_MAGIC);
-        out.push(STATE_VERSION_PENDING);
-        out.extend_from_slice(&u32::try_from(pending.len()).unwrap().to_le_bytes());
-        for (id, value) in pending {
-            out.extend_from_slice(&id.get().to_le_bytes());
-            out.extend_from_slice(&value.get().to_le_bytes());
-        }
-        out.extend_from_slice(&u32::try_from(component.len()).unwrap().to_le_bytes());
-        out.extend_from_slice(component);
-        out.extend_from_slice(controller);
-        out
     }
 
     /// Both halves survive the round trip, split back at the right byte.
@@ -514,7 +417,6 @@ mod state_container_tests {
         let got = unpack_full(&bare).unwrap();
         assert_eq!(got.component, bare.as_slice());
         assert_eq!(got.controller, None);
-        assert!(got.pending.is_empty());
     }
 
     /// A plugin with no controller state packs to exactly the component bytes,
@@ -548,6 +450,8 @@ mod state_container_tests {
 
     /// A container that does not read is refused by name, never read as the component's own
     /// stream: a field cut short, a length past the end, a version this host does not know.
+    ///
+    /// Spec: tutti.state.model#2
     #[test]
     fn a_malformed_container_is_refused_by_name() {
         let mut truncated = STATE_MAGIC.to_vec();
@@ -576,13 +480,13 @@ mod state_container_tests {
         );
 
         let mut unknown_version = STATE_MAGIC.to_vec();
-        unknown_version.push(STATE_VERSION_PENDING.wrapping_add(1));
+        unknown_version.push(2);
         unknown_version.extend_from_slice(&0u32.to_le_bytes());
         assert_eq!(
             unpack_full(&unknown_version),
             Err(StateFrameError::UnknownVersion {
                 format: "VST3",
-                found: 3
+                found: 2
             })
         );
 
@@ -615,103 +519,6 @@ mod state_container_tests {
             (got.component, got.controller),
             (b"component".as_slice(), None)
         );
-    }
-
-    fn writes() -> [(ParamId, Normalized); 2] {
-        [
-            (ParamId::new(7), Normalized::of(0.75)),
-            (ParamId::new(1), Normalized::of(0.125)),
-        ]
-    }
-
-    /// The pending writes come back in order with both halves intact.
-    #[test]
-    fn pending_writes_round_trip_beside_both_halves() {
-        let packed = pack_state_with_pending(b"component", &Some(b"ui".to_vec()), &writes());
-        assert_eq!(
-            unpack_full(&packed),
-            Ok(Unpacked {
-                component: b"component",
-                controller: Some(b"ui".as_slice()),
-                pending: writes().to_vec(),
-            })
-        );
-        // A plugin with no controller stream still gets a header, because the
-        // writes need one.
-        let bare = pack_state_with_pending(b"component", &None, &writes());
-        assert_eq!(unpack_full(&bare).unwrap().pending, writes().to_vec());
-        assert_eq!(unpack_full(&bare).unwrap().controller, None);
-    }
-
-    /// Version 1 and bare blobs read as having nothing pending, so every blob
-    /// saved before version 2 still loads.
-    #[test]
-    fn older_blobs_read_with_nothing_pending() {
-        let v1 = pack_state(b"component", &Some(b"ui".to_vec()));
-        let got = unpack_full(&v1).unwrap();
-        assert_eq!(
-            (got.component, got.controller, got.pending.len()),
-            (b"component".as_slice(), Some(b"ui".as_slice()), 0)
-        );
-        let got = unpack_full(b"bare component stream").unwrap();
-        assert_eq!(got.component, b"bare component stream");
-        assert!(got.pending.is_empty());
-    }
-
-    /// A version 2 container that does not parse is refused by name, like a malformed
-    /// version 1: a length there is no reason to trust is not used to split the component.
-    #[test]
-    fn a_malformed_version_2_container_is_refused() {
-        let good = pack_state_with_pending(b"component", &Some(b"ui".to_vec()), &writes());
-        let header = STATE_MAGIC.len() + 1;
-        let table_end = header + 4 + 2 * 12;
-        let mut cases = vec![
-            // Cut inside the count, inside the table, and inside the length.
-            good[..header + 2].to_vec(),
-            good[..header + 4 + 5].to_vec(),
-            good[..table_end + 2].to_vec(),
-        ];
-        // A count that claims more entries than the blob holds.
-        let mut counted = good.clone();
-        counted[header..header + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        cases.push(counted);
-        // A component length past the end.
-        let mut long = good.clone();
-        long[table_end..table_end + 4].copy_from_slice(&99u32.to_le_bytes());
-        cases.push(long);
-        for case in cases {
-            assert!(unpack_full(&case).is_err(), "{case:?}");
-        }
-        assert_eq!(good[header - 1], STATE_VERSION_PENDING);
-        assert_eq!(
-            unpack_full(&good[..header + 2]),
-            Err(StateFrameError::Truncated {
-                format: "VST3",
-                field: "pending count"
-            })
-        );
-    }
-
-    /// A million duplicates, and ids the plugin does not list, come out as one
-    /// write per listed parameter at its latest value: what a first block has
-    /// to prepend is bounded by the parameter list, whatever the blob holds.
-    /// Counted, not timed.
-    #[test]
-    fn duplicate_and_unlisted_writes_load_as_one_per_listed_parameter() {
-        let listed: std::collections::HashSet<u32> = [7, 1].into();
-        let pending: Vec<_> = (0..1_000_000u32)
-            .map(|i| {
-                let id = [7, 1, 1000 + i][(i % 3) as usize];
-                (
-                    ParamId::new(id),
-                    Normalized::clamped(f64::from(i % 100) / 100.0),
-                )
-            })
-            .collect();
-        let last_of = |id: u32| pending.iter().rev().find(|(p, _)| p.get() == id).unwrap().1;
-        let (last_7, last_1) = (last_of(7), last_of(1));
-        let got = latest_listed(pending, &listed);
-        assert_eq!(got, [(ParamId::new(7), last_7), (ParamId::new(1), last_1)]);
     }
 
     /// A length no `u32` holds is refused by name, with its size; one that fits is the field.

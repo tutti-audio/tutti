@@ -19,8 +19,8 @@ use tutti_graph::{
 };
 
 use tutti_graph_node::{
-    Curvature, Cx, EventKind, Exponent, ForkCause, ForkSource, Forked, IntoNode, Io, Law, Node,
-    NodeKey, NodeParts, ParamRamp, ParamSegment, Prepare, RenderMode, Shape, Status,
+    Curvature, Cx, EventKind, Exponent, ForkCause, ForkSource, Forked, Helpers, IntoNode, Io, Law,
+    Node, NodeKey, NodeParts, ParamRamp, ParamSegment, Prepare, RenderMode, Shape, Status,
     TransportPosition, Unforkable,
 };
 
@@ -679,12 +679,10 @@ fn the_executor_waits_by_its_pools_budget() {
         inner: Arc<common::TestPool>,
         times: Arc<Times>,
     }
-    impl Pool for HoldHelpers {
-        fn participants(&self) -> usize {
-            self.inner.participants()
-        }
-        fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
-            self.inner.run(wake, &|w| {
+    impl HoldHelpers {
+        /// `job` with every helper's share held until the slow task starts.
+        fn held<'j>(&'j self, job: &'j (dyn Fn(usize) + Sync)) -> impl Fn(usize) + Sync + 'j {
+            move |w| {
                 if w == 0 {
                     return job(0);
                 }
@@ -694,7 +692,20 @@ fn the_executor_waits_by_its_pools_budget() {
                 }
                 job(w);
                 *self.times.helper_left.lock().expect("times") = Some(self.times.tick());
-            });
+            }
+        }
+    }
+    impl Helpers for HoldHelpers {
+        fn participants(&self) -> usize {
+            self.inner.participants()
+        }
+        fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
+            self.inner.try_run(wake, &self.held(job))
+        }
+    }
+    impl Pool for HoldHelpers {
+        fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
+            self.inner.run(wake, &self.held(job));
         }
         fn waits(&self) -> BlockWaits {
             self.inner.waits()

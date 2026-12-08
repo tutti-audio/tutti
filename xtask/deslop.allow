@@ -67,7 +67,6 @@ module-cycle tutti_vst2_host::arrangement,tutti_vst2_host::control,tutti_vst2_ho
 module-cycle tutti_vst3_ffi::audio,tutti_vst3_ffi::bus_buffers,tutti_vst3_ffi::com,tutti_vst3_ffi::module,tutti_vst3_ffi::module_entry,tutti_vst3_ffi::plugin,tutti_vst3_ffi::types,tutti_vst3_ffi::view
 module-cycle tutti_vst3_host::host::control,tutti_vst3_host::host::instance,tutti_vst3_host::host::loaded,tutti_vst3_host::host::processor,tutti_vst3_host::host::shell
 module-cycle tutti_vst3_host::host::editor_instance,tutti_vst3_host::host::hosting
-module-cycle tutti_vst3_host::host::loaded::parameters,tutti_vst3_host::host::loaded::state
 module-cycle xtask::gates,xtask::recipes
 module-cycle xtask::gates::carry,xtask::gates::conformance
 module-cycle xtask::gates::umbrella,xtask::gates::umbrella_collisions,xtask::gates::umbrella_root

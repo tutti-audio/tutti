@@ -16,6 +16,7 @@ mod azimuth_arc;
 mod base_smoothing;
 mod declared_cells;
 mod declared_cells_config;
+mod declared_cells_counted;
 mod declared_cells_entries;
 mod declared_node_config;
 mod declared_published;

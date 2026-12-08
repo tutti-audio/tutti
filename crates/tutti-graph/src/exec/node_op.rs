@@ -19,9 +19,9 @@ use crate::exec::loss::Dropped;
 use crate::exec::merge::{merge_into, merge_params, merge_walk};
 use crate::exec::slots::{AudioSlots, EventSlot, EventSlots, SlotFlags};
 use tutti_graph_node::{
-    ConstantTag, Cx, Env, Event, EventWriter, InPlaceTag, Io, LogSlots, MAX_PORTS, Mask, Node,
-    Offset, ParamEvent, ParamInput, PortCount, ProjectValues, SilenceTag, SortedEvents, Status,
-    TransportHistory, fade_gains,
+    ConstantTag, Cx, Env, Event, EventWriter, Helpers, InPlaceTag, Io, LogSlots, MAX_PORTS, Mask,
+    Node, Offset, ParamEvent, ParamInput, PortCount, ProjectValues, SilenceTag, SortedEvents,
+    Status, TransportHistory, fade_gains,
 };
 
 /// [`Op::Node`](crate::Op::Node): run `u` for the unit `head` names: the plain op for a unit whose mode asks
@@ -215,6 +215,7 @@ pub(super) fn fading_node_op<
         .main_ports(h.ports.main)
         .wiring(h.pu.wired)
         .params(params);
+        let io = lend(io, h.helpers);
         let cx = Cx {
             env: h.env,
             arrival: h.pu.arrival,
@@ -360,6 +361,8 @@ pub(crate) struct Head<'p, 'e> {
     pub(crate) project: ProjectValues<'e>,
     /// The block's declick length (`BlockInputs::declick`).
     pub(crate) declick: Samples,
+    /// The block's [`BlockInputs::helpers`](crate::exec::par::BlockInputs).
+    pub(crate) helpers: Option<&'e dyn Helpers>,
 }
 
 /// What a node op may write besides its own unit: every buffer through `A`
@@ -598,6 +601,7 @@ pub(super) fn node_op_with<
         env: h.env,
         history: h.history,
         project: h.project,
+        helpers: h.helpers,
         max: h.max,
         frames,
         unit,
@@ -835,6 +839,14 @@ fn assemble<const N: usize, E: EventSlots + ?Sized>(
     arrived
 }
 
+/// `io`, lent `helpers` when the block has any to lend.
+fn lend<'a, F: Float>(io: Io<'a, F>, helpers: Option<&'a dyn Helpers>) -> Io<'a, F> {
+    match helpers {
+        Some(helpers) => io.helpers_from(helpers),
+        None => io,
+    }
+}
+
 /// One node call's constants, shared by every borrow form.
 pub(super) struct Call<'p, 'e, F: Float> {
     env: &'e Env,
@@ -856,9 +868,11 @@ pub(super) struct Call<'p, 'e, F: Float> {
     reported: &'p Cell<Option<Tail>>,
     /// Where the node's [`Io::log`] lands.
     log: &'p LogSlots,
+    /// What the node's [`Io::helpers`] lends.
+    helpers: Option<&'e dyn Helpers>,
 }
 
-impl<'p, F: Float> Call<'p, '_, F> {
+impl<'p, 'e, F: Float> Call<'p, 'e, F> {
     /// Run an event-free node on buffers already borrowed.
     #[inline]
     fn process<'a>(
@@ -869,6 +883,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
     ) -> Status
     where
         'p: 'a,
+        'e: 'a,
     {
         let io = Io::new(
             self.max,
@@ -886,6 +901,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
         .params(self.params)
         .tail(self.reported)
         .log_into(self.log);
+        let io = lend(io, self.helpers);
         node.process(&self.cx(), io)
     }
 
@@ -992,6 +1008,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
         .lost_into(&unplaced)
         .tail(self.reported)
         .log_into(self.log);
+        let io = lend(io, self.helpers);
         let status = node.process(&self.cx(), io);
         if unplaced.get() != Losses::NONE {
             dropped.at_node(self.unit, unplaced.get());
