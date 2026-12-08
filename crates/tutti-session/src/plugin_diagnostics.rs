@@ -61,8 +61,8 @@ pub struct LatencyReading {
 /// chunk is added to; both become a [`Latency`] here, once.
 pub(crate) fn declared_latency(hosted: &HostedPlugin) -> (Latency, Latency) {
     let hosting = hosted
-        .controls
-        .as_ref()
+        .hosting
+        .controls()
         .map_or(Latency::ZERO, |controls| Latency::new(controls.pipeline()));
     (Latency::new(hosted.node.latency()), hosting)
 }
@@ -123,8 +123,8 @@ impl<'a> Diagnostics<'a> {
     /// that runs in this process, which has no pipeline to be late.
     pub fn chunks(&self) -> ChunkOutcomes {
         self.hosted
-            .controls
-            .as_ref()
+            .hosting
+            .controls()
             .map_or_else(ChunkOutcomes::default, PluginControls::chunk_outcomes)
     }
 
@@ -135,8 +135,8 @@ impl<'a> Diagnostics<'a> {
     /// All zero for a plugin that runs in this process.
     pub fn bridge_losses(&self) -> BridgeLosses {
         self.hosted
-            .controls
-            .as_ref()
+            .hosting
+            .controls()
             .map_or_else(BridgeLosses::default, PluginControls::bridge_losses)
     }
 
@@ -150,8 +150,8 @@ impl<'a> Diagnostics<'a> {
     /// server's: a recovery starts a new server, whose counts start at zero.
     pub fn server_losses(&self) -> ServerLosses {
         self.hosted
-            .controls
-            .as_ref()
+            .hosting
+            .controls()
             .map_or_else(ServerLosses::default, PluginControls::server_losses)
     }
 
@@ -223,8 +223,8 @@ impl<'a> Diagnostics<'a> {
     /// live host does not wait: the device's callback period is the deadline.
     pub fn chunk_in_flight_answered(&self) -> bool {
         self.hosted
-            .controls
-            .as_ref()
+            .hosting
+            .controls()
             .is_none_or(tutti_plugin_host::PluginControls::chunk_in_flight_answered)
     }
 

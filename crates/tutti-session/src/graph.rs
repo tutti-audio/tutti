@@ -1142,12 +1142,15 @@ impl Graph {
     pub(crate) fn add_plugin_with_rebinder(
         &mut self,
         client: Box<tutti_plugin::PluginClient>,
+        reloadable: crate::plugin::Reloadable,
         link: crate::plugin::NodeLink,
     ) -> (Key<crate::AnyPlugin>, tutti_plugin::catalog::PluginRebinder) {
-        let hosted = crate::plugin::HostedPlugin::served(
+        let controls = client.controls();
+        let hosted = crate::plugin::HostedPlugin::new(
             client.handle(),
             client.plugin().clone(),
-            client.controls(),
+            (*controls).clone(),
+            crate::plugin::Hosted::served(controls, reloadable),
             link,
         );
         let tempo = self.tempo.clone();
@@ -1174,6 +1177,7 @@ impl Graph {
         &mut self,
         node: impl Into<NodeKey>,
         client: Box<tutti_plugin::PluginClient>,
+        reloadable: crate::plugin::Reloadable,
         fade: Option<Fade>,
         on_shape: OnShape,
     ) -> Result<tutti_plugin::catalog::PluginRebinder, SwapRefused<Box<tutti_plugin::PluginClient>>>
@@ -1210,7 +1214,13 @@ impl Graph {
                     .get_mut(&node)
                     .expect("checked above: the swap keeps the record");
                 controls.meter().adopt(self.collector.get_mut());
-                let outgoing = hosted.replace(handle, controls, plugin);
+                let node_controls = (*controls).clone();
+                let outgoing = hosted.replace(
+                    handle,
+                    node_controls,
+                    plugin,
+                    crate::plugin::Hosted::served(controls, reloadable),
+                );
                 self.past_limit.remove(&node);
                 outgoing.retire().settle(node, &mut self.graveyard);
                 self.provide_plugin(node);
@@ -1262,7 +1272,12 @@ impl Graph {
                     .get_mut(&node)
                     .expect("checked above: the swap keeps the record");
                 controls.meter().adopt(self.collector.get_mut());
-                let outgoing = hosted.replace_hosted(handle, controls, plugin_ref);
+                let outgoing = hosted.replace(
+                    handle,
+                    controls,
+                    plugin_ref,
+                    crate::plugin::Hosted::InProcess,
+                );
                 self.past_limit.remove(&node);
                 outgoing.retire().settle(node, &mut self.graveyard);
                 self.provide_plugin(node);
