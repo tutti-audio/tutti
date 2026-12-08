@@ -204,7 +204,8 @@ impl<T: Width> Typed<T> {
     /// constant on its port; a caller's channel never is. A pair in `pairs`
     /// shares one buffer: the input channels are copied into the output
     /// channels and the input pointers name them, so the plugin reads the
-    /// caller's input and then overwrites it, and its input is not flagged.
+    /// caller's input and then overwrites it. An unfed channel of a paired
+    /// input is silence in the shared buffer and flagged like any other.
     /// `Err` when a view is shorter than the block or the pad cannot cover the
     /// layout.
     fn bind(
@@ -298,14 +299,9 @@ impl<T: Width> Typed<T> {
         // The tables are final: take the base pointers only now, so no later
         // push can move them.
         let mut offset = 0usize;
-        for (port, &channels) in input_ports.iter().enumerate() {
+        for &channels in input_ports {
             let base = self.input_ptrs.as_mut_ptr().wrapping_add(offset);
-            let aliased = pairs.iter().any(|pair| pair.input == port);
-            let mask = if aliased {
-                0
-            } else {
-                pad_mask(offset, channels as usize, used_in)
-            };
+            let mask = pad_mask(offset, channels as usize, used_in);
             self.input_bufs.push(T::port_buffer(base, channels, mask));
             offset += channels as usize;
         }
@@ -985,8 +981,8 @@ mod tests {
 
     /// `ports.inplace#1`: a pair's input channels name the output channels'
     /// buffers, which hold the caller's input (silence for an unfed channel)
-    /// whatever the output held, and neither side is flagged; an unpaired
-    /// port keeps its own buffers.
+    /// whatever the output held, and a fed channel is never flagged; an
+    /// unpaired port keeps its own buffers.
     #[test]
     fn a_pair_shares_one_buffer_holding_the_callers_input() {
         let (input_ports, output_ports) = ([2, 1], [2, 1]);
@@ -1020,7 +1016,8 @@ mod tests {
     }
 
     /// A paired input the caller did not supply is silence in the shared
-    /// buffer, not whatever the output held.
+    /// buffer, not whatever the output held, and its channels are flagged
+    /// constant.
     #[test]
     fn an_unfed_paired_input_is_silence_in_the_shared_buffer() {
         let ports = [2];
@@ -1039,6 +1036,29 @@ mod tests {
         });
         assert_eq!(o0, [0.0; 64]);
         assert_eq!(o1, [0.0; 64]);
-        assert_eq!(scratch.input_bufs[0].constant_mask, 0);
+        assert_eq!(scratch.input_bufs[0].constant_mask, 0b11);
+    }
+
+    /// A paired input of which the caller fed the first channel flags only
+    /// the unfed one.
+    #[test]
+    fn only_the_unfed_channel_of_a_paired_input_is_flagged() {
+        let ports = [2];
+        let pairs = [InPlace {
+            input: 0,
+            output: 0,
+        }];
+        let mut scratch = Typed::<f32>::new();
+        scratch.resize_for(&ports, &ports, 64);
+        let fed = [0.5f32; 64];
+        let inputs: [&[f32]; 1] = [&fed];
+        let (mut o0, mut o1) = ([9.0f32; 64], [9.0f32; 64]);
+        let mut outputs: [&mut [f32]; 2] = [&mut o0, &mut o1];
+        scratch
+            .bind_paired(&inputs, &mut outputs, &ports, &ports, &pairs, 64)
+            .unwrap();
+        assert_eq!(scratch.input_bufs[0].constant_mask, 0b10);
+        assert_eq!(o0, fed);
+        assert_eq!(o1, [0.0; 64]);
     }
 }
