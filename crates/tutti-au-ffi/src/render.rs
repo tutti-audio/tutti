@@ -222,10 +222,16 @@ pub(crate) struct RenderScratch {
     /// Channels of zeros the same shape as `inputs`, which a pull that asks for
     /// a pointer outside the staged block is pointed at.
     silence: AlignedChannels,
-    /// The answer a pull with null buffers is pointed at when it starts inside
-    /// or before the staged block: leading zeros, then the staged frames, then
-    /// zeros. The same shape as `inputs`, so the pointer is 16-byte aligned.
+    /// The answers pulls with null buffers are pointed at when they start
+    /// inside or before the staged block: leading zeros, then the staged frames,
+    /// then zeros. [`ANSWER_SLOTS`] groups of `stride` channels shaped like
+    /// `inputs`, so a pointer is 16-byte aligned and a pull's answer is not
+    /// rewritten by a later pull of the same render.
     answer: AlignedChannels,
+    /// Channels per answer slot: `inputs`' channel count.
+    stride: usize,
+    /// Answer slots the render's pulls have taken; returns to zero each block.
+    answer_pulls: usize,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
@@ -263,7 +269,9 @@ impl RenderScratch {
             outputs: AlignedChannels::new(out_ch, size),
             inputs: AlignedChannels::new(in_ch.max(out_ch), size),
             silence: AlignedChannels::new(in_ch.max(out_ch), size),
-            answer: AlignedChannels::new(in_ch.max(out_ch), size),
+            answer: AlignedChannels::new(in_ch.max(out_ch) * ANSWER_SLOTS, size),
+            stride: in_ch.max(out_ch),
+            answer_pulls: 0,
             sample_position: 0.0,
             block_start: 0.0,
             staged: false,
@@ -316,6 +324,7 @@ impl RenderScratch {
         let prev = self.sample_position;
         self.sample_position += frames as f64;
         self.block_start = prev;
+        self.answer_pulls = 0;
         prev
     }
 
@@ -410,8 +419,8 @@ impl Renderer {
     }
 
     /// Points every input element the layout counts at this renderer's input
-    /// buffers (`kAudioUnitProperty_SetRenderCallback`), before the unit is
-    /// initialized (`process.au#8`). Only a unit with an input bus needs it.
+    /// buffers (`kAudioUnitProperty_SetRenderCallback`). Only a unit with an
+    /// input bus needs it.
     ///
     /// # Errors
     /// The `OSStatus` of the first write that fails.
@@ -565,6 +574,10 @@ unsafe extern "C" fn au_input_render_callback(
     }
 }
 
+/// Pulls per render that a null-`mData` answer is kept apart for; a pull past
+/// it is refused, never answered over an earlier one's pointer.
+const ANSWER_SLOTS: usize = 8;
+
 /// What the unit asked of the host's input in one pull.
 #[derive(Clone, Copy)]
 struct Pull {
@@ -604,7 +617,9 @@ impl RenderScratch {
 /// provide pointers to its own buffers"; the callback is the same contract seen
 /// from the provider's side), so it is pointed at this block's staged channel,
 /// from the pulled frame to the end of the block, or at a channel of zeros when
-/// the pull does not start inside the block. Answering a null buffer with zero
+/// the pull does not start inside the block. Each pull of a render keeps its own
+/// answer ([`ANSWER_SLOTS`] of them), so a pointer a unit holds across pulls
+/// stays valid to the render's end; a pull past them fails. Answering a null buffer with zero
 /// bytes and `noErr` made the unit hear silence with no error.
 /// An interleaved list (`mNumberChannels` above one) cannot be pointed at a
 /// planar channel; the stream format this crate sets is planar, so it is
@@ -620,23 +635,40 @@ unsafe fn fill_input(
 ) -> (i32, bool) {
     let requested = pull.frames;
     let window = scratch.window(pull);
+    // The answer slot of this pull, taken at its first null buffer.
+    let mut slot: Option<Option<usize>> = None;
+    let mut status = 0;
 
     // SAFETY: the caller's contract on `io_data`.
     for (ch, buf) in unsafe { iter_buffers_mut(io_data) }.enumerate() {
         if buf.mData.is_null() {
             let planar = buf.mNumberChannels <= 1;
             let supplied = match window {
-                Some((lead, skip)) => scratch.answer.get_mut(ch).map(|out| {
-                    let staged = scratch.inputs.get(ch).map_or(&[][..], |c| &c[skip..]);
-                    let n = requested.saturating_sub(lead).min(staged.len());
-                    let end = requested.min(out.len());
-                    let lead = lead.min(end);
-                    out[..lead].fill(f32::SILENCE);
-                    let n = n.min(end - lead);
-                    out[lead..lead + n].copy_from_slice(&staged[..n]);
-                    out[lead + n..end].fill(f32::SILENCE);
-                    out
-                }),
+                Some((lead, skip)) => {
+                    let taken = *slot.get_or_insert_with(|| {
+                        let n = scratch.answer_pulls;
+                        (n < ANSWER_SLOTS).then(|| {
+                            scratch.answer_pulls += 1;
+                            n
+                        })
+                    });
+                    if taken.is_none() {
+                        status = -1;
+                    }
+                    taken
+                        .and_then(|n| scratch.answer.get_mut(n * scratch.stride + ch))
+                        .map(|out| {
+                            let staged = scratch.inputs.get(ch).map_or(&[][..], |c| &c[skip..]);
+                            let n = requested.saturating_sub(lead).min(staged.len());
+                            let end = requested.min(out.len());
+                            let lead = lead.min(end);
+                            out[..lead].fill(f32::SILENCE);
+                            let n = n.min(end - lead);
+                            out[lead..lead + n].copy_from_slice(&staged[..n]);
+                            out[lead + n..end].fill(f32::SILENCE);
+                            out
+                        })
+                }
                 None => scratch.silence.get_mut(ch),
             };
             match supplied {
@@ -673,7 +705,7 @@ unsafe fn fill_input(
         }
         buf.mDataByteSize = (frames * std::mem::size_of::<f32>() * per_channel) as u32;
     }
-    (0, window.is_none())
+    (status, window.is_none())
 }
 
 // ------------------------------------------------------------------ push render
@@ -1301,6 +1333,36 @@ mod tests {
         )
     }
 
+    /// A stereo pull of `frames` at `offset` whose buffers all have null
+    /// `mData`: the callback's status, silence flag, and each buffer's answered
+    /// pointer and byte size.
+    fn null_pull(
+        scratch: &mut RenderScratch,
+        offset: f64,
+        frames: usize,
+    ) -> (i32, bool, Vec<(*const f32, usize)>) {
+        let mut list = RenderBufferList::new(ChannelLayout::STEREO);
+        let mut spare = AlignedChannels::new(2, frames);
+        let abl = list.bind(&mut spare, frames as u32);
+        // SAFETY: `abl` is the live, bound list `bind` returned.
+        for buf in unsafe { iter_buffers_mut(abl) } {
+            buf.mData = std::ptr::null_mut();
+            buf.mDataByteSize = (frames * 4) as u32;
+        }
+        let pull = Pull {
+            bus: 0,
+            offset,
+            frames,
+        };
+        // SAFETY: `abl` is a valid list whose `mData` are null.
+        let (status, silent) = unsafe { fill_input(scratch, pull, abl) };
+        // SAFETY: as above.
+        let answers = unsafe { iter_buffers_mut(abl) }
+            .map(|b| (b.mData as *const f32, b.mDataByteSize as usize))
+            .collect();
+        (status, silent, answers)
+    }
+
     /// A null-`mData` pull starting before the block leads with zeros then the
     /// staged frames, flagged real; one from an odd frame is answered at a
     /// 16-byte aligned pointer (`process.au#5`).
@@ -1308,36 +1370,46 @@ mod tests {
     fn a_null_pull_is_answered_with_leading_zeros_and_aligned() {
         let (mut scratch, ramp) = ramp_scratch(128, 0.0);
         for (offset, frames, lead) in [(-64.0, 128usize, 64usize), (33.0, 64, 0)] {
-            let mut list = RenderBufferList::new(ChannelLayout::STEREO);
-            let mut spare = AlignedChannels::new(2, frames);
-            let abl = list.bind(&mut spare, frames as u32);
-            // SAFETY: `abl` is the live, bound list `bind` returned.
-            for buf in unsafe { iter_buffers_mut(abl) } {
-                buf.mData = std::ptr::null_mut();
-                buf.mDataByteSize = (frames * 4) as u32;
-            }
-            let pull = Pull {
-                bus: 0,
-                offset,
-                frames,
-            };
-            // SAFETY: `abl` is a valid list whose `mData` are null.
-            let (status, silent) = unsafe { fill_input(&mut scratch, pull, abl) };
+            let (status, silent, answers) = null_pull(&mut scratch, offset, frames);
             assert_eq!(status, 0);
             assert!(!silent);
             let skip = offset.max(0.0) as usize;
-            // SAFETY: as above.
-            for buf in unsafe { iter_buffers_mut(abl) } {
-                assert_eq!(buf.mData as usize % CHANNEL_ALIGN, 0, "offset {offset}");
-                assert_eq!(buf.mDataByteSize as usize, frames * 4);
-                // SAFETY: `mData` points at the scratch's answer channel, `frames` long.
-                let got = unsafe { std::slice::from_raw_parts(buf.mData as *const f32, frames) };
+            for (ptr, bytes) in answers {
+                assert_eq!(ptr as usize % CHANNEL_ALIGN, 0, "offset {offset}");
+                assert_eq!(bytes, frames * 4);
+                // SAFETY: `ptr` points at the scratch's answer channel, `frames` long.
+                let got = unsafe { std::slice::from_raw_parts(ptr, frames) };
                 assert!(got[..lead].iter().all(|&v| v == 0.0));
                 let n = (frames - lead).min(128 - skip);
                 assert_eq!(got[lead..lead + n], ramp[skip..skip + n]);
                 assert!(got[lead + n..].iter().all(|&v| v == 0.0));
             }
         }
+    }
+
+    /// Pointers a unit holds from earlier null pulls of one render stay valid
+    /// (`process.au#1`): a second pull never rewrites the first's frames, and a
+    /// pull past the slots fails rather than reuse one.
+    #[test]
+    fn null_pulls_of_one_render_keep_their_own_answers() {
+        let (mut scratch, ramp) = ramp_scratch(128, 0.0);
+        let mut held = Vec::new();
+        for (i, offset) in [-64.0, 0.0].into_iter().chain([1.0; 6]).enumerate() {
+            let (status, _, answers) = null_pull(&mut scratch, offset, 64);
+            assert_eq!(status, 0, "pull {i}");
+            held.push((answers[0].0, offset));
+        }
+        for (ptr, offset) in held {
+            // SAFETY: the pointers name the scratch's answer slots, `64` frames long.
+            let got = unsafe { std::slice::from_raw_parts(ptr, 64) };
+            let lead = (-offset).max(0.0) as usize;
+            let skip = offset.max(0.0) as usize;
+            assert!(got[..lead].iter().all(|&v| v == 0.0));
+            assert_eq!(got[lead..], ramp[skip..skip + 64 - lead]);
+        }
+        assert_eq!(null_pull(&mut scratch, 0.0, 64).0, -1);
+        scratch.advance(64);
+        assert_eq!(null_pull(&mut scratch, 0.0, 64).0, 0);
     }
 
     /// A buffer the unit hands over with a null `mData` is pointed at the staged
