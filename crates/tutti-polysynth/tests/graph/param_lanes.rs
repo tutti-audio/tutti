@@ -42,7 +42,7 @@ fn synth(unison: bool, detune: f64) -> PolySynth<f32> {
 /// [`synth`] starting at master volume `volume`.
 fn synth_at(unison: bool, detune: f64, volume: tutti_units::Amplitude) -> PolySynth<f32> {
     let config = SynthConfig::new()
-        .volume(tutti_polysynth::MasterVolume::of(volume))
+        .volume(volume)
         .oscillator(OscillatorType::Saw)
         .envelope(Adsr {
             attack: Seconds::new(0.0),
@@ -52,8 +52,8 @@ fn synth_at(unison: bool, detune: f64, volume: tutti_units::Amplitude) -> PolySy
         config.unison(
             UnisonConfig::new()
                 .voice_count(UnisonVoices::of(3))
-                .detune_cents(CentsSpan::of(detune))
-                .stereo_spread(Spread::POINT)
+                .detune(CentsSpan::of(detune))
+                .spread(Spread::POINT)
                 .phase_randomize(false),
         )
     } else {

@@ -533,7 +533,9 @@ fn mono_and_legato_event_paths_are_allocation_free() {
                 .polyphony(NonZeroUsize::new(4).unwrap())
                 .voice_mode(mode)
                 .oscillator(OscillatorType::Saw)
-                .portamento(PortamentoConfig::new().mode(tutti_polysynth::PortamentoMode::Always)),
+                .portamento(Some(
+                    PortamentoConfig::new().mode(tutti_polysynth::PortamentoMode::Always),
+                )),
         ));
         for _ in 0..8 {
             synth.block(64);

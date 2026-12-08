@@ -7,8 +7,8 @@ use std::num::NonZeroUsize;
 use tutti_dsp::EnvelopeStages;
 use tutti_graph_node::{HostValues, IntoNode, NodeConfig, ParamSet};
 use tutti_polysynth::{
-    AdditiveVoice, InstrumentConfig, InstrumentVoice, KarplusVoice, MasterVolume, ModalVoice,
-    NoteInstrument, OscillatorType, SynthConfig, UnisonConfig, UnisonVoices, WaveguideVoice,
+    AdditiveVoice, InstrumentConfig, InstrumentVoice, KarplusVoice, ModalVoice, NoteInstrument,
+    OscillatorType, SynthConfig, UnisonConfig, UnisonVoices, WaveguideVoice,
 };
 use tutti_units::{Amplitude, CentsSpan, Normalized, Seconds, Spread};
 
@@ -102,7 +102,7 @@ fn a_synth_config_lists_its_params_and_compares_its_structure() {
     check::<SynthConfig>(
         "synth",
         &plain,
-        &plain.clone().volume(MasterVolume::of(Amplitude::new(0.5))),
+        &plain.clone().volume(Amplitude::new(0.5)),
         &[
             plain.clone().oscillator(OscillatorType::Sine),
             plain.clone().polyphony(NonZeroUsize::new(4).unwrap()),
@@ -112,15 +112,12 @@ fn a_synth_config_lists_its_params_and_compares_its_structure() {
     check::<SynthConfig>(
         "synth with unison",
         &stacked,
-        &stacked
-            .clone()
-            .volume(MasterVolume::of(Amplitude::new(0.5)))
-            .unison(
-                unison
-                    .clone()
-                    .detune_cents(CentsSpan::of(12.0))
-                    .stereo_spread(Spread::new(0.5)),
-            ),
+        &stacked.clone().volume(Amplitude::new(0.5)).unison(
+            unison
+                .clone()
+                .detune(CentsSpan::of(12.0))
+                .spread(Spread::new(0.5)),
+        ),
         &[
             stacked
                 .clone()

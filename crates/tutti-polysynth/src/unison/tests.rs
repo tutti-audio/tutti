@@ -1,22 +1,35 @@
 use super::*;
 use crate::UnisonVoices;
 
-/// **A driven detune below zero is floored at 0 cents.**
+/// The engine a synth builds from `config`: its structure and its starting detune and spread.
+fn engine(config: UnisonConfig) -> UnisonEngine {
+    UnisonEngine::new(config.structure, config.detune, config.spread)
+}
+
+/// The frequency ratio of a detune of `cents` at the outermost voice.
+fn outer_ratio(cents: f64) -> f64 {
+    2f64.powf(cents / 1200.0)
+}
+
+/// **A driven detune below zero is floored at 0 cents**: every sub-voice sits at the written
+/// pitch.
 #[test]
 fn a_driven_detune_is_floored_at_zero() {
-    let mut engine = UnisonEngine::new(
+    let mut engine = engine(
         UnisonConfig::new()
             .voice_count(UnisonVoices::of(3))
-            .detune_cents(CentsSpan::of(12.0)),
+            .detune(CentsSpan::of(12.0)),
     );
-    engine.sync_from_atomics([Some(-10.0), None]);
-    assert_eq!(engine.config().detune_cents, CentsSpan::ZERO);
+    engine.sync(Some(CentsSpan::clamped(-10.0)), None);
+    for i in 0..3 {
+        assert_eq!(engine.voice_params(i).freq_ratio, 1.0);
+    }
 }
 
 #[test]
 fn a_single_unison_voice_is_centred_at_unit_gain_and_ratio() {
     let config = UnisonConfig::new().voice_count(UnisonVoices::of(1));
-    let unison = UnisonEngine::new(config);
+    let unison = engine(config);
 
     assert_eq!(unison.voice_count(), UnisonVoices::of(1));
 
@@ -31,10 +44,10 @@ fn unison_detune_is_symmetric_about_the_centre_voice() {
     let config = UnisonConfig::new()
         .voice_count(UnisonVoices::of(3))
         // ~1/8 semitone spread
-        .detune_cents(CentsSpan::of(12.0))
-        .stereo_spread(Spread::POINT)
+        .detune(CentsSpan::of(12.0))
+        .spread(Spread::POINT)
         .phase_randomize(false);
-    let unison = UnisonEngine::new(config);
+    let unison = engine(config);
 
     assert_eq!(unison.voice_count(), UnisonVoices::of(3));
 
@@ -61,10 +74,10 @@ fn unison_detune_is_symmetric_about_the_centre_voice() {
 fn a_full_spread_pans_the_outer_voices_hard_left_and_right() {
     let config = UnisonConfig::new()
         .voice_count(UnisonVoices::of(3))
-        .detune_cents(CentsSpan::ZERO)
-        .stereo_spread(Spread::new(1.0))
+        .detune(CentsSpan::ZERO)
+        .spread(Spread::new(1.0))
         .phase_randomize(false);
-    let unison = UnisonEngine::new(config);
+    let unison = engine(config);
 
     let left = unison.voice_params(0);
     let center = unison.voice_params(1);
@@ -80,7 +93,7 @@ fn unison_amplitudes_square_to_unity_for_every_count() {
     for count in 1..=8 {
         let config =
             UnisonConfig::new().voice_count(UnisonVoices::new(count).expect("a unison count"));
-        let unison = UnisonEngine::new(config);
+        let unison = engine(config);
 
         // Sum of squared amplitudes should equal 1.0 (equal power)
         let sum_sq: f64 = unison
@@ -103,7 +116,7 @@ fn randomized_phases_lie_in_range_and_differ() {
     let config = UnisonConfig::new()
         .voice_count(UnisonVoices::of(4))
         .phase_randomize(true);
-    let mut unison = UnisonEngine::new(config);
+    let mut unison = engine(config);
 
     unison.randomize_phases();
 
@@ -129,7 +142,7 @@ fn randomized_phases_lie_in_range_and_differ() {
 #[test]
 fn drawn_phases_are_the_same_for_a_seed_and_distinct_per_voice() {
     let draw = || -> Vec<f64> {
-        UnisonEngine::new(
+        engine(
             UnisonConfig::new()
                 .voice_count(UnisonVoices::of(8))
                 .phase_randomize(true),
@@ -148,14 +161,23 @@ fn drawn_phases_are_the_same_for_a_seed_and_distinct_per_voice() {
     }
 }
 
+/// A synced detune and spread are what the voices sound: the outermost pair sits at the
+/// detune either side of the written pitch and at the spread either side of centre; `None`
+/// leaves a value as it was.
 #[test]
-fn the_detune_and_spread_atomics_update_the_config() {
-    let mut unison = UnisonEngine::new(UnisonConfig::new().voice_count(UnisonVoices::of(5)));
+fn a_synced_detune_and_spread_are_the_applied_ones() {
+    let mut unison = engine(UnisonConfig::new().voice_count(UnisonVoices::of(5)));
     assert_eq!(unison.voice_count(), UnisonVoices::of(5));
 
-    unison.sync_from_atomics([Some(20.0), Some(0.5)]);
-    assert_eq!(unison.config().detune_cents, CentsSpan::of(20.0));
-    assert!((unison.config().stereo_spread.get() - 0.5).abs() < 0.001);
+    unison.sync(Some(CentsSpan::of(20.0)), Some(Spread::new(0.5)));
+    let (low, high) = (unison.voice_params(0), unison.voice_params(4));
+    assert!((high.freq_ratio - outer_ratio(20.0)).abs() < 1e-12);
+    assert!((low.freq_ratio * outer_ratio(20.0) - 1.0).abs() < 1e-12);
+    assert!((high.pan.get() - 0.5).abs() < 1e-12);
+
+    unison.sync(None, None);
+    assert!((unison.voice_params(4).freq_ratio - outer_ratio(20.0)).abs() < 1e-12);
+    assert!((unison.voice_params(4).pan.get() - 0.5).abs() < 1e-12);
 }
 
 /// `UnisonVoices` keeps the range-checked shape: `new` refuses 0
@@ -206,12 +228,12 @@ fn unison_voices_keep_the_range_checked_shape() {
 
 /// Recomputing detune/spread keeps the drawn phases.
 ///
-/// `sync_from_atomics` recomputes whenever a modulated detune or spread
+/// `sync` recomputes whenever a modulated detune or spread
 /// moves, and in `tick` that runs after MIDI is polled — so a recompute
 /// that reset the phases wiped the note-on's draw before anything used it.
 #[test]
 fn recompute_keeps_the_drawn_phases() {
-    let mut unison = UnisonEngine::new(
+    let mut unison = engine(
         UnisonConfig::new()
             .voice_count(UnisonVoices::of(4))
             .phase_randomize(true),
@@ -221,7 +243,7 @@ fn recompute_keeps_the_drawn_phases() {
         .iter()
         .map(|p| p.phase_offset.get())
         .collect();
-    unison.sync_from_atomics([Some(25.0), None]);
+    unison.sync(Some(CentsSpan::of(25.0)), None);
     let kept: Vec<f64> = unison
         .all_params()
         .iter()

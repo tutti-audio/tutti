@@ -136,6 +136,9 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 /// - `#[option(default = ..)]`: a plain value with a default, structure of the config, no
 ///   cell.
 ///
+/// `unchained` beside either `#[option(..)]`'s default or a `#[param(..)]`'s kind writes no
+/// chained option for the field, so a hand builder sets it with other values it goes with.
+///
 /// The node holds a field `cells` of the cells type and derives `Clone`; the config derives
 /// `Clone`.
 #[proc_macro_derive(Params, attributes(params, param, required, option))]

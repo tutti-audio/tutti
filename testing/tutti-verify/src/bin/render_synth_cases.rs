@@ -185,8 +185,8 @@ fn main() {
         let cfg = base(OscillatorType::Saw).unison(
             UnisonConfig::new()
                 .voice_count(UnisonVoices::new(voices).expect("a unison count"))
-                .detune_cents(CentsSpan::new(detune).expect("a non-negative detune"))
-                .stereo_spread(Spread::new(0.8)),
+                .detune(CentsSpan::new(detune).expect("a non-negative detune"))
+                .spread(Spread::new(0.8)),
         );
         let (l, r) = render(cfg, &[57]);
         write_wav(
