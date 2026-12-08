@@ -213,7 +213,7 @@ pub fn state_with_rings<F: Format>(rings: u32, tail: u32) -> Vec<u8> {
 }
 
 /// The state of a fresh plugin of format `F` with its fault behaviour selected
-/// (the high nibble of the mode word's low byte), as the format's own
+/// (bits 4 and 5 of the mode word), as the format's own
 /// `save_state` writes it. Nothing is loaded into a plugin here.
 ///
 /// # Panics

@@ -380,7 +380,7 @@ pub const RINGS_HISS: u32 = 3;
 /// impulse (`RINGS_LATE`).
 pub const RINGS_LATE: u32 = 4;
 /// The fault that aborts the process in the first `process` (`FAULT_CRASH`, the
-/// high nibble of the mode word's low byte).
+/// bits 4 and 5 of the mode word).
 pub const FAULT_CRASH: u32 = 1;
 /// The fault that never returns from the first `process` (`FAULT_HANG`).
 pub const FAULT_HANG: u32 = 2;

@@ -427,8 +427,6 @@ pub const FAULT_HANG: u32 = 2;
 /// Not a fault: `process` renders, and the plugin records its close (see
 /// [`Core`]'s `Drop`).
 pub const FAULT_RECORD_CLOSE: u32 = 3;
-/// Number of fault behaviours.
-pub const FAULTS: u32 = 4;
 /// The plugin raises its output's silence flag over the audio it wrote, in every block
 /// (`CLAP` `constant_mask`, `VST3` `silenceFlags`): a bit of the state's ports field.
 pub const PORTS_RAISE_OUTPUT_FLAG: u32 = 1;
@@ -1464,7 +1462,6 @@ impl Core {
             || table as usize >= MIDI_TABLES.len()
             || tail >= TAILS
             || rings >= RINGS
-            || fault >= FAULTS
             || !level.is_finite()
             || !aux.is_finite()
         {

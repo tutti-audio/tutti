@@ -44,9 +44,9 @@ constexpr uint32_t kTailInfinite = 1, kTailPastCap = 2, kTails = 3, kTailPastCap
 constexpr uint32_t kRingsExact = 1, kRingsLonger = 2, kRingsHiss = 3, kRingsLate = 4, kRings = 5;
 constexpr uint32_t kRingFrames = 8191, kRingExtra = 4096, kLateFrames = 64;
 constexpr float kRingLevel = 0.1f, kHissLevel = 0.001f;
-// The fault nibble (core.rs, "Faults"): the high nibble of the mode byte; the first `process` aborts or never returns.
+// The fault nibble (core.rs, "Faults"): bits 4 and 5 of the mode word (the ports field is bits 6 and 7); the first `process` aborts or never returns.
 // kFaultRecordClose is no fault: on close the plugin writes one byte to the close record (core.rs, "Faults").
-constexpr uint32_t kFaultCrash = 1, kFaultHang = 2, kFaultRecordClose = 3, kFaults = 4;
+constexpr uint32_t kFaultCrash = 1, kFaultHang = 2, kFaultRecordClose = 3;
 constexpr uint32_t kPortsRaiseOutputFlag = 1;
 constexpr uint32_t kMagic = 0x31505354; // "TSP1"
 constexpr size_t kStateHead = 24;
@@ -291,7 +291,7 @@ struct Core
 		std::memcpy (&magic, p, 4); std::memcpy (&word, p + 4, 4); std::memcpy (&l, p + 8, 8); std::memcpy (&a, p + 16, 8);
 		m = word & 0xF; fl = (word >> 4) & 0x3; ps = (word >> 6) & 0x3; editor = (word >> 8) & 0xF; ln = (word >> 12) & 0xF; nt = (word >> 16) & 0xF; tb = (word >> 20) & 0xF; tl = (word >> 24) & 0xF; rg = word >> 28;
 		// This plugin has no editor: it refuses the editor nibble, takes the notice byte, and keeps the lines nibble (core.rs, "Lines"): it has no host log to write them to.
-		if (magic != kMagic || m >= kModes || editor != 0 || nt >= kNotices || tb >= kMidiTables || tl >= kTails || rg >= kRings || fl >= kFaults || !std::isfinite (l) || !std::isfinite (a)) return false;
+		if (magic != kMagic || m >= kModes || editor != 0 || nt >= kNotices || tb >= kMidiTables || tl >= kTails || rg >= kRings || !std::isfinite (l) || !std::isfinite (a)) return false;
 		mode = m; linesSel = ln; notice = nt; table = tb; tailSel = tl; ringsSel = rg; faultSel = fl; portsSel = ps; setParam (kLevel, l); setParam (kAux, a);
 		return true;
 	}
