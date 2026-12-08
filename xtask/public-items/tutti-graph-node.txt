@@ -75,7 +75,6 @@ fn event::types::Harmony::kind
 fn event::types::Harmony::root
 fn event::types::Harmony::scale
 fn event::writer::EventDensity::capacity
-fn event::writer::EventDensity::events_in
 fn event::writer::EventDensity::per_frame
 fn event::writer::EventDensity::per_grid
 fn event::writer::EventDensity::per_kiloframe

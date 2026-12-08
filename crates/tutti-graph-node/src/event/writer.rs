@@ -111,7 +111,7 @@ impl EventDensity {
     /// The events this density puts in a block of up to `block` frames,
     /// rounded up and unclamped.
     #[must_use]
-    pub const fn events_in(self, block: MaxBlock) -> usize {
+    pub(crate) const fn events_in(self, block: MaxBlock) -> usize {
         (block.get() as u64 * self.per_kiloframe as u64).div_ceil(1024) as usize
     }
 
