@@ -2879,7 +2879,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                         _ => {}
                     }
                     tracing::error!(
-                        "plugin '{}' declared dead ({cause}); removing {node:?}",
+                        "plugin '{}' declared dead ({cause}); silencing {node:?}",
                         hosted.handle.name()
                     );
                     hosted.status = PluginLiveness::Dead {
