@@ -414,6 +414,53 @@ fn load_state_notifies_listeners() {
     );
 }
 
+/// A restore through `ClassInfoFromDocument` notifies listeners as one through
+/// `ClassInfo` does (`state.au#1`): the shared plugin's unit declares property 50
+/// when its state selects the document notice, and its `document` entry says the
+/// last restore came through it.
+#[test]
+fn a_project_load_through_property_50_notifies_listeners() {
+    use support::au::{Au, document_entry, with_document_notice};
+    use tutti_plugin_types::StateUse;
+
+    let _g = AU_LOCK.lock();
+    let mut au = Au::shared(RATE, BLOCK);
+    let flagged = with_document_notice(&au.get_state(main_thread()).unwrap());
+    au.set_state(main_thread(), &flagged).expect("prime");
+    let params = au.get_parameter_list();
+    let p = params[0].clone();
+
+    au.set_parameter(p.id, p.range.min).expect("set to min");
+    let state = au
+        .save_for(main_thread(), StateUse::Project)
+        .expect("Project save");
+    au.set_parameter(p.id, p.range.max).expect("set to max");
+
+    let log = EventLog::default();
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create listener");
+    for q in &params {
+        listener
+            .watch_parameter(q.id, EventAddress::GLOBAL)
+            .expect("watch_parameter");
+    }
+    log.clear();
+
+    au.load_for(main_thread(), &state, StateUse::Project)
+        .expect("Project load");
+
+    assert_eq!(
+        document_entry(&au.save_for(main_thread(), StateUse::Project).unwrap()),
+        Some(2),
+        "the restore must have come through property 50 for this case to speak of it"
+    );
+    assert!(
+        log.wait_for_value(p.id, p.range.min),
+        "a restore through property 50 notified nobody of the restored value: {:?}",
+        log.snapshot()
+    );
+}
+
 // -------------------------------------------------------------------- reset
 
 /// Drive a unit to a loud steady state, then measure the first silent block

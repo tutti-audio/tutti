@@ -1530,6 +1530,44 @@ pub fn a_gesture_is_reported_in_order<F: Format>() {
     assert_eq!(more, [], "the gesture is reported once");
 }
 
+/// The document-state notice (`spec::NOTICE_DOCUMENT_STATE`) is read by the AU
+/// alone: a state load that selects it raises nothing in a format that has
+/// notices, neither a request nor an edit, and the load is accepted (the plugin
+/// refuses a notice it does not know). The AU's reading of it is
+/// `tutti-au-host`'s `project_state` suite.
+///
+/// # Panics
+///
+/// Panics when an assertion of the case fails.
+pub fn the_document_state_notice_raises_nothing<F: Format>() {
+    if !F::SURFACE.notices {
+        return;
+    }
+    let mut a = active_in::<F>(Mode::Tag);
+    let main = main_thread();
+    let taken = |a: &mut _| {
+        let mut c = ThroughController(a);
+        let (mut requests, mut edits) = (Vec::new(), Vec::new());
+        c.driven().take_requests(main, &mut requests);
+        c.edit_passes().take_reported_edits(main, &mut edits);
+        (requests, edits)
+    };
+    // What the setup itself raised is not the witness.
+    taken(a.controller_mut());
+    select::<F, _>(
+        &mut ThroughController(a.controller_mut()),
+        if F::SURFACE.selects_editor {
+            spec::EDITOR_TIDY
+        } else {
+            0
+        },
+        spec::NOTICE_DOCUMENT_STATE,
+    );
+    a.silent(BLOCK);
+    let (requests, edits) = taken(a.controller_mut());
+    assert_eq!((requests, edits), (vec![], vec![]), "nothing is raised");
+}
+
 /// A host's gesture toward a plugin parameter reaches the plugin as the format
 /// defines it: VST3 tells a helper parameter's controller `beginEditFromHost`,
 /// each value, `endEditFromHost`, in that order, and an automatable parameter

@@ -13,7 +13,13 @@
 //!   same number); `tone` is declared in Hertz, `20..20000`, and the shell maps
 //!   it onto the core's decreasing curve (`core::tone_plain`).
 //! - **State is a `ClassInfo` property list**, which carries the core's blob as
-//!   its `data` entry, verbatim.
+//!   its `data` entry, verbatim. A state that selects `NOTICE_DOCUMENT_STATE`
+//!   also declares `kAudioUnitProperty_ClassInfoFromDocument` (id 50, global,
+//!   writable): a read answers the same plist plus a `document` entry (1, or 2
+//!   once the last restore came through property 50) and a write restores through
+//!   the same checks as `ClassInfo`. Without the notice, id 50 is an invalid
+//!   property, as it is on every Apple unit measured; a plain `ClassInfo` read
+//!   has no `document` entry.
 //! - **Automation arrives from the pre-render notify**: the host schedules each
 //!   point with `AudioUnitScheduleParameters` (selector `0x11`), from inside the
 //!   render, before the unit's own render runs. The shell implements the render
@@ -87,6 +93,8 @@ const PROPERTY_ALL_PARAMETER_MIDI_MAPPINGS: u32 = 41;
 /// `kAudioUnitProperty_RemoveParameterMIDIMapping`.
 const PROPERTY_ADD_PARAMETER_MIDI_MAPPING: u32 = 42;
 const PROPERTY_REMOVE_PARAMETER_MIDI_MAPPING: u32 = 43;
+/// `kAudioUnitProperty_ClassInfoFromDocument`, absent from the generated bindings.
+const PROPERTY_CLASS_INFO_FROM_DOCUMENT: u32 = 50;
 
 /// Apple's `AUParameterMIDIMapping`: 32 bytes, align 4.
 #[repr(C)]
@@ -609,6 +617,12 @@ fn property_shape(
         x if x == sys::kAudioUnitProperty_ClassInfo && global => {
             (std::mem::size_of::<sys::CFPropertyListRef>() as u32, true)
         }
+        x if x == PROPERTY_CLASS_INFO_FROM_DOCUMENT
+            && global
+            && i.core.notice() == core::NOTICE_DOCUMENT_STATE =>
+        {
+            (std::mem::size_of::<sys::CFPropertyListRef>() as u32, true)
+        }
         x if x == sys::kAudioUnitProperty_SetRenderCallback => (
             std::mem::size_of::<sys::AURenderCallbackStruct>() as u32,
             true,
@@ -668,11 +682,12 @@ unsafe extern "C" fn get_property_info(
     })
 }
 
-/// A `+1` reference to the property list a `ClassInfo` read returns.
-fn class_info(core: &Core) -> sys::CFPropertyListRef {
+/// A `+1` reference to the property list a `ClassInfo` read returns; the
+/// document flavour adds the `document` entry ([`Core::document_entry`]).
+fn class_info(core: &Core, document: bool) -> sys::CFPropertyListRef {
     let key = |s: &str| CFString::new(s);
     let int = |v: [u8; 4]| CFNumber::from(i32::from_be_bytes(v)).into_CFType();
-    let pairs = [
+    let mut pairs = vec![
         (key("version"), CFNumber::from(0i32).into_CFType()),
         (key("type"), int(AU_TYPE)),
         (key("subtype"), int(AU_SUBTYPE)),
@@ -683,6 +698,12 @@ fn class_info(core: &Core) -> sys::CFPropertyListRef {
         ),
         (key("data"), CFData::from_buffer(&core.save()).into_CFType()),
     ];
+    if document {
+        pairs.push((
+            key("document"),
+            CFNumber::from(core.document_entry()).into_CFType(),
+        ));
+    }
     let dict = CFDictionary::from_CFType_pairs(&pairs);
     let raw = dict.as_concrete_TypeRef();
     // SAFETY: `raw` is the dictionary `dict` owns; the retain is the caller's
@@ -692,8 +713,13 @@ fn class_info(core: &Core) -> sys::CFPropertyListRef {
 }
 
 /// Restores the core from a `ClassInfo` dictionary: its `data` entry is the
-/// blob, and an identity it carries must be ours.
-unsafe fn set_class_info(i: &Instance, plist: sys::CFPropertyListRef) -> sys::OSStatus {
+/// blob, and an identity it carries must be ours. A restore that took records
+/// whether it came through the document property.
+unsafe fn set_class_info(
+    i: &Instance,
+    plist: sys::CFPropertyListRef,
+    through_document: bool,
+) -> sys::OSStatus {
     if plist.is_null() {
         return ERR_INVALID_PROPERTY_VALUE;
     }
@@ -728,6 +754,7 @@ unsafe fn set_class_info(i: &Instance, plist: sys::CFPropertyListRef) -> sys::OS
         if i.core.load(data.bytes()).is_err() {
             return ERR_INVALID_PROPERTY_VALUE;
         }
+        i.core.note_restore(through_document);
         if i.core.take_table_change() {
             let (unit, listeners) = {
                 let mut ctl = lock(&i.ctl);
@@ -892,7 +919,10 @@ unsafe extern "C" fn get_property(
                     write_property(data, io_size, parameter_info(elem))
                 }
                 x if x == sys::kAudioUnitProperty_ClassInfo => {
-                    write_property(data, io_size, class_info(&i.core))
+                    write_property(data, io_size, class_info(&i.core, false))
+                }
+                x if x == PROPERTY_CLASS_INFO_FROM_DOCUMENT => {
+                    write_property(data, io_size, class_info(&i.core, true))
                 }
                 x if x == sys::kAudioUnitProperty_AudioUnitMIDIProtocol => {
                     write_property(data, io_size, MIDI_PROTOCOL_2_0)
@@ -999,7 +1029,14 @@ unsafe extern "C" fn set_property(
                         return ERR_INVALID_PROPERTY_VALUE;
                     };
                     drop(ctl);
-                    set_class_info(i, plist)
+                    set_class_info(i, plist, false)
+                }
+                x if x == PROPERTY_CLASS_INFO_FROM_DOCUMENT => {
+                    let Some(plist) = read_property::<sys::CFPropertyListRef>(data, size) else {
+                        return ERR_INVALID_PROPERTY_VALUE;
+                    };
+                    drop(ctl);
+                    set_class_info(i, plist, true)
                 }
                 x if x == sys::kAudioUnitProperty_SetRenderCallback => {
                     let Some(cb) = read_property::<sys::AURenderCallbackStruct>(data, size) else {

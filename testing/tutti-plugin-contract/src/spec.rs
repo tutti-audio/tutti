@@ -357,6 +357,10 @@ pub const NOTICE_ON_LOAD: u32 = 1;
 /// The notice behaviour that reports one gesture on `aux` per state load
 /// (`NOTICE_GESTURE_ON_LOAD`, third byte).
 pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
+/// The notice behaviour that makes the AU declare
+/// `kAudioUnitProperty_ClassInfoFromDocument` (`NOTICE_DOCUMENT_STATE`, third
+/// byte); every other format treats it as no notice.
+pub const NOTICE_DOCUMENT_STATE: u32 = 3;
 /// The table nibble that selects the second controller table (the high nibble of
 /// the notice byte, bits 20 to 23 of the mode word).
 pub const SECOND_TABLE_SELECTED: u32 = 1;

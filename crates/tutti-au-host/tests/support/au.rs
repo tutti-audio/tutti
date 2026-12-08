@@ -24,8 +24,8 @@ use tutti_au_host::{AuComponentInfo, AuController, AuError, AuLoaded, AuProcesso
 use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::{
-    Activation, ChannelTable, Driven, Loaded, MaxBlock, PluginError, Prepare, RenderMode,
-    SampleRate,
+    Activation, ChannelTable, Control, Driven, Loaded, MaxBlock, PluginError, Prepare, RenderMode,
+    SampleRate, StateUse, Writes,
 };
 use tutti_units::Samples;
 
@@ -389,6 +389,25 @@ impl Au {
         self.set_class_info(data)
     }
 
+    /// The state saved for `state_use`, through the host's [`Control`] entry.
+    pub(crate) fn save_for(
+        &mut self,
+        main: tutti_plugin_types::MainThreadMarker,
+        state_use: StateUse,
+    ) -> tutti_plugin_types::PluginResult<Vec<u8>> {
+        Control::save_state(&mut **self, main, state_use)
+    }
+
+    /// Restores state loaded for `state_use`, through the host's [`Writes`] entry.
+    pub(crate) fn load_for(
+        &mut self,
+        main: tutti_plugin_types::MainThreadMarker,
+        data: &[u8],
+        state_use: StateUse,
+    ) -> tutti_plugin_types::PluginResult<()> {
+        Writes::load_state(&mut **self, main, data, state_use)
+    }
+
     /// How many times the input render callback was installed on the current
     /// activation (0 when not active).
     pub(crate) fn callback_install_count(&self) -> u32 {
@@ -470,4 +489,52 @@ fn render<S: Float>(
     let mut io =
         InputOutput::new(Samples::new(n), input, output).expect("the channels hold the block");
     processor.render_planes(&mut io)
+}
+
+/// The `document` entry of a state the shared plugin's unit saved, `None` for a
+/// plain `ClassInfo` plist (no such entry). Read by `plutil`, CoreFoundation's own
+/// parser in a separate process.
+pub(crate) fn document_entry(state: &[u8]) -> Option<i32> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut plutil = Command::new("plutil")
+        .args(["-extract", "document", "raw", "-o", "-", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("plutil ships with macOS");
+    plutil
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(state)
+        .expect("plutil reads its input");
+    let out = plutil.wait_with_output().expect("plutil answers");
+    out.status.success().then(|| {
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .expect("the document entry is an integer")
+    })
+}
+
+/// A state the shared plugin's unit saved, with the document-state notice
+/// selected (`NOTICE_DOCUMENT_STATE`, bits 16 to 19 of the mode word): the
+/// plugin's blob sits verbatim in the plist's `data` entry, so the word is
+/// patched where the blob's magic is found.
+pub(crate) fn with_document_notice(state: &[u8]) -> Vec<u8> {
+    use tutti_shared_plugin::core::{MAGIC, NOTICE_DOCUMENT_STATE};
+    let magic = MAGIC.to_le_bytes();
+    let at = state
+        .windows(magic.len())
+        .position(|w| w == magic)
+        .expect("the plist carries the plugin's blob")
+        + magic.len();
+    let mut patched = state.to_vec();
+    let mut word = [0u8; 4];
+    word.copy_from_slice(&patched[at..at + 4]);
+    let word = u32::from_le_bytes(word) & !(0xF << 16) | NOTICE_DOCUMENT_STATE << 16;
+    patched[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    patched
 }
