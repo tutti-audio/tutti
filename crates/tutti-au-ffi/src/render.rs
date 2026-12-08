@@ -6,7 +6,9 @@ use std::os::raw::c_void;
 
 use tutti_buffers::{Planes, PlanesMut, Sample};
 use tutti_plugin_types::ChannelLayout;
-use tutti_rt::{Counter, CounterWriter, PanicTally, counter};
+#[cfg(test)]
+use tutti_rt::Counter;
+use tutti_rt::{CounterWriter, PanicTally, counter};
 use tutti_units::Losses;
 
 use coreaudio_sys::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioUnitRenderActionFlags};
@@ -222,6 +224,7 @@ pub(crate) struct RenderScratch {
     /// Pulls refused for want of an answer slot, counted where they happen.
     refused: CounterWriter<Losses>,
     /// The reader of `refused`.
+    #[cfg(test)]
     refused_pulls: Counter<Losses>,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
@@ -245,7 +248,7 @@ impl Guarded for RenderScratch {
 
 impl RenderScratch {
     pub(crate) fn new(layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
-        let (refused, refused_pulls) = counter::<Losses>();
+        let (refused, _refused_pulls) = counter::<Losses>();
         let out_ch = layout.outputs.count() as usize;
         let in_ch = if layout.input_elements > 0 {
             layout.inputs.count() as usize
@@ -265,7 +268,8 @@ impl RenderScratch {
             stride: in_ch.max(out_ch),
             answer_pulls: 0,
             refused,
-            refused_pulls,
+            #[cfg(test)]
+            refused_pulls: _refused_pulls,
             sample_position: 0.0,
             block_start: 0.0,
             staged: false,
@@ -274,6 +278,7 @@ impl RenderScratch {
     }
 
     /// The count of pulls refused for want of an answer slot.
+    #[cfg(test)]
     pub(crate) fn refused_pulls(&self) -> Counter<Losses> {
         self.refused_pulls.clone()
     }
@@ -372,7 +377,6 @@ fn timestamp_at(sample_time: f64) -> AudioTimeStamp {
 pub struct Renderer {
     unit: Unit,
     scratch: std::ptr::NonNull<RenderScratch>,
-    refused_pulls: Counter<Losses>,
     callback_installs: std::sync::atomic::AtomicU32,
     /// How many input elements the callback is set on; the drop withdraws it
     /// from exactly those.
@@ -400,7 +404,6 @@ impl Renderer {
     pub fn new(unit: &Unit, layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
         let scratch = Box::new(RenderScratch::new(layout, block_size, panics));
         Self {
-            refused_pulls: scratch.refused_pulls(),
             unit: unit.clone(),
             // `Box::into_raw` never returns null.
             scratch: std::ptr::NonNull::from(Box::leak(scratch)),
@@ -444,12 +447,6 @@ impl Renderer {
     pub fn input_callback_installs(&self) -> u32 {
         self.callback_installs
             .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Input pulls the callback refused because a render already held
-    /// [`ANSWER_SLOTS`] null-buffer answers; cumulative, never reset.
-    pub fn refused_pulls(&self) -> Counter<Losses> {
-        self.refused_pulls.clone()
     }
 
     /// Converts the caller's input planes into the input buffers the callback
@@ -622,9 +619,10 @@ impl RenderScratch {
 /// asking the callback to supply the pointers (`AUComponent.h`,
 /// `AudioUnitRender`: "if the mData pointers are null, then the audio unit can
 /// provide pointers to its own buffers"; the callback is the same contract seen
-/// from the provider's side), so it is pointed at this block's staged channel,
-/// from the pulled frame to the end of the block, or at a channel of zeros when
-/// the pull does not start inside the block. Each pull of a render keeps its own
+/// from the provider's side), so it is pointed at this pull's answer slot: the
+/// staged channel from the pulled frame, with zeros before and after it, or at
+/// a channel of zeros when the pull does not start inside the block. A buffer
+/// past the staged channels is answered with no data. Each pull of a render keeps its own
 /// answer ([`ANSWER_SLOTS`] of them), so a pointer a unit holds across pulls
 /// stays valid to the render's end; a pull past them fails. Answering a null buffer with zero
 /// bytes and `noErr` made the unit hear silence with no error.
@@ -664,6 +662,7 @@ unsafe fn fill_input(
                         scratch.refused.add(Losses::refused(1));
                     }
                     taken
+                        .filter(|_| ch < scratch.stride)
                         .and_then(|n| scratch.answer.get_mut(n * scratch.stride + ch))
                         .map(|out| {
                             let staged = scratch.inputs.get(ch).map_or(&[][..], |c| &c[skip..]);
