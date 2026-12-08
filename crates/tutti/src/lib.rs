@@ -876,6 +876,9 @@ pub mod plugin {
     pub use tutti_plugin_types::{Timeouts, ZeroTimeout};
 
     pub use tutti_plugin_db::Hosting;
+    // What `Plugin::facet` takes and answers with.
+    pub use tutti_plugin_host::{Ability, ClapTransportControl, Door, Facet};
+    pub use tutti_plugin_types::{AbilityId, Absent, TransportRequest};
     pub use tutti_plugin_types::{
         ParamAskError, PluginFailure, PluginState, PresetError, PresetId,
     };

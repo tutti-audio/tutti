@@ -188,7 +188,6 @@ struct host::state::PosixFdEntry
 struct host::state::PosixFdState
 struct host::state::TimerState
 struct host::state::TrackState
-struct host::state::TransportState
 struct instance::ClapLoaded
 struct instance::audio::ClapProcessContext
 struct instance::audio::ProcessOutput

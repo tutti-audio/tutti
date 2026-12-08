@@ -832,6 +832,9 @@ pub enum News {
         /// a bare count: `Losses` is not a wire type (types stop at the IPC
         /// boundary).
         log_lines_lost: u64,
+        /// The transport requests the server refused at a full queue, a bare
+        /// count for the same reason.
+        transport_refused: u64,
     },
     /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`):
     /// the table it declares now, so the host reads it with no ask.

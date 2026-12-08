@@ -1420,6 +1420,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             flushes_failed,
             panicked_callbacks,
             log_lines_lost,
+            transport_refused,
         } => inbox.server_losses(ServerLosses {
             commands_refused,
             edits_refused,
@@ -1430,6 +1431,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             flushes_failed,
             panicked_callbacks,
             log_lines_lost: tutti_units::Losses::lost(log_lines_lost),
+            transport_refused: tutti_units::Losses::refused(transport_refused),
         }),
         News::ProcessRequested => inbox.process_requested(),
         News::TransportRequested { request } => inbox.transport(request),

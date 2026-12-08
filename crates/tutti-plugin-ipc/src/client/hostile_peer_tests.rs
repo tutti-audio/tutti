@@ -1049,13 +1049,14 @@ fn the_servers_loss_counts_are_heard() {
                 flushes_failed: tutti_units::Calls::new(7),
                 panicked_callbacks: tutti_units::Calls::new(2),
                 log_lines_lost: 8,
+                transport_refused: 9,
             }],
             Box::new(mode_took()),
         ),
         ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
         _ => Action::Silent,
     });
-    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
+    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
         Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
     mock.bridge.audio().set_listener(Some(Arc::new(move |ev| {
@@ -1070,6 +1071,7 @@ fn the_servers_loss_counts_are_heard() {
                 losses.flushes_failed.get(),
                 losses.panicked_callbacks.get(),
                 losses.log_lines_lost.lost,
+                losses.transport_refused.refused,
             ));
         }
     })));
@@ -1081,7 +1083,7 @@ fn the_servers_loss_counts_are_heard() {
     tutti_fixtures::wait_until("the counts to be heard", NOTICE_TIMEOUT, || {
         !heard.lock().is_empty()
     });
-    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8)]);
+    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8, 9)]);
 }
 
 /// A handle to a real slab of `layout`: what the host sends, to a mock server

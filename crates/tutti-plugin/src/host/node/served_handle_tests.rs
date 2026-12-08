@@ -110,8 +110,8 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
                 | IpcEvent::IoLayout(_)
                 | IpcEvent::Told(_)
                 | IpcEvent::ProcessRequested
+                | IpcEvent::TransportQueued
                 | IpcEvent::MidiMapChanged { .. }
-                | IpcEvent::Transport { .. }
                 | IpcEvent::Crashed { .. } => {}
             })));
     }
@@ -420,4 +420,148 @@ fn an_out_of_process_parameter_bypass_sends_the_write_to_the_plugin() {
         );
         assert_eq!(flushed_writes(&record), [(bypass, value)]);
     }
+}
+
+/// **A served plugin's transport requests reach the facet in the order the
+/// server told them, and its `overflow` is the client's refusals plus the
+/// server's told `transport_refused`.** The server tells 65 requests: the facet
+/// holds 64 in order and has refused 1. The server then tells it refused 3 more
+/// at its own queue, and `overflow` reads 4. (The rig forwards the server's told
+/// losses to the counters as the node's event route does.)
+/// Spec: tutti.ext-clap-transport-control.deliver#2, tutti.ext-clap-transport-control.deliver#3, tutti.ext-clap-transport-control.hosting#1, tutti.ext-clap-transport-control.counter#1
+#[test]
+fn a_served_plugins_transport_requests_reach_the_facet_in_order_and_are_counted() {
+    use tutti_plugin_host::ClapTransportControl;
+    use tutti_plugin_types::{TransportCells, TransportRequest};
+    use tutti_units::Losses;
+
+    let server_refused = 3;
+    let rows = TransportCells::CAPACITY + 1;
+    let request = |i: usize| TransportRequest::Jump(tutti_units::Beat::new(i as f64));
+    let (handle, _bridge, _bridge_thread, _server_thread) =
+        handle_with_scripted_server(editor_wiring(), move |msg| match msg {
+            ControlRequest::GetParameterList => (0..rows)
+                .map(|i| {
+                    Say::from(News::TransportRequested {
+                        request: request(i),
+                    })
+                })
+                .chain([Say::from(News::ServerLosses {
+                    commands_refused: 0,
+                    edits_refused: 0,
+                    off_context_calls: tutti_units::Calls::new(0),
+                    detached_tasks: 0,
+                    lanes_lost: 0,
+                    nonfinite_blocks: tutti_units::Blocks::new(0),
+                    flushes_failed: tutti_units::Calls::new(0),
+                    panicked_callbacks: tutti_units::Calls::new(0),
+                    log_lines_lost: 0,
+                    transport_refused: server_refused,
+                })])
+                .chain([Say::from(ControlReply::ParameterList {
+                    parameters: Vec::new(),
+                })])
+                .collect(),
+            _ => Vec::new(),
+        });
+    let executor = tutti_platform::Executor::new();
+    let bells = tutti_rt::Bells::new(&executor).expect("the bells start");
+    let mut facet = handle
+        .facet::<ClapTransportControl>(&bells.handle())
+        .expect("a CLAP handle gives its facet");
+
+    assert!(handle.parameter_descriptors().is_some());
+    futures_lite::future::block_on(facet.changed());
+    tutti_fixtures::wait_until(
+        "the 65th request to be refused",
+        tutti_fixtures::HANG_GUARD,
+        || facet.overflow() == Losses::refused(1 + server_refused),
+    );
+    let taken: Vec<_> = facet.by_ref().collect();
+    assert_eq!(
+        taken,
+        (0..TransportCells::CAPACITY)
+            .map(request)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// **A served plugin's facet holds no link to the plugin's server: dropping the
+/// handle releases the bridge and the process guard behind it, as an in-process
+/// facet holds no plugin, and `overflow` still reads.** The rig's returned bridge
+/// is held by the handle's link alone beside the test.
+/// Spec: tutti.ext-clap-transport-control.hosting#1
+#[test]
+fn a_served_plugins_facet_does_not_keep_its_link_alive() {
+    use tutti_plugin_host::ClapTransportControl;
+    use tutti_units::Losses;
+
+    let (handle, bridge, _bridge_thread, _server_thread) =
+        handle_with_scripted_server(editor_wiring(), |_| Vec::new());
+    let executor = tutti_platform::Executor::new();
+    let bells = tutti_rt::Bells::new(&executor).expect("the bells start");
+    let facet = handle
+        .facet::<ClapTransportControl>(&bells.handle())
+        .expect("a CLAP handle gives its facet");
+    assert!(
+        Arc::strong_count(&bridge) > 1,
+        "the handle's link holds the bridge"
+    );
+    drop(handle);
+    assert_eq!(
+        Arc::strong_count(&bridge),
+        1,
+        "the facet holds nothing of the link"
+    );
+    assert_eq!(facet.overflow(), Losses::NONE);
+}
+
+/// **`changed` of a served plugin's facet wakes when the server tells a
+/// request after it was polled and found nothing.**
+/// Spec: tutti.ext-clap-transport-control.deliver#3
+#[test]
+fn a_served_plugins_changed_wakes_for_a_request_told_after_it_waited() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Wake, Waker};
+    use tutti_plugin_host::ClapTransportControl;
+    use tutti_plugin_types::TransportRequest;
+
+    #[derive(Default)]
+    struct Woken(AtomicBool);
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    let (handle, _bridge, _bridge_thread, _server_thread) =
+        handle_with_scripted_server(editor_wiring(), |msg| match msg {
+            ControlRequest::GetParameterList => vec![
+                Say::from(News::TransportRequested {
+                    request: TransportRequest::Start,
+                }),
+                Say::from(ControlReply::ParameterList {
+                    parameters: Vec::new(),
+                }),
+            ],
+            _ => Vec::new(),
+        });
+    let executor = tutti_platform::Executor::new();
+    let bells = tutti_rt::Bells::new(&executor).expect("the bells start");
+    let mut facet = handle
+        .facet::<ClapTransportControl>(&bells.handle())
+        .expect("a CLAP handle gives its facet");
+
+    let woken = Arc::new(Woken::default());
+    let waker = Waker::from(Arc::clone(&woken));
+    let mut cx = Context::from_waker(&waker);
+    let mut waiting = std::pin::pin!(facet.changed());
+    assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Pending);
+    assert!(handle.parameter_descriptors().is_some());
+    tutti_fixtures::wait_until(
+        "the bridge's ring to wake the waiting future",
+        tutti_fixtures::HANG_GUARD,
+        || woken.0.load(Ordering::Acquire),
+    );
+    assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Ready(()));
 }
