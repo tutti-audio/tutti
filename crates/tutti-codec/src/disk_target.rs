@@ -39,7 +39,9 @@ impl DiskTarget {
 
     /// Writes at the path from the start, not beside it: a recording cut short by a fault or
     /// a crash is then there to keep, and a dropped encoder patches a WAV's or AIFF's header
-    /// to the frames written. A refusal of an existing path stays.
+    /// to the frames written. A refusal of an existing path stays; without one, an existing
+    /// file is truncated at the open, and when the encoder cannot begin after it the file is
+    /// removed, not left emptied.
     #[must_use]
     pub fn in_place(self) -> Self {
         match self {
@@ -52,6 +54,28 @@ impl DiskTarget {
                 })
             }
             in_place @ Self::InPlace(_) => in_place,
+        }
+    }
+
+    /// The same kind of target, with the same refusal, at another path.
+    pub(crate) fn with_path(&self, path: &Path) -> Self {
+        match self {
+            Self::Staged(staged) => {
+                let to = Staged::new(path);
+                Self::Staged(if staged.refuses_existing() {
+                    to.create_new()
+                } else {
+                    to
+                })
+            }
+            Self::InPlace(in_place) => {
+                let to = InPlace::new(path);
+                Self::InPlace(if in_place.refuses_existing() {
+                    to.create_new()
+                } else {
+                    to
+                })
+            }
         }
     }
 

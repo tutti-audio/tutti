@@ -746,6 +746,49 @@ fn a_path_written_twice_is_replaced_by_default_and_kept_under_create_new() {
     );
 }
 
+/// `with_path` is the same file elsewhere: only the path changes, and `create_new` still
+/// refuses an existing file at the new path, in place too.
+#[test]
+fn a_file_at_another_path_keeps_its_options_and_changes_only_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("there.wav");
+    let to = ToFile::new(dir.path().join("here.wav"))
+        .encoding(Encoding::new(float_wav()))
+        .create_new();
+    let moved = to.with_path(&there);
+    assert_eq!(moved.path(), there);
+    assert_eq!(
+        to.path(),
+        dir.path().join("here.wav"),
+        "the original is untouched"
+    );
+    assert_eq!(
+        moved,
+        ToFile::new(&there)
+            .encoding(Encoding::new(float_wav()))
+            .create_new()
+    );
+    assert_ne!(
+        moved,
+        ToFile::new(&there).encoding(Encoding::new(float_wav()))
+    );
+    let in_place = to.clone().in_place();
+    assert_eq!(
+        in_place.with_path(&there),
+        ToFile::new(&there)
+            .encoding(Encoding::new(float_wav()))
+            .create_new()
+            .in_place()
+    );
+    std::fs::write(&there, b"old bytes").unwrap();
+    for to in [moved, in_place.with_path(&there)] {
+        let err =
+            write(&wave(SampleRate::SR_48K, &[vec![0.5f32; 4]]), &to).expect_err("the path exists");
+        assert!(matches!(err, EncodeError::Exists { .. }), "{err}");
+        assert_eq!(std::fs::read(&there).unwrap(), b"old bytes");
+    }
+}
+
 /// In place the file is at its path while it is written, a dropped encoder's header describes
 /// its frames, `create_new` refuses an existing path, and a drop does not remove the file.
 #[test]

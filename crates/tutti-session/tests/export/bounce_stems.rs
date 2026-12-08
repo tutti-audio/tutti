@@ -614,18 +614,20 @@ fn a_node_the_edit_removed_is_refused_where_the_taps_open() {
     }
 }
 
-/// **A quick stem follows the format its main output's extension names**, and a main output
-/// whose extension names none fails the bounce's start, before any file is made.
+/// **A quick stem is the main output's file at another path.** A main output that states its
+/// encoding gives the stem that format whatever the stem's name says; one that states none has
+/// each file resolved by its own extension, and a stem whose extension names no format fails
+/// the bounce's start before any file is made.
 #[test]
-fn a_quick_stem_follows_the_main_outputs_extension_and_an_unknown_one_fails_the_start() {
+fn a_quick_stem_follows_the_main_outputs_encoding_and_an_unknown_extension_fails_the_start() {
     let mut session = session();
     let node = to_main(&mut session, "node", Const::mono(0.5));
     let dir = tempfile::tempdir().unwrap();
     let error = bounced(
         &mut session,
         base(0.01)
-            .main_output(tutti_codec::ToFile::new(dir.path().join("m.xyz")))
-            .stem(node, dir.path().join("s.wav")),
+            .main_output(tutti_codec::ToFile::new(dir.path().join("m.wav")))
+            .stem(node, dir.path().join("s.xyz")),
     )
     .map(|_| ())
     .expect_err("no format names the extension");
@@ -643,14 +645,70 @@ fn a_quick_stem_follows_the_main_outputs_extension_and_an_unknown_one_fails_the_
     bounced(
         &mut session,
         base(0.01)
-            .main_output(tutti_codec::ToFile::new(dir.path().join("m.wav")))
+            .main_output(
+                tutti_codec::ToFile::new(dir.path().join("m.xyz"))
+                    .encoding(Encoding::new(float_wav())),
+            )
             .stem(node, &stem),
     )
-    .expect("the main output's extension names the format");
+    .expect("the main output's stated encoding names the format");
     let bytes = std::fs::read(&stem).unwrap();
     assert_eq!(
         &bytes[..4],
         b"RIFF",
         "the stem is the main output's format, not its own name's"
     );
+}
+
+/// **A `create_new` main output makes its stems `create_new`: an existing stem file fails the
+/// start with `Exists` and is left whole.**
+#[test]
+fn a_create_new_main_output_refuses_an_existing_stem_file() {
+    let mut session = session();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let drums = dir.path().join("drums.wav");
+    std::fs::write(&drums, b"old bytes").unwrap();
+    let error = bounced(
+        &mut session,
+        base(0.01)
+            .main_output(tutti_codec::ToFile::new(dir.path().join("mix.wav")).create_new())
+            .stem(node, &drums),
+    )
+    .map(|_| ())
+    .expect_err("the stem file exists");
+    assert!(
+        matches!(
+            &error,
+            BounceError::Export(tutti_export::RenderError::Encode(
+                tutti_codec::EncodeError::Exists { path }
+            )) if *path == drums
+        ),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read(&drums).unwrap(), b"old bytes");
+}
+
+/// **A default main output replaces an existing stem file and leaves nothing beside it.**
+#[test]
+fn a_default_main_output_replaces_an_existing_stem_file_and_leaves_nothing_beside_it() {
+    let mut session = session();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let drums = dir.path().join("drums.wav");
+    std::fs::write(&drums, b"old bytes").unwrap();
+    bounced(
+        &mut session,
+        base(0.01)
+            .main_output(tutti_codec::ToFile::new(dir.path().join("mix.wav")))
+            .stem(node, &drums),
+    )
+    .expect("the stem replaces the old file");
+    assert_eq!(&std::fs::read(&drums).unwrap()[..4], b"RIFF");
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["drums.wav", "mix.wav"]);
 }

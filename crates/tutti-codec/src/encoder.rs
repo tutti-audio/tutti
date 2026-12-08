@@ -351,8 +351,8 @@ impl<'a> EncoderOptions<'a> {
     }
 
     /// Goes on to a file at `target`, whose [`FileOptions`] hold where the bytes go and what
-    /// happens to what is there: a path, or a [`Staged`](tutti_platform::Staged) or an [`InPlace`](tutti_platform::InPlace) for a
-    /// [`DiskTarget`] of its own.
+    /// happens to what is there: a path, or a [`Staged`](tutti_platform::Staged) or an
+    /// [`InPlace`](tutti_platform::InPlace) for a [`DiskTarget`] of its own.
     pub fn file(self, target: impl Into<DiskTarget>) -> FileOptions<'a> {
         FileOptions {
             options: self,
@@ -392,9 +392,8 @@ impl FileOptions<'_> {
         options.check()?;
         let path = target.path().to_path_buf();
         let exists = || EncodeError::Exists { path: path.clone() };
-        let (sink, keep, at, created) = match target {
+        let (sink, keep, at) = match target {
             DiskTarget::InPlace(in_place) => {
-                let created = in_place.refuses_existing();
                 let file = in_place.open().map_err(|e| {
                     if e.kind() == io::ErrorKind::AlreadyExists {
                         exists()
@@ -402,7 +401,7 @@ impl FileOptions<'_> {
                         e.into()
                     }
                 })?;
-                (FileSink::InPlace(file), None, path.clone(), created)
+                (FileSink::InPlace(file), None, path.clone())
             }
             DiskTarget::Staged(staged) => {
                 // A dangling symlink is something at the path too.
@@ -414,7 +413,7 @@ impl FileOptions<'_> {
                 let file = staged.open()?;
                 let keep = file.keeper();
                 let temp = file.temp().to_path_buf();
-                (FileSink::Staged(file), Some(keep), temp, false)
+                (FileSink::Staged(file), Some(keep), temp)
             }
         };
         match options.wrap(BufWriter::new(sink)) {
@@ -425,8 +424,9 @@ impl FileOptions<'_> {
                 spec: spec.clone(),
             }),
             Err(e) => {
-                // An in-place file this call made holds nothing worth keeping.
-                if created {
+                // An in-place file this call opened (made, or truncated) holds nothing worth
+                // keeping; a staged one is removed by its drop.
+                if keep.is_none() {
                     let _ = std::fs::remove_file(&path);
                 }
                 Err(e)

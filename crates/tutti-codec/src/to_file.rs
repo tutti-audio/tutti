@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 /// An existing file is replaced by default; the file is written beside its path and put in
 /// place when whole. [`create_new`](Self::create_new) refuses an existing file
 /// ([`EncodeError::Exists`](crate::EncodeError::Exists)), and [`in_place`](Self::in_place)
-/// writes at the path from the start.
+/// writes at the path from the start (a recording's file: it truncates an existing path when
+/// opened, and refuses it only under `create_new`).
 #[derive(Debug, Clone, PartialEq)]
 #[must_use = "a destination does nothing until `write` or a `Chain` takes it"]
 pub struct ToFile {
@@ -48,6 +49,15 @@ impl ToFile {
     pub fn in_place(mut self) -> Self {
         self.target = self.target.in_place();
         self
+    }
+
+    /// This file at another `path`: the same encoding, `create_new` and `in_place`.
+    pub fn with_path(&self, path: impl Into<PathBuf>) -> Self {
+        let target = self.target.with_path(&path.into());
+        Self {
+            target,
+            encoding: self.encoding.clone(),
+        }
     }
 
     /// Where the file lands.

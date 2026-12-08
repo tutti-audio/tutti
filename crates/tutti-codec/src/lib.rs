@@ -15,8 +15,8 @@
 //! - `EncoderOptions::new(&spec)` is how a file is begun: chained options (`dither_seed`,
 //!   `planned`, `limit_frames`), then `wrap(sink)` for an `Encoder` over any `Write + Seek`, or
 //!   `file(target)` for the `FileOptions` of a file (a path, a `Staged` or an `InPlace`, held as a
-//!   `DiskTarget`) and `create()` for a `FileEncoder`. An `Encoder` has a fallible `write(block)` and `finish()`. A `FileEncoder`
-//!   is staged by default: it writes beside the path and moves the file into place on `finish`
+//!   `DiskTarget`) and `create()` for a `FileEncoder`. An `Encoder` has a fallible `write(block)`
+//!   and `finish()`. A `FileEncoder` is staged by default: it writes beside the path and moves the file into place on `finish`
 //!   (which returns `()`: the file is synced and closed first, so nothing holds it open);
 //!   dropping it first removes the file, and so does `finish` after a failed `write`. An
 //!   `InPlace` target writes the path from the start, and a recording cut short is kept. An
@@ -28,9 +28,10 @@
 //!   short is kept, with the first error in `Kept`.
 //! - `Encoding` is the pipeline in front of the encoder: the `Format` plus the `channels` it is
 //!   folded onto (`tutti_buffers::Fold::to_channels`; the source's by default), a `Resample` and
-//!   the dither seed. `ToFile::new(path)` names a file, `.encoding(..)` states its `Encoding` (else the path's
-//!   extension picks the format where the file is written, `EncodeError::UnknownExtension`), and `create_new` and
-//!   `in_place` say what happens to what is at the path.
+//!   the dither seed. `ToFile::new(path)` names a file, `.encoding(..)` states its `Encoding`
+//!   (else the path's extension picks the format where the file is written,
+//!   `EncodeError::UnknownExtension`), `create_new` and `in_place` say what happens to what is
+//!   at the path, and `with_path` is the same file at another path.
 //!   `write(&wave, &to_file)` saves a whole `Wave` (folded, resampled, quantized, put in place),
 //!   `encode(&wave, &encoding)` gives the bytes of the same file in memory, and a `Chain` is the streaming form
 //!   of both: blocks in, then `finalize` and `Closed::commit`, with a gain `set_gain` can apply.

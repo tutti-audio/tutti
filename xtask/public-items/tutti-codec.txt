@@ -108,6 +108,7 @@ fn to_file::ToFile::in_place
 fn to_file::ToFile::new
 fn to_file::ToFile::path
 fn to_file::ToFile::resolve
+fn to_file::ToFile::with_path
 fn wave_write::encode
 fn wave_write::write
 struct chain::Chain

@@ -46,9 +46,10 @@
 //!   path's carries its [`FileStamp`]). [`WriteTarget`] is where one write goes: a
 //!   path, written staged and replacing by default (or refusing an existing file
 //!   with [`create_new`](WriteTarget::create_new)), or a borrowed writer;
-//!   [`Staged`] opens the temporary beside a path that a write target writes
-//!   through, a [`StagedFile`] that syncs, closes and renames on `commit`, keeping the file in a [`StagedCommitError`] if that fails; [`InPlace`] opens a file at its path from the start, which nothing removes. The path implementations fail at `open` on
-//!   the web.
+//!   [`Staged`] opens the temporary beside a path that a write target writes through, a
+//!   [`StagedFile`] that syncs, closes and renames on `commit`, keeping the file in a
+//!   [`StagedCommitError`] if that fails; [`InPlace`] opens a file at its path from the
+//!   start, which nothing removes. The path implementations fail at `open` on the web.
 //! - [`Deadline`] — when a wait's time is up, a rule over [`Instant`]s its caller
 //!   takes: it reads no clock.
 //! - [`with_no_denormals`] — runs a closure with subnormals flushed to zero and

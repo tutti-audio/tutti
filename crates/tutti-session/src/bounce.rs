@@ -93,7 +93,7 @@ use crate::fork::PendingExport;
 use crate::take_writer::{FileWriter, MemoryWriter, SinkWriter};
 use crate::{ToMemory, ToSink};
 use render_output::{Landing, MainShape, StemOutput, StemShape};
-use tutti_codec::{EncodeError, Encoding, ToFile};
+use tutti_codec::{EncodeError, ToFile};
 use tutti_rt::SplitMix64;
 
 /// The span of the project a bounce renders, in the unit the caller thinks in.
@@ -332,9 +332,9 @@ pub(crate) type OutputOf<D, F> = <D as render_output::Sealed<F>>::Output;
 /// cancelled or failed bounce leaves what was at the path as it was, and nothing beside it. A
 /// take's file is written at its path from the start, so a take cut short by a crash is there
 /// to keep: a WAV's or AIFF's header describes the frames up to the last 2 s of audio written.
-/// A take refuses a path that exists, whatever the `ToFile` says
-/// ([`TakeError::Open`] of [`EncodeError::Exists`]): it never truncates a recording. A bounce
-/// replaces an existing file unless the `ToFile` is `create_new`.
+/// A take truncates an existing path at arming unless the `ToFile` is `create_new`, which
+/// refuses it ([`TakeError::Open`] of [`EncodeError::Exists`]). A bounce replaces an existing
+/// file unless the `ToFile` is `create_new`.
 ///
 /// The encoding's channels are the width of the file, and without them the output's own (a
 /// main output's, or the width of the tapped channels of a stem, or a take's input). The
@@ -505,11 +505,9 @@ impl<F: FftFloat> render_output::Sealed<F> for ToFile {
         rate: SampleRate,
         seed: u64,
     ) -> Result<FileWriter<F>, TakeError> {
-        // A take refuses a path that exists: it never truncates a recording.
         let to = resolved(self, seed, None)
             .map_err(|e| TakeError::Open(Arc::new(e)))?
-            .in_place()
-            .create_new();
+            .in_place();
         FileWriter::open(to, layout, rate)
     }
 }
@@ -872,26 +870,14 @@ impl<N, F: FftFloat> Bounce<N, ToFile, F> {
     /// main output (what a bus or the main output applies downstream is not in it), at
     /// the node's own width.
     ///
-    /// The stem's file takes the main output's format and resample (the main output's
-    /// own, or the one its extension names); its channels are the node's, its noise is seeded
-    /// per file, and it is staged beside its path and replaces an existing file, a `ToFile`'s
-    /// default ([`stem_with`](Self::stem_with) for a stem that refuses one).
-    ///
-    /// A main output that states no encoding and whose extension names no format has none to
-    /// follow: the stem states none either, and the start of the bounce fails on the main
-    /// output's [`EncodeError::UnknownExtension`] first.
+    /// The stem is the main output's file at another path, with all its options: its
+    /// encoding when it states one (a main that states none resolves each file by its own
+    /// extension), `create_new` and `in_place`. A `create_new` main refuses an existing stem
+    /// file; a default one replaces it. Its channels are the node's. Its noise is seeded per
+    /// file, except that a dither seed the main's encoding states is used as given
+    /// ([`stem_with`](Self::stem_with) for a stem with its own).
     pub fn stem(self, node: N, path: impl Into<PathBuf>) -> Self {
-        let to = ToFile::new(path);
-        let to = match self.main_output.resolve() {
-            Ok(main) => {
-                let encoding = Encoding::new(main.format());
-                to.encoding(match main.resampling() {
-                    Some(resample) => encoding.resample(resample),
-                    None => encoding,
-                })
-            }
-            Err(_) => to,
-        };
+        let to = self.main_output.with_path(path);
         self.stem_with(Stem::new(node).to(to))
     }
 
@@ -938,7 +924,7 @@ impl<N: std::fmt::Debug, D: std::fmt::Debug, F: FftFloat> std::fmt::Debug for Bo
 /// - [`topology`](Self::topology) states what the tapped channels are (the
 ///   engine's order for the width without it).
 ///
-/// The width of the stem's file or planes is its destination's: an [`Encoding`] that states
+/// The width of the stem's file or planes is its destination's: an [`Encoding`](tutti_codec::Encoding) that states
 /// channels, or [`ToMemory::channels`]. The tapped channels are folded onto it from their
 /// topology, and a fold that cannot place them refuses the bounce when it renders (nothing
 /// is truncated).
@@ -2473,6 +2459,7 @@ mod tests {
     use crate::Modulatable;
     use crate::Target;
     use crate::{InputPort, MainOutput, Phase, PhaseCx};
+    use tutti_codec::Encoding;
     use tutti_export::Stage;
     use tutti_fixtures::{WavePlanes, block_on};
     use tutti_graph_node::ForkByClone;
