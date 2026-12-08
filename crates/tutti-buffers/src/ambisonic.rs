@@ -1,19 +1,22 @@
 //! [`AmbisonicFormat`]: a spherical-harmonic channel set, as opposed to speaker feeds.
 
 use crate::{ChannelLayout, MAX_CHANNELS};
+use tutti_units::Ranged;
 
-tutti_units::ranged! {
-    /// The order of an ambisonic signal, `0..=3`: zeroth order is one channel
-    /// and third order is sixteen, the most a bus holds ([`MAX_CHANNELS`]).
-    #[derive(Eq, Hash)]
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "u8", into = "u8")
-    )]
-    AmbisonicOrder(u8), AmbisonicOrderOutOfRange, "an ambisonic order within 0..=3",
-    |raw| raw <= 3
-}
+/// The order of an ambisonic signal, `0..=3`: zeroth order is one channel
+/// and third order is sixteen, the most a bus holds ([`MAX_CHANNELS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "u8", into = "u8")
+)]
+#[ranged(
+    error = AmbisonicOrderOutOfRange,
+    what = "an ambisonic order within 0..=3",
+    valid = |raw| raw <= 3
+)]
+pub struct AmbisonicOrder(u8);
 
 // The cap on the order is the cap on a bus: third order is exactly `MAX_CHANNELS`.
 const _: () = assert!(AmbisonicOrder::MAX.channels().count() as usize == MAX_CHANNELS);

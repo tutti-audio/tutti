@@ -14,19 +14,22 @@ use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_buffers::{Float, SampleFormat};
-use tutti_units::{SampleRate, Samples};
+use tutti_units::{Ranged, SampleRate, Samples};
 
 use crate::callback::{AudioCallbackState, MAX_FRAMES, OutputBlock};
 use crate::callback_frames::CallbackFrames;
 use crate::faults::StreamFaults;
 use crate::latency::StreamLatency;
 
-tutti_units::ranged! {
-    /// The frames of one device callback, from one to [`MAX_FRAMES`]: the
-    /// largest buffer an output stream's callback renders whole.
-    OutputQuantum(usize), QuantumOutOfRange, "from one frame to MAX_FRAMES",
-    |raw| raw >= 1 && raw <= MAX_FRAMES
-}
+/// The frames of one device callback, from one to [`MAX_FRAMES`]: the
+/// largest buffer an output stream's callback renders whole.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = QuantumOutOfRange,
+    what = "from one frame to MAX_FRAMES",
+    valid = |raw| raw >= 1 && raw <= MAX_FRAMES
+)]
+pub struct OutputQuantum(usize);
 
 impl OutputQuantum {
     /// This quantum as the longest block a graph is prepared for.

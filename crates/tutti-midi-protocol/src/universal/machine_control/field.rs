@@ -3,6 +3,7 @@
 
 use tutti_derive::WireEnum;
 use tutti_ump::U7;
+use tutti_units::Ranged;
 
 use crate::smpte::MtcRate;
 
@@ -615,12 +616,11 @@ pub enum MmcSegmentPlace {
     First,
 }
 
-tutti_units::ranged! {
-    /// The count of segments still to come in a string, `0` to `63`: six bits;
-    /// the last segment carries `0` (RP-013 pp.5, 40 and 73).
-    #[derive(Eq, Hash)]
-    MmcSegmentCount(u8), NotMmcSegmentCount, bits 6
-}
+/// The count of segments still to come in a string, `0` to `63`: six bits;
+/// the last segment carries `0` (RP-013 pp.5, 40 and 73).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotMmcSegmentCount, bits = 6)]
+pub struct MmcSegmentCount(u8);
 
 /// One segment of a longer command or response string (RP-013 pp.5, 40 and 73).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

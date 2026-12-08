@@ -1,19 +1,21 @@
 //! [`MaxDelay`]: the longest delay a delay line is built to hold.
 
-use tutti_units::{SampleRate, Samples, Seconds};
+use tutti_units::{Ranged, SampleRate, Samples, Seconds};
 
-tutti_units::ranged! {
-    /// The longest delay a delay's time control may ask for, and the size of the line a
-    /// [`DelayBank`](crate::DelayBank) allocates.
-    ///
-    /// A range-checked value: finite, above zero and at
-    /// most [`CAP`](Self::CAP). [`new`](Self::new) refuses anything else and never clamps: the
-    /// maximum becomes an allocation (a line per channel), so a NaN, a negative span or a
-    /// finite one of 1e30 seconds must not reach it.
-    #[derive(PartialOrd)]
-    MaxDelay(Seconds), MaxDelayError, "a longest delay, above zero and at most 10 seconds",
-    |raw| raw.get().is_finite() && raw.get() > 0.0 && raw.get() <= MaxDelay::CAP.get()
-}
+/// The longest delay a delay's time control may ask for, and the size of the line a
+/// [`DelayBank`](crate::DelayBank) allocates.
+///
+/// A range-checked value: finite, above zero and at
+/// most [`CAP`](Self::CAP). [`new`](Self::new) refuses anything else and never clamps: the
+/// maximum becomes an allocation (a line per channel), so a NaN, a negative span or a
+/// finite one of 1e30 seconds must not reach it.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Ranged)]
+#[ranged(
+    error = MaxDelayError,
+    what = "a longest delay, above zero and at most 10 seconds",
+    valid = |raw| raw.get().is_finite() && raw.get() > 0.0 && raw.get() <= MaxDelay::CAP.get()
+)]
+pub struct MaxDelay(Seconds);
 
 impl MaxDelay {
     /// The longest delay of a node built without one: 2 s.

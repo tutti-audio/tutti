@@ -5,19 +5,20 @@
 //! [`U7`](crate::U7) (MIDI 1.0). The index is 7 bits in both protocols
 //! (M2-104 §7.4.6), so the range is `0..=127`.
 
-tutti_units::ranged! {
-    /// One of the 128 MIDI Control Change controllers.
-    ///
-    /// Always in `0..=MAX`: [`new`](Self::new) refuses a larger number, and
-    /// [`masked`](Self::masked) is the one constructor that masks. Serialized
-    /// as the bare number, read back through `TryFrom<u8>`, so a document
-    /// cannot carry a value the type refuses.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    CCNumber(u8), CCNumberOutOfRange, bits 7
-}
+use tutti_units::Ranged;
+
+/// One of the 128 MIDI Control Change controllers.
+///
+/// Always in `0..=MAX`: [`new`](Self::new) refuses a larger number, and
+/// [`masked`](Self::masked) is the one constructor that masks. Serialized
+/// as the bare number, read back through `TryFrom<u8>`, so a document
+/// cannot carry a value the type refuses.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = CCNumberOutOfRange, bits = 7)]
+pub struct CCNumber(u8);
 
 impl CCNumber {
     /// The first controller number. Also [`BANK_SELECT`](Self::BANK_SELECT).

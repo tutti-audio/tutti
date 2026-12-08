@@ -11,7 +11,7 @@
 //! whether a peer has the Profile enabled on a channel.
 
 use tutti_ump::{CCNumber, MidiChannel, RegisteredPerNoteController, U7};
-use tutti_units::Pan;
+use tutti_units::{Pan, Ranged};
 
 use super::{CiDeviceId, InquiryTarget, ProfileId, ProfileState, ProfileTable, StandardProfile};
 
@@ -65,14 +65,16 @@ impl DrumNoteMapLevel {
     }
 }
 
-tutti_units::ranged! {
-    /// A Mutually Exclusive Set (M2-125 §4.1), numbered `1..=7` as Table 5
-    /// numbers them: when any sound of a set starts, the other sounds of the
-    /// same set are muted.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    MutuallyExclusiveSet(u8), NotAMutuallyExclusiveSet, "a Mutually Exclusive Set (1 to 7)",
-    |raw| raw >= 1 && raw <= 7
-}
+/// A Mutually Exclusive Set (M2-125 §4.1), numbered `1..=7` as Table 5
+/// numbers them: when any sound of a set starts, the other sounds of the
+/// same set are muted.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Ranged)]
+#[ranged(
+    error = NotAMutuallyExclusiveSet,
+    what = "a Mutually Exclusive Set (1 to 7)",
+    valid = |raw| raw >= 1 && raw <= 7
+)]
+pub struct MutuallyExclusiveSet(u8);
 
 impl MutuallyExclusiveSet {
     /// The sounds of the set, in order of Note Number.
@@ -236,14 +238,13 @@ impl DrumInstrument {
     }
 }
 
-tutti_units::ranged! {
-    /// Where a bit sits in the Inquiry Target Data (M2-125 Table 5 and Table 11):
-    /// the bit's index counted from `D0` of data byte 2, seven bits to a byte, so
-    /// `0..=62` (data bytes 2 to 10). The data byte, counted from 1, and the bit
-    /// in it, `D0` to `D6`, are [`byte`](Self::byte) and [`bit`](Self::bit).
-    #[derive(Eq, Hash)]
-    BitmapPosition(u8), NotABitmapPosition, "a bit index within 0..=62", |raw| raw <= 62
-}
+/// Where a bit sits in the Inquiry Target Data (M2-125 Table 5 and Table 11):
+/// the bit's index counted from `D0` of data byte 2, seven bits to a byte, so
+/// `0..=62` (data bytes 2 to 10). The data byte, counted from 1, and the bit
+/// in it, `D0` to `D6`, are [`byte`](Self::byte) and [`bit`](Self::bit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotABitmapPosition, what = "a bit index within 0..=62", valid = |raw| raw <= 62)]
+pub struct BitmapPosition(u8);
 
 impl BitmapPosition {
     /// The data byte, `2..=10`.

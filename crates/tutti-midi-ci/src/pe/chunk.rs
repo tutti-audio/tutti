@@ -5,25 +5,28 @@
 use super::header::{MESSAGE_OVERHEAD, PE_MAX_HEADER_LEN, PeHeader, PeHeaderTooLong, PeStatus};
 use crate::MaxSysexSize;
 use tutti_ump::{U14, first_non_seven_bit};
+use tutti_units::Ranged;
 
 /// The most bytes the Property Data of one chunk holds, 16383: its length is a
 /// 14-bit value (M2-101 Tables 33 to 35).
 pub const PE_MAX_CHUNK_DATA_LEN: usize = 0x3FFF;
 
-tutti_units::ranged! {
-    /// A Request ID: 0 to 127 (M2-103 §5.3). It ties the chunks of a message
-    /// together and a reply to its inquiry, and is unique among the
-    /// transactions between one Initiator and one Responder.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    PeRequestId(u8), NotARequestId, "a request id (0 to 127)", |raw| raw <= 127
-}
+/// A Request ID: 0 to 127 (M2-103 §5.3). It ties the chunks of a message
+/// together and a reply to its inquiry, and is unique among the
+/// transactions between one Initiator and one Responder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(error = NotARequestId, what = "a request id (0 to 127)", valid = |raw| raw <= 127)]
+pub struct PeRequestId(u8);
 
-tutti_units::ranged! {
-    /// The number of a chunk, or a count of chunks: 1 to 16383, since the
-    /// count starts from 1 and is a 14-bit value (M2-101 §8.3, Table 33).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    ChunkNo(u16), NotAChunkNo, "a chunk number (1 to 16383)", |raw| raw >= 1 && raw <= 0x3FFF
-}
+/// The number of a chunk, or a count of chunks: 1 to 16383, since the
+/// count starts from 1 and is a 14-bit value (M2-101 §8.3, Table 33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = NotAChunkNo,
+    what = "a chunk number (1 to 16383)",
+    valid = |raw| raw >= 1 && raw <= 0x3FFF
+)]
+pub struct ChunkNo(u16);
 
 impl ChunkNo {
     /// The two 7-bit wire bytes, least significant first.

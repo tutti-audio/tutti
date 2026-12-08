@@ -42,8 +42,8 @@ use tutti_graph_node::{
 };
 use tutti_music::MeterMap;
 use tutti_rt::{AtomicCell, AtomicWord};
-use tutti_units::Amplitude;
 use tutti_units::Tail;
+use tutti_units::{Amplitude, Ranged};
 
 /// Metronome operating mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, AtomicWord)]
@@ -72,14 +72,17 @@ impl core::fmt::Display for MetronomeMode {
     }
 }
 
-tutti_units::ranged! {
-    /// The click's level: a linear [`Amplitude`] (not dB) within `0.0..=1.0`.
-    ///
-    /// [`new`](Self::new) refuses NaN, infinity and anything outside the range,
-    /// and never clamps.
-    ClickLevel(Amplitude), ClickLevelError, "a click level, finite and within 0.0..=1.0",
-    |raw| raw.get() >= 0.0 && raw.get() <= 1.0
-}
+/// The click's level: a linear [`Amplitude`] (not dB) within `0.0..=1.0`.
+///
+/// [`new`](Self::new) refuses NaN, infinity and anything outside the range,
+/// and never clamps.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ClickLevelError,
+    what = "a click level, finite and within 0.0..=1.0",
+    valid = |raw| raw.get() >= 0.0 && raw.get() <= 1.0
+)]
+pub struct ClickLevel(Amplitude);
 
 impl ClickLevel {
     /// Half level, a click's default.

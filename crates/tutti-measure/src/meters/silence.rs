@@ -21,20 +21,19 @@ use core::marker::PhantomData;
 
 use crate::convert::for_blocks;
 use crate::{Measure, MeterError, StreamMeter};
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
-ranged! {
-    /// A level in dBFS that is a finite number of decibels: a silence gate's
-    /// threshold, a note floor, or an end of a velocity range. A NaN would make a
-    /// config unequal to itself, and an infinity is no level.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Db", into = "Db")
-    )]
-    FiniteLevel(Db), FiniteLevelError, "a finite level",
-    |raw| raw.get().is_finite()
-}
+/// A level in dBFS that is a finite number of decibels: a silence gate's
+/// threshold, a note floor, or an end of a velocity range. A NaN would make a
+/// config unequal to itself, and an infinity is no level.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Db", into = "Db")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = FiniteLevelError, what = "a finite level", valid = |raw| raw.get().is_finite())]
+pub struct FiniteLevel(Db);
 
 /// A half-open span of samples, `start..end`, with `start <= end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

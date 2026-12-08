@@ -1,26 +1,32 @@
 //! What the Chebyshev and elliptic designs share: the ripple and attenuation settings, and
 //! the bilinear map of one analog low-pass prototype stage into a [`Biquad`].
 
-use tutti_units::{Db, Hz, SampleRate};
+use tutti_units::{Db, Hz, Ranged, SampleRate};
 
 use super::butterworth::check_cutoff;
 use super::{CutResponse, Sos, SosError};
 use crate::design::prewarp;
 use crate::{Biquad, Complex64};
 
-tutti_units::ranged! {
-    /// The passband ripple of a Chebyshev I or elliptic filter: above 0 dB and at most 20 dB,
-    /// the peak-to-peak deviation of the passband from unity.
-    PassbandRipple(Db), PassbandRippleError, "a ripple above 0 dB and at most 20 dB",
-    |raw| raw.get() > 0.0 && raw.get() <= 20.0
-}
+/// The passband ripple of a Chebyshev I or elliptic filter: above 0 dB and at most 20 dB,
+/// the peak-to-peak deviation of the passband from unity.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PassbandRippleError,
+    what = "a ripple above 0 dB and at most 20 dB",
+    valid = |raw| raw.get() > 0.0 && raw.get() <= 20.0
+)]
+pub struct PassbandRipple(Db);
 
-tutti_units::ranged! {
-    /// The stopband attenuation of a Chebyshev II or elliptic filter: above 0 dB and at most
-    /// 150 dB, the depth the stopband stays under.
-    StopbandAttenuation(Db), StopbandAttenuationError, "an attenuation above 0 dB and at most 150 dB",
-    |raw| raw.get() > 0.0 && raw.get() <= 150.0
-}
+/// The stopband attenuation of a Chebyshev II or elliptic filter: above 0 dB and at most
+/// 150 dB, the depth the stopband stays under.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = StopbandAttenuationError,
+    what = "an attenuation above 0 dB and at most 150 dB",
+    valid = |raw| raw.get() > 0.0 && raw.get() <= 150.0
+)]
+pub struct StopbandAttenuation(Db);
 
 /// The poles of one analog stage, in the left half plane.
 #[derive(Clone, Copy, Debug)]

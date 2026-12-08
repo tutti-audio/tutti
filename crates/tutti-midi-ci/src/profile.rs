@@ -24,6 +24,7 @@
 //! writable.
 
 use std::vec::Vec;
+use tutti_units::Ranged;
 
 use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
@@ -228,18 +229,16 @@ impl ProfileId {
     }
 }
 
-tutti_units::ranged! {
-    /// The number of Channels a Profile uses or is asked to use (§7.8, §7.10,
-    /// §7.11): the Manager plus Member Channels, 14 bits.
-    ///
-    /// Zero is a value the spec gives a meaning: when the Profile Destination is
-    /// address 0x7E or 0x7F, the number of Channels is the
-    /// width of the Group or Function Block, and the field is then 0
-    /// (`BY_ADDRESS`).
-    #[derive(Default, Eq, PartialOrd, Ord, Hash)]
-    ProfileChannels(u16), NotProfileChannels, "a 14-bit Channel count",
-    |raw| raw <= 0x3FFF
-}
+/// The number of Channels a Profile uses or is asked to use (§7.8, §7.10,
+/// §7.11): the Manager plus Member Channels, 14 bits.
+///
+/// Zero is a value the spec gives a meaning: when the Profile Destination is
+/// address 0x7E or 0x7F, the number of Channels is the
+/// width of the Group or Function Block, and the field is then 0
+/// (`BY_ADDRESS`).
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(error = NotProfileChannels, what = "a 14-bit Channel count", valid = |raw| raw <= 0x3FFF)]
+pub struct ProfileChannels(u16);
 
 impl ProfileChannels {
     /// `0x0000`: the width of the Group or Function Block addressed.
@@ -586,14 +585,16 @@ impl ProfileTarget {
     }
 }
 
-tutti_units::ranged! {
-    /// A Message Format Version that has the Number of Channels field of Set
-    /// Profile On, Profile Enabled and Profile Disabled (§7.8, §7.10, §7.11):
-    /// `0x02` to `0x1F`.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    CountedVersion(u8), NotCountedVersion, "a Message Format Version with a Number of Channels (0x02 to 0x1F)",
-    |raw| raw >= 2 && raw & 0xE0 == 0
-}
+/// A Message Format Version that has the Number of Channels field of Set
+/// Profile On, Profile Enabled and Profile Disabled (§7.8, §7.10, §7.11):
+/// `0x02` to `0x1F`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(
+    error = NotCountedVersion,
+    what = "a Message Format Version with a Number of Channels (0x02 to 0x1F)",
+    valid = |raw| raw >= 2 && raw & 0xE0 == 0
+)]
+pub struct CountedVersion(u8);
 
 impl From<CountedVersion> for CiVersion {
     fn from(version: CountedVersion) -> Self {

@@ -4,6 +4,7 @@
 
 use core::iter::FusedIterator;
 use core::num::NonZeroU16;
+use tutti_units::Ranged;
 
 use crate::lanes::{Entry, LanePool};
 use crate::{Data128, ManufacturerId, Message, MidiGroup, MixedDataHeader, U4, Ump};
@@ -23,33 +24,34 @@ const fn chunk_bytes(len: usize) -> usize {
 /// 16-bit field.
 const MAX_UMPS: u16 = (u16::MAX - UMP_BYTES) / UMP_BYTES;
 
-tutti_units::ranged! {
-    /// The size of a Mixed Data Set chunk in bytes, header included
-    /// (section 7.9, "Number of Valid Bytes in this Message Chunk").
-    ///
-    /// A chunk is a header UMP of 16 bytes and then payload UMPs of 16 bytes
-    /// each, the last one padded: the size counts the bytes of those UMPs, the
-    /// two prefix bytes of every payload UMP among them. This is the reading of
-    /// the section's "multiple of 16" and its "16 (header bytes only)". So the
-    /// smallest chunk is 16 bytes, a header with no payload, and a size that ends
-    /// one byte into a payload UMP's prefix ([`new`](Self::new) refuses
-    /// `16 + 16n + 1`) has no data to carry.
-    ///
-    /// ```
-    /// use tutti_ump::MdsChunkSize;
-    ///
-    /// let size = MdsChunkSize::from_data_len(30).unwrap();
-    /// assert_eq!(size.get(), 16 + 2 * 16 + 4);
-    /// assert_eq!((size.payload_umps(), size.data_len()), (3, 30));
-    /// assert_eq!(MdsChunkSize::new(15), None);
-    /// ```
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
-    MdsChunkSize(u16), NotChunkSize,
-    "a Mixed Data Set chunk size: at least 16, and not one byte into a payload UMP",
-    |raw| raw >= UMP_BYTES && (raw - UMP_BYTES) % UMP_BYTES != 1
-}
+/// The size of a Mixed Data Set chunk in bytes, header included
+/// (section 7.9, "Number of Valid Bytes in this Message Chunk").
+///
+/// A chunk is a header UMP of 16 bytes and then payload UMPs of 16 bytes
+/// each, the last one padded: the size counts the bytes of those UMPs, the
+/// two prefix bytes of every payload UMP among them. This is the reading of
+/// the section's "multiple of 16" and its "16 (header bytes only)". So the
+/// smallest chunk is 16 bytes, a header with no payload, and a size that ends
+/// one byte into a payload UMP's prefix ([`new`](Self::new) refuses
+/// `16 + 16n + 1`) has no data to carry.
+///
+/// ```
+/// use tutti_ump::MdsChunkSize;
+///
+/// let size = MdsChunkSize::from_data_len(30).unwrap();
+/// assert_eq!(size.get(), 16 + 2 * 16 + 4);
+/// assert_eq!((size.payload_umps(), size.data_len()), (3, 30));
+/// assert_eq!(MdsChunkSize::new(15), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
+#[ranged(
+    error = NotChunkSize,
+    what = "a Mixed Data Set chunk size: at least 16, and not one byte into a payload UMP",
+    valid = |raw| raw >= UMP_BYTES && (raw - UMP_BYTES) % UMP_BYTES != 1
+)]
+pub struct MdsChunkSize(u16);
 
 impl MdsChunkSize {
     /// A chunk of a header and no payload: 16 bytes.
@@ -163,12 +165,15 @@ pub struct MdsIdentity {
     pub sub_id_2: u16,
 }
 
-tutti_units::ranged! {
-    /// How many payload UMPs a chunk of [`MixedDataPackets`] holds (`1..=4094`):
-    /// the most a 16-bit chunk size reaches.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    MdsChunkUmps(u16), MdsChunkUmpsOutOfRange, "within 1..=4094", |raw| raw >= 1 && raw <= MAX_UMPS
-}
+/// How many payload UMPs a chunk of [`MixedDataPackets`] holds (`1..=4094`):
+/// the most a 16-bit chunk size reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(
+    error = MdsChunkUmpsOutOfRange,
+    what = "within 1..=4094",
+    valid = |raw| raw >= 1 && raw <= MAX_UMPS
+)]
+pub struct MdsChunkUmps(u16);
 
 impl MdsChunkUmps {
     /// The most data bytes such a chunk carries.

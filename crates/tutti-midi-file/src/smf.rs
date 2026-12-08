@@ -30,24 +30,27 @@ pub(crate) use write::{measure, write};
 
 use tutti_midi_protocol::MtcRate;
 use tutti_ump::TicksPerQuarterNote;
+use tutti_units::Ranged;
 
 use crate::SmfParseError;
 use crate::file::{Opening, ReadRepair, SmfFormat, Track};
 
-tutti_units::ranged! {
-    /// A metrical division in ticks per quarter note, `1..=0x7FFF`: the
-    /// header's division word has 15 bits for it, and its top bit says SMPTE
-    /// timing (SMF 1.0 section 2.1). Zero is no division.
-    #[derive(Eq, Hash)]
-    SmfTicksPerQuarter(u16), SmfTicksPerQuarterOutOfRange, "within 1..=32767", |raw| raw >= 1 && raw <= 0x7FFF
-}
+/// A metrical division in ticks per quarter note, `1..=0x7FFF`: the
+/// header's division word has 15 bits for it, and its top bit says SMPTE
+/// timing (SMF 1.0 section 2.1). Zero is no division.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(
+    error = SmfTicksPerQuarterOutOfRange,
+    what = "within 1..=32767",
+    valid = |raw| raw >= 1 && raw <= 0x7FFF
+)]
+pub struct SmfTicksPerQuarter(u16);
 
-tutti_units::ranged! {
-    /// An SMPTE division's resolution within a frame, `1..=255`: the low byte
-    /// of the division word (SMF 1.0 section 2.1). Zero is no resolution.
-    #[derive(Eq, Hash)]
-    SmfTicksPerFrame(u8), SmfTicksPerFrameOutOfRange, "within 1..=255", |raw| raw >= 1
-}
+/// An SMPTE division's resolution within a frame, `1..=255`: the low byte
+/// of the division word (SMF 1.0 section 2.1). Zero is no resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = SmfTicksPerFrameOutOfRange, what = "within 1..=255", valid = |raw| raw >= 1)]
+pub struct SmfTicksPerFrame(u8);
 
 impl From<SmfTicksPerQuarter> for TicksPerQuarterNote {
     fn from(ticks: SmfTicksPerQuarter) -> Self {

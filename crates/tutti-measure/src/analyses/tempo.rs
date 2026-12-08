@@ -44,7 +44,7 @@ use crate::meters::onset::{DetectionFunction, OnsetConfig, onset_lag, run};
 use tutti_dsp::FrameCount;
 use tutti_dsp::StftGeometry;
 use tutti_dsp::{local_maxima, parabolic_peak, track_beat_frames};
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
 /// The default analysis window, in samples.
 const WINDOW: usize = 1024;
@@ -69,42 +69,51 @@ const MAX_ALTERNATIVES: usize = 16;
 /// transform and the detection function reads flat.
 const FLAT: f64 = f64::EPSILON;
 
-ranged! {
-    /// How many runner-up tempi a tempo estimate holds: within `0..=16`.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "usize", into = "usize")
-    )]
-    Alternatives(usize), AlternativesError, "an alternatives count within 0..=16",
-    |raw| raw <= MAX_ALTERNATIVES
-}
+/// How many runner-up tempi a tempo estimate holds: within `0..=16`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "usize", into = "usize")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = AlternativesError,
+    what = "an alternatives count within 0..=16",
+    valid = |raw| raw <= MAX_ALTERNATIVES
+)]
+pub struct Alternatives(usize);
 
-ranged! {
-    /// How wide the tempo prior is, in octaves (a factor of two in tempo per
-    /// octave): finite and above zero. A ratio between two tempi, which no unit
-    /// type covers.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "f64", into = "f64")
-    )]
-    PriorSpread(f64), PriorSpreadError, "a prior spread above zero",
-    |raw| raw > 0.0 && raw.is_finite()
-}
+/// How wide the tempo prior is, in octaves (a factor of two in tempo per
+/// octave): finite and above zero. A ratio between two tempi, which no unit
+/// type covers.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "f64", into = "f64")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PriorSpreadError,
+    what = "a prior spread above zero",
+    valid = |raw| raw > 0.0 && raw.is_finite()
+)]
+pub struct PriorSpread(f64);
 
-ranged! {
-    /// How hard the beat tracker holds to the tempo: finite and not negative.
-    /// The weight of a penalty against a novelty score of unit standard
-    /// deviation, which no unit type covers.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "f64", into = "f64")
-    )]
-    Tightness(f64), TightnessError, "a tightness of zero or more",
-    |raw| raw >= 0.0 && raw.is_finite()
-}
+/// How hard the beat tracker holds to the tempo: finite and not negative.
+/// The weight of a penalty against a novelty score of unit standard
+/// deviation, which no unit type covers.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "f64", into = "f64")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TightnessError,
+    what = "a tightness of zero or more",
+    valid = |raw| raw >= 0.0 && raw.is_finite()
+)]
+pub struct Tightness(f64);
 
 /// The tempi searched: `min` below `max`, each within `1..=1000` BPM.
 ///

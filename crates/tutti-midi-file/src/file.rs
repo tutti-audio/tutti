@@ -24,7 +24,7 @@ use tutti_ump::{
     Address, FlexTimeSignature, ManufacturerId, Message, MidiChannel, MidiGroup, NoteKeyEvent,
     NoteNumber, NoteVelocity, Sysex7Packets, SysexPart, TicksPerQuarterNote, U7, Ump, Voice2,
 };
-use tutti_units::{Beat, Bpm, Seconds};
+use tutti_units::{Beat, Bpm, Ranged, Seconds};
 
 use crate::midi_file::write_bytes;
 use crate::ordered::Ordered;
@@ -171,13 +171,12 @@ pub enum SmfFormat {
     Other(OtherSmfFormat),
 }
 
-tutti_units::ranged! {
-    /// The format word of an SMF whose format the specification does not
-    /// define: `3..=65535`. The words 0, 1 and 2 are [`SmfFormat`]'s named
-    /// formats, so one format is never spelled two ways.
-    #[derive(Eq, Hash)]
-    OtherSmfFormat(u16), OtherSmfFormatOutOfRange, "within 3..=65535", |raw| raw >= 3
-}
+/// The format word of an SMF whose format the specification does not
+/// define: `3..=65535`. The words 0, 1 and 2 are [`SmfFormat`]'s named
+/// formats, so one format is never spelled two ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = OtherSmfFormatOutOfRange, what = "within 3..=65535", valid = |raw| raw >= 3)]
+pub struct OtherSmfFormat(u16);
 
 impl SmfFormat {
     /// The format word of the header.

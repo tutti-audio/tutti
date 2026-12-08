@@ -486,8 +486,7 @@ pub(super) fn parse_file(path: &str, src: &str) -> Parsed {
             .filter(|b| b.open < p && p < b.close)
             .max_by_key(|b| b.open)
     };
-    let in_macro_home =
-        path.starts_with("crates/tutti-units/") || path == "crates/tutti-rt/src/id.rs";
+    let in_macro_home = path == "crates/tutti-rt/src/id.rs";
     let mut sites = BTreeSet::new();
     let mut widths = Vec::new();
     let mut nodes = BTreeSet::new();

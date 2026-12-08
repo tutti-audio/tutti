@@ -11,8 +11,7 @@
 //!
 //! **The root is the API.** Every name is exported there, so `tutti_units::Bpm`
 //! and `tutti_units::Samples` resolve directly; the modules are private.
-//! [`Ranged`] is the derive any crate writes a range-checked type of its own with;
-//! [`ranged!`] is the macro the crates not yet on the derive write their types with.
+//! [`Ranged`] is the derive any crate writes a range-checked type of its own with.
 //!
 //! ## What this crate does not own
 //!
@@ -104,9 +103,6 @@ extern crate self as tutti_units;
 mod maths;
 mod normalized;
 mod param_range;
-// `ranged!` is `#[macro_export]`ed, used as `tutti_units::ranged!`: the macro the crates not
-// yet on `#[derive(Ranged)]` write their range-checked types with.
-mod ranged;
 mod real;
 
 mod bars;

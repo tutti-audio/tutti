@@ -341,7 +341,7 @@ fn a_passband_keeps_the_range_checked_shape() {
         get: Passband::get,
         of: Some(Passband::of),
         valid: &[0.001, 0.5, 0.9, 0.999],
-        invalid: &[0.0, 1.0, -0.5, 1.5, f32::NAN, f32::INFINITY],
+        invalid: &[0.0, 1.0, -0.5, 1.5, f64::NAN, f64::INFINITY],
     };
     tutti_fixtures::check_range_contract(&c);
 }

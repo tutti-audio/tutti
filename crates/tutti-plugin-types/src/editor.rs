@@ -4,6 +4,7 @@ use dpi::{LogicalSize, PhysicalSize, Size};
 use keyboard_types::{Code, Key, KeyState, Modifiers};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
+use tutti_units::Ranged;
 
 /// Which physical key carries the "command" role, the one a plugin's shortcuts (copy,
 /// paste, undo) use.
@@ -131,18 +132,16 @@ impl EditorUnit {
     }
 }
 
-tutti_units::ranged! {
-    /// A size to ask an editor to take, in either unit: a positive width and
-    /// height, finite where the unit is logical. A zero, negative or non-finite
-    /// size is no window, so it is not writable.
-    EditorSize(Size), NotAnEditorSize, "a positive, finite width and height",
-    |raw| match raw {
-        Size::Physical(size) => size.width > 0 && size.height > 0,
-        Size::Logical(size) => {
-            size.width.is_finite() && size.width > 0.0 && size.height.is_finite() && size.height > 0.0
-        }
-    }
-}
+/// A size to ask an editor to take, in either unit: a positive width and
+/// height, finite where the unit is logical. A zero, negative or non-finite
+/// size is no window, so it is not writable.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = NotAnEditorSize,
+    what = "a positive, finite width and height",
+    valid = |raw| match raw { Size::Physical(size) => size.width > 0 && size.height > 0, Size::Logical(size) => { size.width.is_finite() && size.width > 0.0 && size.height.is_finite() && size.height > 0.0 } }
+)]
+pub struct EditorSize(Size);
 
 /// The static resize capabilities of a plugin editor view.
 ///

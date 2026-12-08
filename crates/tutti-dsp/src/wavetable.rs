@@ -46,17 +46,20 @@
 
 use std::sync::Arc;
 use tutti_buffers::{Float, Mono, MonoMut};
-use tutti_units::{Hz, Normalized, PhaseIncrement, PhaseStep, RunningPhase, SampleRate};
+use tutti_units::{Hz, Normalized, PhaseIncrement, PhaseStep, Ranged, RunningPhase, SampleRate};
 
 use crate::Complex;
 use crate::fft::RealFft;
 use crate::{cubic_hermite, lerp};
 
-tutti_units::ranged! {
-    /// The samples in one frame of a [`Wavetable`]: a power of two from 16 to 65536.
-    TableSize(usize), TableSizeError, "a power of two from 16 to 65536",
-    |raw| raw.is_power_of_two() && raw >= 16 && raw <= 65_536
-}
+/// The samples in one frame of a [`Wavetable`]: a power of two from 16 to 65536.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TableSizeError,
+    what = "a power of two from 16 to 65536",
+    valid = |raw| raw.is_power_of_two() && raw >= 16 && raw <= 65_536
+)]
+pub struct TableSize(usize);
 
 /// Why a [`Wavetable`] cannot be built from some frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -2,15 +2,15 @@
 //! per [`GroupChannelIndex`], and [`Held`], the two together.
 
 use alloc::boxed::Box;
+use tutti_units::Ranged;
 
 use crate::{Address, HeldControllers, MidiGroup, NoteKey, NoteKeyEvent, Protocol, Ump};
 
-tutti_units::ranged! {
-    /// A channel of one protocol: the position of a (protocol, Group, Channel) in a
-    /// table of 512 entries, MIDI 1.0 lanes first.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    GroupChannelIndex(u16), GroupChannelIndexOutOfRange, "within 0..512", |raw| raw < 512
-}
+/// A channel of one protocol: the position of a (protocol, Group, Channel) in a
+/// table of 512 entries, MIDI 1.0 lanes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(error = GroupChannelIndexOutOfRange, what = "within 0..512", valid = |raw| raw < 512)]
+pub struct GroupChannelIndex(u16);
 
 impl GroupChannelIndex {
     /// How many lanes there are: two protocols, sixteen Groups, sixteen Channels.
