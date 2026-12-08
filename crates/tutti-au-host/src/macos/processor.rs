@@ -9,7 +9,6 @@
 //! its own [`Unit`] handle so the instance outlives whichever drops last.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_queue::ArrayQueue;
 use tutti_au_ffi::{
@@ -23,9 +22,9 @@ use tutti_plugin_types::{
     PluginResult, ProcessContext, ProcessOutput, Processor, Samples, TransportInfo, Window,
     WireMidi,
 };
-use tutti_rt::{Reader, RtVec};
+use tutti_rt::{Counter, Reader, RtVec, counter};
 use tutti_ump::{MessageType, SysexAssembler, SysexRef, Ump};
-use tutti_units::ParamId;
+use tutti_units::{Losses, ParamId};
 
 use crate::automation::SharedStage;
 use crate::error::{AuError, Result};
@@ -64,65 +63,53 @@ pub(crate) struct Rendering {
 pub(crate) struct MidiQueue {
     /// What the callback has pushed since the last block took it, in order.
     queue: Arc<ArrayQueue<WireMidi>>,
-    /// Events the callback dropped for want of room in `queue` since the last
-    /// block took them.
-    overflow: Arc<AtomicU64>,
-    /// Every event lost to `overflow`, since activation.
-    lost_total: u64,
-    /// Events lost and folded into `lost_total` by a [`clear`](Self::clear)
-    /// before a block told [`take_into`](Self::take_into)'s output of them.
-    untold: u64,
+    /// Every event the callback dropped for want of room in `queue`, since
+    /// activation. A read takes nothing from it.
+    lost: Counter<Losses>,
+    /// What `lost` held when the last block told its output.
+    seen: Losses,
 }
 
 impl MidiQueue {
     /// A queue of the block's MIDI-out capacity, so a block loses events only
-    /// when the unit emits more than [`MIDI_STACK_CAPACITY`] in it.
-    pub(crate) fn new() -> Self {
-        Self {
-            queue: Arc::new(ArrayQueue::new(MIDI_STACK_CAPACITY)),
-            overflow: Arc::new(AtomicU64::new(0)),
-            lost_total: 0,
-            untold: 0,
-        }
-    }
-
-    /// The callback's sink: pushes each event, or counts it when there is no room.
-    pub(crate) fn sink(&self) -> MidiOutSink {
-        let (queue, overflow) = (Arc::clone(&self.queue), Arc::clone(&self.overflow));
-        Box::new(move |_stream, events| {
+    /// when the unit emits more than [`MIDI_STACK_CAPACITY`] in it, and the
+    /// callback's sink: pushes each event, or counts it when there is no room.
+    /// The sink holds the counter's one writer.
+    pub(crate) fn new() -> (Self, MidiOutSink) {
+        let queue = Arc::new(ArrayQueue::new(MIDI_STACK_CAPACITY));
+        let (mut writer, lost) = counter::<Losses>();
+        let pushing = Arc::clone(&queue);
+        let sink: MidiOutSink = Box::new(move |_stream, events| {
             for &event in events {
-                if queue.push(event).is_err() {
-                    overflow.fetch_add(1, Ordering::Relaxed);
+                if pushing.push(event).is_err() {
+                    writer.add(Losses::lost(1));
                 }
             }
-        })
+        });
+        (
+            Self {
+                queue,
+                lost,
+                seen: Losses::NONE,
+            },
+            sink,
+        )
     }
 
     /// Moves what the callback queued into `out` in one pass, in order. What
-    /// `out` has no room for, and what the queue had none for, is counted once
-    /// in `out`'s `midi_dropped`, which is how every Processor reports MIDI it
-    /// lost; so is what a [`clear`](Self::clear) counted and no block told yet.
+    /// `out` has no room for, and what the queue had none for since the last
+    /// block told, is counted once in `out`'s `midi_dropped`, which is how every
+    /// Processor reports MIDI it lost.
     pub(crate) fn take_into(&mut self, out: &mut ProcessOutput) {
         out.emit_midi(std::iter::from_fn(|| self.queue.pop()));
-        let lost = self.overflow.swap(0, Ordering::Relaxed);
-        self.lost_total += lost;
-        let told = std::mem::take(&mut self.untold) + lost;
+        let told = self.lost.take_since(&mut self.seen).dropped();
         out.count_midi_dropped(usize::try_from(told).unwrap_or(usize::MAX));
     }
 
-    /// Forgets what is queued. What was lost and not yet told is counted in
-    /// [`lost`](Self::lost) now and told by the next block's
-    /// [`take_into`](Self::take_into): it happened.
+    /// Forgets what is queued. A loss is counted where it happens: the next
+    /// block's [`take_into`](Self::take_into) tells it.
     pub(crate) fn clear(&mut self) {
         while self.queue.pop().is_some() {}
-        let lost = self.overflow.swap(0, Ordering::Relaxed);
-        self.lost_total += lost;
-        self.untold += lost;
-    }
-
-    /// Events dropped for want of room in the queue, since activation.
-    pub(crate) fn lost(&self) -> u64 {
-        self.lost_total + self.overflow.load(Ordering::Relaxed)
     }
 }
 
@@ -152,8 +139,8 @@ impl MidiOut {
         if midi_out::midi_output_info(unit).is_none_or(|info| info.stream_count() == 0) {
             return Ok(None);
         }
-        let queue = MidiQueue::new();
-        let registration = midi_out::install(unit, queue.sink(), panics)?;
+        let (queue, sink) = MidiQueue::new();
+        let registration = midi_out::install(unit, sink, panics)?;
         Ok(Some(Self {
             registration: Some(registration),
             queue,
@@ -181,11 +168,6 @@ impl MidiOut {
             registration.reset();
         }
         self.queue.clear();
-    }
-
-    /// Events dropped for want of room in the queue, since activation.
-    pub(crate) fn overflow(&self) -> u64 {
-        self.queue.lost()
     }
 }
 
@@ -431,16 +413,6 @@ impl AuProcessor {
     #[must_use]
     pub fn midi_out_refusal(&self) -> Option<&str> {
         self.rendering.midi_out_refusal.as_deref()
-    }
-
-    /// MIDI events the unit emitted that the output queue had no room for,
-    /// since activation: `0` for a unit with no MIDI output.
-    #[must_use]
-    pub fn midi_out_overflow(&self) -> u64 {
-        self.rendering
-            .midi_out
-            .as_ref()
-            .map_or(0, MidiOut::overflow)
     }
 
     /// Whether this Processor and `unit` are of one activation.
@@ -1604,8 +1576,7 @@ mod midi_queue {
     /// in, and a second take is empty.
     #[test]
     fn the_sink_fills_the_queue_and_the_block_takes_it() {
-        let mut queue = MidiQueue::new();
-        let sink = &mut queue.sink();
+        let (mut queue, mut sink) = MidiQueue::new();
         sink(0, &[event(1), event(2)]);
         sink(0, &[event(3)]);
         let mut out = ProcessOutput::default();
@@ -1623,8 +1594,7 @@ mod midi_queue {
     /// block does not count them again.
     #[test]
     fn overflow_is_counted_once() {
-        let mut queue = MidiQueue::new();
-        let sink = &mut queue.sink();
+        let (mut queue, mut sink) = MidiQueue::new();
         let emitted = MIDI_STACK_CAPACITY + 44;
         let events: Vec<WireMidi> = (0..emitted as u32).map(event).collect();
         sink(0, &events);
@@ -1632,11 +1602,9 @@ mod midi_queue {
         queue.take_into(&mut out);
         assert_eq!(out.midi_events.len(), MIDI_STACK_CAPACITY);
         assert_eq!(out.midi_dropped(), 44);
-        assert_eq!(queue.lost(), 44);
         let mut next = ProcessOutput::default();
         queue.take_into(&mut next);
         assert_eq!(next.midi_dropped(), 0, "not told twice");
-        assert_eq!(queue.lost(), 44);
     }
 
     /// **A reset forgets what is queued and still tells what was lost**: the 5
@@ -1644,8 +1612,7 @@ mod midi_queue {
     /// once, by the next block, not forgotten with the queue.
     #[test]
     fn clear_forgets_the_queue_and_tells_the_loss() {
-        let mut queue = MidiQueue::new();
-        let sink = &mut queue.sink();
+        let (mut queue, mut sink) = MidiQueue::new();
         let events: Vec<WireMidi> = (0..MIDI_STACK_CAPACITY as u32 + 5).map(event).collect();
         sink(0, &events);
         queue.clear();
@@ -1653,9 +1620,36 @@ mod midi_queue {
         queue.take_into(&mut out);
         assert!(out.midi_events.is_empty());
         assert_eq!(out.midi_dropped(), 5);
-        assert_eq!(queue.lost(), 5);
         let mut next = ProcessOutput::default();
         queue.take_into(&mut next);
         assert_eq!(next.midi_dropped(), 0, "told once");
+    }
+
+    /// **The loss is cumulative and a read takes nothing**: across a clear and
+    /// several blocks the blocks tell exactly what the callback dropped, and
+    /// the counter reads the same twice.
+    #[test]
+    fn blocks_tell_exactly_what_the_callback_dropped() {
+        let (mut queue, mut sink) = MidiQueue::new();
+        let events: Vec<WireMidi> = (0..MIDI_STACK_CAPACITY as u32 + 3).map(event).collect();
+        sink(0, &events);
+        queue.clear();
+        let mut told = 0;
+        let mut block = ProcessOutput::default();
+        queue.take_into(&mut block);
+        told += block.midi_dropped();
+        sink(0, &events);
+        sink(0, &events[..MIDI_STACK_CAPACITY]);
+        let mut block = ProcessOutput::default();
+        queue.take_into(&mut block);
+        told += block.midi_dropped();
+        let mut block = ProcessOutput::default();
+        queue.take_into(&mut block);
+        told += block.midi_dropped();
+        assert_eq!(told, 3 + 3 + MIDI_STACK_CAPACITY);
+        assert_eq!(
+            queue.lost.get().dropped(),
+            3 + 3 + MIDI_STACK_CAPACITY as u64
+        );
     }
 }
