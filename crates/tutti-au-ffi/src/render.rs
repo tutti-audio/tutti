@@ -6,9 +6,7 @@ use std::os::raw::c_void;
 
 use tutti_buffers::{Planes, PlanesMut, Sample};
 use tutti_plugin_types::ChannelLayout;
-#[cfg(test)]
-use tutti_rt::Counter;
-use tutti_rt::{CounterWriter, PanicTally, counter};
+use tutti_rt::{Counter, CounterWriter, PanicTally, counter};
 use tutti_units::Losses;
 
 use coreaudio_sys::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioUnitRenderActionFlags};
