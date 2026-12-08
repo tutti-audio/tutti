@@ -33,7 +33,7 @@ use futures_lite::future::yield_now;
 use std::sync::Arc;
 use std::time::Duration;
 use tutti_platform::{Executor, PriorityRequest, Task, Unjoined, WeakExecutor, join_within};
-use tutti_plugin_types::{IpcError, PluginFailure, Timeouts};
+use tutti_plugin_types::{IpcError, PluginFailure, Timeouts, TransportCells};
 use tutti_rt::Parker;
 
 /// How long the control lane waits on its connection, its bell and the stream it
@@ -79,6 +79,7 @@ impl IpcThread {
         waits: Waits,
         payloads: PayloadPool,
         lifecycle: Lifecycle,
+        transport: TransportCells,
         listener: ListenerSlot,
         audio: ControlStream,
         control: ControlStream,
@@ -109,6 +110,7 @@ impl IpcThread {
                     channels: channels.clone(),
                     wait: control_wait,
                     lifecycle: lifecycle.clone(),
+                    transport,
                     listener: Arc::clone(&listener),
                     stream: control,
                 },
@@ -238,6 +240,8 @@ struct ControlLaneParts {
     channels: Channels,
     wait: ControlWait,
     lifecycle: Lifecycle,
+    /// Where the plugin's transport requests the server tells are queued.
+    transport: TransportCells,
     listener: ListenerSlot,
     /// The control connection: the broker's.
     stream: ControlStream,
@@ -355,6 +359,7 @@ async fn control_lane(parts: ControlLaneParts, mut orphaned: Orphaned) {
         channels,
         wait,
         lifecycle,
+        transport,
         listener,
         stream,
     } = parts;
@@ -362,7 +367,7 @@ async fn control_lane(parts: ControlLaneParts, mut orphaned: Orphaned) {
         stream,
         state: ControlState::new(lifecycle.timeouts().drain),
     };
-    control_loop(&channels, &wait, &lifecycle, &listener, lane).await;
+    control_loop(&channels, &wait, &lifecycle, transport, &listener, lane).await;
     orphaned.ended = true;
 }
 
@@ -421,9 +426,8 @@ async fn audio_loop(
             channels.wait_for_block(parker, || !live(lifecycle) || !executor.is_alive());
             continue;
         };
-        // The settings asked for before a block go before it. A `Reset` takes
-        // none: it clears the plugin's signal history, which no setting changes
-        // the need for, and the next block applies them.
+        // The settings asked for before a block go before it. `Reset` and
+        // `Stop` take none: neither is a block, and the next block applies them.
         if let AudioCommand::Process(payload) = &cmd {
             while let Some(setting) = channels.take_request(Some(payload.seq)) {
                 apply_setting(channels, lifecycle, setting);
@@ -469,12 +473,13 @@ async fn control_loop(
     channels: &Channels,
     wait: &ControlWait,
     lifecycle: &Lifecycle,
+    transport: TransportCells,
     listener: &ListenerSlot,
     mut lane: Lane<ControlState>,
 ) {
     // Unsolicited events read while a request waited for its reply. One
     // buffer for the connection, handed to the listener after each turn.
-    let mut inbox = Unsolicited::with_lifecycle(lifecycle.clone());
+    let mut inbox = Unsolicited::with_lifecycle(lifecycle.clone(), transport);
     // The control command taken off its queue and not yet sent, with the end of
     // its wait for the blocks before it.
     let mut held: Option<(Sequenced<ControlCommand>, tutti_platform::Instant)> = None;
@@ -730,6 +735,7 @@ mod tests {
             waits,
             payloads_of(&channels),
             lifecycle.clone(),
+            TransportCells::new(),
             Arc::clone(&lanes_listener),
             audio,
             control,
@@ -879,6 +885,7 @@ mod tests {
                 channels: channels.clone(),
                 wait: waits.control,
                 lifecycle: control_lifecycle.clone(),
+                transport: TransportCells::new(),
                 listener: Arc::clone(&listener),
                 stream: control_stream,
             },

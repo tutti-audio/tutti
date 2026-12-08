@@ -90,6 +90,7 @@ fn ipc::IpcController::bridge
 fn ipc::IpcController::layout
 fn ipc::IpcController::server_pid
 fn ipc::LaunchSpec::reopen
+fn ipc::control::IpcController::attach_transport
 fn ipc::control::IpcController::block_counts
 fn ipc::control::IpcController::close_editor
 fn ipc::control::IpcController::crash_cause

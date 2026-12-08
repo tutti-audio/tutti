@@ -1007,6 +1007,9 @@ pub(super) fn handle_audio(
         AudioCommand::Reset => {
             ipc::send(stream, &AudioRequest::Reset)?;
         }
+        AudioCommand::Stop => {
+            ipc::send(stream, &AudioRequest::Stop)?;
+        }
         AudioCommand::Params { done } => {
             // Taken now, as this lane dequeues it: every block queued before it
             // has taken what was written before that block, and what is taken
@@ -1420,6 +1423,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             flushes_failed,
             panicked_callbacks,
             log_lines_lost,
+            transport_refused,
         } => inbox.server_losses(ServerLosses {
             commands_refused,
             edits_refused,
@@ -1430,6 +1434,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             flushes_failed,
             panicked_callbacks,
             log_lines_lost: tutti_units::Losses::lost(log_lines_lost),
+            transport_refused: tutti_units::Losses::refused(transport_refused),
         }),
         News::ProcessRequested => inbox.process_requested(),
         News::TransportRequested { request } => inbox.transport(request),

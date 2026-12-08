@@ -114,17 +114,20 @@ use crate::exec::{
 };
 use crate::model::gain::SumLane;
 use tutti_buffers::MaxBlock;
-use tutti_graph_node::{Env, MAX_PORTS, ProjectValues, TransportHistory};
+use tutti_graph_node::{Env, Helpers, MAX_PORTS, ProjectValues, TransportHistory};
 
 /// A pool of threads that runs a job on several of them — what the parallel
-/// executor (and a CLAP plugin's `clap.thread-pool` request) asks of a
-/// worker pool. `tutti_graph::WorkerPool` implements it; a host with its own
-/// pool (or a test) can too.
+/// executor asks of a worker pool. `tutti_graph::WorkerPool` implements it; a
+/// host with its own pool (or a test) can too.
+///
+/// A pool is the [`Helpers`] a node borrows (`participants`, `try_run`, and the
+/// `for_each` built on them) and adds the call the executor makes for a spread
+/// block, with the budgets its participants wait by.
 ///
 /// # Contract
 ///
 /// [`run`](Self::run) calls `job(0)` on the calling thread and `job(i)` on at
-/// most [`participants`](Self::participants)` - 1` other threads, each `i`
+/// most [`participants`](Helpers::participants)` - 1` other threads, each `i`
 /// distinct and in `1..participants`, and returns only once no call of `job`
 /// is still running. It may run `job(0)` alone — when its threads are busy
 /// with another caller's job, say — and the executor's job is correct with
@@ -134,25 +137,15 @@ use tutti_graph_node::{Env, MAX_PORTS, ProjectValues, TransportHistory};
 /// has not started the job; waking sleeping threads is the one system call
 /// it may make.
 ///
-/// [`try_run`](Self::try_run) is the same call for a caller with a fallback
+/// [`try_run`](Helpers::try_run) is the same call for a caller with a fallback
 /// of its own: where `run` would run `job(0)` alone because the pool is
-/// busy, it may instead run nothing and return `false`.
-pub trait Pool: Send + Sync + 'static {
-    /// Participants a job can have, the caller included. At least 1.
-    fn participants(&self) -> usize;
-
+/// busy, it runs nothing and returns `false`. A pool that wraps another
+/// answers `false` exactly when its inner pool does.
+pub trait Pool: Helpers + Send + Sync + 'static {
     /// Run `job` as described in the trait docs. `wake` is how many
     /// participants (the caller included) the job can keep busy at once: a
     /// pool need not wake more threads than that.
     fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync));
-
-    /// Run `job` as [`run`](Self::run) does and return `true`, or, when the
-    /// pool is busy (another caller's job, or the job this call is made
-    /// from), run nothing and return `false`. The default always runs.
-    fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
-        self.run(wake, job);
-        true
-    }
 
     /// How long a participant of the executor's block waits before it gives
     /// way: the caller by yielding its core, a helper by leaving the block
@@ -337,7 +330,7 @@ impl Par {
     /// The participants a block wakes on `pool`, or `None` when the calling
     /// thread runs it alone: every participant of the pool this was built
     /// for.
-    fn wake(&self, pool: &dyn Pool) -> Option<usize> {
+    pub(crate) fn wake(&self, pool: &dyn Pool) -> Option<usize> {
         (self.spreads && self.participants == pool.participants()).then_some(self.participants)
     }
 }
@@ -359,6 +352,10 @@ pub(crate) struct BlockInputs<'b, F: Float = f32> {
     pub(crate) declick: Samples,
     pub(crate) inputs: &'b [&'b [F]],
     pub(crate) due: Deliveries<'b>,
+    /// What a node of this block may borrow: `None` when the block spreads
+    /// over the pool (the pool is the block's), else the pool, or
+    /// [`tutti_graph_node::CallerOnly`] with no pool or a pool of one.
+    pub(crate) helpers: Option<&'b dyn Helpers>,
 }
 
 /// What one block's parallel run claims: the executor's state it writes,
@@ -422,8 +419,9 @@ struct Shared<'s, 'o, F: Float = f32> {
     waits: BlockWaits,
 }
 
-/// Run one block's ops: spread over `pool`'s participants when the plan
-/// spreads ([`Par::spreads`]), else on the calling thread alone. The events
+/// Run one block's ops: spread over a pool's participants when `spread` names
+/// it (the pool and the participants it wakes, [`Par::wake`]), else on the
+/// calling thread alone. The events
 /// dropped are added to `b.dropped`; returns
 /// whether a crossfade ended.
 ///
@@ -433,10 +431,10 @@ struct Shared<'s, 'o, F: Float = f32> {
 /// the block): the first stored payload, in participant order, is resumed.
 pub(crate) fn run_block<F: Float>(
     par: &mut Par,
-    pool: Option<&Arc<dyn Pool>>,
+    spread: Option<(&Arc<dyn Pool>, usize)>,
     b: Block<'_, '_, F>,
 ) -> bool {
-    match pool.and_then(|p| par.wake(&**p).map(|wake| (p, wake))) {
+    match spread {
         Some((pool, wake)) => run_spread(par, pool, wake, b),
         None => run_alone(par, b),
     }
@@ -766,6 +764,7 @@ impl<F: Float, M: Mode<F>> Ctx<'_, '_, F, M> {
                     history: fx.history,
                     project: fx.project,
                     declick: fx.declick,
+                    helpers: fx.helpers,
                 };
                 let mut st = OpState {
                     arena: &mut a,

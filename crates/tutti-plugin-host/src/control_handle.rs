@@ -10,8 +10,7 @@
 use crate::ModeAnnouncer;
 use crate::node::ControlBackend;
 use crate::{
-    InvalidateSink, ParameterChangeSink, PluginSignal, RefreshSink, Subscription, TransportSink,
-    service_now,
+    InvalidateSink, ParameterChangeSink, PluginSignal, RefreshSink, Subscription, service_now,
 };
 use dpi::Size;
 use std::sync::Arc;
@@ -23,7 +22,7 @@ use tutti_plugin_types::{
     ParamWriteError, ParameterInfo, PluginFailure, PluginState, PluginValue, RenderMode,
     StateError, TerminationReason, WindowHandle, bypass_value,
 };
-use tutti_plugin_types::{BypassWrite, PipelineCounts};
+use tutti_plugin_types::{Attached, BellSlot, BypassWrite, PipelineCounts, TransportCells};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
 use tutti_plugin_types::{EditorOpened, TrackInfo};
 use tutti_plugin_types::{
@@ -32,7 +31,7 @@ use tutti_plugin_types::{
 };
 use tutti_plugin_types::{MainThreadMarker, StateUse};
 #[cfg(doc)]
-use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
+use tutti_plugin_types::{PluginInvalidation, PluginRefresh};
 use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -102,6 +101,44 @@ pub(crate) enum Hosting {
     /// the bridge, and its bypass is a parameter. A render mode goes through
     /// the plugin's lifecycle.
     OutOfProcess(Served),
+}
+
+impl Hosting {
+    /// Makes `bell` the one the plugin's transport requests ring, and returns
+    /// where they wait. `None` when the hosting built no queue; an error while
+    /// a bell is attached already.
+    pub(crate) fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Option<Result<TransportLine, Attached>> {
+        match self {
+            Hosting::InProcess(plugin) => plugin.transport_cells.as_ref().map(|cells| {
+                let slot = plugin.reporting.transport.clone();
+                slot.attach(bell)?;
+                Ok(TransportLine {
+                    cells: cells.clone(),
+                    slot,
+                    served_refused: None,
+                })
+            }),
+            Hosting::OutOfProcess(served) => Some(served.calls.attach_transport(bell).map(
+                |(cells, slot, refused)| TransportLine {
+                    cells,
+                    slot,
+                    served_refused: Some(refused),
+                },
+            )),
+        }
+    }
+}
+
+/// What a taker of a plugin's transport requests holds: where they wait, the
+/// slot of the bell that tells it, and a reader of the requests the plugin's
+/// server refused when it runs in another process.
+pub(crate) struct TransportLine {
+    pub(crate) cells: TransportCells,
+    pub(crate) slot: BellSlot,
+    pub(crate) served_refused: Option<tutti_rt::Tally<u64>>,
 }
 
 /// What a handle over a plugin in a plugin-server process reaches it through.
@@ -211,7 +248,6 @@ pub struct PluginHandle {
     param_sink: ParameterChangeSink,
     refresh_sink: RefreshSink,
     invalidate_sink: InvalidateSink,
-    transport_sink: TransportSink,
     server_pid: Option<u32>,
     /// Whether an editor this handle opened is open: shared by every clone, set
     /// by a successful open and cleared by `close_editor`.
@@ -229,7 +265,6 @@ impl std::fmt::Debug for PluginHandle {
             .field("param_sink", &self.param_sink)
             .field("refresh_sink", &self.refresh_sink)
             .field("invalidate_sink", &self.invalidate_sink)
-            .field("transport_sink", &self.transport_sink)
             .field("server_pid", &self.server_pid)
             .finish_non_exhaustive()
     }
@@ -284,7 +319,6 @@ impl PluginHandle {
             // and raises invalidations through `invalidate_sink`.
             refresh_sink: RefreshSink::default(),
             invalidate_sink: InvalidateSink::default(),
-            transport_sink: TransportSink::default(),
             // No subprocess to name unless `with_server_pid` says so.
             server_pid: None,
             editor_open: Arc::new(AtomicBool::new(false)),
@@ -299,15 +333,6 @@ impl PluginHandle {
     /// Public for `tutti-plugin`'s out-of-process-plugin handle, which also hears invalidations over its wire.
     pub fn invalidate_sink(mut self, sink: InvalidateSink) -> Self {
         self.invalidate_sink = sink;
-        self
-    }
-
-    /// This handle with `sink` as the one `subscribe` hears: how a backend
-    /// delivers the plugin's [`TransportRequest`]s.
-    ///
-    /// Public for `tutti-plugin`'s out-of-process-plugin handle, which hears them over its wire.
-    pub fn transport_sink(mut self, sink: TransportSink) -> Self {
-        self.transport_sink = sink;
         self
     }
 
@@ -543,6 +568,11 @@ impl PluginHandle {
     #[must_use]
     pub fn has_editor(&self) -> bool {
         self.loaded.features.contains(Features::EDITOR)
+    }
+
+    /// Where the plugin runs and what it reaches through.
+    pub(crate) fn hosting(&self) -> &Hosting {
+        &self.hosting
     }
 
     /// Returns the plugin's catalog identity (id, name, vendor, version, class,
@@ -1132,7 +1162,7 @@ impl PluginHandle {
     /// a push of its own subscribes through the session.
     pub fn subscribe<F: Fn(PluginSignal) + Send + Sync + 'static>(&self, f: F) -> Subscription {
         let f = Arc::new(f);
-        let (a, b, c, d) = (f.clone(), f.clone(), f.clone(), f);
+        let (a, b, c) = (f.clone(), f.clone(), f);
         Subscription::all([
             self.param_sink
                 .subscribe(move |e| a(PluginSignal::Param(e))),
@@ -1140,8 +1170,6 @@ impl PluginHandle {
                 .subscribe(move |e| b(PluginSignal::Refresh(e))),
             self.invalidate_sink
                 .subscribe(move |e| c(PluginSignal::Invalidate(e))),
-            self.transport_sink
-                .subscribe(move |e| d(PluginSignal::Transport(e))),
         ])
     }
 }
@@ -1153,7 +1181,7 @@ mod off_main_tests;
 mod tests {
     use super::*;
     use tutti_plugin_types::fake::{FakeLoaded, FakePlugin};
-    use tutti_plugin_types::{InProcess, PluginPreset, PresetId};
+    use tutti_plugin_types::{PluginPreset, PresetId};
     use tutti_units::ParamId;
 
     /// The node of the fake, prepared and driven by hand.
@@ -1164,14 +1192,7 @@ mod tests {
     /// handle's plugin is shared with. A call off the main thread is answered by
     /// a thread that stands in for the main thread's tick.
     fn fake() -> (PluginHandle, FakePlugin, Unit) {
-        let (plugin, loaded) = FakePlugin::new();
-        let (client, handle) = crate::load_client::<FakeLoaded, f32>(
-            tutti_fixtures::main_thread(),
-            &tutti_fixtures::pumped_work(),
-            InProcess::origin(&loaded),
-            tutti_units::SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
+        let (handle, plugin, client) = crate::test_fake::load_fake(|_| {});
         let unit = Unit::new(
             client.bind(tutti_fixtures::tempo()),
             tutti_units::SampleRate::SR_48K,

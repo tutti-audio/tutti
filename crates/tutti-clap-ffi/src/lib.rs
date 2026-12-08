@@ -20,7 +20,7 @@
 //! | `EventSource`, `EventSink` | the host's input and output event lists as safe traits; the raw `clap_input_events` and `clap_output_events` exist only on the stack of the call that needs them |
 //! | `PortScratch`, `ProcessCall` | the channel-pointer tables and the one call that binds a block's buffers and runs the plugin |
 //! | `InputStream`, `OutputStream` | `clap_istream` and `clap_ostream` over byte buffers |
-//! | `TaskPool`, `GraphPool`, `PoolHandle` | `clap.thread-pool`: a plugin's `request_exec` served on a pool for the span of its `process` call; `TaskPool` is an `unsafe trait` (its `try_run` must return only once no participant is inside the job) and `GraphPool` is the one safe implementation, over a `tutti_graph::Pool`; a handle is bound to the instance it was made for and ignored by any other |
+//! | `TaskPool`, `GraphPool`, `PoolHandle` | `clap.thread-pool`: a plugin's `request_exec` served on a pool for the span of its `process` call; `TaskPool` is an `unsafe trait` (its `try_run` must return only once no participant is inside the job) and `GraphPool` is the one safe implementation, over a `tutti_graph::Pool` (its `tutti_graph_node::Helpers::try_run`); a handle is bound to the instance it was made for and ignored by any other |
 //! | `ThreadRoles` | which thread is the `[main-thread]` and `[audio-thread]`, and the lock that keeps audio-side entries from overlapping |
 //!
 //! ## How the thread rules are in the types

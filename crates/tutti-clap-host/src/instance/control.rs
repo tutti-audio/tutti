@@ -222,15 +222,6 @@ impl ClapLoaded {
     /// itself have asked for more.
     pub fn take_raised(&self, out: &mut Vec<Request>) {
         out.extend(tutti_plugin_types::taken(&self.host_state.requests));
-        self.take_transport(out);
-    }
-
-    /// The transport requests the plugin made since the last take, oldest
-    /// first.
-    fn take_transport(&self, out: &mut Vec<Request>) {
-        let mut asked = Vec::new();
-        self.host_state.transport.drain_into(&mut asked);
-        out.extend(asked.into_iter().map(Request::Transport));
     }
 
     /// [`Driven::take_requests`]: what the plugin raised from any thread, and
@@ -260,7 +251,6 @@ impl ClapLoaded {
             }
         }
         out.extend(tutti_plugin_types::taken(&self.host_state.requests));
-        self.take_transport(out);
         out.extend(
             self.woken
                 .timers
@@ -277,6 +267,12 @@ impl ClapLoaded {
 }
 
 impl Driven for ClapLoaded {
+    /// The queue the plugin's transport requests wait in, built with the
+    /// instance's host state.
+    fn transport_cells(&self) -> Option<&tutti_plugin_types::TransportCells> {
+        Some(&self.host_state.transport)
+    }
+
     /// The wiring read from the plugin now. Latency is read only while the
     /// plugin is active, which is when CLAP lets it change; a loaded plugin
     /// reports none.

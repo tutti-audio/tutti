@@ -14,17 +14,27 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
 use tutti_engine::Engine;
-use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
+use tutti_graph_node::{ForkByClone, Helpers, NodeKey, Prepare};
 use tutti_timeline::Transport;
 use tutti_units::{Hz, SampleRate, Samples, Seconds};
 
 /// A pool that counts the jobs it runs, so a test knows blocks spread.
 struct Counting(WorkerPool, Arc<AtomicUsize>);
 
-impl Pool for Counting {
+impl Helpers for Counting {
     fn participants(&self) -> usize {
         self.0.participants()
     }
+    fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
+        let ran = self.0.try_run(wake, job);
+        if ran {
+            self.1.fetch_add(1, Ordering::Relaxed);
+        }
+        ran
+    }
+}
+
+impl Pool for Counting {
     fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
         self.1.fetch_add(1, Ordering::Relaxed);
         self.0.run(wake, job);
