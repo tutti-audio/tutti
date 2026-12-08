@@ -876,6 +876,9 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         tutti_plugin_types::MIDI_STACK_BOUND.min(event_room)
     }
 
+    /// The event capacity of one chunk: the notes' room plus every param's
+    /// events over `block`. Before `prepare` the block is a 1-frame
+    /// placeholder, so the room is the minimum a later prepare widens.
     fn declared_room(
         event_room: std::num::NonZeroU32,
         params: usize,
@@ -1703,11 +1706,11 @@ mod declared_buses {
 
 /// The cut of one block's notes past `InProcessClient::note_bound`: the node's
 /// own, reported to the graph as dropped events and not as the plugin's loss.
-/// It refuses only note-ons: every other packet (a note-off, a controller, a
-/// SysEx7 packet of a multi-packet message) is admitted, so a cut packet is
-/// never part of a message. The chunk's list cap and `push_displacing` are
-/// the loss path for those, and the intake marks a refused SysEx group
-/// skipping.
+/// [`admits`](Self::admits) refuses only note-ons: every other packet (a
+/// note-off, a controller, a SysEx7 packet of a multi-packet message) is
+/// admitted, so a cut packet is never part of a message. A packet admitted
+/// into a full chunk list is lost there, through the list's cap and
+/// `push_displacing`, and the intake marks a refused SysEx group skipping.
 pub(super) struct NoteCut {
     left: u32,
     cut: u64,

@@ -25,12 +25,6 @@ impl PlayGrid {
     }
 }
 
-impl From<PlayGrid> for NonZeroU32 {
-    fn from(grid: PlayGrid) -> Self {
-        grid.0
-    }
-}
-
 /// The control grid: 32 play frames, the step every control lane and the
 /// envelope follower send on.
 pub const CONTROL_GRID: PlayGrid = PlayGrid(NonZeroU32::new(32).expect("32 is not zero"));
