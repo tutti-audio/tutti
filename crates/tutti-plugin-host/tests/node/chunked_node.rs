@@ -633,8 +633,8 @@ fn note_off(frame: usize, len: usize) -> Event {
 }
 
 /// **The cut of notes past the Processor's input room is the block's, not a
-/// piece's.** The room is 4 notes, so the node declares 4 plus 3 for its one
-/// parameter: 7 events. A block of 128 over a chunk of 64 carries six note-ons
+/// piece's.** The room is 4 notes; the node declares them plus its one
+/// parameter's events for the block, so the seven events below fit. A block of 128 over a chunk of 64 carries six note-ons
 /// (three in the first piece, three in the second) and a note-off after the
 /// bound is spent. The Processor is handed exactly 4 note-ons (3, then the 1
 /// the bound has left), and the note-off, and the 2 refused are counted lost
@@ -660,7 +660,15 @@ fn the_notes_past_the_bound_are_cut_across_the_pieces_of_a_block_and_a_note_off_
         note_on(67, 128),
         note_off(70, 128),
     ];
-    assert_eq!(events.len() as u32, ROOM + 3, "the declared room");
+    let declared = unit
+        .node
+        .shape()
+        .event_input_capacity
+        .map_or(0, |n| n.get());
+    assert!(
+        declared >= events.len() as u32,
+        "the declared room takes the block's events"
+    );
     unit.events(unit_in, &events);
     run_block(&mut unit, 0, 128);
     let seen = rig.seen.lock().unwrap();
