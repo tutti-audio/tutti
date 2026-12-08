@@ -98,7 +98,6 @@
 //!
 //! # Ports
 //!
-//!
 //! Bits 6 and 7 of the mode word (`mode | fault << 4 | ports << 6`, the fault being
 //! two bits) are the port behaviour: `PORTS_RAISE_OUTPUT_FLAG` raises the output
 //! port's silence flag over the audio written (every shell but the VST2's, which

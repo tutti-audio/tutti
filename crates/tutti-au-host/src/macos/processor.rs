@@ -988,6 +988,9 @@ impl AuProcessor {
         if let Some(midi_out) = &mut self.rendering.midi_out {
             midi_out.take_into(out);
         }
+        // The input pulls the unit made that the renderer refused.
+        let pulls = self.rendering.renderer.take_refused_pulls().dropped();
+        out.count_entries_refused(usize::try_from(pulls).unwrap_or(usize::MAX));
         if self.rendering.midi_out_refusal.is_some() && !self.refusal_counted {
             // A load-time fact with no event to carry it: counted once.
             out.count_midi_dropped(1);

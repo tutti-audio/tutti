@@ -224,8 +224,9 @@ pub(crate) struct RenderScratch {
     /// Pulls refused for want of an answer slot, counted where they happen.
     refused: CounterWriter<Losses>,
     /// The reader of `refused`.
-    #[cfg(test)]
     refused_pulls: Counter<Losses>,
+    /// What `refused_pulls` held when it was last taken.
+    refused_seen: Losses,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
@@ -248,7 +249,7 @@ impl Guarded for RenderScratch {
 
 impl RenderScratch {
     pub(crate) fn new(layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
-        let (refused, _refused_pulls) = counter::<Losses>();
+        let (refused, refused_pulls) = counter::<Losses>();
         let out_ch = layout.outputs.count() as usize;
         let in_ch = if layout.input_elements > 0 {
             layout.inputs.count() as usize
@@ -268,8 +269,8 @@ impl RenderScratch {
             stride: in_ch.max(out_ch),
             answer_pulls: 0,
             refused,
-            #[cfg(test)]
-            refused_pulls: _refused_pulls,
+            refused_pulls,
+            refused_seen: Losses::NONE,
             sample_position: 0.0,
             block_start: 0.0,
             staged: false,
@@ -277,10 +278,9 @@ impl RenderScratch {
         }
     }
 
-    /// The count of pulls refused for want of an answer slot.
-    #[cfg(test)]
-    pub(crate) fn refused_pulls(&self) -> Counter<Losses> {
-        self.refused_pulls.clone()
+    /// The pulls refused for want of an answer slot since the last call.
+    pub(crate) fn take_refused_pulls(&mut self) -> Losses {
+        self.refused_pulls.take_since(&mut self.refused_seen)
     }
 
     pub(crate) fn bind_output(&mut self, frames: u32) -> *mut AudioBufferList {
@@ -460,6 +460,12 @@ impl Renderer {
         self.scratch().emit_output(output);
     }
 
+    /// The input pulls the unit made that were refused for want of an answer
+    /// slot since the last call: the unit heard an error for each.
+    pub fn take_refused_pulls(&mut self) -> Losses {
+        self.scratch().take_refused_pulls()
+    }
+
     /// Sends the render cursor back to zero (see `reset` on the unit).
     pub fn reset_position(&mut self) {
         self.scratch().reset_position();
@@ -611,6 +617,26 @@ impl RenderScratch {
     }
 }
 
+/// Writes a pull's answer into `out`: `lead` frames of silence, then the staged
+/// frames, then silence, `requested` frames in all (fewer when `out` is shorter).
+fn answered<'a>(
+    out: &'a mut [f32],
+    staged: &[f32],
+    requested: usize,
+    lead: usize,
+) -> &'a mut [f32] {
+    let end = requested.min(out.len());
+    let lead = lead.min(end);
+    let n = requested
+        .saturating_sub(lead)
+        .min(staged.len())
+        .min(end - lead);
+    out[..lead].fill(f32::SILENCE);
+    out[lead..lead + n].copy_from_slice(&staged[..n]);
+    out[lead + n..end].fill(f32::SILENCE);
+    out
+}
+
 /// Serves `pull` into the unit's buffer list, and says whether the answer is
 /// silent by construction.
 ///
@@ -666,14 +692,7 @@ unsafe fn fill_input(
                         .and_then(|n| scratch.answer.get_mut(n * scratch.stride + ch))
                         .map(|out| {
                             let staged = scratch.inputs.get(ch).map_or(&[][..], |c| &c[skip..]);
-                            let n = requested.saturating_sub(lead).min(staged.len());
-                            let end = requested.min(out.len());
-                            let lead = lead.min(end);
-                            out[..lead].fill(f32::SILENCE);
-                            let n = n.min(end - lead);
-                            out[lead..lead + n].copy_from_slice(&staged[..n]);
-                            out[lead + n..end].fill(f32::SILENCE);
-                            out
+                            answered(out, staged, requested, lead)
                         })
                 }
                 None => scratch.silence.get_mut(ch),
@@ -1414,10 +1433,17 @@ mod tests {
             assert!(got[..lead].iter().all(|&v| v == 0.0));
             assert_eq!(got[lead..], ramp[skip..skip + 64 - lead]);
         }
-        let refused = scratch.refused_pulls();
-        assert_eq!(refused.get().dropped(), 0, "eight pulls fit");
+        assert_eq!(
+            scratch.take_refused_pulls(),
+            Losses::NONE,
+            "eight pulls fit"
+        );
         assert_eq!(null_pull(&mut scratch, 0.0, 64).0, -1);
-        assert_eq!(refused.get(), Losses::refused(1), "the ninth is counted");
+        assert_eq!(
+            scratch.take_refused_pulls(),
+            Losses::refused(1),
+            "the ninth is counted"
+        );
         for (ptr, offset) in held {
             // SAFETY: as above; the refused pull wrote nowhere.
             let got = unsafe { std::slice::from_raw_parts(ptr, 64) };
@@ -1427,6 +1453,47 @@ mod tests {
         }
         scratch.advance(64);
         assert_eq!(null_pull(&mut scratch, 0.0, 64).0, 0);
+    }
+
+    /// A buffer list longer than the answer slots' channel stride gets no data
+    /// for a channel past the stride, and the next slot's first channel, which
+    /// the flat index would otherwise reach, is left as it was.
+    #[test]
+    fn a_null_buffer_past_the_slot_stride_gets_no_data_and_spares_the_next_slot() {
+        let (mut scratch, _) = ramp_scratch(128, 0.0);
+        let mut list = RenderBufferList::new(ChannelLayout::QUAD);
+        let mut spare = AlignedChannels::new(4, 64);
+        let abl = list.bind(&mut spare, 64);
+        // SAFETY: `abl` is the live, bound list `bind` returned.
+        for buf in unsafe { iter_buffers_mut(abl) } {
+            buf.mData = std::ptr::null_mut();
+            buf.mDataByteSize = 64 * 4;
+        }
+        let pull = Pull {
+            bus: 0,
+            offset: 1.0,
+            frames: 64,
+        };
+        // SAFETY: `abl` is a valid list whose `mData` are null.
+        let (status, _) = unsafe { fill_input(&mut scratch, pull, abl) };
+        assert_eq!(status, 0);
+        // SAFETY: as above.
+        let buffers: Vec<_> = unsafe { iter_buffers_mut(abl) }
+            .map(|b| (b.mData.is_null(), b.mDataByteSize))
+            .collect();
+        assert_eq!(buffers[0], (false, 256));
+        assert_eq!(buffers[1], (false, 256));
+        for (ch, buffer) in buffers.iter().enumerate().skip(2) {
+            assert_eq!(*buffer, (true, 0), "channel {ch} is past the stride");
+        }
+        let next_slot = scratch
+            .answer
+            .get(scratch.stride)
+            .expect("slot 1, channel 0");
+        assert!(
+            next_slot.iter().all(|&v| v == 0.0),
+            "the pull took slot 0 and wrote nothing into slot 1"
+        );
     }
 
     /// A buffer the unit hands over with a null `mData` is pointed at the staged

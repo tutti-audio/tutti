@@ -269,12 +269,12 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
     }
 }
 
-/// `has_input` must agree with the AU's own input **element count** across every
+/// `input_elements` must agree with the AU's own input **element count** across every
 /// installed unit.
 ///
 /// ## What this does and does not prove
 ///
-/// `probe()` derives `has_input` from `bus_count(Input) > 0` rather than from
+/// `probe()` derives `input_elements` from `bus_count(Input) > 0` rather than from
 /// whether the input stream-format read succeeded. Those two differ only for an
 /// AU that *has* an input element but declines to report its format — for which
 /// the format-read inference would skip installing the render callback on a
@@ -309,12 +309,12 @@ fn has_input_agrees_with_the_input_element_count() {
         for info in tutti_au_host::component::enumerate_components_of_type(au_type) {
             let Ok(au) = Au::new(info.component, RATE, BLOCK) else {
                 // A unit that refuses to instantiate says nothing about
-                // `has_input`; skipping it does not weaken the invariant, which
+                // `input_elements`; skipping it does not weaken the invariant, which
                 // is asserted over the tally below.
                 continue;
             };
             let element_count = au.bus_count(BusDirection::Input);
-            // `num_inputs()` returns 0 exactly when `has_input` is false, so it
+            // `num_inputs()` returns 0 exactly when `input_elements` is 0, so it
             // is the observable face of the flag. Note this shares `probe()`'s
             // source, which is why the module doc above is explicit that this
             // assertion is consistency rather than discrimination.
@@ -322,7 +322,7 @@ fn has_input_agrees_with_the_input_element_count() {
             assert_eq!(
                 host_says_has_input,
                 element_count > 0,
-                "{}: has_input must equal (input element count > 0); the AU \
+                "{}: input_elements must equal (input element count > 0); the AU \
                  reports {element_count} input elements",
                 info.name
             );

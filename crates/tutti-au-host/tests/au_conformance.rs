@@ -128,8 +128,7 @@ fn initialize_and_uninitialize_are_idempotent() {
 ///
 /// The cost of getting it wrong: `initialize` fails for every instrument on the
 /// system, so the host cannot load a single AU synth. This asserts the gate keys
-/// off
-/// the AU's own `has_input`.
+/// off the AU's own `input_elements`.
 #[test]
 fn instrument_with_no_input_bus_initializes() {
     let _g = AU_LOCK.lock();
