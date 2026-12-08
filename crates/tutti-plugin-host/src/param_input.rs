@@ -430,7 +430,8 @@ mod tests {
     /// **Points sit at the union of the two parts' frames.** A base step to
     /// 0.2 on frame 2; an offset segment 0 to 0.4 over 8 frames from frame 4
     /// (its value after `j` frames is `0.4 (j + 1) / 8`); a base step to 0.6
-    /// on frame 6, which reads the offset segment's own value there, 0.2.
+    /// on frame 6, which reads the offset segment's own value there, 0.15
+    /// (0.6 + 0.15 = 0.75).
     /// The offset's arrival on frame 11 lands `0.6 + 0.4`, held to 1, and
     /// nothing follows it.
     ///
