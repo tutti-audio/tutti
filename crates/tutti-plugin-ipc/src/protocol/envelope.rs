@@ -119,6 +119,10 @@ pub enum AudioRequest {
     },
     /// Clear the plugin's internal state — tails, delay lines, voices.
     Reset,
+    /// End the plugin's processing (CLAP `stop_processing`, VST3
+    /// `setProcessing(false)`), in order with the blocks; it starts again in
+    /// the next block. Not answered.
+    Stop,
 }
 
 /// A reply on the audio connection.

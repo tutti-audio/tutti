@@ -110,9 +110,12 @@ impl Processor for IpcProcessor {
         Ok(())
     }
 
-    /// Nothing to stop: the chunk in flight stays where it is, and the next
-    /// call carries on from it.
-    fn stop(&mut self) {}
+    /// Queues the plugin's stop behind the chunks already sent. The chunk in
+    /// flight stays where it is, and the next call carries on from it.
+    fn stop(&mut self) {
+        // A refused stop is counted (`BridgeLosses::commands_refused`).
+        let _ = self.link.bridge.audio().stop_rt();
+    }
 
     /// Drops the chunk in flight and tells the server to reset. (What the
     /// chunk being filled held of MIDI is dropped with it, uncounted: the

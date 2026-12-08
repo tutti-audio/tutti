@@ -1156,6 +1156,22 @@ mod tests {
         t.join().unwrap();
     }
 
+    /// **A `Stop` dequeues in the order it was pushed, between the commands
+    /// around it**, and queuing it allocates nothing.
+    #[test]
+    fn a_stop_dequeues_between_the_commands_pushed_around_it() {
+        let (c, _parker) = channels();
+        assert_no_alloc::assert_no_alloc(|| {
+            assert!(c.push_block(AudioCommand::Reset));
+            assert!(c.push_block(AudioCommand::Stop));
+            assert!(c.push_block(AudioCommand::Reset));
+        });
+        assert!(matches!(c.pop_block(), Some(AudioCommand::Reset)));
+        assert!(matches!(c.pop_block(), Some(AudioCommand::Stop)));
+        assert!(matches!(c.pop_block(), Some(AudioCommand::Reset)));
+        assert!(c.pop_block().is_none());
+    }
+
     /// **Every command a full queue refuses is counted, and an accepted one is
     /// not**, whatever the caller does with the answer. The refusal path
     /// allocates nothing.
@@ -1172,7 +1188,7 @@ mod tests {
         );
         assert_no_alloc::assert_no_alloc(|| {
             for _ in 0..3 {
-                assert!(!c.push_block(AudioCommand::Reset));
+                assert!(!c.push_block(AudioCommand::Stop));
             }
         });
         assert_eq!(c.commands_refused_cell().get(), 3);

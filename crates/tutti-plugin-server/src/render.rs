@@ -127,6 +127,9 @@ pub(crate) trait RenderEnd: Render + Send {
     /// Forgets the plugin's signal history, between blocks. A plugin whose
     /// Processor is not here has nothing to forget.
     fn reset(&mut self);
+    /// Ends the plugin's processing, between blocks. A plugin whose Processor
+    /// is not here is already stopped.
+    fn stop(&mut self);
     /// The feeds sent the plugin each block, as it reports now.
     fn set_gates(&mut self, gates: HostGates);
     /// Delivers parameter changes between blocks by the format's own route
@@ -192,6 +195,12 @@ impl<P: Processor + 'static> RenderEnd for End<P> {
     fn reset(&mut self) {
         if let Some(processor) = self.rt.held() {
             processor.reset();
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(processor) = self.rt.held() {
+            processor.stop();
         }
     }
 
@@ -770,7 +779,7 @@ impl RenderSide {
     }
 
     /// Serves one message of the audio connection: `ProcessAudio` and
-    /// `ApplyParameters` (answered) and `Reset` (not).
+    /// `ApplyParameters` (answered) and `Reset` and `Stop` (not).
     ///
     /// # Errors
     ///
@@ -831,6 +840,14 @@ impl RenderSide {
             AudioRequest::Reset => {
                 if let Some(seat) = self.seat.as_mut() {
                     seat.reset();
+                }
+                Ok(None)
+            }
+            // Processing ends in order with the blocks, as a reset does; the
+            // next block starts it again.
+            AudioRequest::Stop => {
+                if let Some(seat) = self.seat.as_mut() {
+                    seat.stop();
                 }
                 Ok(None)
             }
@@ -1720,11 +1737,17 @@ mod tests {
     struct Faulty {
         mode: Mode,
         blocks: usize,
+        /// The stops the render side delivered.
+        stops: Arc<AtomicUsize>,
     }
 
     impl Faulty {
         fn new(mode: Mode) -> Self {
-            Self { mode, blocks: 0 }
+            Self {
+                mode,
+                blocks: 0,
+                stops: Arc::default(),
+            }
         }
     }
 
@@ -1776,6 +1799,10 @@ mod tests {
             false
         }
         fn reset(&mut self) {}
+
+        fn stop(&mut self) {
+            self.stops.fetch_add(1, Ordering::Relaxed);
+        }
         fn set_gates(&mut self, _: HostGates) {}
         fn flush_parameters(&mut self, _: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
             match self.mode {
@@ -1840,6 +1867,20 @@ mod tests {
         assert_eq!(applied_as(&mut side), ApplyOutcome::Refused);
         let (_link, mut side, _host) = seated(Faulty::new(Mode::Owned(Vec::new())));
         assert_eq!(applied_as(&mut side), ApplyOutcome::Applied);
+    }
+
+    /// **A `Stop` reaches the seated plugin once and is not answered**, and one
+    /// that finds no plugin does nothing (a stop after deactivation is
+    /// idempotent).
+    #[test]
+    fn a_stop_reaches_the_seated_plugin_once_and_is_not_answered() {
+        let (_link, mut side) = link().expect("bells");
+        assert!(side.handle(AudioRequest::Stop).unwrap().is_none());
+        let plugin = Faulty::new(Mode::Fail);
+        let stops = Arc::clone(&plugin.stops);
+        let (_link, mut side, _host) = seated(plugin);
+        assert!(side.handle(AudioRequest::Stop).unwrap().is_none());
+        assert_eq!(stops.load(Ordering::Relaxed), 1);
     }
 
     /// **A failed flush is counted on its own and its cause goes home**: the

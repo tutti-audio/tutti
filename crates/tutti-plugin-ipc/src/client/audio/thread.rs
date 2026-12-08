@@ -426,9 +426,8 @@ async fn audio_loop(
             channels.wait_for_block(parker, || !live(lifecycle) || !executor.is_alive());
             continue;
         };
-        // The settings asked for before a block go before it. A `Reset` takes
-        // none: it clears the plugin's signal history, which no setting changes
-        // the need for, and the next block applies them.
+        // The settings asked for before a block go before it. `Reset` and
+        // `Stop` take none: neither is a block, and the next block applies them.
         if let AudioCommand::Process(payload) = &cmd {
             while let Some(setting) = channels.take_request(Some(payload.seq)) {
                 apply_setting(channels, lifecycle, setting);
