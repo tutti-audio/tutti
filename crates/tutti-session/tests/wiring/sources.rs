@@ -5,7 +5,7 @@
 use tutti_buffers::{ChannelTopology, MaxBlock};
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
-use tutti_session::{Clock, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires};
+use tutti_session::{Clock, MainOutput, Mention, NodeDecl, Session, Wires};
 use tutti_units::{SampleRate, Samples};
 
 /// The main output fed `values`, one per channel from channel 0, with no

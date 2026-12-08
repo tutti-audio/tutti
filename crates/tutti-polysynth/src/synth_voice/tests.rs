@@ -5,17 +5,22 @@ const BASE: Hz = Hz::new(1000.0);
 
 fn voice(lfo_rate: Option<Hz>) -> SynthVoice {
     let filter_mod = FilterModConfig::new().lfo_depth(Bipolar::MAX);
-    let config = SynthConfig::new()
-        .filter(FilterType::Moog {
-            cutoff: BASE,
-            resonance: Resonance::NONE,
-            saturation: tutti_dsp::LadderSaturation::PerStage,
-        })
-        .filter_mod(match lfo_rate {
-            Some(rate) => filter_mod.lfo_rate(rate),
-            None => filter_mod,
-        });
-    SynthVoice::from_config(&config, SampleRate::SR_48K, UnisonVoices::ONE)
+    let filter = FilterType::Moog {
+        cutoff: BASE,
+        resonance: Resonance::NONE,
+        saturation: tutti_dsp::LadderSaturation::PerStage,
+    };
+    let filter_mod = match lfo_rate {
+        Some(rate) => filter_mod.lfo_rate(rate),
+        None => filter_mod,
+    };
+    SynthVoice::from_parts(
+        filter,
+        filter_mod,
+        None,
+        SampleRate::SR_48K,
+        UnisonVoices::ONE,
+    )
 }
 
 /// **A filter LFO with no rate does not move the cutoff**, whatever its depth:
@@ -75,4 +80,84 @@ fn a_channels_pan_is_rp_036_scaled_to_unity_at_the_centre_with_exact_dead_sides(
     let (l, r) = pair(0.25);
     let want = (std::f64::consts::FRAC_PI_4 * 1.25).tan();
     assert!(((r / l) - want).abs() < 1e-14, "{}", r / l);
+}
+
+fn moog_voice(resonance: f64, filter_mod: FilterModConfig) -> SynthVoice {
+    SynthVoice::from_parts(
+        FilterType::Moog {
+            cutoff: BASE,
+            resonance: Resonance::new(resonance),
+            saturation: tutti_dsp::LadderSaturation::PerStage,
+        },
+        filter_mod,
+        None,
+        SampleRate::SR_48K,
+        UnisonVoices::ONE,
+    )
+}
+
+/// **CC71 blends the ladder resonance from its base toward the 0.95 ceiling**: full is the
+/// ceiling, half is the midpoint.
+#[test]
+fn apply_cc_resonance_blends_the_base_toward_the_ceiling() {
+    let mut v = moog_voice(0.4, FilterModConfig::new());
+    v.apply_cc(CCNumber::RESONANCE, Normalized::of(1.0));
+    assert!((v.modulated_resonance().get() - 0.95).abs() < 1e-12);
+    v.apply_cc(CCNumber::RESONANCE, Normalized::of(0.5));
+    assert!((v.modulated_resonance().get() - (0.4 + 0.5 * (0.95 - 0.4))).abs() < 1e-12);
+}
+
+/// **CC74 moves the cutoff `4^(v - 0.5)`**: the centre leaves the base, full doubles it.
+#[test]
+fn apply_cc_brightness_moves_the_cutoff_two_octaves_per_unit() {
+    let channel = ChannelState::new(Semitones::new(2.0));
+    let mut v = moog_voice(0.0, FilterModConfig::new());
+    v.apply_cc(CCNumber::BRIGHTNESS, Normalized::of(0.5));
+    assert_eq!(v.modulated_cutoff(64, SampleRate::SR_48K, &channel), BASE);
+    v.apply_cc(CCNumber::BRIGHTNESS, Normalized::of(1.0));
+    assert_eq!(
+        v.modulated_cutoff(64, SampleRate::SR_48K, &channel),
+        Hz::new(2000.0)
+    );
+}
+
+/// **A controller that is not CC71 or CC74 is not the voice's**: it changes neither reading.
+#[test]
+fn apply_cc_ignores_every_other_controller() {
+    let mut v = moog_voice(0.4, FilterModConfig::new());
+    let before = v.sound_controllers();
+    v.apply_cc(CCNumber::VOLUME, Normalized::of(1.0));
+    v.apply_cc(CCNumber::MOD_WHEEL, Normalized::of(0.0));
+    assert_eq!(v.sound_controllers(), before);
+}
+
+/// **A legato move keeps the gain's velocity and takes the new one for the filter**: the
+/// cutoff follows `1 - d/2 + v d/2` at the new velocity while the voice's gain is the old
+/// velocity's.
+#[test]
+fn a_legato_move_keeps_the_gain_velocity_and_takes_the_new_velocity_for_the_filter() {
+    let depth = 0.8;
+    let mut v = moog_voice(
+        0.0,
+        FilterModConfig::new().velocity_depth(Bipolar::of(depth)),
+    );
+    let channel = ChannelState::new(Semitones::new(2.0));
+    let (old, new) = (Velocity::new(0.9), Velocity::new(0.25));
+    v.note_on(
+        NoteNumber::of(60),
+        MidiChannel::FIRST,
+        old,
+        Semitones::UNISON,
+    );
+    let gain = v.voice_gain(&channel);
+    v.legato(
+        NoteNumber::of(64),
+        MidiChannel::FIRST,
+        new,
+        Semitones::UNISON,
+    );
+    assert_eq!(v.voice_gain(&channel), gain);
+    let expected = BASE.get() * (1.0 - depth * 0.5 + new.get() * depth * 0.5);
+    let cutoff = v.modulated_cutoff(64, SampleRate::SR_48K, &channel);
+    assert!((cutoff.get() - expected).abs() < 1e-9, "{cutoff:?}");
 }

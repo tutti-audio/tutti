@@ -12,7 +12,7 @@ use crate::loading::Spec;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin_types::PluginRef;
-use tutti_session::{MainOutput, Mention, PluginDecl, Session, WireStart as _};
+use tutti_session::{MainOutput, Mention, PluginDecl, Session};
 use tutti_units::{Latency, SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;

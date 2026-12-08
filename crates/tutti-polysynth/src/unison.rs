@@ -7,7 +7,7 @@
 //! array index rather than the trigonometry.
 
 use tutti_buffers::Float;
-use tutti_rt::{Param, SplitMix64};
+use tutti_rt::SplitMix64;
 use tutti_units::{Amplitude, CentsSpan, Pan, Phase, Spread};
 
 pub(crate) const MAX_UNISON_VOICES: usize = UnisonVoices::MAX as usize;
@@ -82,6 +82,14 @@ impl From<UnisonVoices> for u8 {
     }
 }
 
+/// What a unison stack is made of, as the synth's structure: a stack of another size or
+/// phase scatter is another synth. The stack's detune and spread are params, not structure.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnisonStructure {
+    pub(crate) voice_count: UnisonVoices,
+    pub(crate) phase_randomize: bool,
+}
+
 /// Stacked, detuned copies of a single note — the "supersaw" thickener.
 ///
 /// Every field here multiplies the cost of *each* voice: a synth with
@@ -89,12 +97,15 @@ impl From<UnisonVoices> for u8 {
 /// sub-voices are summed to a constant-power total, so raising
 /// [`voice_count`](Self::voice_count) thickens the tone without raising the
 /// level.
+///
+/// Handed to `SynthConfig::unison`, the voice count and phase scatter become the synth's
+/// structure and the detune and spread the starting values of its `Detune` and
+/// `StereoSpread` params.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnisonConfig {
-    pub(crate) voice_count: UnisonVoices,
-    pub(crate) detune_cents: CentsSpan,
-    pub(crate) stereo_spread: Spread,
-    pub(crate) phase_randomize: bool,
+    pub(crate) structure: UnisonStructure,
+    pub(crate) detune: CentsSpan,
+    pub(crate) spread: Spread,
 }
 
 impl UnisonConfig {
@@ -103,10 +114,12 @@ impl UnisonConfig {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            voice_count: UnisonVoices::ONE,
-            detune_cents: CentsSpan::ZERO,
-            stereo_spread: Spread::POINT,
-            phase_randomize: false,
+            structure: UnisonStructure {
+                voice_count: UnisonVoices::ONE,
+                phase_randomize: false,
+            },
+            detune: CentsSpan::ZERO,
+            spread: Spread::POINT,
         }
     }
 
@@ -115,17 +128,17 @@ impl UnisonConfig {
     /// sounded.
     #[must_use]
     pub const fn voice_count(mut self, count: UnisonVoices) -> Self {
-        self.voice_count = count;
+        self.structure.voice_count = count;
         self
     }
 
     /// Detune amount as a [`CentsSpan`], applied symmetrically: sub-voices are spaced
-    /// evenly over +-this value, so the outermost pair sits `2 * detune_cents`
+    /// evenly over +-this value, so the outermost pair sits `2 * detune`
     /// apart and the centre (odd counts only) stays at the written pitch.
     /// A few cents is a chorus shimmer; tens of cents is an overtly out-of-tune stack.
     #[must_use]
-    pub const fn detune_cents(mut self, detune: CentsSpan) -> Self {
-        self.detune_cents = detune;
+    pub const fn detune(mut self, detune: CentsSpan) -> Self {
+        self.detune = detune;
         self
     }
 
@@ -134,8 +147,8 @@ impl UnisonConfig {
     /// left and hard right, with the rest spaced evenly between. Pans track
     /// detune position, so the lowest sub-voice is always the leftmost.
     #[must_use]
-    pub const fn stereo_spread(mut self, spread: Spread) -> Self {
-        self.stereo_spread = spread;
+    pub const fn spread(mut self, spread: Spread) -> Self {
+        self.spread = spread;
         self
     }
 
@@ -148,7 +161,7 @@ impl UnisonConfig {
     /// render is reproducible.
     #[must_use]
     pub const fn phase_randomize(mut self, randomize: bool) -> Self {
-        self.phase_randomize = randomize;
+        self.structure.phase_randomize = randomize;
         self
     }
 }
@@ -182,25 +195,21 @@ const PHASE_SEED: u64 = 12345;
 
 #[derive(Debug, Clone)]
 pub(crate) struct UnisonEngine {
-    config: UnisonConfig,
+    structure: UnisonStructure,
     voices: [UnisonVoiceParams; MAX_UNISON_VOICES],
     rng: SplitMix64,
-    /// Control-rate-modulatable mirrors of `config.detune_cents` /
-    /// `config.stereo_spread`. A modulator writes these (through the
-    /// synth's `ParamSet`); [`sync_from_atomics`](Self::sync_from_atomics),
-    /// called once per block, folds any change back into `config` + a
-    /// recompute. Detune/spread only affect per-voice params on recompute (not
-    /// per-sample), so a block-rate sync is exact.
-    detune: Param<CentsSpan>,
-    spread: Param<Spread>,
+    /// The detune and spread the per-voice params were last derived from: the synth reads
+    /// its cells once per block and hands them to [`sync`](Self::sync). Detune and spread
+    /// only affect per-voice params on recompute (not per-sample), so a block-rate sync is
+    /// exact.
+    detune: CentsSpan,
+    spread: Spread,
 }
 
 impl UnisonEngine {
-    pub(crate) fn new(config: UnisonConfig) -> Self {
-        let detune = Param::new(config.detune_cents);
-        let spread = Param::new(config.stereo_spread);
+    pub(crate) fn new(structure: UnisonStructure, detune: CentsSpan, spread: Spread) -> Self {
         let mut engine = Self {
-            config,
+            structure,
             voices: [UnisonVoiceParams::default(); MAX_UNISON_VOICES],
             rng: SplitMix64::new(PHASE_SEED),
             detune,
@@ -210,53 +219,27 @@ impl UnisonEngine {
         engine
     }
 
-    /// Stops sharing the detune and spread cells with the live engine and its
-    /// mod targets, keeping their current values (see `Param::detach`): the
-    /// half of `PolySynth`'s `fork_fresh` that makes a fork render the unison
-    /// it was taken with.
-    pub(crate) fn detach(&mut self) {
-        self.detune.detach();
-        self.spread.detach();
-    }
-
-    /// The detune cell (cents), for the synth's declared params.
-    pub(crate) fn detune(&self) -> &Param<CentsSpan> {
-        &self.detune
-    }
-
-    /// The stereo-spread cell (0..1), for the synth's declared params.
-    pub(crate) fn spread(&self) -> &Param<Spread> {
-        &self.spread
-    }
-
-    /// Folds any change to the detune/spread atomics back into
-    /// `config` and recompute per-voice params. Called once per block. Cheap
-    /// when nothing moved (compares against the current config first).
-    ///
-    /// `driven` is the block's detune and spread from the synth's param
-    /// ports where a lane drives them; `None` reads the atomic.
-    pub(crate) fn sync_from_atomics(&mut self, [detune, spread]: [Option<f64>; 2]) {
-        // A lane's value is any float; the span saturates it (a negative
-        // detune is no detune), so the comparison against the stored config
-        // never recomputes a block for an out-of-range lane.
-        let detune = detune.map_or_else(|| self.detune.load(), CentsSpan::clamped);
-        let spread = Spread::new_clamped(spread.unwrap_or_else(|| self.spread.load().get()));
-        let changed = detune != self.config.detune_cents
-            || (spread.get() - self.config.stereo_spread.get()).abs() > f64::EPSILON;
+    /// Takes the block's detune and spread (`None` is unchanged) and recomputes the
+    /// per-voice params when either moved. Called once per block; cheap when nothing moved.
+    pub(crate) fn sync(&mut self, detune: Option<CentsSpan>, spread: Option<Spread>) {
+        let detune = detune.unwrap_or(self.detune);
+        let spread = spread.unwrap_or(self.spread);
+        let changed =
+            detune != self.detune || (spread.get() - self.spread.get()).abs() > f64::EPSILON;
         if changed {
-            self.config.detune_cents = detune;
-            self.config.stereo_spread = spread;
+            self.detune = detune;
+            self.spread = spread;
             self.recompute_params();
         }
     }
 
     pub(crate) fn recompute_params(&mut self) {
-        let count = usize::from(self.config.voice_count.get());
+        let count = usize::from(self.structure.voice_count.get());
 
         let amplitude = Amplitude::new(1.0 / (count as f64).sqrt());
         // A converter, not a divide: the span's unit changes from cents to
         // semitones here.
-        let detune_semitones = self.config.detune_cents.to_semitones();
+        let detune_semitones = self.detune.to_semitones();
 
         for i in 0..count {
             let position = if count == 1 {
@@ -269,7 +252,7 @@ impl UnisonEngine {
             // voice's position stays in the unit, and the exponent conversion
             // happens once at the end.
             let freq_ratio = (detune_semitones * position).to_pitch_ratio();
-            let pan = Pan::new(position * self.config.stereo_spread.get());
+            let pan = Pan::new(position * self.spread.get());
 
             // The phase offset is kept: it is the last `randomize_phases`
             // draw, not a function of detune or spread, and a detune moving
@@ -294,14 +277,14 @@ impl UnisonEngine {
     /// own stack: two notes of a chord struck together get different phases.
     /// Without `phase_randomize` every phase is [`Phase::START`].
     pub(crate) fn randomize_phases(&mut self) -> &[UnisonVoiceParams] {
-        if !self.config.phase_randomize {
+        if !self.structure.phase_randomize {
             for v in &mut self.voices {
                 v.phase_offset = Phase::START;
             }
             return self.all_params();
         }
 
-        let count = usize::from(self.config.voice_count.get());
+        let count = usize::from(self.structure.voice_count.get());
 
         for i in 0..count {
             self.voices[i].phase_offset = Phase::new(f64::from_fraction_bits(self.rng.next_u64()));
@@ -311,7 +294,7 @@ impl UnisonEngine {
 
     #[inline]
     pub(crate) fn voice_count(&self) -> UnisonVoices {
-        self.config.voice_count
+        self.structure.voice_count
     }
 
     #[inline]
@@ -321,11 +304,7 @@ impl UnisonEngine {
 
     #[inline]
     pub(crate) fn all_params(&self) -> &[UnisonVoiceParams] {
-        &self.voices[..usize::from(self.config.voice_count.get())]
-    }
-
-    pub(crate) fn config(&self) -> &UnisonConfig {
-        &self.config
+        &self.voices[..usize::from(self.structure.voice_count.get())]
     }
 }
 

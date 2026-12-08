@@ -4,8 +4,8 @@
 //! The node below states its params in an order no sorted guess would give
 //! (`Q` before `Cutoff`, a counted kind last), so a port is not the position a
 //! reader would assume. A source steps `Cutoff` and the second band's
-//! `Threshold`; the node's outputs show which param each read took. An
-//! old-form node in the same graph is driven through its own declaration.
+//! `Threshold`; the node's outputs show which param each read took. A
+//! second node in the same graph is driven through its own declaration.
 
 use tutti_graph::testing::param_in;
 use tutti_graph::{
@@ -15,12 +15,8 @@ use tutti_graph::{
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph_node::{
-    Cx, Io, Node, NodeKey, ParamInput, ParamNode, ParamSet, Params, Prepare, Shape, Status,
-    declare_params,
-};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, ParamInput, ParamNode, Prepare, Shape, Status};
 use tutti_node_contract::assert_param_fork;
-use tutti_rt::Param;
 use tutti_units::{Db, Hz, Q, UnitAddr, UnitParam};
 
 /// Four outputs: the reads of `Cutoff`, `Q`, band 1 and band 0.
@@ -89,25 +85,35 @@ fn bank() -> Bank {
     )
 }
 
-/// The old form: one `Cutoff` cell, inserted as `Params(..)`. Its one output
-/// is the read of `Cutoff`.
+/// One `Cutoff`; its one output is the read of `Cutoff`.
 #[derive(Clone)]
-struct Old {
-    cutoff: Param<Hz>,
+pub struct Solo {
+    cells: SoloCells,
 }
 
-declare_params!([] Old, n {
-    Cutoff => Hz = &n.cutoff,
-});
+#[derive(Clone, Debug, tutti_graph_node::Params)]
+#[params(node = Solo, cells = SoloCells)]
+pub struct SoloConfig {
+    #[param(Cutoff, default = Hz::new(500.0))]
+    cutoff: Hz,
+}
 
-impl Node for Old {
+impl From<SoloConfig> for Solo {
+    fn from(config: SoloConfig) -> Self {
+        Self {
+            cells: SoloCells::from_config(&config),
+        }
+    }
+}
+
+impl Node for Solo {
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
         let cutoff = self.declared_param::<{ UnitParam::Cutoff as u16 }, _>(&io);
-        show(io.output(0), cutoff, self.cutoff.load().get());
+        show(io.output(0), cutoff, self.cells.cutoff.load().get());
         Status::Modified
     }
     fn reset(&mut self) {}
@@ -116,22 +122,11 @@ impl Node for Old {
     }
 }
 
-impl ParamNode for Old {
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut f = self.clone();
-        f.cutoff.detach();
-        f
-    }
-}
-
 use crate::steps::Steps;
 
 const NODE: NodeKey = NodeKey(1);
 const SRC: NodeKey = NodeKey(2);
-const OLD: NodeKey = NodeKey(3);
+const SOLO: NodeKey = NodeKey(3);
 
 fn render_block(exec: &mut Executor, outputs: usize) -> Vec<Vec<f32>> {
     common::block(exec, 64, outputs)
@@ -299,39 +294,32 @@ fn a_fork_starts_from_each_indexs_value() {
     assert!(l1.iter().all(|&x| x == -1.0), "the live node moved on");
 }
 
-/// An old-form node (`Params(..)`) and a new-form node (bare) in one graph,
-/// each driven through its own declaration: the old one's `Cutoff` follows
-/// its lane, the new one's second band follows its lane, and neither read
-/// moves the other node's params.
+/// Two nodes in one graph, each driven through its own declaration: a lane
+/// into one node's `Cutoff` leaves the other node's `Cutoff` on its base, and
+/// the bank's second band follows its own lane.
 #[test]
-fn an_old_form_node_and_a_new_form_node_share_a_graph() {
+fn a_lane_into_one_nodes_cutoff_leaves_another_nodes_cutoff_on_its_base() {
     let (mut ed, mut exec): (Editor, Executor) = Editor::new(prepare(64));
     ed.insert(NODE, "bank", bank());
-    let old = ed
-        .insert(
-            OLD,
-            "old",
-            Params(Old {
-                cutoff: Param::new(Hz::new(500.0)),
-            }),
-        )
+    let solo = ed
+        .insert(SOLO, "solo", Solo::from(SoloConfig::new()))
         .controls;
     let to = vec![
         (UnitAddr::from(UnitParam::Cutoff), 7_000.0),
         (UnitAddr::new(UnitParam::Threshold, 1), -3.0),
     ];
     ed.insert(SRC, "steps", tutti_graph_node::ForkByClone(Steps { to }));
-    // Outputs: the old node's read, then the bank's cutoff, band 1 and q.
+    // Outputs: the solo node's read, then the bank's cutoff, band 1 and q.
     ed.wire_declared_outputs(vec![
-        PortSource::Node(OutputPort::new(OLD, 0)),
+        PortSource::Node(OutputPort::new(SOLO, 0)),
         PortSource::Node(OutputPort::new(NODE, 0)),
         PortSource::Node(OutputPort::new(NODE, 2)),
         PortSource::Node(OutputPort::new(NODE, 1)),
     ])
     .unwrap();
-    // `Cutoff` drives the old node only; band 1 drives the bank only.
+    // `Cutoff` drives the solo node only; band 1 drives the bank only.
     ed.connect_param(
-        param_in(OLD, UnitAddr::from(UnitParam::Cutoff)),
+        param_in(SOLO, UnitAddr::from(UnitParam::Cutoff)),
         EventOutputPort::new(SRC, 0),
     )
     .unwrap();
@@ -342,12 +330,12 @@ fn an_old_form_node_and_a_new_form_node_share_a_graph() {
     .unwrap();
     ed.commit().expect("commits");
     exec.apply_pending();
-    let [old_cutoff, bank_cutoff, band1, q]: [Vec<f32>; 4] =
+    let [solo_cutoff, bank_cutoff, band1, q]: [Vec<f32>; 4] =
         render_block(&mut exec, 4).try_into().unwrap();
     ed.collect();
     assert!(
-        old_cutoff.iter().all(|&x| x == 7_000.0),
-        "old node follows its lane"
+        solo_cutoff.iter().all(|&x| x == 7_000.0),
+        "solo node follows its lane"
     );
     assert!(
         bank_cutoff.iter().all(|&x| x == 1_000.0),
@@ -359,8 +347,8 @@ fn an_old_form_node_and_a_new_form_node_share_a_graph() {
     );
     assert!(q.iter().all(|&x| x == 0.5), "bank q is on its base");
     assert_eq!(
-        old.get(UnitParam::Cutoff),
+        solo.get(UnitParam::Cutoff),
         Some(500.0),
-        "the old node's knob is untouched"
+        "the solo node's knob is untouched"
     );
 }

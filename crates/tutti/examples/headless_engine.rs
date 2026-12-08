@@ -3,7 +3,7 @@
 //! commits the edits. Run (needs a sound card):
 //! `cargo run -p tutti --features device --example headless_engine`
 use tutti::graph::ForkByClone;
-use tutti::{Amplitude, Hz, MainOutput, Mention, NodeDecl, Session, SessionEvent, WireStart};
+use tutti::{Amplitude, Hz, MainOutput, Mention, NodeDecl, Session, SessionEvent};
 use tutti_nodes::testing::Osc;
 
 /// What `Session::update` found: faults and dropouts (a refused commit, a

@@ -13,9 +13,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph_node::{ForkByClone, declick_frames};
 use tutti_nodes::testing::Const;
-use tutti_session::{
-    Declarations, Graph, KeyError, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
-};
+use tutti_session::{Declarations, Graph, KeyError, MainOutput, Mention, NodeDecl, Session, Wires};
 use tutti_units::SampleRate;
 
 /// `DECLICK` at the session's 48 kHz.

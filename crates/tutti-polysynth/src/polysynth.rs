@@ -11,26 +11,138 @@
 //! renders the step and ramps every lane to its targets. The mix lives in the
 //! bank, so no scratch is sized to a block.
 
-use crate::SynthConfig;
-use crate::UnisonVoices;
+use std::num::NonZeroUsize;
+
 use crate::bank::{CONTROL_BLOCK, VoiceBank};
 use crate::lane::SynthFloat;
 use crate::mpe::MpeControl;
 use crate::synth_voice::SynthVoice;
 use crate::tuning::key_freq;
 use crate::voice::Gate;
-use crate::{SynthVoices, SynthVoicesConfig, UnisonEngine};
-use tutti_graph_node::{EventKind, SubBlocks};
+use crate::{
+    FilterModConfig, FilterType, OscillatorType, PortamentoConfig, SynthVoices, SynthVoicesConfig,
+    Tuning, UnisonConfig, UnisonEngine, UnisonStructure, UnisonVoices, VoiceMode,
+};
+use tutti_graph_node::{EventKind, Params, SubBlocks};
+use tutti_midi_protocol::SysexDeviceId;
 use tutti_midi_protocol::channel_voice;
 use tutti_midi_protocol::{PitchBendSensitivity, UniversalReader};
-use tutti_music::Note;
-use tutti_rt::Param;
+use tutti_music::{Adsr, Note};
 use tutti_ump::NoteId;
 use tutti_ump::{
-    Attribute, CCNumber, MidiChannel, NoteNumber, RegisteredPerNoteController, Ump, Voice2,
+    Attribute, CCNumber, MidiChannel, MidiGroup, NoteNumber, RegisteredPerNoteController, Ump,
+    Voice2,
 };
-use tutti_units::{Amplitude, Hz, Normalized, SampleRate, Samples, Semitones, Tail, Velocity};
-use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Stop};
+use tutti_units::{
+    Amplitude, CentsSpan, Hz, Normalized, SampleRate, Samples, Semitones, Spread, Tail, Velocity,
+};
+use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Order, Steal, Stop};
+
+/// Everything a [`PolySynth`] is built from.
+///
+/// Start from [`SynthConfig::new`], chain the options that differ, and hand it to
+/// `PolySynth::from`. The rate is not here: the synth renders at the rate its graph
+/// prepares it at. Each option is a chained method of its field's name taking its value,
+/// except [`unison`](Self::unison), which is written by hand and alone sets the `detune` and
+/// `stereo_spread` params (they have no chained option of their own).
+///
+/// # Most of this is construction-only
+///
+/// The synth keeps the config and reads parts of it per block, but the voice bank every
+/// voice renders in is built once from `oscillator`, `filter` and `envelope`. Changing those
+/// three needs a new synth. Once the synth is in a graph, its live controls are its
+/// `ParamSet`: the master `Volume` and, with a unison stack, `Detune` and `StereoSpread`.
+/// Everything else here is read per note or per sample and has no control after the synth is
+/// built.
+///
+/// # The options
+///
+/// - `polyphony`: how many notes may sound at once, 8 by default. Every voice is fully
+///   constructed up front, so it is a memory and CPU budget rather than a ceiling.
+/// - `voice_mode`: poly (the default), mono or legato. Under mono and legato only slot 0 is
+///   used, whatever `polyphony` says.
+/// - `oscillator`, `filter` and `envelope`: the waveform (a saw), the filter (none) and the
+///   amplitude envelope every voice runs. The envelope's release sets the synth's `tail()`.
+///   The filter's cutoff moves at runtime under `filter_mod`, CC74 and MPE slide.
+/// - `portamento`: the glide the synth gives a note on its own, `None` (the default) for
+///   none. A note also glides when the MIDI stream asks for it (CC 65 with CC 5, or CC 84),
+///   which replaces this one for that note.
+/// - `steal`: which voice goes when all are busy (the oldest).
+/// - `tuning`: the scale the synth starts with, tuning program 0 of bank 0; equal
+///   temperament at A4 = 440 Hz by default.
+/// - `pitch_bend_range`: how far a full-scale channel bend sweeps, a whole tone by default.
+/// - `filter_mod`: cutoff modulation sources, every depth zero by default.
+/// - `group` and `device`: the Group whose channels the synth plays (the first) and the
+///   Universal System Exclusive device id it answers to besides the all-call.
+/// - `volume`: the master gain the synth starts at, a linear [`Amplitude`]; `1.0` (the
+///   default) is unity and values above it boost. A value below zero reads as zero. A
+///   synth built from a config whose volume is NaN or infinite starts silent; a session
+///   refuses such a value at the patch.
+///
+/// [`unison`](Self::unison) stacks detuned sub-voices per note.
+#[derive(Debug, Clone, PartialEq, Params)]
+#[params(node = PolySynth<F>, cells = SynthCells, node_generics(F: SynthFloat))]
+pub struct SynthConfig {
+    #[option(default = Self::DEFAULT_POLYPHONY)]
+    polyphony: NonZeroUsize,
+    #[option(default = VoiceMode::Poly)]
+    voice_mode: VoiceMode,
+    #[option(default = OscillatorType::default())]
+    oscillator: OscillatorType,
+    #[option(default = FilterType::default())]
+    filter: FilterType,
+    #[option(default = Adsr::default())]
+    envelope: Adsr,
+    #[option(default = None)]
+    portamento: Option<PortamentoConfig>,
+    #[option(default = None, unchained)]
+    unison: Option<UnisonStructure>,
+    #[option(default = Steal::By(Order::Oldest))]
+    steal: Steal,
+    #[option(default = Tuning::equal_temperament())]
+    tuning: Tuning,
+    #[option(default = Semitones::new(2.0))]
+    pitch_bend_range: Semitones,
+    #[option(default = FilterModConfig::new())]
+    filter_mod: FilterModConfig,
+    #[option(default = MidiGroup::FIRST)]
+    group: MidiGroup,
+    #[option(default = SysexDeviceId::DEFAULT)]
+    device: SysexDeviceId,
+    #[param(Volume, default = Amplitude::UNITY, whole)]
+    volume: Amplitude,
+    #[param(Detune, unchained)]
+    detune: Option<CentsSpan>,
+    #[param(StereoSpread, unchained)]
+    stereo_spread: Option<Spread>,
+}
+
+impl SynthConfig {
+    /// The polyphony of [`new`](Self::new): 8 voices.
+    pub const DEFAULT_POLYPHONY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
+
+    /// Detuned stacked sub-voices per note; without it (the default) each voice runs one
+    /// oscillator. It allocates that many sub-voice lanes *per voice*, so the real oscillator
+    /// count is `polyphony * voice_count`. A synth built without it has no unison engine to
+    /// configure later.
+    ///
+    /// The stack's voice count and phase scatter are the synth's structure. Its detune and
+    /// spread are the starting values of the synth's `Detune` and `StereoSpread` params,
+    /// which exist exactly when this is set; they live in the param cells alone.
+    #[must_use]
+    pub fn unison(mut self, unison: UnisonConfig) -> Self {
+        self.unison = Some(unison.structure);
+        self.detune = Some(unison.detune);
+        self.stereo_spread = Some(unison.spread);
+        self
+    }
+}
+
+impl Default for SynthConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// A polyphonic subtractive synthesizer: a MIDI-driven voice allocator over a
 /// SIMD voice bank.
@@ -42,6 +154,8 @@ use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Stop};
 /// hands back a `tutti_graph_node::ParamSet` over its live params, by
 /// `UnitParam`: `Volume` (master gain, linear), and with a unison engine
 /// `Detune` (cents) and `StereoSpread` (0..1).
+/// A fork of the graph (an offline export) is `ParamNode::fork_fresh` of it: a fork carries
+/// no sounding voice and starts from the values last set through the set, its cells its own.
 ///
 /// The event input accepts MIDI 1.0 and MIDI 2.0 (UMP) channel-voice
 /// messages, including MIDI 2.0 per-note controllers. MPE zones are not its
@@ -98,8 +212,9 @@ pub struct PolySynth<F: SynthFloat> {
     /// Where each channel's pitch stands, as the note logic last said: what
     /// its wheel times its sensitivity comes to.
     bends: [tutti_units::Semitones; 16],
-    /// The per-note sensitivity a reset returns to: the construction value.
-    master_volume: Param<Amplitude>,
+    /// The cells of the synth's params: master volume and, with a unison engine, detune and
+    /// spread.
+    cells: SynthCells,
     /// The last finite master volume the node read: a cell a host wrote a NaN
     /// or an infinity into reads as this, not as itself.
     last_volume: Amplitude,
@@ -124,7 +239,10 @@ impl<F: SynthFloat> From<SynthConfig> for PolySynth<F> {
     /// belongs off the audio thread. There is no upper bound on the polyphony:
     /// every voice is built up front, so it is a memory and CPU budget, not a
     /// real-time risk.
-    fn from(config: SynthConfig) -> Self {
+    fn from(mut config: SynthConfig) -> Self {
+        if !config.volume.get().is_finite() {
+            config.volume = Amplitude::SILENT;
+        }
         let polyphony = config.polyphony.get();
         let allocator_config = SynthVoicesConfig::new()
             .max_voices(config.polyphony)
@@ -135,7 +253,13 @@ impl<F: SynthFloat> From<SynthConfig> for PolySynth<F> {
         let mut allocator = SynthVoices::new(allocator_config);
         allocator.store_initial_tuning(config.tuning.table());
 
-        let unison = config.unison.as_ref().map(|u| UnisonEngine::new(u.clone()));
+        let unison = config.unison.as_ref().map(|structure| {
+            UnisonEngine::new(
+                structure.clone(),
+                config.detune.unwrap_or(CentsSpan::ZERO),
+                config.stereo_spread.unwrap_or(Spread::POINT),
+            )
+        });
         // The engine's count: voices and bank must match its params.
         let unison_count = unison
             .as_ref()
@@ -143,12 +267,20 @@ impl<F: SynthFloat> From<SynthConfig> for PolySynth<F> {
 
         let sample_rate = Self::INITIAL_RATE;
         let voices = (0..polyphony)
-            .map(|_| SynthVoice::from_config(&config, sample_rate, unison_count))
+            .map(|_| {
+                SynthVoice::from_parts(
+                    config.filter,
+                    config.filter_mod,
+                    config.portamento.clone(),
+                    sample_rate,
+                    unison_count,
+                )
+            })
             .collect();
         let bank = Self::build_bank(&config, sample_rate, unison_count);
 
-        let volume = config.volume.get();
-        let master_volume = Param::new(volume);
+        let cells = SynthCells::from_config(&config);
+        let last_volume = config.volume;
         let universal = UniversalReader::new(config.group, config.device);
         let bends = [Semitones::UNISON; 16];
 
@@ -161,8 +293,8 @@ impl<F: SynthFloat> From<SynthConfig> for PolySynth<F> {
             last_freq: Note::A4_HZ,
             unison,
             bends,
-            master_volume,
-            last_volume: volume,
+            cells,
+            last_volume,
             universal,
             master_applied: MasterGain::UNITY,
             finished_indices: Vec::with_capacity(polyphony),
@@ -200,16 +332,17 @@ impl<F: SynthFloat> PolySynth<F> {
         self.process_midi_event(ump.into());
     }
 
-    /// A driven port's master volume as the synth reads it: floored at 0, the
-    /// range of [`MasterVolume`](crate::MasterVolume) a param stream has no caller to refuse to.
+    /// A master volume as the synth reads it: floored at 0, so a gain below zero is silence
+    /// whether the config, a host or a lane wrote it.
     #[inline]
     pub(crate) fn clamp_volume(volume: Amplitude) -> Amplitude {
         volume.max(Amplitude::SILENT)
     }
 
-    /// Returns the current master gain as a linear amplitude.
+    /// Returns the current master gain as a linear amplitude, floored at zero as the render
+    /// reads it.
     pub fn volume(&self) -> Amplitude {
-        self.master_volume.load()
+        Self::clamp_volume(self.cells.volume.load())
     }
 
     /// Returns how many voices are currently sounding, counting those in their release
@@ -225,7 +358,7 @@ impl<F: SynthFloat> PolySynth<F> {
     pub fn unison_voice_count(&self) -> UnisonVoices {
         self.unison
             .as_ref()
-            .map_or(UnisonVoices::ONE, |u| u.config().voice_count)
+            .map_or(UnisonVoices::ONE, UnisonEngine::voice_count)
     }
 
     /// Reads one packet and applies it. The only place the synth reads the
@@ -427,20 +560,12 @@ impl<F: SynthFloat> PolySynth<F> {
     }
 
     fn handle_cc(&mut self, cc_num: CCNumber, value: Normalized) {
-        match cc_num {
-            CCNumber::RESONANCE => {
-                self.voices
-                    .iter_mut()
-                    .for_each(|v| v.set_filter_resonance(value));
-            }
-            // CC74 (Brightness). Under MPE a member-channel CC74 is rewritten to a
-            // native per-note controller at the input edge (routed per-voice via
-            // the `AssignablePerNoteController` arm above), so a channel-wide CC74
-            // reaching here is a plain global brightness/cutoff.
-            CCNumber::BRIGHTNESS => {
-                self.voices.iter_mut().for_each(|v| v.set_cc_cutoff(value));
-            }
-            _ => {}
+        // Under MPE a member-channel CC74 is rewritten to a native per-note
+        // controller at the input edge (routed per-voice via the
+        // `AssignablePerNoteController` arm above), so a channel-wide CC74
+        // reaching here is a plain global brightness/cutoff.
+        for voice in &mut self.voices {
+            voice.apply_cc(cc_num, value);
         }
     }
 
@@ -452,18 +577,7 @@ impl<F: SynthFloat> PolySynth<F> {
         self.voices
             .iter_mut()
             .filter(|v| v.is_active())
-            .for_each(|voice| Self::sound(voice, bends));
-    }
-
-    /// Sets `voice`'s pitch to what its factors make of it: the note's own (its
-    /// key's, or the one a per-note controller told it), the glide it is on and
-    /// its channel's bend.
-    fn sound(voice: &mut SynthVoice, bends: &[tutti_units::Semitones; 16]) {
-        let base_freq = voice
-            .tuned()
-            .unwrap_or_else(|| key_freq(f64::from(voice.note().get()), voice.tune()));
-        let bend = bends[voice.channel().index()].to_pitch_ratio();
-        voice.set_pitch(base_freq * voice.glide_ratio() * bend);
+            .for_each(|voice| voice.sound(bends));
     }
 
     /// Does to the voices what the note logic's commands asked of their slots.
@@ -482,8 +596,7 @@ impl<F: SynthFloat> PolySynth<F> {
                     retuned = true;
                 }
                 Gate::Tune(i, tune) => {
-                    self.voices[i].set_tune(tune);
-                    retuned = true;
+                    self.voices[i].retune(tune, &self.bends);
                 }
                 Gate::Control(i, control) => self.apply_note_control(i, control),
                 Gate::ResetControls(i) => {
@@ -525,7 +638,6 @@ impl<F: SynthFloat> PolySynth<F> {
     ) {
         let base_freq = key_freq(f64::from(note.get()), tune);
         let last = std::mem::replace(&mut self.last_freq, base_freq);
-        let bend_multiplier = self.bend_ratio(channel);
         let voice = &mut self.voices[slot_index];
         if !is_legato && voice.is_fresh() {
             // A fresh draw for this voice alone, held by the voice: the notes of
@@ -534,15 +646,10 @@ impl<F: SynthFloat> PolySynth<F> {
                 voice.set_start_phases(unison.randomize_phases());
             }
         }
-        voice.set_velocity_mod(vel_norm);
-        voice.set_tune(tune);
         if is_legato {
-            // The new key's own pitch: what a per-note controller told the old
-            // one is not the new one's.
-            voice.clear_tuning();
-            voice.update_legato(note, channel);
+            voice.legato(note, channel, vel_norm, tune);
         } else {
-            voice.note_on(note, channel, vel_norm, base_freq);
+            voice.note_on(note, channel, vel_norm, tune);
         }
         match glide {
             Some(g) => {
@@ -551,7 +658,7 @@ impl<F: SynthFloat> PolySynth<F> {
             }
             None => voice.config_glide(last, base_freq, is_legato),
         }
-        voice.set_pitch(base_freq * voice.glide_ratio() * bend_multiplier);
+        voice.sound(&self.bends);
     }
 
     fn mark_voice_finished(&mut self, slot_index: usize) {
@@ -583,7 +690,7 @@ impl<F: SynthFloat> PolySynth<F> {
             .filter(|v| v.is_active() && v.is_gliding())
         {
             voice.advance_glide(frames);
-            Self::sound(voice, bends);
+            voice.sound(bends);
         }
 
         let unison = self.unison.as_ref();
@@ -653,7 +760,6 @@ impl<F: SynthFloat> PolySynth<F> {
             }
             let channel = *self.allocator.channel_state(voice.channel());
             let level = voice.output_level(&self.bank, i, &channel);
-            voice.set_envelope_level(level);
             self.allocator.update_envelope_level(i, level);
             if voice.is_finished(&self.bank, i) {
                 voice.deactivate();
@@ -705,16 +811,6 @@ impl<F: SynthFloat> PolySynth<F> {
         self.last_freq = Note::A4_HZ;
     }
 
-    /// Detach the control cells (master volume, unison detune and spread)
-    /// at their values now: this synth reads and writes cells of its own
-    /// from here on. A fork's half of `fork_instance`.
-    pub(crate) fn detach_controls(&mut self) {
-        self.master_volume.detach();
-        if let Some(unison) = &mut self.unison {
-            unison.detach();
-        }
-    }
-
     /// Re-rate the voice bank and the glide.
     pub(crate) fn set_rate(&mut self, sample_rate: SampleRate) {
         self.sample_rate = sample_rate;
@@ -737,7 +833,7 @@ impl<F: SynthFloat> Clone for PolySynth<F> {
             last_freq: self.last_freq,
             unison: self.unison.clone(),
             bends: self.bends,
-            master_volume: self.master_volume.clone(),
+            cells: self.cells.clone(),
             last_volume: self.last_volume,
             universal: self.universal.clone(),
             master_applied: self.master_applied,
@@ -749,41 +845,6 @@ impl<F: SynthFloat> Clone for PolySynth<F> {
 
 #[cfg(test)]
 mod tests;
-
-// Forking for the graph's export (`Editor::fork`): the synth is a
-// `tutti_graph_node::ParamNode`, so a fork is the template's `fork_fresh`, which is
-// `fork_instance` with each param set to its authored value (what the host
-// last set through the `ParamSet`, not what a modulation source had added to
-// the cell). A fork carries no sounding voice and none of the by-value state
-// the live synth reached through MIDI after the template was taken (a pitch
-// bend, a CC-driven cutoff, an MPE toggle): its MIDI comes from its own event
-// input, fed by the forked clip.
-impl<F: SynthFloat> PolySynth<F> {
-    /// Returns a fresh synth for a fork of the graph this one plays in (an
-    /// offline export, for example).
-    ///
-    /// The copy has the same config and unison settings, control cells of its
-    /// own (at the values this synth's hold now, so later moves on either side
-    /// do not reach the other), and no sounding voice. State the live synth
-    /// reached through MIDI (a pitch bend, a CC-driven cutoff) is carried as
-    /// it is now. Allocates a copy of every voice, so call it off the audio
-    /// thread.
-    ///
-    /// A synth inserted into a graph registers this as its fork, so a graph
-    /// fork needs no call to it; it is for hosts building a copy by hand.
-    #[must_use]
-    pub fn fork_instance(&self) -> PolySynth<F> {
-        let mut fork = self.clone();
-        // Control cells: detached at their current values, so the fork
-        // renders the controls it was taken with rather than following live
-        // moves (and a move on the fork never reaches the live synth).
-        fork.detach_controls();
-        // A clean, inactive voice set: a clone carries the live synth's
-        // sounding notes, which a fork must not replay.
-        fork.reset_voices();
-        fork
-    }
-}
 
 impl<F: SynthFloat> PolySynth<F> {
     /// The amplitude envelope's release stage, as the node's tail.

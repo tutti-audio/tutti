@@ -10,7 +10,7 @@ use tutti_sampler::{
 };
 use tutti_session::{
     ConnectError, Declarations, Graph, Key, MainOutput, Mention, NodeDecl, PatchError, Session,
-    WireStart, Wires,
+    Wires,
 };
 use tutti_units::{Amplitude, Beat, Cents, StretchFactor};
 

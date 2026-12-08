@@ -119,6 +119,10 @@ pub enum AudioRequest {
     },
     /// Clear the plugin's internal state — tails, delay lines, voices.
     Reset,
+    /// End the plugin's processing (CLAP `stop_processing`, VST3
+    /// `setProcessing(false)`), in order with the blocks; it starts again in
+    /// the next block. Not answered.
+    Stop,
 }
 
 /// A reply on the audio connection.
@@ -832,6 +836,9 @@ pub enum News {
         /// a bare count: `Losses` is not a wire type (types stop at the IPC
         /// boundary).
         log_lines_lost: u64,
+        /// The transport requests the server refused at a full queue, a bare
+        /// count for the same reason.
+        transport_refused: u64,
     },
     /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`):
     /// the table it declares now, so the host reads it with no ask.

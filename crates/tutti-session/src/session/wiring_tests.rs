@@ -15,20 +15,19 @@ use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
 use tutti_graph_node::{
-    Cx, DeclaredUnit, Event, ForkByClone, HasPublished, HostValues, Initials, IntoNode, Io, Node,
-    NodeConfig, NodeParts, Offset, OutEvents, ParamNode, ParamSet, Params, Prepare, Shape, Status,
-    declare_params,
+    Cx, Event, ForkByClone, HasPublished, HostValues, Initials, IntoNode, Io, Node, NodeConfig,
+    NodeParts, Offset, OutEvents, Prepare, Shape, Status,
 };
 use tutti_nodes::testing::Const;
 use tutti_nodes::{CompressorConfig, KeySource};
 use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
-use tutti_rt::{Param, Publisher, Reader};
+use tutti_rt::{Publisher, Reader};
 use tutti_ump::Ump;
-use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds, UnitParam};
+use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds};
 
 use crate::{
     ChangedBy, ChannelEdge, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl,
-    OutputPort, Session, SessionEvent, ValueErrorKind, WireStart as _, Wires,
+    OutputPort, Session, SessionEvent, ValueErrorKind, Wires,
 };
 
 #[path = "../../tests/support/echo_node.rs"]
@@ -49,27 +48,26 @@ fn session() -> Session {
 // A swap's seeding.
 // ---------------------------------------------------------------------------
 
-/// A node with a `Hz` cutoff and a `Q`, the second declared only when `with_q`.
+/// A node with a `Hz` cutoff and a `Q`, the second a row only when its config gives one.
 #[derive(Clone)]
-struct Tone {
-    cutoff: Param<Hz>,
-    q: Param<Q>,
-    with_q: bool,
+pub struct Tone {
+    pub cells: ToneCells,
 }
 
-impl Tone {
-    fn new(cutoff: f64, q: f64) -> Self {
-        Self {
-            cutoff: Param::new(Hz::new(cutoff)),
-            q: Param::new(Q::new(q)),
-            with_q: true,
-        }
-    }
+#[derive(Clone, Debug, tutti_graph_node::Params)]
+#[params(node = Tone, cells = ToneCells)]
+pub struct ToneConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Q)]
+    q: Option<Q>,
+}
 
-    /// The same node declaring only its cutoff.
-    fn without_q(mut self) -> Self {
-        self.with_q = false;
-        self
+impl From<ToneConfig> for Tone {
+    fn from(config: ToneConfig) -> Self {
+        Self {
+            cells: ToneCells::from_config(&config),
+        }
     }
 }
 
@@ -85,34 +83,31 @@ impl Node for Tone {
     fn reset(&mut self) {}
 }
 
-impl ParamNode for Tone {
-    fn param_set(&self) -> ParamSet {
-        if self.with_q {
-            return self.declared_set();
-        }
-        ParamSet::builder()
-            .param(
-                DeclaredUnit::of::<Hz>(),
-                UnitParam::Cutoff,
-                self.cutoff.cell(),
-            )
-            .build()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.cutoff.detach();
-        fork.q.detach();
-        fork
-    }
+/// A tone at `cutoff` declaring a `Q` too.
+fn tone(cutoff: Hz, q: Q) -> Tone {
+    Tone::from(ToneConfig::new().cutoff(cutoff).q(Some(q)))
 }
-
-declare_params!([] Tone, n { Cutoff => Hz = &n.cutoff, Q => Q = &n.q });
 
 /// A node whose cutoff is in seconds: the address `Tone`'s cutoff has, in
 /// another unit.
 #[derive(Clone)]
-struct Delay {
-    cutoff: Param<Seconds>,
+pub struct Delay {
+    cells: DelayCells,
+}
+
+#[derive(Clone, Debug, tutti_graph_node::Params)]
+#[params(node = Delay, cells = DelayCells)]
+pub struct DelayConfig {
+    #[param(Cutoff, default = Seconds::new(0.25))]
+    cutoff: Seconds,
+}
+
+impl From<DelayConfig> for Delay {
+    fn from(config: DelayConfig) -> Self {
+        Self {
+            cells: DelayCells::from_config(&config),
+        }
+    }
 }
 
 impl Node for Delay {
@@ -127,32 +122,19 @@ impl Node for Delay {
     fn reset(&mut self) {}
 }
 
-impl ParamNode for Delay {
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.cutoff.detach();
-        fork
-    }
-}
-
-declare_params!([] Delay, n { Cutoff => Seconds = &n.cutoff });
-
 /// **A value the incoming param does not take is not seeded**: a cell holding a
 /// NaN (a write never leaves one) stays at the incoming initial, never clamped.
 #[test]
 fn a_value_a_write_refuses_is_not_seeded() {
     let mut s = session();
-    let outgoing = Tone::new(1_000.0, 0.7);
-    let cutoff = outgoing.cutoff.clone();
-    let tone = s.graph.add(Params(outgoing));
+    let outgoing = tone(Hz::new(1_000.0), Q::new(0.7));
+    let cutoff = outgoing.cells.cutoff.clone();
+    let key = s.graph.add(outgoing);
     cutoff.store(Hz::new(f64::NAN));
 
     let tone = s
         .graph
-        .replace(tone, Params(Tone::new(1_000.0, 0.7)))
+        .replace(key, tone(Hz::new(1_000.0), Q::new(0.7)))
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(1_000.0));
@@ -164,17 +146,12 @@ fn a_value_a_write_refuses_is_not_seeded() {
 #[test]
 fn an_address_in_another_unit_is_not_seeded() {
     let mut s = session();
-    let tone = s.graph.add(Params(Tone::new(1_000.0, 0.7)));
+    let tone = s.graph.add(tone(Hz::new(1_000.0), Q::new(0.7)));
     s.set(tone.cutoff().to(Hz::new(800.0))).unwrap();
 
     let delay = s
         .graph
-        .replace(
-            tone,
-            Params(Delay {
-                cutoff: Param::new(Seconds::new(0.25)),
-            }),
-        )
+        .replace(tone, Delay::from(DelayConfig::new()))
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
     assert_eq!(s.get(delay.cutoff()).unwrap(), Seconds::new(0.25));
@@ -187,13 +164,16 @@ fn an_address_in_another_unit_is_not_seeded() {
 #[test]
 fn an_address_the_incoming_node_lacks_is_no_such_target() {
     let mut s = session();
-    let tone = s.graph.add(Params(Tone::new(1_000.0, 0.7)));
+    let tone = s.graph.add(tone(Hz::new(1_000.0), Q::new(0.7)));
     s.set((tone.cutoff().to(Hz::new(800.0)), tone.q().to(Q::new(2.0))))
         .unwrap();
 
     let tone = s
         .graph
-        .replace(tone, Params(Tone::new(1_000.0, 0.7).without_q()))
+        .replace(
+            tone,
+            Tone::from(ToneConfig::new().cutoff(Hz::new(1_000.0)).q(None)),
+        )
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));

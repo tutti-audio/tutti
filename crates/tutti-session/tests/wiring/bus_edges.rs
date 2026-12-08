@@ -14,7 +14,7 @@ use tutti_graph::{BusError, BusOutputPort, NodeBus};
 use tutti_graph_node::{Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
     Committed, ConnectError, Declarations, Graph, MainOutput, Mention, NodeDecl, PatchError,
-    Session, SessionEvent, WireStart as _, Wires,
+    Session, SessionEvent, Wires,
 };
 
 const BLOCK: usize = 64;

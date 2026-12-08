@@ -1,6 +1,6 @@
 //! A whole-sample delay is zeros in front of its ear's response.
 
-use tutti_hrir_convert::convert;
+use tutti_gen::convert;
 
 use crate::support::{Sofa, TAPS, read_back, tap};
 

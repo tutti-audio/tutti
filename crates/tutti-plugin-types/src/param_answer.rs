@@ -10,11 +10,15 @@ pub enum ParamAskError {
     /// The plugin is lost, or its hosting ended before it answered.
     #[error("the plugin is lost")]
     Lost,
-    /// The plugin did not answer in time: out of process the query deadline
-    /// passed. (In process the question waits for the main thread, and the
-    /// session's own deadline ends it.)
+    /// The plugin was asked and did not answer in time: out of process the
+    /// query deadline passed. (In process the question waits for the main
+    /// thread, and the session's own deadline ends it.)
     #[error("the plugin did not answer in time")]
     Stalled,
+    /// The hosting's queue is full: the question was refused and the plugin
+    /// was not asked.
+    #[error("the hosting's queue is full; the plugin was not asked")]
+    Busy,
     /// The plugin has no answer: it does not declare the parameter, or its
     /// format has no such conversion for it.
     #[error("the plugin has no answer")]

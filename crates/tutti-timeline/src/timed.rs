@@ -53,19 +53,24 @@ pub struct TakeId(std::num::NonZeroU64);
 /// admits no more.
 pub const RECORDING_CAPACITY: usize = 16;
 
-/// A take starting or ending its recording, as a timed transport command:
-/// the transport is recording while any take is.
+/// A take counting in, starting or ending its recording, as a timed transport
+/// command: the transport is recording while any take is, and counting in
+/// while any take is.
 ///
 /// Only a take sends one, and only the session's control side does
 /// ([`TransportCommand::Recording`]); an app records through a take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recording {
+    /// The take's count-in begins: the transport reads as counting in from the
+    /// command's frame until the take's `Start` or `Stop` is applied. A take
+    /// already counting in or recording is left as it is.
+    CountIn(TakeId),
     /// The take begins recording: the transport reads as recording from the
     /// command's frame. A take already recording is left as it is.
     Start(TakeId),
-    /// The take stops recording. A take that is not recording is left alone,
-    /// and a `Start` of it still waiting for its frame is dropped, so a take
-    /// stopped before its punch-in never records.
+    /// The take stops recording and counting in. A take that is in neither is
+    /// left alone, and a `CountIn` or `Start` of it still waiting for its
+    /// frame is dropped, so a take stopped before its punch-in never records.
     Stop(TakeId),
 }
 
@@ -495,15 +500,22 @@ impl CommandQueueAudio {
         command
     }
 
-    /// Drops every `Start(id)` still waiting for its time, giving each credit
-    /// back without counting it late: a take stopped before its punch-in
-    /// never records.
-    pub(crate) fn drop_starts(&mut self, id: TakeId) {
-        let start = TransportCommand::Recording(Recording::Start(id));
+    /// Drops every `CountIn(id)` and `Start(id)` still waiting for its time,
+    /// giving each credit back without counting it late: a take stopped
+    /// before its punch-in never counts in or records.
+    pub(crate) fn drop_waiting(&mut self, id: TakeId) {
+        let waiting = [
+            TransportCommand::Recording(Recording::CountIn(id)),
+            TransportCommand::Recording(Recording::Start(id)),
+        ];
         // Backwards, so the element a removal swaps into place was visited.
         let len = self.pending.get().map_or(0, |pending| pending.len());
         for i in (0..len).rev() {
-            if self.pending.get().is_some_and(|p| p[i].command == start) {
+            if self
+                .pending
+                .get()
+                .is_some_and(|p| waiting.contains(&p[i].command))
+            {
                 self.take(i, false);
             }
         }

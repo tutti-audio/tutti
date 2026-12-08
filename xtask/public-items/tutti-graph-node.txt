@@ -223,6 +223,8 @@ fn node::io::Io::event_out
 fn node::io::Io::event_output_count
 fn node::io::Io::events
 fn node::io::Io::frames
+fn node::io::Io::helpers
+fn node::io::Io::helpers_from
 fn node::io::Io::in_place
 fn node::io::Io::input
 fn node::io::Io::input_count
@@ -477,6 +479,7 @@ struct node::fork::ForkCause
 struct node::fork::ForkFault
 struct node::fork::Forked
 struct node::fork::Unforkable
+struct node::helpers::CallerOnly
 struct node::io::BusInput
 struct node::io::BusOutput
 struct node::io::Inputs
@@ -527,6 +530,7 @@ trait node::declare::Stepped
 trait node::declare::sealed::Sealed
 trait node::fork::ForkHealth
 trait node::fork::ForkSource
+trait node::helpers::Helpers
 trait node::instrument::InstrumentNode
 trait node::setting::SettingCell
 trait published::HasPublished

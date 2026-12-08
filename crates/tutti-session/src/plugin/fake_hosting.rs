@@ -5,32 +5,78 @@
 
 use tutti_graph_node::{Node, NodeKey};
 use tutti_node_contract::Direct;
-use tutti_plugin_host::{PluginControls, PluginHandle};
+use tutti_plugin_db::Loadable;
+use tutti_plugin_host::{NodeControls, PluginControls, PluginHandle};
+use tutti_plugin_ipc::AudioConfig;
 use tutti_plugin_types::PluginTail;
 use tutti_plugin_types::fake::FakeLoaded;
 use tutti_units::{SampleRate, Samples};
 
-use crate::plugin::HostedPlugin;
+use std::sync::Arc;
+
+use super::opened::Standing;
+use crate::plugin::{Hosted, HostedPlugin, NodeLink, Origin, Outgoing, Reloadable};
 use crate::{AnyPlugin, Clock, Key, Session};
 use tutti_plugin_types::PluginRef;
 
 mod editor;
 mod losses;
 mod plugin_health;
+mod plugin_link;
 mod plugin_midi_map;
 mod plugin_params;
 mod plugin_state;
 mod plugin_track_info;
 
-/// The record of `plugin`, loaded as `handle`, as a hosted node holds it, and the
-/// controls the node counts through. The plugin was told the render mode when it
-/// was loaded: the phase that tells it asks its main thread, which is not the
+/// The link a node over `handle`'s plugin holds, and the standing it reads, which
+/// a test keeps to read what the link did.
+pub(super) fn linked_standing(handle: &PluginHandle) -> (NodeLink, Arc<Standing>) {
+    let standing = Arc::new(Standing::new(false, handle.clone()));
+    (NodeLink::of(Arc::clone(&standing)), standing)
+}
+
+/// The arm of a plugin served from a plugin server, over `controls`, with the way
+/// back a plugin loaded by file has before any recovery is configured.
+pub(super) fn served(controls: PluginControls, plugin: &PluginRef) -> Hosted {
+    Hosted::served(
+        controls,
+        Reloadable {
+            origin: Origin {
+                config: AudioConfig::default(),
+                loadable: Loadable::uncatalogued(plugin.clone()),
+            },
+            recovery: None,
+        },
+    )
+}
+
+/// The record of `plugin`, loaded as `handle` and hosted as `hosting`, as a hosted
+/// node holds it, counting through `node`. The plugin was told the render mode when
+/// it was loaded: the phase that tells it asks its main thread, which is not the
 /// test's thread.
-fn record_of(handle: PluginHandle, plugin: PluginRef) -> (HostedPlugin, PluginControls) {
+fn record(
+    handle: PluginHandle,
+    plugin: PluginRef,
+    node: NodeControls,
+    hosting: Hosted,
+) -> HostedPlugin {
+    let (link, _) = linked_standing(&handle);
+    let mut record = HostedPlugin::new(handle, plugin, node, hosting, link);
+    record.told = true;
+    record
+}
+
+/// The controls a node counts through, new.
+pub(super) fn new_controls() -> PluginControls {
     let (controls, _) =
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
-    let mut record = HostedPlugin::new(handle, plugin, (*controls).clone());
-    record.told = true;
+    controls
+}
+
+/// [`record`] hosted in process, and the controls the node counts through.
+fn record_of(handle: PluginHandle, plugin: PluginRef) -> (HostedPlugin, PluginControls) {
+    let controls = new_controls();
+    let record = record(handle, plugin, (*controls).clone(), Hosted::InProcess);
     (record, controls)
 }
 
@@ -67,10 +113,35 @@ pub(super) fn host_served<K: crate::AppKey, C: Clock<Float = f32>>(
     handle: PluginHandle,
     plugin: PluginRef,
 ) -> Key<AnyPlugin> {
-    let (mut record, controls) = record_of(handle, plugin);
-    record.placement = crate::plugin::Placement::Served;
-    record.controls = Some(controls);
-    insert(session, node.into(), record)
+    host_served_over(session, node, handle, plugin, new_controls())
+}
+
+/// [`host_served`] over `controls`, which a test drives the counts of.
+pub(super) fn host_served_over<K: crate::AppKey, C: Clock<Float = f32>>(
+    session: &mut Session<K, C>,
+    node: impl Into<NodeKey>,
+    handle: PluginHandle,
+    plugin: PluginRef,
+    controls: PluginControls,
+) -> Key<AnyPlugin> {
+    let hosting = served(controls.clone(), &plugin);
+    insert(
+        session,
+        node.into(),
+        record(handle, plugin, (*controls).clone(), hosting),
+    )
+}
+
+/// Replaces the plugin of `record` with `handle`, served over `controls`: a swap
+/// to a plugin server's.
+pub(super) fn replace_served(
+    record: &mut HostedPlugin,
+    handle: PluginHandle,
+    controls: PluginControls,
+    plugin: PluginRef,
+) -> Outgoing {
+    let hosting = served(controls.clone(), &plugin);
+    record.replace(handle, (*controls).clone(), plugin, hosting)
 }
 
 /// One update's events, still subject to graph keys: a fake plugin is hosted at

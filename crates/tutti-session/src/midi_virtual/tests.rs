@@ -1,6 +1,5 @@
 use super::*;
 use crate::midi_port::render;
-use crate::wire_ends::WireStart as _;
 use crate::{
     Declarations, FollowKind, FollowMachineControl, FollowTempo, Graph, MidiEvent, MidiRouteRule,
     MidiRoutes, Modulatable, NodeDecl, PatchError, SessionEvent, TapEndError, UnfollowCause,

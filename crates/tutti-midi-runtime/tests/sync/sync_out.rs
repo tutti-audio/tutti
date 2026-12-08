@@ -12,9 +12,9 @@ use tutti_graph::{Editor, Executor};
 use tutti_graph_node::{
     EventKind, HostValues, NodeKey, Offset, ProjectValues, TransportChanges, TransportPosition,
 };
-use tutti_midi_protocol::{MtcRate, Recipient};
+use tutti_midi_protocol::Recipient;
 use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig, SyncOutControls};
-use tutti_music::{MeterChange, MeterMap, TimeSignature};
+use tutti_music::{MeterChange, MeterMap, SmpteFrameRate, SmpteTimecode, TimeSignature};
 use tutti_node_contract::Direct;
 use tutti_ump::{FlexTempo, Message, MidiGroup, SysexStatus, System, U14, Ump};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
@@ -39,6 +39,23 @@ fn rolling(at: Beat) -> TransportPosition {
     TransportPosition::new(true, Bpm::of(120.0), at, None)
 }
 
+/// The project timecode `00:00:00:00` at `rate`: what a host with a project at
+/// that rate lends.
+fn origin(rate: SmpteFrameRate) -> Option<SmpteTimecode> {
+    Some(SmpteTimecode::origin(rate))
+}
+
+/// The project timecode `h:m:s:f` at 25 fps.
+fn at_25(h: u8, m: u8, s: u8, f: u8) -> Option<SmpteTimecode> {
+    SmpteTimecode::new(
+        tutti_music::TimecodeHours::of(h),
+        tutti_music::TimecodeMinutes::of(m),
+        tutti_music::TimecodeSeconds::of(s),
+        f,
+        SmpteFrameRate::Fps25,
+    )
+}
+
 struct Rig {
     _editor: Editor,
     exec: Executor,
@@ -47,6 +64,9 @@ struct Rig {
     /// The meter the host lends each block (`Cx::project`): 4/4 unless a test
     /// sets it, `None` for a host that lends none.
     meter: Option<MeterMap>,
+    /// The project timecode the host lends each block: `00:00:00:00` at 25 fps
+    /// unless a test sets it, `None` for a project with none.
+    timecode: Option<SmpteTimecode>,
     /// The first frame of the next block.
     frame: u64,
 }
@@ -72,8 +92,15 @@ impl Rig {
             seen: rig.seen,
             controls,
             meter: Some(MeterMap::default()),
+            timecode: origin(SmpteFrameRate::Fps25),
             frame: 0,
         }
+    }
+
+    /// This rig with `timecode` as the project's.
+    fn stamped(mut self, timecode: Option<SmpteTimecode>) -> Self {
+        self.timecode = timecode;
+        self
     }
 
     /// One block of `len` frames from `start`, the transport becoming each
@@ -101,6 +128,7 @@ impl Rig {
             ProjectValues {
                 meter: self.meter.as_ref(),
                 tempo: None,
+                timecode: self.timecode,
             },
         );
         self.frame += len as u64;
@@ -226,10 +254,10 @@ fn the_quarter_frames_are_the_eight_nibbles_four_to_a_frame() {
         SyncMessages {
             clock: true,
             mtc: true,
-            rate: MtcRate::Fps30,
             ..SyncMessages::OFF
         },
-    );
+    )
+    .stamped(origin(SmpteFrameRate::Fps30));
     let got = rig.block(3700, rolling(Beat::new(0.0)), &[]);
     let pieces = systems(&got, |m| match m {
         System::TimeCode(piece) => Some(piece.get()),
@@ -259,7 +287,6 @@ fn a_cue_a_jump_and_a_wrap_are_full_messages_on_their_frames() {
         SyncMessages {
             clock: true,
             mtc: true,
-            rate: MtcRate::Fps25,
             ..SyncMessages::OFF
         },
     );
@@ -297,20 +324,20 @@ fn a_cue_a_jump_and_a_wrap_are_full_messages_on_their_frames() {
 const PLAY: [u8; 4] = [0x7F, 0x7F, 0x06, 0x02];
 const STOP: [u8; 4] = [0x7F, 0x7F, 0x06, 0x01];
 
-fn mmc(rate: MtcRate) -> SyncMessages {
+fn mmc() -> SyncMessages {
     SyncMessages {
         mmc: Some(Recipient::AllCall),
-        rate,
         ..SyncMessages::OFF
     }
 }
 
 /// **A start and a stop in one block are both sent**, each on its frame
 /// (RP-013 pp.20 and 28): PLAY on 4 096 + 100, STOP on 4 096 + 300. The first
-/// block only looks.
+/// block only looks. They need no project timecode: a project with none still
+/// sends them.
 #[test]
 fn a_start_and_a_stop_in_one_block_both_go() {
-    let mut rig = Rig::new(G, mmc(MtcRate::Fps30));
+    let mut rig = Rig::new(G, mmc()).stamped(None);
     assert!(rig.block(BLOCK, stopped(Beat::new(0.0)), &[]).is_empty());
     let got = sysex(&rig.block(
         BLOCK,
@@ -329,12 +356,29 @@ fn a_start_and_a_stop_in_one_block_both_go() {
     );
 }
 
-/// **One rate states every time code**: the MTC Full Message and the MMC
-/// LOCATE of the same locate are the same time, in the same rate, and a rate
-/// set between blocks moves both. Beat 4 is 2 s: `00:00:02:00` at 25 fps (hours
-/// byte `0x20`), and beat 6 is 3 s, `00:00:03:00` at 30 fps (`0x60`).
+/// **A start that moved sends PLAY though its Locate is refused (RP-013 p.20)**:
+/// with no project timecode the LOCATE has no target, but the transport that
+/// was stopped at beat 0 and rolls from beat 20 (10 s) at frame 100 still sends
+/// PLAY on that frame, and the refused Locate is counted once.
 #[test]
-fn mtc_and_an_mmc_locate_state_one_rate() {
+fn a_start_that_moved_sends_play_and_counts_its_refused_locate() {
+    let mut rig = Rig::new(G, mmc()).stamped(None);
+    assert!(rig.block(BLOCK, stopped(Beat::new(0.0)), &[]).is_empty());
+    let got = sysex(&rig.block(
+        BLOCK,
+        stopped(Beat::new(0.0)),
+        &[(100, rolling(Beat::new(20.0)))],
+    ));
+    assert_eq!(got, [(BLOCK as u64 + 100, PLAY.to_vec())]);
+    assert_eq!(rig.controls.losses().refused, 1);
+}
+
+/// **One stamp states every time code**: the MTC Full Message and the MMC
+/// LOCATE of the same locate are the same time at the same rate, and a project
+/// timecode set between blocks moves both. Beat 4 is 2 s: `00:00:02:00` at 25 fps
+/// (hours byte `0x20`), and beat 6 is 3 s, `00:00:03:00` at 30 fps (`0x60`).
+#[test]
+fn mtc_and_an_mmc_locate_state_one_stamp() {
     let mut rig = Rig::new(
         G,
         SyncMessages {
@@ -343,7 +387,6 @@ fn mtc_and_an_mmc_locate_state_one_rate() {
             mmc: Some(Recipient::AllCall),
             flex: false,
             metronome: false,
-            rate: MtcRate::Fps25,
         },
     );
     rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
@@ -356,10 +399,7 @@ fn mtc_and_an_mmc_locate_state_one_rate() {
             (BLOCK as u64, locate(0x20))
         ]
     );
-    rig.controls.messages().store(SyncMessages {
-        rate: MtcRate::Fps30,
-        ..rig.controls.messages().load()
-    });
+    rig.timecode = origin(SmpteFrameRate::Fps30);
     let at30 = sysex(&rig.block(BLOCK, stopped(Beat::new(6.0)), &[]));
     let locate = |hours: u8| vec![0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, hours, 0, 3, 0, 0];
     assert_eq!(
@@ -369,6 +409,135 @@ fn mtc_and_an_mmc_locate_state_one_rate() {
             (2 * BLOCK as u64, locate(0x60))
         ]
     );
+}
+
+/// **A timecode set between blocks is no locate, and states every later time
+/// from its offset**: the offset `01:00:00:00` at 25 fps sent with no
+/// Locate on its own (the transport did not move), and a locate to beat 4
+/// (2 s) afterwards is `01:00:02:00` in the Full Message and the Locate alike.
+#[test]
+fn an_offset_change_sends_no_locate_and_the_next_one_states_the_offset() {
+    let mut rig = Rig::new(
+        G,
+        SyncMessages {
+            mtc: true,
+            mmc: Some(Recipient::AllCall),
+            ..SyncMessages::OFF
+        },
+    );
+    rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
+    rig.timecode = at_25(1, 0, 0, 0);
+    let moved = sysex(&rig.block(BLOCK, stopped(Beat::new(0.0)), &[]));
+    assert_eq!(
+        moved,
+        [(BLOCK as u64, full_message(0x21, 0, 0))],
+        "the Full Message restates the cue; no Locate (a Locate is 0x44)"
+    );
+    let at25 = sysex(&rig.block(BLOCK, stopped(Beat::new(4.0)), &[]));
+    let locate = vec![0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x21, 0, 2, 0, 0];
+    assert_eq!(
+        at25,
+        [
+            (
+                2 * BLOCK as u64,
+                vec![0x7F, 0x7F, 0x01, 0x01, 0x21, 0, 2, 0]
+            ),
+            (2 * BLOCK as u64, locate)
+        ]
+    );
+}
+
+/// **The Full Message and the Locate refuse a time outside the day, and the
+/// quarter-frames wrap on it (SMPTE ST 12-1, M1 p.53)**: at offset
+/// `23:59:59:00` and 25 fps a locate to 2 s is `00:00:01:00` past the day, so
+/// nothing is sent and each message counts one refusal; to 1 s before zero
+/// (beat -2) it is `23:59:58:00`, stated in both.
+#[test]
+fn a_locate_past_the_day_is_refused_in_the_full_message_and_the_locate() {
+    let mut rig = Rig::new(
+        G,
+        SyncMessages {
+            mtc: true,
+            mmc: Some(Recipient::AllCall),
+            ..SyncMessages::OFF
+        },
+    )
+    .stamped(at_25(23, 59, 59, 0));
+    rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
+    let past = sysex(&rig.block(BLOCK, stopped(Beat::new(4.0)), &[]));
+    assert_eq!(past, []);
+    assert_eq!(
+        rig.controls.losses().refused,
+        2,
+        "the Full Message and the Locate"
+    );
+    let before = sysex(&rig.block(BLOCK, stopped(Beat::new(-2.0)), &[]));
+    assert_eq!(
+        before,
+        [
+            (
+                2 * BLOCK as u64,
+                vec![0x7F, 0x7F, 0x01, 0x01, 0x37, 59, 58, 0]
+            ),
+            (
+                2 * BLOCK as u64,
+                vec![0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x37, 59, 58, 0, 0]
+            )
+        ]
+    );
+    assert_eq!(rig.controls.losses().refused, 2, "a stated one is no loss");
+}
+
+/// **A Full Message to a pre-roll below `-offset` sends nothing and counts one
+/// refusal**: at offset `00:00:01:00` and 25 fps, 1 s before zero (beat -2) is
+/// `00:00:00:00` and stated, and half a second before it (beat -3, -1.5 s) is
+/// before the day's start.
+#[test]
+fn a_full_message_before_the_offsets_pre_roll_is_refused_and_counted() {
+    let mut rig = Rig::new(
+        G,
+        SyncMessages {
+            mtc: true,
+            ..SyncMessages::OFF
+        },
+    )
+    .stamped(at_25(0, 0, 1, 0));
+    rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
+    let edge = sysex(&rig.block(BLOCK, stopped(Beat::new(-2.0)), &[]));
+    assert_eq!(edge, [(BLOCK as u64, full_message(0x20, 0, 0))]);
+    assert_eq!(rig.controls.losses().refused, 0);
+    let below = sysex(&rig.block(BLOCK, stopped(Beat::new(-3.0)), &[]));
+    assert_eq!(below, []);
+    assert_eq!(rig.controls.losses().refused, 1);
+}
+
+/// **The quarter-frames roll over midnight (M1 p.53)**: at offset
+/// `23:59:59:00` and 25 fps a transport rolling from zero sends the hours of
+/// `23` (piece 6 `0x67`, piece 7 `0x73`) for the first second, and of `00`
+/// (`0x60`, `0x72`) once the clock passes `24:00:00:00`, with nothing refused.
+#[test]
+fn the_quarter_frames_wrap_at_24_hours() {
+    let mut rig = Rig::new(
+        G,
+        SyncMessages {
+            mtc: true,
+            ..SyncMessages::OFF
+        },
+    )
+    .stamped(at_25(23, 59, 59, 0));
+    let mut pieces = Vec::new();
+    for i in 0..14 {
+        let got = rig.block(BLOCK, rolling(beat(0.0, i * BLOCK)), &[]);
+        pieces.extend(systems(&got, |m| match m {
+            System::TimeCode(piece) => Some(piece.get()),
+            _ => None,
+        }));
+    }
+    let values: Vec<u8> = pieces.iter().map(|p| p.1).collect();
+    for expected in [0x67, 0x73, 0x60, 0x72] {
+        assert!(values.contains(&expected), "{expected:#x} in {values:x?}");
+    }
+    assert_eq!(rig.controls.losses().refused, 0);
 }
 
 /// **Every message is on the node's Group**: the clock's System messages, the
@@ -384,7 +553,6 @@ fn every_message_is_on_the_nodes_group() {
             mmc: Some(Recipient::AllCall),
             flex: true,
             metronome: false,
-            rate: MtcRate::Fps30,
         },
     );
     rig.block(BLOCK, stopped(Beat::new(0.0)), &[]);
@@ -419,7 +587,7 @@ fn a_setting_lands_at_the_next_block() {
 
     let mut rig = Rig::new(G, SyncMessages::OFF);
     rig.block(BLOCK, rolling(Beat::new(1.0)), &[]);
-    rig.controls.messages().store(mmc(MtcRate::Fps30));
+    rig.controls.messages().store(mmc());
     assert!(rig.block(BLOCK, rolling(beat(1.0, BLOCK)), &[]).is_empty());
     let got = sysex(&rig.block(
         BLOCK,
@@ -595,7 +763,7 @@ fn reset_forgets_what_was_seen_and_keeps_what_is_sent() {
     assert!(!after.is_empty(), "the messages set are still set");
 
     let mut kept = Direct::new(
-        SyncOut::from(SyncOutConfig::new(G).sending(mmc(MtcRate::Fps30))),
+        SyncOut::from(SyncOutConfig::new(G).sending(mmc())),
         SampleRate::SR_48K,
         64,
     );
@@ -605,7 +773,7 @@ fn reset_forgets_what_was_seen_and_keeps_what_is_sent() {
     );
     assert!(plays(&drive(&mut kept, rolling(Beat::new(0.0)))));
     let mut reset = Direct::new(
-        SyncOut::from(SyncOutConfig::new(G).sending(mmc(MtcRate::Fps30))),
+        SyncOut::from(SyncOutConfig::new(G).sending(mmc())),
         SampleRate::SR_48K,
         64,
     );
@@ -629,7 +797,7 @@ fn reset_forgets_what_was_seen_and_keeps_what_is_sent() {
 fn an_mmc_locate_on_a_loop_wrap_is_on_the_next_blocks_first_frame() {
     use tutti_music::LoopRange;
     let looping = Some(LoopRange::new(Beat::new(2.0), Beat::new(2.1)).expect("a loop"));
-    let mut rig = Rig::new(G, mmc(MtcRate::Fps30));
+    let mut rig = Rig::new(G, mmc()).stamped(origin(SmpteFrameRate::Fps30));
     let first = TransportPosition::new(true, Bpm::of(120.0), Beat::new(2.0), looping);
     assert!(
         sysex(&rig.block(BLOCK, first, &[])).is_empty(),
@@ -673,10 +841,10 @@ fn mtc_sends_without_the_beat_clock() {
         G,
         SyncMessages {
             mtc: true,
-            rate: MtcRate::Fps30,
             ..SyncMessages::OFF
         },
-    );
+    )
+    .stamped(origin(SmpteFrameRate::Fps30));
     let got = rig.block(
         1000,
         rolling(Beat::new(0.0)),
@@ -715,10 +883,10 @@ fn a_locate_or_a_wrap_with_mtc_and_no_clock_sends_no_song_position_and_no_stop()
         G,
         SyncMessages {
             mtc: true,
-            rate: MtcRate::Fps30,
             ..SyncMessages::OFF
         },
-    );
+    )
+    .stamped(origin(SmpteFrameRate::Fps30));
     let not_time_code = |events: &[(u64, Ump)]| {
         systems(events, |m| match m {
             System::TimeCode(_) => None,
@@ -807,6 +975,7 @@ fn a_fork_keeps_the_messages_and_states_the_meter_its_block_lends() {
         ProjectValues {
             meter: Some(&in_meter(3, 4)),
             tempo: None,
+            timecode: None,
         },
     );
     let signatures: Vec<_> = heard(&rig.seen)

@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, Params, Prepare, Shape, Status};
-use tutti_session::{Clock, Key, MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
+use tutti_session::{Clock, Key, MainOutput, Mention, NodeDecl, Session, Wires};
 use tutti_units::{Amplitude, UnitParam};
 
 /// One part in 2^40 above one: past `f32`'s 24-bit significand, inside `f64`'s 53.

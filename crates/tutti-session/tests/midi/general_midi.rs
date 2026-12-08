@@ -9,8 +9,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_midi_runtime::MidiKeys;
 use tutti_nodes::BusStripConfig;
 use tutti_session::{
-    GeneralMidi, Graph, InstrumentDecl, IntoPatch, KeyError, MainOutput, Mention, NodeMode,
-    Session, WireStart,
+    GeneralMidi, Graph, InstrumentDecl, IntoPatch, KeyError, MainOutput, Mention, NodeMode, Session,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::SoundFontConfig;

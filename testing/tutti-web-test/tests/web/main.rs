@@ -13,7 +13,7 @@ use tutti::session::{BackgroundWork, SamplerError};
 use tutti::types::FloatWidth;
 use tutti::{
     Bounce, ChannelLayout, Encoding, Format, Interleaved, MainOutput, MaxBlock, Mention, NodeDecl,
-    Pcm, Range, SampleRate, Samples, Seconds, Session, Wave, WireStart as _, Wires as _,
+    Pcm, Range, SampleRate, Samples, Seconds, Session, Wave, Wires as _,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 

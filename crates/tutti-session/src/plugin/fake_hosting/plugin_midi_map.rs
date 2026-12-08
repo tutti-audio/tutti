@@ -278,10 +278,11 @@ fn a_swap_gives_the_incoming_translation_the_held_map_once() {
     );
     let incoming = (*controls).clone();
     assert!(incoming.midi_translation().app().is_empty());
-    let _ = s.graph.plugins.get_mut(&node).unwrap().replace_hosted(
+    let _ = s.graph.plugins.get_mut(&node).unwrap().replace(
         incoming_handle,
         incoming.clone(),
         tutti_plugin_types::PluginRef::file("other.clap"),
+        crate::plugin::Hosted::InProcess,
     );
     assert_eq!(incoming.midi_translation().app(), app_map());
 

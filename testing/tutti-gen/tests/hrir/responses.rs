@@ -1,6 +1,6 @@
 //! Responses cross the conversion unchanged, receiver 0 as the left ear.
 
-use tutti_hrir_convert::convert;
+use tutti_gen::convert;
 
 use crate::support::{Sofa, TAPS, read_back, tap};
 

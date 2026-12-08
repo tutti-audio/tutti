@@ -72,7 +72,7 @@
 //!
 //! # Faults
 //!
-//! The high nibble of the mode word's low byte (`mode | fault << 4`) makes
+//! Bits 4 and 5 of the mode word (`mode | fault << 4`) make
 //! `process` fail, for a probe that measures a plugin which dies rendering:
 //! `FAULT_CRASH` aborts the process in the first block,
 //! `FAULT_HANG` never returns from it. Loading and describing are untouched.
@@ -81,6 +81,17 @@
 //! thread that closed it is the thread that created it
 //! (`transcript::CLOSED_ON_CREATOR`, `transcript::CLOSED_OFF_CREATOR`), the
 //! witness a host's close has when the plugin is gone.
+//!
+//! # Ports
+//!
+//! Bits 6 and 7 of the mode word (`mode | fault << 4 | ports << 6`, the fault being
+//! two bits) are the port behaviour: `PORTS_RAISE_OUTPUT_FLAG` raises the output
+//! port's silence flag over the audio written (every shell but the VST2's, which
+//! has none: CLAP's `constant_mask`, VST3's `silenceFlags`, AU's `kAudioUnitRenderAction_OutputIsSilence`),
+//! and `PORTS_PAIRED` makes the CLAP shell declare the input and output port each other's `in_place_pair`. The plugin records, of the
+//! first input port in every block and as the host sent it, the constant mask
+//! (CLAP `constant_mask`) and the channels whose buffer is the output's, in the 16
+//! bytes that end the blob (`Transcript::ports`); the C++ twin leaves them out.
 //!
 //! # Rings
 //!
@@ -152,6 +163,13 @@
 //! `PARAM_VALUE` twice and `PARAM_GESTURE_END`, at frame 0 of the first `process`
 //! or `params.flush` after the load, since CLAP has no other way for a plugin
 //! to say it. The plugin's own `aux` does not move: the report is the witness.
+//!
+//! `NOTICE_DOCUMENT_STATE` is read by the AU shell alone: it declares
+//! `kAudioUnitProperty_ClassInfoFromDocument`, answers it with its `ClassInfo`
+//! plus a `document` entry (1, or 2 once the last restore came through that
+//! property), and restores from it as from `ClassInfo`. Every other shell treats
+//! it as no notice. The behaviour is part of the loaded state, so a host's first
+//! load into a plugin that has not selected it takes the plain `ClassInfo` path.
 //!
 //! # Controller tables
 //!
@@ -263,6 +281,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{
     AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
 };
+
+use crate::transcript::PortsSeen;
 
 /// Parameter ids.
 pub const LEVEL: u32 = 0;
@@ -385,8 +405,11 @@ pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
 /// The values the gesture notice's two changes report, in order (both exact in
 /// an `f32`, which VST2 carries).
 pub const GESTURE_VALUES: [f64; 2] = [0.375, 0.625];
+/// The AU declares `kAudioUnitProperty_ClassInfoFromDocument` (the AU shell,
+/// "State"); every other shell treats it as [`NOTICE_NONE`].
+pub const NOTICE_DOCUMENT_STATE: u32 = 3;
 /// Number of notice behaviours.
-pub const NOTICES: u32 = 3;
+pub const NOTICES: u32 = 4;
 /// The controller tables a state selects between (core, "Controller tables"), each
 /// the one `(controller, parameter)` the plugin maps on event bus 0, channel 0.
 pub const MIDI_TABLES: [(u8, u32); 2] = [(74, LEVEL), (71, AUX)];
@@ -413,8 +436,12 @@ pub const FAULT_HANG: u32 = 2;
 /// Not a fault: `process` renders, and the plugin records its close (see
 /// [`Core`]'s `Drop`).
 pub const FAULT_RECORD_CLOSE: u32 = 3;
-/// Number of fault behaviours.
-pub const FAULTS: u32 = 4;
+/// The plugin raises its output's silence flag over the audio it wrote, in every block
+/// (`CLAP` `constant_mask`, `VST3` `silenceFlags`): a bit of the state's ports field.
+pub const PORTS_RAISE_OUTPUT_FLAG: u32 = 1;
+/// The plugin declares its input and output port a pair that processes in place (CLAP's
+/// `in_place_pair`): a bit of the state's ports field.
+pub const PORTS_PAIRED: u32 = 2;
 /// The plugin renders its modes (the tag and all), the default.
 pub const RINGS_NONE: u32 = 0;
 /// The plugin rings [`RING_FRAMES`] after its trigger.
@@ -656,6 +683,9 @@ pub struct Core {
     program: AtomicU32,
     mode: AtomicU32,
     fault: AtomicU32,
+    ports: AtomicU32,
+    seen_constant: AtomicU64,
+    seen_aliased: AtomicU64,
     editor: AtomicU32,
     lines: AtomicU32,
     notice: AtomicU32,
@@ -664,6 +694,7 @@ pub struct Core {
     tail: AtomicU32,
     rings: AtomicU32,
     gesture_due: AtomicU32,
+    document_restored: AtomicU32,
     calls: AtomicU64,
     frames: AtomicU64,
     prepares: AtomicU32,
@@ -797,6 +828,9 @@ impl Core {
             program: AtomicU32::new(0),
             mode: z(),
             fault: z(),
+            ports: z(),
+            seen_constant: AtomicU64::new(0),
+            seen_aliased: AtomicU64::new(0),
             editor: z(),
             lines: z(),
             notice: z(),
@@ -805,6 +839,7 @@ impl Core {
             tail: z(),
             rings: z(),
             gesture_due: z(),
+            document_restored: z(),
             calls: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             prepares: z(),
@@ -872,6 +907,19 @@ impl Core {
     /// For a shell (CLAP) that can say it only from `process` or a flush.
     pub fn take_gesture(&self) -> bool {
         self.gesture_due.swap(0, Relaxed) != 0
+    }
+
+    /// Records which property the last successful restore came through: the
+    /// document one (`through_document`) or the plain one. For the AU shell.
+    pub fn note_restore(&self, through_document: bool) {
+        self.document_restored
+            .store(u32::from(through_document), Relaxed);
+    }
+
+    /// The `document` entry of a document-flavoured `ClassInfo`: 1, or 2 once the
+    /// last restore came through the document property.
+    pub fn document_entry(&self) -> i32 {
+        1 + i32::from(self.document_restored.load(Relaxed) != 0)
     }
 
     /// A parameter's normalized value, `None` for an id the plugin lacks.
@@ -1338,6 +1386,7 @@ impl Core {
         b.extend_from_slice(&MAGIC.to_le_bytes());
         let word = self.mode.load(Relaxed)
             | self.fault.load(Relaxed) << 4
+            | self.ports.load(Relaxed) << 6
             | self.editor.load(Relaxed) << 8
             | self.lines.load(Relaxed) << 12
             | self.notice.load(Relaxed) << 16
@@ -1380,7 +1429,22 @@ impl Core {
         }
         b.extend_from_slice(&self.automation_n.load(Relaxed).to_le_bytes());
         b.extend_from_slice(&self.automation_last.load(Relaxed).to_le_bytes());
+        b.extend_from_slice(&self.seen_constant.load(Relaxed).to_le_bytes());
+        b.extend_from_slice(&self.seen_aliased.load(Relaxed).to_le_bytes());
         b
+    }
+
+    /// The port behaviour the state selected (`PORTS_*` bits).
+    pub fn ports(&self) -> u32 {
+        self.ports.load(Relaxed)
+    }
+
+    /// Records what the host sent of the first input port in a block, as it
+    /// arrived: its constant mask, and the channels whose buffer is the
+    /// output's.
+    pub fn note_ports(&self, seen: PortsSeen) {
+        self.seen_constant.store(seen.constant_mask, Relaxed);
+        self.seen_aliased.store(seen.aliased, Relaxed);
     }
 
     /// Restores the persistent part of a state blob.
@@ -1412,8 +1476,9 @@ impl Core {
             (word(4) >> 20) & 0xF,
             (word(4) >> 24) & 0xF,
             word(4) >> 28,
-            (word(4) >> 4) & 0xF,
+            (word(4) >> 4) & 0x3,
         );
+        let ports = (word(4) >> 6) & 0x3;
         let (level, aux) = (float(8), float(16));
         if mode >= MODES
             || editor >= EDITORS
@@ -1421,7 +1486,6 @@ impl Core {
             || table as usize >= MIDI_TABLES.len()
             || tail >= TAILS
             || rings >= RINGS
-            || fault >= FAULTS
             || !level.is_finite()
             || !aux.is_finite()
         {
@@ -1437,6 +1501,7 @@ impl Core {
         self.tail.store(tail, Relaxed);
         self.rings.store(rings, Relaxed);
         self.fault.store(fault, Relaxed);
+        self.ports.store(ports, Relaxed);
         self.gesture_due
             .store(u32::from(notice == NOTICE_GESTURE_ON_LOAD), Relaxed);
         self.set_param(LEVEL, level);
@@ -1547,6 +1612,33 @@ mod tests {
         );
         blob[4..8].copy_from_slice(&(NOTICES << 16).to_le_bytes());
         assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
+    fn the_document_entry_follows_the_last_restore() {
+        let core = Core::new();
+        assert_eq!(core.document_entry(), 1);
+        core.note_restore(true);
+        assert_eq!(core.document_entry(), 2);
+        core.note_restore(false);
+        assert_eq!(core.document_entry(), 1);
+    }
+
+    #[test]
+    fn the_document_state_notice_loads_and_round_trips() {
+        let core = Core::new();
+        let mut blob = core.save();
+        blob[4..8].copy_from_slice(&(2 | NOTICE_DOCUMENT_STATE << 16).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!(core.notice(), NOTICE_DOCUMENT_STATE);
+        assert_eq!(
+            &core.save()[4..8],
+            &(2 | NOTICE_DOCUMENT_STATE << 16).to_le_bytes()
+        );
+        assert!(
+            !core.take_gesture(),
+            "only the gesture notice owes a gesture"
+        );
     }
 
     #[test]
@@ -1668,19 +1760,19 @@ mod tests {
         core.load(&blob).expect("loads");
     }
 
-    /// **The fault nibble shares the mode byte without disturbing the mode**, and
-    /// out of range is refused. (A fault itself ends the process or hangs it: the
+    /// **The fault and ports bits share the mode byte without disturbing the
+    /// mode or each other.** (A fault itself ends the process or hangs it: the
     /// probe tests run it in a separate process.)
     #[test]
-    fn the_fault_nibble_round_trips_beside_the_mode() {
+    fn the_fault_and_ports_bits_round_trip_beside_the_mode() {
         let core = Core::new();
         let mut blob = core.save();
-        blob[4..8].copy_from_slice(&(3 | FAULT_HANG << 4).to_le_bytes());
+        let word = 3 | FAULT_HANG << 4 | PORTS_PAIRED << 6;
+        blob[4..8].copy_from_slice(&word.to_le_bytes());
         core.load(&blob).expect("loads");
         assert_eq!(core.param(MODE), Some(0.75));
-        assert_eq!(&core.save()[4..8], &(3 | FAULT_HANG << 4).to_le_bytes());
-        blob[4..8].copy_from_slice(&(FAULTS << 4).to_le_bytes());
-        assert!(core.load(&blob).is_err());
+        assert_eq!(core.ports(), PORTS_PAIRED);
+        assert_eq!(&core.save()[4..8], &word.to_le_bytes());
     }
 
     /// An impulse on both channels at frame 0, then silence, rendered in blocks

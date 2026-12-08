@@ -88,8 +88,13 @@ This extension raises no notice.
 
 ## 5. Differences from the code today
 
-- `TransportRequest` is a neutral type in tutti-plugin-types reached through a neutral
-  sink; it becomes this facet's request type, reached only on a CLAP instance.
-- Overflow: in process the newest is refused and only logged; out of process the oldest
-  is dropped; neither is counted. Both become `deliver#2`.
-- The session drops every request (`change_of` returns none): violates `deliver#3`.
+- The facet is the app's one way to the requests, in both hostings: one ordered queue of
+  64 per handle, the newest refused and counted (`overflow`), one taker (`Taken`).
+- `deliver#1` is open: the 13 CLAP trampolines are not yet all under the panic guard, and
+  a request off the main thread is refused by the callback's thread check and counted with
+  the off-context calls, not queued and kept.
+- `model#3` and `counter#2` are open: an invalid value is logged as the plugin
+  misbehaving and never delivered, but it is not counted in `refused`.
+- The out-of-process editor instance's requests join the app's queue in the order made
+  (`deliver#4`), but that instance holds a queue of its own, apart: a request it refuses
+  at 64 is counted nowhere.

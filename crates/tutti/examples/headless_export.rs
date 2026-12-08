@@ -23,7 +23,7 @@ use tutti::ToMemory;
 use tutti::graph::{ForkByClone, Node};
 use tutti::{
     Amplitude, Bounce, ChannelLayout, Encoding, Format, Hz, Interleaved, MainOutput, Mention,
-    NodeDecl, Pcm, Range, SampleRate, Seconds, Session, ToFile, WireStart,
+    NodeDecl, Pcm, Range, SampleRate, Seconds, Session, ToFile,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;

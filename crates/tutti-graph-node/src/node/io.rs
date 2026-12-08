@@ -19,6 +19,7 @@ use tutti_units::{Losses, Samples, Tail};
 use crate::event::sorted::{SortedEvents, SubBlocks};
 use crate::event::writer::EventWriter;
 use crate::node::bus::{InBus, InEvents, OutBus, OutEvents, PortSpan};
+use crate::node::helpers::Helpers;
 use crate::node::param::ParamInput;
 use crate::node::shape::MainPorts;
 use crate::node::time::Offset;
@@ -93,6 +94,9 @@ pub struct Io<'a, F: Float = f32> {
     /// Where [`log`](Self::log) writes; `None` where nothing reads it (a
     /// hand-built `Io`).
     log: Option<&'a LogSlots>,
+    /// What [`helpers`](Self::helpers) lends; `None` inside a spread block and
+    /// in a hand-built `Io`.
+    helpers: Option<&'a dyn Helpers>,
 }
 
 impl<F: Float> std::fmt::Debug for Io<'_, F> {
@@ -288,6 +292,7 @@ impl<'a, F: Float> Io<'a, F> {
             lost: None,
             tail: None,
             log: None,
+            helpers: None,
         }
     }
 
@@ -374,6 +379,22 @@ impl<'a, F: Float> Io<'a, F> {
     pub fn log_into(mut self, log: &'a LogSlots) -> Self {
         self.log = Some(log);
         self
+    }
+
+    /// These buffers, with [`helpers`](Self::helpers) lending `helpers`.
+    #[inline]
+    pub fn helpers_from(mut self, helpers: &'a dyn Helpers) -> Self {
+        self.helpers = Some(helpers);
+        self
+    }
+
+    /// The helper threads this call may borrow, or `None` inside a block the
+    /// executor spreads over its pool (the pool is that block's) and in a
+    /// hand-built `Io`. With no pool, or a pool of one, it is
+    /// [`CallerOnly`](crate::CallerOnly).
+    #[inline]
+    pub fn helpers(&self) -> Option<&'a dyn Helpers> {
+        self.helpers
     }
 
     /// Logs a record of `level` from the audio thread: `message` is the call

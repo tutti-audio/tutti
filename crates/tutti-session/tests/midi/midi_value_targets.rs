@@ -15,7 +15,7 @@ use tutti_midi_runtime::{
     ClipEvents, HarmonyChanges, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode,
     TimedHarmony, TimedMidiEvent,
 };
-use tutti_session::{Declarations, Mention, NodeDecl, Session, ValueErrorKind, WireStart as _};
+use tutti_session::{Declarations, Mention, NodeDecl, Session, ValueErrorKind};
 use tutti_ump::NoteKeyEvent;
 use tutti_units::{Beat, BeatDuration};
 

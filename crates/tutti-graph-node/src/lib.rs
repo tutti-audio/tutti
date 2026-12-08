@@ -496,6 +496,7 @@ pub use node::fork::{
     ForkBuild, ForkByClone, ForkCause, ForkFault, ForkFaultKind, ForkHealth, ForkSource, Forked,
     Unforkable,
 };
+pub use node::helpers::{CallerOnly, Helpers};
 pub use node::instrument::InstrumentNode;
 pub use node::io::{BusInput, BusOutput, Channel, Inputs, Io, Outputs, PortKind};
 pub use node::key::NodeKey;

@@ -18,7 +18,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
     End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PassError, Session,
-    SessionEvent, SetRefusal, ValueErrorKind, WireStart, Wires,
+    SessionEvent, SetRefusal, ValueErrorKind, Wires,
 };
 use tutti_units::{Bipolar, Hz, Mix};
 

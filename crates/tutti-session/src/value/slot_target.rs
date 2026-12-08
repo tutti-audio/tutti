@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelIndex;
 use tutti_graph_node::NodeKey;
-use tutti_music::MeterMap;
+use tutti_music::{MeterMap, SmpteTimecode};
 use tutti_tempo::TempoMap;
 use tutti_timeline::LoopRegion;
 use tutti_units::Amplitude;
@@ -235,6 +235,27 @@ impl kind::Sealed for LoopKind {
 
     fn id((): ()) -> SlotId {
         SlotId::Loop
+    }
+}
+
+/// The project's timecode, `None` until the app sets one, as
+/// `session.transport_handle().timecode()` names it: the SMPTE position of
+/// transport position zero and the frame rate time code is counted at. A write
+/// is staged and published by the next
+/// [`Session::update`](crate::Session::update), and the engine lends it each
+/// block; a `SyncOut` states MTC and MMC Locate from it, so it
+/// sends none while this is `None` or at a rate MTC has no code for. A read
+/// answers the pending value, else the one in force. The value is saved with
+/// the project, as the meter is.
+#[derive(Clone, Copy, Debug)]
+pub enum TimecodeKind {}
+
+impl kind::Sealed for TimecodeKind {
+    type Value = Option<SmpteTimecode>;
+    type Key = ();
+
+    fn id((): ()) -> SlotId {
+        SlotId::Timecode
     }
 }
 

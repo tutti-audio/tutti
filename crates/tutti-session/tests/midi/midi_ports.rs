@@ -15,7 +15,6 @@ use tutti_midi_device::{Capabilities, DeviceInfo, Endpoint, EndpointId, PortDire
 use tutti_midi_hardware::InputFault;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint, persistent_endpoint};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
-use tutti_session::WireStart as _;
 use tutti_session::{
     MidiInput, MidiOutput, MidiPortError, NodeDecl, Peer, PeerEvent, PortCause, Presence, Resource,
     ResourceFact, Session, SessionEvent, Stamp,

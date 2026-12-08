@@ -157,6 +157,58 @@ fn a_recording_only_click_sounds_from_a_takes_start_to_its_stop() {
     assert_eq!(clicks(MetronomeMode::PrerollOnly), Vec::<usize>::new());
 }
 
+/// **A `PrerollOnly` click sounds exactly from a take's `CountIn` frame to its
+/// `Start`, and a `RecordingOnly` one from the `Start`, at any block size.** At
+/// 120 BPM and 48 kHz a beat is 24 000 frames. A take counts in from frame
+/// 24 000 and starts at 48 000: the preroll click sounds the beat inside
+/// [24 000, 48 000) (beat 1, a frame after it) and neither beat 0 nor beat 2;
+/// the recording click sounds beats 2, 3 and 4. A count-in at frame 0 counts
+/// from the first frame, so beat 0 sounds too. Blocks of 64 and 512 each land
+/// on the analytic frames.
+#[test]
+fn a_preroll_only_click_sounds_in_a_takes_count_in_and_a_recording_only_one_after() {
+    let clicks = |mode, count_in: u64, block: usize| {
+        let transport = Transport::new(SampleRate::of(SR));
+        let engine = click_engine(&transport, mode);
+        let take = transport.motion().next_take_id();
+        for (frame, recording) in [
+            (count_in, Recording::CountIn(take)),
+            (48_000, Recording::Start(take)),
+        ] {
+            transport
+                .motion()
+                .schedule(At::Frame(Frame::new(frame)), recording)
+                .expect("room");
+        }
+        transport
+            .motion()
+            .send(MotionCommand::play_from(Beat::new(0.0)))
+            .expect("room");
+        let mut out = Vec::new();
+        for _ in 0..102_400 / block {
+            out.extend(render(&engine, ChannelLayout::STEREO, block));
+        }
+        onsets(&out)
+    };
+    for block in [64, 512] {
+        assert_eq!(
+            clicks(MetronomeMode::PrerollOnly, 24_000, block),
+            [24_001],
+            "block {block}"
+        );
+        assert_eq!(
+            clicks(MetronomeMode::RecordingOnly, 24_000, block),
+            [48_001, 72_001, 96_001],
+            "block {block}"
+        );
+        assert_eq!(
+            clicks(MetronomeMode::PrerollOnly, 0, block),
+            [1, 24_001],
+            "a count-in at frame 0 counts from the first frame, block {block}"
+        );
+    }
+}
+
 /// **An offline render lends the timeline's meter, and the click accents the
 /// same bars.** The same clicks as the live render above, from beat 5, under
 /// an `OfflineTimeline` given the map; with none given the click counts 4/4,

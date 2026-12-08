@@ -36,7 +36,7 @@ use tutti_nodes::{SvfFilterConfig, SvfType};
 use tutti_rt::Mutex;
 use tutti_session::{
     Bounce, BounceConfigError, BounceError, BounceLatency, ExportClock, InletDecl, MainOutput,
-    Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemKey, WireStart, Wires,
+    Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemKey, Wires,
 };
 use tutti_units::{Amplitude, Hz, Q, SampleRate, Samples, Seconds, Tail};
 
@@ -1313,4 +1313,85 @@ fn an_export_forks_a_nodes_stepped_param_at_the_value_its_key_set() {
     };
     assert_eq!(echo(None), 12_000);
     assert_eq!(echo(Some(DelaySync::Synced)), 24_000);
+}
+
+/// A source writing the frame count of the project timecode it is lent
+/// (`Cx::project`), or -1 when it has none.
+#[derive(Clone, PartialEq)]
+struct TimecodeProbe;
+
+impl Node for TimecodeProbe {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::MONO)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, cx: &Cx<'_>, mut io: Io<'_>) -> Status {
+        let frames = cx
+            .project
+            .timecode
+            .map_or(-1.0, |timecode| timecode.frame_count() as f32);
+        io.output(0).fill(frames);
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// **A bounce renders the project timecode as set when it was started, and a
+/// later set does not reach it.** `01:00:00:00` at 25 fps is frame 90 000 of
+/// the day: the fork reads it with no `update` between the set and the
+/// bounce, and a timecode set while the job is rendering is read by the
+/// next bounce only, which reads `00:00:01:00` at 30 fps, frame 30.
+#[test]
+fn a_bounce_renders_the_timecode_set_before_it_and_a_later_set_does_not_reach_it() {
+    use tutti_music::{
+        SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds,
+    };
+    let at = |hours, seconds, rate| {
+        SmpteTimecode::new(
+            TimecodeHours::of(hours),
+            TimecodeMinutes::of(0),
+            TimecodeSeconds::of(seconds),
+            0,
+            rate,
+        )
+    };
+    let mut s = session();
+    to_main_hard(&mut s, "probe", TimecodeProbe);
+    let bounce = || {
+        Bounce::new()
+            .main_output(ToMemory::new())
+            .range(Range::Frames(
+                tutti_units::Frame::ZERO,
+                tutti_units::Frame::new(64),
+            ))
+            .latency(BounceLatency::Keep)
+            .tail(tutti_session::BounceTail::None)
+    };
+    let planes = |s: &mut Session, job: tutti_session::BounceJob<ToMemory>| {
+        let rendered = block_on(job);
+        s.apply(rendered)
+            .expect("renders")
+            .into_main_output()
+            .to_planes()
+    };
+    let handle = s.transport_handle();
+    s.set(handle.timecode().to(at(1, 0, SmpteFrameRate::Fps25)))
+        .unwrap();
+    let job = s.bounce(bounce()).expect("forks");
+    s.set(handle.timecode().to(at(0, 1, SmpteFrameRate::Fps30)))
+        .unwrap();
+    let _ = s.update();
+    let first = planes(&mut s, job);
+    assert!(
+        first[0].iter().all(|&v| v == 90_000.0),
+        "{:?}",
+        &first[0][..2]
+    );
+    let job = s.bounce(bounce()).expect("forks");
+    let second = planes(&mut s, job);
+    assert!(
+        second[0].iter().all(|&v| v == 30.0),
+        "{:?}",
+        &second[0][..2]
+    );
 }

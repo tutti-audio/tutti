@@ -18,7 +18,7 @@
 //! use tutti_buffers::InterleavedMut;
 //! use tutti_graph_node::ForkByClone;
 //! use tutti_nodes::testing::Osc;
-//! use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
+//! use tutti_session::{MainOutput, Mention, NodeDecl, Session};
 //!
 //! let mut s = Session::builder()
 //!     .outputs_floor(ChannelLayout::MONO)
@@ -197,7 +197,7 @@ mod wire_ends;
 pub use wire_ends::MidiSync;
 pub use wire_ends::{
     Chain, Click, Connected, FeedbackWires, InputEnd, MainChannel, Mention, OutputEnd, ToNode,
-    ToOutput, WireEnd, WireStart, Wires,
+    ToOutput, WireEnd, Wires,
 };
 mod value;
 #[cfg(feature = "device")]
@@ -324,6 +324,12 @@ pub use plugin::{
     StateRestore, StateStartError, StateView, SwapPluginError,
 };
 
+// The plugin abilities `Plugin::facet` takes and answers with.
+#[cfg(feature = "plugin")]
+pub use tutti_plugin_host::{Ability, ClapTransportControl, Door, Facet};
+#[cfg(feature = "plugin")]
+pub use tutti_plugin_types::{AbilityId, Absent, TransportRequest};
+
 #[cfg(feature = "plugin")]
 use hang::HangDetector;
 #[cfg(feature = "plugin")]
@@ -373,8 +379,8 @@ pub use signal_windows::windows_from_signal;
 pub use switch::ClockError;
 #[cfg(feature = "capture")]
 pub use take::{
-    Armed, Finishing, InFlight, Punch, PunchError, Record, Recorded, Rolling, Take, TakeEnd,
-    TakeError, TakePlacement, Window,
+    Armed, CountIn, Finishing, InFlight, Punch, PunchError, Record, Recorded, Rolling, Take,
+    TakeEnd, TakeError, TakePlacement, Window,
 };
 #[cfg(all(feature = "midi", feature = "analyze"))]
 pub use transcribe::{LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords};
@@ -403,7 +409,7 @@ pub use value::{
     IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable,
     OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, ParamTarget, PolarityKind,
     RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget, Target,
-    TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind, Values,
+    TargetInfo, TempoKind, TimecodeKind, Tracked, ValueError, ValueErrorKind, Values,
 };
 pub use value::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,

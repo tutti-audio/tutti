@@ -26,6 +26,7 @@ mod cx_meter;
 mod executor;
 mod f64_render;
 mod family_renders;
+mod helpers;
 mod inlet;
 mod inlet_no_alloc;
 mod inlet_retire;

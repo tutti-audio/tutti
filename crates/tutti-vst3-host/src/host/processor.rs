@@ -10,8 +10,8 @@ use vst3::Steinberg::Vst::ProcessSetup;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{ByWidth, Float, InputOutput, Planes, PlanesMut};
 use tutti_plugin_types::{
-    ChannelTable, EditReader, EditSink, ParamAccess, ParamEdit, ParamWriteError, Piece, Pieces,
-    PluginError, PluginIo, PluginResult, Processor, RtMidiEvents, TransportChange, Window,
+    EditReader, EditSink, ParamAccess, ParamEdit, ParamWriteError, Piece, Pieces, PluginError,
+    PluginIo, PluginResult, Processor, RtMidiEvents, TransportChange, Window,
 };
 use tutti_rt::{Generation, TallyWriter, tally};
 use tutti_units::Normalized;
@@ -632,17 +632,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         };
         let input = input.slice(frames(input.channels()));
         let mut output = output.slice_mut(frames(output.channels()));
-        let (Ok(input_table), Ok(mut output_table)) = (
-            ChannelTable::of_planes(input),
-            ChannelTable::of_planes_mut(&mut output),
-        ) else {
-            return Err(Vst3Error::InvalidArgument);
-        };
-        let (inputs, outputs) = T::bind_inputs(&mut self.audio.input.buses, &input_table)
-            .and_then(|inputs| {
-                T::bind_outputs(&mut self.audio.output.buses, &mut output_table)
-                    .map(|outputs| (inputs, outputs))
-            })?;
+        let inputs = self.audio.input.buses.bind_inputs(input)?;
+        let outputs = self.audio.output.buses.bind_outputs(&mut output)?;
         // The staged writes reach the plugin only from here: every return
         // before this keeps them in `pending` for the next block, so the
         // applied mark never covers a write the plugin was not handed.

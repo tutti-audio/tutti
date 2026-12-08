@@ -258,17 +258,182 @@ fn a_default_expression_keeps_the_commas_inside_it() {
     assert!(out.contains("bar : Bar :: < C , D > :: new ()"), "{out}");
 }
 
-/// A counted param's length is checked against the address's `u8` index at compile
-/// time, so the index cast never aliases.
+/// A counted param's length is checked at compile time: a set-only row against the address's
+/// `u8` index, the port rows together against the node's port cap.
 #[test]
-fn a_counted_param_asserts_its_length_fits_the_address_index() {
+fn a_counted_param_asserts_its_length_at_compile_time() {
     let out = params::expand(quote! {
         #[params(node = N, cells = C)]
-        struct Cfg { #[param(Threshold, default = Db::new(0.0))] bands: [Db; 300] }
+        struct Cfg {
+            #[param(Threshold, set, default = Db::new(0.0))] bands: [Db; 300],
+            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[param(Q, default = Q::new(0.5))] qs: [Q; 33],
+        }
     })
     .expect("expands")
     .to_string();
     assert!(out.contains("const { assert ! (300 <= 256"), "{out}");
+    assert!(
+        out.contains(
+            "const { let __ports : usize = 0usize + 1usize + 33 ; assert ! (__ports <= :: tutti_graph_node :: MAX_PARAM_PORTS"
+        ),
+        "{out}"
+    );
+}
+
+const SIZED: fn() -> proc_macro2::TokenStream = || {
+    quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg {
+            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[required] bands: u16,
+            #[param(Threshold, count = bands, default = spread)]
+            thresholds: Vec<Db>,
+            #[param(Ratio, set, count = bands, default = flat_ratio)]
+            ratios: Vec<Ratio>,
+            #[required] taps: u8,
+            #[param(Gain, count = taps, default = flat)]
+            gains: Vec<Db>,
+        }
+    }
+};
+
+/// A sized param is a boxed slice of cells walked over its own length, at the address of each
+/// index, and is indexed like an array; the config has no chained option for it.
+#[test]
+fn a_sized_param_writes_boxed_cells_a_length_visit_and_no_chained_option() {
+    let out = params::expand(SIZED()).expect("expands").to_string();
+    assert!(
+        out.contains("Box < [< Db as :: tutti_graph_node :: __private :: ParamEntry > :: Cell] >"),
+        "{out}"
+    );
+    assert!(
+        out.contains("for i in 0 .. n . cells . thresholds . len ()"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "UnitAddr :: new (:: tutti_graph_node :: __private :: UnitParam :: Threshold , i as u8)"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("HasParams < { :: tutti_graph_node :: __private :: UnitParam :: Threshold as u16 } > for N"),
+        "{out}"
+    );
+    assert!(out.contains("self . thresholds . as_slice ()"), "{out}");
+    assert!(
+        !out.contains("pub fn thresholds") && !out.contains("pub fn ratios"),
+        "{out}"
+    );
+    assert!(out.contains("pub fn cutoff"), "{out}");
+}
+
+/// An `unchained` option or param still gets its default and its place in the config, but the
+/// config writes no chained option for it.
+#[test]
+fn an_unchained_field_writes_no_chained_option() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg {
+            #[option(default = None, unchained)] mode: Option<u8>,
+            #[option(default = 1)] steps: u8,
+            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[param(Depth, unchained)] depth: Option<Hz>,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(out.contains("mode : None"), "{out}");
+    assert!(
+        !out.contains("pub fn mode") && !out.contains("pub fn depth"),
+        "{out}"
+    );
+    assert!(
+        out.contains("pub fn steps") && out.contains("pub fn cutoff"),
+        "{out}"
+    );
+}
+
+/// The rows are field-major: each sized group stays where its field is.
+#[test]
+fn sized_groups_are_visited_in_field_order() {
+    let out = params::expand(SIZED()).expect("expands").to_string();
+    let at = |needle: &str| {
+        out.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {out}"))
+    };
+    let visit = at("fn declared_visit");
+    let after = |needle: &str| visit + out[visit..].find(needle).expect(needle);
+    assert!(after("UnitParam :: Cutoff") < after("UnitParam :: Threshold"));
+    assert!(after("UnitParam :: Threshold") < after("UnitParam :: Ratio"));
+    assert!(after("UnitParam :: Ratio") < after("UnitParam :: Gain"));
+}
+
+/// `new` bounds each count by its row's cap (a port by the node's port cap, a set-only row by
+/// the `u8` index) and the port rows' total at run time, and documents the panics.
+#[test]
+fn a_sized_new_bounds_each_count_and_the_port_total() {
+    let out = params::expand(SIZED()).expect("expands").to_string();
+    assert!(
+        out.contains(
+            "(1 ..= :: tutti_graph_node :: MAX_PARAM_PORTS) . contains (& __len_thresholds)"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("(1 ..= 256usize) . contains (& __len_ratios)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("let __ports : usize = 0usize + 1usize + __len_thresholds + __len_gains"),
+        "{out}"
+    );
+    assert!(out.contains("# Panics"), "{out}");
+    assert!(
+        !out.contains("const { assert ! (0usize"),
+        "a runtime total: {out}"
+    );
+}
+
+/// Each way a sized param is not a declaration is refused with one message.
+#[test]
+fn a_sized_param_refuses_what_it_cannot_declare() {
+    let cfg = |fields: proc_macro2::TokenStream| quote! { #[params(node = N, cells = C)] struct Cfg { #fields } };
+    for (input, expected) in [
+        (
+            cfg(quote! { #[param(Gain, count = nope, default = flat)] a: Vec<Db> }),
+            "`Cfg` cannot derive Params: `count = nope` of param `a` names no field",
+        ),
+        (
+            cfg(
+                quote! { #[option(default = 1)] n: u8, #[param(Gain, count = n, default = flat)] a: Vec<Db> },
+            ),
+            "`Cfg` cannot derive Params: `count = n` of param `a` names a field that is not `#[required]`",
+        ),
+        (
+            cfg(
+                quote! { #[required] n: u8, #[param(Gain, count = n, default = Db::new(0.0))] a: [Db; 2] },
+            ),
+            "`Cfg` cannot derive Params: `count` on param `a` needs a `Vec` field",
+        ),
+        (
+            cfg(quote! { #[required] n: u8, #[param(Gain, count = n)] a: Option<Db> }),
+            "`Cfg` cannot derive Params: `count` on param `a` needs a `Vec` field",
+        ),
+        (
+            cfg(quote! { #[param(Gain, default = flat)] a: Vec<Db> }),
+            "`Cfg` cannot derive Params: param `a` is a `Vec` and needs `count = <required field>`",
+        ),
+        (
+            cfg(
+                quote! { #[required] n: u8, #[param(Gain, stepped, count = n, default = flat_step)] a: Vec<u8> },
+            ),
+            "`Cfg` cannot derive Params: stepped param `a` is one value that is set by address and lands whole",
+        ),
+    ] {
+        assert_eq!(params_refusal(input), expected);
+    }
 }
 
 /// The opaque impl keeps the type's generics, lifetime, `?Sized` bound and where clause as

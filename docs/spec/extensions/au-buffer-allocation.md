@@ -6,10 +6,9 @@ name: `ext-au-buffer-allocation`. AU only: `kAudioUnitProperty_ShouldAllocateBuf
 (29), `AUAudioUnit.canProcessInPlace`. No other format lets the host choose who allocates a
 bus's buffer: CLAP, VST3 and VST2 always have the host supply every buffer (`ports.vst3#1`;
 `ports` §5 rows "in-place" and "silence flags"). Whether a host shares input and output
-buffers is neutral (`ports.inplace#1`), and CLAP's `IN_PLACE_PAIR` is **Missing** in that
-row; only the AU unit's own statement of in-place capability is specific to AU. Promoted to
-a `ports` operation if a second format gains a buffer-ownership choice; the in-place reading
-joins `ports.inplace#1` when CLAP's pair is read.
+buffers is neutral (`ports.inplace#1`; CLAP's `IN_PLACE_PAIR` is Mapped in that row); only
+the AU unit's own statement of in-place capability is specific to AU. Promoted to a `ports`
+operation if a second format gains a buffer-ownership choice.
 
 ## 1. Model
 

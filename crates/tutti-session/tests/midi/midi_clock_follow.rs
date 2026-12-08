@@ -17,7 +17,7 @@ use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder, SyncMessages};
 use tutti_session::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowTempo, MidiError, MidiEvent, Session,
-    SessionEvent, UnfollowCause,
+    SessionEvent, Target as _, UnfollowCause,
 };
 use tutti_timeline::MotionCommand;
 use tutti_ump::{Message, MidiGroup, Sysex7Packets, System, U7, U14, Ump};
@@ -566,6 +566,16 @@ fn a_wired_back_clock_ends_the_follower(
 ) {
     let (mut s, fake) = rig();
     follow(&mut s, kind);
+    // MTC states the project timecode: none, none is sent and nothing comes back.
+    s.set(
+        s.transport_handle()
+            .timecode()
+            .to(Some(tutti_music::SmpteTimecode::origin(
+                tutti_music::SmpteFrameRate::Fps30,
+            ))),
+    )
+    .expect("sets");
+    let _ = s.update();
     s.midi().sync_controls().messages().store(messages);
     let mut wire = SyncLoop::new(&mut s, 0.005);
     let _ = s.update();

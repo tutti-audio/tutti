@@ -44,6 +44,11 @@ unit! {
 //   hours), and the drop-frame wrap is `SmpteTimecode::from_frame_count`, not a
 //   remainder of the count.
 // - `From<f64>` / `From<TimecodeFrames> for f64` — `new` and `get`.
+// - a signed `floor` or `round` — `floor` and `round` count from zero, so a
+//   count before zero is 0; a position before zero splits with `split`.
+
+/// The count of frames from which a whole number is no longer exact in an `f64`.
+const EXACT_FRAMES: f64 = (1u64 << 53) as f64;
 
 impl TimecodeFrames {
     /// No frames.
@@ -79,6 +84,22 @@ impl TimecodeFrames {
     #[must_use]
     pub fn floor(self) -> u64 {
         libm::floor(self.0) as u64
+    }
+
+    /// The whole frames below this count, rounded **down** and signed (-1.5
+    /// is -2), and what is left above them, in `0..1`: `self` is the sum. The
+    /// way a count before zero reaches a label ([`floor`](Self::floor) gives 0
+    /// for it). `None` for a NaN, an infinity and a count of 2^53 frames or
+    /// more, whose whole part is no longer exact.
+    #[inline]
+    #[must_use]
+    pub fn split(self) -> Option<(i64, TimecodeFrames)> {
+        if !self.0.is_finite() || self.0.abs() >= EXACT_FRAMES {
+            return None;
+        }
+        let whole = libm::floor(self.0);
+        // `whole` is a whole number below 2^53 in magnitude, so both casts are exact.
+        Some((whole as i64, Self(self.0 - whole)))
     }
 }
 
@@ -436,6 +457,42 @@ impl SampleRate {
     #[must_use]
     pub fn nyquist_scaled(self, margin: f64) -> Hz {
         Hz(self.0 * margin.clamp(0.0, 1.0) * 0.5)
+    }
+}
+
+/// A count-in lead before a frame start, in seconds: finite and not below
+/// zero, so the lead never places the count-in after the start it leads.
+///
+/// `new` and `of` take seconds, and serde reads and writes the bare `f64` and
+/// refuses what `new` refuses. Negative zero is accepted and equals
+/// [`ZERO`](Self::ZERO).
+#[repr(transparent)]
+#[derive(PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = CountInSecondsOutOfRange, what = "a count-in lead: finite and not below zero seconds", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+pub struct CountInSeconds(f64);
+
+// NOT `Sub`, `Neg`, `Mul<f64>`: each can leave the range.
+impl CountInSeconds {
+    /// No lead: the count-in begins where the take starts.
+    pub const ZERO: CountInSeconds = CountInSeconds(0.0);
+
+    /// Returns the lead as [`Seconds`].
+    #[inline]
+    #[must_use]
+    pub const fn span(self) -> Seconds {
+        Seconds(self.0)
+    }
+}
+
+impl TryFrom<Seconds> for CountInSeconds {
+    type Error = CountInSecondsOutOfRange;
+
+    #[inline]
+    fn try_from(span: Seconds) -> Result<Self, CountInSecondsOutOfRange> {
+        Self::try_from(span.0)
     }
 }
 

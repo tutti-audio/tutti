@@ -480,8 +480,7 @@ impl Drop for Owners {
         let shared = &self.instance.shared;
         let unclaimed = shared.install.lock().take();
         if unclaimed.is_some() {
-            shared.standing.retired.store(true, Ordering::Release);
-            shared.standing.release_handle();
+            shared.standing.end();
         }
     }
 }
@@ -527,11 +526,12 @@ impl LoadedPlugin {
         self.owners.instance.clone()
     }
 
-    /// The plugin and its instance, the load spent: the caller owns the plugin's
+    /// The plugin and its standing, the load spent: the caller owns the plugin's
     /// retirement from here. `None` once a node took it.
-    pub(super) fn take(&self) -> Option<(Install, PluginInstance)> {
-        let install = self.owners.instance.shared.install.lock().take()?;
-        Some((*install, self.instance()))
+    pub(super) fn take(&self) -> Option<(Install, Arc<Standing>)> {
+        let shared = &self.owners.instance.shared;
+        let install = shared.install.lock().take()?;
+        Some((*install, Arc::clone(&shared.standing)))
     }
 
     /// The plugin's parameters as the load read them, when that read landed and
@@ -836,37 +836,45 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 }
 
-/// What a node's record keeps of the plugin it is over: the instance the plugin
-/// was loaded as, and with it the plugin's standing. Dropped with the node's
-/// record, which retires the handle.
+/// What a node's record keeps of the plugin it is over: the plugin's standing,
+/// which the link marks hosted while it lives and ends when it drops (with the
+/// node's record, or when a swap replaces it).
 pub(crate) struct NodeLink {
-    plugin: PluginInstance,
+    standing: Arc<Standing>,
 }
 
 impl NodeLink {
-    fn of(plugin: PluginInstance) -> Self {
-        Self { plugin }
+    /// The link of the node that takes the plugin `standing` reads: the plugin
+    /// is the node's now, so it reads hosted and the owner's handle to it is let
+    /// go. Both happen here, where the link is made, which is before the
+    /// replayed writes are sent: a handle's `lost` read between the install and
+    /// the send sees a hosted plugin.
+    pub(super) fn of(standing: Arc<Standing>) -> Self {
+        standing.hosted.store(true, Ordering::Release);
+        standing.release_handle();
+        Self { standing }
     }
 
-    fn standing(&self) -> &Standing {
-        &self.plugin.shared.standing
+    /// The plugin's node is gone or the plugin replaced: nothing is behind the
+    /// handle.
+    pub(crate) fn end(&self) {
+        self.standing.end();
     }
 
     /// Recovery gave up on the plugin.
     pub(crate) fn gave_up(&self, why: GiveUp) {
-        *self.standing().gave_up.lock() = Some(why);
+        *self.standing.gave_up.lock() = Some(why);
     }
 
     /// The session saw the plugin's bridge dead, for `failure`.
     pub(crate) fn died(&self, failure: PluginFailure) {
-        self.standing().dead.lock().get_or_insert(failure);
+        self.standing.dead.lock().get_or_insert(failure);
     }
 }
 
 impl Drop for NodeLink {
     fn drop(&mut self) {
-        self.standing().hosted.store(false, Ordering::Release);
-        self.standing().retired.store(true, Ordering::Release);
+        self.end();
     }
 }
 
@@ -877,18 +885,18 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// [`PluginDecl`](crate::PluginDecl) both come here, through
     /// `install_plugin`.
     pub(crate) fn add_loaded(&mut self, loaded: &LoadedPlugin) -> Option<Key<AnyPlugin>> {
-        let (install, instance) = loaded.take()?;
+        let (install, standing) = loaded.take()?;
         let Install {
             plugin,
             mirror,
             origin,
             replay,
         } = install;
-        let (key, rebinder) = self.install_plugin(plugin, mirror, origin);
-        if let Some(hosted) = self.graph.plugins.get(&key.erase()) {
+        let (key, rebinder) = self.install_plugin(plugin, mirror, origin, NodeLink::of(standing));
+        if let Some(hosted) = self.graph.plugins.get_mut(&key.erase()) {
+            hosted.set_rebinder(rebinder);
             hosted.writes.send_each(&hosted.handle, &replay);
         }
-        self.link_node(key, NodeLink::of(instance), rebinder);
         Some(key)
     }
 
@@ -910,7 +918,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         if self.graph.is_repreparing() {
             return Err(ReplaceRefused::Busy);
         }
-        let (install, instance) = loaded
+        let (install, standing) = loaded
             .take()
             .expect("a plugin is swapped in only while it is in its slot");
         let Install {
@@ -921,17 +929,20 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         } = install;
         match self.swap_installed(node, plugin, origin) {
             Ok(rebinder) => {
+                let hosted = self
+                    .graph
+                    .plugins
+                    .get_mut(&node)
+                    .expect("swap_installed kept the record");
+                // The outgoing link drops here and ends the old plugin's standing.
+                hosted.relink(NodeLink::of(standing));
+                hosted.set_rebinder(rebinder);
                 // After the swap ended the old plugin's epoch.
-                if let Some(hosted) = self.graph.plugins.get(&node) {
-                    hosted.writes.send_each(&hosted.handle, &replay);
-                }
-                self.link_node(Key::new(node), NodeLink::of(instance), rebinder);
+                hosted.writes.send_each(&hosted.handle, &replay);
                 Ok(())
             }
             Err(refused) => {
-                let standing = &instance.shared.standing;
-                standing.retired.store(true, Ordering::Release);
-                standing.release_handle();
+                standing.end();
                 Err(refused)
             }
         }
@@ -953,18 +964,18 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         match plugin.into_client() {
             Ok(client) => {
                 client.controls().set_meter(meter);
-                let swapped =
-                    self.graph
-                        .replace_plugin_with_rebinder(node, client, None, OnShape::Cut);
-                if swapped.is_ok()
-                    && let Some(hosted) = self.graph.plugins.get_mut(&node)
-                {
-                    hosted.reloadable = Some(super::Reloadable { origin, recovery });
-                }
-                swapped.map_err(|refused| match refused {
-                    SwapRefused::Failed(refused) => refused,
-                    SwapRefused::Busy(_) => unreachable!("the graph is not re-preparing"),
-                })
+                self.graph
+                    .replace_plugin_with_rebinder(
+                        node,
+                        client,
+                        super::Reloadable { origin, recovery },
+                        None,
+                        OnShape::Cut,
+                    )
+                    .map_err(|refused| match refused {
+                        SwapRefused::Failed(refused) => refused,
+                        SwapRefused::Busy(_) => unreachable!("the graph is not re-preparing"),
+                    })
             }
             Err(plugin) => {
                 plugin.node_controls().set_meter(meter);
@@ -975,22 +986,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                         SwapRefused::Busy(_) => unreachable!("the graph is not re-preparing"),
                     })
             }
-        }
-    }
-
-    /// Records that `node` is over the plugin `link` stands for: the plugin is
-    /// the node's now, so the owner's handle to it is let go.
-    pub(super) fn link_node(
-        &mut self,
-        node: Key<AnyPlugin>,
-        link: NodeLink,
-        rebinder: tutti_plugin::catalog::PluginRebinder,
-    ) {
-        link.standing().hosted.store(true, Ordering::Release);
-        link.standing().release_handle();
-        if let Some(hosted) = self.graph.plugins.get_mut(&node.erase()) {
-            hosted.link = Some(link);
-            hosted.set_rebinder(rebinder);
         }
     }
 }

@@ -1,13 +1,19 @@
 //! The loop region as a value (`transport_handle().looping()`): a write is
 //! staged, the update publishes it as one edit for the next block, and a
-//! block that adopts the published tempo, meter and loop allocates nothing.
+//! block that adopts the published tempo, meter, loop and timecode allocates
+//! nothing. The project timecode is the same: a write is staged, the update
+//! publishes it, and the next block's nodes read it.
 
 use std::sync::Arc;
 use tutti_session::Target;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_music::{LoopRange, MeterChange, MeterMap, TimeSignature};
-use tutti_session::Session;
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_music::{
+    LoopRange, MeterChange, MeterMap, SmpteFrameRate, SmpteTimecode, TimeSignature, TimecodeHours,
+    TimecodeMinutes, TimecodeSeconds,
+};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, Wires as _};
 use tutti_tempo::TempoMap;
 use tutti_timeline::LoopRegion;
 use tutti_units::{Beat, Bpm, Samples};
@@ -100,8 +106,78 @@ fn a_loop_written_disarmed_disarms_and_keeps_the_bounds() {
     assert_eq!(now.bounds(), region(2.0, 6.0, true).bounds());
 }
 
-/// **A block that adopts a published tempo, meter and loop allocates
-/// nothing**: the writes and the update run outside the gate, and the audio
+/// A source writing the frame count of the project timecode it is lent, or -1.
+#[derive(Clone, PartialEq)]
+struct TimecodeProbe;
+
+impl Node for TimecodeProbe {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::MONO)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, cx: &Cx<'_>, mut io: Io<'_>) -> Status {
+        io.output(0).fill(
+            cx.project
+                .timecode
+                .map_or(-1.0, |timecode| timecode.frame_count() as f32),
+        );
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// `01:00:00:00` at 25 fps: frame 90 000 of the day.
+fn an_hour_in() -> SmpteTimecode {
+    SmpteTimecode::new(
+        TimecodeHours::of(1),
+        TimecodeMinutes::of(0),
+        TimecodeSeconds::of(0),
+        0,
+        SmpteFrameRate::Fps25,
+    )
+    .expect("a label")
+}
+
+/// What the probe in `s` read in the next block.
+fn probed(s: &mut Session) -> f32 {
+    let mut block = vec![0.0f32; 512 * 2];
+    s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
+    block[0]
+}
+
+/// **A project timecode set and updated is what a node reads in the next
+/// block, and `None` clears it**: a write alone is read back (pending) and
+/// reaches no block; the update publishes it; the engine's own reading is
+/// still the old one until a block applies it.
+#[test]
+fn a_timecode_set_and_updated_is_read_by_a_node_at_the_next_block() {
+    let mut s = offline();
+    s.patch((
+        NodeDecl::new("probe", ForkByClone(TimecodeProbe)),
+        Mention::new("probe").connect(MainOutput).unfaded(),
+    ))
+    .unwrap();
+    let _ = s.update();
+    assert_eq!(probed(&mut s), -1.0, "no timecode until one is set");
+
+    let timecode = s.transport_handle().timecode();
+    assert_eq!(s.get(timecode).unwrap(), None);
+    s.set(timecode.to(Some(an_hour_in()))).unwrap();
+    assert_eq!(s.get(timecode).unwrap(), Some(an_hour_in()), "pending");
+    assert_eq!(probed(&mut s), -1.0, "not published yet");
+    let _ = s.update();
+    assert_eq!(s.get(timecode).unwrap(), Some(an_hour_in()), "applied");
+    assert_eq!(probed(&mut s), 90_000.0);
+
+    s.set(timecode.to(None)).unwrap();
+    assert_eq!(s.get(timecode).unwrap(), None, "pending clear");
+    assert_eq!(probed(&mut s), 90_000.0, "still in force until updated");
+    let _ = s.update();
+    assert_eq!(probed(&mut s), -1.0);
+}
+
+/// **A block that adopts a published tempo, meter, loop and timecode
+/// allocates nothing**: the writes and the update run outside the gate, and the audio
 /// side only lends.
 #[test]
 fn blocks_adopting_published_tempo_meter_and_loop_do_not_allocate() {
@@ -116,6 +192,7 @@ fn blocks_adopting_published_tempo_meter_and_loop_do_not_allocate() {
             TimeSignature::of(3, 4),
         )]))),
         handle.looping().to(region(0.0, 4.0, true)),
+        handle.timecode().to(Some(an_hour_in())),
     ))
     .unwrap();
     let _ = s.update();

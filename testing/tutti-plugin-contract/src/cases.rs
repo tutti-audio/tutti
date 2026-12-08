@@ -29,12 +29,17 @@ use tutti_fixtures::midi;
 use tutti_ump::U7;
 
 mod midi_learn;
+mod ports;
 mod requires_process;
 mod table_change;
 mod transport_change;
 pub use midi_learn::{
     live_controllers_reach_the_plugins_learn,
     the_plugins_own_midi_learn_is_told_every_live_controller,
+};
+pub use ports::{
+    a_declared_port_pair_shares_one_buffer, an_output_flag_is_never_trusted_over_the_buffer,
+    an_unfed_input_channel_is_flagged_constant_over_silence,
 };
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
@@ -1523,6 +1528,44 @@ pub fn a_gesture_is_reported_in_order<F: Format>() {
     let mut more = Vec::new();
     a.controller_mut().take_reported_edits(main, &mut more);
     assert_eq!(more, [], "the gesture is reported once");
+}
+
+/// The document-state notice (`spec::NOTICE_DOCUMENT_STATE`) is read by the AU
+/// alone: a state load that selects it raises nothing in a format that has
+/// notices, neither a request nor an edit, and the load is accepted (the plugin
+/// refuses a notice it does not know). The AU's reading of it is
+/// `tutti-au-host`'s `au_project_state` suite.
+///
+/// # Panics
+///
+/// Panics when an assertion of the case fails.
+pub fn the_document_state_notice_raises_nothing<F: Format>() {
+    if !F::SURFACE.notices {
+        return;
+    }
+    let mut a = active_in::<F>(Mode::Tag);
+    let main = main_thread();
+    let taken = |a: &mut _| {
+        let mut c = ThroughController(a);
+        let (mut requests, mut edits) = (Vec::new(), Vec::new());
+        c.driven().take_requests(main, &mut requests);
+        c.edit_passes().take_reported_edits(main, &mut edits);
+        (requests, edits)
+    };
+    // What the setup itself raised is not the witness.
+    taken(a.controller_mut());
+    select::<F, _>(
+        &mut ThroughController(a.controller_mut()),
+        if F::SURFACE.selects_editor {
+            spec::EDITOR_TIDY
+        } else {
+            0
+        },
+        spec::NOTICE_DOCUMENT_STATE,
+    );
+    a.silent(BLOCK);
+    let (requests, edits) = taken(a.controller_mut());
+    assert_eq!((requests, edits), (vec![], vec![]), "nothing is raised");
 }
 
 /// A host's gesture toward a plugin parameter reaches the plugin as the format

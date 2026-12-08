@@ -39,7 +39,7 @@ use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
 use crate::{PluginHandle, PluginSignal, Subscription};
-use tutti_plugin_types::{Answer, ParameterInfo, PluginParamRange};
+use tutti_plugin_types::{Answer, ParamAskError, ParameterInfo, PluginParamRange};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -133,7 +133,9 @@ impl IntoFuture for ParamRead {
 /// ended before it answered (the sender dropped unanswered). That is not "lists
 /// none": landing an empty snapshot would make the mirror ready with nothing in
 /// it, for good. A *value* the plugin does not answer in the same ways reads as
-/// the declared default instead.
+/// the declared default instead, except when the hosting's queue was full
+/// ([`ParamAskError::Busy`]): the question was never asked, so a listing or a
+/// value that is `Busy` ends the whole read the same way.
 ///
 /// # Panics
 ///
@@ -147,7 +149,7 @@ pub struct ReadingParams {
 
 enum Stage {
     Unstarted,
-    Listing(Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>>),
+    Listing(Answer<Result<Vec<ParameterInfo>, ParamAskError>>),
     Reading(Box<Reading>),
     Finished,
 }
@@ -164,9 +166,9 @@ struct Reading {
 
 enum Question {
     /// The plugin's current value, with the host's write it has not applied.
-    Value(Answer<Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>>),
+    Value(Answer<Result<tutti_plugin_types::PluginValue, ParamAskError>>),
     /// The declared default of a plain-range parameter, converted by the plugin.
-    Default(Answer<Result<Normalized, tutti_plugin_types::ParamAskError>>),
+    Default(Answer<Result<Normalized, ParamAskError>>),
 }
 
 impl Future for ReadingParams {
@@ -179,7 +181,7 @@ impl Future for ReadingParams {
             this.stage = Stage::Listing(params.parameter_descriptors());
         }
         if let Stage::Listing(listing) = &mut this.stage {
-            // A canceled answer is as unavailable as a refused one.
+            // A canceled answer is as unavailable as a refused one, `Busy` included.
             let listed = std::task::ready!(Pin::new(listing).poll(cx)).and_then(Result::ok);
             let Some(listed) = listed else {
                 this.stage = Stage::Finished;
@@ -215,12 +217,13 @@ impl Future for ReadingParams {
             // What the host wants: a write no block has applied over the plugin's
             // own value.
             let answered = match question {
-                Question::Value(answer) => std::task::ready!(Pin::new(answer).poll(cx))
-                    .and_then(Result::ok)
-                    .map(tutti_plugin_types::PluginValue::wanted),
-                Question::Default(answer) => {
-                    std::task::ready!(Pin::new(answer).poll(cx)).and_then(Result::ok)
-                }
+                Question::Value(answer) => figure(std::task::ready!(Pin::new(answer).poll(cx)))
+                    .map(|value| value.map(tutti_plugin_types::PluginValue::wanted)),
+                Question::Default(answer) => figure(std::task::ready!(Pin::new(answer).poll(cx))),
+            };
+            let Ok(answered) = answered else {
+                this.stage = Stage::Finished;
+                return Poll::Ready(Err(Box::new(ParamRead::of(&this.handle))));
             };
             let value = match (&*question, answered) {
                 (_, Some(value)) => value,
@@ -238,6 +241,18 @@ impl Future for ReadingParams {
             reading.descriptors.push(info);
             reading.values.push(value);
         }
+    }
+}
+
+/// The figure an answer to a parameter question gives: `None` when the plugin
+/// was asked and has none (lost, stalled, unsupported or a cancelled answer: the
+/// parameter reads as its declared default), and the `Busy` refusal as the
+/// error, because a question the hosting never asked has no default to stand
+/// for it.
+fn figure<T>(answer: Option<Result<T, ParamAskError>>) -> Result<Option<T>, ParamAskError> {
+    match answer {
+        Some(Err(busy @ ParamAskError::Busy)) => Err(busy),
+        answer => Ok(answer.and_then(Result::ok)),
     }
 }
 
@@ -642,6 +657,27 @@ mod tests {
         mirror.land(futures_lite::future::block_on(read.into_future()).expect("lists"));
         assert_eq!(mirror.get(listed), Some(Some(n(0.25))));
         assert_eq!(mirror.get(held), Some(Some(n(0.5))));
+    }
+
+    /// **Only a refusal ends a read**: a question the plugin was asked and did not
+    /// answer (`Lost`, `Stalled`, `Unsupported`, a cancelled answer) stands as
+    /// no figure, so the parameter reads its declared default, while `Busy` (the
+    /// plugin was not asked) is the error that ends the read.
+    #[test]
+    fn a_busy_question_ends_the_read_and_every_other_unanswered_one_takes_the_default() {
+        for unanswered in [
+            Some(Err(ParamAskError::Lost)),
+            Some(Err(ParamAskError::Stalled)),
+            Some(Err(ParamAskError::Unsupported)),
+            None,
+        ] {
+            assert_eq!(figure::<u8>(unanswered), Ok(None));
+        }
+        assert_eq!(
+            figure::<u8>(Some(Err(ParamAskError::Busy))),
+            Err(ParamAskError::Busy)
+        );
+        assert_eq!(figure(Some(Ok(7_u8))), Ok(Some(7)));
     }
 
     /// **A parameter listed twice keeps its first entry.**

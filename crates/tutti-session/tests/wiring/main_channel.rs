@@ -12,7 +12,7 @@ use tutti_modulation::Macro;
 use tutti_nodes::testing::Const;
 use tutti_session::{
     ConnectError, Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, PatchError,
-    RangeDecl, Session, WireEnds, WireStart as _, Wires,
+    RangeDecl, Session, WireEnds, Wires,
 };
 use tutti_units::{Bipolar, Gain, LineRange};
 

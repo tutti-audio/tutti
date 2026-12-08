@@ -18,7 +18,7 @@ use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
     Declarations, End, Graph, KeyError, LoadedPlugin, MainOutput, Mention, ModulatorDecl, NodeDecl,
     PatchError, Peer as _, PluginDecl, PluginPatchError, Presence, Resource as _, Section, Session,
-    SwapPluginError, WireStart as _,
+    SwapPluginError,
 };
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
 

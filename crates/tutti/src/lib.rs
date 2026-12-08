@@ -22,7 +22,7 @@
 //! ```rust
 //! use tutti::modulation::LfoShape;
 //! use tutti::nodes::LfoConfig;
-//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, Mention, NodeDecl, SampleRate, Session, SessionEvent, WireStart};
+//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, Mention, NodeDecl, SampleRate, Session, SessionEvent};
 //!
 //! let mut session = Session::builder().sample_rate(SampleRate::SR_48K).build().expect("a session builds");
 //!
@@ -156,7 +156,7 @@ pub use tutti_session::{Bounce, Range, ToMemory, Written};
 #[cfg(feature = "session")]
 pub use tutti_session::{
     Declarations, Error, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    SessionEvent, Target, WireStart, Wires,
+    SessionEvent, Target, Wires,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
@@ -381,7 +381,8 @@ pub mod types {
     pub use tutti_units::{
         ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
-        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, DelaySync, Direction,
+        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, CountInBeats,
+        CountInBeatsOutOfRange, CountInSeconds, CountInSecondsOutOfRange, DelaySync, Direction,
         Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
         FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilter, Latency, LineBounds, LineRange,
         Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
@@ -404,7 +405,7 @@ pub mod types {
 pub mod tempo {
     pub use tutti_tempo::{Cell, CellGrid, CellGridError, FromBeatsError, TempoError};
     pub use tutti_tempo::{TempoMap, TempoMapBuilder, TempoPoint, TempoView, Transition};
-    pub use tutti_timeline::{ProjectMeter, TempoReader};
+    pub use tutti_timeline::{ProjectMeter, ProjectTimecode, TempoReader};
 }
 
 /// What a node author names (`tutti-graph`): the `Node` contract and the
@@ -432,11 +433,11 @@ pub mod graph {
     pub use tutti_graph_node::RangeView;
     pub use tutti_graph_node::{
         Bus, BusRole, Buses, Cost, Cx, DeclaredUnit, Env, ErasedPublished, ForkByClone, HasParam,
-        HasParams, HasPublished, HostValues, InBus, InEvents, Initials, Inputs, IntoNode, Io, Node,
-        NodeConfig, OutBus, OutEvents, Outputs, ParamFork, ParamNode, ParamSet, ParamSetBuilder,
-        ParamValue, Params, Prepare, ProjectValues, Published, PublishedInitial, PublishedKind,
-        RtLevel, RtRecord, RtTarget, RtValue, SampleRates, Scalar, SetError, SettingCell, Shape,
-        Shared, Status, Unforkable, declare_params, param_parts,
+        HasParams, HasPublished, Helpers, HostValues, InBus, InEvents, Initials, Inputs, IntoNode,
+        Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork, ParamNode, ParamSet,
+        ParamSetBuilder, ParamValue, Params, Prepare, ProjectValues, Published, PublishedInitial,
+        PublishedKind, RtLevel, RtRecord, RtTarget, RtValue, SampleRates, Scalar, SetError,
+        SettingCell, Shape, Shared, Status, Unforkable, declare_params, param_parts,
     };
     pub use tutti_graph_node::{
         BusInput, BusOutput, Channel, Chase, ConstantTag, Continuity, Due, Event, EventKind,
@@ -543,7 +544,7 @@ pub mod session {
         ParamEnd, ParamTarget, PatchError, PatchTarget, Patched, Playhead, PolarityKind,
         RangeTarget, Reading, RealTime, SavedValues, ScalarTarget, Section, SessionBuilder,
         SessionEnd, SessionFloat, SetRefusal, SettingTarget, SlotKind, SlotTarget, SystemClock,
-        SystemSession, TapEndError, TargetInfo, TempoKind, ToNode, ToOutput, Tracked,
+        SystemSession, TapEndError, TargetInfo, TempoKind, TimecodeKind, ToNode, ToOutput, Tracked,
         TransportHandle, ValueError, ValueErrorKind, Values, Watchable, Watcher, WireEnd, WireEnds,
         Workers,
     };
@@ -607,8 +608,8 @@ pub mod session {
     };
     #[cfg(feature = "capture")]
     pub use tutti_session::{
-        Capture, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind, Punch,
-        Record, Recorded, Take, TakeError,
+        Capture, CountIn, Finishing, Input, InputConfig, InputDecl, InputFollowConfig, InputKind,
+        Punch, Record, Recorded, Take, TakeError,
     };
     #[cfg(feature = "device")]
     pub use tutti_session::{Device, DeviceEvent};
@@ -792,11 +793,10 @@ pub mod polysynth {
     pub use tutti_polysynth::{
         AdditiveVoice, AdditiveVoiceConfig, FilterModConfig, FilterType, GlideTime, GlideTimeError,
         InstrumentCells, InstrumentConfig, InstrumentVoice, KarplusVoice, KarplusVoiceConfig, Lane,
-        MasterVolume, MasterVolumeOutOfRange, ModalVoice, ModalVoiceConfig, NoteInstrument,
-        OscillatorType, PolySynth, PortamentoConfig, PortamentoMode, ReferencePitch,
-        ReferencePitchOutOfRange, Strike, SvfMode, SvfQ, SvfQOutOfRange, SynthConfig, SynthFloat,
-        Tuning, TuningError, UnisonConfig, UnisonVoices, UnisonVoicesError, VoiceMode,
-        WaveguideVoice, WaveguideVoiceConfig,
+        ModalVoice, ModalVoiceConfig, NoteInstrument, OscillatorType, PolySynth, PortamentoConfig,
+        PortamentoMode, ReferencePitch, ReferencePitchOutOfRange, Strike, SvfMode, SvfQ,
+        SvfQOutOfRange, SynthCells, SynthConfig, SynthFloat, Tuning, TuningError, UnisonConfig,
+        UnisonVoices, UnisonVoicesError, VoiceMode, WaveguideVoice, WaveguideVoiceConfig,
     };
 }
 
@@ -876,6 +876,9 @@ pub mod plugin {
     pub use tutti_plugin_types::{Timeouts, ZeroTimeout};
 
     pub use tutti_plugin_db::Hosting;
+    // What `Plugin::facet` takes and answers with.
+    pub use tutti_plugin_host::{Ability, ClapTransportControl, Door, Facet};
+    pub use tutti_plugin_types::{AbilityId, Absent, TransportRequest};
     pub use tutti_plugin_types::{
         ParamAskError, PluginFailure, PluginState, PresetError, PresetId,
     };

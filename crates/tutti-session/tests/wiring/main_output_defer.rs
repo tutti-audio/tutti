@@ -14,7 +14,7 @@ use tutti_buffers::Speaker;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
 use tutti_graph_node::ForkByClone;
 use tutti_session::{
-    MainOutput, MainOutputReader, Mention, NodeDecl, Session, SessionEvent, WireStart as _, Wires,
+    MainOutput, MainOutputReader, Mention, NodeDecl, Session, SessionEvent, Wires,
 };
 use tutti_units::{SampleRate, Samples};
 

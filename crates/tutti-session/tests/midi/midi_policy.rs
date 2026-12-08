@@ -23,7 +23,6 @@ use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_hardware::{MidiHardwareConfig, ProfilesChange};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
 use tutti_session::Peer as _;
-use tutti_session::WireStart as _;
 use tutti_session::{MidiEvent, MidiPolicy, PHASES, PhaseCx, Session, SessionEvent};
 use tutti_ump::{
     DiscoveryFilter, Message, MessageType, MidiGroup, Protocol, Stream, StreamConfig,

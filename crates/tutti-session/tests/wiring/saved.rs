@@ -83,6 +83,26 @@ fn a_restore_puts_the_tempo_map_back() {
     assert_eq!(s.get(tempo).unwrap().constant_tempo(), Some(Bpm::of(90.0)));
 }
 
+/// **The project timecode is saved with the project, as the meter is**: a capture holds
+/// it, and a restore puts it back, set or none.
+#[test]
+fn a_restore_puts_the_project_timecode_back() {
+    use tutti_music::{SmpteFrameRate, SmpteTimecode};
+    let s = session();
+    let timecode = s.transport_handle().timecode();
+    let set = Some(SmpteTimecode::origin(SmpteFrameRate::Fps25));
+    s.set(timecode.to(set)).unwrap();
+    let with = s.saved_values().unwrap();
+    assert!(with.iter().any(|(t, _)| t.is(timecode)));
+    s.set(timecode.to(None)).unwrap();
+    let without = s.saved_values().unwrap();
+
+    s.set(&with).unwrap();
+    assert_eq!(s.get(timecode).unwrap(), set);
+    s.set(&without).unwrap();
+    assert_eq!(s.get(timecode).unwrap(), None);
+}
+
 /// **A node removed after the capture fails the restore at its item's position and
 /// lands nothing**; `retain_live` drops it and the same call then restores the rest.
 #[test]

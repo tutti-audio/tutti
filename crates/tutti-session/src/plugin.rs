@@ -109,7 +109,7 @@
 //!
 //! With a [`RecoveryPolicy`](crate::RecoveryPolicy) (the default; `SessionBuilder::plugin_recovery`),
 //! an out-of-process plugin that dies, or hangs (stops answering blocks), is
-//! reloaded at its own node instead of removed. The policy is the pure
+//! reloaded at its own node instead of left silent. The policy is the pure
 //! [`Recovery`]; this module carries out what it decides:
 //!
 //! - **Death.** The node stays in the graph, silent, with its wiring and
@@ -182,7 +182,7 @@ pub(crate) use lost::Lost;
 
 pub(crate) use call::Race;
 pub use call::{IntoPeerError, PluginCall};
-use load::NodeLink;
+pub(crate) use load::NodeLink;
 pub use load::{
     LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin, PluginInstance,
     SwapPluginError,
@@ -503,7 +503,7 @@ impl std::fmt::Debug for PluginLoaded {
 }
 
 /// What the session believes about a plugin's liveness: the debounce
-/// between the engine's latched `PluginStatus` and a node removed. The public
+/// between the engine's latched `PluginStatus` and a node written off. The public
 /// reading is [`PluginHealth`] ([`Plugin::health`]).
 #[derive(Debug, Clone, Default)]
 pub(crate) enum PluginLiveness {
@@ -575,7 +575,7 @@ pub enum PluginHealth {
 #[non_exhaustive]
 pub struct PluginEvent<K = &'static str> {
     /// The plugin's key. After a [`PluginChange::Died`] with recovery off, or
-    /// a [`PluginChange::GaveUp`], its node is no longer in the graph.
+    /// a [`PluginChange::GaveUp`], its node stays at the key, silent, until a swap.
     pub key: K,
     /// What happened.
     pub change: PluginChange,
@@ -792,29 +792,67 @@ fn change_of(notice: PluginSignal) -> Option<PluginChange> {
     })
 }
 
-/// Where a hosted plugin runs, which says where its record may drop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Placement {
+/// Where a hosted plugin runs, with what only that hosting has.
+pub(crate) enum Hosted {
     /// In this process: the record owns the plugin's library and instance,
-    /// whose drop is a main-thread call.
+    /// whose drop is a main-thread call. It is not reloaded.
     InProcess,
     /// In a plugin server: the record owns an IPC client and its bridge,
-    /// which drop on any thread but the audio thread.
-    Served,
+    /// which drop on any thread but the audio thread. Its way back
+    /// ([`Reloadable`]) is part of it.
+    Served {
+        controls: PluginControls,
+        reloadable: Box<Reloadable>,
+    },
 }
 
-/// A plugin handle a swap replaced.
+impl Hosted {
+    /// The arm of a plugin served over `controls`, with `reloadable` as its way
+    /// back.
+    pub(crate) fn served(controls: PluginControls, reloadable: Reloadable) -> Self {
+        Self::Served {
+            controls,
+            reloadable: Box::new(reloadable),
+        }
+    }
+
+    pub(crate) fn controls(&self) -> Option<&PluginControls> {
+        match self {
+            Self::InProcess => None,
+            Self::Served { controls, .. } => Some(controls),
+        }
+    }
+
+    fn reloadable(&self) -> Option<&Reloadable> {
+        match self {
+            Self::InProcess => None,
+            Self::Served { reloadable, .. } => Some(reloadable),
+        }
+    }
+
+    fn reloadable_mut(&mut self) -> Option<&mut Reloadable> {
+        match self {
+            Self::InProcess => None,
+            Self::Served { reloadable, .. } => Some(reloadable),
+        }
+    }
+}
+
+/// A plugin handle a swap replaced, with the hosting it ran under.
 pub(crate) struct Outgoing {
     handle: PluginHandle,
-    placement: Placement,
+    hosting: Hosted,
 }
 
 impl Outgoing {
     /// The handle, split by where its plugin ran. An out-of-process plugin's handle
     /// drops here, on the calling (control) thread.
     pub(crate) fn retire(self) -> Retired {
-        let Self { handle, placement } = self;
-        Retired::of(placement, handle)
+        let Self { handle, hosting } = self;
+        match hosting {
+            Hosted::InProcess => Retired::InProcess(InProcessRecord::keeping(handle)),
+            Hosted::Served { .. } => Retired::Served,
+        }
     }
 }
 
@@ -828,17 +866,6 @@ pub(crate) enum Retired {
 }
 
 impl Retired {
-    /// `held` split by `placement`: an in-process owner is kept for the main
-    /// thread, an out-of-process one drops here.
-    fn of(placement: Placement, held: impl std::any::Any + Send) -> Self {
-        match placement {
-            Placement::InProcess => Self::InProcess(InProcessRecord {
-                _held: Box::new(held),
-            }),
-            Placement::Served => Self::Served,
-        }
-    }
-
     /// Parks an in-process record in `yard`; an out-of-process one has dropped, and
     /// nothing of it waits. The editors of the plugin at `node` end either
     /// way: the plugin they were made for no longer serves it.
@@ -856,6 +883,15 @@ impl Retired {
 pub(crate) struct InProcessRecord {
     /// The owner whose drop waits for the main thread.
     _held: Box<dyn std::any::Any + Send>,
+}
+
+impl InProcessRecord {
+    /// `held`, kept for the main thread.
+    fn keeping(held: impl std::any::Any + Send) -> Self {
+        Self {
+            _held: Box::new(held),
+        }
+    }
 }
 
 /// What a removal or a replacement took out of the session for an in-process
@@ -919,13 +955,13 @@ impl Graveyard {
 
 /// What the session keeps for one hosted plugin. See the module docs.
 pub(crate) struct HostedPlugin {
-    /// Where the plugin runs: whether its record may drop off the main thread.
-    placement: Placement,
+    /// Where the plugin runs: whether its record may drop off the main thread,
+    /// and for a served plugin its controls and its way back.
+    pub(crate) hosting: Hosted,
     /// The plugin this is: from the load's ref, with the id the loaded plugin
     /// reports.
     plugin: PluginRef,
     pub(crate) handle: PluginHandle,
-    pub(crate) controls: Option<PluginControls>,
     /// What the node counts and holds (its meter cell and delivery counters).
     /// The project meter is installed only for a plugin the session added.
     pub(crate) node: NodeControls,
@@ -979,9 +1015,6 @@ pub(crate) struct HostedPlugin {
     /// Until when a plugin that has just restored a state is suspected of
     /// dying of it.
     probation_until: Option<Instant>,
-    /// How a plugin that died is brought back; `None`: not reloaded (hosted in
-    /// process).
-    reloadable: Option<Reloadable>,
     reload: Reload,
     /// Held by the snapshot task in flight, if one is.
     snapshot_token: Arc<()>,
@@ -1023,9 +1056,9 @@ pub(crate) struct HostedPlugin {
     /// Whether the node of a plugin that is gone renders silence in the plugin's
     /// place ([`lost`]).
     pub(crate) silence: Silence,
-    /// The handle this plugin was loaded as, linked once the load path has put
-    /// the node over the plugin. Dropped when the record retires.
-    pub(crate) link: Option<NodeLink>,
+    /// The plugin's standing, which this record keeps hosted while its node
+    /// has the plugin and ends when the record retires or a swap replaces it.
+    pub(crate) link: NodeLink,
     /// What re-inserts this plugin's node when it changes its ports. `None` for
     /// a plugin that reported no ports.
     pub(crate) rebind: Option<RebindState>,
@@ -1136,7 +1169,7 @@ struct Origin {
 /// What an out-of-process plugin's way back holds: the load it came from and,
 /// with recovery on, the recovery's budget. A recovery without an origin is not
 /// writable.
-struct Reloadable {
+pub(crate) struct Reloadable {
     origin: Origin,
     recovery: Option<Recovery>,
 }
@@ -1175,7 +1208,7 @@ impl std::fmt::Debug for HostedPlugin {
         let mut d = f.debug_struct("HostedPlugin");
         d.field("plugin", &self.plugin)
             .field("handle", &self.handle)
-            .field("controls", &self.controls)
+            .field("controls", &self.hosting.controls())
             .field("node", &self.node)
             .field("liveness", &self.liveness)
             .field("status", &self.status)
@@ -1193,28 +1226,14 @@ impl std::fmt::Debug for HostedPlugin {
 }
 
 impl HostedPlugin {
-    /// The record of a plugin hosted in this process, whose node counts with
-    /// `node`.
-    pub(crate) fn new(handle: PluginHandle, plugin: PluginRef, node: NodeControls) -> Self {
-        Self::placed(Placement::InProcess, handle, plugin, node)
-    }
-
-    /// The record of an out-of-process plugin, with its `controls`.
-    pub(crate) fn served(
-        handle: PluginHandle,
-        plugin: PluginRef,
-        controls: PluginControls,
-    ) -> Self {
-        let mut record = Self::placed(Placement::Served, handle, plugin, (*controls).clone());
-        record.controls = Some(controls);
-        record
-    }
-
-    fn placed(
-        placement: Placement,
+    /// The record of `plugin`, hosted as `hosting` and loaded as `handle`,
+    /// whose node counts with `node`.
+    pub(crate) fn new(
         handle: PluginHandle,
         plugin: PluginRef,
         node: NodeControls,
+        hosting: Hosted,
+        link: NodeLink,
     ) -> Self {
         let (notices, hearing) = hear(&handle);
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
@@ -1223,10 +1242,9 @@ impl HostedPlugin {
         node.midi_translation().install();
         let midi_map = crate::value::MidiMapSlot::new(node.midi_translation().clone());
         Self {
-            placement,
+            hosting,
             plugin,
             handle,
-            controls: None,
             told_latency: node.latency(),
             node,
             track: crate::value::TrackInfoSlot::new(),
@@ -1247,7 +1265,6 @@ impl HostedPlugin {
             snapshot_from: None,
             withheld: None,
             probation_until: None,
-            reloadable: None,
             reload: Reload::default(),
             snapshot_token: Arc::new(()),
             snapshot_at: None,
@@ -1261,7 +1278,7 @@ impl HostedPlugin {
             carried: None,
             mirror_token: Arc::new(()),
             silence: Silence::Pending,
-            link: None,
+            link,
             rebind: None,
         }
     }
@@ -1308,7 +1325,8 @@ impl HostedPlugin {
     /// The incoming plugin of a crossfade at the same node: its handle and
     /// controls, a fresh debounce, and not yet told the render mode. Nothing
     /// of the outgoing plugin's state carries over but what it lost
-    /// ([`Plugin::losses`] stays cumulative): its last good state is
+    /// ([`Plugin::losses`] stays cumulative) and its link, which stays the
+    /// outgoing plugin's until [`relink`](Self::relink): its last good state is
     /// cleared (its bytes would restore the wrong plugin), a fresh snapshot token
     /// makes a task of the outgoing plugin still in flight land nowhere, the
     /// snapshot clock restarts, and its own-bypass state (the episode, the waits
@@ -1325,67 +1343,56 @@ impl HostedPlugin {
     /// Returns the outgoing handle, to retire through [`Outgoing::retire`]: an
     /// in-process one waits in the graveyard, and an open editor of either
     /// kind is closed on the main thread.
+    ///
+    /// `hosting` is the incoming plugin's, which may be another kind than the
+    /// outgoing one's: the arm is replaced whole, so nothing of the outgoing
+    /// plugin's controls or way back carries over.
     #[must_use = "the outgoing handle is retired through `Outgoing::retire`"]
     pub(crate) fn replace(
         &mut self,
         handle: PluginHandle,
-        controls: PluginControls,
-        plugin: PluginRef,
-    ) -> Outgoing {
-        self.carry_declaration(&plugin);
-        self.plugin = plugin;
-        let outgoing = self.adopt(handle, (*controls).clone(), Placement::Served);
-        self.controls = Some(controls);
-        outgoing
-    }
-
-    /// [`replace`](Self::replace) for a plugin hosted in process, which has the
-    /// node's controls and no plugin controls.
-    #[must_use = "the outgoing handle is retired through `Outgoing::retire`"]
-    pub(crate) fn replace_hosted(
-        &mut self,
-        handle: PluginHandle,
         node: NodeControls,
         plugin: PluginRef,
+        hosting: Hosted,
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        let outgoing = self.adopt(handle, node, Placement::InProcess);
-        // A plugin in process is not reloaded: nothing of an out-of-process
-        // outgoing plugin's way back carries over.
-        self.reloadable = None;
-        self.controls = None;
-        outgoing
+        self.adopt(handle, node, hosting)
     }
 
     /// The recovery's state, when the plugin is reloaded and recovery is on.
     fn recovery(&self) -> Option<&Recovery> {
-        self.reloadable.as_ref()?.recovery.as_ref()
+        self.hosting.reloadable()?.recovery.as_ref()
     }
 
     fn recovery_mut(&mut self) -> Option<&mut Recovery> {
-        self.reloadable.as_mut()?.recovery.as_mut()
+        self.hosting.reloadable_mut()?.recovery.as_mut()
     }
 
     /// Takes the recovery out, to be put back with
     /// [`restore_recovery`](Self::restore_recovery).
     fn take_recovery(&mut self) -> Option<Recovery> {
-        self.reloadable.as_mut()?.recovery.take()
+        self.hosting.reloadable_mut()?.recovery.take()
     }
 
     fn restore_recovery(&mut self, recovery: Option<Recovery>) {
-        if let Some(reloadable) = self.reloadable.as_mut() {
+        if let Some(reloadable) = self.hosting.reloadable_mut() {
             reloadable.recovery = recovery;
         }
     }
 
     /// This record, retired: an in-process plugin's waits for the main
     /// thread, an out-of-process plugin's drops here.
-    pub(crate) fn retire(mut self) -> Retired {
+    pub(crate) fn retire(self) -> Retired {
         self.gate.end();
-        // The node over a loaded plugin is gone: the link to its handle goes.
-        self.link = None;
-        Retired::of(self.placement, self)
+        // The node over the plugin is gone: its standing ends now, not with the
+        // record's last drop.
+        self.link.end();
+        if self.runs_in_process() {
+            Retired::InProcess(InProcessRecord::keeping(self))
+        } else {
+            Retired::Served
+        }
     }
 
     /// The successor of a rebuilt node enters service: with new controls they
@@ -1424,7 +1431,7 @@ impl HostedPlugin {
     fn node_losses(&self) -> tutti_units::Losses {
         use tutti_units::Losses;
         let points = self.node.param_delivery();
-        let served = self.controls.as_ref().map_or(Losses::NONE, |c| {
+        let served = self.hosting.controls().map_or(Losses::NONE, |c| {
             let (bridge, server) = (c.bridge_losses(), c.server_losses());
             Losses::refused(bridge.commands_refused)
                 + Losses::lost(bridge.responses_lost)
@@ -1447,8 +1454,8 @@ impl HostedPlugin {
     /// What the node's current controls count of blocks: the node's own, and
     /// for a served plugin the blocks its server sanitized.
     fn node_block_losses(&self) -> tutti_plugin_host::BlockLosses {
-        self.controls
-            .as_ref()
+        self.hosting
+            .controls()
             .map_or_else(|| self.node.block_losses(), PluginControls::block_losses)
     }
 
@@ -1500,15 +1507,10 @@ impl HostedPlugin {
         self.carried = held.or_else(|| self.carried.take());
     }
 
-    /// [`replace`](Self::replace)'s handle half: everything but the plugin
-    /// controls. The one place the handle is replaced, so the incoming plugin's
+    /// [`replace`](Self::replace)'s handle half: everything but the carried
+    /// declaration. The one place the handle is replaced, so the incoming plugin's
     /// node (`node`) is given the app's MIDI map here, once.
-    fn adopt(
-        &mut self,
-        handle: PluginHandle,
-        node: NodeControls,
-        placement: Placement,
-    ) -> Outgoing {
+    fn adopt(&mut self, handle: PluginHandle, node: NodeControls, hosting: Hosted) -> Outgoing {
         self.banked += self.handle.dropped_parameter_events() + self.handle.refused_edits();
         self.banked_off_context += self.handle.off_context_calls();
         self.banked_panicked += self.handle.panicked_callbacks();
@@ -1525,10 +1527,7 @@ impl HostedPlugin {
         (self.notices, self.hearing) = hear(&handle);
         // The incoming plugin has a rebinder of its own, set by the caller.
         self.rebind = None;
-        let outgoing = Outgoing {
-            handle: std::mem::replace(&mut self.handle, handle),
-            placement: std::mem::replace(&mut self.placement, placement),
-        };
+        let outgoing = std::mem::replace(&mut self.handle, handle);
         self.liveness = Liveness::new();
         self.hang = HangDetector::default();
         self.status = PluginLiveness::Healthy;
@@ -1536,7 +1535,12 @@ impl HostedPlugin {
         // The incoming plugin has been told nothing of its track.
         self.track.resend();
         self.midi_map.link(node.midi_translation().clone());
+        // The outgoing arm's controls are read until the node's counts are banked.
         self.take_over(Some(node));
+        let outgoing = Outgoing {
+            handle: outgoing,
+            hosting: std::mem::replace(&mut self.hosting, hosting),
+        };
         // The incoming plugin's figure is its own: nothing of the outgoing
         // plugin's was told for it.
         self.told_latency = self.node.latency();
@@ -1546,12 +1550,6 @@ impl HostedPlugin {
         self.snapshot_from = None;
         self.withheld = None;
         self.probation_until = None;
-        if let Some(reloadable) = self.reloadable.as_mut() {
-            reloadable.recovery = reloadable
-                .recovery
-                .as_ref()
-                .map(|r| Recovery::new(r.policy()));
-        }
         self.reload = Reload::default();
         // The incoming plugin's bypass is its own: nothing of the outgoing one's
         // episode, waits or count carries over.
@@ -1611,6 +1609,12 @@ impl HostedPlugin {
         self.mirror.get(id).map(|v| v.map(|v| v.get() as f32))
     }
 
+    /// A swap put another plugin at this node: `link` is its standing, and the
+    /// outgoing plugin's ends as the old link drops.
+    pub(crate) fn relink(&mut self, link: NodeLink) {
+        self.link = link;
+    }
+
     /// Sets the builder of the node that replaces this plugin's when it
     /// changes its ports, which `Phase::Plugins` ticks and re-inserts. `None`
     /// for a plugin that reported no ports.
@@ -1660,14 +1664,14 @@ impl HostedPlugin {
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the
     /// defaults for a plugin with no origin (an in-process one).
     pub(crate) fn timeouts(&self) -> tutti_plugin_types::Timeouts {
-        self.reloadable
-            .as_ref()
+        self.hosting
+            .reloadable()
             .map_or_else(Default::default, |r| r.origin.config.timeouts)
     }
 
     /// Whether the plugin runs in this process.
     pub(crate) fn runs_in_process(&self) -> bool {
-        self.placement == Placement::InProcess
+        matches!(self.hosting, Hosted::InProcess)
     }
 
     /// Asks for the parameters to be read again (the plugin announced a
@@ -1718,6 +1722,8 @@ pub struct Plugin<'a> {
     figures: Figures,
     /// The session's deadlines, for a question asked of a plugin in this process.
     timer: &'a tutti_platform::Timer,
+    /// The session's bells: a facet's wait makes its bell here.
+    bells: &'a tutti_rt::Bells,
 }
 
 impl<'a> Plugin<'a> {
@@ -1726,13 +1732,32 @@ impl<'a> Plugin<'a> {
         hosted: &'a HostedPlugin,
         figures: Figures,
         timer: &'a tutti_platform::Timer,
+        bells: &'a tutti_rt::Bells,
     ) -> Self {
         Self {
             node,
             hosted,
             figures,
             timer,
+            bells,
         }
+    }
+
+    /// The plugin's `A` ability, for the app to take: what one format's plugin
+    /// can do that the others cannot. [`ClapTransportControl`](crate::ClapTransportControl)
+    /// is a CLAP plugin's requests of the transport, which the app answers or
+    /// ignores.
+    ///
+    /// # Errors
+    ///
+    /// [`Absent::NotExpressible`](crate::Absent::NotExpressible) when the plugin's format has no `A`,
+    /// [`Absent::Unclassified`](crate::Absent::Unclassified) when the plugin has no known format,
+    /// [`Absent::Taken`](crate::Absent::Taken) while a facet of `A` of this plugin lives, and
+    /// [`Absent::Unbuilt`](crate::Absent::Unbuilt) when the hosting built nothing to carry it.
+    pub fn facet<A: tutti_plugin_host::Ability>(
+        &self,
+    ) -> Result<tutti_plugin_host::Facet<A>, crate::Absent> {
+        self.hosted.handle.facet::<A>(&self.bells.handle())
     }
 
     /// The plugin's node.
@@ -2033,6 +2058,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         plugin: HostPlugin,
         mirror: Option<Mirror>,
         origin: Origin,
+        link: NodeLink,
     ) -> (Key<AnyPlugin>, tutti_plugin::catalog::PluginRebinder) {
         let handle = plugin.handle().clone();
         let loaded_ref = plugin.plugin().clone();
@@ -2040,14 +2066,12 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         let (key, rebinder) = match plugin.into_client() {
             Ok(client) => {
                 client.controls().set_meter(meter);
-                let (key, rebinder) = self.graph.add_plugin_with_rebinder(client);
-                if let Some(hosted) = self.graph.plugins.get_mut(&key.erase()) {
-                    hosted.reloadable = Some(Reloadable {
-                        origin,
-                        recovery: self.plugins.recovery.map(Recovery::new),
-                    });
-                }
-                (key, rebinder)
+                let reloadable = Reloadable {
+                    origin,
+                    recovery: self.plugins.recovery.map(Recovery::new),
+                };
+                self.graph
+                    .add_plugin_with_rebinder(client, reloadable, link)
             }
             Err(plugin) => {
                 let node_controls = plugin.node_controls();
@@ -2056,7 +2080,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 let node = self
                     .graph
                     .add_split(NodeKey::fresh(), crate::graph::Split::of(bound));
-                let hosted = HostedPlugin::new(handle, loaded_ref, node_controls);
+                let hosted =
+                    HostedPlugin::new(handle, loaded_ref, node_controls, Hosted::InProcess, link);
                 self.graph.adopt(&hosted.node.meter());
                 self.graph.plugins.insert(node.erase(), hosted);
                 self.graph.write_own_bypass(node.erase());
@@ -2092,6 +2117,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted,
                     self.graph.plugin_figures(node),
                     &self.plugins.timer,
+                    self.background.bells(),
                 )
             })
             .ok_or_else(|| crate::NoSuchNode::new(node))
@@ -2127,6 +2153,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 hosted,
                 self.graph.plugin_figures(node),
                 &self.plugins.timer,
+                self.background.bells(),
             )
         })
     }
@@ -2218,7 +2245,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// A reload of a node no longer being recovered (removed, replaced by
     /// another plugin, or an earlier attempt's) lands nowhere; the loaded
     /// plugin is dropped, which ends its server. A failed load is the next
-    /// attempt's backoff, or [`PluginChange::GaveUp`] and the node's removal.
+    /// attempt's backoff, or [`PluginChange::GaveUp`] and the node's silence.
     ///
     /// Takes no main-thread proof: only an in-process plugin is opened on the
     /// main thread, and an out-of-process plugin's replacement must not be one, so a
@@ -2376,6 +2403,9 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         let Some(hosted) = self.graph.plugins.get_mut(&node) else {
             return;
         };
+        let Some(origin) = hosted.hosting.reloadable().map(|r| r.origin.clone()) else {
+            return;
+        };
         // What the replacement carries over from the record, which a swap
         // resets (`HostedPlugin::replace`).
         let snapshot = hosted.snapshot.take();
@@ -2388,6 +2418,10 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         match self.graph.replace_plugin_with_rebinder(
             node,
             client,
+            Reloadable {
+                origin,
+                recovery: None,
+            },
             None,
             crate::graph::OnShape::Cut,
         ) {
@@ -2534,26 +2568,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 
     /// A plugin's node after the plugin ended for good (it died with recovery
-    /// off, or recovery gave up). The node of a loaded plugin stays at its
-    /// key, silent in the plugin's place, and its handle reads lost
-    /// ([`PluginCause`]) until a swap ([`Session::swap_plugin`]) brings a plugin to
-    /// it; any other plugin's node goes.
-    fn end_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
-        if self
-            .graph
-            .plugins
-            .get(&node)
-            .is_some_and(|hosted| hosted.link.is_some())
-        {
-            self.silence_node(node, out);
-        } else {
-            let _ = self.remove(node); // gone already is as good as removed
-        }
-    }
-
-    /// Puts the silent stand-in at `node`, which releases the dead plugin on
-    /// the control side. A graph that is re-preparing is asked again at the
-    /// next phase. A graph that refuses is not asked again: the refusal is
+    /// off, or recovery gave up): the node stays at its key, silent in the
+    /// plugin's place, and its handle reads lost ([`PluginCause`]) until a swap
+    /// ([`Session::swap_plugin`]) brings a plugin to it. The silent stand-in
+    /// releases the dead plugin on the control side. A graph that is
+    /// re-preparing is asked again at the next phase. A graph that refuses is not asked again: the refusal is
     /// reported once ([`PluginChange::NodeNotSilenced`]) and the node is not
     /// [`Silenced`](Silence::Silenced).
     fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
@@ -2578,14 +2597,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     ) {
         for (node, why) in gave_up {
             // The last state worth offering a user: what was withheld, else
-            // the last snapshot. The record goes with the node.
+            // the last snapshot.
             let state = self
                 .graph
                 .plugins
                 .get(&node)
                 .and_then(|h| h.withheld.clone().or_else(|| h.snapshot.clone()));
-            if let Some(link) = self.graph.plugins.get(&node).and_then(|h| h.link.as_ref()) {
-                link.gave_up(why.clone());
+            if let Some(hosted) = self.graph.plugins.get(&node) {
+                hosted.link.gave_up(why.clone());
             }
             out.push(event(
                 node,
@@ -2594,7 +2613,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     state: state.map(Box::new),
                 },
             ));
-            self.end_node(node, out);
+            self.silence_node(node, out);
         }
     }
 
@@ -2646,7 +2665,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             return;
         }
         let (Some(origin), Some(due)) = (
-            hosted.reloadable.as_ref().map(|r| r.origin.clone()),
+            hosted.hosting.reloadable().map(|r| r.origin.clone()),
             hosted.reload.due,
         ) else {
             return;
@@ -2737,7 +2756,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 continue;
             };
             if matches!(hosted.status, PluginLiveness::Dead { .. }) {
-                if hosted.link.is_some() && hosted.silence == Silence::Pending {
+                if hosted.silence == Silence::Pending {
                     unsilenced.push(node);
                 }
                 continue;
@@ -2777,8 +2796,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 PluginStatus::Dead { cause } => Some(cause),
                 _ => None,
             };
-            if let (Some(cause), Some(link)) = (&cause, hosted.link.as_ref()) {
-                link.died(cause.clone());
+            if let Some(cause) = &cause {
+                hosted.link.died(cause.clone());
             }
             if matches!(hosted.status, PluginLiveness::Recovering { .. }) {
                 self.drive_reload(node, now, out, &mut gave_up);
@@ -2855,7 +2874,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                         _ => {}
                     }
                     tracing::error!(
-                        "plugin '{}' declared dead ({cause}); removing {node:?}",
+                        "plugin '{}' declared dead ({cause}); silencing {node:?}",
                         hosted.handle.name()
                     );
                     hosted.status = PluginLiveness::Dead {
@@ -2891,7 +2910,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             // ceiling the node's shape declares, at the graph's rate): a
             // tail-changed callback re-declares it, and the next commit moves
             // the plan and the silence skip to it.
-            let declared_tail = hosted.controls.as_ref().map(|controls| controls.tail());
+            let declared_tail = hosted.hosting.controls().map(|controls| controls.tail());
             let healthy = matches!(hosted.status, PluginLiveness::Healthy);
             let due = healthy && Arc::strong_count(&hosted.snapshot_token) == 1 && {
                 let since = *hosted.snapshot_at.get_or_insert(now);
@@ -2979,7 +2998,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
         for (node, cause) in dead {
             out.push(event(node, PluginChange::Died { cause }));
-            self.end_node(node, out);
+            self.silence_node(node, out);
         }
         self.finish_gave_up(gave_up, out);
     }
@@ -3111,13 +3130,16 @@ mod tests {
         let mut rig = rig(None);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         assert_eq!(hosted.timeouts(), Timeouts::default(), "no origin");
-        hosted.reloadable = Some(Reloadable {
-            origin: Origin {
-                config: AudioConfig::default().timeouts(timeouts),
-                loadable: Loadable::uncatalogued(PluginRef::file("fake.clap")),
+        serve(
+            hosted,
+            Reloadable {
+                origin: Origin {
+                    config: AudioConfig::default().timeouts(timeouts),
+                    loadable: Loadable::uncatalogued(PluginRef::file("fake.clap")),
+                },
+                recovery: None,
             },
-            recovery: None,
-        });
+        );
         assert_eq!(hosted.timeouts(), timeouts);
     }
 
@@ -3262,7 +3284,7 @@ mod tests {
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             incoming,
             node_controls(),
-            Placement::InProcess,
+            Hosted::InProcess,
         );
         let live = rig.session.plugins.executor.clone();
         rig.session.plugins.executor = Executor::new().downgrade();
@@ -3295,7 +3317,7 @@ mod tests {
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             first,
             node_controls(),
-            Placement::InProcess,
+            Hosted::InProcess,
         );
         let _ = rig.events_at(0);
         let (second_main, second_work) = tutti_plugin_types::MainWork::new();
@@ -3303,7 +3325,7 @@ mod tests {
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             second,
             node_controls(),
-            Placement::InProcess,
+            Hosted::InProcess,
         );
         let _ = rig.events_at(10);
         assert_eq!(rig.session.plugin_tasks(), 2, "both reads are in flight");
@@ -3346,6 +3368,11 @@ mod tests {
     /// The controls of a plugin's node, counting nothing yet.
     fn node_controls() -> NodeControls {
         (*PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K).0).clone()
+    }
+
+    /// `hosted` served from a plugin server, with `reloadable` as its way back.
+    fn serve(hosted: &mut HostedPlugin, reloadable: Reloadable) {
+        hosted.hosting = Hosted::served(fake_hosting::new_controls(), reloadable);
     }
 
     struct Rig {
@@ -3508,10 +3535,13 @@ mod tests {
                 .get_mut(&self.node)
                 .expect("hosted");
             hosted.node = (*controls).clone();
-            hosted.controls = hosting.map(|frames| {
-                controls.set_pipeline(Samples::new(frames));
-                controls
-            });
+            hosted.hosting = match hosting {
+                Some(frames) => {
+                    controls.set_pipeline(Samples::new(frames));
+                    fake_hosting::served(controls, &hosted.plugin)
+                }
+                None => Hosted::InProcess,
+            };
             reports
         }
 
@@ -3523,7 +3553,7 @@ mod tests {
                 .graph
                 .plugins
                 .get(&self.node)
-                .and_then(|hosted| hosted.controls.clone())
+                .and_then(|hosted| hosted.hosting.controls().cloned())
                 .expect("served")
         }
 
@@ -3638,13 +3668,16 @@ mod tests {
                 },
                 self.t0,
             );
-            hosted.reloadable = Some(Reloadable {
-                origin: Origin {
-                    config: AudioConfig::default(),
-                    loadable,
+            serve(
+                hosted,
+                Reloadable {
+                    origin: Origin {
+                        config: AudioConfig::default(),
+                        loadable,
+                    },
+                    recovery: Some(recovery),
                 },
-                recovery: Some(recovery),
-            });
+            );
             hosted.status = PluginLiveness::Recovering {
                 cause: ReloadCause::Died(PluginFailure::StreamClosed),
             };
@@ -3922,6 +3955,22 @@ mod tests {
         ));
     }
 
+    /// **A hosted plugin gives its abilities through the session's view**: a plugin
+    /// with no known format answers `Absent::Unclassified`.
+    /// Spec: tutti.ext-clap-transport-control.model#1
+    #[test]
+    fn a_view_answers_a_facet_a_plugin_of_another_format_cannot_give() {
+        let rig = rig(Some(vec![1]));
+        let view = rig.session.plugin_view(rig.node).unwrap();
+        assert_eq!(
+            view.facet::<tutti_plugin_host::ClapTransportControl>()
+                .unwrap_err(),
+            tutti_plugin_types::Absent::Unclassified(
+                tutti_plugin_types::AbilityId::ClapTransportControl
+            )
+        );
+    }
+
     /// **A hosted plugin replaced by a native node is no longer hosted**
     /// (a swap): its record goes, so a later death of the outgoing
     /// plugin removes nothing (the node is the native one's now) and reports
@@ -3988,8 +4037,14 @@ mod tests {
                 SampleRate::SR_48K,
             )
             .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
-            let mut record =
-                HostedPlugin::new(outgoing, PluginRef::file("fake.clap"), node_controls());
+            let (link, _) = fake_hosting::linked_standing(&outgoing);
+            let mut record = HostedPlugin::new(
+                outgoing,
+                PluginRef::file("fake.clap"),
+                node_controls(),
+                Hosted::InProcess,
+                link,
+            );
             let mut yard = Graveyard::default();
             let node = NodeKey::fresh();
             let mut editor = yard.editors.make(node, record.handle.clone(), main);
@@ -4003,7 +4058,7 @@ mod tests {
             }
             let (incoming, _) = fake_handle(&work, None, Vec::new());
             record
-                .adopt(incoming, node_controls(), Placement::InProcess)
+                .adopt(incoming, node_controls(), Hosted::InProcess)
                 .retire()
                 .settle(node, &mut yard);
             assert!(
@@ -4057,7 +4112,7 @@ mod tests {
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             incoming,
             node_controls(),
-            Placement::InProcess,
+            Hosted::InProcess,
         );
         // The incoming plugin's parameter read is not what this counts.
         rig.session
@@ -4152,7 +4207,7 @@ mod tests {
         );
 
         let (incoming, _) = fake_handle(&work, None, vec![(param, 0.75)]);
-        hosted.adopt(incoming, node_controls(), Placement::InProcess);
+        hosted.adopt(incoming, node_controls(), Hosted::InProcess);
         assert_eq!(
             hosted.param_value(ParamId::new(3)),
             None,
@@ -4182,11 +4237,11 @@ mod tests {
         // A read asked for, then a second crossfade: the first lands nowhere.
         let (second, _) = fake_handle(&work, None, vec![(param, 0.5)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.adopt(second, node_controls(), Placement::InProcess);
+        hosted.adopt(second, node_controls(), Hosted::InProcess);
         let _ = rig.events_at(20);
         let (third, _) = fake_handle(&work, None, vec![(param, 0.125)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.adopt(third, node_controls(), Placement::InProcess);
+        hosted.adopt(third, node_controls(), Hosted::InProcess);
         rig.settle();
         let _ = rig.land();
         assert_eq!(
@@ -4220,7 +4275,11 @@ mod tests {
 
         let served = super::fake_hosting::Served::new();
         served.drop_link();
-        hosted.adopt(served.handle.clone(), node_controls(), Placement::Served);
+        hosted.adopt(
+            served.handle.clone(),
+            node_controls(),
+            fake_hosting::served(fake_hosting::new_controls(), &PluginRef::file("fake.clap")),
+        );
 
         let _ = rig.events_at(0);
         rig.settle();
@@ -4268,13 +4327,16 @@ mod tests {
                 },
                 now,
             );
-            hosted.reloadable = Some(Reloadable {
-                origin: Origin {
-                    config: AudioConfig::default(),
-                    loadable: Loadable::uncatalogued(PluginRef::file("fake.clap")),
+            serve(
+                hosted,
+                Reloadable {
+                    origin: Origin {
+                        config: AudioConfig::default(),
+                        loadable: Loadable::uncatalogued(PluginRef::file("fake.clap")),
+                    },
+                    recovery: Some(recovery),
                 },
-                recovery: Some(recovery),
-            });
+            );
             hosted.status = PluginLiveness::Recovering {
                 cause: ReloadCause::Died(PluginFailure::StreamClosed),
             };
@@ -4450,7 +4512,7 @@ mod tests {
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             incoming,
             node_controls(),
-            Placement::InProcess,
+            Hosted::InProcess,
         );
         assert!(matches!(
             rig.session.plugin_view(rig.node).unwrap().health(),
@@ -4487,25 +4549,99 @@ mod tests {
         assert!(events.is_empty(), "nothing is reported: {events:?}");
     }
 
-    /// **A swap to an in-process plugin drops the served kind's way back.** The
-    /// record of a served plugin holds the load it came from and its recovery's
-    /// budget; the in-process plugin that replaces it is never reloaded, so
-    /// neither is left to act on.
+    /// **A swap carries the incoming plugin's hosting whole, in either direction.**
+    /// A served record holds its controls and the load it came from with its
+    /// recovery's budget; the in-process plugin that replaces it is never
+    /// reloaded, so none is left to act on; a served plugin that replaces that
+    /// brings its own. The outgoing handle retires by the arm it ran under.
     #[test]
-    fn a_replacement_in_process_holds_no_way_back() {
+    fn a_swap_carries_the_incoming_hosting_whole() {
         let work = tutti_fixtures::pumped_work();
         let (outgoing, _) = fake_handle(&work, None, Vec::new());
-        let mut hosted = HostedPlugin::new(outgoing, PluginRef::file("fake.clap"), node_controls());
-        hosted.reloadable = Some(Reloadable {
-            origin: Origin {
-                config: AudioConfig::default(),
-                loadable: Loadable::uncatalogued(PluginRef::file("fake.clap")),
+        let (link, _) = fake_hosting::linked_standing(&outgoing);
+        let plugin = PluginRef::file("fake.clap");
+        let mut hosted = HostedPlugin::new(
+            outgoing,
+            plugin.clone(),
+            node_controls(),
+            fake_hosting::served(fake_hosting::new_controls(), &plugin),
+            link,
+        );
+        let budget = Some(Recovery::new(RecoveryPolicy::default()));
+        serve(
+            &mut hosted,
+            Reloadable {
+                origin: Origin {
+                    config: AudioConfig::default(),
+                    loadable: Loadable::uncatalogued(plugin.clone()),
+                },
+                recovery: budget,
             },
-            recovery: Some(Recovery::new(RecoveryPolicy::default())),
-        });
+        );
+        assert!(hosted.hosting.controls().is_some());
+        assert!(
+            hosted.recovery().is_some(),
+            "a served record holds its budget"
+        );
+
         let (incoming, _) = fake_handle(&work, None, Vec::new());
-        let _ = hosted.replace_hosted(incoming, node_controls(), PluginRef::file("other.clap"));
-        assert!(hosted.reloadable.is_none(), "no way back to act on");
+        let outgoing = hosted.replace(
+            incoming,
+            node_controls(),
+            PluginRef::file("other.clap"),
+            Hosted::InProcess,
+        );
+        assert!(
+            hosted.hosting.controls().is_none() && hosted.hosting.reloadable().is_none(),
+            "no controls or way back to act on in process"
+        );
+        assert!(
+            matches!(outgoing.retire(), Retired::Served),
+            "the outgoing served handle dropped where it was retired"
+        );
+
+        let (served, _) = fake_handle(&work, None, Vec::new());
+        let controls = fake_hosting::new_controls();
+        let outgoing = hosted.replace(
+            served,
+            (*controls).clone(),
+            plugin.clone(),
+            fake_hosting::served(controls, &plugin),
+        );
+        assert!(
+            hosted.hosting.controls().is_some(),
+            "the served arm has controls"
+        );
+        assert!(
+            hosted.hosting.reloadable().is_some() && hosted.recovery().is_none(),
+            "a way back of its own, with no budget carried over"
+        );
+        assert!(
+            matches!(outgoing.retire(), Retired::InProcess(_)),
+            "the outgoing in-process handle waits for the main thread"
+        );
+    }
+
+    /// **A record retires by its own arm**: an in-process one waits in the
+    /// graveyard for the main thread, a served one has dropped where it was
+    /// retired and leaves nothing.
+    #[test]
+    fn a_record_retires_by_its_own_hosting() {
+        let work = tutti_fixtures::pumped_work();
+        let plugin = PluginRef::file("fake.clap");
+        for served in [false, true] {
+            let (handle, _) = fake_handle(&work, None, Vec::new());
+            let (link, _) = fake_hosting::linked_standing(&handle);
+            let hosting = if served {
+                fake_hosting::served(fake_hosting::new_controls(), &plugin)
+            } else {
+                Hosted::InProcess
+            };
+            let record = HostedPlugin::new(handle, plugin.clone(), node_controls(), hosting, link);
+            let mut yard = Graveyard::default();
+            record.retire().settle(NodeKey::fresh(), &mut yard);
+            assert_eq!(yard.len(), usize::from(!served), "served: {served}");
+        }
     }
 
     /// **A plugin that replaces another starts its own bypass episode.** The
@@ -4516,10 +4652,13 @@ mod tests {
         use crate::bypass::tests::rig;
         let (outgoing, plug_a, mirror_a) = rig();
         plug_a.drop_link(&outgoing);
+        let (link, _) = fake_hosting::linked_standing(&outgoing);
         let mut hosted = HostedPlugin::new(
             outgoing.clone(),
             PluginRef::file("fake.clap"),
             node_controls(),
+            Hosted::InProcess,
+            link,
         );
         hosted
             .bypass
@@ -4532,7 +4671,7 @@ mod tests {
 
         let (incoming, plug_b, mirror_b) = rig();
         plug_b.drop_link(&incoming);
-        let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
+        let _ = hosted.adopt(incoming.clone(), node_controls(), Hosted::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
@@ -4551,10 +4690,13 @@ mod tests {
         use crate::bypass::tests::refusing_rig;
         use tutti_graph::NodeMode;
         let (outgoing, _plug_a, mirror_a) = refusing_rig();
+        let (link, _) = fake_hosting::linked_standing(&outgoing);
         let mut hosted = HostedPlugin::new(
             outgoing.clone(),
             PluginRef::file("fake.clap"),
             node_controls(),
+            Hosted::InProcess,
+            link,
         );
         hosted
             .bypass
@@ -4562,7 +4704,7 @@ mod tests {
         assert_eq!(hosted.bypass.unapplied(), 1, "the outgoing plugin's");
 
         let (incoming, plug_b, mirror_b) = refusing_rig();
-        let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
+        let _ = hosted.adopt(incoming.clone(), node_controls(), Hosted::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass

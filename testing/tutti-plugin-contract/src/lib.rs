@@ -37,7 +37,7 @@ pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_mo
 pub use transcript::{
     CLOSED_ON_CREATOR, Kind, Logged, Shell, ThroughController, Told, Transcript, close_record_path,
     find_blob, patch_level, patch_lines, patch_mode, replace_blob, select, select_table, set_level,
-    set_mode, state_with_fault, state_with_rings, transcript,
+    set_mode, set_ports, state_with_fault, state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 pub use tutti_plugin_types::{InProcess, OutOfProcess};
@@ -64,6 +64,7 @@ macro_rules! contract {
             tail_markers_reported,
             the_control_surface_answers_alike_loaded_and_active,
             a_gesture_is_reported_in_order,
+            the_document_state_notice_raises_nothing,
             a_host_gesture_reaches_the_plugin_as_the_format_defines,
             parameters_listed,
             presets_listed_in_order,

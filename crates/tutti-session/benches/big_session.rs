@@ -68,7 +68,7 @@ use std::time::Duration;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_nodes::{SvfFilterConfig, SvfType};
 use tutti_platform::Instant;
-use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart};
+use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session};
 use tutti_units::{Hz, Q, Samples};
 
 const SIZES: [usize; 4] = [64, 256, 1_024, 4_096];

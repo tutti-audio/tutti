@@ -112,9 +112,11 @@ impl IpcController {
     ///
     /// # Errors
     ///
-    /// [`ParamAskError::Lost`] when the plugin is lost, [`Stalled`](ParamAskError::Stalled)
-    /// when it did not answer in time. A dropped sender cancels the answer (`None`),
-    /// which a caller reads as lost too.
+    /// [`ParamAskError::Lost`] when the plugin is lost, [`Busy`](ParamAskError::Busy)
+    /// when the control queue refused the question (the plugin was not asked),
+    /// [`Stalled`](ParamAskError::Stalled) when it was asked and did not answer in
+    /// time. Every parameter call below answers the same errors. A dropped sender
+    /// cancels the answer (`None`), which a caller reads as lost too.
     pub fn parameter_descriptors(&self) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
         self.link.bridge.audio().parameters_answer()
     }
@@ -468,6 +470,32 @@ impl IpcController {
     /// latest `News::ServerLosses` told.
     pub fn panicked_callbacks(&self) -> tutti_units::Calls {
         self.link.counters.server_losses().panicked_callbacks
+    }
+
+    /// Makes `bell` the one a queued transport request rings, and returns the
+    /// queue the plugin's requests wait in, as they arrive from the server and
+    /// the editor instance, the slot the bell is in, and a reader of the
+    /// requests the server refused at a full queue, as its latest
+    /// `News::ServerLosses` told (the requests this side refused are the
+    /// queue's own). The reader holds no link to the server: it does not keep
+    /// the plugin's process alive.
+    ///
+    /// # Errors
+    ///
+    /// [`Attached`](tutti_plugin_types::Attached) while a bell is attached.
+    pub fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Result<
+        (
+            tutti_plugin_types::TransportCells,
+            tutti_plugin_types::BellSlot,
+            tutti_rt::Tally<u64>,
+        ),
+        tutti_plugin_types::Attached,
+    > {
+        let (cells, slot) = self.link.bridge.audio().attach_transport(bell)?;
+        Ok((cells, slot, self.link.counters.transport_refused_tally()))
     }
 
     /// The plugin's log lines lost before the node could log them: what

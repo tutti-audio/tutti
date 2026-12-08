@@ -20,12 +20,13 @@ use crate::Portamento;
 use crate::bank::VoiceBank;
 use crate::lane::SynthFloat;
 use crate::mpe::{MpeControl, SLIDE_CENTER};
+use crate::tuning::key_freq;
 use crate::unison::MAX_UNISON_VOICES;
-use crate::{FilterModConfig, FilterType, SynthConfig};
+use crate::{FilterModConfig, FilterType, PortamentoConfig};
 use crate::{MpeVoiceState, UnisonEngine, UnisonVoiceParams, UnisonVoices};
 use tutti_dsp::{Lfo, LfoWave, PanLaw, pan_gains};
 use tutti_music::Note;
-use tutti_ump::{MidiChannel, NoteNumber};
+use tutti_ump::{CCNumber, MidiChannel, NoteNumber};
 use tutti_units::{
     Amplitude, Bipolar, Hz, Normalized, Pan, Phase, Resonance, SampleRate, Samples, Seconds,
     Semitones, Velocity,
@@ -84,7 +85,6 @@ pub(crate) struct SynthVoice {
     filter_mod: FilterModConfig,
     /// The filter LFO: a sine at the rate the config states, re-aimed each control step.
     lfo: Lfo,
-    envelope_level: Amplitude,
     active: bool,
     mpe: MpeVoiceState,
     base_note_freq: Hz,
@@ -148,6 +148,7 @@ fn unity_centre_pan(pan: Pan) -> (Amplitude, Amplitude) {
 }
 
 impl SynthVoice {
+    #[cfg(test)]
     pub(crate) fn note(&self) -> NoteNumber {
         self.note
     }
@@ -195,9 +196,6 @@ impl SynthVoice {
             *slot = p.phase_offset;
         }
     }
-    pub(crate) fn set_envelope_level(&mut self, level: Amplitude) {
-        self.envelope_level = level;
-    }
     pub(crate) fn deactivate(&mut self) {
         self.active = false;
     }
@@ -208,18 +206,32 @@ impl SynthVoice {
         !self.gate && self.edge == GateEdge::None && bank.is_idle(bank.lane(index, 0))
     }
 
-    /// Update note and channel for legato retrigger (without re-gating).
-    pub(crate) fn update_legato(&mut self, note: NoteNumber, channel: MidiChannel) {
+    /// Moves the voice to a new key without re-gating it (legato): the gain
+    /// keeps the velocity it was struck with, the filter takes the new one, and
+    /// the new key sounds at its own pitch, not the one a per-note controller
+    /// told the old key.
+    pub(crate) fn legato(
+        &mut self,
+        note: NoteNumber,
+        channel: MidiChannel,
+        velocity: Velocity,
+        tune: Semitones,
+    ) {
         self.note = note;
         self.channel = channel;
+        self.velocity_mod_value = velocity;
+        self.tune = tune;
+        self.clear_tuning();
     }
 
-    pub(crate) fn from_config(
-        config: &SynthConfig,
+    pub(crate) fn from_parts(
+        filter: FilterType,
+        filter_mod: FilterModConfig,
+        portamento: Option<PortamentoConfig>,
         sample_rate: SampleRate,
         unison_count: UnisonVoices,
     ) -> Self {
-        let (base_filter_cutoff, base_filter_resonance) = match config.filter {
+        let (base_filter_cutoff, base_filter_resonance) = match filter {
             FilterType::Moog {
                 cutoff, resonance, ..
             } => (cutoff, resonance),
@@ -242,23 +254,18 @@ impl SynthVoice {
             velocity_mod_value: Velocity::MAX,
             cc_cutoff_value: Normalized::of(0.5),
             cc_resonance_value: Normalized::of(0.0),
-            filter_mod: config.filter_mod,
+            filter_mod,
             lfo: Lfo::new(
                 LfoWave::Sine,
-                config.filter_mod.lfo_rate.unwrap_or(Hz::new(0.0)),
+                filter_mod.lfo_rate.unwrap_or(Hz::new(0.0)),
                 sample_rate,
             ),
-            envelope_level: Amplitude::SILENT,
             active: false,
             mpe: MpeVoiceState::new(),
             base_note_freq: Note::A4_HZ,
             tuned: None,
             tune: Semitones::UNISON,
-            glide: Portamento::new(
-                config.portamento.clone().unwrap_or_default(),
-                sample_rate,
-                Note::A4_HZ,
-            ),
+            glide: Portamento::new(portamento.unwrap_or_default(), sample_rate, Note::A4_HZ),
             sub_voices: unison_count,
         }
     }
@@ -268,13 +275,15 @@ impl SynthVoice {
         note: NoteNumber,
         channel: MidiChannel,
         velocity: Velocity,
-        base_freq: impl Into<Hz>,
+        tune: Semitones,
     ) {
-        let base_freq = base_freq.into();
+        let base_freq = key_freq(f64::from(note.get()), tune);
         let fresh = !self.active;
         self.note = note;
         self.channel = channel;
         self.velocity = velocity;
+        self.velocity_mod_value = velocity;
+        self.tune = tune;
         self.gate = true;
         self.edge = GateEdge::On { fresh };
         self.snap_tone = true;
@@ -304,7 +313,6 @@ impl SynthVoice {
         self.note = NoteNumber::default();
         self.channel = MidiChannel::FIRST;
         self.velocity = Velocity::SILENT;
-        self.envelope_level = Amplitude::SILENT;
         self.active = false;
         self.gate = false;
         self.edge = GateEdge::None;
@@ -373,18 +381,30 @@ impl SynthVoice {
         self.pitch
     }
 
-    /// How far the key sounds from equal temperament.
-    pub(crate) fn tune(&self) -> Semitones {
-        self.tune
+    /// Takes the note logic's tuning of the voice's key, how far it sounds
+    /// from equal temperament. A sounding voice moves to its new pitch at once
+    /// ([`sound`](Self::sound) over `bends`, the bend of each channel); a voice
+    /// that is not sounding only keeps the tune for its next note.
+    pub(crate) fn retune(&mut self, tune: Semitones, bends: &[Semitones; 16]) {
+        self.tune = tune;
+        if self.active {
+            self.sound(bends);
+        }
     }
 
-    /// The note logic's tuning of the voice's key: its next pitch is
-    /// [`key_freq`](crate::tuning::key_freq) of the key and this.
-    pub(crate) fn set_tune(&mut self, tune: Semitones) {
-        self.tune = tune;
+    /// Sets the pitch to what its factors make of it: the note's own (its
+    /// key's, or the one a per-note controller told it), the glide it is on
+    /// and its channel's bend.
+    pub(crate) fn sound(&mut self, bends: &[Semitones; 16]) {
+        let base_freq = self
+            .tuned
+            .unwrap_or_else(|| key_freq(f64::from(self.note.get()), self.tune));
+        let bend = bends[self.channel.index()].to_pitch_ratio();
+        self.set_pitch(base_freq * self.glide.ratio() * bend);
     }
 
     /// The sounding pitch a per-note controller gave the note, if any.
+    #[cfg(test)]
     pub(crate) fn tuned(&self) -> Option<Hz> {
         self.tuned
     }
@@ -547,16 +567,14 @@ impl SynthVoice {
         (self.cc_cutoff_value, self.cc_resonance_value)
     }
 
-    pub(crate) fn set_velocity_mod(&mut self, value: Velocity) {
-        self.velocity_mod_value = value;
-    }
-
-    pub(crate) fn set_cc_cutoff(&mut self, value: Normalized) {
-        self.cc_cutoff_value = value;
-    }
-
-    pub(crate) fn set_filter_resonance(&mut self, value: Normalized) {
-        self.cc_resonance_value = value;
+    /// Takes a channel-wide sound controller: CC71 (Resonance) and CC74
+    /// (Brightness). Any other number is not the voice's.
+    pub(crate) fn apply_cc(&mut self, cc: CCNumber, value: Normalized) {
+        match cc {
+            CCNumber::RESONANCE => self.cc_resonance_value = value,
+            CCNumber::BRIGHTNESS => self.cc_cutoff_value = value,
+            _ => {}
+        }
     }
 
     /// Stores one per-note controller.

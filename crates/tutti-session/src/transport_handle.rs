@@ -86,6 +86,13 @@ impl TransportHandle {
         crate::SlotTarget::new(())
     }
 
+    /// The project's timecode, a target of [`Session::set`](crate::Session::set)
+    /// and [`Session::get`](crate::Session::get).
+    #[must_use]
+    pub const fn timecode(&self) -> crate::SlotTarget<crate::TimecodeKind> {
+        crate::SlotTarget::new(())
+    }
+
     /// The loop region, a target of [`Session::set`](crate::Session::set)
     /// and [`Session::get`](crate::Session::get).
     #[must_use]
@@ -218,6 +225,8 @@ impl TransportHandle {
         };
         let mut open = self.open.lock();
         match recording {
+            // The take is open from its `Start`; a `Stop` ends the count-in.
+            Recording::CountIn(_) => self.transport.motion().schedule(at, recording)?,
             Recording::Start(id) => {
                 open.free_stopped(next);
                 if open.contains(id) {

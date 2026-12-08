@@ -52,9 +52,7 @@ use tutti_music::LoopRange;
 use tutti_tempo::TempoView;
 use tutti_units::{Beat, Samples, Seconds};
 
-use crate::transport_source::{
-    BlockTransport, ProjectTime, Snapshot, SteadyTime, slope, transport_info,
-};
+use crate::transport_source::{BlockTransport, Snapshot, SteadyTime, slope, transport_info};
 use tutti_music::MeterMap;
 use tutti_plugin_types::{TransportChange, TransportChanges, TransportInfo};
 
@@ -245,11 +243,11 @@ impl TransportWalk {
         phase: usize,
         chunk: usize,
     ) -> u64 {
-        let (meter, steady, project, block_ns) = block.parts();
+        let (meter, steady, block_ns) = block.parts();
         if phase == 0 {
             let start = Offset::new(Samples::new(from), Samples::new(frames))
                 .expect("a piece starts inside its call");
-            let mut s = Snapshot::at(cx, start, steady.at(from), project, block_ns);
+            let mut s = Snapshot::at(cx, start, steady.at(from), block_ns);
             let settled = s.settle(view);
             self.begin(&s, settled);
             *chunk_transport = transport_info(&s, meter);
@@ -261,16 +259,7 @@ impl TransportWalk {
             block_ns,
             meter,
         };
-        let over = self.scan(
-            &call,
-            view,
-            project,
-            chunk_transport,
-            changes,
-            from,
-            n,
-            phase,
-        );
+        let over = self.scan(&call, view, chunk_transport, changes, from, n, phase);
         if phase + n == chunk {
             self.finish(view, chunk, chunk_transport, changes);
         }
@@ -294,7 +283,6 @@ impl TransportWalk {
         &mut self,
         call: &Call<'_>,
         view: &mut TempoView<'_>,
-        project: &mut ProjectTime,
         chunk_transport: &mut TransportInfo,
         changes: &mut TransportChanges,
         from: usize,
@@ -371,7 +359,7 @@ impl TransportWalk {
                 continue;
             }
             // The change's own transport, with the tempo the map has there.
-            let mut s = Snapshot::at(call.cx, offset, call.steady.at(p), project, call.block_ns);
+            let mut s = Snapshot::at(call.cx, offset, call.steady.at(p), call.block_ns);
             let settled = s.settle(view);
             let mut next = Stretch::of(&s, settled, frame);
             if let Source::Predicted(Kind::Point(beat)) = source {

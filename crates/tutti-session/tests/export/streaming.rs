@@ -13,7 +13,7 @@ use tutti_sampler::{
     DiskVoice, StreamFailure, StreamPhase, StreamStart, VoiceNodeConfig, VoiceWindow,
 };
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, MainOutput, Mention, NodeDecl, Range, Session, WireStart,
+    Bounce, BounceLatency, BounceTail, MainOutput, Mention, NodeDecl, Range, Session,
 };
 use tutti_units::{Amplitude, Beat, Cents, SampleRate, Seconds, StretchFactor};
 

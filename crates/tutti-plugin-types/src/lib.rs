@@ -185,6 +185,7 @@ mod bridge_error;
 pub mod bundle;
 mod bypass;
 mod c_string;
+mod capability;
 mod channels;
 mod classification;
 #[cfg(feature = "contract")]
@@ -196,6 +197,7 @@ mod edit_lane;
 mod edit_slots;
 mod editor;
 mod error;
+mod ext;
 mod failure;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
@@ -249,7 +251,6 @@ mod sysex;
 mod timeouts;
 mod track_info;
 mod transport;
-mod transport_request;
 mod version;
 mod wait_switch;
 mod wakeups;
@@ -287,6 +288,7 @@ pub use c_string::{
     c_str_prefix, read_c_chars, read_c_str, read_utf16_str, write_c_chars, write_c_str,
     write_utf16_str, write_utf16_units,
 };
+pub use capability::{AbilityId, Absent, Attached, BellSlot};
 pub use channels::{ChannelTable, MAX_BLOCK_CHANNELS, PluginTooWide, sanitize, silence};
 pub use classification::{ClapFeature, PluginRole, Vst2Category, Vst3PlugType, Vst3SubCategories};
 pub use descriptor::{AuComponentType, Described, EditorPresence, PluginClass, PluginDescriptor};
@@ -300,6 +302,7 @@ pub use editor::{
     EditorSize, EditorUnit, InvalidContentScale, KeyEvent, KeyUse, ModifierConvention,
     NotAnEditorSize, ResizeHints, WindowHandle,
 };
+pub use ext::clap::transport_control::{TransportCells, TransportRequest};
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
 pub use host::{
@@ -323,7 +326,6 @@ pub use state_frame::{
 };
 pub use state_use::StateUse;
 pub use track_info::{TrackInfo, TrackKind};
-pub use transport_request::TransportRequest;
 pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.

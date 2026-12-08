@@ -26,11 +26,11 @@ fn audio::TransportAudio::least_pending
 fn audio::TransportAudio::meter
 fn audio::TransportAudio::position_after_tempo_change
 fn audio::TransportAudio::publish_position
-fn audio::TransportAudio::seconds_at
 fn audio::TransportAudio::set_playhead
 fn audio::TransportAudio::tempo_ahead
 fn audio::TransportAudio::tempo_generation
 fn audio::TransportAudio::tempo_reader
+fn audio::TransportAudio::timecode
 fn command::MotionCommand::locate
 fn command::MotionCommand::play_from
 fn command::MotionCommand::roll
@@ -68,6 +68,7 @@ fn offline::OfflineTimeline::meter
 fn offline::OfflineTimeline::new
 fn offline::OfflineTimeline::sample_rate
 fn offline::OfflineTimeline::seek_to
+fn offline::OfflineTimeline::timecode
 fn project_meter::ProjectMeter::current
 fn project_meter::ProjectMeter::new
 fn project_meter::ProjectMeter::ptr_eq
@@ -81,11 +82,15 @@ fn project_meter::TimeSignatureSlot::is_following
 fn project_meter::TimeSignatureSlot::reader
 fn project_meter::TimeSignatureSlot::unfollow
 fn project_meter::TimeSignatureSlotReader::lend
+fn project_timecode::ProjectTimecode::load
+fn project_timecode::ProjectTimecode::new
+fn project_timecode::ProjectTimecode::store
 fn settings::TransportSettings::current_tempo
 fn settings::TransportSettings::is_paused
 fn settings::TransportSettings::meter_map
 fn settings::TransportSettings::new
 fn settings::TransportSettings::project_meter
+fn settings::TransportSettings::project_timecode
 fn settings::TransportSettings::segment_generation
 fn settings::TransportSettings::set_tempo
 fn settings::TransportSettings::set_tempo_map
@@ -114,6 +119,7 @@ struct offline::OfflineTimelineConfig
 struct project_meter::ProjectMeter
 struct project_meter::TimeSignatureSlot
 struct project_meter::TimeSignatureSlotReader
+struct project_timecode::ProjectTimecode
 struct settings::TransportSettings
 struct tempo_reader::TempoReader
 struct timed::Scheduled

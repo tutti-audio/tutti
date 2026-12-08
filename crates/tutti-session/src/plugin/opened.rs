@@ -79,6 +79,27 @@ pub(super) struct Standing {
 }
 
 impl Standing {
+    /// The standing of a plugin that is in no node, holding its own `handle`.
+    pub(super) fn new(recovery: bool, handle: PluginHandle) -> Self {
+        Self {
+            handle: Mutex::new(Some(handle)),
+            recovery,
+            hosted: AtomicBool::new(false),
+            dead: Mutex::new(None),
+            gave_up: Mutex::new(None),
+            retired: AtomicBool::new(false),
+        }
+    }
+
+    /// No plugin is behind the handle any more: no node hosts it, it is
+    /// retired, and its handle keeps no server alive. The one place those
+    /// stores live; ending twice is ending once.
+    pub(super) fn end(&self) {
+        self.hosted.store(false, Ordering::Release);
+        self.retired.store(true, Ordering::Release);
+        self.release_handle();
+    }
+
     /// The bridge is dead: seen by the session at the node, or by the handle
     /// while the plugin is still in no node.
     pub(super) fn crashed(&self) -> bool {
@@ -268,14 +289,7 @@ impl Shared {
             id,
             stamp,
             info: Arc::new(info),
-            standing: Arc::new(Standing {
-                handle: Mutex::new(Some(handle)),
-                recovery: cx.recovery,
-                hosted: AtomicBool::new(false),
-                dead: Mutex::new(None),
-                gave_up: Mutex::new(None),
-                retired: AtomicBool::new(false),
-            }),
+            standing: Arc::new(Standing::new(cx.recovery, handle)),
             ports,
             install: Mutex::new(Some(Box::new(Install {
                 plugin,

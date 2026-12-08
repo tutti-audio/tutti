@@ -76,13 +76,13 @@ impl Editor for AuEditorInstance {
 
     fn set_state(&mut self, _main: MainThreadMarker, data: &[u8]) -> PluginResult<()> {
         self.inner
-            .set_class_info(data)
+            .restore_document_class_info(data)
             .map_err(|e| editor_error(format!("AU set_state failed: {e}")))
     }
 
     fn save_state(&mut self, _main: MainThreadMarker) -> PluginResult<Vec<u8>> {
         self.inner
-            .class_info()
+            .document_class_info()
             .map_err(|e| editor_error(format!("AU get_state failed: {e}")))
     }
 

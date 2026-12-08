@@ -16,7 +16,7 @@ use crate::graph::Split;
 use crate::value::Redeclared;
 use crate::{
     ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, Owner, PHASES,
-    PhaseCx, RangeDecl, Session, SessionEvent, WireStart, Wires,
+    PhaseCx, RangeDecl, Session, SessionEvent, Wires,
 };
 
 /// Every phase at `now`: one update, at a time the test picks.

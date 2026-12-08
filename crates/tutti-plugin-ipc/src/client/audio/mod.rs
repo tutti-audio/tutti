@@ -145,6 +145,12 @@ pub struct AudioBridge {
     channels: Channels,
     payloads: PayloadPool,
     lifecycle: Lifecycle,
+    /// The plugin's transport requests, in the order it made them: the server's
+    /// news and the editor instance's own join here, and the app's facet takes
+    /// them.
+    transport: tutti_plugin_types::TransportCells,
+    /// The bell of the taker of `transport`, rung when requests are queued.
+    transport_bell: tutti_plugin_types::BellSlot,
     listener: ListenerSlot,
     /// The count of audio responses the response ring lost to being full.
     responses_lost: tutti_rt::Counter<u64>,
@@ -294,6 +300,7 @@ impl AudioBridge {
         );
         let lifecycle = Lifecycle::new(watch, timeouts);
         let listener: ListenerSlot = Arc::new(Mutex::new(None));
+        let transport = tutti_plugin_types::TransportCells::new();
         let (responses, replies, responses_lost) = response_ring();
         let thread = IpcThread::spawn(
             executor,
@@ -302,6 +309,7 @@ impl AudioBridge {
             waits,
             payloads.clone(),
             lifecycle.clone(),
+            transport.clone(),
             Arc::clone(&listener),
             audio,
             control,
@@ -310,6 +318,8 @@ impl AudioBridge {
             channels,
             payloads,
             lifecycle,
+            transport,
+            transport_bell: tutti_plugin_types::BellSlot::default(),
             listener,
             responses_lost,
             host_edits: Arc::default(),
@@ -346,14 +356,41 @@ impl AudioBridge {
         }
     }
 
-    /// Tells the listener of a transport request made in the editor instance
-    /// the host holds (it is not the server's to report), on the calling
-    /// thread, as it tells one the server sent.
+    /// Makes `bell` the one a queued transport request rings, and returns the
+    /// queue the requests wait in (the server's, as its news arrive, and the
+    /// editor instance's the host holds, as
+    /// [`report_transport`](Self::report_transport) pushes them) and the slot
+    /// the bell is in.
+    ///
+    /// # Errors
+    ///
+    /// [`Attached`](tutti_plugin_types::Attached) when a bell is attached.
+    pub(crate) fn attach_transport(
+        &self,
+        bell: tutti_rt::Bell,
+    ) -> Result<
+        (
+            tutti_plugin_types::TransportCells,
+            tutti_plugin_types::BellSlot,
+        ),
+        tutti_plugin_types::Attached,
+    > {
+        self.transport_bell.attach(bell)?;
+        Ok((self.transport.clone(), self.transport_bell.clone()))
+    }
+
+    /// Rings the bell of the taker of the transport requests, if one is attached.
+    pub(crate) fn ring_transport(&self) {
+        self.transport_bell.ring();
+    }
+
+    /// Queues a transport request made in the editor instance the host holds
+    /// (it is not the server's to report), after the server's own, and rings
+    /// the taker's bell. A full queue refuses and counts the newest.
     pub(super) fn report_transport(&self, request: tutti_plugin_types::TransportRequest) {
-        let listener = self.listener.lock().clone();
-        if let Some(listener) = listener {
-            listener(IpcEvent::Transport { request });
-        }
+        // A refusal is counted by the cells.
+        let _ = self.transport.push(request);
+        self.ring_transport();
     }
 
     /// Whether the server died or the bridge lost it. Latched.
@@ -836,6 +873,12 @@ impl AudioBridge {
     /// when it was not queued.
     pub(crate) fn reset_rt(&self) -> bool {
         !self.lifecycle.is_crashed() && self.channels.push_block(AudioCommand::Reset)
+    }
+
+    /// Queues the end of the plugin's processing, in order with the blocks.
+    /// Realtime-safe; `false` when it was not queued (a refusal is counted).
+    pub(crate) fn stop_rt(&self) -> bool {
+        !self.lifecycle.is_crashed() && self.channels.push_block(AudioCommand::Stop)
     }
 
     // --- RT submit (fire-and-forget) ---
@@ -1354,7 +1397,9 @@ impl AudioBridge {
     /// query deadline ([`Timeouts::param`](tutti_plugin_types::Timeouts::param)):
     /// the lane's thread fills the answer, `read` takes the figure out of the
     /// reply (`None`: the plugin has none), and a request that got no reply is
-    /// the [`ParamAskError`] that says why.
+    /// the [`ParamAskError`] that says why: [`ParamAskError::Busy`] when the
+    /// control queue refused it, [`ParamAskError::Stalled`] when it was asked and
+    /// not answered in time.
     fn ask_parameter<M: Alone + 'static, T: Send + 'static>(
         &self,
         msg: M,
@@ -1368,7 +1413,8 @@ impl AudioBridge {
             Some(match reply {
                 Ok(reply) => read(reply).ok_or(ParamAskError::Unsupported),
                 Err(Lost::Crashed | Lost::Wrong) => Err(ParamAskError::Lost),
-                Err(Lost::Busy | Lost::NoAnswer { .. }) => Err(ParamAskError::Stalled),
+                Err(Lost::Busy) => Err(ParamAskError::Busy),
+                Err(Lost::NoAnswer { .. }) => Err(ParamAskError::Stalled),
                 Err(Lost::Server(_) | Lost::Object(_)) => Err(ParamAskError::Unsupported),
             })
         })
@@ -1507,6 +1553,8 @@ mod tests {
             ),
             channels,
             lifecycle: Lifecycle::new(Arc::new(ServerWatch::new()), Timeouts::default()),
+            transport: tutti_plugin_types::TransportCells::new(),
+            transport_bell: tutti_plugin_types::BellSlot::default(),
             listener: Arc::new(Mutex::new(None)),
             responses_lost: channels::response_ring().2,
             host_edits: Arc::default(),
@@ -1630,9 +1678,9 @@ mod tests {
         assert!(
             matches!(
                 futures_lite::future::block_on(bridge.parameters_answer()),
-                Some(Err(ParamAskError::Stalled))
+                Some(Err(ParamAskError::Busy))
             ),
-            "an error, not an empty list"
+            "the refusal is Busy, not an empty list and not Stalled"
         );
         assert_eq!(
             futures_lite::future::block_on(bridge.load_preset(PresetId::Location("/x".into()))),

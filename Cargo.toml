@@ -68,7 +68,7 @@ members = [
     "crates/tutti-vst2-host",
     "crates/tutti-vst2-ffi",
     "testing/tutti-vst2-test-plugin",
-    "testing/tutti-vst2-shell-plugin",
+    "testing/tutti-module-plugin",
     "testing/tutti-vst2-author",
     "testing/tutti-fixtures",
     "crates/tutti-sf2",
@@ -76,11 +76,10 @@ members = [
     "testing/tutti-shared-plugin",
     "testing/tutti-shared-plugin-vst3-cpp",
     "testing/tutti-plugin-contract",
-    # SOFA to tutti HRIR sphere converter: an offline tool, reads AES69 files.
-    "testing/tutti-hrir-convert",
-    # Generates `tutti-winmidi2-ffi`'s bindings from the Windows MIDI Services winmd
-    # (`cargo xtask winmidi2-bindings`): an offline tool.
-    "testing/tutti-winmidi2-bindgen",
+    # Offline generators: the SOFA (AES69) to HRIR sphere converter and
+    # `tutti-winmidi2-ffi`'s bindings from the Windows MIDI Services winmd
+    # (`cargo xtask winmidi2-bindings`).
+    "testing/tutti-gen",
     # Fuzz targets over the public decoders and parsers (`cargo xtask fuzz`).
     "testing/tutti-fuzz",
 ]
@@ -142,7 +141,7 @@ keyboard-types = { version = "0.8.3", default-features = false }
 rgb = { version = "0.8.53", default-features = false }
 
 # Pure-Rust HDF5 reader and writer: the SOFA (AES69) container of
-# `tutti-hrir-convert`.
+# `tutti-gen`.
 hdf5-pure = "0.48.0"
 
 # `html_reports` is an empty feature in criterion 0.8; the HTML report comes

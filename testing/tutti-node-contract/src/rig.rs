@@ -10,6 +10,7 @@ use tutti_graph_node::{
     OutEvents, ParamEvent, ParamInput, Prepare, ProjectValues, RtRecord, SortedEvents, Status,
     TransportChanges, TransportHistory, TransportPosition,
 };
+use tutti_music::SmpteTimecode;
 use tutti_rt::CappedVec;
 use tutti_units::{Frame, Latency, Losses, SampleRate, Samples};
 
@@ -216,6 +217,8 @@ pub struct Direct<N: ?Sized, F: Float = f32> {
     len: usize,
     frame: Frame,
     transport: TransportPosition,
+    /// The project timecode each block lends the node (`Cx::project`).
+    timecode: Option<SmpteTimecode>,
     inputs: Vec<Vec<F>>,
     params: Vec<Option<Vec<F>>>,
     /// `params` widened.
@@ -365,12 +368,21 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
             len: frames,
             frame: Frame::new(0),
             transport: TransportPosition::default(),
+            timecode: None,
             inputs: vec![vec![F::ZERO; frames]; ins],
             outputs: vec![vec![F::ZERO; frames]; outs],
             lost: Losses::NONE,
             capture: None,
             logged: Vec::new(),
         }
+    }
+
+    /// Lends `timecode` as the project's from the next block on
+    /// (`Cx::project`): none until set.
+    #[must_use]
+    pub fn timecode(mut self, timecode: Option<SmpteTimecode>) -> Self {
+        self.timecode = timecode;
+        self
     }
 
     /// Keeps what the node writes through `Io::log`, `Io::log_plugin` and
@@ -580,7 +592,10 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
             env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            project: ProjectValues::NONE,
+            project: ProjectValues {
+                timecode: self.timecode,
+                ..ProjectValues::NONE
+            },
         };
         let max = self.prepare.max_block();
         let io = Io::new(

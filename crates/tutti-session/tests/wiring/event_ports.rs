@@ -11,9 +11,7 @@ use tutti_graph::{EventCapacity, EventTapOptions, TapAlign, TapEvent};
 use tutti_graph_node::{
     Cx, Event, ForkByClone, Io, Node, Offset, OutEvents, Prepare, Shape, Status,
 };
-use tutti_session::{
-    ConnectError, Declarations, Graph, Mention, NodeDecl, PatchError, Session, WireStart as _,
-};
+use tutti_session::{ConnectError, Declarations, Graph, Mention, NodeDecl, PatchError, Session};
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};
 

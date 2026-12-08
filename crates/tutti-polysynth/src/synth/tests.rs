@@ -1,29 +1,6 @@
 use super::*;
-use crate::{GlideTime, PortamentoMode, UnisonVoices};
+use crate::{GlideTime, PortamentoConfig, PortamentoMode, UnisonConfig, UnisonVoices};
 use tutti_fixtures::{RangeContract, check_range_contract};
-
-/// **A starting master volume is a finite gain of at least zero**: silence is valid, a
-/// negative gain, NaN and the infinities are refused rather than read as 0.
-#[test]
-fn master_volume_takes_every_finite_gain_from_zero() {
-    check_range_contract(&RangeContract {
-        new: MasterVolume::new,
-        get: MasterVolume::get,
-        of: Some(MasterVolume::of),
-        valid: &[
-            Amplitude::SILENT,
-            Amplitude::new(0.5),
-            Amplitude::UNITY,
-            Amplitude::new(4.0),
-        ],
-        invalid: &[
-            Amplitude::new(-0.001),
-            Amplitude::new(f64::NAN),
-            Amplitude::new(f64::INFINITY),
-            Amplitude::new(f64::NEG_INFINITY),
-        ],
-    });
-}
 
 /// **The SVF's Q runs from 0.01 to 1000**, the range its coefficients are solved and stable
 /// in: both ends are valid, and a Q at or below zero, past the ceiling, or NaN is refused.
@@ -49,28 +26,12 @@ fn svf_q_takes_exactly_the_stable_range() {
     });
 }
 
-/// **A fresh config is the documented starting synth**: 8 poly saws with no filter, glide
-/// or unison, the oldest voice stolen first, equal temperament, a whole-tone bend, no
-/// filter modulation, the first Group, the default device id and unity volume; the glide
-/// and unison it grows are off and a stack of one.
+/// **The sound types' defaults are the documented ones**: no filter modulation, a glide
+/// that is off with a tenth of a second at constant time, and a unison stack of one at no
+/// detune and a point spread.
 #[test]
-fn new_configs_are_the_documented_starting_synth() {
-    let c = SynthConfig::new();
-    assert_eq!(c.polyphony.get(), 8);
-    assert_eq!(c.voice_mode, VoiceMode::Poly);
-    assert_eq!(c.oscillator, OscillatorType::Saw);
-    assert_eq!(c.filter, FilterType::None);
-    assert_eq!(c.envelope, Adsr::default());
-    assert_eq!(c.portamento, None);
-    assert_eq!(c.unison, None);
-    assert_eq!(c.steal, Steal::By(Order::Oldest));
-    assert_eq!(c.tuning, Tuning::equal_temperament());
-    assert_eq!(c.pitch_bend_range, Semitones::new(2.0));
-    assert_eq!(c.group, MidiGroup::FIRST);
-    assert_eq!(c.device, SysexDeviceId::DEFAULT);
-    assert_eq!(c.volume, MasterVolume::UNITY);
-
-    let m = c.filter_mod;
+fn the_sound_types_default_to_the_documented_values() {
+    let m = FilterModConfig::new();
     assert_eq!(m.mod_wheel_depth, Bipolar::of(0.0));
     assert_eq!(m.velocity_depth, Bipolar::of(0.0));
     assert_eq!(m.lfo_rate, None);
@@ -83,8 +44,8 @@ fn new_configs_are_the_documented_starting_synth() {
     assert!(p.constant_time);
 
     let u = UnisonConfig::new();
-    assert_eq!(u.voice_count, UnisonVoices::ONE);
-    assert_eq!(u.detune_cents, tutti_units::CentsSpan::ZERO);
-    assert_eq!(u.stereo_spread, tutti_units::Spread::POINT);
-    assert!(!u.phase_randomize);
+    assert_eq!(u.structure.voice_count, UnisonVoices::ONE);
+    assert_eq!(u.detune, tutti_units::CentsSpan::ZERO);
+    assert_eq!(u.spread, tutti_units::Spread::POINT);
+    assert!(!u.structure.phase_randomize);
 }

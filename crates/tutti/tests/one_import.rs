@@ -20,9 +20,7 @@ use tutti_timeline::Transport;
 #[test]
 fn one_import_renders_a_block() {
     use tutti::graph::ForkByClone;
-    use tutti::{
-        Hz, InterleavedMut, MainOutput, Mention, NodeDecl, Session, SessionEvent, WireStart, Wires,
-    };
+    use tutti::{Hz, InterleavedMut, MainOutput, Mention, NodeDecl, Session, SessionEvent, Wires};
     use tutti_nodes::testing::Osc;
 
     let mut session = Session::builder()
@@ -83,9 +81,7 @@ fn the_dsp_library_and_the_node_contract_are_reachable() {
 #[test]
 fn a_session_bounces_to_buffers_through_the_umbrella() {
     use tutti::graph::ForkByClone;
-    use tutti::{
-        Bounce, MainOutput, Mention, NodeDecl, Range, Session, ToMemory, WireStart, Wires,
-    };
+    use tutti::{Bounce, MainOutput, Mention, NodeDecl, Range, Session, ToMemory, Wires};
     use tutti_fixtures::WavePlanes;
 
     let mut session = Session::builder()

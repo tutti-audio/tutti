@@ -37,6 +37,7 @@ use tutti_fixtures::main_thread;
 use tutti_platform::Instant;
 use tutti_plugin_ipc_ffi::Blob;
 use tutti_plugin_types::ChannelLayout;
+use tutti_plugin_types::ParamAskError;
 use tutti_plugin_types::{
     IpcError, PluginFailure, RateRefusal, RateRefusalCause, StateError, Timeouts,
 };
@@ -1049,13 +1050,14 @@ fn the_servers_loss_counts_are_heard() {
                 flushes_failed: tutti_units::Calls::new(7),
                 panicked_callbacks: tutti_units::Calls::new(2),
                 log_lines_lost: 8,
+                transport_refused: 9,
             }],
             Box::new(mode_took()),
         ),
         ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
         _ => Action::Silent,
     });
-    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
+    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
         Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
     mock.bridge.audio().set_listener(Some(Arc::new(move |ev| {
@@ -1070,6 +1072,7 @@ fn the_servers_loss_counts_are_heard() {
                 losses.flushes_failed.get(),
                 losses.panicked_callbacks.get(),
                 losses.log_lines_lost.lost,
+                losses.transport_refused.refused,
             ));
         }
     })));
@@ -1081,7 +1084,7 @@ fn the_servers_loss_counts_are_heard() {
     tutti_fixtures::wait_until("the counts to be heard", NOTICE_TIMEOUT, || {
         !heard.lock().is_empty()
     });
-    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8)]);
+    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8, 9)]);
 }
 
 /// A handle to a real slab of `layout`: what the host sends, to a mock server
@@ -2463,6 +2466,21 @@ fn an_awaited_preset_load_the_server_never_answers_stalls_at_the_lanes_deadline(
     );
 }
 
+/// **A parameter question the server never answers ends `Stalled`**, not `Busy`:
+/// the plugin was asked, and `Busy` says it was not.
+#[test]
+fn a_parameter_question_the_server_never_answers_stalls_at_the_lanes_deadline() {
+    let mut timeouts = Timeouts::default();
+    timeouts.param = Duration::from_millis(300);
+    let mock =
+        MockServer::start_with_timeouts("awaited-stalled-param", timeouts, |_| Action::Silent);
+    let answer = mock.bridge.audio().parameters_answer();
+    assert_eq!(
+        await_answer(answer).expect("the lane answered").err(),
+        Some(ParamAskError::Stalled)
+    );
+}
+
 /// **A preset load answers what the server's plugin answered**, each typed
 /// outcome unchanged.
 #[test]
@@ -2856,6 +2874,15 @@ fn a_control_call_on_a_full_queue_is_busy() {
                 .save_state(tutti_plugin_types::StateUse::Project)
         ),
         Err(StateError::Busy)
+    );
+    assert!(refused.get() > before, "the refusal is counted");
+    let before = refused.get();
+    assert_eq!(
+        await_answer(mock.bridge.audio().parameters_answer())
+            .expect("the refusal answers")
+            .err(),
+        Some(ParamAskError::Busy),
+        "a parameter question the queue refused was not asked"
     );
     assert!(refused.get() > before, "the refusal is counted");
     release_tx.send(()).expect("the control lane is waiting");

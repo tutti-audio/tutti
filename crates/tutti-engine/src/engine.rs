@@ -400,7 +400,7 @@ impl<F: Float> GraphRender<F> {
         let beat = first.beat();
         let pose = Pose {
             beat,
-            seconds: self.transport.seconds_at(beat, first.tempo, map),
+            seconds: map.seconds_at(beat),
             tempo: first.tempo,
             playing: first.playing,
             span: Samples::new(frames),
@@ -1425,9 +1425,10 @@ impl<F: Float> GraphRender<F> {
                 .next()
                 .expect("a chunk for the new main output's gains"),
         };
-        // The project's meter, lent once for this block and dropped with it;
+        // The project's meter and timecode, lent once for this block and dropped with it;
         // the tempo map is the segment's, lent before its walk.
         {
+            let timecode = self.transport.timecode();
             let meter = self.transport.meter();
             self.exec.render_applied(
                 len,
@@ -1438,6 +1439,7 @@ impl<F: Float> GraphRender<F> {
                 ProjectValues {
                     meter: Some(&*meter),
                     tempo: Some(lent.tempo),
+                    timecode,
                 },
             );
         }

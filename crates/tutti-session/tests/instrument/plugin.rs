@@ -20,7 +20,7 @@ use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_session::{
     ConnectError, Graph, IntoPatch, LeaseError, LoadedPlugin, MainOutput, Mention, NodeDecl,
-    PatchError, PluginDecl, PluginPatchError, Stamp, WireStart,
+    PatchError, PluginDecl, PluginPatchError, Stamp,
 };
 use tutti_units::Amplitude;
 
@@ -33,7 +33,7 @@ const RIGHT: f64 = 1060.0;
 fn plugin_patch(loaded: &LoadedPlugin, played: bool) -> impl IntoPatch<&'static str, Graph<f32>> {
     let plugin = PluginDecl::new(KEY, loaded.clone());
     let plugin = if played { plugin.instrument() } else { plugin };
-    let wire = (&plugin).connect(MainOutput);
+    let wire = plugin.connect(MainOutput);
     (plugin, wire)
 }
 

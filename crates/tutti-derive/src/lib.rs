@@ -124,11 +124,20 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 ///   gives a value; no `default`), or `[unit; N]` (`N` indices, each at `default`). A param is
 ///   a port the graph may modulate; `set` makes it reachable by address only, and `whole`
 ///   keeps the graph from smoothing its base.
+/// - `#[param(Kind, count = len, default = ..)]` on a `Vec<unit>`: as many indices as the
+///   `#[required]` field `len` holds (any `Copy + Into<usize>`), each at `default`, a fn
+///   `(index, count) -> unit`. The cells are a boxed slice and `new` panics, named, for a
+///   count of 0 or one past the row's cap (32 for a port, 256 for a `set` row) and for a node
+///   whose port rows together pass 32. The config has no chained option for the field. Rows
+///   are field-major.
 /// - `#[param(Kind, stepped, default = ..)]`: a `tutti_graph_node::Stepped` value held as its step
 ///   index, reached by address and no port.
 /// - `#[required]`: a constructor argument, structure of the config.
 /// - `#[option(default = ..)]`: a plain value with a default, structure of the config, no
 ///   cell.
+///
+/// `unchained` beside either `#[option(..)]`'s default or a `#[param(..)]`'s kind writes no
+/// chained option for the field, so a hand builder sets it with other values it goes with.
 ///
 /// The node holds a field `cells` of the cells type and derives `Clone`; the config derives
 /// `Clone`.

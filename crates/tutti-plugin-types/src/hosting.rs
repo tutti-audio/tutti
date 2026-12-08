@@ -348,7 +348,8 @@ pub trait Editor: EditorWindow + Send {
     /// callbacks, timers and descriptors in
     /// [`editor_idle`](EditorWindow::editor_idle) and is never active, so what
     /// it yields is a [`Request::Transport`] (CLAP `transport-control`: a
-    /// plugin's own buttons call the host of the instance that shows them). A
+    /// plugin's own buttons call the host of the instance that shows them; they
+    /// are read from the instance's [`TransportCells`](crate::TransportCells)). A
     /// format with nothing to ask keeps the default and appends nothing.
     fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
         let _ = (main, out);

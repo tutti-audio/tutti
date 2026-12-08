@@ -13,7 +13,7 @@ use super::walk::TempoWalk;
 use atomic_float::AtomicF64;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_music::LoopRange;
-use tutti_music::{FrameClock, MeterMap};
+use tutti_music::{FrameClock, MeterMap, SmpteTimecode};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
 /// Configuration for constructing an [`OfflineTimeline`].
@@ -125,6 +125,9 @@ pub struct OfflineTimeline {
     /// ([`RenderClock::project`](tutti_graph_node::RenderClock::project)), or `None` for a
     /// render with no meter (a node then counts 4/4 bars).
     meter: Option<Arc<MeterMap>>,
+    /// The timecode a render under this timeline lends its nodes, or `None`
+    /// for a render with none.
+    timecode: Option<SmpteTimecode>,
 }
 
 /// The playhead, and where it is on a map that changes tempo.
@@ -163,6 +166,7 @@ impl OfflineTimeline {
             sample_rate: config.sample_rate,
             loop_range: config.loop_range,
             meter: None,
+            timecode: None,
         }
     }
 
@@ -174,6 +178,18 @@ impl OfflineTimeline {
     pub fn meter(self, meter: Arc<MeterMap>) -> Self {
         Self {
             meter: Some(meter),
+            ..self
+        }
+    }
+
+    /// This timeline lending `timecode` to the graph it renders, so a node
+    /// that states time code states it (a timeline with none lends none). It
+    /// keeps the timecode it is given: a later edit to the project's does not
+    /// reach it.
+    #[must_use]
+    pub fn timecode(self, timecode: SmpteTimecode) -> Self {
+        Self {
+            timecode: Some(timecode),
             ..self
         }
     }
@@ -387,12 +403,13 @@ impl tutti_graph_node::RenderClock for OfflineTimeline {
         self.block(frames)
     }
 
-    /// The meter the timeline was given and the map it holds: its render's
+    /// The meter, timecode and tempo map the timeline was given: its render's
     /// nodes read and place by them.
     fn project(&self) -> tutti_graph_node::ProjectValues<'_> {
         tutti_graph_node::ProjectValues {
             meter: self.meter.as_deref(),
             tempo: Some(&self.tempo_map),
+            timecode: self.timecode,
         }
     }
 }

@@ -2886,6 +2886,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-gen"
+version = "0.0.0"
+dependencies = [
+ "hdf5-pure",
+ "thiserror 2.0.21",
+ "tutti-buffers",
+ "tutti-dsp",
+ "tutti-gen",
+ "tutti-units",
+ "windows-bindgen",
+]
+
+[[package]]
 name = "tutti-graph"
 version = "0.0.1"
 dependencies = [
@@ -2928,20 +2941,10 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph",
  "tutti-music",
+ "tutti-platform",
  "tutti-rt",
  "tutti-tempo",
  "tutti-ump",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-hrir-convert"
-version = "0.0.0"
-dependencies = [
- "hdf5-pure",
- "thiserror 2.0.21",
- "tutti-buffers",
- "tutti-dsp",
  "tutti-units",
 ]
 
@@ -3132,6 +3135,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-module-plugin"
+version = "0.1.0"
+dependencies = [
+ "tutti-vst2-author",
+ "vst3",
+]
+
+[[package]]
 name = "tutti-music"
 version = "0.0.1"
 dependencies = [
@@ -3268,6 +3279,7 @@ dependencies = [
  "tutti-graph",
  "tutti-graph-node",
  "tutti-midi-protocol",
+ "tutti-module-plugin",
  "tutti-music",
  "tutti-node-contract",
  "tutti-platform",
@@ -3283,7 +3295,6 @@ dependencies = [
  "tutti-units",
  "tutti-vst2-author",
  "tutti-vst2-host",
- "tutti-vst2-shell-plugin",
  "tutti-vst3-host",
 ]
 
@@ -3816,6 +3827,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-fixtures",
  "tutti-graph-node",
+ "tutti-module-plugin",
  "tutti-music",
  "tutti-plugin-types",
  "tutti-rt",
@@ -3823,15 +3835,7 @@ dependencies = [
  "tutti-units",
  "tutti-vst2-author",
  "tutti-vst2-ffi",
- "tutti-vst2-shell-plugin",
  "tutti-vst2-test-plugin",
-]
-
-[[package]]
-name = "tutti-vst2-shell-plugin"
-version = "0.1.0"
-dependencies = [
- "tutti-vst2-author",
 ]
 
 [[package]]
@@ -3886,6 +3890,7 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph-node",
  "tutti-midi-protocol",
+ "tutti-module-plugin",
  "tutti-platform",
  "tutti-plugin-ipc-ffi",
  "tutti-plugin-types",
@@ -3919,13 +3924,6 @@ dependencies = [
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
-]
-
-[[package]]
-name = "tutti-winmidi2-bindgen"
-version = "0.0.0"
-dependencies = [
- "windows-bindgen",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@ pub(crate) mod controls;
 pub(crate) mod cost;
 pub(crate) mod declare;
 pub(crate) mod fork;
+pub(crate) mod helpers;
 pub(crate) mod instrument;
 pub(crate) mod io;
 pub(crate) mod key;

@@ -1,0 +1,45 @@
+[package]
+name = "tutti-gen"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Offline generators: converts a SOFA SimpleFreeFieldHRIR file to the HRIR sphere `HrtfBinauralNode` loads, and generates the Windows MIDI Services bindings `tutti-winmidi2-ffi` checks in"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tutti-audio/tutti"
+# Offline tools, never a library anyone depends on.
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# `hrir-convert` and its `convert`.
+hrir = ["dep:hdf5-pure", "dep:thiserror", "dep:tutti-buffers", "dep:tutti-dsp", "dep:tutti-units"]
+# `winmidi2-bindings`. Its tests run only with the feature on: the dark-features job and `test-features` list `-p tutti-gen` with `--all-features`.
+winmidi2 = ["dep:windows-bindgen"]
+
+[[bin]]
+name = "hrir-convert"
+path = "src/bin/hrir-convert.rs"
+required-features = ["hrir"]
+
+[[bin]]
+name = "winmidi2-bindings"
+path = "src/bin/winmidi2-bindings.rs"
+required-features = ["winmidi2"]
+
+[dependencies]
+hdf5-pure = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tutti-buffers = { path = "../../crates/tutti-buffers", optional = true }
+tutti-dsp = { path = "../../crates/tutti-dsp", optional = true }
+tutti-units = { path = "../../crates/tutti-units", optional = true }
+# `=0.65.0`: its output is on `windows-core` 0.62, the runtime `tutti-platform`'s `windows`
+# already links. A newer generator brings a second WinRT runtime.
+windows-bindgen = { version = "=0.65.0", optional = true }
+
+[dev-dependencies]
+# The `hrir` feature on, so the conversion suite runs on every plain run: a dev-dependency
+# on self is how a feature reaches the test targets, where `required-features` would
+# *skip* the suite on a plain run and report green having converted nothing.
+tutti-gen = { path = ".", features = ["hrir"] }

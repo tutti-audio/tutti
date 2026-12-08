@@ -14,7 +14,6 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph::{EventCapacity, EventTapOptions, TapAlign};
 use tutti_graph_node::UmpAt;
 use tutti_midi_runtime::MidiOut;
-use tutti_session::WireStart as _;
 use tutti_ump::{MidiGroup, Ump};
 use tutti_units::Losses;
 use tutti_units::SampleRate;

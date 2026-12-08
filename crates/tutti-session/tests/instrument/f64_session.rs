@@ -9,7 +9,7 @@ use tutti_music::Adsr;
 use tutti_polysynth::{FilterType, OscillatorType, SynthConfig};
 use tutti_session::Target;
 use tutti_session::{
-    GeneralMidi, InstrumentDecl, MainOutput, Mention, OfflineSession, Session, Stamp, WireStart,
+    GeneralMidi, InstrumentDecl, MainOutput, Mention, OfflineSession, Session, Stamp,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::SoundFontConfig;
@@ -60,7 +60,7 @@ fn sine_synth() -> SynthConfig {
 /// main output.
 fn declare_synth(session: &mut OfflineSession<&'static str, f64>, gain: Amplitude) {
     let synth = InstrumentDecl::new("synth", sine_synth()).initial_gain(gain);
-    let wire = (&synth).connect(MainOutput);
+    let wire = synth.connect(MainOutput);
     session
         .patch((synth, wire))
         .expect("a synth is an instrument");

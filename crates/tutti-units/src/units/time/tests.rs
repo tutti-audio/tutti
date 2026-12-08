@@ -10,6 +10,10 @@ use super::*;
 ///   quantity it was. Build with `new`, read with `get` (generic code: the
 ///   `Unit` trait's `from_raw` / `to_raw`).
 ///
+/// - `CountInSeconds - CountInSeconds`, `-CountInSeconds`, `CountInSeconds * f64` — each can
+///   leave the range of a lead that is finite and not below zero; a lead is written with `new`
+///   from the arithmetic done on its [`Seconds`].
+///
 /// - `Hz / Seconds`-style reciprocal operators (`1.0 / Hz`, `Seconds / Hz`): a frequency
 ///   and a period are one quantity read two ways, and [`Hz::period`] /
 ///   [`Seconds::frequency`] are the one route, with their `None` for a value that has no
@@ -446,6 +450,7 @@ fn finite_or_keeps_a_finite_value_and_replaces_a_non_finite_one() {
 /// - `Div<TimecodeFrames> -> f64`: a comparison is `<`; whole counts come from `floor`.
 /// - `Rem`: a label wraps by its own fields, and `SmpteTimecode::from_frame_count`
 ///   owns the drop-frame wrap.
+/// - a signed `floor`/`round`: a count before zero splits with `split`.
 /// - `From<f64>`, `From<TimecodeFrames> for f64`: `new` and `get`.
 ///
 /// Each replacement is asserted here.
@@ -456,6 +461,10 @@ fn timecode_frames_omissions_have_their_replacements() {
     assert!(frames < TimecodeFrames::from_count(3));
     assert_eq!(frames.floor(), 2);
     assert_eq!(TimecodeFrames::new(frames.get()), frames);
+    assert_eq!(
+        TimecodeFrames::new(-2.5).split().map(|(whole, _)| whole),
+        Some(-3)
+    );
 }
 
 /// `round` is nearest (half away from zero), `floor` is down, and a count no whole
@@ -472,6 +481,33 @@ fn timecode_frames_name_their_rounding() {
         assert_eq!(TimecodeFrames::new(bad).floor(), 0, "{bad}");
     }
     assert_eq!(TimecodeFrames::new(f64::INFINITY).floor(), u64::MAX);
+}
+
+/// `split` floors a count before zero (where `floor` gives 0), keeps the fraction in
+/// `0..1`, and names no whole part for a count that has none.
+#[test]
+fn timecode_frames_split_signed_whole_and_fraction() {
+    assert_eq!(
+        TimecodeFrames::new(2.25).split(),
+        Some((2, TimecodeFrames::new(0.25)))
+    );
+    assert_eq!(
+        TimecodeFrames::new(-1.5).split(),
+        Some((-2, TimecodeFrames::new(0.5)))
+    );
+    assert_eq!(
+        TimecodeFrames::new(-3.0).split(),
+        Some((-3, TimecodeFrames::ZERO))
+    );
+    let (whole, fraction) = TimecodeFrames::new(-0.75).split().unwrap();
+    assert_eq!(whole, -1);
+    assert_eq!(
+        TimecodeFrames::new(whole as f64) + fraction,
+        TimecodeFrames::new(-0.75)
+    );
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 9.1e15, -9.1e15] {
+        assert_eq!(TimecodeFrames::new(bad).split(), None, "{bad}");
+    }
 }
 
 /// A whole count converts exactly both ways, and the counts add, scale and order as

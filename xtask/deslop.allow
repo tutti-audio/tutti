@@ -67,7 +67,6 @@ module-cycle tutti_vst2_host::arrangement,tutti_vst2_host::control,tutti_vst2_ho
 module-cycle tutti_vst3_ffi::audio,tutti_vst3_ffi::bus_buffers,tutti_vst3_ffi::com,tutti_vst3_ffi::module,tutti_vst3_ffi::module_entry,tutti_vst3_ffi::plugin,tutti_vst3_ffi::types,tutti_vst3_ffi::view
 module-cycle tutti_vst3_host::host::control,tutti_vst3_host::host::instance,tutti_vst3_host::host::loaded,tutti_vst3_host::host::processor,tutti_vst3_host::host::shell
 module-cycle tutti_vst3_host::host::editor_instance,tutti_vst3_host::host::hosting
-module-cycle tutti_vst3_host::host::loaded::parameters,tutti_vst3_host::host::loaded::state
 module-cycle xtask::gates,xtask::recipes
 module-cycle xtask::gates::carry,xtask::gates::conformance
 module-cycle xtask::gates::umbrella,xtask::gates::umbrella_collisions,xtask::gates::umbrella_root
@@ -99,7 +98,6 @@ tangle tutti_plugin_types::bridge_error::IpcError,tutti_plugin_types::error::Plu
 tangle tutti_plugin_types::editor::EditorUnit,tutti_plugin_types::editor::platform::WINDOWING
 tangle tutti_plugin_types::editor::ModifierConvention,tutti_plugin_types::editor::platform::HOST
 tangle tutti_plugin_types::lifecycle::Request,tutti_plugin_types::requests::FLAG_REQUESTS
-tangle tutti_polysynth::polysynth::PolySynth,tutti_polysynth::synth::SynthConfig,tutti_polysynth::synth_voice::SynthVoice
 tangle tutti_sampler::voice::node::VoiceNode,tutti_sampler::voice::node::VoiceNodeFork,tutti_sampler::voice::node_config::VoiceNodeConfig
 tangle tutti_sampler::voice::pool::PoolFork,tutti_sampler::voice::pool::VoicePool,tutti_sampler::voice::table::VoicePoolConfig
 tangle tutti_session::apply::Apply,tutti_session::apply::sealed::Cut,tutti_session::apply::sealed::Sealed,tutti_session::bounce::BounceJob,tutti_session::bounce::BounceRendered,tutti_session::bounce::Bouncing,tutti_session::bounce::Held,tutti_session::clock::Clock,tutti_session::clock::Offline,tutti_session::clock::OfflineEngine,tutti_session::clock::SessionFloat,tutti_session::format::Sealed,tutti_session::loading::declare_fresh,tutti_session::midi_sink::OpenMidiSink,tutti_session::sampler::OpenStream,tutti_session::sampler::OpenStreamError,tutti_session::sampler::OpenedStream,tutti_session::sampler::OpeningStream,tutti_session::sampler::adopt_refusal,tutti_session::session::Session,tutti_session::session::parts::capture::Inputs,tutti_session::session::parts::sampler::SamplerPart
@@ -249,7 +247,6 @@ field-leak tutti_midi_hardware::devices::DeviceEvents::initial
 field-leak tutti_midi_hardware::port::async_port::StreamRing::hear_sysex
 field-leak tutti_midi_hardware::wire::Wire::out
 field-leak tutti_midi_runtime::outbound::clock_master::ClockMaster::refused
-field-leak tutti_midi_runtime::outbound::machine_control_out::MachineControlSender::rate
 field-leak tutti_midi_runtime::outbound::machine_control_out::MachineControlSender::to
 field-leak tutti_midi_runtime::schedule::clip_node::ClipEvents::events
 field-leak tutti_node_contract::rig::Direct::node
@@ -317,10 +314,6 @@ field-leak tutti_plugin_types::lifecycle::State::layout
 field-leak tutti_plugin_types::lifecycle::State::wanted
 field-leak tutti_plugin_types::pipeline::ChunkCounters::in_flight
 field-leak tutti_plugin_types::wakeups::Wakeups::watches
-field-leak tutti_polysynth::polysynth::PolySynth::master_volume
-field-leak tutti_polysynth::polysynth::PolySynth::unison
-field-leak tutti_polysynth::unison::UnisonEngine::detune
-field-leak tutti_polysynth::unison::UnisonEngine::spread
 field-leak tutti_polysynth::voice::SynthVoices::gates
 field-leak tutti_polysynth::voice::SynthVoices::slots
 field-leak tutti_polysynth::voice::VoiceSlot::envelope_level
