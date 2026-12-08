@@ -234,7 +234,12 @@ impl Snapshot {
 /// Map `s` onto the snapshot the plugin ABIs read, with `meter`'s signature
 /// and bar at the playhead.
 pub(crate) fn transport_info(s: &Snapshot, meter: &MeterMap) -> TransportInfo {
-    let position = meter.bar_at(s.beat);
+    // A beat that is not finite has no bar: it is told at the origin's.
+    let position = meter.bar_at(if s.beat.get().is_finite() {
+        s.beat
+    } else {
+        Beat::new(0.0)
+    });
 
     // CLAP's seconds position is project time, or zero without one. The beat
     // is already quarter notes, which is exactly what VST2's `ppqPos` and
@@ -975,7 +980,7 @@ mod tests {
     #[test]
     fn a_non_finite_beat_is_told_no_samples_and_zero_seconds() {
         let map = constant(120.0);
-        for beat in [f64::NAN] {
+        for beat in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let t = TransportPosition::new(true, Bpm::of(120.0), Beat::new(beat), None);
             let e = env(0, 64, t, TransportChanges::NONE);
             for project in [ProjectValues::NONE, lent(&map)] {
