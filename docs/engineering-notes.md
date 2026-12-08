@@ -128,7 +128,7 @@ crates/             everything shipped, directory name = package name
 testing/            never shipped
   tutti-clap-test-plugin, tutti-vst2-test-plugin, tutti-fixtures
   tutti-shared-plugin    # test plugin: core + a shell per format
-  tutti-vst3-flags-plugin # VST3 module: factory flags and entry/exit counters
+  tutti-module-plugin    # one cdylib whose module is the test: a VST2 shell and a VST3 factory with module flags
   tutti-plugin-contract  # the same cases against every format's host
 vendor/             third-party code we never edit
   vst3-sdk          # The three Steinberg submodules

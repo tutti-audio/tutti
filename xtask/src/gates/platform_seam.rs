@@ -211,7 +211,6 @@ pub(super) fn owner(krate: &str) -> Option<&'static str> {
         "tutti-shared-plugin-vst3-cpp",
         "tutti-vst2-author",
         "tutti-vst2-test-plugin",
-        "tutti-vst3-flags-plugin",
     ];
     if CORE_CRATES.contains(&krate) {
         Some("core")

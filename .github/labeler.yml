@@ -37,7 +37,6 @@
           - crates/tutti-au-*/**
           - testing/tutti-plugin-contract/**
           - testing/tutti-shared-plugin*/**
-          - testing/tutti-vst3-flags-plugin/**
           - testing/tutti-clap-test-plugin/**
           - testing/tutti-vst2-*/**
 "area: dsp":

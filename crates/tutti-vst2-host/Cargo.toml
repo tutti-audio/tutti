@@ -57,7 +57,7 @@ tempfile = "3"
 # instead of hand-mirroring them across the dlopen seam.
 tutti-vst2-test-plugin = { path = "../../testing/tutti-vst2-test-plugin" }
 # A VST2 file of two plugins, for the shell's enumeration and the choice of a sub-plugin.
-tutti-vst2-shell-plugin = { path = "../../testing/tutti-vst2-shell-plugin" }
+tutti-module-plugin = { path = "../../testing/tutti-module-plugin" }
 # The shell's ids and names.
 tutti-vst2-author = { path = "../../testing/tutti-vst2-author" }
 

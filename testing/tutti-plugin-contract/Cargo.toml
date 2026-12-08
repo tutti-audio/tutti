@@ -77,7 +77,7 @@ tutti-plugin-ipc-ffi = { path = "../../crates/tutti-plugin-ipc-ffi" }
 # the test, and never named in code: a plugin's rlib carries its entry point, and two
 # of them in one test binary do not link.
 tutti-clap-test-plugin = { path = "../tutti-clap-test-plugin" }
-tutti-vst2-shell-plugin = { path = "../tutti-vst2-shell-plugin" }
+tutti-module-plugin = { path = "../tutti-module-plugin" }
 # The shell's ids and names, which the plugin's own crate cannot give a test that links.
 tutti-vst2-author = { path = "../tutti-vst2-author" }
 

@@ -310,7 +310,7 @@ fn a_vst2_shell_is_probed_as_its_sub_plugins() {
     // The shell plugin itself is a dev-dependency to be built, not linked: its entry point
     // would clash with the shared plugin's. Its ids and names come from the author crate.
     let dir = tempfile::tempdir().unwrap();
-    let real = tutti_fixtures::cdylib("tutti_vst2_shell_plugin", "tutti-vst2-shell-plugin");
+    let real = tutti_fixtures::cdylib("tutti_module_plugin", "tutti-module-plugin");
     let path = vst2_named(&dir, "shell.vst", real);
     let db = probe_db(&path).expect("probes");
 

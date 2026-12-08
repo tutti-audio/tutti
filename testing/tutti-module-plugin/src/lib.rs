@@ -1,4 +1,5 @@
-//! A VST2 **shell** plugin: one file, two plugins.
+//! One module whose file is the test: a VST2 **shell** (one file, two plugins) and a
+//! VST3 factory that sets module flags (see [`vst3`]).
 //!
 //! The protocol (`aeffectx.h`; `audioMasterCurrentId`, `effShellGetNextPlugin`): the host
 //! loads the file once with `audioMasterCurrentId` answering `0`, and the plugin that comes
@@ -15,6 +16,8 @@
 //! Nothing configures it: no environment variable, no switch.
 
 extern crate tutti_vst2_author as vst;
+
+mod vst3;
 
 use vst::api::{AEffect, HostCallbackProc};
 use vst::host::Host as _;
