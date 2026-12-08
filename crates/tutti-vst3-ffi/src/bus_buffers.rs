@@ -2,8 +2,8 @@
 //! channel slices into VST3's `AudioBusBuffers` array shape.
 //!
 //! The processor's scratch holds one [`BusBuffers`] per process direction and
-//! binds it to each block's channel slices with [`BusBuffers::bind_inputs_f32`] (or its `f64`
-//! twin) or [`BusBuffers::bind_outputs_f32`]; the realtime `process` path stays
+//! binds it to each block's planes with [`BusBuffers::bind_inputs`] or
+//! [`BusBuffers::bind_outputs`]; the realtime `process` path stays
 //! allocation-free because every table here is sized once at construction.
 
 use std::ffi::c_void;
@@ -11,7 +11,8 @@ use std::marker::PhantomData;
 
 use vst3::Steinberg::Vst::AudioBusBuffers;
 
-use tutti_buffers::ChannelLayout;
+use tutti_buffers::{ChannelLayout, Float, Planes, PlanesMut};
+use tutti_units::Samples;
 
 use crate::error::Vst3Error;
 use crate::sdk::zeroed;
@@ -143,71 +144,50 @@ impl BusBuffers {
         self.aux.len()
     }
 
-    /// Binds a 32-bit input direction to this block's channel slices, laid
-    /// out flat in bus order. Channels past [`flat_width`](Self::flat_width)
+    /// Binds an input direction to this block's planes, one plane per channel
+    /// laid out flat in bus order. Planes past [`flat_width`](Self::flat_width)
     /// are not bound; buses the caller does not supply are backed by zeroed
     /// silence and flagged silent.
     ///
     /// The ABI types the input channels `*mut`, so the plugin is handed
     /// pointers it could write through. Its contract is that it does not: an
     /// input is read-only, and processing in place means the caller supplying
-    /// the same buffer as input and output, which a shared `&[T]` cannot be.
+    /// the same buffer as input and output, which a shared view cannot be.
     /// A plugin that writes an input anyway writes into the caller's shared
     /// slice, which this crate cannot prevent.
     ///
     /// # Errors
     ///
     /// [`Vst3Error::InvalidArgument`] if these buffers were built for the other
-    /// [`SampleWidth`].
-    pub fn bind_inputs_f32<'a>(
+    /// [`SampleWidth`] than `S`'s.
+    pub fn bind_inputs<'a, S: Float>(
         &'a mut self,
-        channels: &'a [&'a [f32]],
+        planes: Planes<'a, S>,
     ) -> Result<BoundBuses<'a>, Vst3Error> {
-        self.expect_width(SampleWidth::F32)?;
-        Ok(self.bind_in(channels))
+        self.expect_width(SampleWidth::from(S::WIDTH))?;
+        let pointers = planes
+            .iter()
+            .map(|plane| plane.samples().as_ptr() as *mut c_void);
+        Ok(self.bind_raw(pointers, planes.channels(), planes.frames(), true))
     }
 
-    /// As [`bind_inputs_f32`](Self::bind_inputs_f32) for 64-bit samples.
+    /// Binds an output direction to this block's planes; buses the caller does
+    /// not supply are backed by a sink the plugin may write to.
     ///
     /// # Errors
     ///
     /// [`Vst3Error::InvalidArgument`] if these buffers were built for the other
-    /// [`SampleWidth`].
-    pub fn bind_inputs_f64<'a>(
+    /// [`SampleWidth`] than `S`'s.
+    pub fn bind_outputs<'a, S: Float>(
         &'a mut self,
-        channels: &'a [&'a [f64]],
+        planes: &'a mut PlanesMut<'_, '_, S>,
     ) -> Result<BoundBuses<'a>, Vst3Error> {
-        self.expect_width(SampleWidth::F64)?;
-        Ok(self.bind_in(channels))
-    }
-
-    /// Binds a 32-bit output direction; buses the caller does not supply are
-    /// backed by a sink the plugin may write to.
-    ///
-    /// # Errors
-    ///
-    /// [`Vst3Error::InvalidArgument`] if these buffers were built for the other
-    /// [`SampleWidth`].
-    pub fn bind_outputs_f32<'a>(
-        &'a mut self,
-        channels: &'a mut [&mut [f32]],
-    ) -> Result<BoundBuses<'a>, Vst3Error> {
-        self.expect_width(SampleWidth::F32)?;
-        Ok(self.bind_out(channels))
-    }
-
-    /// As [`bind_outputs_f32`](Self::bind_outputs_f32) for 64-bit samples.
-    ///
-    /// # Errors
-    ///
-    /// [`Vst3Error::InvalidArgument`] if these buffers were built for the other
-    /// [`SampleWidth`].
-    pub fn bind_outputs_f64<'a>(
-        &'a mut self,
-        channels: &'a mut [&mut [f64]],
-    ) -> Result<BoundBuses<'a>, Vst3Error> {
-        self.expect_width(SampleWidth::F64)?;
-        Ok(self.bind_out(channels))
+        self.expect_width(SampleWidth::from(S::WIDTH))?;
+        let (channels, frames) = (planes.channels(), planes.frames());
+        let pointers = planes
+            .iter_mut()
+            .map(|plane| plane.into_samples_mut().as_mut_ptr() as *mut c_void);
+        Ok(self.bind_raw(pointers, channels, frames, false))
     }
 
     fn expect_width(&self, width: SampleWidth) -> Result<(), Vst3Error> {
@@ -224,43 +204,31 @@ impl BusBuffers {
         self.width
     }
 
-    /// Binds the input direction to this block's channel slices, laid out flat
-    /// in bus order. Channels past [`flat_width`](Self::flat_width) are not
-    /// bound; buses the caller does not supply are backed by zeroed silence and
-    /// flagged silent.
-    fn bind_in<'a, T>(&'a mut self, channels: &'a [&'a [T]]) -> BoundBuses<'a> {
-        let mut shortest = usize::MAX;
+    /// Binds one direction to `channels` planes of `frames` frames, laid out
+    /// flat in bus order. Pointers past [`flat_width`](Self::flat_width) are not
+    /// bound. An input (`zero_aux`) backs the buses the caller does not supply
+    /// with zeroed silence flagged silent; an output backs them with a sink.
+    fn bind_raw<'a>(
+        &'a mut self,
+        pointers: impl Iterator<Item = *mut c_void>,
+        channels: usize,
+        frames: Samples,
+        zero_aux: bool,
+    ) -> BoundBuses<'a> {
         let mut bound = 0;
-        for (slot, channel) in self.live.iter_mut().zip(channels) {
-            *slot = channel.as_ptr() as *mut c_void;
-            shortest = shortest.min(channel.len());
+        for (slot, pointer) in self.live.iter_mut().zip(pointers) {
+            *slot = pointer;
             bound += 1;
         }
         BoundBuses {
             buffers: self,
             live_len: bound,
-            shortest,
-            zero_aux: true,
-            _channels: PhantomData,
-        }
-    }
-
-    /// Binds the output direction to this block's channel slices, laid out flat
-    /// in bus order. Buses the caller does not supply are backed by a sink the
-    /// plugin may write to.
-    fn bind_out<'a, T>(&'a mut self, channels: &'a mut [&mut [T]]) -> BoundBuses<'a> {
-        let mut shortest = usize::MAX;
-        let mut bound = 0;
-        for (slot, channel) in self.live.iter_mut().zip(channels.iter_mut()) {
-            shortest = shortest.min(channel.len());
-            *slot = channel.as_mut_ptr() as *mut c_void;
-            bound += 1;
-        }
-        BoundBuses {
-            buffers: self,
-            live_len: bound,
-            shortest,
-            zero_aux: false,
+            shortest: if channels == 0 {
+                usize::MAX
+            } else {
+                frames.get()
+            },
+            zero_aux,
             _channels: PhantomData,
         }
     }
@@ -396,9 +364,10 @@ impl BoundBuses<'_> {
 #[cfg(test)]
 mod tests {
     use super::{BusBuffers, MIN_PTR_COUNT};
+    use crate::error::Vst3Error;
     use crate::types::SampleWidth;
     use std::ffi::c_void;
-    use tutti_buffers::ChannelLayout;
+    use tutti_buffers::{ChannelLayout, FloatWidth, Planes, PlanesMut};
 
     const BLOCK: usize = 64;
 
@@ -437,29 +406,26 @@ mod tests {
             BusBuffers::new(SampleWidth::F32, &[2, 1], ChannelLayout::from(2u16), BLOCK).unwrap();
         assert_eq!(bb.num_buses(), 2);
 
-        let mut l = [5.0f32; BLOCK];
-        let mut r = [6.0f32; BLOCK];
-        let l_p = l.as_mut_ptr();
-        let r_p = r.as_mut_ptr();
-        let live = [l_p as *mut c_void, r_p as *mut c_void];
-        // SAFETY: the test's tables and channel arrays are live locals, and every slot read was
-        // filled by `prepare_raw` just above.
+        let (l, r) = ([5.0f32; BLOCK], [6.0f32; BLOCK]);
+        let channels: [&[f32]; 2] = [&l, &r];
+        let mut bound = bb.bind_inputs(Planes::new(&channels).unwrap()).unwrap();
+        let arrays = bound.finish();
+        // SAFETY: `arrays` is the two-bus array `finish` filled; its tables are live.
         unsafe {
-            let arrays = bb.prepare_raw(live.as_ptr(), live.len(), true);
             let bus0 = &*arrays.add(0);
             let bus1 = &*arrays.add(1);
             assert_eq!(bus0.numChannels, 2);
             assert_eq!(bus1.numChannels, 1);
 
             let p0 = bus0.__field0.channelBuffers32 as *const *mut f32;
-            assert_eq!(*p0.add(0), l_p);
-            assert_eq!(*p0.add(1), r_p);
+            assert_eq!(*p0.add(0) as *const f32, l.as_ptr());
+            assert_eq!(*p0.add(1) as *const f32, r.as_ptr());
 
             // Sidechain channel points into the aux silence block, and its
             // sample reads as zero.
             let p1 = bus1.__field0.channelBuffers32 as *const *mut f32;
             let sc = *p1.add(0);
-            assert!(sc != l_p && sc != r_p);
+            assert!(!std::ptr::eq(sc, l.as_ptr()) && !std::ptr::eq(sc, r.as_ptr()));
             assert_eq!(*sc, 0.0);
 
             // Bus 0 has real audio on both channels → no silence declared.
@@ -501,11 +467,10 @@ mod tests {
         // One stereo bus, but the caller supplies zero channels.
         let mut bb =
             BusBuffers::new(SampleWidth::F32, &[2], ChannelLayout::from(2u16), BLOCK).unwrap();
-        let live: [*mut c_void; 0] = [];
-        // SAFETY: the test's tables and channel arrays are live locals, and every slot read was
-        // filled by `prepare_raw` just above.
+        let mut bound = bb.bind_inputs(Planes::<f32>::default()).unwrap();
+        let arrays = bound.finish();
+        // SAFETY: `arrays` is the one-bus array `finish` filled.
         unsafe {
-            let arrays = bb.prepare_raw(live.as_ptr(), 0, true);
             // Both real channels aux-backed → bits 0 and 1 set, nothing above.
             assert_eq!((*arrays).silenceFlags, 0b11);
         }
@@ -521,30 +486,21 @@ mod tests {
         let mut bb =
             BusBuffers::new(SampleWidth::F32, &[2, 1], ChannelLayout::from(2u16), BLOCK).unwrap();
 
-        let mut l = [5.0f32; BLOCK];
-        let mut r = [6.0f32; BLOCK];
-        let mut sc = [7.0f32; BLOCK];
-        let l_p = l.as_mut_ptr();
-        let r_p = r.as_mut_ptr();
-        let sc_p = sc.as_mut_ptr();
-        let live = [l_p as *mut c_void, r_p as *mut c_void, sc_p as *mut c_void];
-        // SAFETY: the test's tables and channel arrays are live locals, and every slot read was
-        // filled by `prepare_raw` just above.
+        let (l, r, sc) = ([5.0f32; BLOCK], [6.0f32; BLOCK], [7.0f32; BLOCK]);
+        let channels: [&[f32]; 3] = [&l, &r, &sc];
+        let mut bound = bb.bind_inputs(Planes::new(&channels).unwrap()).unwrap();
+        let arrays = bound.finish();
+        // SAFETY: `arrays` is the two-bus array `finish` filled; its tables are live.
         unsafe {
-            let arrays = bb.prepare_raw(live.as_ptr(), live.len(), true);
-            let bus0 = &*arrays.add(0);
-            let bus1 = &*arrays.add(1);
+            let p0 = (*arrays.add(0)).__field0.channelBuffers32 as *const *mut f32;
+            assert_eq!(*p0.add(0) as *const f32, l.as_ptr());
+            assert_eq!(*p0.add(1) as *const f32, r.as_ptr());
 
-            let p0 = bus0.__field0.channelBuffers32 as *const *mut f32;
-            assert_eq!(*p0.add(0), l_p);
-            assert_eq!(*p0.add(1), r_p);
-
-            // Sidechain channel now points at the supplied buffer, reading 7.0,
+            // Sidechain channel points at the supplied buffer, reading 7.0,
             // NOT the aux silence block.
-            let p1 = bus1.__field0.channelBuffers32 as *const *mut f32;
-            let scp = *p1.add(0);
-            assert_eq!(scp, sc_p);
-            assert_eq!(*scp, 7.0);
+            let p1 = (*arrays.add(1)).__field0.channelBuffers32 as *const *mut f32;
+            assert_eq!(*p1.add(0) as *const f32, sc.as_ptr());
+            assert_eq!(**p1.add(0), 7.0);
         }
     }
 
@@ -562,7 +518,7 @@ mod tests {
             [4.0f32; BLOCK],
         );
         let channels: [&[f32]; 4] = [&a, &b, &c, &d];
-        let mut bound = bb.bind_inputs_f32(&channels).unwrap();
+        let mut bound = bb.bind_inputs(Planes::new(&channels).unwrap()).unwrap();
         assert_eq!(bound.live_len, 3);
         let bus = bound.finish();
         // SAFETY: `bus` is bus 0 of the one-bus scratch; its table has 3 slots.
@@ -575,17 +531,71 @@ mod tests {
         }
     }
 
-    /// A bound direction's capacity is the shortest bound channel, so a block
-    /// longer than any of its channels is refused before the plugin sees it.
+    /// A bound direction's capacity is its planes' length, and the aux block
+    /// when nothing is bound, so a block longer than its planes is refused before
+    /// the plugin sees it.
     #[test]
-    fn a_bound_direction_is_no_longer_than_its_shortest_channel() {
+    fn capacity_is_the_planes_length_or_the_aux_block_when_none_are_bound() {
         let mut bb =
             BusBuffers::new(SampleWidth::F32, &[2], ChannelLayout::from(2u16), BLOCK).unwrap();
-        let (long, short) = ([0.0f32; BLOCK], [0.0f32; BLOCK / 2]);
-        let channels: [&[f32]; 2] = [&long, &short];
-        assert_eq!(bb.bind_inputs_f32(&channels).unwrap().capacity(), BLOCK / 2);
-        let none: [&[f32]; 0] = [];
-        assert_eq!(bb.bind_inputs_f32(&none).unwrap().capacity(), BLOCK);
+        let (a, b) = ([0.0f32; BLOCK / 2], [0.0f32; BLOCK / 2]);
+        let channels: [&[f32]; 2] = [&a, &b];
+        let planes = Planes::new(&channels).unwrap();
+        assert_eq!(bb.bind_inputs(planes).unwrap().capacity(), BLOCK / 2);
+        assert_eq!(
+            bb.bind_inputs(Planes::<f32>::default()).unwrap().capacity(),
+            BLOCK
+        );
+        let mut out =
+            BusBuffers::new(SampleWidth::F32, &[2], ChannelLayout::from(2u16), BLOCK).unwrap();
+        assert_eq!(
+            out.bind_outputs(&mut PlanesMut::<f32>::default())
+                .unwrap()
+                .capacity(),
+            BLOCK
+        );
+    }
+
+    /// A zero-width input and output bind to silence and a sink: every input
+    /// channel is flagged silent and no table slot is read past the live table.
+    #[test]
+    fn zero_width_directions_back_every_bus_with_aux() {
+        let mut input =
+            BusBuffers::new(SampleWidth::F32, &[2, 1], ChannelLayout::from(2u16), BLOCK).unwrap();
+        let mut bound = input.bind_inputs(Planes::<f32>::default()).unwrap();
+        assert_eq!(bound.live_len, 0);
+        let arrays = bound.finish();
+        // SAFETY: `arrays` is the two-bus array `finish` filled.
+        unsafe {
+            assert_eq!((*arrays.add(0)).silenceFlags, 0b11);
+            assert_eq!((*arrays.add(1)).silenceFlags, 0b1);
+        }
+        let mut output =
+            BusBuffers::new(SampleWidth::F32, &[2], ChannelLayout::from(2u16), BLOCK).unwrap();
+        let mut sink = PlanesMut::<f32>::default();
+        let mut bound = output.bind_outputs(&mut sink).unwrap();
+        assert_eq!(bound.live_len, 0);
+        let arrays = bound.finish();
+        // SAFETY: as above.
+        unsafe { assert_eq!((*arrays).silenceFlags, 0) };
+    }
+
+    /// Planes of the other width than the scratch are refused.
+    #[test]
+    fn a_plane_width_other_than_the_scratch_is_refused() {
+        let mut bb =
+            BusBuffers::new(SampleWidth::F64, &[2], ChannelLayout::from(2u16), BLOCK).unwrap();
+        let (a, b) = ([0.0f32; 4], [0.0f32; 4]);
+        let channels: [&[f32]; 2] = [&a, &b];
+        let refused = bb.bind_inputs(Planes::new(&channels).unwrap());
+        assert_eq!(refused.unwrap_err(), Vst3Error::InvalidArgument);
+    }
+
+    /// `FloatWidth` maps onto the ABI's two widths.
+    #[test]
+    fn a_float_width_maps_onto_the_matching_sample_width() {
+        assert_eq!(SampleWidth::from(FloatWidth::F32), SampleWidth::F32);
+        assert_eq!(SampleWidth::from(FloatWidth::F64), SampleWidth::F64);
     }
 
     /// The per-block `prepare_raw` must not allocate — it only refills pre-sized

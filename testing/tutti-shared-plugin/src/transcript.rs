@@ -150,6 +150,17 @@ pub struct Transcript {
     /// The last raw automation state it was told, in the format's own number
     /// (0 before any).
     pub automation_last: u32,
+    ports: Option<PortsSeen>,
+}
+
+/// What the plugin recorded of its first input port in the last block, as the
+/// host sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortsSeen {
+    /// The port's constant mask: bit `c` set flags channel `c`.
+    pub constant_mask: u64,
+    /// Bit `c` is set when input channel `c` is the output channel's buffer.
+    pub aliased: u64,
 }
 
 /// A reader over the blob.
@@ -290,6 +301,10 @@ impl Transcript {
             })
             .collect();
         let (automation_sent, automation_last) = (c.u32(), c.u32());
+        let ports = (c.0.len() >= 16).then(|| PortsSeen {
+            constant_mask: c.u64(),
+            aliased: c.u64(),
+        });
         Self {
             mode,
             level,
@@ -306,7 +321,18 @@ impl Transcript {
             transports_sent,
             automation_sent,
             automation_last,
+            ports,
         }
+    }
+
+    /// What the host sent of the first input port in the last block.
+    ///
+    /// # Panics
+    ///
+    /// When the plugin records none (the C++ twin does not).
+    #[must_use]
+    pub fn ports(&self) -> PortsSeen {
+        self.ports.expect("the plugin records its first input port")
     }
 
     /// The transcript, refused when it is incomplete: a case that iterates a

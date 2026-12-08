@@ -49,6 +49,7 @@ use clap_sys::string_sizes::{CLAP_NAME_SIZE, CLAP_PATH_SIZE};
 use clap_sys::version::CLAP_VERSION;
 
 use crate::core::{self, Core, Dsp, Ev, MAX_CHANNELS, Sample, Transport};
+use crate::transcript::PortsSeen;
 
 /// The plugin id.
 pub(crate) const ID: &CStr = c"tutti.shared-test-plugin";
@@ -181,7 +182,7 @@ static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports {
 };
 
 unsafe extern "C" fn ports_get(
-    _p: *const clap_plugin,
+    p: *const clap_plugin,
     index: u32,
     is_input: bool,
     info: *mut clap_audio_port_info,
@@ -197,7 +198,13 @@ unsafe extern "C" fn ports_get(
     info.flags = CLAP_AUDIO_PORT_IS_MAIN | CLAP_AUDIO_PORT_SUPPORTS_64BITS;
     info.channel_count = 2;
     info.port_type = CLAP_PORT_STEREO.as_ptr();
-    info.in_place_pair = CLAP_INVALID_ID;
+    // SAFETY: the host passes the plugin this file created (`plugin_data` is its `Inst`), valid until `destroy`.
+    let paired = unsafe { inst(p) }.core.ports() & core::PORTS_PAIRED != 0;
+    info.in_place_pair = match (paired, is_input) {
+        (false, _) => CLAP_INVALID_ID,
+        (true, true) => 701,
+        (true, false) => 700,
+    };
     true
 }
 
@@ -672,6 +679,15 @@ unsafe fn run<S: Sample>(
         (ib.channel_count as usize).min(MAX_CHANNELS),
         (ob.channel_count as usize).min(MAX_CHANNELS),
     );
+    // What the host sent, before the plugin reads or writes anything.
+    let aliased = (0..nin.min(nout).min(64))
+        // SAFETY: `c < nin.min(nout)`, which bounds both channel tables.
+        .filter(|&c| unsafe { std::ptr::eq(*ti.add(c), *to.add(c)) })
+        .fold(0u64, |mask, c| mask | 1 << c);
+    me.core.note_ports(PortsSeen {
+        constant_mask: ib.constant_mask,
+        aliased,
+    });
     let scratch = me
         .core
         .stage(dsp, frames, |c, i| unsafe { *(*ti.add(c)).add(i) }, nin);
@@ -689,6 +705,10 @@ unsafe fn run<S: Sample>(
             .process(dsp, frames, 0, &ins[..nin], &mut outs[..nout]);
     }
     S::put(dsp, scratch);
+    if me.core.ports() & core::PORTS_RAISE_OUTPUT_FLAG != 0 {
+        // SAFETY: the output table is the host's, writable for the call (`clap_process.audio_outputs`).
+        unsafe { (*p.audio_outputs).constant_mask = u64::MAX };
+    }
 }
 
 unsafe fn t32(b: &clap_audio_buffer) -> *mut *mut f32 {

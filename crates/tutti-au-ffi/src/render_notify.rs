@@ -68,10 +68,10 @@ pub struct RenderNotification {
     /// The complete action flags word, as the AU presented it.
     ///
     /// Carried whole alongside [`phase`](Self::phase) because the other bits are
-    /// not phases: `OutputIsSilence` says the buffer contents are meaningless,
-    /// `PostRenderError` says the render failed. A host metering on post-render
-    /// must check the silence bit or it reports whatever stale samples the
-    /// buffer held.
+    /// not phases: `OutputIsSilence` is the unit's claim that the buffer is
+    /// silent, `PostRenderError` says the render failed. The host's own render
+    /// path never acts on the silence bit: the buffer is emitted whatever it
+    /// says, so a notify that wants to treat the flag as truth reads it here.
     pub flags: AudioUnitRenderActionFlags,
     /// Frames this render call covers.
     ///

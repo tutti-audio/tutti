@@ -42,7 +42,7 @@ pub(super) const EXEMPT: &[(&str, &str)] = &[
         "compile-time trait-bound checks that run no test; never enters an RtScope",
     ),
     (
-        "testing/tutti-hrir-convert/tests/convert/main.rs",
+        "testing/tutti-gen/tests/hrir/main.rs",
         "SOFA file conversion tests; no tutti-fixtures dependency, never enters an RtScope",
     ),
     (

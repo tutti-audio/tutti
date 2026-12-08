@@ -29,12 +29,17 @@ use tutti_fixtures::midi;
 use tutti_ump::U7;
 
 mod midi_learn;
+mod ports;
 mod requires_process;
 mod table_change;
 mod transport_change;
 pub use midi_learn::{
     live_controllers_reach_the_plugins_learn,
     the_plugins_own_midi_learn_is_told_every_live_controller,
+};
+pub use ports::{
+    a_declared_port_pair_shares_one_buffer, an_output_flag_is_never_trusted_over_the_buffer,
+    an_unfed_input_channel_is_flagged_constant_over_silence,
 };
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,

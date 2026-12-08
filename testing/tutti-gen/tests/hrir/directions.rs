@@ -2,7 +2,7 @@
 //! +z behind, so front is -z and left is -x. SOFA's own frame has azimuth
 //! counter-clockwise from the front, x front, y left, z up.
 
-use tutti_hrir_convert::convert;
+use tutti_gen::convert;
 
 use crate::support::{OCTAHEDRON, Sofa, read_back, same_point};
 

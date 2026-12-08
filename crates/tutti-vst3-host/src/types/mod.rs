@@ -4,9 +4,8 @@
 //! VST3-specific extensions (`Vst3Sample`, parameter info with VST3 flags,
 //! `BusInfo`, `PluginInfo`).
 
+use tutti_vst3_ffi::K_SAMPLE_32_INT;
 pub(crate) use tutti_vst3_ffi::K_SAMPLE_64_INT;
-use tutti_vst3_ffi::Vst3Error as FfiError;
-use tutti_vst3_ffi::{BoundBuses, BusBuffers, K_SAMPLE_32_INT, SampleWidth};
 
 pub use tutti_vst3_ffi::{
     BusInfo, BusType, KeyswitchKind, NoteExpressionFlags, ParameterFlags, PhysicalUiType,
@@ -232,72 +231,22 @@ impl PluginInfo {
     }
 }
 
-/// A sample type the VST3 host renders: it names the width the plugin is
-/// activated with and binds a block's channel slices of that type to the
-/// process buffers.
+/// A sample type the VST3 host renders: it names the `symbolicSampleSize` the
+/// plugin is activated with.
 ///
-/// This is the host's own seam: the FFI crate's process path is not generic
-/// over the sample type. `f32` and `f64` are the two widths the SDK defines,
-/// and the constants below must agree with the buffers the FFI crate binds for
-/// each; `Float` is sealed to those two.
+/// `f32` and `f64` are the two widths the SDK defines; `Float` is sealed to
+/// those two.
 pub trait Vst3Sample: tutti_buffers::Float {
-    /// The ABI selector of this sample type: the one place a `FloatWidth` maps to a
-    /// `SampleWidth`.
-    const ABI_WIDTH: SampleWidth;
     /// The `symbolicSampleSize` the plugin is told: `kSample32` or `kSample64`.
     const VST3_SYMBOLIC_SIZE: i32;
-
-    /// Binds the input channels of a block.
-    #[doc(hidden)]
-    fn bind_inputs<'a>(
-        buses: &'a mut BusBuffers,
-        channels: &'a [&'a [Self]],
-    ) -> Result<BoundBuses<'a>, FfiError>;
-
-    /// Binds the output channels of a block.
-    #[doc(hidden)]
-    fn bind_outputs<'a>(
-        buses: &'a mut BusBuffers,
-        channels: &'a mut [&mut [Self]],
-    ) -> Result<BoundBuses<'a>, FfiError>;
 }
 
 impl Vst3Sample for f32 {
-    const ABI_WIDTH: SampleWidth = SampleWidth::F32;
     const VST3_SYMBOLIC_SIZE: i32 = K_SAMPLE_32_INT;
-
-    fn bind_inputs<'a>(
-        buses: &'a mut BusBuffers,
-        channels: &'a [&'a [f32]],
-    ) -> Result<BoundBuses<'a>, FfiError> {
-        buses.bind_inputs_f32(channels)
-    }
-
-    fn bind_outputs<'a>(
-        buses: &'a mut BusBuffers,
-        channels: &'a mut [&mut [f32]],
-    ) -> Result<BoundBuses<'a>, FfiError> {
-        buses.bind_outputs_f32(channels)
-    }
 }
 
 impl Vst3Sample for f64 {
-    const ABI_WIDTH: SampleWidth = SampleWidth::F64;
     const VST3_SYMBOLIC_SIZE: i32 = K_SAMPLE_64_INT;
-
-    fn bind_inputs<'a>(
-        buses: &'a mut BusBuffers,
-        channels: &'a [&'a [f64]],
-    ) -> Result<BoundBuses<'a>, FfiError> {
-        buses.bind_inputs_f64(channels)
-    }
-
-    fn bind_outputs<'a>(
-        buses: &'a mut BusBuffers,
-        channels: &'a mut [&mut [f64]],
-    ) -> Result<BoundBuses<'a>, FfiError> {
-        buses.bind_outputs_f64(channels)
-    }
 }
 
 #[cfg(test)]

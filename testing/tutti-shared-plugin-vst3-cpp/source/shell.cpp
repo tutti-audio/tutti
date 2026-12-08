@@ -123,6 +123,8 @@ public:
 		std::vector<std::vector<S>> copy (size_t (ib->numChannels));
 		for (size_t c = 0; c < copy.size (); ++c) copy[c].assign (in[c], in[c] + frames);
 		core.process<S> (frames, 0, copy, out, size_t (ob->numChannels));
+		// The ports field (core.rs, "Ports"): the output's silence flag raised over the audio written.
+		if (core.portsSel & shared::kPortsRaiseOutputFlag) ob->silenceFlags = ~uint64_t (0);
 	}
 	// A note on of `key` on channel 15 writes the point `aux = key / 127` into the
 	// block's outputParameterChanges (core.rs, "VST3 controllers and flushes").

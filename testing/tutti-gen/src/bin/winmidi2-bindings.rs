@@ -1,4 +1,4 @@
-//! `tutti-winmidi2-bindgen <Windows.Devices.Midi2.winmd> <out.rs>`: writes the bindings
+//! `winmidi2-bindings <Windows.Devices.Midi2.winmd> <out.rs>`: writes the bindings
 //! `tutti-winmidi2-ffi` checks in as `src/bindings.rs`. `cargo xtask winmidi2-bindings`
 //! downloads the winmd, checks its hash and runs this.
 
@@ -92,7 +92,7 @@ const NEEDED: &[&str] = &[
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let (Some(winmd), Some(out), None) = (args.next(), args.next(), args.next()) else {
-        eprintln!("usage: tutti-winmidi2-bindgen <Windows.Devices.Midi2.winmd> <out.rs>");
+        eprintln!("usage: winmidi2-bindings <Windows.Devices.Midi2.winmd> <out.rs>");
         return ExitCode::from(2);
     };
     // A stale file is not what a failed run leaves behind.

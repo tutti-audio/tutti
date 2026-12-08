@@ -7,6 +7,7 @@
 
 use crate::probe::probe_path;
 use std::sync::Arc;
+use tutti_buffers::{Planes, PlanesMut};
 use tutti_fixtures::main_thread;
 
 use tutti_vst3_ffi::{
@@ -148,13 +149,15 @@ fn the_audio_half_answers_not_initialized_after_the_plugin_drops() {
         let mut outs_data: Vec<Vec<f32>> = vec![vec![0.0; BLOCK]; out_width];
         let ins: Vec<&[f32]> = (0..in_width).map(|_| ins_data.as_slice()).collect();
         let mut outs: Vec<&mut [f32]> = outs_data.iter_mut().map(Vec::as_mut_slice).collect();
+        let ins = Planes::new(&ins).unwrap();
+        let mut outs = PlanesMut::new(&mut outs).unwrap();
         let mut context: ProcessContext = tutti_fixtures::sdk_zeroed();
         let setup = setup();
         side.process(ProcessIo {
             mode: tutti_vst3_ffi::ProcessMode::Realtime,
             num_samples: BLOCK,
-            inputs: input.bind_inputs_f32(&ins)?,
-            outputs: output.bind_outputs_f32(&mut outs)?,
+            inputs: input.bind_inputs(ins)?,
+            outputs: output.bind_outputs(&mut outs)?,
             input_events: &in_events,
             output_events: &out_events,
             input_params: &in_params,

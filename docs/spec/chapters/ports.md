@@ -108,7 +108,8 @@ tags: [app -> host, control]
 2. An input channel is flagged silent or constant only when the host knows it is, and a
    channel so flagged is still filled with that value: its pointers are valid whatever
    the flag. The host clears the output flags before each call. A plugin's output flag
-   is read and never trusted over the buffer. `ports.silence#1`
+   is never trusted over the buffer: it is never acted on, and the buffer is emitted whatever
+   the flag says. `ports.silence#1`
 3. Whether input and output share a buffer is the host's choice where the format allows
    it. `ports.inplace#1`
 4. A bus the app does not feed is given silence, flagged. `ports.unfed#1`
@@ -129,8 +130,8 @@ tags: [app -> host, control]
 | event buses | Mapped note ports | Mapped event buses | one, implicit (`MusicDevice.h`: MIDI goes to the unit, not through a bus) | one, implicit (`effProcessEvents` takes one event list) |
 | change request | Mapped rescan flags `NAMES`, `FLAGS`, `CHANNEL_COUNT`, `PORT_TYPE`, `IN_PLACE_PAIR`, `LIST`; `NAMES` alone restarts nothing (`ports.change#4`); an active plugin asks with `request_restart` and rescans inside `deactivate` (`life.clap#2`) | Mapped `kIoChanged` | Mapped re-read | Mapped `audioMasterIOChanged` (that it means "pins changed" is practice, not in the header: `aeffectx.h` says only "1 if supported") |
 | f64 | every port `SUPPORTS_64BITS` | `canProcessSampleSize` | **Missing** (the stream format is an `AudioStreamBasicDescription`; `AudioUnitProperties.h` names Float32 and no other width) | `effFlagsCanDoubleReplacing` + `effSetProcessPrecision` |
-| silence flags | **Missing** `constant_mask` | **Missing** output flags | **Missing** `OutputIsSilence` | N/A (`aeffect.h` has no silence flag on a buffer) |
-| in-place | **Missing** pair | host's buffers | **Missing** `InPlaceProcessing` (`tutti.ext.au.buffer-allocation`; read by tutti-au-host and used by nothing, §9) | separate buffers; in-place is not offered (`process.amb#3`) |
+| silence flags | Mapped input `constant_mask`, set for an unfed channel (a paired input's too) and never for the caller's; the output mask is never acted on | Mapped input `silenceFlags`; the output flag is never acted on | Mapped (`OutputIsSilence` is never acted on: the buffer is emitted) | N/A (`aeffect.h` has no silence flag on a buffer) |
+| in-place | Mapped `in_place_pair`: a mutual pair of equal width shares one buffer, filled from the caller's input first | host's buffers | **Missing** `InPlaceProcessing` (`tutti.ext.au.buffer-allocation`; read by tutti-au-host and used by nothing, §9) | separate buffers; in-place is not offered (`process.amb#3`) |
 | bus activation asked by the plugin | N/A (`audio-ports.h` has no such call) | **Missing** `IComponentHandlerBusActivation` | N/A (`AudioUnitProperties.h` has no such call) | N/A (`aeffectx.h` has no such opcode) |
 | routing info | N/A (`audio-ports.h` has no routing call) | **Missing** `getRoutingInfo`, `kRoutingInfoChanged` | N/A (`AudioUnitProperties.h` has no routing call) | N/A (`aeffectx.h` has no routing opcode) |
 
@@ -220,8 +221,8 @@ Blocks silenced by a restart for a port change are counted in `life.restart-sile
   wanted layout.
 - AU: the `InPlaceProcessing` answer is read (`supports_in_place_processing` in
   tutti-au-host) and nothing above it calls it; the render does not use it.
-- AU: `OutputIsSilence` is read and the output is zeroed when it is set; `element_name` is
-  read and carried nowhere (`bus.name` stays empty).
+- AU: `OutputIsSilence` is never acted on, so the unit's buffer is emitted whatever the flag
+  says; `element_name` is read and carried nowhere (`bus.name` stays empty).
 - CLAP: `ambisonic_config` is bound and read and feeds no bus topology.
 - VST3: `requestBusActivation` is answered `kResultOk` and nothing reads the request
   (`ports.vst3#2`).

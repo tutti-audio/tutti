@@ -315,9 +315,6 @@ pub struct AudioPortInfo {
     pub layout: ChannelLayout,
     /// Capability bits for this port.
     pub flags: AudioPortFlags,
-    /// Id of the opposite-direction port this one can process in place with,
-    /// or CLAP's invalid-id sentinel when in-place is unsupported.
-    pub in_place_pair_id: u32,
 }
 
 pub use tutti_clap_ffi::AudioPortFlags;
