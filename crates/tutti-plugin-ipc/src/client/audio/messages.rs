@@ -62,6 +62,7 @@ impl ProcessPayload {
 pub(super) enum AudioCommand {
     Process(Box<ProcessPayload>),
     Reset,
+    Stop,
     /// The parameter writes no block has carried, sent on this lane so they are
     /// in order with the blocks: it carries none itself. The lane's thread
     /// takes the writes from the slots when it dequeues this, so the taking and

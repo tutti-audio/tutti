@@ -1007,6 +1007,9 @@ pub(super) fn handle_audio(
         AudioCommand::Reset => {
             ipc::send(stream, &AudioRequest::Reset)?;
         }
+        AudioCommand::Stop => {
+            ipc::send(stream, &AudioRequest::Stop)?;
+        }
         AudioCommand::Params { done } => {
             // Taken now, as this lane dequeues it: every block queued before it
             // has taken what was written before that block, and what is taken

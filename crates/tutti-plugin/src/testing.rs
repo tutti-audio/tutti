@@ -273,6 +273,10 @@ fn serve_audio(
                 log.lock().push(Said::Audio(AudioRequest::Reset));
                 None
             }
+            AudioRequest::Stop => {
+                log.lock().push(Said::Audio(AudioRequest::Stop));
+                None
+            }
             AudioRequest::ApplyParameters { id, param_changes } => {
                 take_changes(held, &param_changes);
                 seen.lock().push(Said::Audio(AudioRequest::ApplyParameters {
