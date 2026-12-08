@@ -16,9 +16,10 @@ fn active_with_ports<F: Format>(ports: u32) -> Active<F::L> {
 }
 
 /// A plugin that raises its output port's silence flag over audio it wrote has
-/// that audio passed on: the flag is read and never trusted over the buffer. The
-/// plugin raises it in every block, and the output is the tag mode's
-/// `in + tag` all the same.
+/// that audio passed on: the flag is never trusted over the buffer. The plugin
+/// raises it in every block, and the output is the tag mode's `in + tag` all the
+/// same. Run for the formats whose shell raises a flag on a buffer (CLAP's
+/// `constant_mask`, VST3's `silenceFlags`, AU's `kAudioUnitRenderAction_OutputIsSilence`).
 ///
 /// # Panics
 ///
@@ -26,9 +27,6 @@ fn active_with_ports<F: Format>(ports: u32) -> Active<F::L> {
 ///
 /// Spec: tutti.ports.silence#1
 pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format>() {
-    if !F::SURFACE.raises_output_flag {
-        return;
-    }
     let mut a = active_with_ports::<F>(spec::PORTS_RAISE_OUTPUT_FLAG);
     let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
     for block in 0..2 {

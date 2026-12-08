@@ -1621,6 +1621,7 @@ unsafe extern "C" fn render(
             let mut outs: [&mut [f32]; CHANNELS] =
                 std::array::from_fn(|c| std::slice::from_raw_parts_mut(output[c], n));
             i.core.process(&mut lock(&i.dsp), n, 0, &ins, &mut outs);
+            raise_output_flag(&i.core, flags);
 
             notify(
                 &f,
@@ -1635,12 +1636,26 @@ unsafe extern "C" fn render(
     })
 }
 
+/// Raises `kAudioUnitRenderAction_OutputIsSilence` over the audio the unit wrote when the state selected
+/// `PORTS_RAISE_OUTPUT_FLAG`.
+///
+/// # Safety
+///
+/// `flags` is null or the host's flag word for the call.
+unsafe fn raise_output_flag(core: &Core, flags: *mut u32) {
+    if core.ports() & core::PORTS_RAISE_OUTPUT_FLAG != 0 && !flags.is_null() {
+        // SAFETY: the host's flag word, writable for the call.
+        unsafe { *flags |= sys::kAudioUnitRenderAction_OutputIsSilence };
+    }
+}
+
 /// Renders `frames` frames from the first `CHANNELS` buffers of `input` into
 /// those of `output`: the push model, where the host hands over the audio and
 /// the unit pulls nothing. `input` may be `output` (`AudioUnitProcess` works in
 /// place), so the input is copied into the unit's scratch first.
 unsafe fn process_lists(
     i: &Instance,
+    flags: *mut u32,
     frames: u32,
     input: *const sys::AudioBufferList,
     output: *mut sys::AudioBufferList,
@@ -1687,6 +1702,7 @@ unsafe fn process_lists(
             std::slice::from_raw_parts_mut((*write.add(c)).mData.cast::<f32>(), n)
         });
         i.core.process(&mut lock(&i.dsp), n, 0, &ins, &mut outs);
+        raise_output_flag(&i.core, flags);
     }
     0
 }
@@ -1694,21 +1710,21 @@ unsafe fn process_lists(
 /// `AudioUnitProcess`: one list, in and out.
 unsafe extern "C" fn process(
     self_: *mut c_void,
-    _flags: *mut u32,
+    flags: *mut u32,
     _ts: *const sys::AudioTimeStamp,
     frames: u32,
     io: *mut sys::AudioBufferList,
 ) -> sys::OSStatus {
     guard(|| {
         // SAFETY: AudioToolbox's own `self`; `io` is the host's list.
-        unsafe { process_lists(inst(self_), frames, io, io) }
+        unsafe { process_lists(inst(self_), flags, frames, io, io) }
     })
 }
 
 /// `AudioUnitProcessMultiple`: the unit's one input bus and one output bus.
 unsafe extern "C" fn process_multiple(
     self_: *mut c_void,
-    _flags: *mut u32,
+    flags: *mut u32,
     _ts: *const sys::AudioTimeStamp,
     frames: u32,
     inputs: u32,
@@ -1725,7 +1741,7 @@ unsafe extern "C" fn process_multiple(
         }
         // SAFETY: AudioToolbox's own `self`; each array holds the one list
         // counted above.
-        unsafe { process_lists(inst(self_), frames, *input_lists, *output_lists) }
+        unsafe { process_lists(inst(self_), flags, frames, *input_lists, *output_lists) }
     })
 }
 

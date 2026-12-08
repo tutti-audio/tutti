@@ -102,7 +102,6 @@ macro_rules! contract {
             f64_carries_same_audio,
             overflowing_log_fails_the_oracle,
             the_last_handle_dropped_off_the_main_thread_closes_on_the_main_thread,
-            an_output_flag_is_never_trusted_over_the_buffer,
             process_does_not_allocate);
     };
     (@each $fmt:ty, $gaps:expr, [$($only:ident),*], $($case:ident),*) => {

@@ -86,15 +86,14 @@
 //!
 //! Bits 6 and 7 of the mode word (`mode | fault << 4 | ports << 6`, the fault being
 //! two bits) are the port behaviour: `PORTS_RAISE_OUTPUT_FLAG` raises the output
-//! port's silence flag over the audio written (every shell but the AU's and the
-//! VST2's, which have none), and `PORTS_PAIRED` makes the CLAP shell declare the
-//! input and output port each other's `in_place_pair`. The plugin records, of the
+//! port's silence flag over the audio written (every shell but the VST2's, which
+//! has none: CLAP's `constant_mask`, VST3's `silenceFlags`, AU's `kAudioUnitRenderAction_OutputIsSilence`),
+//! and `PORTS_PAIRED` makes the CLAP shell declare the input and output port each other's `in_place_pair`. The plugin records, of the
 //! first input port in every block and as the host sent it, the constant mask
 //! (CLAP `constant_mask`) and the channels whose buffer is the output's, in the 16
 //! bytes that end the blob (`Transcript::ports`); the C++ twin leaves them out.
 //!
 //! # Rings
-//!
 //!
 //!
 //! What the plugin **does** with its tail, for the probe that measures one:
@@ -272,11 +271,11 @@
 //! magic.
 
 use std::sync::Mutex;
-
-use crate::transcript::PortsSeen;
 use std::sync::atomic::{
     AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
 };
+
+use crate::transcript::PortsSeen;
 
 /// Parameter ids.
 pub const LEVEL: u32 = 0;

@@ -220,21 +220,21 @@ pub(crate) struct InPlace {
 }
 
 impl PortLayout {
-    /// The layout of the ports `inputs` and `outputs` describe.
+    /// The layout of the ports `inputs` and `outputs` describe. An output port
+    /// is paired with at most one input: the first that names it.
     fn of(inputs: &[AudioPortInfo], outputs: &[AudioPortInfo]) -> Self {
-        let pairs = inputs
-            .iter()
-            .enumerate()
-            .filter_map(|(input, port)| {
-                let output = outputs.iter().position(|other| {
-                    port.in_place_pair != CLAP_INVALID_ID
-                        && other.id == port.in_place_pair
-                        && other.in_place_pair == port.id
-                        && other.channel_count == port.channel_count
-                })?;
-                Some(InPlace { input, output })
-            })
-            .collect();
+        let mut pairs: Vec<InPlace> = Vec::new();
+        for (input, port) in inputs.iter().enumerate() {
+            let paired = outputs.iter().position(|other| {
+                port.in_place_pair != CLAP_INVALID_ID
+                    && other.id == port.in_place_pair
+                    && other.in_place_pair == port.id
+                    && other.channel_count == port.channel_count
+            });
+            if let Some(output) = paired.filter(|&o| pairs.iter().all(|p| p.output != o)) {
+                pairs.push(InPlace { input, output });
+            }
+        }
         Self {
             inputs: inputs.iter().map(|p| p.channel_count).collect(),
             outputs: outputs.iter().map(|p| p.channel_count).collect(),
@@ -1636,5 +1636,21 @@ mod layout_tests {
         );
         assert_eq!(layout.inputs, [2, 2, 2, 2]);
         assert_eq!(layout.outputs, [2, 2, 1, 2]);
+    }
+
+    /// `ports.inplace#1`: an output shares its buffer with one input, so a
+    /// malformed enumeration with two inputs naming it pairs it once, with the first.
+    #[test]
+    fn an_output_is_paired_once() {
+        let inputs = [port(1, 2, 10), port(1, 2, 10)];
+        let outputs = [port(10, 2, 1)];
+        let layout = PortLayout::of(&inputs, &outputs);
+        assert_eq!(
+            layout.pairs,
+            [InPlace {
+                input: 0,
+                output: 0
+            }]
+        );
     }
 }

@@ -566,10 +566,6 @@ pub struct Surface {
     /// Whether the shell reads the state's tail byte (fourth byte of the mode
     /// word): every shell of ours.
     pub selects_tail: bool,
-    /// Whether the shell raises the output port's silence flag when the state selects
-    /// [`PORTS_RAISE_OUTPUT_FLAG`]: every shell with a flag on a buffer (CLAP's
-    /// `constant_mask`, VST3's `silenceFlags`), not the AU's or VST2's.
-    pub raises_output_flag: bool,
     /// What the format reports when the plugin states its infinite marker
     /// (`TAIL_INFINITE`): `Unbounded` where the format has one (CLAP's
     /// `u32::MAX`, VST3's `kInfiniteTail`), nothing where the plugin cannot say
@@ -729,7 +725,6 @@ pub const CLAP: Surface = Surface {
     edits: &[],
     tone: TONE_LINEAR,
     selects_tail: true,
-    raises_output_flag: true,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Parameter,
     aux_group: "Voices/Oscillator/Filter",
@@ -763,7 +758,6 @@ pub const VST2: Surface = Surface {
     edits: &[Edit::Change(Param::Level, 0.5)],
     tone: TONE_NORMALIZED,
     selects_tail: true,
-    raises_output_flag: false,
     infinite_tail: None,
     bypass: Bypass::None,
     aux_group: "",
@@ -798,7 +792,6 @@ pub const VST3: Surface = Surface {
     edits: &AUX_EDITED,
     tone: TONE_CURVED,
     selects_tail: true,
-    raises_output_flag: true,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Parameter,
     aux_group: "Voices/Oscillator/Filter",
@@ -833,7 +826,6 @@ pub const VST3_CPP: Surface = Surface {
     edits: &AUX_EDITED,
     tone: TONE_CURVED,
     selects_tail: true,
-    raises_output_flag: true,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Parameter,
     aux_group: "Voices/Oscillator/Filter",
@@ -871,7 +863,6 @@ pub const AU: Surface = Surface {
     edits: &[],
     tone: TONE_LINEAR,
     selects_tail: true,
-    raises_output_flag: false,
     infinite_tail: Some(tutti_plugin_types::PluginTail::Unbounded),
     bypass: Bypass::Property,
     aux_group: "Filter",

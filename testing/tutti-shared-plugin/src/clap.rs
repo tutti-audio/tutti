@@ -681,6 +681,7 @@ unsafe fn run<S: Sample>(
     );
     // What the host sent, before the plugin reads or writes anything.
     let aliased = (0..nin.min(nout).min(64))
+        // SAFETY: `c < nin.min(nout)`, which bounds both channel tables.
         .filter(|&c| unsafe { std::ptr::eq(*ti.add(c), *to.add(c)) })
         .fold(0u64, |mask, c| mask | 1 << c);
     me.core.note_ports(PortsSeen {
