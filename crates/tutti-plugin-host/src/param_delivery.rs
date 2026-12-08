@@ -365,8 +365,6 @@ impl Slot {
         }
     }
 
-    /// The value this slot's sources give: the base plus the offset, held to
-    /// the range; `None` before there is a base.
     /// Moves the offset; a value that is not finite leaves it.
     fn set_offset(&mut self, value: f64) {
         if value.is_finite() {
@@ -374,6 +372,8 @@ impl Slot {
         }
     }
 
+    /// The value this slot's sources give: the base plus the offset, held to
+    /// the range; `None` before there is a base.
     fn sum(&self) -> Option<f64> {
         let (lo, hi) = self
             .range

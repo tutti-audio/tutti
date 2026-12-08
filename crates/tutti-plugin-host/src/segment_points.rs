@@ -36,7 +36,7 @@
 //! Each is followed as above; a point on a frame of either (its start, a
 //! grid frame, the chunk's last frame, an arrival) carries the value both
 //! have on that frame, which the delivery sums and holds to the range
-//! ([`ParamDelivery::levels`]). A part that arrived is held by the
+//! (`Slot::sum`, placed by `ParamDelivery::moved`). A part that arrived is held by the
 //! delivery at its end value.
 //!
 //! **Bounds, and what happens past them.**
