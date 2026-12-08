@@ -996,7 +996,7 @@ pub(crate) fn open_at_output_width(
         AuBusLayout {
             inputs: ChannelLayout::STEREO,
             outputs: ChannelLayout::from(width),
-            has_input,
+            input_elements: u32::from(has_input),
         },
     );
     let au = Au::new_with_config(info.component, config)

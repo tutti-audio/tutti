@@ -57,6 +57,8 @@ constexpr uint32_t kLogTransports = 16;
 // state load (its begin, a change to each of kGestureValues, its end). The fourth, the AU's document-state
 // declaration, is no notice here.
 constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNoticeDocumentState = 3, kNotices = 4;
+// The input pulls selection (core.rs, "Input pulls"): bits 18 and 19 of the mode word, read by the AU shell alone; this plugin keeps it and records no pull.
+constexpr uint32_t kPulls = 3;
 constexpr double kGestureValues[2] = {0.375, 0.625};
 // The controller tables a state selects between (core.rs, "Controller tables"): each the one (controller, parameter) mapped on bus 0, channel 0.
 constexpr uint32_t kMidiTables = 2;
@@ -72,7 +74,7 @@ struct Ev { int kind; uint32_t offset; uint32_t id; double value; };
 struct Core
 {
 	std::atomic<double> level {0.5}, aux {0.25}, tone {0.5}, bypass {0.0}, helper {0.0};
-	std::atomic<uint32_t> mode {0}, notice {0}, table {0}, tailSel {0}, ringsSel {0}, faultSel {0}, linesSel {0}, portsSel {0};
+	std::atomic<uint32_t> mode {0}, notice {0}, pullsSel {0}, table {0}, tailSel {0}, ringsSel {0}, faultSel {0}, linesSel {0}, portsSel {0};
 	std::thread::id creator = std::this_thread::get_id ();
 	// A scratch Core, which parses a state and is never a plugin, does not record (`records` false).
 	bool records;
@@ -266,7 +268,7 @@ struct Core
 	std::vector<uint8_t> save () const
 	{
 		std::vector<uint8_t> b;
-		put<uint32_t> (b, kMagic); put<uint32_t> (b, mode | faultSel << 4 | portsSel << 6 | linesSel << 12 | notice << 16 | table << 20 | (tailSel | ringsSel << 4) << 24); put<double> (b, level); put<double> (b, aux);
+		put<uint32_t> (b, kMagic); put<uint32_t> (b, mode | faultSel << 4 | portsSel << 6 | linesSel << 12 | notice << 16 | pullsSel << 18 | table << 20 | (tailSel | ringsSel << 4) << 24); put<double> (b, level); put<double> (b, aux);
 		put<uint64_t> (b, calls); put<uint64_t> (b, frames); put<uint32_t> (b, prepares);
 		put<double> (b, rate); put<uint32_t> (b, maxBlock); put<uint32_t> (b, overflow);
 		uint32_t nb = blocksN, kept = std::min<uint32_t> (nb, 16);
@@ -288,12 +290,12 @@ struct Core
 	bool load (const uint8_t* p, size_t n)
 	{
 		if (n < kStateHead) return false;
-		uint32_t magic, word, m, editor, ln, nt, tb, tl, rg, fl, ps; double l, a;
+		uint32_t magic, word, m, editor, ln, nt, pl, tb, tl, rg, fl, ps; double l, a;
 		std::memcpy (&magic, p, 4); std::memcpy (&word, p + 4, 4); std::memcpy (&l, p + 8, 8); std::memcpy (&a, p + 16, 8);
-		m = word & 0xF; fl = (word >> 4) & 0x3; ps = (word >> 6) & 0x3; editor = (word >> 8) & 0xF; ln = (word >> 12) & 0xF; nt = (word >> 16) & 0xF; tb = (word >> 20) & 0xF; tl = (word >> 24) & 0xF; rg = word >> 28;
+		m = word & 0xF; fl = (word >> 4) & 0x3; ps = (word >> 6) & 0x3; editor = (word >> 8) & 0xF; ln = (word >> 12) & 0xF; nt = (word >> 16) & 0x3; pl = (word >> 18) & 0x3; tb = (word >> 20) & 0xF; tl = (word >> 24) & 0xF; rg = word >> 28;
 		// This plugin has no editor: it refuses the editor nibble, takes the notice byte, and keeps the lines nibble (core.rs, "Lines"): it has no host log to write them to.
-		if (magic != kMagic || m >= kModes || editor != 0 || nt >= kNotices || tb >= kMidiTables || tl >= kTails || rg >= kRings || !std::isfinite (l) || !std::isfinite (a)) return false;
-		mode = m; linesSel = ln; notice = nt; table = tb; tailSel = tl; ringsSel = rg; faultSel = fl; portsSel = ps; setParam (kLevel, l); setParam (kAux, a);
+		if (magic != kMagic || m >= kModes || editor != 0 || pl >= kPulls || tb >= kMidiTables || tl >= kTails || rg >= kRings || !std::isfinite (l) || !std::isfinite (a)) return false;
+		mode = m; linesSel = ln; notice = nt; pullsSel = pl; table = tb; tailSel = tl; ringsSel = rg; faultSel = fl; portsSel = ps; setParam (kLevel, l); setParam (kAux, a);
 		return true;
 	}
 };

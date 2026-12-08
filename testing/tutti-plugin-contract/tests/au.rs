@@ -93,3 +93,94 @@ mod ramped {
         }
     }
 }
+
+/// What only the AU has: its unit pulls its input through a render callback the
+/// host answers per pull.
+mod pulls {
+    use tutti_buffers::FloatWidth;
+    use tutti_plugin_contract::spec;
+    use tutti_plugin_contract::{
+        Active, Au, BLOCK, Format, Pulled, RATE, Render, prepare, set_pulls, transcript,
+    };
+    use tutti_plugin_types::{ProcessContext, Wraps};
+
+    /// An activation whose state selected the input pull behaviour `pulls`
+    /// (`spec::PULLS_*`) before it was activated, rendering the tag mode.
+    fn active_pulling(pulls: u32) -> Active<<Au as Format>::L> {
+        let mut loaded = Au::load();
+        set_pulls::<Au, _>(&mut loaded, pulls);
+        Active::activate(loaded, prepare(RATE, BLOCK, FloatWidth::F32))
+            .unwrap_or_else(|(_, why)| panic!("activation refused: {why:?}"))
+    }
+
+    fn ramp(base: f32) -> Vec<f32> {
+        (0..BLOCK).map(|i| base + i as f32 * 0.001).collect()
+    }
+
+    /// One block of the tag mode: every frame of the output is the input plus the
+    /// channel's tag, whatever the pulls were.
+    fn assert_block_is_input_plus_tag(a: &mut Active<<Au as Format>::L>) {
+        let ins = [ramp(0.25), ramp(0.5)];
+        let out = a.render(&ins, BLOCK, &ProcessContext::new());
+        for c in 0..2 {
+            for i in 0..BLOCK {
+                assert_eq!(out[c][i], ins[c][i] + spec::tag(c), "ch{c} frame {i}");
+            }
+        }
+    }
+
+    /// The unit pulls its input in two pieces, the second at the sample time the
+    /// first ends: the host answers each for the frames and time the unit names,
+    /// and the whole block reaches the unit. The pulls are the plugin's own record.
+    ///
+    /// Spec: tutti.process.au#1, tutti.process.au#2
+    #[test]
+    fn a_block_pulled_in_two_pieces_reaches_the_unit_whole() {
+        let mut a = active_pulling(spec::PULLS_TWO_PIECES);
+        for _ in 0..2 {
+            assert_block_is_input_plus_tag(&mut a);
+            let pulls = transcript::<Au, _>(a.controller_mut().plugin_mut()).pulls;
+            let half = (BLOCK / 2) as u32;
+            let shape: Vec<_> = pulls.iter().map(|p| (p.bus, p.frame, p.frames)).collect();
+            assert_eq!(shape, [(0, 0, half), (0, half, half)]);
+            for Pulled { flags, nonzero, .. } in pulls {
+                assert_eq!(
+                    flags & spec::OUTPUT_IS_SILENCE,
+                    0,
+                    "staged input is no silence"
+                );
+                assert_eq!(
+                    nonzero,
+                    2 * half,
+                    "every frame of the piece, on both channels"
+                );
+            }
+        }
+    }
+
+    /// A pull for an input bus the host staged nothing for is answered with
+    /// silence flagged as silence, and the staged bus is answered as before.
+    ///
+    /// Spec: tutti.process.au#3
+    #[test]
+    fn a_pull_for_a_bus_with_no_input_is_flagged_silence() {
+        let mut a = active_pulling(spec::PULLS_AND_SECOND_BUS);
+        assert_block_is_input_plus_tag(&mut a);
+        let pulls = transcript::<Au, _>(a.controller_mut().plugin_mut()).pulls;
+        let [staged, other] = pulls[..] else {
+            panic!("two pulls were made, not {}", pulls.len());
+        };
+        assert_eq!(
+            (staged.bus, staged.frame, staged.frames),
+            (0, 0, BLOCK as u32)
+        );
+        assert_eq!(staged.flags & spec::OUTPUT_IS_SILENCE, 0);
+        assert_eq!((other.bus, other.frame, other.frames), (1, 0, BLOCK as u32));
+        assert_eq!(
+            other.flags & spec::OUTPUT_IS_SILENCE,
+            spec::OUTPUT_IS_SILENCE,
+            "the answer is flagged silent"
+        );
+        assert_eq!(other.nonzero, 0, "and is zeros");
+    }
+}

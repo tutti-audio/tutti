@@ -159,7 +159,7 @@ impl AuLoaded {
         let channels = AuBusLayout {
             inputs: probed.inputs,
             outputs: ChannelLayout::from(probed.outputs.count().max(2)),
-            has_input: probed.has_input,
+            input_elements: probed.input_elements,
         };
         Self::with_layout(
             handle,
@@ -512,7 +512,7 @@ impl AuLoaded {
     pub(crate) fn configured_layout(&self, direction: BusDirection) -> ChannelLayout {
         let channels = self.config.channels;
         match direction {
-            BusDirection::Input if channels.has_input => channels.inputs,
+            BusDirection::Input if channels.input_elements > 0 => channels.inputs,
             BusDirection::Input => ChannelLayout::EMPTY,
             BusDirection::Output => channels.outputs,
         }

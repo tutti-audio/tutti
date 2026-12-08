@@ -67,7 +67,7 @@ fn config_at(layout: ChannelLayout, has_input: bool) -> StreamConfig {
         AuBusLayout {
             inputs: layout,
             outputs: layout,
-            has_input,
+            input_elements: u32::from(has_input),
         },
     )
 }

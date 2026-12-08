@@ -20,20 +20,105 @@ use crate::unit::Unit;
 ///
 /// [`ChannelLayout`] cannot represent a zero channel count, so the
 /// "has an input bus at all" distinction (effect vs. generator/instrument) is
-/// carried separately in [`BusLayout::has_input`]; `inputs` is meaningful only
-/// when that flag is set.
+/// carried by [`BusLayout::input_elements`]; `inputs` is meaningful only when
+/// that count is above zero.
 #[derive(Debug, Clone, Copy)]
 pub struct BusLayout {
-    /// Input channel layout. Meaningful only when [`BusLayout::has_input`] is
-    /// `true`; generators and instruments have no input bus.
+    /// Channel layout of input bus 0, the one bus the host stages. Meaningful
+    /// only when [`BusLayout::input_elements`] is above zero; generators and
+    /// instruments have no input bus.
     pub inputs: ChannelLayout,
     /// Output channel layout.
     pub outputs: ChannelLayout,
-    /// Whether the AU has an input bus at all (effects do; generators /
-    /// instruments do not). AU probing reports `0` input channels for the
-    /// latter, which [`ChannelLayout`] cannot encode, so the presence bit is
-    /// tracked here.
-    pub has_input: bool,
+    /// How many input elements the AU reports (`kAudioUnitProperty_ElementCount`
+    /// on the input scope); effects have one or more, generators and
+    /// instruments none. The render callback is installed on each of them, and
+    /// only bus 0 is staged: a pull on any other is answered with silence.
+    pub input_elements: u32,
+}
+
+/// Bytes every channel of an [`AlignedChannels`] starts on (`process.au#5`).
+const CHANNEL_ALIGN: usize = 16;
+
+/// Floats per [`CHANNEL_ALIGN`] bytes.
+const ALIGN_LANES: usize = CHANNEL_ALIGN / std::mem::size_of::<f32>();
+
+/// Planar `f32` channel storage whose every channel starts on a 16-byte
+/// boundary, allocated once.
+///
+/// The one owner of the alignment guarantee the AU's buffer lists carry: each
+/// channel is its own allocation, padded so its first frame is aligned, whatever
+/// the block size.
+pub(crate) struct AlignedChannels {
+    channels: Box<[Channel]>,
+    frames: usize,
+}
+
+/// One channel: the allocation and the floats before its first frame.
+struct Channel {
+    samples: Box<[f32]>,
+    lead: usize,
+}
+
+impl Channel {
+    fn new(frames: usize) -> Self {
+        let samples = vec![0.0f32; frames + ALIGN_LANES - 1].into_boxed_slice();
+        // A `Box<[f32]>` is 4-aligned, so the lead-in is below `ALIGN_LANES`.
+        let lead = samples.as_ptr().align_offset(CHANNEL_ALIGN);
+        assert!(
+            lead < ALIGN_LANES,
+            "a heap slice of f32 aligns within 3 floats"
+        );
+        Self { samples, lead }
+    }
+}
+
+impl AlignedChannels {
+    /// `channels` channels of `frames` zeroed frames each.
+    pub(crate) fn new(channels: usize, frames: usize) -> Self {
+        Self {
+            channels: (0..channels).map(|_| Channel::new(frames)).collect(),
+            frames,
+        }
+    }
+
+    /// Channel `ch`, or `None` past the last.
+    pub(crate) fn get(&self, ch: usize) -> Option<&[f32]> {
+        let channel = self.channels.get(ch)?;
+        channel
+            .samples
+            .get(channel.lead..channel.lead + self.frames)
+    }
+
+    /// Channel `ch` mutably, or `None` past the last.
+    pub(crate) fn get_mut(&mut self, ch: usize) -> Option<&mut [f32]> {
+        let channel = self.channels.get_mut(ch)?;
+        channel
+            .samples
+            .get_mut(channel.lead..channel.lead + self.frames)
+    }
+
+    /// Every channel, in order.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut [f32]> {
+        let frames = self.frames;
+        self.channels
+            .iter_mut()
+            .map(move |channel| &mut channel.samples[channel.lead..channel.lead + frames])
+    }
+}
+
+impl std::ops::Index<usize> for AlignedChannels {
+    type Output = [f32];
+
+    fn index(&self, ch: usize) -> &[f32] {
+        self.get(ch).expect("channel in range")
+    }
+}
+
+impl std::ops::IndexMut<usize> for AlignedChannels {
+    fn index_mut(&mut self, ch: usize) -> &mut [f32] {
+        self.get_mut(ch).expect("channel in range")
+    }
 }
 
 /// Byte size of an `AudioBufferList` carrying `n` trailing `AudioBuffer`s.
@@ -70,9 +155,13 @@ impl RenderBufferList {
         }
     }
 
-    /// Point the list at `buffers` (one `Vec<f32>` per channel) and return a
+    /// Point the list at `buffers` (one aligned channel each) and return a
     /// pointer suitable for `AudioUnitRender` or the input render callback.
-    pub(crate) fn bind(&mut self, buffers: &mut [Vec<f32>], frames: u32) -> *mut AudioBufferList {
+    pub(crate) fn bind(
+        &mut self,
+        buffers: &mut AlignedChannels,
+        frames: u32,
+    ) -> *mut AudioBufferList {
         // `storage` is 8-aligned (see `AblWord`) and `buffer_list_bytes` long,
         // so this cast and every trailing `mBuffers[ch]` write below stay in
         // bounds for `ch < channels.count()`.
@@ -128,12 +217,21 @@ pub(crate) unsafe fn iter_buffers_mut<'a>(
 /// used for timestamps.
 pub(crate) struct RenderScratch {
     list: RenderBufferList,
-    pub outputs: Vec<Vec<f32>>,
-    pub inputs: Vec<Vec<f32>>,
+    pub outputs: AlignedChannels,
+    pub inputs: AlignedChannels,
+    /// Channels of zeros the same shape as `inputs`, which a pull that asks for
+    /// a pointer outside the staged block is pointed at.
+    silence: AlignedChannels,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
     sample_position: f64,
+    /// The sample time of the block being rendered: the unit's pull time stamps
+    /// are read relative to it.
+    block_start: f64,
+    /// Whether [`stage_input`](Self::stage_input) has staged a block. Until it
+    /// has, every pull is answered with flagged silence.
+    staged: bool,
     /// Contains a panic in the unit's input callback.
     panics: PanicTally,
 }
@@ -147,23 +245,23 @@ impl Guarded for RenderScratch {
 impl RenderScratch {
     pub(crate) fn new(layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
         let out_ch = layout.outputs.count() as usize;
-        let in_ch = if layout.has_input {
+        let in_ch = if layout.input_elements > 0 {
             layout.inputs.count() as usize
         } else {
             0
         };
         let size = block_size as usize;
 
-        let outputs = (0..out_ch).map(|_| vec![0.0f32; size]).collect();
         // Allocate at least as many input channels as outputs so effects that
         // report 0 input channels but still pull stereo input don't OOB.
-        let inputs = (0..in_ch.max(out_ch)).map(|_| vec![0.0f32; size]).collect();
-
         Self {
             list: RenderBufferList::new(layout.outputs),
-            outputs,
-            inputs,
+            outputs: AlignedChannels::new(out_ch, size),
+            inputs: AlignedChannels::new(in_ch.max(out_ch), size),
+            silence: AlignedChannels::new(in_ch.max(out_ch), size),
             sample_position: 0.0,
+            block_start: 0.0,
+            staged: false,
             panics,
         }
     }
@@ -172,21 +270,25 @@ impl RenderScratch {
         self.list.bind(&mut self.outputs, frames)
     }
 
-    /// Converts up to `input.frames()` frames of each input plane into the
-    /// scratch's input channel of the same index: the AU renders in f32, so a
-    /// 64-bit caller is narrowed here, against scratch that already exists
-    /// (AUv2 has no f64 render entry point: `AudioUnitRender` takes an
-    /// `AudioBufferList` of `Float32`). A plane past the scratch's channels is
-    /// not staged, and a scratch channel the caller has no plane for keeps
-    /// what it held.
+    /// Stages one block of input as bus 0's answer to the unit's pulls: converts
+    /// up to `input.frames()` frames of each input plane into the scratch's
+    /// input channel of the same index, and zeroes every frame the caller did
+    /// not supply (the rest of a short plane, and a channel with no plane), so
+    /// a pull past the staged frames reads silence and never an earlier block.
+    /// The AU renders in f32, so a 64-bit caller is narrowed here, against
+    /// scratch that already exists (AUv2 has no f64 render entry point:
+    /// `AudioUnitRender` takes an `AudioBufferList` of `Float32`). A plane past
+    /// the scratch's channels is not staged.
     pub(crate) fn stage_input<S: Sample>(&mut self, input: Planes<'_, S>) {
-        for (ch, plane) in input.iter().enumerate() {
-            if let Some(dst) = self.inputs.get_mut(ch) {
-                for (d, &s) in dst.iter_mut().zip(plane.samples()) {
-                    *d = s.convert_to();
-                }
+        for (ch, dst) in self.inputs.iter_mut().enumerate() {
+            let supplied = input.get_plane(ch).map_or(&[][..], |plane| plane.samples());
+            let n = supplied.len().min(dst.len());
+            for (d, &s) in dst.iter_mut().zip(supplied) {
+                *d = s.convert_to();
             }
+            dst[n..].fill(f32::SILENCE);
         }
+        self.staged = true;
     }
 
     /// Converts the rendered block out, up to `output.frames()` frames per
@@ -208,6 +310,7 @@ impl RenderScratch {
     pub(crate) fn advance(&mut self, frames: u32) -> f64 {
         let prev = self.sample_position;
         self.sample_position += frames as f64;
+        self.block_start = prev;
         prev
     }
 
@@ -257,8 +360,12 @@ pub struct Renderer {
     unit: Unit,
     scratch: std::ptr::NonNull<RenderScratch>,
     callback_installs: std::sync::atomic::AtomicU32,
-    callback_installed: bool,
+    /// How many input elements the callback is set on; the drop withdraws it
+    /// from exactly those.
+    installed_elements: u32,
     block_size: u32,
+    /// How many input elements the callback serves (`BusLayout::input_elements`).
+    input_elements: u32,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -283,8 +390,9 @@ impl Renderer {
             // `Box::into_raw` never returns null.
             scratch: std::ptr::NonNull::from(Box::leak(scratch)),
             callback_installs: std::sync::atomic::AtomicU32::new(0),
-            callback_installed: false,
+            installed_elements: 0,
             block_size,
+            input_elements: layout.input_elements,
         }
     }
 
@@ -296,12 +404,12 @@ impl Renderer {
         unsafe { self.scratch.as_mut() }
     }
 
-    /// Points the unit's input bus 0 at this renderer's input buffers
-    /// (`kAudioUnitProperty_SetRenderCallback`). Only a unit with an input bus
-    /// needs it.
+    /// Points every input element the layout counts at this renderer's input
+    /// buffers (`kAudioUnitProperty_SetRenderCallback`), before the unit is
+    /// initialized (`process.au#8`). Only a unit with an input bus needs it.
     ///
     /// # Errors
-    /// The `OSStatus` of the write.
+    /// The `OSStatus` of the first write that fails.
     pub fn install_input_callback(&mut self) -> Result<()> {
         self.callback_installs
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -309,9 +417,11 @@ impl Renderer {
             inputProc: Some(au_input_render_callback),
             inputProcRefCon: self.scratch.as_ptr().cast::<c_void>(),
         };
-        self.unit
-            .set::<SetRenderCallback>(Scope::INPUT, Element::ZERO, &callback)?;
-        self.callback_installed = true;
+        for element in 0..self.input_elements {
+            self.unit
+                .set::<SetRenderCallback>(Scope::INPUT, Element(element), &callback)?;
+            self.installed_elements = self.installed_elements.max(element + 1);
+        }
         Ok(())
     }
 
@@ -375,7 +485,7 @@ impl Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        if self.callback_installed {
+        if self.installed_elements > 0 {
             // Withdraw the callback before the scratch it points at is freed:
             // a real proc with a null refcon, which the callback answers
             // "nothing to read". The status is ignored; this is teardown, and
@@ -384,9 +494,10 @@ impl Drop for Renderer {
                 inputProc: Some(au_input_render_callback),
                 inputProcRefCon: std::ptr::null_mut(),
             };
-            let withdrawn =
+            let withdrawn = (0..self.installed_elements).try_for_each(|element| {
                 self.unit
-                    .set::<SetRenderCallback>(Scope::INPUT, Element::ZERO, &withdrawn);
+                    .set::<SetRenderCallback>(Scope::INPUT, Element(element), &withdrawn)
+            });
             if withdrawn.is_err() {
                 // The unit may still hold the pointer, and other `Unit` clones
                 // can keep it alive and rendering: leak the scratch rather than
@@ -400,18 +511,26 @@ impl Drop for Renderer {
     }
 }
 
-/// The unit's input render callback: serves the staged input to the unit's pull.
+/// The unit's input render callback: answers one pull of the unit's input.
+///
+/// The pull names a bus, a sample time and a frame count, and is answered for
+/// those: bus 0 from the staged block at `mSampleTime - block start`, in any
+/// number of pulls per render (the staged block is not consumed), and silence
+/// for every other bus and for a block nothing was staged for, flagged
+/// `kAudioUnitRenderAction_OutputIsSilence` in `io_action_flags`. The raw
+/// `u32` bus, `f64` time and `OSStatus` are the AudioToolbox boundary.
 unsafe extern "C" fn au_input_render_callback(
     in_ref_con: *mut c_void,
-    _io_action_flags: *mut coreaudio_sys::AudioUnitRenderActionFlags,
-    _in_time_stamp: *const coreaudio_sys::AudioTimeStamp,
-    _in_bus_number: u32,
+    io_action_flags: *mut AudioUnitRenderActionFlags,
+    in_time_stamp: *const AudioTimeStamp,
+    in_bus_number: u32,
     in_number_frames: u32,
     io_data: *mut AudioBufferList,
 ) -> i32 {
     // SAFETY: `in_ref_con` is the `RenderScratch` `install_input_callback`
-    // registered (null once withdrawn), and `io_data` is the unit's own list for
-    // this pull, checked for null below.
+    // registered (null once withdrawn); `io_data` is the unit's own list for
+    // this pull, checked for null below; `in_time_stamp` is the unit's stamp or
+    // null, and `io_action_flags` its flags word or null, each checked.
     unsafe {
         with_state_mut::<RenderScratch, _>(
             in_ref_con,
@@ -421,21 +540,67 @@ unsafe extern "C" fn au_input_render_callback(
                 if io_data.is_null() {
                     return -1;
                 }
-                fill_input(scratch, in_number_frames, io_data)
+                // A stamp without a valid sample time asks from the block's start.
+                let sample_time = in_time_stamp
+                    .as_ref()
+                    .filter(|ts| ts.mFlags & coreaudio_sys::kAudioTimeStampSampleTimeValid != 0)
+                    .map_or(scratch.block_start, |ts| ts.mSampleTime);
+                let pull = Pull {
+                    bus: in_bus_number,
+                    offset: sample_time - scratch.block_start,
+                    frames: in_number_frames as usize,
+                };
+                let (status, silent) = fill_input(scratch, pull, io_data);
+                if silent && let Some(flags) = io_action_flags.as_mut() {
+                    *flags |= coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence;
+                }
+                status
             },
         )
     }
 }
 
-/// Serves the staged input into the unit's buffer list.
+/// What the unit asked of the host's input in one pull.
+#[derive(Clone, Copy)]
+struct Pull {
+    /// The input element.
+    bus: u32,
+    /// Frames from the block's start to the first frame asked for; negative
+    /// before the block, NaN when the time stamp was.
+    offset: f64,
+    /// Frames asked for.
+    frames: usize,
+}
+
+impl RenderScratch {
+    /// Where `pull` lands in the staged block: the frames of zeros that lead the
+    /// answer and the block frame that follows them. `None` for a pull that
+    /// reaches no staged frame: another bus, nothing staged, a NaN offset, or a
+    /// request wholly outside the block.
+    fn window(&self, pull: Pull) -> Option<(usize, usize)> {
+        if pull.bus != 0 || !self.staged || pull.offset.is_nan() {
+            return None;
+        }
+        // Sample times are whole frames; the cast saturates a huge offset.
+        let from = pull.offset.round() as i64;
+        let lead = usize::try_from(from.saturating_neg()).unwrap_or(0);
+        let skip = usize::try_from(from).unwrap_or(0);
+        (lead < pull.frames && skip < self.inputs.frames).then_some((lead, skip))
+    }
+}
+
+/// Serves `pull` into the unit's buffer list, and says whether the answer is
+/// silent by construction.
 ///
-/// A buffer with a non-null `mData` is filled in place. One with a **null**
-/// `mData` is the unit asking the callback to supply the pointers
-/// (`AUComponent.h`, `AudioUnitRender`: "if the mData pointers are null, then
-/// the audio unit can provide pointers to its own buffers"; the callback is the
-/// same contract seen from the provider's side), so it is pointed at this
-/// block's staged channel, which outlives the render. Answering a null buffer
-/// with zero bytes and `noErr` made the unit hear silence with no error.
+/// A buffer with a non-null `mData` is zeroed and then filled in place with the
+/// frames of the block the pull covers. One with a **null** `mData` is the unit
+/// asking the callback to supply the pointers (`AUComponent.h`,
+/// `AudioUnitRender`: "if the mData pointers are null, then the audio unit can
+/// provide pointers to its own buffers"; the callback is the same contract seen
+/// from the provider's side), so it is pointed at this block's staged channel,
+/// from the pulled frame to the end of the block, or at a channel of zeros when
+/// the pull does not start inside the block. Answering a null buffer with zero
+/// bytes and `noErr` made the unit hear silence with no error.
 /// An interleaved list (`mNumberChannels` above one) cannot be pointed at a
 /// planar channel; the stream format this crate sets is planar, so it is
 /// answered with no data rather than a wrong layout.
@@ -445,16 +610,24 @@ unsafe extern "C" fn au_input_render_callback(
 /// `mDataByteSize` bytes where it is non-null.
 unsafe fn fill_input(
     scratch: &mut RenderScratch,
-    in_number_frames: u32,
+    pull: Pull,
     io_data: *mut AudioBufferList,
-) -> i32 {
-    let requested = in_number_frames as usize;
+) -> (i32, bool) {
+    let requested = pull.frames;
+    let window = scratch.window(pull);
 
     // SAFETY: the caller's contract on `io_data`.
     for (ch, buf) in unsafe { iter_buffers_mut(io_data) }.enumerate() {
         if buf.mData.is_null() {
             let planar = buf.mNumberChannels <= 1;
-            match scratch.inputs.get_mut(ch) {
+            let supplied = match window {
+                Some((0, skip)) => scratch
+                    .inputs
+                    .get_mut(ch)
+                    .map(|channel| &mut channel[skip..]),
+                _ => scratch.silence.get_mut(ch),
+            };
+            match supplied {
                 Some(src) if planar => {
                     let frames = requested.min(src.len());
                     buf.mNumberChannels = 1;
@@ -477,19 +650,18 @@ unsafe fn fill_input(
         // SAFETY: `mData` is non-null and holds `mDataByteSize` bytes, of which
         // `frames` f32s fit (`capacity_frames` above).
         let dst = unsafe { std::slice::from_raw_parts_mut(buf.mData as *mut f32, frames) };
-        match scratch.inputs.get(ch) {
-            Some(src) => {
-                let n = frames.min(src.len());
-                dst[..n].copy_from_slice(&src[..n]);
-                if n < frames {
-                    dst[n..].fill(0.0);
-                }
-            }
-            None => dst.fill(0.0),
+        dst.fill(f32::SILENCE);
+        if let Some((lead, skip)) = window
+            && let Some(src) = scratch.inputs.get(ch)
+            && let Some(room) = dst.get_mut(lead..)
+        {
+            let tail = &src[skip..];
+            let n = room.len().min(tail.len());
+            room[..n].copy_from_slice(&tail[..n]);
         }
         buf.mDataByteSize = (frames * std::mem::size_of::<f32>() * per_channel) as u32;
     }
-    0
+    (0, window.is_none())
 }
 
 // ------------------------------------------------------------------ push render
@@ -506,12 +678,13 @@ pub struct PushScratch {
     /// reason the render scratch's `AblWord` documents: `AudioBufferList` needs
     /// 8-byte alignment and a `Box<[u8]>` gives only 1.
     input_slabs: Vec<Box<[u64]>>,
-    /// Per-input-bus planar channel storage: `input_audio[bus][channel][frame]`.
-    input_audio: Vec<Vec<Vec<f32>>>,
+    /// Per-input-bus planar channel storage, each channel 16-byte aligned:
+    /// `input_audio[bus][channel][frame]`.
+    input_audio: Vec<AlignedChannels>,
     /// One slab per output bus, as `input_slabs`.
     output_slabs: Vec<Box<[u64]>>,
     /// Per-output-bus planar channel storage.
-    output_audio: Vec<Vec<Vec<f32>>>,
+    output_audio: Vec<AlignedChannels>,
     /// `*const AudioBufferList` per input bus, in bus order — the array
     /// `AudioUnitProcessMultiple` takes as `inInputBufferLists`. A field rather
     /// than a local so the pointer array itself is not built per block.
@@ -567,11 +740,8 @@ impl PushScratch {
             let words = bytes.div_ceil(std::mem::size_of::<u64>());
             vec![0u64; words].into_boxed_slice()
         };
-        let alloc_audio = |layout: ChannelLayout| -> Vec<Vec<f32>> {
-            (0..layout.count() as usize)
-                .map(|_| vec![0.0f32; frames])
-                .collect()
-        };
+        let alloc_audio =
+            |layout: ChannelLayout| AlignedChannels::new(layout.count() as usize, frames);
 
         let mut me = Self {
             input_slabs: inputs.iter().copied().map(alloc_slab).collect(),
@@ -726,11 +896,11 @@ impl PushScratch {
 /// # Safety
 /// `list` must point at a slab of at least `buffer_list_bytes(width.count())`
 /// bytes, aligned for `AudioBufferList`, and `channels` must hold at least
-/// `width.count()` entries each at least `frames` long.
+/// `width.count()` channels each at least `frames` long.
 unsafe fn bind_list(
     list: *mut AudioBufferList,
     width: ChannelLayout,
-    channels: &mut [Vec<f32>],
+    channels: &mut AlignedChannels,
     frames: u32,
 ) {
     let count = width.count() as usize;
@@ -944,7 +1114,8 @@ pub fn output_byte_sizes(scratch: &PushScratch) -> Vec<u32> {
 mod tests {
     use super::*;
 
-    /// The callback as a unit calls it, flags and timestamp unused.
+    /// The callback as a unit calls it for bus 0 at the block's start, flags
+    /// and time stamp unused.
     unsafe fn render_input(
         in_ref_con: *mut c_void,
         frames: u32,
@@ -961,6 +1132,40 @@ mod tests {
                 io_data,
             )
         }
+    }
+
+    /// A pull of bus `bus` at `sample_time` for `frames` frames, answered into
+    /// fresh planar buffers of `frames` frames each (one per scratch channel
+    /// the test wants): the answered channels and the flags word the callback
+    /// left.
+    fn pull(
+        scratch: &mut RenderScratch,
+        bus: u32,
+        sample_time: f64,
+        frames: usize,
+        channels: usize,
+    ) -> (Vec<Vec<f32>>, AudioUnitRenderActionFlags) {
+        let mut answer = vec![vec![f32::from_bits(0xDEAD_BEEF); frames]; channels];
+        let mut descs: Vec<(*mut f32, u32)> = answer
+            .iter_mut()
+            .map(|c| (c.as_mut_ptr(), (frames * 4) as u32))
+            .collect();
+        let (_storage, abl) = make_abl(&mut descs);
+        let mut flags: AudioUnitRenderActionFlags = 0;
+        let ts = timestamp_at(sample_time);
+        // SAFETY: the list and buffers are this function's own, live for the call.
+        let status = unsafe {
+            au_input_render_callback(
+                (scratch as *mut RenderScratch).cast::<c_void>(),
+                &mut flags,
+                &ts,
+                bus,
+                frames as u32,
+                abl,
+            )
+        };
+        assert_eq!(status, 0);
+        (answer, flags)
     }
 
     /// The size math must be driven by
@@ -1048,7 +1253,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             64,
             tutti_fixtures::panic_tally(),
@@ -1077,7 +1282,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             block,
             tutti_fixtures::panic_tally(),
@@ -1097,7 +1302,7 @@ mod tests {
         scratch.stage_input(Planes::new(&ins).expect("equal planes"));
 
         let mut list = RenderBufferList::new(ChannelLayout::STEREO);
-        let mut spare = vec![vec![0.0f32; 4]; 2];
+        let mut spare = AlignedChannels::new(2, 4);
         let abl = list.bind(&mut spare, 4);
         // SAFETY: `abl` is the live, bound list of two buffers `bind` returned.
         for buf in unsafe { iter_buffers_mut(abl) } {
@@ -1105,9 +1310,15 @@ mod tests {
             buf.mDataByteSize = 4 * 4;
         }
 
+        let pull = Pull {
+            bus: 0,
+            offset: 0.0,
+            frames: 4,
+        };
         // SAFETY: `abl` is a valid list; its `mData` are null, which is the case.
-        let status = unsafe { fill_input(&mut scratch, 4, abl) };
+        let (status, silent) = unsafe { fill_input(&mut scratch, pull, abl) };
         assert_eq!(status, 0);
+        assert!(!silent, "a staged block is not silence");
 
         // SAFETY: as above; the buffers now point into the scratch, which is live.
         let buffers: Vec<_> = unsafe { iter_buffers_mut(abl) }.collect();
@@ -1223,7 +1434,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::MONO,
                 outputs: ChannelLayout::MONO,
-                has_input: true,
+                input_elements: 1,
             },
             4,
             tutti_fixtures::panic_tally(),
@@ -1257,14 +1468,14 @@ mod tests {
             let lo = list.storage.as_ptr() as usize;
             let hi = lo + std::mem::size_of_val(&*list.storage);
 
-            let mut chans: Vec<Vec<f32>> = (0..n).map(|_| vec![0.0f32; 64]).collect();
+            let mut chans = AlignedChannels::new(n, 64);
             let abl = list.bind(&mut chans, 64);
 
             // SAFETY: `abl` points at the list `bind` just filled for `n` buffers, live while `list` is.
             unsafe {
                 assert_eq!((*abl).mNumberBuffers as usize, n);
                 let base = &raw const (*abl).mBuffers[0];
-                for (ch, chan) in chans.iter_mut().enumerate().take(n) {
+                for ch in 0..n {
                     let b = base.add(ch);
                     // The whole AudioBuffer, including its trailing mData
                     // field, must sit within the allocation.
@@ -1276,7 +1487,7 @@ mod tests {
                     );
                     assert_eq!((*b).mNumberChannels, 1);
                     assert_eq!((*b).mDataByteSize, 64 * 4);
-                    assert_eq!((*b).mData, chan.as_mut_ptr() as *mut c_void);
+                    assert_eq!((*b).mData, chans[ch].as_mut_ptr() as *mut c_void);
                 }
             }
         }
@@ -1325,7 +1536,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             512,
             tutti_fixtures::panic_tally(),
@@ -1383,11 +1594,13 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             512,
             tutti_fixtures::panic_tally(),
         );
+        let block = [0.5f32; 32];
+        scratch.stage_input(Planes::new(&[&block[..]]).expect("one plane"));
         let mut descs = [(std::ptr::null_mut::<f32>(), 256u32)];
         let (_storage, abl) = make_abl(&mut descs);
 
@@ -1419,7 +1632,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             512,
             tutti_fixtures::panic_tally(),
@@ -1444,7 +1657,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             512,
             tutti_fixtures::panic_tally(),
@@ -1485,7 +1698,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             512,
             tutti_fixtures::panic_tally(),
@@ -1538,6 +1751,152 @@ mod tests {
         );
     }
 
+    /// A scratch of one stereo input element holding the ramp `0..n` on both
+    /// channels as the block starting at sample time `start`.
+    fn ramp_scratch(n: usize, start: f64) -> (RenderScratch, Vec<f32>) {
+        let mut scratch = stereo_scratch(n as u32);
+        scratch.block_start = start;
+        let ramp: Vec<f32> = (0..n).map(|i| i as f32).collect();
+        scratch.stage_input(Planes::new(&[&ramp[..], &ramp[..]]).expect("equal planes"));
+        (scratch, ramp)
+    }
+
+    /// `process.au#1` and `#2`: each pull is answered for the sample time and
+    /// frame count it names, so two pulls that split the block, and one that
+    /// repeats a piece, return the staged frames at those times, and the staged
+    /// block is not consumed by a pull.
+    #[test]
+    fn pulls_in_pieces_are_answered_for_their_sample_time_and_frames() {
+        let (mut scratch, ramp) = ramp_scratch(64, 1000.0);
+        let k = 24;
+
+        let (first, flags) = pull(&mut scratch, 0, 1000.0, k, 2);
+        assert_eq!(first[0], ramp[..k]);
+        assert_eq!(first[1], ramp[..k]);
+        assert_eq!(flags, 0, "a staged answer is not silence");
+
+        let (second, _) = pull(&mut scratch, 0, 1000.0 + k as f64, 64 - k, 2);
+        assert_eq!(second[0], ramp[k..]);
+        assert_eq!(second[1], ramp[k..]);
+
+        let (again, _) = pull(&mut scratch, 0, 1000.0, k, 2);
+        assert_eq!(again[0], ramp[..k], "a repeated pull is answered again");
+    }
+
+    /// A pull the block does not cover is zero-filled where it falls outside and
+    /// refuses nothing: a request running past the block's end keeps the staged
+    /// frames and zeroes the rest, one starting before it leads with zeros, and
+    /// one wholly outside, or at a NaN time, is silence.
+    #[test]
+    fn a_pull_outside_the_staged_block_is_zeros_and_no_error() {
+        let (mut scratch, ramp) = ramp_scratch(16, 0.0);
+
+        let (past_end, flags) = pull(&mut scratch, 0, 12.0, 8, 1);
+        assert_eq!(past_end[0][..4], ramp[12..]);
+        assert!(past_end[0][4..].iter().all(|&v| v == 0.0));
+        assert_eq!(flags, 0);
+
+        let (before, _) = pull(&mut scratch, 0, -3.0, 8, 1);
+        assert!(before[0][..3].iter().all(|&v| v == 0.0));
+        assert_eq!(before[0][3..], ramp[..5]);
+
+        for time in [
+            16.0,
+            4096.0,
+            -8.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let (outside, flags) = pull(&mut scratch, 0, time, 8, 1);
+            assert!(outside[0].iter().all(|&v| v == 0.0), "time {time}");
+            assert_eq!(
+                flags & coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence,
+                coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence,
+                "a pull with nothing to serve is flagged silent at time {time}"
+            );
+        }
+    }
+
+    /// `process.au#3`: a bus nothing is staged for, and a block nothing was
+    /// staged for, are answered with zeros flagged as silence, over a buffer
+    /// that held other audio.
+    #[test]
+    fn a_pull_with_nothing_staged_is_flagged_silence() {
+        let silent = coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence;
+
+        let (mut scratch, _) = ramp_scratch(16, 0.0);
+        let (other_bus, flags) = pull(&mut scratch, 1, 0.0, 16, 2);
+        assert!(other_bus.iter().flatten().all(|&v| v == 0.0));
+        assert_eq!(flags & silent, silent);
+
+        let mut unstaged = stereo_scratch(16);
+        let (answer, flags) = pull(&mut unstaged, 0, 0.0, 16, 2);
+        assert!(answer.iter().flatten().all(|&v| v == 0.0));
+        assert_eq!(flags & silent, silent);
+    }
+
+    /// `process.au#5`: every channel of the aligned storage, and so every buffer
+    /// the unit is given, starts on a 16-byte boundary, whatever the channel
+    /// count and the block size.
+    #[test]
+    fn every_channel_starts_on_a_16_byte_boundary() {
+        for channels in 1..=9usize {
+            for frames in [1usize, 3, 5, 63, 64, 65, 511, 513] {
+                let mut storage = AlignedChannels::new(channels, frames);
+                assert_eq!(storage.iter_mut().count(), channels);
+                for (ch, channel) in storage.iter_mut().enumerate() {
+                    assert_eq!(channel.len(), frames);
+                    assert_eq!(
+                        channel.as_ptr() as usize % CHANNEL_ALIGN,
+                        0,
+                        "channel {ch} of {channels} x {frames}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `process.au#5` on the push path: every channel of every bus a
+    /// `PushScratch` binds into a buffer list is 16-byte aligned.
+    #[test]
+    fn a_push_scratch_binds_aligned_channels() {
+        let widths = [ChannelLayout::from(3u16), ChannelLayout::STEREO];
+        let mut scratch = PushScratch::new(&widths, &[ChannelLayout::from(5u16)], 67);
+        scratch.bind_inputs(67);
+        scratch.bind_outputs(67);
+        let slabs = scratch.input_slabs.iter().chain(&scratch.output_slabs);
+        let mut buffers = 0;
+        for slab in slabs {
+            let list = slab.as_ptr().cast::<AudioBufferList>();
+            // SAFETY: each slab is bound by `bind_inputs`/`bind_outputs`, so the
+            // header and its `mNumberBuffers` buffers are in bounds.
+            unsafe {
+                let base = std::ptr::addr_of!((*list).mBuffers).cast::<AudioBuffer>();
+                for i in 0..(*list).mNumberBuffers as usize {
+                    assert_eq!((*base.add(i)).mData as usize % CHANNEL_ALIGN, 0);
+                    buffers += 1;
+                }
+            }
+        }
+        assert_eq!(buffers, 3 + 2 + 5);
+    }
+
+    /// The channels of one storage do not overlap: a write to one channel's
+    /// every frame leaves the others at zero.
+    #[test]
+    fn aligned_channels_do_not_overlap() {
+        let mut storage = AlignedChannels::new(3, 5);
+        storage[1].fill(1.0);
+        assert!(
+            storage[0]
+                .iter()
+                .chain(storage[2].iter())
+                .all(|&v| v == 0.0)
+        );
+        assert!(storage[1].iter().all(|&v| v == 1.0));
+    }
+
     /// A render longer than the block the buffers were sized for is refused
     /// before any buffer is bound: `bind` would otherwise advertise `frames`
     /// samples on a `block_size` buffer and the unit would write past it.
@@ -1557,7 +1916,7 @@ mod tests {
             BusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
             64,
             tutti_fixtures::panic_tally(),

@@ -51,7 +51,7 @@ impl Loaded for AuLoaded {
     /// answers whether the unit took it, refused it, or has no such property),
     /// and the input render
     /// callback is installed ONCE, off the renderer's heap-pinned scratch, never
-    /// per block on the render thread. The callback is gated on `has_input`, the
+    /// per block on the render thread. The callback is gated on `input_elements`, the
     /// AU's own answer to "is there an input bus": setting a render callback on
     /// the input scope of a unit that has no input element is a property error
     /// that failed every instrument's activation.
@@ -203,7 +203,7 @@ impl AuLoaded {
             midi_out_refusal,
         });
 
-        if self.config().channels.has_input
+        if self.config().channels.input_elements > 0
             && let Err(e) = rendering.renderer.install_input_callback()
         {
             // The AU *is* initialized at this point, so backing out has to undo

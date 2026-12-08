@@ -14,7 +14,7 @@ use tutti_plugin_types::{
 use crate::Format;
 use crate::spec::Mode;
 pub use tutti_shared_plugin::transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, MAGIC, Told, Transcript, close_record_path, find_blob,
+    CLOSED_ON_CREATOR, Kind, Logged, MAGIC, Pulled, Told, Transcript, close_record_path, find_blob,
     replace_blob,
 };
 
@@ -241,6 +241,22 @@ pub fn set_ports<F: Format, S: Shell + ?Sized>(c: &mut S, ports: u32) {
     let mut blob = F::extract_blob(&state);
     let at = MAGIC.len();
     blob[at] = blob[at] & 0x3F | (ports as u8) << 6;
+    c.load_project(&F::embed_blob(&state, &blob))
+        .expect("the plugin takes its configuration");
+}
+
+/// Selects how the AU shell pulls its input (`spec::PULLS_*`, bits 18 and 19 of the
+/// mode word), keeping the rest of it, through the state like [`set_mode`]. The
+/// other shells keep the selection and ignore it.
+///
+/// # Panics
+///
+/// Panics when the plugin does not save or take its state.
+pub fn set_pulls<F: Format, S: Shell + ?Sized>(c: &mut S, pulls: u32) {
+    let state = c.save_project().expect("the plugin saves");
+    let mut blob = F::extract_blob(&state);
+    let at = MAGIC.len() + 2;
+    blob[at] = blob[at] & !0b1100 | (pulls as u8) << 2;
     c.load_project(&F::embed_blob(&state, &blob))
         .expect("the plugin takes its configuration");
 }
