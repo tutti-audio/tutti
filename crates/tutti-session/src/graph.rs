@@ -1142,11 +1142,13 @@ impl Graph {
     pub(crate) fn add_plugin_with_rebinder(
         &mut self,
         client: Box<tutti_plugin::PluginClient>,
+        link: crate::plugin::NodeLink,
     ) -> (Key<crate::AnyPlugin>, tutti_plugin::catalog::PluginRebinder) {
         let hosted = crate::plugin::HostedPlugin::served(
             client.handle(),
             client.plugin().clone(),
             client.controls(),
+            link,
         );
         let tempo = self.tempo.clone();
         let bound = client.bind(tempo);

@@ -96,7 +96,7 @@ pub enum RecoveryAction {
         /// How many failures this makes in the window.
         attempt: u32,
     },
-    /// Stop trying: remove the node.
+    /// Stop trying: the node stays, silent.
     GiveUp(GiveUp),
 }
 
