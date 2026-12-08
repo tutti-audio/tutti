@@ -1,4 +1,4 @@
-//! The ids and names of the reference shell plugin (`tutti-vst2-shell-plugin`), spelt
+//! The ids and names of the reference shell plugin (`tutti-module-plugin`), spelt
 //! once for the plugin and for the tests that hold a host to it: a test cannot link the
 //! plugin's own crate beside another plugin, because both export `VSTPluginMain`.
 

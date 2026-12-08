@@ -20,6 +20,7 @@ static A: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 // a new file under tests/ needs an entry here or it will not run.
 mod class_choice;
 mod integration_tests;
+mod module_discard;
 mod param_mapping;
 mod vst3_event_lists;
 mod vst3_ffi_plugin;

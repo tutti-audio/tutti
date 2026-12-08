@@ -1,5 +1,5 @@
 //! **A VST2 shell file is every plugin it names.** The reference shell
-//! (`tutti-vst2-shell-plugin`) answers `audioMasterCurrentId` with what the host says: with
+//! (`tutti-module-plugin`) answers `audioMasterCurrentId` with what the host says: with
 //! `0` it is the shell (`kPlugCategShell`) and walks its two sub-plugins at
 //! `effShellGetNextPlugin`; with a sub-plugin's `uniqueID` it is that plugin.
 //!
@@ -14,7 +14,7 @@ use tutti_vst2_author::shell::{ALPHA_ID, ALPHA_NAME, BETA_ID, BETA_NAME, SHELL_I
 use tutti_vst2_host::Vst2Loaded;
 
 fn shell() -> PathBuf {
-    tutti_fixtures::cdylib("tutti_vst2_shell_plugin", "tutti-vst2-shell-plugin")
+    tutti_fixtures::cdylib("tutti_module_plugin", "tutti-module-plugin")
 }
 
 fn id(unique: i32) -> PluginId {
