@@ -17,7 +17,7 @@ use tutti_nodes::{
 use tutti_session::Target;
 use tutti_session::{
     Declarations, Graph, IntoPatch, Key, MainOutput, Mention, NodeDecl, Session, ValueErrorKind,
-    WireStart, Wires,
+    Wires,
 };
 use tutti_units::{
     Amplitude, BeatsPerCycle, CompressionRatio, Db, DelaySync, Feedback, Hz, KeyFilter, Q,

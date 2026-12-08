@@ -27,7 +27,7 @@ use tutti_session::{
     Armed, Click, CountIn, Destination, Graph, InletDecl, Input, InputConfig, InputDecl,
     InputFollowConfig, InputKind, InputOpener, IntoPatch, LiveSession, MainOutput, Mention,
     OpenedInput, PluginDecl, Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd,
-    TakeError, ToMemory, ToSink, Trim, WireStart, Wires,
+    TakeError, ToMemory, ToSink, Trim, Wires,
 };
 use tutti_units::{
     Amplitude, At, Beat, Bpm, CountInBeats, CountInSeconds, Frame, SampleRate, Samples, Seconds,

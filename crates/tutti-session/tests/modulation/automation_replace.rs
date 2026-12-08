@@ -9,7 +9,7 @@ use tutti_session::Target;
 use std::sync::Arc;
 
 use tutti_nodes::automation::{Breakpoint, Trajectory};
-use tutti_session::{AutomateDecl, MainOutput, Mention, NodeDecl, RangeDecl, WireStart, Wires};
+use tutti_session::{AutomateDecl, MainOutput, Mention, NodeDecl, RangeDecl, Wires};
 use tutti_units::LineRange;
 use tutti_units::{Beat, Hz};
 

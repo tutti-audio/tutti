@@ -60,6 +60,5 @@ ToFile
 ToMemory
 TransportCommand
 Wave
-WireStart
 Wires
 Written

@@ -25,7 +25,7 @@ use tutti_modulation::{Adsr, Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
     AutomateDecl, AutomationTake, KeyError, MainOutput, Mention, ModProblem, ModulatorDecl,
-    NodeDecl, RangeDecl, Session, WireStart, Wires,
+    NodeDecl, RangeDecl, Session, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Amplitude, Beat, BeatsPerCycle, Bipolar, Gain, Hz, Samples, Seconds};

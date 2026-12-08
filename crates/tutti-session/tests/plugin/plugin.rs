@@ -24,7 +24,7 @@ use tutti_session::MainOutput;
 use tutti_session::Target;
 use tutti_session::ToMemory;
 use tutti_session::{AnyPlugin, Key, PluginChange, PluginEvent};
-use tutti_session::{IntoPatch, LoadedPlugin, Mention, NodeDecl, PluginDecl, WireStart as _};
+use tutti_session::{IntoPatch, LoadedPlugin, Mention, NodeDecl, PluginDecl};
 
 use std::sync::atomic::Ordering;
 

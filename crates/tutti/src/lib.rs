@@ -22,7 +22,7 @@
 //! ```rust
 //! use tutti::modulation::LfoShape;
 //! use tutti::nodes::LfoConfig;
-//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, Mention, NodeDecl, SampleRate, Session, SessionEvent, WireStart};
+//! use tutti::{ChannelLayout, Hz, InterleavedMut, MainOutput, Mention, NodeDecl, SampleRate, Session, SessionEvent};
 //!
 //! let mut session = Session::builder().sample_rate(SampleRate::SR_48K).build().expect("a session builds");
 //!
@@ -156,7 +156,7 @@ pub use tutti_session::{Bounce, Range, ToMemory, Written};
 #[cfg(feature = "session")]
 pub use tutti_session::{
     Declarations, Error, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    SessionEvent, Target, WireStart, Wires,
+    SessionEvent, Target, Wires,
 };
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{

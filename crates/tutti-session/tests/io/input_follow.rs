@@ -15,7 +15,7 @@ use tutti_rt::Mutex;
 use tutti_session::{
     DeviceEvent, Error, InletError, InputConfig, InputDecl, InputFollowConfig, InputOpener,
     KeyError, LIVE_MAX_BLOCK, LiveSession, MainOutput, Mention, OpenedInput, PatchError, Phase,
-    PhaseCx, Session, SessionEvent, WireStart, Wires,
+    PhaseCx, Session, SessionEvent, Wires,
 };
 use tutti_units::{Losses, SampleRate, Samples, Seconds};
 

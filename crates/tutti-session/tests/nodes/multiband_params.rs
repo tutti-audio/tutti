@@ -23,7 +23,7 @@ use tutti_nodes::{MultibandBands, MultibandCompressorConfig, MultibandCompressor
 use tutti_session::Target;
 use tutti_session::{
     Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    ValueErrorKind, WireStart, Wires,
+    ValueErrorKind, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Amplitude, SampleRate};

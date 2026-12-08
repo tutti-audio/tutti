@@ -28,8 +28,8 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    MainOutput, Mention, ModeKind, NodeDecl, NodeMode, PluginDecl, Session, SlotTarget, WireStart,
-    Wires,
+    ConnectError, MainOutput, Mention, ModeKind, NodeDecl, NodeMode, Owner, PatchError, PluginDecl,
+    Session, SlotTarget, WireEnds, Wires,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -250,4 +250,33 @@ fn a_bypassed_plugin_is_not_called_and_comes_back() {
             r.replies() > before && out.iter().any(|&x| x != 0.0)
         },
     );
+}
+
+/// **A plugin declaration is a wire start that leaves from its own key**: a
+/// wire from it back into itself is refused with ends that leave from
+/// `"plugin"`.
+#[test]
+fn a_plugin_wire_leaves_from_its_own_key() {
+    set_server();
+    let mut s = Session::builder()
+        .sample_rate(RATE)
+        .max_block(MaxBlock::of(Samples::new(BLOCK)))
+        .build()
+        .expect("an offline session builds");
+    let loaded = s
+        .open_plugin(
+            tutti_fixtures::main_thread(),
+            Spec::new(PluginRef::file(clap_probe())),
+        )
+        .expect("the reference CLAP plugin loads");
+    let plugin = PluginDecl::new("plugin", loaded);
+    let wire = plugin.connect(Mention::new("plugin"));
+
+    match s.patch((plugin, wire)) {
+        Err(PatchError::Wire {
+            ends: WireEnds::Main(Owner::App("plugin"), Owner::App("plugin")),
+            cause: ConnectError::Itself(_),
+        }) => {}
+        other => panic!("{other:?}"),
+    }
 }

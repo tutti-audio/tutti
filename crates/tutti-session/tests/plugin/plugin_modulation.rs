@@ -20,7 +20,7 @@ use tutti_session::Target;
 use tutti_session::ToMemory;
 use tutti_session::{
     Declarations, End, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, PluginDecl,
-    RangeDecl, WireStart,
+    RangeDecl,
 };
 use tutti_session::{PluginChange, PluginEvent};
 

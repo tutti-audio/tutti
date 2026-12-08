@@ -22,7 +22,7 @@ use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginDb;
 use tutti_plugin_db::{Catalog, CatalogConfig, Hosting};
 use tutti_plugin_types::{Locator, PluginId};
-use tutti_session::{Committed, PluginChange, Session, SessionEvent, WireEnds, WireStart, Wires};
+use tutti_session::{Committed, PluginChange, Session, SessionEvent, WireEnds, Wires};
 use tutti_units::{SampleRate, Samples};
 
 use crate::support::clap_probe;

@@ -9,8 +9,7 @@ use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_session::{
-    Declarations, Graph, IntoPatch, Mention, NodeDecl, PatchError, ReplaceRefused, Section,
-    Session, WireStart,
+    Declarations, Graph, IntoPatch, Mention, NodeDecl, PatchError, ReplaceRefused, Section, Session,
 };
 use tutti_units::Hz;
 
@@ -52,7 +51,7 @@ fn track(
         let source = NodeDecl::new(SRC[id], src().level(level));
         let tail = with_pass.then(|| {
             let sink = NodeDecl::new(PASS[id], pass());
-            let wire = (&source).connect(&sink);
+            let wire = source.connect(&sink);
             (sink, wire)
         });
         (source, tail)

@@ -13,7 +13,7 @@ use tutti_fixtures::WavePlanes;
 use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::{CompressorConfig, CompressorControls, KeySource, SvfFilterConfig};
 use tutti_session::Target;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, Wires};
 use tutti_units::{Db, Hz, Q, SampleRate, Seconds, UnitAddr, UnitParam};
 
 fn session() -> Session {

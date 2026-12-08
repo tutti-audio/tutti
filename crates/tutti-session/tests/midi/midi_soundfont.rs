@@ -24,7 +24,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
 use tutti_session::{
     Graph, IntoPatch, MainOutput, Mention, MidiRouteRule, MidiRoutes, NodeDecl, Session,
-    SessionBuilder, Stamp, WireStart as _, Wires,
+    SessionBuilder, Stamp, Wires,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::SoundFontConfig;

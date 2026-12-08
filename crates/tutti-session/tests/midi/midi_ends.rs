@@ -11,7 +11,6 @@ use tutti_graph::{EventCapacity, EventTapOptions, TapAlign};
 use tutti_graph_node::ForkByClone;
 use tutti_session::{
     Declarations, Graph, Mention, MidiSink, MidiSync, NodeDecl, PatchError, Session, SessionEnd,
-    WireStart,
 };
 use tutti_ump::{Message, MidiGroup, System, Ump};
 use tutti_units::Frame;

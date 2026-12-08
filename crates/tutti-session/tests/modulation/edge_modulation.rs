@@ -19,7 +19,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
     End, FeedbackWires, GainEnd, GainKind, MainOutput, Mention, ModTargetError, ModulatorDecl,
-    NodeDecl, RangeDecl, Session, SlotTarget, WireStart, Wires,
+    NodeDecl, RangeDecl, Session, SlotTarget, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Hz, Samples};

@@ -5,9 +5,7 @@
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_session::{
-    Declarations, Graph, Mention, NodeDecl, PatchError, Session, SessionEvent, WireStart as _,
-};
+use tutti_session::{Declarations, Graph, Mention, NodeDecl, PatchError, Session, SessionEvent};
 use tutti_units::SampleRate;
 
 /// No audio, `IN` event inputs and `OUT` event outputs.

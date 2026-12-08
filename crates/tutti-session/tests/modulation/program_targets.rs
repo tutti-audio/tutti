@@ -18,8 +18,7 @@ use tutti_modulation::RATE_ANCHOR_MARGIN;
 use tutti_modulation::{Law, Lfo, Polarity};
 use tutti_nodes::automation::{Breakpoint, Trajectory};
 use tutti_session::{
-    AutomateDecl, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart,
-    Wires,
+    AutomateDecl, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Beat, BeatsPerCycle, Bipolar, Hz, PhaseIncrement};

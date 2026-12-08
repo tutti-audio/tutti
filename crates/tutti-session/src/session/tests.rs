@@ -356,7 +356,7 @@ fn a_live_audio_inlet_refuses_the_bounce_by_its_key() {
 
     use crate::{
         Bounce, BounceError, BounceLatency, BounceTail, ExportClock, InletDecl, MainOutput,
-        Mention, NodeDecl, Range, Stem, ToMemory, WireStart, Wires,
+        Mention, NodeDecl, Range, Stem, ToMemory, Wires,
     };
 
     let mut s = Session::builder()

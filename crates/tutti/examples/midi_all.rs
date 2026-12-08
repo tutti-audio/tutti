@@ -28,7 +28,7 @@ use tutti::polysynth::SynthConfig;
 use tutti::session::{Start, TakeLatency, Trim};
 use tutti::{
     ChannelLayout, Error, EventCapacity, Frame, InterleavedMut, MainOutput, MaxBlock, SampleRate,
-    Samples, Session, SessionEvent, Stamp, WireStart,
+    Samples, Session, SessionEvent, Stamp,
 };
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -119,7 +119,7 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     // hardware inputs are routed by Group, in the same patch: Group 2's
     // channel 3 to the synth. Nothing arrives with no device.
     let synth = InstrumentDecl::new("synth", SynthConfig::new());
-    let wire = (&synth).connect(MainOutput);
+    let wire = synth.connect(MainOutput);
     let routes = MidiRoutes::every_input().rule(
         MidiRouteRule::new()
             .channel(MidiChannel::of(3))

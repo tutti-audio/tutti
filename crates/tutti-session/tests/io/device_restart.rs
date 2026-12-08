@@ -86,7 +86,7 @@ fn a_restart_past_the_block_capacity_is_refused_and_keeps_playing() {
 #[test]
 fn a_restart_to_a_block_past_a_feedback_delay_is_refused_and_keeps_playing() {
     use tutti_graph::{CommitError, CompileError};
-    use tutti_session::{Mention, NodeDecl, WireStart};
+    use tutti_session::{Mention, NodeDecl};
 
     const DELAY: usize = 2_048;
     let (mut s, old) = engine();
@@ -231,7 +231,7 @@ fn a_strip_past_a_narrower_device_keeps_its_value() {
 /// `graph.rs`'s `a_replace_during_a_re_prepare_lands_on_a_later_update`.
 #[test]
 fn a_replace_after_the_restart_lands_at_once() {
-    use tutti_session::{Mention, NodeDecl, SessionEvent, WireStart as _};
+    use tutti_session::{Mention, NodeDecl, SessionEvent};
     let (driver, _stream) = ManualStreamDriver::new();
     let mut s = Session::builder()
         .device(tutti_cpal::DeviceSelector::Default)

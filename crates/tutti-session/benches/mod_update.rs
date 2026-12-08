@@ -27,7 +27,7 @@ use tutti_nodes::{SvfFilterConfig, SvfType};
 use tutti_platform::Instant;
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    SessionEvent, WireStart,
+    SessionEvent,
 };
 use tutti_units::Samples;
 use tutti_units::{Ballistics, BeatsPerCycle, Bipolar, Hz, LineRange, Q, Seconds};

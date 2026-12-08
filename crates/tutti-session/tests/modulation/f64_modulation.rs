@@ -8,8 +8,7 @@ use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_graph_node::ForkByClone;
 use tutti_modulation::Macro;
 use tutti_session::{
-    Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    WireStart, Wires,
+    Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Amplitude, Bipolar, SampleRate};

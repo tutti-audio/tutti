@@ -18,7 +18,7 @@
 //! use tutti_buffers::InterleavedMut;
 //! use tutti_graph_node::ForkByClone;
 //! use tutti_nodes::testing::Osc;
-//! use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
+//! use tutti_session::{MainOutput, Mention, NodeDecl, Session};
 //!
 //! let mut s = Session::builder()
 //!     .outputs_floor(ChannelLayout::MONO)
@@ -197,7 +197,7 @@ mod wire_ends;
 pub use wire_ends::MidiSync;
 pub use wire_ends::{
     Chain, Click, Connected, FeedbackWires, InputEnd, MainChannel, Mention, OutputEnd, ToNode,
-    ToOutput, WireEnd, WireStart, Wires,
+    ToOutput, WireEnd, Wires,
 };
 mod value;
 #[cfg(feature = "device")]

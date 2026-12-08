@@ -12,7 +12,7 @@ use tutti_plugin_types::PluginRef;
 use tutti_session::Target;
 use tutti_session::{
     MainOutput, Mention, PluginDecl, Session, SetRefusal, UnitError, ValueError, ValueErrorKind,
-    WireStart as _, Wires,
+    Wires,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;

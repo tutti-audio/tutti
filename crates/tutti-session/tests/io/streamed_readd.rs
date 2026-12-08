@@ -8,7 +8,7 @@ use tutti_platform::Instant;
 use tutti_sampler::{
     DiskVoice, StreamHold, StreamPhase, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow,
 };
-use tutti_session::{LiveSession, MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
+use tutti_session::{LiveSession, MainOutput, Mention, NodeDecl, Session, Wires};
 use tutti_units::{Amplitude, Beat, Cents, SampleRate, Samples, StretchFactor};
 
 /// Every frame of the file the voice streams.

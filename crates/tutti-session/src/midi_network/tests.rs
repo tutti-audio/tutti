@@ -18,9 +18,7 @@ use tutti_units::Samples;
 
 use crate::graph::Split;
 use crate::value::Redeclared;
-use crate::{
-    Mention, NodeDecl, OpenHost, Owner, Session, SessionEnd, SessionEvent, WireEnds, WireStart,
-};
+use crate::{Mention, NodeDecl, OpenHost, Owner, Session, SessionEnd, SessionEvent, WireEnds};
 
 /// A hang guard, never reached by a wait that ends.
 const HANG_GUARD: Duration = Duration::from_secs(30);

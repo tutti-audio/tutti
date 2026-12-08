@@ -24,7 +24,7 @@ use tutti_platform::{Executor, Instant};
 use tutti_session::{
     FollowTempo, Mention, MidiEvent, MidiNetwork, MidiPolicy, NetworkError, NetworkEvent,
     OpenClient, OpenHost, PatchError, Session, SessionEnd, SessionEvent, Stamp, TapEndError,
-    Target, UnfollowCause, WireStart,
+    Target, UnfollowCause,
 };
 use tutti_ump::{
     Address, CCNumber, ControlValue, DeviceIdentity, DiscoveryFilter, EndpointName, Form, Message,

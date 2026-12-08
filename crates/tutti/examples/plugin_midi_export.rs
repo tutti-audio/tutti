@@ -39,7 +39,7 @@ use tutti::midi::{MidiChannel, MidiFile, NoteNumber, StandardMidiFile, Tick, Tim
 use tutti::{
     Beat, Bounce, Bpm, Declarations, Encoding, Format, LoadPlugin, MainOutput, MaxBlock, Mention,
     Pcm, PeerState, PluginDecl, Range, SampleRate, Samples, Saved, Session, SessionEvent, ToFile,
-    WireStart, Written,
+    Written,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;

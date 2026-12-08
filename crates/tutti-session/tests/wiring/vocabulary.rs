@@ -12,7 +12,7 @@ use tutti_nodes::PolarityConfig;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
     ChannelEnds, ConnectError, MainOutput, Mention, NodeDecl, Owner, PatchError, Session,
-    SessionEnd, WireEnds, WireStart as _, Wires,
+    SessionEnd, WireEnds, Wires,
 };
 use tutti_units::Gain;
 

@@ -24,7 +24,7 @@ use tutti_plugin_types::PluginRef;
 use tutti_session::ToMemory;
 use tutti_session::{
     Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, Mention, PeerState, PluginDecl,
-    Range, Session, Stem, StemKey, WireStart,
+    Range, Session, Stem, StemKey,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
