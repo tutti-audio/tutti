@@ -115,8 +115,8 @@ impl IpcController {
     /// [`ParamAskError::Lost`] when the plugin is lost, [`Busy`](ParamAskError::Busy)
     /// when the control queue refused the question (the plugin was not asked),
     /// [`Stalled`](ParamAskError::Stalled) when it was asked and did not answer in
-    /// time. Every parameter call below answers the same errors. A dropped sender cancels the answer (`None`),
-    /// which a caller reads as lost too.
+    /// time. Every parameter call below answers the same errors. A dropped sender
+    /// cancels the answer (`None`), which a caller reads as lost too.
     pub fn parameter_descriptors(&self) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
         self.link.bridge.audio().parameters_answer()
     }
