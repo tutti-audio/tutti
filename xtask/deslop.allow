@@ -314,13 +314,6 @@ field-leak tutti_plugin_types::lifecycle::State::layout
 field-leak tutti_plugin_types::lifecycle::State::wanted
 field-leak tutti_plugin_types::pipeline::ChunkCounters::in_flight
 field-leak tutti_plugin_types::wakeups::Wakeups::watches
-field-leak tutti_polysynth::synth_voice::SynthVoice::cc_cutoff_value
-field-leak tutti_polysynth::synth_voice::SynthVoice::cc_resonance_value
-field-leak tutti_polysynth::synth_voice::SynthVoice::channel
-field-leak tutti_polysynth::synth_voice::SynthVoice::envelope_level
-field-leak tutti_polysynth::synth_voice::SynthVoice::note
-field-leak tutti_polysynth::synth_voice::SynthVoice::tune
-field-leak tutti_polysynth::synth_voice::SynthVoice::velocity_mod_value
 field-leak tutti_polysynth::voice::SynthVoices::gates
 field-leak tutti_polysynth::voice::SynthVoices::slots
 field-leak tutti_polysynth::voice::VoiceSlot::envelope_level

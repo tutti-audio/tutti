@@ -3765,3 +3765,53 @@ mod fork {
         );
     }
 }
+
+/// **A Tune gate retunes its own voice alone**: a note change for key 60 moves the
+/// sounding key 60 to its tuned pitch (a semitone up here) and leaves key 64's pitch
+/// bit for bit.
+#[test]
+fn a_tune_gate_moves_its_own_voice_and_leaves_another_voices_pitch_bit_identical() {
+    let mut s = steady(|_| {});
+    let mut out = [0.0f32; 2];
+    queue_midi(&mut s, &[ev_note_on(0, 60, 100), ev_note_on(0, 64, 100)]);
+    s.tick(&[], &mut out);
+    let freq = |s: &PolySynth, key: u8| {
+        s.voices
+            .iter()
+            .find(|v| v.is_active() && v.note() == NoteNumber::of(key))
+            .unwrap()
+            .sounding_freq()
+    };
+    let other = freq(&s, 64).get().to_bits();
+    queue_midi(&mut s, &note_change(true, 60, [0x3D, 0x00, 0x00]));
+    s.tick(&[], &mut out);
+    assert_eq!(freq(&s, 64).get().to_bits(), other);
+    assert!((freq(&s, 60).get() / key_freq(61) - 1.0).abs() < 1e-12);
+}
+
+/// **A Tune and a Retune in one batch give the tuned key under the new channel bend**,
+/// in either order: `key_freq(tuned key) x bend ratio`.
+#[test]
+fn a_tune_and_a_bend_in_one_batch_give_the_tuned_key_under_the_new_bend_in_either_order() {
+    for bend_first in [true, false] {
+        let mut s = steady(|_| {});
+        let mut out = [0.0f32; 2];
+        queue_midi(&mut s, &[ev_note_on(0, 60, 100)]);
+        s.tick(&[], &mut out);
+        let mut batch = note_change(true, 60, [0x3D, 0x00, 0x00]);
+        if bend_first {
+            batch.insert(0, ev_bend(0, 16383));
+        } else {
+            batch.push(ev_bend(0, 16383));
+        }
+        queue_midi(&mut s, &batch);
+        s.tick(&[], &mut out);
+        // The default bend range is a whole tone: the full bend is two semitones.
+        let bend = tutti_units::Semitones::new(2.0).to_pitch_ratio();
+        let got = s.voices[0].sounding_freq().get();
+        assert!(
+            (got / (key_freq(61) * bend) - 1.0).abs() < 1e-9,
+            "bend_first {bend_first}: {got}"
+        );
+    }
+}

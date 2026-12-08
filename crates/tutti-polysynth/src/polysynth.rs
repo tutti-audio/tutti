@@ -560,20 +560,12 @@ impl<F: SynthFloat> PolySynth<F> {
     }
 
     fn handle_cc(&mut self, cc_num: CCNumber, value: Normalized) {
-        match cc_num {
-            CCNumber::RESONANCE => {
-                self.voices
-                    .iter_mut()
-                    .for_each(|v| v.set_filter_resonance(value));
-            }
-            // CC74 (Brightness). Under MPE a member-channel CC74 is rewritten to a
-            // native per-note controller at the input edge (routed per-voice via
-            // the `AssignablePerNoteController` arm above), so a channel-wide CC74
-            // reaching here is a plain global brightness/cutoff.
-            CCNumber::BRIGHTNESS => {
-                self.voices.iter_mut().for_each(|v| v.set_cc_cutoff(value));
-            }
-            _ => {}
+        // Under MPE a member-channel CC74 is rewritten to a native per-note
+        // controller at the input edge (routed per-voice via the
+        // `AssignablePerNoteController` arm above), so a channel-wide CC74
+        // reaching here is a plain global brightness/cutoff.
+        for voice in &mut self.voices {
+            voice.apply_cc(cc_num, value);
         }
     }
 
@@ -585,18 +577,7 @@ impl<F: SynthFloat> PolySynth<F> {
         self.voices
             .iter_mut()
             .filter(|v| v.is_active())
-            .for_each(|voice| Self::sound(voice, bends));
-    }
-
-    /// Sets `voice`'s pitch to what its factors make of it: the note's own (its
-    /// key's, or the one a per-note controller told it), the glide it is on and
-    /// its channel's bend.
-    fn sound(voice: &mut SynthVoice, bends: &[tutti_units::Semitones; 16]) {
-        let base_freq = voice
-            .tuned()
-            .unwrap_or_else(|| key_freq(f64::from(voice.note().get()), voice.tune()));
-        let bend = bends[voice.channel().index()].to_pitch_ratio();
-        voice.set_pitch(base_freq * voice.glide_ratio() * bend);
+            .for_each(|voice| voice.sound(bends));
     }
 
     /// Does to the voices what the note logic's commands asked of their slots.
@@ -615,8 +596,7 @@ impl<F: SynthFloat> PolySynth<F> {
                     retuned = true;
                 }
                 Gate::Tune(i, tune) => {
-                    self.voices[i].set_tune(tune);
-                    retuned = true;
+                    self.voices[i].retune(tune, &self.bends);
                 }
                 Gate::Control(i, control) => self.apply_note_control(i, control),
                 Gate::ResetControls(i) => {
@@ -658,7 +638,6 @@ impl<F: SynthFloat> PolySynth<F> {
     ) {
         let base_freq = key_freq(f64::from(note.get()), tune);
         let last = std::mem::replace(&mut self.last_freq, base_freq);
-        let bend_multiplier = self.bend_ratio(channel);
         let voice = &mut self.voices[slot_index];
         if !is_legato && voice.is_fresh() {
             // A fresh draw for this voice alone, held by the voice: the notes of
@@ -667,15 +646,10 @@ impl<F: SynthFloat> PolySynth<F> {
                 voice.set_start_phases(unison.randomize_phases());
             }
         }
-        voice.set_velocity_mod(vel_norm);
-        voice.set_tune(tune);
         if is_legato {
-            // The new key's own pitch: what a per-note controller told the old
-            // one is not the new one's.
-            voice.clear_tuning();
-            voice.update_legato(note, channel);
+            voice.legato(note, channel, vel_norm, tune);
         } else {
-            voice.note_on(note, channel, vel_norm, base_freq);
+            voice.note_on(note, channel, vel_norm, tune);
         }
         match glide {
             Some(g) => {
@@ -684,7 +658,7 @@ impl<F: SynthFloat> PolySynth<F> {
             }
             None => voice.config_glide(last, base_freq, is_legato),
         }
-        voice.set_pitch(base_freq * voice.glide_ratio() * bend_multiplier);
+        voice.sound(&self.bends);
     }
 
     fn mark_voice_finished(&mut self, slot_index: usize) {
@@ -716,7 +690,7 @@ impl<F: SynthFloat> PolySynth<F> {
             .filter(|v| v.is_active() && v.is_gliding())
         {
             voice.advance_glide(frames);
-            Self::sound(voice, bends);
+            voice.sound(bends);
         }
 
         let unison = self.unison.as_ref();
@@ -786,7 +760,6 @@ impl<F: SynthFloat> PolySynth<F> {
             }
             let channel = *self.allocator.channel_state(voice.channel());
             let level = voice.output_level(&self.bank, i, &channel);
-            voice.set_envelope_level(level);
             self.allocator.update_envelope_level(i, level);
             if voice.is_finished(&self.bank, i) {
                 voice.deactivate();
