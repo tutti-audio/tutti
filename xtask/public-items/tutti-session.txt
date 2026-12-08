@@ -515,6 +515,7 @@ fn plugin::Plugin::buses
 fn plugin::Plugin::bypass_writes_unapplied
 fn plugin::Plugin::descriptor
 fn plugin::Plugin::diagnostics
+fn plugin::Plugin::facet
 fn plugin::Plugin::handle
 fn plugin::Plugin::health
 fn plugin::Plugin::losses

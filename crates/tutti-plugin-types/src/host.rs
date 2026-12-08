@@ -97,6 +97,14 @@ pub trait Driven {
         None
     }
 
+    /// The queue of the transport requests a CLAP plugin's host built for it
+    /// (`clap.transport-control`), which the application takes through the
+    /// plugin's facet; `None` for a format with no such requests and for a
+    /// hosting that built none. The queue is the plugin's for its life.
+    fn transport_cells(&self) -> Option<&crate::TransportCells> {
+        None
+    }
+
     /// Makes `list` the list of a plugin that replaces the one it was posted
     /// for (a rebuild): the handle keeps posting to the same list, and the
     /// replacement starts with none open. A format with no list ignores it.

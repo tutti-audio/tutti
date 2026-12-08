@@ -385,9 +385,10 @@ pub enum Request {
     Timer(TimerId),
     /// A registered file descriptor is ready.
     Fd(FdId),
-    /// The plugin asked the transport to do something (CLAP
-    /// `transport-control`). Not the plugin's own affair: the lifecycle passes
-    /// it on as a [`Notice::Transport`] for the application to answer.
+    /// The plugin's editor asked the transport to do something (CLAP
+    /// `transport-control`). Not the plugin's own affair: the lifecycle does
+    /// nothing with it, and the application takes the request from the
+    /// plugin's transport facet.
     Transport(TransportRequest),
 }
 
@@ -522,8 +523,6 @@ pub enum Notice {
         /// Why.
         reason: PluginError,
     },
-    /// The plugin asked the host's transport to do something.
-    Transport(TransportRequest),
     /// The plugin refused to run at `rate`. `recovery` says whether it runs
     /// again at the setting it last accepted; when it does not, it renders
     /// nothing until an activation succeeds.
@@ -1025,11 +1024,6 @@ impl State {
                 }
             }
             Event::Op(op) => self.on_op(op, out),
-            // Not the plugin's own affair: nothing is pending, the one event
-            // is the one notice.
-            Event::Request(Request::Transport(asked)) => {
-                emit(out, Effect::Notify(Notice::Transport(asked)));
-            }
             Event::Request(request) => self.on_request(request),
             Event::Tick => self.tick(out, true),
             Event::Replied(reply) => self.on_reply(reply, out),
@@ -1257,7 +1251,7 @@ impl State {
                     p.fds.push(id);
                 }
             }
-            // Passed on by `on_event`, before this runs.
+            // Not the plugin's own affair: the application takes it.
             Request::Transport(_) => {}
         }
     }

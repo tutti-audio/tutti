@@ -100,7 +100,7 @@ use tutti_platform::Executor;
 use tutti_plugin_db::Loadable;
 use tutti_plugin_host::{
     InProcessClient, InvalidateSink, ParameterChangeSink, PluginControls, PluginHandle, PluginNode,
-    Rebinder, RefreshSink, TransportSink, client_over,
+    Rebinder, RefreshSink, client_over,
 };
 use tutti_plugin_ipc::{
     Ipc, IpcConfig, IpcController, IpcEvent, LaunchSpec, Launched, LoadRequest, PluginBridge,
@@ -200,7 +200,6 @@ pub struct PluginClient<S = Unbound> {
     param_sink: ParameterChangeSink,
     refresh_sink: RefreshSink,
     invalidate_sink: InvalidateSink,
-    transport_sink: TransportSink,
     /// The out-of-process plugin's control side (its bridge and the server's lifetime
     /// guard), shared with `PluginClient::handle`.
     served: IpcController,
@@ -235,7 +234,6 @@ struct EventRoute {
     params: ParameterChangeSink,
     refresh: RefreshSink,
     invalidate: InvalidateSink,
-    transport: TransportSink,
     chunks: Arc<tutti_plugin_types::ChunkCounters>,
 }
 
@@ -264,13 +262,15 @@ impl EventRoute {
                 ResyncClass::Refresh(r) => self.refresh.fire(r),
                 ResyncClass::Invalidate(i) => self.invalidate.fire(i),
             },
-            IpcEvent::ServerLosses(losses) => self.chunks.note_server_losses(losses),
+            IpcEvent::ServerLosses(losses) => self.chunks.note_server_losses(*losses),
             // A rate's or a mode's answer is the lifecycle's: the node's pump
             // reports it.
             IpcEvent::Told(_) => {}
             // The wake it raises is bound through `Driven::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
+            // `Ipc` already rang the bell of the facet that takes them.
+            IpcEvent::TransportQueued => {}
             // The table arrived in the news: `Ipc` already stored it and raised
             // `Request::MidiCcAssignmentChanged`.
             IpcEvent::MidiMapChanged { .. } => {}
@@ -280,7 +280,6 @@ impl EventRoute {
             | IpcEvent::Crashed { .. } => {}
             // The layout is read from the link when the `Io` resync that follows it lands.
             IpcEvent::IoLayout(_) => {}
-            IpcEvent::Transport { request } => self.transport.fire(request),
         }
     }
 }
@@ -423,7 +422,6 @@ impl PluginClient<Unbound> {
         let param_sink = ParameterChangeSink::new();
         let refresh_sink = RefreshSink::new();
         let invalidate_sink = InvalidateSink::new();
-        let transport_sink = TransportSink::new();
 
         // Route the bridge's events into the shared cells and sinks, through
         // `Ipc::forward_events`. The listener runs on the bridge thread and
@@ -438,7 +436,6 @@ impl PluginClient<Unbound> {
             params: param_sink.clone(),
             refresh: refresh_sink.clone(),
             invalidate: invalidate_sink.clone(),
-            transport: transport_sink.clone(),
             chunks: Arc::clone(ipc.chunk_counters()),
         };
         ipc.forward_events(Some(Arc::new(move |ev| route.hear(ev))));
@@ -485,7 +482,6 @@ impl PluginClient<Unbound> {
             param_sink,
             refresh_sink,
             invalidate_sink,
-            transport_sink,
             served,
             origin,
             plugin,
@@ -526,7 +522,6 @@ impl PluginClient<Unbound> {
             param_sink,
             refresh_sink,
             invalidate_sink,
-            transport_sink,
             served,
             origin,
             plugin,
@@ -547,7 +542,6 @@ impl PluginClient<Unbound> {
             param_sink,
             refresh_sink,
             invalidate_sink,
-            transport_sink,
             served,
             origin,
             plugin,
@@ -630,8 +624,7 @@ impl<S> PluginClient<S> {
             self.param_sink().clone(),
         )
         .refresh_sink(self.refresh_sink().clone())
-        .invalidate_sink(self.invalidate_sink().clone())
-        .transport_sink(self.transport_sink().clone());
+        .invalidate_sink(self.invalidate_sink().clone());
         match pid {
             Some(pid) => handle.with_server_pid(pid),
             None => handle,
@@ -648,10 +641,6 @@ impl<S> PluginClient<S> {
 
     pub(crate) fn invalidate_sink(&self) -> &InvalidateSink {
         &self.invalidate_sink
-    }
-
-    pub(crate) fn transport_sink(&self) -> &TransportSink {
-        &self.transport_sink
     }
 
     /// Returns a handle on this node's host-side controls that stays valid
@@ -761,11 +750,10 @@ mod event_route_tests {
             params: ParameterChangeSink::new(),
             refresh: RefreshSink::new(),
             invalidate: InvalidateSink::new(),
-            transport: TransportSink::new(),
             chunks: Arc::clone(&chunks),
         };
-        route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
-            commands_refused: 2,
+        let told = |commands_refused| tutti_plugin_types::ServerLosses {
+            commands_refused,
             edits_refused: 1,
             off_context_calls: tutti_units::Calls::new(4),
             detached_tasks: 3,
@@ -774,32 +762,11 @@ mod event_route_tests {
             flushes_failed: tutti_units::Calls::new(7),
             panicked_callbacks: tutti_units::Calls::new(2),
             log_lines_lost: tutti_units::Losses::lost(9),
-        }));
-        assert_eq!(
-            controls.server_losses(),
-            tutti_plugin_types::ServerLosses {
-                commands_refused: 2,
-                edits_refused: 1,
-                off_context_calls: tutti_units::Calls::new(4),
-                detached_tasks: 3,
-                lanes_lost: 1,
-                nonfinite_blocks: tutti_units::Blocks::new(6),
-                flushes_failed: tutti_units::Calls::new(7),
-                panicked_callbacks: tutti_units::Calls::new(2),
-                log_lines_lost: tutti_units::Losses::lost(9),
-            }
-        );
-        route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
-            commands_refused: 5,
-            edits_refused: 1,
-            off_context_calls: tutti_units::Calls::new(4),
-            detached_tasks: 3,
-            lanes_lost: 1,
-            nonfinite_blocks: tutti_units::Blocks::new(6),
-            flushes_failed: tutti_units::Calls::new(7),
-            panicked_callbacks: tutti_units::Calls::new(2),
-            log_lines_lost: tutti_units::Losses::lost(9),
-        }));
+            transport_refused: tutti_units::Losses::refused(2),
+        };
+        route.hear(IpcEvent::ServerLosses(Box::new(told(2))));
+        assert_eq!(controls.server_losses(), told(2));
+        route.hear(IpcEvent::ServerLosses(Box::new(told(5))));
         assert_eq!(controls.server_losses().commands_refused, 5);
         // The server's sanitized blocks are blocks the node's own count adds to.
         assert_eq!(

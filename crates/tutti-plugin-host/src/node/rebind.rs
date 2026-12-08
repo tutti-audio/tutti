@@ -224,7 +224,7 @@ where
     /// restart for new buses among it) and carries it out. What a handle's
     /// `editor_idle` does for an in-process plugin; an out-of-process plugin's handle
     /// has no instance to tick, so its rebinder does. What it finds (a
-    /// latency or tail that moved, a request of the transport, a refused rate,
+    /// latency or tail that moved, a refused rate,
     /// the plugin's death) is delivered to the handle's listeners as the
     /// handle's own `editor_idle` delivers it, so what the plugin raised while
     /// that ran is not lost to this pump; an out-of-process plugin's own listener
@@ -932,7 +932,7 @@ mod tests {
         let heard: Arc<Mutex<Vec<PluginInvalidation>>> = Arc::default();
         let reporting = Reporting {
             invalidate: crate::InvalidateSink::new(),
-            transport: crate::TransportSink::new(),
+            transport: tutti_plugin_types::BellSlot::default(),
             settings_only: false,
         };
         let sink = Arc::clone(&heard);

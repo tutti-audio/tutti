@@ -1718,6 +1718,8 @@ pub struct Plugin<'a> {
     figures: Figures,
     /// The session's deadlines, for a question asked of a plugin in this process.
     timer: &'a tutti_platform::Timer,
+    /// The session's bells: a facet's wait makes its bell here.
+    bells: &'a tutti_rt::Bells,
 }
 
 impl<'a> Plugin<'a> {
@@ -1726,13 +1728,32 @@ impl<'a> Plugin<'a> {
         hosted: &'a HostedPlugin,
         figures: Figures,
         timer: &'a tutti_platform::Timer,
+        bells: &'a tutti_rt::Bells,
     ) -> Self {
         Self {
             node,
             hosted,
             figures,
             timer,
+            bells,
         }
+    }
+
+    /// The plugin's `A` ability, for the app to take: what one format's plugin
+    /// can do that the others cannot. [`ClapTransportControl`](crate::ClapTransportControl)
+    /// is a CLAP plugin's requests of the transport, which the app answers or
+    /// ignores.
+    ///
+    /// # Errors
+    ///
+    /// [`Absent::NotExpressible`](crate::Absent::NotExpressible) when the plugin's format has no `A`,
+    /// [`Absent::Unclassified`](crate::Absent::Unclassified) when the plugin has no known format,
+    /// [`Absent::Taken`](crate::Absent::Taken) while a facet of `A` of this plugin lives, and
+    /// [`Absent::Unbuilt`](crate::Absent::Unbuilt) when the hosting built nothing to carry it.
+    pub fn facet<A: tutti_plugin_host::Ability>(
+        &self,
+    ) -> Result<tutti_plugin_host::Facet<A>, crate::Absent> {
+        self.hosted.handle.facet::<A>(&self.bells.handle())
     }
 
     /// The plugin's node.
@@ -2092,6 +2113,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted,
                     self.graph.plugin_figures(node),
                     &self.plugins.timer,
+                    self.background.bells(),
                 )
             })
             .ok_or_else(|| crate::NoSuchNode::new(node))
@@ -2127,6 +2149,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 hosted,
                 self.graph.plugin_figures(node),
                 &self.plugins.timer,
+                self.background.bells(),
             )
         })
     }
@@ -3920,6 +3943,22 @@ mod tests {
             rig.session.plugin_view(rig.node).unwrap().health(),
             PluginHealth::Died { .. }
         ));
+    }
+
+    /// **A hosted plugin gives its abilities through the session's view**: a plugin
+    /// with no known format answers `Absent::Unclassified`.
+    /// Spec: tutti.ext-clap-transport-control.model#1
+    #[test]
+    fn a_view_answers_a_facet_a_plugin_of_another_format_cannot_give() {
+        let rig = rig(Some(vec![1]));
+        let view = rig.session.plugin_view(rig.node).unwrap();
+        assert_eq!(
+            view.facet::<tutti_plugin_host::ClapTransportControl>()
+                .unwrap_err(),
+            tutti_plugin_types::Absent::Unclassified(
+                tutti_plugin_types::AbilityId::ClapTransportControl
+            )
+        );
     }
 
     /// **A hosted plugin replaced by a native node is no longer hosted**

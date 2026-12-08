@@ -23,7 +23,7 @@ impl ClapLoaded {
     /// `pool` — the calling thread taking part — and returns once all have
     /// run. When `pool` is busy (the call comes from a participant of a job
     /// already running on it, a graph block), the request is refused
-    /// ([`tutti_graph::Pool::try_run`]) rather than waiting on that job. A pool of one
+    /// ([`tutti_graph_node::Helpers::try_run`]) rather than waiting on that job. A pool of one
     /// participant is treated as none: the plugin's own fallback serves it as
     /// well.
     ///

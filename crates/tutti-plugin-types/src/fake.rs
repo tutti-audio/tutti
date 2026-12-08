@@ -330,6 +330,11 @@ struct Shared {
     host_gestures: AtomicBool,
     host_edits: Arc<crate::HostEdits>,
     gestures: Mutex<Vec<ParamEdit>>,
+    /// Whether the fake is a CLAP plugin (`FakePlugin::as_clap`), and the
+    /// queue its host built for the plugin's transport requests, if it built
+    /// one (`FakePlugin::with_transport_cells`).
+    clap: AtomicBool,
+    transport: std::sync::OnceLock<crate::TransportCells>,
     /// The threads the fake's loads were dropped on (`FakePlugin::dropped_on`).
     dropped_on: Mutex<Vec<std::thread::ThreadId>>,
 }
@@ -395,6 +400,10 @@ impl Shared {
         let class = if self.host_gestures.load(Ordering::Relaxed) {
             PluginClass::Au {
                 component_type: crate::AuComponentType::Effect,
+            }
+        } else if self.clap.load(Ordering::Relaxed) {
+            PluginClass::Clap {
+                features: Vec::new(),
             }
         } else {
             PluginClass::Unknown
@@ -464,6 +473,8 @@ impl FakePlugin {
             host_gestures: AtomicBool::new(false),
             host_edits: Arc::default(),
             gestures: Mutex::new(Vec::new()),
+            clap: AtomicBool::new(false),
+            transport: std::sync::OnceLock::new(),
             dropped_on: Mutex::new(Vec::new()),
         });
         let origin = open_as(&shared);
@@ -758,6 +769,23 @@ impl FakePlugin {
         self.0.host_gestures.store(true, Ordering::Relaxed);
     }
 
+    /// Makes the fake a CLAP plugin whose host built no transport queue: a
+    /// load opened after this call is the one that is.
+    pub fn as_clap(&self) {
+        self.0.clap.store(true, Ordering::Relaxed);
+    }
+
+    /// Makes the fake a CLAP plugin whose host built a queue for its transport
+    /// requests, and returns the queue: what a test pushes is what the plugin
+    /// asked. A load opened after this call is the one that has it.
+    pub fn with_transport_cells(&self) -> crate::TransportCells {
+        self.as_clap();
+        self.0
+            .transport
+            .get_or_init(crate::TransportCells::new)
+            .clone()
+    }
+
     /// The host's gestures the plugin applied, in order.
     #[must_use]
     pub fn gestures(&self) -> Vec<ParamEdit> {
@@ -920,6 +948,10 @@ impl ValueTable {
 }
 
 impl Driven for FakeLoaded {
+    fn transport_cells(&self) -> Option<&crate::TransportCells> {
+        self.shared.transport.get()
+    }
+
     fn host_edits(&self) -> Option<&Arc<crate::HostEdits>> {
         self.shared
             .host_gestures

@@ -663,7 +663,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     pub fn report_settings_to(&mut self, invalidate: crate::InvalidateSink) {
         self.reporting = Some(Reporting {
             invalidate,
-            transport: crate::TransportSink::new(),
+            transport: tutti_plugin_types::BellSlot::default(),
             settings_only: true,
         });
     }

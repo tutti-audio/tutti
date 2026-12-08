@@ -324,6 +324,12 @@ pub use plugin::{
     StateRestore, StateStartError, StateView, SwapPluginError,
 };
 
+// The plugin abilities `Plugin::facet` takes and answers with.
+#[cfg(feature = "plugin")]
+pub use tutti_plugin_host::{Ability, ClapTransportControl, Door, Facet};
+#[cfg(feature = "plugin")]
+pub use tutti_plugin_types::{AbilityId, Absent, TransportRequest};
+
 #[cfg(feature = "plugin")]
 use hang::HangDetector;
 #[cfg(feature = "plugin")]

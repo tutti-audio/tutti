@@ -16,7 +16,8 @@ use crate::exec::loss::Dropped;
 use crate::exec::par::{Block, BlockInputs};
 use crate::exec::slots::SlotFlags;
 use tutti_graph_node::{
-    Env, PlayClock, ProjectValues, TransportChanges, TransportHistory, TransportPosition,
+    CallerOnly, Env, Helpers, PlayClock, ProjectValues, TransportChanges, TransportHistory,
+    TransportPosition,
 };
 
 /// After a block in which a crossfade reached its end: retire each ended
@@ -352,9 +353,18 @@ impl<F: Float> Executor<F> {
             logs.begin_block();
             // The pool's participants take the plan's tasks when the plan
             // spreads; otherwise the calling thread is the one participant.
+            let par = par.as_mut().expect("a staged plan carries its par");
+            let spread = pool
+                .as_ref()
+                .and_then(|p| par.wake(&**p).map(|wake| (p, wake)));
+            let helpers: Option<&dyn Helpers> = match (spread, pool.as_ref()) {
+                (Some(_), _) => None,
+                (None, Some(p)) if p.participants() > 1 => Some(&**p),
+                (None, _) => Some(&CallerOnly),
+            };
             fade_ended |= crate::exec::par::run_block(
-                par.as_mut().expect("a staged plan carries its par"),
-                pool.as_ref(),
+                par,
+                spread,
                 Block {
                     read: BlockInputs {
                         plan,
@@ -367,6 +377,7 @@ impl<F: Float> Executor<F> {
                         declick: plan.prepare.declick(),
                         inputs,
                         due,
+                        helpers,
                     },
                     dropped: &mut *dropped,
                     // The claim table is sized for the plan's width; slices

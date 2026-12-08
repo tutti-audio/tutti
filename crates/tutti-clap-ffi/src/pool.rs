@@ -92,7 +92,7 @@ pub unsafe trait TaskPool: Send + Sync + 'static {
 /// under the audio thread's float mode, as the helpers run the plugin's DSP on
 /// its behalf.
 ///
-/// It takes the one pool whose `try_run` is known to keep the contract (its
+/// It takes the one pool whose [`Helpers::try_run`](tutti_graph_node::Helpers::try_run) is known to keep the contract (its
 /// gate closes a job to late entrants and waits for the ones inside), not any
 /// `tutti_graph::Pool`: that trait is safe to implement, and a wrong
 /// implementation would make the `unsafe impl` below false.
@@ -110,14 +110,17 @@ impl GraphPool {
     ///
     /// struct Early;
     ///
-    /// impl tutti_graph::Pool for Early {
+    /// impl tutti_graph_node::Helpers for Early {
     ///     fn participants(&self) -> usize {
     ///         2
     ///     }
-    ///     fn run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) {}
     ///     fn try_run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) -> bool {
     ///         true
     ///     }
+    /// }
+    ///
+    /// impl tutti_graph::Pool for Early {
+    ///     fn run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) {}
     ///     fn waits(&self) -> tutti_rt::BlockWaits {
     ///         unimplemented!()
     ///     }
@@ -134,7 +137,7 @@ impl GraphPool {
     /// gate allocation on its participants, say).
     ///
     /// # Safety
-    /// `pool.try_run` must keep [`TaskPool::try_run`]'s contract: when it
+    /// `pool`'s `Helpers::try_run` must keep [`TaskPool::try_run`]'s contract: when it
     /// returns `true`, no participant is inside the job or can enter it later,
     /// and every participant ran it. A wrapper that only decorates the job of
     /// a `WorkerPool` does.

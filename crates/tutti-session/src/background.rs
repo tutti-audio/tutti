@@ -94,8 +94,11 @@ impl Background {
 
     /// The session's bells: a future that awaits the audio thread makes its bell here.
     #[cfg_attr(
-        not(feature = "capture"),
-        expect(dead_code, reason = "the take's pump (feature `capture`) is its user")
+        not(any(feature = "capture", feature = "plugin")),
+        expect(
+            dead_code,
+            reason = "the take's pump (feature `capture`) and a plugin's facet (feature `plugin`) are its users"
+        )
     )]
     pub(crate) fn bells(&self) -> &Bells {
         &self.bells

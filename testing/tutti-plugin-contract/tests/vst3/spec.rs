@@ -14,14 +14,14 @@ use tutti_fixtures::main_thread;
 use tutti_fixtures::midi;
 use tutti_graph_node::{Offset, UmpAt};
 
-use tutti_plugin_contract::spec::{Mode, Param};
+use tutti_plugin_contract::spec::{Mode, PROGRAM_ID, Param};
 use tutti_plugin_contract::{
     Active, BLOCK, Format, Kind, RATE, Render, ThroughController, Vst3, Vst3Cpp, prepare, select,
     set_mode, transcript,
 };
 use tutti_plugin_types::{
-    Control, EditPasses, ParameterChanges, ProcessContext, Processor, Samples, TransportChange,
-    TransportInfo, Wraps, Writes,
+    Control, EditPasses, ParameterChanges, PresetId, ProcessContext, Processor, Samples,
+    TransportChange, TransportInfo, Wraps, Writes,
 };
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, NoteVelocity, U7};
 use tutti_units::Normalized;
@@ -251,6 +251,37 @@ fn a_point_past_the_block_is_never_told<F: Format<L = Vst3Loaded>>() {
     assert_eq!(told, [(in_second_piece, 0.25)]);
 }
 
+/// **A program loaded into an active plugin reaches its next block**: the
+/// program is a write of the `kIsProgramChange` parameter, and the plugin's own
+/// state stream does not hold it, so the host queues it to the processor, which
+/// tells it as that parameter's point (`index / 2` normalized) in the next block.
+/// Spec: vst3.IUnitInfo.getProgramListInfo, vst3.IAudioProcessor.process
+fn a_program_loaded_while_active_reaches_the_next_block<F: Format<L = Vst3Loaded>>() {
+    let mut a = active::<F>();
+    let programs = &tutti_plugin_contract::spec::PROGRAMS;
+    let index = 2;
+    let id = PresetId::Program {
+        list_id: programs.list_id,
+        index,
+    };
+    assert_eq!(
+        Wraps::load_preset(a.controller_mut(), main_thread(), &id),
+        Ok(())
+    );
+    silent_block(&mut a, &[]);
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let program = t
+        .of(Kind::Param)
+        .filter(|e| e.id == PROGRAM_ID.get())
+        .last();
+    let want = f64::from(index) / (programs.names.len() - 1) as f64;
+    assert_eq!(
+        program.map(|e| e.value),
+        Some(want),
+        "the processor heard {program:?}"
+    );
+}
+
 macro_rules! vst3_cases {
     ($($case:ident),*) => {
         mod rust { use super::*; $( #[test] fn $case() { super::$case::<Vst3>() } )* }
@@ -265,5 +296,6 @@ vst3_cases!(
     an_editors_edit_reaches_the_processor,
     a_parameter_written_while_not_processing_is_flushed,
     an_event_past_the_block_is_counted_and_never_told,
-    a_point_past_the_block_is_never_told
+    a_point_past_the_block_is_never_told,
+    a_program_loaded_while_active_reaches_the_next_block
 );

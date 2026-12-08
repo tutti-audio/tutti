@@ -40,8 +40,8 @@ use tutti::Target;
 use futures_lite::future::block_on;
 
 use tutti::midi::{Address, Message, MidiChannel, NoteNumber, TimedMidiEvent, U7, Ump, Voice1};
-use tutti::plugin::PresetSupport;
 use tutti::plugin::catalog::{CatalogConfig, PluginDb, StandardLocations};
+use tutti::plugin::{ClapTransportControl, PresetSupport};
 use tutti::session::Peer as _;
 use tutti::{
     Beat, Bounce, Catalog, Encoding, Format, LoadPlugin, MainOutput, MaxBlock, Mention, ParamId,
@@ -237,7 +237,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // 9. Events. What the plugin reports (its own edit of a parameter, a new
+    // 9. A CLAP plugin's own requests of the transport (its play button, a tempo
+    //    it wants) are the plugin's `ClapTransportControl` facet: one taker, the
+    //    requests in the order made, the newest refused and counted at a full
+    //    queue. The app decides what each one does, and may do nothing; another
+    //    format's plugin answers `Absent`.
+    match session.plugin_view(node)?.facet::<ClapTransportControl>() {
+        Ok(mut requests) => {
+            for request in requests.by_ref() {
+                eprintln!("the plugin asks the transport: {request:?}");
+            }
+            eprintln!("{:?} refused at a full queue", requests.overflow());
+        }
+        Err(absent) => eprintln!("no transport requests: {absent}"),
+    }
+
+    // 10. Events. What the plugin reports (its own edit of a parameter, a new
     //    tail) and what happens to it (died, reloading) is one stream: the
     //    session's `SessionEvent::Plugin`, named by the key it was declared under. A host reads it from
     //    `update()`; there is no callback to install and none to clear.
@@ -253,7 +268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // 10. Bounce four beats to a 24-bit WAV. The plugin hears Offline while it
+    // 11. Bounce four beats to a 24-bit WAV. The plugin hears Offline while it
     //    renders, and Realtime from the update after the apply.
     //    `replace`: the output named on the command line is overwritten.
     let rendering = session.bounce(

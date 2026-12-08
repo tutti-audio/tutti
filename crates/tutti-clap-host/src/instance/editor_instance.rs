@@ -194,9 +194,6 @@ impl EditorWindow for ClapEditor {
                 Request::RescanParams(scope @ (RescanScope::Info | RescanScope::All)) => {
                     EditPasses::rescan_parameters(&mut self.inner, main, scope);
                 }
-                // The plugin's own buttons ask the host of the instance that
-                // shows them; the host of the session answers.
-                Request::Transport(asked) => self.asked.push(Request::Transport(asked)),
                 // Nothing else is this instance's to serve or to hand on: it
                 // never activates, so a restart, a latency or tail change or a
                 // port change has nothing to restart (the audio instance is
@@ -210,8 +207,14 @@ impl EditorWindow for ClapEditor {
                 | Request::Reload
                 | Request::MidiCcAssignmentChanged
                 | Request::NoteExpressionChanged
+                | Request::Transport(_)
                 | Request::RescanParams(RescanScope::Values | RescanScope::Text) => {}
             }
+        }
+        // The plugin's own buttons ask the host of the instance that shows
+        // them; the host of the session answers.
+        while let Some(asked) = self.inner.host_state.transport.pop() {
+            self.asked.push(Request::Transport(asked));
         }
     }
 
