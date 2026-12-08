@@ -22,15 +22,15 @@ use atomic_float::AtomicF64;
 use tutti_buffers::ChannelLayout;
 use tutti_curve::{Breakpoint, Trajectory};
 use tutti_graph_node::{
-    Cx, ForkByClone, InEvents, Io, Law, Node, NodeKey, Offset, OutEvents, PARAM_EVENTS_PER_ID,
-    ParamEvent, ParamKind, ParamSegment, Prepare, RenderMode, Shape, Status, TransportChanges,
-    TransportPosition, control_in, declick_frames,
+    Cx, ForkByClone, InEvents, Io, Law, MAX_TRANSPORT_CHANGES, Node, NodeKey, Offset, OutEvents,
+    PARAM_EVENTS_PER_ID, ParamEvent, ParamKind, ParamSegment, Prepare, RenderMode, Shape, Status,
+    TransportChanges, TransportPosition, control_in, declick_frames,
 };
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Curve, DepthBy, InputLayer, Layer, LayerClock,
     LayerId, LfoShape, PeriodPoint, Polarity, RateAnchor, SourceId, Waveform,
 };
-use tutti_music::FrameClock;
+use tutti_music::{FrameClock, LoopRange};
 use tutti_nodes::automation::{
     ControlLaneNode, ForeignLaneConfig, LaneControls, LaneKind, PortLane, UnitLaneConfig,
 };
@@ -118,7 +118,7 @@ impl Default for Tape {
 }
 
 /// Events a [`Tape`] holds.
-const TAPE: usize = 64;
+const TAPE: usize = 512;
 const BASE: u64 = 1;
 const OFFSET: u64 = 2;
 const RANGE: u64 = 3;
@@ -1712,43 +1712,110 @@ fn a_constant_layer_is_one_held_value() {
     }
 }
 
+/// What disturbs a plugin lane's walk in a block of `frames`.
+#[derive(Clone, Copy, Debug)]
+enum Disturbance {
+    /// A rolling transport.
+    None,
+    /// A seek at every block's start, after a first block of 31 frames: the
+    /// block starts off the control grid.
+    Seek,
+    /// A loop of 300 frames that wraps inside the block.
+    LoopWrap,
+    /// `MAX_TRANSPORT_CHANGES` seeks inside every block.
+    Changes,
+}
+
+/// The most events one block of a plugin lane sent for its id over eight
+/// blocks of `frames`, with a base move (a knob write), the program's offsets
+/// (a sine layer) and the range (an edit) active, under `disturbance`.
+fn most_events(frames: usize, disturbance: Disturbance) -> usize {
+    let sine = layer(1, beats(1.0), wave(LfoShape::Sine), amount(0.5));
+    let (lane, controls) = ForeignLaneConfig::new(
+        ParamId::new(3),
+        program(None, vec![sine]),
+        unit_line(0.0, 1.0),
+    )
+    .knob(Normalized::of(0.25))
+    .build();
+    let (mut ed, mut exec) = probes(frames, &[], (0.0, 1.0));
+    let tape = Tape::default();
+    wire_taped(&mut ed, 1, lane, 2, &tape);
+    ed.commit().expect("commits");
+    let looping = LoopRange::new(Beat::new(0.0), Beat::new(300.0 / FPB));
+    let mut clock = FrameClock::new(Beat::new(0.0), TEMPO, SampleRate::of(RATE));
+    let seek = |n: u32, k: u32| {
+        TransportPosition::new(
+            true,
+            TEMPO,
+            Beat::new(0.05 + f64::from(n * 9 + k) * 0.01),
+            None,
+        )
+    };
+    if matches!(disturbance, Disturbance::Seek) {
+        let t = TransportPosition::counted(true, TEMPO, clock.origin(), None);
+        block(&mut ed, &mut exec, &t, &TransportChanges::NONE, 31);
+        tape.take();
+    }
+    let mut most = 0;
+    for n in 0..8u32 {
+        if n == 3 {
+            assert!(controls.store(Normalized::of(0.75)));
+            controls.publish_range(unit_line(0.1, 0.9));
+        }
+        let mut changes = TransportChanges::NONE;
+        let t = match disturbance {
+            Disturbance::None => TransportPosition::counted(true, TEMPO, clock.origin(), None),
+            Disturbance::Seek => seek(n, 0),
+            Disturbance::LoopWrap => {
+                TransportPosition::counted(true, TEMPO, clock.origin(), looping)
+            }
+            Disturbance::Changes => {
+                for k in 1..=MAX_TRANSPORT_CHANGES {
+                    let at = Offset::of(
+                        Samples::new(k * frames / (MAX_TRANSPORT_CHANGES + 1) + 1),
+                        Samples::new(frames),
+                    );
+                    changes.push(at, seek(n, k as u32)).expect("room");
+                }
+                seek(n, 0)
+            }
+        };
+        block(&mut ed, &mut exec, &t, &changes, frames);
+        clock.advance(
+            Samples::new(frames),
+            looping.filter(|_| matches!(disturbance, Disturbance::LoopWrap)),
+        );
+        most = most.max(tape.take().len());
+    }
+    most
+}
+
 /// **A plugin lane sends at most `PARAM_EVENTS_PER_ID.in_block` events for its
 /// id in a block**, at any block length: the rate a delivery sizes its room
 /// from follows the block. The block has a base move (a knob write), the
-/// program's offsets (a sine layer on a rolling transport) and the range (an
-/// edit) all active.
+/// program's offsets (a sine layer) and the range (an edit) all active, and
+/// every point a lane adds besides its grid: an unaligned seek (a frame-0
+/// point off the grid at phase 31), a loop's wrap, and the most transport
+/// changes a block holds.
 ///
 /// Spec: tutti.params.deliver#1
 #[test]
 fn a_plugin_lane_sends_no_more_events_per_block_than_the_protocol_rate() {
-    for frames in [32, 128, 1000, 4096] {
-        let sine = layer(1, beats(1.0), wave(LfoShape::Sine), amount(0.5));
-        let (lane, controls) = ForeignLaneConfig::new(
-            ParamId::new(3),
-            program(None, vec![sine]),
-            unit_line(0.0, 1.0),
-        )
-        .knob(Normalized::of(0.25))
-        .build();
-        let (mut ed, mut exec) = probes(frames, &[], (0.0, 1.0));
-        let tape = Tape::default();
-        wire_taped(&mut ed, 1, lane, 2, &tape);
-        ed.commit().expect("commits");
-        let mut host = Host::new();
-        let rate = PARAM_EVENTS_PER_ID.in_block(MaxBlock::of(Samples::new(frames)));
-        let mut most = 0;
-        for n in 0..8u32 {
-            if n == 3 {
-                assert!(controls.store(Normalized::of(0.75)));
-                controls.publish_range(unit_line(0.1, 0.9));
-            }
-            host.roll(&mut ed, &mut exec, frames, &mut Vec::new());
-            most = most.max(tape.take().len());
+    for disturbance in [
+        Disturbance::None,
+        Disturbance::Seek,
+        Disturbance::LoopWrap,
+        Disturbance::Changes,
+    ] {
+        for frames in [32, 100, 128, 1000, 4096] {
+            let rate = PARAM_EVENTS_PER_ID.in_block(MaxBlock::of(Samples::new(frames)));
+            let most = most_events(frames, disturbance);
+            assert!(
+                most <= rate,
+                "{disturbance:?}: {most} events for one id in a block of {frames}, the rate is {rate}"
+            );
         }
-        assert!(
-            most <= rate,
-            "{most} events for one id in a block of {frames}, the rate is {rate}"
-        );
     }
 }
 

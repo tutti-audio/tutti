@@ -15,7 +15,7 @@ use tutti_units::{
 
 use crate::EventDensity;
 use crate::node::declare::Scalar;
-use crate::node::time::Offset;
+use crate::node::time::{MAX_TRANSPORT_CHANGES, Offset};
 
 /// A ramp of one parameter from the value it has at the event's frame to a
 /// target, starting there: linear, or along a [`Law`]
@@ -480,11 +480,21 @@ pub struct ParamEvent {
 /// protocol's rate, which a delivery addressed by id sizes its event room
 /// from ([`in_block`](Self::in_block)).
 ///
-/// A sender emits a base and an offset at each point of its 32-frame control
-/// grid (an [`EventDensity`] of two events a grid point) and the id's range at
-/// frame 0 of every block. The density's rounding can cut one grid point's pair
-/// from a block that starts between two points, so the fixed part is the
-/// range and that pair.
+/// A sender's points are a grid's and a fixed few, each point a base and an
+/// offset (two events). The rate is the sum of
+///
+/// - the id's range, one event at frame 0 of every block;
+/// - a point at frame 0, two events: a seek, a resync or a changed value
+///   starts the block off the grid;
+/// - a point at each transport change, loop wrap, program corner or input
+///   arrival in the block, two events each, at most [`MAX_TRANSPORT_CHANGES`]
+///   of them together;
+/// - the density's rounding, which can cut one grid point's pair from a block
+///   that starts between two points, two events;
+/// - the grid points: a point every 32 frames, two events each
+///   ([`EventDensity`]), counted over the block.
+///
+/// A point past those waits for the next grid frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParamEventRate {
     grid: EventDensity,
@@ -494,7 +504,7 @@ pub struct ParamEventRate {
 /// The [`ParamEventRate`] of the param-event protocol.
 pub const PARAM_EVENTS_PER_ID: ParamEventRate = ParamEventRate {
     grid: EventDensity::per_kiloframe(2 * 1024 / 32),
-    fixed: 3,
+    fixed: 1 + 2 + 2 * MAX_TRANSPORT_CHANGES + 2,
 };
 
 impl ParamEventRate {

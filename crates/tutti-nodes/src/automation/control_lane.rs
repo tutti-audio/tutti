@@ -8,9 +8,9 @@ use atomic_float::AtomicF64;
 use tutti_buffers::Float;
 use tutti_curve::Piece;
 use tutti_graph_node::{
-    Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, Node, NodeParts, Offset,
-    OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader, ParamSegment, PlayReading,
-    Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
+    Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, MAX_TRANSPORT_CHANGES,
+    Node, NodeParts, Offset, OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader,
+    ParamSegment, PlayReading, Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
 };
 use tutti_modulation::{
     CONTROL_GRID, ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS, Parts,
@@ -45,6 +45,13 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     /// Whether a program that is automation alone is sent as the curve's
     /// own shaped pieces (exact mode).
     const SHAPED: bool;
+    /// Whether the lane's points off the control grid are bounded: a
+    /// block's transport changes, loop wraps, program corners and input
+    /// arrivals together are at most [`MAX_TRANSPORT_CHANGES`] points, and
+    /// one past that waits for the next grid frame. The bound a plugin's event
+    /// room is sized from
+    /// ([`PARAM_EVENTS_PER_ID`](tutti_graph_node::PARAM_EVENTS_PER_ID)).
+    const BOUNDED_POINTS: bool;
 
     /// The built-in param behind `addr`, which says whether its values
     /// run on a circle ([`UnitParam::is_circular`]): what the program reads
@@ -124,6 +131,7 @@ impl LaneKind for PortLane {
     type Range = (Option<ParamRangeReader>, RangeView);
     type View = RangeView;
     const SHAPED: bool = true;
+    const BOUNDED_POINTS: bool = false;
 
     fn unit(addr: UnitAddr) -> Option<UnitParam> {
         Some(addr.param)
@@ -181,6 +189,7 @@ impl LaneKind for ForeignLane {
     type Range = Reader<LineRange<Normalized>>;
     type View = LineRange<Normalized>;
     const SHAPED: bool = false;
+    const BOUNDED_POINTS: bool = true;
 
     fn unit(_: ParamId) -> Option<UnitParam> {
         None
@@ -359,6 +368,10 @@ struct Input {
 #[derive(Clone, Copy)]
 struct Walk {
     flight: Option<Flight>,
+    /// The points off the grid this block's walk has made so far: its
+    /// transport changes, and the wraps, corners and input arrivals it chose
+    /// ([`LaneKind::BOUNDED_POINTS`]).
+    off_grid: usize,
     inputs: [Option<Input>; MAX_LANE_INPUTS],
 }
 
@@ -459,6 +472,7 @@ impl<K: LaneKind> std::fmt::Debug for ControlLaneNode<K> {
 fn fresh_walk() -> Walk {
     Walk {
         flight: None,
+        off_grid: 0,
         inputs: [None; MAX_LANE_INPUTS],
     }
 }
@@ -1080,9 +1094,11 @@ impl<K: LaneKind> Block<'_, K> {
 
         // The next point: the grid, or a corner before it.
         let mut d = if steady { f64::INFINITY } else { grid };
+        let on_grid = d;
         let corners = self.program.next_corner(&time);
+        let room = !K::BOUNDED_POINTS || walk.off_grid < MAX_TRANSPORT_CHANGES;
         let mut consider = |x: Option<f64>| {
-            if let Some(x) = x.filter(|x| *x > 0.0 && x.is_finite()) {
+            if let Some(x) = x.filter(|x| room && *x > 0.0 && x.is_finite()) {
                 d = d.min(x);
             }
         };
@@ -1092,6 +1108,9 @@ impl<K: LaneKind> Block<'_, K> {
         }
         consider(corners.play.map(|c| c.get() - time.play.get()));
         consider(moving);
+        if d < on_grid {
+            walk.off_grid += 1;
+        }
         if !d.is_finite() {
             // Ramping into a steady value: one grid step.
             d = f64::from(CONTROL_GRID.stride());
@@ -1173,6 +1192,7 @@ impl<K: LaneKind> Block<'_, K> {
         let mut ev = 0usize;
         let mut from = 0usize;
         let mut cur = at_zero.map(|g| (0usize, g));
+        walk.off_grid = changes.len();
         loop {
             if let Some((p, ramp)) = cur {
                 // Input events on this frame land before its point.
@@ -1226,8 +1246,13 @@ impl<K: LaneKind> Block<'_, K> {
                 .iter()
                 .find(|e| self.input_of(e).is_some())
                 .map(|e| e.offset.index())
-                .filter(|&i| i < len);
+                .filter(|&i| {
+                    i < len && (!K::BOUNDED_POINTS || walk.off_grid < MAX_TRANSPORT_CHANGES)
+                });
             let next = [sched, change, input].into_iter().flatten().min();
+            if next.is_some() && next == input && input != sched && input != change {
+                walk.off_grid += 1;
+            }
             match next {
                 Some(p) => cur = Some((p, false)),
                 None => return Ok(()),
