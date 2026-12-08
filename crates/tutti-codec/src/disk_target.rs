@@ -45,38 +45,34 @@ impl DiskTarget {
     #[must_use]
     pub fn in_place(self) -> Self {
         match self {
-            Self::Staged(staged) => {
-                let in_place = InPlace::new(staged.target());
-                Self::InPlace(if staged.refuses_existing() {
-                    in_place.create_new()
-                } else {
-                    in_place
-                })
-            }
+            Self::Staged(staged) => Self::at(staged.target(), true, staged.refuses_existing()),
             in_place @ Self::InPlace(_) => in_place,
         }
     }
 
     /// The same kind of target, with the same refusal, at another path.
     pub(crate) fn with_path(&self, path: &Path) -> Self {
+        Self::at(
+            path,
+            matches!(self, Self::InPlace(_)),
+            self.refuses_existing(),
+        )
+    }
+
+    fn refuses_existing(&self) -> bool {
         match self {
-            Self::Staged(staged) => {
-                let to = Staged::new(path);
-                Self::Staged(if staged.refuses_existing() {
-                    to.create_new()
-                } else {
-                    to
-                })
-            }
-            Self::InPlace(in_place) => {
-                let to = InPlace::new(path);
-                Self::InPlace(if in_place.refuses_existing() {
-                    to.create_new()
-                } else {
-                    to
-                })
-            }
+            Self::Staged(staged) => staged.refuses_existing(),
+            Self::InPlace(in_place) => in_place.refuses_existing(),
         }
+    }
+
+    fn at(path: &Path, in_place: bool, refuses: bool) -> Self {
+        let target = if in_place {
+            Self::InPlace(InPlace::new(path))
+        } else {
+            Self::Staged(Staged::new(path))
+        };
+        if refuses { target.create_new() } else { target }
     }
 
     /// The path the file lands at.
