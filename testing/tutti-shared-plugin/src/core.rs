@@ -423,8 +423,6 @@ pub const GESTURE_VALUES: [f64; 2] = [0.375, 0.625];
 /// The AU declares `kAudioUnitProperty_ClassInfoFromDocument` (the AU shell,
 /// "State"); every other shell treats it as [`NOTICE_NONE`].
 pub const NOTICE_DOCUMENT_STATE: u32 = 3;
-/// Number of notice behaviours.
-pub const NOTICES: u32 = 4;
 /// The AU shell pulls its input bus 0 in one call over the block (the default).
 pub const PULLS_WHOLE: u32 = 0;
 /// The AU shell pulls bus 0 in two calls: the block's first half, then the rest at

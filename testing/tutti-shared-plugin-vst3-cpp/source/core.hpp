@@ -56,7 +56,7 @@ constexpr uint32_t kLogTransports = 16;
 // The notice byte (core.rs, "Notice"): none, an edit on every state load, or one gesture on `aux` on every
 // state load (its begin, a change to each of kGestureValues, its end). The fourth, the AU's document-state
 // declaration, is no notice here.
-constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNoticeDocumentState = 3, kNotices = 4;
+constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNoticeDocumentState = 3;
 // The input pulls selection (core.rs, "Input pulls"): bits 18 and 19 of the mode word, read by the AU shell alone; this plugin keeps it and records no pull.
 constexpr uint32_t kPulls = 3;
 constexpr double kGestureValues[2] = {0.375, 0.625};

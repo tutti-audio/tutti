@@ -222,6 +222,10 @@ pub(crate) struct RenderScratch {
     /// Channels of zeros the same shape as `inputs`, which a pull that asks for
     /// a pointer outside the staged block is pointed at.
     silence: AlignedChannels,
+    /// The answer a pull with null buffers is pointed at when it starts inside
+    /// or before the staged block: leading zeros, then the staged frames, then
+    /// zeros. The same shape as `inputs`, so the pointer is 16-byte aligned.
+    answer: AlignedChannels,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
@@ -259,6 +263,7 @@ impl RenderScratch {
             outputs: AlignedChannels::new(out_ch, size),
             inputs: AlignedChannels::new(in_ch.max(out_ch), size),
             silence: AlignedChannels::new(in_ch.max(out_ch), size),
+            answer: AlignedChannels::new(in_ch.max(out_ch), size),
             sample_position: 0.0,
             block_start: 0.0,
             staged: false,
@@ -621,11 +626,18 @@ unsafe fn fill_input(
         if buf.mData.is_null() {
             let planar = buf.mNumberChannels <= 1;
             let supplied = match window {
-                Some((0, skip)) => scratch
-                    .inputs
-                    .get_mut(ch)
-                    .map(|channel| &mut channel[skip..]),
-                _ => scratch.silence.get_mut(ch),
+                Some((lead, skip)) => scratch.answer.get_mut(ch).map(|out| {
+                    let staged = scratch.inputs.get(ch).map_or(&[][..], |c| &c[skip..]);
+                    let n = requested.saturating_sub(lead).min(staged.len());
+                    let end = requested.min(out.len());
+                    let lead = lead.min(end);
+                    out[..lead].fill(f32::SILENCE);
+                    let n = n.min(end - lead);
+                    out[lead..lead + n].copy_from_slice(&staged[..n]);
+                    out[lead + n..end].fill(f32::SILENCE);
+                    out
+                }),
+                None => scratch.silence.get_mut(ch),
             };
             match supplied {
                 Some(src) if planar => {
@@ -1287,6 +1299,45 @@ mod tests {
             block,
             tutti_fixtures::panic_tally(),
         )
+    }
+
+    /// A null-`mData` pull starting before the block leads with zeros then the
+    /// staged frames, flagged real; one from an odd frame is answered at a
+    /// 16-byte aligned pointer (`process.au#5`).
+    #[test]
+    fn a_null_pull_is_answered_with_leading_zeros_and_aligned() {
+        let (mut scratch, ramp) = ramp_scratch(128, 0.0);
+        for (offset, frames, lead) in [(-64.0, 128usize, 64usize), (33.0, 64, 0)] {
+            let mut list = RenderBufferList::new(ChannelLayout::STEREO);
+            let mut spare = AlignedChannels::new(2, frames);
+            let abl = list.bind(&mut spare, frames as u32);
+            // SAFETY: `abl` is the live, bound list `bind` returned.
+            for buf in unsafe { iter_buffers_mut(abl) } {
+                buf.mData = std::ptr::null_mut();
+                buf.mDataByteSize = (frames * 4) as u32;
+            }
+            let pull = Pull {
+                bus: 0,
+                offset,
+                frames,
+            };
+            // SAFETY: `abl` is a valid list whose `mData` are null.
+            let (status, silent) = unsafe { fill_input(&mut scratch, pull, abl) };
+            assert_eq!(status, 0);
+            assert!(!silent);
+            let skip = offset.max(0.0) as usize;
+            // SAFETY: as above.
+            for buf in unsafe { iter_buffers_mut(abl) } {
+                assert_eq!(buf.mData as usize % CHANNEL_ALIGN, 0, "offset {offset}");
+                assert_eq!(buf.mDataByteSize as usize, frames * 4);
+                // SAFETY: `mData` points at the scratch's answer channel, `frames` long.
+                let got = unsafe { std::slice::from_raw_parts(buf.mData as *const f32, frames) };
+                assert!(got[..lead].iter().all(|&v| v == 0.0));
+                let n = (frames - lead).min(128 - skip);
+                assert_eq!(got[lead..lead + n], ramp[skip..skip + n]);
+                assert!(got[lead + n..].iter().all(|&v| v == 0.0));
+            }
+        }
     }
 
     /// A buffer the unit hands over with a null `mData` is pointed at the staged

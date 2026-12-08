@@ -283,6 +283,9 @@ struct HostCallbacks {
 /// that hands no memory) and the `AudioBufferList` over the input.
 struct Buffers {
     input: [Vec<f32>; CHANNELS],
+    /// What a pull on the second input bus is answered into, so its answer never
+    /// touches the block's input.
+    second: [Vec<f32>; CHANNELS],
     output: [Vec<f32>; CHANNELS],
     /// Backing of an `AudioBufferList` of `CHANNELS` buffers.
     list: Vec<u64>,
@@ -292,6 +295,7 @@ impl Buffers {
     fn new(frames: usize) -> Self {
         Self {
             input: std::array::from_fn(|_| vec![0.0; frames.max(1)]),
+            second: std::array::from_fn(|_| vec![0.0; frames.max(1)]),
             output: std::array::from_fn(|_| vec![0.0; frames.max(1)]),
             list: vec![0; 2 + 2 * CHANNELS],
         }
@@ -327,6 +331,7 @@ struct Frame {
     notify: [Option<(RenderProc, *mut c_void)>; MAX_NOTIFY],
     list: *mut sys::AudioBufferList,
     input_ch: [*mut f32; CHANNELS],
+    second_ch: [*mut f32; CHANNELS],
     output_ch: [*mut f32; CHANNELS],
 }
 
@@ -359,12 +364,14 @@ impl Instance {
             notify: ctl.notify,
             list: std::ptr::null_mut(),
             input_ch: [std::ptr::null_mut(); CHANNELS],
+            second_ch: [std::ptr::null_mut(); CHANNELS],
             output_ch: [std::ptr::null_mut(); CHANNELS],
         };
         if let Some(b) = ctl.buffers.as_mut() {
             frame.list = b.list.as_mut_ptr().cast();
             for c in 0..CHANNELS {
                 frame.input_ch[c] = b.input[c].as_mut_ptr();
+                frame.second_ch[c] = b.second[c].as_mut_ptr();
                 frame.output_ch[c] = b.output[c].as_mut_ptr();
             }
         }
@@ -1556,13 +1563,14 @@ unsafe fn notify(
 ///
 /// # Safety
 ///
-/// `f`'s list and channels are this instance's, sized for the block (`start + n`
+/// `f`'s list and `channels` are this instance's, sized for the block (`start + n`
 /// frames at most); `proc_` and `ud` are the host's callback; `ts` is null or a
 /// valid stamp.
 unsafe fn pull_input(
     core: &Core,
     f: &Frame,
     (proc_, ud): (RenderProc, *mut c_void),
+    channels: &[*mut f32; CHANNELS],
     ts: *const sys::AudioTimeStamp,
     bus: u32,
     (start, n): (u32, u32),
@@ -1574,7 +1582,7 @@ unsafe fn pull_input(
         let list = &mut *f.list;
         list.mNumberBuffers = CHANNELS as u32;
         let buffers = list.mBuffers.as_mut_ptr();
-        for (c, &ptr) in f.input_ch.iter().enumerate() {
+        for (c, &ptr) in channels.iter().enumerate() {
             *buffers.add(c) = sys::AudioBuffer {
                 mNumberChannels: 1,
                 mDataByteSize: n * 4,
@@ -1584,7 +1592,7 @@ unsafe fn pull_input(
         let mut returned = 0u32;
         let status = proc_(ud, &mut returned, ts, bus, n, f.list);
         let mut nonzero = 0u32;
-        for (c, &ptr) in f.input_ch.iter().enumerate() {
+        for (c, &ptr) in channels.iter().enumerate() {
             let (data, bytes) = ((*buffers.add(c)).mData, (*buffers.add(c)).mDataByteSize);
             if data.is_null() {
                 continue;
@@ -1668,7 +1676,16 @@ unsafe extern "C" fn render(
                         ..*t
                     });
                     let stamp = moved.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
-                    let status = pull_input(&i.core, &f, (proc_, ud), stamp, 0, (start, n), two);
+                    let status = pull_input(
+                        &i.core,
+                        &f,
+                        (proc_, ud),
+                        &f.input_ch,
+                        stamp,
+                        0,
+                        (start, n),
+                        two,
+                    );
                     if status != 0 {
                         return status;
                     }
@@ -1685,7 +1702,16 @@ unsafe extern "C" fn render(
                 if i.core.pulls() == core::PULLS_AND_SECOND_BUS {
                     // The unit has one input element: the host answers bus 1
                     // with silence, flagged. The status is not the plugin's to act on.
-                    pull_input(&i.core, &f, (proc_, ud), ts, 1, (0, frames), false);
+                    pull_input(
+                        &i.core,
+                        &f,
+                        (proc_, ud),
+                        &f.second_ch,
+                        ts,
+                        1,
+                        (0, frames),
+                        false,
+                    );
                 }
             } else {
                 for ch in f.input_ch {

@@ -96,6 +96,10 @@ mod ramped {
 
 /// What only the AU has: its unit pulls its input through a render callback the
 /// host answers per pull.
+///
+/// Missing (work to do, follow-up row `au-input-elements`): the host stages input
+/// element 0 only, so a pull on another element is answered with flagged silence
+/// (`process.au#1`, `#3`); the bus-1 case below pins that behaviour.
 mod pulls {
     use tutti_buffers::FloatWidth;
     use tutti_plugin_contract::spec;
