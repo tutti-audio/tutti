@@ -39,7 +39,7 @@ fn written<F: Float>(planes: Vec<Vec<F>>, format: Format) -> (Vec<u8>, Landed) {
     let path = dir.path().join("out.wav");
     let landed = write(
         &wave(SampleRate::SR_48K, &planes),
-        &ToFile::new(&path, Encoding::new(format)),
+        &ToFile::new(&path).encoding(Encoding::new(format)),
     )
     .unwrap();
     (std::fs::read(&path).unwrap(), landed)
@@ -188,7 +188,7 @@ fn an_f64_resample_holds_f64_precision_against_the_analytic_sine() {
         Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F64))).resample(Resample::to(OUT));
     write(
         &wave(SampleRate::SR_48K, &[plane.clone(), plane]),
-        &ToFile::new(&path, encoding.clone()),
+        &ToFile::new(&path).encoding(encoding.clone()),
     )
     .unwrap();
 
@@ -232,7 +232,7 @@ fn a_folded_resampled_wave_reads_back_at_the_encodings_rate_and_channels() {
         .resample(Resample::to(SampleRate::SR_48K));
     let landed = write(
         &wave(SampleRate::SR_96K, &planes),
-        &ToFile::new(&path, encoding.clone()),
+        &ToFile::new(&path).encoding(encoding.clone()),
     )
     .unwrap();
     let reader = hound::WavReader::open(&path).unwrap();
@@ -297,8 +297,7 @@ fn a_width_it_cannot_place_is_an_error_not_a_drop() {
     let path = dir.path().join("refused.wav");
     let err = write(
         &wave(SampleRate::SR_48K, &constants(&[0.1; 5])),
-        &ToFile::new(
-            &path,
+        &ToFile::new(&path).encoding(
             Encoding::new(float_wav()).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
         ),
     )
@@ -324,7 +323,7 @@ fn a_same_width_reorder_reaches_the_file() {
     wave.append_planes(Planes::from_vecs(&planes).unwrap())
         .unwrap();
     let encoding = Encoding::new(float_wav()).channels(ChannelSet::from(default));
-    write(&wave, &ToFile::new(&path, encoding.clone())).unwrap();
+    write(&wave, &ToFile::new(&path).encoding(encoding.clone())).unwrap();
     let samples: Vec<f32> = hound::WavReader::open(&path)
         .unwrap()
         .into_samples::<f32>()
@@ -357,7 +356,7 @@ fn first_frame(planes: &[Vec<f32>], encoding: &Encoding, width: u16) -> Vec<f32>
     let path = dir.path().join("out.wav");
     write(
         &wave(SampleRate::SR_48K, planes),
-        &ToFile::new(&path, encoding.clone()),
+        &ToFile::new(&path).encoding(encoding.clone()),
     )
     .unwrap();
     let reader = hound::WavReader::open(&path).unwrap();
@@ -389,7 +388,7 @@ fn encode_and_write_of_one_wave_give_equal_bytes() {
         .dither_seed(7);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("same.wav");
-    write(&wave, &ToFile::new(&path, encoding.clone())).unwrap();
+    write(&wave, &ToFile::new(&path).encoding(encoding.clone())).unwrap();
     assert_eq!(
         std::fs::read(&path).unwrap(),
         encode(&wave, &encoding).unwrap()
@@ -427,7 +426,7 @@ fn a_chain_that_failed_mid_file_keeps_the_frames_written_and_names_the_file() {
     let stereo = ChannelSet::default_for(ChannelLayout::STEREO);
     let open = || {
         Chain::<f32>::new(
-            &ToFile::new(&path, Encoding::new(float_wav())),
+            &ToFile::new(&path).encoding(Encoding::new(float_wav())),
             &stereo,
             SampleRate::SR_48K,
             Some(Samples::new(3_000)),
@@ -477,10 +476,10 @@ fn a_chain_that_failed_mid_file_keeps_the_frames_written_and_names_the_file() {
     );
 }
 
-/// An existing path is refused by default, with the bytes already there left alone, and
-/// replaced once `replace` is said; the streaming form takes the same destination.
+/// An existing path is refused under `create_new`, with the bytes already there left alone, and
+/// replaced by default; the streaming form takes the same destination.
 #[test]
-fn a_destination_refuses_an_existing_path_unless_it_replaces() {
+fn a_destination_refuses_an_existing_path_under_create_new_and_replaces_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("out.wav");
     std::fs::write(&path, b"sentinel").unwrap();
@@ -489,14 +488,15 @@ fn a_destination_refuses_an_existing_path_unless_it_replaces() {
     let chain =
         |to: &ToFile| Chain::<f32>::new(to, &source, SampleRate::SR_48K, Some(Samples::new(8)));
 
-    let err = chain(&ToFile::new(&path, encoding.clone())).expect_err("the path exists");
+    let err = chain(&ToFile::new(&path).encoding(encoding.clone()).create_new())
+        .expect_err("the path exists");
     assert!(
         matches!(&err, EncodeError::Exists { path: p } if *p == path),
         "{err}"
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"sentinel");
 
-    let mut open = chain(&ToFile::new(&path, encoding.clone()).replace()).unwrap();
+    let mut open = chain(&ToFile::new(&path).encoding(encoding.clone())).unwrap();
     open.block(Interleaved::new(&[0.5f32; 8], ChannelLayout::MONO).unwrap())
         .unwrap();
     open.finalize().unwrap().commit().unwrap();
@@ -511,8 +511,7 @@ fn an_i16_surround_block_folds_to_a_stereo_file_by_the_conversion_rule() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("i16.wav");
     let mut chain = Chain::<f32>::new(
-        &ToFile::new(
-            &path,
+        &ToFile::new(&path).encoding(
             Encoding::new(float_wav()).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
         ),
         &ChannelSet::default_for(ChannelLayout::from(6u8)),
@@ -553,10 +552,9 @@ fn a_plan_that_cannot_fit_is_refused_before_the_file_is_touched() {
     let path = dir.path().join("keep.wav");
     std::fs::write(&path, b"sentinel").unwrap();
     let err = Chain::<f32>::new(
-        &ToFile::new(
-            &path,
-            Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16)))),
-        ),
+        &ToFile::new(&path).encoding(Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(
+            IntDepth::Int16,
+        ))))),
         &ChannelSet::default_for(ChannelLayout::MONO),
         SampleRate::of(1_000.0),
         Some(Samples::new(1 << 32)),
@@ -579,10 +577,9 @@ fn a_plan_that_cannot_fit_is_refused_before_the_file_is_touched() {
 #[test]
 fn an_open_ended_chain_starts_where_a_plan_past_the_limit_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let to = ToFile::new(
-        dir.path().join("take.wav"),
-        Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16)))),
-    );
+    let to = ToFile::new(dir.path().join("take.wav")).encoding(Encoding::new(Format::Wav(
+        Pcm::Int(IntPcm::new(IntDepth::Int16)),
+    )));
     let mono = ChannelSet::default_for(ChannelLayout::MONO);
     let rate = SampleRate::of(1_000.0);
     let refused = Chain::<f32>::new(&to, &mono, rate, Some(Samples::new(1 << 32))).map(drop);
@@ -610,7 +607,7 @@ fn the_limit_is_judged_at_the_output_rate() {
     let mono = ChannelSet::default_for(ChannelLayout::MONO);
     let encoding = Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))));
     Chain::<f32>::new(
-        &ToFile::new(&path, encoding.clone()),
+        &ToFile::new(&path).encoding(encoding.clone()),
         &mono,
         rate,
         Some(plan),
@@ -619,7 +616,7 @@ fn the_limit_is_judged_at_the_output_rate() {
     .expect("2^31 - 1000 mono 16-bit frames fit");
     let doubled = encoding.resample(Resample::to(SampleRate::of(2_000.0)));
     let err = Chain::<f32>::new(
-        &ToFile::new(&path, doubled.clone()),
+        &ToFile::new(&path).encoding(doubled.clone()),
         &mono,
         rate,
         Some(plan),
@@ -651,10 +648,9 @@ fn the_topology_reaches_the_file() {
         let path = dir.path().join(format!("m{case}.wav"));
         let layout = ChannelLayout::from(channels);
         let mut chain = Chain::<f32>::new(
-            &ToFile::new(
-                &path,
-                Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
-            ),
+            &ToFile::new(&path).encoding(Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(
+                IntDepth::Int24,
+            ))))),
             &set,
             SampleRate::of(1_000.0),
             Some(Samples::new(8)),
@@ -675,4 +671,116 @@ fn the_topology_reaches_the_file() {
             8 * u32::from(channels)
         );
     }
+}
+
+/// The extension names the format when no encoding is stated, its case ignored, and a stated
+/// encoding wins over it; the last one stated wins.
+#[test]
+fn the_format_is_the_stated_encoding_else_the_extensions() {
+    let wav = Format::from_extension("wav").unwrap();
+    assert_eq!(
+        ToFile::new("a.WAV").resolve().unwrap(),
+        Encoding::new(wav),
+        "an upper-case extension names the format"
+    );
+    let stated = Encoding::new(int_wav(IntDepth::Int24));
+    let to = ToFile::new("a.xyz").encoding(stated.clone());
+    assert_eq!(
+        to.resolve().unwrap(),
+        stated,
+        "a stated encoding needs no extension"
+    );
+    let to = ToFile::new("a.wav")
+        .encoding(Encoding::new(float_wav()))
+        .encoding(stated.clone());
+    assert_eq!(to.resolve().unwrap(), stated, "the last one stated wins");
+}
+
+/// An unstated encoding whose extension names no format fails where the file is written, at
+/// the stream's start and at the whole write, and creates nothing.
+#[test]
+fn an_unknown_extension_fails_at_each_terminal_and_creates_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = ChannelSet::default_for(ChannelLayout::MONO);
+    for (name, extension) in [("a.xyz", "xyz"), ("a", "(none)")] {
+        let to = ToFile::new(dir.path().join(name));
+        let err = Chain::<f32>::new(&to, &source, SampleRate::SR_48K, None)
+            .expect_err("no format names the extension");
+        assert!(
+            matches!(&err, EncodeError::UnknownExtension { extension: e } if e == extension),
+            "{name}: {err}"
+        );
+        let wave = wave(SampleRate::SR_48K, &[vec![0.5f32; 4]]);
+        let err = write(&wave, &to).expect_err("no format names the extension");
+        assert!(
+            matches!(&err, EncodeError::UnknownExtension { extension: e } if e == extension),
+            "{name}: {err}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// Writing one path twice: the default replaces it with the second contents and leaves no
+/// temporary; `create_new` refuses and leaves the first file whole.
+#[test]
+fn a_path_written_twice_is_replaced_by_default_and_kept_under_create_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("twice.wav");
+    let put = |to: &ToFile, value: f32| write(&wave(SampleRate::SR_48K, &[vec![value; 4]]), to);
+    put(&ToFile::new(&path), 0.25).unwrap();
+    let first = std::fs::read(&path).unwrap();
+    let err = put(&ToFile::new(&path).create_new(), 0.5).expect_err("the path exists");
+    assert!(matches!(err, EncodeError::Exists { .. }), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        first,
+        "the first file is whole"
+    );
+    put(&ToFile::new(&path), 0.5).unwrap();
+    let second = std::fs::read(&path).unwrap();
+    assert_ne!(second, first, "the second contents win");
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        1,
+        "no temporary is left"
+    );
+}
+
+/// In place the file is at its path while it is written, a dropped encoder's header describes
+/// its frames, `create_new` refuses an existing path, and a drop does not remove the file.
+#[test]
+fn an_in_place_file_is_at_its_path_and_survives_a_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("take.wav");
+    let source = ChannelSet::default_for(ChannelLayout::MONO);
+    let to = ToFile::new(&path)
+        .encoding(Encoding::new(float_wav()))
+        .in_place();
+    let mut chain = Chain::<f32>::new(&to, &source, SampleRate::SR_48K, None).unwrap();
+    chain
+        .block(Interleaved::new(&[0.5f32; 6], ChannelLayout::MONO).unwrap())
+        .unwrap();
+    assert!(path.exists(), "the file is at its path during the write");
+    drop(chain);
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(
+        bytes.len(),
+        HEADER + 6 * 4,
+        "the frames written are in the file"
+    );
+    let data = u32::from_le_bytes(bytes[HEADER - 4..HEADER].try_into().unwrap());
+    assert_eq!(
+        data,
+        6 * 4,
+        "the dropped file's header describes its frames"
+    );
+
+    let err = Chain::<f32>::new(&to.clone().create_new(), &source, SampleRate::SR_48K, None)
+        .expect_err("the path exists");
+    assert!(matches!(err, EncodeError::Exists { .. }), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "the refused open leaves it whole"
+    );
 }

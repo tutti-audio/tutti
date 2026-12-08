@@ -137,6 +137,21 @@ fn graph_tap(capacity: usize) -> (Graph, TapReader) {
     (Graph { exec, _ed: ed }, reader)
 }
 
+/// A stereo 32-bit float WAV sink written in place at `path`.
+fn stereo_wav_sink(path: &std::path::Path) -> EncoderSink {
+    let spec = Spec::of_channels(
+        Format::Wav(Pcm::Float(FloatWidth::F32)),
+        ChannelSet::default_for(ChannelLayout::STEREO),
+        SampleRate::SR_48K,
+    );
+    EncoderSink::new(
+        EncoderOptions::new(&spec)
+            .file(tutti_codec::DiskTarget::from(path).in_place())
+            .create()
+            .expect("sink opens"),
+    )
+}
+
 /// **The whole chain, driven pass by pass, with every sample checked.**
 ///
 /// A stepped `PumpLoop`: the counts are exact rather than whatever a scheduler
@@ -154,18 +169,7 @@ fn tapped_frames_reach_the_wav_in_order_through_the_whole_chain() {
         "the tap has two lanes; the sink below is built to match"
     );
 
-    let spec = Spec::of_channels(
-        Format::Wav(Pcm::Float(FloatWidth::F32)),
-        ChannelSet::default_for(ChannelLayout::STEREO),
-        SampleRate::SR_48K,
-    );
-    let sink = EncoderSink::new(
-        EncoderOptions::new(&spec)
-            .file(&path)
-            .in_place()
-            .create()
-            .expect("sink opens"),
-    );
+    let sink = stereo_wav_sink(&path);
 
     let mut pump =
         PumpLoop::new(src, sink, Samples::new(1024)).expect("stereo source into a stereo sink");
@@ -234,18 +238,7 @@ fn interleaved_pushes_and_pumps_lose_no_frames() {
 
     let (mut graph, reader) = graph_tap(2 * 512);
     let src = reader;
-    let spec = Spec::of_channels(
-        Format::Wav(Pcm::Float(FloatWidth::F32)),
-        ChannelSet::default_for(ChannelLayout::STEREO),
-        SampleRate::SR_48K,
-    );
-    let sink = EncoderSink::new(
-        EncoderOptions::new(&spec)
-            .file(&path)
-            .in_place()
-            .create()
-            .expect("sink opens"),
-    );
+    let sink = stereo_wav_sink(&path);
 
     let mut pump =
         PumpLoop::new(src, sink, Samples::new(1024)).expect("stereo source into a stereo sink");
@@ -289,18 +282,7 @@ fn a_gap_in_a_take_is_counted_and_the_file_closes_up_over_it() {
     let path = dir.path().join("gappy.wav");
     let (mut graph, reader) = graph_tap(512);
     let src = reader;
-    let spec = Spec::of_channels(
-        Format::Wav(Pcm::Float(FloatWidth::F32)),
-        ChannelSet::default_for(ChannelLayout::STEREO),
-        SampleRate::SR_48K,
-    );
-    let sink = EncoderSink::new(
-        EncoderOptions::new(&spec)
-            .file(&path)
-            .in_place()
-            .create()
-            .expect("sink opens"),
-    );
+    let sink = stereo_wav_sink(&path);
     let mut pump = PumpLoop::new(src, sink, Samples::new(1024)).expect("pairs");
 
     graph.render(2048);

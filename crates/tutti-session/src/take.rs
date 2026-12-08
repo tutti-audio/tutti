@@ -914,7 +914,7 @@ impl<D: Destination<F>, F: FftFloat> fmt::Debug for Finishing<D, F> {
 /// # use tutti_units::Beat;
 /// # fn go(input: &Input) {
 /// let wav = Format::Wav(Pcm::Float(FloatWidth::F32));
-/// let _ = Record::new(input, ToFile::new("vox.wav", Encoding::new(wav)))
+/// let _ = Record::new(input, ToFile::new("vox.wav").encoding(Encoding::new(wav)))
 ///     .punch(Punch::new(Beat::new(16.0)));
 /// # }
 /// ```

@@ -310,15 +310,11 @@ fn a_stem_that_cannot_be_placed_is_refused_not_truncated() {
     let mut session = session();
     session.patch(wide_on_two_outputs()).expect("patches");
     let wide = node_key::<_, Const>(&session, "wide");
-    let to_mono = Stem::new(wide).to(tutti_codec::ToFile::new(
-        dir.path().join("mono.wav"),
-        Encoding::new(float_wav()).width(ChannelLayout::MONO),
-    ));
+    let to_mono = Stem::new(wide).to(tutti_codec::ToFile::new(dir.path().join("mono.wav"))
+        .encoding(Encoding::new(float_wav()).width(ChannelLayout::MONO)));
     let wrong_width = Stem::new(wide)
-        .to(tutti_codec::ToFile::new(
-            dir.path().join("two.wav"),
-            Encoding::new(float_wav()),
-        ))
+        .to(tutti_codec::ToFile::new(dir.path().join("two.wav"))
+            .encoding(Encoding::new(float_wav())))
         .topology(tutti_buffers::ChannelTopology::default_for(ChannelLayout::STEREO).unwrap());
     for stem in [to_mono, wrong_width] {
         let b = bounce(0.01).stem_with(stem);
@@ -353,13 +349,13 @@ fn every_target_has_the_same_length_and_a_stem_its_own_format() {
     let done = bounced(
         &mut session,
         base(0.25)
-            .main_output(tutti_codec::ToFile::new(
-                &main_output,
-                Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
-                    .resample(Resample::to(tutti_units::SampleRate::SR_44K1)),
-            ))
-            .stem_with(Stem::new(node).to(tutti_codec::ToFile::new(
-                &stem,
+            .main_output(
+                tutti_codec::ToFile::new(&main_output).encoding(
+                    Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
+                        .resample(Resample::to(tutti_units::SampleRate::SR_44K1)),
+                ),
+            )
+            .stem_with(Stem::new(node).to(tutti_codec::ToFile::new(&stem).encoding(
                 Encoding::new(float_wav()).resample(Resample::to(tutti_units::SampleRate::SR_44K1)),
             ))),
     )
@@ -383,11 +379,11 @@ fn every_target_has_the_same_length_and_a_stem_its_own_format() {
     assert!(middle.iter().all(|&s| (s - 0.5).abs() < 1e-3));
 }
 
-/// **A quick stem follows the main output's resample and `replace`**: with a
-/// main output resampled to 44.1 kHz that replaces its path, `stem(node, path)`
-/// is written at 44.1 kHz and the same bounce runs twice over the same paths.
+/// **A quick stem follows the main output's resample and replaces by default**: with a
+/// main output resampled to 44.1 kHz, `stem(node, path)` is written at 44.1 kHz and the same
+/// bounce runs twice over the same paths.
 #[test]
-fn a_quick_stem_follows_the_main_outputs_resample_and_replace() {
+fn a_quick_stem_follows_the_main_outputs_resample_and_replaces_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = session();
     let node = to_main(&mut session, "node", Const::mono(0.5));
@@ -397,13 +393,9 @@ fn a_quick_stem_follows_the_main_outputs_resample_and_replace() {
         bounced(
             &mut session,
             base(0.25)
-                .main_output(
-                    tutti_codec::ToFile::new(
-                        &main_output,
-                        Encoding::new(float_wav()).resample(Resample::to(SampleRate::SR_44K1)),
-                    )
-                    .replace(),
-                )
+                .main_output(tutti_codec::ToFile::new(&main_output).encoding(
+                    Encoding::new(float_wav()).resample(Resample::to(SampleRate::SR_44K1)),
+                ))
                 .stem(node, &stem),
         )
         .expect("a replacing bounce runs again over its own files");
@@ -441,25 +433,20 @@ fn shared_gain_keeps_the_balance_and_each_measures_its_own() {
         let done = bounced(
             session,
             base(0.1)
-                .main_output(tutti_codec::ToFile::new(
-                    &paths[0],
-                    Encoding::new(float_wav()),
-                ))
+                .main_output(
+                    tutti_codec::ToFile::new(&paths[0]).encoding(Encoding::new(float_wav())),
+                )
                 .normalize(target)
                 .stem_with(
                     Stem::new(loud)
-                        .to(tutti_codec::ToFile::new(
-                            &paths[1],
-                            Encoding::new(float_wav()),
-                        ))
+                        .to(tutti_codec::ToFile::new(&paths[1])
+                            .encoding(Encoding::new(float_wav())))
                         .gain(gain),
                 )
                 .stem_with(
                     Stem::new(quiet)
-                        .to(tutti_codec::ToFile::new(
-                            &paths[2],
-                            Encoding::new(float_wav()),
-                        ))
+                        .to(tutti_codec::ToFile::new(&paths[2])
+                            .encoding(Encoding::new(float_wav())))
                         .gain(gain),
                 ),
         )
@@ -543,16 +530,13 @@ fn a_request_that_cannot_work_is_refused_by_name() {
         why(
             &mut session,
             base(0.01)
-                .main_output(tutti_codec::ToFile::new(
-                    path("m.wav"),
-                    Encoding::new(float_wav())
-                ))
+                .main_output(
+                    tutti_codec::ToFile::new(path("m.wav")).encoding(Encoding::new(float_wav()))
+                )
                 .stem_with(
                     Stem::new(node)
-                        .to(tutti_codec::ToFile::new(
-                            path("s.wav"),
-                            Encoding::new(float_wav())
-                        ))
+                        .to(tutti_codec::ToFile::new(path("s.wav"))
+                            .encoding(Encoding::new(float_wav())))
                         .gain(StemGain::Shared),
                 ),
         ),
@@ -562,10 +546,9 @@ fn a_request_that_cannot_work_is_refused_by_name() {
         why(
             &mut session,
             base(0.01)
-                .main_output(tutti_codec::ToFile::new(
-                    path("one.wav"),
-                    Encoding::new(float_wav())
-                ))
+                .main_output(
+                    tutti_codec::ToFile::new(path("one.wav")).encoding(Encoding::new(float_wav()))
+                )
                 .stem(node, path("one.wav")),
         ),
         BounceConfigError::DuplicatePath(path("one.wav"))
@@ -574,10 +557,9 @@ fn a_request_that_cannot_work_is_refused_by_name() {
         why(
             &mut session,
             base(0.01)
-                .main_output(tutti_codec::ToFile::new(
-                    path("m.wav"),
-                    Encoding::new(float_wav())
-                ))
+                .main_output(
+                    tutti_codec::ToFile::new(path("m.wav")).encoding(Encoding::new(float_wav()))
+                )
                 .stem(node, path("two.wav"))
                 .stem(node, path("two.wav")),
         ),
@@ -630,4 +612,45 @@ fn a_node_the_edit_removed_is_refused_where_the_taps_open() {
         }
         other => panic!("expected StemNotInGraph, got {other:?}"),
     }
+}
+
+/// **A quick stem follows the format its main output's extension names**, and a main output
+/// whose extension names none fails the bounce's start, before any file is made.
+#[test]
+fn a_quick_stem_follows_the_main_outputs_extension_and_an_unknown_one_fails_the_start() {
+    let mut session = session();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
+    let dir = tempfile::tempdir().unwrap();
+    let error = bounced(
+        &mut session,
+        base(0.01)
+            .main_output(tutti_codec::ToFile::new(dir.path().join("m.xyz")))
+            .stem(node, dir.path().join("s.wav")),
+    )
+    .map(|_| ())
+    .expect_err("no format names the extension");
+    assert!(
+        matches!(
+            &error,
+            BounceError::Export(tutti_export::RenderError::Encode(
+                tutti_codec::EncodeError::UnknownExtension { extension }
+            )) if extension == "xyz"
+        ),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let stem = dir.path().join("s.stem");
+    bounced(
+        &mut session,
+        base(0.01)
+            .main_output(tutti_codec::ToFile::new(dir.path().join("m.wav")))
+            .stem(node, &stem),
+    )
+    .expect("the main output's extension names the format");
+    let bytes = std::fs::read(&stem).unwrap();
+    assert_eq!(
+        &bytes[..4],
+        b"RIFF",
+        "the stem is the main output's format, not its own name's"
+    );
 }

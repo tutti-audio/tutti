@@ -176,12 +176,10 @@ fn a_failing_sink_fails_the_render_and_no_file_lands() {
     sink.fail_at = Some(2);
     let mut outputs = Outputs::<f32>::new();
     let _ = outputs.file(Output::main_output(FileTarget::new(
-        ToFile::new(
-            &path,
+        ToFile::new(&path).encoding(
             Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
                 .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        )
-        .replace(),
+        ),
     )));
     outputs.sink(Output::main_output(SinkTarget::new(sink)));
     let err = render(

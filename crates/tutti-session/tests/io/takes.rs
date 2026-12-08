@@ -216,10 +216,7 @@ impl<N: 'static> Rig<N> {
 
 /// A WAV of 32-bit float at `path`, as wide as the input.
 fn to_wav(path: std::path::PathBuf) -> ToFile {
-    ToFile::new(
-        path,
-        Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32))),
-    )
+    ToFile::new(path).encoding(Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32))))
 }
 
 fn wav(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
@@ -1027,21 +1024,6 @@ fn dropping_a_session_on_a_driving_thread_returns_without_joining() {
     );
 }
 
-/// Runs a take of the ramp into `target` to its end and returns what it recorded.
-fn record_to_end(target: ToFile) -> Recorded<ToFile> {
-    let mut rig = rig(InputConfig::default(), Samples::new(0));
-    rig.step(256);
-    let take = rig
-        .session
-        .record(Record::new(&rig.input, target))
-        .expect("armed");
-    let take = rig.rolling(take);
-    for _ in 0..16 {
-        rig.step(BLOCK);
-    }
-    rig.resolve(take.finish()).expect("recorded")
-}
-
 /// The names in `dir`, sorted.
 fn names(dir: &tempfile::TempDir) -> Vec<std::ffi::OsString> {
     let mut names: Vec<_> = std::fs::read_dir(dir.path())
@@ -1076,16 +1058,27 @@ fn a_take_onto_an_existing_file_is_refused_at_arming() {
     assert_eq!(names(&dir), [std::ffi::OsString::from("taken.wav")]);
 }
 
-/// **A take with `replace` replaces what is at its path and leaves no temporary file beside
-/// it.**
+/// **A take whose file states no encoding and whose extension names no format is refused when
+/// it is armed, with `UnknownExtension`, and nothing is created.**
 #[test]
-fn a_replacing_take_replaces_an_existing_file_and_leaves_nothing_beside_it() {
+fn a_take_with_an_unknown_extension_is_refused_at_arming() {
     let dir = tempfile::tempdir().unwrap();
-    let path = wav(&dir, "taken.wav");
-    std::fs::write(&path, b"old bytes").unwrap();
-    let done = record_to_end(to_wav(path.clone()).replace());
-    assert_eq!(read(&path).len(), done.frames().get());
-    assert_eq!(names(&dir), [std::ffi::OsString::from("taken.wav")]);
+    for (name, extension) in [("taken.xyz", "xyz"), ("taken", "(none)")] {
+        let mut rig = rig(InputConfig::default(), Samples::new(0));
+        rig.step(256);
+        let Err(error) = rig
+            .session
+            .record(Record::new(&rig.input, ToFile::new(wav(&dir, name))))
+        else {
+            panic!("no format names {name}");
+        };
+        assert!(
+            matches!(&error, TakeError::Open(e)
+                if matches!(&**e, tutti_codec::EncodeError::UnknownExtension { extension: x } if x == extension)),
+            "{error:?}"
+        );
+        assert!(names(&dir).is_empty(), "{name}");
+    }
 }
 
 /// 1000.25 steps of 16 bit, exact in `f32`: a quarter of a step off a code.
@@ -1135,7 +1128,7 @@ fn signal_take(
 
 /// A take into a WAV of the integer type `pcm`.
 fn int_take(path: std::path::PathBuf, pcm: IntPcm) -> ToFile {
-    ToFile::new(path, Encoding::new(Format::Wav(Pcm::Int(pcm))))
+    ToFile::new(path).encoding(Encoding::new(Format::Wav(Pcm::Int(pcm))))
 }
 
 fn int16(path: std::path::PathBuf) -> ToFile {
@@ -1266,7 +1259,7 @@ fn a_file_take_reads_back_at_its_encodings_width_and_rate() {
     let take = rig
         .session
         .record(
-            Record::new(&rig.input, ToFile::new(path.clone(), encoding)).punch(
+            Record::new(&rig.input, ToFile::new(path.clone()).encoding(encoding)).punch(
                 Punch::new(Frame::new(3_000))
                     .until(Frame::new(5_000))
                     .unwrap(),
@@ -1359,8 +1352,7 @@ fn a_stated_dither_seed_is_used_as_given() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (wav(&dir, "a.wav"), wav(&dir, "b.wav"));
     let seeded = |path| {
-        ToFile::new(
-            path,
+        ToFile::new(path).encoding(
             Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16)))).dither_seed(9),
         )
     };

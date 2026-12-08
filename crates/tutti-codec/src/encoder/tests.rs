@@ -9,6 +9,7 @@ use std::io::Cursor;
 use std::io::{Seek, Write};
 use tutti_buffers::ChannelSet;
 use tutti_buffers::FloatWidth;
+use tutti_platform::InPlace;
 use tutti_units::SampleRate;
 
 /// Every format this build writes, at 16 bits where it has a width, with the
@@ -75,20 +76,22 @@ fn listing(dir: &std::path::Path) -> Vec<String> {
     names
 }
 
+/// A file named `take.{ext}` in `dir` that holds `previous`.
+fn previous_take(dir: &std::path::Path, ext: &str) -> std::path::PathBuf {
+    let path = dir.join(format!("take.{ext}"));
+    std::fs::write(&path, b"previous").unwrap();
+    path
+}
+
 /// A staged file appears at its path only when `finish` moves it there, and
-/// `replace` puts it over what was there.
+/// puts it over what was there.
 #[test]
 fn a_file_appears_at_its_path_only_when_finished() {
     let dir = tempfile::tempdir().unwrap();
     for (ext, format) in formats() {
-        let path = dir.path().join(format!("take.{ext}"));
-        std::fs::write(&path, b"previous").unwrap();
+        let path = previous_take(dir.path(), ext);
         let spec = spec(format, 2);
-        let mut encoder = EncoderOptions::new(&spec)
-            .file(&path)
-            .replace()
-            .create()
-            .unwrap();
+        let mut encoder = EncoderOptions::new(&spec).file(&path).create().unwrap();
         encoder
             .write(Interleaved::new(&saw(2, 5_000), spec.layout()).unwrap())
             .unwrap();
@@ -115,15 +118,10 @@ fn a_file_appears_at_its_path_only_when_finished() {
 fn a_dropped_encoder_removes_its_file_and_leaves_the_path_alone() {
     let dir = tempfile::tempdir().unwrap();
     for (ext, format) in formats() {
-        let path = dir.path().join(format!("take.{ext}"));
-        std::fs::write(&path, b"previous").unwrap();
+        let path = previous_take(dir.path(), ext);
         let spec = spec(format, 2);
 
-        let mut dropped = EncoderOptions::new(&spec)
-            .file(&path)
-            .replace()
-            .create()
-            .unwrap();
+        let mut dropped = EncoderOptions::new(&spec).file(&path).create().unwrap();
         dropped
             .write(Interleaved::new(&saw(2, 5_000), spec.layout()).unwrap())
             .unwrap();
@@ -308,14 +306,9 @@ fn an_encoder_can_move_to_another_thread() {
 fn finish_after_a_failed_write_returns_the_first_error_and_puts_nothing_in_place() {
     let dir = tempfile::tempdir().unwrap();
     for (ext, format) in formats() {
-        let path = dir.path().join(format!("take.{ext}"));
-        std::fs::write(&path, b"previous").unwrap();
+        let path = previous_take(dir.path(), ext);
         let spec = spec(format, 2);
-        let mut encoder = EncoderOptions::new(&spec)
-            .file(&path)
-            .replace()
-            .create()
-            .unwrap();
+        let mut encoder = EncoderOptions::new(&spec).file(&path).create().unwrap();
         let first = encoder
             .write(Interleaved::new(&saw(1, 100), ChannelLayout::MONO).unwrap())
             .expect_err("a mono block is not stereo");
@@ -343,7 +336,6 @@ fn a_planned_length_past_the_limit_is_refused_before_the_file_exists() {
     let err = EncoderOptions::new(&spec)
         .planned(Samples::new(limit as usize + 1))
         .file(&path)
-        .replace()
         .create()
         .map(drop)
         .expect_err("one frame past the limit");
@@ -357,7 +349,6 @@ fn a_planned_length_past_the_limit_is_refused_before_the_file_exists() {
     EncoderOptions::new(&spec)
         .planned(Samples::new(limit as usize))
         .file(&path)
-        .replace()
         .create()
         .expect("the limit itself fits");
 }
@@ -442,16 +433,11 @@ fn a_rate_no_header_holds_is_refused_by_every_format() {
 fn a_finalized_file_waits_for_its_commit() {
     let dir = tempfile::tempdir().unwrap();
     for (ext, format) in formats() {
-        let path = dir.path().join(format!("take.{ext}"));
-        std::fs::write(&path, b"previous").unwrap();
+        let path = previous_take(dir.path(), ext);
         let spec = spec(format, 2);
 
         let write = |path: &std::path::Path| {
-            let mut encoder = EncoderOptions::new(&spec)
-                .file(path)
-                .replace()
-                .create()
-                .unwrap();
+            let mut encoder = EncoderOptions::new(&spec).file(path).create().unwrap();
             encoder
                 .write(Interleaved::new(&saw(2, 5_000), spec.layout()).unwrap())
                 .unwrap();
@@ -480,25 +466,27 @@ fn a_finalized_file_waits_for_its_commit() {
     }
 }
 
-/// An existing path is refused, staged and in place, with `Exists`, nothing written and the
-/// file untouched; `replace` puts the new file over it.
+/// An existing path is refused under `create_new`, staged and in place, with `Exists`, nothing
+/// written and the file untouched; the default puts the new file over it.
 #[test]
-fn an_existing_path_is_refused_unless_replaced() {
+fn an_existing_path_is_refused_by_create_new_and_replaced_by_default() {
     let dir = tempfile::tempdir().unwrap();
     for (ext, format) in formats() {
         for in_place in [false, true] {
             let path = dir.path().join(format!("take.{ext}"));
             std::fs::write(&path, b"previous").unwrap();
             let spec = spec(format, 2);
-            let options = || {
-                let options = EncoderOptions::new(&spec).file(&path);
-                if in_place {
-                    options.in_place()
+            let options = |create_new: bool| {
+                let target = DiskTarget::from(&path);
+                let target = if in_place { target.in_place() } else { target };
+                let target = if create_new {
+                    target.create_new()
                 } else {
-                    options
-                }
+                    target
+                };
+                EncoderOptions::new(&spec).file(target)
             };
-            let err = options().create().map(drop).expect_err("it exists");
+            let err = options(true).create().map(drop).expect_err("it exists");
             assert!(
                 matches!(&err, EncodeError::Exists { path: p } if *p == path),
                 "{ext} in_place={in_place}: {err}"
@@ -506,7 +494,7 @@ fn an_existing_path_is_refused_unless_replaced() {
             assert_eq!(std::fs::read(&path).unwrap(), b"previous", "{ext}");
             assert_eq!(listing(dir.path()), [format!("take.{ext}")], "{ext}");
 
-            let mut encoder = options().replace().create().unwrap();
+            let mut encoder = options(false).create().unwrap();
             encoder
                 .write(Interleaved::new(&saw(2, 500), spec.layout()).unwrap())
                 .unwrap();
@@ -518,7 +506,7 @@ fn an_existing_path_is_refused_unless_replaced() {
     }
 }
 
-/// A staged file whose path is taken after the check loses at the commit: the finished file
+/// A `create_new` staged file whose path is taken after the check loses at the commit: the finished file
 /// is kept and named, and the path holds what was put there.
 #[test]
 fn a_staged_commit_that_loses_a_race_keeps_its_file() {
@@ -526,7 +514,10 @@ fn a_staged_commit_that_loses_a_race_keeps_its_file() {
     for (ext, format) in formats() {
         let path = dir.path().join(format!("take.{ext}"));
         let spec = spec(format, 2);
-        let mut encoder = EncoderOptions::new(&spec).file(&path).create().unwrap();
+        let mut encoder = EncoderOptions::new(&spec)
+            .file(DiskTarget::from(&path).create_new())
+            .create()
+            .unwrap();
         encoder
             .write(Interleaved::new(&saw(2, 2_000), spec.layout()).unwrap())
             .unwrap();
@@ -551,8 +542,7 @@ fn an_in_place_file_is_at_its_path_during_the_write() {
         let path = dir.path().join(format!("take.{ext}"));
         let spec = spec(format, 2);
         let mut encoder = EncoderOptions::new(&spec)
-            .file(&path)
-            .in_place()
+            .file(InPlace::new(&path))
             .create()
             .unwrap();
         assert!(path.exists(), "{ext}: there from the start");
@@ -576,8 +566,7 @@ fn an_in_place_failure_is_kept_at_the_path() {
     let path = dir.path().join("take.wav");
     let spec = spec(Format::Wav(crate::Pcm::Float(FloatWidth::F32)), 2);
     let mut encoder = EncoderOptions::new(&spec)
-        .file(&path)
-        .in_place()
+        .file(InPlace::new(&path))
         .create()
         .unwrap();
     encoder
@@ -612,8 +601,7 @@ fn a_dropped_in_place_encoder_leaves_a_wav_whose_header_describes_the_frames() {
         2,
     );
     let mut encoder = EncoderOptions::new(&spec)
-        .file(&path)
-        .in_place()
+        .file(InPlace::new(&path))
         .create()
         .unwrap();
     encoder
@@ -638,8 +626,7 @@ fn a_leaked_in_place_encoder_leaves_a_header_refreshed_every_two_seconds_of_audi
         let path = dir.path().join(format!("crash.{ext}"));
         let spec = at_rate(format, 8_000.0);
         let mut encoder = EncoderOptions::new(&spec)
-            .file(&path)
-            .in_place()
+            .file(InPlace::new(&path))
             .create()
             .unwrap();
         let block = saw(2, BLOCK);
@@ -693,8 +680,7 @@ fn a_spec_that_cannot_be_written_creates_no_in_place_file() {
             SampleRate::SR_44K1,
         );
         EncoderOptions::new(&zero)
-            .file(&path)
-            .in_place()
+            .file(InPlace::new(&path))
             .create()
             .map(drop)
             .expect_err("no channels");

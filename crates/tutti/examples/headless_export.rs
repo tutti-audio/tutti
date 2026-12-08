@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = tone();
     let rendered = block_on(
         session
-            .bounce(first(1.0).main_output(ToFile::new(&path, Encoding::new(FORMAT)).replace()))?
+            .bounce(first(1.0).main_output(ToFile::new(&path).encoding(Encoding::new(FORMAT))))?
             .into_future(),
     );
     let written = session.apply(rendered)?.into_main_output();
@@ -125,11 +125,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         session
             .bounce(
                 first(0.5).main_output(
-                    ToFile::new(
-                        &mono_path,
-                        Encoding::new(FORMAT).width(ChannelLayout::STEREO),
-                    )
-                    .replace(),
+                    ToFile::new(&mono_path)
+                        .encoding(Encoding::new(FORMAT).width(ChannelLayout::STEREO)),
                 ),
             )?
             .into_future(),

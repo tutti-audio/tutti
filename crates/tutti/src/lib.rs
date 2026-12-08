@@ -367,8 +367,8 @@ pub mod types {
         first_frame_at_or_after, snap_to_whole_frame,
     };
     pub use tutti_platform::{
-        Asset, FileStamp, Identity, Instant, Open, Panicked, PriorityRequest, ReadSeek, Staged,
-        StagedCommitError, StagedFile, StagedKeep, WriteTarget,
+        Asset, FileStamp, Identity, InPlace, Instant, Open, Panicked, PriorityRequest, ReadSeek,
+        Staged, StagedCommitError, StagedFile, StagedKeep, WriteTarget,
     };
     pub use tutti_rt::PushError;
     pub use tutti_rt::{

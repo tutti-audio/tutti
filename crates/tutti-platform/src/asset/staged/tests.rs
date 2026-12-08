@@ -142,31 +142,42 @@ fn a_temporary_that_cannot_be_removed_does_not_fail_the_drop() {
 }
 
 /// The temporary sits beside its target (a rename within one directory) and
-/// two stagings of one target do not share a name.
+/// two stagings of one target do not share a name, a clone's included.
 #[test]
-fn the_temporary_is_beside_the_target_and_unique() {
-    let target = Path::new("some/dir/a.wav");
-    let (a, b) = (Staged::new(target), Staged::new(target));
+fn the_temporary_is_beside_the_target_and_unique_per_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("a.wav");
+    let staged = Staged::new(&target);
+    let (a, b) = (staged.clone().open().unwrap(), staged.open().unwrap());
     assert_eq!(a.temp().parent(), target.parent());
     assert_ne!(a.temp(), b.temp());
+    assert_eq!(names(dir.path()).len(), 2);
 }
 
 /// The name is made of the process-wide counter, the clock and the target's
 /// name, so two stagings of one target differ even in one nanosecond, and the
 /// target's own name is in it.
 #[test]
-fn many_stagings_of_one_target_all_differ() {
-    let target = Path::new("a.wav");
-    let names: std::collections::HashSet<_> = (0..1000)
-        .map(|_| Staged::new(target).temp().to_path_buf())
-        .collect();
-    assert_eq!(names.len(), 1000);
-    assert!(names.iter().all(|n| {
+fn many_opens_of_one_staging_all_differ() {
+    let dir = tempfile::tempdir().unwrap();
+    let staged = Staged::new(&dir.path().join("a.wav"));
+    let files: Vec<_> = (0..200).map(|_| staged.clone().open().unwrap()).collect();
+    let temps: std::collections::HashSet<_> = files.iter().map(StagedFile::temp).collect();
+    assert_eq!(temps.len(), 200);
+    assert!(temps.iter().all(|n| {
         n.file_name()
             .unwrap()
             .to_string_lossy()
             .starts_with(".a.wav.")
     }));
+}
+
+#[test]
+fn a_staging_equals_its_clone_and_differs_by_target_or_create_new() {
+    let staged = Staged::new(Path::new("a.wav"));
+    assert_eq!(staged, staged.clone());
+    assert_ne!(staged, Staged::new(Path::new("b.wav")));
+    assert_ne!(staged, staged.clone().create_new());
 }
 
 /// **A kept file stays at the path `keep` returns with the bytes written, and

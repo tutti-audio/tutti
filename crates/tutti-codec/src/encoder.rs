@@ -1,18 +1,19 @@
 //! The [`Encoder`]: one type over every format.
 
+use crate::DiskTarget;
 use crate::error::{EncodeError, Result};
 #[cfg(encode)]
 use crate::format::Format;
 use crate::pcm::{IntDepth, IntPcm};
 use crate::spec::Spec;
 use crate::writer::FormatWriter;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{I24, Interleaved, InterleavedMut, Sample, convert};
 use tutti_dsp::{DitherNoise, NoiseShaping, Quantizer};
-use tutti_platform::{Staged, StagedCommitError, StagedFile, StagedKeep};
+use tutti_platform::{StagedCommitError, StagedFile, StagedKeep};
 use tutti_units::{SampleRate, Samples};
 
 /// Frames quantized at a time: the stage's whole scratch, allocated when [`EncoderOptions`] finishes.
@@ -349,105 +350,73 @@ impl<'a> EncoderOptions<'a> {
         })
     }
 
-    /// Goes on to a file at `path`, whose [`FileOptions`] say what happens to what is there
-    /// and where the bytes go.
-    pub fn file(self, path: impl AsRef<Path>) -> FileOptions<'a> {
+    /// Goes on to a file at `target`, whose [`FileOptions`] hold where the bytes go and what
+    /// happens to what is there: a path, or a [`Staged`](tutti_platform::Staged) or an [`InPlace`](tutti_platform::InPlace) for a
+    /// [`DiskTarget`] of its own.
+    pub fn file(self, target: impl Into<DiskTarget>) -> FileOptions<'a> {
         FileOptions {
             options: self,
-            path: path.as_ref().to_path_buf(),
-            replace: false,
-            in_place: false,
+            target: target.into(),
         }
     }
 }
 
-/// The options of a file at a path ([`EncoderOptions::file`]): an existing file is refused by
-/// default ([`EncodeError::Exists`]) and replaced with [`replace`](Self::replace); the file is
-/// staged beside its path and put in place when whole by default, and written at its path from
-/// the start with [`in_place`](Self::in_place). Neither means anything for a sink the caller
-/// owns, so neither is an option of [`EncoderOptions::wrap`].
+/// The options of a file ([`EncoderOptions::file`]): its [`DiskTarget`], which says whether the
+/// file is staged beside its path and put in place when whole, or written at its path from the
+/// start, and whether an existing file is replaced (the default) or refused
+/// ([`EncodeError::Exists`]). Neither means anything for a sink the caller owns, so neither is
+/// an option of [`EncoderOptions::wrap`].
 #[derive(Debug, Clone)]
 #[must_use = "options make nothing until `create`"]
 pub struct FileOptions<'a> {
     options: EncoderOptions<'a>,
-    path: PathBuf,
-    replace: bool,
-    in_place: bool,
+    target: DiskTarget,
 }
 
 impl FileOptions<'_> {
-    /// Replaces a file that exists at the path instead of refusing it (on Windows too, and a
-    /// symlink at the path is replaced rather than written through; the new file has the
-    /// default permissions). In place, the file is truncated at once.
-    pub fn replace(mut self) -> Self {
-        self.replace = true;
-        self
-    }
-
-    /// Writes the file at its path from the start, not beside it. A recording cut short by a
-    /// fault or a crash is then there to keep, and a dropped encoder patches a WAV's or AIFF's
-    /// header to the frames written.
-    pub fn in_place(mut self) -> Self {
-        self.in_place = true;
-        self
-    }
-
     /// Starts the file: staged beside its path, or in place.
     ///
     /// # Errors
     ///
-    /// [`EncodeError::Exists`] when something is at the path and [`replace`](Self::replace)
-    /// was not called, with nothing written. Staged, that is a fast check, and the commit is
-    /// the authority: a file that appears in between is refused at the commit
-    /// ([`EncodeError::Commit`] of kind `AlreadyExists`), keeping the finished file. In place,
-    /// the open is the authority. [`EncodeError::Io`] when the file cannot be created; the
-    /// errors of [`EncoderOptions::wrap`] otherwise.
+    /// [`EncodeError::Exists`] when something is at the path and the target is `create_new`,
+    /// with nothing written. Staged, that is a fast check, and the commit is the authority: a
+    /// file that appears in between is refused at the commit ([`EncodeError::Commit`] of kind
+    /// `AlreadyExists`), keeping the finished file. In place, the open is the authority.
+    /// [`EncodeError::Io`] when the file cannot be created; the errors of
+    /// [`EncoderOptions::wrap`] otherwise.
     pub fn create(self) -> Result<FileEncoder> {
-        let Self {
-            options,
-            path,
-            replace,
-            in_place,
-        } = self;
-        let path = path.as_path();
+        let Self { options, target } = self;
         let spec = options.spec;
         // Before a file exists, so a spec the format cannot write, or a length it cannot
         // hold, touches nothing.
         options.check()?;
-        let exists = || EncodeError::Exists {
-            path: path.to_path_buf(),
-        };
-        let (sink, keep, at) = if in_place {
-            let mut open = OpenOptions::new();
-            open.write(true);
-            if replace {
-                open.create(true).truncate(true);
-            } else {
-                open.create_new(true);
+        let path = target.path().to_path_buf();
+        let exists = || EncodeError::Exists { path: path.clone() };
+        let (sink, keep, at, created) = match target {
+            DiskTarget::InPlace(in_place) => {
+                let created = in_place.refuses_existing();
+                let file = in_place.open().map_err(|e| {
+                    if e.kind() == io::ErrorKind::AlreadyExists {
+                        exists()
+                    } else {
+                        e.into()
+                    }
+                })?;
+                (FileSink::InPlace(file), None, path.clone(), created)
             }
-            let file = open.open(path).map_err(|e| {
-                if e.kind() == io::ErrorKind::AlreadyExists {
-                    exists()
-                } else {
-                    e.into()
+            DiskTarget::Staged(staged) => {
+                // A dangling symlink is something at the path too.
+                if staged.refuses_existing() && std::fs::symlink_metadata(&path).is_ok() {
+                    return Err(exists());
                 }
-            })?;
-            (FileSink::InPlace(file), None, path.to_path_buf())
-        } else {
-            // A dangling symlink is something at the path too.
-            if !replace && std::fs::symlink_metadata(path).is_ok() {
-                return Err(exists());
+                // Created before the header is written: a failure from here on drops
+                // the file, which removes the temporary.
+                let file = staged.open()?;
+                let keep = file.keeper();
+                let temp = file.temp().to_path_buf();
+                (FileSink::Staged(file), Some(keep), temp, false)
             }
-            let staged = Staged::new(path);
-            let staged = if replace { staged } else { staged.create_new() };
-            // Created before the header is written: a failure from here on drops
-            // the file, which removes the temporary.
-            let file = staged.open()?;
-            let keep = file.keeper();
-            let temp = file.temp().to_path_buf();
-            (FileSink::Staged(file), Some(keep), temp)
         };
-        let created = in_place && !replace;
         match options.wrap(BufWriter::new(sink)) {
             Ok(encoder) => Ok(FileEncoder {
                 encoder,
@@ -458,7 +427,7 @@ impl FileOptions<'_> {
             Err(e) => {
                 // An in-place file this call made holds nothing worth keeping.
                 if created {
-                    let _ = std::fs::remove_file(path);
+                    let _ = std::fs::remove_file(&path);
                 }
                 Err(e)
             }
@@ -544,7 +513,7 @@ impl<W: Write + Seek> Encoder<W> {
 ///   commit that fails keeps the file. The commit is the encoder's own, so a file is never put
 ///   in place while its sink is open, and never left uncommitted by a caller that kept the
 ///   sink.
-/// - **In place** ([`FileOptions::in_place`]): the file is at its path from the start,
+/// - **In place** ([`DiskTarget::InPlace`]): the file is at its path from the start,
 ///   `finish` closes and flushes it, and [`FinalizedFile::commit`] only syncs. A failed take
 ///   and a dropped encoder keep the file, and a dropped one patches a WAV's or AIFF's header to
 ///   the frames written.
@@ -795,7 +764,7 @@ impl Kept {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unfinished {
     /// Where the file is: beside the path it was meant for, or the path itself for an
-    /// [`in_place`](FileOptions::in_place) file.
+    /// [`InPlace`](tutti_platform::InPlace) file.
     pub path: PathBuf,
     /// Whether the file's header describes the frames kept: `true` when the
     /// header now states the lengths of the frames on disk (a WAV or AIFF that
@@ -842,14 +811,14 @@ impl std::fmt::Debug for FinalizedFile {
 }
 
 impl FinalizedFile {
-    /// Syncs the file and moves it onto its path (replacing what is there, if the encoder was
-    /// made with [`FileOptions::replace`]). A file in place is already at its path, so
+    /// Syncs the file and moves it onto its path (replacing what is there, unless the target is
+    /// [`create_new`](DiskTarget::create_new)). A file in place is already at its path, so
     /// this only syncs it.
     ///
     /// # Errors
     ///
     /// [`EncodeError::Commit`] when the sync or the move fails (or the path exists and
-    /// `replace` was not called): what was at the path is left alone and the complete
+    /// the target is `create_new`): what was at the path is left alone and the complete
     /// file is kept at the error's `kept` path, the caller's to move or delete.
     /// [`EncodeError::Io`] when an in-place file cannot be synced.
     pub fn commit(self) -> Result<()> {

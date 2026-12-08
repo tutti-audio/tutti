@@ -275,11 +275,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Bounce::new()
             .range(Range::Beats(Beat::new(0.0), Beat::new(4.0)))
             .main_output(
-                ToFile::new(
-                    out.as_path(),
-                    Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
-                )
-                .replace(),
+                ToFile::new(out.as_path()).encoding(Encoding::new(Format::Wav(Pcm::Int(
+                    IntPcm::new(IntDepth::Int24),
+                )))),
             ),
     )?;
     let rendered = block_on(rendering.into_future());

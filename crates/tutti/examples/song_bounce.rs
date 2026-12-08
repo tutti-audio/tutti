@@ -140,11 +140,9 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
         Bounce::new()
             .range(Beat::new(0.0)..Beat::new(8.0))
             .main_output(
-                ToFile::new(
-                    &path,
-                    Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
-                )
-                .replace(),
+                ToFile::new(&path).encoding(Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(
+                    IntDepth::Int24,
+                ))))),
             ),
     )?;
     // The render runs on a thread the session starts; an app awaits it on its own
