@@ -16,7 +16,7 @@ use tutti_plugin_types::ParameterQueue;
 use tutti_units::ParamId;
 
 use super::param_delivery::{ParamDelivery, chunk_offset};
-use super::segment_points::{SegmentPoints, Start};
+use super::segment_points::SegmentPoints;
 
 /// The events of `events` and the param events of `params_in` (each sorted by
 /// frame) on block frames `from..from + n`, placed on chunk frames from `at`
@@ -140,7 +140,7 @@ pub(crate) fn take(
                     Some(stands) if ramp.duration() > Samples::new(0) => {
                         let seg = ParamSegment::by_id(id, stands, value, ramp.duration())
                             .law(ramp.shape());
-                        segments.start(params, Start::base(id, seg, abs(o), frame, false));
+                        segments.start_base(params, id, seg, abs(o), frame, false);
                     }
                     _ => {
                         // A step: it stops a segment in flight on its
@@ -162,7 +162,7 @@ pub(crate) fn take(
                 // Noted before the segment moves it, for a ramp later on
                 // this frame.
                 stood(segments, params, id, o, abs(o));
-                segments.start(params, Start::base(id, *seg, abs(o), frame, grid(abs(o))));
+                segments.start_base(params, id, *seg, abs(o), frame, grid(abs(o)));
             }
             // The delivery sums: an offset segment follows like the base's and
             // adds to it and a range holds the sum.
@@ -173,7 +173,7 @@ pub(crate) fn take(
                 let ParamAddr::Id(id) = seg.addr() else {
                     continue;
                 };
-                segments.start(params, Start::offset(id, *seg, abs(o), frame, grid(abs(o))));
+                segments.start_offset(params, id, *seg, abs(o), frame, grid(abs(o)));
             }
             Next::Param(ParamEvent {
                 kind: ParamKind::Range(id, range),
@@ -273,14 +273,7 @@ mod tests {
     #[test]
     fn a_ramp_reaches_a_plugin_along_its_shape() {
         const TOL: f64 = 1e-12;
-        let address = ParamId::new(7);
-        let counters = Arc::new(DeliveryCounters::default());
-        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
-        params.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
+        let (mut params, mut segments) = rig(&[7], 64);
         let len = 64;
         let env = env(len, 1);
         let cx = Cx {
@@ -335,16 +328,24 @@ mod tests {
     /// A delivery over `ids` and its segments, prepared and begun for a
     /// `len`-frame chunk.
     fn rig(ids: &[u32], len: usize) -> (ParamDelivery, SegmentPoints) {
-        let mut params = ParamDelivery::new(
-            ids.iter().copied().map(ParamId::new),
-            Arc::new(DeliveryCounters::default()),
-        );
+        let (params, segments, _) = rig_counted(ids, len);
+        (params, segments)
+    }
+
+    /// [`rig`], with the delivery's counters handed back.
+    fn rig_counted(
+        ids: &[u32],
+        len: usize,
+    ) -> (ParamDelivery, SegmentPoints, Arc<DeliveryCounters>) {
+        let counters = Arc::new(DeliveryCounters::default());
+        let mut params =
+            ParamDelivery::new(ids.iter().copied().map(ParamId::new), Arc::clone(&counters));
         params.prepare(len);
         let mut segments = SegmentPoints::default();
         segments.prepare(params.room());
         params.begin();
         segments.begin(len);
-        (params, segments)
+        (params, segments, counters)
     }
 
     /// A step of `id` to `value`.
@@ -467,14 +468,7 @@ mod tests {
     #[test]
     fn a_ramp_starts_from_the_value_before_its_frame() {
         const TOL: f64 = 1e-12;
-        let address = ParamId::new(7);
-        let counters = Arc::new(DeliveryCounters::default());
-        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
-        params.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
+        let (mut params, mut segments) = rig(&[7], 64);
         let len = 64;
         let env = env(len, 1);
         let cx = Cx {
@@ -544,13 +538,7 @@ mod tests {
     #[test]
     fn a_ramp_starts_from_the_base_under_a_held_offset() {
         let address = ParamId::new(7);
-        let counters = Arc::new(DeliveryCounters::default());
-        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
-        params.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
+        let (mut params, mut segments) = rig(&[7], 64);
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
         params.point(address, off(0), 0.5);
         params.offset(address, off(0), 0.25);
@@ -638,13 +626,7 @@ mod tests {
     #[test]
     fn an_unlisted_parameter_keeps_its_start_on_the_frame() {
         let address = ParamId::new(9);
-        let mut params =
-            ParamDelivery::new(std::iter::empty(), Arc::new(DeliveryCounters::default()));
-        params.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
+        let (mut params, mut segments) = rig(&[], 64);
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
         let events = [
             ParamEvent::ramp(
@@ -790,13 +772,7 @@ mod tests {
         };
         assert_eq!(order, ['p', 'e', 'p', 'e']);
 
-        let address = ParamId::new(7);
-        let mut delivery = ParamDelivery::new([address], Arc::new(DeliveryCounters::default()));
-        delivery.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(delivery.room());
-        delivery.begin();
-        segments.begin(64);
+        let (mut delivery, mut segments) = rig(&[7], 64);
         let env = env(64, 1);
         let cx = Cx {
             env: &env,

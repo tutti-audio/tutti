@@ -525,6 +525,7 @@ fn ump::Ump::is_panic_controller
 fn ump::Ump::is_stream
 fn ump::Ump::is_system_real_time
 fn ump::Ump::message_type
+fn ump::Ump::must_arrive
 fn ump::Ump::note_key_event
 fn ump::Ump::note_off
 fn ump::Ump::sustain_up

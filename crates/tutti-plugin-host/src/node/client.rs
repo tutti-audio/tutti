@@ -1713,7 +1713,7 @@ impl NoteCut {
 
     /// Whether `ump` is delivered; a refused one is counted in [`cut`](Self::cut).
     pub(super) fn admits(&mut self, ump: &tutti_ump::Ump) -> bool {
-        if ump.is_note_off() || ump.is_panic_controller() {
+        if ump.must_arrive() {
             return true;
         }
         match self.left.checked_sub(1) {
