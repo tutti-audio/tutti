@@ -387,7 +387,10 @@ fn a_one_participant_pool_held_elsewhere_lends_the_caller() {
         s.spawn(|| {
             let held = pool.try_run(1, &|_| {
                 entered.store(true, Release);
-                while !release.load(Acquire) {
+                // Hang guard only: a render that panics never releases, and
+                // a hold that ends early fails the assertion below.
+                let end = tutti_platform::Instant::now() + std::time::Duration::from_secs(10);
+                while !release.load(Acquire) && tutti_platform::Instant::now() < end {
                     std::hint::spin_loop();
                 }
             });
