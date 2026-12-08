@@ -123,6 +123,33 @@ impl SmpteFrameRate {
         TimecodeFrames::new(seconds.get() * num as f64 / den as f64)
     }
 
+    /// The frames in a day of labels, `24:00:00:00` itself excluded: where the
+    /// hours field wraps ([`SmpteTimecode::from_frame_count`]). A drop-frame
+    /// day is 144 ten-minute spans of 17 982 frames, so it is shorter than 30
+    /// labels a second for 24 hours.
+    #[must_use]
+    pub const fn frames_per_day(self) -> u64 {
+        if self.is_drop_frame() {
+            144 * DROP_FRAMES_PER_TEN_MINUTES
+        } else {
+            86_400 * self.labels_per_second()
+        }
+    }
+
+    /// Frame number `frames` of the day, wrapping: the count of the frame that
+    /// many frames after `00:00:00:00` on a 24-hour clock (SMPTE ST 12-1),
+    /// before it for a negative count. In `0..`[`frames_per_day`](Self::frames_per_day).
+    #[must_use]
+    pub const fn frame_of_day(self, frames: i64) -> u64 {
+        let day = self.frames_per_day();
+        let rem = frames.unsigned_abs() % day;
+        if frames < 0 && rem != 0 {
+            day - rem
+        } else {
+            rem
+        }
+    }
+
     /// The time one frame lasts: `den / num` over the exact
     /// [`ratio`](Self::ratio); [`frames_at`](Self::frames_at) is its inverse.
     #[must_use]
@@ -149,6 +176,10 @@ impl SmpteFrameRate {
         matches!(self, Self::Fps2997Df | Self::Fps30Df)
     }
 }
+
+/// The frames in ten minutes of drop-frame labels: the first minute keeps all
+/// 1800 labels and the other nine drop two.
+const DROP_FRAMES_PER_TEN_MINUTES: u64 = 17_982;
 
 /// An assembled SMPTE position: `HH:MM:SS:FF` plus the rate that gives the frame
 /// count meaning, at any [`SmpteFrameRate`].
@@ -386,9 +417,10 @@ impl SmpteTimecode {
     pub fn from_frame_count(count: u64, frame_rate: SmpteFrameRate) -> Self {
         let per_sec = frame_rate.labels_per_second();
         let labelled = if frame_rate.is_drop_frame() {
-            // 17_982 frames per ten minutes: the first minute keeps all 1800
-            // labels, the other nine drop two.
-            let (tens, rem) = (count / 17_982, count % 17_982);
+            let (tens, rem) = (
+                count / DROP_FRAMES_PER_TEN_MINUTES,
+                count % DROP_FRAMES_PER_TEN_MINUTES,
+            );
             let dropped = if rem < 2 { 0 } else { 2 * ((rem - 2) / 1798) };
             count + 18 * tens + dropped
         } else {
@@ -403,6 +435,55 @@ impl SmpteTimecode {
             frames: (labelled % per_sec) as u8,
             frame_rate,
         }
+    }
+}
+
+const HOURS_BITS: u32 = 5;
+const MINUTES_BITS: u32 = 6;
+const SECONDS_BITS: u32 = 6;
+const FRAMES_BITS: u32 = 8;
+
+impl SmpteTimecode {
+    /// The position as one word: hours in the low five bits, then minutes (6),
+    /// seconds (6), frames (8) and the rate's discriminant (4). A word an
+    /// atomic cell can hold; [`from_bits`](Self::from_bits) is its inverse.
+    #[must_use]
+    pub const fn to_bits(self) -> u32 {
+        let minutes = (self.minutes.get() as u32) << HOURS_BITS;
+        let seconds = (self.seconds.get() as u32) << (HOURS_BITS + MINUTES_BITS);
+        let frames = (self.frames as u32) << (HOURS_BITS + MINUTES_BITS + SECONDS_BITS);
+        let rate =
+            (self.frame_rate as u32) << (HOURS_BITS + MINUTES_BITS + SECONDS_BITS + FRAMES_BITS);
+        self.hours.get() as u32 | minutes | seconds | frames | rate
+    }
+
+    /// The position `bits` encodes, or `None` for a word
+    /// [`to_bits`](Self::to_bits) never wrote: a field out of range, a frame
+    /// label past the rate's, an unknown rate or a bit above the rate's.
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        const fn field(bits: u32, shift: u32, width: u32) -> u8 {
+            ((bits >> shift) & ((1 << width) - 1)) as u8
+        }
+        let rate = bits >> (HOURS_BITS + MINUTES_BITS + SECONDS_BITS + FRAMES_BITS);
+        if rate as usize >= SmpteFrameRate::ALL.len() {
+            return None;
+        }
+        let (Some(hours), Some(minutes), Some(seconds)) = (
+            TimecodeHours::new(field(bits, 0, HOURS_BITS)),
+            TimecodeMinutes::new(field(bits, HOURS_BITS, MINUTES_BITS)),
+            TimecodeSeconds::new(field(bits, HOURS_BITS + MINUTES_BITS, SECONDS_BITS)),
+        ) else {
+            return None;
+        };
+        let frames = field(bits, HOURS_BITS + MINUTES_BITS + SECONDS_BITS, FRAMES_BITS);
+        Self::new(
+            hours,
+            minutes,
+            seconds,
+            frames,
+            SmpteFrameRate::ALL[rate as usize],
+        )
     }
 }
 

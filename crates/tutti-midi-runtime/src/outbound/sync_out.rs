@@ -22,14 +22,18 @@
 //!   ([`SyncMessages::flex`], [`SyncMessages::metronome`]): the meter is the
 //!   one the host lends the block (`Cx::project`); a host that lends none gets
 //!   no Flex Data.
-//! - **One rate**: MTC and an MMC LOCATE state time codes at
-//!   [`SyncMessages::rate`], so the two cannot disagree.
+//! - **One stamp**: MTC and an MMC LOCATE state time codes from the project
+//!   timecode the host lends the block (`Cx::project`), as one [`MtcStamp`]:
+//!   its offset plus the transport's time, in whole frames, on a 24-hour clock,
+//!   at its rate, so the two cannot disagree. With no timecode, or at a frame
+//!   rate MTC has no code for, no quarter-frame, Full Message or LOCATE goes
+//!   and each is counted refused; PLAY and STOP still go.
 //!
 //! Wire its event output to a [`MidiOutNode`](crate::MidiOutNode) with an
 //! ordinary edge; nothing about it is special to a tap. A message goes out as
 //! packets in one run, whole or not at all: a block with no room for all of a
 //! message's packets counts it lost, so an output never carries half a SysEx
-//! run. A transport time no time code names (before zero, NaN, a day or more) is
+//! run. A transport time no frame count holds (NaN, an infinity) is
 //! counted refused and sends no MMC LOCATE ([`SyncOutControls::losses`]); a beat
 //! the Song Position Pointer cannot name (before the start, or past its 14-bit
 //! field, 4096 beats) is counted refused and sends no pointer.
@@ -67,13 +71,14 @@ use tutti_graph_node::{
     Cx, Event, ForkCause, ForkSource, Forked, HostValues, Initials, IntoNode, Io, Node, NodeConfig,
     NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape, Status, UmpAt, declare_params,
 };
-use tutti_midi_protocol::{MtcRate, Recipient};
+use tutti_midi_protocol::Recipient;
 use tutti_rt::{AtomicCell, Counter, CounterWriter, RtVec, counter};
 use tutti_ump::{MidiGroup, Sysex7Packets};
 use tutti_units::{Beat, Losses, SampleRate};
 
 use super::clock_master::ClockMaster;
 use super::machine_control_out::MachineControlSender;
+use super::mtc_stamp::MtcStamp;
 use super::sync_messages::SyncMessages;
 use crate::live::order::{in_offset_order, offset_of};
 
@@ -114,11 +119,13 @@ declare_params!([] SyncOutControls, settings SyncSettings {
 
 impl SyncOutControls {
     /// What the node could not send, since it was made. `refused` counts the
-    /// events a block produced past [`SYNC_OUT_EVENT_CAPACITY`] and the looks
+    /// events a block produced past [`SYNC_OUT_EVENT_CAPACITY`], the looks
     /// at a transport that moved to a time no time code names
-    /// ([`NoTimeCode`](crate::NoTimeCode)), and the Song Position Pointers
-    /// and MTC positions of a beat their fields cannot hold (past 4096 beats
-    /// or before the start); `lost` counts the Machine Control
+    /// ([`NoTimeCode`](crate::NoTimeCode)), the Song Position Pointers
+    /// of a beat their field cannot hold (past 4096 beats or before the
+    /// start) and the MTC time codes (a Full Message, a cycle's quarter-frames,
+    /// a Locate) of a project with no [`MtcStamp`] or a time no frame
+    /// count holds; `lost` counts the Machine Control
     /// messages the block had no room for. A host polls it: nonzero means a
     /// receiver missed something and should be resynced.
     #[must_use]
@@ -163,7 +170,7 @@ impl SyncOut {
 ///
 /// ```
 /// use tutti_graph_node::IntoNode as _;
-/// use tutti_midi_protocol::{MtcRate, Recipient};
+/// use tutti_midi_protocol::Recipient;
 /// use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig};
 /// use tutti_ump::MidiGroup;
 ///
@@ -172,7 +179,6 @@ impl SyncOut {
 ///     SyncOut::from(SyncOutConfig::new(MidiGroup::masked(2)).sending(SyncMessages {
 ///         clock: true,
 ///         mmc: Some(Recipient::AllCall),
-///         rate: MtcRate::Fps30,
 ///         ..SyncMessages::OFF
 ///     }))
 ///     .into_node();
@@ -209,7 +215,7 @@ impl From<SyncOutConfig> for SyncOut {
         let (losses, reader) = counter();
         Self {
             clock: ClockMaster::new(config.group, UNPREPARED_RATE),
-            sender: MachineControlSender::new(Recipient::AllCall, MtcRate::Fps25),
+            sender: MachineControlSender::new(Recipient::AllCall),
             group: config.group,
             controls: Arc::new(SyncOutControls {
                 messages: AtomicCell::new(config.settings.messages),
@@ -276,6 +282,9 @@ impl<F: Float> Node<F> for SyncOut {
     fn process(&mut self, cx: &Cx<'_>, mut io: Io<'_, F>) -> Status {
         let block_len = cx.env.block_len;
         let messages = self.controls.messages.load();
+        // One stamp for the block, however many segments it has: the project
+        // timecode is lent once.
+        let stamp = MtcStamp::try_from(cx.project.timecode);
         self.pending.clear();
         let mut dropped = 0u64;
         for (start, seg) in cx.env.segments() {
@@ -284,6 +293,7 @@ impl<F: Float> Node<F> for SyncOut {
             self.clock.tick(
                 messages,
                 cx.project.meter,
+                stamp,
                 &seg.transport,
                 seg.block_len,
                 &mut |(at, ump): UmpAt| {
@@ -305,12 +315,13 @@ impl<F: Float> Node<F> for SyncOut {
             match messages.mmc {
                 None => self.sender.reset(),
                 Some(to) => {
-                    self.sender.retarget(to, messages.rate);
+                    self.sender.retarget(to);
                     // The transport's time is its beat at its tempo from beat
                     // 0, the timeline the clock's MTC runs on.
                     let seconds =
                         (seg.transport.beat() - Beat::new(0.0)).to_seconds(seg.transport.tempo);
                     match self.sender.observe(
+                        stamp,
                         seg.transport.playing,
                         seconds,
                         seg.frame,

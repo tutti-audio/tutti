@@ -86,6 +86,13 @@ impl TransportHandle {
         crate::SlotTarget::new(())
     }
 
+    /// The project's timecode, a target of [`Session::set`](crate::Session::set)
+    /// and [`Session::get`](crate::Session::get).
+    #[must_use]
+    pub const fn timecode(&self) -> crate::SlotTarget<crate::TimecodeKind> {
+        crate::SlotTarget::new(())
+    }
+
     /// The loop region, a target of [`Session::set`](crate::Session::set)
     /// and [`Session::get`](crate::Session::get).
     #[must_use]

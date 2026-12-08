@@ -12,17 +12,20 @@ use tutti_graph::{
     Editor, EventCapacity, EventEdge, EventInletNode, EventInputPort, EventOutputPort, Executor,
     ForkTarget, Stamp,
 };
-use tutti_graph_node::{NodeKey, Offset, Prepare, TransportChanges, TransportPosition, UmpAt};
+use tutti_graph_node::{
+    NodeKey, Offset, Prepare, ProjectValues, TransportChanges, TransportPosition, UmpAt,
+};
 
 use std::sync::Arc;
 use tutti_fixtures::midi;
 use tutti_midi_protocol::{
-    MpeMode, MtcRate, PitchBendSensitivity, ProfileZone, ProfileZones, Recipient, channel_voice,
+    MpeMode, PitchBendSensitivity, ProfileZone, ProfileZones, Recipient, channel_voice,
 };
 use tutti_midi_runtime::{
     DeviceGeneration, MIDI_INPUT_EVENT_CAPACITY, MachineControlEvent, MachineControlFollower,
     MidiInputConfig, MidiInputPorts, MidiOutNode, SyncMessages, SyncOut, SyncOutConfig,
 };
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_rt::Publisher;
 use tutti_ump::{
     Address, CCNumber, Message, MidiChannel, MidiGroup, MpeChannels, MpeZoneSpan, NoteKeyEvent,
@@ -1396,6 +1399,35 @@ fn a_start_inside_a_block_clocks_from_its_frame() {
     );
 }
 
+/// The project timecode `00:00:00:00` at `rate`, lent as the project's.
+fn origin(rate: SmpteFrameRate) -> Option<SmpteTimecode> {
+    Some(SmpteTimecode::origin(rate))
+}
+
+/// One block of `out`'s length through `exec` under `start` and `changes`,
+/// lending `timecode` as the project's (`Executor::process_with_changes` lends
+/// no project values).
+fn render(
+    exec: &mut Executor,
+    start: &TransportPosition,
+    changes: &TransportChanges,
+    out: &mut [f32],
+    timecode: Option<SmpteTimecode>,
+) {
+    exec.apply_pending();
+    exec.render_applied(
+        out.len(),
+        start,
+        changes,
+        &[],
+        &mut [out],
+        ProjectValues {
+            timecode,
+            ..ProjectValues::NONE
+        },
+    );
+}
+
 /// What a [`MachineControlFollower`] makes of `seen`, each event on its frame.
 fn followed(seen: &Seen) -> Vec<(u64, MachineControlEvent)> {
     let mut follower = MachineControlFollower::new(tutti_midi_protocol::SysexDeviceId::of(1));
@@ -1416,7 +1448,6 @@ fn a_machine_control_message_is_on_the_frame_of_its_transport_change() {
     let (_ed, mut exec, _controls, seen) = rig(
         sync(SyncMessages {
             mmc: Some(Recipient::AllCall),
-            rate: MtcRate::Fps30,
             ..SyncMessages::OFF
         }),
         1,
@@ -1436,7 +1467,13 @@ fn a_machine_control_message_is_on_the_frame_of_its_transport_change() {
                 .unwrap();
         }
         seen.lock().unwrap().clear();
-        exec.process_with_changes(2048, start, &changes, &[], &mut [&mut out[..]]);
+        render(
+            exec,
+            start,
+            &changes,
+            &mut out,
+            origin(SmpteFrameRate::Fps30),
+        );
     };
     // The first block only looks.
     run(&mut exec, &stopped(Beat::new(0.0)), None);
@@ -1481,29 +1518,38 @@ fn a_machine_control_message_is_on_the_frame_of_its_transport_change() {
     assert_eq!(got[1].1, MachineControlEvent::Play);
 }
 
-/// **A transport no time code names is counted, and sends nothing.**
+/// **A Locate with no time code to state is counted, and sends nothing**: a
+/// project with no timecode, and one at a frame rate MTC has no code for (50
+/// fps), refuse each Locate. A transport before zero is no refusal: the 24-hour
+/// clock names it.
 #[test]
-fn a_machine_control_locate_to_no_time_code_is_counted() {
-    let (_ed, mut exec, controls, seen) = rig(
-        sync(SyncMessages {
-            mmc: Some(Recipient::AllCall),
-            rate: MtcRate::Fps30,
-            ..SyncMessages::OFF
-        }),
-        1,
-        512,
-    );
-    let mut out = vec![0.0f32; 512];
-    for beat in [0.0, -4.0] {
-        exec.process(
+fn a_machine_control_locate_with_no_time_code_is_counted() {
+    let run = |timecode: Option<SmpteTimecode>, beat: f64| {
+        let (_ed, mut exec, controls, seen) = rig(
+            sync(SyncMessages {
+                mmc: Some(Recipient::AllCall),
+                ..SyncMessages::OFF
+            }),
+            1,
             512,
-            &TransportPosition::new(false, Bpm::of(120.0), Beat::new(beat), None),
-            &[],
-            &mut [&mut out[..]],
         );
-    }
-    assert!(seen.lock().unwrap().is_empty());
-    assert_eq!(controls.losses().refused, 1);
+        let mut out = vec![0.0f32; 512];
+        for beat in [0.0, beat] {
+            let at = TransportPosition::new(false, Bpm::of(120.0), Beat::new(beat), None);
+            render(&mut exec, &at, &TransportChanges::NONE, &mut out, timecode);
+        }
+        let sent = seen.lock().unwrap().len();
+        (sent, controls.losses().refused)
+    };
+    assert_eq!(run(None, 4.0), (0, 1), "no project timecode");
+    assert_eq!(
+        run(origin(SmpteFrameRate::Fps50), 4.0),
+        (0, 1),
+        "no MTC rate code"
+    );
+    let (sent, refused) = run(origin(SmpteFrameRate::Fps30), -4.0);
+    assert_eq!(refused, 0, "before zero is 23:59:58:00");
+    assert!(sent > 0, "the Locate goes");
 }
 
 /// **A sync node's fork runs**: a bounce's events are data. The fork holds
@@ -1516,7 +1562,6 @@ fn a_sync_nodes_fork_runs() {
         sync(SyncMessages {
             clock: true,
             mmc: Some(Recipient::AllCall),
-            rate: MtcRate::Fps30,
             ..SyncMessages::OFF
         }),
         1,
@@ -1526,11 +1571,12 @@ fn a_sync_nodes_fork_runs() {
     let (_fork, mut fork_exec) = live.fork(ForkTarget::MainOutput, prepare).expect("forks");
     let mut out = vec![0.0f32; 512];
     for playing in [false, true] {
-        fork_exec.process(
-            512,
+        render(
+            &mut fork_exec,
             &TransportPosition::new(playing, Bpm::of(120.0), Beat::new(0.0), None),
-            &[],
-            &mut [&mut out[..]],
+            &TransportChanges::NONE,
+            &mut out,
+            origin(SmpteFrameRate::Fps30),
         );
     }
     let got: Vec<Ump> = seen.lock().unwrap().iter().map(|s| s.2).collect();
@@ -1572,7 +1618,13 @@ fn a_clock_flood_past_the_port_capacity_is_counted() {
             let beat = frame as f64 / RATE * BPM / 60.0;
             let rolling = TransportPosition::new(true, Bpm::of(BPM), Beat::new(beat), None);
             let mut out = vec![0.0f32; len];
-            exec.process(len, &rolling, &[], &mut [&mut out[..]]);
+            render(
+                &mut exec,
+                &rolling,
+                &TransportChanges::NONE,
+                &mut out,
+                origin(SmpteFrameRate::Fps30),
+            );
             frame += len;
         }
         let sent = seen.lock().unwrap().len();

@@ -48,3 +48,35 @@ fn a_list_refuses_the_49th_byte_and_a_byte_above_127_by_name() {
     );
     assert_eq!(bytes.extend(&[0x7F; MMC_MAX_DATA]), Ok(()));
 }
+
+/// Every frame of a day is its own label at 25, 30 and 30000/1001 fps, and
+/// a count a day later or earlier is the same label: the wrap is exact in
+/// whole frames.
+#[test]
+fn from_frames_labels_every_frame_of_the_day_once() {
+    use tutti_music::SmpteTimecode;
+    use tutti_units::TimecodeFrames;
+    for rate in [MtcRate::Fps25, MtcRate::Fps30, MtcRate::Fps2997Df] {
+        let day = i64::try_from(rate.frame_rate().frames_per_day()).unwrap();
+        let none = TimecodeFrames::ZERO;
+        for whole in 0..day {
+            let position = MmcPosition::from_frames(whole, none, rate);
+            let label = position.label.time_code().timecode();
+            assert_eq!(
+                i64::try_from(label.frame_count()).unwrap(),
+                whole,
+                "{rate:?}"
+            );
+            assert_eq!(MmcPosition::from_frames(whole + day, none, rate), position);
+            assert_eq!(MmcPosition::from_frames(whole - day, none, rate), position);
+        }
+        let last = MmcPosition::from_frames(-1, none, rate);
+        assert_eq!(
+            last.label.time_code().timecode(),
+            SmpteTimecode::from_frame_count(
+                rate.frame_rate().frames_per_day() - 1,
+                rate.frame_rate()
+            )
+        );
+    }
+}

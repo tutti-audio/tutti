@@ -1700,25 +1700,30 @@ mod machine_control {
         assert_eq!(nearly.subframes.get(), 99);
     }
 
-    /// A position is a time from zero up to a day: before zero, NaN and a day
-    /// or more name no label.
+    /// A position is a time on a 24-hour clock (SMPTE ST 12-1): a day or more
+    /// wraps, a time before zero counts back from the day's end, and only a
+    /// time no frame count holds (NaN, an infinity) names no label.
     #[test]
-    fn a_position_is_within_one_day() {
+    fn a_position_wraps_on_the_24_hour_clock() {
         let at = |seconds: f64| MmcPosition::from_seconds(Seconds::new(seconds), MtcRate::Fps30);
-        assert_eq!(at(-3.0), None);
+        let label = |p: MmcPosition| {
+            let t = p.label.time_code().timecode();
+            (
+                t.hours().get(),
+                t.minutes().get(),
+                t.seconds().get(),
+                t.frames(),
+            )
+        };
         assert_eq!(at(f64::NAN), None);
-        assert_eq!(at(0.0).unwrap().label.time_code().timecode().frames(), 0);
-        assert_eq!(
-            at(86_399.0)
-                .unwrap()
-                .label
-                .time_code()
-                .timecode()
-                .hours()
-                .get(),
-            23
-        );
-        assert_eq!(at(86_400.0), None);
+        assert_eq!(at(f64::INFINITY), None);
+        assert_eq!(at(1e300), None);
+        assert_eq!(label(at(0.0).unwrap()), (0, 0, 0, 0));
+        assert_eq!(label(at(86_399.0).unwrap()), (23, 59, 59, 0));
+        assert_eq!(label(at(86_400.0).unwrap()), (0, 0, 0, 0));
+        assert_eq!(label(at(86_401.5).unwrap()), (0, 0, 1, 15));
+        assert_eq!(label(at(-1.0).unwrap()), (23, 59, 59, 0));
+        assert_eq!(label(at(-0.5).unwrap()), (23, 59, 59, 15));
     }
 }
 

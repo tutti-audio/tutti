@@ -75,7 +75,13 @@ fn timecode(h: u8, m: u8, s: u8, f: u8, rate: SmpteFrameRate) -> Option<SmpteTim
 #[test]
 fn each_rate_has_the_ratio_labels_and_drop_rule_of_its_spec_figure() {
     assert_eq!(RATES.map(|row| row.0), SmpteFrameRate::ALL);
-    for (rate, ratio, labels, drop, _, _) in RATES {
+    for (rate, ratio, labels, drop, per_day, _) in RATES {
+        assert_eq!(rate.frames_per_day(), per_day, "{rate:?}");
+        assert_eq!(
+            SmpteTimecode::from_frame_count(per_day, rate),
+            SmpteTimecode::origin(rate),
+            "{rate:?}: a day's frames wrap to the origin"
+        );
         assert_eq!(rate.ratio(), ratio, "{rate:?}");
         assert_eq!(rate.labels_per_second(), labels, "{rate:?}");
         assert_eq!(rate.is_drop_frame(), drop, "{rate:?}");
@@ -223,6 +229,45 @@ fn frame_count_inverts_from_frame_count_and_to_seconds_follows_it() {
         tc.to_seconds().get()
     );
     assert!((timecode(1, 0, 0, 0, Fps30).unwrap().to_seconds().get() - 3600.0).abs() < 0.001);
+}
+
+/// A position survives its word at every rate and at the edges of each field
+/// (the last label of the day, a drop-frame minute's `;02`), and a word no
+/// position encodes reads as none: a rate past the table, an hour of 24, a
+/// frame label at the rate's count.
+#[test]
+fn a_timecode_round_trips_its_bits_and_a_word_no_position_writes_reads_none() {
+    for (rate, _, labels, _, per_day, _) in RATES {
+        let last = u8::try_from(labels).unwrap() - 1;
+        let edges = [
+            SmpteTimecode::origin(rate),
+            timecode(23, 59, 59, last, rate).unwrap(),
+            timecode(0, 1, 0, 2, rate).unwrap(),
+            SmpteTimecode::from_frame_count(per_day - 1, rate),
+        ];
+        for tc in edges {
+            assert_eq!(
+                SmpteTimecode::from_bits(tc.to_bits()),
+                Some(tc),
+                "{tc} {rate:?}"
+            );
+        }
+    }
+    let origin = SmpteTimecode::origin(Fps24).to_bits();
+    let past_rates = u32::try_from(SmpteFrameRate::ALL.len()).unwrap() << 25;
+    assert_eq!(SmpteTimecode::from_bits(origin | past_rates), None);
+    assert_eq!(SmpteTimecode::from_bits(origin | 24), None, "hour 24");
+    assert_eq!(
+        SmpteTimecode::from_bits(origin | 60 << 5),
+        None,
+        "minute 60"
+    );
+    assert_eq!(
+        SmpteTimecode::from_bits(origin | 24 << 17),
+        None,
+        "frame 24 at 24 fps"
+    );
+    assert_eq!(SmpteTimecode::from_bits(u32::MAX), None);
 }
 
 /// `new` refuses a frame label at or past the rate's count and accepts the last

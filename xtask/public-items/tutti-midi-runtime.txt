@@ -35,6 +35,8 @@ const sync::mtc::MtcDecoder::DIRECTION_STEPS
 const taken::Taken::NONE
 enum clock_map::Observed
 enum mpe_features::MpeFeaturesError
+enum outbound::machine_control_out::NoTimeCode
+enum outbound::mtc_stamp::NoStamp
 enum output_plan::Placement
 enum output_plan::SendAt
 enum schedule::clip_node::ClipEventsKind
@@ -127,7 +129,6 @@ fn outbound::jr_timestamp::JrStream::stamp
 fn outbound::jr_timestamp::JrStream::stamp_span
 fn outbound::machine_control_out::MachineControlSender::new
 fn outbound::machine_control_out::MachineControlSender::observe
-fn outbound::machine_control_out::MachineControlSender::rate
 fn outbound::machine_control_out::MachineControlSender::to
 fn outbound::out_node::MidiOutNode::following
 fn outbound::out_node::MidiOutNode::new
@@ -248,7 +249,7 @@ struct outbound::active_sensing::ActiveSensingSender
 struct outbound::jr_timestamp::JrClock
 struct outbound::jr_timestamp::JrStream
 struct outbound::machine_control_out::MachineControlSender
-struct outbound::machine_control_out::NoTimeCode
+struct outbound::mtc_stamp::MtcStamp
 struct outbound::out_node::MidiOutNode
 struct outbound::sync_messages::SyncMessages
 struct outbound::sync_out::SyncOut

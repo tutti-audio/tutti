@@ -17,7 +17,7 @@ use super::tempo_reader::TempoReader;
 use super::timed::{CommandQueueAudio, Recording, Scheduled, TransportCommand};
 use super::walk::UpcomingTempo;
 use std::sync::atomic::Ordering;
-use tutti_music::MeterMap;
+use tutti_music::{MeterMap, SmpteTimecode};
 use tutti_rt::{Loan, Reader};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Seconds};
@@ -292,6 +292,13 @@ impl TransportAudio {
     #[must_use = "a loan dropped at once lends nothing"]
     pub fn meter(&mut self) -> Loan<'_, MeterMap> {
         self.meter.lend()
+    }
+
+    /// The project's timecode, read once per rendered block and handed to the
+    /// graph with the meter. Wait-free.
+    #[must_use]
+    pub fn timecode(&self) -> Option<SmpteTimecode> {
+        self.settings.timecode.load()
     }
 
     /// The tempo changes inside the next `frames` of the block that began

@@ -13,9 +13,11 @@ use std::sync::Arc;
 
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
-use tutti_midi_protocol::{MtcRate, Recipient, SysexDeviceId};
+use tutti_midi_protocol::{Recipient, SysexDeviceId};
 use tutti_midi_runtime::SyncMessages;
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_session::ClockKind;
+use tutti_session::Target as _;
 use tutti_session::{
     FollowClock, FollowKind, FollowMachineControl, MidiError, MidiEvent, Session, SessionEvent,
     UnfollowCause,
@@ -347,6 +349,15 @@ fn messages(wire: &Wire) -> Vec<Vec<u8>> {
     messages
 }
 
+/// Sets the project timecode to `00:00:00:00` at `rate`, or clears it, and
+/// publishes it.
+fn set_timecode(s: &mut Session, rate: Option<SmpteFrameRate>) {
+    let timecode = rate.map(SmpteTimecode::origin);
+    s.set(s.transport_handle().timecode().to(timecode))
+        .expect("sets");
+    let _ = s.update();
+}
+
 fn sender(wire: &Wire, to: Recipient) -> (Session, tutti_session::MidiSink) {
     let mut s = Session::builder()
         .sample_rate(SampleRate::of(RATE))
@@ -355,9 +366,9 @@ fn sender(wire: &Wire, to: Recipient) -> (Session, tutti_session::MidiSink) {
     let _ = s.update();
     let sink = s.open_midi_sink(Arc::new(wire.clone())).open();
     let _ = s.update();
+    set_timecode(&mut s, Some(SmpteFrameRate::Fps30));
     s.midi().sync_controls().messages().store(SyncMessages {
         mmc: Some(to),
-        rate: MtcRate::Fps30,
         ..SyncMessages::OFF
     });
     blocks(&mut s, 1);
@@ -417,23 +428,31 @@ fn a_locate_while_stopped_sends_a_locate_and_no_play() {
     );
 }
 
-/// **A locate to a time no time code names sends nothing and is counted**
-/// (RP-013 p.8: hours are 0 to 23): a day of beats out is refused by the
-/// sync node, and its refused count rises by exactly the one look; standing
-/// there afterwards adds nothing.
+/// **A locate with no project timecode sends nothing and is counted**: the
+/// sync node refuses it, its refused count rises by exactly the one look, and
+/// standing there afterwards adds nothing. With a timecode set, a locate a
+/// day of beats out wraps on the 24-hour clock and is sent.
 #[test]
-fn a_locate_no_time_code_names_is_counted_and_sends_nothing() {
+fn a_locate_with_no_project_timecode_is_counted_and_sends_nothing() {
     let wire = Wire::default();
     let (mut s, _sink) = sender(&wire, Recipient::AllCall);
+    set_timecode(&mut s, None);
     let refused = |s: &mut Session| s.midi().sync_controls().losses().refused;
     let before = refused(&mut s);
-    s.locate(Beat::new(4_000_000.0)).unwrap();
+    s.locate(Beat::new(4.0)).unwrap();
     blocks(&mut s, 1);
     let _ = s.update();
     assert!(messages(&wire).is_empty());
     assert_eq!(refused(&mut s), before + 1);
     blocks(&mut s, 1);
     let _ = s.update();
+    assert_eq!(refused(&mut s), before + 1);
+
+    set_timecode(&mut s, Some(SmpteFrameRate::Fps30));
+    s.locate(Beat::new(4_000_000.0)).unwrap();
+    blocks(&mut s, 1);
+    let _ = s.update();
+    assert_eq!(messages(&wire).len(), 1, "a locate past the day wraps");
     assert_eq!(refused(&mut s), before + 1);
 }
 
@@ -460,9 +479,9 @@ fn nothing_is_sent_unless_asked_and_it_can_be_stopped() {
 fn a_machine_control_output_wired_back_to_the_followed_input_ends_the_follower() {
     let (mut s, fake) = rig();
     follow(&mut s);
+    set_timecode(&mut s, Some(SmpteFrameRate::Fps30));
     s.midi().sync_controls().messages().store(SyncMessages {
         mmc: Some(Recipient::AllCall),
-        rate: MtcRate::Fps30,
         ..SyncMessages::OFF
     });
     let mut wire = SyncLoop::new(&mut s, 0.005);

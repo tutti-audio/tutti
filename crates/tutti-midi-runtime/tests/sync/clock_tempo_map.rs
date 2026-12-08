@@ -32,7 +32,7 @@ use tutti_engine::Engine;
 use tutti_graph::{Editor, Executor};
 use tutti_graph_node::{NodeKey, Prepare};
 use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig};
-use tutti_music::{LoopRange, first_frame_at_or_after};
+use tutti_music::{LoopRange, SmpteFrameRate, SmpteTimecode, first_frame_at_or_after};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{AfterLocate, FadeOut, LoopEdit, MotionCommand, Transport};
 use tutti_ump::{Message, System, U14};
@@ -166,6 +166,11 @@ fn rig(map: &Arc<TempoMap>, mtc: bool) -> Rig {
     let transport = Transport::new(SampleRate::of(SR));
     let engine = Engine::new(&transport, &mut ed, exec).expect("within the limits");
     transport.settings().set_tempo_map(Arc::clone(map));
+    // The project's timecode: `00:00:00:00` at 25 fps, which MTC states from.
+    transport
+        .settings()
+        .project_timecode()
+        .store(Some(SmpteTimecode::origin(SmpteFrameRate::Fps25)));
     Rig {
         engine,
         transport,

@@ -175,7 +175,7 @@
 //! What runs on or feeds the audio thread reports a refusal as a value: a full
 //! mailbox drops and reports a count, and [`MpeTranslator::translate`] yields nothing for an
 //! event it drops. A fallible control-side call returns its own error
-//! ([`MpeFeaturesError`], [`OffsetOutOfRange`], [`NoTimeCode`]); the file codec's is
+//! ([`MpeFeaturesError`], [`OffsetOutOfRange`], [`NoTimeCode`], [`NoStamp`]); the file codec's is
 //! `tutti-midi-file`'s `ClipFileError`.
 //!
 //! ## Where it sits
@@ -215,8 +215,8 @@ pub use live::{
 pub use mpe_features::{MpeFeaturesError, ask_mpe_features, mpe_features};
 pub use outbound::{
     ACTIVE_SENSING_INTERVAL, ActiveSensingSender, JrClock, JrStream, MIDI_OUT_EVENT_CAPACITY,
-    MachineControlSender, MidiOutNode, NoTimeCode, SYNC_OUT_EVENT_CAPACITY, SyncMessages, SyncOut,
-    SyncOutConfig, SyncOutControls,
+    MachineControlSender, MidiOutNode, MtcStamp, NoStamp, NoTimeCode, SYNC_OUT_EVENT_CAPACITY,
+    SyncMessages, SyncOut, SyncOutConfig, SyncOutControls,
 };
 pub use output_plan::{
     MAX_OUTPUT_AHEAD, MAX_OUTPUT_LATENCY, OffsetOutOfRange, Outgoing, OutputLatency, OutputOffset,

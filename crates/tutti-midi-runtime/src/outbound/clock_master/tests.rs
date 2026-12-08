@@ -5,10 +5,10 @@ use core::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool as StdAtomicBool, Ordering};
 use tutti_graph_node::UmpAt;
-use tutti_midi_protocol::QuarterFramePiece;
+use tutti_midi_protocol::{MtcRate, MtcTimeCode, QuarterFramePiece};
 use tutti_music::LoopRange;
 use tutti_music::MeterChange;
-use tutti_music::SmpteFrameRate;
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_timeline::ProjectMeter;
 use tutti_ump::{BarAccents, Flex, FlexTempo, Message, Metronome, MidiGroup, System};
 use tutti_units::{Bpm, Seconds};
@@ -63,9 +63,29 @@ impl TestTransport {
 struct Rig {
     cm: ClockMaster,
     messages: SyncMessages,
+    /// The stamp the project timecode makes: `00:00:00:00` at 25 fps unless a
+    /// test sets it.
+    stamp: Result<MtcStamp, NoStamp>,
     meter: tutti_rt::Reader<tutti_music::MeterMap>,
     transport: Arc<TestTransport>,
     out: Collected,
+}
+
+/// The stamp of the project timecode `00:00:00:00` at `rate`.
+fn origin(rate: MtcRate) -> Result<MtcStamp, NoStamp> {
+    MtcStamp::try_from(Some(SmpteTimecode::origin(rate.frame_rate())))
+}
+
+/// The stamp of the project timecode `hh:mm:ss:ff` at `rate`.
+fn stamped(rate: MtcRate, (h, m, s, f): (u8, u8, u8, u8)) -> Result<MtcStamp, NoStamp> {
+    use tutti_music::{TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+    MtcStamp::try_from(SmpteTimecode::new(
+        TimecodeHours::of(h),
+        TimecodeMinutes::of(m),
+        TimecodeSeconds::of(s),
+        f,
+        rate.frame_rate(),
+    ))
 }
 
 impl Rig {
@@ -83,9 +103,10 @@ impl Rig {
         self.messages.mtc = on;
     }
 
-    /// The frame rate time codes are stated at.
+    /// The project timecode `00:00:00:00` at `rate`: the frame rate time codes
+    /// are stated at.
     fn set_mtc_fps(&mut self, rate: MtcRate) {
-        self.messages.rate = rate;
+        self.stamp = origin(rate);
     }
 
     fn tick(&mut self, block_size: usize) {
@@ -93,6 +114,7 @@ impl Rig {
         self.cm.tick(
             self.messages,
             loan.as_deref(),
+            self.stamp,
             &self.transport.now(),
             Samples::new(block_size),
             &mut |e| {
@@ -113,6 +135,7 @@ fn master(tempo: Bpm, sample_rate: impl Into<SampleRate>) -> (Rig, Arc<TestTrans
             clock: true,
             ..SyncMessages::OFF
         },
+        stamp: origin(MtcRate::Fps25),
         meter: ProjectMeter::default().reader(),
         transport: Arc::clone(&transport),
         out,
@@ -674,8 +697,10 @@ fn outbound_mtc_assembles_whole_valid_timecodes_across_a_minute() {
 #[test]
 fn timecode_rounds_to_the_nearest_even_frame() {
     let at = |pos: f64, fps| {
-        let cycle =
-            mtc_cycle(Seconds::new(pos / SampleRate::SR_48K.get()), fps).expect("a time of day");
+        let cycle = origin(fps)
+            .expect("a stamp")
+            .cycle(Seconds::new(pos / SampleRate::SR_48K.get()))
+            .expect("a time of day");
         let nibbles =
             std::array::from_fn(|p| cycle.frame(QuarterFramePiece::masked(p as u8)).nibble.get());
         MtcTimeCode::from_nibbles(nibbles)
@@ -1006,7 +1031,6 @@ fn a_refused_timecode_sends_no_quarter_frame_and_counts_one_refusal_a_cycle() {
     let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
     rig.messages = SyncMessages {
         mtc: true,
-        rate: MtcRate::Fps25,
         ..SyncMessages::OFF
     };
     transport.set_beat(1e300);
@@ -1027,49 +1051,153 @@ fn a_refused_timecode_sends_no_quarter_frame_and_counts_one_refusal_a_cycle() {
     );
 }
 
-/// **A transport before beat 0 sends no timecode and counts one refusal for
-/// the stretch, then the grid starts on the first block past it**: MTC has no
-/// time before the start, so a count-in sends neither a Full Message nor
-/// quarter-frames (not time 0), however many blocks it lasts. Past beat 0 the
-/// quarter-frames resume with piece 0.
+/// The piece values of the quarter-frames in `events`, in order.
+fn quarter_frames(events: &[UmpAt]) -> Vec<u8> {
+    events
+        .iter()
+        .filter_map(|e| match system(e.1) {
+            Some(System::TimeCode(data)) => Some(data.get()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// **A transport before beat 0 states the 24-hour clock (SMPTE ST 12-1)**: a
+/// count-in is time before the offset, so at offset `00:00:00:00` and 25 fps
+/// beat -2.4 (1.2 s, 30 frames, before zero at 120 BPM) is `23:59:58:20`: a Full
+/// Message of it at the start, and the quarter-frames of the cycle that starts
+/// there (an even frame), with nothing refused.
 #[test]
-fn a_transport_before_beat_0_sends_no_timecode_and_counts_the_stretch_once() {
+fn a_transport_before_beat_0_states_the_24_hour_clock() {
     let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
     rig.messages = SyncMessages {
         mtc: true,
-        rate: MtcRate::Fps25,
         ..SyncMessages::OFF
     };
-    // Two beats of count-in at 120 BPM: 48 000 frames, ten blocks of 4 800
-    // (a fifth of a beat each), the transport running on.
     transport.set_playing(true);
-    for block in 0..10 {
-        transport.set_beat(-2.0 + 0.2 * f64::from(block));
-        rig.tick(4_800);
-    }
-    let timecodes = |events: &[_]| -> Vec<u8> {
-        events
-            .iter()
-            .filter_map(|e: &UmpAt| match system(e.1) {
-                Some(System::TimeCode(data)) => Some(data.get() >> 4),
-                _ => None,
-            })
-            .collect()
-    };
-    let count_in = drain_all(&cons);
-    assert_eq!(timecodes(&count_in), Vec::<u8>::new(), "{count_in:?}");
-    assert_eq!(
-        rig.cm.take_losses(),
-        Losses::refused(2),
-        "the Full Message at the start and the stretch, once"
-    );
-
-    // At beat 0 the grid starts on its piece 0 and runs in order.
-    transport.set_beat(0.0);
+    transport.set_beat(-2.4);
     rig.tick(4_800);
-    let pieces = timecodes(&drain_all(&cons));
-    assert_eq!(pieces, [0, 1, 2, 3, 4, 5, 6, 7, 0, 1]);
+    let events = drain_all(&cons);
+    // Hours byte `0 01 10111`: the 25 fps code over hour 23.
+    assert_eq!(
+        full_messages(&events),
+        [(0, vec![0x7F, 0x7F, 0x01, 0x01, 0x37, 59, 58, 20])]
+    );
+    // Piece 0 is on frame 0, and the pieces spell `23:59:58:20`.
+    assert_eq!(
+        quarter_frames(&events)[..8],
+        [0x04, 0x11, 0x2A, 0x33, 0x4B, 0x53, 0x67, 0x73]
+    );
     assert_eq!(rig.cm.take_losses(), Losses::NONE);
+}
+
+/// **A project timecode with an odd frame offset aligns the cycle on the frame
+/// whose stamped label is even, and the Full Message reads the offset**: at 25
+/// fps and offset `01:00:00:01`, a start from beat 0 states `01:00:00:01`, and
+/// the first piece 0 is one frame (1 920 frames at 48 kHz) later, on label
+/// `01:00:00:02`, whose pieces carry frames 2, seconds 0, minutes 0, hours 1.
+#[test]
+fn an_odd_offset_aligns_the_first_cycle_on_an_even_stamped_label() {
+    let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
+    rig.messages.mtc = true;
+    rig.stamp = stamped(MtcRate::Fps25, (1, 0, 0, 1));
+    transport.set_playing(true);
+    rig.tick(9_600);
+    let events = drain_all(&cons);
+    assert_eq!(
+        full_messages(&events),
+        [(0, vec![0x7F, 0x7F, 0x01, 0x01, 0x21, 0, 0, 1])]
+    );
+    assert_eq!(
+        quarter_frames(&events)[..8],
+        [0x02, 0x10, 0x20, 0x30, 0x40, 0x50, 0x61, 0x72]
+    );
+    let first = events
+        .iter()
+        .find(|e| system(e.1).is_some_and(|m| matches!(m, System::TimeCode(_))))
+        .expect("a quarter-frame");
+    assert_eq!(first.0.get(), 1_920, "one frame after the odd label");
+    // An even offset starts on frame 0.
+    let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
+    rig.messages.mtc = true;
+    rig.stamp = stamped(MtcRate::Fps25, (1, 0, 0, 2));
+    transport.set_playing(true);
+    rig.tick(4_800);
+    assert_eq!(offsets(&drain_all(&cons), 0xF1).first().copied(), Some(0));
+}
+
+/// **An offset change while playing restarts the grid at a piece 0 of the new
+/// labels, with no Full Message and no Song Position (it is no locate)**: at
+/// offset 0 the cycle spells hours 0, and after the project timecode moves to
+/// `01:00:00:00` the next block's first piece is 0 and its cycle spells hours
+/// 1.
+#[test]
+fn an_offset_change_restarts_the_grid_and_is_no_locate() {
+    let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
+    rig.messages.mtc = true;
+    rig.messages.clock = true;
+    transport.set_playing(true);
+    rig.tick(4_800);
+    let first = drain_all(&cons);
+    assert_eq!(quarter_frames(&first)[6], 0x60);
+    transport.set_beat(4_800.0 / 24_000.0);
+    rig.stamp = stamped(MtcRate::Fps25, (1, 0, 0, 0));
+    rig.tick(9_600);
+    let second = drain_all(&cons);
+    assert!(full_messages(&second).is_empty(), "no Full Message");
+    assert!(offsets(&second, 0xF2).is_empty(), "no Song Position");
+    let pieces = quarter_frames(&second);
+    assert_eq!(pieces[0] >> 4, 0, "the grid restarts at piece 0");
+    assert_eq!(pieces[6], 0x61, "hours 1");
+}
+
+/// **No stamp states no time code and counts it**: with no project timecode or
+/// one at 50 fps (no MTC rate code) a start sends no Full Message and no
+/// quarter-frame, and counts the Full Message and the cycles' stretch once
+/// each; the Beat Clock goes on.
+#[test]
+fn no_stamp_sends_no_time_code_and_counts_the_refusals() {
+    let no_code = MtcStamp::try_from(Some(SmpteTimecode::origin(SmpteFrameRate::Fps50)));
+    assert!(matches!(no_code, Err(NoStamp::NoMtcRate(_))));
+    for stamp in [Err(NoStamp::Unset), no_code] {
+        let (mut rig, transport, cons) = master(Bpm::of(120.0), SampleRate::SR_48K);
+        rig.messages.mtc = true;
+        rig.stamp = stamp;
+        transport.set_playing(true);
+        rig.tick(4_800);
+        transport.set_beat(4_800.0 / 24_000.0);
+        rig.tick(4_800);
+        let events = drain_all(&cons);
+        assert!(full_messages(&events).is_empty(), "{stamp:?}");
+        assert!(quarter_frames(&events).is_empty(), "{stamp:?}");
+        assert_eq!(
+            rig.cm.take_losses(),
+            Losses::refused(2),
+            "the Full Message and the stretch, once: {stamp:?}"
+        );
+    }
+}
+
+/// **A timecode set while stopped is stated by a Full Message**: a cue already
+/// stated is stated again when the stamp changes, so a receiver learns the new
+/// offset without a locate. Stopped at beat 2 (1 s) with none set the cue is
+/// refused; set to `01:00:00:00` at 25 fps the Full Message reads
+/// `01:00:01:00`.
+#[test]
+fn a_timecode_set_while_stopped_is_stated_again() {
+    let (mut rig, _transport, cons) = mtc_rig(MtcRate::Fps25, 2.0);
+    rig.stamp = Err(NoStamp::Unset);
+    rig.tick(512);
+    assert!(full_messages(&drain_all(&cons)).is_empty());
+    assert_eq!(rig.cm.take_losses(), Losses::refused(1));
+    rig.stamp = stamped(MtcRate::Fps25, (1, 0, 0, 0));
+    rig.tick(512);
+    assert_eq!(
+        full_messages(&drain_all(&cons)),
+        [(0, vec![0x7F, 0x7F, 0x01, 0x01, 0x21, 0, 1, 0])]
+    );
+    rig.tick(512);
+    assert!(full_messages(&drain_all(&cons)).is_empty(), "stated once");
 }
 
 /// **A master sends on the Group it was built with**: Start, Timing Clocks,
@@ -1090,6 +1218,7 @@ fn every_event_goes_out_on_the_masters_group() {
     cm.tick(
         messages,
         None,
+        origin(MtcRate::Fps25),
         &transport.now(),
         Samples::new(4096),
         &mut |e| events.push(e),
@@ -1131,7 +1260,7 @@ fn a_frame_rate_set_between_blocks_keeps_the_pending_quarter_frame() {
     assert_eq!(before.last(), Some(&10_080), "setup: every 480 frames");
 
     cm.set_mtc_fps(MtcRate::Fps30);
-    assert_eq!(cm.messages.rate, MtcRate::Fps30);
+    assert_eq!(cm.stamp, origin(MtcRate::Fps30));
     let run = (&mut beat, &mut frame);
     let events = run_at(&mut cm, &transport, &cons, 48_000.0, (512, 20), run);
     assert_eq!(of(&events, 0xF2), Vec::<u64>::new(), "not a seek");
@@ -1296,6 +1425,7 @@ impl FlexMaster {
         self.cm.tick(
             self.messages,
             Some(&*self.reader.lend()),
+            Err(NoStamp::Unset),
             transport,
             block,
             emit,

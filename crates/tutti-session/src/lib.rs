@@ -403,7 +403,7 @@ pub use value::{
     IntoAssign, IntoRead, LoopKind, MeterKind, MixKind, ModeKind, Modify, Modulatable,
     OutputGainKind, OutputMuteKind, OutputPolicyKind, OutputSoloKind, ParamTarget, PolarityKind,
     RangeTarget, Reading, ScalarTarget, SetRefusal, SettingTarget, SlotKind, SlotTarget, Target,
-    TargetInfo, TempoKind, Tracked, ValueError, ValueErrorKind, Values,
+    TargetInfo, TempoKind, TimecodeKind, Tracked, ValueError, ValueErrorKind, Values,
 };
 pub use value::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,

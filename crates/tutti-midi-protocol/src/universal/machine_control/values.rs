@@ -5,7 +5,6 @@ use tutti_derive::WireEnum;
 use tutti_ump::{U4, U7, first_non_seven_bit};
 
 use super::MmcBytes;
-use tutti_music::SmpteTimecode;
 use tutti_units::{Seconds, TimecodeFrames};
 
 use crate::smpte::MtcRate;
@@ -264,31 +263,29 @@ pub struct MmcPosition {
 
 impl MmcPosition {
     /// The position of `seconds` at `rate`: the label of the frame it falls in
-    /// and the hundredths of the way through that frame. `None` for a time no
-    /// label names: before zero, NaN, or 24 hours and beyond.
+    /// and the hundredths of the way through that frame
+    /// ([`from_frames`](Self::from_frames) of the frames `seconds` spans). `None`
+    /// for a time no frame count holds: NaN, an infinity, or 2^53 frames or
+    /// more.
     #[must_use]
     pub fn from_seconds(seconds: Seconds, rate: MtcRate) -> Option<Self> {
-        if !(0.0..86_400.0).contains(&seconds.get()) {
-            return None;
-        }
-        let frame_rate = rate.frame_rate();
-        let frames = frame_rate.frames_at(seconds);
-        let whole = frames.floor();
-        // `whole` is a count from 0 below one day of frames.
-        let label = SmpteTimecode::from_frame_count(whole, frame_rate);
-        let fraction = frames - TimecodeFrames::from_count(whole);
+        let (whole, fraction) = rate.frame_rate().frames_at(seconds).split()?;
+        Some(Self::from_frames(whole, fraction, rate))
+    }
+
+    /// The position `whole` frames and `fraction` of one after `00:00:00:00`
+    /// at `rate`, on a 24-hour clock (SMPTE ST 12-1): a count of a day or more
+    /// wraps, and one before zero counts back from `24:00:00:00`. The
+    /// fraction is read as hundredths, `0` to `99`.
+    #[must_use]
+    pub fn from_frames(whole: i64, fraction: TimecodeFrames, rate: MtcRate) -> Self {
+        let count = rate.frame_rate().frame_of_day(whole);
         let hundredths = libm::floor(fraction.get() * 100.0).clamp(0.0, 99.0);
-        Some(Self {
-            label: MmcTimeLabel::new(MtcTimeCode::new(
-                rate,
-                label.hours(),
-                label.minutes(),
-                label.seconds(),
-                label.frames(),
-            )?),
-            // `hundredths` is a whole number in 0..=99.
-            subframes: MmcSubframes::new(hundredths as u8)?,
-        })
+        Self {
+            label: MmcTimeLabel::new(MtcTimeCode::from_frame_count(count, rate)),
+            // `hundredths` is a whole number in 0..=99 (a NaN reads 0).
+            subframes: MmcSubframes::new(hundredths as u8).unwrap_or(MmcSubframes::of(0)),
+        }
     }
 }
 

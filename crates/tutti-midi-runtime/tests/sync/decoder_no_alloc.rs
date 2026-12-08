@@ -80,15 +80,17 @@ fn midi_clock_decoder_queries_are_allocation_free() {
 /// (`MmcPayload`): a PLAY, a STOP, and a LOCATE with DEFERRED PLAY.
 #[test]
 fn machine_control_sender_observe_is_allocation_free() {
-    use tutti_midi_protocol::{MtcRate, Recipient};
-    use tutti_midi_runtime::MachineControlSender;
+    use tutti_midi_protocol::Recipient;
+    use tutti_midi_runtime::{MachineControlSender, MtcStamp};
+    use tutti_music::{SmpteFrameRate, SmpteTimecode};
     use tutti_units::{Frame, SampleRate};
 
     let rate = SampleRate::SR_48K;
-    let mut sender = MachineControlSender::new(Recipient::AllCall, MtcRate::Fps25);
+    let mut sender = MachineControlSender::new(Recipient::AllCall);
+    let stamp = MtcStamp::try_from(Some(SmpteTimecode::origin(SmpteFrameRate::Fps25)));
     // Warm up outside the gate: the first look only looks.
     sender
-        .observe(false, Seconds::new(0.0), Frame::new(0), rate)
+        .observe(stamp, false, Seconds::new(0.0), Frame::new(0), rate)
         .unwrap();
     let mut sent = 0;
     let mut frame = 0;
@@ -100,7 +102,13 @@ fn machine_control_sender_observe_is_allocation_free() {
             for (playing, seconds) in [(false, at), (true, at + 7.0), (true, at), (false, at)] {
                 frame += 512;
                 let message = sender
-                    .observe(playing, Seconds::new(seconds), Frame::new(frame), rate)
+                    .observe(
+                        stamp,
+                        playing,
+                        Seconds::new(seconds),
+                        Frame::new(frame),
+                        rate,
+                    )
                     .unwrap();
                 sent += usize::from(message.is_some());
             }

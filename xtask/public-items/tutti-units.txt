@@ -295,6 +295,7 @@ fn units::time::TimecodeFrames::abs
 fn units::time::TimecodeFrames::floor
 fn units::time::TimecodeFrames::from_count
 fn units::time::TimecodeFrames::round
+fn units::time::TimecodeFrames::split
 fn units::transport::Beat::cycles_in
 fn units::transport::Beat::finite
 fn units::transport::Beat::floor
