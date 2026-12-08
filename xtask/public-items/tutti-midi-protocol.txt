@@ -262,7 +262,6 @@ fn universal::machine_control::values::MmcName::extension
 fn universal::machine_control::values::MmcName::new
 fn universal::machine_control::values::MmcName::of
 fn universal::machine_control::values::MmcPosition::from_frames
-fn universal::machine_control::values::MmcPosition::from_seconds
 fn universal::machine_control::values::MmcSegmentBytes::as_bytes
 fn universal::machine_control::values::MmcSegmentBytes::new
 fn universal::machine_control::values::MmcShortTimeCode::frames

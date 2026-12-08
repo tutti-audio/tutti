@@ -115,7 +115,7 @@ impl SmpteFrameRate {
     /// over the exact [`ratio`](Self::ratio), unrounded, so the fraction of a
     /// frame is kept. The one place a time becomes a frame count; each caller
     /// rounds it as its message needs: [`SmpteTimecode::from_seconds`] to the
-    /// nearest frame ([`TimecodeFrames::round`]), `MmcPosition::from_seconds`
+    /// nearest frame ([`TimecodeFrames::round`]), `MmcPosition::from_frames`
     /// down ([`TimecodeFrames::floor`]) with the fraction as its subframes.
     #[must_use]
     pub fn frames_at(self, seconds: Seconds) -> TimecodeFrames {

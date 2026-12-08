@@ -5,7 +5,7 @@ use tutti_derive::WireEnum;
 use tutti_ump::{U4, U7, first_non_seven_bit};
 
 use super::MmcBytes;
-use tutti_units::{Seconds, TimecodeFrames};
+use tutti_units::TimecodeFrames;
 
 use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;
@@ -262,17 +262,6 @@ pub struct MmcPosition {
 }
 
 impl MmcPosition {
-    /// The position of `seconds` at `rate`: the label of the frame it falls in
-    /// and the hundredths of the way through that frame
-    /// ([`from_frames`](Self::from_frames) of the frames `seconds` spans). `None`
-    /// for a time no frame count holds: NaN, an infinity, or 2^53 frames or
-    /// more.
-    #[must_use]
-    pub fn from_seconds(seconds: Seconds, rate: MtcRate) -> Option<Self> {
-        let (whole, fraction) = rate.frame_rate().frames_at(seconds).split()?;
-        Some(Self::from_frames(whole, fraction, rate))
-    }
-
     /// The position `whole` frames and `fraction` of one after `00:00:00:00`
     /// at `rate`, on a 24-hour clock (SMPTE ST 12-1): a count of a day or more
     /// wraps, and one before zero counts back from `24:00:00:00`. The

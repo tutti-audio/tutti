@@ -15,8 +15,13 @@ fn stop_and_play_are_their_command_codes() {
 /// play once it has got there.
 #[test]
 fn locate_is_the_target_time_code_and_then_deferred_play() {
-    let target =
-        MmcPosition::from_seconds(Seconds::new(3661.5), MtcRate::Fps30).expect("a time of day");
+    let rate = MtcRate::Fps30;
+    let (whole, fraction) = rate
+        .frame_rate()
+        .frames_at(Seconds::new(3661.5))
+        .split()
+        .expect("a time of day");
+    let target = MmcPosition::from_frames(whole, fraction, rate);
     let locate = [0x44, 0x06, 0x01, 0x61, 0x01, 0x01, 0x0F, 0x00];
     assert_eq!(MmcCommands::locate(target, false).as_bytes(), locate);
     let mut played = locate.to_vec();

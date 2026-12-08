@@ -1682,7 +1682,11 @@ mod machine_control {
     /// frame is 0, and 24.999 frames is 99, never 100.
     #[test]
     fn a_position_splits_into_a_label_and_hundredths_of_a_frame() {
-        let at = |seconds: f64| MmcPosition::from_seconds(Seconds::new(seconds), MtcRate::Fps25);
+        let at = |seconds: f64| {
+            let rate = MtcRate::Fps25;
+            let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
+            Some(MmcPosition::from_frames(whole, fraction, rate))
+        };
         let half = at(0.5).unwrap();
         assert_eq!(half.label.time_code().timecode().frames(), 12);
         assert_eq!(half.subframes.get(), 50);
@@ -1705,7 +1709,11 @@ mod machine_control {
     /// time no frame count holds (NaN, an infinity) names no label.
     #[test]
     fn a_position_wraps_on_the_24_hour_clock() {
-        let at = |seconds: f64| MmcPosition::from_seconds(Seconds::new(seconds), MtcRate::Fps30);
+        let at = |seconds: f64| {
+            let rate = MtcRate::Fps30;
+            let (whole, fraction) = rate.frame_rate().frames_at(Seconds::new(seconds)).split()?;
+            Some(MmcPosition::from_frames(whole, fraction, rate))
+        };
         let label = |p: MmcPosition| {
             let t = p.label.time_code().timecode();
             (
