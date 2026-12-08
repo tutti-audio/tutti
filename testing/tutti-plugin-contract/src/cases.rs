@@ -1534,7 +1534,7 @@ pub fn a_gesture_is_reported_in_order<F: Format>() {
 /// alone: a state load that selects it raises nothing in a format that has
 /// notices, neither a request nor an edit, and the load is accepted (the plugin
 /// refuses a notice it does not know). The AU's reading of it is
-/// `tutti-au-host`'s `project_state` suite.
+/// `tutti-au-host`'s `au_project_state` suite.
 ///
 /// # Panics
 ///
