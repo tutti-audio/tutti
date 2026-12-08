@@ -1711,3 +1711,39 @@ fn a_constant_layer_is_one_held_value() {
         );
     }
 }
+
+/// **A plugin lane sends at most `ParamEvent::MAX_PER_ID_PER_BLOCK` events for
+/// its id in a block**, the bound a delivery sizes its room from. The block has
+/// a base move (a knob write), the program's offsets (a sine layer on a
+/// rolling transport) and the range (an edit) all active.
+///
+/// Spec: tutti.params.deliver#1
+#[test]
+fn a_plugin_lane_sends_no_more_events_per_block_than_the_protocol_bound() {
+    let sine = layer(1, beats(1.0), wave(LfoShape::Sine), amount(0.5));
+    let (lane, controls) = ForeignLaneConfig::new(
+        ParamId::new(3),
+        program(None, vec![sine]),
+        unit_line(0.0, 1.0),
+    )
+    .knob(Normalized::of(0.25))
+    .build();
+    let (mut ed, mut exec) = probes(128, &[], (0.0, 1.0));
+    let tape = Tape::default();
+    wire_taped(&mut ed, 1, lane, 2, &tape);
+    ed.commit().expect("commits");
+    let mut host = Host::new();
+    let mut most = 0;
+    for n in 0..8u32 {
+        if n == 3 {
+            assert!(controls.store(Normalized::of(0.75)));
+            controls.publish_range(unit_line(0.1, 0.9));
+        }
+        host.roll(&mut ed, &mut exec, 128, &mut Vec::new());
+        most = most.max(tape.take().len());
+    }
+    assert!(
+        most <= ParamEvent::MAX_PER_ID_PER_BLOCK,
+        "{most} events for one id in a block"
+    );
+}

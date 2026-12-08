@@ -475,6 +475,12 @@ pub struct ParamEvent {
 }
 
 impl ParamEvent {
+    /// The bound of the param-event protocol between a sender and a delivery
+    /// addressed by id: a sender emits at most this many param events for
+    /// one parameter id in one block (a base move, an offset and a range).
+    /// A delivery sizes its event room from it.
+    pub const MAX_PER_ID_PER_BLOCK: usize = 3;
+
     /// A parameter ramp starting at `offset`.
     pub const fn ramp(offset: Offset, ramp: ParamRamp) -> Self {
         Self {
