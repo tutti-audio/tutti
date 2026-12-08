@@ -1491,13 +1491,21 @@ mod tests {
         // Every value above is exactly representable in f32, so the staging must
         // be bit-exact: no epsilon needed, and a comparison that needed one
         // would be reporting a bug rather than float noise.
-        assert_eq!(scratch.inputs[0][..4], [0.25f32, -0.5, 0.75, -1.0]);
-        assert_eq!(scratch.inputs[1][..4], [1.0f32, 0.5, -0.25, 0.125]);
+        assert_eq!(
+            scratch.inputs.get(0).expect("channel")[..4],
+            [0.25f32, -0.5, 0.75, -1.0]
+        );
+        assert_eq!(
+            scratch.inputs.get(1).expect("channel")[..4],
+            [1.0f32, 0.5, -0.25, 0.125]
+        );
 
         // Stand in for the AU's render: whatever lands in `outputs` is what
         // `emit_output` must widen back out.
-        scratch.outputs[0][..4].copy_from_slice(&[0.25, -0.5, 0.75, -1.0]);
-        scratch.outputs[1][..4].copy_from_slice(&[1.0, 0.5, -0.25, 0.125]);
+        scratch.outputs.get_mut(0).expect("channel")[..4]
+            .copy_from_slice(&[0.25, -0.5, 0.75, -1.0]);
+        scratch.outputs.get_mut(1).expect("channel")[..4]
+            .copy_from_slice(&[1.0, 0.5, -0.25, 0.125]);
 
         let (mut out_l, mut out_r) = ([0.0f64; 4], [0.0f64; 4]);
         let mut outs: Vec<&mut [f64]> = vec![&mut out_l, &mut out_r];
@@ -1528,7 +1536,8 @@ mod tests {
         scratch.stage_input(Planes::new(&ins).expect("one plane"));
 
         assert_eq!(
-            scratch.inputs[0][0], EXACT as f32,
+            scratch.inputs.get(0).expect("channel")[0],
+            EXACT as f32,
             "staged at the AU's precision, not the caller's"
         );
     }
@@ -1542,12 +1551,12 @@ mod tests {
         let short = [1.0f64; 3];
         let ins = [&short[..]];
         scratch.stage_input(Planes::new(&ins).expect("one plane"));
-        assert_eq!(&scratch.inputs[0][..3], &[1.0f32; 3]);
+        assert_eq!(&scratch.inputs.get(0).expect("channel")[..3], &[1.0f32; 3]);
 
         let long = [2.0f64; 32];
         let ins = [&long[..]];
         scratch.stage_input(Planes::new(&ins).expect("one plane"));
-        assert_eq!(&scratch.inputs[0][..8], &[2.0f32; 8]);
+        assert_eq!(&scratch.inputs.get(0).expect("channel")[..8], &[2.0f32; 8]);
 
         for ch in scratch.outputs.iter_mut() {
             ch.fill(0.5);
@@ -1584,9 +1593,9 @@ mod tests {
         let (a, b) = ([1.0f64; 4], [2.0f64; 4]);
         let ins = [&a[..], &b[..]];
         scratch.stage_input(Planes::new(&ins).expect("equal planes"));
-        assert_eq!(&scratch.inputs[0][..4], &[1.0f32; 4]);
+        assert_eq!(&scratch.inputs.get(0).expect("channel")[..4], &[1.0f32; 4]);
 
-        scratch.outputs[0][..4].fill(0.25);
+        scratch.outputs.get_mut(0).expect("channel")[..4].fill(0.25);
         let (mut out_a, mut out_b) = ([0.0f64; 4], [-1.0f64; 4]);
         let mut outs: Vec<&mut [f64]> = vec![&mut out_a, &mut out_b];
         scratch.emit_output(&mut PlanesMut::new(&mut outs).expect("equal planes"));
@@ -1628,7 +1637,10 @@ mod tests {
                     );
                     assert_eq!((*b).mNumberChannels, 1);
                     assert_eq!((*b).mDataByteSize, 64 * 4);
-                    assert_eq!((*b).mData, chans[ch].as_mut_ptr() as *mut c_void);
+                    assert_eq!(
+                        (*b).mData,
+                        chans.get_mut(ch).expect("channel").as_mut_ptr() as *mut c_void
+                    );
                 }
             }
         }
@@ -2047,14 +2059,16 @@ mod tests {
     #[test]
     fn aligned_channels_do_not_overlap() {
         let mut storage = AlignedChannels::new(3, 5);
-        storage[1].fill(1.0);
+        storage.get_mut(1).expect("channel").fill(1.0);
         assert!(
-            storage[0]
+            storage
+                .get(0)
+                .expect("channel")
                 .iter()
-                .chain(storage[2].iter())
+                .chain(storage.get(2).expect("channel").iter())
                 .all(|&v| v == 0.0)
         );
-        assert!(storage[1].iter().all(|&v| v == 1.0));
+        assert!(storage.get(1).expect("channel").iter().all(|&v| v == 1.0));
     }
 
     /// A render longer than the block the buffers were sized for is refused
