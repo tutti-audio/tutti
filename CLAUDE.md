@@ -127,7 +127,7 @@ std only. A rule the compiler already enforces is not a gate.
   production state or a new `pub fn` on a production type.
 - **A test depends on nothing outside its own construction:** no uptime or boot clock,
   process name, or device, port or loopback pair another test or package shares. A test
-  loads only a plugin the repo builds (`tutti-shared-plugin`, its VST3 twin, the SDK
+  loads only a plugin the repo builds (`tutti-shared-plugin`, its VST3 twin, the module plugin, the SDK
   samples, the probes) or a unit the OS ships (Apple's AUs): no env override of a plugin
   directory, no path into a user's plugin folders. A randomized test uses a fixed seed
   and an inline PRNG.

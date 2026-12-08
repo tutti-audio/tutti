@@ -74,6 +74,8 @@ assert_no_alloc = { version = "1", default-features = false }
 # they read a per-note bend at the same range. Acyclic: it does not depend on
 # this crate.
 tutti-clap-host = { path = "../tutti-clap-host" }
+# The VST3 module whose factory sets kComponentNonDiscardable; built beside the tests.
+tutti-module-plugin = { path = "../../testing/tutti-module-plugin" }
 # The shared test plugin (its cdylib is built by the same `cargo test`) and the
 # helper that finds it: `tests/conformance/vst3_run_loop.rs` drives its editor modes.
 # `mapping_contract!`: the laws `ControllerMapping` is held to, through the shared
