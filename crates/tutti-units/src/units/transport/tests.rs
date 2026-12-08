@@ -32,6 +32,10 @@ use super::*;
 ///   way; a scaled or summed rate is a different tempo, made with
 ///   [`Bpm::frames_per_beat`].
 ///
+/// - `CountInBeats - CountInBeats`, `-CountInBeats`, `CountInBeats * f64` — each can leave the
+///   range of a lead that is finite and not below zero; a lead is written with `new` from the
+///   arithmetic done on its [`BeatDuration`].
+///
 /// And a beat-synced rate is a [`BeatsPerCycle`] (beats per cycle), never an
 /// [`Hz`]: the two are *inverse*. Doubling
 /// the span halves the rate, so the substitution is a silent reciprocal.

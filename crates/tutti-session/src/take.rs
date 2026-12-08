@@ -44,6 +44,16 @@
 //! frames before the punch-in and stops at the punch-out. A punch-in already
 //! past starts at once, and the take reports the real `F`.
 //!
+//! A [`CountIn`] gives the punch-in a lead: beats before a beat start
+//! ([`CountInBeats`]), seconds before a frame start ([`CountInSeconds`]). The
+//! transport counts in from the lead's frame until the punch-in
+//! ([`Window::count_in`]), which the metronome's `PrerollOnly` mode sounds. A
+//! beat lead follows the tempo map like the punch; a seconds lead is a span of
+//! the graph's frames, so it resolves on a stopped transport too (a frame
+//! start is a frame of the graph's own clock). A lead reaching back past the
+//! playhead counts in from the playhead, and a punch with no lead ahead of its
+//! start has no count-in.
+//!
 //! # A gap is silence in place
 //!
 //! A tap that the pump cannot drain in time loses frames
@@ -73,7 +83,7 @@ use tutti_graph_node::NodeKey;
 use tutti_rt::{Bell, Listener};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Recording, TakeId};
-use tutti_units::{At, Beat, Frame, SampleRate, Samples, Seconds};
+use tutti_units::{At, Beat, CountInBeats, CountInSeconds, Frame, SampleRate, Samples, Seconds};
 
 use crate::bounce::{OutputOf, render_output::Sealed};
 use crate::take_writer::Writer;
@@ -102,8 +112,73 @@ const PASS_FRAMES: usize = 1024;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Punch {
-    at: At,
+    start: PunchIn,
     until: Option<At>,
+}
+
+/// Where a punch starts, with the count-in lead its kind of start carries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PunchIn {
+    Beat { at: Beat, lead: CountInBeats },
+    Frame { at: Frame, lead: CountInSeconds },
+    NextBlock,
+}
+
+/// A take's start with the count-in that leads it: beats before a beat, seconds
+/// before a frame. The lead's unit follows the start by type, so a beat start
+/// with a seconds lead is not a value. [`Punch::from`] makes the punch.
+///
+/// ```
+/// use tutti_session::{CountIn, Punch};
+/// use tutti_units::{Beat, CountInBeats, CountInSeconds, Frame};
+///
+/// // One beat of count-in before beat 16, half a second before frame 96 000.
+/// let _ = Punch::from(CountIn::Beat { start: Beat::new(16.0), lead: CountInBeats::of(1.0) });
+/// let _ = Punch::from(CountIn::Frame { start: Frame::new(96_000), lead: CountInSeconds::of(0.5) });
+/// ```
+///
+/// A frame start with a lead in beats does not build:
+///
+/// ```compile_fail
+/// use tutti_session::CountIn;
+/// use tutti_units::{CountInBeats, Frame};
+///
+/// let _ = CountIn::Frame { start: Frame::new(96_000), lead: CountInBeats::of(1.0) };
+/// ```
+///
+/// Nor does a negative lead:
+///
+/// ```compile_fail
+/// use tutti_units::CountInSeconds;
+///
+/// const LEAD: CountInSeconds = CountInSeconds::of(-0.5);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CountIn {
+    /// A take starting at `start` beats, counting in `lead` beats before it.
+    Beat {
+        /// The punch-in.
+        start: Beat,
+        /// How far before the punch-in the count-in begins.
+        lead: CountInBeats,
+    },
+    /// A take starting at `start`, counting in `lead` seconds before it.
+    Frame {
+        /// The punch-in.
+        start: Frame,
+        /// How far before the punch-in the count-in begins.
+        lead: CountInSeconds,
+    },
+}
+
+impl From<CountIn> for Punch {
+    fn from(count_in: CountIn) -> Self {
+        let start = match count_in {
+            CountIn::Beat { start, lead } => PunchIn::Beat { at: start, lead },
+            CountIn::Frame { start, lead } => PunchIn::Frame { at: start, lead },
+        };
+        Self { start, until: None }
+    }
 }
 
 impl Default for Punch {
@@ -116,10 +191,18 @@ impl Default for Punch {
 impl Punch {
     /// A take that starts at `at` and runs until it is finished.
     pub fn new(at: impl Into<At>) -> Self {
-        Self {
-            at: at.into(),
-            until: None,
-        }
+        let start = match at.into() {
+            At::Beat(at) => PunchIn::Beat {
+                at,
+                lead: CountInBeats::ZERO,
+            },
+            At::Frame(at) => PunchIn::Frame {
+                at,
+                lead: CountInSeconds::ZERO,
+            },
+            At::NextBlock => PunchIn::NextBlock,
+        };
+        Self { start, until: None }
     }
 
     /// This punch ending at `until`.
@@ -133,7 +216,7 @@ impl Punch {
     /// checks it there ([`TakeError::Punch`]).
     pub fn until(self, until: impl Into<At>) -> Result<Self, PunchError> {
         let until = until.into();
-        let later = match (self.at, until) {
+        let later = match (self.start(), until) {
             (_, At::NextBlock) => false,
             (At::Beat(a), At::Beat(b)) => b.get() > a.get(),
             (At::Frame(a), At::Frame(b)) => b > a,
@@ -146,14 +229,21 @@ impl Punch {
                 ..self
             })
         } else {
-            Err(PunchError { at: self.at, until })
+            Err(PunchError {
+                at: self.start(),
+                until,
+            })
         }
     }
 
     /// Where the take starts.
     #[must_use]
     pub fn start(&self) -> At {
-        self.at
+        match self.start {
+            PunchIn::Beat { at, .. } => At::Beat(at),
+            PunchIn::Frame { at, .. } => At::Frame(at),
+            PunchIn::NextBlock => At::NextBlock,
+        }
     }
 
     /// Where the take stops, if it is not open-ended.
@@ -181,6 +271,10 @@ pub struct Window {
     pub start: Frame,
     /// The first frame not kept, or `None` for an open-ended take.
     pub end: Option<Frame>,
+    /// The frame the count-in begins, or `None` when the punch has no lead
+    /// ahead of its start (a zero lead, a next-block start, a start already
+    /// past). Never after `start`.
+    pub count_in: Option<Frame>,
 }
 
 /// What the device reports of its delay, read when a take starts: the
@@ -355,6 +449,13 @@ impl Recorder {
     fn start(&self, when: When) -> Result<(), TakeError> {
         self.handle
             .send_recording(Recording::Start(self.id), when)
+            .map_err(|_| TakeError::TransportFull)
+    }
+
+    /// The take's count-in begins at `when`.
+    fn count_in(&self, when: When) -> Result<(), TakeError> {
+        self.handle
+            .send_recording(Recording::CountIn(self.id), when)
             .map_err(|_| TakeError::TransportFull)
     }
 
@@ -968,8 +1069,12 @@ where
                 When::Frame(frame)
             }
         };
-        recorder.start(when(window.start))?;
+        let started = when(window.start);
+        recorder.start(started)?;
         stop.recorder = Some(recorder.clone());
+        if let (When::Frame(_), Some(frame)) = (started, window.count_in) {
+            recorder.count_in(when(frame))?;
+        }
         if let Some(end) = window.end {
             recorder.stop_at(when(end))?;
         }
@@ -1048,7 +1153,23 @@ fn resolve(punch: &Punch, anchor: &Anchor, rolling: bool) -> Result<Window, Take
             });
         }
     }
-    Ok(Window { start, end })
+    let count_in = match punch.start {
+        PunchIn::Beat { at, lead } => {
+            Some(anchor.frame_of(at - lead.span()).unwrap_or(anchor.frame))
+        }
+        PunchIn::Frame { at, lead } => at.since(anchor.frame).map(|ahead| {
+            ahead
+                .checked_sub(lead.span().to_samples(anchor.rate))
+                .map_or(anchor.frame, |rest| anchor.frame + rest)
+        }),
+        PunchIn::NextBlock => None,
+    }
+    .filter(|&frame| frame < start);
+    Ok(Window {
+        start,
+        end,
+        count_in,
+    })
 }
 
 /// The pump of one take: the tap's reader into the destination's writer, between the
@@ -1285,6 +1406,7 @@ mod tests {
             window: Window {
                 start: Frame::new(0),
                 end: Some(Frame::new(250)),
+                count_in: None,
             },
             terms: (Samples::new(0), Trim::NONE),
             probe: LatencyProbe::new(Arc::default(), None),
@@ -1322,5 +1444,42 @@ mod tests {
         );
         assert_eq!(kept[150], 151.0, "later frames are not shifted back");
         assert_eq!(kept[249], 250.0);
+    }
+
+    /// **A count-in the queue refuses fails the arm after the start was taken,
+    /// and the take's stop then drops that start.** The queue holds one place:
+    /// the start takes it, the count-in is refused as `TransportFull`, and
+    /// dropping the take's stop guard sends the stop, which the reserve takes.
+    #[test]
+    fn a_refused_count_in_leaves_the_stop_to_drop_the_start() {
+        use tutti_timeline::{MotionCommand, SCHEDULE_CAPACITY};
+
+        let handle = TransportHandle::new(tutti_timeline::Transport::new(SampleRate::SR_48K));
+        let far = Frame::new(1 << 30);
+        for _ in 0..SCHEDULE_CAPACITY - 1 {
+            handle.schedule(far, MotionCommand::Play).expect("room");
+        }
+        let recorder = Recorder::new(handle.clone(), handle.next_take_id());
+        recorder.start(When::Frame(far)).expect("the last place");
+        assert!(matches!(
+            recorder.count_in(When::Frame(far)),
+            Err(TakeError::TransportFull)
+        ));
+        assert_eq!(handle.scheduled_outstanding(), SCHEDULE_CAPACITY);
+
+        let executor = tutti_platform::Executor::new();
+        let bells = tutti_rt::Bells::new(&executor).expect("the bells' tick task");
+        let (bell, _listener) = bells.bell();
+        let guard = StopOnDrop {
+            stop: Arc::default(),
+            bell,
+            recorder: Some(recorder),
+        };
+        drop(guard);
+        assert_eq!(
+            handle.scheduled_outstanding(),
+            SCHEDULE_CAPACITY + 1,
+            "the stop went out"
+        );
     }
 }
