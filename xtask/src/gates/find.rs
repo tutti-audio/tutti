@@ -6,7 +6,7 @@
 //! kept); a test item, the files a `#[cfg(test)] mod x;` declares and a generated
 //! file are skipped. Each declaration is one [`Item`]: `fn`, `struct`, `enum`,
 //! `union`, `trait`, `type`, `const`, `static`, `mod`, `macro_rules!`, an `impl`
-//! block, and a module-level macro invocation (`ranged!(..)`) with its arguments,
+//! block, and a module-level macro invocation (`midi_set! { .. }`) with its arguments,
 //! since it declares items the scan cannot see. A method carries its owner type; a
 //! method of a trait impl is not listed (the trait declares it) and an item inside
 //! a function body is local.
@@ -420,7 +420,7 @@ impl Source<'_> {
         Some(item)
     }
 
-    /// A macro invocation at module level (`ranged!(..)`, `declare_params! { .. }`): the
+    /// A macro invocation at module level (`midi_set! { .. }`, `declare_params! { .. }`): the
     /// macro's name, its arguments on one line, and the first paragraph of the docs
     /// inside them when it has none of its own.
     fn invocation(
