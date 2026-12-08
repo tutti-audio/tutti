@@ -151,12 +151,10 @@ fn play_to_file(
     out: &Path,
 ) -> Result<Written, Box<dyn std::error::Error>> {
     let (mut s, bounce) = play(main, plugin, state, midi)?;
-    // `replace`: a rerun overwrites the output of the last one.
-    let to = ToFile::new(
-        out,
-        Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
-    )
-    .replace();
+    // the default replaces: a rerun overwrites the output of the last one.
+    let to = ToFile::new(out).encoding(Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(
+        IntDepth::Int24,
+    )))));
     let job = s.bounce(bounce.main_output(to))?; // the plugin hears Offline from here
     let bounced = s.apply(tutti_fixtures::block_on(job))?; // and Realtime from the next update
     Ok(bounced.into_main_output())

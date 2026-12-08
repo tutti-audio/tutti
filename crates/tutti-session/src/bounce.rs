@@ -93,7 +93,7 @@ use crate::fork::PendingExport;
 use crate::take_writer::{FileWriter, MemoryWriter, SinkWriter};
 use crate::{ToMemory, ToSink};
 use render_output::{Landing, MainShape, StemOutput, StemShape};
-use tutti_codec::{Encoding, ToFile};
+use tutti_codec::{EncodeError, ToFile};
 use tutti_rt::SplitMix64;
 
 /// The span of the project a bounce renders, in the unit the caller thinks in.
@@ -210,6 +210,7 @@ pub struct NoMainOutput;
 pub(crate) mod render_output {
     use super::{StemGain, StemKey};
     use tutti_buffers::{ChannelLayout, ChannelSet};
+    use tutti_codec::EncodeError;
     use tutti_dsp::FftFloat;
     use tutti_export::{BufferTarget, Done, DoneError, FileKey, FileTarget, Gain, Output, Outputs};
     use tutti_graph::TapReader;
@@ -272,7 +273,12 @@ pub(crate) mod render_output {
         type Key: Send + 'static;
 
         /// The main output's target from the bounce's figures.
-        fn target(self, shape: MainShape) -> Self::Target;
+        ///
+        /// # Errors
+        ///
+        /// [`EncodeError::UnknownExtension`] for a file that states no encoding and whose
+        /// extension names no format.
+        fn target(self, shape: MainShape) -> Result<Self::Target, EncodeError>;
         /// What `target` lands as.
         fn landing(target: &Self::Target) -> Landing<'_>;
         /// Adds the main output to the render.
@@ -287,7 +293,11 @@ pub(crate) mod render_output {
         /// [`DoneError`] for a key the render did not produce or whose result was taken.
         fn take(done: &mut Done<F>, key: &Self::Key) -> Result<Self::Output, DoneError>;
         /// A stem's output, built once the bounce knows its figures.
-        fn stem(self, shape: StemShape) -> Box<dyn StemOutput<F>>;
+        ///
+        /// # Errors
+        ///
+        /// As [`target`](Self::target).
+        fn stem(self, shape: StemShape) -> Result<Box<dyn StemOutput<F>>, EncodeError>;
 
         /// What the pump writes a take's frames into.
         #[cfg(feature = "capture")]
@@ -322,8 +332,10 @@ pub(crate) type OutputOf<D, F> = <D as render_output::Sealed<F>>::Output;
 /// cancelled or failed bounce leaves what was at the path as it was, and nothing beside it. A
 /// take's file is written at its path from the start, so a take cut short by a crash is there
 /// to keep: a WAV's or AIFF's header describes the frames up to the last 2 s of audio written.
-/// A take that states `replace` truncates what was at its path when it is armed, not when it
-/// ends.
+/// A take truncates an existing path at arming unless the `ToFile` is `create_new`, which
+/// refuses it ([`TakeError::Open`] of [`EncodeError::Exists`]). A bounce replaces an existing
+/// file unless the `ToFile` is `create_new`.
+///
 /// The encoding's channels are the width of the file, and without them the output's own (a
 /// main output's, or the width of the tapped channels of a stem, or a take's input). The
 /// dither seed of an encoding that states none is mixed from the output's index (a take's
@@ -337,7 +349,7 @@ pub(crate) type OutputOf<D, F> = <D as render_output::Sealed<F>>::Output;
 /// # use tutti_buffers::ChannelLayout;
 /// let wav = Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)));
 /// let _ = Bounce::<tutti_graph_node::NodeKey>::new().main_output(
-///     ToFile::new("out/mix.wav", Encoding::new(wav).width(ChannelLayout::STEREO)).replace(),
+///     ToFile::new("out/mix.wav").encoding(Encoding::new(wav).width(ChannelLayout::STEREO)),
 /// );
 /// ```
 pub trait Destination<F: FftFloat>: render_output::Sealed<F> {}
@@ -354,30 +366,40 @@ where
 {
 }
 
-/// The encoding `to` writes, its dither seeded from `index` unless it states one: the
-/// outputs of a bounce are summed later (the stems and the master), and a take is summed
-/// with the others, so each is dithered with the seed [`SplitMix64::mix`] of its index, never
-/// one shared seed: two files with one noise sequence would add it coherently.
-pub(crate) fn seeded(to: ToFile, index: u64) -> ToFile {
-    to.map_encoding(|encoding| {
-        if encoding.seed().is_none() {
-            encoding.dither_seed(SplitMix64::mix(index))
-        } else {
-            encoding
-        }
-    })
+/// A destination's [`EncodeError`] as the bounce's own error: the render's.
+fn encode_error(error: EncodeError) -> BounceError {
+    tutti_export::RenderError::from(error).into()
+}
+
+/// `to` with its encoding resolved (stated, else the path's extension's) and its dither seeded
+/// from `index` unless it states one: the outputs of a bounce are summed later (the stems and
+/// the master), and a take is summed with the others, so each is dithered with the seed
+/// [`SplitMix64::mix`] of its index, never one shared seed: two files with one noise sequence
+/// would add it coherently. With a `width`, a file whose encoding states no channels is that
+/// wide.
+///
+/// # Errors
+///
+/// [`EncodeError::UnknownExtension`] for a file that states no encoding and whose extension
+/// names no format.
+fn resolved(to: ToFile, index: u64, width: Option<ChannelLayout>) -> Result<ToFile, EncodeError> {
+    let encoding = to.resolve()?;
+    let encoding = if encoding.seed().is_none() {
+        encoding.dither_seed(SplitMix64::mix(index))
+    } else {
+        encoding
+    };
+    let encoding = match width {
+        Some(width) if encoding.channel_set().is_none() => encoding.width(width),
+        _ => encoding,
+    };
+    Ok(to.encoding(encoding))
 }
 
 /// The file of output number `index` of the bounce: `to`, `width` channels wide unless its
-/// encoding states its channels, seeded as [`seeded`] says.
-fn file_target(to: ToFile, index: usize, width: ChannelLayout) -> FileTarget {
-    FileTarget::new(seeded(to, index as u64).map_encoding(|encoding| {
-        if encoding.channel_set().is_none() {
-            encoding.width(width)
-        } else {
-            encoding
-        }
-    }))
+/// encoding states its channels, seeded as [`resolved`] says.
+fn file_target(to: ToFile, index: usize, width: ChannelLayout) -> Result<FileTarget, EncodeError> {
+    resolved(to, index as u64, Some(width)).map(FileTarget::new)
 }
 
 /// A file stem: its target, and how it is normalized, which [`add`](StemOutput::add)
@@ -441,12 +463,12 @@ impl<F: FftFloat> render_output::Sealed<F> for ToFile {
     type Target = FileTarget;
     type Key = FileKey;
 
-    fn target(self, shape: MainShape) -> FileTarget {
-        let file = file_target(self, 0, shape.channels);
-        match shape.normalize {
+    fn target(self, shape: MainShape) -> Result<FileTarget, EncodeError> {
+        let file = file_target(self, 0, shape.channels)?;
+        Ok(match shape.normalize {
             Some(gain) => file.normalize(gain),
             None => file,
-        }
+        })
     }
 
     fn landing(target: &FileTarget) -> Landing<'_> {
@@ -465,12 +487,12 @@ impl<F: FftFloat> render_output::Sealed<F> for ToFile {
         done.take_file(key)
     }
 
-    fn stem(self, shape: StemShape) -> Box<dyn StemOutput<F>> {
-        let target = file_target(self, shape.index, shape.lanes);
-        Box::new(FileStem {
+    fn stem(self, shape: StemShape) -> Result<Box<dyn StemOutput<F>>, EncodeError> {
+        let target = file_target(self, shape.index, shape.lanes)?;
+        Ok(Box::new(FileStem {
             target,
             gain: shape.gain,
-        })
+        }))
     }
 
     #[cfg(feature = "capture")]
@@ -483,7 +505,10 @@ impl<F: FftFloat> render_output::Sealed<F> for ToFile {
         rate: SampleRate,
         seed: u64,
     ) -> Result<FileWriter<F>, TakeError> {
-        FileWriter::open(seeded(self, seed).in_place(), layout, rate)
+        let to = resolved(self, seed, None)
+            .map_err(|e| TakeError::Open(Arc::new(e)))?
+            .in_place();
+        FileWriter::open(to, layout, rate)
     }
 }
 
@@ -492,8 +517,8 @@ impl<F: FftFloat> render_output::Sealed<F> for ToMemory {
     type Target = BufferTarget;
     type Key = BufferKey;
 
-    fn target(self, shape: MainShape) -> BufferTarget {
-        self.planes(shape.channels)
+    fn target(self, shape: MainShape) -> Result<BufferTarget, EncodeError> {
+        Ok(self.planes(shape.channels))
     }
 
     fn landing(target: &BufferTarget) -> Landing<'_> {
@@ -512,8 +537,8 @@ impl<F: FftFloat> render_output::Sealed<F> for ToMemory {
         done.take_buffers(key)
     }
 
-    fn stem(self, shape: StemShape) -> Box<dyn StemOutput<F>> {
-        Box::new(MemoryStem(self.planes(shape.lanes)))
+    fn stem(self, shape: StemShape) -> Result<Box<dyn StemOutput<F>>, EncodeError> {
+        Ok(Box::new(MemoryStem(self.planes(shape.lanes))))
     }
 
     #[cfg(feature = "capture")]
@@ -561,8 +586,8 @@ where
     type Target = SinkTarget<F>;
     type Key = ();
 
-    fn target(self, _: MainShape) -> SinkTarget<F> {
-        SinkTarget::new(self.0)
+    fn target(self, _: MainShape) -> Result<SinkTarget<F>, EncodeError> {
+        Ok(SinkTarget::new(self.0))
     }
 
     fn landing(_: &SinkTarget<F>) -> Landing<'_> {
@@ -581,8 +606,8 @@ where
         Ok(())
     }
 
-    fn stem(self, _: StemShape) -> Box<dyn StemOutput<F>> {
-        Box::new(SinkStem(SinkTarget::new(self.0)))
+    fn stem(self, _: StemShape) -> Result<Box<dyn StemOutput<F>>, EncodeError> {
+        Ok(Box::new(SinkStem(SinkTarget::new(self.0))))
     }
 
     #[cfg(feature = "capture")]
@@ -612,10 +637,9 @@ where
 /// let rendering = session.bounce(
 ///     Bounce::new()
 ///         .range(Range::Beats(Beat::new(0.0), Beat::new(16.0)))
-///         .main_output(ToFile::new(
-///             "out/main_output.wav",
-///             Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)))),
-///         ))
+///         .main_output(ToFile::new("out/main_output.wav").encoding(Encoding::new(Format::Wav(
+///             Pcm::Int(IntPcm::new(IntDepth::Int24)),
+///         ))))
 ///         .stem(drums, "out/drums.wav"),
 /// )?;
 /// let rendered = rendering.await;
@@ -846,18 +870,14 @@ impl<N, F: FftFloat> Bounce<N, ToFile, F> {
     /// main output (what a bus or the main output applies downstream is not in it), at
     /// the node's own width.
     ///
-    /// The stem's file takes the main output's format, resample and `replace`; its
-    /// channels are the node's, its noise is seeded per file, and it is staged
-    /// beside its path, a `ToFile`'s default.
+    /// The stem is a file like the main output's at another path: its format and resample
+    /// when it states an encoding (a main that states none resolves each file by its own
+    /// extension), `create_new` and `in_place`. A `create_new` main refuses an existing stem
+    /// file; a default one replaces it. Its channels are the node's, whatever channel set the
+    /// main states, and its noise is seeded per file
+    /// ([`stem_with`](Self::stem_with) for a stem that states its own).
     pub fn stem(self, node: N, path: impl Into<PathBuf>) -> Self {
-        let main = &self.main_output;
-        let encoding = Encoding::new(main.format());
-        let encoding = match main.resampling() {
-            Some(resample) => encoding.resample(resample),
-            None => encoding,
-        };
-        let to = ToFile::new(path, encoding);
-        let to = if main.replaces() { to.replace() } else { to };
+        let to = self.main_output.with_path(path);
         self.stem_with(Stem::new(node).to(to))
     }
 
@@ -904,7 +924,7 @@ impl<N: std::fmt::Debug, D: std::fmt::Debug, F: FftFloat> std::fmt::Debug for Bo
 /// - [`topology`](Self::topology) states what the tapped channels are (the
 ///   engine's order for the width without it).
 ///
-/// The width of the stem's file or planes is its destination's: an [`Encoding`] that states
+/// The width of the stem's file or planes is its destination's: an [`Encoding`](tutti_codec::Encoding) that states
 /// channels, or [`ToMemory::channels`]. The tapped channels are folded onto it from their
 /// topology, and a fold that cannot place them refuses the bounce when it renders (nothing
 /// is truncated).
@@ -1032,7 +1052,7 @@ struct StemRequest<N, F: FftFloat> {
     channels: Option<Vec<u16>>,
     topology: Option<ChannelTopology>,
     gain: StemGain,
-    output: Box<dyn FnOnce(StemShape) -> Box<dyn StemOutput<F>> + Send>,
+    output: Box<dyn FnOnce(StemShape) -> Result<Box<dyn StemOutput<F>>, EncodeError> + Send>,
 }
 
 impl<N, F: FftFloat> StemRequest<N, F> {
@@ -2277,10 +2297,12 @@ where
         let range = chosen(range, looped)?;
         let (start, length) = span(range, looped, &map, rate)?;
 
-        let target = main_output.target(MainShape {
-            channels: ChannelLayout::clamped(outputs),
-            normalize: normalize.map(Gain::Own),
-        });
+        let target = main_output
+            .target(MainShape {
+                channels: ChannelLayout::clamped(outputs),
+                normalize: normalize.map(Gain::Own),
+            })
+            .map_err(encode_error)?;
         // The stems: what each taps and where it goes, refused by name before
         // anything is forked. The main output is output 0, which `Shared` reads.
         let mut taps = Vec::with_capacity(stems.len());
@@ -2326,7 +2348,8 @@ where
                     lanes,
                     index: i + 1,
                     gain,
-                }),
+                })
+                .map_err(encode_error)?,
             });
         }
         // Two files at one path would each rename over the other.
@@ -2436,6 +2459,7 @@ mod tests {
     use crate::Modulatable;
     use crate::Target;
     use crate::{InputPort, MainOutput, Phase, PhaseCx};
+    use tutti_codec::Encoding;
     use tutti_export::Stage;
     use tutti_fixtures::{WavePlanes, block_on};
     use tutti_graph_node::ForkByClone;
@@ -2443,6 +2467,30 @@ mod tests {
     use tutti_units::{Bpm, SampleRate};
 
     const RATE: SampleRate = SampleRate::SR_48K;
+
+    /// An output whose encoding states no seed is dithered from the mix of its index, whether
+    /// its encoding is stated or the path's extension's; a stated seed is kept; a file with no
+    /// encoding and no known extension fails where the target is built.
+    #[test]
+    fn an_unstated_seed_is_the_mix_of_the_outputs_index_and_a_stated_one_is_kept() {
+        for index in [0, 1, 7] {
+            let to = resolved(ToFile::new("a.wav"), index, None).unwrap();
+            assert_eq!(
+                to.resolve().unwrap().seed(),
+                Some(SplitMix64::mix(index)),
+                "index {index}"
+            );
+        }
+        let wav = tutti_codec::Format::from_extension("wav").unwrap();
+        let stated = ToFile::new("a.xyz").encoding(Encoding::new(wav).dither_seed(42));
+        let kept = resolved(stated, 3, None).unwrap();
+        assert_eq!(kept.resolve().unwrap().seed(), Some(42));
+        let err = resolved(ToFile::new("a.xyz"), 0, None).unwrap_err();
+        assert!(
+            matches!(&err, EncodeError::UnknownExtension { extension } if extension == "xyz"),
+            "{err}"
+        );
+    }
 
     /// A render of a few blocks into memory.
     fn short() -> Bounce<NodeKey, ToMemory, f32> {

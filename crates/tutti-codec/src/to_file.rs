@@ -1,104 +1,97 @@
 //! [`ToFile`]: a path, what is written there, and what happens to what is at it.
 
-use crate::{EncoderOptions, Encoding, FileEncoder, Format, Resample, Result};
+use crate::{DiskTarget, EncoderOptions, Encoding, FileEncoder, Format, Result};
 use std::path::{Path, PathBuf};
-use tutti_buffers::{ChannelSet, Placement};
-use tutti_units::SampleRate;
 
-/// A file: the [`Encoding`] it is written as, the path it lands at, and the options of a file
-/// ([`FileOptions`](crate::FileOptions)'s). An existing file is refused by default
-/// ([`EncodeError::Exists`](crate::EncodeError::Exists)) and replaced with
-/// [`replace`](Self::replace); the file is written beside its path and put in place when whole by
-/// default, and written at its path from the start with [`in_place`](Self::in_place).
+/// A file: the path it lands at, the [`Encoding`] it is written as, and what happens to what
+/// is at the path ([`DiskTarget`]).
+///
+/// `ToFile::new(path)` names the file and nothing else. The encoding is the one
+/// [`encoding`](Self::encoding) states; without it the format is the path's extension
+/// ([`Format::from_extension`]) at the call that writes, which fails with
+/// [`EncodeError::UnknownExtension`](crate::EncodeError::UnknownExtension) for an extension no
+/// enabled format has, before anything is created.
+///
+/// An existing file is replaced by default; the file is written beside its path and put in
+/// place when whole. [`create_new`](Self::create_new) refuses an existing file
+/// ([`EncodeError::Exists`](crate::EncodeError::Exists)), and [`in_place`](Self::in_place)
+/// writes at the path from the start (a recording's file: it truncates an existing path when
+/// opened, and refuses it only under `create_new`).
 #[derive(Debug, Clone, PartialEq)]
 #[must_use = "a destination does nothing until `write` or a `Chain` takes it"]
 pub struct ToFile {
-    path: PathBuf,
-    encoding: Encoding,
-    replace: bool,
-    in_place: bool,
+    target: DiskTarget,
+    encoding: Option<Encoding>,
 }
 
 impl ToFile {
-    /// A file at `path` written as `encoding`, staged and refusing an existing path.
-    pub fn new(path: impl Into<PathBuf>, encoding: Encoding) -> Self {
+    /// A file at `path`, written as its extension says, staged and replacing an existing path.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
-            path: path.into(),
-            encoding,
-            replace: false,
-            in_place: false,
+            target: DiskTarget::from(path.into()),
+            encoding: None,
         }
     }
 
-    /// Replaces a path that already exists instead of refusing it.
-    pub fn replace(mut self) -> Self {
-        self.replace = true;
+    /// Writes the file as `encoding`, whatever the extension says. The last one stated wins.
+    pub fn encoding(mut self, encoding: Encoding) -> Self {
+        self.encoding = Some(encoding);
+        self
+    }
+
+    /// Refuses a path that already exists instead of replacing it.
+    pub fn create_new(mut self) -> Self {
+        self.target = self.target.create_new();
         self
     }
 
     /// Writes the file at its path from the start, not beside it.
     pub fn in_place(mut self) -> Self {
-        self.in_place = true;
+        self.target = self.target.in_place();
         self
     }
 
-    /// Whether a path that already exists is replaced ([`replace`](Self::replace)).
-    #[must_use]
-    pub fn replaces(&self) -> bool {
-        self.replace
+    /// A file like this one at another `path`: the same format and resample, `create_new` and
+    /// `in_place`. Its channels are its source's and its dither seed is its own, so a main
+    /// output's channel set or seed is not copied onto a sibling.
+    pub fn with_path(&self, path: impl Into<PathBuf>) -> Self {
+        let target = self.target.with_path(&path.into());
+        Self {
+            target,
+            encoding: self.encoding.as_ref().map(Encoding::for_another_file),
+        }
     }
 
     /// Where the file lands.
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.path
+        self.target.path()
     }
 
-    /// The container and its settings.
-    #[must_use]
-    pub fn format(&self) -> Format {
-        self.encoding.format()
+    /// The encoding the file is written as: the stated one, else the path's extension's format
+    /// with the encoding's defaults.
+    ///
+    /// # Errors
+    ///
+    /// [`EncodeError::UnknownExtension`](crate::EncodeError::UnknownExtension) when none is
+    /// stated and the path's extension names no format this build writes.
+    pub fn resolve(&self) -> Result<Encoding> {
+        match &self.encoding {
+            Some(encoding) => Ok(encoding.clone()),
+            None => Ok(Encoding::new(Format::from_path(self.path())?)),
+        }
     }
 
-    /// The channels the file holds, when its encoding states them ([`Encoding::channel_set`]).
-    #[must_use]
-    pub fn channel_set(&self) -> Option<ChannelSet> {
-        self.encoding.channel_set()
-    }
-
-    /// Whether the encoding states the file's speakers ([`Encoding::placement`]).
-    #[must_use]
-    pub fn placement(&self) -> Placement {
-        self.encoding.placement()
-    }
-
-    /// The resample of the file's encoding, when it has one.
-    #[must_use]
-    pub fn resampling(&self) -> Option<Resample> {
-        self.encoding.resampling()
-    }
-
-    /// The rate the file is written at for a source at `source` ([`Encoding::rate`]).
-    #[must_use]
-    pub fn rate(&self, source: SampleRate) -> SampleRate {
-        self.encoding.rate(source)
-    }
-
-    /// The same file, written as `f` makes of its encoding.
-    pub fn map_encoding(mut self, f: impl FnOnce(Encoding) -> Encoding) -> Self {
-        self.encoding = f(self.encoding);
-        self
-    }
-
-    /// The file, begun for `spec`, with `options`' length and seed.
-    pub(crate) fn create(&self, options: EncoderOptions<'_>) -> Result<FileEncoder> {
-        let options = match self.encoding.seed() {
+    /// The file, begun with `options`' length and `encoding`'s seed.
+    pub(crate) fn create(
+        &self,
+        encoding: &Encoding,
+        options: EncoderOptions<'_>,
+    ) -> Result<FileEncoder> {
+        let options = match encoding.seed() {
             Some(seed) => options.dither_seed(seed),
             None => options,
         };
-        let file = options.file(&self.path);
-        let file = if self.replace { file.replace() } else { file };
-        let file = if self.in_place { file.in_place() } else { file };
-        file.create()
+        options.file(self.target.clone()).create()
     }
 }

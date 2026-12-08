@@ -1,5 +1,5 @@
-//! `Bounce::replace`: a file that exists at a bounce's path is refused before anything is
-//! rendered, unless the bounce replaces it.
+//! A file that exists at a bounce's path is replaced, or refused before anything is rendered
+//! under `ToFile::create_new`.
 
 use crate::bounced::bounced;
 use crate::declared::to_main;
@@ -45,10 +45,10 @@ fn bounce() -> Bounce {
         .tail(BounceTail::None)
 }
 
-/// **A bounce onto an existing main output is refused with `Exists`, the path keeps its old
+/// **A `create_new` bounce onto an existing main output is refused with `Exists`, the path keeps its old
 /// bytes, and nothing is left beside it.**
 #[test]
-fn a_bounce_onto_an_existing_main_output_is_refused_and_leaves_the_path() {
+fn a_create_new_bounce_onto_an_existing_main_output_is_refused_and_leaves_the_path() {
     let dir = tempfile::tempdir().unwrap();
     let main_output = dir.path().join("main_output.wav");
     std::fs::write(&main_output, b"old bytes").unwrap();
@@ -56,10 +56,11 @@ fn a_bounce_onto_an_existing_main_output_is_refused_and_leaves_the_path() {
     to_main(&mut session, "node", Const::mono(0.5));
     let error = bounced(
         &mut session,
-        bounce().main_output(tutti_codec::ToFile::new(
-            &main_output,
-            Encoding::new(float_wav()),
-        )),
+        bounce().main_output(
+            tutti_codec::ToFile::new(&main_output)
+                .encoding(Encoding::new(float_wav()))
+                .create_new(),
+        ),
     )
     .map(|_| ())
     .expect_err("the path exists");
@@ -76,10 +77,10 @@ fn a_bounce_onto_an_existing_main_output_is_refused_and_leaves_the_path() {
     assert_eq!(names(&dir), [std::ffi::OsString::from("main_output.wav")]);
 }
 
-/// **A bounce with `replace` replaces what is at its path and leaves no temporary file
+/// **A bounce replaces what is at its path by default and leaves no temporary file
 /// beside it.**
 #[test]
-fn a_replacing_bounce_replaces_an_existing_main_output_and_leaves_nothing_beside_it() {
+fn a_bounce_replaces_an_existing_main_output_and_leaves_nothing_beside_it() {
     let dir = tempfile::tempdir().unwrap();
     let main_output = dir.path().join("main_output.wav");
     std::fs::write(&main_output, b"old bytes").unwrap();
@@ -88,7 +89,7 @@ fn a_replacing_bounce_replaces_an_existing_main_output_and_leaves_nothing_beside
     bounced(
         &mut session,
         bounce().main_output(
-            tutti_codec::ToFile::new(&main_output, Encoding::new(float_wav())).replace(),
+            tutti_codec::ToFile::new(&main_output).encoding(Encoding::new(float_wav())),
         ),
     )
     .expect("renders");

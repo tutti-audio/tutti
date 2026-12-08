@@ -8,6 +8,11 @@ enum priority::PriorityOutcome
 enum priority::PriorityRequest
 enum priority::Scheduling
 fn asset::file_stamp::FileStamp::of
+fn asset::in_place::InPlace::create_new
+fn asset::in_place::InPlace::new
+fn asset::in_place::InPlace::open
+fn asset::in_place::InPlace::path
+fn asset::in_place::InPlace::refuses_existing
 fn asset::source::Asset::extension
 fn asset::source::Asset::hint
 fn asset::source::Asset::identity
@@ -17,8 +22,8 @@ fn asset::source::Identity::minted
 fn asset::staged::Staged::create_new
 fn asset::staged::Staged::new
 fn asset::staged::Staged::open
+fn asset::staged::Staged::refuses_existing
 fn asset::staged::Staged::target
-fn asset::staged::Staged::temp
 fn asset::staged::StagedCommitError::into_source
 fn asset::staged::StagedCommitError::kept
 fn asset::staged::StagedCommitError::kind
@@ -89,6 +94,7 @@ fn thread::ThreadHandle::token
 fn thread::panic_message
 fn thread::spawn_named
 struct asset::file_stamp::FileStamp
+struct asset::in_place::InPlace
 struct asset::source::Asset
 struct asset::source::Identity
 struct asset::staged::Staged

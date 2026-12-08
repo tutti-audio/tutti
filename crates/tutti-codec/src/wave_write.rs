@@ -16,9 +16,9 @@ const WRITE_CHUNK: usize = 8192;
 /// resampled, quantized and put in place, as a [`Chain`] does it for a stream.
 ///
 /// - The file is written beside its path and renamed over it when whole, so a failure leaves
-///   what was at the path as it was. An existing file is refused with
-///   [`EncodeError::Exists`](crate::EncodeError::Exists), and nothing is written, unless
-///   [`ToFile::replace`] says so; a file that appears before the commit is refused there
+///   what was at the path as it was. An existing file is replaced, or under
+///   [`ToFile::create_new`] refused with [`EncodeError::Exists`](crate::EncodeError::Exists)
+///   and nothing written; a file that appears before the commit is refused there
 ///   ([`EncodeError::Commit`](crate::EncodeError::Commit) of kind
 ///   [`AlreadyExists`](std::io::ErrorKind::AlreadyExists)), keeping the complete file at the
 ///   error's `kept` path, the caller's to move or delete.
@@ -33,6 +33,8 @@ const WRITE_CHUNK: usize = 8192;
 ///
 /// # Errors
 ///
+/// [`EncodeError::UnknownExtension`](crate::EncodeError::UnknownExtension) for a file with no
+/// encoding stated whose extension names no format,
 /// [`EncodeError::Spec`](crate::EncodeError::Spec) for a wave the format cannot hold (no
 /// channels, a rate no header states, a width past the format's limit),
 /// [`EncodeError::WavTooLarge`](crate::EncodeError::WavTooLarge) for a WAV too long for its
@@ -52,7 +54,8 @@ const WRITE_CHUNK: usize = 8192;
 /// let wave = Wave::from_mono(SampleRate::SR_48K, Mono::new(&[0.0f32, 0.25, 0.5, 0.75]));
 /// let dir = tempfile::tempdir()?;
 /// let path = dir.path().join("ramp.wav");
-/// write(&wave, &ToFile::new(&path, Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))))?;
+/// let to = ToFile::new(&path).encoding(Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32))));
+/// write(&wave, &to)?;
 /// assert_eq!(read_wave::<f32>(&path)?, wave);
 /// # Ok(())
 /// # }

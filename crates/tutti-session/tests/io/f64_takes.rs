@@ -85,10 +85,8 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
         .record(
             Record::new(
                 &input,
-                ToFile::new(
-                    &path,
-                    Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F64))),
-                ),
+                ToFile::new(&path)
+                    .encoding(Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F64)))),
             )
             .punch(
                 Punch::new(Frame::new(1_000))

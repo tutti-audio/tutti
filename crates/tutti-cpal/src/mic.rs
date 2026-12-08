@@ -439,15 +439,15 @@ impl<F: Float> MicIn<F> {
     /// downstream can check the rate: [`Source`] carries none, so an 8 kHz
     /// sink fed by a 48 kHz mic writes a valid WAV that plays six times too
     /// slow. Building the file from this spec rules that out; the options carry everything
-    /// else, and a capture usually wants a file in place, which a crash or a fault leaves for
-    /// the take to keep:
+    /// else, and a capture usually wants a file in place (it truncates an existing `take.wav`), which
+    /// a crash or a fault leaves for the take to keep:
     ///
     /// ```no_run
     /// # use tutti_codec::{EncoderOptions, EncoderSink, Format, Pcm};
     /// # use tutti_buffers::FloatWidth;
     /// # fn capture(mic: &tutti_cpal::MicIn) -> tutti_codec::Result<()> {
     /// let spec = mic.file_spec(Format::Wav(Pcm::Float(FloatWidth::F32)));
-    /// let sink = EncoderSink::<f32>::new(EncoderOptions::new(&spec).file("take.wav").in_place().create()?);
+    /// let sink = EncoderSink::<f32>::new(EncoderOptions::new(&spec).file(tutti_codec::DiskTarget::from("take.wav").in_place()).create()?);
     /// # Ok(()) }
     /// ```
     ///
