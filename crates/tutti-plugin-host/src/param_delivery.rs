@@ -854,7 +854,7 @@ impl ParamDelivery {
         grid: bool,
     ) -> bool {
         self.moved(address, at, grid, |slot| {
-            slot.base = Some(base);
+            slot.base = base.is_finite().then_some(base).or(slot.base);
             slot.set_offset(offset);
         })
     }
@@ -1466,7 +1466,7 @@ mod tests {
         assert!(chunk(&d).is_empty(), "the held value undid the write");
     }
 
-    /// **A NaN point leaves the base where it was**; offsets still move it.
+    /// **A NaN point or base leaves the base where it was**; offsets still move it.
     #[test]
     fn a_nan_point_leaves_the_base_and_later_offsets_still_move_it() {
         let (mut d, _) = delivery(4);
@@ -1474,7 +1474,7 @@ mod tests {
         d.point(op(0), at_frame(0), 0.25);
         d.point(op(0), at_frame(4), f64::NAN);
         d.grid_point(op(0), at_frame(8), f64::NAN);
-        d.offset(op(0), at_frame(12), 0.5);
+        d.base_and_offset(op(0), at_frame(12), f64::NAN, 0.5, false);
         assert_eq!(chunk(&d), vec![(op(0), vec![(0, 0.25), (12, 0.75)])]);
     }
 
