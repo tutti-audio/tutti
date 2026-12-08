@@ -366,6 +366,7 @@ pub mod types {
         TimecodeMinutes, TimecodeSeconds, TimelineSegment, beats_per_sample,
         first_frame_at_or_after, snap_to_whole_frame,
     };
+    pub use tutti_music::{CONTROL_GRID, PlayGrid};
     pub use tutti_platform::{
         Asset, FileStamp, Identity, Instant, Open, Panicked, PriorityRequest, ReadSeek, Staged,
         StagedCommitError, StagedFile, StagedKeep, WriteTarget,
@@ -778,8 +779,8 @@ pub mod modulation {
         Waveform,
     };
     pub use tutti_modulation::{
-        DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,
-        SignalKey, TargetKey, TimeKey,
+        DepthSnapshot, LayerClock, LayerId, Leg, ProgramTime, RateAnchor, RouteKey, SignalKey,
+        TargetKey, TimeKey,
     };
 }
 

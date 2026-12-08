@@ -45,7 +45,7 @@ const RATE: f64 = 48_000.0;
 /// 24 000 frames a beat: beat figures land on whole frames.
 const TEMPO: Bpm = Bpm::of(120.0);
 const FPB: f64 = 24_000.0;
-const STEP: usize = tutti_modulation::CONTROL_GRID.stride() as usize;
+const STEP: usize = tutti_music::CONTROL_GRID.stride() as usize;
 
 // ---------------------------------------------------------------- nodes --
 
@@ -1664,7 +1664,7 @@ fn a_plugin_lane_sends_its_range_every_block_and_a_piece_after_a_resync_or_an_ed
 /// walk it), and stopped beside a beat-clocked sine (which holds while
 /// stopped, at 0 on beat 0), also when that sine's `depth_by` is a
 /// constant on a seconds clock: a macro costs the lane one held value, not
-/// a piece every the control grid (`tutti_modulation::CONTROL_GRID`) frames.
+/// a piece every the control grid (`tutti_music::CONTROL_GRID`) frames.
 #[test]
 fn a_constant_layer_is_one_held_value() {
     let konst = |clock| layer(1, clock, Waveform::Const(1.0), amount(0.5));
@@ -1824,11 +1824,91 @@ fn a_plugin_lane_sends_no_more_events_per_block_than_the_protocol_rate() {
 /// a point (a base and an offset) for every further stride.
 #[test]
 fn the_param_event_rate_follows_the_control_grid() {
-    let stride = tutti_modulation::CONTROL_GRID.stride() as usize;
+    let stride = tutti_music::CONTROL_GRID.stride() as usize;
     let at = |frames| PARAM_EVENTS_PER_ID.in_block(MaxBlock::of(Samples::new(frames)));
     assert_eq!(
         at(16 * stride) - at(8 * stride),
         2 * 8,
         "two events a grid point"
     );
+}
+
+/// **A plugin lane's off-grid points are bounded**: a block that offers more
+/// program corners (a 700 Hz square's edges, 34 frames apart) and input
+/// arrivals (24 steps of a read source, at frames off the grid) than
+/// `MAX_TRANSPORT_CHANGES` still sends at most `PARAM_EVENTS_PER_ID.in_block`
+/// events for its id, with at most `MAX_TRANSPORT_CHANGES` frames off the
+/// grid, and an arrival past that budget is heard on the next grid frame,
+/// never on its own.
+///
+/// Spec: tutti.params.deliver#1
+#[test]
+fn a_plugin_lane_bounds_its_off_grid_points_by_the_budget() {
+    const BLOCK: usize = 1024;
+    const ARRIVALS: u64 = 24;
+    let (mut ed, mut exec) = probes(BLOCK, &[], (0.0, 1.0));
+    let input = InputLayer {
+        id: LayerId(2),
+        source: SourceId::new(ParamId::new(7)),
+        amount: amount(0.5),
+    };
+    let square = layer(1, seconds(700.0), wave(LfoShape::Square), amount(0.25));
+    let program = ControlProgramBuilder::new()
+        .layers(vec![square])
+        .inputs(vec![input])
+        .build()
+        .expect("valid");
+    let (lane, _controls) = ForeignLaneConfig::new(ParamId::new(3), program, unit_line(0.0, 1.0))
+        .knob(Normalized::of(0.25))
+        .build();
+    let tape = Tape::default();
+    wire_taped(&mut ed, 1, lane, 2, &tape);
+    let step = |v| ParamSegment::by_id(ParamId::new(7), v, v, Samples::new(0));
+    let blocks = 3u64;
+    let arrival = |b: u64, k: u64| b * BLOCK as u64 + 33 + 20 * k;
+    let plan = (0..blocks)
+        .flat_map(|b| (0..ARRIVALS).map(move |k| (arrival(b, k), k)))
+        .map(|(at, k)| (at, step(0.1 + k as f64 / 100.0)))
+        .collect();
+    ed.insert(NodeKey(5), "feed", ForkByClone(Feed { plan }));
+    feed_into(&mut ed, 5, 1);
+    ed.commit().expect("commits");
+    let stopped = TransportPosition::new(false, TEMPO, Beat::new(0.0), None);
+    let budget = PARAM_EVENTS_PER_ID.in_block(MaxBlock::of(Samples::new(BLOCK)));
+    let grid = STEP as u64;
+    for b in 0..blocks {
+        block(&mut ed, &mut exec, &stopped, &TransportChanges::NONE, BLOCK);
+        let events = tape.take();
+        assert!(
+            events.len() <= budget,
+            "block {b}: {} events, the rate is {budget}",
+            events.len()
+        );
+        let mut off_grid: Vec<u64> = events
+            .iter()
+            .map(|&(frame, _)| frame)
+            .filter(|frame| frame % grid != 0)
+            .collect();
+        off_grid.dedup();
+        assert!(
+            off_grid.len() <= MAX_TRANSPORT_CHANGES,
+            "block {b}: points off the grid at {off_grid:?}"
+        );
+        // The arrivals past the budget are no point of their own: the lane
+        // sends nothing at their frame and sends on the next grid frame.
+        let late = (0..ARRIVALS)
+            .map(|k| arrival(b, k))
+            .filter(|at| !off_grid.contains(at) && *at > off_grid.last().copied().unwrap_or(0));
+        for at in late.filter(|at| (at + 1) % BLOCK as u64 != 0) {
+            let next = at.next_multiple_of(grid);
+            assert!(
+                events.iter().all(|&(frame, _)| frame != at),
+                "block {b}: a point at the arrival {at} past the budget"
+            );
+            assert!(
+                events.iter().any(|&(frame, _)| frame == next),
+                "block {b}: no point at the grid frame {next} after the arrival {at}"
+            );
+        }
+    }
 }

@@ -258,7 +258,7 @@ fn wraps_seeks_and_tempo_changes_stay_on_the_curve() {
 /// Renders `curve`'s lane rolling from beat 0 over `blocks` and checks it
 /// against the grid: the curve's value on every frame whose play count (the
 /// executor's frame count: it starts at 0 and the transport rolls from its
-/// first block) is a multiple of the control grid (`tutti_modulation::CONTROL_GRID`), and a line between two
+/// first block) is a multiple of the control grid (`tutti_music::CONTROL_GRID`), and a line between two
 /// such frames. Returns the rendered values.
 fn check_grid(
     curve: &dyn Curve,
@@ -274,7 +274,7 @@ fn check_grid(
         out.extend(block(&mut ed, &mut exec, &t, &TransportChanges::NONE, n));
         clock.advance(Samples::new(n), None);
     }
-    let step = tutti_modulation::CONTROL_GRID.stride() as usize;
+    let step = tutti_music::CONTROL_GRID.stride() as usize;
     let at = |f: usize| {
         let mut c = FrameClock::new(Beat::new(0.0), TEMPO, SampleRate::of(RATE));
         c.advance(Samples::new(f), None);

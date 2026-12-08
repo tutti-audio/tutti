@@ -77,6 +77,7 @@ fn event::types::Harmony::scale
 fn event::writer::EventDensity::capacity
 fn event::writer::EventDensity::events_in
 fn event::writer::EventDensity::per_frame
+fn event::writer::EventDensity::per_grid
 fn event::writer::EventDensity::per_kiloframe
 fn event::writer::EventWriter::count_skipped
 fn event::writer::EventWriter::detached

@@ -8,6 +8,7 @@
 
 use tutti_buffers::MaxBlock;
 use tutti_curve::{Law, Piece};
+use tutti_music::CONTROL_GRID;
 use tutti_units::{
     LineRange, Normalized, ParamAddr, ParamId, ParamKey, SamplePosition, SampleSpan, Samples,
     UnitAddr, UnitParam,
@@ -491,7 +492,7 @@ pub struct ParamEvent {
 ///   of them together;
 /// - the density's rounding, which can cut one grid point's pair from a block
 ///   that starts between two points, two events;
-/// - the grid points: a point every 32 frames, two events each
+/// - the grid points: a point on every step of the [control grid](CONTROL_GRID), two events each
 ///   ([`EventDensity`]), counted over the block.
 ///
 /// A point past those waits for the next grid frame.
@@ -503,7 +504,7 @@ pub struct ParamEventRate {
 
 /// The [`ParamEventRate`] of the param-event protocol.
 pub const PARAM_EVENTS_PER_ID: ParamEventRate = ParamEventRate {
-    grid: EventDensity::per_kiloframe(2 * 1024 / 32),
+    grid: EventDensity::per_grid(CONTROL_GRID, 2),
     fixed: 1 + 2 + 2 * MAX_TRANSPORT_CHANGES + 2,
 };
 

@@ -13,9 +13,10 @@ use tutti_graph_node::{
     ParamSegment, PlayReading, Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
 };
 use tutti_modulation::{
-    CONTROL_GRID, ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS, Parts,
-    ProgramTime, SourceId, Waveform,
+    ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS, Parts, ProgramTime,
+    SourceId, Waveform,
 };
+use tutti_music::CONTROL_GRID;
 use tutti_rt::ParamCell;
 use tutti_rt::{Adopt, Collector, Publisher, Reader};
 use tutti_units::{

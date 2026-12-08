@@ -66,12 +66,14 @@ mod duration;
 mod frame_clock;
 mod meter;
 mod note;
+mod play_grid;
 mod smpte;
 mod timeline;
 
 pub use adsr::Adsr;
 pub use duration::{NoteDuration, NoteModifier};
 pub use note::{Note, PitchClass};
+pub use play_grid::{CONTROL_GRID, PlayGrid};
 #[cfg(feature = "serde")]
 pub use smpte::InvalidSmpteTimecode;
 pub use smpte::{

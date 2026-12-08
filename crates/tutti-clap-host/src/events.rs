@@ -849,7 +849,7 @@ impl InputRooms {
     ///
     /// `event_input` is the MIDI the node delivers a block: its notes bound,
     /// at most the node's own intake of 256 events (`MIDI_STACK_BOUND`). The
-    /// node cuts only note-ons past that bound (`NoteCut` in `tutti-plugin-host`);
+    /// node cuts only note-ons past that bound;
     /// every other packet (a note-off, a controller, a SysEx7 packet) is
     /// admitted. The room for those is the same room: a chunk's list holds at
     /// most `MIDI_STACK_CAPACITY` (256) events of any kind, `push_displacing`

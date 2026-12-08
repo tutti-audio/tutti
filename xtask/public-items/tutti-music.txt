@@ -15,6 +15,7 @@ const note::Note::A4
 const note::Note::A4_HZ
 const note::Note::C4
 const note::PitchClass::ALL
+const play_grid::CONTROL_GRID
 const smpte::SmpteFrameRate::ALL
 const timeline::FRAME_TOLERANCE
 enum duration::NoteModifier
@@ -95,6 +96,9 @@ fn note::PitchClass::from_semitones_above_c
 fn note::PitchClass::is_accidental
 fn note::PitchClass::semitones_above_c
 fn note::PitchClass::sharp_name
+fn play_grid::PlayGrid::get
+fn play_grid::PlayGrid::new
+fn play_grid::PlayGrid::stride
 fn smpte::SmpteFrameRate::frame_period
 fn smpte::SmpteFrameRate::frames_at
 fn smpte::SmpteFrameRate::is_drop_frame
@@ -135,6 +139,7 @@ struct meter::MeterMap
 struct meter::NoteValue
 struct meter::TimeSignature
 struct note::Note
+struct play_grid::PlayGrid
 struct smpte::InvalidSmpteTimecode
 struct smpte::SmpteTimecode
 struct smpte::TimecodeHours

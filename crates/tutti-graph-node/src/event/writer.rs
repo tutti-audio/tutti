@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::num::NonZeroU32;
 
 use tutti_buffers::MaxBlock;
+use tutti_music::PlayGrid;
 use tutti_rt::CappedVec;
 use tutti_units::{Losses, Recoveries};
 
@@ -90,6 +91,14 @@ impl EventDensity {
     pub const fn per_frame(n: u32) -> Self {
         Self {
             per_kiloframe: n.saturating_mul(1024),
+        }
+    }
+
+    /// `events_per_point` events at every point of `grid`.
+    #[must_use]
+    pub const fn per_grid(grid: PlayGrid, events_per_point: u32) -> Self {
+        Self {
+            per_kiloframe: events_per_point.saturating_mul(1024) / grid.stride(),
         }
     }
 
