@@ -1,6 +1,6 @@
 use super::*;
 use tutti_graph_node::{Offset, ParamEvent, ParamRamp};
-use tutti_units::{Hz, ParamKey};
+use tutti_units::{Hz, LineRange, Normalized, ParamKey};
 
 /// A ramp event starts on its frame and lands on its target on its last
 /// frame; a zero-length one is a step on its frame.
@@ -179,11 +179,11 @@ fn corners_are_where_the_trajectory_changes_piece() {
     assert_eq!(corners(&[ParamEvent::ramp(at(20), ramp)]), [20, 22]);
 }
 
-/// An offset or a release addressed to a port's own parameter moves no base:
+/// An offset, a release or a range addressed to a port's own parameter moves no base:
 /// the port renders its base on every frame, marks no corner and starts no
 /// piece, and a segment on a later frame still moves it.
 #[test]
-fn an_offset_and_a_release_leave_the_base_alone_and_a_segment_still_moves_it() {
+fn an_offset_a_release_and_a_range_leave_the_base_alone_and_a_segment_still_moves_it() {
     use tutti_graph_node::ParamSegment;
     use tutti_units::ParamId;
     let key = ParamKey::<Hz>::CUTOFF;
@@ -191,13 +191,16 @@ fn an_offset_and_a_release_leave_the_base_alone_and_a_segment_still_moves_it() {
     let at = |i: usize| Offset::of(Samples::new(i), Samples::new(16));
     let offset = ParamSegment::new(key, Hz::new(1.0), Hz::new(50.0), Samples::new(0));
     let step = ParamSegment::new(key, Hz::new(9.0), Hz::new(9.0), Samples::new(0));
+    let range = LineRange::new(Normalized::of(0.2), Normalized::of(0.8)).unwrap();
     let events = [
         ParamEvent::offset(at(2), offset),
         ParamEvent::release(at(4), id),
+        ParamEvent::range(at(6), id, range),
         ParamEvent::segment(at(10), step),
     ];
-    assert!(!speaks_for(&events[0], UnitParam::Cutoff.into()));
-    assert!(!speaks_for(&events[1], UnitParam::Cutoff.into()));
+    for e in &events[..3] {
+        assert!(!speaks_for(e, UnitParam::Cutoff.into()));
+    }
     let mut ramp = Ramp::default();
     let mut out = [0.0f64; 16];
     let mut buf = [0u32; 16];

@@ -1,4 +1,4 @@
-//! Timestamped control commands: an event, or a param event (ramp, segment, offset or release),
+//! Timestamped control commands: an event, or a param event (ramp, segment, offset, release or range),
 //! delivered into a node's event input **on an exact frame**.
 //!
 //! # The path
@@ -182,7 +182,7 @@ impl ScheduleError {
     }
 }
 
-/// What a command delivers: an event, or a param event (ramp, segment, offset or release). `Copy`,
+/// What a command delivers: an event, or a param event (ramp, segment, offset, release or range). `Copy`,
 /// so the command ring moves it without a box.
 ///
 /// [`Editor::schedule`](crate::Editor::schedule) takes either kind through

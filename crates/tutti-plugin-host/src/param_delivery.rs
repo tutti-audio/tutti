@@ -57,6 +57,15 @@
 //! learning one would only stage a point the plugin never takes.
 //! Such a point is refused here and counted dropped instead.
 //!
+//! # The sum
+//!
+//! A slot holds what the node's sources give a parameter: a **base**, an
+//! **offset** and a **range** (`ParamKind::Offset`, `ParamKind::Range`; none
+//! means 0 and the whole of 0 to 1). The value a point carries is the base plus the
+//! offset, held to the range; with no base yet there is no point. A release
+//! ([`release`](ParamDelivery::release)) puts the offset and the range back. The
+//! base is never moved by an offset or a range.
+//!
 //! # Changes only
 //!
 //! Each slot remembers the last value the node **delivered** for its
@@ -123,9 +132,9 @@ use tutti_graph_node::Offset;
 use tutti_plugin_types::fake::at_frame;
 use tutti_plugin_types::{MAX_CHUNK, ParameterChanges, ParameterQueue, epoch_before};
 use tutti_rt::{CappedVec, Tally};
-use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::Samples;
+use tutti_units::{LineRange, Normalized};
 
 /// The offset of chunk frame `frame`: a chunk is at most [`MAX_CHUNK`] frames,
 /// and a frame past it reads as the last.
@@ -321,6 +330,13 @@ struct Slot {
     start_key: Option<(u64, usize)>,
     /// Where the parameter stood before that frame's first event.
     start: Option<f64>,
+    /// The level the node's base source holds, `None` until it gives one.
+    base: Option<f64>,
+    /// What the node's offset source adds to the base, in the parameter's
+    /// normalized range.
+    offset: f64,
+    /// The range the sum is clamped to; `None`: the whole of 0 to 1.
+    range: Option<LineRange<Normalized>>,
 }
 
 impl Slot {
@@ -337,7 +353,20 @@ impl Slot {
             mirror: NO_MIRROR,
             start_key: None,
             start: None,
+            base: None,
+            offset: 0.0,
+            range: None,
         }
+    }
+
+    /// The value this slot's sources give: the base plus the offset, held to
+    /// the range; `None` before there is a base.
+    fn sum(&self) -> Option<f64> {
+        let (lo, hi) = self
+            .range
+            .map_or((0.0, 1.0), |r| (r.lo().get(), r.hi().get()));
+        self.base
+            .map(|b| Normalized::clamped((b + self.offset).clamp(lo, hi)).get())
     }
 }
 
@@ -757,22 +786,80 @@ impl ParamDelivery {
     /// so a chunk spanning several blocks ends exact.
     /// `false` when `address` has no slot (counted). Allocation-free.
     pub fn point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
-        self.point_kind(address, offset, value, false)
+        self.levels(address, offset, Some(value), None, false)
     }
 
     /// [`point`](Self::point) for a grid point (a frame whose play count is
     /// a multiple of 32): dropped first when its queue is full, and counted.
     pub fn grid_point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
-        self.point_kind(address, offset, value, true)
+        self.levels(address, offset, Some(value), None, true)
     }
 
-    fn point_kind(&mut self, address: ParamId, offset: Offset, value: f64, grid: bool) -> bool {
+    /// The node's sources move `address`'s base to `base` and its offset to
+    /// `offset` (each if given) at chunk frame `offset`; the point is the
+    /// sum of the two held to the slot's range ([`range`](Self::range)), a
+    /// grid point or a corner as [`point`](Self::point) and
+    /// [`grid_point`](Self::grid_point). With no base yet there is nothing to
+    /// sum and no point. `false` when `address` has no slot (counted).
+    /// Allocation-free.
+    pub(crate) fn levels(
+        &mut self,
+        address: ParamId,
+        at: Offset,
+        base: Option<f64>,
+        offset: Option<f64>,
+        grid: bool,
+    ) -> bool {
         let Some(i) = self.slot(address) else {
             self.counters.dropped.add(1);
             return false;
         };
-        self.place(i, offset, Normalized::clamped(value).get(), grid, None);
+        let slot = &mut self.slots[i];
+        slot.base = base.or(slot.base);
+        slot.offset = offset.filter(|o| o.is_finite()).unwrap_or(slot.offset);
+        self.sum_point(i, at, grid);
         true
+    }
+
+    /// The range the node's sources hold `address` to from chunk frame `at`:
+    /// what the sum of its base and offset is clamped to. `false` when
+    /// `address` has no slot (counted). Allocation-free.
+    pub(crate) fn range(
+        &mut self,
+        address: ParamId,
+        at: Offset,
+        range: LineRange<Normalized>,
+    ) -> bool {
+        let Some(i) = self.slot(address) else {
+            self.counters.dropped.add(1);
+            return false;
+        };
+        self.slots[i].range = Some(range);
+        self.sum_point(i, at, false);
+        true
+    }
+
+    /// The node's offset source stands down from `address` at chunk frame
+    /// `at`: its offset and range go back to none and the whole of 0 to 1;
+    /// the base stays. `false` when `address` has no slot (counted).
+    /// Allocation-free.
+    pub(crate) fn release(&mut self, address: ParamId, at: Offset) -> bool {
+        let Some(i) = self.slot(address) else {
+            self.counters.dropped.add(1);
+            return false;
+        };
+        let slot = &mut self.slots[i];
+        slot.offset = 0.0;
+        slot.range = None;
+        self.sum_point(i, at, false);
+        true
+    }
+
+    /// A point of slot `i`'s sum, if it has one.
+    fn sum_point(&mut self, i: usize, at: Offset, grid: bool) {
+        if let Some(value) = self.slots[i].sum() {
+            self.place(i, at, value, grid, None);
+        }
     }
 
     /// A host write to `address` at chunk frame `offset`: a corner that is

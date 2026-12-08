@@ -99,7 +99,7 @@ fn two_hundred_parameters_changing_in_one_block_all_arrive() {
     assert_eq!(stats.points_dropped, 0, "{stats:?}");
 }
 
-/// **An unchanged value is sent once.** Two hundred parameters held still
+/// **An unchanged value is sent once.** Ninety parameters held still
 /// for many blocks, every lane asked to re-send its value before every
 /// block (`resync`, as a host does after re-wiring one, and as a fork's
 /// fresh lane sends): the node passes on one point per parameter in all,
@@ -107,12 +107,15 @@ fn two_hundred_parameters_changing_in_one_block_all_arrive() {
 /// more point.
 ///
 /// A lane sends only when something moves, so the re-sends are asked for, to
-/// keep the node's own dedupe under test.
+/// keep the node's own dedupe under test. A re-send is three events a lane
+/// (its range, its base and its offset), and the node's event input takes
+/// fewer than 300 in a block: ninety lanes fit.
 #[test]
 fn an_unchanged_value_is_not_sent_again() {
+    const HELD: usize = 90;
     let _lock = machine_lock();
-    let (client, handle) = load_param_probe(PARAMS, SAMPLE_RATE);
-    let (knobs, lanes) = knobs(PARAMS, value);
+    let (client, handle) = load_param_probe(HELD, SAMPLE_RATE);
+    let (knobs, lanes) = knobs(HELD, value);
     let mut rig = rig(client, lanes);
     let resend = |knobs: &[ForeignLaneControls]| knobs.iter().for_each(|k| k.lane().resync());
 
@@ -122,10 +125,10 @@ fn an_unchanged_value_is_not_sent_again() {
             resend(&knobs);
             rig.run_answered(BLOCK, |_, _| 0.0);
         },
-        || (0..PARAMS).all(|i| read(&handle, i) == Some(value(i))),
+        || (0..HELD).all(|i| read(&handle, i) == Some(value(i))),
     ));
     let settled = rig.controls.param_delivery().points_sent;
-    assert_eq!(settled, PARAMS as u64, "one point per parameter");
+    assert_eq!(settled, HELD as u64, "one point per parameter");
     for _ in 0..50 {
         resend(&knobs);
         rig.run_answered(BLOCK, |_, _| 0.0);

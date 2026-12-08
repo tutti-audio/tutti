@@ -96,7 +96,8 @@ tags: [host -> plugin, audio & processing]
 ```
 1. A block's input per parameter is its base (a level, or timed points and ramps from an
    automation source) and its offset (timed, from a modulation source). The sources hand
-   them over separately. `params.deliver#1`
+   them over separately. The base a read answers is the level; running automation
+   overrides what is delivered. `params.deliver#1`
 2. A modulatable parameter is given the base as its value and the offset as modulation.
    Any other parameter is given the sum as its value. A declared range on a modulated
    parameter bounds the played value: delivery holds the sum to that range (0..1 where
@@ -328,12 +329,10 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - CLAP: a plugin's `PARAM_VALUE` with a note address reaches the app as the parameter's own
   value (`params.edit#7`, `ext-clap-per-note-params.model#4`).
 - VST2: an automate call with no begin and end is unverified (`params.edit#4`).
-- This chapter assumes the target sums base and offset and a lane supplies only the
-  offset; today the lane clamps the sum to the declared range (`ForeignLane` clamp), and
-  delivery does not hold the sum or the offset.
+- This chapter assumes a lane supplies only the offset; today it also supplies the base
+  (its knob, which a host write reaches).
 
-- The lane sums base and offset and sends the sum in every format; CLAP `PARAM_MOD` is
-  never produced.
+- CLAP `PARAM_MOD` is never produced.
 - The base is in three places (mirror, session table, lane knob).
 - The echo rule covers VST2 and AU only.
 - A save does not state the base of a modulated parameter.

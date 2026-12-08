@@ -153,12 +153,30 @@ pub(crate) fn take(
                 stood(segments, params, id, o, abs(o));
                 segments.start(params, id, *seg, abs(o), frame, grid(abs(o)));
             }
-            // The node delivers a base only: an offset or a release is for
-            // a delivery that sums, and moves no parameter here.
+            // The delivery sums: an offset segment follows like the base's and
+            // adds to it, a range holds the sum, and a release ends both.
             Next::Param(ParamEvent {
-                kind: ParamKind::Offset(_) | ParamKind::Release(_),
+                kind: ParamKind::Offset(seg),
                 ..
-            }) => {}
+            }) => {
+                let ParamAddr::Id(id) = seg.addr() else {
+                    continue;
+                };
+                segments.start_offset(params, id, *seg, abs(o), frame, grid(abs(o)));
+            }
+            Next::Param(ParamEvent {
+                kind: ParamKind::Range(id, range),
+                ..
+            }) => {
+                params.range(*id, chunk_offset(frame), *range);
+            }
+            Next::Param(ParamEvent {
+                kind: ParamKind::Release(id),
+                ..
+            }) => {
+                segments.release(*id);
+                params.release(*id, chunk_offset(frame));
+            }
             Next::Event(e) => match e.kind {
                 EventKind::Midi(_) | EventKind::Harmony(_) => other(e, frame, params),
                 // A plugin is no source a lane reads: nothing to re-send.
@@ -217,7 +235,7 @@ mod tests {
         TransportHistory, TransportPosition,
     };
     use tutti_units::ParamId;
-    use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
+    use tutti_units::{Beat, Bpm, Frame, Latency, LineRange, Normalized, SampleRate, Samples};
 
     /// The block's `Env` at absolute frame 0, its play clock starting at
     /// `play`.
@@ -309,71 +327,119 @@ mod tests {
         }
     }
 
-    /// **An offset and a release deliver nothing:** a segment 0 to 1 over 10
-    /// samples from frame 2 has every delivered point on the line
-    /// `(f - 1) / 10` (a segment's value is the one after its sample), held
-    /// to 0..=1, from (2, 0.1) to (11, 1). An offset at
-    /// frame 4 and a release at frame 6 on the same parameter add no point
-    /// and restart no line.
-    #[test]
-    fn an_offset_and_a_release_leave_a_segment_in_flight_untouched() {
-        let address = ParamId::new(7);
-        let counters = Arc::new(DeliveryCounters::default());
-        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
-        params.prepare(16);
+    /// A delivery over `ids` and its segments, prepared and begun for a
+    /// `len`-frame chunk.
+    fn rig(ids: &[u32], len: usize) -> (ParamDelivery, SegmentPoints) {
+        let mut params = ParamDelivery::new(
+            ids.iter().copied().map(ParamId::new),
+            Arc::new(DeliveryCounters::default()),
+        );
+        params.prepare(len);
         let mut segments = SegmentPoints::default();
         segments.prepare(params.room());
         params.begin();
-        segments.begin(16);
-        let len = 16;
-        let env = env(len, 0);
-        let cx = Cx {
-            env: &env,
-            arrival: Latency::ZERO,
-            history: TransportHistory::none(),
-            project: ProjectValues::NONE,
-        };
-        let at = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
-        let seg = ParamSegment::by_id(address, 0.0, 1.0, Samples::new(10));
+        segments.begin(len);
+        (params, segments)
+    }
+
+    /// A step of `id` to `value`.
+    fn step(id: ParamId, value: f64) -> ParamSegment {
+        ParamSegment::by_id(id, value, value, Samples::new(0))
+    }
+
+    fn range(lo: f64, hi: f64) -> LineRange<Normalized> {
+        LineRange::new(Normalized::of(lo), Normalized::of(hi)).unwrap()
+    }
+
+    /// **A parameter the delivery sums receives the base plus the offset,
+    /// held to the range.** Parameter 7 has no range, so the whole of 0 to 1:
+    /// a base 0.5 at frame 0, an offset of +0.25 (0.75), +0.75 (1.25, held
+    /// to 1) and -0.75 (-0.25, held to 0). Parameter 8 is ranged 0.2 to 0.6
+    /// before its base: base 0.5, offset +0.25 (0.75, held to 0.6), -0.5
+    /// (0, held to 0.2), then a range of 0.3 to 0.4 on frame 12 holds the
+    /// value that stood to 0.3 on its own frame.
+    ///
+    /// Spec: tutti.params.deliver#2
+    #[test]
+    fn the_delivered_value_is_the_sum_of_base_and_offset_held_to_the_range() {
+        let (a, b) = (ParamId::new(7), ParamId::new(8));
+        let (mut params, mut segments) = rig(&[7, 8], 16);
+        let at = |i: usize| Offset::of(Samples::new(i), Samples::new(16));
         let events = [
-            ParamEvent::segment(at(2), seg),
-            ParamEvent::offset(at(4), seg),
-            ParamEvent::release(at(6), address),
+            ParamEvent::range(at(0), b, range(0.2, 0.6)),
+            ParamEvent::segment(at(0), step(a, 0.5)),
+            ParamEvent::segment(at(0), step(b, 0.5)),
+            ParamEvent::offset(at(4), step(a, 0.25)),
+            ParamEvent::offset(at(4), step(b, 0.25)),
+            ParamEvent::offset(at(8), step(a, 0.75)),
+            ParamEvent::offset(at(8), step(b, -0.5)),
+            ParamEvent::offset(at(10), step(a, -0.75)),
+            ParamEvent::range(at(12), b, range(0.3, 0.4)),
         ];
-        take(
-            &[],
-            &events,
-            0,
-            len,
-            0,
-            &cx,
-            &mut segments,
-            &mut params,
-            |_, _, _| {},
+        walk(&events, 16, &mut segments, &mut params);
+        assert_eq!(
+            queue(&mut params, a),
+            [(0, 0.5), (4, 0.75), (8, 1.0), (10, 0.0)]
         );
-        let points = params.changes().queues[0]
-            .points
-            .iter()
-            .map(|p| (p.sample_offset.get(), p.value.get()))
-            .collect::<Vec<_>>();
-        for &(frame, value) in &points {
-            let line = (frame as f64 - 1.0) / 10.0;
-            assert!(
-                (value - line.clamp(0.0, 1.0)).abs() < 1e-9,
-                "({frame}, {value}) is off the line"
-            );
-        }
-        assert!(
-            points
-                .iter()
-                .any(|&(f, v)| f == 2 && (v - 0.1).abs() < 1e-9)
+        assert_eq!(
+            queue(&mut params, b),
+            [(0, 0.5), (4, 0.6), (8, 0.2), (12, 0.3)]
         );
-        assert!(
-            points
-                .iter()
-                .any(|&(f, v)| f == 11 && (v - 1.0).abs() < 1e-9)
+    }
+
+    /// **An offset never moves the base, and a release ends the offset and
+    /// the range.** Base 0.5 with a range of 0 to 0.9 and an offset of 0.3
+    /// stands at 0.8; the release on frame 8 puts the parameter back on the
+    /// base, 0.5, and the range back to 0 to 1: an offset of 0.8 on frame 12
+    /// then reads 1 (it would read 0.9 under the old range).
+    ///
+    /// Spec: tutti.params.model#2
+    #[test]
+    fn a_release_returns_the_parameter_to_its_base() {
+        let a = ParamId::new(7);
+        let (mut params, mut segments) = rig(&[7], 16);
+        let at = |i: usize| Offset::of(Samples::new(i), Samples::new(16));
+        let events = [
+            ParamEvent::range(at(0), a, range(0.0, 0.9)),
+            ParamEvent::segment(at(0), step(a, 0.5)),
+            ParamEvent::offset(at(4), step(a, 0.3)),
+            ParamEvent::release(at(8), a),
+            ParamEvent::offset(at(12), step(a, 0.8)),
+        ];
+        walk(&events, 16, &mut segments, &mut params);
+        assert_eq!(
+            queue(&mut params, a),
+            [(0, 0.5), (4, 0.8), (8, 0.5), (12, 1.0)]
         );
-        assert!(points.iter().all(|&(f, _)| f != 4 && f != 6));
+    }
+
+    /// **Points sit at the union of the two parts' frames.** A base step to
+    /// 0.2 on frame 2; an offset segment 0 to 0.4 over 8 frames from frame 4
+    /// (its value after `j` frames is `0.4 (j + 1) / 8`); a base step to 0.6
+    /// on frame 6, which reads the offset segment's own value there, 0.2.
+    /// The offset's arrival on frame 11 lands `0.6 + 0.4`, held to 1, and
+    /// nothing follows it.
+    ///
+    /// Spec: tutti.params.deliver#1
+    #[test]
+    fn a_point_of_either_part_carries_the_other_s_value_on_its_frame() {
+        let a = ParamId::new(7);
+        let (mut params, mut segments) = rig(&[7], 16);
+        let at = |i: usize| Offset::of(Samples::new(i), Samples::new(16));
+        let events = [
+            ParamEvent::segment(at(2), step(a, 0.2)),
+            ParamEvent::offset(at(4), ParamSegment::by_id(a, 0.0, 0.4, Samples::new(8))),
+            ParamEvent::segment(at(6), step(a, 0.6)),
+        ];
+        walk(&events, 16, &mut segments, &mut params);
+        let points = queue(&mut params, a);
+        let value = |frame: u32| points.iter().find(|p| p.0 == frame).map(|p| p.1);
+        let offset_at = |frame: u32| 0.4 * f64::from(frame - 4 + 1) / 8.0;
+        assert_eq!(value(2), Some(0.2));
+        assert!((value(4).unwrap() - (0.2 + offset_at(4))).abs() < 1e-12);
+        assert!((value(6).unwrap() - (0.6 + offset_at(6))).abs() < 1e-12);
+        assert_eq!(value(11), Some(1.0));
+        assert_eq!(points.last(), Some(&(11, 1.0)), "nothing after it lands");
     }
 
     /// **A ramp starts from where its parameter stood before its frame,**

@@ -1,4 +1,4 @@
-//! Param events: the ramps, curve segments, offsets and releases a param port reads.
+//! Param events: the ramps, curve segments, offsets, releases and ranges a param port reads.
 //!
 //! A param event is not an [`Event`](crate::Event). Its payload is the unit's
 //! quantity, an `f64`, so it is larger than the 32 bytes every MIDI event is
@@ -8,8 +8,8 @@
 
 use tutti_curve::{Law, Piece};
 use tutti_units::{
-    Normalized, ParamAddr, ParamId, ParamKey, SamplePosition, SampleSpan, Samples, UnitAddr,
-    UnitParam,
+    LineRange, Normalized, ParamAddr, ParamId, ParamKey, SamplePosition, SampleSpan, Samples,
+    UnitAddr, UnitParam,
 };
 
 use crate::node::declare::Scalar;
@@ -452,13 +452,17 @@ pub enum ParamKind {
     /// normalized range, already scaled by the lane's range span; it is
     /// absolute and held after the segment arrives. It moves no base.
     Offset(ParamSegment),
-    /// The sender's base stands down from this frame: the parameter's
-    /// offset is untouched.
+    /// The sender stands down from this frame: the parameter's offset and
+    /// range go back to their defaults and the base is untouched.
     Release(ParamId),
+    /// The range the sender holds parameter `id` to from this frame, in the
+    /// parameter's normalized range: what a delivery that sums a base and an
+    /// offset clamps the sum to. It moves no base and no offset.
+    Range(ParamId, LineRange<Normalized>),
 }
 
 /// One param event on an event port: an offset into the current block, and
-/// the ramp, segment, offset or release that starts there.
+/// the ramp, segment, offset, release or range that starts there.
 ///
 /// It travels in its own buffer beside the port's [`Event`](crate::Event)s
 /// (see the module docs): a node reads them with
@@ -498,11 +502,19 @@ impl ParamEvent {
         }
     }
 
-    /// The sender's base for parameter `id` standing down from `offset`.
+    /// The sender's offset and range for parameter `id` standing down from `offset`.
     pub const fn release(offset: Offset, id: ParamId) -> Self {
         Self {
             offset,
             kind: ParamKind::Release(id),
+        }
+    }
+
+    /// The range parameter `id` is held to from `offset`.
+    pub const fn range(offset: Offset, id: ParamId, range: LineRange<Normalized>) -> Self {
+        Self {
+            offset,
+            kind: ParamKind::Range(id, range),
         }
     }
 }

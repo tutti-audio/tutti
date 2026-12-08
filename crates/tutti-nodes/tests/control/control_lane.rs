@@ -13,6 +13,7 @@ use tutti_graph::{
 };
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use tutti_buffers::MaxBlock;
 use tutti_curve::Exponent;
 use tutti_fixtures::cycle_blocks;
@@ -74,16 +75,80 @@ impl Node for Probe {
 
 /// A plugin's view of a lane: takes the segments on its event input as a
 /// hosted plugin's delivery does (`ParamSegment::raw_value_after` from each
-/// event's frame) and writes the value per frame on output 0, and on output
-/// 1 a mark on each event's frame: 1 for a `Linear` segment, 2 for any
-/// other shape.
-#[derive(Clone, Default)]
+/// event's frame) and writes, per frame, on output 0 the base plus the
+/// offset held to the range; on output 1 a mark on each base segment's
+/// frame: 1 for a `Linear` segment, 2 for any other shape; and on outputs 2
+/// to 5 the base, the offset and the range's low and high bound as they
+/// stand (a range is 0 to 1 until one arrives).
+#[derive(Clone)]
 struct SegSink {
     last: Option<(ParamSegment, u64)>,
+    offset: Option<(ParamSegment, u64)>,
+    range: (f64, f64),
+    tape: Tape,
 }
 
+impl Default for SegSink {
+    fn default() -> Self {
+        Self {
+            last: None,
+            offset: None,
+            range: (0.0, 1.0),
+            tape: Tape::default(),
+        }
+    }
+}
+
+/// What a [`SegSink`] was sent and when: each event's absolute frame and its
+/// kind ([`BASE`], [`OFFSET`], [`RANGE`]), kept in atomics so the audio
+/// thread records without allocating.
+#[derive(Clone)]
+struct Tape {
+    events: Arc<[AtomicU64; TAPE]>,
+    len: Arc<AtomicUsize>,
+}
+
+impl Default for Tape {
+    fn default() -> Self {
+        Self {
+            events: Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
+            len: Arc::default(),
+        }
+    }
+}
+
+/// Events a [`Tape`] holds.
+const TAPE: usize = 64;
+const BASE: u64 = 1;
+const OFFSET: u64 = 2;
+const RANGE: u64 = 3;
+
+impl Tape {
+    fn record(&self, frame: u64, kind: u64) {
+        let n = self.len.load(Ordering::Relaxed);
+        if let Some(slot) = self.events.get(n) {
+            slot.store(frame << 2 | kind, Ordering::Relaxed);
+            self.len.store(n + 1, Ordering::Release);
+        }
+    }
+
+    /// `(frame, kind)` of every event since the last call, in order.
+    fn take(&self) -> Vec<(u64, u64)> {
+        let n = self.len.swap(0, Ordering::Acquire);
+        self.events[..n]
+            .iter()
+            .map(|e| e.load(Ordering::Relaxed))
+            .map(|e| (e >> 2, e & 3))
+            .collect()
+    }
+}
+
+/// Outputs a [`SegSink`] writes.
+const SINK_OUTPUTS: u16 = 6;
+
 impl SegSink {
-    const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::STEREO).events(1, 0);
+    const SHAPE: Shape =
+        Shape::source_unassigned(ChannelLayout::from_count(SINK_OUTPUTS)).events(1, 0);
     const IN: InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
@@ -105,19 +170,48 @@ impl Node for SegSink {
                 .map(|e| e.kind)
             {
                 k += 1;
-                let ParamKind::Segment(s) = s else { continue };
-                self.last = Some((s, base + i as u64));
-                mark = if s.shape() == Law::Linear { 1.0 } else { 2.0 };
+                let at = base + i as u64;
+                match s {
+                    ParamKind::Segment(s) => {
+                        self.last = Some((s, at));
+                        mark = if s.shape() == Law::Linear { 1.0 } else { 2.0 };
+                        self.tape.record(at, BASE);
+                    }
+                    ParamKind::Offset(s) => {
+                        self.offset = Some((s, at));
+                        self.tape.record(at, OFFSET);
+                    }
+                    ParamKind::Range(_, r) => {
+                        self.range = (r.lo().get(), r.hi().get());
+                        self.tape.record(at, RANGE);
+                    }
+                    ParamKind::Ramp(_) | ParamKind::Release(_) => {}
+                }
             }
-            io.output(0)[i] = control_in(self.last.map_or(0.0, |(s, at)| {
-                s.raw_value_after(Samples::new((base + i as u64 - at) as usize))
-            }));
+            let held = |piece: Option<(ParamSegment, u64)>| {
+                piece.map_or(0.0, |(s, at)| {
+                    s.raw_value_after(Samples::new((base + i as u64 - at) as usize))
+                })
+            };
+            let (b, o) = (held(self.last), held(self.offset));
+            let sum = if self.last.is_some() {
+                (b + o).clamp(self.range.0, self.range.1)
+            } else {
+                0.0
+            };
+            io.output(0)[i] = control_in(sum);
             io.output(1)[i] = mark;
+            io.output(2)[i] = control_in(b);
+            io.output(3)[i] = control_in(o);
+            io.output(4)[i] = control_in(self.range.0);
+            io.output(5)[i] = control_in(self.range.1);
         }
         Status::Modified
     }
     fn reset(&mut self) {
         self.last = None;
+        self.offset = None;
+        self.range = (0.0, 1.0);
     }
 }
 
@@ -224,7 +318,7 @@ fn wire(ed: &mut Editor, key: u64, lane: ControlLaneNode<PortLane>, probe: u64) 
     controls
 }
 
-/// Inserts a `SegSink` at `sink` fed by `lane` at `key`, its two outputs
+/// Inserts a `SegSink` at `sink` fed by `lane` at `key`, its outputs
 /// appended to the graph's.
 fn wire_sink<K: LaneKind>(
     ed: &mut Editor,
@@ -232,14 +326,29 @@ fn wire_sink<K: LaneKind>(
     lane: ControlLaneNode<K>,
     sink: u64,
 ) -> LaneControls {
+    wire_taped(ed, key, lane, sink, &Tape::default())
+}
+
+/// [`wire_sink`] with its sink recording on `tape`.
+fn wire_taped<K: LaneKind>(
+    ed: &mut Editor,
+    key: u64,
+    lane: ControlLaneNode<K>,
+    sink: u64,
+    tape: &Tape,
+) -> LaneControls {
     let controls = ed.insert(NodeKey(key), "lane", lane).controls;
-    ed.insert(NodeKey(sink), "sink", ForkByClone(SegSink::default()));
+    let sink_node = SegSink {
+        tape: tape.clone(),
+        ..SegSink::default()
+    };
+    ed.insert(NodeKey(sink), "sink", ForkByClone(sink_node));
     ed.connect_events(
         EventInputPort::new(NodeKey(sink), 0),
         EventEdge::Direct(EventOutputPort::new(NodeKey(key), 0)),
     )
     .unwrap();
-    for port in 0..2 {
+    for port in 0..SINK_OUTPUTS {
         let channel = u16::try_from(ed.spec().topology.outputs.len()).expect("a width");
         feed_output(ed, channel, [out(sink, port)]);
     }
@@ -392,8 +501,9 @@ fn triangle(cycles: f64) -> f64 {
 /// - a linear 0 → 10 piece over one beat under a bound of 5.0625 meets it
 ///   at frame 12 150, off the grid (12 150 = 379·32 + 22), and holds it: on
 ///   a native port (exact mode; the port clamps) and, a tenth the size
-///   (0 → 1 under 0.50625), on a plugin lane, which clamps its own pieces
-///   and splits the grid piece at the crossing.
+///   (0 → 1 under 0.50625), on a plugin lane, which clamps nothing: it
+///   sends the whole ramp (the base reaches 1) and the range 0 to 0.50625,
+///   and the delivery rig holds their sum to it.
 #[test]
 fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
     // Knob 1000, automation 500.
@@ -477,6 +587,9 @@ fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
             }
         }
     }
+    // The plugin lane's own legs: the ramp whole and the range.
+    assert_eq!(all[3].last(), Some(&1.0), "the base is not clamped");
+    assert!(all[6].iter().all(|&hi| hi == BOUND / 10.0), "the range");
 }
 
 /// An export (a fork of the live graph rendered in 1024-frame blocks) is the
@@ -636,9 +749,12 @@ fn an_export_is_the_live_render_bit_for_bit() {
     while export.first().map_or(0, Vec::len) < total {
         host.roll(&mut fed, &mut fexec, 1024, &mut export);
     }
+    // The plugin lane's base (its knob) and its range hold one value.
+    let sink = live.len() - usize::from(SINK_OUTPUTS);
+    let held = [sink + 2, sink + 4, sink + 5];
     for (c, (l, e)) in live.iter().zip(&export).enumerate() {
         assert!(
-            l.iter().any(|&v| v != l[0]),
+            held.contains(&c) || l.iter().any(|&v| v != l[0]),
             "channel {c} moves: the comparison walks pieces"
         );
         for f in 0..total {
@@ -1414,24 +1530,129 @@ fn a_lane_fed_fork_reads_its_value_at_frame_0() {
     );
 }
 
-/// A foreign lane's knob is its own cell, written and read through its
-/// controls; one built without a knob refuses a write.
+/// **A plugin lane hands its base, its offset and its range apart, never
+/// their sum.** Range 0.2 to 0.8 (a span of 0.6), stopped, three blocks:
+///
+/// - **Base only**: a knob at 0.25 and no layer sends 0.25 and an offset of
+///   0, and the range; a write to the knob (`store`) moves the base to
+///   0.75 and nothing else, and a lane built with no knob refuses it.
+/// - **Offset only**: a constant layer of depth 0.5 and no base (no knob,
+///   no automation) sends no base and no offset, as it has no value, and
+///   still the range.
+/// - **Both**: the knob at 0.25 and the layer send the base 0.25 and the
+///   offset `0.5 × 0.6 = 0.3`, the offset scaled by the span, and the
+///   delivery rig reads their sum 0.55.
+///
+/// Spec: tutti.params.deliver#1
 #[test]
-fn foreign_controls_reach_the_lanes_own_knob() {
-    let config = || {
-        ForeignLaneConfig::new(
-            ParamId::new(1),
-            ControlProgram::default(),
-            unit_line(0.0, 1.0),
-        )
+fn a_plugin_lane_hands_base_offset_and_range_apart() {
+    let run = |knob: Option<f64>, write: bool, layers: Vec<Layer>| {
+        let config =
+            ForeignLaneConfig::new(ParamId::new(3), program(None, layers), unit_line(0.2, 0.8));
+        let (lane, controls) = match knob {
+            Some(k) => config.knob(Normalized::of(k)).build(),
+            None => config.build(),
+        };
+        let (mut ed, mut exec) = probes(128, &[], (0.0, 1.0));
+        wire_sink(&mut ed, 1, lane, 2);
+        ed.commit().expect("commits");
+        let stopped = TransportPosition::new(false, TEMPO, Beat::new(0.0), None);
+        let mut all = Vec::new();
+        for n in 0..3 {
+            if n == 2 && write {
+                assert!(controls.store(Normalized::of(0.75)));
+            }
+            let got = block(&mut ed, &mut exec, &stopped, &TransportChanges::NONE, 128);
+            append(&mut all, got);
+        }
+        (all, controls)
     };
-    let (_lane, c) = config().knob(Normalized::of(0.25)).build();
-    assert_eq!(c.value(), Some(Normalized::of(0.25)));
-    assert!(c.store(Normalized::of(0.75)));
-    assert_eq!(c.value(), Some(Normalized::of(0.75)));
-    let (_lane, c) = config().build();
-    assert!(!c.store(Normalized::of(1.0)), "no knob");
-    assert_eq!(c.value(), None);
+    let konst = layer(1, beats(1.0), Waveform::Const(1.0), amount(0.5));
+    let near = |got: &[f32], want: f64, what: &str| {
+        for (f, &v) in got.iter().enumerate() {
+            assert!((f64::from(v) - want).abs() < 1e-6, "{what}, frame {f}: {v}");
+        }
+    };
+    let ranged = |all: &[Vec<f32>]| {
+        near(&all[4], 0.2, "low bound");
+        near(&all[5], 0.8, "high bound");
+    };
+
+    let (all, controls) = run(Some(0.25), true, vec![]);
+    near(&all[2][..256], 0.25, "base");
+    // The write is a ramp from the value in flight over one grid step.
+    near(&all[2][256 + STEP..], 0.75, "base after the knob write");
+    near(&all[3], 0.0, "offset");
+    ranged(&all);
+    assert_eq!(controls.value(), Some(Normalized::of(0.75)));
+
+    let (all, controls) = run(None, false, vec![konst.clone()]);
+    near(&all[2], 0.0, "no base");
+    near(&all[3], 0.0, "no offset");
+    assert!(all[1].iter().all(|&m| m == 0.0), "no segment sent");
+    ranged(&all);
+    assert!(!controls.store(Normalized::of(1.0)), "no knob");
+    assert_eq!(controls.value(), None);
+
+    let (all, _) = run(Some(0.25), false, vec![konst]);
+    near(&all[2], 0.25, "base");
+    near(&all[3], 0.3, "offset");
+    near(&all[0], 0.55, "their sum, as the delivery rig reads it");
+    ranged(&all);
+}
+
+/// **The range goes when it changes and again after a resync, and a piece
+/// at rest is sent again only then.** A steady lane (knob 0.25, a constant
+/// layer) sends its base, its offset and its range on frame 0 and nothing
+/// after; a resync sends all three on the next block's first frame; a range
+/// edit sends the range again, and the offset it rescales is a piece from the
+/// value in flight to the new one (a grid step, then held).
+///
+/// Spec: tutti.params.deliver#1
+#[test]
+fn a_plugin_lane_resends_its_range_after_a_resync_and_an_edit() {
+    let konst = layer(1, beats(1.0), Waveform::Const(1.0), amount(0.5));
+    let (lane, ranges) = ForeignLaneConfig::new(
+        ParamId::new(3),
+        program(None, vec![konst]),
+        unit_line(0.0, 1.0),
+    )
+    .knob(Normalized::of(0.25))
+    .build();
+    let (mut ed, mut exec) = probes(128, &[], (0.0, 1.0));
+    let tape = Tape::default();
+    wire_taped(&mut ed, 1, lane, 2, &tape);
+    ed.commit().expect("commits");
+    let stopped = TransportPosition::new(false, TEMPO, Beat::new(0.0), None);
+    let mut roll = || {
+        block(&mut ed, &mut exec, &stopped, &TransportChanges::NONE, 128);
+        tape.take()
+    };
+    assert_eq!(
+        roll(),
+        [(0, RANGE), (0, BASE), (0, OFFSET)],
+        "everything, once"
+    );
+    assert_eq!(roll(), [], "nothing while steady");
+    ranges.lane().resync();
+    assert_eq!(
+        roll(),
+        [(256, RANGE), (256, BASE), (256, OFFSET)],
+        "a resync sends all"
+    );
+    assert_eq!(roll(), [], "and then nothing");
+    ranges.publish_range(unit_line(0.0, 0.5));
+    assert_eq!(
+        roll(),
+        [
+            (512, RANGE),
+            (512, BASE),
+            (512, OFFSET),
+            (512 + STEP as u64, BASE),
+            (512 + STEP as u64, OFFSET),
+        ],
+        "the range, and the offset its span scales, ramped then held"
+    );
 }
 
 /// **A constant layer (a macro) does not move.** A plugin lane whose one

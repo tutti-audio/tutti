@@ -178,7 +178,8 @@ until it is un-parked. `vendor/` is third-party and never restyled.
     enum whose variants hold each kind's own fields, where one holder stores
     either; a generic over a sealed trait where the kinds share code
     (`ControlLaneNode` over a `LaneKind`: `PortLane` and `ForeignLane` each
-    hold their own range and clamp their own way).
+    hold their own range and say their own pieces: `PortLane` sends the sum for the port
+    to clamp, `ForeignLane` the base, the offset and the range apart).
   - **The tells**, each a finding when it marks a kind: a method documented as
     answering `None`, `false` or "ignored" for one kind; an `unreachable!` or
     `expect` whose message says two tags agree; a field that is `Some` exactly

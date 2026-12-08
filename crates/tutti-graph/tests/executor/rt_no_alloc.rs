@@ -38,7 +38,7 @@ use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
 use tutti_ump::{CCNumber, Message, MidiChannel, NoteNumber, U7, U14, Ump, Voice1};
-use tutti_units::{At, Beat, Frame, Latency, Samples, Tail};
+use tutti_units::{At, Beat, Frame, Latency, LineRange, Normalized, Samples, Tail};
 
 /// Writes the two tests of a gate body `fn body(workers: usize, ..)`: `$serial`
 /// runs it on one participant and `$parallel` on four, each its own test so an
@@ -1108,10 +1108,14 @@ fn scheduled_params_are_allocation_free_on(workers: usize) {
     let id = tutti_units::ParamId::new(1);
     for k in 0..200u64 {
         let segment = ParamSegment::by_id(id, 0.0, 1.0, Samples::new(50));
-        let kind: ParamKind = match k % 4 {
+        let kind: ParamKind = match k % 5 {
             0 => ParamKind::Ramp(ParamRamp::by_id(id, 0.5, Samples::new(16))),
             1 => ParamKind::Segment(segment),
             2 => ParamKind::Offset(segment),
+            3 => ParamKind::Range(
+                id,
+                LineRange::new(Normalized::of(0.2), Normalized::of(0.8)).unwrap(),
+            ),
             _ => ParamKind::Release(id),
         };
         ed.schedule(
