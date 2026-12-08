@@ -8,7 +8,8 @@
 use dpi::Size;
 use tutti_plugin_types::{
     ContentScale, EditPasses, Editor, EditorCapabilities, EditorWindow, InProcess,
-    MainThreadMarker, MainWorkHandle, ParamEdit, PluginRef, PluginResult, WindowHandle, Writes,
+    MainThreadMarker, MainWorkHandle, ParamEdit, PluginRef, PluginResult, StateUse, WindowHandle,
+    Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -81,9 +82,7 @@ impl Editor for AuEditorInstance {
     }
 
     fn save_state(&mut self, _main: MainThreadMarker) -> PluginResult<Vec<u8>> {
-        self.inner
-            .document_class_info()
-            .map_err(|e| editor_error(format!("AU get_state failed: {e}")))
+        self.inner.saved_class_info(StateUse::Project)
     }
 
     fn poll_edits(&mut self, main: MainThreadMarker) -> Vec<ParamEdit> {

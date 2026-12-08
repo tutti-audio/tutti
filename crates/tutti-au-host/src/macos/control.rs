@@ -22,7 +22,7 @@ use tutti_plugin_types::{
     ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
     PluginError, PluginId, PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion,
     PluginWiring, PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse,
-    WindowHandle, Wraps, Writes, check_state_len, taken,
+    WindowHandle, Wraps, Writes, taken,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -123,14 +123,6 @@ pub(crate) fn plugin_error(error: AuError) -> PluginError {
         },
         other => PluginError::Other(other.to_string()),
     }
-}
-
-/// `state` when it is within the host's size limit, the host's refusal when not: an AU saves
-/// its class info whole, so the limit is checked on what it returned.
-fn within_state_limit(state: Vec<u8>) -> PluginResult<Vec<u8>> {
-    check_state_len(state.len())
-        .map(|()| state)
-        .map_err(PluginError::StateFailed)
 }
 
 pub(crate) fn editor_error(reason: impl Into<String>) -> PluginError {
@@ -663,13 +655,7 @@ impl Control for AuLoaded {
         _main: MainThreadMarker,
         state_use: StateUse,
     ) -> PluginResult<Vec<u8>> {
-        let saved = match state_use {
-            StateUse::Project => self.document_class_info(),
-            StateUse::Duplicate => self.class_info(),
-        };
-        saved
-            .map_err(|e| PluginError::State(e.to_string()))
-            .and_then(within_state_limit)
+        self.saved_class_info(state_use)
     }
 
     /// The AU's factory presets. `AuPreset::number` is a **unit-assigned
@@ -810,25 +796,6 @@ impl Wraps for AuController {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A class info past the limit is the host's `TooLarge` (the zeroed allocation is never
-    /// touched); one at the limit is kept.
-    ///
-    /// Spec: tutti.state.model#4
-    #[test]
-    fn a_class_info_over_the_limit_is_state_failed_too_large() {
-        let at_limit = vec![0u8; tutti_plugin_types::MAX_STATE_BYTES];
-        assert_eq!(
-            within_state_limit(at_limit).map(|s| s.len()).ok(),
-            Some(tutti_plugin_types::MAX_STATE_BYTES)
-        );
-        let over = vec![0u8; tutti_plugin_types::MAX_STATE_BYTES + 1];
-        assert!(matches!(
-            within_state_limit(over),
-            Err(PluginError::StateFailed(tutti_plugin_types::StateError::TooLarge { bytes, .. }))
-                if bytes == tutti_plugin_types::MAX_STATE_BYTES + 1
-        ));
-    }
 
     /// Only [`PresetId::Number`] addresses an AU preset: a VST3 program id or a
     /// CLAP path must not coerce into a selector and load a preset the caller

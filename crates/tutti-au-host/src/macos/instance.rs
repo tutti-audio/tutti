@@ -26,7 +26,7 @@ use tutti_au_ffi::property::{BypassEffect, ClassInfo, ClassInfoFromDocument, Lat
 use tutti_au_ffi::{AuEditor, Element, HostCallbacks, Scope, TransportState, Unit};
 use tutti_plugin_types::{
     AtomicRequestFlags, ChannelLayout, MainThreadMarker, MainWorkHandle, PluginDescriptor,
-    TransportInfo,
+    PluginError, PluginResult, StateUse, TransportInfo, check_state_len,
 };
 use tutti_units::Seconds;
 use tutti_units::{SampleRate, Samples};
@@ -452,6 +452,21 @@ impl AuLoaded {
             Ok(data) if !data.is_empty() => Ok(data),
             _ => self.class_info(),
         }
+    }
+
+    /// The state a save of `state_use` answers: a project's
+    /// [`document_class_info`](Self::document_class_info), a duplicate's
+    /// [`class_info`](Self::class_info). An AU saves its class info whole, so the
+    /// host's size limit is checked on what it returned.
+    ///
+    /// # Errors
+    /// [`PluginError::State`] with the `OSStatus` of a failed read;
+    /// [`PluginError::StateFailed`] with `TooLarge` for a plist past the limit.
+    pub(crate) fn saved_class_info(&self, state_use: StateUse) -> PluginResult<Vec<u8>> {
+        within_state_limit(match state_use {
+            StateUse::Project => self.document_class_info(),
+            StateUse::Duplicate => self.class_info(),
+        })
     }
 
     /// Restores a project's state through `ClassInfoFromDocument`, falling back
@@ -1377,5 +1392,34 @@ impl AuLoaded {
     /// rendering wider writes past them.
     pub fn block_size(&self) -> u32 {
         self.config.block_size
+    }
+}
+
+/// A state read's bytes when within the host's size limit, else the host's refusal.
+fn within_state_limit(read: Result<Vec<u8>>) -> PluginResult<Vec<u8>> {
+    let state = read.map_err(|e| PluginError::State(e.to_string()))?;
+    check_state_len(state.len())
+        .map(|()| state)
+        .map_err(PluginError::StateFailed)
+}
+
+#[cfg(test)]
+mod state_limit_tests {
+    use super::*;
+    use tutti_plugin_types::{MAX_STATE_BYTES, StateError};
+
+    /// A class info at the limit is kept, one byte past it is `StateFailed(TooLarge)`
+    /// carrying its size: the one answer both the host's and the editor's save give.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_class_info_over_the_limit_is_state_failed_too_large() {
+        let at_limit = within_state_limit(Ok(vec![0u8; MAX_STATE_BYTES]));
+        assert_eq!(at_limit.map(|s| s.len()).ok(), Some(MAX_STATE_BYTES));
+        assert!(matches!(
+            within_state_limit(Ok(vec![0u8; MAX_STATE_BYTES + 1])),
+            Err(PluginError::StateFailed(StateError::TooLarge { bytes, .. }))
+                if bytes == MAX_STATE_BYTES + 1
+        ));
     }
 }

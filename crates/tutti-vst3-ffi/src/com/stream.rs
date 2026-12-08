@@ -32,7 +32,8 @@ const MAX_STREAM_BYTES: u64 = MAX_STATE_BYTES as u64;
 pub(crate) struct BStream {
     cursor: Mutex<Cursor<Vec<u8>>>,
     /// The size a write would have reached when it was refused for passing the cap: the plugin
-    /// may ignore the refusal and still answer `kResultOk` from `getState`.
+    /// may ignore the refusal and still answer `kResultOk` from `getState`. `write` takes
+    /// `cursor` then this; no thread holds this while taking `cursor`.
     refused_at: Mutex<Option<usize>>,
     /// Contains a panic in a method the plugin calls.
     panics: PanicTally,
@@ -64,7 +65,8 @@ impl BStream {
     /// What a state save through this stream came to: the plugin's `answered` result, unless a
     /// write passed the cap, which is [`Vst3Error::StateTooLarge`] whatever the plugin answered.
     pub(crate) fn saved(&self, answered: Result<(), Vst3Error>) -> Result<Vec<u8>, Vst3Error> {
-        match *self.refused_at.lock() {
+        let refused = *self.refused_at.lock();
+        match refused {
             Some(bytes) => Err(Vst3Error::StateTooLarge { bytes }),
             None => answered.map(|()| self.data()),
         }
@@ -456,5 +458,30 @@ mod tests {
         });
         assert_eq!(stream.saved(Ok(())), too_large);
         assert_eq!(stream.saved(Err(Vst3Error::InvalidArgument)), too_large);
+    }
+
+    /// A save racing writes from another thread takes `refused_at` and `cursor` in an order
+    /// that cannot deadlock, and every answer is the plugin's or the too-large refusal.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_save_concurrent_with_writes_completes() {
+        let stream = BStream::new(tutti_fixtures::panic_tally());
+        let stream: &BStream = &stream;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..2000 {
+                    let mut written = 0i32;
+                    // SAFETY: a COM method on a live object, the buffer valid for 1 byte.
+                    let result =
+                        unsafe { stream.write(b"x".as_ptr() as *mut c_void, 1, &mut written) };
+                    assert_eq!(result, kResultOk);
+                }
+            });
+            for _ in 0..2000 {
+                assert!(stream.saved(Ok(())).is_ok());
+            }
+        });
+        assert_eq!(stream.data().len(), 2000);
     }
 }
