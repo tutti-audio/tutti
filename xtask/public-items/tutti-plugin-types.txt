@@ -227,6 +227,7 @@ fn descriptor::PluginDescriptor::new
 fn driver::Hand::install
 fn driver::Hand::local
 fn driver::Hand::pending
+fn driver::Hand::restart_mark
 fn driver::Hand::threaded
 fn driver::Lifecycle::adopt
 fn driver::Lifecycle::apply
@@ -240,6 +241,7 @@ fn driver::Lifecycle::is_poisoned
 fn driver::Lifecycle::new
 fn driver::Lifecycle::processor
 fn driver::Lifecycle::writes
+fn driver::RestartMark::holds
 fn driver::Successor::new
 fn edit_lane::Drained::edit
 fn edit_lane::EditDrain::drain
@@ -708,6 +710,7 @@ struct control_role::MidiAssignment
 struct descriptor::Described
 struct descriptor::PluginDescriptor
 struct driver::Hand
+struct driver::RestartMark
 struct driver::Successor
 struct edit_lane::EditDrain
 struct edit_lane::EditSink

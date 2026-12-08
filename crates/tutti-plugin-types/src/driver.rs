@@ -14,6 +14,8 @@
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{
     Activation, Control, Controller, Driven, EditPasses, Effect, Event, HostOp, InProcess, Layout,
@@ -25,7 +27,7 @@ use crate::{
 ///
 /// [`local`](Self::local) is the end for a user with no realtime thread:
 /// [`Effect::Lend`] does nothing and [`Effect::Recall`] answers
-/// [`Reply::Returned`] at once. [`threaded`](Self::threaded) pairs it with the
+/// [`Reply::Returned`] at once (the [`RestartMark`] is never read). [`threaded`](Self::threaded) pairs it with the
 /// realtime thread's [`tutti_rt::Rt`]: `Lend` moves the
 /// Processor into the handoff, `Recall` asks for it back, and
 /// [`Lifecycle::drive`] collects it on a tick and steps [`Event::Returned`].
@@ -36,7 +38,41 @@ pub struct Hand<P> {
     /// The control end [`install`](Self::install) named: it replaces `end` the
     /// next time the Processor is held here.
     successor: Option<tutti_rt::Handoff<P>>,
+    /// Whether the Processor's absence is a restart's.
+    restart: Arc<RestartMark>,
     _processor: PhantomData<fn() -> P>,
+}
+
+/// Whether the Processor is away for a restart: raised by
+/// [`Effect::RecallForRestart`] and dropped when the Processor is lent again,
+/// or when the plan that recalled it is refused, poisoned or lost. Read with no
+/// lock by the node over the Processor's realtime end
+/// ([`Hand::restart_mark`]), which counts a block it has no Processor for as
+/// restart-silent while it holds.
+///
+/// A level written by the main thread and read by the realtime thread, with
+/// no data behind it. The raise is `Release` and happens before the recall
+/// request, so a block that finds no Processor after the recall reads it up;
+/// the drop is `Release` after the Processor is in the handoff, so a block
+/// that reads it down (`Acquire`) finds the Processor in the handoff's next
+/// poll.
+#[derive(Debug, Default)]
+pub struct RestartMark(AtomicBool);
+
+impl RestartMark {
+    /// Whether the Processor is away for a restart.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn raise(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn lower(&self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl<P> Hand<P> {
@@ -46,6 +82,7 @@ impl<P> Hand<P> {
         Self {
             end: None,
             successor: None,
+            restart: Arc::default(),
             _processor: PhantomData,
         }
     }
@@ -63,6 +100,7 @@ impl<P> Hand<P> {
             Self {
                 end: Some(end),
                 successor: None,
+                restart: Arc::default(),
                 _processor: PhantomData,
             },
             rt,
@@ -100,6 +138,40 @@ impl<P> Hand<P> {
     /// node over the successor's end is in its graph.
     pub fn install(&mut self, successor: Successor<P>) {
         self.successor = Some(successor.0);
+    }
+
+    /// Lends `processor` to the end; the Processor is back in `Err` when the
+    /// handoff refuses it. A lend that lands ends the restart.
+    fn offer(&mut self, processor: P) -> Result<(), P> {
+        let Some(end) = self.end.as_mut() else {
+            return Err(processor);
+        };
+        let lent = end.lend(processor);
+        if lent.is_ok() {
+            self.end_restart();
+        }
+        lent
+    }
+
+    /// The Processor is about to be asked back for a restart.
+    fn begin_restart(&self) {
+        self.restart.raise();
+    }
+
+    /// The Processor is lent again, or the plan that recalled it ended with
+    /// none to lend. Written only when the mark is up.
+    fn end_restart(&self) {
+        if self.restart.holds() {
+            self.restart.lower();
+        }
+    }
+
+    /// The mark of the Processor's absence for a restart, which the node over
+    /// the realtime end reads. It stays the same across an
+    /// [`install`](Self::install).
+    #[must_use]
+    pub fn restart_mark(&self) -> Arc<RestartMark> {
+        Arc::clone(&self.restart)
     }
 
     /// Whether an [`install`](Self::install) has not yet moved the Processor's
@@ -270,6 +342,7 @@ impl<L: Loaded> Lifecycle<L> {
                     | Effect::CallDeactivate
                     | Effect::Rebuild
                     | Effect::Recall
+                    | Effect::RecallForRestart
                     | Effect::SetMode(_)
                     | Effect::ReadParams(_)
                     | Effect::RebuildMidiMapping
@@ -348,7 +421,8 @@ impl<L: Loaded> Lifecycle<L> {
             Effect::CallDeactivate => self.deactivate(main),
             Effect::Rebuild => self.rebuild(main),
             Effect::Lend => self.lend(hand),
-            Effect::Recall => self.recall(hand),
+            Effect::Recall => self.recall(hand, false),
+            Effect::RecallForRestart => self.recall(hand, true),
             other => self
                 .guarded(|this| this.apply_in_place(other, main))
                 .unwrap_or(Reply::NotActive),
@@ -380,7 +454,8 @@ impl<L: Loaded> Lifecycle<L> {
             | Effect::CallDeactivate
             | Effect::Rebuild
             | Effect::Lend
-            | Effect::Recall => {
+            | Effect::Recall
+            | Effect::RecallForRestart => {
                 unreachable!("transitions and moves are applied by `apply`")
             }
             Effect::SetMode(mode) => match self.driven() {
@@ -438,13 +513,14 @@ impl<L: Loaded> Lifecycle<L> {
             hand.settle();
         }
         // A local hand has no realtime thread: the seat keeps it.
-        let (Some(end), Seat::Held(_)) = (hand.end.as_mut(), &seat) else {
+        if hand.end.is_none() || !matches!(seat, Seat::Held(_)) {
+            hand.end_restart();
             return Reply::Done;
-        };
+        }
         let Seat::Held(processor) = std::mem::replace(seat, Seat::Lent) else {
             unreachable!("matched held above");
         };
-        if let Err(processor) = end.lend(processor) {
+        if let Err(processor) = hand.offer(processor) {
             *seat = Seat::Held(processor);
         }
         Reply::Done
@@ -453,7 +529,11 @@ impl<L: Loaded> Lifecycle<L> {
     /// [`Effect::Recall`]: a held Processor is here; a lent one is withdrawn
     /// at once if the realtime thread has not taken it, or asked back
     /// ([`Reply::Lent`]) and collected by a later [`drive`](Self::drive).
-    fn recall(&mut self, hand: &mut Hand<L::Processor>) -> Reply {
+    /// `restart` raises the hand's [`RestartMark`] before the request is made.
+    fn recall(&mut self, hand: &mut Hand<L::Processor>, restart: bool) -> Reply {
+        if restart {
+            hand.begin_restart();
+        }
         match self {
             Self::Active {
                 seat: Seat::Held(_),
@@ -526,7 +606,7 @@ impl<L: Loaded> Lifecycle<L> {
                 let Seat::Held(processor) = std::mem::replace(seat, Seat::Lent) else {
                     unreachable!("matched held above");
                 };
-                if let Err(processor) = end.lend(processor) {
+                if let Err(processor) = hand.offer(processor) {
                     *seat = Seat::Held(processor);
                 }
                 Trade::Idle
@@ -671,6 +751,7 @@ impl<L: Loaded> Lifecycle<L> {
                     state = self.run(state, Event::Returned, hand, main, &mut notify);
                 }
                 Trade::Lost(why) => {
+                    hand.end_restart();
                     self.poison();
                     notify(Notice::Lost {
                         reason: PluginError::Other(why.to_string()),
@@ -747,6 +828,11 @@ impl<L: Loaded> Lifecycle<L> {
                     }
                 }
             }
+        }
+        // A plan that ended with no Processor to lend (refused, lost, or
+        // cut to a deactivation) ends its restart.
+        if !state.renders() && !state.is_busy() {
+            hand.end_restart();
         }
         state
     }

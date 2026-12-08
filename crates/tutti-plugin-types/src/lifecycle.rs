@@ -7,7 +7,7 @@
 //! result back as [`Event::Replied`].
 //!
 //! Everything here runs on the control (main) thread. The only effects that
-//! touch the realtime thread are [`Effect::Recall`] and [`Effect::Lend`], which
+//! touch the realtime thread are [`Effect::Recall`], [`Effect::RecallForRestart`] and [`Effect::Lend`], which
 //! move the Processor between the threads.
 //!
 //! # Plans
@@ -424,6 +424,13 @@ pub enum Effect {
     Rebuild,
     /// Ask the realtime thread to hand the Processor back, between blocks.
     Recall,
+    /// [`Recall`](Self::Recall) for a restart: the same activation, deactivated
+    /// and activated again, made for the plugin's own request or for a render
+    /// mode only an activation gives. The Processor's absence is the restart's
+    /// until [`Lend`](Self::Lend) gives it back, which the realtime thread
+    /// counts as restart-silent blocks and never as unlent ones. A rate, block
+    /// size or format change is a new activation and recalls with `Recall`.
+    RecallForRestart,
     /// Give the Processor to the realtime thread.
     Lend,
     /// Tell the plugin its render mode. Answered by [`Reply::Answered`], or
@@ -1073,7 +1080,7 @@ impl State {
             HostOp::Activate(p) => match self.plan.wait {
                 Wait::Idle => {
                     if !matches!(self.stage, Stage::Active) {
-                        self.begin(&[Task::Activate(p)], out);
+                        self.begin(&[Task::Activate(p)], false, out);
                     }
                 }
                 // An activate leaves an active plugin as it is, and a plan that
@@ -1083,9 +1090,10 @@ impl State {
             },
             HostOp::Reconfigure(p) => match (self.plan.wait, self.stage) {
                 (Wait::Idle, Stage::Active) => {
-                    self.begin(&[Task::Deactivate, Task::Activate(p)], out)
+                    let restart = self.reactivates(p);
+                    self.begin(&[Task::Deactivate, Task::Activate(p)], restart, out)
                 }
-                (Wait::Idle, _) => self.begin(&[Task::Activate(p)], out),
+                (Wait::Idle, _) => self.begin(&[Task::Activate(p)], false, out),
                 _ => self.plan.set_activate(p),
             },
             HostOp::SetMode(mode) => {
@@ -1101,11 +1109,11 @@ impl State {
             }
             HostOp::Relend => {
                 if matches!((self.plan.wait, self.stage), (Wait::Idle, Stage::Active)) {
-                    self.begin(&[Task::Lend], out);
+                    self.begin(&[Task::Lend], false, out);
                 }
             }
             HostOp::Deactivate => match (self.plan.wait, self.stage) {
-                (Wait::Idle, Stage::Active) => self.begin(&[Task::Deactivate], out),
+                (Wait::Idle, Stage::Active) => self.begin(&[Task::Deactivate], false, out),
                 (Wait::Recall | Wait::Parked, _) => {
                     self.plan.tasks.clear();
                     self.plan.tasks.push(Task::Deactivate);
@@ -1134,16 +1142,31 @@ impl State {
         }
     }
 
+    /// Whether activating at `p` is a restart: the activation the plugin
+    /// runs, but for the render mode.
+    fn reactivates(&self, p: Prepare) -> bool {
+        self.applied
+            .is_some_and(|applied| p.with_mode(applied.mode) == applied)
+    }
+
     /// Starts a plan: an active plugin is recalled first, a loaded one goes
-    /// straight to the first task.
-    fn begin(&mut self, tasks: &[Task], out: &mut Effects) {
+    /// straight to the first task. `restart` is whether the plan is a
+    /// restart, which the recall tells ([`Effect::RecallForRestart`]).
+    fn begin(&mut self, tasks: &[Task], restart: bool, out: &mut Effects) {
         self.plan.tasks.clear();
         self.plan.tasks.extend(tasks.iter().copied());
         if self.rebuild_pending && !matches!(self.stage, Stage::Active) {
             self.plan.tasks.insert(0, Task::Rebuild);
         }
         if matches!(self.stage, Stage::Active) {
-            emit(out, Effect::Recall);
+            emit(
+                out,
+                if restart {
+                    Effect::RecallForRestart
+                } else {
+                    Effect::Recall
+                },
+            );
             self.plan.wait = Wait::Recall;
         } else {
             self.advance(out);
@@ -1374,7 +1397,7 @@ impl State {
             tasks.push(Task::RebuildMidiMapping);
         }
         self.plan.tasks = tasks;
-        emit(out, Effect::Recall);
+        emit(out, Effect::RecallForRestart);
         self.plan.wait = Wait::Recall;
         true
     }

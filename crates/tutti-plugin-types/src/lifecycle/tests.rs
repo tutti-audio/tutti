@@ -24,6 +24,8 @@ enum Fx {
     Deactivate,
     Rebuild,
     Recall,
+    /// A recall for a restart.
+    RecallRestart,
     Lend,
     SetMode(RenderMode),
     Latency,
@@ -55,6 +57,7 @@ fn tag(effect: &Effect) -> Fx {
         Effect::CallDeactivate => Fx::Deactivate,
         Effect::Rebuild => Fx::Rebuild,
         Effect::Recall => Fx::Recall,
+        Effect::RecallForRestart => Fx::RecallRestart,
         Effect::Lend => Fx::Lend,
         Effect::SetMode(mode) => Fx::SetMode(*mode),
         Effect::ReadLatency => Fx::Latency,
@@ -351,7 +354,7 @@ impl Shell {
                     Reply::Rebuilt { restored: Ok(()) }
                 }
             }
-            Effect::Recall => {
+            Effect::Recall | Effect::RecallForRestart => {
                 if self.hand {
                     Reply::Returned
                 } else if self.rt == Rt::Local {
@@ -671,7 +674,7 @@ proptest! {
         let ops = shell.trace.iter()
             .filter(|r| matches!(r.kind, Kind::ActivateOp | Kind::ReconfigureOp)).count();
         let planned = shell.trace.iter()
-            .filter(|r| matches!(r.kind, Kind::Tick | Kind::Reply) && r.fx.contains(&Fx::Recall))
+            .filter(|r| matches!(r.kind, Kind::Tick | Kind::Reply) && r.fx.iter().any(|f| matches!(f, Fx::Recall | Fx::RecallRestart)))
             .count();
         // A rollback is the activation a refusal answers with, before it tells
         // the host (a replayed op follows the notice). One is allowed for a
@@ -1210,7 +1213,7 @@ fn rule_3_a_restart_after_a_refused_rate_uses_the_accepted_rate() {
     );
     let s = req(s, Request::Restart);
     let (s, fx) = go(s, Event::Tick);
-    assert_eq!(fx, [Fx::Recall]);
+    assert_eq!(fx, [Fx::RecallRestart]);
     let (s, _) = reply(s, Reply::Returned);
     let (_, fx) = reply(s, Reply::Deactivated);
     assert_eq!(fx, [Fx::Activate(p)]);
@@ -1284,7 +1287,11 @@ fn rule_5_requests_set_bits_and_a_tick_plans() {
     ] {
         let s = req(active(RESTARTS, p), request);
         let (_, fx) = go(s, Event::Tick);
-        assert_eq!(fx.first() == Some(&Fx::Recall), restarts, "{request:?}");
+        assert_eq!(
+            fx.first() == Some(&Fx::RecallRestart),
+            restarts,
+            "{request:?}"
+        );
     }
     // A format that re-reads: the same requests restart nothing.
     let s = req(active(REST, p), Request::IoChanged);
@@ -1302,7 +1309,7 @@ fn rule_5_requests_set_bits_and_a_tick_plans() {
     ] {
         s = req(s, r);
     }
-    assert_eq!(go(s, Event::Tick).1, [Fx::Recall]);
+    assert_eq!(go(s, Event::Tick).1, [Fx::RecallRestart]);
 }
 
 #[test]
@@ -1313,7 +1320,7 @@ fn rule_5_a_callback_runs_first_because_it_may_ask_for_the_rest() {
     // The callback asks for a restart; the plan follows its reply.
     let s = req(s, Request::Restart);
     let (_, fx) = reply(s, Reply::Done);
-    assert_eq!(fx, [Fx::Recall]);
+    assert_eq!(fx, [Fx::RecallRestart]);
     // A callback that asks for another callback does not loop.
     let s = req(active(RESTARTS, prep(1)), Request::Callback);
     let (s, _) = go(s, Event::Tick);
@@ -1340,7 +1347,7 @@ fn rule_5_a_rescan_restarts_only_when_it_must() {
     // `All` restarts and reads after the activation.
     let s = req(active(RESTARTS, p), Request::RescanParams(RescanScope::All));
     let (s, fx) = go(s, Event::Tick);
-    assert_eq!(fx, [Fx::Recall]);
+    assert_eq!(fx, [Fx::RecallRestart]);
     let (s, _) = reply(s, Reply::Returned);
     let (s, _) = reply(s, Reply::Deactivated);
     let (_, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
@@ -1376,7 +1383,7 @@ fn rule_6_a_request_during_an_activation_is_kept_except_latency_and_tail() {
     let (s, _) = reply(s, Reply::Deactivated);
     let s = req(s, Request::IoChanged);
     let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
-    assert_eq!(go(s, Event::Tick).1, [Fx::Recall]);
+    assert_eq!(go(s, Event::Tick).1, [Fx::RecallRestart]);
 }
 
 #[test]
@@ -1493,6 +1500,51 @@ fn rule_8_dying_drops_a_parked_plan() {
     assert!(!s.is_busy());
     assert_eq!(s.stage(), Stage::Poisoned);
     assert!(go(s, Event::Returned).1.is_empty());
+}
+
+/// The recall of a plan is a restart's exactly when the plan
+/// reactivates the same activation (the plugin's own request, or a render mode
+/// only an activation gives); a rate, block-size or format change, a
+/// deactivation and a relend recall as any other plan does. A restart's plan
+/// ends with the lend that ends the restart.
+///
+/// Spec: tutti.life.restart#2, tutti.life.restart#1
+#[test]
+fn life_restart_2_a_recall_is_a_restarts_when_the_activation_is_the_same() {
+    let p = prep(1);
+    let offline = p.with_mode(RenderMode::Offline);
+    let new_block = p.with_max_block(MaxBlock::of(Samples::new(1024)));
+    let new_rate = p.with_rate(SampleRate::of(96_000.0));
+    let new_format = p.with_format(FloatWidth::F64);
+    let ops = [
+        (HostOp::Reconfigure(p), Fx::RecallRestart),
+        (HostOp::Reconfigure(offline), Fx::RecallRestart),
+        (HostOp::Reconfigure(new_rate), Fx::Recall),
+        (HostOp::Reconfigure(new_block), Fx::Recall),
+        (HostOp::Reconfigure(new_format), Fx::Recall),
+        (HostOp::Deactivate, Fx::Recall),
+        (HostOp::Relend, Fx::Recall),
+    ];
+    for (op, recall) in ops {
+        let (_, fx) = go(active(RESTARTS, p), Event::Op(op));
+        assert_eq!(fx, [recall], "{op:?}");
+    }
+    for request in [
+        Request::Restart,
+        Request::Reload,
+        Request::IoChanged,
+        Request::LatencyChanged,
+        Request::RescanParams(RescanScope::All),
+    ] {
+        let s = req(active(RESTARTS, p), request);
+        assert_eq!(go(s, Event::Tick).1.first(), Some(&Fx::RecallRestart));
+    }
+    // The plan of a mode-only restart lends after the activation.
+    let (s, _) = go(active(RESTARTS, p), Event::Op(HostOp::Reconfigure(offline)));
+    let (s, _) = reply(s, Reply::Returned);
+    let (s, _) = reply(s, Reply::Deactivated);
+    let (_, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
+    assert!(fx.contains(&Fx::Lend), "{fx:?}");
 }
 
 #[test]
@@ -1895,7 +1947,7 @@ fn a_mapping_change_beside_a_restart_is_rebuilt_after_the_activation() {
     let s = req(s, Request::MidiCcAssignmentChanged);
     let s = req(s, Request::NoteExpressionChanged);
     let (s, fx) = go(s, Event::Tick);
-    assert_eq!(fx, [Fx::NoteExprNotice, Fx::Recall]);
+    assert_eq!(fx, [Fx::NoteExprNotice, Fx::RecallRestart]);
     let (s, fx) = reply(s, Reply::Returned);
     assert_eq!(fx, [Fx::Deactivate]);
     let (s, fx) = reply(s, Reply::Deactivated);

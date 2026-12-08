@@ -713,6 +713,61 @@ fn a_rate_change_recalls_the_lent_processor_and_lends_the_new_one() {
     assert!(poll(&mut rt), "the new Processor reaches the realtime end");
 }
 
+/// **The restart mark is up from the plugin's own restart
+/// request until the new Processor is lent, and a rate change never raises it.**
+/// The mark stays up while the plan is parked on the Processor still rendering.
+///
+/// Spec: tutti.life.restart#2
+#[test]
+fn the_restart_mark_is_up_from_the_request_until_the_processor_is_lent_again() {
+    let (mut rig, mut rt) = Rig::threaded();
+    let mark = rig.hand.restart_mark();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(poll(&mut rt), "the realtime end takes it");
+    assert!(!mark.holds());
+
+    rig.op(HostOp::Reconfigure(prepare(44_100.0)));
+    assert!(!mark.holds(), "a rate change is not a restart");
+    assert!(!poll(&mut rt), "returned");
+    rig.tick();
+    assert!(poll(&mut rt), "lent at the new rate");
+    assert!(!mark.holds());
+
+    rig.plugin.set_latency(Samples::new(128));
+    Request::LatencyChanged.raise(rig.plugin.request_flags());
+    for request in taken(rig.plugin.request_flags()).collect::<Vec<_>>() {
+        rig.drive(Event::Request(request));
+    }
+    rig.drive(Event::Tick);
+    assert!(rig.state.is_parked());
+    assert!(mark.holds(), "raised before the Processor is back");
+    assert!(!poll(&mut rt), "returned");
+    assert!(mark.holds(), "the Processor is still away");
+    rig.tick();
+    assert!(!mark.holds(), "lent again");
+    assert!(poll(&mut rt));
+}
+
+/// **A restart that loses the plugin drops the mark with the plan.**
+#[test]
+fn a_restart_that_poisons_drops_the_mark() {
+    let (mut rig, mut rt) = Rig::threaded();
+    let mark = rig.hand.restart_mark();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(poll(&mut rt));
+    rig.plugin.panic_in_deactivate(true);
+    Request::Restart.raise(rig.plugin.request_flags());
+    for request in taken(rig.plugin.request_flags()).collect::<Vec<_>>() {
+        rig.drive(Event::Request(request));
+    }
+    rig.drive(Event::Tick);
+    assert!(mark.holds());
+    assert!(!poll(&mut rt), "returned");
+    rig.tick();
+    assert!(rig.lifecycle.is_poisoned());
+    assert!(!mark.holds());
+}
+
 /// **A recall before the realtime thread took the Processor withdraws it at
 /// once:** the plan runs in the same drive, with no tick and no stop.
 #[test]

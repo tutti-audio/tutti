@@ -290,6 +290,11 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
     assert_eq!(block_losses(&s, node).unlent, tutti_units::Blocks::ZERO);
     leave_unlent(&counters.controls, 3);
     assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::ZERO,
+        "a node's first blocks are no restart's"
+    );
+    assert_eq!(
         block_losses(&s, node).unlent,
         tutti_units::Blocks::new(3),
         "the node's own"

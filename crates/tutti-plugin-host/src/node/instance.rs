@@ -18,8 +18,8 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Behind, Event, Hand, HostOp, InProcess, IpcError, Layout, Lifecycle, Loaded, MaxBlock, Notice,
     PluginError, PluginFailure, PluginInvalidation, PluginRef, Prepare, ProcessWake, Processor,
-    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, SampleRate, Samples,
-    State, Successor, Widths, standing,
+    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, RestartMark,
+    SampleRate, Samples, State, Successor, Widths, standing,
 };
 use tutti_rt::Mutex;
 use tutti_rt::Rt;
@@ -727,6 +727,12 @@ impl<L: Loaded> Instance<L> {
     /// refused rate stands.
     pub(super) fn silenced(&self) -> Arc<Silenced> {
         Arc::clone(&self.silenced)
+    }
+
+    /// The mark the nodes over this instance read to count a block with no
+    /// Processor as the plugin's restart's, not an unlent one.
+    pub(super) fn restart_mark(&self) -> Arc<RestartMark> {
+        self.hand.restart_mark()
     }
 
     /// Reports that `mode` was not applied because the node was prepared off

@@ -16,7 +16,9 @@
 //! out-of-process VST2 loader sets a chunk's). The two hosts differ only in
 //! that the out-of-process one's chunk is the pipeline's, this one's the
 //! graph's block. A block with no Processor in hand (silence, counted in
-//! [`BlockLosses::unlent`](crate::BlockLosses::unlent)) or one the Processor
+//! [`BlockLosses::unlent`](crate::BlockLosses::unlent), or in
+//! [`BlockLosses::restart_silent`](crate::BlockLosses::restart_silent) while the
+//! plugin restarts) or one the Processor
 //! failed ([`BlockLosses::failed`](crate::BlockLosses::failed), its cause
 //! logged through [`Io::log_plugin`]) delivers nothing, and its values are
 //! owed to the next block. Counted in [`NodeControls::param_delivery`].
@@ -36,8 +38,8 @@ use tutti_graph_node::{
 use tutti_units::{Latency, Samples, Tail};
 
 use super::client::{
-    InProcessClient, Inputs, NoteCut, PluginNode, Rendered, render_with, take_edits,
-    void_stale_edits,
+    InProcessClient, Inputs, NoteCut, PluginNode, Rendered, poll_processor, render_with,
+    take_edits, void_stale_edits,
 };
 use crate::{NodeControls, param_input};
 use tutti_plugin_types::{BlockStatus, ProcessOutput, Processing};
@@ -176,7 +178,7 @@ where
         // (stopped) when the control side recalled it. Taken once, here, so
         // its chunk (`Processor::chunk`) is read from the one the block runs.
         let note_bound = this.note_bound();
-        let mut processor = this.rt.poll(Processor::stop);
+        let (mut processor, away) = poll_processor(&mut this.rt, &this.restart);
         // The write of the table the last piece a Processor ran lent.
         let mut table_taken: Option<tutti_rt::Generation> = None;
         // A plugin that asked to be processed again is not reported idle by
@@ -325,6 +327,7 @@ where
                 void_stale_edits(this.edits.as_ref(), &mut this.params);
                 let rendered = render_with(
                     processor.as_deref_mut(),
+                    away,
                     this.params.losses(),
                     &this.params,
                     &mut this.midi,
@@ -528,6 +531,7 @@ where
             void_stale_edits(this.edits.as_ref(), &mut this.params);
             let rendered = render_with(
                 processor,
+                away,
                 this.params.losses(),
                 &this.params,
                 &mut this.midi,
@@ -1207,5 +1211,182 @@ mod harmony_tests {
             );
         }
         assert_eq!(chords.changes.len(), HARMONY_CAPACITY, "kept to the cap");
+    }
+}
+
+#[cfg(test)]
+mod restart_silence_tests {
+    use std::sync::Arc;
+
+    use tutti_fixtures::main_thread;
+    use tutti_node_contract::Direct;
+    use tutti_plugin_types::fake::{FakeLoaded, FakePlugin};
+    use tutti_plugin_types::{
+        Control, Driven, Loaded, MaxBlock, Prepare, RenderMode, RenderModeSupport, Request, Samples,
+    };
+    use tutti_units::{Blocks, SampleRate};
+
+    use crate::node::instance::Instance;
+    use crate::{BlockLosses, PluginNode, Rebinder};
+
+    const BLOCK: usize = 64;
+
+    /// A node over the fake plugin, with its instance, its plugin and what the
+    /// node counts: the Processor is on the node's realtime end after its first
+    /// block.
+    struct Rig {
+        unit: Direct<PluginNode<FakeLoaded>>,
+        rebinder: Rebinder<FakeLoaded, f32>,
+        inner: Arc<tutti_rt::Mutex<Instance<FakeLoaded>>>,
+        fake: FakePlugin,
+        controls: crate::NodeControls,
+    }
+
+    impl Rig {
+        fn new(support: RenderModeSupport) -> Self {
+            let (fake, loaded) = FakePlugin::new();
+            fake.take_render_mode(support);
+            let main = main_thread();
+            let wiring = Driven::wiring(&loaded, main);
+            let descriptor = loaded.info().clone();
+            let prepare = Prepare::new(
+                SampleRate::SR_48K,
+                MaxBlock::new(Samples::new(BLOCK)).expect("a block"),
+            );
+            let Ok(activation) = loaded.activate(main, prepare) else {
+                panic!("the fake activates");
+            };
+            let client = crate::client_over::<FakeLoaded, f32>(
+                activation,
+                prepare,
+                descriptor,
+                &wiring,
+                [],
+                0,
+                None,
+            )
+            .expect("the fake is narrow");
+            let inner = Arc::clone(&client.inner);
+            let controls = client.controls();
+            let rebinder = client.rebinder(tutti_fixtures::tempo());
+            let mut unit = Direct::new(
+                client.bind(tutti_fixtures::tempo()),
+                SampleRate::SR_48K,
+                BLOCK,
+            );
+            // The realtime end takes the Processor it was lent.
+            unit.block();
+            Self {
+                unit,
+                rebinder,
+                inner,
+                fake,
+                controls,
+            }
+        }
+
+        fn losses(&self) -> BlockLosses {
+            self.controls.block_losses()
+        }
+
+        /// The main thread's tick: starts a plan the plugin asked for, or
+        /// collects the Processor and finishes the one under way.
+        fn pump(&self) {
+            let _ = self.inner.lock().pump(main_thread());
+        }
+
+        fn blocks(&mut self, n: usize) {
+            for _ in 0..n {
+                self.unit.block();
+            }
+        }
+
+        /// The plugin's latency changed, which the plugin's restart rules
+        /// restart for.
+        fn announce_latency(&self) {
+            self.fake.set_latency(Samples::new(128));
+            Request::LatencyChanged.raise(self.fake.request_flags());
+            self.pump();
+        }
+    }
+
+    /// **The blocks between a plugin's own restart request and the
+    /// Processor's return are counted as restart-silent and never as unlent**,
+    /// and the block that takes the new Processor is processed and counted in
+    /// neither.
+    ///
+    /// Spec: tutti.life.restart#2, tutti.life.counter#1, tutti.fund.rt#4, tutti.fund.counter#5, tutti.ports.change#3, tutti.timing.latency#1
+    #[test]
+    fn a_latency_restart_counts_its_silent_blocks_apart_from_unlent_ones() {
+        let mut rig = Rig::new(RenderModeSupport::Unsupported);
+        rig.announce_latency();
+        rig.blocks(3);
+        assert_eq!(rig.losses().restart_silent, Blocks::new(3));
+        assert_eq!(rig.losses().unlent, Blocks::ZERO);
+
+        rig.pump();
+        let after = rig.losses();
+        rig.blocks(1);
+        assert_eq!(rig.losses(), after, "the block that takes it runs");
+    }
+
+    /// **A rate change is a new activation: its recall's silent blocks are
+    /// unlent ones.**
+    ///
+    /// Spec: tutti.life.restart#1, tutti.life.restart#2
+    #[test]
+    fn a_rate_change_counts_its_silent_blocks_as_unlent() {
+        let mut rig = Rig::new(RenderModeSupport::Unsupported);
+        {
+            let mut instance = rig.inner.lock();
+            instance.want(|w| w.with_rate(SampleRate::SR_44K1));
+            instance
+                .reconcile(Some(main_thread()), None)
+                .expect("the change starts");
+        }
+        rig.blocks(2);
+        assert_eq!(rig.losses().unlent, Blocks::new(2));
+        assert_eq!(rig.losses().restart_silent, Blocks::ZERO);
+        rig.pump();
+        let after = rig.losses();
+        rig.blocks(1);
+        assert_eq!(rig.losses(), after, "the new Processor renders");
+    }
+
+    /// **A render mode only an activation gives is a restart**: the same
+    /// activation, deactivated and activated again.
+    ///
+    /// Spec: tutti.life.restart#1, tutti.life.restart#2
+    #[test]
+    fn a_mode_read_at_activation_counts_its_silent_blocks_as_restart_silent() {
+        let mut rig = Rig::new(RenderModeSupport::OnActivation);
+        {
+            let mut instance = rig.inner.lock();
+            instance.want(|w| w.with_mode(RenderMode::Offline));
+            instance
+                .reconcile(Some(main_thread()), None)
+                .expect("the change starts");
+        }
+        rig.blocks(2);
+        assert_eq!(rig.losses().restart_silent, Blocks::new(2));
+        assert_eq!(rig.losses().unlent, Blocks::ZERO);
+        rig.pump();
+        let after = rig.losses();
+        rig.blocks(1);
+        assert_eq!(rig.losses(), after, "the reactivated Processor renders");
+    }
+
+    /// **A block before any Processor arrived is unlent**, never a restart's.
+    ///
+    /// Spec: tutti.fund.rt#4, tutti.fund.counter#5
+    #[test]
+    fn a_block_before_the_processor_arrived_is_unlent() {
+        let rig = Rig::new(RenderModeSupport::Unsupported);
+        let (successor, _pending) = rig.rebinder.prepare().expect("a successor");
+        let mut unit = Direct::new(successor, SampleRate::SR_48K, BLOCK);
+        unit.block();
+        let losses = unit.node.controls().block_losses();
+        assert_eq!(losses.unlent, Blocks::new(1));
+        assert_eq!(losses.restart_silent, Blocks::ZERO);
     }
 }
