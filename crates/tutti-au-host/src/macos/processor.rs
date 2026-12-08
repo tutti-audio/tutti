@@ -788,7 +788,8 @@ impl AuProcessor {
         // a failed render carries only its status: the unit's
         // last render error is a property read, left to the control side
         // (`Unit::last_render_error`).
-        self.rendering.renderer.render(num_frames)
+        self.rendering.renderer.render(num_frames)?;
+        Ok(())
     }
 
     /// Publishes the transport of one render (`frames` long) for the AU to pull
