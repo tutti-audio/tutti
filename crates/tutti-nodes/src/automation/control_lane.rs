@@ -88,10 +88,13 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
         parts: impl FnOnce() -> Parts,
     ) -> Option<(f64, Option<f64>)>;
 
-    /// The range `view` the kind's target is held to, as the event that
-    /// tells the target: `None` for a kind whose target reads the range
-    /// itself.
-    fn range_event(addr: Self::Addr, view: Self::View) -> Option<ParamEvent>;
+    /// The events that tell the kind's target the range `view`; a port
+    /// sends none because it reads its own range cell.
+    fn range_events(addr: Self::Addr, view: Self::View) -> impl IntoIterator<Item = ParamEvent>;
+
+    /// The events that tell the kind's target the lane stands down; a port
+    /// sends none because it holds no offset or range of the lane's.
+    fn release_events(addr: Self::Addr) -> impl IntoIterator<Item = ParamEvent>;
 }
 
 /// A lane into a param port: a node's declared param, a node's mix, or an
@@ -169,10 +172,14 @@ impl LaneKind for PortLane {
         sum().map(|v| (v, None))
     }
 
-    /// The graph's port reads its own range cell.
     #[inline]
-    fn range_event(_: UnitAddr, _: RangeView) -> Option<ParamEvent> {
-        None
+    fn range_events(_: UnitAddr, _: RangeView) -> impl IntoIterator<Item = ParamEvent> {
+        core::iter::empty()
+    }
+
+    #[inline]
+    fn release_events(_: UnitAddr) -> impl IntoIterator<Item = ParamEvent> {
+        core::iter::empty()
     }
 }
 
@@ -228,8 +235,16 @@ impl LaneKind for ForeignLane {
     }
 
     #[inline]
-    fn range_event(id: ParamId, view: LineRange<Normalized>) -> Option<ParamEvent> {
-        Some(ParamEvent::range(Offset::ZERO, id, view))
+    fn range_events(
+        id: ParamId,
+        view: LineRange<Normalized>,
+    ) -> impl IntoIterator<Item = ParamEvent> {
+        core::iter::once(ParamEvent::range(Offset::ZERO, id, view))
+    }
+
+    #[inline]
+    fn release_events(id: ParamId) -> impl IntoIterator<Item = ParamEvent> {
+        core::iter::once(ParamEvent::release(Offset::ZERO, id))
     }
 }
 
@@ -243,6 +258,9 @@ struct Shared {
     program: Publisher<ControlProgram>,
     /// Set by [`LaneControls::resync`]: the next block sends at frame 0.
     resync: AtomicBool,
+    /// Set by [`ForeignLaneControls::release`]: the lane tells its target it
+    /// stands down and sends nothing after.
+    released: AtomicBool,
     knob: Option<ParamCell>,
     thinned: AtomicU64,
     truncated: AtomicU64,
@@ -401,8 +419,10 @@ struct Seen<V> {
 ///   sends one held value and no grid.
 /// - **The clamp** is the target's: the port's, per frame, for a
 ///   [`PortLane`]; a [`ForeignLane`] sends its range ([`ParamKind::Range`]) at
-///   frame 0 of its first block, when it changes and again after
-///   [`LaneControls::resync`], and the delivery clamps the sum.
+///   frame 0 of its first block, when it changes, again after
+///   [`LaneControls::resync`] and again while its port refuses it, and the
+///   delivery clamps the sum. [`ForeignLaneControls::release`] ends the
+///   lane's hold on the target: the delivery drops its offset and range.
 /// - **Two tracks.** A [`ForeignLane`] sends the base (the automation, else
 ///   the knob) as a segment and the program's offsets as an
 ///   [`ParamKind::Offset`] piece, both from every point, never their sum.
@@ -441,6 +461,8 @@ pub struct ControlLaneNode<K: LaneKind> {
     range: K::Range,
     walk: Walk,
     seen: Seen<K::View>,
+    /// Whether the target has been told the lane stands down.
+    stood_down: bool,
     scratch: Vec<ParamEvent>,
 }
 
@@ -493,6 +515,14 @@ impl ForeignLaneControls {
     /// by the tick of the collector that adopted the lane ([`Adopt`]).
     pub fn publish_range(&self, range: LineRange<Normalized>) {
         self.range.publish(range);
+    }
+
+    /// The lane tells its target it stands down from its next block: the
+    /// target drops the lane's offset and range, keeps its base, and the lane
+    /// sends nothing after. Call it before the lane's node is removed.
+    /// Control thread.
+    pub fn release(&self) {
+        self.lane.0.released.store(true, Ordering::Release);
     }
 
     /// Writes the lane's knob, the base its offsets add to. `false` for a
@@ -662,6 +692,7 @@ impl<K: LaneKind> ControlLaneNode<K> {
         let shared = Shared {
             program: Publisher::from_arc(program),
             resync: AtomicBool::new(false),
+            released: AtomicBool::new(false),
             knob,
             thinned: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
@@ -674,6 +705,7 @@ impl<K: LaneKind> ControlLaneNode<K> {
             source,
             walk: fresh_walk(),
             seen: fresh_seen(),
+            stood_down: false,
             scratch: Vec::with_capacity(SOURCE_EVENT_CAPACITY.get() as usize),
         }
     }
@@ -1315,6 +1347,16 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             return Status::Modified;
         }
         let s = &*self.shared;
+        if s.released.load(Ordering::Acquire) {
+            // Owed until the port takes it: a refused release is sent again.
+            if !self.stood_down {
+                let out = io.event_out(Self::OUT);
+                self.stood_down = K::release_events(self.addr)
+                    .into_iter()
+                    .all(|e| out.push_param(e).is_ok());
+            }
+            return Status::Modified;
+        }
         let loan = self.program.lend();
         let (seq, program) = (Some(loan.seq()), &*loan);
         let knob = s
@@ -1342,11 +1384,6 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             || depths != self.seen.depths;
         // A resync is a point at frame 0, never a ramp (`LaneControls::resync`).
         let resync = s.resync.swap(false, Ordering::AcqRel);
-        // The range goes when it changed and again at a resync, so a target
-        // that lost the stream (a fork, a prepare) has it at frame 0.
-        let range_event = (resync || Some(range) != self.seen.range)
-            .then(|| K::range_event(self.addr, range))
-            .flatten();
         let t0 = cx.transport_at(Offset::ZERO);
         let p0 = cx.play_at(Offset::ZERO);
         let moved = match self.seen.end {
@@ -1362,6 +1399,10 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             .flight
             .is_none_or(|f| f.next.is_some_and(|n| n <= env.frame));
         let at_zero = (due || changed || moved || resync).then_some(changed && !moved && !resync);
+        // The range is a level: it goes with every piece the lane starts at
+        // frame 0, so a target that lost it (a fork, a prepare) has it again
+        // while the lane moves, and at a resync when the lane is steady.
+        let send_range = at_zero.is_some() || Some(range) != self.seen.range;
 
         let events = io.events(Self::IN).params();
         let mut block = Block::<K> {
@@ -1380,7 +1421,9 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
         let mut thinned = false;
         loop {
             self.scratch.clear();
-            self.scratch.extend(range_event);
+            if send_range {
+                self.scratch.extend(K::range_events(self.addr, range));
+            }
             let mut walk = self.walk;
             match block.run(&mut walk, &mut self.scratch, events, at_zero) {
                 Ok(()) => {

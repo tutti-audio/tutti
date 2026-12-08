@@ -16,7 +16,7 @@ use tutti_plugin_types::ParameterQueue;
 use tutti_units::ParamId;
 
 use super::param_delivery::{ParamDelivery, chunk_offset};
-use super::segment_points::SegmentPoints;
+use super::segment_points::{SegmentPoints, Start};
 
 /// The events of `events` and the param events of `params_in` (each sorted by
 /// frame) on block frames `from..from + n`, placed on chunk frames from `at`
@@ -129,7 +129,7 @@ pub(crate) fn take(
                     Some(stands) if ramp.duration() > Samples::new(0) => {
                         let seg = ParamSegment::by_id(id, stands, value, ramp.duration())
                             .law(ramp.shape());
-                        segments.start(params, id, seg, abs(o), frame, false);
+                        segments.start(params, Start::base(id, seg, abs(o), frame, false));
                     }
                     _ => {
                         // A step: it stops a segment in flight on its
@@ -151,7 +151,7 @@ pub(crate) fn take(
                 // Noted before the segment moves it, for a ramp later on
                 // this frame.
                 stood(segments, params, id, o, abs(o));
-                segments.start(params, id, *seg, abs(o), frame, grid(abs(o)));
+                segments.start(params, Start::base(id, *seg, abs(o), frame, grid(abs(o))));
             }
             // The delivery sums: an offset segment follows like the base's and
             // adds to it, a range holds the sum, and a release ends both.
@@ -162,7 +162,7 @@ pub(crate) fn take(
                 let ParamAddr::Id(id) = seg.addr() else {
                     continue;
                 };
-                segments.start_offset(params, id, *seg, abs(o), frame, grid(abs(o)));
+                segments.start(params, Start::offset(id, *seg, abs(o), frame, grid(abs(o))));
             }
             Next::Param(ParamEvent {
                 kind: ParamKind::Range(id, range),
@@ -221,7 +221,7 @@ fn stood(
     params.frame_start(address, o, |params| {
         abs.checked_sub(1)
             .and_then(|f| segments.value_at(address, f))
-            .or_else(|| params.base(address))
+            .or_else(|| params.stands(address))
             .or_else(|| params.current(address))
     })
 }
@@ -392,7 +392,7 @@ mod tests {
     /// the range.** Base 0.5 with a range of 0 to 0.9 and an offset of 0.3
     /// stands at 0.8; the release on frame 8 puts the parameter back on the
     /// base, 0.5, and the range back to 0 to 1: an offset of 0.8 on frame 12
-    /// then reads 1 (it would read 0.9 under the old range).
+    /// then reads 1 (the released range is the whole of 0 to 1, so the sum is held at 1, not 0.9).
     ///
     /// Spec: tutti.params.model#2
     #[test]
@@ -538,8 +538,8 @@ mod tests {
         params.begin();
         segments.begin(64);
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
-        params.levels(address, off(0), Some(0.5), None, false);
-        params.levels(address, off(0), None, Some(0.25), false);
+        params.point(address, off(0), 0.5);
+        params.offset(address, off(0), 0.25);
         walk(
             &[ParamEvent::ramp(
                 off(10),
@@ -553,6 +553,38 @@ mod tests {
         let after: Vec<_> = q.iter().filter(|(f, _)| *f > 0).collect();
         assert!(after.is_empty(), "the ramp moved the sum: {q:?}");
         assert_eq!(q.last().map(|p| p.1), Some(0.75), "{q:?}");
+    }
+
+    /// **A ramp starts from a host write.** The base is 0.5 and a host write
+    /// moves the parameter to 0.9; a ramp to 0.2 over 4 frames on frame 10
+    /// starts from 0.9, so its first frame reads `0.9 + (0.2 - 0.9) / 4`.
+    #[test]
+    fn a_ramp_starts_from_a_host_write() {
+        let address = ParamId::new(7);
+        let mut params = ParamDelivery::new([address], Arc::new(DeliveryCounters::default()));
+        params.prepare(64);
+        let mut segments = SegmentPoints::default();
+        segments.prepare(params.room());
+        params.begin();
+        segments.begin(64);
+        let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
+        params.point(address, off(0), 0.5);
+        params.write(address, off(2), 0.9, 0);
+        walk(
+            &[ParamEvent::ramp(
+                off(10),
+                ParamRamp::by_id(address, 0.2, Samples::new(4)),
+            )],
+            64,
+            &mut segments,
+            &mut params,
+        );
+        let q = queue(&mut params, address);
+        let first = q.iter().find(|(f, _)| *f == 10).map(|p| p.1);
+        assert!(
+            first.is_some_and(|v| (v - 0.725).abs() < 1e-12),
+            "the ramp left the write: {q:?}"
+        );
     }
 
     /// The queue of `address` in the chunk being filled, as `(frame, value)`.

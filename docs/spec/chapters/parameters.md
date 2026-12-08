@@ -329,8 +329,8 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - CLAP: a plugin's `PARAM_VALUE` with a note address reaches the app as the parameter's own
   value (`params.edit#7`, `ext-clap-per-note-params.model#4`).
 - VST2: an automate call with no begin and end is unverified (`params.edit#4`).
-- This chapter assumes a lane supplies only the offset; today it also supplies the base
-  (its knob, which a host write reaches).
+- This chapter assumes a lane supplies only the offset; a lane supplies the base (its
+  knob, which a host write reaches), the offset and the range.
 
 - CLAP `PARAM_MOD` is never produced.
 - The base is in three places (mirror, session table, lane knob).

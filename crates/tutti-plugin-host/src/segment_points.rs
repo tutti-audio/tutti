@@ -81,6 +81,54 @@ enum Part {
     Offset,
 }
 
+/// One segment's start: the part it moves, the parameter, the segment, its
+/// absolute frame and its chunk frame, and whether the frame is a grid frame.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Start {
+    part: Part,
+    address: ParamId,
+    segment: ParamSegment,
+    frame: u64,
+    at: usize,
+    grid: bool,
+}
+
+impl Start {
+    /// The base `segment` for `address` starts at absolute frame `frame`,
+    /// chunk frame `at`.
+    pub(super) fn base(
+        address: ParamId,
+        segment: ParamSegment,
+        frame: u64,
+        at: usize,
+        grid: bool,
+    ) -> Self {
+        Self {
+            part: Part::Base,
+            address,
+            segment,
+            frame,
+            at,
+            grid,
+        }
+    }
+
+    /// The offset `segment` for `address` starts: as [`base`](Self::base),
+    /// for the part the delivery adds to the base.
+    pub(super) fn offset(
+        address: ParamId,
+        segment: ParamSegment,
+        frame: u64,
+        at: usize,
+        grid: bool,
+    ) -> Self {
+        Self {
+            part: Part::Offset,
+            ..Self::base(address, segment, frame, at, grid)
+        }
+    }
+}
+
 /// One segment in flight.
 #[derive(Clone, Copy, Debug)]
 struct Run {
@@ -145,13 +193,22 @@ impl Track {
     /// frames this is called on.
     fn point(&mut self, changes: &mut ParamDelivery, frame: u64, at: usize, grid: bool) {
         let value = |r: Option<Run>| r.and_then(|r| r.value_at(frame));
-        changes.levels(
-            self.address,
-            chunk_offset(at),
-            value(self.base),
-            value(self.offset),
-            grid,
-        );
+        let at = chunk_offset(at);
+        match (value(self.base), value(self.offset)) {
+            (Some(base), Some(offset)) => {
+                changes.base_and_offset(self.address, at, base, offset, grid);
+            }
+            (Some(base), None) if grid => {
+                changes.grid_point(self.address, at, base);
+            }
+            (Some(base), None) => {
+                changes.point(self.address, at, base);
+            }
+            (None, Some(offset)) => {
+                changes.offset(self.address, at, offset);
+            }
+            (None, None) => {}
+        }
         for part in [Part::Base, Part::Offset] {
             let run = self.run_mut(part);
             if run.is_some_and(|r| r.end.is_some_and(|e| e <= frame)) {
@@ -220,55 +277,21 @@ impl SegmentPoints {
         t.run(Part::Base)?.value_at(frame)
     }
 
-    /// The base `segment` for `address` starts at absolute frame `frame`,
-    /// chunk frame `at`: see [`start_part`](Self::start_part).
-    pub(super) fn start(
-        &mut self,
-        changes: &mut ParamDelivery,
-        address: ParamId,
-        segment: ParamSegment,
-        frame: u64,
-        at: usize,
-        grid: bool,
-    ) {
-        self.start_part(changes, Part::Base, address, segment, frame, at, grid);
-    }
-
-    /// The offset `segment` for `address` starts: as
-    /// [`start`](Self::start), for the part the delivery adds to the base.
-    pub(super) fn start_offset(
-        &mut self,
-        changes: &mut ParamDelivery,
-        address: ParamId,
-        segment: ParamSegment,
-        frame: u64,
-        at: usize,
-        grid: bool,
-    ) {
-        self.start_part(changes, Part::Offset, address, segment, frame, at, grid);
-    }
-
-    /// `segment` for `address` starts at absolute frame `frame`, chunk frame
-    /// `at`: its first point (a grid point when `grid` and not on the
-    /// chunk's last frame: dropped first past the queue's room), and the
-    /// segment followed from the next frame on unless it has already
-    /// arrived. With no slot free it is sent as a
-    /// ramp: its end value, now. An address the delivery has no slot for is
-    /// refused (counted there).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the part, the address, the segment and its three frames are all the call states"
-    )]
-    fn start_part(
-        &mut self,
-        changes: &mut ParamDelivery,
-        part: Part,
-        address: ParamId,
-        segment: ParamSegment,
-        frame: u64,
-        at: usize,
-        grid: bool,
-    ) {
+    /// `start`'s segment begins: its first point (a grid point when
+    /// `start.grid` and not on the chunk's last frame: dropped first past the
+    /// queue's room), and the segment followed from the next frame on unless
+    /// it has already arrived. With no slot free it is sent as a ramp: its
+    /// end value, now. An address the delivery has no slot for is refused
+    /// (counted there).
+    pub(super) fn start(&mut self, changes: &mut ParamDelivery, start: Start) {
+        let Start {
+            part,
+            address,
+            segment,
+            frame,
+            at,
+            grid,
+        } = start;
         if !changes.knows(address) {
             return;
         }
@@ -287,12 +310,8 @@ impl SegmentPoints {
                 if !self.tracks.push(track) {
                     let end = segment.raw_value_after(Samples::new(u32::MAX as usize));
                     match part {
-                        Part::Base => {
-                            changes.levels(address, chunk_offset(at), Some(end), None, false)
-                        }
-                        Part::Offset => {
-                            changes.levels(address, chunk_offset(at), None, Some(end), false)
-                        }
+                        Part::Base => changes.point(address, chunk_offset(at), end),
+                        Part::Offset => changes.offset(address, chunk_offset(at), end),
                     };
                     return;
                 }
@@ -422,7 +441,7 @@ mod tests {
             d.point(A, at_frame((k * 62 / room) as i32), v);
         }
         assert_eq!(queue(&mut d, A).len(), room);
-        sp.start(&mut d, A, seg, 63, 63, true);
+        sp.start(&mut d, Start::base(A, seg, 63, 63, true));
         let first = seg.raw_value_after(Samples::new(0));
         assert_eq!(queue(&mut d, A).last(), Some(&(63, first)));
         assert_eq!(queue(&mut d, A).len(), room);
@@ -452,7 +471,7 @@ mod tests {
             if k == 0 {
                 // The event on frame 10.
                 sp.points(&mut d, 0, 10, 0, grid);
-                sp.start(&mut d, A, seg, 10, 10, false);
+                sp.start(&mut d, Start::base(A, seg, 10, 10, false));
                 sp.points(&mut d, 10, 64, 10, grid);
             } else {
                 sp.points(&mut d, base, base + 64, 0, grid);
@@ -491,8 +510,8 @@ mod tests {
         sp.prepare(MAX_SEGMENTS);
         d.begin();
         sp.begin(64);
-        sp.start(&mut d, A, seg, 0, 0, false);
-        sp.start(&mut d, b, seg, 0, 0, false);
+        sp.start(&mut d, Start::base(A, seg, 0, 0, false));
+        sp.start(&mut d, Start::base(b, seg, 0, 0, false));
         sp.points(&mut d, 1, 20, 1, no_grid);
         sp.interrupt(A);
         sp.points(&mut d, 20, 64, 20, no_grid);
@@ -525,7 +544,7 @@ mod tests {
             let base = chunk * 64;
             if chunk == 0 {
                 for k in 0..n {
-                    sp.start(&mut d, addr(k), seg(k), 0, 0, false);
+                    sp.start(&mut d, Start::base(addr(k), seg(k), 0, 0, false));
                 }
                 sp.points(&mut d, 1, 64, 1, no_grid);
             } else {
@@ -577,7 +596,7 @@ mod tests {
         d.begin();
         sp.begin(64);
         for id in [1, 2, 3] {
-            sp.start(&mut d, ParamId::new(id), seg(id), 5, 5, false);
+            sp.start(&mut d, Start::base(ParamId::new(id), seg(id), 5, 5, false));
         }
         assert_eq!(queue(&mut d, ParamId::new(3)), vec![(5, 1.0)]);
         assert!(queue(&mut d, ParamId::new(1))[0].1 < 0.01);

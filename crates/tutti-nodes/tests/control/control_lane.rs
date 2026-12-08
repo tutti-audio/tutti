@@ -122,12 +122,13 @@ const TAPE: usize = 64;
 const BASE: u64 = 1;
 const OFFSET: u64 = 2;
 const RANGE: u64 = 3;
+const RELEASE: u64 = 4;
 
 impl Tape {
     fn record(&self, frame: u64, kind: u64) {
         let n = self.len.load(Ordering::Relaxed);
         if let Some(slot) = self.events.get(n) {
-            slot.store(frame << 2 | kind, Ordering::Relaxed);
+            slot.store(frame << 3 | kind, Ordering::Relaxed);
             self.len.store(n + 1, Ordering::Release);
         }
     }
@@ -138,7 +139,7 @@ impl Tape {
         self.events[..n]
             .iter()
             .map(|e| e.load(Ordering::Relaxed))
-            .map(|e| (e >> 2, e & 3))
+            .map(|e| (e >> 3, e & 7))
             .collect()
     }
 }
@@ -185,7 +186,8 @@ impl Node for SegSink {
                         self.range = (r.lo().get(), r.hi().get());
                         self.tape.record(at, RANGE);
                     }
-                    ParamKind::Ramp(_) | ParamKind::Release(_) => {}
+                    ParamKind::Release(_) => self.tape.record(at, RELEASE),
+                    ParamKind::Ramp(_) => {}
                 }
             }
             let held = |piece: Option<(ParamSegment, u64)>| {
@@ -1653,6 +1655,41 @@ fn a_plugin_lane_resends_its_range_after_a_resync_and_an_edit() {
         ],
         "the range, and the offset its span scales, ramped then held"
     );
+}
+
+/// **A released lane tells its target it stands down, once, and sends
+/// nothing after.** A steady lane (knob 0.25, a constant layer) sends its
+/// base, offset and range; `release` makes its next block send one
+/// [`ParamKind::Release`] on frame 0, and no block after sends anything: not
+/// at a resync, not at a range edit.
+///
+/// Spec: tutti.params.deliver#1
+#[test]
+fn a_released_lane_sends_one_release_and_then_nothing() {
+    let konst = layer(1, beats(1.0), Waveform::Const(1.0), amount(0.5));
+    let (lane, ranges) = ForeignLaneConfig::new(
+        ParamId::new(3),
+        program(None, vec![konst]),
+        unit_line(0.0, 1.0),
+    )
+    .knob(Normalized::of(0.25))
+    .build();
+    let (mut ed, mut exec) = probes(128, &[], (0.0, 1.0));
+    let tape = Tape::default();
+    wire_taped(&mut ed, 1, lane, 2, &tape);
+    ed.commit().expect("commits");
+    let stopped = TransportPosition::new(false, TEMPO, Beat::new(0.0), None);
+    let mut roll = || {
+        block(&mut ed, &mut exec, &stopped, &TransportChanges::NONE, 128);
+        tape.take()
+    };
+    roll();
+    ranges.release();
+    assert_eq!(roll(), [(128, RELEASE)], "the release, on frame 0");
+    ranges.lane().resync();
+    ranges.publish_range(unit_line(0.0, 0.5));
+    assert_eq!(roll(), [], "a stood-down lane sends nothing");
+    assert_eq!(roll(), [], "and nothing after");
 }
 
 /// **A constant layer (a macro) does not move.** A plugin lane whose one

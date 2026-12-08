@@ -361,6 +361,13 @@ impl Slot {
 
     /// The value this slot's sources give: the base plus the offset, held to
     /// the range; `None` before there is a base.
+    /// Moves the offset; a value that is not finite leaves it.
+    fn set_offset(&mut self, value: f64) {
+        if value.is_finite() {
+            self.offset = value;
+        }
+    }
+
     fn sum(&self) -> Option<f64> {
         let (lo, hi) = self
             .range
@@ -744,14 +751,21 @@ impl ParamDelivery {
         }
     }
 
-    /// The base the node's sources last gave `address`, without its offset:
-    /// `None` until it has one. Allocation-free; learns no slot.
-    pub(crate) fn base(&self, address: ParamId) -> Option<f64> {
+    /// Where `address` stands apart from the offset its sources add: a host
+    /// write staged or owed (the wanted value), else the base the node's
+    /// sources last gave it, `None` until it has either. Allocation-free;
+    /// learns no slot.
+    pub(crate) fn stands(&self, address: ParamId) -> Option<f64> {
         let i = self
             .slots
             .binary_search_by(|s| s.address.cmp(&address))
             .ok()?;
-        self.slots[i].base
+        let slot = &self.slots[i];
+        if slot.host_write {
+            Some(slot.staged)
+        } else {
+            slot.base
+        }
     }
 
     /// A walk over one call's events begins (`param_input::take`): what
@@ -795,43 +809,44 @@ impl ParamDelivery {
     /// its latest point replaced, counted as merged: the latest value wins,
     /// so a chunk spanning several blocks ends exact.
     /// The value is the slot's base: the point is its sum with the offset and
-    /// range the node's sources still hold on `address` ([`levels`](Self::levels)),
-    /// so with none held it is `value`.
+    /// range the node's sources still hold on `address`, so with none held it
+    /// is `value`.
     /// `false` when `address` has no slot (counted). Allocation-free.
     pub fn point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
-        self.levels(address, offset, Some(value), None, false)
+        self.moved(address, offset, false, |slot| slot.base = Some(value))
     }
 
     /// [`point`](Self::point) for a grid point (a frame whose play count is
     /// a multiple of 32): dropped first when its queue is full, and counted.
     pub fn grid_point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
-        self.levels(address, offset, Some(value), None, true)
+        self.moved(address, offset, true, |slot| slot.base = Some(value))
+    }
+
+    /// The node's offset source moves `address`'s offset to `value` at chunk
+    /// frame `at`: a corner of the sum, as [`point`](Self::point), with no
+    /// point while there is no base. A value that is not finite leaves the
+    /// offset where it was. `false` when `address` has no slot (counted).
+    /// Allocation-free.
+    pub(crate) fn offset(&mut self, address: ParamId, at: Offset, value: f64) -> bool {
+        self.moved(address, at, false, |slot| slot.set_offset(value))
     }
 
     /// The node's sources move `address`'s base to `base` and its offset to
-    /// `offset` (each if given) at chunk frame `offset`; the point is the
-    /// sum of the two held to the slot's range ([`range`](Self::range)), a
-    /// grid point or a corner as [`point`](Self::point) and
-    /// [`grid_point`](Self::grid_point). With no base yet there is nothing to
-    /// sum and no point. `false` when `address` has no slot (counted).
-    /// Allocation-free.
-    pub(crate) fn levels(
+    /// `offset` on one frame `at`: one point of the sum, a grid point or a
+    /// corner as [`grid_point`](Self::grid_point) and [`point`](Self::point).
+    /// `false` when `address` has no slot (counted). Allocation-free.
+    pub(crate) fn base_and_offset(
         &mut self,
         address: ParamId,
         at: Offset,
-        base: Option<f64>,
-        offset: Option<f64>,
+        base: f64,
+        offset: f64,
         grid: bool,
     ) -> bool {
-        let Some(i) = self.slot(address) else {
-            self.counters.dropped.add(1);
-            return false;
-        };
-        let slot = &mut self.slots[i];
-        slot.base = base.or(slot.base);
-        slot.offset = offset.filter(|o| o.is_finite()).unwrap_or(slot.offset);
-        self.sum_point(i, at, grid);
-        true
+        self.moved(address, at, grid, |slot| {
+            slot.base = Some(base);
+            slot.set_offset(offset);
+        })
     }
 
     /// The range the node's sources hold `address` to from chunk frame `at`:
@@ -843,13 +858,7 @@ impl ParamDelivery {
         at: Offset,
         range: LineRange<Normalized>,
     ) -> bool {
-        let Some(i) = self.slot(address) else {
-            self.counters.dropped.add(1);
-            return false;
-        };
-        self.slots[i].range = Some(range);
-        self.sum_point(i, at, false);
-        true
+        self.moved(address, at, false, |slot| slot.range = Some(range))
     }
 
     /// The node's offset source stands down from `address` at chunk frame
@@ -857,14 +866,28 @@ impl ParamDelivery {
     /// the base stays. `false` when `address` has no slot (counted).
     /// Allocation-free.
     pub(crate) fn release(&mut self, address: ParamId, at: Offset) -> bool {
+        self.moved(address, at, false, |slot| {
+            slot.offset = 0.0;
+            slot.range = None;
+        })
+    }
+
+    /// `edit` applied to `address`'s slot, then a point of its sum at chunk
+    /// frame `at`, a grid point or a corner. `false` when `address` has no
+    /// slot (counted).
+    fn moved(
+        &mut self,
+        address: ParamId,
+        at: Offset,
+        grid: bool,
+        edit: impl FnOnce(&mut Slot),
+    ) -> bool {
         let Some(i) = self.slot(address) else {
             self.counters.dropped.add(1);
             return false;
         };
-        let slot = &mut self.slots[i];
-        slot.offset = 0.0;
-        slot.range = None;
-        self.sum_point(i, at, false);
+        edit(&mut self.slots[i]);
+        self.sum_point(i, at, grid);
         true
     }
 
