@@ -1692,7 +1692,8 @@ mod declared_buses {
 
 /// The cut of one block's notes past `InProcessClient::note_bound`: the node's
 /// own, reported to the graph as dropped events and not as the plugin's loss.
-/// A note-off is never cut here (the chunk's list keeps it, displacing a
+/// A note-off and a panic controller (All Sound Off, All Notes Off, the mode
+/// messages) are never cut here (the chunk's list keeps them, displacing a
 /// note-on).
 pub(super) struct NoteCut {
     left: u32,
@@ -1709,7 +1710,7 @@ impl NoteCut {
 
     /// Whether `ump` is delivered; a refused one is counted in [`cut`](Self::cut).
     pub(super) fn admits(&mut self, ump: &tutti_ump::Ump) -> bool {
-        if ump.is_note_off() {
+        if ump.is_note_off() || ump.is_panic_controller() {
             return true;
         }
         match self.left.checked_sub(1) {
@@ -1733,7 +1734,9 @@ impl NoteCut {
 #[cfg(test)]
 mod note_cut_tests {
     use super::NoteCut;
-    use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, U7, Voice2};
+    use tutti_ump::{
+        CCNumber, ControlValue, Message, MidiChannel, NoteNumber, NoteVelocity, U7, Voice2,
+    };
 
     fn ump(voice: Voice2) -> tutti_ump::Ump {
         tutti_ump::Ump::from(Message::midi2(MidiChannel::of(1), voice))
@@ -1754,5 +1757,18 @@ mod note_cut_tests {
             .collect();
         assert_eq!(admitted, [true, true, true, false, true, false]);
         assert_eq!(cut.cut(), 2, "the note-ons refused");
+    }
+
+    /// **A panic controller is admitted after the bound is spent; an ordinary
+    /// controller is cut.** With no room left, All Notes Off and All Sound Off
+    /// are admitted and the Mod Wheel is refused and counted.
+    #[test]
+    fn a_panic_controller_is_admitted_after_the_bound_and_an_ordinary_one_is_cut() {
+        let cc = |n: CCNumber| ump(Voice2::control_change(n, ControlValue::MAX));
+        let mut cut = NoteCut::new(0);
+        assert!(cut.admits(&cc(CCNumber::ALL_NOTES_OFF)));
+        assert!(cut.admits(&cc(CCNumber::ALL_SOUND_OFF)));
+        assert!(!cut.admits(&cc(CCNumber::MOD_WHEEL)));
+        assert_eq!(cut.cut(), 1);
     }
 }
