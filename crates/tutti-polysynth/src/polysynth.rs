@@ -649,7 +649,7 @@ impl<F: SynthFloat> PolySynth<F> {
         if is_legato {
             voice.legato(note, channel, vel_norm, tune);
         } else {
-            voice.note_on(note, channel, vel_norm, tune, base_freq);
+            voice.note_on(note, channel, vel_norm, tune);
         }
         match glide {
             Some(g) => {

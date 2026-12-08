@@ -276,9 +276,8 @@ impl SynthVoice {
         channel: MidiChannel,
         velocity: Velocity,
         tune: Semitones,
-        base_freq: impl Into<Hz>,
     ) {
-        let base_freq = base_freq.into();
+        let base_freq = key_freq(f64::from(note.get()), tune);
         let fresh = !self.active;
         self.note = note;
         self.channel = channel;
@@ -382,9 +381,10 @@ impl SynthVoice {
         self.pitch
     }
 
-    /// Takes the note logic's tuning of the voice's key (its pitch is
-    /// [`key_freq`](crate::tuning::key_freq) of the key and this) and, while
-    /// the voice sounds, moves it there.
+    /// Takes the note logic's tuning of the voice's key, how far it sounds
+    /// from equal temperament. A sounding voice moves to its new pitch at once
+    /// ([`sound`](Self::sound) over `bends`, the bend of each channel); a voice
+    /// that is not sounding only keeps the tune for its next note.
     pub(crate) fn retune(&mut self, tune: Semitones, bends: &[Semitones; 16]) {
         self.tune = tune;
         if self.active {

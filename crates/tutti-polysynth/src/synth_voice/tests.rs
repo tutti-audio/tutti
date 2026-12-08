@@ -148,7 +148,6 @@ fn a_legato_move_keeps_the_gain_velocity_and_takes_the_new_velocity_for_the_filt
         MidiChannel::FIRST,
         old,
         Semitones::UNISON,
-        BASE,
     );
     let gain = v.voice_gain(&channel);
     v.legato(
