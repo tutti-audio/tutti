@@ -236,9 +236,6 @@ impl RenderScratch {
 
 // ---------------------------------------------------------------- Renderer
 
-const K_AUDIO_UNIT_RENDER_ACTION_OUTPUT_IS_SILENCE: AudioUnitRenderActionFlags =
-    coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence;
-
 /// A timestamp that is valid by sample time only, which is all a pull render
 /// needs.
 fn timestamp_at(sample_time: f64) -> AudioTimeStamp {
@@ -340,15 +337,15 @@ impl Renderer {
         self.scratch().reset_position();
     }
 
-    /// Renders `frames` frames (`AudioUnitRender`) into the output buffers.
-    /// Returns whether the unit declared the block silent.
+    /// Renders `frames` frames (`AudioUnitRender`) into the output buffers. The
+    /// unit's `OutputIsSilence` flag is not read: the buffers are the output.
     ///
     /// # Errors
     /// [`Error::BlockTooLarge`] when `frames` exceeds the block size the buffers
     /// were sized for (nothing is rendered), else [`Error::RenderFailed`] with
     /// the status of `AudioUnitRender`; the control side reads the unit's
     /// last-render-error property ([`Unit::last_render_error`]).
-    pub fn render(&mut self, frames: u32) -> Result<bool> {
+    pub fn render(&mut self, frames: u32) -> Result<()> {
         if frames > self.block_size {
             return Err(Error::BlockTooLarge {
                 frames,
@@ -372,7 +369,7 @@ impl Renderer {
         };
         drop(in_flight);
         check_render("AudioUnitRender", status)?;
-        Ok(flags & coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence != 0)
+        Ok(())
     }
 }
 
@@ -808,21 +805,16 @@ pub fn process_push(
     drop(in_flight);
     check_render("AudioUnitProcess", status)?;
 
-    // `OutputIsSilence` is honoured for the reason `Renderer::render` documents:
-    // when the AU sets it, the buffer contents are explicitly *not* guaranteed
-    // zeroed — the flag is how an AU says "I produced nothing, don't trust what
-    // is in there" — so trusting them emits whatever the last block left.
-    let silent = flags & K_AUDIO_UNIT_RENDER_ACTION_OUTPUT_IS_SILENCE != 0;
-    copy_in_bus0_to_out_bus0(scratch, silent, frames);
+    copy_in_bus0_to_out_bus0(scratch, frames);
     Ok(flags)
 }
 
-/// Copies input bus 0 into output bus 0 (or zero it), without allocating.
+/// Copies input bus 0 into output bus 0, without allocating.
 ///
 /// Split out of [`process_push`] only so the two borrows do not overlap: source
 /// and destination live in different fields of the same struct, which index
 /// expressions inline cannot express to the borrow checker.
-fn copy_in_bus0_to_out_bus0(scratch: &mut PushScratch, silent: bool, frames: u32) {
+fn copy_in_bus0_to_out_bus0(scratch: &mut PushScratch, frames: u32) {
     let n = (frames as usize).min(scratch.block_size as usize);
     let Some(src) = scratch.input_audio.first() else {
         return;
@@ -833,12 +825,12 @@ fn copy_in_bus0_to_out_bus0(scratch: &mut PushScratch, silent: bool, frames: u32
     for (ch, out) in dst.iter_mut().enumerate() {
         let limit = n.min(out.len());
         match src.get(ch) {
-            Some(s) if !silent => {
+            Some(s) => {
                 let len = limit.min(s.len());
                 out[..len].copy_from_slice(&s[..len]);
                 out[len..limit].fill(0.0);
             }
-            _ => out[..limit].fill(0.0),
+            None => out[..limit].fill(0.0),
         }
     }
 }
@@ -909,17 +901,6 @@ pub fn process_push_multiple(
     drop(in_flight);
     check_render("AudioUnitProcessMultiple", status)?;
 
-    // As in `process_push`: an AU that flags the block silent has not promised
-    // its output buffers are zeroed, so zero them rather than emit stale audio.
-    if flags & K_AUDIO_UNIT_RENDER_ACTION_OUTPUT_IS_SILENCE != 0 {
-        let n = (frames as usize).min(scratch.block_size as usize);
-        for bus in scratch.output_audio.iter_mut() {
-            for ch in bus.iter_mut() {
-                let len = n.min(ch.len());
-                ch[..len].fill(0.0);
-            }
-        }
-    }
     Ok(flags)
 }
 

@@ -380,13 +380,19 @@ pub const RINGS_HISS: u32 = 3;
 /// impulse (`RINGS_LATE`).
 pub const RINGS_LATE: u32 = 4;
 /// The fault that aborts the process in the first `process` (`FAULT_CRASH`, the
-/// high nibble of the mode word's low byte).
+/// bits 4 and 5 of the mode word).
 pub const FAULT_CRASH: u32 = 1;
 /// The fault that never returns from the first `process` (`FAULT_HANG`).
 pub const FAULT_HANG: u32 = 2;
 /// The behaviour that is no fault: the plugin records on which thread it closed
 /// (`FAULT_RECORD_CLOSE`).
 pub const FAULT_RECORD_CLOSE: u32 = 3;
+/// The ports behaviour that raises the output port's silence flag over the audio the
+/// plugin wrote, in every block (`PORTS_RAISE_OUTPUT_FLAG`, bit 6 of the mode word).
+pub const PORTS_RAISE_OUTPUT_FLAG: u32 = 1;
+/// The ports behaviour that declares the input and output port a pair that processes in
+/// place (`PORTS_PAIRED`, bit 7 of the mode word).
+pub const PORTS_PAIRED: u32 = 2;
 /// How long a ring lasts after an impulse at frame 0: its last frame is this one.
 /// It equals [`TAIL`] on purpose, so the plugin is honest unless a case says not.
 pub const RING: Samples = Samples::new(8191);

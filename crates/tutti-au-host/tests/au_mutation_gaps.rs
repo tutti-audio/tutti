@@ -28,15 +28,6 @@
 //!   units: every unit echoed every rate back verbatim. The guard is unreachable
 //!   without a probe AU that lies about its rate.
 //!
-//! * **Ignoring `OutputIsSilence`.** Honouring the flag only changes the output
-//!   on a block where the AU raises it *and* the host's scratch holds stale
-//!   non-silence. Probed across 9 Apple effects, 200 blocks of silence each
-//!   after a loud block: **not one unit ever raised the flag**, and every unit's
-//!   tail decayed to exactly 0.0 regardless. (`au_render_notify.rs` carries a
-//!   comment asserting AUDelay sets it on a silent input; that was not
-//!   reproducible here.) Falsifying this needs a probe AU that sets the flag
-//!   while writing garbage — a `Misbehaviour` variant, not a corpus unit.
-//!
 //! * **`RenderScratch::new`'s `in_ch.max(out_ch)` narrowed to `in_ch`.** This is
 //!   recorded because the over-allocation is *documented* as the guard against
 //!   an instrument out-of-bounds, and it is not what actually guards that.

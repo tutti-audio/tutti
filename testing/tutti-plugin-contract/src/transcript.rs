@@ -213,7 +213,7 @@ pub fn state_with_rings<F: Format>(rings: u32, tail: u32) -> Vec<u8> {
 }
 
 /// The state of a fresh plugin of format `F` with its fault behaviour selected
-/// (the high nibble of the mode word's low byte), as the format's own
+/// (bits 4 and 5 of the mode word), as the format's own
 /// `save_state` writes it. Nothing is loaded into a plugin here.
 ///
 /// # Panics
@@ -227,6 +227,22 @@ pub fn state_with_fault<F: Format>(fault: u32) -> Vec<u8> {
     let mut blob = F::extract_blob(&state);
     blob[MAGIC.len()] = blob[MAGIC.len()] & 0x0F | (fault as u8) << 4;
     F::embed_blob(&state, &blob)
+}
+
+/// Selects the plugin's port behaviour (`spec::PORTS_*`, bits 6 and 7 of the mode
+/// word), keeping the rest of it, through the state like [`set_mode`]. A port
+/// declaration the state changes is read when the plugin is activated.
+///
+/// # Panics
+///
+/// Panics when the plugin does not save or take its state.
+pub fn set_ports<F: Format, S: Shell + ?Sized>(c: &mut S, ports: u32) {
+    let state = c.save_project().expect("the plugin saves");
+    let mut blob = F::extract_blob(&state);
+    let at = MAGIC.len();
+    blob[at] = blob[at] & 0x3F | (ports as u8) << 6;
+    c.load_project(&F::embed_blob(&state, &blob))
+        .expect("the plugin takes its configuration");
 }
 
 /// `blob` with its `level` set.
