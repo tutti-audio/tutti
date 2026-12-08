@@ -1,8 +1,8 @@
 //! What the session's `Phase::Plugins` does with a hosted plugin's health: the
 //! engine's latched cause reaches the death report verbatim, a crash is not a
-//! death until the debounce window elapses, a death removes the node and the
-//! record, a live plugin is never written off, and a graph with no hosted
-//! plugin is never marked edited by the phase.
+//! death until the debounce window elapses, a death leaves the node silent at
+//! its key and reports it once, a live plugin is never written off, and a graph
+//! with no hosted plugin is never marked edited by the phase.
 //!
 //! A plugin whose death the engine latches is served over the mock
 //! `plugin-server` (`tutti_plugin::testing`), whose watch a test declares the
@@ -11,7 +11,8 @@
 //! `host`, so no `plugin-server` is needed. What the plugin reports
 //! (`SessionEvent::Plugin`'s `ParamChanged` and the rest) is driven through the
 //! fake's own reports and the handle's listeners. The real plugin's death is
-//! `plugin.rs`'s `a_plugin_dead_for_the_window_is_removed_and_reported_once`.
+//! `tests/plugin/plugin.rs`'s
+//! `a_plugin_dead_for_the_window_stays_silent_at_its_node_and_is_reported_once`.
 
 use super::{Served, host, host_served, load_fake_node};
 use std::sync::Arc;
@@ -218,16 +219,6 @@ fn a_crash_is_not_declared_until_the_debounce_elapses() {
             "a failing plugin must stay wired: unwiring it early silences a live plugin"
         );
     }
-}
-
-/// **Declaring a plugin dead removes its node and its record.**
-#[test]
-fn declaring_death_removes_the_node_and_the_record() {
-    let (mut s, node, _served) = session_with(Some(PluginFailure::StreamClosed));
-    let died = observe(&mut s, Liveness::DEATHS as usize);
-    assert_eq!(died.len(), 1, "{died:?}");
-    assert!(!s.graph.contains(node), "a dead plugin's node is removed");
-    assert_eq!(s.plugins().count(), 0, "and the session no longer hosts it");
 }
 
 /// **A plugin the engine reports as alive is never written off**, however

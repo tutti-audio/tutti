@@ -10,17 +10,28 @@ use tutti_plugin_types::PluginTail;
 use tutti_plugin_types::fake::FakeLoaded;
 use tutti_units::{SampleRate, Samples};
 
-use crate::plugin::HostedPlugin;
+use std::sync::Arc;
+
+use super::opened::Standing;
+use crate::plugin::{HostedPlugin, NodeLink};
 use crate::{AnyPlugin, Clock, Key, Session};
 use tutti_plugin_types::PluginRef;
 
 mod editor;
 mod losses;
 mod plugin_health;
+mod plugin_link;
 mod plugin_midi_map;
 mod plugin_params;
 mod plugin_state;
 mod plugin_track_info;
+
+/// The link a node over `handle`'s plugin holds, and the standing it reads, which
+/// a test keeps to read what the link did.
+pub(super) fn linked_standing(handle: &PluginHandle) -> (NodeLink, Arc<Standing>) {
+    let standing = Arc::new(Standing::new(false, handle.clone()));
+    (NodeLink::of(Arc::clone(&standing)), standing)
+}
 
 /// The record of `plugin`, loaded as `handle`, as a hosted node holds it, and the
 /// controls the node counts through. The plugin was told the render mode when it
@@ -29,7 +40,8 @@ mod plugin_track_info;
 fn record_of(handle: PluginHandle, plugin: PluginRef) -> (HostedPlugin, PluginControls) {
     let (controls, _) =
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
-    let mut record = HostedPlugin::new(handle, plugin, (*controls).clone());
+    let (link, _) = linked_standing(&handle);
+    let mut record = HostedPlugin::new(handle, plugin, (*controls).clone(), link);
     record.told = true;
     (record, controls)
 }
