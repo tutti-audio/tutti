@@ -72,6 +72,17 @@ pub(crate) fn take(
         params_in.partition_point(|e| e.offset.index() < from),
     );
     params.begin_walk();
+    // A block's first walk ends the hold of every parameter whose range the
+    // block does not carry: the range is sent at frame 0 of each block a lane
+    // runs, so a lane that stopped, was unwired or was removed lets go here.
+    if from == 0 {
+        for e in params_in {
+            if let ParamKind::Range(id, _) = e.kind {
+                params.keep_hold(id);
+            }
+        }
+        params.end_holds(chunk_offset(at), |id| segments.release(id));
+    }
     // This call's frame `i` as the node's absolute frame.
     let base = cx.env.frame.get();
     let abs = |i: usize| base + i as u64;
@@ -154,7 +165,7 @@ pub(crate) fn take(
                 segments.start(params, Start::base(id, *seg, abs(o), frame, grid(abs(o))));
             }
             // The delivery sums: an offset segment follows like the base's and
-            // adds to it, a range holds the sum, and a release ends both.
+            // adds to it and a range holds the sum.
             Next::Param(ParamEvent {
                 kind: ParamKind::Offset(seg),
                 ..
@@ -169,13 +180,6 @@ pub(crate) fn take(
                 ..
             }) => {
                 params.range(*id, chunk_offset(frame), *range);
-            }
-            Next::Param(ParamEvent {
-                kind: ParamKind::Release(id),
-                ..
-            }) => {
-                segments.release(*id);
-                params.release(*id, chunk_offset(frame));
             }
             Next::Event(e) => match e.kind {
                 EventKind::Midi(_) | EventKind::Harmony(_) => other(e, frame, params),
@@ -388,30 +392,39 @@ mod tests {
         );
     }
 
-    /// **An offset never moves the base, and a release ends the offset and
-    /// the range.** Base 0.5 with a range of 0 to 0.9 and an offset of 0.3
-    /// stands at 0.8; the release on frame 8 puts the parameter back on the
-    /// base, 0.5, and the range back to 0 to 1: an offset of 0.8 on frame 12
-    /// then reads 1 (the released range is the whole of 0 to 1, so the sum is held at 1, not 0.9).
+    /// **A range is a presence level: a block that carries none ends the
+    /// hold.** Block 1: base 0.5, range 0 to 0.9 and an offset of 0.3 stand
+    /// at 0.8. Block 2 carries the base alone (the lane stopped, was unwired
+    /// or removed): the parameter is back on 0.5 on its frame 0, and an offset
+    /// of 0.8 on frame 12 is then held to the whole of 0 to 1 (a held 0.9
+    /// would read 0.9, not 1). A block that carries the range keeps the hold,
+    /// and an equal range sends no point.
     ///
     /// Spec: tutti.params.model#2
     #[test]
-    fn a_release_returns_the_parameter_to_its_base() {
+    fn a_block_without_the_range_returns_the_parameter_to_its_base() {
         let a = ParamId::new(7);
         let (mut params, mut segments) = rig(&[7], 16);
         let at = |i: usize| Offset::of(Samples::new(i), Samples::new(16));
-        let events = [
+        let held = [
             ParamEvent::range(at(0), a, range(0.0, 0.9)),
             ParamEvent::segment(at(0), step(a, 0.5)),
             ParamEvent::offset(at(4), step(a, 0.3)),
-            ParamEvent::release(at(8), a),
-            ParamEvent::offset(at(12), step(a, 0.8)),
         ];
-        walk(&events, 16, &mut segments, &mut params);
-        assert_eq!(
-            queue(&mut params, a),
-            [(0, 0.5), (4, 0.8), (8, 0.5), (12, 1.0)]
-        );
+        walk(&held, 16, &mut segments, &mut params);
+        assert_eq!(queue(&mut params, a), [(0, 0.5), (4, 0.8)]);
+        params.handed_off(true);
+        params.begin();
+        segments.begin(16);
+        let again = [ParamEvent::range(at(0), a, range(0.0, 0.9))];
+        walk(&again, 16, &mut segments, &mut params);
+        assert_eq!(queue(&mut params, a), []);
+        params.handed_off(true);
+        params.begin();
+        segments.begin(16);
+        let gone = [ParamEvent::offset(at(12), step(a, 0.8))];
+        walk(&gone, 16, &mut segments, &mut params);
+        assert_eq!(queue(&mut params, a), [(0, 0.5), (12, 1.0)]);
     }
 
     /// **Points sit at the union of the two parts' frames.** A base step to
@@ -541,10 +554,10 @@ mod tests {
         params.point(address, off(0), 0.5);
         params.offset(address, off(0), 0.25);
         walk(
-            &[ParamEvent::ramp(
-                off(10),
-                ParamRamp::by_id(address, 0.5, Samples::new(4)),
-            )],
+            &[
+                ParamEvent::range(off(0), address, range(0.0, 1.0)),
+                ParamEvent::ramp(off(10), ParamRamp::by_id(address, 0.5, Samples::new(4))),
+            ],
             64,
             &mut segments,
             &mut params,

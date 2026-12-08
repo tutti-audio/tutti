@@ -183,7 +183,7 @@ fn corners_are_where_the_trajectory_changes_piece() {
 /// the port renders its base on every frame, marks no corner and starts no
 /// piece, and a segment on a later frame still moves it.
 #[test]
-fn an_offset_a_release_and_a_range_leave_the_base_alone_and_a_segment_still_moves_it() {
+fn an_offset_and_a_range_leave_the_base_alone_and_a_segment_still_moves_it() {
     use tutti_graph_node::ParamSegment;
     use tutti_units::ParamId;
     let key = ParamKey::<Hz>::CUTOFF;
@@ -194,11 +194,10 @@ fn an_offset_a_release_and_a_range_leave_the_base_alone_and_a_segment_still_move
     let range = LineRange::new(Normalized::of(0.2), Normalized::of(0.8)).unwrap();
     let events = [
         ParamEvent::offset(at(2), offset),
-        ParamEvent::release(at(4), id),
         ParamEvent::range(at(6), id, range),
         ParamEvent::segment(at(10), step),
     ];
-    for e in &events[..3] {
+    for e in &events[..2] {
         assert!(!speaks_for(e, UnitParam::Cutoff.into()));
     }
     let mut ramp = Ramp::default();

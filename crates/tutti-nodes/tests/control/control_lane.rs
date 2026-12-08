@@ -122,7 +122,6 @@ const TAPE: usize = 64;
 const BASE: u64 = 1;
 const OFFSET: u64 = 2;
 const RANGE: u64 = 3;
-const RELEASE: u64 = 4;
 
 impl Tape {
     fn record(&self, frame: u64, kind: u64) {
@@ -186,7 +185,6 @@ impl Node for SegSink {
                         self.range = (r.lo().get(), r.hi().get());
                         self.tape.record(at, RANGE);
                     }
-                    ParamKind::Release(_) => self.tape.record(at, RELEASE),
                     ParamKind::Ramp(_) => {}
                 }
             }
@@ -1603,16 +1601,17 @@ fn a_plugin_lane_hands_base_offset_and_range_apart() {
     ranged(&all);
 }
 
-/// **The range goes when it changes and again after a resync, and a piece
-/// at rest is sent again only then.** A steady lane (knob 0.25, a constant
-/// layer) sends its base, its offset and its range on frame 0 and nothing
-/// after; a resync sends all three on the next block's first frame; a range
-/// edit sends the range again, and the offset it rescales is a piece from the
-/// value in flight to the new one (a grid step, then held).
+/// **A plugin lane sends its range once at frame 0 of every block, and a piece
+/// at rest only after a resync or an edit.** A steady lane (knob 0.25, a
+/// constant layer) sends its base, its offset and its range on frame 0 of its
+/// first block and exactly one range event on each block after; a resync
+/// sends all three on the next block's first frame; a range edit rescales the
+/// offset, a piece from the value in flight to the new one (a grid step, then
+/// held).
 ///
 /// Spec: tutti.params.deliver#1
 #[test]
-fn a_plugin_lane_resends_its_range_after_a_resync_and_an_edit() {
+fn a_plugin_lane_sends_its_range_every_block_and_a_piece_after_a_resync_or_an_edit() {
     let konst = layer(1, beats(1.0), Waveform::Const(1.0), amount(0.5));
     let (lane, ranges) = ForeignLaneConfig::new(
         ParamId::new(3),
@@ -1635,14 +1634,14 @@ fn a_plugin_lane_resends_its_range_after_a_resync_and_an_edit() {
         [(0, RANGE), (0, BASE), (0, OFFSET)],
         "everything, once"
     );
-    assert_eq!(roll(), [], "nothing while steady");
+    assert_eq!(roll(), [(128, RANGE)], "one range event while steady");
     ranges.lane().resync();
     assert_eq!(
         roll(),
         [(256, RANGE), (256, BASE), (256, OFFSET)],
         "a resync sends all"
     );
-    assert_eq!(roll(), [], "and then nothing");
+    assert_eq!(roll(), [(384, RANGE)], "and then the range alone");
     ranges.publish_range(unit_line(0.0, 0.5));
     assert_eq!(
         roll(),
@@ -1655,41 +1654,6 @@ fn a_plugin_lane_resends_its_range_after_a_resync_and_an_edit() {
         ],
         "the range, and the offset its span scales, ramped then held"
     );
-}
-
-/// **A released lane tells its target it stands down, once, and sends
-/// nothing after.** A steady lane (knob 0.25, a constant layer) sends its
-/// base, offset and range; `release` makes its next block send one
-/// [`ParamKind::Release`] on frame 0, and no block after sends anything: not
-/// at a resync, not at a range edit.
-///
-/// Spec: tutti.params.deliver#1
-#[test]
-fn a_released_lane_sends_one_release_and_then_nothing() {
-    let konst = layer(1, beats(1.0), Waveform::Const(1.0), amount(0.5));
-    let (lane, ranges) = ForeignLaneConfig::new(
-        ParamId::new(3),
-        program(None, vec![konst]),
-        unit_line(0.0, 1.0),
-    )
-    .knob(Normalized::of(0.25))
-    .build();
-    let (mut ed, mut exec) = probes(128, &[], (0.0, 1.0));
-    let tape = Tape::default();
-    wire_taped(&mut ed, 1, lane, 2, &tape);
-    ed.commit().expect("commits");
-    let stopped = TransportPosition::new(false, TEMPO, Beat::new(0.0), None);
-    let mut roll = || {
-        block(&mut ed, &mut exec, &stopped, &TransportChanges::NONE, 128);
-        tape.take()
-    };
-    roll();
-    ranges.release();
-    assert_eq!(roll(), [(128, RELEASE)], "the release, on frame 0");
-    ranges.lane().resync();
-    ranges.publish_range(unit_line(0.0, 0.5));
-    assert_eq!(roll(), [], "a stood-down lane sends nothing");
-    assert_eq!(roll(), [], "and nothing after");
 }
 
 /// **A constant layer (a macro) does not move.** A plugin lane whose one

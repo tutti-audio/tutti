@@ -62,9 +62,11 @@
 //! A slot holds what the node's sources give a parameter: a **base**, an
 //! **offset** and a **range** (`ParamKind::Offset`, `ParamKind::Range`; none
 //! means 0 and the whole of 0 to 1). The value a point carries is the base plus the
-//! offset, held to the range; with no base yet there is no point. A release
-//! ([`release`](ParamDelivery::release)) puts the offset and the range back. The
-//! base is never moved by an offset or a range.
+//! offset, held to the range; with no base yet there is no point. The range is
+//! a presence level: a lane sends it at frame 0 of every block it runs, and a
+//! block whose events carry none for a parameter
+//! ([`end_holds`](ParamDelivery::end_holds)) puts that parameter's offset and
+//! range back. The base is never moved by an offset or a range.
 //!
 //! # Changes only
 //!
@@ -337,6 +339,9 @@ struct Slot {
     offset: f64,
     /// The range the sum is clamped to; `None`: the whole of 0 to 1.
     range: Option<LineRange<Normalized>>,
+    /// The walk whose events carried a range for this parameter
+    /// ([`ParamDelivery::keep_hold`]).
+    held: u64,
 }
 
 impl Slot {
@@ -356,6 +361,7 @@ impl Slot {
             base: None,
             offset: 0.0,
             range: None,
+            held: 0,
         }
     }
 
@@ -861,15 +867,29 @@ impl ParamDelivery {
         self.moved(address, at, false, |slot| slot.range = Some(range))
     }
 
-    /// The node's offset source stands down from `address` at chunk frame
-    /// `at`: its offset and range go back to none and the whole of 0 to 1;
-    /// the base stays. `false` when `address` has no slot (counted).
-    /// Allocation-free.
-    pub(crate) fn release(&mut self, address: ParamId, at: Offset) -> bool {
-        self.moved(address, at, false, |slot| {
+    /// This walk's events carry a range for `address`: its hold lasts the
+    /// block ([`end_holds`](Self::end_holds)). An address with no slot has no
+    /// hold to keep.
+    pub(crate) fn keep_hold(&mut self, address: ParamId) {
+        if let Ok(i) = self.slots.binary_search_by(|s| s.address.cmp(&address)) {
+            self.slots[i].held = self.walk;
+        }
+    }
+
+    /// A block begins at chunk frame `at`: every parameter whose offset or
+    /// range was not kept by this walk ([`keep_hold`](Self::keep_hold)) loses
+    /// both, the base stays, and `ended` is told its address. Allocation-free.
+    pub(crate) fn end_holds(&mut self, at: Offset, mut ended: impl FnMut(ParamId)) {
+        for i in 0..self.slots.len() {
+            let slot = &mut self.slots[i];
+            if slot.held == self.walk || (slot.range.is_none() && slot.offset == 0.0) {
+                continue;
+            }
             slot.offset = 0.0;
             slot.range = None;
-        })
+            ended(slot.address);
+            self.sum_point(i, at, false);
+        }
     }
 
     /// `edit` applied to `address`'s slot, then a point of its sum at chunk

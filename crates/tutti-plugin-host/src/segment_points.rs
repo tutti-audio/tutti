@@ -255,7 +255,7 @@ impl SegmentPoints {
         self.stop(address, Part::Base);
     }
 
-    /// The sender of `address`'s offset stands down: the offset segment in
+    /// The hold on `address` ends: the offset segment in
     /// flight stops here.
     pub(super) fn release(&mut self, address: ParamId) {
         self.stop(address, Part::Offset);

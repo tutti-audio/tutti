@@ -292,7 +292,6 @@ fn node::param::RangeView::unbounded
 fn node::param_event::ParamEvent::offset
 fn node::param_event::ParamEvent::ramp
 fn node::param_event::ParamEvent::range
-fn node::param_event::ParamEvent::release
 fn node::param_event::ParamEvent::segment
 fn node::param_event::ParamRamp::addr
 fn node::param_event::ParamRamp::by_id

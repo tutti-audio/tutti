@@ -105,7 +105,7 @@ impl tutti_graph_node::Node for PluginProbe {
                     ParamKind::Segment(s) => self.base = Some((s, now)),
                     ParamKind::Offset(s) => self.offset = Some((s, now)),
                     ParamKind::Range(_, r) => self.range = (r.lo().get(), r.hi().get()),
-                    ParamKind::Ramp(_) | ParamKind::Release(_) => {}
+                    ParamKind::Ramp(_) => {}
                 }
             }
             let held = |piece: Option<(tutti_graph_node::ParamSegment, u64)>| {

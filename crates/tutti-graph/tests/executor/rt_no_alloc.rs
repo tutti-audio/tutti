@@ -1108,15 +1108,14 @@ fn scheduled_params_are_allocation_free_on(workers: usize) {
     let id = tutti_units::ParamId::new(1);
     for k in 0..200u64 {
         let segment = ParamSegment::by_id(id, 0.0, 1.0, Samples::new(50));
-        let kind: ParamKind = match k % 5 {
+        let kind: ParamKind = match k % 4 {
             0 => ParamKind::Ramp(ParamRamp::by_id(id, 0.5, Samples::new(16))),
             1 => ParamKind::Segment(segment),
             2 => ParamKind::Offset(segment),
-            3 => ParamKind::Range(
+            _ => ParamKind::Range(
                 id,
                 LineRange::new(Normalized::of(0.2), Normalized::of(0.8)).unwrap(),
             ),
-            _ => ParamKind::Release(id),
         };
         ed.schedule(
             At::Frame(Frame::new(2_000 + k * 700)),

@@ -78,7 +78,7 @@ pub struct Shape {
     /// a node that does not declare it refuses every
     /// [`push_param`](crate::EventWriter::push_param). A node that declares it
     /// is also the one `Editor::schedule` takes a
-    /// param ramp, segment, offset or release for, into its event inputs. Set it with
+    /// param ramp, segment, offset or range for, into its event inputs. Set it with
     /// [`param_events`](Self::param_events).
     pub param_events: bool,
     /// The most events per block this node accepts on its event inputs,
