@@ -444,7 +444,7 @@ impl AuLoaded {
     ///
     /// # Errors
     /// The `OSStatus` of the `ClassInfo` read, once property 50 gave nothing.
-    pub(crate) fn document_class_info(&self) -> Result<Vec<u8>> {
+    fn document_class_info(&self) -> Result<Vec<u8>> {
         match self
             .unit()
             .copy_plist::<ClassInfoFromDocument>(Scope::GLOBAL, Element::ZERO)

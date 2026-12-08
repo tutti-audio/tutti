@@ -94,25 +94,23 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
         panics,
     } = out;
     panics.run(-1, || {
-        // A size no slice can have is refused before it is made one, and a
-        // state that would pass the cap is refused whole: a plugin that writes
-        // without end gets `-1`, not the host's memory.
+        // A state that would pass the cap is refused whole, whatever the size's
+        // width: a plugin that writes without end gets `-1`, not the host's memory.
+        let reach = (sink.len() as u64).saturating_add(size);
+        if reach > MAX_STATE_BYTES as u64 {
+            *refused_at = Some(usize::try_from(reach).unwrap_or(usize::MAX));
+            return -1;
+        }
+        // The cap bounds `size`, so it is a length no slice refuses.
         let Ok(len) = usize::try_from(size) else {
             return -1;
         };
-        if len > isize::MAX as usize {
-            return -1;
-        }
-        if len > MAX_STATE_BYTES - sink.len().min(MAX_STATE_BYTES) {
-            *refused_at = Some(sink.len().saturating_add(len));
-            return -1;
-        }
         if sink.try_reserve(len).is_err() {
             return -1;
         }
         // SAFETY: the plugin guarantees `buffer` addresses `size` readable bytes
         // for the duration of the call (`stream.h`); `len` is that size, and
-        // is at most `isize::MAX` (checked above).
+        // is at most `MAX_STATE_BYTES` (checked above).
         let data = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len) };
         sink.extend_from_slice(data);
         size as i64
@@ -309,6 +307,13 @@ mod tests {
         });
         assert_eq!(stream.data(), [7]);
         assert_eq!(stream.refused_at, Some(MAX_STATE_BYTES + 1));
+        for (size, reach) in [(1u64 << 63, (1usize << 63) + 1), (u64::MAX, usize::MAX)] {
+            stream.with_raw(|raw| {
+                // SAFETY: as above; the over-cap write never reads its buffer.
+                assert_eq!(unsafe { ((*raw).write.unwrap())(raw, dangling, size) }, -1);
+            });
+            assert_eq!(stream.refused_at, Some(reach), "size {size}");
+        }
         let mut fits = OutputStream::new(tutti_fixtures::panic_tally());
         fits.with_raw(|raw| {
             let one = [7u8];

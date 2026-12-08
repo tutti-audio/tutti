@@ -460,28 +460,40 @@ mod tests {
         assert_eq!(stream.saved(Err(Vst3Error::InvalidArgument)), too_large);
     }
 
-    /// A save racing writes from another thread takes `refused_at` and `cursor` in an order
-    /// that cannot deadlock, and every answer is the plugin's or the too-large refusal.
+    /// A save racing over-cap writes from another thread takes `refused_at` and `cursor` in
+    /// an order that cannot deadlock, and every answer is the plugin's or the too-large refusal.
     ///
     /// Spec: tutti.state.model#4
     #[test]
-    fn a_save_concurrent_with_writes_completes() {
+    fn a_save_racing_an_over_cap_write_takes_the_locks_in_one_order() {
         let stream = BStream::new(tutti_fixtures::panic_tally());
         let stream: &BStream = &stream;
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 for _ in 0..2000 {
+                    let mut at = 0i64;
                     let mut written = 0i32;
-                    // SAFETY: a COM method on a live object, the buffer valid for 1 byte.
-                    let result =
-                        unsafe { stream.write(b"x".as_ptr() as *mut c_void, 1, &mut written) };
-                    assert_eq!(result, kResultOk);
+                    // SAFETY: COM methods on a live object, the buffer valid for 2 bytes; the
+                    // write is refused without reading it.
+                    unsafe {
+                        assert_eq!(
+                            stream.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
+                            kResultOk
+                        );
+                        assert_eq!(
+                            stream.write(b"xy".as_ptr() as *mut c_void, 2, &mut written),
+                            kInvalidArgument
+                        );
+                    }
                 }
             });
             for _ in 0..2000 {
-                assert!(stream.saved(Ok(())).is_ok());
+                match stream.saved(Ok(())) {
+                    Ok(_) | Err(Vst3Error::StateTooLarge { .. }) => {}
+                    other => panic!("unexpected save answer {other:?}"),
+                }
             }
         });
-        assert_eq!(stream.data().len(), 2000);
+        assert!(stream.data().is_empty());
     }
 }
