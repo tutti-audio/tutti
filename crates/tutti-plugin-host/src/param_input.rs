@@ -686,15 +686,9 @@ mod tests {
     /// frame.
     #[test]
     fn a_full_queue_drops_the_play_grid_first() {
-        let address = ParamId::new(7);
-        let counters = Arc::new(DeliveryCounters::default());
-        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
-        let room = params.prepare(64);
+        let (mut params, mut segments, counters) = rig_counted(&[7], 64);
+        let room = params.points();
         assert_eq!(room, 259);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
         let len = 512;
         let env = env(len, 10);
         let cx = Cx {

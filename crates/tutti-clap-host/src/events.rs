@@ -847,10 +847,11 @@ impl InputRooms {
     /// [`Midi1Translator::MAX_MESSAGES`] MIDI 1.0 messages, one event each, so no
     /// block the graph sends is refused.
     ///
-    /// `event_input` is the bound the node is declared for
-    /// (`Shape::event_input_capacity`, at most the node's own intake of 256
-    /// events, `MIDI_STACK_BOUND`): the graph never sends more, a
-    /// note-off included, so no room is held past it. The cost at 256 is 1280
+    /// `event_input` is the MIDI the node delivers a block: its notes bound,
+    /// at most the node's own intake of 256 events (`MIDI_STACK_BOUND`). The
+    /// node cuts what is past it, a note-off included, and parameter events
+    /// use rooms of their own ([`param_points`](Self::param_points),
+    /// [`sources`](Self::sources)), so no MIDI room is held past it. The cost at 256 is 1280
     /// MIDI events of 112 bytes (`size_of::<ClapEvent>()`), 143 360 bytes,
     /// and the sort's scratch for them (8 bytes an event) 10 240 more: about
     /// 154 KB for the MIDI share, whatever the block.
