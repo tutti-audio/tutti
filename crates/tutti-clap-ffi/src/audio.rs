@@ -95,15 +95,6 @@ struct Capacity {
 // `T: Send`.
 unsafe impl<T: Width> Send for Typed<T> {}
 
-/// The ports of one block: the channels of each, and the input and output
-/// ports that process in place.
-#[derive(Debug, Clone, Copy)]
-struct Ports<'a> {
-    inputs: &'a [u32],
-    outputs: &'a [u32],
-    pairs: &'a [InPlace],
-}
-
 /// The index of port `port`'s first channel among `ports`' channels.
 fn first_channel(ports: &[u32], port: usize) -> usize {
     ports[..port].iter().map(|&c| c as usize).sum()
@@ -220,14 +211,11 @@ impl<T: Width> Typed<T> {
         &mut self,
         inputs: Planes<'_, T>,
         outputs: &mut PlanesMut<'_, '_, T>,
-        ports: Ports<'_>,
+        input_ports: &[u32],
+        output_ports: &[u32],
+        pairs: &[InPlace],
         frames: usize,
     ) -> Result<(), ProcessError> {
-        let Ports {
-            inputs: input_ports,
-            outputs: output_ports,
-            pairs,
-        } = ports;
         let wanted_in: usize = input_ports.iter().map(|&c| c as usize).sum();
         let wanted_out: usize = output_ports.iter().map(|&c| c as usize).sum();
         let used_in = inputs.channels().min(wanted_in);
@@ -616,18 +604,27 @@ impl AudioSide {
         // The width is matched here, once per block, and only to bind the
         // typed slices into the scratch's port tables. Everything after is
         // width-independent: the tables are `clap_audio_buffer`s.
-        let ports = Ports {
-            inputs: input_ports,
-            outputs: output_ports,
-            pairs: &self.layout.pairs,
-        };
         let (input_bufs, output_bufs) = match (&mut scratch.pool, &mut audio) {
             (Pool::F32(typed), Planar::F32 { inputs, outputs }) => {
-                typed.bind(*inputs, outputs, ports, frames as usize)?;
+                typed.bind(
+                    *inputs,
+                    outputs,
+                    input_ports,
+                    output_ports,
+                    &self.layout.pairs,
+                    frames as usize,
+                )?;
                 typed.tables()
             }
             (Pool::F64(typed), Planar::F64 { inputs, outputs }) => {
-                typed.bind(*inputs, outputs, ports, frames as usize)?;
+                typed.bind(
+                    *inputs,
+                    outputs,
+                    input_ports,
+                    output_ports,
+                    &self.layout.pairs,
+                    frames as usize,
+                )?;
                 typed.tables()
             }
             // Unreachable: the widths were compared above.
@@ -746,12 +743,7 @@ mod tests {
             } else {
                 PlanesMut::new(outputs).expect("equal planes")
             };
-            let ports = Ports {
-                inputs: input_ports,
-                outputs: output_ports,
-                pairs,
-            };
-            self.bind(input, &mut output, ports, frames)
+            self.bind(input, &mut output, input_ports, output_ports, pairs, frames)
         }
     }
 
