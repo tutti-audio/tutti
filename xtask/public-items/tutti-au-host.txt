@@ -155,7 +155,6 @@ fn macos::parameters::value_strings_at
 fn macos::processor::AuProcessor::flush
 fn macos::processor::AuProcessor::groups_dropped
 fn macos::processor::AuProcessor::input_callback_installs
-fn macos::processor::AuProcessor::midi_out_overflow
 fn macos::processor::AuProcessor::midi_out_refusal
 fn macos::processor::AuProcessor::midi_protocol
 fn macos::processor::AuProcessor::render
