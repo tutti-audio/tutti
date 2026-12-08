@@ -72,7 +72,6 @@ fn macos::instance::AuLoaded::install_midi_output
 fn macos::instance::AuLoaded::is_bypassed
 fn macos::instance::AuLoaded::is_offline_render
 fn macos::instance::AuLoaded::layout_tag
-fn macos::instance::AuLoaded::load_document_state
 fn macos::instance::AuLoaded::load_factory_preset
 fn macos::instance::AuLoaded::load_preset_file
 fn macos::instance::AuLoaded::midi_output_info
