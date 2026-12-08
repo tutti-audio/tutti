@@ -6,12 +6,14 @@
 //! [`ParamEvent`] list, merged, delayed and read like the events, so a MIDI
 //! event never pays for it.
 
+use tutti_buffers::MaxBlock;
 use tutti_curve::{Law, Piece};
 use tutti_units::{
     LineRange, Normalized, ParamAddr, ParamId, ParamKey, SamplePosition, SampleSpan, Samples,
     UnitAddr, UnitParam,
 };
 
+use crate::EventDensity;
 use crate::node::declare::Scalar;
 use crate::node::time::Offset;
 
@@ -474,13 +476,36 @@ pub struct ParamEvent {
     pub kind: ParamKind,
 }
 
-impl ParamEvent {
-    /// The bound of the param-event protocol between a sender and a delivery
-    /// addressed by id: a sender emits at most this many param events for
-    /// one parameter id in one block (a base move, an offset and a range).
-    /// A delivery sizes its event room from it.
-    pub const MAX_PER_ID_PER_BLOCK: usize = 3;
+/// The most param events a sender emits for one parameter id in a block: the
+/// protocol's rate, which a delivery addressed by id sizes its event room
+/// from ([`in_block`](Self::in_block)).
+///
+/// A sender emits a base and an offset at each point of its 32-frame control
+/// grid (an [`EventDensity`] of two events a grid point) and the id's range at
+/// frame 0 of every block. The density's rounding can cut one grid point's pair
+/// from a block that starts between two points, so the fixed part is the
+/// range and that pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParamEventRate {
+    grid: EventDensity,
+    fixed: usize,
+}
 
+/// The [`ParamEventRate`] of the param-event protocol.
+pub const PARAM_EVENTS_PER_ID: ParamEventRate = ParamEventRate {
+    grid: EventDensity::per_kiloframe(2 * 1024 / 32),
+    fixed: 3,
+};
+
+impl ParamEventRate {
+    /// The most param events for one id in a block of up to `block` frames.
+    #[must_use]
+    pub const fn in_block(self, block: MaxBlock) -> usize {
+        self.grid.events_in(block) + self.fixed
+    }
+}
+
+impl ParamEvent {
     /// A parameter ramp starting at `offset`.
     pub const fn ramp(offset: Offset, ramp: ParamRamp) -> Self {
         Self {

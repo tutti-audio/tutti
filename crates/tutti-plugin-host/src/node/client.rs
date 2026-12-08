@@ -25,7 +25,7 @@ use crate::node_losses::LossCounts;
 use crate::param_delivery::chunk_offset;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use tutti_buffers::Float;
+use tutti_buffers::{Float, MaxBlock};
 use tutti_derive::OpaqueDebug;
 use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{
@@ -172,8 +172,8 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) sample_rate: SampleRate,
     /// The events per block the node declares it accepts on its event input
     /// (`Shape::event_input_capacity`): [`note_bound`](Self::note_bound) notes
-    /// and [`ParamEvent::MAX_PER_ID_PER_BLOCK`](tutti_graph_node::ParamEvent::MAX_PER_ID_PER_BLOCK)
-    /// parameter events a parameter.
+    /// and [`PARAM_EVENTS_PER_ID`](tutti_graph_node::PARAM_EVENTS_PER_ID)
+    /// parameter events a parameter, at the block of the last prepare.
     pub(super) event_input: std::num::NonZeroU32,
     /// The room of the last Processor this node saw (`Processor::event_input`),
     /// kept while the Processor is away (recalled for a restart or lent to the
@@ -583,7 +583,8 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             .map(|processor| processor.event_input())
             .or(event_room)
             .unwrap_or(tutti_plugin_types::MIDI_STACK_BOUND);
-        let event_input = Self::declared_room(event_room, params.room());
+        let event_input =
+            Self::declared_room(event_room, params.room(), MaxBlock::of(Samples::new(1)));
         let shape = declared.event_shape(features);
         let event_in = shape.event_input(0).expect("one event input is declared");
         let event_out = shape.event_output(0);
@@ -851,14 +852,15 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     }
 
     /// The events per block the node declares: its [`note_bound`](Self::note_bound)
-    /// notes and [`ParamEvent::MAX_PER_ID_PER_BLOCK`](tutti_graph_node::ParamEvent::MAX_PER_ID_PER_BLOCK)
-    /// parameter events a parameter. The room is read from the Processor when it is held here and
-    /// kept across a recall.
-    pub(super) fn event_bound(&mut self) -> std::num::NonZeroU32 {
+    /// notes and [`PARAM_EVENTS_PER_ID`](tutti_graph_node::PARAM_EVENTS_PER_ID)
+    /// parameter events a parameter in a block of up to `block` frames. The
+    /// room is read from the Processor when it is held here and kept across a
+    /// recall.
+    pub(super) fn event_bound(&mut self, block: MaxBlock) -> std::num::NonZeroU32 {
         if let Some(processor) = self.rt.held() {
             self.event_room = processor.event_input();
         }
-        Self::declared_room(self.event_room, self.params.room())
+        Self::declared_room(self.event_room, self.params.room(), block)
     }
 
     /// The notes per block the node delivers: the intake's bound, at most the
@@ -874,9 +876,13 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         tutti_plugin_types::MIDI_STACK_BOUND.min(event_room)
     }
 
-    fn declared_room(event_room: std::num::NonZeroU32, params: usize) -> std::num::NonZeroU32 {
+    fn declared_room(
+        event_room: std::num::NonZeroU32,
+        params: usize,
+        block: MaxBlock,
+    ) -> std::num::NonZeroU32 {
         let notes = Self::notes_room(event_room);
-        let params = params.saturating_mul(tutti_graph_node::ParamEvent::MAX_PER_ID_PER_BLOCK);
+        let params = params.saturating_mul(tutti_graph_node::PARAM_EVENTS_PER_ID.in_block(block));
         notes.saturating_add(u32::try_from(params).unwrap_or(u32::MAX))
     }
 
@@ -1785,7 +1791,12 @@ mod note_cut_tests {
     #[test]
     fn a_sysex_packet_is_admitted_after_the_bound_and_only_the_note_on_is_counted() {
         use tutti_ump::{MidiGroup, Sysex7Packets};
-        let on = |k| ump(Voice2::note_on(NoteNumber::of(k), NoteVelocity::from(U7::of(100))));
+        let on = |k| {
+            ump(Voice2::note_on(
+                NoteNumber::of(k),
+                NoteVelocity::from(U7::of(100)),
+            ))
+        };
         let payload: Vec<u8> = (0..14).collect();
         let packets: Vec<tutti_ump::Ump> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
             .expect("7-bit bytes")
@@ -1815,7 +1826,10 @@ mod note_cut_tests {
         let mut list = MidiEventVec::new();
         let note = WireMidi {
             offset: 0,
-            ump: ump(Voice2::note_on(NoteNumber::of(60), NoteVelocity::from(U7::of(100)))),
+            ump: ump(Voice2::note_on(
+                NoteNumber::of(60),
+                NoteVelocity::from(U7::of(100)),
+            )),
         };
         let mut cut = NoteCut::new(u32::MAX);
         for _ in 0..MIDI_STACK_CAPACITY {

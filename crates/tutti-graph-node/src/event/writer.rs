@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::num::NonZeroU32;
 
+use tutti_buffers::MaxBlock;
 use tutti_rt::CappedVec;
 use tutti_units::{Losses, Recoveries};
 
@@ -98,16 +99,22 @@ impl EventDensity {
         Self { per_kiloframe: n }
     }
 
+    /// The events this density puts in a block of up to `block` frames,
+    /// rounded up and unclamped.
+    #[must_use]
+    pub const fn events_in(self, block: MaxBlock) -> usize {
+        (block.get() as u64 * self.per_kiloframe as u64).div_ceil(1024) as usize
+    }
+
     /// The declared capacity for a port of a block of `prepare`'s
     /// [`max_block`](crate::Prepare::max_block).
     #[must_use]
     pub fn capacity(self, prepare: &crate::Prepare) -> NonZeroU32 {
-        let frames = prepare.max_block().get() as u64;
-        let events = (frames * u64::from(self.per_kiloframe)).div_ceil(1024);
-        let events: u32 = events
+        let events: u32 = self
+            .events_in(prepare.max_block())
             .clamp(
-                u64::from(MIN_EVENT_PORT_CAPACITY.get()),
-                u64::from(MAX_EVENT_PORT_CAPACITY.get()),
+                MIN_EVENT_PORT_CAPACITY.get() as usize,
+                MAX_EVENT_PORT_CAPACITY.get() as usize,
             )
             .try_into()
             .unwrap_or(MAX_EVENT_PORT_CAPACITY.get());

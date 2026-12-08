@@ -505,7 +505,10 @@ pub use node::param::{
     MAX_PARAM_PORTS, ParamInput, ParamPorts, ParamPortsError, ParamRangeCell, ParamRangeReader,
     RangeView,
 };
-pub use node::param_event::{ParamEvent, ParamKind, ParamRamp, ParamSegment, SegmentTiming};
+pub use node::param_event::{
+    PARAM_EVENTS_PER_ID, ParamEvent, ParamEventRate, ParamKind, ParamRamp, ParamSegment,
+    SegmentTiming,
+};
 pub use node::play::PlayClock;
 pub use node::rates::SampleRates;
 pub use node::render_mode::RenderMode;

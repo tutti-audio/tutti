@@ -97,9 +97,9 @@ where
         // What the event input is declared to take in a block: the notes the
         // node delivers (its own intake, at most the Processor's input room,
         // `Processor::event_input`, the last one seen while it is away) and
-        // three parameter events a parameter above them. A served plugin has a
+        // the param-event rate's count for the block a parameter above them. A served plugin has a
         // second cut at its chunk (`Processor::event_input`).
-        this.event_input = this.event_bound();
+        this.event_input = this.event_bound(p.max_block());
         // The wait of an out-of-process fork follows the graph's mode on every
         // prepare, whether or not the Processor is in hand: the node's only
         // say over it.
