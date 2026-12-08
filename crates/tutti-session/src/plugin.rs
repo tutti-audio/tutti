@@ -2576,8 +2576,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// off, or recovery gave up): the node stays at its key, silent in the
     /// plugin's place, and its handle reads lost ([`PluginCause`]) until a swap
     /// ([`Session::swap_plugin`]) brings a plugin to it. The silent stand-in
-    /// releases the dead plugin on the control side. A graph that is re-preparing is asked again at the
-    /// next phase. A graph that refuses is not asked again: the refusal is
+    /// releases the dead plugin on the control side. A graph that is
+    /// re-preparing is asked again at the next phase. A graph that refuses is not asked again: the refusal is
     /// reported once ([`PluginChange::NodeNotSilenced`]) and the node is not
     /// [`Silenced`](Silence::Silenced).
     fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {

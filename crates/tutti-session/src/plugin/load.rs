@@ -929,13 +929,16 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         } = install;
         match self.swap_installed(node, plugin, origin) {
             Ok(rebinder) => {
-                if let Some(hosted) = self.graph.plugins.get_mut(&node) {
-                    // The outgoing link drops here and ends the old plugin's standing.
-                    hosted.relink(NodeLink::of(standing));
-                    hosted.set_rebinder(rebinder);
-                    // After the swap ended the old plugin's epoch.
-                    hosted.writes.send_each(&hosted.handle, &replay);
-                }
+                let hosted = self
+                    .graph
+                    .plugins
+                    .get_mut(&node)
+                    .expect("swap_installed kept the record");
+                // The outgoing link drops here and ends the old plugin's standing.
+                hosted.relink(NodeLink::of(standing));
+                hosted.set_rebinder(rebinder);
+                // After the swap ended the old plugin's epoch.
+                hosted.writes.send_each(&hosted.handle, &replay);
                 Ok(())
             }
             Err(refused) => {

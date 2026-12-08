@@ -4,9 +4,9 @@
 //!
 //! It only decides. The session (`plugin.rs`) feeds it what it observed and
 //! carries out the [`RecoveryAction`]: it loads the replacement through the existing
-//! `PluginLoad` job, ends a hung server, or silences the
-//! node (it stays at its key until a swap). The snapshot bytes stay with the session's record, so the core never
-//! holds them.
+//! `PluginLoad` job, ends a hung server, or silences the node (it stays at its
+//! key until a swap). The snapshot bytes stay with the session's record, so the
+//! core never holds them.
 //!
 //! # The budget
 //!

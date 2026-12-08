@@ -1,7 +1,8 @@
 //! What the session's `Phase::Plugins` does with a hosted plugin's health: the
 //! engine's latched cause reaches the death report verbatim, a crash is not a
-//! death until the debounce window elapses, a live plugin is never written off, and a graph with no hosted
-//! plugin is never marked edited by the phase.
+//! death until the debounce window elapses, a death leaves the node silent at
+//! its key and reports it once, a live plugin is never written off, and a graph
+//! with no hosted plugin is never marked edited by the phase.
 //!
 //! A plugin whose death the engine latches is served over the mock
 //! `plugin-server` (`tutti_plugin::testing`), whose watch a test declares the
