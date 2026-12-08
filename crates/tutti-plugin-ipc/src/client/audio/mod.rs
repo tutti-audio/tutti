@@ -875,6 +875,12 @@ impl AudioBridge {
         !self.lifecycle.is_crashed() && self.channels.push_block(AudioCommand::Reset)
     }
 
+    /// Queues the end of the plugin's processing, in order with the blocks.
+    /// Realtime-safe; `false` when it was not queued (a refusal is counted).
+    pub(crate) fn stop_rt(&self) -> bool {
+        !self.lifecycle.is_crashed() && self.channels.push_block(AudioCommand::Stop)
+    }
+
     // --- RT submit (fire-and-forget) ---
 
     /// Hand block `seq` to the bridge thread and return **immediately**.

@@ -59,6 +59,7 @@ pub(super) fn tempo(beat: f64) -> tutti_timeline::TempoReader {
 enum Sent {
     Chunk(Box<ProcessAudioData>),
     Reset,
+    Stop,
     Rate,
 }
 
@@ -69,6 +70,7 @@ fn sent(record: &Record) -> Vec<Sent> {
         .map(|said| match said {
             Said::Audio(AudioRequest::ProcessAudio(data)) => Sent::Chunk(Box::new(data.clone())),
             Said::Audio(AudioRequest::Reset) => Sent::Reset,
+            Said::Audio(AudioRequest::Stop) => Sent::Stop,
             Said::Control(ControlRequest::SetSampleRate { .. }) => Sent::Rate,
             _ => panic!("not an audio-path frame"),
         })
@@ -357,6 +359,7 @@ fn the_server_is_sent_the_schedule_on_the_chunks_frames() {
         .map(|s| match s {
             Sent::Chunk(_) => "chunk",
             Sent::Reset => "reset",
+            Sent::Stop => "stop",
             Sent::Rate => "rate",
         })
         .collect();

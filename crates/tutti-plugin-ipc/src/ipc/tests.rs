@@ -1292,6 +1292,39 @@ fn a_reactivation_continues_the_chunk_sequence() {
     );
 }
 
+/// **A served `Processor::stop` reaches the server in order with the chunks
+/// and leaves the chunk in flight where it is**: the chunk sent before it comes
+/// first, and the half chunk batched before the stop is shipped whole, with
+/// the frames rendered after it, as a chunk of the full 32 frames.
+#[test]
+fn a_served_stop_is_ordered_with_the_chunks_and_keeps_the_chunk_in_flight() {
+    let _machine = machine_lock();
+    let (ipc, server) = mock();
+    let (mut processor, _controller) = activate(ipc, 32);
+    render_silence(&mut processor, 32);
+    render_silence(&mut processor, 16);
+    processor.stop();
+    render_silence(&mut processor, 16);
+    let shape = |log: &[Sent]| {
+        log.iter()
+            .filter_map(|m| match m {
+                Sent::Audio(AudioRequest::ProcessAudio(data)) => Some(Some(data.num_samples)),
+                Sent::Audio(AudioRequest::Stop) => Some(None),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        server.wait_for(|log| shape(log).len() >= 3),
+        "chunk, stop, chunk"
+    );
+    assert_eq!(
+        shape(&server.received.lock()),
+        [Some(32), None, Some(32)],
+        "the stop is between the chunks, and the chunk in flight is whole"
+    );
+}
+
 /// How many more blocks the bridge must abandon, after a render of
 /// [`CHUNKS_AFTER`] chunks, for it to be off the fork's budget. The rule that a
 /// wait that gave up holds the bridge no budget any more is
