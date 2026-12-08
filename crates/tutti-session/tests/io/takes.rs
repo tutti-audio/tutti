@@ -1024,21 +1024,6 @@ fn dropping_a_session_on_a_driving_thread_returns_without_joining() {
     );
 }
 
-/// Runs a take of the ramp into `target` to its end and returns what it recorded.
-fn record_to_end(target: ToFile) -> Recorded<ToFile> {
-    let mut rig = rig(InputConfig::default(), Samples::new(0));
-    rig.step(256);
-    let take = rig
-        .session
-        .record(Record::new(&rig.input, target))
-        .expect("armed");
-    let take = rig.rolling(take);
-    for _ in 0..16 {
-        rig.step(BLOCK);
-    }
-    rig.resolve(take.finish()).expect("recorded")
-}
-
 /// The names in `dir`, sorted.
 fn names(dir: &tempfile::TempDir) -> Vec<std::ffi::OsString> {
     let mut names: Vec<_> = std::fs::read_dir(dir.path())
@@ -1080,7 +1065,23 @@ fn a_default_take_replaces_an_existing_file_and_leaves_nothing_beside_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = wav(&dir, "taken.wav");
     std::fs::write(&path, b"old bytes").unwrap();
-    let done = record_to_end(to_wav(path.clone()));
+    let mut rig = rig(InputConfig::default(), Samples::new(0));
+    rig.step(256);
+    let take = rig
+        .session
+        .record(Record::new(&rig.input, to_wav(path.clone())))
+        .expect("armed");
+    let at_arming = std::fs::read(&path).unwrap();
+    assert!(
+        !at_arming.starts_with(b"old"),
+        "the old bytes are gone once armed, before a frame is stepped"
+    );
+    assert_eq!(names(&dir), [std::ffi::OsString::from("taken.wav")]);
+    let take = rig.rolling(take);
+    for _ in 0..16 {
+        rig.step(BLOCK);
+    }
+    let done = rig.resolve(take.finish()).expect("recorded");
     assert_eq!(read(&path).len(), done.frames().get());
     assert_eq!(names(&dir), [std::ffi::OsString::from("taken.wav")]);
 }

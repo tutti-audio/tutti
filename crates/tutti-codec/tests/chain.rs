@@ -746,8 +746,9 @@ fn a_path_written_twice_is_replaced_by_default_and_kept_under_create_new() {
     );
 }
 
-/// `with_path` is the same file elsewhere: only the path changes, and `create_new` still
-/// refuses an existing file at the new path, in place too.
+/// `with_path` is a like file elsewhere: the path changes, the format and `create_new` stay
+/// (it still refuses an existing file at the new path, in place too), and the channels and the
+/// dither seed are the new file's own.
 #[test]
 fn a_file_at_another_path_keeps_its_options_and_changes_only_its_path() {
     let dir = tempfile::tempdir().unwrap();
@@ -780,6 +781,15 @@ fn a_file_at_another_path_keeps_its_options_and_changes_only_its_path() {
             .create_new()
             .in_place()
     );
+    let stated = ToFile::new(dir.path().join("here.wav")).encoding(
+        Encoding::new(float_wav())
+            .channels(ChannelSet::default_for(ChannelLayout::STEREO))
+            .dither_seed(9),
+    );
+    let sibling = stated.with_path(&there).resolve().unwrap();
+    assert_eq!(sibling.format(), float_wav());
+    assert_eq!(sibling.channel_set(), None, "the channels are the source's");
+    assert_eq!(sibling.seed(), None, "the seed is the file's own");
     std::fs::write(&there, b"old bytes").unwrap();
     for to in [moved, in_place.with_path(&there)] {
         let err =

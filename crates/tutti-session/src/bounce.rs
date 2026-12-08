@@ -870,12 +870,12 @@ impl<N, F: FftFloat> Bounce<N, ToFile, F> {
     /// main output (what a bus or the main output applies downstream is not in it), at
     /// the node's own width.
     ///
-    /// The stem is the main output's file at another path, with all its options: its
-    /// encoding when it states one (a main that states none resolves each file by its own
+    /// The stem is a file like the main output's at another path: its format and resample
+    /// when it states an encoding (a main that states none resolves each file by its own
     /// extension), `create_new` and `in_place`. A `create_new` main refuses an existing stem
-    /// file; a default one replaces it. Its channels are the node's. Its noise is seeded per
-    /// file, except that a dither seed the main's encoding states is used as given
-    /// ([`stem_with`](Self::stem_with) for a stem with its own).
+    /// file; a default one replaces it. Its channels are the node's, whatever channel set the
+    /// main states, and its noise is seeded per file
+    /// ([`stem_with`](Self::stem_with) for a stem that states its own).
     pub fn stem(self, node: N, path: impl Into<PathBuf>) -> Self {
         let to = self.main_output.with_path(path);
         self.stem_with(Stem::new(node).to(to))

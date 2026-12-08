@@ -270,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 11. Bounce four beats to a 24-bit WAV. The plugin hears Offline while it
     //    renders, and Realtime from the update after the apply.
-    //    `replace`: the output named on the command line is overwritten.
+    //    the default replaces: the output named on the command line is overwritten.
     let rendering = session.bounce(
         Bounce::new()
             .range(Range::Beats(Beat::new(0.0), Beat::new(4.0)))

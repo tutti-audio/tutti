@@ -404,6 +404,30 @@ fn a_quick_stem_follows_the_main_outputs_resample_and_replaces_by_default() {
     assert_eq!(spec.sample_rate, 44_100, "the main output's resample");
 }
 
+/// **A quick stem keeps the node's own width when the main output states its channels**: a
+/// main output written as stereo gives a mono node's stem one channel.
+#[test]
+fn a_quick_stem_is_at_the_nodes_width_whatever_channels_the_main_output_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = session();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
+    let stem = dir.path().join("stem.wav");
+    bounced(
+        &mut session,
+        base(0.05)
+            .main_output(
+                tutti_codec::ToFile::new(dir.path().join("main_output.wav")).encoding(
+                    Encoding::new(float_wav()).channels(tutti_buffers::ChannelSet::default_for(
+                        tutti_buffers::ChannelLayout::STEREO,
+                    )),
+                ),
+            )
+            .stem(node, &stem),
+    )
+    .expect("bounces");
+    assert_eq!(hound::WavReader::open(&stem).unwrap().spec().channels, 1);
+}
+
 /// **Shared gain keeps the balance; each measures its own.** Two constants
 /// 0.5 and 0.25 feed the outputs (a main output of 0.75). With `Shared` the stems
 /// are written with the main output's gain: the files are 0.5 and 0.25 times it,

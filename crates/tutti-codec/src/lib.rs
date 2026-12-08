@@ -31,7 +31,7 @@
 //!   the dither seed. `ToFile::new(path)` names a file, `.encoding(..)` states its `Encoding`
 //!   (else the path's extension picks the format where the file is written,
 //!   `EncodeError::UnknownExtension`), `create_new` and `in_place` say what happens to what is
-//!   at the path, and `with_path` is the same file at another path.
+//!   at the path, and `with_path` is a like file at another path (format and resample kept, channels and seed its own).
 //!   `write(&wave, &to_file)` saves a whole `Wave` (folded, resampled, quantized, put in place),
 //!   `encode(&wave, &encoding)` gives the bytes of the same file in memory, and a `Chain` is the streaming form
 //!   of both: blocks in, then `finalize` and `Closed::commit`, with a gain `set_gain` can apply.

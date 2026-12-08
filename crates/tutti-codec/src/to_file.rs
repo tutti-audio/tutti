@@ -51,12 +51,14 @@ impl ToFile {
         self
     }
 
-    /// This file at another `path`: the same encoding, `create_new` and `in_place`.
+    /// A file like this one at another `path`: the same format and resample, `create_new` and
+    /// `in_place`. Its channels are its source's and its dither seed is its own, so a main
+    /// output's channel set or seed is not copied onto a sibling.
     pub fn with_path(&self, path: impl Into<PathBuf>) -> Self {
         let target = self.target.with_path(&path.into());
         Self {
             target,
-            encoding: self.encoding.clone(),
+            encoding: self.encoding.as_ref().map(Encoding::for_another_file),
         }
     }
 

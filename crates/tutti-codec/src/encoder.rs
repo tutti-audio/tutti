@@ -254,7 +254,9 @@ fn quantize_chunk<I: Sample, W: Write + Seek>(
 ///     .create()?;
 /// encoder.write(Interleaved::new(&[0.5f32, -0.5, 0.25, -0.25], ChannelLayout::STEREO)?)?;
 /// encoder.finish()?;
-/// let again = EncoderOptions::new(&spec).file(dir.path().join("tone.wav")).create();
+/// let again = EncoderOptions::new(&spec)
+///     .file(tutti_codec::DiskTarget::from(dir.path().join("tone.wav")).create_new())
+///     .create();
 /// assert!(matches!(again, Err(tutti_codec::EncodeError::Exists { .. })));
 /// # Ok(())
 /// # }

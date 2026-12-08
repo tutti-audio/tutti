@@ -151,7 +151,7 @@ fn play_to_file(
     out: &Path,
 ) -> Result<Written, Box<dyn std::error::Error>> {
     let (mut s, bounce) = play(main, plugin, state, midi)?;
-    // `replace`: a rerun overwrites the output of the last one.
+    // the default replaces: a rerun overwrites the output of the last one.
     let to = ToFile::new(out).encoding(Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(
         IntDepth::Int24,
     )))));
