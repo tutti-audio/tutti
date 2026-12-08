@@ -964,18 +964,18 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         match plugin.into_client() {
             Ok(client) => {
                 client.controls().set_meter(meter);
-                let swapped =
-                    self.graph
-                        .replace_plugin_with_rebinder(node, client, None, OnShape::Cut);
-                if swapped.is_ok()
-                    && let Some(hosted) = self.graph.plugins.get_mut(&node)
-                {
-                    hosted.reloadable = Some(super::Reloadable { origin, recovery });
-                }
-                swapped.map_err(|refused| match refused {
-                    SwapRefused::Failed(refused) => refused,
-                    SwapRefused::Busy(_) => unreachable!("the graph is not re-preparing"),
-                })
+                self.graph
+                    .replace_plugin_with_rebinder(
+                        node,
+                        client,
+                        super::Reloadable { origin, recovery },
+                        None,
+                        OnShape::Cut,
+                    )
+                    .map_err(|refused| match refused {
+                        SwapRefused::Failed(refused) => refused,
+                        SwapRefused::Busy(_) => unreachable!("the graph is not re-preparing"),
+                    })
             }
             Err(plugin) => {
                 plugin.node_controls().set_meter(meter);

@@ -826,7 +826,12 @@ fn replace_with(s: &mut Session, node: NodeKey, handle: PluginHandle, plugin: &s
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
     let plugin = tutti_plugin_types::PluginRef::file(plugin);
     let hosted = s.graph.plugins.get_mut(&node).expect("a hosted plugin");
-    let outgoing = hosted.replace_hosted(handle, (*controls).clone(), plugin);
+    let outgoing = hosted.replace(
+        handle,
+        (*controls).clone(),
+        plugin,
+        crate::plugin::Hosted::InProcess,
+    );
     outgoing.retire().settle(node, &mut s.graph.graveyard);
     s.graph.provide_plugin(node);
 }

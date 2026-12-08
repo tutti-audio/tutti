@@ -153,12 +153,12 @@ fn replace(s: &mut Session, node: Key<AnyPlugin>) -> FakePlugin {
     let (replacement, fake, _unit) = handle(s);
     let (controls, _) =
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
-    let outgoing = s
-        .graph
-        .plugins
-        .get_mut(&node.erase())
-        .unwrap()
-        .replace_hosted(replacement, (*controls).clone(), plugin());
+    let outgoing = s.graph.plugins.get_mut(&node.erase()).unwrap().replace(
+        replacement,
+        (*controls).clone(),
+        plugin(),
+        crate::plugin::Hosted::InProcess,
+    );
     drop(outgoing);
     fake
 }

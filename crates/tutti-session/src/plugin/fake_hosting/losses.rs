@@ -14,7 +14,7 @@ use tutti_units::Losses;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
 
-use super::{host, load_fake};
+use super::{host, host_served_over, load_fake, replace_served};
 use crate::Session;
 
 /// A fake plugin loaded in process for `s`, and the knobs of its control.
@@ -89,8 +89,14 @@ impl Counters {
     }
 }
 
-/// An offline session with the fake plugin at a node, given a node's counters.
+/// An offline session with the fake plugin, hosted in process, at a node, given a
+/// node's counters.
 fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
+    hosted_as(false)
+}
+
+/// [`hosted`], over the counters' controls as a served plugin's when `served`.
+fn hosted_as(served: bool) -> (Session, NodeKey, Counters, FakePlugin) {
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
         .outputs(ChannelLayout::STEREO)
@@ -100,15 +106,21 @@ fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
         .expect("an offline session builds");
     let (handle, fake) = handle(&s);
     let node = s.graph.add(ForkByClone(Const::mono(0.0)));
-    host(&mut s, node, handle, plugin());
+    let counters = Counters::new();
+    if served {
+        host_served_over(&mut s, node, handle, plugin(), counters.controls.clone());
+    } else {
+        host(&mut s, node, handle, plugin());
+    }
     s.commit();
     let node = node.erase();
-    let counters = Counters::new();
-    s.graph
-        .plugins
-        .get_mut(&node)
-        .expect("hosted")
-        .take_over(Some((*counters.controls).clone()));
+    if !served {
+        s.graph
+            .plugins
+            .get_mut(&node)
+            .expect("hosted")
+            .take_over(Some((*counters.controls).clone()));
+    }
     (s, node, counters, fake)
 }
 
@@ -151,8 +163,7 @@ fn each_kind_of_loss_lands_in_the_plugins_losses() {
 fn the_bridges_and_servers_counts_land_in_the_plugins_losses() {
     use tutti_plugin_types::ServerLosses;
     use tutti_units::{Blocks, Calls};
-    let (mut s, node, counters, _fake) = hosted();
-    s.graph.plugins.get_mut(&node).expect("hosted").controls = Some(counters.controls.clone());
+    let (s, node, counters, _fake) = hosted_as(true);
     let chunks = counters.controls.chunk_counters();
     let cell = |n: u64| {
         let cell = tutti_rt::tally::<u64>();
@@ -300,7 +311,8 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
 
     let (incoming, _incoming_fake) = handle(&s);
     let swapped = Counters::new();
-    let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
+    let outgoing = replace_served(
+        s.graph.plugins.get_mut(&node).unwrap(),
         incoming,
         swapped.controls.clone(),
         plugin(),
@@ -345,7 +357,8 @@ fn losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_lost() {
     // The plugin is swapped: a new handle and new controls.
     let (incoming, incoming_fake) = handle(&s);
     let swapped = Counters::new();
-    let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
+    let outgoing = replace_served(
+        s.graph.plugins.get_mut(&node).unwrap(),
         incoming,
         swapped.controls.clone(),
         plugin(),
@@ -387,7 +400,8 @@ fn assert_counted_per_plugin(
 
     let (incoming, incoming_fake) = handle(&s);
     let swapped = Counters::new();
-    let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
+    let outgoing = replace_served(
+        s.graph.plugins.get_mut(&node).unwrap(),
         incoming,
         swapped.controls.clone(),
         plugin(),
