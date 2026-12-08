@@ -14,8 +14,10 @@
 //! The derive is written on the node's config struct, whose fields are the
 //! config's values, and `#[params(node = Node, cells = Cells)]` names the node
 //! it builds and the cells struct it writes (`node_generics(F: Float)` gives the
-//! node's own generics when they are not the config's). Each field takes one
-//! attribute:
+//! node's own generics when they are not the config's; a config generic the node
+//! lacks goes to `from_config::<S>` and no row may name it). `controls = T` makes
+//! insertion return `T`, built by [`NodeControls`](crate::NodeControls) from the
+//! `ParamSet` and the node. Each field takes one attribute:
 //!
 //! - `#[param(Kind, default = ..)]`: a param addressed by the
 //!   [`UnitParam`] `Kind`, whose value the field's type is: a unit, an
@@ -25,8 +27,9 @@
 //!   keeps the graph from smoothing its base (a node that smooths its own params,
 //!   or one whose value cannot be interpolated).
 //! - `#[param(Kind, count = len, default = ..)]` on a `Vec<unit>`: as many indices as
-//!   the `#[required]` field `len` holds (any `Copy + Into<usize>`), each at
-//!   `default`, a fn `(index, count) -> unit`. The cells are a `Box<[Param<unit>]>` and
+//!   the `#[required]` field `len` holds (any `Copy + Into<usize>`), or the `usize`
+//!   an expression over the required fields gives (`count = usize::from(bands.get()) - 1`,
+//!   evaluated in `new`), each at `default`, a fn `(index, count) -> unit`. The cells are a `Box<[Param<unit>]>` and
 //!   the config's `new` refuses a count of 0 or one past the row's cap (`MAX_PARAM_PORTS`
 //!   for a port, 256 for a `set` row) with a named panic, as it does a node whose
 //!   port rows together pass `MAX_PARAM_PORTS`. The config has no chained option for
@@ -34,7 +37,9 @@
 //!   one by kind and index (`declared_param_at`), never by port.
 //! - `#[param(Kind, stepped, default = ..)]`: a [`Stepped`] value (a `bool`, a
 //!   `#[derive(Stepped)]` enum or an integer word) held as its step index in a
-//!   [`LiveWriter`](crate::LiveWriter). It is reached by address and is no port.
+//!   [`LiveWriter`](crate::LiveWriter). It is reached by address and is no port. On a
+//!   `Vec` with `count` it is one such cell per index; `ParamSet::set` of a fraction is
+//!   refused by name.
 //! - `#[required]`: a constructor argument, structure of the config.
 //! - `#[option(default = ..)]`: a plain value with a default, structure of the
 //!   config, no cell.
@@ -606,7 +611,7 @@ impl<U: Scalar, const N: usize> Initial for [U; N] {
     }
 }
 
-impl<U: Scalar> Initial for &[U] {
+impl<U: ParamValue> Initial for &[U] {
     fn extend(self, kind: UnitParam, initials: crate::Initials) -> crate::Initials {
         self.iter()
             .enumerate()
