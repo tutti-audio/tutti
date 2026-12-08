@@ -4,7 +4,6 @@
 //! this process, a limit. [`SaveState`](crate::SaveState) wraps one and adds the
 //! plugin's reference to its answer.
 
-use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -40,13 +39,14 @@ pub trait IntoPeerError: sealed::Sealed {
 impl sealed::Sealed for ParamAskError {}
 
 impl IntoPeerError for ParamAskError {
-    type Refusal = Infallible;
+    type Refusal = Self;
 
-    fn into_peer(self) -> PeerError<Infallible> {
+    fn into_peer(self) -> PeerError<Self> {
         match self {
             Self::Lost => PeerError::Disconnected,
             Self::Stalled => PeerError::TimedOut,
             Self::Unsupported => PeerError::Unsupported,
+            Self::Busy => PeerError::Refused(Self::Busy),
         }
     }
 }
@@ -282,6 +282,10 @@ mod tests {
                 (None, PeerError::Disconnected),
                 (Some(ParamAskError::Stalled), PeerError::TimedOut),
                 (Some(ParamAskError::Unsupported), PeerError::Unsupported),
+                (
+                    Some(ParamAskError::Busy),
+                    PeerError::Refused(ParamAskError::Busy),
+                ),
             ],
         );
     }

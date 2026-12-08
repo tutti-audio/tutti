@@ -264,7 +264,9 @@ impl<'a> PluginParam<'a> {
 
     /// The plugin's own text for the value now ("-6.0 dB"): a question to the
     /// plugin, answered when it replies. [`PeerError::Unsupported`](crate::PeerError::Unsupported) when the
-    /// plugin (or its format) has none. A plugin in this process answers on its
+    /// plugin (or its format) has none, and
+    /// [`PeerError::Refused`](crate::PeerError::Refused)`(`[`ParamAskError::Busy`]`)` when the
+    /// hosting's queue was full and the plugin was not asked. A plugin in this process answers on its
     /// main thread, so a host does not ask per frame per parameter.
     pub fn text(&self) -> PluginCall<String, ParamAskError> {
         let hosted = self.params.hosted;
@@ -276,7 +278,8 @@ impl<'a> PluginParam<'a> {
 
     /// The value now in the plugin's own units, through the format's own map:
     /// a question to the plugin, answered as [`text`](Self::text) is.
-    /// [`PeerError::Unsupported`](crate::PeerError::Unsupported) where the format has none.
+    /// [`PeerError::Unsupported`](crate::PeerError::Unsupported) where the format has none;
+    /// a full hosting queue is `PeerError::Refused(ParamAskError::Busy)` there too.
     ///
     /// A bare `f64`, on purpose: a plugin's plain value has no tutti unit unless
     /// the plugin declares one, and [`PluginParam::unit`] is the typed door for that.
