@@ -9,7 +9,6 @@ const program::DepthSnapshot::EMPTY
 const program::MAX_LANE_DEPTHS
 const program::MAX_LANE_INPUTS
 const program::MAX_LANE_LAYERS
-const source::CONTROL_GRID
 enum compile::ProgramCompileError
 enum compile::RouteSource
 enum compile::SignalKind
@@ -63,9 +62,6 @@ fn shape::LfoShape::name
 fn shape::shape
 fn source::Leg::hold
 fn source::Leg::linear
-fn source::PlayGrid::get
-fn source::PlayGrid::new
-fn source::PlayGrid::stride
 fn source::follower::LevelFollower::follow
 fn source::follower::LevelFollower::new
 fn source::note_adsr::NoteAdsr::new
@@ -102,7 +98,6 @@ struct program::ProgramTime
 struct program::RateAnchor
 struct program::SourceId
 struct source::Leg
-struct source::PlayGrid
 struct source::follower::LevelFollower
 struct source::note_adsr::NoteAdsr
 struct sources::Lfo

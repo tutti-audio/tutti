@@ -1586,8 +1586,8 @@ fn an_export_of_plugins_is_bit_identical_on_a_pool() {
 /// **MIDI past a chunk's inline capacity is counted, not lost silently.** The
 /// out-of-process node sends a chunk's MIDI in an inline list of
 /// `MIDI_STACK_CAPACITY` (256); 300 note-ons on its event input in one
-/// 512-frame chunk send 256 and count the other 44 on its controls. A chunk
-/// within the cap adds nothing.
+/// 512-frame chunk send 256 and the node reports the other 44 as dropped
+/// events, not as the plugin's loss. A chunk within the cap adds nothing.
 #[test]
 fn midi_past_the_chunks_capacity_is_counted() {
     use tutti_graph_node::{Event, Offset};
@@ -1623,14 +1623,17 @@ fn midi_past_the_chunks_capacity_is_counted() {
     node.events(node_in, &notes(300));
     node.block();
     assert_eq!(
-        controls.dropped_midi_in(),
-        (300 - MIDI_STACK_CAPACITY) as u64
+        node.lost().lost,
+        (300 - MIDI_STACK_CAPACITY) as u64,
+        "the node's cut, reported as dropped events"
     );
+    assert_eq!(controls.dropped_midi_in(), 0, "not the plugin's loss");
     node.events(node_in, &notes(10));
     node.block();
     assert_eq!(
-        controls.dropped_midi_in(),
-        (300 - MIDI_STACK_CAPACITY) as u64
+        node.lost().lost,
+        (300 - MIDI_STACK_CAPACITY) as u64,
+        "a block within the bound adds nothing"
     );
 }
 

@@ -924,6 +924,48 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
     ));
 }
 
+/// **A swap of a plugin that has parameters fades the outgoing one out rather
+/// than cutting it.** The incoming plugin's event room follows the block it is
+/// prepared for, so the graph's fit check is asked of the prepared unit: a
+/// plugin rendering a constant replaced by one rendering silence leaves that
+/// constant through a ramp (the declick), and a cut would step from the
+/// constant to silence at once.
+#[test]
+fn a_swap_of_a_plugin_with_parameters_fades_the_outgoing_plugin_out() {
+    let mut s = session(&[PASSTHROUGH]);
+    let (node, _) = wired_probe(&mut s);
+    assert!(
+        !s.plugin_view(node).unwrap().params().is_empty(),
+        "the plugin has parameters"
+    );
+    let render = |s: &mut Session| {
+        let mut out = vec![0.0f32; BLOCK * 2];
+        s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        out
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !renders_sound(&mut s) {
+        assert!(Instant::now() < deadline, "the plugin never sounded");
+        let _ = s.update();
+        std::thread::yield_now();
+    }
+    tutti_fixtures::remove_env(PASSTHROUGH.0);
+    let incoming = crate::probe::open_probe(&s);
+    s.swap_plugin(node, incoming, tutti_fixtures::main_thread())
+        .expect("it swaps in");
+    let mut left = Vec::new();
+    for _ in 0..8 {
+        let _ = s.update();
+        left.extend(render(&mut s).chunks(2).map(|frame| frame[0]));
+    }
+    let level = left.iter().copied().fold(0.0f32, f32::max);
+    assert!(level > 0.0, "the outgoing plugin sounded after the swap");
+    assert!(
+        left.iter().any(|&x| 0.0 < x && x < level),
+        "a value between the constant and silence: a ramp, not a step"
+    );
+}
+
 #[cfg(target_os = "linux")]
 mod reaped_on_drop {
     use super::*;

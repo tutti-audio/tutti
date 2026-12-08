@@ -55,6 +55,74 @@ impl tutti_graph_node::Node for ParamProbe {
     }
 }
 
+/// A plugin's view of a foreign lane, allocation-free: the base segment, the
+/// offset segment and the range its event input receives, written per frame
+/// as the base plus the offset held to the range.
+#[derive(Clone)]
+struct PluginProbe {
+    base: Option<(tutti_graph_node::ParamSegment, u64)>,
+    offset: Option<(tutti_graph_node::ParamSegment, u64)>,
+    range: (f64, f64),
+}
+
+impl PluginProbe {
+    const SHAPE: tutti_graph_node::Shape =
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
+
+    fn new() -> Self {
+        Self {
+            base: None,
+            offset: None,
+            range: (0.0, 1.0),
+        }
+    }
+}
+
+impl tutti_graph_node::Node for PluginProbe {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
+    fn process(
+        &mut self,
+        cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
+        use tutti_graph_node::ParamKind;
+        let frame = cx.env.frame.get();
+        let events = io.events(Self::IN).params();
+        let mut k = 0;
+        for i in 0..io.frames() {
+            let now = frame + i as u64;
+            while let Some(kind) = events
+                .get(k)
+                .filter(|e| e.offset.index() == i)
+                .map(|e| e.kind)
+            {
+                k += 1;
+                match kind {
+                    ParamKind::Segment(s) => self.base = Some((s, now)),
+                    ParamKind::Offset(s) => self.offset = Some((s, now)),
+                    ParamKind::Range(_, r) => self.range = (r.lo().get(), r.hi().get()),
+                    ParamKind::Ramp(_) => {}
+                }
+            }
+            let held = |piece: Option<(tutti_graph_node::ParamSegment, u64)>| {
+                piece.map_or(0.0, |(s, at)| {
+                    s.raw_value_after(tutti_units::Samples::new((now - at) as usize))
+                })
+            };
+            let sum = (held(self.base) + held(self.offset)).clamp(self.range.0, self.range.1);
+            io.output(0)[i] = sum as f32;
+        }
+        tutti_graph_node::Status::Modified
+    }
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+}
+
 /// A sine of the beat: a curve with no pieces (the lane's fallback).
 struct SineCurve;
 
@@ -66,17 +134,18 @@ impl tutti_nodes::automation::Curve for SineCurve {
 
 /// Four event-output lanes, each driving its own probe's cutoff (outputs
 /// 0..4): exponential, cubic-out and S-curve pieces, a range-clamped piece
-/// (the linear fallback), and a curve with no pieces.
+/// (the linear fallback), and a curve with no pieces; and a foreign lane
+/// (output 4) sending a base, an offset and a range to a [`PluginProbe`].
 fn lane_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use std::sync::Arc;
-    use tutti_graph::{EventOutputPort, OutputPort, PortSource};
+    use tutti_graph::{EventEdge, EventInputPort, EventOutputPort, OutputPort, PortSource};
     use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_modulation::ControlProgram;
     use tutti_nodes::automation::Exponent;
     use tutti_nodes::automation::{
-        Breakpoint, ControlLaneNode, Curve, Law, Trajectory, UnitLaneConfig,
+        Breakpoint, ControlLaneNode, Curve, ForeignLaneConfig, Law, Trajectory, UnitLaneConfig,
     };
-    use tutti_units::{Beat, Hz, ParamKey, Samples, UnitParam};
+    use tutti_units::{Beat, Hz, LineRange, Normalized, ParamKey, Samples, UnitParam};
     let mut shaped = Trajectory::new();
     shaped.add_breakpoint(
         Breakpoint::new(Beat::new(0.0), Hz::new(0.0)).law(Law::PowerIn(Exponent::of(2.0))),
@@ -119,6 +188,24 @@ fn lane_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
             .unwrap();
         outputs.push(PortSource::Node(OutputPort::new(p, 0)));
     }
+    // A foreign lane: a sine layer on a knob, held to 0.1..0.9, which loops
+    // with the transport and is rebuilt (range resent) by each fork.
+    let (plugin_lane, _) = ForeignLaneConfig::new(
+        ParamId::new(1),
+        lane_program(0, 0),
+        LineRange::new(Normalized::of(0.1), Normalized::of(0.9)).expect("ordered"),
+    )
+    .knob(Normalized::of(0.5))
+    .build();
+    let (l, p) = (NodeKey(40), NodeKey(41));
+    ed.insert(l, "plugin lane", plugin_lane);
+    ed.insert(p, "plugin", Unforkable(PluginProbe::new()));
+    ed.connect_events(
+        EventInputPort::new(p, 0),
+        EventEdge::Direct(EventOutputPort::new(l, 0)),
+    )
+    .unwrap();
+    outputs.push(PortSource::Node(OutputPort::new(p, 0)));
     ed.wire_declared_outputs(outputs).unwrap();
     ed.commit().expect("commits");
     (ed, exec)
@@ -131,23 +218,29 @@ fn lane_blocks(total: usize) -> Vec<usize> {
 
 /// One block of the lane graph at the host's clock `clock` (113 BPM,
 /// looping 0.1 to 0.5 beats, so wraps land inside blocks), the clock moved
-/// on; the four outputs appended to `out`.
+/// on; the five outputs appended to `out`.
 fn lane_block(
     exec: &mut tutti_graph::Executor,
     clock: &mut tutti_music::FrameClock,
     n: usize,
-    bufs: &mut [Vec<f32>; 4],
+    bufs: &mut [Vec<f32>; 5],
 ) {
     let looping =
         tutti_music::LoopRange::new(tutti_units::Beat::new(0.1), tutti_units::Beat::new(0.5));
     let t =
         tutti_graph_node::TransportPosition::counted(true, clock.tempo(), clock.origin(), looping);
-    let [a, b, c, d] = bufs;
+    let [a, b, c, d, e] = bufs;
     exec.process(
         n,
         &t,
         &[],
-        &mut [&mut a[..n], &mut b[..n], &mut c[..n], &mut d[..n]],
+        &mut [
+            &mut a[..n],
+            &mut b[..n],
+            &mut c[..n],
+            &mut d[..n],
+            &mut e[..n],
+        ],
     );
     clock.advance(tutti_units::Samples::new(n), looping);
 }
@@ -176,7 +269,7 @@ fn event_lanes_are_allocation_free_serial_and_on_a_pool() {
             tutti_units::Bpm::of(113.0),
             SampleRate::SR_48K,
         );
-        let mut bufs: [Vec<f32>; 4] = std::array::from_fn(|_| vec![0.0; 128]);
+        let mut bufs: [Vec<f32>; 5] = std::array::from_fn(|_| vec![0.0; 128]);
         for n in lane_blocks(4_000) {
             lane_block(&mut exec, &mut clock, n, &mut bufs);
             ed.collect();
@@ -219,8 +312,8 @@ fn event_lanes_render_the_same_serial_and_parallel() {
             tutti_units::Bpm::of(113.0),
             SampleRate::SR_48K,
         );
-        let mut bufs: [Vec<f32>; 4] = std::array::from_fn(|_| vec![0.0; 128]);
-        let mut all: [Vec<u32>; 4] = Default::default();
+        let mut bufs: [Vec<f32>; 5] = std::array::from_fn(|_| vec![0.0; 128]);
+        let mut all: [Vec<u32>; 5] = Default::default();
         for n in lane_blocks(20_000) {
             lane_block(&mut exec, &mut clock, n, &mut bufs);
             ed.collect();

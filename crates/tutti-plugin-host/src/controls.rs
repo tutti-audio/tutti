@@ -222,6 +222,11 @@ impl NodeControls {
     /// Counted in the node's events (UMP packets). What the plugin's own host
     /// refuses after receiving them (a SysEx it drops whole, a message of a Group it
     /// cannot hear) is in its own unit and is not here.
+    ///
+    /// Only the events refused on the plugin-bound path are counted. The
+    /// note-ons and controllers the node's own note cut refuses past its
+    /// bound are not here; they are in the node's lost-event count (the
+    /// session plugin's `losses()`).
     /// RT-safe: two relaxed loads.
     pub fn dropped_midi_in(&self) -> u64 {
         self.delivery.dropped_midi_in()

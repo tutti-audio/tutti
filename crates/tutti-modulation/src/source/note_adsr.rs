@@ -4,7 +4,9 @@ use tutti_music::Adsr;
 use tutti_ump::{NoteKey, NoteKeyEvent, Ump};
 use tutti_units::{Frame, SampleRate, Samples};
 
-use super::{ControlSource, Leg, PlayGrid};
+use tutti_music::PlayGrid;
+
+use super::{ControlSource, Leg};
 
 /// Held notes: one bit per (group, channel, note), 16 × 16 × 128.
 const NOTE_WORDS: usize = 16 * 16 * 128 / 64;

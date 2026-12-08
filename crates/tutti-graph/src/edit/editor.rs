@@ -701,7 +701,7 @@ impl<F: Float> Editor<F> {
     }
     /// Delivers `payload` into event input `to` at time `at` on its exact
     /// frame: an [`EventKind`](tutti_graph_node::EventKind) (a note, a chord) into the port's events, or a
-    /// [`ParamKind`](tutti_graph_node::ParamKind) (a ramp, segment, offset or release) into its param
+    /// [`ParamKind`](tutti_graph_node::ParamKind) (a ramp, segment, offset or range) into its param
     /// events ([`SortedEvents::params`](tutti_graph_node::SortedEvents::params)), both
     /// through [`Scheduled`]. Control thread; the command crosses to the
     /// executor over a preallocated ring of plain values, so nothing is freed
