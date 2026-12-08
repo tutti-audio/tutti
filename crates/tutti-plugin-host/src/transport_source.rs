@@ -18,19 +18,18 @@
 //! The mapping onto the plugin ABIs' snapshot is [`transport_info`]; every
 //! hosted plugin is told its transport by this one path.
 //!
-//! Three clocks ride beside the transport, each the node's own: the
-//! free-running sample counter ([`SteadyTime`]), project time
-//! ([`ProjectTime`], which rolls with playback, holds while stopped and
-//! re-seats only at a jump)
-//! and the host's monotonic clock ([`HostClock`], read once per block; none
-//! for an offline render).
+//! Two clocks ride beside the transport, each the node's own: the
+//! free-running sample counter ([`SteadyTime`]) and the host's monotonic
+//! clock ([`HostClock`], read once per block; none for an offline render).
+//! Project time is no clock of the node's: it is the lent tempo map's
+//! seconds at the beat the plugin is told, so it is exact through tempo
+//! steps and ramps, seeks, loop wraps and stops.
 
-use tutti_graph_node::{Continuity, Cx, Offset, TransportPosition};
-use tutti_music::{LoopRange, SegmentOrigin, first_frame_at_or_after};
+use tutti_graph_node::{Cx, Offset};
+use tutti_music::LoopRange;
 use tutti_music::{Meter, MeterMap};
 use tutti_tempo::TempoView;
-use tutti_units::Samples;
-use tutti_units::{Beat, Bpm, SampleRate};
+use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Seconds};
 
 use std::sync::Arc;
 
@@ -67,9 +66,10 @@ pub(crate) struct Snapshot {
     /// The host's monotonic clock at the frame, in nanoseconds
     /// ([`HostClock`]); `None` for an offline render.
     pub(crate) system_time_ns: Option<i64>,
-    /// Project time at the frame, in frames ([`ProjectTime`]); `None` when
-    /// the playhead is not finite.
-    pub(crate) project_frames: Option<f64>,
+    /// Project time at the frame: the project's tempo map's seconds at
+    /// [`beat`](Self::beat), or the beat at the transport's tempo where the
+    /// project lends no map; `None` when the result is not finite.
+    pub(crate) project_seconds: Option<Seconds>,
     pub(crate) sample_rate: SampleRate,
 }
 
@@ -127,222 +127,6 @@ impl SteadyTime {
     pub(crate) fn at(self, at: usize) -> i64 {
         i64::try_from(self.0.saturating_add(at as u64)).unwrap_or(i64::MAX)
     }
-}
-
-/// Project time a node tells its plugin (VST2 `samplePos`, VST3
-/// `projectTimeSamples`, CLAP `song_pos_seconds`, AU's sample time): frames
-/// of playback since the song's start, the node's own state.
-///
-/// It rolls by the frames the transport played between two reads, holds
-/// while it is stopped, and is re-seated from the beat at the tempo
-/// (`beat · 60 / tempo · rate`) only at a jump: the first read, a seek
-/// (stopped or playing), a loop wrap, or a rate change. A tempo change is
-/// not a jump, and neither is a stop, a start where the transport stood, or
-/// a loop edit: project time keeps counting through them instead of jumping
-/// to the beat's time at the tempo in force. The engine has no tempo map,
-/// so that time is only right from a re-seat until the next tempo change; a
-/// start where playback stopped continues the time the plugin was told
-/// there, as a DAW's tempo map would.
-///
-/// Reads come a chunk apart, so several of those can land between two of
-/// them. The engine's transport says which: its position is a frame count
-/// on a segment ([`TransportPosition::origin`]), and the host's clock starts a new
-/// segment at a seek, a tempo change, a rate change and a loop wrap, never
-/// at a stop or a start (a stopped clock only stops counting) or a loop
-/// edit. So (`played_between`):
-///
-/// - **The same segment** (origin beat and tempo): the transport only
-///   played, stopped or started, and the frame counts' difference is the
-///   frames it played, exactly. A wrap or a seek that lands back on the
-///   segment's first beat starts a segment with the same origin; counting
-///   it reads what a re-seat would, since project time has been the beat's
-///   time from that segment's own wrap or seek on. Only a segment begun at
-///   a tempo change, sought back to within one chunk, is counted as
-///   played.
-/// - **A new segment at another tempo**: a tempo change. The frames from
-///   the earlier read up to the new segment's first beat, at the earlier
-///   tempo, plus the new segment's frames. Exact for one tempo change
-///   between the reads; with more (a ramp's steps inside one chunk), the
-///   frames at the tempos between are counted at the earlier one. A ramp
-///   that speeds up plays those beats in fewer frames than that count, so
-///   the count is capped at the frames between the reads: if those beats
-///   fit the gap at the faster of the two tempos, it is a ramp, not a seek.
-///   The cost is a wider seek-plus-tempo ambiguity (below): a seek forward
-///   and a tempo change inside one chunk are counted as played whenever the
-///   beats moved fit the gap at the faster tempo.
-///   The faster of the two is the fastest only for a ramp that moves one
-///   way: a tempo that rises above both reads' tempos and falls again
-///   inside one chunk can play the beats in fewer frames than that count,
-///   and re-seats. A non-finite beat re-seats.
-/// - **A new segment at the same tempo**: a seek or a wrap, a re-seat. So is
-///   a tempo that changes and comes back inside one chunk.
-///
-/// Either count must be no more than the frames between the reads, or it
-/// re-seats. A seek and a tempo change inside one chunk cannot be told
-/// from a tempo change alone: a seek forward by less than the chunk plays
-/// at the faster tempo is counted as played, as the gap.
-///
-/// A transport built by hand ([`TransportPosition::new`]: no frame count, which no
-/// engine block carries, and none when walked on to a frame) is read by the
-/// playhead's rule instead (`continued_without_origin`).
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ProjectTime {
-    last: Option<ProjectRead>,
-}
-
-/// The read [`ProjectTime`] continues from.
-#[derive(Clone, Copy, Debug)]
-struct ProjectRead {
-    transport: TransportPosition,
-    rate: SampleRate,
-    /// The [`SteadyTime`] counter at the read.
-    steady: i64,
-    frames: f64,
-}
-
-impl ProjectTime {
-    /// Project time, in frames, at a read of `t` at `rate` with the node's
-    /// steady counter at `steady`; `None` when the result is not finite.
-    /// Reads come in frame order (the counter never goes back). Audio-thread
-    /// safe: arithmetic only.
-    pub(crate) fn at(
-        &mut self,
-        t: &TransportPosition,
-        rate: SampleRate,
-        steady: i64,
-    ) -> Option<f64> {
-        let (tempo, hz) = (t.tempo.get(), rate.get());
-        let continued = self.last.and_then(|p| {
-            let gap = usize::try_from(steady.checked_sub(p.steady)?).ok()?;
-            if p.rate != rate {
-                return None;
-            }
-            let played = match (p.transport.origin(), t.origin()) {
-                (Some(from), Some(to)) => played_between((&p.transport, from), (t, to), gap, rate),
-                _ => continued_without_origin(&p.transport, gap, rate, t),
-            };
-            played.map(|n| p.frames + n as f64)
-        });
-        let frames = continued.unwrap_or_else(|| t.beat().get() * 60.0 / tempo * hz);
-        if !frames.is_finite() {
-            self.last = None;
-            return None;
-        }
-        self.last = Some(ProjectRead {
-            transport: *t,
-            rate,
-            steady,
-            frames,
-        });
-        Some(frames)
-    }
-}
-
-/// The frames the transport played from a read of `from` to one of `to`
-/// `gap` frames later, from their segments (see [`ProjectTime`]); `None` at
-/// a jump.
-fn played_between(
-    (from, a): (&TransportPosition, SegmentOrigin),
-    (to, b): (&TransportPosition, SegmentOrigin),
-    gap: usize,
-    rate: SampleRate,
-) -> Option<usize> {
-    // A rate change is a new segment too, but `ProjectTime::at` has
-    // re-seated at it already: both reads are at `rate`.
-    let played = if a.beat == b.beat && from.tempo == to.tempo {
-        b.frame.get().checked_sub(a.frame.get())?
-    } else if from.tempo != to.tempo {
-        // `to`'s segment began at the tempo change, on the beat `from`'s
-        // segment had reached there: the beats between, as frames at
-        // `from`'s tempo. Steps of a ramp between the reads played some of
-        // them at tempos between the two, so they took no fewer frames than
-        // at the faster of the two; a speeding-up ramp's count at `from`'s
-        // tempo can pass the room the gap leaves, and is capped there.
-        let beats = b.beat.get() - from.beat().get();
-        // `min` and `max` below drop a NaN, so a non-finite count must
-        // leave here.
-        if !beats.is_finite() {
-            return None;
-        }
-        // The engine seats a change on the first frame at or after its time
-        // ([`first_frame_at_or_after`]) with the map's beat there, so a
-        // slowing change's beats at `from`'s tempo fall short of the frames
-        // by under one: the count is the frame the engine seats the change on.
-        let frames_at =
-            |tempo: Bpm| first_frame_at_or_after(beats * 60.0 / tempo.get() * rate.get()) as f64;
-        let least = frames_at(from.tempo.max(to.tempo));
-        let room = gap.saturating_sub(usize::try_from(b.frame.get()).ok()?) as f64;
-        // More than the fewest is not capped, so the check below re-seats it.
-        let before = frames_at(from.tempo).min(least.max(room));
-        if before < 0.0 {
-            return None;
-        }
-        (before as u64).checked_add(b.frame.get())?
-    } else {
-        return None;
-    };
-    usize::try_from(played).ok().filter(|&n| n <= gap)
-}
-
-/// [`ProjectTime`]'s reading when a transport has no segment (one built by
-/// hand): the playhead's rule ([`TransportPosition::continuity`]) judged against
-/// the earlier read's loop, so a loop edit moves nothing by itself; a stop
-/// or a start between the reads is [`played_across`]. A move out past an
-/// unchanged loop's end without wrapping re-seats either way.
-fn continued_without_origin(
-    from: &TransportPosition,
-    gap: usize,
-    rate: SampleRate,
-    to: &TransportPosition,
-) -> Option<usize> {
-    if from.looping == to.looping
-        && let Some(l) = from.looping
-    {
-        let (start, end) = (from.beat().get(), to.beat().get());
-        if start < l.end().get() && end >= l.end().get() {
-            return None;
-        }
-    }
-    let mut seen = *to;
-    seen.looping = from.looping;
-    match from.continuity(Samples::new(gap), rate, &seen) {
-        Continuity::Rolled => Some(gap),
-        Continuity::Held => Some(0),
-        Continuity::Wrapped => None,
-        Continuity::Jumped => played_across(from, gap, rate, &seen),
-    }
-}
-
-/// The frames played between a read of `from` and one of `to` `gap` frames
-/// later, when the transport stopped or started (or both) between them and
-/// moved only by playing: the beats moved forward, as frames at a tempo the
-/// transport played at, no more than the gap. The tempo is the playing
-/// side's when one read is stopped; with both playing (a stop and a start
-/// between them) or both stopped (a start and a stop), `from`'s, else
-/// `to`'s. Counting at one tempo frames played at another (a tempo change
-/// between the reads) is off by `n · |1 − r|` frames, `r` the tempo they
-/// played at over the tempo counted, up to the whole gap at a 2 : 1 change.
-/// `None` for anything else: a move back, or further than the gap plays.
-/// The count rounds: it is one tempo's whole frames up to float noise, with
-/// no seating as in `played_between`.
-fn played_across(
-    from: &TransportPosition,
-    gap: usize,
-    rate: SampleRate,
-    to: &TransportPosition,
-) -> Option<usize> {
-    let tempos = match (from.playing, to.playing) {
-        (true, false) => [from.tempo, from.tempo],
-        (false, true) => [to.tempo, to.tempo],
-        _ => [from.tempo, to.tempo],
-    };
-    let moved = to.beat().get() - from.beat().get();
-    tempos.into_iter().find_map(|tempo| {
-        let played = (moved * 60.0 / tempo.get() * rate.get()).round();
-        (0.0..=gap as f64)
-            .contains(&played)
-            .then_some(played as usize)
-    })
 }
 
 /// How the tempo moves over a stretch of `frames` frames that starts at
@@ -418,18 +202,17 @@ impl Snapshot {
     /// The transport the node's input at frame `offset` was rendered at
     /// ([`Cx::transport_at`]: the node's arrival latency earlier, through
     /// changes, loop wraps and earlier blocks), with `continuous` as the
-    /// free-running counter ([`SteadyTime`]), `project` the node's project
-    /// time (advanced to this read) and `block_ns` the `HostClock` read
-    /// at the block's first frame (`None` offline).
-    pub(crate) fn at(
-        cx: &Cx<'_>,
-        offset: Offset,
-        continuous: i64,
-        project: &mut ProjectTime,
-        block_ns: Option<i64>,
-    ) -> Self {
+    /// free-running counter ([`SteadyTime`]) and `block_ns` the `HostClock`
+    /// read at the block's first frame (`None` offline). Project time is the
+    /// lent tempo map's seconds at the transport's beat (`Cx::project`), the
+    /// beat at the block's tempo where none is lent.
+    pub(crate) fn at(cx: &Cx<'_>, offset: Offset, continuous: i64, block_ns: Option<i64>) -> Self {
         let t = cx.transport_at(offset);
-        let project_frames = project.at(&t, cx.env.sample_rate, continuous);
+        let project_seconds = Some(match cx.project.tempo {
+            Some(map) => map.seconds_at(t.beat()),
+            None => BeatDuration::new(t.beat().get()).to_seconds(t.tempo),
+        })
+        .filter(|seconds| seconds.get().is_finite());
         Self {
             playing: t.playing,
             recording: t.recording(),
@@ -442,7 +225,7 @@ impl Snapshot {
             continuous,
             system_time_ns: block_ns
                 .map(|ns| HostClock::at(ns, offset.index(), cx.env.sample_rate)),
-            project_frames,
+            project_seconds,
             sample_rate: cx.env.sample_rate,
         }
     }
@@ -453,16 +236,11 @@ impl Snapshot {
 pub(crate) fn transport_info(s: &Snapshot, meter: &MeterMap) -> TransportInfo {
     let position = meter.bar_at(s.beat);
 
-    // CLAP's seconds position is project time (`ProjectTime`), or zero
-    // without one. The beat is already quarter notes, which is exactly what
-    // VST2's `ppqPos` and VST3's `projectTimeMusic` want. `continuous` is the
-    // free-running counter; project time in samples is `ProjectTime`'s,
-    // rounded (an `as` cast saturates, and an `i64` of frames is three
-    // million years).
-    let seconds = tutti_units::Seconds::new(
-        s.project_frames
-            .map_or(0.0, |frames| frames / s.sample_rate.get()),
-    );
+    // CLAP's seconds position is project time, or zero without one. The beat
+    // is already quarter notes, which is exactly what VST2's `ppqPos` and
+    // VST3's `projectTimeMusic` want. `continuous` is the free-running
+    // counter.
+    let seconds = s.project_seconds.unwrap_or(Seconds::ZERO);
     let mut info = TransportInfo::new(s.sample_rate)
         .tempo(s.tempo)
         .tempo_inc(s.tempo_inc)
@@ -480,8 +258,11 @@ pub(crate) fn transport_info(s: &Snapshot, meter: &MeterMap) -> TransportInfo {
             seconds: s.loop_seconds,
         });
     }
-    if let Some(frames) = s.project_frames {
-        info = info.position_samples(frames.round() as i64);
+    if let Some(seconds) = s.project_seconds {
+        // The one rounding: the ABIs carry project time as an `i64` of frames
+        // (an `as` cast saturates, and an `i64` of frames is three million
+        // years).
+        info = info.position_samples((seconds.get() * s.sample_rate.get()).round() as i64);
     }
     if let Some(ns) = s.system_time_ns {
         info = info.system_time_ns(ns);
@@ -490,8 +271,8 @@ pub(crate) fn transport_info(s: &Snapshot, meter: &MeterMap) -> TransportInfo {
 }
 
 /// A node's own transport state, the same for both hostings: the project
-/// meter's cell it reads and the three clocks that ride beside the transport
-/// ([`SteadyTime`], [`ProjectTime`], `HostClock`). The tempo map is not
+/// meter's cell it reads and the two clocks that ride beside the transport
+/// ([`SteadyTime`], `HostClock`). The tempo map is not
 /// here: a node lends it and keeps its cursor beside this (each hosting reads
 /// the map its own way).
 ///
@@ -506,7 +287,6 @@ pub(crate) struct TransportSource {
     /// the control side because building a `MeterMap` allocates.
     default_meter: MeterMap,
     steady: SteadyTime,
-    project: ProjectTime,
     /// `None` for an offline render: no clock relates to its speed.
     host_clock: Option<HostClock>,
 }
@@ -527,7 +307,6 @@ impl TransportSource {
             meter,
             default_meter: MeterMap::default(),
             steady: SteadyTime::default(),
-            project: ProjectTime::default(),
             host_clock: Some(HostClock),
         }
     }
@@ -538,8 +317,8 @@ impl TransportSource {
     }
 
     /// What one block reads: the meter (one wait-free lend of the node's
-    /// cell), the steady counter at the block's first frame, project time,
-    /// and the host clock read once, `None` offline or for a plugin told no
+    /// cell), the steady counter at the block's first frame, and
+    /// the host clock read once, `None` offline or for a plugin told no
     /// transport. Audio thread: no allocation, no free.
     pub(crate) fn block(&mut self, gates: HostGates) -> BlockTransport<'_> {
         let block_ns = self
@@ -550,7 +329,6 @@ impl TransportSource {
             meter: self.meter.lend(),
             default_meter: &self.default_meter,
             steady: self.steady,
-            project: &mut self.project,
             block_ns,
         }
     }
@@ -569,17 +347,16 @@ pub(crate) struct BlockTransport<'a> {
     meter: Loan<'a, Option<Arc<MeterMap>>>,
     default_meter: &'a MeterMap,
     steady: SteadyTime,
-    project: &'a mut ProjectTime,
     block_ns: Option<i64>,
 }
 
 impl BlockTransport<'_> {
     /// The block's pieces, borrowed apart: the meter at the playhead's
     /// signature (the installed one, or 4/4), the steady counter at the
-    /// block's first frame, project time, and the host clock there.
-    pub(crate) fn parts(&mut self) -> (&MeterMap, SteadyTime, &mut ProjectTime, Option<i64>) {
+    /// block's first frame, and the host clock there.
+    pub(crate) fn parts(&mut self) -> (&MeterMap, SteadyTime, Option<i64>) {
         let meter = self.meter.as_deref().unwrap_or(self.default_meter);
-        (meter, self.steady, self.project, self.block_ns)
+        (meter, self.steady, self.block_ns)
     }
 }
 
@@ -589,7 +366,7 @@ mod tests {
     use tutti_graph_node::{
         Env, ProjectValues, TransportChanges, TransportHistory, TransportPosition,
     };
-    use tutti_music::FrameClock;
+    use tutti_music::SegmentOrigin;
     use tutti_music::{BeatsPerBar, MeterChange, NoteValue, TimeSignature};
     use tutti_platform::Instant;
     use tutti_tempo::TempoMap;
@@ -612,7 +389,7 @@ mod tests {
 
     /// The node's own transport path over a project: what a plugin is told
     /// for a chunk, through [`TransportWalk::piece`] over a [`TransportSource`]
-    /// whose steady counter and project time persist between reads.
+    /// whose steady counter persists between reads.
     struct Chunks {
         source: TransportSource,
         map: TempoMap,
@@ -652,16 +429,6 @@ mod tests {
             self.rendered = frames;
         }
 
-        /// A second project that stands where this one does: the same steady
-        /// counter and project time, read on from here.
-        fn fork(&self) -> Self {
-            let mut fork = Self::new(self.map.clone(), None);
-            fork.source.steady = self.source.steady;
-            fork.source.project = self.source.project;
-            fork.rendered = self.rendered;
-            fork
-        }
-
         /// What the plugin is told for a chunk of `n` frames from frame `from`
         /// of `cx`'s block.
         fn told(&mut self, cx: &Cx<'_>, from: usize, n: usize) -> TransportInfo {
@@ -693,13 +460,13 @@ mod tests {
         Offset::of(Samples::new(i), Samples::new(len))
     }
 
-    /// A node's context in `e` with no arrival latency.
-    fn cx(e: &Env) -> Cx<'_> {
+    /// A node's context in `e` over `project`, with no arrival latency.
+    fn cx<'a>(e: &'a Env, project: ProjectValues<'a>) -> Cx<'a> {
         Cx {
             env: e,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            project: ProjectValues::NONE,
+            project,
         }
     }
 
@@ -716,7 +483,7 @@ mod tests {
         let e = env(1_000, 64, t, TransportChanges::NONE);
 
         let mut chunks = Chunks::at_120();
-        let first = chunks.told(&cx(&e), 0, 1);
+        let first = chunks.told(&cx(&e, ProjectValues::NONE), 0, 1);
         assert!(first.state.playing);
         assert!(first.state.recording);
         assert!(first.state.armed);
@@ -728,7 +495,7 @@ mod tests {
         // The node has rendered 7 000 frames of its own, whatever `Env`'s
         // frame says (1 000 here: as after a re-prepare restarted the graph).
         chunks.render_to(7_000);
-        let later = chunks.told(&cx(&e), 24, 1);
+        let later = chunks.told(&cx(&e, ProjectValues::NONE), 24, 1);
         assert_eq!(
             later.position.beat.get(),
             e.transport_at(at(24, 64)).beat().get()
@@ -780,7 +547,7 @@ mod tests {
 
         let mut chunks = Chunks::new(map, None);
         for i in 0..64 {
-            let got = chunks.told(&cx(&e), i, 1);
+            let got = chunks.told(&cx(&e, ProjectValues::NONE), i, 1);
             let want = e.transport_at(at(i, 64));
             assert_eq!(got.position.beat.get(), want.beat().get(), "frame {i}");
             assert_eq!(got.timing.tempo.get(), want.tempo.get(), "frame {i}");
@@ -791,9 +558,16 @@ mod tests {
             );
         }
         // The wrap: 32 frames into a 32-frame loop is back at its start.
-        assert_eq!(chunks.told(&cx(&e), 32, 1).position.beat.get(), 4.0);
+        assert_eq!(
+            chunks
+                .told(&cx(&e, ProjectValues::NONE), 32, 1)
+                .position
+                .beat
+                .get(),
+            4.0
+        );
         // The seek, and its tempo.
-        let seeked = chunks.told(&cx(&e), 40, 1);
+        let seeked = chunks.told(&cx(&e, ProjectValues::NONE), 40, 1);
         assert_eq!(seeked.position.beat.get(), 16.0);
         assert_eq!(seeked.timing.tempo.get(), 90.0);
         assert!(seeked.loop_region.is_none());
@@ -848,7 +622,8 @@ mod tests {
             TransportPosition::new(true, Bpm::of(120.0), Beat::new(3.5), None),
             TransportChanges::NONE,
         );
-        let out = Chunks::new(constant(120.0), Some(meter)).told(&cx(&e), 0, 1);
+        let out =
+            Chunks::new(constant(120.0), Some(meter)).told(&cx(&e, ProjectValues::NONE), 0, 1);
 
         assert_eq!(out.timing.signature, seven_eight);
         assert_eq!(out.bar.number, BarNumber::new(2));
@@ -871,7 +646,7 @@ mod tests {
     /// below, so any other figure came from the map.
     fn told(map: &TempoMap, t: TransportPosition, chunk: usize) -> TransportInfo {
         let e = env(0, chunk, t, TransportChanges::NONE);
-        Chunks::new(map.clone(), None).told(&cx(&e), 0, chunk)
+        Chunks::new(map.clone(), None).told(&cx(&e, ProjectValues::NONE), 0, chunk)
     }
 
     fn rolling(beat: f64) -> TransportPosition {
@@ -1037,578 +812,191 @@ mod tests {
         assert_eq!(got.timing.tempo_inc, 0.0);
     }
 
-    /// A command the engine's transport takes, as [`Host::block`] lands it.
-    #[derive(Clone, Copy)]
-    enum Cmd {
-        Play,
-        Stop,
-        Seek(f64),
-        Tempo(f64),
-        Loop(Option<(f64, f64)>),
-        /// Only at a block's start: a rate is the whole block's.
-        Rate(f64),
-    }
-
-    /// The transport as the engine keeps it (tutti-timeline's `TransportClock`):
-    /// a [`FrameClock`] that a seek seats, a tempo or rate change starts a
-    /// new segment on, a loop wraps, and a stop only stops counting. Each
-    /// block's transport and changes are counted ones, as the engine's
-    /// `begin` reports them, so project time sees what it sees live.
-    #[derive(Clone)]
-    struct Host {
-        clock: FrameClock,
-        playing: bool,
-        looping: Option<LoopRange>,
-        frame: u64,
-    }
-
-    impl Host {
-        fn new(playing: bool, bpm: f64, beat: f64) -> Self {
-            Self {
-                clock: FrameClock::new(Beat::new(beat), Bpm::of(bpm), SR),
-                playing,
-                looping: None,
-                frame: 0,
-            }
-        }
-
-        fn transport(&self) -> TransportPosition {
-            TransportPosition::counted(
-                self.playing,
-                self.clock.tempo(),
-                self.clock.origin(),
-                self.looping,
-            )
-        }
-
-        fn beat(&self) -> f64 {
-            self.clock.beat().get()
-        }
-
-        /// The beat `frames` frames on at the tempo, unwrapped.
-        fn ahead(&self, frames: f64) -> f64 {
-            self.beat() + frames * self.clock.tempo().get() / 60.0 / self.clock.sample_rate().get()
-        }
-
-        fn apply(&mut self, cmd: Cmd) {
-            match cmd {
-                Cmd::Play => self.playing = true,
-                Cmd::Stop => self.playing = false,
-                Cmd::Seek(beat) => self.clock.seat(Beat::new(beat)),
-                Cmd::Tempo(bpm) => self.clock.set_tempo(Bpm::of(bpm)),
-                Cmd::Loop(l) => {
-                    self.looping = l.map(|(start, end)| {
-                        LoopRange::new(Beat::new(start), Beat::new(end)).expect("a loop")
-                    });
-                }
-                Cmd::Rate(hz) => self.clock.set_sample_rate(SampleRate::of(hz)),
-            }
-        }
-
-        fn roll(&mut self, frames: usize) {
-            if self.playing {
-                self.clock.advance(Samples::new(frames), self.looping);
-            }
-        }
-
-        /// A block of `len` frames with each command at its offset, in
-        /// order; one at offset 0 lands before the block's transport is
-        /// taken.
-        fn block(&mut self, len: usize, cmds: &[(usize, Cmd)]) -> Env {
-            for &(_, cmd) in cmds.iter().filter(|(i, _)| *i == 0) {
-                self.apply(cmd);
-            }
-            let start = self.transport();
-            let mut changes = TransportChanges::NONE;
-            let mut done = 0;
-            for &(i, cmd) in cmds.iter().filter(|(i, _)| *i > 0) {
-                self.roll(i - done);
-                done = i;
-                self.apply(cmd);
-                changes
-                    .push(at(i, len), self.transport())
-                    .expect("a change inside the block");
-            }
-            self.roll(len - done);
-            let e = Env {
-                frame: Frame::new(self.frame),
-                sample_rate: self.clock.sample_rate(),
-                block_len: Samples::new(len),
-                transport: start,
-                changes,
-                play: tutti_graph_node::PlayClock::ZERO,
-            };
-            self.frame += len as u64;
-            e
+    /// The project values over `map`: what the engine lends a block.
+    fn lent(map: &TempoMap) -> ProjectValues<'_> {
+        ProjectValues {
+            tempo: Some(map),
+            ..ProjectValues::NONE
         }
     }
 
-    /// Project time read at each of `offsets` of each block, in order, the
-    /// steady counter at the frame: `(frame, samples)`.
-    fn read(chunks: &mut Chunks, blocks: &[Env], offsets: &[usize]) -> Vec<(i64, Option<i64>)> {
-        let mut got = Vec::new();
-        for e in blocks {
-            let len = e.block_len.get();
-            chunks.render_to(e.frame.get());
-            for &i in offsets.iter().filter(|&&i| i < len) {
-                let frame = e.frame.get() as i64 + i as i64;
-                let info = chunks.told(&cx(e), i, 1);
-                got.push((frame, info.position.samples));
-            }
-        }
-        got
+    /// What the plugin is told at frame `i` of `e`, over `map` lent as the
+    /// block's own, and the project time in frames its snapshot carries.
+    fn told_at(map: &TempoMap, e: &Env, i: usize) -> (TransportInfo, i64) {
+        let info = Chunks::new(map.clone(), None).told(&cx(e, lent(map)), i, 1);
+        let samples = info.position.samples.expect("a finite beat is told a time");
+        (info, samples)
     }
 
-    /// Project time read at each block's first frame.
-    fn read_firsts(blocks: &[Env]) -> Vec<Option<i64>> {
-        read(&mut Chunks::at_120(), blocks, &[0])
-            .into_iter()
-            .map(|(_, s)| s)
-            .collect()
+    /// 120 BPM on beats `[0, 4)`, then 60.
+    fn two_steps() -> TempoMap {
+        TempoMap::new([
+            point(0.0, 120.0, tutti_tempo::Transition::Step),
+            point(4.0, 60.0, tutti_tempo::Transition::Step),
+        ])
+        .expect("a map")
     }
 
-    /// The beat's time at `bpm` and 48 kHz, as a re-seat reads it.
-    fn reseat(beat: f64, bpm: f64) -> Option<i64> {
-        Some((beat * 60.0 / bpm * 48_000.0).round() as i64)
-    }
-
-    /// Beat 100 at 120 BPM changing to 121 at frame 32 (project time
-    /// 2 400 000 + n at frame n from here on, where the beat's time at 121
-    /// is 2 380 197 + n), and the host after that first block.
-    fn after_a_tempo_change() -> (Env, Host) {
-        let mut h = Host::new(true, 120.0, 100.0);
-        let first = h.block(64, &[(32, Cmd::Tempo(121.0))]);
-        (first, h)
-    }
-
-    /// **Project time rolls through a tempo change**: the reviewer's case,
-    /// beat 100 at 120 BPM changing to 121 BPM at frame 32 with no seek, and
-    /// the next block on. Read at every frame in order, as a node does, it
-    /// rises by exactly the frames rendered, and CLAP's seconds are the
-    /// same time. Re-derived from the beat at the new tempo, frame 32 would
-    /// jump back to 2 380 197.
+    /// **A seek over a stepped map is told the map's seconds at the beat**:
+    /// beats 0 to 4 at 120 BPM take 2 s and beats 4 to 6 at 60 BPM take 2 s,
+    /// so beat 6 is 4 s (192 000 frames at 48 kHz) and beat 2 is 1 s.
     #[test]
-    fn project_time_rolls_through_a_tempo_change() {
-        let (first, mut h) = after_a_tempo_change();
-        let second = h.block(64, &[]);
-        let mut chunks = Chunks::at_120();
-        for e in [first, second] {
-            chunks.render_to(e.frame.get());
-            for i in 0..64 {
-                let got = chunks.told(&cx(&e), i, 1);
-                let frame = e.frame.get() as i64 + i as i64;
-                let want = 2_400_000 + frame;
-                assert_eq!(got.position.samples, Some(want), "frame {frame}");
-                assert_eq!(got.position.seconds.get(), want as f64 / 48_000.0);
-            }
-        }
+    fn a_seek_over_a_stepped_map_is_told_the_maps_seconds_at_the_beat() {
+        let map = two_steps();
+        let (far, far_samples) =
+            told_at(&map, &env(0, 64, rolling(6.0), TransportChanges::NONE), 0);
+        assert_eq!(far_samples, 192_000);
+        assert_eq!(far.position.seconds.get(), 4.0);
+        let (_, near) = told_at(&map, &env(0, 64, rolling(2.0), TransportChanges::NONE), 0);
+        assert_eq!(near, 48_000);
     }
 
-    /// **A seek, a loop wrap and a start elsewhere re-seat project time** at
-    /// the beat's time at the tempo; between them it rolls, and a start where
-    /// the transport stood continues it. At 120 BPM and 48 kHz a beat is
-    /// 24 000 frames; at 90 BPM, 32 000.
+    /// **A loop wrap is told the map's seconds at the beat it wraps to**,
+    /// not the time played since the seek: 120 BPM on `[0, 2)`, 60 on
+    /// `[2, 4)`, 120 from 4, a loop over `[1, 5)` and a block that begins at
+    /// beat 4.5. Beat 5 is 12 000 frames in; the first frame at beat 1 is
+    /// 0.5 s, and 24 frames on (0.0005 beat at 120 BPM) is 0.5005 s.
     #[test]
-    fn a_seek_a_loop_wrap_and_a_start_elsewhere_re_seat_project_time() {
-        let mut h = Host::new(true, 120.0, 4.0);
-        h.apply(Cmd::Loop(Some((4.0, 4.0 + 32.0 / 24_000.0))));
-        // The loop wraps at frame 32; at frame 40 the loop is switched off
-        // and the transport seeks to beat 16 at 90 BPM.
-        let first = h.block(
-            64,
-            &[
-                (40, Cmd::Loop(None)),
-                (40, Cmd::Tempo(90.0)),
-                (40, Cmd::Seek(16.0)),
-            ],
+    fn a_loop_wrap_is_told_the_maps_seconds_at_the_beat_it_wraps_to() {
+        let map = TempoMap::new([
+            point(0.0, 120.0, tutti_tempo::Transition::Step),
+            point(2.0, 60.0, tutti_tempo::Transition::Step),
+            point(4.0, 120.0, tutti_tempo::Transition::Step),
+        ])
+        .expect("a map");
+        let looping = LoopRange::new(Beat::new(1.0), Beat::new(5.0)).expect("a loop");
+        let t = TransportPosition::new(true, Bpm::of(120.0), Beat::new(4.5), Some(looping));
+        let e = env(0, 16_384, t, TransportChanges::NONE);
+
+        let (before, _) = told_at(&map, &e, 11_999);
+        assert!(before.position.beat.get() > 4.99, "still before the wrap");
+        let (on, on_samples) = told_at(&map, &e, 12_000);
+        assert!(
+            (on.position.beat.get() - 1.0).abs() < 1e-9,
+            "the wrap's beat"
         );
-        let mut project = Chunks::at_120();
-        let all: Vec<usize> = (0..64).collect();
-        let samples: Vec<_> = read(&mut project, &[first], &all)
-            .into_iter()
-            .map(|(_, s)| s)
-            .collect();
-        // Beat 4 at 120 BPM: 2 s.
-        assert_eq!(samples[0], Some(96_000));
-        assert_eq!(samples[7], Some(96_007));
-        // The wrap back to the loop's start.
-        assert_eq!(samples[32], Some(96_000));
-        assert_eq!(samples[39], Some(96_007));
-        // The seek to beat 16 at 90 BPM: 16 * 32 000.
-        assert_eq!(samples[40], Some(512_000));
-        assert_eq!(samples[63], Some(512_023));
-
-        // Stopped a block later at beat 3 (a seek, so it re-seats, and
-        // holds).
-        let stopped = h.block(64, &[(0, Cmd::Stop), (0, Cmd::Seek(3.0))]);
-        assert_eq!(read(&mut project, &[stopped], &[0]), [(64, Some(96_000))]);
-        // Started where it stood (beat 3, now at 60 BPM): it continues the
-        // held 96 000, not the beat's 144 000 at the new tempo.
-        let (mut there, mut held) = (h.clone(), project.fork());
-        let resumed = there.block(64, &[(0, Cmd::Tempo(60.0)), (0, Cmd::Play)]);
-        assert_eq!(read(&mut held, &[resumed], &[0]), [(128, Some(96_000))]);
-        // Started at beat 5 at 60 BPM instead (somewhere other than where it
-        // stood, so it re-seats): 5 * 48 000.
-        let started = h.block(
-            64,
-            &[(0, Cmd::Seek(5.0)), (0, Cmd::Tempo(60.0)), (0, Cmd::Play)],
-        );
-        assert_eq!(read(&mut project, &[started], &[0]), [(128, Some(240_000))]);
+        assert!((on_samples - 24_000).abs() <= 1, "0.5 s, got {on_samples}");
+        let (_, later) = told_at(&map, &e, 12_024);
+        assert!((later - 24_024).abs() <= 1, "0.5005 s, got {later}");
     }
 
-    /// **Stopping holds project time, and a start where it stood continues
-    /// it**; a seek while stopped re-seats. After 120 → 121 BPM project time
-    /// is 2 400 000 + n at frame n, where a re-seat would read 2 380 197 + n.
-    /// Reads come every 16 frames, a chunk's, so the stop (frame 72) and the
-    /// start (frame 264) land between two reads. Before the start the tempo
-    /// changes to 90 BPM while stopped (frame 260), so a re-seat there would
-    /// read 50 · 32 000 = 1 600 000.
+    /// **A constant map is told the beat's time at its tempo**:
+    /// `beat * 60 / 93` seconds.
     #[test]
-    fn a_stop_holds_project_time_and_a_seek_while_stopped_re_seats_it() {
-        let (first, mut h) = after_a_tempo_change();
-        let blocks = [
-            first,
-            h.block(64, &[(8, Cmd::Stop)]),
-            h.block(64, &[]),
-            // A seek while stopped.
-            h.block(64, &[(0, Cmd::Seek(50.0))]),
-            // The tempo set to 90 while stopped 4 frames in, and started
-            // where it stood 8 frames in.
-            h.block(64, &[(4, Cmd::Tempo(90.0)), (8, Cmd::Play)]),
-        ];
-        let got = read(&mut Chunks::at_120(), &blocks, &[0, 16, 32, 48]);
-        let seat = 50.0 * 60.0 / 121.0 * 48_000.0; // 1 190 082.64
-        let want: Vec<(i64, Option<i64>)> = [
-            // Playing through the tempo change: rolls.
-            (0, 2_400_000.0),
-            (16, 2_400_016.0),
-            (32, 2_400_032.0),
-            (48, 2_400_048.0),
-            (64, 2_400_064.0),
-            // Stopped at frame 72: 72 frames played, then held.
-            (80, 2_400_072.0),
-            (96, 2_400_072.0),
-            (112, 2_400_072.0),
-            (128, 2_400_072.0),
-            (144, 2_400_072.0),
-            (160, 2_400_072.0),
-            (176, 2_400_072.0),
-            // The seek to beat 50 while stopped re-seats there, and holds.
-            (192, seat),
-            (208, seat),
-            (224, seat),
-            (240, seat),
-            (256, seat),
-            // Started at frame 264 where it stood: 8 frames played by 272.
-            (272, seat + 8.0),
-            (288, seat + 24.0),
-            (304, seat + 40.0),
-        ]
-        .into_iter()
-        .map(|(f, s): (i64, f64)| (f, Some(s.round() as i64)))
-        .collect();
-        assert_eq!(got, want);
-    }
-
-    /// **A stop and a start inside one chunk keep project time**, either
-    /// way round. After 120 → 121 BPM project time is 2 400 000 + n at frame
-    /// n (the beat's time at 121 is 2 380 197 + n). Read once a block: a
-    /// stop at frame 72 and a restart there at frame 104 (both reads
-    /// playing) count the 8 + 24 frames played, 2 400 096 at frame 128; a
-    /// start at frame 200 and a stop at frame 232 (both reads stopped)
-    /// count the 32 played between them.
-    #[test]
-    fn a_stop_and_a_start_inside_one_chunk_keep_project_time() {
-        let (first, mut h) = after_a_tempo_change();
-        let blocks = [
-            first,
-            h.block(64, &[(8, Cmd::Stop), (40, Cmd::Play)]),
-            h.block(64, &[(1, Cmd::Stop)]),
-            h.block(64, &[(8, Cmd::Play), (40, Cmd::Stop)]),
-            h.block(64, &[]),
-        ];
-        assert_eq!(
-            read_firsts(&blocks),
-            [2_400_000, 2_400_064, 2_400_096, 2_400_097, 2_400_129].map(Some)
-        );
-    }
-
-    /// **A tempo change between two reads is counted exactly**, with a stop
-    /// and a start around it: after 120 → 121 BPM, a block stops at frame
-    /// 72 (8 frames at 121), halves the tempo to 60.5 while stopped and
-    /// starts again at frame 104, so the read at frame 128 is 2 400 064 +
-    /// 8 + 24. A block that plays 16 frames at 60.5, doubles the tempo to
-    /// 121 and plays 48 more counts 64.
-    #[test]
-    fn a_tempo_change_between_two_reads_is_counted_exactly() {
-        let (first, mut h) = after_a_tempo_change();
-        let blocks = [
-            first,
-            h.block(
-                64,
-                &[(8, Cmd::Stop), (16, Cmd::Tempo(60.5)), (40, Cmd::Play)],
-            ),
-            h.block(64, &[(16, Cmd::Tempo(121.0))]),
-            h.block(64, &[]),
-        ];
-        assert_eq!(
-            read_firsts(&blocks),
-            [2_400_000, 2_400_064, 2_400_096, 2_400_160].map(Some)
-        );
-    }
-
-    /// **A tempo-map change between two frames reads as continuous playback**:
-    /// the engine seats the change on the first frame at or after its time
-    /// ([`first_frame_at_or_after`](tutti_music::first_frame_at_or_after)) at
-    /// the map's beat there, so two reads a block apart over it are exactly
-    /// the block's frames apart, whatever the fraction of a frame the change
-    /// fell at. Each change here is at `x.fraction` frames into a 64-frame
-    /// block, 120 BPM changing to a slower or a faster tempo.
-    #[test]
-    fn a_tempo_change_between_frames_counts_exactly_the_frames_played() {
-        const LEN: usize = 64;
-        let rate = 48_000.0;
-        for to_bpm in [90.0, 60.0, 40.0, 240.0, 360.0] {
-            for fraction in [0.0, 0.1, 0.3, 0.5, 0.7, 0.9] {
-                let x = 31.0 + fraction;
-                let (old, new) = (120.0 / 60.0 / rate, to_bpm / 60.0 / rate);
-                let change_beat = 4.0;
-                let mut h = Host::new(true, 120.0, change_beat - x * old);
-                let seated = change_beat + (32.0 - x) * new;
-                let first = h.block(LEN, &[(32, Cmd::Seek(seated)), (32, Cmd::Tempo(to_bpm))]);
-                let blocks = [first, h.block(LEN, &[]), h.block(LEN, &[])];
-                let got = read_firsts(&blocks);
-                let steps: Vec<i64> = got
-                    .windows(2)
-                    .map(|w| w[1].unwrap() - w[0].unwrap())
-                    .collect();
-                assert_eq!(
-                    steps, [LEN as i64; 2],
-                    "120 -> {to_bpm} BPM at frame {x}: {got:?}"
-                );
-            }
-        }
-    }
-
-    /// **A tempo ramp that speeds up inside one chunk keeps project time**:
-    /// beat 100 at 120 BPM, 130 BPM at frame 16 and 140 BPM at frame 32,
-    /// read once a block. The 16 frames at 130 counted at 120 are 17, one
-    /// more than the gap leaves, so the count is capped there: 64 frames
-    /// played, where a re-seat would jump about 7 s back (2 057 203 at the
-    /// second read).
-    #[test]
-    fn a_tempo_ramp_that_speeds_up_inside_one_chunk_keeps_project_time() {
-        let mut h = Host::new(true, 120.0, 100.0);
-        let blocks = [
-            h.block(64, &[(16, Cmd::Tempo(130.0)), (32, Cmd::Tempo(140.0))]),
-            h.block(64, &[]),
-            h.block(64, &[]),
-        ];
-        assert_eq!(
-            read_firsts(&blocks),
-            [2_400_000, 2_400_064, 2_400_128].map(Some)
-        );
-    }
-
-    /// **A seek forward by beats and a tempo change inside one chunk
-    /// re-seat**: after 120 → 121 BPM, a block seeks 4 beats on and changes
-    /// to 130 BPM at frame 8. The beats moved take far more frames than
-    /// the gap at either tempo, so the next read is the beat's time at
-    /// 130 BPM.
-    #[test]
-    fn a_seek_forward_with_a_tempo_change_inside_one_chunk_re_seats() {
-        let (first, mut h) = after_a_tempo_change();
-        let target = h.ahead(8.0) + 4.0;
-        let seek = h.block(64, &[(8, Cmd::Seek(target)), (8, Cmd::Tempo(130.0))]);
-        let end = h.beat();
-        assert_eq!(
-            read_firsts(&[first, seek, h.block(64, &[])]),
-            [Some(2_400_000), Some(2_400_064), reseat(end, 130.0)]
-        );
-    }
-
-    /// **A NaN beat at a tempo change re-seats**: 120 BPM at beat 100, then
-    /// 130 BPM on a segment whose beat is NaN, 64 frames on. No count of
-    /// frames played comes from a NaN beat, and its own time is NaN, so
-    /// the read is `None`.
-    #[test]
-    fn a_nan_beat_at_a_tempo_change_re_seats() {
-        let counted = |bpm: f64, beat: f64, frame: u64| {
-            let origin = SegmentOrigin {
-                beat: Beat::new(beat),
-                frame: Frame::new(frame),
-                sample_rate: SR,
-            };
-            TransportPosition::counted(true, Bpm::of(bpm), origin, None)
-        };
-        let mut p = ProjectTime::default();
-        assert_eq!(p.at(&counted(120.0, 100.0, 0), SR, 0), Some(2_400_000.0));
-        assert_eq!(p.at(&counted(130.0, f64::NAN, 16), SR, 64), None);
-    }
-
-    /// **A seek inside one chunk re-seats, however short.** After 120 →
-    /// 121 BPM, read every 1 024 frames: a seek 500 frames back while
-    /// playing, one 800 frames forward while stopped, both shorter than the
-    /// chunk, and one back to the beat the segment began on with a change
-    /// to 90 BPM, re-seat at the beat's time at 121 BPM, where counting
-    /// them as frames played would carry the 19 803 frames the tempo change
-    /// put between project time and the beat's time (at 90 BPM, the
-    /// beat's time there).
-    #[test]
-    fn a_seek_inside_one_chunk_re_seats() {
-        let (first, h) = after_a_tempo_change();
-        let mut back = h.clone();
-        let target = back.ahead(512.0 - 500.0);
-        let seek = back.block(1024, &[(512, Cmd::Seek(target))]);
-        let end = back.beat();
-        assert_eq!(
-            read_firsts(&[first, seek, back.block(64, &[])]),
-            [Some(2_400_000), Some(2_400_064), reseat(end, 121.0)]
-        );
-
-        let mut fore = h.clone();
-        let target = fore.ahead(8.0 + 800.0);
-        let seek = fore.block(1024, &[(8, Cmd::Stop), (100, Cmd::Seek(target))]);
-        assert_eq!(
-            read_firsts(&[first, seek, fore.block(64, &[])]),
-            [Some(2_400_000), Some(2_400_064), reseat(target, 121.0)]
-        );
-
-        // Back to the beat the 121 BPM segment began on, at 90 BPM: the
-        // same origin beat, at another tempo.
-        let mut again = h;
-        let origin = again.transport().origin().expect("counted").beat.get();
-        let seek = again.block(1024, &[(8, Cmd::Seek(origin)), (8, Cmd::Tempo(90.0))]);
-        let end = again.beat();
-        assert_eq!(
-            read_firsts(&[first, seek, again.block(64, &[])]),
-            [Some(2_400_000), Some(2_400_064), reseat(end, 90.0)]
-        );
-    }
-
-    /// **A loop edit keeps project time**, playing or stopped: after 120 →
-    /// 121 BPM, a loop ending at frame 80 is switched off at frame 72, so
-    /// the playhead plays on through the old end (2 400 128 at frame 128);
-    /// so does one extended there, and one switched off with a stop at frame
-    /// 104 (2 400 104).
-    #[test]
-    fn a_loop_edit_keeps_project_time() {
-        let (first, mut h) = after_a_tempo_change();
-        let end = h.ahead(16.0);
-        h.apply(Cmd::Loop(Some((96.0, end))));
-        let cases: [(&[(usize, Cmd)], i64); 3] = [
-            (&[(8, Cmd::Loop(None))], 2_400_128),
-            (&[(8, Cmd::Loop(Some((96.0, 200.0))))], 2_400_128),
-            (&[(8, Cmd::Loop(None)), (40, Cmd::Stop)], 2_400_104),
-        ];
-        for (cmds, want) in cases {
-            let mut h = h.clone();
-            let blocks = [first, h.block(64, cmds), h.block(64, &[])];
-            assert_eq!(read_firsts(&blocks), [2_400_000, 2_400_064, want].map(Some));
-        }
-    }
-
-    /// **A rate change re-seats project time** at the beat's time at the new
-    /// rate: playing on after 120 → 121 BPM, the rate goes from 48 to 96 kHz
-    /// and the next read is the beat's time at 121 BPM and 96 kHz,
-    /// 4 760 586.
-    ///
-    /// Two rules re-seat it: the rate check in `ProjectTime::at`, and the
-    /// rate change's new segment at the same tempo. Either alone re-seats it.
-    #[test]
-    fn a_rate_change_re_seats_project_time() {
-        let (first, mut h) = after_a_tempo_change();
-        let second = h.block(64, &[]);
-        let beat = h.beat();
-        let blocks = [first, second, h.block(64, &[(0, Cmd::Rate(96_000.0))])];
-        let reseat = (beat * 60.0 / 121.0 * 96_000.0).round() as i64;
-        assert_eq!(
-            read_firsts(&blocks),
-            [2_400_000, 2_400_064, reseat].map(Some)
-        );
-    }
-
-    /// **A transport built by hand (no frame count) is read by the
-    /// playhead's rule.** Beat 10 at 120 BPM, then 64 frames on at 121
-    /// BPM: 240 064, where the beat's time at 121 is about 238 080. The
-    /// next read, 64 frames on, is a transport built by hand:
-    ///
-    /// - playing on at 121 BPM, it rolls (240 128);
-    /// - past the loop's end (unchanged), by a stop 20 frames on or at the
-    ///   whole 64, re-seats: playback would have wrapped;
-    /// - past it with the loop switched off, it continues, whether the
-    ///   playhead's rule reads it as rolled (64) or a stop and a start (20);
-    /// - with the loop behind the playhead it continues (20);
-    /// - stopped 66 frames on, past the gap and its frame of slack, it
-    ///   re-seats;
-    /// - stopped both times, moved 40 frames at 242 BPM, it counts 40 at the
-    ///   later read's tempo (80 at the earlier one's is past the gap);
-    /// - at another rate it re-seats, even unmoved.
-    ///
-    /// Every read goes through `Cx::transport_at`, which walks the block's
-    /// transport to the frame: the walk of a bare beat has no origin, so
-    /// these reads take the playhead's rule, not `played_between`.
-    #[test]
-    fn a_transport_built_by_hand_is_read_by_the_playheads_rule() {
-        let per = |n: f64, bpm: f64| n * bpm / 60.0 / 48_000.0;
-        let b1 = 10.0 + per(64.0, 120.0);
-        let lp = |start: f64, end: f64| {
-            Some(LoopRange::new(Beat::new(start), Beat::new(end)).expect("a loop"))
-        };
-        let crossing = lp(9.0, b1 + per(16.0, 121.0));
-        let behind = lp(5.0, 9.0);
-        let read_after = |looping, playing, to: TransportPosition, rate| {
-            let first = env(
-                0,
-                64,
-                TransportPosition::new(true, Bpm::of(120.0), Beat::new(10.0), None),
-                TransportChanges::NONE,
+    fn a_constant_map_is_told_the_beats_time_at_its_tempo() {
+        let map = constant(93.0);
+        for beat in [0.0, 1.0, 5.0, 123.25] {
+            let (info, samples) =
+                told_at(&map, &env(0, 64, rolling(beat), TransportChanges::NONE), 0);
+            let seconds = beat * 60.0 / 93.0;
+            assert!(
+                (info.position.seconds.get() - seconds).abs() < 1e-9,
+                "beat {beat}"
             );
-            let on = TransportPosition::new(playing, Bpm::of(121.0), Beat::new(b1), looping);
-            let second = env(64, 64, on, TransportChanges::NONE);
-            let mut third = env(128, 64, to, TransportChanges::NONE);
-            third.sample_rate = rate;
-            read_firsts(&[first, second, third])
-        };
-        let stopped = |moved: f64, looping| {
-            TransportPosition::new(
-                false,
-                Bpm::of(121.0),
-                Beat::new(b1 + per(moved, 121.0)),
-                looping,
-            )
-        };
-        let past = |n: f64| reseat(b1 + per(n, 121.0), 121.0);
-        let faster = TransportPosition::new(
-            false,
-            Bpm::of(242.0),
-            Beat::new(b1 + per(40.0, 242.0)),
-            None,
-        );
-        let rolling =
-            TransportPosition::new(true, Bpm::of(121.0), Beat::new(b1 + per(64.0, 121.0)), None);
-        let cases = [
-            (None, true, rolling, SR, Some(240_128)),
-            (crossing, true, stopped(20.0, crossing), SR, past(20.0)),
-            (crossing, true, stopped(64.0, crossing), SR, past(64.0)),
-            (crossing, true, stopped(20.0, None), SR, Some(240_084)),
-            (crossing, true, stopped(64.0, None), SR, Some(240_128)),
-            (behind, true, stopped(20.0, behind), SR, Some(240_084)),
-            (None, true, stopped(66.0, None), SR, past(66.0)),
-            (None, false, faster, SR, Some(240_104)),
-            (
-                None,
-                true,
-                stopped(0.0, None),
-                SampleRate::SR_96K,
-                Some((b1 * 60.0 / 121.0 * 96_000.0).round() as i64),
-            ),
-        ];
-        for (i, (looping, playing, to, rate, want)) in cases.into_iter().enumerate() {
-            let got = read_after(looping, playing, to, rate);
-            assert_eq!(got[1], Some(240_064), "case {i}");
-            assert_eq!(got[2], want, "case {i}");
+            assert_eq!(samples, (seconds * 48_000.0).round() as i64, "beat {beat}");
         }
+    }
+
+    /// **A tempo edit with no seek moves the told time**: the playhead stays
+    /// on beat 4 and the map changes from 120 to 60 BPM, so its time goes
+    /// from 2 s to 4 s.
+    #[test]
+    fn a_tempo_edit_with_no_seek_moves_the_told_time() {
+        let e = env(0, 64, rolling(4.0), TransportChanges::NONE);
+        assert_eq!(told_at(&constant(120.0), &e, 0).1, 96_000);
+        assert_eq!(told_at(&constant(60.0), &e, 0).1, 192_000);
+    }
+
+    /// **A stopped transport holds its time** (conformance
+    /// `tutti.transport.vst2#3`: `samplePos` is filled and holds while
+    /// stopped): the same beat is told the same frames at every read, 1.5 s
+    /// for beat 3 at 120 BPM.
+    #[test]
+    fn a_stopped_transport_holds_its_told_time() {
+        let stopped = TransportPosition::new(false, Bpm::of(120.0), Beat::new(3.0), None);
+        let e = env(0, 64, stopped, TransportChanges::NONE);
+        let map = constant(120.0);
+        for i in [0, 17, 63] {
+            assert_eq!(told_at(&map, &e, i).1, 72_000, "frame {i}");
+        }
+    }
+
+    /// **A tempo-change block is told the new segment's seconds at the
+    /// change's frame**: beat `4 - 32/24000` at 120 BPM reaches beat 4, where
+    /// the map steps to 60 BPM, at frame 32; that is 2 s (96 000 frames), and
+    /// 8 frames on is 8 more (a frame is 1/48000 of a beat at 60 BPM).
+    #[test]
+    fn a_tempo_change_block_is_told_the_new_segments_seconds_at_the_changes_frame() {
+        let start =
+            TransportPosition::new(true, Bpm::of(120.0), Beat::new(4.0 - 32.0 / 24_000.0), None);
+        let mut changes = TransportChanges::NONE;
+        changes
+            .push(
+                at(32, 64),
+                TransportPosition::new(true, Bpm::of(60.0), Beat::new(4.0), None),
+            )
+            .expect("a change inside the block");
+        let e = env(0, 64, start, changes);
+        let map = two_steps();
+        let at_change = told_at(&map, &e, 32).1;
+        assert!((at_change - 96_000).abs() <= 1, "got {at_change}");
+        let later = told_at(&map, &e, 40).1;
+        assert!((later - 96_008).abs() <= 1, "got {later}");
+    }
+
+    /// **A ramp is told the curve's seconds**: 120 to 180 BPM over four
+    /// beats, tempo linear in time, lasts 1.6 s, and is at beat 1.8 at 0.8 s.
+    #[test]
+    fn a_ramp_is_told_the_curves_seconds() {
+        let map = ramp_map();
+        let (mid, mid_samples) =
+            told_at(&map, &env(0, 64, rolling(1.8), TransportChanges::NONE), 0);
+        assert!((mid.position.seconds.get() - 0.8).abs() < 1e-9);
+        assert_eq!(mid_samples, 38_400);
+        let (end, end_samples) =
+            told_at(&map, &env(0, 64, rolling(4.0), TransportChanges::NONE), 0);
+        assert!((end.position.seconds.get() - 1.6).abs() < 1e-9);
+        assert_eq!(end_samples, 76_800);
+    }
+
+    /// **A `Cx` with no lent map is told the beat's time at the block's
+    /// tempo**: beat 5 at 90 BPM is 10/3 s.
+    #[test]
+    fn a_cx_with_no_map_is_told_the_beats_time_at_the_blocks_tempo() {
+        let t = TransportPosition::new(true, Bpm::of(90.0), Beat::new(5.0), None);
+        let e = env(0, 64, t, TransportChanges::NONE);
+        let info = Chunks::at_120().told(&cx(&e, ProjectValues::NONE), 0, 1);
+        assert!((info.position.seconds.get() - 5.0 * 60.0 / 90.0).abs() < 1e-9);
+        assert_eq!(info.position.samples, Some(160_000));
+    }
+
+    /// **A latent read is told the lent map's seconds at the earlier block's
+    /// beat**: the input at offset 50 of the second block is frame 14 of the
+    /// first, beat `2 + 14/24000` at 120 BPM, and the lent map is 60 BPM, so
+    /// that beat is told at 60 BPM, not the transport's 120.
+    #[test]
+    fn a_latent_read_is_told_the_lent_maps_seconds_at_the_earlier_blocks_beat() {
+        let mut history = TransportHistory::new();
+        let first = env(
+            0,
+            64,
+            TransportPosition::new(true, Bpm::of(120.0), Beat::new(2.0), None),
+            TransportChanges::NONE,
+        );
+        history.observe(&first);
+        let second = env(64, 64, rolling(32.0), TransportChanges::NONE);
+        history.observe(&second);
+        let map = constant(60.0);
+        let cx = Cx {
+            env: &second,
+            arrival: Latency::new(Samples::new(100)),
+            history: &history,
+            project: lent(&map),
+        };
+        let info = Chunks::at_120().told(&cx, 50, 1);
+        // At 60 BPM a beat is a second: 48 000 frames.
+        let want: f64 = (2.0 + 14.0 / 24_000.0) * 48_000.0;
+        assert_eq!(info.position.samples, Some(want.round() as i64));
     }
 
     /// **The host clock is the block's reading advanced by the chunk's
@@ -1624,8 +1012,7 @@ mod tests {
         );
         let block_ns = Some(5_000_000_000);
         let ns_at = |i: usize, block_ns: Option<i64>| {
-            Snapshot::at(&cx(&e), at(i, 64), 0, &mut ProjectTime::default(), block_ns)
-                .system_time_ns
+            Snapshot::at(&cx(&e, ProjectValues::NONE), at(i, 64), 0, block_ns).system_time_ns
         };
         assert_eq!(ns_at(0, block_ns), Some(5_000_000_000));
         assert_eq!(ns_at(48, block_ns), Some(5_001_000_000));

@@ -15,3 +15,5 @@ mod param_reads;
 mod said_at;
 mod vst2_in_process;
 mod vst2_in_process_transport;
+#[cfg(feature = "vst2")]
+mod vst2_project_time;
