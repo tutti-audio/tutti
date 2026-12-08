@@ -209,8 +209,8 @@ impl Drop for AudioSide {
 
 /// One block's worth of everything `process` is handed.
 ///
-/// The buses are bound to the block's channel slices
-/// ([`BusBuffers::bind_inputs_f32`](crate::BusBuffers::bind_inputs_f32)) and the lists
+/// The buses are bound to the block's planes
+/// ([`BusBuffers::bind_inputs`](crate::BusBuffers::bind_inputs)) and the lists
 /// are the host's COM objects; the lifetime ties every pointer the plugin sees
 /// to the borrows that produced it.
 pub struct ProcessIo<'a> {
@@ -406,7 +406,7 @@ mod tests {
     use crate::bus_buffers::BusBuffers;
     use crate::types::SampleWidth;
     use std::sync::atomic::AtomicUsize;
-    use tutti_buffers::ChannelLayout;
+    use tutti_buffers::{ChannelLayout, Planes, PlanesMut};
     use tutti_plugin_types::PointPool;
     use vst3::Class;
     use vst3::Steinberg::Vst::{
@@ -573,6 +573,8 @@ mod tests {
             let (mut c, mut d) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
             let ins: [&[f32]; 2] = [&a, &b];
             let mut outs: [&mut [f32]; 2] = [&mut c, &mut d];
+            let ins = Planes::new(&ins).unwrap();
+            let mut outs = PlanesMut::new(&mut outs).unwrap();
             let mut context = crate::sdk::zeroed();
             let setup: ProcessSetup = ProcessSetup {
                 processMode: 0,
@@ -583,8 +585,8 @@ mod tests {
             let io = ProcessIo {
                 mode: ProcessMode::Realtime,
                 num_samples: n,
-                inputs: self.input.bind_inputs_f32(&ins)?,
-                outputs: self.output.bind_outputs_f32(&mut outs)?,
+                inputs: self.input.bind_inputs(ins)?,
+                outputs: self.output.bind_outputs(&mut outs)?,
                 input_events: &self.in_events,
                 output_events: &self.out_events,
                 input_params: &self.in_params,
@@ -669,6 +671,8 @@ mod tests {
         let (mut c, mut d) = (vec![0.0f64; BLOCK], vec![0.0f64; BLOCK]);
         let ins: [&[f32]; 2] = [&a, &b];
         let mut outs: [&mut [f64]; 2] = [&mut c, &mut d];
+        let ins = Planes::new(&ins).unwrap();
+        let mut outs = PlanesMut::new(&mut outs).unwrap();
         let mut context = crate::sdk::zeroed();
         let setup = ProcessSetup {
             processMode: 0,
@@ -679,8 +683,8 @@ mod tests {
         let io = ProcessIo {
             mode: ProcessMode::Realtime,
             num_samples: 8,
-            inputs: rig.input.bind_inputs_f32(&ins).unwrap(),
-            outputs: rig.output.bind_outputs_f64(&mut outs).unwrap(),
+            inputs: rig.input.bind_inputs(ins).unwrap(),
+            outputs: rig.output.bind_outputs(&mut outs).unwrap(),
             input_events: &rig.in_events,
             output_events: &rig.out_events,
             input_params: &rig.in_params,

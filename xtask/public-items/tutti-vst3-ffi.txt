@@ -37,10 +37,8 @@ enum view::EditorError
 fn audio::AudioSide::flush
 fn audio::AudioSide::process
 fn audio::AudioSide::set_processing
-fn bus_buffers::BusBuffers::bind_inputs_f32
-fn bus_buffers::BusBuffers::bind_inputs_f64
-fn bus_buffers::BusBuffers::bind_outputs_f32
-fn bus_buffers::BusBuffers::bind_outputs_f64
+fn bus_buffers::BusBuffers::bind_inputs
+fn bus_buffers::BusBuffers::bind_outputs
 fn bus_buffers::BusBuffers::flat_width
 fn bus_buffers::BusBuffers::max_block
 fn bus_buffers::BusBuffers::new
