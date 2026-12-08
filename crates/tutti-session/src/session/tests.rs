@@ -254,6 +254,41 @@ fn a_take_is_refused_while_the_capacity_is_open_and_taken_once_a_render_passes_t
         .expect("the render passed every stop");
 }
 
+/// **A take's `CountIn` is a plain schedule: it never opens a take or counts
+/// against the capacity, and a `Stop` of the take ends it.** The `CountIn`
+/// takes a credit, the take stays closed (a `Stop` of it sends nothing), and
+/// with the take's `Start` open the `Stop` goes out.
+#[cfg(feature = "capture")]
+#[test]
+fn a_count_in_is_scheduled_without_opening_the_take() {
+    use crate::transport_handle::When;
+    use tutti_timeline::Recording;
+    use tutti_units::Frame;
+
+    let s = Session::builder()
+        .outputs_floor(ChannelLayout::MONO)
+        .build()
+        .expect("builds");
+    let handle = s.transport_handle();
+    let take = handle.next_take_id();
+    let far = When::Frame(Frame::new(1 << 30));
+    handle
+        .send_recording(Recording::CountIn(take), far)
+        .expect("room");
+    assert_eq!(handle.scheduled_outstanding(), 1, "one credit");
+    handle
+        .send_recording(Recording::Stop(take), When::NextBlock)
+        .expect("a take never started is a no-op");
+    assert_eq!(handle.scheduled_outstanding(), 1, "the take was never open");
+    handle
+        .send_recording(Recording::Start(take), far)
+        .expect("room");
+    handle
+        .send_recording(Recording::Stop(take), When::NextBlock)
+        .expect("room");
+    assert_eq!(handle.scheduled_outstanding(), 3, "the stop went out");
+}
+
 /// **A take's stop the transport's queue refuses is owed, and the next update
 /// sends it.** Sixteen takes record; next-block commands fill the queue, so
 /// the first take's stop is refused. A render frees the queue, but the take

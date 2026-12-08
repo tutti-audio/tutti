@@ -10,6 +10,10 @@ use super::*;
 ///   quantity it was. Build with `new`, read with `get` (generic code: the
 ///   `Unit` trait's `from_raw` / `to_raw`).
 ///
+/// - `CountInSeconds - CountInSeconds`, `-CountInSeconds`, `CountInSeconds * f64` — each can
+///   leave the range of a lead that is finite and not below zero; a lead is written with `new`
+///   from the arithmetic done on its [`Seconds`].
+///
 /// - `Hz / Seconds`-style reciprocal operators (`1.0 / Hz`, `Seconds / Hz`): a frequency
 ///   and a period are one quantity read two ways, and [`Hz::period`] /
 ///   [`Seconds::frequency`] are the one route, with their `None` for a value that has no

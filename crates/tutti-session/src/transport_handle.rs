@@ -218,6 +218,8 @@ impl TransportHandle {
         };
         let mut open = self.open.lock();
         match recording {
+            // The take is open from its `Start`; a `Stop` ends the count-in.
+            Recording::CountIn(_) => self.transport.motion().schedule(at, recording)?,
             Recording::Start(id) => {
                 open.free_stopped(next);
                 if open.contains(id) {

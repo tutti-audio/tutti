@@ -126,10 +126,11 @@ split stays within each format's contract.
 then. SMPTE offset and frame rate need a timecode the app owns (frame rate, offset); the
 model gains `timecode: option<timecode>` when it exists.
 
-*Note.* Pre-roll is a configured lead before a pending record start (a transport setting;
-`count_in` is produced from it), not the whole approach to the start. `pre-roll` is
-**Missing** until its producer exists: the graph's `TransportPosition` carries `count_in`
-and nothing sets it, and the plugin node forwards it nowhere.
+*Note.* Pre-roll is a lead before a pending record start, not the whole approach to the
+start. A take's punch carries it (beats before a beat start, seconds before a frame start),
+and the graph's `TransportPosition` reads `count_in` from the lead's frame until the take's
+start, true while any take counts in. `pre-roll` is **Missing** until the plugin node
+forwards it: it reaches no plugin's transport.
 
 *Note.* `armed` is the pending record start, a reading of it and not a second copy: the
 graph's `TransportPosition` reads it from the transport's pending commands. CLAP, VST3 and
@@ -208,4 +209,4 @@ This chapter raises no notice.
 - AU: a host callback outside a render is unverified (`transport.au#1`).
 - VST2 and VST3 are told one transport per piece of a block, cut at each in-block change (`transport.deliver#4`); AU still gets one per chunk.
 - `TransportInfo` carries `bar.number` 1-based; the model's `bar-index` is 0-based.
-- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` exists and is never set or forwarded; VST3/VST2 SMPTE and the VST3 chord field are unfilled.
+- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` is set by a take's punch lead and never forwarded; VST3/VST2 SMPTE and the VST3 chord field are unfilled.
