@@ -6,7 +6,8 @@ use std::os::raw::c_void;
 
 use tutti_buffers::{Planes, PlanesMut, Sample};
 use tutti_plugin_types::ChannelLayout;
-use tutti_rt::PanicTally;
+use tutti_rt::{Counter, CounterWriter, PanicTally, counter};
+use tutti_units::Losses;
 
 use coreaudio_sys::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioUnitRenderActionFlags};
 
@@ -104,20 +105,6 @@ impl AlignedChannels {
         self.channels
             .iter_mut()
             .map(move |channel| &mut channel.samples[channel.lead..channel.lead + frames])
-    }
-}
-
-impl std::ops::Index<usize> for AlignedChannels {
-    type Output = [f32];
-
-    fn index(&self, ch: usize) -> &[f32] {
-        self.get(ch).expect("channel in range")
-    }
-}
-
-impl std::ops::IndexMut<usize> for AlignedChannels {
-    fn index_mut(&mut self, ch: usize) -> &mut [f32] {
-        self.get_mut(ch).expect("channel in range")
     }
 }
 
@@ -232,6 +219,10 @@ pub(crate) struct RenderScratch {
     stride: usize,
     /// Answer slots the render's pulls have taken; returns to zero each block.
     answer_pulls: usize,
+    /// Pulls refused for want of an answer slot, counted where they happen.
+    refused: CounterWriter<Losses>,
+    /// The reader of `refused`.
+    refused_pulls: Counter<Losses>,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
@@ -254,6 +245,7 @@ impl Guarded for RenderScratch {
 
 impl RenderScratch {
     pub(crate) fn new(layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
+        let (refused, refused_pulls) = counter::<Losses>();
         let out_ch = layout.outputs.count() as usize;
         let in_ch = if layout.input_elements > 0 {
             layout.inputs.count() as usize
@@ -272,11 +264,18 @@ impl RenderScratch {
             answer: AlignedChannels::new(in_ch.max(out_ch) * ANSWER_SLOTS, size),
             stride: in_ch.max(out_ch),
             answer_pulls: 0,
+            refused,
+            refused_pulls,
             sample_position: 0.0,
             block_start: 0.0,
             staged: false,
             panics,
         }
+    }
+
+    /// The count of pulls refused for want of an answer slot.
+    pub(crate) fn refused_pulls(&self) -> Counter<Losses> {
+        self.refused_pulls.clone()
     }
 
     pub(crate) fn bind_output(&mut self, frames: u32) -> *mut AudioBufferList {
@@ -373,6 +372,7 @@ fn timestamp_at(sample_time: f64) -> AudioTimeStamp {
 pub struct Renderer {
     unit: Unit,
     scratch: std::ptr::NonNull<RenderScratch>,
+    refused_pulls: Counter<Losses>,
     callback_installs: std::sync::atomic::AtomicU32,
     /// How many input elements the callback is set on; the drop withdraws it
     /// from exactly those.
@@ -400,6 +400,7 @@ impl Renderer {
     pub fn new(unit: &Unit, layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
         let scratch = Box::new(RenderScratch::new(layout, block_size, panics));
         Self {
+            refused_pulls: scratch.refused_pulls(),
             unit: unit.clone(),
             // `Box::into_raw` never returns null.
             scratch: std::ptr::NonNull::from(Box::leak(scratch)),
@@ -443,6 +444,12 @@ impl Renderer {
     pub fn input_callback_installs(&self) -> u32 {
         self.callback_installs
             .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Input pulls the callback refused because a render already held
+    /// [`ANSWER_SLOTS`] null-buffer answers; cumulative, never reset.
+    pub fn refused_pulls(&self) -> Counter<Losses> {
+        self.refused_pulls.clone()
     }
 
     /// Converts the caller's input planes into the input buffers the callback
@@ -652,8 +659,9 @@ unsafe fn fill_input(
                             n
                         })
                     });
-                    if taken.is_none() {
+                    if taken.is_none() && status == 0 {
                         status = -1;
+                        scratch.refused.add(Losses::refused(1));
                     }
                     taken
                         .and_then(|n| scratch.answer.get_mut(n * scratch.stride + ch))
@@ -1394,12 +1402,12 @@ mod tests {
     fn null_pulls_of_one_render_keep_their_own_answers() {
         let (mut scratch, ramp) = ramp_scratch(128, 0.0);
         let mut held = Vec::new();
-        for (i, offset) in [-64.0, 0.0].into_iter().chain([1.0; 6]).enumerate() {
+        for (i, offset) in [-32.0, 0.0].into_iter().chain([1.0; 6]).enumerate() {
             let (status, _, answers) = null_pull(&mut scratch, offset, 64);
             assert_eq!(status, 0, "pull {i}");
             held.push((answers[0].0, offset));
         }
-        for (ptr, offset) in held {
+        for &(ptr, offset) in &held {
             // SAFETY: the pointers name the scratch's answer slots, `64` frames long.
             let got = unsafe { std::slice::from_raw_parts(ptr, 64) };
             let lead = (-offset).max(0.0) as usize;
@@ -1407,7 +1415,17 @@ mod tests {
             assert!(got[..lead].iter().all(|&v| v == 0.0));
             assert_eq!(got[lead..], ramp[skip..skip + 64 - lead]);
         }
+        let refused = scratch.refused_pulls();
+        assert_eq!(refused.get().dropped(), 0, "eight pulls fit");
         assert_eq!(null_pull(&mut scratch, 0.0, 64).0, -1);
+        assert_eq!(refused.get(), Losses::refused(1), "the ninth is counted");
+        for (ptr, offset) in held {
+            // SAFETY: as above; the refused pull wrote nowhere.
+            let got = unsafe { std::slice::from_raw_parts(ptr, 64) };
+            let lead = (-offset).max(0.0) as usize;
+            let skip = offset.max(0.0) as usize;
+            assert_eq!(got[lead..], ramp[skip..skip + 64 - lead], "offset {offset}");
+        }
         scratch.advance(64);
         assert_eq!(null_pull(&mut scratch, 0.0, 64).0, 0);
     }
@@ -1708,7 +1726,8 @@ mod tests {
     }
 
     /// A null `mData` is never dereferenced: the callback supplies its own
-    /// pointer, the staged channel, for the frames asked (`AUComponent.h`, the
+    /// pointer, an aligned answer channel holding the staged frames, for the
+    /// frames asked (`AUComponent.h`, the
     /// null-pointer arm of `AudioUnitRender`). The byte size is the 32 frames
     /// asked, not the 256 bytes the caller's header carried, and not zero.
     #[test]
@@ -1738,12 +1757,15 @@ mod tests {
         // ways the callback must survive).
         unsafe {
             let b = &raw const (*abl).mBuffers[0];
-            assert_eq!(
-                (*b).mData as *const f32,
-                scratch.inputs[0].as_ptr(),
-                "the unit must be pointed at the staged channel"
-            );
+            let ptr = (*b).mData as *const f32;
+            assert!(!ptr.is_null(), "the unit must be given a pointer");
+            assert_eq!(ptr as usize % CHANNEL_ALIGN, 0, "16-byte aligned");
             assert_eq!((*b).mDataByteSize, 32 * 4, "the frames asked, as bytes");
+            assert_eq!(
+                std::slice::from_raw_parts(ptr, 32),
+                &block[..],
+                "the staged frames are what the unit reads"
+            );
         }
     }
 
@@ -1939,6 +1961,21 @@ mod tests {
                 "a pull with nothing to serve is flagged silent at time {time}"
             );
         }
+    }
+
+    /// A pull at a nonzero block start is answered for its time relative to the
+    /// block: the block starting at sample time 1000 answers a pull at 1004 with
+    /// the staged frames from 4, and one at 996 with four zeros then frames 0..
+    #[test]
+    fn pulls_are_answered_relative_to_a_nonzero_block_start() {
+        let (mut scratch, _) = ramp_scratch(16, 1000.0);
+        let (after, flags) = pull(&mut scratch, 0, 1004.0, 4, 2);
+        assert_eq!(after[0], [4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(after[1], [4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(flags, 0);
+        let (before, flags) = pull(&mut scratch, 0, 996.0, 6, 2);
+        assert_eq!(before[0], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(flags, 0);
     }
 
     /// `process.au#3`: a bus nothing is staged for, and a block nothing was

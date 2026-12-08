@@ -165,7 +165,8 @@ mod pulls {
     /// A pull for an input bus the host staged nothing for is answered with
     /// silence flagged as silence, and the staged bus is answered as before.
     ///
-    /// Spec: tutti.process.au#3
+    /// Untagged from `process.au#3` until the follow-up row `au-input-elements`
+    /// lands: the spec's AU row is Missing for every element past 0.
     #[test]
     fn a_pull_for_a_bus_with_no_input_is_flagged_silence() {
         let mut a = active_pulling(spec::PULLS_AND_SECOND_BUS);
