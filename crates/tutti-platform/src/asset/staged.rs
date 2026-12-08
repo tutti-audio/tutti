@@ -12,13 +12,17 @@ use crate::monotonic_ns;
 
 /// A file to be written beside a target path, and put in place when whole.
 ///
+/// A `Staged` is a value: it names the target and whether to refuse an existing one, and
+/// holds no file. [`open`](Self::open) chooses the temporary's name and creates it, so two
+/// clones of one `Staged` open two distinct temporaries.
+///
 /// This is how a path [`WriteTarget`](crate::WriteTarget) is written: the bytes go
 /// to a temporary in the target's directory, so the rename is within one file
 /// system and the target holds either what it held before or the whole new
 /// file, never a part. [`open`](Self::open) creates the temporary and hands out
 /// the [`StagedFile`] that owns it.
 ///
-/// - The temporary's name carries the target's name, a process-wide counter (two
+/// - The temporary's name, chosen at `open`, carries the target's name, a process-wide counter (two
 ///   stagings in one process never share a name) and the wall clock's
 ///   nanoseconds (two processes staging one target do not share one, unless
 ///   they stage in the same nanosecond with the same count).
@@ -41,25 +45,16 @@ use crate::monotonic_ns;
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Staged {
-    temp: PathBuf,
     target: PathBuf,
     create_new: bool,
 }
 
 impl Staged {
-    /// A staging for `target`: the temporary's name is chosen, the file is not
-    /// yet created ([`open`](Self::open) creates it).
+    /// A staging for `target`: nothing is created until [`open`](Self::open).
     pub fn new(target: &Path) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let name = target
-            .file_name()
-            .map_or_else(|| "export".to_owned(), |n| n.to_string_lossy().into_owned());
-        let nanos = monotonic_ns();
-        let count = NEXT.fetch_add(1, Ordering::Relaxed);
         Self {
-            temp: target.with_file_name(format!(".{name}.{nanos}.{count}.tmp")),
             target: target.to_path_buf(),
             create_new: false,
         }
@@ -78,9 +73,10 @@ impl Staged {
         self
     }
 
-    /// The temporary's path.
-    pub fn temp(&self) -> &Path {
-        &self.temp
+    /// Whether the commit refuses an existing target ([`create_new`](Self::create_new)).
+    #[must_use]
+    pub fn refuses_existing(&self) -> bool {
+        self.create_new
     }
 
     /// The path the file is put in place at.
@@ -95,12 +91,23 @@ impl Staged {
     /// The file system's error when the file cannot be created, or
     /// [`io::ErrorKind::AlreadyExists`] if one is at the temporary's name.
     pub fn open(self) -> io::Result<StagedFile> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = self
+            .target
+            .file_name()
+            .map_or_else(|| "export".to_owned(), |n| n.to_string_lossy().into_owned());
+        let nanos = monotonic_ns();
+        let count = NEXT.fetch_add(1, Ordering::Relaxed);
+        let temp = self
+            .target
+            .with_file_name(format!(".{name}.{nanos}.{count}.tmp"));
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&self.temp)?;
+            .open(&temp)?;
         Ok(StagedFile {
             file: Some(file),
+            temp,
             staged: self,
             keep: Arc::default(),
         })
@@ -122,6 +129,8 @@ impl Staged {
 pub struct StagedFile {
     /// `None` only inside `commit` and `drop`, once the file is closed.
     file: Option<File>,
+    /// The temporary's path; empty once renamed away.
+    temp: PathBuf,
     staged: Staged,
     /// Set when the file is to outlive the drop: a failed commit's, or a
     /// [`keep`](Self::keep).
@@ -131,7 +140,7 @@ pub struct StagedFile {
 impl StagedFile {
     /// The temporary's path.
     pub fn temp(&self) -> &Path {
-        &self.staged.temp
+        &self.temp
     }
 
     /// Closes the file as it is and leaves it at its temporary path, returned
@@ -146,7 +155,7 @@ impl StagedFile {
             let _ = file.sync_all();
         }
         self.keep.store(true, Ordering::Release);
-        std::mem::take(&mut self.staged.temp)
+        std::mem::take(&mut self.temp)
     }
 
     /// A handle that makes the drop of this file leave it, for a writer that
@@ -178,15 +187,10 @@ impl StagedFile {
             kept: temp.to_path_buf(),
             source,
         };
-        self.file()
-            .sync_all()
-            .map_err(|e| kept(&self.staged.temp, e))?;
+        self.file().sync_all().map_err(|e| kept(&self.temp, e))?;
         self.file = None;
-        let Staged {
-            temp,
-            target,
-            create_new,
-        } = &self.staged;
+        let temp = &self.temp;
+        let Staged { target, create_new } = &self.staged;
         if *create_new {
             std::fs::hard_link(temp, target).map_err(|e| kept(temp, e))?;
             // The target is whole and named; only the extra name is left, and
@@ -195,7 +199,7 @@ impl StagedFile {
         } else {
             std::fs::rename(temp, target).map_err(|e| kept(temp, e))?;
             // Renamed away: there is nothing for the drop to remove.
-            self.staged.temp = PathBuf::new();
+            self.temp = PathBuf::new();
         }
         Ok(())
     }
@@ -309,15 +313,15 @@ impl Drop for StagedFile {
     fn drop(&mut self) {
         // Closed first: an open file cannot be removed on Windows.
         self.file = None;
-        if self.keep.load(Ordering::Acquire) || self.staged.temp.as_os_str().is_empty() {
+        if self.keep.load(Ordering::Acquire) || self.temp.as_os_str().is_empty() {
             return;
         }
-        match std::fs::remove_file(&self.staged.temp) {
+        match std::fs::remove_file(&self.temp) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => tracing::warn!(
                 "platform: could not remove the staged file {}: {e}",
-                self.staged.temp.display()
+                self.temp.display()
             ),
         }
     }

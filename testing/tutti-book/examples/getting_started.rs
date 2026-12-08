@@ -11,8 +11,7 @@ use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::nodes::{OscillatorConfig, OscillatorWave};
 use tutti::{
-    Amplitude, Bounce, ChannelLayout, Encoding, Format, Hz, MainOutput, Mention, NodeDecl,
-    SampleRate, Seconds, Session, ToFile,
+    Amplitude, Bounce, Hz, MainOutput, Mention, NodeDecl, SampleRate, Seconds, Session, ToFile,
 };
 // ANCHOR_END: imports
 
@@ -55,15 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The file's name picks its format: `.flac` is FLAC.
     let mut session = tone()?;
-    let rendering = session.bounce(
-        two_seconds().main_output(
-            ToFile::new(
-                &path, // Left and right.
-                Encoding::new(Format::from_path(&path)?).width(ChannelLayout::STEREO),
-            )
-            .replace(),
-        ),
-    )?;
+    let rendering = session.bounce(two_seconds().main_output(ToFile::new(&path)))?;
     // The session renders on a thread of its own; we wait for it, then hand
     // what it made back to the session.
     let rendered = block_on(rendering.into_future());

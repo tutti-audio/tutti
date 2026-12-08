@@ -185,7 +185,7 @@ fn fold_between<F: Float>(src: &ChannelSet, dst: &ChannelSet) -> Result<Option<F
 /// into a file begun for a [`ToFile`].
 ///
 /// The file is written to a temporary beside its path (which the encoder removes unless it
-/// is finalized and committed) unless the destination is `in_place`. A render the format
+/// is finalized and committed) unless the destination is [`in_place`](ToFile::in_place). A render the format
 /// cannot hold is refused by [`new`](Self::new), before the temporary exists: the encoder
 /// judges the frames the file will hold, which are the planned frames at the output rate
 /// ([`tutti_dsp::resampled_frames`]). An open-ended source (no plan) is judged on each
@@ -237,8 +237,9 @@ impl<F: FftFloat> Chain<F> {
     /// # Errors
     ///
     /// [`EncodeError::Spec`] and [`EncodeError::WavTooLarge`] for a file the format cannot
-    /// hold, [`EncodeError::Exists`] for an existing path without
-    /// [`replace`](ToFile::replace), [`EncodeError::Fold`] for channels the fold cannot
+    /// hold, [`EncodeError::UnknownExtension`] for a path with no encoding stated whose extension names no
+    /// format, [`EncodeError::Exists`] for an existing path under
+    /// [`create_new`](ToFile::create_new), [`EncodeError::Fold`] for channels the fold cannot
     /// place, [`EncodeError::Resample`] for a rate or width the converter cannot take, and
     /// the errors of [`EncoderOptions::wrap`] otherwise.
     pub fn new(
@@ -247,9 +248,20 @@ impl<F: FftFloat> Chain<F> {
         source_rate: SampleRate,
         planned: Option<Samples>,
     ) -> Result<Self> {
-        let stages = Stages::new(to.channel_set(), to.resampling(), source, source_rate)?;
-        let spec = spec_of(to.format(), to.channel_set(), source, to.rate(source_rate));
-        let encoder = to.create(options_of(&spec, source_rate, planned))?;
+        let encoding = to.resolve()?;
+        let stages = Stages::new(
+            encoding.channel_set(),
+            encoding.resampling(),
+            source,
+            source_rate,
+        )?;
+        let spec = spec_of(
+            encoding.format(),
+            encoding.channel_set(),
+            source,
+            encoding.rate(source_rate),
+        );
+        let encoder = to.create(&encoding, options_of(&spec, source_rate, planned))?;
         Ok(Self {
             stages,
             encoder,
