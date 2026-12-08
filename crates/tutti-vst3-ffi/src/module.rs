@@ -121,9 +121,10 @@ pub struct Module {
 struct Parts {
     // Declaration order IS teardown order. Rust drops fields top-to-bottom, and
     // the module contract is: release the factory (and everything it can call
-    // back into), then run the module exit point, then unload the DSO. So the
-    // factory pointers come first, the host context next (the factory may hold
-    // a borrowed pointer to it), `_entry` after that, and `_library` last.
+    // back into), then run the module exit point, then unload the DSO (unless
+    // the factory asked to stay mapped). So the factory pointers come first, the
+    // host context next (the factory may hold a borrowed pointer to it),
+    // `_entry` after that, and `_mapping` last.
     factory: ComPtr<IPluginFactory>,
     /// `IPluginFactory3` when the plugin implements it — the version that adds
     /// `setHostContext` and `getClassInfoUnicode`. `None` for factories that
@@ -141,13 +142,37 @@ struct Parts {
     /// Runs the paired module exit point (`bundleExit` / `ModuleExit` /
     /// `ExitDll`) on drop. Held only for that side effect.
     _entry: ModuleEntry,
-    _library: Library,
+    _mapping: Mapping,
+}
+
+/// The loaded library, and whether it may be unmapped.
+///
+/// A factory that sets `kComponentNonDiscardable` asks not to be unloaded before
+/// process exit: its library stays mapped after this drops, and a later open of
+/// the same path finds the image as it was left. Any other library unmaps.
+#[derive(Debug)]
+struct Mapping {
+    library: Option<Library>,
+    /// The factory's `kComponentNonDiscardable`, read once in [`Module::open`].
+    non_discardable: bool,
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        if let Some(library) = self.library.take()
+            && self.non_discardable
+        {
+            // The one place a library is kept past its owner: a leaked handle
+            // never unmaps the image.
+            std::mem::forget(library);
+        }
+    }
 }
 
 impl std::fmt::Debug for Module {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Module")
-            .field("_library", &self.parts._library)
+            .field("mapping", &self.parts._mapping)
             .finish_non_exhaustive()
     }
 }
@@ -158,7 +183,7 @@ impl std::fmt::Debug for Module {
 // worker threads). Towards the host the factory is read-only once built:
 // `setHostContext`, its one mutating call, runs inside `open` under `MODULE_LOCK`,
 // before the `Arc` exists. The other fields never move
-// under a shared reference: `_library` unloads only in `Drop`, which `Arc`
+// under a shared reference: `_mapping` unloads only in `Drop`, which `Arc`
 // serialises (and `MODULE_LOCK` orders against every other open and drop), and `run_loop` is `Mutex`-guarded (see `com/run_loop.rs`).
 unsafe impl Send for Module {}
 // SAFETY: see `Send` above.
@@ -295,6 +320,9 @@ impl Module {
             unsafe { f3.setHostContext(raw) };
         }
 
+        let non_discardable =
+            factory_info(&factory).is_some_and(|info| info.component_non_discardable());
+
         Ok(Arc::new(Self {
             parts: ManuallyDrop::new(Parts {
                 factory,
@@ -302,7 +330,10 @@ impl Module {
                 _host_context: host_context,
                 run_loop,
                 _entry: entry,
-                _library: library,
+                _mapping: Mapping {
+                    library: Some(library),
+                    non_discardable,
+                },
             }),
         }))
     }
@@ -311,10 +342,7 @@ impl Module {
     /// `getFactoryInfo` call.
     #[must_use]
     pub fn factory_info(&self) -> Option<FactoryInfo> {
-        let mut info: PFactoryInfo = zeroed();
-        // SAFETY: `info` is a valid out-parameter for the call.
-        let result = unsafe { self.parts.factory.getFactoryInfo(&mut info) };
-        check(result).ok().map(|()| FactoryInfo::from_c(&info))
+        factory_info(&self.parts.factory)
     }
 
     /// Number of plugin classes exposed by this factory (audio processors,
@@ -498,6 +526,14 @@ impl Module {
     }
 }
 
+/// One `getFactoryInfo` call: the one reading of the factory's flags.
+fn factory_info(factory: &ComPtr<IPluginFactory>) -> Option<FactoryInfo> {
+    let mut info: PFactoryInfo = zeroed();
+    // SAFETY: `info` is a valid out-parameter for the call.
+    let result = unsafe { factory.getFactoryInfo(&mut info) };
+    check(result).ok().map(|()| FactoryInfo::from_c(&info))
+}
+
 /// Vendor identification and factory flags, read from
 /// `IPluginFactory::getFactoryInfo`.
 #[derive(Debug, Clone)]
@@ -534,8 +570,8 @@ impl FactoryInfo {
     }
 
     /// The plugin asks not to be unloaded before process exit
-    /// (`kComponentNonDiscardable`).
-    pub fn component_non_discardable(&self) -> bool {
+    /// (`kComponentNonDiscardable`); [`Module::open`] keeps its library mapped.
+    fn component_non_discardable(&self) -> bool {
         self.flags.contains(FactoryFlags::COMPONENT_NON_DISCARDABLE)
     }
 

@@ -75,6 +75,7 @@ members = [
     "testing/tutti-clap-test-plugin",
     "testing/tutti-shared-plugin",
     "testing/tutti-shared-plugin-vst3-cpp",
+    "testing/tutti-vst3-flags-plugin",
     "testing/tutti-plugin-contract",
     # SOFA to tutti HRIR sphere converter: an offline tool, reads AES69 files.
     "testing/tutti-hrir-convert",

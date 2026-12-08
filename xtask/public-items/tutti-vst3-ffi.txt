@@ -89,7 +89,6 @@ fn conformance::clear_observer
 fn conformance::set_observer
 fn error::Vst3Error::from_code
 fn module::FactoryInfo::classes_discardable
-fn module::FactoryInfo::component_non_discardable
 fn module::FactoryInfo::unicode_strings
 fn module::LoadError::path
 fn module::LoadError::stage

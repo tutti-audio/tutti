@@ -3871,6 +3871,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-vst3-flags-plugin"
+version = "0.1.0"
+dependencies = [
+ "vst3",
+]
+
+[[package]]
 name = "tutti-vst3-host"
 version = "0.0.1"
 dependencies = [
@@ -3895,6 +3902,7 @@ dependencies = [
  "tutti-units",
  "tutti-voicing",
  "tutti-vst3-ffi",
+ "tutti-vst3-flags-plugin",
  "tutti-vst3-host",
  "vst3",
 ]
