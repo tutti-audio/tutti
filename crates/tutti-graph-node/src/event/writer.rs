@@ -98,7 +98,7 @@ impl EventDensity {
     #[must_use]
     pub const fn per_grid(grid: PlayGrid, events_per_point: u32) -> Self {
         Self {
-            per_kiloframe: events_per_point.saturating_mul(1024) / grid.stride(),
+            per_kiloframe: events_per_point.saturating_mul(1024) / grid.get().get(),
         }
     }
 

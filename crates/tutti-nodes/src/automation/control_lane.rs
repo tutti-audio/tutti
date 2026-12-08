@@ -1114,7 +1114,7 @@ impl<K: LaneKind> Block<'_, K> {
         }
         if !d.is_finite() {
             // Ramping into a steady value: one grid step.
-            d = f64::from(CONTROL_GRID.stride());
+            d = f64::from(CONTROL_GRID.get().get());
         }
         // A corner on a frame computes a hair off it (a beat in frames): it
         // is that frame's, not the next one's.
@@ -1394,7 +1394,7 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             span,
             addr: self.addr,
             unit,
-            stride: u64::from(CONTROL_GRID.stride()),
+            stride: u64::from(CONTROL_GRID.get().get()),
             truncate: false,
             seconds: has_seconds(program),
             resend: resync,

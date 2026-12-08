@@ -274,7 +274,7 @@ fn check_grid(
         out.extend(block(&mut ed, &mut exec, &t, &TransportChanges::NONE, n));
         clock.advance(Samples::new(n), None);
     }
-    let step = tutti_music::CONTROL_GRID.stride() as usize;
+    let step = tutti_music::CONTROL_GRID.get().get() as usize;
     let at = |f: usize| {
         let mut c = FrameClock::new(Beat::new(0.0), TEMPO, SampleRate::of(RATE));
         c.advance(Samples::new(f), None);

@@ -3,29 +3,30 @@
 //!
 //! Both plugin nodes deliver through it: the out-of-process node, whose
 //! chunk is the pipeline's and is handed to the bridge, and the in-process
-//! node (`node`), whose chunk is the block and is
-//! handed to the plugin's Processor as the block's parameter changes. What
-//! follows says "the bridge"; for the in-process node read "the plugin
-//! instance", and "no free buffer" as "no Processor in hand".
+//! node (`node`), whose chunk is the block and is handed to the plugin's
+//! Processor as the block's parameter changes. What follows says "the
+//! bridge"; for the in-process node read "the plugin instance", and "no
+//! free buffer" as "no Processor in hand".
 //!
 //! # Capacity
 //!
 //! The plugin's parameter list is read once, when the client is loaded
 //! (`PluginClient::new`, which blocks on the plugin-server anyway), and
 //! [`ParamDelivery::new`] sizes everything from it on the control thread:
-//! one slot per parameter, plus [`ParameterChanges::SPARE_QUEUES`] for addresses the list did
-//! not name (a plugin that grows a parameter later, or a list the server
-//! could not give). A chunk's [`ParameterChanges`] has room for a queue per
-//! slot, so every parameter can move in the same chunk. The bridge's buffers are reserved with the same
-//! room (`AudioBridge::reserve_param_changes`).
+//! one slot per parameter, plus [`ParameterChanges::SPARE_QUEUES`] for
+//! addresses the list did not name (a plugin that grows a parameter later,
+//! or a list the server could not give). A chunk's [`ParameterChanges`] has
+//! room for a queue per slot, so every parameter can move in the same chunk.
+//! The bridge's buffers are reserved with the same room
+//! (`AudioBridge::reserve_param_changes`).
 //!
 //! **Points.** Each queue has room for [`points_for`] the chunk: one point
 //! per 32 frames (a control lane's grid), one for the chunk's last frame,
 //! and 256 more (a lane's corners in one block):
-//! [`ParameterQueue::chunk_room`]. It is
-//! sized in [`prepare`](ParamDelivery::prepare) once the chunk length is
-//! known (`ParameterChanges::reserved_bridged`, here and in the bridge's
-//! buffers). That room is logical: each queue owns
+//! [`ParameterQueue::chunk_room`]. It is sized in
+//! [`prepare`](ParamDelivery::prepare) once the chunk length is known
+//! (`ParameterChanges::reserved_bridged`, here and in the bridge's buffers).
+//! That room is logical: each queue owns
 //! `ParameterChanges::FLOOR_POINTS` points, and a queue that needs more
 //! takes a block of the full room from the chunk's shared pool
 //! (`ParameterChanges::make_room`), so the memory follows the points a
@@ -61,12 +62,12 @@
 //!
 //! A slot holds what the node's sources give a parameter: a **base**, an
 //! **offset** and a **range** (`ParamKind::Offset`, `ParamKind::Range`; none
-//! means 0 and the whole of 0 to 1). The value a point carries is the base plus the
-//! offset, held to the range; with no base yet there is no point. The range is
-//! a presence level: a lane sends it at frame 0 of every block it runs, and a
-//! block whose events carry none for a parameter
-//! ([`end_holds`](ParamDelivery::end_holds)) puts that parameter's offset and
-//! range back. The base is never moved by an offset or a range.
+//! means 0 and the whole of 0 to 1). The value a point carries is the base
+//! plus the offset, held to the range; with no base yet there is no point.
+//! The range is a presence level: a lane sends it at frame 0 of every block
+//! it runs, and a block whose events carry none for a parameter
+//! ([`end_holds`](ParamDelivery::end_holds)) puts that parameter's offset
+//! and range back. The base is never moved by an offset or a range.
 //!
 //! # Changes only
 //!
@@ -102,11 +103,11 @@
 //!   host's value actually moves;
 //! - **a fork** starts from it: the live node's record is read just before
 //!   the live state is saved, and the fork's delivery is seeded with it
-//!   ([`seed`](ParamDelivery::seed), `fork.rs` and
-//!   `node/fork.rs`), so a fork loaded with that state sends
-//!   what the live one would, and an export renders what live playback
-//!   plays (as a DAW's does). A value delivered between the read and the
-//!   save is in the state and is sent to the fork once more, harmlessly.
+//!   ([`seed`](ParamDelivery::seed), `fork.rs` and `node/fork.rs`), so a
+//!   fork loaded with that state sends what the live one would, and an
+//!   export renders what live playback plays (as a DAW's does). A value
+//!   delivered between the read and the save is in the state and is sent to
+//!   the fork once more, harmlessly.
 //!
 //! An editor edit also writes the lane's knob.
 //!
@@ -120,10 +121,10 @@
 //! ([`ParamDeliveryStats::chunks_deferred`]). Without this a dropped change
 //! would never be re-sent, because the host's value no longer changes.
 //!
-//! Nothing here allocates on the audio thread: the slots and the staged
-//! list are reserved in [`new`](ParamDelivery::new), the chunk's queues and
-//! their points in [`prepare`](ParamDelivery::prepare), and a learned
-//! address is inserted within that capacity.
+//! Nothing here allocates on the audio thread: the slots and the staged list
+//! are reserved in [`new`](ParamDelivery::new), the chunk's queues and their
+//! points in [`prepare`](ParamDelivery::prepare), and a learned address is
+//! inserted within that capacity.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -811,21 +812,24 @@ impl ParamDelivery {
     /// the one the plugin already has from this node (see the module docs).
     /// A corner: when the queue is full (its room, or its floor with the
     /// chunk's shared pool spent) it evicts a grid point
-    /// ([`grid_point`](Self::grid_point)), and only a queue of corners has
-    /// its latest point replaced, counted as merged: the latest value wins,
-    /// so a chunk spanning several blocks ends exact.
-    /// The value is the slot's base: the point is its sum with the offset and
-    /// range the node's sources still hold on `address`, so with none held it
-    /// is `value`.
-    /// `false` when `address` has no slot (counted). Allocation-free.
+    /// ([`grid_point`](Self::grid_point)), and only a queue of corners has its
+    /// latest point replaced, counted as merged: the latest value wins, so a
+    /// chunk spanning several blocks ends exact. The value is the slot's base
+    /// (one that is not finite leaves it): the point is its sum with the
+    /// offset and range the sources hold. `false` when `address` has no slot
+    /// (counted). Allocation-free.
     pub fn point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
-        self.moved(address, offset, false, |slot| slot.base = Some(value))
+        self.moved(address, offset, false, |slot| {
+            slot.base = value.is_finite().then_some(value).or(slot.base)
+        })
     }
 
     /// [`point`](Self::point) for a grid point (a frame whose play count is
     /// a multiple of 32): dropped first when its queue is full, and counted.
     pub fn grid_point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
-        self.moved(address, offset, true, |slot| slot.base = Some(value))
+        self.moved(address, offset, true, |slot| {
+            slot.base = value.is_finite().then_some(value).or(slot.base)
+        })
     }
 
     /// The node's offset source moves `address`'s offset to `value` at chunk
@@ -1045,9 +1049,13 @@ impl ParamDelivery {
             q => {
                 let q = q as usize;
                 let slot = &self.slots[i];
-                if !forced && slot.host_write && slot.sent == Some(value) {
-                    // A value the node's sources hold still, after a host
-                    // write in this chunk: unchanged, so it does not undo it.
+                if !forced
+                    && slot.host_write
+                    && (slot.sent == Some(value) || slot.node_value == Some(value))
+                {
+                    // The sources hold the value still after a host write: as
+                    // last sent, or as placed earlier in this chunk beneath it
+                    // (`node_value`; none when the write opened the queue).
                     return;
                 }
                 if self.changes.queues[q]
@@ -1100,16 +1108,12 @@ impl ParamDelivery {
             self.grid.set(q, k, grid);
         }
         // Staged only where the chunk now ends on it: stored, or merged into
-        // the latest point. (A queue that freed a grid point's slot always
-        // stores; were it not to, the chunk would not carry the value, and
-        // it is not staged. Unreachable, so no test can pin it.)
+        // the latest point (a queue that freed a grid point's slot always stores).
         if stored || merged {
             if forced {
-                // The node's own latest value in the chunk, beneath the write:
-                // when the write took the place of the latest point (`merged`:
-                // a queue of corners that is full) that value is not in the
-                // chunk, the plugin never gets it, and it is not what the node
-                // delivered.
+                // The node's own latest value in the chunk, beneath the write;
+                // when the write replaced the latest point (`merged`) that
+                // value is not in the chunk and was never delivered.
                 if prior_node.is_some() && !merged {
                     self.slots[i].node_value = prior_node;
                 }
@@ -1421,10 +1425,9 @@ mod tests {
     }
 
     /// **A host write after a source's point in a chunk does not undo the
-    /// record of that point**: the source's value is what the node delivered, so
-    /// the source holding it still at the next chunk sends nothing and the
-    /// write stands. A record left at the value before the chunk would see the
-    /// held value as a change and send it over the write.
+    /// record of that point**: the source's value is what the node delivered,
+    /// so the source holding it still at the next chunk sends nothing and the
+    /// write stands (a record left at the earlier value would resend it).
     #[test]
     fn a_write_mid_chunk_is_not_undone_by_a_held_source_at_the_next_chunk() {
         let (mut d, _) = delivery(4);
@@ -1438,8 +1441,41 @@ mod tests {
         d.point(op(2), at_frame(0), 0.25);
         assert!(
             chunk(&d).is_empty(),
-            "the held source value was sent again over the write"
+            "the held value was sent over the write"
         );
+    }
+
+    /// **A steady source re-placing its chunk value after a host write does
+    /// not undo it**: the chunk ends on the write, the next sends nothing.
+    #[test]
+    fn a_steady_source_after_a_write_in_the_chunk_does_not_undo_it() {
+        let (mut d, _) = delivery(4);
+        d.begin();
+        d.point(op(1), at_frame(0), 0.25);
+        hand_off(&mut d, true);
+        d.begin();
+        d.point(op(1), at_frame(0), 0.5);
+        assert!(d.write(op(1), at_frame(10), 0.875, 0));
+        d.point(op(1), at_frame(32), 0.5);
+        let ends = [(op(1), vec![(0, 0.5), (10, 0.875)])];
+        assert_eq!(chunk(&d), ends, "the steady value undid the write");
+        hand_off(&mut d, true);
+        assert_eq!(d.slots[1].sent, Some(0.5));
+        d.begin();
+        d.point(op(1), at_frame(0), 0.5);
+        assert!(chunk(&d).is_empty(), "the held value undid the write");
+    }
+
+    /// **A NaN point leaves the base where it was**; offsets still move it.
+    #[test]
+    fn a_nan_point_leaves_the_base_and_later_offsets_still_move_it() {
+        let (mut d, _) = delivery(4);
+        d.begin();
+        d.point(op(0), at_frame(0), 0.25);
+        d.point(op(0), at_frame(4), f64::NAN);
+        d.grid_point(op(0), at_frame(8), f64::NAN);
+        d.offset(op(0), at_frame(12), 0.5);
+        assert_eq!(chunk(&d), vec![(op(0), vec![(0, 0.25), (12, 0.75)])]);
     }
 
     /// **A write drained in an epoch a load has since ended is not sent**: it

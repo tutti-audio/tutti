@@ -98,7 +98,6 @@ fn note::PitchClass::semitones_above_c
 fn note::PitchClass::sharp_name
 fn play_grid::PlayGrid::get
 fn play_grid::PlayGrid::new
-fn play_grid::PlayGrid::stride
 fn smpte::SmpteFrameRate::frame_period
 fn smpte::SmpteFrameRate::frames_at
 fn smpte::SmpteFrameRate::is_drop_frame

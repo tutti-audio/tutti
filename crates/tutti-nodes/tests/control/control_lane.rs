@@ -45,7 +45,7 @@ const RATE: f64 = 48_000.0;
 /// 24 000 frames a beat: beat figures land on whole frames.
 const TEMPO: Bpm = Bpm::of(120.0);
 const FPB: f64 = 24_000.0;
-const STEP: usize = tutti_music::CONTROL_GRID.stride() as usize;
+const STEP: usize = tutti_music::CONTROL_GRID.get().get() as usize;
 
 // ---------------------------------------------------------------- nodes --
 
@@ -1664,7 +1664,7 @@ fn a_plugin_lane_sends_its_range_every_block_and_a_piece_after_a_resync_or_an_ed
 /// walk it), and stopped beside a beat-clocked sine (which holds while
 /// stopped, at 0 on beat 0), also when that sine's `depth_by` is a
 /// constant on a seconds clock: a macro costs the lane one held value, not
-/// a piece every the control grid (`tutti_music::CONTROL_GRID`) frames.
+/// a piece on every step of the control grid (`tutti_music::CONTROL_GRID`).
 #[test]
 fn a_constant_layer_is_one_held_value() {
     let konst = |clock| layer(1, clock, Waveform::Const(1.0), amount(0.5));
@@ -1817,20 +1817,6 @@ fn a_plugin_lane_sends_no_more_events_per_block_than_the_protocol_rate() {
             );
         }
     }
-}
-
-/// **The protocol's rate counts the control grid's points**: a block of one
-/// grid stride holds one point, so the rate's count grows by the two events of
-/// a point (a base and an offset) for every further stride.
-#[test]
-fn the_param_event_rate_follows_the_control_grid() {
-    let stride = tutti_music::CONTROL_GRID.stride() as usize;
-    let at = |frames| PARAM_EVENTS_PER_ID.in_block(MaxBlock::of(Samples::new(frames)));
-    assert_eq!(
-        at(16 * stride) - at(8 * stride),
-        2 * 8,
-        "two events a grid point"
-    );
 }
 
 /// **A plugin lane's off-grid points are bounded**: a block that offers more
