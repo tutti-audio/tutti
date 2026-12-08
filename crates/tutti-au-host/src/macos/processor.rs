@@ -1092,7 +1092,7 @@ mod tests {
     use crate::instance::AuLoaded;
     use tutti_buffers::{InputOutput, Planes, PlanesMut};
     use tutti_plugin_types::{Loaded, MaxBlock, ParameterChanges, Prepare, SampleRate};
-    use tutti_units::{Losses, ParamId};
+    use tutti_units::ParamId;
 
     fn delay() -> (AuProcessor, crate::controller::AuController) {
         let desc = ComponentKey::new(
