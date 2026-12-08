@@ -118,14 +118,14 @@ impl Hosting {
                 Ok(TransportLine {
                     cells: cells.clone(),
                     slot,
-                    served: None,
+                    served_refused: None,
                 })
             }),
             Hosting::OutOfProcess(served) => Some(served.calls.attach_transport(bell).map(
-                |(cells, slot)| TransportLine {
+                |(cells, slot, refused)| TransportLine {
                     cells,
                     slot,
-                    served: Some(served.calls.clone()),
+                    served_refused: Some(refused),
                 },
             )),
         }
@@ -133,12 +133,12 @@ impl Hosting {
 }
 
 /// What a taker of a plugin's transport requests holds: where they wait, the
-/// slot of the bell that tells it, and the plugin's server when it runs in
-/// another process (which counts the requests it refused).
+/// slot of the bell that tells it, and a reader of the requests the plugin's
+/// server refused when it runs in another process.
 pub(crate) struct TransportLine {
     pub(crate) cells: TransportCells,
     pub(crate) slot: BellSlot,
-    pub(crate) served: Option<IpcController>,
+    pub(crate) served_refused: Option<tutti_rt::Tally<u64>>,
 }
 
 /// What a handle over a plugin in a plugin-server process reaches it through.

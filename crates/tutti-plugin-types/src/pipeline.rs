@@ -437,6 +437,12 @@ impl ChunkCounters {
         }
     }
 
+    /// A reader of the transport requests the server told it refused, shared:
+    /// it keeps no connection alive.
+    pub fn transport_refused_tally(&self) -> tutti_rt::Tally<u64> {
+        self.server_transport_refused.tally()
+    }
+
     /// See `PluginControls::chunk_in_flight_answered`.
     pub fn in_flight_answered(&self) -> bool {
         let seq = self.in_flight.load(Ordering::Acquire);

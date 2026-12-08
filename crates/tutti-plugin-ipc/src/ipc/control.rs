@@ -472,7 +472,11 @@ impl IpcController {
 
     /// Makes `bell` the one a queued transport request rings, and returns the
     /// queue the plugin's requests wait in, as they arrive from the server and
-    /// the editor instance, and the slot the bell is in.
+    /// the editor instance, the slot the bell is in, and a reader of the
+    /// requests the server refused at a full queue, as its latest
+    /// `News::ServerLosses` told (the requests this side refused are the
+    /// queue's own). The reader holds no link to the server: it does not keep
+    /// the plugin's process alive.
     ///
     /// # Errors
     ///
@@ -484,17 +488,12 @@ impl IpcController {
         (
             tutti_plugin_types::TransportCells,
             tutti_plugin_types::BellSlot,
+            tutti_rt::Tally<u64>,
         ),
         tutti_plugin_types::Attached,
     > {
-        self.link.bridge.audio().attach_transport(bell)
-    }
-
-    /// The transport requests the server refused at a full queue, as its
-    /// latest `News::ServerLosses` told. The requests this side refused are
-    /// [`attach_transport`](Self::attach_transport)'s queue's.
-    pub fn transport_refused(&self) -> tutti_units::Losses {
-        self.link.counters.server_losses().transport_refused
+        let (cells, slot) = self.link.bridge.audio().attach_transport(bell)?;
+        Ok((cells, slot, self.link.counters.transport_refused_tally()))
     }
 
     /// The plugin's log lines lost before the node could log them: what

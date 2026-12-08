@@ -3,12 +3,11 @@
 use super::{Ability, Door};
 use crate::control_handle::TransportLine;
 use tutti_derive::OpaqueDebug;
-use tutti_plugin_ipc::IpcController;
 use tutti_plugin_types::{
     AbilityId, Absent, Attached, BellSlot, PluginClass, PluginFormat, TransportCells,
     TransportRequest,
 };
-use tutti_rt::Listener;
+use tutti_rt::{Listener, Tally};
 use tutti_units::Losses;
 
 /// The ability to take a CLAP plugin's requests of the host's transport: the
@@ -25,8 +24,9 @@ pub struct ClapTransportControl {
     /// The slot the facet's bell is in, detached at the drop.
     slot: BellSlot,
     listener: Listener,
-    /// The plugin's server, when it runs in another process.
-    served: Option<IpcController>,
+    /// The requests the plugin's server refused, when it runs in another
+    /// process. It keeps no connection to the server.
+    served_refused: Option<Tally<u64>>,
 }
 
 /// Whether the plugin's format has the extension: CLAP only. VST3, VST2 and AU
@@ -50,7 +50,7 @@ impl Ability for ClapTransportControl {
         let TransportLine {
             cells,
             slot,
-            served,
+            served_refused,
         } = door
             .hosting
             .attach_transport(bell)
@@ -60,7 +60,7 @@ impl Ability for ClapTransportControl {
             cells,
             slot,
             listener,
-            served,
+            served_refused,
         })
     }
 }
@@ -94,9 +94,9 @@ impl ClapTransportControl {
     #[must_use]
     pub fn overflow(&self) -> Losses {
         let served = self
-            .served
+            .served_refused
             .as_ref()
-            .map_or(Losses::NONE, IpcController::transport_refused);
+            .map_or(Losses::NONE, |told| Losses::refused(told.get()));
         self.cells.refused() + served
     }
 }

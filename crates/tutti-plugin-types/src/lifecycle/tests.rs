@@ -149,7 +149,6 @@ fn req(s: State, r: Request) -> State {
 /// A transport request is the application's to take from the plugin's facet,
 /// not the plugin's own affair: whatever the plugin is doing, the lifecycle
 /// plans nothing for it and tells nothing.
-/// Spec: clap.ext.transport_control.host.request_start
 #[test]
 fn a_transport_request_changes_nothing_and_is_told_to_no_one() {
     let p = prep(0);
