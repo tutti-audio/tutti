@@ -147,12 +147,12 @@ pub(crate) trait RenderEnd: Render + Send {
 
 /// [`RenderEnd`] over the format's Processor, in a handoff.
 pub(crate) struct End<P: Processor> {
-    rt: Rt<P>,
+    rt: Rt<P, tutti_plugin_types::Recall>,
     gates: HostGates,
 }
 
 impl<P: Processor> End<P> {
-    pub(crate) fn new(rt: Rt<P>, gates: HostGates) -> Self {
+    pub(crate) fn new(rt: Rt<P, tutti_plugin_types::Recall>, gates: HostGates) -> Self {
         Self { rt, gates }
     }
 }

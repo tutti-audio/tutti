@@ -23,6 +23,9 @@
 //!   lend, a recall and a second lend, every value lent ends in the control
 //!   end's hands (taken, withdrawn or refused), and none drops before the
 //!   control end drops it;
+//! - **a reason is one a recall wrote, and a lend's value is found**: an audio
+//!   end that read the reason of a recall and later reads none (a lend cleared
+//!   it) finds the lent value at its next poll;
 //! - **the ends dropped against each other**, the audio end holding a value,
 //!   free it exactly once.
 
@@ -31,7 +34,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use loom::thread;
-use tutti_rt::{Handback, Rt, handoff};
+use tutti_rt::{AtomicWord, Handback, Rt, handoff, handoff_with_reason};
 
 /// Executions loom ran, to report.
 static RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -79,7 +82,7 @@ fn a_lent_value_is_in_one_place_and_a_recall_is_never_lost() {
             }
             rt
         });
-        let withdrawn = hand.recall();
+        let withdrawn = hand.recall(());
         let mut rt: Rt<Tracked> = audio.join().unwrap();
 
         let returned = hand.take().map(Handback::into_inner);
@@ -117,7 +120,7 @@ fn a_lend_racing_a_return_loses_and_duplicates_nothing() {
         let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "taken");
-        assert!(hand.recall().is_none(), "held by the audio end");
+        assert!(hand.recall(()).is_none(), "held by the audio end");
 
         let audio = thread::spawn(move || {
             let _ = rt.poll(stop);
@@ -138,7 +141,7 @@ fn a_lend_racing_a_return_loses_and_duplicates_nothing() {
         if let Some(v) = &returned {
             ids.push(v.id);
         }
-        let offered = hand.recall();
+        let offered = hand.recall(());
         if let Some(v) = &offered {
             ids.push(v.id);
         }
@@ -182,7 +185,7 @@ fn lends_overlapping_the_polls_are_ordered_with_them() {
         if let Some(v) = &refused {
             ids.push(v.id);
         }
-        let offered = hand.recall();
+        let offered = hand.recall(());
         if let Some(v) = &offered {
             ids.push(v.id);
         }
@@ -204,7 +207,7 @@ fn a_lend_never_erases_a_recall_for_a_held_value() {
         let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "A taken");
-        assert!(hand.recall().is_none(), "A is held: the bit is raised");
+        assert!(hand.recall(()).is_none(), "A is held: the bit is raised");
 
         let audio = thread::spawn(move || {
             let _ = rt.poll(stop);
@@ -243,7 +246,7 @@ fn the_audio_end_goes_after(polls: usize) {
             drop(rt);
         });
         let mut mine = Vec::new();
-        mine.extend(hand.recall());
+        mine.extend(hand.recall(()));
         mine.extend(hand.lend(Tracked::new(2, &drops)).err());
         audio.join().unwrap();
         assert!(hand.borrower_gone());
@@ -263,7 +266,7 @@ fn the_audio_end_goes_after(polls: usize) {
                 }
             }
         }
-        mine.extend(hand.recall());
+        mine.extend(hand.recall(()));
         assert_eq!(
             drops.load(Ordering::SeqCst),
             0,
@@ -313,5 +316,70 @@ fn the_ends_dropped_against_each_other_free_a_held_value_once() {
         drop(hand);
         audio.join().unwrap();
         assert_eq!(drops.load(Ordering::SeqCst), 1, "freed once");
+    });
+}
+
+/// Why a value was recalled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, AtomicWord)]
+enum Why {
+    Unstated,
+    Rate,
+    Restart,
+}
+
+/// The audio end holds a value; the control end recalls it for a reason,
+/// collects it and lends a second. Whatever the interleaving, a reason the
+/// audio end reads is one a recall wrote, and once it has read the recall's
+/// reason, a later read of none means the lend is on offer: the next poll
+/// finds it.
+#[test]
+fn an_audio_end_that_reads_no_reason_after_a_lend_finds_the_value() {
+    loom::model(|| {
+        let drops = std::sync::Arc::new(AtomicUsize::new(0));
+        let (mut hand, mut rt) = handoff_with_reason::<Tracked, Why>(Why::Unstated);
+        assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
+        assert!(rt.poll(stop).is_some(), "taken");
+
+        let audio = thread::spawn(move || {
+            let mut saw_reason = false;
+            for _ in 0..3 {
+                let polled = rt.poll(stop).is_some();
+                match rt.away() {
+                    Some(why) => {
+                        assert_ne!(why, Why::Unstated, "a reason a recall wrote");
+                        saw_reason = true;
+                    }
+                    None if saw_reason && !polled => {
+                        assert!(
+                            rt.poll(stop).is_some(),
+                            "no reason after a lend: the value is on offer"
+                        );
+                    }
+                    None => {}
+                }
+            }
+            rt
+        });
+        assert!(hand.recall(Why::Rate).is_none(), "held");
+        assert!(
+            hand.recall(Why::Restart).is_none(),
+            "still held or returned"
+        );
+        // The control end collects the value once the audio end returned it,
+        // then lends the second; the lend is refused until the bit is clear.
+        let second = Tracked::new(2, &drops);
+        let mut back = None;
+        let mut lent = Some(second);
+        for _ in 0..3 {
+            back = back.or_else(|| hand.take());
+            if let Some(v) = lent.take() {
+                lent = hand.lend(v).err();
+            }
+            thread::yield_now();
+        }
+        let mut rt = audio.join().unwrap();
+        assert_ne!(rt.away(), Some(Why::Unstated), "no recall wrote it");
+        drop((back, lent, hand, rt.take_held()));
+        drop(rt);
     });
 }

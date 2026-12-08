@@ -45,7 +45,7 @@ pub(crate) struct Wired<L: Loaded, F: Float> {
 fn wire<L, F>(
     main: MainThreadMarker,
     mut inner: Instance<L>,
-    rt: tutti_rt::Rt<L::Processor>,
+    rt: tutti_rt::Rt<L::Processor, tutti_plugin_types::Recall>,
     origin: Option<Reload>,
     sample_rate: tutti_units::SampleRate,
     spares: usize,

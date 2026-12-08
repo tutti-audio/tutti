@@ -56,8 +56,8 @@ fn tag(effect: &Effect) -> Fx {
         Effect::CallActivate(p) => Fx::Activate(*p),
         Effect::CallDeactivate => Fx::Deactivate,
         Effect::Rebuild => Fx::Rebuild,
-        Effect::Recall => Fx::Recall,
-        Effect::RecallForRestart => Fx::RecallRestart,
+        Effect::Recall(Recall::Rate) => Fx::Recall,
+        Effect::Recall(Recall::Restart) => Fx::RecallRestart,
         Effect::Lend => Fx::Lend,
         Effect::SetMode(mode) => Fx::SetMode(*mode),
         Effect::ReadLatency => Fx::Latency,
@@ -354,7 +354,7 @@ impl Shell {
                     Reply::Rebuilt { restored: Ok(()) }
                 }
             }
-            Effect::Recall | Effect::RecallForRestart => {
+            Effect::Recall(_) => {
                 if self.hand {
                     Reply::Returned
                 } else if self.rt == Rt::Local {

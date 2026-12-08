@@ -31,7 +31,7 @@ use tutti_derive::OpaqueDebug;
 use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{
     Loaded, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginError, PluginRef,
-    ProcessContext, ProcessOutput, Processor, RestartMark, process_block, sanitize,
+    ProcessContext, ProcessOutput, Processor, Recall, process_block, sanitize,
 };
 use tutti_rt::{Generation, Rt};
 
@@ -85,17 +85,13 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// renders through `rt`.
     pub(super) inner: Arc<Mutex<Instance<L>>>,
     /// The realtime end the plugin's Processor is lent to.
-    pub(super) rt: Rt<L::Processor>,
+    pub(super) rt: Rt<L::Processor, tutti_plugin_types::Recall>,
     /// Whether the plugin is lost, read with no lock ([`Instance::lost_latch`]).
     lost: Arc<Lost>,
     /// Whether the plugin runs at the rate it kept after refusing the graph's:
     /// the node renders silence ([`Instance::silenced`]). The instance holds
     /// the other clone and outlives the node, so the node's drop never frees it.
     pub(super) silenced: Arc<Silenced>,
-    /// Whether the Processor is away for the plugin's restart
-    /// ([`Instance::restart_mark`]): a block with no Processor then counts as
-    /// restart-silent, not unlent. The instance's hand holds the other clone.
-    pub(super) restart: Arc<RestartMark>,
     /// Where this node binds its wake: the instance's, for the node that
     /// holds the Processor, or the slot of a successor until it does.
     pub(super) wake: Arc<WakeSlot>,
@@ -524,7 +520,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// a caller must not hold that lock.
     pub(crate) fn new(
         inner: Arc<Mutex<Instance<L>>>,
-        rt: Rt<L::Processor>,
+        rt: Rt<L::Processor, tutti_plugin_types::Recall>,
         descriptor: PluginDescriptor,
         reload: Option<Reload>,
         declared: Declared,
@@ -568,12 +564,11 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             .map_or_else(TransportFeed::new, |c| TransportFeed::over(c.meter()));
         let mut segments = SegmentPoints::default();
         segments.prepare(params.room());
-        let (lost, silenced, restart, wake, requested, figures, midi_map) = {
+        let (lost, silenced, wake, requested, figures, midi_map) = {
             let instance = inner.lock();
             (
                 instance.lost_latch(),
                 instance.silenced(),
-                instance.restart_mark(),
                 instance.wake_slot(),
                 instance.process_request(),
                 instance.figure_cell(),
@@ -600,7 +595,6 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             rt,
             lost,
             silenced,
-            restart,
             wake,
             requested,
             figures,
@@ -986,7 +980,7 @@ pub(super) fn block_context<'a>(
 /// Why a block has no Processor, and so which count it lands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Away {
-    /// The plugin's own restart recalled it ([`RestartMark`]).
+    /// The plugin's own restart recalled it ([`Recall::Restart`]).
     Restart,
     /// The realtime end holds none for any other reason (a rate change's
     /// recall, a rebind, the first block).
@@ -996,22 +990,22 @@ pub(super) enum Away {
 /// Between blocks: takes a Processor on offer, or hands this one back when
 /// the control side recalled it, and says why a block with none has none.
 ///
-/// The mark is read after the poll. A block with no Processor and the mark up
-/// is the restart's; with the mark down the handoff is polled once more, so a
-/// lend that landed between the first poll and the read runs this block (the
-/// lend drops the mark after the Processor is in the handoff, `Release`; the
-/// `Acquire` read that sees it down sees the Processor). Each block is
-/// counted in exactly one counter, and the block that takes the new
-/// Processor in neither.
-pub(super) fn poll_processor<'a, P: Processor>(
-    rt: &'a mut Rt<P>,
-    restart: &RestartMark,
-) -> (Option<&'a mut P>, Away) {
-    let mut away = Away::Restart;
+/// The recall's reason is read after the poll. A block with no Processor and a
+/// restart's reason is the restart's; with no reason the handoff is polled once
+/// more, so a lend that landed between the first poll and the read runs this
+/// block (a lend clears the reason after its offer is published, and a read
+/// that sees it cleared sees the offer). Any other reason is an unlent block.
+/// Each block is counted in exactly one counter, and the block that takes the
+/// new Processor in neither.
+pub(super) fn poll_processor<P: Processor>(rt: &mut Rt<P, Recall>) -> (Option<&mut P>, Away) {
+    let mut away = Away::Unlent;
     let mut lent = rt.poll(Processor::stop).is_some();
-    if !lent && !restart.holds() {
-        away = Away::Unlent;
-        lent = rt.poll(Processor::stop).is_some();
+    if !lent {
+        match rt.away() {
+            Some(Recall::Restart) => away = Away::Restart,
+            Some(Recall::Rate) => {}
+            None => lent = rt.poll(Processor::stop).is_some(),
+        }
     }
     (if lent { rt.held() } else { None }, away)
 }
@@ -1021,9 +1015,9 @@ pub(super) fn poll_processor<'a, P: Processor>(
 pub(super) enum Rendered {
     /// The plugin ran the block; its MIDI-out is in the client's `out`.
     Ran,
-    /// No Processor in hand: the block was not rendered ([`Away`] says which
-    /// count it is in).
-    Unlent,
+    /// No Processor in hand: the block was not rendered, and counted where
+    /// the [`Away`] says.
+    NoProcessor(Away),
     /// The Processor failed the block, for this reason.
     Failed(&'static str),
 }
@@ -1088,7 +1082,7 @@ pub(super) fn render_with<P: Processor, S: Float>(
             Away::Restart => losses.restart_silent.add(1),
             Away::Unlent => losses.unlent.add(1),
         }
-        return Rendered::Unlent;
+        return Rendered::NoProcessor(away);
     };
     out.clear();
     let mut ctx =
@@ -1466,7 +1460,11 @@ mod render_tests {
 
     /// One block of 8 frames through `render_with`, the rest of its arguments at
     /// their quiet values.
-    fn block(rt: &mut Rt<Scripted>, losses: &LossCounts, out: &mut ProcessOutput) -> Rendered {
+    fn block(
+        rt: &mut Rt<Scripted, tutti_plugin_types::Recall>,
+        losses: &LossCounts,
+        out: &mut ProcessOutput,
+    ) -> Rendered {
         let params = ParamDelivery::closed([], Arc::default());
         let mut midi = MidiEventVec::new();
         let mut channel = [0.0f32; 8];
@@ -1496,8 +1494,11 @@ mod render_tests {
     fn a_failed_block_is_counted_apart_from_an_unlent_one() {
         let losses = LossCounts::default();
         let mut out = ProcessOutput::default();
-        let (mut hand, mut rt) = tutti_rt::handoff();
-        assert_eq!(block(&mut rt, &losses, &mut out), Rendered::Unlent);
+        let (mut hand, mut rt) = tutti_rt::handoff_with_reason(tutti_plugin_types::Recall::Rate);
+        assert_eq!(
+            block(&mut rt, &losses, &mut out),
+            Rendered::NoProcessor(Away::Unlent)
+        );
         assert_eq!(losses.unlent.get(), 1, "unlent");
         assert_eq!(losses.failed.get(), 0, "failed");
 
@@ -1525,10 +1526,10 @@ mod render_tests {
     /// a restart's in `restart_silent`, any other in `unlent`.
     #[test]
     fn a_block_with_no_processor_is_counted_once_where_its_cause_says() {
-        let losses = LossCounts::default();
         let mut out = ProcessOutput::default();
         let params = ParamDelivery::closed([], Arc::default());
-        for (away, restart_silent, unlent) in [(Away::Restart, 1, 0), (Away::Unlent, 1, 1)] {
+        for (away, restart_silent, unlent) in [(Away::Restart, 1, 0), (Away::Unlent, 0, 1)] {
+            let losses = LossCounts::default();
             let mut midi = MidiEventVec::new();
             let rendered = render_with::<Scripted, f32>(
                 None,
@@ -1546,7 +1547,7 @@ mod render_tests {
                 &mut [],
                 8,
             );
-            assert_eq!(rendered, Rendered::Unlent);
+            assert_eq!(rendered, Rendered::NoProcessor(away));
             assert_eq!(losses.restart_silent.get(), restart_silent, "{away:?}");
             assert_eq!(losses.unlent.get(), unlent, "{away:?}");
         }
@@ -1559,7 +1560,7 @@ mod render_tests {
     fn a_blocks_midi_out_is_what_the_plugin_emitted_in_it() {
         let losses = LossCounts::default();
         let mut out = ProcessOutput::default();
-        let (mut hand, mut rt) = tutti_rt::handoff();
+        let (mut hand, mut rt) = tutti_rt::handoff_with_reason(tutti_plugin_types::Recall::Rate);
         assert!(
             hand.lend(Scripted {
                 fail: false,
@@ -1623,7 +1624,7 @@ mod sanitize_tests {
         let mut midi = MidiEventVec::new();
         let mut out = ProcessOutput::default();
         let mut channel = [1.0f32; 4];
-        let (mut hand, mut rt) = tutti_rt::handoff();
+        let (mut hand, mut rt) = tutti_rt::handoff_with_reason(tutti_plugin_types::Recall::Rate);
         assert!(hand.lend(Poisoned).is_ok());
         let rendered = render_with(
             rt.poll(Processor::stop),

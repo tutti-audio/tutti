@@ -375,7 +375,7 @@ fn a_handoff_trades_without_allocating() {
         for round in 0..1_000u64 {
             assert!(hand.lend([round; 8]).is_ok());
             assert_eq!(rt.poll(|_| {}).map(|v| v[0]), Some(round));
-            assert!(hand.recall().is_none());
+            assert!(hand.recall(()).is_none());
             assert!(rt.poll(|v| v[1] = 0).is_none());
             let back = hand.take().expect("returned").into_inner();
             core::hint::black_box(back);

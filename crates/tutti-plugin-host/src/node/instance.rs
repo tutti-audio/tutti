@@ -18,8 +18,8 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Behind, Event, Hand, HostOp, InProcess, IpcError, Layout, Lifecycle, Loaded, MaxBlock, Notice,
     PluginError, PluginFailure, PluginInvalidation, PluginRef, Prepare, ProcessWake, Processor,
-    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, RestartMark,
-    SampleRate, Samples, State, Successor, Widths, standing,
+    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, SampleRate, Samples,
+    State, Successor, Widths, standing,
 };
 use tutti_rt::Mutex;
 use tutti_rt::Rt;
@@ -310,7 +310,11 @@ impl<L: InProcess> Instance<L> {
         block_size: usize,
         width: FloatWidth,
         restore: Option<&mut dyn FnMut(&mut L) -> Result<(), StateError>>,
-    ) -> IpcResult<(Self, Rt<L::Processor>, Option<Result<(), StateError>>)> {
+    ) -> IpcResult<(
+        Self,
+        Rt<L::Processor, tutti_plugin_types::Recall>,
+        Option<Result<(), StateError>>,
+    )> {
         let mut loaded = L::load_in_process(main, work, plugin).map_err(|e| match e {
             PluginError::Load { stage, reason } => IpcError::LoadFailed {
                 path: Some(plugin.path().to_path_buf()),
@@ -355,7 +359,7 @@ impl<L: Loaded> Instance<L> {
         sample_rate: SampleRate,
         block_size: usize,
         width: FloatWidth,
-    ) -> IpcResult<(Self, Rt<L::Processor>)> {
+    ) -> IpcResult<(Self, Rt<L::Processor, tutti_plugin_types::Recall>)> {
         let widths = loaded.widths(main);
         let wiring = tutti_plugin_types::Driven::wiring(&loaded, main);
         let prepare = MaxBlock::new(Samples::new(block_size))
@@ -410,7 +414,7 @@ impl<L: Loaded> Instance<L> {
         prepare: Prepare,
         wiring: &tutti_plugin_types::PluginWiring,
         midi_map: MidiTranslation,
-    ) -> (Self, Rt<L::Processor>) {
+    ) -> (Self, Rt<L::Processor, tutti_plugin_types::Recall>) {
         midi_map.declare(wiring);
         let (mut hand, rt) = Hand::threaded();
         let (lifecycle, state) = Lifecycle::adopt(activation, prepare, wiring, &mut hand);
@@ -729,12 +733,6 @@ impl<L: Loaded> Instance<L> {
         Arc::clone(&self.silenced)
     }
 
-    /// The mark the nodes over this instance read to count a block with no
-    /// Processor as the plugin's restart's, not an unlent one.
-    pub(super) fn restart_mark(&self) -> Arc<RestartMark> {
-        self.hand.restart_mark()
-    }
-
     /// Reports that `mode` was not applied because the node was prepared off
     /// the main thread ([`PluginInvalidation::RenderModeNotApplied`]).
     pub(super) fn note_mode_not_applied(&mut self, mode: RenderMode) {
@@ -800,7 +798,7 @@ impl<L: Loaded> Instance<L> {
         &mut self,
         main: MainThreadMarker,
         mode: RenderMode,
-        rt: Option<&mut Rt<L::Processor>>,
+        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
     ) -> bool {
         if self.lifecycle.is_poisoned() {
             return false;
@@ -839,7 +837,7 @@ impl<L: Loaded> Instance<L> {
         &mut self,
         main: Option<MainThreadMarker>,
         mode: RenderMode,
-        rt: Option<&mut Rt<L::Processor>>,
+        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
     ) {
         if self.graph_mode == mode {
             return;
@@ -907,7 +905,7 @@ impl<L: Loaded> Instance<L> {
     pub(super) fn reconcile(
         &mut self,
         main: Option<MainThreadMarker>,
-        rt: Option<&mut Rt<L::Processor>>,
+        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
     ) -> Result<(), String> {
         if self.lifecycle.is_poisoned() || self.state.is_busy() {
             return Ok(());
@@ -960,7 +958,7 @@ impl<L: Loaded> Instance<L> {
     fn reconfigure(
         &mut self,
         main: MainThreadMarker,
-        rt: Option<&mut Rt<L::Processor>>,
+        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
     ) -> Result<(), String> {
         let wanted = self.wanted();
         let mut outcome = self.drive(main, Event::Op(HostOp::Reconfigure(wanted)));
@@ -1206,7 +1204,7 @@ mod tests {
         instance: &mut Instance<L>,
         main: MainThreadMarker,
         rate: SampleRate,
-        rt: Option<&mut Rt<L::Processor>>,
+        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
     ) -> Result<(), String> {
         instance.want(|w| w.with_rate(rate));
         instance.rate_asked();
@@ -1438,7 +1436,7 @@ mod tests {
         support: RenderModeSupport,
     ) -> (
         Instance<tutti_plugin_types::fake::FakeLoaded>,
-        Rt<tutti_plugin_types::fake::FakeProcessor>,
+        Rt<tutti_plugin_types::fake::FakeProcessor, tutti_plugin_types::Recall>,
         tutti_plugin_types::fake::FakePlugin,
     ) {
         use tutti_plugin_types::{Driven, Loaded};

@@ -178,7 +178,7 @@ where
         // (stopped) when the control side recalled it. Taken once, here, so
         // its chunk (`Processor::chunk`) is read from the one the block runs.
         let note_bound = this.note_bound();
-        let (mut processor, away) = poll_processor(&mut this.rt, &this.restart);
+        let (mut processor, away) = poll_processor(&mut this.rt);
         // The write of the table the last piece a Processor ran lent.
         let mut table_taken: Option<tutti_rt::Generation> = None;
         // A plugin that asked to be processed again is not reported idle by
@@ -344,7 +344,7 @@ where
                 if rendered != Rendered::Ran {
                     silence(&mut outs, n);
                 }
-                if rendered != Rendered::Unlent {
+                if matches!(rendered, Rendered::Ran | Rendered::Failed(_)) {
                     let why = match rendered {
                         Rendered::Failed(why) => Some(why),
                         _ => None,
@@ -559,7 +559,7 @@ where
             this.midi_map.publish(walked.generation);
         }
         this.causes.begin();
-        if rendered != Rendered::Unlent {
+        if matches!(rendered, Rendered::Ran | Rendered::Failed(_)) {
             let why = match rendered {
                 Rendered::Failed(why) => Some(why),
                 _ => None,

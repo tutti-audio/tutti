@@ -124,10 +124,12 @@ fn handoff::Handoff::borrower_gone
 fn handoff::Handoff::lend
 fn handoff::Handoff::recall
 fn handoff::Handoff::take
+fn handoff::Rt::away
 fn handoff::Rt::held
 fn handoff::Rt::poll
 fn handoff::Rt::take_held
 fn handoff::handoff
+fn handoff::handoff_with_reason
 fn job_gate::JobGate::help
 fn job_gate::JobGate::new
 fn job_gate::JobGate::participants
