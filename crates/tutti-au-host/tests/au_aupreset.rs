@@ -70,6 +70,7 @@ use support::corpus::{
 };
 
 use tutti_au_host::AuError;
+use tutti_plugin_types::StateUse;
 
 /// Serializes these tests against each other, mirroring `AU_LOCK` in
 /// `au_conformance.rs`: component discovery walks a process-global registry and
@@ -754,8 +755,9 @@ fn a_preset_crosses_between_two_instances() {
 
 // ------------------------------------------------- the document-restore variant
 
-/// `load_document_state` must restore state even though no unit on this machine
-/// implements `kAudioUnitProperty_ClassInfoFromDocument`.
+/// A Project state restores through the documented fallback even though no unit
+/// on this machine implements `kAudioUnitProperty_ClassInfoFromDocument`
+/// (`state.au#2`).
 ///
 /// Apple's header requires a host restoring a *document* to try property 50 first
 /// and fall back to `ClassInfo` when the AU errors or does not implement it.
@@ -763,28 +765,32 @@ fn a_preset_crosses_between_two_instances() {
 /// `kAudioUnitErr_InvalidProperty` (-10879) — AUDelay, AUDistortion,
 /// AUMatrixReverb, AUSpatialMixer, AULowpass. So the fallback is the live path,
 /// and what must be proved is that the try-first does not break it: an
-/// implementation that propagated the -10879 would fail every project load.
+/// implementation that propagated the -10879 would fail every project load, and
+/// one that propagated it on the save would fail every project save.
 ///
 /// Mutated away before the restore, as in the round-trip test, so a no-op cannot
 /// pass.
 #[test]
-fn document_state_restores_through_the_documented_fallback() {
+fn a_project_state_round_trips_through_the_documented_fallback() {
     let _g = AU_LOCK.lock();
     let mut au = DELAY.open(RATE, BLOCK);
     let params = au.get_parameter_list();
     let target = params.iter().find(|p| p.name == "Delay Time").unwrap();
 
     au.set_parameter(target.id, 0.8).unwrap();
-    let blob = au.get_state(main_thread()).unwrap();
-    assert!(!blob.is_empty(), "get_state produced nothing to restore");
+    let blob = au.save_for(main_thread(), StateUse::Project).unwrap();
+    assert!(
+        !blob.is_empty(),
+        "a Project save produced nothing to restore"
+    );
 
     au.set_parameter(target.id, 0.1).unwrap();
     assert!((au.get_parameter(target.id).unwrap() - 0.1).abs() < 1e-4);
 
-    au.load_document_state(main_thread(), &blob)
+    au.load_for(main_thread(), &blob, StateUse::Project)
         .unwrap_or_else(|e| {
             panic!(
-                "load_document_state failed: {e}. Every unit measured refuses \
+                "the Project load failed: {e}. Every unit measured refuses \
              ClassInfoFromDocument (-10879), so this must have fallen back to \
              ClassInfo — propagating the refusal would break every project load."
             )
@@ -792,18 +798,18 @@ fn document_state_restores_through_the_documented_fallback() {
     let restored = au.get_parameter(target.id).unwrap();
     assert!(
         (restored - 0.8).abs() < 1e-4,
-        "the document restore left {restored}, expected 0.8"
+        "the Project restore left {restored}, expected 0.8"
     );
 
     // Empty input is a documented no-op, not an error: a project with no saved
     // plugin state must load rather than fail.
-    au.load_document_state(main_thread(), &[]).unwrap();
+    au.load_for(main_thread(), &[], StateUse::Project).unwrap();
     assert!(
         (au.get_parameter(target.id).unwrap() - 0.8).abs() < 1e-4,
-        "an empty document blob must be inert, not destructive"
+        "an empty Project blob must be inert, not destructive"
     );
 
-    assert_still_renders(&mut au, "after a document-state restore");
+    assert_still_renders(&mut au, "after a Project-state restore");
 }
 
 /// Saving must not depend on the AU being initialized.

@@ -431,6 +431,53 @@ impl AuLoaded {
         Ok(())
     }
 
+    /// The state of a project: the unit's `ClassInfoFromDocument` plist, or its
+    /// `ClassInfo` when the unit refuses the property or answers it empty.
+    ///
+    /// Apple's header says a unit that implements property 50 "is going to do
+    /// different actions establishing its state from a document rather than from
+    /// a user preset": it resolves per-document resource references (sample
+    /// library paths, external files) differently from a portable preset. A unit
+    /// that does not implement it answers `kAudioUnitErr_InvalidProperty`, the
+    /// normal case, and the plain plist is the state. `aupreset` is the preset
+    /// path and reads plain `ClassInfo`.
+    ///
+    /// # Errors
+    /// The `OSStatus` of the `ClassInfo` read, once property 50 gave nothing.
+    pub(crate) fn document_class_info(&self) -> Result<Vec<u8>> {
+        match self
+            .unit()
+            .copy_plist::<ClassInfoFromDocument>(Scope::GLOBAL, Element::ZERO)
+        {
+            Ok(data) if !data.is_empty() => Ok(data),
+            _ => self.class_info(),
+        }
+    }
+
+    /// Restores a project's state through `ClassInfoFromDocument`, falling back
+    /// to [`set_class_info`](Self::set_class_info) when the unit refuses that
+    /// property. A restore through property 50 clears the written marks and tells
+    /// every open editor the values moved (a failure to notify is not a failure
+    /// to restore). Empty data is a no-op.
+    ///
+    /// # Errors
+    /// The fallback's error when both properties fail: a plist that does not
+    /// decode fails in both, so the fallback cannot mask it.
+    pub(crate) fn restore_document_class_info(&mut self, data: &[u8]) -> Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let from_document =
+            self.unit()
+                .set_plist::<ClassInfoFromDocument>(Scope::GLOBAL, Element::ZERO, data);
+        if from_document.is_err() {
+            return self.set_class_info(data);
+        }
+        self.clear_written();
+        let _ = crate::listener::notify_all_parameters(self.unit());
+        Ok(())
+    }
+
     /// Whether an editor is open on this unit.
     pub fn editor_open(&self) -> bool {
         self.editor.is_some()
@@ -1264,47 +1311,6 @@ impl AuLoaded {
     /// AU has no such property.
     pub fn set_render_quality(&mut self, quality: u32) -> Result<()> {
         crate::offline::set_render_quality(self.unit(), quality)
-    }
-
-    /// Restores state that came from a **document** (a saved project), preferring
-    /// `kAudioUnitProperty_ClassInfoFromDocument` and falling back to `ClassInfo`.
-    ///
-    /// Apple's header requires this ordering: an AU that implements
-    /// `ClassInfoFromDocument` "is going to do different actions establishing its
-    /// state from a document rather than from a user preset", and a host restoring
-    /// a document must offer that property first, falling back when the AU errors
-    /// or does not implement it. The distinction matters for units that resolve
-    /// per-document resource references — sample-library paths, external file
-    /// references — differently from a portable user preset.
-    ///
-    /// This is the counterpart to `crate::aupreset::load_preset_file`, which is
-    /// the *preset* path and therefore deliberately uses plain `ClassInfo`: a
-    /// `.aupreset` is a user preset by definition, and routing one through the
-    /// document property would tell the AU the opposite of the truth.
-    ///
-    /// A unit that does not implement property 50 answers
-    /// `kAudioUnitErr_InvalidProperty` (-10879) and the fallback is taken; the
-    /// try-first exists because the header mandates it.
-    ///
-    /// # Errors
-    /// Returns the **fallback's** error if both properties fail, since that is the
-    /// path a host without this method would have taken anyway. A refusal of
-    /// property 50 alone is not an error — it is the documented normal case.
-    pub fn load_document_state(&mut self, _main: MainThreadMarker, data: &[u8]) -> Result<()> {
-        if data.is_empty() {
-            return Ok(());
-        }
-        // A plist that does not decode fails here and again in `set_state`, so
-        // the fallback cannot mask it.
-        let from_document =
-            self.unit()
-                .set_plist::<ClassInfoFromDocument>(Scope::GLOBAL, Element::ZERO, data);
-        if from_document.is_err() {
-            return self.set_class_info(data);
-        }
-        self.clear_written();
-        let _ = crate::listener::notify_all_parameters(self.unit());
-        Ok(())
     }
 
     /// Writes the AU's current state to `path` as a `.aupreset` file — the format

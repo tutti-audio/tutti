@@ -36,7 +36,7 @@ use tutti_units::Latency;
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 use tutti_vst2_test_plugin::{CapturedCall, ProcessCapture};
 
-const SAMPLE_RATE: f64 = 48_000.0;
+pub(crate) const SAMPLE_RATE: f64 = 48_000.0;
 const BLOCK: usize = 64;
 /// The latent path's latency: the node's compiled arrival.
 const ARRIVAL: usize = 40;
@@ -55,7 +55,7 @@ const CLOCK_VALID: i32 = 1 << 15;
 /// Serializes against the probe's process-global capture.
 static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
-fn lock_probe() -> MutexGuard<'static, ()> {
+pub(crate) fn lock_probe() -> MutexGuard<'static, ()> {
     PROBE_LOCK.lock()
 }
 
@@ -74,7 +74,7 @@ fn probe_call<R>(symbol: &[u8], f: impl FnOnce(*mut std::ffi::c_void) -> R) -> R
     r
 }
 
-fn reset_probe() {
+pub(crate) fn reset_probe() {
     for symbol in [
         &b"tutti_vst2_probe_reset_capture\0"[..],
         b"tutti_vst2_probe_reset_switches\0",
@@ -87,7 +87,7 @@ fn reset_probe() {
     }
 }
 
-fn read_capture() -> ProcessCapture {
+pub(crate) fn read_capture() -> ProcessCapture {
     let mut cap = ProcessCapture::empty();
     probe_call(b"tutti_vst2_probe_capture\0", |sym| {
         // SAFETY: the probe exports this as
@@ -100,6 +100,13 @@ fn read_capture() -> ProcessCapture {
 }
 
 fn load() -> (PluginNode<Vst2Loaded>, PluginHandle) {
+    load_over(scene_tempo())
+}
+
+/// The probe, loaded in process and bound to `tempo`.
+pub(crate) fn load_over(
+    tempo: tutti_timeline::TempoReader,
+) -> (PluginNode<Vst2Loaded>, PluginHandle) {
     let path = tutti_fixtures::vst2_probe();
     let (client, handle) = load_client::<Vst2Loaded, f32>(
         main_thread(),
@@ -108,7 +115,7 @@ fn load() -> (PluginNode<Vst2Loaded>, PluginHandle) {
         SampleRate::of(SAMPLE_RATE),
     )
     .unwrap_or_else(|e| panic!("in-process load of the probe at {path:?}: {e:?}"));
-    (client.bind(scene_tempo()), handle)
+    (client.bind(tempo), handle)
 }
 
 /// The project's tempo map behind [`scene`]: 120 BPM, 90 around the tempo

@@ -164,18 +164,12 @@ pub struct TransportPosition {
     /// `projectTimeSamples`; AU `outCurrentSampleInTimeLine`). Jumps when the
     /// transport loops or relocates.
     ///
-    /// The engine's plugin node keeps it as state, as CLAP's
-    /// [`seconds`](Self::seconds) (the same time, in frames, rounded): it
-    /// rolls by the frames the transport played, through tempo changes,
-    /// holds while it is stopped (a stop, a start where it stopped and a
-    /// loop edit continue it, inside one chunk too), and is re-seated from
-    /// the playhead's beat at the tempo in force
-    /// (`beats * 60 / tempo * sample_rate`) only at a jump: the first block,
-    /// a seek (stopped or playing), a loop wrap, or a sample-rate change.
-    /// The frames played between two reads come from the engine's frame
-    /// count on its timeline segment, exact for one tempo change between
-    /// them. The engine has no tempo map, so after a tempo change the two
-    /// no longer agree; the rolled count is the time actually played.
+    /// The engine's plugin node derives it from [`seconds`](Self::seconds)
+    /// (the same time, in frames, rounded once): the seconds the project's
+    /// tempo map gives at the playhead's [`beat`](Self::beat), so it follows
+    /// the map through tempo changes, jumps with a seek or a loop wrap, and
+    /// holds while the transport is stopped. With no map lent, the beat is
+    /// read at the block's tempo.
     ///
     /// `None` means the producer has no project-time position to report (a
     /// non-finite playhead, or a hand-built snapshot). It is an `Option` rather than
@@ -194,9 +188,10 @@ pub struct TransportPosition {
     /// `outCurrentBeat`).
     pub beat: Beat,
     /// Seconds from song start (clap `song_pos_seconds`): the engine's
-    /// plugin node fills it as [`samples`](Self::samples) over the rate,
-    /// unrounded. It is the only source of CLAP's seconds timeline: a host
-    /// derives nothing from `samples` when it is zero. A host reads `.get()`
+    /// plugin node reads the project's tempo map at [`beat`](Self::beat),
+    /// unrounded ([`samples`](Self::samples) is this times the rate, rounded).
+    /// It is the only source of CLAP's seconds timeline: a host derives
+    /// nothing from `samples` when it is zero. A host reads `.get()`
     /// where it hands the value to a C ABI.
     pub seconds: Seconds,
 }

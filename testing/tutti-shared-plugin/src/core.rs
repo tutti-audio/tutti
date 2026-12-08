@@ -164,6 +164,13 @@
 //! or `params.flush` after the load, since CLAP has no other way for a plugin
 //! to say it. The plugin's own `aux` does not move: the report is the witness.
 //!
+//! `NOTICE_DOCUMENT_STATE` is read by the AU shell alone: it declares
+//! `kAudioUnitProperty_ClassInfoFromDocument`, answers it with its `ClassInfo`
+//! plus a `document` entry (1, or 2 once the last restore came through that
+//! property), and restores from it as from `ClassInfo`. Every other shell treats
+//! it as no notice. The behaviour is part of the loaded state, so a host's first
+//! load into a plugin that has not selected it takes the plain `ClassInfo` path.
+//!
 //! # Controller tables
 //!
 //! The high nibble of the third byte (`notice | table << 4`, bits 20 to 23 of the
@@ -398,8 +405,11 @@ pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
 /// The values the gesture notice's two changes report, in order (both exact in
 /// an `f32`, which VST2 carries).
 pub const GESTURE_VALUES: [f64; 2] = [0.375, 0.625];
+/// The AU declares `kAudioUnitProperty_ClassInfoFromDocument` (the AU shell,
+/// "State"); every other shell treats it as [`NOTICE_NONE`].
+pub const NOTICE_DOCUMENT_STATE: u32 = 3;
 /// Number of notice behaviours.
-pub const NOTICES: u32 = 3;
+pub const NOTICES: u32 = 4;
 /// The controller tables a state selects between (core, "Controller tables"), each
 /// the one `(controller, parameter)` the plugin maps on event bus 0, channel 0.
 pub const MIDI_TABLES: [(u8, u32); 2] = [(74, LEVEL), (71, AUX)];
@@ -684,6 +694,7 @@ pub struct Core {
     tail: AtomicU32,
     rings: AtomicU32,
     gesture_due: AtomicU32,
+    document_restored: AtomicU32,
     calls: AtomicU64,
     frames: AtomicU64,
     prepares: AtomicU32,
@@ -828,6 +839,7 @@ impl Core {
             tail: z(),
             rings: z(),
             gesture_due: z(),
+            document_restored: z(),
             calls: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             prepares: z(),
@@ -895,6 +907,19 @@ impl Core {
     /// For a shell (CLAP) that can say it only from `process` or a flush.
     pub fn take_gesture(&self) -> bool {
         self.gesture_due.swap(0, Relaxed) != 0
+    }
+
+    /// Records which property the last successful restore came through: the
+    /// document one (`through_document`) or the plain one. For the AU shell.
+    pub fn note_restore(&self, through_document: bool) {
+        self.document_restored
+            .store(u32::from(through_document), Relaxed);
+    }
+
+    /// The `document` entry of a document-flavoured `ClassInfo`: 1, or 2 once the
+    /// last restore came through the document property.
+    pub fn document_entry(&self) -> i32 {
+        1 + i32::from(self.document_restored.load(Relaxed) != 0)
     }
 
     /// A parameter's normalized value, `None` for an id the plugin lacks.
@@ -1587,6 +1612,33 @@ mod tests {
         );
         blob[4..8].copy_from_slice(&(NOTICES << 16).to_le_bytes());
         assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
+    fn the_document_entry_follows_the_last_restore() {
+        let core = Core::new();
+        assert_eq!(core.document_entry(), 1);
+        core.note_restore(true);
+        assert_eq!(core.document_entry(), 2);
+        core.note_restore(false);
+        assert_eq!(core.document_entry(), 1);
+    }
+
+    #[test]
+    fn the_document_state_notice_loads_and_round_trips() {
+        let core = Core::new();
+        let mut blob = core.save();
+        blob[4..8].copy_from_slice(&(2 | NOTICE_DOCUMENT_STATE << 16).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!(core.notice(), NOTICE_DOCUMENT_STATE);
+        assert_eq!(
+            &core.save()[4..8],
+            &(2 | NOTICE_DOCUMENT_STATE << 16).to_le_bytes()
+        );
+        assert!(
+            !core.take_gesture(),
+            "only the gesture notice owes a gesture"
+        );
     }
 
     #[test]

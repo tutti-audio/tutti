@@ -54,8 +54,9 @@ constexpr size_t kStateHead = 24;
 constexpr uint32_t kPlaying = 1, kRecording = 2, kCycle = 4, kTempoValid = 8, kBeatValid = 16;
 constexpr uint32_t kLogTransports = 16;
 // The notice byte (core.rs, "Notice"): none, an edit on every state load, or one gesture on `aux` on every
-// state load (its begin, a change to each of kGestureValues, its end).
-constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNotices = 3;
+// state load (its begin, a change to each of kGestureValues, its end). The fourth, the AU's document-state
+// declaration, is no notice here.
+constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNoticeDocumentState = 3, kNotices = 4;
 constexpr double kGestureValues[2] = {0.375, 0.625};
 // The controller tables a state selects between (core.rs, "Controller tables"): each the one (controller, parameter) mapped on bus 0, channel 0.
 constexpr uint32_t kMidiTables = 2;

@@ -468,10 +468,13 @@ impl Writes for AuLoaded {
         &mut self,
         _main: MainThreadMarker,
         bytes: &[u8],
-        _: StateUse,
+        state_use: StateUse,
     ) -> PluginResult<()> {
-        self.set_class_info(bytes)
-            .map_err(|e| PluginError::State(e.to_string()))
+        let restored = match state_use {
+            StateUse::Project => self.restore_document_class_info(bytes),
+            StateUse::Duplicate => self.set_class_info(bytes),
+        };
+        restored.map_err(|e| PluginError::State(e.to_string()))
     }
 
     /// [`PresetError::Unsupported`] for an id this format cannot address,
@@ -647,9 +650,16 @@ impl Control for AuLoaded {
         Some(self.normalize(id.get(), plain))
     }
 
-    fn save_state(&mut self, _main: MainThreadMarker, _: StateUse) -> PluginResult<Vec<u8>> {
-        self.class_info()
-            .map_err(|e| PluginError::State(e.to_string()))
+    fn save_state(
+        &mut self,
+        _main: MainThreadMarker,
+        state_use: StateUse,
+    ) -> PluginResult<Vec<u8>> {
+        let saved = match state_use {
+            StateUse::Project => self.document_class_info(),
+            StateUse::Duplicate => self.class_info(),
+        };
+        saved.map_err(|e| PluginError::State(e.to_string()))
     }
 
     /// The AU's factory presets. `AuPreset::number` is a **unit-assigned
