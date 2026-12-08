@@ -266,24 +266,38 @@ fn new_configs_are_the_documented_starting_synth() {
     assert_eq!(c.stereo_spread, None);
 }
 
-/// **A gain below zero is floored at the read**: a synth built at volume -1 renders silence
-/// and reports volume 0, not -1.
-#[test]
-fn a_negative_volume_renders_silence_and_reads_zero() {
+/// A synth built at master volume `volume` reads zero and renders a held note as zeros.
+fn assert_built_silent_at(volume: f64) {
     let mut s = synth(
         SynthConfig::new()
             .oscillator(OscillatorType::Sine)
-            .volume(Amplitude::new(-1.0)),
+            .volume(Amplitude::new(volume)),
     );
-    assert_eq!(s.volume(), Amplitude::SILENT);
+    assert_eq!(s.volume(), Amplitude::SILENT, "{volume}");
     queue_midi(&mut s, &[ev_note_on(0, 60, 100)]);
     let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
     s.render_planar(&mut l, &mut r);
     assert_eq!(s.active_voice_count(), 1, "the note sounds in the bank");
     assert!(
         l.iter().chain(&r).all(|&x| x == 0.0),
-        "a gain below zero is silence"
+        "{volume} renders finite zeros"
     );
+}
+
+/// **A gain below zero is floored at the read**: a synth built at volume -1 renders silence
+/// and reports volume 0, not -1.
+#[test]
+fn a_negative_volume_renders_silence_and_reads_zero() {
+    assert_built_silent_at(-1.0);
+}
+
+/// **A synth built from a volume that is not finite starts silent**: it reads zero and a
+/// held note renders only finite zeros, whichever way the volume is not finite.
+#[test]
+fn a_non_finite_starting_volume_renders_finite_silence() {
+    for volume in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_built_silent_at(volume);
+    }
 }
 
 /// **A fork carries no sounding note**: a note playing on the live synth

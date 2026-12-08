@@ -35,3 +35,28 @@ fn a_strip_gain_of_half_halves_the_steady_output_of_a_held_note() {
         "{half} / {unity} = {ratio}, not 0.5 within {bound}"
     );
 }
+
+/// **A synth declared with a volume that is not finite is refused at the patch**, naming its
+/// key, whichever way it is not finite.
+#[test]
+fn a_non_finite_synth_volume_is_refused_at_the_patch() {
+    use tutti_polysynth::SynthConfig;
+    use tutti_session::{NodeDecl, PatchError, Session};
+    use tutti_units::{Amplitude, SampleRate};
+
+    for volume in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let mut s = Session::builder()
+            .sample_rate(SampleRate::SR_48K)
+            .build()
+            .expect("builds");
+        let refused = s.patch(NodeDecl::new(
+            "synth",
+            SynthConfig::new().volume(Amplitude::new(volume)),
+        ));
+        assert_eq!(
+            refused.unwrap_err(),
+            PatchError::NotFinite("synth"),
+            "{volume}"
+        );
+    }
+}

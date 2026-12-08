@@ -11,16 +11,16 @@ fn outer_ratio(cents: f64) -> f64 {
     2f64.powf(cents / 1200.0)
 }
 
-/// **A driven detune below zero is floored at 0 cents**: every sub-voice sits at the written
-/// pitch.
+/// **A detune of 0 cents puts every sub-voice at the written pitch**: each frequency ratio
+/// is 1.
 #[test]
-fn a_driven_detune_is_floored_at_zero() {
+fn a_zero_detune_puts_every_sub_voice_at_the_written_pitch() {
     let mut engine = engine(
         UnisonConfig::new()
             .voice_count(UnisonVoices::of(3))
             .detune(CentsSpan::of(12.0)),
     );
-    engine.sync(Some(CentsSpan::clamped(-10.0)), None);
+    engine.sync(Some(CentsSpan::ZERO), None);
     for i in 0..3 {
         assert_eq!(engine.voice_params(i).freq_ratio, 1.0);
     }

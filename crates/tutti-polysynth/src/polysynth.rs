@@ -74,7 +74,9 @@ use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Order, S
 /// - `group` and `device`: the Group whose channels the synth plays (the first) and the
 ///   Universal System Exclusive device id it answers to besides the all-call.
 /// - `volume`: the master gain the synth starts at, a linear [`Amplitude`]; `1.0` (the
-///   default) is unity and values above it boost. A value below zero reads as zero.
+///   default) is unity and values above it boost. A value below zero reads as zero. A
+///   synth built from a config whose volume is NaN or infinite starts silent; a session
+///   refuses such a value at the patch.
 ///
 /// [`unison`](Self::unison) stacks detuned sub-voices per note.
 #[derive(Debug, Clone, PartialEq, Params)]
@@ -236,7 +238,10 @@ impl<F: SynthFloat> From<SynthConfig> for PolySynth<F> {
     /// belongs off the audio thread. There is no upper bound on the polyphony:
     /// every voice is built up front, so it is a memory and CPU budget, not a
     /// real-time risk.
-    fn from(config: SynthConfig) -> Self {
+    fn from(mut config: SynthConfig) -> Self {
+        if !config.volume.get().is_finite() {
+            config.volume = Amplitude::SILENT;
+        }
         let polyphony = config.polyphony.get();
         let allocator_config = SynthVoicesConfig::new()
             .max_voices(config.polyphony)
