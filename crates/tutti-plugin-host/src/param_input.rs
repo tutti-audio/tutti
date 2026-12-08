@@ -574,12 +574,7 @@ mod tests {
     #[test]
     fn a_ramp_starts_from_a_host_write() {
         let address = ParamId::new(7);
-        let mut params = ParamDelivery::new([address], Arc::new(DeliveryCounters::default()));
-        params.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
+        let (mut params, mut segments) = rig(&[7], 64);
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
         params.point(address, off(0), 0.5);
         params.write(address, off(2), 0.9, 0);
@@ -671,12 +666,7 @@ mod tests {
     #[test]
     fn a_frame_start_is_not_kept_from_an_earlier_block() {
         let address = ParamId::new(7);
-        let mut params = ParamDelivery::new([address], Arc::new(DeliveryCounters::default()));
-        params.prepare(64);
-        let mut segments = SegmentPoints::default();
-        segments.prepare(params.room());
-        params.begin();
-        segments.begin(64);
+        let (mut params, mut segments) = rig(&[7], 64);
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
         let step = [ParamEvent::ramp(
             off(10),
