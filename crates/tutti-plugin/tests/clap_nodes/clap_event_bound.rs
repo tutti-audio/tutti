@@ -1,6 +1,7 @@
 //! **A CLAP node declares the event-input bound its list holds**, in process:
-//! the node's own MIDI intake (256 events), which is what the activation's
-//! input list is built for, at every block the graph is prepared for.
+//! the node's own MIDI intake (256 notes), which is what the activation's
+//! input list is built for, and three parameter events a parameter above it,
+//! at every block the graph is prepared for.
 
 #![cfg(feature = "clap")]
 
@@ -36,6 +37,13 @@ fn the_declared_bound_is_what_the_list_holds_and_the_intake_takes() {
     // The activation's list holds 256 events (the intake's size), whatever
     // the block the graph is prepared for.
     for frames in [64, 2048, 8192] {
-        assert_eq!(declared_at(&mut node, frames), Some(256), "{frames} frames");
+        let declared = declared_at(&mut node, frames).expect("a declared bound");
+        let above = declared
+            .checked_sub(256)
+            .expect("the notes' 256 are declared");
+        assert!(
+            above > 0 && above % 3 == 0,
+            "{frames} frames: three parameter events a parameter above the notes, got {above}"
+        );
     }
 }

@@ -171,7 +171,8 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) gates: HostGates,
     pub(super) sample_rate: SampleRate,
     /// The events per block the node declares it accepts on its event input
-    /// (`Shape::event_input_capacity`): `MIDI_STACK_BOUND`, held to `event_room`.
+    /// (`Shape::event_input_capacity`): [`note_bound`](Self::note_bound) notes
+    /// and three parameter events a parameter.
     pub(super) event_input: std::num::NonZeroU32,
     /// The room of the last Processor this node saw (`Processor::event_input`),
     /// kept while the Processor is away (recalled for a restart or lent to the
@@ -581,7 +582,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             .map(|processor| processor.event_input())
             .or(event_room)
             .unwrap_or(tutti_plugin_types::MIDI_STACK_BOUND);
-        let event_input = event_room;
+        let event_input = Self::declared_room(event_room, params.room());
         let shape = declared.event_shape(features);
         let event_in = shape.event_input(0).expect("one event input is declared");
         let event_out = shape.event_output(0);
@@ -848,15 +849,30 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         self.rt.held().is_none()
     }
 
-    /// The events per block the node declares: the node's own intake
-    /// (`MIDI_STACK_BOUND`), at most the room of the Processor's input storage.
-    /// The room is read from the Processor when it is held here and kept across
-    /// a recall.
+    /// The events per block the node declares: its [`note_bound`](Self::note_bound)
+    /// notes and three parameter events (a point, a range and an offset) a
+    /// parameter. The room is read from the Processor when it is held here and
+    /// kept across a recall.
     pub(super) fn event_bound(&mut self) -> std::num::NonZeroU32 {
         if let Some(processor) = self.rt.held() {
             self.event_room = processor.event_input();
         }
-        tutti_plugin_types::MIDI_STACK_BOUND.min(self.event_room)
+        Self::declared_room(self.event_room, self.params.room())
+    }
+
+    /// The notes per block the node delivers: the intake's bound, at most the
+    /// room of the Processor's input storage. Notes past it are cut by the
+    /// node and reported as dropped events; parameter events use the room
+    /// above it.
+    pub(super) fn note_bound(&self) -> u32 {
+        tutti_plugin_types::MIDI_STACK_BOUND
+            .min(self.event_room)
+            .get()
+    }
+
+    fn declared_room(event_room: std::num::NonZeroU32, params: usize) -> std::num::NonZeroU32 {
+        let notes = tutti_plugin_types::MIDI_STACK_BOUND.min(event_room);
+        notes.saturating_add(u32::try_from(params.saturating_mul(3)).unwrap_or(u32::MAX))
     }
 
     /// Sets the per-chunk wait of an out-of-process fork from the graph's
@@ -1671,5 +1687,45 @@ mod declared_buses {
                 .ports
                 .own_bypass
         );
+    }
+}
+
+/// The cut of one block's notes past `InProcessClient::note_bound`: the node's
+/// own, reported to the graph as dropped events and not as the plugin's loss.
+/// A note-off is never cut here (the chunk's list keeps it, displacing a
+/// note-on).
+pub(super) struct NoteCut {
+    left: u32,
+    cut: u64,
+}
+
+impl NoteCut {
+    pub(super) fn new(bound: u32) -> Self {
+        Self {
+            left: bound,
+            cut: 0,
+        }
+    }
+
+    /// Whether `ump` is delivered; a refused one is counted in [`cut`](Self::cut).
+    pub(super) fn admits(&mut self, ump: &tutti_ump::Ump) -> bool {
+        if ump.is_note_off() {
+            return true;
+        }
+        match self.left.checked_sub(1) {
+            Some(left) => {
+                self.left = left;
+                true
+            }
+            None => {
+                self.cut += 1;
+                false
+            }
+        }
+    }
+
+    /// The events refused so far.
+    pub(super) fn cut(&self) -> u64 {
+        self.cut
     }
 }
