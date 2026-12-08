@@ -1640,7 +1640,11 @@ impl<F: Float> Graph<F> {
             // over a swap the session made itself.
             #[cfg(feature = "plugin")]
             OnShape::Cut => {
-                let Split { parts, placed } = Split::of(incoming);
+                let Split { mut parts, placed } = Split::of(incoming);
+                // A plugin's shape (its event capacity) follows the block it
+                // is prepared for: the fit is asked of the prepared unit, as
+                // `replace` asks it.
+                parts.node.prepare(self.editor.prepare());
                 let fits = self.editor.fade_fits(node, &parts.node.shape()) == Some(true);
                 let unit = Unit::<N, F> {
                     parts,

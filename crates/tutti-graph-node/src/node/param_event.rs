@@ -1,4 +1,4 @@
-//! Param events: the ramps, curve segments, offsets and releases a param port reads.
+//! Param events: the ramps, curve segments, offsets and ranges a param port reads.
 //!
 //! A param event is not an [`Event`](crate::Event). Its payload is the unit's
 //! quantity, an `f64`, so it is larger than the 32 bytes every MIDI event is
@@ -6,14 +6,17 @@
 //! [`ParamEvent`] list, merged, delayed and read like the events, so a MIDI
 //! event never pays for it.
 
+use tutti_buffers::MaxBlock;
 use tutti_curve::{Law, Piece};
+use tutti_music::CONTROL_GRID;
 use tutti_units::{
-    Normalized, ParamAddr, ParamId, ParamKey, SamplePosition, SampleSpan, Samples, UnitAddr,
-    UnitParam,
+    LineRange, Normalized, ParamAddr, ParamId, ParamKey, SamplePosition, SampleSpan, Samples,
+    UnitAddr, UnitParam,
 };
 
+use crate::EventDensity;
 use crate::node::declare::Scalar;
-use crate::node::time::Offset;
+use crate::node::time::{MAX_TRANSPORT_CHANGES, Offset};
 
 /// A ramp of one parameter from the value it has at the event's frame to a
 /// target, starting there: linear, or along a [`Law`]
@@ -452,13 +455,14 @@ pub enum ParamKind {
     /// normalized range, already scaled by the lane's range span; it is
     /// absolute and held after the segment arrives. It moves no base.
     Offset(ParamSegment),
-    /// The sender's base stands down from this frame: the parameter's
-    /// offset is untouched.
-    Release(ParamId),
+    /// The range the sender holds parameter `id` to from this frame, in the
+    /// parameter's normalized range: what a delivery that sums a base and an
+    /// offset clamps the sum to. It moves no base and no offset.
+    Range(ParamId, LineRange<Normalized>),
 }
 
 /// One param event on an event port: an offset into the current block, and
-/// the ramp, segment, offset or release that starts there.
+/// the ramp, segment, offset or range that starts there.
 ///
 /// It travels in its own buffer beside the port's [`Event`](crate::Event)s
 /// (see the module docs): a node reads them with
@@ -471,6 +475,45 @@ pub struct ParamEvent {
     pub offset: Offset,
     /// The payload.
     pub kind: ParamKind,
+}
+
+/// The most param events a sender emits for one parameter id in a block: the
+/// protocol's rate, which a delivery addressed by id sizes its event room
+/// from ([`in_block`](Self::in_block)).
+///
+/// A sender's points are a grid's and a fixed few, each point a base and an
+/// offset (two events). The rate is the sum of
+///
+/// - the id's range, one event at frame 0 of every block;
+/// - a point at frame 0, two events: a seek, a resync or a changed value
+///   starts the block off the grid;
+/// - a point at each transport change, loop wrap, program corner or input
+///   arrival in the block, two events each, at most [`MAX_TRANSPORT_CHANGES`]
+///   of them together;
+/// - the density's rounding, which can cut one grid point's pair from a block
+///   that starts between two points, two events;
+/// - the grid points: a point on every step of the [control grid](CONTROL_GRID), two events each
+///   ([`EventDensity`]), counted over the block.
+///
+/// A point past those waits for the next grid frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParamEventRate {
+    grid: EventDensity,
+    fixed: usize,
+}
+
+/// The [`ParamEventRate`] of the param-event protocol.
+pub const PARAM_EVENTS_PER_ID: ParamEventRate = ParamEventRate {
+    grid: EventDensity::per_grid(CONTROL_GRID, 2),
+    fixed: 1 + 2 + 2 * MAX_TRANSPORT_CHANGES + 2,
+};
+
+impl ParamEventRate {
+    /// The most param events for one id in a block of up to `block` frames.
+    #[must_use]
+    pub const fn in_block(self, block: MaxBlock) -> usize {
+        self.grid.events_in(block) + self.fixed
+    }
 }
 
 impl ParamEvent {
@@ -498,11 +541,11 @@ impl ParamEvent {
         }
     }
 
-    /// The sender's base for parameter `id` standing down from `offset`.
-    pub const fn release(offset: Offset, id: ParamId) -> Self {
+    /// The range parameter `id` is held to from `offset`.
+    pub const fn range(offset: Offset, id: ParamId, range: LineRange<Normalized>) -> Self {
         Self {
             offset,
-            kind: ParamKind::Release(id),
+            kind: ParamKind::Range(id, range),
         }
     }
 }

@@ -26,7 +26,6 @@ fn audio::TransportAudio::least_pending
 fn audio::TransportAudio::meter
 fn audio::TransportAudio::position_after_tempo_change
 fn audio::TransportAudio::publish_position
-fn audio::TransportAudio::seconds_at
 fn audio::TransportAudio::set_playhead
 fn audio::TransportAudio::tempo_ahead
 fn audio::TransportAudio::tempo_generation

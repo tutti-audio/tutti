@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering;
 use tutti_music::{MeterMap, SmpteTimecode};
 use tutti_rt::{Loan, Reader};
 use tutti_tempo::TempoMap;
-use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Seconds};
+use tutti_units::{Beat, Bpm, SampleRate};
 
 /// [`Transport::audio`] refused: another [`TransportAudio`] over this
 /// transport (or a clone of it) is alive. Drop it (the engine that holds it)
@@ -365,18 +365,6 @@ impl TransportAudio {
         map: &TempoMap,
     ) {
         self.with_map(map, |clock, map| clock.advance(frames, from, map));
-    }
-
-    /// The transport time of `beat`, in seconds on the project's tempo map: a
-    /// constant map at `tempo` (the tempo of the block that stands at
-    /// `beat`), a stepped one by its own segments, read on `map`, the
-    /// block's one loan. Audio thread: no allocation.
-    pub fn seconds_at(&self, beat: Beat, tempo: Bpm, map: &TempoMap) -> Seconds {
-        if self.stepped {
-            map.seconds_at(beat)
-        } else {
-            BeatDuration::new(beat.get()).to_seconds(tempo)
-        }
     }
 
     /// Publishes the playhead after the block it belongs to is rendered.

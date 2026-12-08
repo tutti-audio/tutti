@@ -141,7 +141,7 @@ impl<'a> SortedEvents<'a> {
         self.events
     }
 
-    /// The param events (ramps, segments, offsets and releases) of the port,
+    /// The param events (ramps, segments, offsets and ranges) of the port,
     /// sorted by offset.
     #[must_use]
     pub fn params(&self) -> &'a [ParamEvent] {

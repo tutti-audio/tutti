@@ -17,6 +17,7 @@ const node::param::MAX_PARAM_PORTS
 const node::param::ParamPorts::MIX
 const node::param::ParamPorts::MIX_ADDR
 const node::param::ParamPorts::NONE
+const node::param_event::PARAM_EVENTS_PER_ID
 const node::play::PlayClock::ZERO
 const node::rates::SampleRates::ALL
 const node::shape::Shape::EMPTY
@@ -75,6 +76,7 @@ fn event::types::Harmony::root
 fn event::types::Harmony::scale
 fn event::writer::EventDensity::capacity
 fn event::writer::EventDensity::per_frame
+fn event::writer::EventDensity::per_grid
 fn event::writer::EventDensity::per_kiloframe
 fn event::writer::EventWriter::count_skipped
 fn event::writer::EventWriter::detached
@@ -293,8 +295,9 @@ fn node::param::RangeView::span
 fn node::param::RangeView::unbounded
 fn node::param_event::ParamEvent::offset
 fn node::param_event::ParamEvent::ramp
-fn node::param_event::ParamEvent::release
+fn node::param_event::ParamEvent::range
 fn node::param_event::ParamEvent::segment
+fn node::param_event::ParamEventRate::in_block
 fn node::param_event::ParamRamp::addr
 fn node::param_event::ParamRamp::by_id
 fn node::param_event::ParamRamp::duration
@@ -488,6 +491,7 @@ struct node::param::ParamPorts
 struct node::param::ParamRangeCell
 struct node::param::ParamRangeReader
 struct node::param_event::ParamEvent
+struct node::param_event::ParamEventRate
 struct node::param_event::ParamRamp
 struct node::param_event::ParamSegment
 struct node::param_event::SegmentTiming

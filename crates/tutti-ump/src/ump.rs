@@ -238,6 +238,15 @@ impl Ump {
         }
     }
 
+    /// Whether losing this packet can leave a sound hanging: a note-off
+    /// ([`is_note_off`](Self::is_note_off)) or a channel-mode panic
+    /// ([`is_panic_controller`](Self::is_panic_controller)).
+    #[inline]
+    #[must_use]
+    pub const fn must_arrive(&self) -> bool {
+        self.is_note_off() || self.is_panic_controller()
+    }
+
     /// The held-key fact of this packet, for an observer that must close what
     /// a stream opened: a note on or off by its `(group, channel, note)` key,
     /// whichever protocol the packet is in, or the sustain pedal (CC 64) of a channel going down or up.
@@ -560,6 +569,19 @@ mod tests {
         assert!(!Ump([0x4090_7800, 0, 0, 0]).is_panic_controller());
         assert!(!Ump([0x30b0_7800, 0, 0, 0]).is_panic_controller(), "SysEx7");
         assert!(!Ump([0x10b0_7800, 0, 0, 0]).is_panic_controller(), "System");
+    }
+
+    /// What must arrive is a note-off or a panic controller, and nothing else:
+    /// a note-on and Mod Wheel (CC 1) may be lost.
+    #[test]
+    fn only_note_offs_and_panics_must_arrive() {
+        let m1 =
+            |status: u32, d1: u32| Ump([0x2000_0000 | (status << 16) | (d1 << 8) | 64, 0, 0, 0]);
+        assert!(m1(0x80, 60).must_arrive());
+        assert!(m1(0xb0, 123).must_arrive());
+        assert!(m1(0xb0, 120).must_arrive());
+        assert!(!m1(0x90, 60).must_arrive());
+        assert!(!m1(0xb0, 1).must_arrive());
     }
 
     #[test]

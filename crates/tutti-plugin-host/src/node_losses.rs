@@ -72,7 +72,9 @@ impl LossCounts {
 /// What a plugin node did not render, or the plugin did not take, since it was
 /// bound ([`NodeControls::block_losses`](crate::NodeControls::block_losses)).
 /// Counted in blocks and entries, not events: the MIDI such a block loses is
-/// in [`dropped_midi_in`](crate::NodeControls::dropped_midi_in). A node whose
+/// in [`dropped_midi_in`](crate::NodeControls::dropped_midi_in), except the
+/// notes cut past the node's bound, which only the node's lost-event count
+/// (the session plugin's `losses()`) holds. A node whose
 /// Processor renders in chunks ([`Processor::chunk`](tutti_plugin_types::Processor::chunk))
 /// cuts a block into pieces, and each piece is a block here: `unlent`, `failed`
 /// and `nonfinite` count the pieces of such a node.

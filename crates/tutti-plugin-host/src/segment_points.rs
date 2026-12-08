@@ -31,10 +31,18 @@
 //! A later ramp or segment for the same parameter interrupts it on its
 //! frame, as in a graph param port.
 //!
+//! **Base and offset.** A parameter has two parts in flight: the base (a ramp
+//! or segment) and the offset ([`ParamKind::Offset`](tutti_graph_node::ParamKind::Offset)).
+//! Each is followed as above; a point on a frame of either (its start, a
+//! grid frame, the chunk's last frame, an arrival) carries the value both
+//! have on that frame, which the delivery sums and holds to the range
+//! (`Slot::sum`, placed by `ParamDelivery::moved`). A part that arrived is held by the
+//! delivery at its end value.
+//!
 //! **Bounds, and what happens past them.**
 //!
-//! - **Segments in flight:** one slot per parameter address (a later segment
-//!   on an address replaces its slot), as many slots as the node has
+//! - **Segments in flight:** one slot per parameter address, holding its base
+//!   and its offset (a later segment of the same part replaces it), as many slots as the node has
 //!   parameter slots (`ParamDelivery::room`: the plugin's parameter count,
 //!   read at load, and some spare), allocated by
 //!   [`prepare`](SegmentPoints::prepare) on the control thread. A segment
@@ -64,17 +72,111 @@ use tutti_units::ParamId;
 #[cfg(test)]
 const MAX_SEGMENTS: usize = 1024;
 
+/// One of the two parts of a parameter's delivered value a segment moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The level the sender stands on.
+    Base,
+    /// What the sender adds to it ([`ParamKind::Offset`](tutti_graph_node::ParamKind::Offset)).
+    Offset,
+}
+
 /// One segment in flight.
 #[derive(Clone, Copy, Debug)]
-struct Track {
-    address: ParamId,
+struct Run {
     segment: ParamSegment,
     /// The node's absolute frame of the segment's event.
     start: u64,
-    /// The first absolute frame not yet considered for a point.
-    next: u64,
     /// The absolute frame it arrives on, if it does.
     end: Option<u64>,
+}
+
+impl Run {
+    /// `segment` starting on absolute frame `frame`.
+    fn new(segment: ParamSegment, frame: u64) -> Self {
+        Self {
+            segment,
+            start: frame,
+            end: Some(frame + segment.arrives_after().get() as u64),
+        }
+    }
+
+    /// The segment's value on absolute frame `frame`.
+    fn value_at(&self, frame: u64) -> Option<f64> {
+        let j = frame.checked_sub(self.start)?;
+        Some(
+            self.segment
+                .raw_value_after(Samples::new(usize::try_from(j).unwrap_or(usize::MAX))),
+        )
+    }
+}
+
+/// The segments in flight on one parameter: its base and its offset.
+#[derive(Clone, Copy, Debug)]
+struct Track {
+    address: ParamId,
+    base: Option<Run>,
+    offset: Option<Run>,
+    /// The first absolute frame not yet considered for a point.
+    next: u64,
+}
+
+impl Track {
+    fn run(&self, part: Part) -> Option<&Run> {
+        match part {
+            Part::Base => self.base.as_ref(),
+            Part::Offset => self.offset.as_ref(),
+        }
+    }
+
+    fn run_mut(&mut self, part: Part) -> &mut Option<Run> {
+        match part {
+            Part::Base => &mut self.base,
+            Part::Offset => &mut self.offset,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.base.is_none() && self.offset.is_none()
+    }
+
+    /// Whether a segment of the track arrives on `frame`.
+    fn arrives_on(&self, frame: u64) -> bool {
+        [self.base, self.offset]
+            .into_iter()
+            .flatten()
+            .any(|r| r.end == Some(frame))
+    }
+
+    /// The point on absolute frame `frame` (chunk frame `at`): the value
+    /// each segment in flight has there, then what has arrived is done: the
+    /// plugin holds its end value. The union of the two parts' frames is the
+    /// frames this is called on.
+    fn point(&mut self, changes: &mut ParamDelivery, frame: u64, at: usize, grid: bool) {
+        let value = |r: Option<Run>| r.and_then(|r| r.value_at(frame));
+        let at = chunk_offset(at);
+        match (value(self.base), value(self.offset)) {
+            (Some(base), Some(offset)) => {
+                changes.base_and_offset(self.address, at, base, offset, grid);
+            }
+            (Some(base), None) if grid => {
+                changes.grid_point(self.address, at, base);
+            }
+            (Some(base), None) => {
+                changes.point(self.address, at, base);
+            }
+            (None, Some(offset)) => {
+                changes.offset(self.address, at, offset);
+            }
+            (None, None) => {}
+        }
+        for part in [Part::Base, Part::Offset] {
+            let run = self.run_mut(part);
+            if run.is_some_and(|r| r.end.is_some_and(|e| e <= frame)) {
+                *run = None;
+            }
+        }
+    }
 }
 
 /// The segments in flight on a plugin node's event input. See the module
@@ -88,7 +190,7 @@ pub(crate) struct SegmentPoints {
 }
 
 impl SegmentPoints {
-    /// Size the slots for `slots` segments and drop any in flight. Control
+    /// Size the slots for `slots` parameters and drop any segment in flight. Control
     /// thread: allocates (once; a later call with the same size reuses).
     pub(crate) fn prepare(&mut self, slots: usize) {
         if self.tracks.capacity() == slots {
@@ -108,31 +210,41 @@ impl SegmentPoints {
         self.chunk = chunk;
     }
 
-    /// A ramp or segment for `address` lands: the segment it was on, if
+    /// A ramp or segment for `address` lands: the base segment it was on, if
     /// any, stops here.
     pub(super) fn interrupt(&mut self, address: ParamId) {
-        self.tracks.retain_mut(|t| t.address != address);
+        self.stop(address, Part::Base);
     }
 
-    /// The value the segment in flight on `address` gives absolute frame
-    /// `frame`, if one is on it there.
+    /// The hold on `address` ends: the offset segment in
+    /// flight stops here.
+    pub(super) fn release(&mut self, address: ParamId) {
+        self.stop(address, Part::Offset);
+    }
+
+    fn stop(&mut self, address: ParamId, part: Part) {
+        self.tracks.retain_mut(|t| {
+            if t.address == address {
+                *t.run_mut(part) = None;
+            }
+            !t.is_empty()
+        });
+    }
+
+    /// The value the base segment in flight on `address` gives absolute
+    /// frame `frame`, if one is on it there.
     pub(super) fn value_at(&self, address: ParamId, frame: u64) -> Option<f64> {
         let t = self.tracks.iter().find(|t| t.address == address)?;
-        let j = frame.checked_sub(t.start)?;
-        Some(
-            t.segment
-                .raw_value_after(Samples::new(usize::try_from(j).unwrap_or(usize::MAX))),
-        )
+        t.run(Part::Base)?.value_at(frame)
     }
 
-    /// `segment` for `address` starts at absolute frame `frame`, chunk frame
-    /// `at`: its first point (a grid point when `grid` and not on the
-    /// chunk's last frame: dropped first past the queue's room), and the
-    /// segment followed from the next frame on unless it has already
-    /// arrived. With no slot free it is sent as a
-    /// ramp: its end value, now. An address the delivery has no slot for is
-    /// refused (counted there).
-    pub(super) fn start(
+    /// The base `segment` for `address` begins at absolute frame `frame`,
+    /// chunk frame `at`: its first point (a grid point when `grid` and not on
+    /// the chunk's last frame: dropped first past the queue's room), and the
+    /// segment followed from the next frame on unless it has already arrived.
+    /// With no slot free it is sent as a ramp: its end value, now. An address
+    /// the delivery has no slot for is refused (counted there).
+    pub(super) fn start_base(
         &mut self,
         changes: &mut ParamDelivery,
         address: ParamId,
@@ -141,43 +253,89 @@ impl SegmentPoints {
         at: usize,
         grid: bool,
     ) {
+        self.start_part(
+            changes,
+            Part::Base,
+            address,
+            Run::new(segment, frame),
+            at,
+            grid,
+        );
+    }
+
+    /// As [`start_base`](Self::start_base), for the part the delivery adds to
+    /// the base.
+    pub(super) fn start_offset(
+        &mut self,
+        changes: &mut ParamDelivery,
+        address: ParamId,
+        segment: ParamSegment,
+        frame: u64,
+        at: usize,
+        grid: bool,
+    ) {
+        self.start_part(
+            changes,
+            Part::Offset,
+            address,
+            Run::new(segment, frame),
+            at,
+            grid,
+        );
+    }
+
+    fn start_part(
+        &mut self,
+        changes: &mut ParamDelivery,
+        part: Part,
+        address: ParamId,
+        run: Run,
+        at: usize,
+        grid: bool,
+    ) {
+        let Run {
+            segment,
+            start: frame,
+            ..
+        } = run;
         if !changes.knows(address) {
             return;
         }
-        self.interrupt(address);
+        self.stop(address, part);
         let arrives = segment.arrives_after();
-        if arrives == Samples::new(0) {
-            point(
-                changes,
-                address,
-                at,
-                segment.raw_value_after(Samples::new(0)),
-            );
-            return;
-        }
-        // Past the cap the fallback (module docs), not a refused push.
-        if self.tracks.is_full() {
-            let end = segment.raw_value_after(Samples::new(u32::MAX as usize));
-            point(changes, address, at, end);
-            return;
-        }
-        let first = segment.raw_value_after(Samples::new(0));
+        let index = match self.tracks.iter().position(|t| t.address == address) {
+            Some(i) => i,
+            None => {
+                let track = Track {
+                    address,
+                    base: None,
+                    offset: None,
+                    next: frame + 1,
+                };
+                // Past the cap the fallback (module docs), not a refused push.
+                if !self.tracks.push(track) {
+                    let end = segment.raw_value_after(Samples::new(u32::MAX as usize));
+                    match part {
+                        Part::Base => changes.point(address, chunk_offset(at), end),
+                        Part::Offset => changes.offset(address, chunk_offset(at), end),
+                    };
+                    return;
+                }
+                self.tracks.len() - 1
+            }
+        };
         // On the chunk's last frame it is a corner, grid frame or not, as
         // the chunk edge is in `points`: a parameter's last point in a
         // chunk is never the one dropped first, so a full queue still ends
-        // the chunk on its latest value.
-        if grid && at != self.chunk.saturating_sub(1) {
-            changes.grid_point(address, chunk_offset(at), first);
-        } else {
-            point(changes, address, at, first);
+        // the chunk on its latest value. A segment that is a step is a corner.
+        let grid = grid && at != self.chunk.saturating_sub(1) && arrives != Samples::new(0);
+        let track = &mut self.tracks.as_mut_slice()[index];
+        *track.run_mut(part) = Some(run);
+        track.next = frame + 1;
+        track.point(changes, frame, at, grid);
+        if track.is_empty() {
+            self.tracks.swap_remove(index);
         }
-        self.tracks.push(Track {
-            address,
-            segment,
-            start: frame,
-            next: frame + 1,
-            end: Some(frame + arrives.get() as u64),
-        });
     }
 
     /// The points the segments in flight put on absolute frames
@@ -199,21 +357,12 @@ impl SegmentPoints {
             let mut f = t.next.max(from);
             while f < to {
                 let c = at + (f - from) as usize;
-                let arrived = t.end == Some(f);
+                let arrived = t.arrives_on(f);
                 // The arrival and the chunk edge are corners: never dropped.
                 let on_grid = !arrived && c != last && grid(f);
                 if arrived || c == last || on_grid {
-                    let j = f.saturating_sub(t.start);
-                    let value = t
-                        .segment
-                        .raw_value_after(Samples::new(usize::try_from(j).unwrap_or(usize::MAX)));
-                    if on_grid {
-                        changes.grid_point(t.address, chunk_offset(c), value);
-                    } else {
-                        point(changes, t.address, c, value);
-                    }
-                    if arrived {
-                        // Done: the plugin holds its end value.
+                    t.point(changes, f, c, on_grid);
+                    if t.is_empty() {
                         return false;
                     }
                 }
@@ -223,11 +372,6 @@ impl SegmentPoints {
             true
         });
     }
-}
-
-/// A point at chunk frame `at`. The address has a slot (`start` checked).
-fn point(changes: &mut ParamDelivery, address: ParamId, at: usize, value: f64) {
-    changes.point(address, chunk_offset(at), value);
 }
 
 #[cfg(test)]
@@ -299,7 +443,7 @@ mod tests {
             d.point(A, at_frame((k * 62 / room) as i32), v);
         }
         assert_eq!(queue(&mut d, A).len(), room);
-        sp.start(&mut d, A, seg, 63, 63, true);
+        sp.start_base(&mut d, A, seg, 63, 63, true);
         let first = seg.raw_value_after(Samples::new(0));
         assert_eq!(queue(&mut d, A).last(), Some(&(63, first)));
         assert_eq!(queue(&mut d, A).len(), room);
@@ -329,7 +473,7 @@ mod tests {
             if k == 0 {
                 // The event on frame 10.
                 sp.points(&mut d, 0, 10, 0, grid);
-                sp.start(&mut d, A, seg, 10, 10, false);
+                sp.start_base(&mut d, A, seg, 10, 10, false);
                 sp.points(&mut d, 10, 64, 10, grid);
             } else {
                 sp.points(&mut d, base, base + 64, 0, grid);
@@ -368,8 +512,8 @@ mod tests {
         sp.prepare(MAX_SEGMENTS);
         d.begin();
         sp.begin(64);
-        sp.start(&mut d, A, seg, 0, 0, false);
-        sp.start(&mut d, b, seg, 0, 0, false);
+        sp.start_base(&mut d, A, seg, 0, 0, false);
+        sp.start_base(&mut d, b, seg, 0, 0, false);
         sp.points(&mut d, 1, 20, 1, no_grid);
         sp.interrupt(A);
         sp.points(&mut d, 20, 64, 20, no_grid);
@@ -402,7 +546,7 @@ mod tests {
             let base = chunk * 64;
             if chunk == 0 {
                 for k in 0..n {
-                    sp.start(&mut d, addr(k), seg(k), 0, 0, false);
+                    sp.start_base(&mut d, addr(k), seg(k), 0, 0, false);
                 }
                 sp.points(&mut d, 1, 64, 1, no_grid);
             } else {
@@ -454,7 +598,7 @@ mod tests {
         d.begin();
         sp.begin(64);
         for id in [1, 2, 3] {
-            sp.start(&mut d, ParamId::new(id), seg(id), 5, 5, false);
+            sp.start_base(&mut d, ParamId::new(id), seg(id), 5, 5, false);
         }
         assert_eq!(queue(&mut d, ParamId::new(3)), vec![(5, 1.0)]);
         assert!(queue(&mut d, ParamId::new(1))[0].1 < 0.01);

@@ -400,7 +400,7 @@ impl<F: Float> GraphRender<F> {
         let beat = first.beat();
         let pose = Pose {
             beat,
-            seconds: self.transport.seconds_at(beat, first.tempo, map),
+            seconds: map.seconds_at(beat),
             tempo: first.tempo,
             playing: first.playing,
             span: Samples::new(frames),

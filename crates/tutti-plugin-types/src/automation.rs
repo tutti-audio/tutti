@@ -85,7 +85,7 @@ pub struct ParameterQueue {
 
 impl ParameterQueue {
     /// The spacing, in frames, a chunk's point room is sized for: a
-    /// control lane's grid step (`tutti-modulation`'s `CONTROL_GRID`), so a
+    /// control lane's grid step (`tutti-music`'s `CONTROL_GRID`), so a
     /// parameter can carry a point every this many frames of a chunk.
     pub const POINT_SPACING: usize = 32;
 

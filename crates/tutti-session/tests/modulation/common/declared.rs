@@ -15,7 +15,7 @@ use tutti_units::LineRange;
 use tutti_units::{BeatsPerCycle, Bipolar, Frame, Hz, Mix};
 
 pub(crate) const RATE: f64 = 48_000.0;
-/// A lane's control step (`tutti_modulation::CONTROL_GRID`).
+/// A lane's control step (`tutti_music::CONTROL_GRID`).
 pub(crate) const STEP: usize = 32;
 /// A port's connect crossfade: `DECLICK` at 48 kHz.
 pub(crate) const DECLICK: usize = 240;
