@@ -43,7 +43,8 @@ use tutti_voicing::{Controller, Effect, Glide, MasterGain, NoteControl, Order, S
 /// Start from [`SynthConfig::new`], chain the options that differ, and hand it to
 /// `PolySynth::from`. The rate is not here: the synth renders at the rate its graph
 /// prepares it at. Each option is a chained method of its field's name taking its value,
-/// except [`unison`](Self::unison), which is written by hand.
+/// except [`unison`](Self::unison), which is written by hand and alone sets the `detune` and
+/// `stereo_spread` params (they have no chained option of their own).
 ///
 /// # Most of this is construction-only
 ///
