@@ -38,12 +38,11 @@ fn the_declared_bound_is_what_the_list_holds_and_the_intake_takes() {
     // the block the graph is prepared for.
     for frames in [64, 2048, 8192] {
         let declared = declared_at(&mut node, frames).expect("a declared bound");
-        let above = declared
-            .checked_sub(256)
-            .expect("the notes' 256 are declared");
-        assert!(
-            above > 0 && above % 3 == 0,
-            "{frames} frames: three parameter events a parameter above the notes, got {above}"
+        let params = tutti_clap_test_plugin::params_state::probe_params().len() as u32;
+        assert_eq!(
+            declared,
+            256 + 3 * params,
+            "{frames} frames: the notes' 256 and three parameter events a parameter"
         );
     }
 }

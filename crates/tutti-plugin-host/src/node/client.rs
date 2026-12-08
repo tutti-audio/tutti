@@ -865,13 +865,16 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// node and reported as dropped events; parameter events use the room
     /// above it.
     pub(super) fn note_bound(&self) -> u32 {
-        tutti_plugin_types::MIDI_STACK_BOUND
-            .min(self.event_room)
-            .get()
+        Self::notes_room(self.event_room).get()
+    }
+
+    /// The notes the intake takes out of an input list of `event_room`.
+    fn notes_room(event_room: std::num::NonZeroU32) -> std::num::NonZeroU32 {
+        tutti_plugin_types::MIDI_STACK_BOUND.min(event_room)
     }
 
     fn declared_room(event_room: std::num::NonZeroU32, params: usize) -> std::num::NonZeroU32 {
-        let notes = tutti_plugin_types::MIDI_STACK_BOUND.min(event_room);
+        let notes = Self::notes_room(event_room);
         notes.saturating_add(u32::try_from(params.saturating_mul(3)).unwrap_or(u32::MAX))
     }
 
