@@ -264,3 +264,37 @@ impl StateError {
         }
     }
 }
+
+/// Whether a state of `bytes` bytes is within [`MAX_STATE_BYTES`]: the one check every hosting
+/// of a plugin applies to a saved state.
+///
+/// # Errors
+/// [`StateError::TooLarge`] when `bytes` exceeds the limit. The host refused the state; the
+/// plugin rejected nothing.
+pub fn check_state_len(bytes: usize) -> std::result::Result<(), StateError> {
+    if bytes > MAX_STATE_BYTES {
+        Err(StateError::too_large(bytes))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod state_limit_tests {
+    use super::*;
+
+    /// A state of exactly the limit is kept, one byte more is `TooLarge` carrying both figures.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_state_one_byte_over_the_limit_is_too_large() {
+        assert_eq!(check_state_len(MAX_STATE_BYTES), Ok(()));
+        assert_eq!(
+            check_state_len(MAX_STATE_BYTES + 1),
+            Err(StateError::TooLarge {
+                bytes: MAX_STATE_BYTES + 1,
+                limit: MAX_STATE_BYTES,
+            })
+        );
+    }
+}

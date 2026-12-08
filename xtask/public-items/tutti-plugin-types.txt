@@ -283,6 +283,7 @@ fn editor::WindowHandle::from_remote
 fn editor::WindowHandle::from_u64
 fn editor::WindowHandle::from_window
 fn error::StateError::too_large
+fn error::check_state_len
 fn ext::clap::transport_control::TransportCells::is_empty
 fn ext::clap::transport_control::TransportCells::new
 fn ext::clap::transport_control::TransportCells::pop
@@ -634,7 +635,6 @@ fn state_frame::FrameReader::u8
 fn state_frame::StateFrame::new
 fn state_frame::StateFrame::open
 fn state_frame::StateFrame::reader
-fn state_frame::check_state_len
 fn sysex::push_sysex
 fn sysex::sysex_assembler
 fn sysex::sysex_packets

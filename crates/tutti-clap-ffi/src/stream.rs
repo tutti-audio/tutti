@@ -5,7 +5,6 @@
 //! for the span of one extension call ([`Plugin::state_save`](crate::Plugin)
 //! and friends build it on their own stack).
 
-use crate::CallError;
 use crate::guard::ctx_mut;
 use clap_sys::stream::{clap_istream, clap_ostream};
 use std::ffi::c_void;
@@ -34,14 +33,10 @@ impl OutputStream {
         }
     }
 
-    /// What a save that answered `answered` came to: a refused write is
-    /// `StateTooLarge` whatever the plugin answered.
-    pub(crate) fn saved(&self, answered: bool) -> Result<(), CallError> {
-        match (self.refused_at, answered) {
-            (Some(bytes), _) => Err(CallError::StateTooLarge { bytes }),
-            (None, true) => Ok(()),
-            (None, false) => Err(CallError::Failed),
-        }
+    /// The size the state would have reached, when a write was refused for passing
+    /// [`MAX_STATE_BYTES`]; `None` while every write fit.
+    pub(crate) fn refused_at(&self) -> Option<usize> {
+        self.refused_at
     }
 
     /// The bytes written so far.

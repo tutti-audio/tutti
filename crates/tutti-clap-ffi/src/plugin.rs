@@ -338,6 +338,16 @@ pub enum CallError {
     InvalidPath,
 }
 
+/// What a save that answered `answered` came to: a write the cap refused is `StateTooLarge`
+/// whatever the plugin answered.
+fn saved_state(out: &crate::OutputStream, answered: bool) -> Result<(), CallError> {
+    match (out.refused_at(), answered) {
+        (Some(bytes), _) => Err(CallError::StateTooLarge { bytes }),
+        (None, true) => Ok(()),
+        (None, false) => Err(CallError::Failed),
+    }
+}
+
 /// Why [`Plugin::activate`] did not activate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ActivateError {
@@ -735,7 +745,7 @@ impl Plugin {
         // SAFETY: the plugin's own `save` with the instance and a stream valid
         // for the call.
         let saved = out.with_raw(|raw| unsafe { f(self.core.raw(), raw) });
-        out.saved(saved)
+        saved_state(out, saved)
     }
 
     /// `state.load` from `input`.
@@ -776,7 +786,7 @@ impl Plugin {
             .ok_or(CallError::NoFunction)?;
         // SAFETY: as `state_save`.
         let saved = out.with_raw(|raw| unsafe { f(self.core.raw(), raw, context.raw()) });
-        out.saved(saved)
+        saved_state(out, saved)
     }
 
     /// `state-context.load` for `context`.

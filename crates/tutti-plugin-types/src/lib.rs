@@ -322,14 +322,14 @@ pub use rate_refusal::{RateRefusal, RateRefusalCause};
 pub use requests::taken;
 pub use server_error::ServerError;
 pub use state_frame::{
-    BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError, check_state_len,
+    BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError,
 };
 pub use state_use::StateUse;
 pub use track_info::{TrackInfo, TrackKind};
 pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
-pub use error::{PluginError, PresetError, Result as PluginResult, StateError};
+pub use error::{PluginError, PresetError, Result as PluginResult, StateError, check_state_len};
 pub use features::{FeatureReport, Features, HostGates};
 pub use harmony::{
     Changes, ChordValue, HARMONY_CAPACITY, NoteExpressionIntValue, NoteExpressionTextValue,
