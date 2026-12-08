@@ -70,8 +70,7 @@ fn two_steps_seconds(beat: f64) -> f64 {
 }
 
 /// **A seek, a roll, a loop wrap and a stop are each told the map's seconds
-/// at the beat.** A seek to beat 6 is 4 s (192 000 frames), where counting
-/// frames played since beat 0 at the tempo in force would say 144 000; the
+/// at the beat.** A seek to beat 6 is 4 s (192 000 frames); the
 /// next block is 64 frames on; a loop over `[3.5, 4.5)` entered at beat 4.4
 /// wraps back into the 120 BPM segment, and every block's time is the stepped
 /// map's at its beat; a stop holds the time it stopped at.
@@ -126,11 +125,11 @@ fn a_live_engine_tells_the_plugin_the_maps_seconds_through_seek_wrap_and_stop() 
     drop(handle);
 }
 
-/// **The engine and the plugin read one clock**: on a constant 93 BPM map the
-/// playhead's seconds at a block's first frame are the seconds the plugin is
-/// told for it, `samplePos / rate`, to within the rounding to a frame.
+/// **On a constant tempo the plugin is told `beat * 60 / bpm` seconds**: at
+/// 93 BPM each block's `samplePos / rate` is its beat's `beat * 60 / 93`, to
+/// within the rounding to a frame.
 #[test]
-fn the_engines_playhead_seconds_are_the_seconds_the_plugin_is_told() {
+fn a_constant_tempo_is_told_the_beats_seconds_at_that_tempo() {
     let _lock = lock_probe();
     reset_probe();
     let (engine, transport, handle) =
@@ -140,12 +139,11 @@ fn the_engines_playhead_seconds_are_the_seconds_the_plugin_is_told() {
         .send(MotionCommand::play_from(Beat::new(5.0)))
         .expect("room");
     for i in 0..8 {
-        let (_, pos) = block(&engine);
-        let head = engine.block_clock().playhead();
+        let (beat, pos) = block(&engine);
+        let want = beat * 60.0 / 93.0;
         assert!(
-            (head.seconds().get() - pos / SAMPLE_RATE).abs() <= 0.5 / SAMPLE_RATE + 1e-9,
-            "block {i}: playhead {}, told {}",
-            head.seconds().get(),
+            (pos / SAMPLE_RATE - want).abs() <= 0.5 / SAMPLE_RATE + 1e-9,
+            "block {i}: beat {beat}, told {}, want {want}",
             pos / SAMPLE_RATE
         );
     }

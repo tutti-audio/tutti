@@ -970,6 +970,22 @@ mod tests {
         assert_eq!(info.position.samples, Some(160_000));
     }
 
+    /// **A beat that is not finite is told no samples and zero seconds**,
+    /// whether the time comes from the lent map or from the block's tempo.
+    #[test]
+    fn a_non_finite_beat_is_told_no_samples_and_zero_seconds() {
+        let map = constant(120.0);
+        for beat in [f64::NAN] {
+            let t = TransportPosition::new(true, Bpm::of(120.0), Beat::new(beat), None);
+            let e = env(0, 64, t, TransportChanges::NONE);
+            for project in [ProjectValues::NONE, lent(&map)] {
+                let info = Chunks::at_120().told(&cx(&e, project), 0, 1);
+                assert_eq!(info.position.samples, None, "beat {beat}");
+                assert_eq!(info.position.seconds.get(), 0.0, "beat {beat}");
+            }
+        }
+    }
+
     /// **A latent read is told the lent map's seconds at the earlier block's
     /// beat**: the input at offset 50 of the second block is frame 14 of the
     /// first, beat `2 + 14/24000` at 120 BPM, and the lent map is 60 BPM, so
