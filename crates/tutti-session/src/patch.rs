@@ -5,7 +5,8 @@
 //!   and bus strip, whose keys [`Session::take_keys`](crate::Session::take_keys)
 //!   lends.
 //! - The wires between declared nodes are parts too, made by `connect` on a
-//!   start (a [`Mention`], a declaration, an [`OutputEnd`]); [`WireEnds`] names one.
+//!   start (a [`Mention`](crate::Mention), a declaration, an
+//!   [`OutputEnd`](crate::OutputEnd)); [`WireEnds`] names one.
 //! - [`ModulatorDecl`], [`Modulation`], [`RangeDecl`] and [`AutomateDecl`]
 //!   declare modulation beside the nodes, by the same keys.
 //! - [`MidiRoutes`] declare which MIDI a source gives which nodes (feature
