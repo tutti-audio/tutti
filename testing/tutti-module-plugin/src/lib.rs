@@ -1,5 +1,5 @@
 //! One module whose file is the test: a VST2 **shell** (one file, two plugins) and a
-//! VST3 factory that sets module flags (see [`vst3`]).
+//! VST3 factory that sets module flags.
 //!
 //! The protocol (`aeffectx.h`; `audioMasterCurrentId`, `effShellGetNextPlugin`): the host
 //! loads the file once with `audioMasterCurrentId` answering `0`, and the plugin that comes
