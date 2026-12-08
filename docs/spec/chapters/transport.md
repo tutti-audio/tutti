@@ -113,7 +113,7 @@ split stays within each format's contract.
 | continuous | N/A (the event has none; `steady_time` is the process call's, process.h) | Mapped `continousTimeSamples` (`transport.amb#3`) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | N/A (`VstTimeInfo` has no such field, aeffectx.h) |
 | system-time | N/A (no field of `clap_event_transport`, events.h) | Mapped `systemTime` | N/A (no host time in the transport callbacks, AudioUnitProperties.h) | Mapped `nanoSeconds` |
 | MIDI clock grid (derived) | N/A (no field of `clap_event_transport`, events.h) | Mapped `samplesToNextClock` | Mapped next-beat offset (different meaning) | Mapped `samplesToNextClock` |
-| SMPTE offset + frame rate | N/A (no field of `clap_event_transport`, events.h) | **Missing** `smpteOffsetSubframes`, `frameRate` (the model will gain `timecode: option<timecode>`) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | **Missing** `smpteOffset`, `smpteFrameRate` (the same field); **Missing** Film 16mm and Film 35mm (aeffectx.h:236-237, the header gives no rate) |
+| SMPTE offset + frame rate | N/A (no field of `clap_event_transport`, events.h) | **Missing** `smpteOffsetSubframes`, `frameRate` (the project timecode, `option<timecode>`, exists; filling this field waits on its encoding) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | **Missing** `smpteOffset`, `smpteFrameRate` (the same project timecode); **Missing** Film 16mm and Film 35mm (aeffectx.h:236-237, the header gives no rate) |
 | pre-roll | **Missing** `IS_WITHIN_PRE_ROLL` (`pre-roll`, true while the configured lead before a pending record start runs), until its producer exists | N/A (no flag of `ProcessContext`, ivstprocesscontext.h) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | N/A (no flag of `VstTimeInfo`, aeffectx.h) |
 | chord (VST3 context field) | N/A (no field of `clap_event_transport`, events.h) | **Missing** `ProcessContext.chord` | N/A (no output of the transport callbacks, AudioUnitProperties.h) | N/A (no field of `VstTimeInfo`, aeffectx.h) |
 | in-block changes | Mapped transport events | split (`transport.deliver#4`) | split | split |
@@ -122,9 +122,9 @@ split stays within each format's contract.
 | a block with no transport | null pointer | a context with no valid flag, the activation's sample rate and a `projectTimeSamples` of 0 (`transport.deliver#8`, `#9`) | "not available" | null answer |
 | what the plugin asks for (`transport.model#6`) | N/A (`clap_process` carries no request; the host decides, process.h) | `IProcessContextRequirements` | N/A (the unit pulls each field with its own callback, AudioUnitProperties.h) | the `GetTime` request mask |
 
-*Note.* The model gains the field when the session has the concept; **Missing** until
-then. SMPTE offset and frame rate need a timecode the app owns (frame rate, offset); the
-model gains `timecode: option<timecode>` when it exists.
+*Note.* SMPTE offset and frame rate are the project timecode the app owns (a frame rate and
+an offset, `option<timecode>`, lent to every node each block as `ProjectValues::timecode`);
+the plugin formats' fields are **Missing** until their encodings fill them from it.
 
 *Note.* Pre-roll is a lead before a pending record start, not the whole approach to the
 start. A take's punch carries it (beats before a beat start, seconds before a frame start),
@@ -209,4 +209,4 @@ This chapter raises no notice.
 - AU: a host callback outside a render is unverified (`transport.au#1`).
 - VST2 and VST3 are told one transport per piece of a block, cut at each in-block change (`transport.deliver#4`); AU still gets one per chunk.
 - `TransportInfo` carries `bar.number` 1-based; the model's `bar-index` is 0-based.
-- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` is set by a take's punch lead and never forwarded; VST3/VST2 SMPTE and the VST3 chord field are unfilled.
+- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` is set by a take's punch lead and never forwarded; the project timecode exists but VST3/VST2 SMPTE is unfilled, and so is the VST3 chord field.

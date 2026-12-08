@@ -404,7 +404,7 @@ pub mod types {
 pub mod tempo {
     pub use tutti_tempo::{Cell, CellGrid, CellGridError, FromBeatsError, TempoError};
     pub use tutti_tempo::{TempoMap, TempoMapBuilder, TempoPoint, TempoView, Transition};
-    pub use tutti_timeline::{ProjectMeter, TempoReader};
+    pub use tutti_timeline::{ProjectMeter, ProjectTimecode, TempoReader};
 }
 
 /// What a node author names (`tutti-graph`): the `Node` contract and the
@@ -543,7 +543,7 @@ pub mod session {
         ParamEnd, ParamTarget, PatchError, PatchTarget, Patched, Playhead, PolarityKind,
         RangeTarget, Reading, RealTime, SavedValues, ScalarTarget, Section, SessionBuilder,
         SessionEnd, SessionFloat, SetRefusal, SettingTarget, SlotKind, SlotTarget, SystemClock,
-        SystemSession, TapEndError, TargetInfo, TempoKind, ToNode, ToOutput, Tracked,
+        SystemSession, TapEndError, TargetInfo, TempoKind, TimecodeKind, ToNode, ToOutput, Tracked,
         TransportHandle, ValueError, ValueErrorKind, Values, Watchable, Watcher, WireEnd, WireEnds,
         Workers,
     };

@@ -1,6 +1,6 @@
 //! The clock an offline render drives.
 
-use tutti_music::MeterMap;
+use tutti_music::{MeterMap, SmpteTimecode};
 use tutti_tempo::TempoMap;
 use tutti_units::Samples;
 
@@ -83,12 +83,17 @@ pub struct ProjectValues<'a> {
     /// placed voice has played through a tempo step or ramp is the map's
     /// seconds.
     pub tempo: Option<&'a TempoMap>,
+    /// The project's timecode: the SMPTE position of transport position zero
+    /// and the frame rate time code is counted at, or `None` where the project
+    /// has none: a node that states time code (MTC, MMC) then states none.
+    pub timecode: Option<SmpteTimecode>,
 }
 
 impl ProjectValues<'_> {
-    /// Neither a meter nor a tempo map.
+    /// No meter, no tempo map and no timecode.
     pub const NONE: Self = Self {
         meter: None,
         tempo: None,
+        timecode: None,
     };
 }

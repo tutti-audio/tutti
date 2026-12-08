@@ -56,7 +56,7 @@ use tutti_ump::{
     DeviceIdentity, Message, MidiGroup, Sysex7Packet, SysexAssembler, SysexMessage, SysexStatus,
     SysexStep, U4, U7, U14, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Ump,
 };
-use tutti_units::{Losses, Seconds};
+use tutti_units::Losses;
 
 tutti_units::ranged! {
     /// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
@@ -245,17 +245,6 @@ impl MtcTimeCode {
     pub fn from_timecode(timecode: SmpteTimecode) -> Option<Self> {
         let rate = MtcRate::try_from(timecode.frame_rate()).ok()?;
         Some(Self { rate, timecode })
-    }
-
-    /// The position of the frame nearest `seconds` at `rate`, the hours
-    /// wrapping at 24 as MTC's do ([`SmpteTimecode::from_seconds_wrapping`]);
-    /// `None` before zero and for NaN.
-    #[must_use]
-    pub fn at(seconds: Seconds, rate: MtcRate) -> Option<Self> {
-        Some(Self {
-            rate,
-            timecode: SmpteTimecode::from_seconds_wrapping(seconds, rate.frame_rate())?,
-        })
     }
 
     /// The position of frame number `count` since `00:00:00:00` at `rate`

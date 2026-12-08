@@ -1,11 +1,12 @@
-//! `Cx::project`: the project's meter and tempo map, lent by the
+//! `Cx::project`: the project's meter, tempo map and timecode, lent by the
 //! host for a block, reach every node, on the one-participant executor and on every
 //! participant of a pool.
 //!
 //! Each meter probe writes the beats per bar of the meter it reads at beat 9,
 //! or -1 when the block has none. Under 4/4 then 7/8 from beat 8 that is 7.
 //! Each tempo probe writes the map's tempo at beat 9 in BPM, or -1 when the
-//! block has none.
+//! block has none. Each timecode probe writes the frame count of the timecode
+//! (`SmpteTimecode::frame_count`), or -1 when the block has none.
 //!
 //! `render_graph` lends what the clock's `project` holds.
 
@@ -20,7 +21,10 @@ use tutti_graph_node::{
     Cx, Io, Node, NodeKey, Prepare, ProjectValues, RenderClock, Shape, Status, TransportChanges,
     TransportPosition, Unforkable,
 };
-use tutti_music::{Meter, MeterChange, MeterMap, TimeSignature};
+use tutti_music::{
+    Meter, MeterChange, MeterMap, SmpteFrameRate, SmpteTimecode, TimeSignature, TimecodeHours,
+    TimecodeMinutes, TimecodeSeconds,
+};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
@@ -40,6 +44,22 @@ fn tempo_at_beat_9(cx: &Cx<'_>) -> f32 {
     cx.project
         .tempo
         .map_or(-1.0, |t| t.tempo_at(Beat::new(9.0)).get() as f32)
+}
+
+fn timecode_frames(cx: &Cx<'_>) -> f32 {
+    cx.project.timecode.map_or(-1.0, |t| t.frame_count() as f32)
+}
+
+/// `01:00:00:00` at 25 fps: 90 000 frames from the start of the day.
+fn an_hour_in() -> SmpteTimecode {
+    SmpteTimecode::new(
+        TimecodeHours::of(1),
+        TimecodeMinutes::of(0),
+        TimecodeSeconds::of(0),
+        0,
+        SmpteFrameRate::Fps25,
+    )
+    .expect("a label")
 }
 
 impl Node for Probe {
@@ -121,7 +141,7 @@ fn a_tempo_map() -> TempoMap {
 
 /// A clock that moves nowhere and lends `project` through the one entry, or
 /// the default's none.
-struct Lending(Option<(MeterMap, TempoMap)>);
+struct Lending(Option<(MeterMap, TempoMap, SmpteTimecode)>);
 
 impl RenderClock for Lending {
     fn advance(&self, _: Samples) {}
@@ -131,9 +151,10 @@ impl RenderClock for Lending {
     fn project(&self) -> ProjectValues<'_> {
         self.0
             .as_ref()
-            .map_or(ProjectValues::NONE, |(m, t)| ProjectValues {
+            .map_or(ProjectValues::NONE, |(m, t, c)| ProjectValues {
                 meter: Some(m),
                 tempo: Some(t),
+                timecode: Some(*c),
             })
     }
 }
@@ -158,9 +179,16 @@ fn a_node_reads_the_meter_the_block_was_lent() {
     let map = four_four_then_seven_eight();
     for workers in std::iter::once(1).chain(WORKERS) {
         for (meter, want) in [(Some(&map), 7.0), (None, -1.0)] {
-            for (p, chan) in render(workers, beats_per_bar, ProjectValues { meter, tempo: None })
-                .iter()
-                .enumerate()
+            for (p, chan) in render(
+                workers,
+                beats_per_bar,
+                ProjectValues {
+                    meter,
+                    ..ProjectValues::NONE
+                },
+            )
+            .iter()
+            .enumerate()
             {
                 assert!(
                     chan.iter().all(|&x| x == want),
@@ -182,7 +210,10 @@ fn a_node_reads_the_tempo_map_the_block_was_lent() {
             for (p, chan) in render(
                 workers,
                 tempo_at_beat_9,
-                ProjectValues { meter: None, tempo },
+                ProjectValues {
+                    tempo,
+                    ..ProjectValues::NONE
+                },
             )
             .iter()
             .enumerate()
@@ -197,18 +228,66 @@ fn a_node_reads_the_tempo_map_the_block_was_lent() {
     }
 }
 
+/// **A node reads the timecode the block was lent, with no pool or on a pool,
+/// bit for bit**: `01:00:00:00` at 25 fps is frame 90 000 of the day on every
+/// probe of every participant count, and none when the host lends none.
+#[test]
+fn a_node_reads_the_timecode_the_block_was_lent_the_same_at_every_participant_count() {
+    let lent = |timecode| ProjectValues {
+        timecode,
+        ..ProjectValues::NONE
+    };
+    let serial = render(1, timecode_frames, lent(Some(an_hour_in())));
+    for workers in WORKERS {
+        let pooled = render(workers, timecode_frames, lent(Some(an_hour_in())));
+        for (p, (a, b)) in serial.iter().zip(&pooled).enumerate() {
+            assert!(
+                a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()),
+                "probe {p}, {workers} workers"
+            );
+        }
+    }
+    for (timecode, want) in [(Some(an_hour_in()), 90_000.0), (None, -1.0)] {
+        for (p, chan) in serial_block_lent(timecode).iter().enumerate() {
+            assert!(
+                chan.iter().all(|&x| x == want),
+                "probe {p}: wanted {want}, read {:?}",
+                &chan[..2]
+            );
+        }
+    }
+}
+
+/// One serial block of timecode probes lent `timecode`.
+fn serial_block_lent(timecode: Option<SmpteTimecode>) -> Vec<Vec<f32>> {
+    render(
+        1,
+        timecode_frames,
+        ProjectValues {
+            timecode,
+            ..ProjectValues::NONE
+        },
+    )
+}
+
 /// **`render_graph` lends the clock's `project` to every node**: a clock
-/// holding the 7/8 meter and the 90 BPM map reads 7 and 90 at beat 9, and a
-/// clock with the default reads -1 for both.
+/// holding the 7/8 meter, the 90 BPM map and `01:00:00:00` reads 7, 90 and
+/// 90 000 at beat 9, and a clock with the default reads -1 for all three.
 #[test]
 fn render_graph_lends_the_clocks_project_values() {
-    let lending = Lending(Some((four_four_then_seven_eight(), a_tempo_map())));
+    let lending = Lending(Some((
+        four_four_then_seven_eight(),
+        a_tempo_map(),
+        an_hour_in(),
+    )));
     let none = Lending(None);
     for (clock, read, want) in [
         (&lending, beats_per_bar as fn(&Cx<'_>) -> f32, 7.0),
         (&lending, tempo_at_beat_9, 90.0),
+        (&lending, timecode_frames, 90_000.0),
         (&none, beats_per_bar, -1.0),
         (&none, tempo_at_beat_9, -1.0),
+        (&none, timecode_frames, -1.0),
     ] {
         for (p, chan) in render_through(clock, read).iter().enumerate() {
             assert!(

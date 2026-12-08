@@ -34,8 +34,9 @@
 //! counts sixteenths and rounds to the nearest, so a loop start off a
 //! sixteenth leaves a receiver up to 1/8 beat behind the sender's tick grid,
 //! as after any locate. The restarted grid puts its first piece 0 on the next
-//! even frame of the timeline from the wrapped beat, so a loop start that is
-//! not on an even frame leaves up to two frames with no quarter-frames.
+//! frame of the timeline from the wrapped beat whose stamped label is even, so
+//! a loop start that is not on one leaves up to two frames with no
+//! quarter-frames.
 //! - **Set Tempo** and **Set Time Signature** (Flex Data, M2-104 §7.5.3 and
 //!   §7.5.4, when [`SyncMessages::flex`] is set) and **Set Metronome** (§7.5.5,
 //!   when [`SyncMessages::metronome`] is set), on the clock's Group, with or
@@ -48,7 +49,9 @@
 //!   start from the top is both, a Continue mid-bar states the meter at the next
 //!   bar boundary, never off a boundary.
 //! - **MTC quarter-frames** (0xF1) at frame-rate×4, cycling the 8 SMPTE nibbles
-//!   (when [`SyncMessages::mtc`] is set).
+//!   (when [`SyncMessages::mtc`] is set). Every time code is the project
+//!   timecode plus the time from beat 0 ([`MtcStamp`]); with no stamp none is
+//!   sent and each refusal is counted.
 //! - **MTC Full Messages** (Real Time `01 01`, when `mtc` is set) on every
 //!   locate: a cue while stopped, the start from a position no cue stated, a
 //!   jump while playing and a loop wrap. The quarter-frame cycle restarts at
@@ -59,16 +62,14 @@ use tutti_music::{
     ClockPass, ClockPassEnd, Meter, MeterMap, TimeSignature, first_frame_at_or_after,
 };
 use tutti_ump::{Flex, FlexTempo, Message, MidiGroup, System, Ump};
-use tutti_units::{
-    BarCount, Beat, BeatDuration, Bpm, Losses, SampleRate, SampleSpan, Samples, Seconds,
-};
+use tutti_units::{BarCount, Beat, BeatDuration, Bpm, Losses, SampleRate, Samples, Seconds};
 
 use tutti_midi_protocol::{
-    MtcFullMessage, MtcRate, MtcTimeCode, QuarterFrameCycle, QuarterFramePiece, flex_metronome,
-    flex_time_signature_wire, song_position,
+    MtcFullMessage, QuarterFrameCycle, QuarterFramePiece, flex_metronome, flex_time_signature_wire,
+    song_position,
 };
-use tutti_music::SmpteTimecode;
 
+use super::mtc_stamp::{MtcStamp, NoStamp};
 use super::sync_messages::SyncMessages;
 
 /// Below this beat, a play edge is treated as "from the top" → Start (0xFA)
@@ -84,16 +85,17 @@ const SEEK_EPSILON: BeatDuration = BeatDuration::new(1e-3);
 ///
 /// Everything here is plain state only [`tick`](Self::tick) uses, so it takes
 /// `&mut self`: no atomics, no locks, no allocation. What is sent comes with
-/// each tick as a [`SyncMessages`]; a frame-rate change it finds there rebases
-/// the MTC grid on the audio thread.
+/// each tick as a [`SyncMessages`] and a stamp; a rate change of the stamp rebases
+/// the MTC grid on the audio thread, and an offset change restarts it.
 #[derive(Debug)]
 pub(crate) struct ClockMaster {
     /// UMP group stamped on every emitted event.
     group: MidiGroup,
     /// The device rate: what turns the transport's beats into frame offsets.
     sample_rate: SampleRate,
-    /// The MTC frame rate in force, as of the last tick.
-    fps: MtcRate,
+    /// The stamp in force, as of the last tick: the rate the MTC grid counts
+    /// in and the offset its labels carry.
+    stamp: Result<MtcStamp, NoStamp>,
     /// What the previous tick saw of the transport.
     prev: PrevTick,
     /// The MTC quarter-frame grid.
@@ -222,7 +224,7 @@ impl ClockMaster {
         Self {
             group,
             sample_rate,
-            fps: SyncMessages::OFF.rate,
+            stamp: Err(NoStamp::Unset),
             prev: PrevTick::FRESH,
             mtc: MtcGrid::RESTARTED,
             flex: FlexOut::SILENT,
@@ -270,23 +272,25 @@ impl ClockMaster {
     /// quarter-frame stays where it was due.
     pub(crate) fn set_sample_rate(&mut self, sample_rate: SampleRate) {
         let old = std::mem::replace(&mut self.sample_rate, sample_rate);
-        self.rebase_mtc(old, self.fps, sample_rate);
+        if let Ok(stamp) = self.stamp {
+            self.rebase_mtc(old, &stamp, sample_rate);
+        }
     }
 
     /// Frames from the MTC grid segment's first frame to quarter-frame `k`,
-    /// at `rate` and `fps`: closed form, never accumulated.
-    fn mtc_due(&self, k: u64, rate: SampleRate, fps: MtcRate) -> f64 {
-        self.mtc.lead + k.saturating_sub(self.mtc.base) as f64 * frame_span(fps, rate).get() / 4.0
+    /// at `rate` and `stamp`'s frame rate: closed form, never accumulated.
+    fn mtc_due(&self, k: u64, rate: SampleRate, stamp: &MtcStamp) -> f64 {
+        self.mtc.lead + k.saturating_sub(self.mtc.base) as f64 * stamp.frame_span(rate).get() / 4.0
     }
 
     /// Start a new MTC grid segment at the next quarter-frame due, the
-    /// frames left until it rescaled from `old_rate`/`old_fps` to the same
+    /// frames left until it rescaled from `old_rate`/`old` to the same
     /// wall-clock time at `new_rate` (a quarter-frame already due stays
-    /// due). `old_fps` only places the pending one: a new fps spaces the
+    /// due). `old` only places the pending one: a new rate spaces the
     /// ones after it.
-    fn rebase_mtc(&mut self, old_rate: SampleRate, old_fps: MtcRate, new_rate: SampleRate) {
+    fn rebase_mtc(&mut self, old_rate: SampleRate, old: &MtcStamp, new_rate: SampleRate) {
         let next = self.mtc.next;
-        let left = self.mtc_due(next, old_rate, old_fps) - self.mtc.frames as f64;
+        let left = self.mtc_due(next, old_rate, old) - self.mtc.frames as f64;
         self.mtc.base = next;
         self.mtc.lead = left * new_rate.get() / old_rate.get();
         self.mtc.frames = 0;
@@ -314,6 +318,7 @@ impl ClockMaster {
         &mut self,
         messages: SyncMessages,
         meter: Option<&MeterMap>,
+        stamp: Result<MtcStamp, NoStamp>,
         transport: &TransportPosition,
         block: Samples,
         emit: &mut impl FnMut(UmpAt),
@@ -327,11 +332,18 @@ impl ClockMaster {
         let sample_rate = transport
             .origin()
             .map_or(self.sample_rate, |o| o.sample_rate);
-        // A frame rate moved is a new MTC grid segment, started here on the
-        // audio thread.
-        if messages.rate != self.fps {
-            self.rebase_mtc(self.sample_rate, self.fps, self.sample_rate);
-            self.fps = messages.rate;
+        // A rate moved is a new MTC grid segment, started here on the audio
+        // thread; an offset moved restarts the grid at a piece 0 stating the
+        // new labels. Either restates a position a cue already stated.
+        let previous = std::mem::replace(&mut self.stamp, stamp);
+        if previous != stamp {
+            self.prev.cued = None;
+            match (previous, stamp) {
+                (Ok(old), Ok(new)) if !old.same_rate(&new) => {
+                    self.rebase_mtc(self.sample_rate, &old, self.sample_rate);
+                }
+                _ => self.restart_mtc(),
+            }
         }
         // A start states tempo and meter afresh; Flex off forgets them, so a
         // later enable states them too.
@@ -394,7 +406,7 @@ impl ClockMaster {
             // The receiver is told where it starts from, unless a cue already
             // did; then the grid realigns to the (possibly non-zero) start beat.
             if messages.mtc && !self.is_cued_at(beat) {
-                self.send_full_message(beat, transport, sample_rate, Offset::ZERO, emit);
+                self.send_full_message(beat, stamp, transport, sample_rate, Offset::ZERO, emit);
             }
             self.prev.cued = None;
             self.restart_mtc();
@@ -412,7 +424,7 @@ impl ClockMaster {
             // A locate while stopped is a cue: the receiver is told where the
             // transport stands by a Full Message, as no Quarter Frame runs.
             if messages.mtc && !self.is_cued_at(beat) {
-                self.send_full_message(beat, transport, sample_rate, Offset::ZERO, emit);
+                self.send_full_message(beat, stamp, transport, sample_rate, Offset::ZERO, emit);
                 self.prev.cued = Some(beat);
             }
             return;
@@ -440,7 +452,7 @@ impl ClockMaster {
                 self.emit_song_position(beat, Offset::ZERO, emit);
             }
             if messages.mtc {
-                self.send_full_message(beat, transport, sample_rate, Offset::ZERO, emit);
+                self.send_full_message(beat, stamp, transport, sample_rate, Offset::ZERO, emit);
             }
             self.restart_mtc();
         }
@@ -467,6 +479,7 @@ impl ClockMaster {
                 if messages.mtc {
                     self.send_full_message(
                         pass.beat,
+                        stamp,
                         transport,
                         sample_rate,
                         frame_offset(pass.start.get(), block_size),
@@ -490,7 +503,14 @@ impl ClockMaster {
                 );
             }
             if messages.mtc {
-                self.tick_mtc(&pass, block_size, sample_rate, beats_per_sample, emit);
+                self.tick_mtc(
+                    &pass,
+                    stamp,
+                    block_size,
+                    sample_rate,
+                    beats_per_sample,
+                    emit,
+                );
             }
         }
         self.prev.end = clock.beat();
@@ -505,22 +525,28 @@ impl ClockMaster {
     }
 
     /// Emit the MTC Full Message (Real Time `01 01`) for the frame nearest
-    /// `beat` at the clock's MTC rate, on `at`: the form a generator uses to
+    /// `beat` as `stamp` states it, on `at`: the form a generator uses to
     /// locate or cue, where Quarter Frames only describe a position that runs.
     /// The position is `beat` at the transport's tempo from beat 0, the grid's
     /// own timeline.
     fn send_full_message(
         &mut self,
         beat: Beat,
+        stamp: Result<MtcStamp, NoStamp>,
         transport: &TransportPosition,
         sample_rate: SampleRate,
         at: Offset,
         emit: &mut impl FnMut(UmpAt),
     ) {
         let per_sample = tutti_music::beats_per_sample(transport.tempo, sample_rate);
-        let Some(position) = samples_at(beat, per_sample).and_then(|samples| {
-            MtcTimeCode::at(Seconds::new(samples / sample_rate.get()), self.fps)
-        }) else {
+        let Some(position) =
+            stamp
+                .ok()
+                .zip(samples_at(beat, per_sample))
+                .and_then(|(stamp, samples)| {
+                    stamp.time_code(Seconds::new(samples / sample_rate.get()))
+                })
+        else {
             self.refused += Losses::refused(1);
             return;
         };
@@ -643,18 +669,18 @@ impl ClockMaster {
     }
 
     /// Emit MTC quarter-frames that fall within `pass`. Quarter-frames go
-    /// out at `fps * 4` Hz; each carries one of 8 nibbles of the current SMPTE
-    /// time (M2-104 §7.6, MTC quarter-frame 0xF1).
+    /// out at the stamp's frame rate × 4 Hz; each carries one of 8 nibbles of
+    /// the current SMPTE time (M2-104 §7.6, MTC quarter-frame 0xF1).
     fn tick_mtc(
         &mut self,
         pass: &ClockPass,
+        stamp: Result<MtcStamp, NoStamp>,
         block_size: usize,
         sample_rate: SampleRate,
         beats_per_sample: BeatDuration,
         emit: &mut impl FnMut(UmpAt),
     ) {
         let (beat, len) = (pass.beat, pass.len.get());
-        let fps = self.fps;
         let rate = sample_rate;
 
         // Where the block starts on the grid segment, and the next
@@ -668,10 +694,10 @@ impl ClockMaster {
         let mut next = self.mtc.next;
 
         // The sample position of the block's first frame, from beat 0. A pass
-        // with none sends no quarter-frame and leaves the grid restarted, to
-        // align on the first pass that has one; the stretch counts one
-        // refusal.
-        let Some(block_pos) = samples_at(beat, beats_per_sample) else {
+        // with none, or no stamp, sends no quarter-frame and leaves the grid
+        // restarted, to align on the first pass that has both; the stretch
+        // counts one refusal.
+        let Some((stamp, block_pos)) = stamp.ok().zip(samples_at(beat, beats_per_sample)) else {
             if !self.mtc.skipped {
                 self.refused += Losses::refused(1);
             }
@@ -679,21 +705,14 @@ impl ClockMaster {
             self.mtc.skipped = true;
             return;
         };
-        // A restarted grid puts its first piece 0 on the next even-frame
-        // boundary of the timeline (a multiple of two frames' samples from
-        // beat 0), so the label is the frame it goes out on. The grid then
+        // A restarted grid puts its first piece 0 on the next frame boundary
+        // of the timeline whose stamped label is even, so the label is the
+        // frame it goes out on. The grid then
         // runs in frames from there: exact at a steady tempo, while a tempo
         // change moves the timeline under a grid fixed in samples, and the
         // label (read from the beat at each piece 0) follows within a frame.
         if std::mem::take(&mut self.mtc.align) {
-            let period = 2.0 * frame_span(fps, rate).get();
-            let cycles = block_pos / period;
-            let k = if (cycles - cycles.round()).abs() < 1e-6 {
-                cycles.round()
-            } else {
-                cycles.ceil()
-            };
-            self.mtc.lead = (k * period - block_pos).max(0.0);
+            self.mtc.lead = stamp.lead_to_even(block_pos, rate);
         }
         let mut cycle = self.mtc.cycle;
         let mut skipped = self.mtc.skipped;
@@ -703,7 +722,7 @@ impl ClockMaster {
         // use): one due on a block boundary goes out once, on the next
         // block's first frame, and one already due goes out on frame 0.
         loop {
-            let due = first_frame_at_or_after(self.mtc_due(next, rate, fps) - at as f64).max(0);
+            let due = first_frame_at_or_after(self.mtc_due(next, rate, &stamp) - at as f64).max(0);
             let Some(qf_sample) = usize::try_from(due).ok().filter(|&k| k < len) else {
                 break;
             };
@@ -712,10 +731,8 @@ impl ClockMaster {
             // A cycle's timecode is that of the sample piece 0 goes out on;
             // the receiver adds the two frames the cycle takes.
             if piece == QuarterFramePiece::of(0) {
-                let position = mtc_cycle(
-                    Seconds::new((block_pos + qf_sample as f64) / rate.get()),
-                    fps,
-                );
+                let position =
+                    stamp.cycle(Seconds::new((block_pos + qf_sample as f64) / rate.get()));
                 skipped = position.is_none();
                 if let Some(next_cycle) = position {
                     cycle = next_cycle;
@@ -774,35 +791,17 @@ fn frame_offset(frames: usize, block_size: usize) -> Offset {
     .unwrap_or(Offset::ZERO)
 }
 
-/// The frames one MTC frame lasts at `rate`: the exact frame period, kept
-/// fractional.
-fn frame_span(fps: MtcRate, rate: SampleRate) -> SampleSpan {
-    SampleSpan::from_seconds(fps.frame_rate().frame_period(), rate)
-        .expect("a frame period and a sample rate are positive")
-}
-
 /// The sample position of `beat` from beat 0 at a steady `beats_per_sample`:
-/// the timeline the MTC grid and the Full Message share. A beat before zero
-/// (or not a number), or a tempo that does not advance, has none: MTC states
-/// no time there.
+/// the timeline the MTC grid and the Full Message share. A beat that is not a
+/// number, or a tempo that does not advance, has none: MTC states no time
+/// there. A beat before zero is a time before it, which the stamp states
+/// counting back from the offset.
 fn samples_at(beat: Beat, beats_per_sample: BeatDuration) -> Option<f64> {
     if beats_per_sample <= BeatDuration::new(0.0) {
         return None;
     }
     let samples = beat.get() / beats_per_sample.get();
-    (samples >= 0.0).then_some(samples)
-}
-
-/// The eight Quarter Frames of the cycle that starts at `position` from
-/// transport beat 0: the label of the nearest frame, on an
-/// even one (a cycle's eight pieces span two frames). Rounding, not flooring,
-/// so a position a float's width short of a frame boundary still reads as that
-/// frame.
-///
-/// `None` for a time before zero or NaN; the hours wrap at 24 as MTC's do.
-fn mtc_cycle(position: Seconds, fps: MtcRate) -> Option<QuarterFrameCycle> {
-    let nearest = SmpteTimecode::from_seconds_wrapping(position, fps.frame_rate())?;
-    Some(MtcTimeCode::from_frame_count(nearest.frame_count() & !1, fps).cycle())
+    samples.is_finite().then_some(samples)
 }
 
 #[cfg(test)]

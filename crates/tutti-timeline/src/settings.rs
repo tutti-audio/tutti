@@ -8,9 +8,9 @@
 //! Each field is a lock-free cell shared between the UI thread and the audio
 //! thread.
 
-use super::ProjectMeter;
 use super::TempoReader;
 use super::state::{AtomicBpm, ClockLinks, PendingSeek};
+use super::{ProjectMeter, ProjectTimecode};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tutti_music::MeterMap;
@@ -92,6 +92,9 @@ pub struct TransportSettings {
     /// the one place the project's tempo and meter are held
     /// ([`project_meter`](Self::project_meter)).
     pub(crate) meter: ProjectMeter,
+    /// The project's timecode: what the engine lends once per block beside the
+    /// meter ([`project_timecode`](Self::project_timecode)).
+    pub(crate) timecode: ProjectTimecode,
 }
 
 impl TransportSettings {
@@ -107,7 +110,15 @@ impl TransportSettings {
             steady_time: Arc::new(AtomicI64::new(0)),
             current_tempo: Arc::new(AtomicBpm::new(Bpm::default())),
             meter: ProjectMeter::default(),
+            timecode: ProjectTimecode::new(),
         }
+    }
+
+    /// The project's timecode, none until one is stored. A handle: a clone is
+    /// the same timecode.
+    #[must_use]
+    pub fn project_timecode(&self) -> &ProjectTimecode {
+        &self.timecode
     }
 
     /// The project's meter, 4/4 from bar 0 until one is published. A handle:

@@ -319,6 +319,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             ),
         );
         table.provide_staged(
+            SlotId::Timecode,
+            PublishedSlot::new(self.transport.settings().project_timecode().clone()),
+        );
+        table.provide_staged(
             SlotId::Loop,
             PublishedSlot::new(LoopCell::new(self.transport.transport().clone())),
         );

@@ -44,6 +44,11 @@ unit! {
 //   hours), and the drop-frame wrap is `SmpteTimecode::from_frame_count`, not a
 //   remainder of the count.
 // - `From<f64>` / `From<TimecodeFrames> for f64` — `new` and `get`.
+// - a signed `floor` or `round` — `floor` and `round` count from zero, so a
+//   count before zero is 0; a position before zero splits with `split`.
+
+/// The count of frames from which a whole number is no longer exact in an `f64`.
+const EXACT_FRAMES: f64 = (1u64 << 53) as f64;
 
 impl TimecodeFrames {
     /// No frames.
@@ -79,6 +84,22 @@ impl TimecodeFrames {
     #[must_use]
     pub fn floor(self) -> u64 {
         libm::floor(self.0) as u64
+    }
+
+    /// The whole frames below this count, rounded **down** and signed (-1.5
+    /// is -2), and what is left above them, in `0..1`: `self` is the sum. The
+    /// way a count before zero reaches a label ([`floor`](Self::floor) gives 0
+    /// for it). `None` for a NaN, an infinity and a count of 2^53 frames or
+    /// more, whose whole part is no longer exact.
+    #[inline]
+    #[must_use]
+    pub fn split(self) -> Option<(i64, TimecodeFrames)> {
+        if !self.0.is_finite() || self.0.abs() >= EXACT_FRAMES {
+            return None;
+        }
+        let whole = libm::floor(self.0);
+        // `whole` is a whole number below 2^53 in magnitude, so both casts are exact.
+        Some((whole as i64, Self(self.0 - whole)))
     }
 }
 
