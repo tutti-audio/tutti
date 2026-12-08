@@ -207,8 +207,8 @@ fn pick<'a>(event: Option<&'a Event>, param: Option<&'a ParamEvent>) -> Option<N
 }
 
 /// Where `address` stood at the end of the frame before block frame `o`
-/// (absolute frame `abs`): the segment in flight there, else the value the
-/// node last gave it. Read at the parameter's first event on the frame and
+/// (absolute frame `abs`): the segment in flight there, else the base the
+/// node's sources last gave it (never the sum with an offset). Read at the parameter's first event on the frame and
 /// kept for the frame ([`ParamDelivery::frame_start`]), so a step or a
 /// segment earlier on the frame does not move it.
 fn stood(
@@ -221,6 +221,7 @@ fn stood(
     params.frame_start(address, o, |params| {
         abs.checked_sub(1)
             .and_then(|f| segments.value_at(address, f))
+            .or_else(|| params.base(address))
             .or_else(|| params.current(address))
     })
 }
@@ -520,6 +521,38 @@ mod tests {
             assert_eq!(*o, wo, "{points:?}");
             assert!((v - wv).abs() <= TOL, "frame {o}: {v} vs {wv}: {points:?}");
         }
+    }
+
+    /// **A ramp starts from the base, not from the base plus a held offset.**
+    /// Base 0.5 with an offset of 0.25 stands at 0.75; a ramp of the base to
+    /// 0.5 stays at 0.75 (changes only), where a start from the sum would
+    /// have sent 1.0.
+    #[test]
+    fn a_ramp_starts_from_the_base_under_a_held_offset() {
+        let address = ParamId::new(7);
+        let counters = Arc::new(DeliveryCounters::default());
+        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
+        params.prepare(64);
+        let mut segments = SegmentPoints::default();
+        segments.prepare(params.room());
+        params.begin();
+        segments.begin(64);
+        let off = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
+        params.levels(address, off(0), Some(0.5), None, false);
+        params.levels(address, off(0), None, Some(0.25), false);
+        walk(
+            &[ParamEvent::ramp(
+                off(10),
+                ParamRamp::by_id(address, 0.5, Samples::new(4)),
+            )],
+            64,
+            &mut segments,
+            &mut params,
+        );
+        let q = queue(&mut params, address);
+        let after: Vec<_> = q.iter().filter(|(f, _)| *f > 0).collect();
+        assert!(after.is_empty(), "the ramp moved the sum: {q:?}");
+        assert_eq!(q.last().map(|p| p.1), Some(0.75), "{q:?}");
     }
 
     /// The queue of `address` in the chunk being filled, as `(frame, value)`.

@@ -744,6 +744,16 @@ impl ParamDelivery {
         }
     }
 
+    /// The base the node's sources last gave `address`, without its offset:
+    /// `None` until it has one. Allocation-free; learns no slot.
+    pub(crate) fn base(&self, address: ParamId) -> Option<f64> {
+        let i = self
+            .slots
+            .binary_search_by(|s| s.address.cmp(&address))
+            .ok()?;
+        self.slots[i].base
+    }
+
     /// A walk over one call's events begins (`param_input::take`): what
     /// [`frame_start`](Self::frame_start) remembers is for its frames only.
     pub(crate) fn begin_walk(&mut self) {
@@ -784,6 +794,9 @@ impl ParamDelivery {
     /// ([`grid_point`](Self::grid_point)), and only a queue of corners has
     /// its latest point replaced, counted as merged: the latest value wins,
     /// so a chunk spanning several blocks ends exact.
+    /// The value is the slot's base: the point is its sum with the offset and
+    /// range the node's sources still hold on `address` ([`levels`](Self::levels)),
+    /// so with none held it is `value`.
     /// `false` when `address` has no slot (counted). Allocation-free.
     pub fn point(&mut self, address: ParamId, offset: Offset, value: f64) -> bool {
         self.levels(address, offset, Some(value), None, false)
