@@ -248,6 +248,7 @@ struct live::transform_node::MpeTransformNode
 struct outbound::active_sensing::ActiveSensingSender
 struct outbound::jr_timestamp::JrClock
 struct outbound::jr_timestamp::JrStream
+struct outbound::machine_control_out::MachineControlLook
 struct outbound::machine_control_out::MachineControlSender
 struct outbound::mtc_stamp::MtcStamp
 struct outbound::out_node::MidiOutNode

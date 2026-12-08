@@ -89,9 +89,7 @@ fn machine_control_sender_observe_is_allocation_free() {
     let mut sender = MachineControlSender::new(Recipient::AllCall);
     let stamp = MtcStamp::try_from(Some(SmpteTimecode::origin(SmpteFrameRate::Fps25)));
     // Warm up outside the gate: the first look only looks.
-    sender
-        .observe(stamp, false, Seconds::new(0.0), Frame::new(0), rate)
-        .unwrap();
+    let _ = sender.observe(stamp, false, Seconds::new(0.0), Frame::new(0), rate);
     let mut sent = 0;
     let mut frame = 0;
     assert_no_alloc::assert_no_alloc(|| {
@@ -101,16 +99,15 @@ fn machine_control_sender_observe_is_allocation_free() {
             // jump back while rolling, a stop.
             for (playing, seconds) in [(false, at), (true, at + 7.0), (true, at), (false, at)] {
                 frame += 512;
-                let message = sender
-                    .observe(
-                        stamp,
-                        playing,
-                        Seconds::new(seconds),
-                        Frame::new(frame),
-                        rate,
-                    )
-                    .unwrap();
-                sent += usize::from(message.is_some());
+                let look = sender.observe(
+                    stamp,
+                    playing,
+                    Seconds::new(seconds),
+                    Frame::new(frame),
+                    rate,
+                );
+                assert_eq!(look.refused, None);
+                sent += usize::from(look.payload.is_some());
             }
         }
     });

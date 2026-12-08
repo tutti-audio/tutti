@@ -5,7 +5,9 @@
 //! p.39, the time code of pp.8 and 10 (a drop-frame minute skips two labels)
 //! and the commands of pp.20 to 28.
 
-use tutti_midi_protocol::{MmcSegmentCount, MmcSegmentError, Recipient, SysexDeviceId};
+use tutti_midi_protocol::{
+    MmcCommands, MmcSegmentCount, MmcSegmentError, Recipient, SysexDeviceId,
+};
 use tutti_midi_runtime::{
     MachineControlEvent, MachineControlFollower, MachineControlSender, MtcStamp, NoStamp,
     NoTimeCode, SegmentFault,
@@ -296,16 +298,18 @@ fn look(
     seconds: f64,
     frame: u64,
 ) -> Option<Vec<u8>> {
-    sender
-        .observe(
-            stamp,
-            playing,
-            Seconds::new(seconds),
-            Frame::new(frame),
-            RATE,
-        )
-        .expect("every look in these tests names a time code")
-        .map(|payload| payload.to_vec())
+    let look = sender.observe(
+        stamp,
+        playing,
+        Seconds::new(seconds),
+        Frame::new(frame),
+        RATE,
+    );
+    assert_eq!(
+        look.refused, None,
+        "every look in these tests names a time code"
+    );
+    look.payload.map(|payload| payload.to_vec())
 }
 
 /// **The sender's commands are the changes**: nothing at the first look; PLAY at
@@ -421,15 +425,12 @@ fn a_locate_without_a_stamp_is_a_typed_refusal_and_play_and_stop_still_go() {
     let mut s = MachineControlSender::new(Recipient::AllCall);
     let stamp = MtcStamp::try_from(None);
     look(&mut s, stamp, false, 0.0, 0);
-    assert_eq!(
-        s.observe(stamp, false, Seconds::new(5.0), Frame::new(480), RATE),
-        Err(NoTimeCode::Stamp(NoStamp::Unset))
-    );
+    let refused = s.observe(stamp, false, Seconds::new(5.0), Frame::new(480), RATE);
+    assert_eq!(refused.refused, Some(NoTimeCode::Stamp(NoStamp::Unset)));
+    assert_eq!(refused.payload, None);
     // Standing where it was left, the next look is no change.
-    assert_eq!(
-        s.observe(stamp, false, Seconds::new(5.0), Frame::new(960), RATE),
-        Ok(None)
-    );
+    let standing = s.observe(stamp, false, Seconds::new(5.0), Frame::new(960), RATE);
+    assert_eq!((standing.payload, standing.refused), (None, None));
     assert_eq!(
         look(&mut s, stamp, true, 5.0, 1440),
         Some(vec![0x7F, 0x7F, 0x06, 0x02]),
@@ -445,17 +446,57 @@ fn a_locate_without_a_stamp_is_a_typed_refusal_and_play_and_stop_still_go() {
     let stamp = origin(SmpteFrameRate::Fps50);
     look(&mut s, stamp, false, 0.0, 0);
     assert!(matches!(
-        s.observe(stamp, false, Seconds::new(5.0), Frame::new(480), RATE),
-        Err(NoTimeCode::Stamp(NoStamp::NoMtcRate(refused))) if refused.0 == SmpteFrameRate::Fps50
+        s.observe(stamp, false, Seconds::new(5.0), Frame::new(480), RATE).refused,
+        Some(NoTimeCode::Stamp(NoStamp::NoMtcRate(refused))) if refused.0 == SmpteFrameRate::Fps50
     ));
 
     for seconds in [f64::INFINITY, f64::NEG_INFINITY, 1e300] {
         let mut s = MachineControlSender::new(Recipient::AllCall);
         let stamp = origin(SmpteFrameRate::Fps30);
         look(&mut s, stamp, false, 0.0, 0);
+        let refused = s.observe(stamp, false, Seconds::new(seconds), Frame::new(480), RATE);
         assert_eq!(
-            s.observe(stamp, false, Seconds::new(seconds), Frame::new(480), RATE),
-            Err(NoTimeCode::Position(Seconds::new(seconds)))
+            refused.refused,
+            Some(NoTimeCode::Position(Seconds::new(seconds)))
         );
+        assert_eq!(refused.payload, None);
     }
+}
+
+/// **A start whose Locate is refused still sends PLAY (RP-013 p.20)**: the
+/// Locate carried the deferred PLAY, and PLAY needs no time code. With no
+/// stamp, and with a stamp and a position no frame count holds, a stopped
+/// transport at 0 s that is playing at 10 s sends PLAY and refuses the Locate
+/// by name; a relocate while already rolling sends nothing and refuses.
+#[test]
+fn a_start_that_moved_sends_play_when_its_locate_is_refused() {
+    let to = Recipient::AllCall;
+    let play = MmcCommands::play().payload(to);
+    let mut s = MachineControlSender::new(to);
+    let stamp = MtcStamp::try_from(None);
+    look(&mut s, stamp, false, 0.0, 0);
+    let started = s.observe(stamp, true, Seconds::new(10.0), Frame::new(480), RATE);
+    assert_eq!(started.payload, Some(play));
+    assert!(matches!(
+        started.refused,
+        Some(NoTimeCode::Stamp(NoStamp::Unset))
+    ));
+
+    let mut s = MachineControlSender::new(to);
+    let stamp = origin(SmpteFrameRate::Fps30);
+    look(&mut s, stamp, false, 0.0, 0);
+    let started = s.observe(stamp, true, Seconds::new(1e300), Frame::new(480), RATE);
+    assert_eq!(started.payload, Some(play));
+    assert_eq!(
+        started.refused,
+        Some(NoTimeCode::Position(Seconds::new(1e300)))
+    );
+
+    // Already rolling: a refused relocate has no PLAY to carry.
+    let mut s = MachineControlSender::new(to);
+    let stamp = MtcStamp::try_from(None);
+    look(&mut s, stamp, true, 0.0, 0);
+    let moved = s.observe(stamp, true, Seconds::new(10.0), Frame::new(480), RATE);
+    assert_eq!(moved.payload, None);
+    assert!(moved.refused.is_some());
 }

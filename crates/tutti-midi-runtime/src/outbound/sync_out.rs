@@ -320,22 +320,24 @@ impl<F: Float> Node<F> for SyncOut {
                     // 0, the timeline the clock's MTC runs on.
                     let seconds =
                         (seg.transport.beat() - Beat::new(0.0)).to_seconds(seg.transport.tempo);
-                    match self.sender.observe(
+                    let look = self.sender.observe(
                         stamp,
                         seg.transport.playing,
                         seconds,
                         seg.frame,
                         cx.env.sample_rate,
-                    ) {
-                        Ok(Some(payload)) => push_message(
+                    );
+                    if let Some(payload) = look.payload {
+                        push_message(
                             &mut self.pending,
                             &mut self.losses,
                             self.group,
                             at,
                             &payload,
-                        ),
-                        Ok(None) => {}
-                        Err(_) => self.losses.add(Losses::refused(1)),
+                        );
+                    }
+                    if look.refused.is_some() {
+                        self.losses.add(Losses::refused(1));
                     }
                 }
             }

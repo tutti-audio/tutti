@@ -40,6 +40,32 @@ pub enum NoTimeCode {
     Stamp(#[from] NoStamp),
 }
 
+/// What one look at the transport calls for: the message to send and, when
+/// the look also wanted a Locate it could not state, why not. Both can be set
+/// in one look: a start that moved sends PLAY and refuses the Locate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
+pub struct MachineControlLook {
+    /// The payload of the message to send on the look's frame, if any.
+    pub payload: Option<MmcPayload>,
+    /// Why the Locate the look called for has no target, if it had none.
+    pub refused: Option<NoTimeCode>,
+}
+
+impl MachineControlLook {
+    const NOTHING: Self = Self {
+        payload: None,
+        refused: None,
+    };
+
+    fn sending(payload: MmcPayload) -> Self {
+        Self {
+            payload: Some(payload),
+            refused: None,
+        }
+    }
+}
+
 /// What the transport was at a look.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
@@ -59,9 +85,10 @@ struct Seen {
 /// let stamp = MtcStamp::try_from(Some(SmpteTimecode::origin(SmpteFrameRate::Fps30)));
 /// let mut sender = MachineControlSender::new(Recipient::AllCall);
 /// let rate = SampleRate::SR_48K;
-/// assert_eq!(sender.observe(stamp, false, Seconds::new(0.0), Frame::new(0), rate), Ok(None));
-/// let started = sender.observe(stamp, true, Seconds::new(0.0), Frame::new(512), rate).unwrap().unwrap();
-/// assert_eq!(started, [0x7F, 0x7F, 0x06, 0x02]);
+/// assert_eq!(sender.observe(stamp, false, Seconds::new(0.0), Frame::new(0), rate).payload, None);
+/// let started = sender.observe(stamp, true, Seconds::new(0.0), Frame::new(512), rate);
+/// assert_eq!(started.payload.unwrap(), [0x7F, 0x7F, 0x06, 0x02]);
+/// assert_eq!(started.refused, None);
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct MachineControlSender {
@@ -103,17 +130,17 @@ impl MachineControlSender {
     /// and the graph `frame` count the look was made at, on a graph at `rate`,
     /// with the `stamp` a Locate states its target from (the project's, lent
     /// each block: a change of stamp is no transport change, since the
-    /// position stays the transport's own). The payload of the message the change since the last look calls for, if
-    /// any, to be sent on `frame`: pack it with `Sysex7Packets::from_payload`.
-    /// Allocates nothing.
+    /// position stays the transport's own). The look's
+    /// [`payload`](MachineControlLook::payload) is the message the change since
+    /// the last look calls for, if any, to be sent on `frame`: pack it with
+    /// `Sysex7Packets::from_payload`. Allocates nothing.
     ///
-    /// # Errors
-    ///
-    /// [`NoTimeCode`] when a Locate has no target: the transport moved to a
-    /// time no frame count holds ([`NoTimeCode::Position`]) or the project has
-    /// no stamp ([`NoTimeCode::Stamp`]). Nothing is sent, and
+    /// A Locate with no target is the look's [`refused`](MachineControlLook::refused)
+    /// [`NoTimeCode`]: the transport moved to a time no frame count holds
+    /// ([`NoTimeCode::Position`]) or the project has no stamp
+    /// ([`NoTimeCode::Stamp`]). The Locate is not sent, and
     /// [`SyncOut`](crate::SyncOut) counts it refused. Play and Stop need no
-    /// stamp.
+    /// stamp: a refused Locate that also started the transport still sends PLAY.
     pub fn observe(
         &mut self,
         stamp: Result<MtcStamp, NoStamp>,
@@ -121,17 +148,17 @@ impl MachineControlSender {
         seconds: Seconds,
         frame: Frame,
         rate: SampleRate,
-    ) -> Result<Option<MmcPayload>, NoTimeCode> {
+    ) -> MachineControlLook {
         let now = Seen {
             playing,
             seconds,
             frame,
         };
         let Some(before) = self.last.replace(now) else {
-            return Ok(None);
+            return MachineControlLook::NOTHING;
         };
         if before.playing && !playing {
-            return Ok(Some(MmcCommands::stop().payload(self.to)));
+            return MachineControlLook::sending(MmcCommands::stop().payload(self.to));
         }
         let expected = if before.playing {
             before.seconds
@@ -140,15 +167,26 @@ impl MachineControlSender {
             before.seconds
         };
         let moved = (now.seconds - expected).get().abs() > Self::LOCATE_TOLERANCE.get();
+        let started = playing && !before.playing;
         if moved {
-            let target = stamp?
-                .position(now.seconds)
-                .ok_or(NoTimeCode::Position(now.seconds))?;
-            Ok(Some(MmcCommands::locate(target, playing).payload(self.to)))
-        } else if playing && !before.playing {
-            Ok(Some(MmcCommands::play().payload(self.to)))
+            let target = stamp.map_err(NoTimeCode::from).and_then(|s| {
+                s.position(now.seconds)
+                    .ok_or(NoTimeCode::Position(now.seconds))
+            });
+            match target {
+                Ok(target) => MachineControlLook::sending(
+                    MmcCommands::locate(target, playing).payload(self.to),
+                ),
+                // The Locate carried the deferred PLAY of a start: PLAY needs no time code.
+                Err(refused) => MachineControlLook {
+                    payload: started.then(|| MmcCommands::play().payload(self.to)),
+                    refused: Some(refused),
+                },
+            }
+        } else if started {
+            MachineControlLook::sending(MmcCommands::play().payload(self.to))
         } else {
-            Ok(None)
+            MachineControlLook::NOTHING
         }
     }
 }

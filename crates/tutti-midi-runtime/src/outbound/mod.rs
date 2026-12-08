@@ -23,7 +23,7 @@ pub(crate) mod sync_out;
 
 pub use active_sensing::{ACTIVE_SENSING_INTERVAL, ActiveSensingSender};
 pub use jr_timestamp::{JrClock, JrStream};
-pub use machine_control_out::{MachineControlSender, NoTimeCode};
+pub use machine_control_out::{MachineControlLook, MachineControlSender, NoTimeCode};
 pub use mtc_stamp::{MtcStamp, NoStamp};
 pub use out_node::{MIDI_OUT_EVENT_CAPACITY, MidiOutNode};
 pub use sync_messages::SyncMessages;

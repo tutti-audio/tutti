@@ -356,6 +356,23 @@ fn a_start_and_a_stop_in_one_block_both_go() {
     );
 }
 
+/// **A start that moved sends PLAY though its Locate is refused (RP-013 p.20)**:
+/// with no project timecode the LOCATE has no target, but the transport that
+/// was stopped at beat 0 and rolls from beat 20 (10 s) at frame 100 still sends
+/// PLAY on that frame, and the refused Locate is counted once.
+#[test]
+fn a_start_that_moved_sends_play_and_counts_its_refused_locate() {
+    let mut rig = Rig::new(G, mmc()).stamped(None);
+    assert!(rig.block(BLOCK, stopped(Beat::new(0.0)), &[]).is_empty());
+    let got = sysex(&rig.block(
+        BLOCK,
+        stopped(Beat::new(0.0)),
+        &[(100, rolling(Beat::new(20.0)))],
+    ));
+    assert_eq!(got, [(BLOCK as u64 + 100, PLAY.to_vec())]);
+    assert_eq!(rig.controls.losses().refused, 1);
+}
+
 /// **One stamp states every time code**: the MTC Full Message and the MMC
 /// LOCATE of the same locate are the same time at the same rate, and a project
 /// timecode set between blocks moves both. Beat 4 is 2 s: `00:00:02:00` at 25 fps
