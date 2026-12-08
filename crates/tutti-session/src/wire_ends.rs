@@ -9,7 +9,7 @@
 //! of its channels.
 //!
 //! `a.connect(b)` is one wire. Toward a node it is a [`Chain`], which goes on
-//! from that node's main bus: `a.connectb.connect(&c)` is `a` into `b` and
+//! from that node's main bus: `a.connect(&b).connect(&c)` is `a` into `b` and
 //! `b` into `c`. Toward a port or `MainOutput` it is a [`Connected`], which
 //! ends. Both are parts of a patch, and their options apply to the last wire
 //! only.
