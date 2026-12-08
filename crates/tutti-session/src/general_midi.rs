@@ -23,7 +23,7 @@ use tutti_nodes::{BusStripConfig, FreeverbConfig, ModDelayConfig};
 use tutti_soundfont::SoundFontConfig;
 
 use crate::patch::{Declarations, IntoPatch, PatchTarget, Sealed};
-use crate::{InstrumentDecl, NodeDecl, WireStart};
+use crate::{InstrumentDecl, NodeDecl};
 
 /// A SoundFont unit declared with its chorus and reverb, and the fader that
 /// sums the three: four keys of the app's own, one part of a patch.

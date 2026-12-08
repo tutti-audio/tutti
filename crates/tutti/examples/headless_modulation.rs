@@ -28,7 +28,6 @@ use tutti::types::Ballistics;
 use tutti::{
     Bipolar, ChannelLayout, Declarations, Error, Hz, InterleavedMut, MainOutput, MaxBlock, Mention,
     ModulatorDecl, NodeDecl, Q, RangeDecl, SampleRate, Samples, Seconds, Session, SessionEvent,
-    WireStart,
 };
 use tutti_units::LineRange;
 

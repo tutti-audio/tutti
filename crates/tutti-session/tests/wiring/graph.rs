@@ -17,8 +17,7 @@ use tutti_graph::Fade;
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_session::{
-    MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _, Wires,
-    main_output_width,
+    MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, Wires, main_output_width,
 };
 use tutti_units::{Drive, Hz, Real, SampleRate, Samples};
 
@@ -733,7 +732,7 @@ fn left_block(s: &mut Session, frames: usize) -> Vec<f32> {
 #[cfg(feature = "sampler")]
 #[test]
 fn the_update_frees_the_slots_a_graph_pool_retired() {
-    use tutti_session::{Mention, NodeDecl, WireStart};
+    use tutti_session::{Mention, NodeDecl};
     let mut s = session(2);
     let wave = ramp_wave(4096);
     let declare = |config| {
@@ -782,7 +781,7 @@ fn the_update_frees_the_slots_a_graph_pool_retired() {
 #[cfg(feature = "sampler")]
 #[test]
 fn a_pool_declared_with_a_row_frees_its_table_once_declared_empty() {
-    use tutti_session::{Mention, NodeDecl, WireStart};
+    use tutti_session::{Mention, NodeDecl};
     let mut s = session(2);
     let wave = ramp_wave(4096);
     let declare = |config| {
@@ -818,7 +817,7 @@ fn a_pool_declared_with_a_row_frees_its_table_once_declared_empty() {
 #[cfg(feature = "sampler")]
 #[test]
 fn a_pool_hears_the_table_a_patch_declares() {
-    use tutti_session::{Mention, NodeDecl, WireStart};
+    use tutti_session::{Mention, NodeDecl};
     use tutti_units::Amplitude;
     const BLOCK: usize = 256;
     let mut s = session(2);

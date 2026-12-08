@@ -29,7 +29,7 @@ use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
     Bounce, BounceConfigError, BounceError, BounceLatency, BounceTail, ExportClock, Graph,
     IntoPatch, MainOutput, Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemGain,
-    StemKey, WireStart,
+    StemKey,
 };
 use tutti_session::{Bounced, Destination};
 use tutti_units::{Db, SampleRate, Samples, Seconds};

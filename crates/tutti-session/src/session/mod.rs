@@ -93,7 +93,7 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 /// use tutti_buffers::ChannelLayout;
 /// use tutti_buffers::InterleavedMut;
 /// use tutti_graph_node::ForkByClone;
-/// use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
+/// use tutti_session::{MainOutput, Mention, NodeDecl, Session, Wires};
 /// use tutti_nodes::testing::Const;
 ///
 /// // One main output: the mono device takes it as it is, unfolded.

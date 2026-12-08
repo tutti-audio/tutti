@@ -14,8 +14,7 @@ use crate::support;
 use tutti_fixtures::WavePlanes;
 use tutti_session::ToMemory;
 use tutti_session::{
-    Declarations, Graph, IntoPatch, MainOutput, Mention, NodeDecl, PluginDecl, WireStart as _,
-    Wires,
+    Declarations, Graph, IntoPatch, MainOutput, Mention, NodeDecl, PluginDecl, Wires,
 };
 
 use std::sync::Arc;

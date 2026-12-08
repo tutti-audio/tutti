@@ -11,7 +11,7 @@ use tutti_midi_runtime::MidiKeys;
 use tutti_rt::PushError;
 use tutti_session::{
     ConnectError, InstrumentDecl, KeyError, LeaseError, MainOutput, Mention, NodeDecl, Owner,
-    PatchError, Session, WireEnds, WireStart, Wires,
+    PatchError, Session, WireEnds, Wires,
 };
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity};
 use tutti_units::Amplitude;
@@ -98,7 +98,7 @@ fn instrument(
     config: HoldConfig,
 ) -> impl tutti_session::IntoPatch<&'static str, tutti_session::Graph> {
     let i = InstrumentDecl::new("i", config).initial_gain(Amplitude::new(gain));
-    let wire = (&i).connect(MainOutput).unfaded();
+    let wire = i.connect(MainOutput).unfaded();
     (i, wire)
 }
 
@@ -241,13 +241,32 @@ fn a_wire_into_an_instruments_audio_is_refused_at_the_check() {
     let mut s = session();
     let _ = s.update();
     let src = NodeDecl::new("src", hold());
-    let wire = (&src).connect(Mention::new("i"));
+    let wire = src.connect(Mention::new("i"));
 
     let refused = s.patch((InstrumentDecl::new("i", hold()), src, wire));
 
     match refused {
         Err(PatchError::Wire {
             ends: WireEnds::Main(Owner::App("src"), Owner::App("i")),
+            cause: ConnectError::NotAnInput(_),
+        }) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(committed(&s.update()), 0, "nothing was added");
+}
+
+/// **An instrument declaration is a wire start that leaves from its own key**:
+/// a wire from it into its own audio is refused, with ends that leave from `"i"`.
+#[test]
+fn an_instrument_wire_leaves_from_its_own_key() {
+    let mut s = session();
+    let _ = s.update();
+    let i = InstrumentDecl::new("i", hold());
+    let wire = i.connect(Mention::new("i"));
+
+    match s.patch((i, wire)) {
+        Err(PatchError::Wire {
+            ends: WireEnds::Main(Owner::App("i"), Owner::App("i")),
             cause: ConnectError::NotAnInput(_),
         }) => {}
         other => panic!("{other:?}"),

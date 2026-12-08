@@ -9,9 +9,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_nodes::MetronomeMode;
-use tutti_session::{
-    Click, MainOutput, Session, SetRefusal, ValueErrorKind, WireStart as _, Wires,
-};
+use tutti_session::{Click, MainOutput, Session, SetRefusal, ValueErrorKind, Wires};
 use tutti_tempo::TempoMap;
 use tutti_units::{Amplitude, Beat, Bpm, SampleRate};
 

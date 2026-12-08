@@ -22,7 +22,7 @@ use tutti_node_contract::Direct;
 use tutti_nodes::testing::Through;
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig};
 use tutti_session::{
-    Bounce, ExportClock, Graph, IntoPatch, Mention, NodeDecl, Session, Stem, StemKey, WireStart,
+    Bounce, ExportClock, Graph, IntoPatch, Mention, NodeDecl, Session, Stem, StemKey,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::{SoundFontConfig, SoundFontUnit};

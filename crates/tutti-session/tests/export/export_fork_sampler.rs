@@ -30,7 +30,6 @@ use tutti_sampler::{
 };
 use tutti_session::{
     Bounce, BounceError, ExportClock, Graph, IntoPatch, Mention, NodeDecl, Session, Stem, StemKey,
-    WireStart,
 };
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::{Beat, Bpm, SampleRate};

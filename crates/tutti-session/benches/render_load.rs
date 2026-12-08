@@ -132,9 +132,7 @@ use tutti_platform::Instant;
 use tutti_polysynth::{Adsr, FilterType, LadderSaturation, OscillatorType, SynthConfig};
 use tutti_rt::SplitMix64;
 use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
-use tutti_session::{
-    Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart, Workers,
-};
+use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session, Workers};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{
     Amplitude, Beat, Cents, Db, Hz, PlaybackRate, Resonance, SampleRate, Samples, Seconds,

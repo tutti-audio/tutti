@@ -11,9 +11,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::{Const, Through};
-use tutti_session::{
-    Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires as _,
-};
+use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session, Wires as _};
 use tutti_units::Gain;
 
 const A: f32 = 0.25;

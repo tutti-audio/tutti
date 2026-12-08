@@ -12,7 +12,7 @@ use std::future::IntoFuture as _;
 use tutti::nodes::{OscillatorConfig, OscillatorWave};
 use tutti::{
     Amplitude, Bounce, ChannelLayout, Encoding, Format, Hz, MainOutput, Mention, NodeDecl,
-    SampleRate, Seconds, Session, ToFile, WireStart as _,
+    SampleRate, Seconds, Session, ToFile,
 };
 // ANCHOR_END: imports
 

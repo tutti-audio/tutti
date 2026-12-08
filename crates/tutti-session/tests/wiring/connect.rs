@@ -10,8 +10,8 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
-    ConnectError, MainOutput, Mention, NodeDecl, Owner, PatchError, Session, WireEnds,
-    WireStart as _, Wires,
+    ChannelEnds, Click, ConnectError, MainOutput, Mention, NodeDecl, Owner, PatchError, Session,
+    SessionEnd, WireEnds, Wires,
 };
 
 /// The first frame of a committed 64-frame block, per channel.
@@ -122,5 +122,79 @@ fn a_node_that_feeds_itself_is_refused() {
     };
     assert_eq!(ends, WireEnds::Main(Owner::App("a"), Owner::App("a")));
     assert!(matches!(cause, ConnectError::Itself(_)), "{cause:?}");
+    assert_eq!(committed(&s.update()), 0, "nothing was stored");
+}
+
+/// The ends a refused patch names, once it is refused at a wire.
+fn refused_ends<T: std::fmt::Debug>(
+    refused: Result<T, PatchError<&'static str>>,
+) -> WireEnds<&'static str> {
+    match refused {
+        Err(PatchError::Wire { ends, .. }) => ends,
+        other => panic!("a refusal of the wire, got {other:?}"),
+    }
+}
+
+/// **Every wire start leaves from its own owner**: a wire back into the node a
+/// start names is refused with ends that leave from that node, whichever start
+/// made it (a mention, a declaration, a channel output, a second hop), and the
+/// session's metronome leaves from the session's click.
+#[test]
+fn every_wire_start_leaves_from_its_own_owner() {
+    let decl = || NodeDecl::new("a", stereo_through());
+    let own = Owner::App("a");
+    let main = WireEnds::Main(own.clone(), own.clone());
+    let mut s = offline();
+    let _ = s.update();
+
+    let ends = refused_ends(s.patch((decl(), Mention::new("a").connect(Mention::new("a")))));
+    assert_eq!(ends, main, "a mention");
+
+    let ends = refused_ends({
+        let a = decl();
+        let wire = a.connect(Mention::new("a"));
+        s.patch((a, wire))
+    });
+    assert_eq!(ends, main, "a declaration");
+
+    let ends = refused_ends(
+        s.patch((
+            decl(),
+            Mention::new("a")
+                .output(0)
+                .connect(Mention::new("a").input(0)),
+        )),
+    );
+    assert_eq!(
+        ends,
+        WireEnds::Channel(ChannelEnds {
+            source: own.clone(),
+            output: 0,
+            sink: own.clone(),
+            input: 0,
+        }),
+        "an output end"
+    );
+
+    let ends = refused_ends(
+        s.patch((
+            decl(),
+            NodeDecl::new("b", stereo_through()),
+            Mention::new("b")
+                .connect(Mention::new("a"))
+                .connect(Mention::new("a")),
+        )),
+    );
+    assert_eq!(ends, main, "the second hop of a chain leaves from its tail");
+
+    let ends = refused_ends(s.patch((
+        NodeDecl::new("m", ForkByClone(Through::mono())),
+        Click.connect(Mention::new("m")),
+    )));
+    assert_eq!(
+        ends,
+        WireEnds::Main(Owner::Session(SessionEnd::Click), Owner::App("m")),
+        "the click"
+    );
     assert_eq!(committed(&s.update()), 0, "nothing was stored");
 }

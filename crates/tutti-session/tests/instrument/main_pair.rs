@@ -7,9 +7,7 @@ use tutti_graph_node::{
     Cx, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node, NodeConfig,
     NodeParts, Prepare, Shape, Status,
 };
-use tutti_session::{
-    InstrumentDecl, MainOutput, Owner, PatchError, SessionEnd, WireEnds, WireStart,
-};
+use tutti_session::{InstrumentDecl, MainOutput, Owner, PatchError, SessionEnd, WireEnds};
 use tutti_units::Losses;
 
 /// Output `c` is the constant `c + 1`, whatever it is played.
@@ -101,7 +99,7 @@ fn a_declared_instrument_reaches_the_main_output_only_by_its_wire() {
         "nothing reaches the main output"
     );
     let instrument = InstrumentDecl::new("i", dressed());
-    let wire = (&instrument).connect(MainOutput);
+    let wire = instrument.connect(MainOutput);
     session.patch((instrument, wire)).unwrap();
     assert_eq!(last_block(&mut session), [3.0, 4.0]);
 }
@@ -177,7 +175,7 @@ fn a_wide_main_output_refuses_the_strip_and_never_reads_the_sends() {
         .build()
         .expect("an offline session builds");
     let instrument = InstrumentDecl::new("i", dressed());
-    let wire = (&instrument).connect(MainOutput);
+    let wire = instrument.connect(MainOutput);
     match session.patch((instrument, wire)) {
         Err(PatchError::Wire {
             ends: WireEnds::Main(Owner::App("i"), Owner::Session(SessionEnd::MainOutput)),

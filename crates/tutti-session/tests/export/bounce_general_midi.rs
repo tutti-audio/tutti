@@ -13,7 +13,7 @@ use tutti_nodes::FreeverbControls;
 use tutti_session::ToMemory;
 use tutti_session::{
     Bounce, BounceLatency, BounceTail, ExportClock, GeneralMidi, InstrumentDecl, LIVE_MAX_BLOCK,
-    MainOutput, Mention, Range, Session, Stem, StemKey, WireStart,
+    MainOutput, Mention, Range, Session, Stem, StemKey,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::SoundFontConfig;

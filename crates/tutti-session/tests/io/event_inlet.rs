@@ -20,8 +20,7 @@ use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader, TapAlign, TapE
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_rt::PushError;
 use tutti_session::{
-    EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp,
-    WireStart, Wires,
+    EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp, Wires,
 };
 use tutti_ump::{MidiChannel, U7, Ump};
 use tutti_units::Losses;

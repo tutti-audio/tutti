@@ -39,6 +39,5 @@ pub(crate) fn declare_probe<C: tutti_session::Clock<Float = f32>>(
 
 /// The probe's wire to the main output.
 pub(crate) fn probe_on_main() -> impl tutti_session::IntoPatch<&'static str, tutti_session::Graph> {
-    use tutti_session::WireStart as _;
     tutti_session::Mention::new(PROBE).connect(tutti_session::MainOutput)
 }

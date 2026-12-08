@@ -46,7 +46,7 @@ use tutti::session::Peer as _;
 use tutti::{
     Beat, Bounce, Catalog, Encoding, Format, LoadPlugin, MainOutput, MaxBlock, Mention, ParamId,
     Pcm, PluginDecl, PluginEvent, Range, SampleRate, Samples, Session, SessionEvent, StateUse,
-    ToFile, WireStart,
+    ToFile,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;

@@ -7,7 +7,7 @@
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Const;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart as _};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session};
 use tutti_units::{SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_44K1;

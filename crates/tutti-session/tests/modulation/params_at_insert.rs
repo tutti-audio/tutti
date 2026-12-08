@@ -16,9 +16,7 @@ use tutti_session::{Modulatable, Target};
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_nodes::{DistortionConfig, ShapeKind, Waveshape};
-use tutti_session::{
-    MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart, Wires,
-};
+use tutti_session::{MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, Wires};
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Drive, Hz};
 

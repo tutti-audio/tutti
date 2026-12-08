@@ -40,7 +40,6 @@ use tutti_units::{Beat, BeatDuration, Frame, SampleRate};
 use tutti_fixtures::midi;
 use tutti_session::{
     Declarations, KeyError, Mention, MidiError, NodeDecl, Offline, Session, SessionEvent,
-    WireStart as _,
 };
 #[cfg(feature = "midi-hardware")]
 use tutti_session::{MidiEvent, PHASES, PeerEvent, PhaseCx};

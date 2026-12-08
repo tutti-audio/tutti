@@ -12,7 +12,7 @@ use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_runtime::MidiInputPorts;
 use tutti_session::{
     ConnectError, Declarations, Graph, IntoPatch, Mention, MidiInput, MidiRouteRule, MidiRoutes,
-    NodeDecl, PatchError, Session, SessionEnd, WireStart as _,
+    NodeDecl, PatchError, Session, SessionEnd,
 };
 use tutti_ump::{MidiChannel, MidiGroup};
 

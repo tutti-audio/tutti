@@ -14,7 +14,7 @@ use std::time::Duration;
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_plugin_types::PluginRef;
-use tutti_session::{MainOutput, Mention, PluginDecl, Session, WireStart};
+use tutti_session::{MainOutput, Mention, PluginDecl, Session};
 use tutti_units::{SampleRate, Samples};
 
 /// A hang guard: far past anything a drop takes, asserting completion and never speed.

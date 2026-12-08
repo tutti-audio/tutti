@@ -26,7 +26,7 @@ use tutti_buffers::{ChannelLayout, Wave};
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_session::{
     Bounce, BounceTail, ExportClock, MainOutput, Mention, NodeDecl, Range, Session, Stem, StemKey,
-    WireStart, Workers,
+    Workers,
 };
 use tutti_units::{SampleRate, Samples, Seconds};
 

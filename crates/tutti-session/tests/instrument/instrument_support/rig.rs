@@ -5,7 +5,6 @@ use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_graph_node::{NodeConfig, NodeKey};
 use tutti_midi_runtime::MidiKeys;
-use tutti_session::WireStart;
 use tutti_session::{
     Graph, InstrumentDecl, IntoPatch, LoadedPlugin, MainOutput, PluginDecl, Session,
 };
@@ -57,7 +56,7 @@ impl Rig {
     {
         let patch = move |gain: Amplitude| {
             let instrument = InstrumentDecl::new(KEY, config.clone()).initial_gain(gain);
-            let wire = (&instrument).connect(MainOutput);
+            let wire = instrument.connect(MainOutput);
             (instrument, wire)
         };
         session
@@ -75,7 +74,7 @@ impl Rig {
     pub(crate) fn plugin(mut session: Session, loaded: LoadedPlugin, gain: Amplitude) -> Self {
         let patch = move |gain: Amplitude| {
             let plugin = PluginDecl::new(KEY, loaded.clone()).initial_gain(gain);
-            let wire = (&plugin).connect(MainOutput);
+            let wire = plugin.connect(MainOutput);
             (plugin, wire)
         };
         session

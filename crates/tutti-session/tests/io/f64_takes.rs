@@ -20,7 +20,7 @@ use tutti_sampler::testing::source_config;
 use tutti_sampler::{VoiceNodeConfig, VoiceWindow};
 use tutti_session::{
     InputConfig, InputDecl, InputOpener, MainOutput, Mention, NodeDecl, OpenedInput, Punch, Record,
-    Session, WireStart, Wires,
+    Session, Wires,
 };
 use tutti_units::{Frame, SampleRate, Samples};
 

@@ -6,7 +6,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::Interleaved;
 use tutti_buffers::InterleavedMut;
 use tutti_sampler::{MemorySourceConfig, VoiceNodeConfig, VoiceWindow};
-use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart as _};
+use tutti_session::{Declarations, Graph, MainOutput, Mention, NodeDecl, Session};
 use tutti_units::{Amplitude, Beat, SampleRate};
 
 const RATE: f64 = 48_000.0;

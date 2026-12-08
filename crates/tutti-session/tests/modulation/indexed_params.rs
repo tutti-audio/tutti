@@ -8,7 +8,7 @@ use tutti_session::Target;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, ValueErrorKind, WireStart, Wires};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, ValueErrorKind, Wires};
 use tutti_units::Db;
 
 use crate::common::bands::BandsConfig;

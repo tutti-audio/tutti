@@ -14,7 +14,7 @@ use tutti_graph::{EventCapacity, EventTapOptions, MissingSource, TapAlign, TapEv
 use tutti_graph_node::{Cx, Event, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
     CloseError, Committed, EventWire, KeyError, Mention, NodeDecl, OutputEnd, Session, TapEndError,
-    WireStart as _, Wires,
+    Wires,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};

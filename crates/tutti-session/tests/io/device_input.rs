@@ -15,8 +15,7 @@ use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec, StreamLatency};
 use tutti_graph::{InletNode, InletRing, TapAlign, TapOptions, TapWriter};
 use tutti_session::{
     DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, KeyError, LiveSession,
-    MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, WireStart,
-    Wires,
+    MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, Wires,
 };
 use tutti_units::{SampleRate, Samples};
 

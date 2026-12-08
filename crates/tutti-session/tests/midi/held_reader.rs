@@ -6,9 +6,7 @@
 use crate::common::{Mail, Seen, Src, Tap, blocks};
 use tutti_graph::{EventCapacity, Stamp};
 use tutti_graph_node::ForkByClone;
-use tutti_session::{
-    Declarations, Graph, HeldReader, Key, Mention, NodeDecl, Session, WireStart as _,
-};
+use tutti_session::{Declarations, Graph, HeldReader, Key, Mention, NodeDecl, Session};
 use tutti_ump::{Held, MidiChannel, NoteNumber, NoteVelocity};
 
 const NOTE_ON_60: [u32; 4] = [0x4090_3c00, 0x8000_0000, 0, 0];

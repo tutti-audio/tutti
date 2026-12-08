@@ -27,7 +27,7 @@ use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds};
 
 use crate::{
     ChangedBy, ChannelEdge, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl,
-    OutputPort, Session, SessionEvent, ValueErrorKind, WireStart as _, Wires,
+    OutputPort, Session, SessionEvent, ValueErrorKind, Wires,
 };
 
 #[path = "../../tests/support/echo_node.rs"]

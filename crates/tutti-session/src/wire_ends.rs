@@ -40,7 +40,7 @@ pub(crate) mod sealed {
     pub(crate) mod start {
         use super::super::{Chain, OutputEnd};
 
-        pub trait Sealed<K> {
+        pub(crate) trait Sealed<K> {
             /// The kind of wire it starts.
             type Wire: crate::Wire;
             /// The wires made so far, and where the next one leaves from.
@@ -239,24 +239,21 @@ impl<K: Clone, C> InstrumentDecl<K, C> {
     }
 }
 
-/// A value a wire can leave from: a [`Mention`], a `&`[`NodeDecl`] (a main
-/// bus), an [`OutputEnd`] or a [`Chain`]. Sealed.
-pub trait WireStart<K>: sealed::start::Sealed<K> + Sized {
-    /// A wire from this start into `to`, an end of the same kind of wire.
-    fn connect<E>(self, to: E) -> <E as sealed::end::Sealed<K, Self::Wire>>::Joined
-    where
-        E: WireEnd<K, Self::Wire>,
-    {
-        let (mut chain, from) = self.start();
-        let to = to.end();
-        chain.wires.push(WireDecl {
-            ends: <Self::Wire as WireJoin>::join(from.owner, from.port, to.owner, to.port),
-            unfaded: false,
-            initial: None,
-            delay: None,
-        });
-        E::joined(chain)
-    }
+/// The wire from `from` into `to`: what every start's `connect` is.
+fn connect<K, S, E>(from: S, to: E) -> <E as sealed::end::Sealed<K, S::Wire>>::Joined
+where
+    S: sealed::start::Sealed<K>,
+    E: WireEnd<K, S::Wire>,
+{
+    let (mut chain, from) = from.start();
+    let to = to.end();
+    chain.wires.push(WireDecl {
+        ends: <S::Wire as WireJoin>::join(from.owner, from.port, to.owner, to.port),
+        unfaded: false,
+        initial: None,
+        delay: None,
+    });
+    E::joined(chain)
 }
 
 /// A value a wire of kind `W` can arrive at: a [`Mention`] or a
@@ -338,16 +335,6 @@ impl<K> sealed::start::Sealed<K> for Click {
         )
     }
 }
-
-impl<K> WireStart<K> for Mention<K> {}
-impl<K> WireStart<K> for Click {}
-impl<K: Clone, C> WireStart<K> for &NodeDecl<K, C> {}
-#[cfg(feature = "midi")]
-impl<K: Clone, C> WireStart<K> for &InstrumentDecl<K, C> {}
-#[cfg(feature = "plugin")]
-impl<K: Clone> WireStart<K> for &PluginDecl<K> {}
-impl<K, W: Wire> WireStart<K> for OutputEnd<K, W> {}
-impl<K: Clone> WireStart<K> for Chain<K> {}
 
 impl<K> sealed::end::Sealed<K, MainBusWire> for Mention<K> {
     type Joined = Chain<K>;
@@ -636,6 +623,78 @@ impl<K, G: PatchTarget> IntoPatch<K, G> for Chain<K> {
 impl<K, W: Wire, E, G: PatchTarget> IntoPatch<K, G> for Connected<K, W, E> {
     fn add_to(self, patch: &mut Declarations<K, G>, _: crate::patch::Sealed) {
         patch.wires.extend(self.wires);
+    }
+}
+
+impl<K> Mention<K> {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<E>(self, to: E) -> <E as sealed::end::Sealed<K, MainBusWire>>::Joined
+    where
+        E: WireEnd<K, MainBusWire>,
+    {
+        connect(self, to)
+    }
+}
+
+impl Click {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<K, E>(self, to: E) -> <E as sealed::end::Sealed<K, MainBusWire>>::Joined
+    where
+        E: WireEnd<K, MainBusWire>,
+    {
+        connect(self, to)
+    }
+}
+
+impl<K: Clone, C> NodeDecl<K, C> {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<E>(&self, to: E) -> <E as sealed::end::Sealed<K, MainBusWire>>::Joined
+    where
+        E: WireEnd<K, MainBusWire>,
+    {
+        connect(self, to)
+    }
+}
+
+#[cfg(feature = "midi")]
+impl<K: Clone, C> InstrumentDecl<K, C> {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<E>(&self, to: E) -> <E as sealed::end::Sealed<K, MainBusWire>>::Joined
+    where
+        E: WireEnd<K, MainBusWire>,
+    {
+        connect(self, to)
+    }
+}
+
+#[cfg(feature = "plugin")]
+impl<K: Clone> PluginDecl<K> {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<E>(&self, to: E) -> <E as sealed::end::Sealed<K, MainBusWire>>::Joined
+    where
+        E: WireEnd<K, MainBusWire>,
+    {
+        connect(self, to)
+    }
+}
+
+impl<K, W: Wire> OutputEnd<K, W> {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<E>(self, to: E) -> <E as sealed::end::Sealed<K, W>>::Joined
+    where
+        E: WireEnd<K, W>,
+    {
+        connect(self, to)
+    }
+}
+
+impl<K: Clone> Chain<K> {
+    /// A wire from this start into `to`, an end of the same kind of wire.
+    pub fn connect<E>(self, to: E) -> <E as sealed::end::Sealed<K, MainBusWire>>::Joined
+    where
+        E: WireEnd<K, MainBusWire>,
+    {
+        connect(self, to)
     }
 }
 

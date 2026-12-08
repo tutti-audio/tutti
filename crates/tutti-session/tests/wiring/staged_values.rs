@@ -13,7 +13,7 @@ use tutti_music::{
     LoopRange, MeterChange, MeterMap, SmpteFrameRate, SmpteTimecode, TimeSignature, TimecodeHours,
     TimecodeMinutes, TimecodeSeconds,
 };
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires as _};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, Wires as _};
 use tutti_tempo::TempoMap;
 use tutti_timeline::LoopRegion;
 use tutti_units::{Beat, Bpm, Samples};

@@ -9,7 +9,7 @@ use crate::loading::{OpenPlugin, Spec};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_session::Target;
-use tutti_session::{MainOutput, Mention, PluginDecl, WireStart as _};
+use tutti_session::{MainOutput, Mention, PluginDecl};
 
 use tutti_music::{BeatsPerBar, MeterChange, MeterMap, NoteValue, TimeSignature};
 use tutti_plugin_types::PluginRef;

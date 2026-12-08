@@ -36,7 +36,7 @@ use tutti_nodes::{SvfFilterConfig, SvfType};
 use tutti_rt::Mutex;
 use tutti_session::{
     Bounce, BounceConfigError, BounceError, BounceLatency, ExportClock, InletDecl, MainOutput,
-    Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemKey, WireStart, Wires,
+    Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemKey, Wires,
 };
 use tutti_units::{Amplitude, Hz, Q, SampleRate, Samples, Seconds, Tail};
 
