@@ -1,17 +1,11 @@
-//! [`SynthConfig`] and the value types that configure a synth (oscillator /
-//! filter / envelope). The synth itself ([`PolySynth`](crate::PolySynth)) and
-//! its per-voice engine live in `crate::polysynth` / `crate::synth_voice`.
+//! The value types that configure a synth (oscillator / filter / envelope). The synth
+//! ([`PolySynth`](crate::PolySynth)) and its [`SynthConfig`](crate::SynthConfig) live in
+//! `crate::polysynth`, its per-voice engine in `crate::synth_voice`.
 
 use core::fmt;
-use std::num::NonZeroUsize;
 
-use crate::{PortamentoConfig, Tuning, UnisonConfig, VoiceMode};
 use tutti_dsp::{LadderSaturation, SvfControls};
-use tutti_midi_protocol::SysexDeviceId;
-use tutti_music::Adsr;
-use tutti_ump::MidiGroup;
-use tutti_units::{Amplitude, Bipolar, Hz, Normalized, Q, Resonance, Semitones};
-use tutti_voicing::{Order, Steal};
+use tutti_units::{Bipolar, Hz, Normalized, Q, Resonance};
 
 /// The waveform every sub-voice of every voice generates.
 ///
@@ -47,18 +41,6 @@ pub enum OscillatorType {
     /// oscillator reads it, so note number only selects which voice sounds.
     /// `Display` renders this as "Pink Noise".
     Noise,
-}
-
-tutti_units::ranged! {
-    /// A synth's starting master gain: finite and at least zero, a linear
-    /// [`Amplitude`]. Above unity boosts.
-    MasterVolume(Amplitude), MasterVolumeOutOfRange, "a finite gain of at least zero",
-    |raw| raw.get() >= 0.0 && raw.get() <= f64::MAX
-}
-
-impl MasterVolume {
-    /// Unity gain, the [`SynthConfig`] default.
-    pub const UNITY: Self = Self(Amplitude::UNITY);
 }
 
 tutti_units::ranged! {
@@ -246,209 +228,6 @@ impl FilterModConfig {
 }
 
 impl Default for FilterModConfig {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Everything a [`PolySynth`](crate::PolySynth) is built from.
-///
-/// Start from [`SynthConfig::new`], chain the options that differ, and hand it to
-/// `PolySynth::from`. The rate is not here: the synth
-/// renders at the rate its graph prepares it at.
-///
-/// # Most of this is construction-only
-///
-/// The synth keeps the config and reads parts of it per block, but the voice
-/// bank every voice renders in is built once from
-/// [`oscillator`](Self::oscillator), [`filter`](Self::filter) and
-/// [`envelope`](Self::envelope). Changing those three needs a new synth. Once
-/// the synth is in a graph, its live controls are its `ParamSet`: the master
-/// `Volume` and, with a unison engine, `Detune` and `StereoSpread`. Everything
-/// else here is read per note or per sample and has no control after the
-/// synth is built.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SynthConfig {
-    pub(crate) polyphony: NonZeroUsize,
-    pub(crate) voice_mode: VoiceMode,
-    pub(crate) oscillator: OscillatorType,
-    pub(crate) filter: FilterType,
-    pub(crate) envelope: Adsr,
-    pub(crate) portamento: Option<PortamentoConfig>,
-    pub(crate) unison: Option<UnisonConfig>,
-    pub(crate) steal: Steal,
-    pub(crate) tuning: Tuning,
-    pub(crate) pitch_bend_range: Semitones,
-    pub(crate) filter_mod: FilterModConfig,
-    pub(crate) group: MidiGroup,
-    pub(crate) device: SysexDeviceId,
-    pub(crate) volume: MasterVolume,
-}
-
-impl SynthConfig {
-    /// The polyphony of [`new`](Self::new): 8 voices.
-    pub const DEFAULT_POLYPHONY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
-
-    /// A synth of 8 poly voices playing a saw with no filter, no portamento and no unison,
-    /// the default envelope, the oldest voice stolen first, 12-tone equal temperament, a
-    /// whole-tone bend, no filter modulation, the first Group, the default device id and
-    /// unity volume.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            polyphony: Self::DEFAULT_POLYPHONY,
-            voice_mode: VoiceMode::Poly,
-            oscillator: OscillatorType::default(),
-            filter: FilterType::default(),
-            envelope: Adsr::default(),
-            portamento: None,
-            unison: None,
-            steal: Steal::By(Order::Oldest),
-            tuning: Tuning::equal_temperament(),
-            pitch_bend_range: Semitones::new(2.0),
-            filter_mod: FilterModConfig::new(),
-            group: MidiGroup::FIRST,
-            device: SysexDeviceId::DEFAULT,
-            volume: MasterVolume::UNITY,
-        }
-    }
-
-    /// How many notes may sound at once. At least 1 (the type refuses 0); there
-    /// is no upper bound. Every voice is fully constructed up front, so this is
-    /// a memory and CPU budget rather than just a ceiling: 64 voices of saw
-    /// through a ladder filter is real work every block.
-    #[must_use]
-    pub fn polyphony(mut self, polyphony: NonZeroUsize) -> Self {
-        self.polyphony = polyphony;
-        self
-    }
-
-    /// Poly, mono or legato. Under mono and legato only slot 0 is ever used,
-    /// whatever `polyphony` says.
-    #[must_use]
-    pub fn voice_mode(mut self, voice_mode: VoiceMode) -> Self {
-        self.voice_mode = voice_mode;
-        self
-    }
-
-    /// The waveform every voice generates. Construction-only.
-    #[must_use]
-    pub fn oscillator(mut self, oscillator: OscillatorType) -> Self {
-        self.oscillator = oscillator;
-        self
-    }
-
-    /// The filter every voice runs. The variant is construction-only; its
-    /// cutoff moves at runtime under [`filter_mod`](Self::filter_mod), CC74 and
-    /// MPE slide.
-    #[must_use]
-    pub fn filter(mut self, filter: FilterType) -> Self {
-        self.filter = filter;
-        self
-    }
-
-    /// The amplitude envelope every voice's gate drives. Construction-only, and
-    /// its release sets the synth's reported `tail()`.
-    #[must_use]
-    pub fn envelope(mut self, envelope: Adsr) -> Self {
-        self.envelope = envelope;
-        self
-    }
-
-    /// The glide the synth gives a note on its own, whatever the stream says; without
-    /// one (the default) the synth has no glide state. A note also glides when the MIDI stream asks for it:
-    /// Portamento On/Off (CC 65) with Portamento Time (CC 5) on its channel, or a
-    /// Portamento Control (CC 84), which `tutti-voicing` resolves; that glide
-    /// is the stream's and replaces this one for the note it is for. Each voice
-    /// glides alone.
-    #[must_use]
-    pub fn portamento(mut self, portamento: PortamentoConfig) -> Self {
-        self.portamento = Some(portamento);
-        self
-    }
-
-    /// Detuned stacked sub-voices per note; without it (the default) each voice runs one
-    /// oscillator. It allocates that many sub-voice lanes *per voice*, so
-    /// the real oscillator count is `polyphony * voice_count`. As with
-    /// portamento, a synth built without it has no unison engine to configure
-    /// later.
-    #[must_use]
-    pub fn unison(mut self, unison: UnisonConfig) -> Self {
-        self.unison = Some(unison);
-        self
-    }
-
-    /// Which voice gets taken when all `polyphony` voices are busy and another
-    /// note arrives.
-    #[must_use]
-    pub fn steal(mut self, steal: Steal) -> Self {
-        self.steal = steal;
-        self
-    }
-
-    /// The scale the synth starts with: stored as tuning program 0 of bank 0
-    /// (the MIDI Tuning Standard's table, [`Tuning::table`]), which every channel
-    /// plays until a Tuning Program or Bank Select says otherwise. The note
-    /// logic keeps every later change to it; defaults to 12-tone equal
-    /// temperament with A4 = 440 Hz.
-    #[must_use]
-    pub fn tuning(mut self, tuning: Tuning) -> Self {
-        self.tuning = tuning;
-        self
-    }
-
-    /// How far a full-scale channel pitch bend sweeps, in [`Semitones`],
-    /// applied symmetrically either side of the note: each channel's default,
-    /// which its Pitch Bend Sensitivity RPN (0) sets. Default 2.0, the MIDI
-    /// convention of a whole tone. Applied as a frequency ratio,
-    /// so it bends by the same interval in every [`tuning`](Self::tuning).
-    #[must_use]
-    pub fn pitch_bend_range(mut self, pitch_bend_range: Semitones) -> Self {
-        self.pitch_bend_range = pitch_bend_range;
-        self
-    }
-
-    /// Cutoff modulation sources. All depths default to zero, which skips the
-    /// per-sample modulation work entirely.
-    #[must_use]
-    pub fn filter_mod(mut self, filter_mod: FilterModConfig) -> Self {
-        self.filter_mod = filter_mod;
-        self
-    }
-
-    /// The Group whose sixteen channels this synth plays; a message in
-    /// another Group is not read. A Group is a channel space of its own (M2-104
-    /// section 2.1.2, Appendix B.1), so its channels' notes, wheels, pedals and
-    /// MPE zones are not another Group's. Default the first.
-    #[must_use]
-    pub fn group(mut self, group: MidiGroup) -> Self {
-        self.group = group;
-        self
-    }
-
-    /// The Universal System Exclusive device id this synth answers to besides
-    /// the all-call (M1 p.40): a message addressed to it, or to all, is read
-    /// (Master Volume, Balance and Tuning, General MIDI System On and Off).
-    /// Master Volume and Balance keep what arrives on this id apart from what
-    /// arrives on the all-call (M1 p.57). Default [`SysexDeviceId::DEFAULT`].
-    #[must_use]
-    pub fn device(mut self, device: SysexDeviceId) -> Self {
-        self.device = device;
-        self
-    }
-
-    /// The master output gain the synth starts at, a linear [`Amplitude`]: `1.0` (the
-    /// default) is unity, `0.0` silence, and values above unity boost. Applied once per block to the summed mix, not per voice. Once the synth
-    /// is in a graph its gain is its `ParamSet` entry, `Volume`, which a host writes and a
-    /// modulation lane takes as its knob.
-    #[must_use]
-    pub fn volume(mut self, volume: MasterVolume) -> Self {
-        self.volume = volume;
-        self
-    }
-}
-
-impl Default for SynthConfig {
     fn default() -> Self {
         Self::new()
     }

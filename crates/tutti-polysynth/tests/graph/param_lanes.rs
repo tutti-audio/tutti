@@ -42,7 +42,7 @@ fn synth(unison: bool, detune: f64) -> PolySynth<f32> {
 /// [`synth`] starting at master volume `volume`.
 fn synth_at(unison: bool, detune: f64, volume: tutti_units::Amplitude) -> PolySynth<f32> {
     let config = SynthConfig::new()
-        .volume(tutti_polysynth::MasterVolume::of(volume))
+        .volume(volume)
         .oscillator(OscillatorType::Saw)
         .envelope(Adsr {
             attack: Seconds::new(0.0),
@@ -52,8 +52,8 @@ fn synth_at(unison: bool, detune: f64, volume: tutti_units::Amplitude) -> PolySy
         config.unison(
             UnisonConfig::new()
                 .voice_count(UnisonVoices::of(3))
-                .detune_cents(CentsSpan::of(detune))
-                .stereo_spread(Spread::POINT)
+                .detune(CentsSpan::of(detune))
+                .spread(Spread::POINT)
                 .phase_randomize(false),
         )
     } else {
@@ -243,4 +243,58 @@ fn a_lane_drives_the_unison_detune() {
         "20 cents sounds unlike 0 cents"
     );
     assert_eq!(knob, Some(0.0), "the lane never writes the knob");
+}
+
+/// **A lane driving the detune below the span's floor plays at 0 cents.** Three sub-voices
+/// starting at 10 cents, a lane adding -50 cents (a quarter of a -100..100 range, negated),
+/// land below zero, inside the lane's own range; the node floors the sum at the span's minimum, so the render is the one of a synth
+/// whose sub-voices all sit at the written pitch.
+#[test]
+fn a_lane_below_the_detune_span_plays_at_zero_cents() {
+    let [driven, _] = render(
+        synth(true, 10.0),
+        Some(Drive {
+            param: UnitParam::Detune,
+            range: tutti_graph::testing::line(-100.0, 100.0),
+            depth: -0.25,
+        }),
+    );
+    let [at_0, _] = render(synth(true, 0.0), None);
+    let [at_10, _] = render(synth(true, 10.0), None);
+    assert!(
+        driven.iter().zip(&at_10).any(|(d, e)| (d - e).abs() > 1e-2),
+        "the lane moved the detune off its 10 cents"
+    );
+    for (i, (&d, &e)) in driven.iter().zip(&at_0).enumerate() {
+        assert!(
+            (d - e).abs() <= 1e-4,
+            "frame {i}: driven {d} vs 0 cents {e}"
+        );
+    }
+}
+
+/// **A lane driving the spread past either end of its range plays at that end.** A lane of
+/// +5 (a quarter of a -10..10 range) plays as one of 1 (the widest spread), and one of -5
+/// as no spread.
+#[test]
+fn a_lane_beyond_the_spread_range_plays_at_the_nearest_end() {
+    let drive = |span: f64, depth: f64| {
+        render(
+            synth(true, 10.0),
+            Some(Drive {
+                param: UnitParam::StereoSpread,
+                range: tutti_graph::testing::line(-span, span),
+                depth,
+            }),
+        )
+    };
+    let widest = drive(1.0, 1.0);
+    assert_ne!(
+        widest[0], widest[1],
+        "the widest spread pans the channels apart"
+    );
+    assert_eq!(drive(10.0, 0.25), widest, "5 plays as the widest");
+
+    let [l, r] = drive(10.0, -0.25);
+    assert_eq!(l, r, "-5 plays as no spread: the channels are equal");
 }

@@ -329,6 +329,32 @@ fn a_sized_param_writes_boxed_cells_a_length_visit_and_no_chained_option() {
     assert!(out.contains("pub fn cutoff"), "{out}");
 }
 
+/// An `unchained` option or param still gets its default and its place in the config, but the
+/// config writes no chained option for it.
+#[test]
+fn an_unchained_field_writes_no_chained_option() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg {
+            #[option(default = None, unchained)] mode: Option<u8>,
+            #[option(default = 1)] steps: u8,
+            #[param(Cutoff, default = Hz::new(0.0))] cutoff: Hz,
+            #[param(Depth, unchained)] depth: Option<Hz>,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(out.contains("mode : None"), "{out}");
+    assert!(
+        !out.contains("pub fn mode") && !out.contains("pub fn depth"),
+        "{out}"
+    );
+    assert!(
+        out.contains("pub fn steps") && out.contains("pub fn cutoff"),
+        "{out}"
+    );
+}
+
 /// The rows are field-major: each sized group stays where its field is.
 #[test]
 fn sized_groups_are_visited_in_field_order() {

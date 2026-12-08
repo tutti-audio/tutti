@@ -2,6 +2,8 @@
 
 use vst3::Steinberg::Vst::{AudioBusBuffers, ProcessModes_, SymbolicSampleSizes_};
 
+use tutti_buffers::FloatWidth;
+
 use crate::sdk::sdk_enum_i32;
 
 /// `SymbolicSampleSizes::kSample32` as the ABI's `int32`.
@@ -85,7 +87,7 @@ impl ProcessMode {
 
 /// The ABI side of a sample width, kept apart from `tutti_buffers::FloatWidth`: it is
 /// the two widths `AudioBusBuffers` has a union member for, so a match over it is
-/// exhaustive, and `tutti-vst3-host` maps a `FloatWidth` to it once, in `Vst3Sample`.
+/// exhaustive. `From<FloatWidth>` is the one mapping from a `FloatWidth`.
 ///
 /// The sample width a plugin is activated with: which `AudioBusBuffers` union
 /// member carries the channel pointers, and which `symbolicSampleSize` the
@@ -100,6 +102,15 @@ pub enum SampleWidth {
     F32,
     /// 64-bit floats (`kSample64`).
     F64,
+}
+
+impl From<FloatWidth> for SampleWidth {
+    fn from(width: FloatWidth) -> Self {
+        match width {
+            FloatWidth::F32 => Self::F32,
+            FloatWidth::F64 => Self::F64,
+        }
+    }
 }
 
 impl SampleWidth {

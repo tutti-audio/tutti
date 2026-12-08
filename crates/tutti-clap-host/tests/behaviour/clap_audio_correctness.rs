@@ -422,11 +422,14 @@ fn host_zero_pads_absent_input_channels() {
 
 /// The plugin's input is the caller's input, never what the output buffer held
 /// before the block. `InputOutput` keeps its input and output views apart, so
-/// a caller cannot hand one buffer as both, and the host reports no in-place
-/// pair (`in_place_pair_id` is CLAP's invalid id): the only way an output
-/// buffer could reach the plugin as input is the host binding it there. The
-/// output buffers start at a value no input has; with input `x` the output is
-/// `x + tag`.
+/// a caller cannot hand one buffer as both, and this plugin declares no
+/// in-place pair (`in_place_pair` is CLAP's invalid id): the host binds the
+/// two sides apart, and the only way an output buffer could reach the plugin as
+/// input is a wrong bind. (For a declared pair the host copies the caller's
+/// input into the shared buffer first, so the output's old contents are
+/// overwritten before the plugin reads them: the contract's
+/// `a_declared_port_pair_shares_one_buffer`.) The output buffers start at a
+/// value no input has; with input `x` the output is `x + tag`.
 #[test]
 fn the_plugin_reads_the_callers_input_never_the_output_buffers_contents() {
     const OUTPUT_SEED: f32 = 999.0;

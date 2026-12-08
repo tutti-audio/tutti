@@ -17,7 +17,8 @@
 //!
 //! Inserted into a graph, the synth hands back a `tutti_graph_node::ParamSet` over its
 //! live params by `UnitParam`: the master `Volume` and, with a unison engine,
-//! `Detune` and `StereoSpread`. That set is the synth's only control once it is in
+//! `Detune` and `StereoSpread` (the two rows exist exactly when the config sets
+//! `unison`). That set is the synth's only control once it is in
 //! a graph (a modulation lane's knob is its cell; there are no cell handles on the
 //! synth). A fork of the graph (an offline export) starts from the values last set
 //! through it. The rate is the graph's too: `SynthConfig` carries none, and
@@ -84,7 +85,8 @@
 //!
 //! Nothing else on a synth that is in a graph is live but its `ParamSet`: the
 //! master volume, and with a unison engine the detune and stereo spread. The
-//! volume it starts at is `SynthConfig::volume`.
+//! volume it starts at is `SynthConfig::volume`, and the detune and spread are
+//! `UnisonConfig`'s.
 //!
 //! `SynthConfig::polyphony` is a `NonZeroUsize` (a synth of no voices cannot be
 //! written) with no upper bound. Every voice is built up front, so it is a memory
@@ -150,6 +152,7 @@ pub use voice::VoiceMode;
 
 mod unison;
 pub(crate) use unison::UnisonEngine;
+pub(crate) use unison::UnisonStructure;
 pub(crate) use unison::UnisonVoiceParams;
 // Public: `UnisonConfig` appears in `SynthConfig`, and its count is `UnisonVoices`.
 pub use unison::{UnisonConfig, UnisonVoices, UnisonVoicesError};
@@ -164,10 +167,7 @@ mod tuning;
 pub use tuning::{ReferencePitch, ReferencePitchOutOfRange, Tuning, TuningError};
 
 mod synth;
-pub use synth::{
-    FilterModConfig, FilterType, MasterVolume, MasterVolumeOutOfRange, OscillatorType, SvfMode,
-    SvfQ, SvfQOutOfRange, SynthConfig,
-};
+pub use synth::{FilterModConfig, FilterType, OscillatorType, SvfMode, SvfQ, SvfQOutOfRange};
 // The amplitude envelope `SynthConfig::envelope` takes; one type with the
 // modulation sources' note envelope.
 pub use tutti_music::Adsr;
@@ -175,7 +175,7 @@ pub use tutti_music::Adsr;
 pub use tutti_dsp::LadderSaturation;
 
 mod polysynth;
-pub use polysynth::PolySynth;
+pub use polysynth::{PolySynth, SynthCells, SynthConfig};
 
 mod instrument;
 // A voice that sounds a `tutti-dsp` resonator, and the node that plays them by MIDI.

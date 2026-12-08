@@ -190,8 +190,6 @@ fn c_string::write_utf16_units
 fn capability::BellSlot::attach
 fn capability::BellSlot::detach
 fn capability::BellSlot::ring
-fn channels::ChannelTable::of_planes
-fn channels::ChannelTable::of_planes_mut
 fn channels::sanitize
 fn channels::silence
 fn classification::ClapFeature::as_clap_str

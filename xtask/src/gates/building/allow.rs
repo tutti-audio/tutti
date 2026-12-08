@@ -139,12 +139,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "the fast time is valid only below the slow one: validity of two arguments together, which neither type can carry",
     ),
     ty(
-        "crates/tutti-plugin-types/src/channels.rs",
-        "ChannelTable::of_planes",
-        CTOR,
-        "a table has a fixed number of slots: the width of a block is a runtime fact the slots must hold",
-    ),
-    ty(
         "crates/tutti-buffers/src/input_output.rs",
         "InputOutput::paired",
         CTOR,
@@ -155,12 +149,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "InputOutput::from_slices",
         CTOR,
         "the same validity as `InputOutput::new` over two slice tables: their frame counts must agree",
-    ),
-    ty(
-        "crates/tutti-plugin-types/src/channels.rs",
-        "ChannelTable::of_planes_mut",
-        CTOR,
-        "a table has a fixed number of slots: the width of a block is a runtime fact the slots must hold",
     ),
     Allow {
         path: "crates/tutti-midi-device/src/endpoint.rs",

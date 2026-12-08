@@ -9,14 +9,14 @@
 //!
 //! Audio crosses the plugin boundary one buffer *per channel* (deinterleaved),
 //! and the C plugin ABIs (VST3, AU) take those channel buffers as a `void**`.
-//! Each format's `-ffi` crate builds that table from the views; this module
-//! owns the safe side:
+//! Each format's `-ffi` crate binds the views' planes into that shape; this
+//! module owns the safe side:
 //!
 //! - [`ChannelTable`]: a stack table of the channel slices of one direction, the
 //!   backing a `Planes` or `PlanesMut` borrows;
 //! - [`silence`] and [`sanitize`]: the zeroing a block's output gets.
 
-use tutti_buffers::{Float, Planes, PlanesMut, Sample};
+use tutti_buffers::Float;
 
 /// The most channels, per direction, that a block's stack-built channel tables
 /// hold (the `&[&[T]]` and `&mut [&mut [T]]` slice tables of the plugin server's
@@ -59,49 +59,6 @@ pub struct PluginTooWide {
 pub struct ChannelTable<S> {
     slots: [S; MAX_BLOCK_CHANNELS],
     len: usize,
-}
-
-impl<'a, T: Sample> ChannelTable<&'a [T]> {
-    /// The channels of `planes`, read-only: the table a format's channel
-    /// pointers are built from.
-    ///
-    /// # Errors
-    ///
-    /// [`PluginTooWide`] for an `"input"` past [`MAX_BLOCK_CHANNELS`] channels.
-    /// A plugin's width is checked at activation, so a block of an activated
-    /// plugin is never refused here.
-    pub fn of_planes(planes: Planes<'a, T>) -> Result<Self, PluginTooWide> {
-        Self::fitting(planes.channels(), "input")?;
-        Ok(planes.iter().map(|plane| plane.samples()).collect())
-    }
-}
-
-impl<'a, T: Sample> ChannelTable<&'a mut [T]> {
-    /// The channels of `planes`, writable, for as long as `planes` is borrowed.
-    ///
-    /// # Errors
-    ///
-    /// [`PluginTooWide`] for an `"output"` past [`MAX_BLOCK_CHANNELS`] channels,
-    /// which activation's width check keeps an activated plugin's block from.
-    pub fn of_planes_mut(planes: &'a mut PlanesMut<'_, '_, T>) -> Result<Self, PluginTooWide> {
-        Self::fitting(planes.channels(), "output")?;
-        Ok(planes
-            .iter_mut()
-            .map(tutti_buffers::MonoMut::into_samples_mut)
-            .collect())
-    }
-}
-
-impl<S> ChannelTable<S> {
-    fn fitting(channels: usize, direction: &'static str) -> Result<(), PluginTooWide> {
-        if channels > MAX_BLOCK_CHANNELS {
-            return Err(PluginTooWide {
-                direction,
-                channels,
-            });
-        }
-        Ok(())
-    }
 }
 
 impl<S> std::fmt::Debug for ChannelTable<S> {
@@ -230,20 +187,5 @@ mod tests {
         let mut bad = [f64::NAN];
         assert!(sanitize(&mut bad));
         assert_eq!(bad, [0.0]);
-    }
-
-    #[test]
-    fn a_table_of_planes_past_the_maximum_is_a_typed_refusal_not_a_panic() {
-        let data = [0.0_f32; 2];
-        let slices = vec![&data[..]; MAX_BLOCK_CHANNELS + 1];
-        let planes = tutti_buffers::Planes::new(&slices).expect("equal planes");
-        let refused = ChannelTable::of_planes(planes).expect_err("17 channels");
-        assert_eq!(
-            refused,
-            crate::PluginTooWide {
-                direction: "input",
-                channels: MAX_BLOCK_CHANNELS + 1
-            }
-        );
     }
 }

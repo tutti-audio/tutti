@@ -237,6 +237,69 @@ fn ev_aftertouch(channel: u8, pressure: u8) -> Ump {
     )
 }
 
+/// **A fresh config is the documented starting synth**: 8 poly saws with no filter, glide
+/// or unison, the oldest voice stolen first, equal temperament, a whole-tone bend, no
+/// filter modulation, the first Group, the default device id and unity volume, and no
+/// detune or spread row.
+#[test]
+fn new_configs_are_the_documented_starting_synth() {
+    let c = SynthConfig::new();
+    assert_eq!(c.polyphony, SynthConfig::DEFAULT_POLYPHONY);
+    assert_eq!(c.polyphony.get(), 8);
+    assert_eq!(c.voice_mode, VoiceMode::Poly);
+    assert_eq!(c.oscillator, OscillatorType::Saw);
+    assert_eq!(c.filter, FilterType::None);
+    assert_eq!(c.envelope, Adsr::default());
+    assert_eq!(c.portamento, None);
+    assert_eq!(c.unison, None);
+    assert_eq!(
+        c.steal,
+        tutti_voicing::Steal::By(tutti_voicing::Order::Oldest)
+    );
+    assert_eq!(c.tuning, crate::Tuning::equal_temperament());
+    assert_eq!(c.pitch_bend_range, tutti_units::Semitones::new(2.0));
+    assert_eq!(c.filter_mod, crate::FilterModConfig::new());
+    assert_eq!(c.group, MidiGroup::FIRST);
+    assert_eq!(c.device, tutti_midi_protocol::SysexDeviceId::DEFAULT);
+    assert_eq!(c.volume, Amplitude::UNITY);
+    assert_eq!(c.detune, None);
+    assert_eq!(c.stereo_spread, None);
+}
+
+/// A synth built at master volume `volume` reads zero and renders a held note as zeros.
+fn assert_built_silent_at(volume: f64) {
+    let mut s = synth(
+        SynthConfig::new()
+            .oscillator(OscillatorType::Sine)
+            .volume(Amplitude::new(volume)),
+    );
+    assert_eq!(s.volume(), Amplitude::SILENT, "{volume}");
+    queue_midi(&mut s, &[ev_note_on(0, 60, 100)]);
+    let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    s.render_planar(&mut l, &mut r);
+    assert_eq!(s.active_voice_count(), 1, "the note sounds in the bank");
+    assert!(
+        l.iter().chain(&r).all(|&x| x == 0.0),
+        "{volume} renders finite zeros"
+    );
+}
+
+/// **A gain below zero is floored at the read**: a synth built at volume -1 renders silence
+/// and reports volume 0, not -1.
+#[test]
+fn a_negative_volume_renders_silence_and_reads_zero() {
+    assert_built_silent_at(-1.0);
+}
+
+/// **A synth built from a volume that is not finite starts silent**: it reads zero and a
+/// held note renders only finite zeros, whichever way the volume is not finite.
+#[test]
+fn a_non_finite_starting_volume_renders_finite_silence() {
+    for volume in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_built_silent_at(volume);
+    }
+}
+
 /// **A fork carries no sounding note**: a note playing on the live synth
 /// is not in its fork, which plays only what its own event input brings.
 #[test]
@@ -252,7 +315,7 @@ fn a_fork_carries_no_sounding_note() {
     live.tick(&[], &mut out);
     assert_eq!(live.active_voice_count(), 1, "the original played its note");
 
-    let mut render = Hand::new(live.fork_instance());
+    let mut render = Hand::new(tutti_graph_node::ParamNode::fork_fresh(&live.synth));
     assert_eq!(render.active_voice_count(), 0, "the fork holds no voice");
     let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
     render.render_planar(&mut l, &mut r);
@@ -309,8 +372,8 @@ fn unison_gives_each_voice_its_sub_voices() {
             .unison(
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
-                    .detune_cents(tutti_units::CentsSpan::of(15.0))
-                    .stereo_spread(Spread::new(0.5))
+                    .detune(tutti_units::CentsSpan::of(15.0))
+                    .spread(Spread::new(0.5))
                     .phase_randomize(false),
             ),
     );
@@ -362,8 +425,8 @@ fn detune_is_addressable_with_unison_absent_without() {
         SynthConfig::new().unison(
             UnisonConfig::new()
                 .voice_count(UnisonVoices::of(3))
-                .detune_cents(tutti_units::CentsSpan::of(10.0))
-                .stereo_spread(Spread::new(0.5))
+                .detune(tutti_units::CentsSpan::of(10.0))
+                .spread(Spread::new(0.5))
                 .phase_randomize(false),
         ),
     );
@@ -390,8 +453,8 @@ fn a_detune_write_recomputes_unison_on_process() {
             .unison(
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
-                    .detune_cents(tutti_units::CentsSpan::of(0.0))
-                    .stereo_spread(Spread::new(0.0))
+                    .detune(tutti_units::CentsSpan::of(0.0))
+                    .spread(Spread::new(0.0))
                     .phase_randomize(false),
             ),
     );
@@ -402,7 +465,7 @@ fn a_detune_write_recomputes_unison_on_process() {
     let ratio_before = synth.unison.as_ref().unwrap().voice_params(0).freq_ratio;
     assert_eq!(ratio_before, 1.0, "no detune yet");
 
-    // Write the detune cell, then run a block: `sync_from_atomics` must
+    // Write the detune cell, then run a block: `sync` must
     // fold it into a recompute.
     assert_eq!(
         set(&synth, UnitParam::Detune, 30.0),
@@ -438,9 +501,9 @@ fn a_full_spread_unison_carries_both_channels() {
             .unison(
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
-                    .detune_cents(tutti_units::CentsSpan::of(15.0))
+                    .detune(tutti_units::CentsSpan::of(15.0))
                     // Full stereo spread
-                    .stereo_spread(Spread::new(1.0))
+                    .spread(Spread::new(1.0))
                     .phase_randomize(false),
             ),
     );
@@ -1010,14 +1073,14 @@ fn a_bend_during_a_glide_neither_silences_nor_crashes_it() {
                 sustain: Amplitude::new(1.0),
                 release: Seconds::new(0.1),
             })
-            .portamento(
+            .portamento(Some(
                 PortamentoConfig::new()
                     .mode(PortamentoMode::Always)
                     .curve(Law::Linear)
                     // 50ms glide
                     .time(crate::GlideTime::of(tutti_units::Seconds::new(0.05)))
                     .constant_time(true),
-            ),
+            )),
     );
 
     // Play first note to initialize portamento
@@ -1909,13 +1972,13 @@ fn a_long_block_renders_every_frame_like_short_blocks() {
                 q: crate::SvfQ::of(tutti_units::Q::new(1.0)),
                 mode: crate::SvfMode::Lowpass,
             })
-            .portamento(
+            .portamento(Some(
                 PortamentoConfig::new()
                     .mode(PortamentoMode::Always)
                     .curve(Law::Linear)
                     .time(crate::GlideTime::of(tutti_units::Seconds::new(0.004)))
                     .constant_time(true),
-            )
+            ))
     };
 
     // One 512-frame block: a note at 0, a second note at 200 (gliding in),
@@ -1989,13 +2052,13 @@ fn process_and_tick_agree_through_a_glide() {
                 Amplitude::new(1.0),
                 Seconds::new(0.1),
             ))
-            .portamento(
+            .portamento(Some(
                 PortamentoConfig::new()
                     .mode(PortamentoMode::Always)
                     .curve(Law::Linear)
                     .time(crate::GlideTime::of(tutti_units::Seconds::new(0.05)))
                     .constant_time(true),
-            )
+            ))
     };
     const BLOCKS: usize = 60;
 
@@ -2056,8 +2119,8 @@ fn a_chord_gets_a_distinct_phase_stack_per_voice() {
             .unison(
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
-                    .detune_cents(tutti_units::CentsSpan::of(0.0))
-                    .stereo_spread(Spread::new(0.0))
+                    .detune(tutti_units::CentsSpan::of(0.0))
+                    .spread(Spread::new(0.0))
                     .phase_randomize(true),
             ),
     );
@@ -2220,11 +2283,11 @@ fn a_fork_renders_the_volume_and_unison_it_was_taken_with() {
                 .unison(
                     UnisonConfig::new()
                         .voice_count(UnisonVoices::of(3))
-                        .detune_cents(tutti_units::CentsSpan::of(15.0))
-                        .stereo_spread(Spread::new(0.5))
+                        .detune(tutti_units::CentsSpan::of(15.0))
+                        .spread(Spread::new(0.5))
                         .phase_randomize(false),
                 )
-                .volume(crate::MasterVolume::of(tutti_units::Amplitude::new(0.5))),
+                .volume(tutti_units::Amplitude::new(0.5)),
         );
         synth.synth
     };

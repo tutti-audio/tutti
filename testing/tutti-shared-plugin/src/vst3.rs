@@ -485,6 +485,10 @@ impl IAudioProcessorTrait for Plugin {
                 })
             };
         }
+        if self.core.ports() & core::PORTS_RAISE_OUTPUT_FLAG != 0 {
+            // SAFETY: `outputs` holds `numOutputs` (at least one, checked above) buses the host owns for the call.
+            unsafe { (*d.outputs).silenceFlags = u64::MAX };
+        }
         kResultOk
     }
     unsafe fn getTailSamples(&self) -> u32 {

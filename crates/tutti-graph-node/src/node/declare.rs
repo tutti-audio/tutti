@@ -39,6 +39,9 @@
 //! - `#[option(default = ..)]`: a plain value with a default, structure of the
 //!   config, no cell.
 //!
+//! `unchained` in an `#[option(..)]` or a `#[param(..)]` writes no chained option for the
+//! field: a hand builder on the config sets it together with the values it goes with.
+//!
 //! It writes the cells struct (`from_config`, `detached`), the config's `new` and
 //! one chained option per param and option, the node's `declared_*` methods, its
 //! [`HasParam`] impls and those of the config, [`ParamNode`](crate::ParamNode),

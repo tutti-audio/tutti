@@ -7,71 +7,20 @@
 //! (`tutti_graph::EventInletNode`) wired to its input. Driven by hand (a test, a bench), its events are handed to it
 //! the same way, through `tutti_node_contract::{drive_input, Direct}`.
 //!
-//! Its controls are its [`ParamSet`]: the master volume and, with a unison
-//! engine, the unison detune and stereo spread, by `UnitParam`. It is a
-//! [`ParamNode`], inserted through [`tutti_graph_node::param_parts`], so a fork
-//! starts from the values last set through the set (see `src/fork.rs`).
+//! Its controls are its `ParamSet`, the rows its [`SynthConfig`](super::SynthConfig)
+//! declares: the master volume and, when the config has a unison stack, its detune and
+//! stereo spread, by `UnitParam`. The derive on the config writes the node's
+//! `ParamNode`, so a fork carries no sounding voice and starts from the values last set
+//! through the set.
 
 use tutti_buffers::ChannelTopology;
-use tutti_graph_node::{
-    Chase, Cx, HostValues, InEvents, Initials, IntoNode, Io, Node, NodeConfig, NodeParts,
-    ParamNode, ParamSet, Prepare, Shape, Status,
-};
-use tutti_units::{Amplitude, CentsSpan, Spread};
-use tutti_units::{UnitAddr, UnitParam};
+use tutti_graph_node::{Chase, Cx, InEvents, Io, Node, Prepare, Shape, Status};
+use tutti_rt::Param;
+use tutti_units::{Amplitude, CentsSpan, Spread, UnitParam};
 use tutti_voicing::VoiceAllocator;
 
 use super::PolySynth;
-use crate::SynthConfig;
 use crate::lane::SynthFloat;
-
-// The params a `PolySynth` lets the graph modulate, in port order: master
-// volume and, with a unison engine, detune and stereo spread. Each is
-// block-rate in the synth (read once per block), so a driven port is read the
-// same way: its value on the block's last frame.
-tutti_graph_node::declare_params!([F: SynthFloat] PolySynth<F>, n {
-    Volume => Amplitude { whole } = &n.master_volume,
-    Detune => CentsSpan = n.unison.as_ref().map(|u| u.detune()),
-    StereoSpread => Spread = n.unison.as_ref().map(|u| u.spread()),
-} config [] SynthConfig);
-
-/// A synth's config is its structure and the starting values of its params: the master
-/// volume and, with a unison engine, its detune and stereo spread. A change of those is a
-/// write to the running synth; any other field builds a new one.
-impl<F: SynthFloat> NodeConfig<F> for SynthConfig {
-    type Node = PolySynth<F>;
-
-    fn build(&self, _: &HostValues) -> PolySynth<F> {
-        PolySynth::from(self.clone())
-    }
-
-    fn same_structure(&self, other: &Self) -> bool {
-        let mut values_of_other = self.clone();
-        values_of_other.volume = other.volume;
-        if let (Some(mine), Some(theirs)) = (&mut values_of_other.unison, &other.unison) {
-            mine.detune_cents = theirs.detune_cents;
-            mine.stereo_spread = theirs.stereo_spread;
-        }
-        values_of_other == *other
-    }
-
-    fn initials(&self) -> Initials {
-        let initials =
-            Initials::new().param(UnitAddr::first(UnitParam::Volume), self.volume.get().get());
-        match &self.unison {
-            Some(unison) => initials
-                .param(
-                    UnitAddr::first(UnitParam::Detune),
-                    unison.detune_cents.get(),
-                )
-                .param(
-                    UnitAddr::first(UnitParam::StereoSpread),
-                    unison.stereo_spread.get(),
-                ),
-            None => initials,
-        }
-    }
-}
 
 /// The most oscillator lanes (`polyphony` × unison sub-voices) a synth
 /// may render and still declare [`Cost::Moderate`](tutti_graph_node::Cost).
@@ -133,14 +82,20 @@ impl<F: SynthFloat> Node<F> for PolySynth<F> {
         if frames == 0 {
             return Status::Modified;
         }
-        let driven = [
-            self.declared_param::<{ UnitParam::Detune as u16 }, _>(&io)
-                .last_frame(),
-            self.declared_param::<{ UnitParam::StereoSpread as u16 }, _>(&io)
-                .last_frame(),
-        ];
+        // A lane's value is any float: the span and the spread saturate it. A row the config
+        // does not declare has no lane and no cell, and the engine keeps what it has.
+        let detune = self
+            .declared_param::<{ UnitParam::Detune as u16 }, _>(&io)
+            .last_frame()
+            .map(CentsSpan::clamped)
+            .or_else(|| self.cells.detune.as_ref().map(Param::load));
+        let spread = self
+            .declared_param::<{ UnitParam::StereoSpread as u16 }, _>(&io)
+            .last_frame()
+            .map(Spread::new_clamped)
+            .or_else(|| self.cells.stereo_spread.as_ref().map(Param::load));
         if let Some(unison) = &mut self.unison {
-            unison.sync_from_atomics(driven);
+            unison.sync(detune, spread);
         }
         let blocks = io.sub_blocks(Self::EVENTS);
         let volume = self
@@ -148,7 +103,7 @@ impl<F: SynthFloat> Node<F> for PolySynth<F> {
             .last_frame()
             .map_or_else(
                 || {
-                    let cell = self.master_volume.load();
+                    let cell = self.cells.volume.load();
                     if cell.get().is_finite() {
                         self.last_volume = cell;
                     }
@@ -191,33 +146,6 @@ impl<F: SynthFloat> Node<F> for PolySynth<F> {
 
     fn param_base(&self, k: usize) -> Option<f64> {
         self.declared_base(k)
-    }
-}
-
-impl<F: SynthFloat> ParamNode<F> for PolySynth<F> {
-    /// `Volume` (the master gain, as a linear amplitude), and — only when
-    /// this synth has a unison engine — `Detune` (cents) and `StereoSpread`
-    /// (0..1): the cells the synth reads once per block, which a host
-    /// writes (and a control lane takes as its knob).
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-
-    /// See the `fork` module docs (`src/fork.rs`).
-    fn fork_fresh(&self) -> Self {
-        self.fork_instance()
-    }
-}
-
-/// The synth, inserted with its [`ParamSet`] as its controls and a
-/// fork that starts from the values last set through it
-/// ([`tutti_graph_node::param_parts`]; see the `fork` module docs for what a fork
-/// carries).
-impl<F: SynthFloat> IntoNode<F> for PolySynth<F> {
-    type Controls = ParamSet;
-
-    fn into_parts(self) -> NodeParts<ParamSet, F> {
-        tutti_graph_node::param_parts(self)
     }
 }
 

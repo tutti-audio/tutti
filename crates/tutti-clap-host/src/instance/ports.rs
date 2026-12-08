@@ -372,7 +372,6 @@ fn audio_port_info_from_ffi(info: &tutti_clap_ffi::AudioPortInfo) -> Option<Audi
         name: info.name.clone(),
         layout: layout_of_port(info).ok()?,
         flags: info.flags,
-        in_place_pair_id: info.in_place_pair,
     })
 }
 

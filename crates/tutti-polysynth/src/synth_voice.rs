@@ -21,7 +21,7 @@ use crate::bank::VoiceBank;
 use crate::lane::SynthFloat;
 use crate::mpe::{MpeControl, SLIDE_CENTER};
 use crate::unison::MAX_UNISON_VOICES;
-use crate::{FilterModConfig, FilterType, SynthConfig};
+use crate::{FilterModConfig, FilterType, PortamentoConfig};
 use crate::{MpeVoiceState, UnisonEngine, UnisonVoiceParams, UnisonVoices};
 use tutti_dsp::{Lfo, LfoWave, PanLaw, pan_gains};
 use tutti_music::Note;
@@ -214,12 +214,14 @@ impl SynthVoice {
         self.channel = channel;
     }
 
-    pub(crate) fn from_config(
-        config: &SynthConfig,
+    pub(crate) fn from_parts(
+        filter: FilterType,
+        filter_mod: FilterModConfig,
+        portamento: Option<PortamentoConfig>,
         sample_rate: SampleRate,
         unison_count: UnisonVoices,
     ) -> Self {
-        let (base_filter_cutoff, base_filter_resonance) = match config.filter {
+        let (base_filter_cutoff, base_filter_resonance) = match filter {
             FilterType::Moog {
                 cutoff, resonance, ..
             } => (cutoff, resonance),
@@ -242,10 +244,10 @@ impl SynthVoice {
             velocity_mod_value: Velocity::MAX,
             cc_cutoff_value: Normalized::of(0.5),
             cc_resonance_value: Normalized::of(0.0),
-            filter_mod: config.filter_mod,
+            filter_mod,
             lfo: Lfo::new(
                 LfoWave::Sine,
-                config.filter_mod.lfo_rate.unwrap_or(Hz::new(0.0)),
+                filter_mod.lfo_rate.unwrap_or(Hz::new(0.0)),
                 sample_rate,
             ),
             envelope_level: Amplitude::SILENT,
@@ -254,11 +256,7 @@ impl SynthVoice {
             base_note_freq: Note::A4_HZ,
             tuned: None,
             tune: Semitones::UNISON,
-            glide: Portamento::new(
-                config.portamento.clone().unwrap_or_default(),
-                sample_rate,
-                Note::A4_HZ,
-            ),
+            glide: Portamento::new(portamento.unwrap_or_default(), sample_rate, Note::A4_HZ),
             sub_voices: unison_count,
         }
     }

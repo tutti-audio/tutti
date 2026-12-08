@@ -792,11 +792,10 @@ pub mod polysynth {
     pub use tutti_polysynth::{
         AdditiveVoice, AdditiveVoiceConfig, FilterModConfig, FilterType, GlideTime, GlideTimeError,
         InstrumentCells, InstrumentConfig, InstrumentVoice, KarplusVoice, KarplusVoiceConfig, Lane,
-        MasterVolume, MasterVolumeOutOfRange, ModalVoice, ModalVoiceConfig, NoteInstrument,
-        OscillatorType, PolySynth, PortamentoConfig, PortamentoMode, ReferencePitch,
-        ReferencePitchOutOfRange, Strike, SvfMode, SvfQ, SvfQOutOfRange, SynthConfig, SynthFloat,
-        Tuning, TuningError, UnisonConfig, UnisonVoices, UnisonVoicesError, VoiceMode,
-        WaveguideVoice, WaveguideVoiceConfig,
+        ModalVoice, ModalVoiceConfig, NoteInstrument, OscillatorType, PolySynth, PortamentoConfig,
+        PortamentoMode, ReferencePitch, ReferencePitchOutOfRange, Strike, SvfMode, SvfQ,
+        SvfQOutOfRange, SynthCells, SynthConfig, SynthFloat, Tuning, TuningError, UnisonConfig,
+        UnisonVoices, UnisonVoicesError, VoiceMode, WaveguideVoice, WaveguideVoiceConfig,
     };
 }
 

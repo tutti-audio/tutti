@@ -10,7 +10,7 @@
 //! - the `Loaded`/`Ready` typestate matches what the AU will actually accept
 //! - parameter metadata is read faithfully and writes round-trip
 //! - `ClassInfo` state save/restore actually restores
-//! - render honours block-size bounds, `OutputIsSilence`, and channel geometry
+//! - render honours block-size bounds and channel geometry
 //! - instruments — which have **no input bus** — can be hosted at all
 //!
 //! That last one is not a hypothetical. Every AU instrument failed

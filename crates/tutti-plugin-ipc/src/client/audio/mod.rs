@@ -1397,7 +1397,9 @@ impl AudioBridge {
     /// query deadline ([`Timeouts::param`](tutti_plugin_types::Timeouts::param)):
     /// the lane's thread fills the answer, `read` takes the figure out of the
     /// reply (`None`: the plugin has none), and a request that got no reply is
-    /// the [`ParamAskError`] that says why.
+    /// the [`ParamAskError`] that says why: [`ParamAskError::Busy`] when the
+    /// control queue refused it, [`ParamAskError::Stalled`] when it was asked and
+    /// not answered in time.
     fn ask_parameter<M: Alone + 'static, T: Send + 'static>(
         &self,
         msg: M,
@@ -1411,7 +1413,8 @@ impl AudioBridge {
             Some(match reply {
                 Ok(reply) => read(reply).ok_or(ParamAskError::Unsupported),
                 Err(Lost::Crashed | Lost::Wrong) => Err(ParamAskError::Lost),
-                Err(Lost::Busy | Lost::NoAnswer { .. }) => Err(ParamAskError::Stalled),
+                Err(Lost::Busy) => Err(ParamAskError::Busy),
+                Err(Lost::NoAnswer { .. }) => Err(ParamAskError::Stalled),
                 Err(Lost::Server(_) | Lost::Object(_)) => Err(ParamAskError::Unsupported),
             })
         })
@@ -1675,9 +1678,9 @@ mod tests {
         assert!(
             matches!(
                 futures_lite::future::block_on(bridge.parameters_answer()),
-                Some(Err(ParamAskError::Stalled))
+                Some(Err(ParamAskError::Busy))
             ),
-            "an error, not an empty list"
+            "the refusal is Busy, not an empty list and not Stalled"
         );
         assert_eq!(
             futures_lite::future::block_on(bridge.load_preset(PresetId::Location("/x".into()))),
