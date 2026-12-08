@@ -1160,7 +1160,7 @@ impl<D: Destination<F>, F: FftFloat> Bounced<D, F> {
     /// ```no_run
     /// # use tutti_session::{Bounce, Session, Stem, StemKey, ToMemory};
     /// # use tutti_graph_node::NodeKey;
-    /// # async fn go(session: &mut Session, drums: NodeKey) -> Result<(), tutti_session::BounceError> {
+    /// # async fn go(session: &mut Session, drums: NodeKey) -> Result<(), Box<dyn std::error::Error>> {
     /// let rendered = session
     ///     .bounce(
     ///         Bounce::new()
