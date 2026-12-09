@@ -21,7 +21,7 @@ use crate::control::plugin_error;
 use crate::controller::AuController;
 use crate::error::AuError;
 use crate::instance::AuLoaded;
-use crate::processor::{AuProcessor, MidiOut, ProcessorParts, Rendering, UninitializeOnDrop};
+use crate::processor::{AuProcessor, MidiOut, ProcessorParts, Rendering};
 
 /// An AUv2 unit renders 32-bit audio only: what a loaded unit and its
 /// descriptor both report.
@@ -76,16 +76,20 @@ impl Loaded for AuLoaded {
     ///
     /// ORDERING INVARIANT: the uninitialize runs before the renderer is dropped.
     /// Uninitialize is what stops the AU firing the input render callback, and
-    /// the renderer withdraws the callback itself before freeing; the guard is
-    /// disarmed only once the unit really is uninitialized.
+    /// the renderer withdraws the callback itself before freeing; the
+    /// rendering's own uninitialize is then a no-op.
+    ///
+    /// # Panics
+    /// When a render is still admitted past the gate's wait ceiling
+    /// ([`RenderGate::close`](tutti_rt::RenderGate::close)).
     ///
     /// # Errors
     /// [`Stuck`] hands both halves back, as they were, for a pair from two
     /// activations or a unit that refuses to uninitialize (it stays
-    /// initialized, and the guard retries on drop).
+    /// initialized, and the rendering retries on drop).
     fn deactivate(
         _main: MainThreadMarker,
-        mut processor: AuProcessor,
+        processor: AuProcessor,
         controller: AuController,
     ) -> Result<Self, Stuck<AuProcessor, AuController>> {
         if !processor.is_of(controller.loaded.unit()) {
@@ -95,14 +99,13 @@ impl Loaded for AuLoaded {
                 reason: PluginError::Other("the halves are of two activations".into()),
             });
         }
-        if let Err(e) = processor.rendering.guard.unit.uninitialize() {
+        if let Err(e) = processor.rendering.unit.uninitialize() {
             return Err(Stuck {
                 processor,
                 controller,
                 reason: plugin_error(e.into()),
             });
         }
-        processor.rendering.guard.armed = false;
         drop(processor);
         Ok(controller.loaded)
     }
@@ -192,29 +195,25 @@ impl AuLoaded {
             })
             .ok()
         };
-        let mut rendering = Box::new(Rendering {
-            guard: UninitializeOnDrop {
-                unit: unit.clone(),
-                armed: true,
-            },
+        let mut rendering = Box::new(Rendering::new(
+            unit.clone(),
             notify,
             renderer,
             midi_out,
             midi_out_refusal,
-        });
+        ));
 
         if self.config().channels.input_elements > 0
-            && let Err(e) = rendering.renderer.install_input_callback()
+            && let Err(e) = rendering.renderer_mut().install_input_callback()
         {
             // The AU *is* initialized at this point, so backing out has to undo
             // that too. The reported error is always `e`, the install failure: a
             // follow-on `AudioUnitUninitialize` complaint would only describe the
             // cleanup. If that cleanup also failed there is no `Loaded` unit to
-            // hand back: dropping the armed guard retries it and disposes.
+            // hand back: dropping the rendering retries it and disposes.
             let error: AuError = e.into();
             return Err(match unit.uninitialize() {
                 Ok(_) => {
-                    rendering.guard.armed = false;
                     drop(rendering);
                     (Some(self), error)
                 }

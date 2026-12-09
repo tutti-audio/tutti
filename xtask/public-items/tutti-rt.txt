@@ -204,9 +204,6 @@ fn queue::Queue::len
 fn queue::Queue::new
 fn queue::Queue::pop
 fn queue::Queue::push
-fn render_count::RenderCount::enter
-fn render_count::RenderCount::new
-fn render_count::RenderCount::quiescent
 fn render_gate::RenderGate::begin_open
 fn render_gate::RenderGate::close
 fn render_gate::RenderGate::enter
@@ -367,8 +364,6 @@ struct pos_ring::PosRing
 struct pos_ring::PosWriter
 struct pos_ring::RingWindow
 struct queue::Queue
-struct render_count::RenderCount
-struct render_count::RenderGuard
 struct render_gate::GateGuard
 struct render_gate::RenderGate
 struct render_gate::Transition

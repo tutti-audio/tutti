@@ -50,7 +50,7 @@ use tutti_units::Samples;
 mod support;
 use support::probe_au::{
     CLAMPED_MAX_FRAMES, LIED_LATENCY_SAMPLES, LYING_ELEMENT_COUNT, Misbehaviour,
-    PROBE_RENDER_LEVEL, STALE_POISON,
+    PROBE_RENDER_LEVEL, STALE_POISON, render_count,
 };
 
 /// Block size every test renders at.
@@ -672,4 +672,47 @@ fn every_probe_loads_and_drops_cleanly() {
         let _ = au.factory_presets();
         drop(au);
     }
+}
+
+/// A unit whose `AudioUnitInitialize` is refused stays closed: it admits no
+/// render, uninitializing it is an `Ok` that calls nothing, and initializing it
+/// again reaches the AU and is refused the same way (never the "another call is
+/// in flight" answer a stuck opening would give).
+#[test]
+fn a_unit_whose_initialize_is_refused_stays_closed_and_can_retry() {
+    let au = Misbehaviour::FailsInitialize.open(RATE, BLOCK);
+    let unit = au.unit();
+    for attempt in 0..2 {
+        let refused = unit
+            .initialize()
+            .expect_err("the probe refuses AudioUnitInitialize");
+        assert_eq!(
+            refused.status,
+            coreaudio_sys::kAudioUnitErr_FailedInitialization,
+            "attempt {attempt} reached the AU"
+        );
+        assert!(
+            unit.rendering().is_none(),
+            "attempt {attempt}: a refused initialize admits no render"
+        );
+        unit.uninitialize()
+            .expect("an unopened unit uninitializes as a no-op");
+    }
+}
+
+/// A render on a unit that is not initialized is refused with
+/// `kAudioUnitErr_Uninitialized` and never reaches the AU: the probe counts every
+/// `AudioUnitProcess` it receives.
+#[test]
+fn a_render_on_an_uninitialized_unit_is_refused_without_calling_the_unit() {
+    let au = Misbehaviour::None.open(RATE, BLOCK);
+    let channels = tutti_plugin_types::ChannelLayout::STEREO;
+    let mut scratch = tutti_au_host::offline::PushScratch::new(&[channels], &[channels], BLOCK);
+    match tutti_au_host::offline::process_push(au.unit(), &mut scratch, BLOCK) {
+        Err(tutti_au_host::AuError::RenderFailed { code, .. }) => {
+            assert_eq!(code, coreaudio_sys::kAudioUnitErr_Uninitialized);
+        }
+        other => panic!("an uninitialized unit refuses the render, got {other:?}"),
+    }
+    assert_eq!(render_count(&au), 0, "the AU was never called");
 }

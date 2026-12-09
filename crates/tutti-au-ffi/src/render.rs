@@ -14,7 +14,7 @@ use coreaudio_sys::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioUnitRende
 use crate::callback::{Guarded, with_state_mut};
 use crate::error::{Error, Result, check};
 use crate::property::{Element, Scope, SetRenderCallback};
-use crate::status::CANNOT_DO_IN_CURRENT_CONTEXT;
+use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, UNINITIALIZED};
 use crate::unit::Unit;
 
 /// Input/output channel layouts for an AU.
@@ -416,10 +416,17 @@ impl Renderer {
 
     /// The scratch, for this renderer's own methods.
     fn scratch(&mut self) -> &mut RenderScratch {
-        // SAFETY: the pointer is a live leaked box owned by `self`; `&mut self`
-        // makes this the only borrow, and the input callback (the one other
-        // reader) runs only inside `render`, where no borrow from here is held.
-        unsafe { self.scratch.as_mut() }
+        Self::scratch_mut(&mut self.scratch)
+    }
+
+    /// The scratch behind its pointer field, so a caller can hold it beside a
+    /// borrow of `self.unit`.
+    fn scratch_mut(scratch: &mut std::ptr::NonNull<RenderScratch>) -> &mut RenderScratch {
+        // SAFETY: the pointer is a live leaked box that lives until `Drop`; the
+        // `&mut` path to the field makes this the only borrow, and the input
+        // callback (the one other reader) runs only inside `AudioUnitRender`,
+        // where no borrow from here is held.
+        unsafe { scratch.as_mut() }
     }
 
     /// Points every input element the layout counts at this renderer's input
@@ -490,14 +497,17 @@ impl Renderer {
                 max: self.block_size,
             });
         }
+        let Some(in_flight) = self.unit.rendering() else {
+            return Err(uninitialized("AudioUnitRender"));
+        };
         let (abl, sample_time) = {
-            let scratch = self.scratch();
+            // The borrow ends with this block, before the input callback can read.
+            let scratch = Self::scratch_mut(&mut self.scratch);
             let abl = scratch.bind_output(frames);
             (abl, scratch.advance(frames))
         };
         let timestamp = timestamp_at(sample_time);
         let mut flags: AudioUnitRenderActionFlags = 0;
-        let in_flight = self.unit.rendering();
         // SAFETY: `abl` points at the scratch's list, bound to buffers of at
         // least `frames` frames (the caller's contract); `timestamp` and `flags`
         // are live for the call. The scratch is not borrowed across it, because
@@ -1043,12 +1053,14 @@ pub fn process_push(
         });
     }
 
+    let Some(in_flight) = unit.rendering() else {
+        return Err(uninitialized("AudioUnitProcess"));
+    };
     scratch.bind_inputs(frames);
     let list = scratch.input_slabs[0].as_mut_ptr() as *mut AudioBufferList;
     let timestamp = timestamp_at(scratch.advance(frames));
     let mut flags: AudioUnitRenderActionFlags = 0;
 
-    let in_flight = unit.rendering();
     // SAFETY: `list` is input slab 0, bound to buffers of `frames` frames by
     // `bind_inputs`, and `timestamp` and `flags` are live for the call.
     let status = unsafe {
@@ -1125,6 +1137,9 @@ pub fn process_push_multiple(
         });
     }
 
+    let Some(in_flight) = unit.rendering() else {
+        return Err(uninitialized("AudioUnitProcessMultiple"));
+    };
     scratch.bind_inputs(frames);
     scratch.bind_outputs(frames);
     let timestamp = timestamp_at(scratch.advance(frames));
@@ -1134,7 +1149,6 @@ pub fn process_push_multiple(
     // is a field read and nothing on this path allocates.
     let n_in = scratch.input_ptrs.len() as u32;
     let n_out = scratch.output_ptrs.len() as u32;
-    let in_flight = unit.rendering();
     // SAFETY: both pointer tables name `n_in` and `n_out` slabs bound by
     // `bind_inputs`/`bind_outputs` to buffers of `frames` frames; the timestamp
     // and flags are live for the call.
@@ -1154,6 +1168,14 @@ pub fn process_push_multiple(
     check_render("AudioUnitProcessMultiple", status)?;
 
     Ok(flags)
+}
+
+/// The refusal of a render on a unit that is not initialized: nothing was called.
+fn uninitialized(function: &'static str) -> Error {
+    Error::RenderFailed {
+        function,
+        status: UNINITIALIZED,
+    }
 }
 
 /// `check` for a render call: a failure carries the call and its `OSStatus`, and

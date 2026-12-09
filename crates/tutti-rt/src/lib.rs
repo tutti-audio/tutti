@@ -87,9 +87,9 @@
 //! - [`Bells`], [`Bell`] and [`Listener`] — carry an audio-thread ring to a
 //!   future's `Waker` through one control-side tick (a thread where one can
 //!   start, `Bells::tick` where not), the audio thread never touching the waker.
-//! - [`RenderCount`] — the renders of one thing in flight, and a `quiescent`
-//!   check so a thread that cleared what they read frees only when none can
-//!   still read it.
+//! - [`RenderGate`] — whether a plugin's renders are admitted and how many are
+//!   in flight, in one word, so the control side that opens, closes or holds the
+//!   plugin closed knows no render can still read what it frees.
 //! - [`Publisher`] / [`Loan`] / [`Reader`] — the publish cell, re-exported from
 //!   `arc-lend`: a control thread publishes non-scalar state, the audio thread
 //!   only borrows it. The owner's [`Collector`] adopts every cell where it is
@@ -216,7 +216,6 @@ mod param;
 mod pos_ring;
 mod queue;
 mod reclaim;
-mod render_count;
 mod render_gate;
 mod request_flags;
 mod reserve_ring;
@@ -264,7 +263,6 @@ pub use pos_ring::{
 };
 pub use queue::Queue;
 pub use reclaim::Reclaim;
-pub use render_count::{RenderCount, RenderGuard};
 pub use render_gate::{GateGuard, GateState, RenderGate, Transition};
 pub use request_flags::{AtomicRequestFlags, RequestFlag, RequestFlagOutOfRange, RequestFlags};
 pub use reserve_ring::{Delivery, Mark, ReserveReader, ReserveWriter, UnknownKey, reserve_ring};
