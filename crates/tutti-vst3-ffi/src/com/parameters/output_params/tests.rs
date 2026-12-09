@@ -160,9 +160,11 @@ fn a_zero_length_window_counts_all_its_points() {
 #[test]
 fn a_queue_past_its_room_keeps_the_latest_point_counted() {
     let changes = list(1, 2);
-    assert_eq!(plugin_emits(&changes, 1, &[(1, 0.1), (5, 0.2)]), kResultOk);
-    assert_eq!(changes.points_dropped(), 0);
-    assert_eq!(plugin_emits(&changes, 1, &[(5, 0.3)]), kResultOk);
+    assert_no_alloc::assert_no_alloc(|| {
+        assert_eq!(plugin_emits(&changes, 1, &[(1, 0.1), (5, 0.2)]), kResultOk);
+        assert_eq!(changes.points_dropped(), 0);
+        assert_eq!(plugin_emits(&changes, 1, &[(5, 0.3)]), kResultOk);
+    });
     assert_eq!(plugin_reads(&changes, 0), [(1, 0.1), (5, 0.3)]);
     assert_eq!(changes.points_dropped(), 1, "an equal stamp replaces");
     assert_eq!(plugin_emits(&changes, 1, &[(2, 0.4)]), kResultFalse);

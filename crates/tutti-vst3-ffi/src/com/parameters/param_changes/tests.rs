@@ -2,6 +2,7 @@ use super::*;
 use tutti_units::Samples;
 
 use super::super::MIN_POINT_ROOM;
+use super::super::param_queue::tests::plugin_reads;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 
@@ -75,13 +76,14 @@ fn read_back(list: &ParameterChangesImpl, out: &mut ParameterChanges, start: Sam
                 return None;
             };
             let param_id = state.param_id();
-            state.for_each_point(|point| {
+            drop(state);
+            for (offset, value) in plugin_reads(queue) {
                 let at = Offset::clamped(
-                    point.sample_offset.get().saturating_add(start),
+                    u32::try_from(offset).unwrap_or(0).saturating_add(start),
                     Samples::new(i32::MAX as usize),
                 );
-                out.add_change(param_id, at, point.value);
-            });
+                out.add_change(param_id, at, Normalized::of(value));
+            }
         }
         Some(())
     })
@@ -176,9 +178,6 @@ fn a_read_during_a_write_fails_at_the_com_level() {
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
         // for the call.
         assert!(unsafe { ptr.getParameterData(0) }.is_null());
-        // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
-        // for the call.
-        assert!(unsafe { ptr.addParameterData(&7, &mut 0) }.is_null());
     }
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
     // the call.
@@ -186,7 +185,39 @@ fn a_read_during_a_write_fails_at_the_com_level() {
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
     // the call.
     assert!(!unsafe { ptr.getParameterData(0) }.is_null());
-    assert_eq!(list.points_dropped(), 1, "the refused add is counted");
+}
+
+/// **The input list is read-only for the plugin**: `addParameterData` answers
+/// null with `index` untouched and adds no queue, and `addPoint` on one of its
+/// queues answers `kResultFalse` with `index` untouched and the queue as it
+/// was; neither counts a drop. The plugin writes the output list.
+/// Spec: vst3.IParameterChanges.addParameterData
+#[test]
+fn the_input_list_refuses_the_plugins_writes() {
+    use vst3::Steinberg::Vst::{IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait};
+    let list = unpooled(2, 4);
+    list.begin()
+        .refill(&changes_with(1, 2), Window::default())
+        .unwrap();
+    let ptr = list.to_com_ptr::<IParameterChanges>().unwrap();
+    // SAFETY: the test calls COM methods on a live object it owns, with arguments valid for
+    // the calls.
+    unsafe {
+        let mut index = -1;
+        assert!(ptr.addParameterData(&7, &mut index).is_null());
+        assert!(ptr.addParameterData(&0, &mut index).is_null());
+        assert_eq!(index, -1);
+        assert_eq!(ptr.getParameterCount(), 1);
+        let queue = vst3::ComRef::from_raw(ptr.getParameterData(0)).unwrap();
+        let before = plugin_reads(&list.queues[0]);
+        assert_eq!(
+            queue.addPoint(1, 0.5, &mut index),
+            vst3::Steinberg::kResultFalse
+        );
+        assert_eq!(index, -1);
+        assert_eq!(plugin_reads(&list.queues[0]), before);
+    }
+    assert_eq!(list.points_dropped(), 0);
 }
 
 fn changes_with(num_queues: usize, points_per: usize) -> ParameterChanges {
@@ -269,43 +300,7 @@ fn a_presized_list_takes_its_first_dense_block_without_allocating() {
         wrapper.begin().refill(&block, Window::default()).unwrap();
     });
     assert_eq!(wrapper.len(), 50);
-    assert!(wrapper.queues.iter().all(|q| q.stage().len() == 140));
-}
-
-/// The plugin's own `addParameterData` on the output list reuses the
-/// pooled queues block after block: each block's queues start empty and
-/// under the id the plugin asked for, and none is allocated.
-#[test]
-fn add_parameter_data_reuses_pooled_queues() {
-    use vst3::Steinberg::Vst::{IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait};
-
-    let changes = unpooled(4, MIN_POINT_ROOM);
-    let ptr = changes.to_com_ptr::<IParameterChanges>().unwrap();
-    // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
-    // the call.
-    let block = |id: u32| unsafe {
-        drop(changes.begin());
-        let mut index = -1;
-        let q = ptr.addParameterData(&id, &mut index);
-        let q = vst3::ComRef::from_raw(q).unwrap();
-        let mut at = -1;
-        assert_eq!(q.getPointCount(), 0);
-        q.addPoint(0, 0.5, &mut at);
-        assert_eq!(index, 0);
-        assert_eq!(q.getParameterId(), id);
-    };
-    block(1);
-    assert_no_alloc::assert_no_alloc(|| {
-        for id in 2..100 {
-            block(id);
-        }
-    });
-    // Reserved: `read_back` fills within the set's room.
-    let mut out = ParameterChanges::reserved(4, 1);
-    assert!(read_back(&changes, &mut out, Samples::ZERO));
-    assert_eq!(out.queues.len(), 1);
-    assert_eq!(out.queues[0].points.len(), 1);
-    assert_eq!(changes.pooled(), 4);
+    assert!(wrapper.queues.iter().all(|q| plugin_reads(q).len() == 140));
 }
 
 /// `clear_in_place` on an already-empty wrapper is allocation-free
@@ -322,110 +317,6 @@ fn clear_in_place_on_empty_is_allocation_free() {
         }
     });
     assert!(wrapper.is_empty());
-}
-
-/// A plugin that wants to write automation back calls `addParameterData`
-/// on the host's list and then writes into the queue it is handed. The
-/// vtable must therefore hand back a live queue *and* the index it was
-/// filed under — a null pointer or a stale index is a plugin crash, not a
-/// missed value.
-/// Spec: vst3.IParameterChanges.addParameterData
-#[test]
-fn add_parameter_data_hands_the_plugin_a_live_queue_and_its_index() {
-    use vst3::Steinberg::Vst::{IParameterChanges, IParameterChangesTrait};
-
-    let changes = unpooled(1, MIN_POINT_ROOM);
-    let ptr = changes.to_com_ptr::<IParameterChanges>().unwrap();
-
-    // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
-    // the call.
-    unsafe {
-        assert_eq!(ptr.getParameterCount(), 0);
-
-        let param_id: u32 = 42;
-        let mut index: i32 = -1;
-        let queue_ptr = ptr.addParameterData(&param_id, &mut index);
-        assert!(!queue_ptr.is_null(), "plugin must get a writable queue");
-        assert_eq!(index, 0);
-        assert_eq!(ptr.getParameterCount(), 1);
-
-        assert!(
-            !ptr.getParameterData(0).is_null(),
-            "the queue must be retrievable at the index we reported"
-        );
-    }
-}
-
-/// **The plugin's emitted changes drain into the reserved output set
-/// without allocating, past its pool too.** 1 000 parameters, the output
-/// set reserved as activation reserves it (`MIN_POINT_ROOM` points a
-/// queue, so pooled). Warmed with one pattern (parameters `0..256`
-/// emitting a full room, every other one two points), then measured
-/// with another inside the no-alloc gate (parameters `256..512` at a
-/// full room, so no warm-up left them storage, and one more parameter
-/// emitting a third point with the pool spent): nothing grows, that
-/// parameter's third point takes its last point's place (it ends on its
-/// latest value), and one point is counted.
-#[test]
-fn emitted_changes_drain_into_the_reserved_set_without_allocating() {
-    use vst3::Steinberg::Vst::{IParamValueQueueTrait, IParameterChanges};
-
-    const PARAMS: u32 = 1_000;
-    let room = MIN_POINT_ROOM;
-    let pooled = ParameterChanges::POOLED_QUEUES as u32;
-    let (floor, _) = ParameterChanges::point_layout(PARAMS as usize, room);
-    let list = unpooled(PARAMS as usize, room);
-    let ptr = list.to_com_ptr::<IParameterChanges>().unwrap();
-    let mut out = ParameterChanges::reserved(PARAMS as usize, room);
-    assert!(
-        ParameterChanges::point_layout(PARAMS as usize, room).1 > 0,
-        "pooled"
-    );
-    // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
-    // the call.
-    let emit = |moving: core::ops::Range<u32>, third: Option<u32>| unsafe {
-        drop(list.begin());
-        for id in 0..PARAMS {
-            let n = if moving.contains(&id) {
-                room
-            } else if third == Some(id) {
-                floor + 1
-            } else {
-                floor
-            };
-            let mut index = -1;
-            let q = vst3::ComRef::from_raw(ptr.addParameterData(&id, &mut index)).unwrap();
-            for k in 0..n {
-                let mut at = -1;
-                q.addPoint(k as i32, (k as f64) / 32.0, &mut at);
-            }
-        }
-    };
-    emit(0..pooled, None);
-    assert!(read_back(&list, &mut out, Samples::ZERO));
-    let storage = out.point_storage();
-    assert_no_alloc::assert_no_alloc(|| {
-        emit(pooled..2 * pooled, Some(2 * pooled));
-        out.clear();
-        assert!(read_back(&list, &mut out, Samples::ZERO));
-    });
-    assert_eq!(out.point_storage(), storage);
-    assert_eq!(out.points_overflowed(), 1);
-    for q in &out.queues {
-        let id = q.param_id.get();
-        let want = if (pooled..2 * pooled).contains(&id) {
-            room
-        } else {
-            floor
-        };
-        assert_eq!(q.points.len(), want, "parameter {id}");
-    }
-    let third = out.queue(ParamId::new(2 * pooled)).expect("queued");
-    let last = floor as u32;
-    assert_eq!(
-        third.points.last().map(|p| p.sample_offset.get()),
-        Some(last)
-    );
 }
 
 /// The host's chunk at the pool budget: `params` parameters with a room
@@ -638,31 +529,6 @@ fn a_refill_past_the_lists_queues_drops_them_counted() {
         [0, 1, 2, 3]
     );
     assert!(view.iter().all(|(_, points)| points.len() == 3));
-}
-
-/// **`addParameterData` answers as the SDK's host does, and past the
-/// list's queues returns null, counted, never growing the list.** On a
-/// two-queue list inside the no-alloc gate: two ids take the two queues
-/// (indices 0 and 1), the first id asked again gets its own queue back
-/// (index 0, as the SDK's `ParameterChanges` dedupes), and a third id
-/// gets null with `index` untouched, counted once.
-#[test]
-fn add_parameter_data_past_the_lists_queues_is_null_counted() {
-    use vst3::Steinberg::Vst::{IParameterChanges, IParameterChangesTrait};
-    let list = unpooled(2, MIN_POINT_ROOM);
-    let ptr = list.to_com_ptr::<IParameterChanges>().unwrap();
-    // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
-    // the call.
-    let add = |id: u32| unsafe {
-        let mut index = -1;
-        let q = ptr.addParameterData(&id, &mut index);
-        (!q.is_null(), index)
-    };
-    let got = assert_no_alloc::assert_no_alloc(|| [add(7), add(9), add(7), add(11)]);
-    assert_eq!(got, [(true, 0), (true, 1), (true, 0), (false, -1)]);
-    assert_eq!(list.len(), 2);
-    assert_eq!(list.pooled(), 2);
-    assert_eq!(list.points_dropped(), 1);
 }
 
 /// **A plugin thread still inside a parameter queue or the list when the host

@@ -19,7 +19,6 @@
 //! list lends a queue a larger buffer for a block
 //! ([`QueueState::lend_from`]).
 
-use super::Lost;
 use crate::guard::Out;
 use tutti_rt::PanicTally;
 use vst3::Steinberg::{
@@ -28,7 +27,6 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComWrapper};
 
-use tutti_graph_node::Offset;
 use tutti_plugin_types::Window;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
@@ -36,7 +34,6 @@ use tutti_plugin_types::{ParameterPoint, ParameterQueue};
 use tutti_plugin_types::{PointBuf, PointPool};
 use tutti_rt::{AudioThreadCell, BorrowGuard};
 use tutti_units::ParamId;
-use tutti_units::{Normalized, Samples};
 
 /// The least point room a queue is built with. Typical automation carries a
 /// handful of points per buffer; past a queue's room it keeps its latest
@@ -53,10 +50,6 @@ pub(crate) struct QueueState {
 
 pub(super) struct ParamValueQueueImpl {
     state: AudioThreadCell<QueueState>,
-    /// Points the plugin's `addPoint` could not add as new points (the
-    /// queue full; it kept the latest value). Atomic, not in `state`, so a COM
-    /// entry that finds `state` borrowed still counts its refusal.
-    dropped: Lost,
     /// Contains a panic in a method the plugin calls.
     panics: PanicTally,
 }
@@ -153,19 +146,6 @@ impl QueueState {
     pub(crate) fn prepend(&mut self, point: ParameterPoint) -> bool {
         self.points.push_front(point).is_ok()
     }
-
-    /// Iterates over each `ParameterPoint` in this queue.
-    #[cfg(test)]
-    pub(crate) fn for_each_point(&self, mut f: impl FnMut(&ParameterPoint)) {
-        for point in self.points.iter() {
-            f(point);
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.points.len()
-    }
 }
 
 impl ParamValueQueueImpl {
@@ -182,7 +162,6 @@ impl ParamValueQueueImpl {
                 param_id,
                 points: PointBuf::with_capacity(points),
             }),
-            dropped: Lost::new(),
             panics,
         })
     }
@@ -211,16 +190,6 @@ impl ParamValueQueueImpl {
     #[cfg(any(test, feature = "conformance"))]
     pub(crate) fn hold_as_plugin(&self) -> impl Sized + '_ {
         self.state.borrow()
-    }
-
-    /// Points the plugin added past this queue's room, since it was built.
-    pub(crate) fn points_dropped(&self) -> u64 {
-        self.dropped.get()
-    }
-
-    /// Counts one dropped point.
-    fn count_dropped(&self) {
-        self.dropped.add(1);
     }
 }
 
@@ -265,58 +234,36 @@ impl IParamValueQueueTrait for ParamValueQueueImpl {
         })
     }
 
-    /// Adds the plugin's point within the queue's room, `kResultOk` with
-    /// its `index`. Past the room the queue keeps its latest value
-    /// ([`PointBuf::replace_latest`]): a point no earlier than the latest
-    /// takes its place, `kResultOk` with that slot's `index`; an earlier one
-    /// is dropped, `kResultFalse` with `index` untouched. Either way a point
-    /// is lost, counted
-    /// ([`ParameterChangesImpl::points_dropped`](super::ParameterChangesImpl::points_dropped)).
-    /// Never allocates: the plugin calls this on the audio thread.
-    ///
-    /// While another thread reads or writes the queue the point is dropped,
-    /// `kResultFalse`, and counted too.
-    unsafe fn addPoint(&self, sample_offset: i32, value: f64, index: *mut i32) -> tresult {
-        // SAFETY: a COM out-parameter: null or valid for this call.
-        let index = unsafe { Out::new(index) };
-        self.panics.run(vst3::Steinberg::kInternalError, || {
-            let Some(mut state) = self.state.try_borrow_mut() else {
-                self.count_dropped();
-                return kResultFalse;
-            };
-            let points = &mut state.points;
-            let point = ParameterPoint {
-                // VST3's `addPoint` hands an `i32` frame offset within the
-                // plugin's block, which the queue does not know: any `i32`
-                // is in range, and a negative one reads as the first frame.
-                sample_offset: Offset::clamped(
-                    u32::try_from(sample_offset).unwrap_or(0),
-                    Samples::new(i32::MAX as usize),
-                ),
-                // Inbound across the ABI: the *plugin* calls this, so the value is
-                // as untrusted as anything else crossing that edge. `Normalized`
-                // clamps it, which is a guard this direction never had.
-                value: Normalized::clamped(value),
-            };
-            let at = match points.push(point) {
-                Ok(()) => Some(points.len() - 1),
-                Err(point) => {
-                    self.count_dropped();
-                    points.replace_latest(point)
-                }
-            };
-            match at {
-                Some(i) => index.set(i as i32),
-                None => return kResultFalse,
-            }
-            kResultOk
-        })
+    /// The host's input queue is read-only for the plugin: `kResultFalse`,
+    /// `index` untouched, the queue unchanged. The queue the plugin writes is
+    /// the output list's.
+    unsafe fn addPoint(&self, _sample_offset: i32, _value: f64, _index: *mut i32) -> tresult {
+        kResultFalse
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// The `(sample_offset, value)` points a plugin reads from `queue` through
+    /// `getPointCount` and `getPoint`.
+    pub(in super::super) fn plugin_reads(queue: &ParamValueQueueImpl) -> Vec<(i32, f64)> {
+        // SAFETY: COM calls on a live object, with arguments valid for the calls.
+        unsafe {
+            (0..queue.getPointCount())
+                .map(|i| {
+                    let (mut offset, mut value) = (-1, f64::NAN);
+                    assert_eq!(queue.getPoint(i, &mut offset, &mut value), kResultOk);
+                    (offset, value)
+                })
+                .collect()
+        }
+    }
+
+    fn point_count(queue: &ParamValueQueueImpl) -> usize {
+        plugin_reads(queue).len()
+    }
 
     /// Plugin threads reading a queue at once all get it.
     #[test]
@@ -336,7 +283,7 @@ mod tests {
                 let read = queue.state.borrow();
                 taken.wait();
                 done.wait();
-                assert_eq!(read.len(), 2);
+                assert_eq!(read.points.len(), 2);
             });
             taken.wait();
             let ptr = queue.to_com_ptr::<IParamValueQueue>().unwrap();
@@ -388,7 +335,6 @@ mod tests {
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
         // for the call.
         assert_eq!(unsafe { ptr.getParameterId() }, 42);
-        assert_eq!(queue.points_dropped(), 1, "the refused point is counted");
     }
 
     fn queue_with_points(count: usize) -> ParameterQueue {
@@ -421,12 +367,8 @@ mod tests {
         );
         queue.stage().refill(&source, Window::default());
 
-        let mut got = Vec::new();
-        queue
-            .stage()
-            .for_each_point(|p| got.push((p.sample_offset.get(), p.value.get())));
         assert_eq!(
-            got,
+            plugin_reads(&queue),
             vec![(0, 0.25), (128, 0.5), (384, 0.75)],
             "points must be ascending by sample offset"
         );
@@ -454,10 +396,7 @@ mod tests {
         let left_out =
             assert_no_alloc::assert_no_alloc(|| queue.stage().refill(&source, Window::default()));
         assert_eq!(left_out, 0);
-        let mut got = Vec::new();
-        queue
-            .stage()
-            .for_each_point(|p| got.push(p.sample_offset.get() as i32));
+        let got: Vec<i32> = plugin_reads(&queue).iter().map(|p| p.0).collect();
         assert_eq!(got, (0..2 * RUN).collect::<Vec<_>>());
     }
 
@@ -477,8 +416,7 @@ mod tests {
         );
         queue.stage().refill(&source, Window::default());
 
-        let mut got = Vec::new();
-        queue.stage().for_each_point(|p| got.push(p.value.get()));
+        let got: Vec<f64> = plugin_reads(&queue).iter().map(|p| p.1).collect();
         assert_eq!(
             got,
             vec![0.1, 0.9],
@@ -508,7 +446,7 @@ mod tests {
                 queue.stage().refill(&source, Window::default());
             }
         });
-        assert_eq!(queue.stage().len(), 16);
+        assert_eq!(point_count(&queue), 16);
     }
 
     /// RT regression: `refill_from_queue` must not allocate when the
@@ -531,7 +469,7 @@ mod tests {
                 queue.stage().refill(&source, Window::default());
             }
         });
-        assert_eq!(queue.stage().len(), 8);
+        assert_eq!(point_count(&queue), 8);
     }
 
     /// **A queue holds the room it was built with and never grows**: one
@@ -551,52 +489,34 @@ mod tests {
             queue.stage().refill(&over, Window::default())
         });
         assert_eq!(left_out, 1);
-        assert_eq!(queue.stage().len(), 32);
+        assert_eq!(point_count(&queue), 32);
         assert_eq!(queue.stage().capacity(), 32);
-        let mut last = None;
-        queue
-            .stage()
-            .for_each_point(|p| last = Some(p.sample_offset.get()));
-        assert_eq!(last, Some(32), "ends on its latest");
+        assert_eq!(
+            plugin_reads(&queue).last().map(|p| p.0),
+            Some(32),
+            "ends on its latest"
+        );
     }
 
-    /// **The plugin's `addPoint` past the room keeps the latest value,
-    /// counted, and says where it went.** A queue of `MIN_POINT_ROOM` takes
-    /// that many points (`kResultOk`, each at its index), then a later point
-    /// replaces its latest: `kResultOk` with the replaced slot's index, the
-    /// lost point counted. An earlier point is dropped: `kResultFalse`,
-    /// `index` untouched, counted. All inside the no-alloc gate.
-    /// Spec: vst3.IParamValueQueue.addPoint
+    /// **The host's input queue is read-only for the plugin**: `addPoint`
+    /// answers `kResultFalse`, leaves `index` untouched and changes nothing.
+    /// Spec: vst3.IParamValueQueue.addPoint (the plugin writes only the
+    /// output list's queues)
     #[test]
-    fn add_point_past_the_room_keeps_the_latest_counted() {
-        use vst3::Steinberg::Vst::IParamValueQueueTrait;
+    fn add_point_on_the_input_queue_is_refused_and_changes_nothing() {
         let queue = ParamValueQueueImpl::with_room(
             ParamId::new(3),
             MIN_POINT_ROOM,
             tutti_fixtures::panic_tally(),
         );
-        let ptr = queue.to_com_ptr::<IParamValueQueue>().unwrap();
-        // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
-        // for the call.
-        let (fitted, replaced, dropped) = assert_no_alloc::assert_no_alloc(|| unsafe {
-            let mut at = -1;
-            let fitted = (0..MIN_POINT_ROOM as i32)
-                .all(|k| ptr.addPoint(k, 0.25, &mut at) == kResultOk && at == k);
-            at = -1;
-            let replaced = (ptr.addPoint(100, 0.75, &mut at), at);
-            at = -1;
-            let dropped = (ptr.addPoint(50, 0.5, &mut at), at);
-            (fitted, replaced, dropped)
-        });
-        assert!(fitted);
-        assert_eq!(replaced, (kResultOk, MIN_POINT_ROOM as i32 - 1));
-        assert_eq!(dropped, (kResultFalse, -1));
-        assert_eq!(queue.points_dropped(), 2);
-        assert_eq!(queue.stage().len(), MIN_POINT_ROOM);
-        let mut last = None;
         queue
             .stage()
-            .for_each_point(|p| last = Some((p.sample_offset.get(), p.value.get())));
-        assert_eq!(last, Some((100, 0.75)));
+            .refill(&queue_with_points(2), Window::default());
+        let before = plugin_reads(&queue);
+        let mut at = -1;
+        // SAFETY: a COM call on a live object, with arguments valid for the call.
+        let rc = unsafe { queue.addPoint(9, 0.5, &mut at) };
+        assert_eq!((rc, at), (kResultFalse, -1));
+        assert_eq!(plugin_reads(&queue), before);
     }
 }
