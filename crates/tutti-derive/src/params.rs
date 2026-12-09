@@ -25,6 +25,9 @@ struct Node {
     cells: Ident,
     /// The type the node's insertion returns, built by `NodeControls`; `ParamSet` when none.
     controls: Option<Type>,
+    /// The name of the private required-argument constructor, when the config keeps its own
+    /// public constructors; the derive writes `pub fn new` when none.
+    constructor: Option<Ident>,
 }
 
 impl Node {
@@ -117,7 +120,8 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
     let cfg = &input.ident;
     let mut found = None;
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("params")) {
-        let (mut ty, mut cells, mut generics, mut controls) = (None, None, None, None);
+        let (mut ty, mut cells, mut generics, mut controls, mut constructor) =
+            (None, None, None, None, None);
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("node") {
                 ty = Some(meta.value()?.parse::<Type>()?);
@@ -125,13 +129,23 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
                 cells = Some(meta.value()?.parse::<Ident>()?);
             } else if meta.path.is_ident("controls") {
                 controls = Some(meta.value()?.parse::<Type>()?);
+            } else if meta.path.is_ident("new") {
+                let name = meta.value()?.parse::<Ident>()?;
+                if name == "new" {
+                    return Err(refusal(
+                        &name,
+                        cfg,
+                        "`new = new` names the constructor the derive already writes; drop the attribute or name another",
+                    ));
+                }
+                constructor = Some(name);
             } else if meta.path.is_ident("node_generics") {
                 let content;
                 syn::parenthesized!(content in meta.input);
                 let params = Punctuated::<GenericParam, Token![,]>::parse_terminated(&content)?;
                 generics = Some(params.into_iter().collect());
             } else {
-                return Err(meta.error("expected `node`, `cells`, `controls` or `node_generics`"));
+                return Err(meta.error("expected `node`, `cells`, `controls`, `node_generics` or `new`"));
             }
             Ok(())
         })?;
@@ -148,6 +162,7 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
             generics,
             cells,
             controls,
+            constructor,
         });
     }
     found.ok_or_else(|| refusal(cfg, cfg, "it needs `#[params(node = Node, cells = Cells)]`"))
@@ -609,14 +624,22 @@ impl<'a> Written<'a> {
                     }
                 }
             });
+        let (vis, name, lint) = match &self.node.constructor {
+            Some(name) => (quote!(), name.clone(), quote!()),
+            None => (
+                quote!(pub),
+                Ident::new("new", self.cfg.span()),
+                quote!(#[allow(clippy::new_without_default)]),
+            ),
+        };
         quote! {
             impl #ig #cfg #tg #wc {
                 /// The configuration from its required values, every param and option at its
                 /// declared default.
                 #(#[doc = #panics])*
                 #[must_use]
-                #[allow(clippy::new_without_default)]
-                pub fn new(#(#args),*) -> Self {
+                #lint
+                #vis fn #name(#(#args),*) -> Self {
                     #(#req_let)*
                     #counts
                     #total

@@ -319,7 +319,6 @@ field-leak tutti_sampler::voice::disk_voice::Offline::read
 field-leak tutti_sampler::voice::disk_voice::Offline::render_mode
 field-leak tutti_sampler::voice::live_read::LiveRead::place
 field-leak tutti_sampler::voice::live_read::LiveRead::ring
-field-leak tutti_sampler::voice::memory_source::MemorySource::gain
 field-leak tutti_sampler::voice::memory_source::MemorySource::placement
 field-leak tutti_sampler::voice::memory_source::MemorySource::speed
 field-leak tutti_sampler::voice::node::VoiceNode::gain
