@@ -391,7 +391,8 @@ impl AuMidiOutput {
     /// the unit was uninitialized finished first (`Unit::uninitialize` waits for
     /// it), and an `initialize` meanwhile is refused, so it never reaches the AU
     /// and the AU keeps no callback pair but the cleared one. A unit whose
-    /// `AudioUnitUninitialize` failed, or has not run, counts as initialized. A
+    /// `AudioUnitUninitialize` failed, or has not run since its last
+    /// successful `initialize`, counts as initialized. A
     /// render made outside this crate's safe calls (`RenderUnit::get`'s `unsafe`
     /// contract) is not guarded: its caller owes that none overlaps a withdrawal.
     ///
