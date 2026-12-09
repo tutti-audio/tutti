@@ -233,7 +233,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         state_use: StateUse,
     ) -> SaveState {
-        let ask = hosted.ask();
+        let ask = hosted.ask(self.plugins.now);
         let race = Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state);
         let feeds = (state_use == StateUse::Project).then(|| SaveFeed {
             post: self.plugins.inbox.post(),
@@ -262,11 +262,11 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         saved
             .state()
             .check_for(&SavedPeer::Plugin(hosted.plugin.clone()))?;
-        let asked = tutti_platform::Instant::now();
-        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let ask = hosted.ask(self.plugins.now);
+        let race = Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state);
         let answer = hosted.handle.load_state(saved.state().bytes());
         let (pending, state) = (saved.pending().to_vec(), saved.into_state());
-        let answer = self.followed(node, hosted, answer, pending, Some(state));
+        let answer = self.followed(node, hosted, ask, answer, pending, Some(state));
         Ok(PluginCall::new(answer, race))
     }
 
@@ -276,12 +276,14 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// plugin's answer and, when it took the call, leaves the note
     /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` send
     /// the `pending` writes, read the parameters again and load `mirror` into
-    /// the editor-only instance. The task ends the future's answer with the
+    /// the editor-only instance. The note carries `ask`, the load's place in the
+    /// order of the plugin's asks. The task ends the future's answer with the
     /// plugin's.
     pub(super) fn followed<E: Send + 'static>(
         &self,
         node: NodeKey,
         hosted: &HostedPlugin,
+        ask: Ask,
         answer: Answer<Result<(), E>>,
         pending: Vec<(ParamId, Normalized)>,
         mirror: Option<PeerState>,
@@ -308,7 +310,13 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
                         gate,
                         served,
                     } = landing;
-                    post.landed(node, gate, pending, mirror.filter(|_| served).map(Box::new));
+                    post.landed(
+                        node,
+                        gate,
+                        pending,
+                        mirror.filter(|_| served).map(Box::new),
+                        ask,
+                    );
                 }
                 // The future was dropped: nobody to tell.
                 drop(tx.send(result));

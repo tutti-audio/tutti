@@ -615,7 +615,7 @@ pub mod session {
     pub use tutti_session::{Device, DeviceEvent};
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
-        Editor, EditorCallError, GiveUp, HangPolicy, LastGood, PluginCause, PluginParam,
+        Editor, EditorCallError, GiveUp, GoodState, HangPolicy, PluginCause, PluginParam,
         PluginPorts, PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure,
         RecoveryPolicy, ReloadCause, StateRestore, StateView,
     };

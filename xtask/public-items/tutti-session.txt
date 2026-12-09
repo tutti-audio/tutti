@@ -982,7 +982,7 @@ struct patch::wire::PeerEnd
 struct peer::PeerResourceId
 struct peer_state::OtherPeer
 struct peer_state::PeerState
-struct plugin::LastGood
+struct plugin::GoodState
 struct plugin::Plugin
 struct plugin::PluginEvent
 struct plugin::StateView

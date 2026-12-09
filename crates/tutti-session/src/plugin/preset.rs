@@ -117,11 +117,12 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         id: &PresetId,
     ) -> PluginCall<(), PresetError> {
-        let asked = tutti_platform::Instant::now();
-        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let ask = hosted.ask(self.plugins.now);
+        let race = Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state);
         let answer = self.followed(
             node,
             hosted,
+            ask,
             hosted.handle.load_preset(id),
             Vec::new(),
             None,

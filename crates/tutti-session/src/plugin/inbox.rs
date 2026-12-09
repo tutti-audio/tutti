@@ -60,6 +60,8 @@ pub(crate) enum Arrival {
         /// after the load.
         pending: Vec<(ParamId, Normalized)>,
         mirror: Option<Box<PeerState>>,
+        /// The load's ask: its place in the order of the plugin's asks.
+        ask: Ask,
     },
     /// An app's project save the plugin answered.
     Saved {
@@ -155,12 +157,14 @@ impl Post {
         gate: Gate,
         pending: Vec<(ParamId, Normalized)>,
         mirror: Option<Box<PeerState>>,
+        ask: Ask,
     ) {
         let _ = self.0.send(Arrival::Landed {
             node,
             gate,
             pending,
             mirror,
+            ask,
         });
     }
 

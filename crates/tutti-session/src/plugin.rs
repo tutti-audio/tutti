@@ -464,7 +464,8 @@ pub enum StateRestore {
     /// The plugin took the snapshot, captured `age` before the failure was
     /// handled. Anything it changed since is lost.
     Restored {
-        /// How old the snapshot was when the replacement loaded.
+        /// How old the snapshot was when the replacement loaded, on the
+        /// session's phase clock from the instant of its ask.
         age: Duration,
     },
     /// The plugin refused the snapshot and loads at its defaults.
@@ -1006,7 +1007,13 @@ pub(crate) struct HostedPlugin {
     /// was asked for ([`StateView::last_good`]).
     snapshot: Option<Capture>,
     /// The next place in the order of this plugin's capture asks ([`HostedPlugin::ask`]).
+    /// An order compared with `has_reached`, not an id, so a `Generation` over a
+    /// counter and not a `tutti_rt::Mint`.
     asks: AtomicU32,
+    /// The newest ask whose answer landed: a capture, or a state or preset load
+    /// the plugin took. An ask earlier in the order never becomes the last good
+    /// state.
+    placed: Option<Generation>,
     /// A snapshot left out of a reload ([`StateRestore::Withheld`]), kept for
     /// the host ([`StateView::withheld`]); later
     /// snapshots go to `snapshot` and never replace it.
@@ -1190,7 +1197,8 @@ struct Reload {
     /// The node's latency before the failure.
     latency_before: Samples,
     /// The age of a snapshot left out of the reload (see
-    /// [`StateRestore::Withheld`]).
+    /// [`StateRestore::Withheld`]), on the session's phase clock from the
+    /// instant of its ask.
     withheld_age: Option<Duration>,
     /// A loaded replacement waiting for the graph to stop re-preparing.
     ready: Option<Ready>,
@@ -1261,6 +1269,7 @@ impl HostedPlugin {
             told: false,
             bypass: crate::bypass::BypassSync::default(),
             snapshot: None,
+            placed: None,
             asks: AtomicU32::new(0),
             withheld: None,
             probation_until: None,
@@ -1546,6 +1555,7 @@ impl HostedPlugin {
         // The writes owed or untold were the outgoing plugin's.
         self.writes.end_epoch();
         self.snapshot = None;
+        self.placed = None;
         self.withheld = None;
         self.probation_until = None;
         self.reload = Reload::default();
@@ -1562,29 +1572,33 @@ impl HostedPlugin {
     /// state. An ask earlier in the order than the one held is refused (returns
     /// `false`), whenever its answer arrives and whatever the dates: the one
     /// writer of the capture, for a periodic snapshot and an app's save alike.
-    /// A capture is dated on the clock of [`Instant::now`] read at its ask,
-    /// never on the phase clock.
+    /// A capture is dated with the phase `now` current at its ask.
     fn capture(&mut self, saved: Saved, ask: Ask) -> bool {
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|c| !ask.seq.has_reached(c.seq))
-        {
+        if !self.place(ask) {
             return false;
         }
         self.snapshot = Some(Capture {
             saved,
             taken: ask.at,
-            seq: ask.seq,
         });
         true
     }
 
-    /// A capture asked for now: the instant it is asked at, read here, and
-    /// its place in this plugin's order of asks.
-    pub(crate) fn ask(&self) -> Ask {
+    /// Takes `ask`'s place in the order of landed asks: `false` when a later
+    /// ask landed already.
+    fn place(&mut self, ask: Ask) -> bool {
+        if self.placed.is_some_and(|held| !ask.seq.has_reached(held)) {
+            return false;
+        }
+        self.placed = Some(ask.seq);
+        true
+    }
+
+    /// A call asked at `now`, the session's phase clock, and its place in this
+    /// plugin's order of asks.
+    pub(crate) fn ask(&self, now: Instant) -> Ask {
         Ask {
-            at: Instant::now(),
+            at: now,
             seq: Generation::new(self.asks.fetch_add(1, Ordering::Relaxed)),
         }
     }
@@ -1962,12 +1976,13 @@ impl<'a> Plugin<'a> {
     }
 }
 
-/// A capture asked of a plugin: when, and where in the plugin's order of asks.
+/// A call asked of a plugin (a capture, a state or preset load): when, and
+/// where in the plugin's order of asks.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ask {
-    /// The instant the ask was made, read at the ask.
+    /// The instant of the session's phase clock at the ask.
     at: Instant,
-    /// The ask's place in the order, which decides which capture is newer.
+    /// The ask's place in the order, which decides which state is newer.
     seq: Generation,
 }
 
@@ -1976,16 +1991,15 @@ pub(crate) struct Ask {
 struct Capture {
     saved: Saved,
     taken: Instant,
-    seq: Generation,
 }
 
 /// The state a plugin was last captured in while healthy ([`StateView::last_good`]):
 /// the crash-recovery copy a reload restores.
 #[derive(Debug, Clone, Copy)]
-pub struct LastGood<'a> {
+pub struct GoodState<'a> {
     /// The captured state.
     pub saved: &'a Saved,
-    /// The instant the ask for the capture was made, read at the ask.
+    /// The instant of the session's phase clock at the ask for the capture.
     pub taken: Instant,
 }
 
@@ -2006,8 +2020,8 @@ impl<'a> StateView<'a> {
     /// [`StateUse::Project`] whose answer resolved `Ok`; a save dropped
     /// before it resolves changes nothing, and an older ask never replaces a
     /// newer capture. `None` until one lands.
-    pub fn last_good(&self) -> Option<LastGood<'a>> {
-        self.hosted.snapshot.as_ref().map(|capture| LastGood {
+    pub fn last_good(&self) -> Option<GoodState<'a>> {
+        self.hosted.snapshot.as_ref().map(|capture| GoodState {
             saved: &capture.saved,
             taken: capture.taken,
         })
@@ -2072,7 +2086,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     gate,
                     pending,
                     mirror,
-                } => self.land_loaded(node, &gate, &pending, mirror),
+                    ask,
+                } => self.land_loaded(node, &gate, &pending, mirror, ask),
                 Arrival::Saved {
                     node,
                     gate,
@@ -2097,21 +2112,25 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// A state restore or a preset load the plugin took: sends the `pending`
     /// writes of the restored state, reads the parameters again, and loads
     /// `mirror` into its editor-only in-process instance on the
-    /// main thread at the next update. A note of a plugin the node no longer
-    /// hosts is dropped.
+    /// main thread at the next update. The load takes its `ask`'s place in the
+    /// order of asks: a save asked before it never becomes the last good
+    /// state, a restore or a preset load having replaced what it saved. A note
+    /// of a plugin the node no longer hosts is dropped.
     fn land_loaded(
         &mut self,
         node: NodeKey,
         gate: &Gate,
         pending: &[(ParamId, Normalized)],
         mirror: Option<Box<crate::PeerState>>,
+        ask: Ask,
     ) {
-        let Some(hosted) = self.graph.plugins.get(&node) else {
+        let Some(hosted) = self.graph.plugins.get_mut(&node) else {
             return;
         };
         if !hosted.gate.is(gate) {
             return;
         }
+        hosted.place(ask);
         // The writes the state does not hold, after it: the load made every write
         // before it stale, so these are the plugin's wanted values.
         hosted.writes.send_each(&hosted.handle, pending);
@@ -2997,7 +3016,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 });
             let snapshot = due.then(|| {
                 hosted.snapshot_at = Some(now);
-                let ask = hosted.ask();
+                let ask = hosted.ask(now);
                 (
                     hosted.handle.clone(),
                     Arc::clone(&hosted.snapshot_token),
@@ -3783,9 +3802,7 @@ mod tests {
         );
         let _ = rig.events_at(500);
         assert_eq!(rig.snapshot_holders(), 1, "inside the interval");
-        let before = Instant::now();
         let _ = rig.events_at(1_000);
-        let after = Instant::now();
         assert_eq!(rig.snapshot_holders(), 2, "one task at the interval");
         let _ = rig.events_at(5_000);
         assert_eq!(
@@ -3826,9 +3843,10 @@ mod tests {
             .last_good()
             .map(|good| good.taken)
             .expect("the capture landed");
-        assert!(
-            before <= taken && taken <= after,
-            "the capture is dated by its own ask, not the phase clock"
+        assert_eq!(
+            taken,
+            rig.t0 + Duration::from_millis(1_000),
+            "the capture is dated with the phase clock at its ask"
         );
 
         // The second ends, and the third waits for the interval from the second's ask.
@@ -3872,7 +3890,7 @@ mod tests {
         let mut rig = rig(None);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         let held = Saved::new(PeerState::of_plugin(hosted.plugin.clone(), vec![4, 2]));
-        let ask = hosted.ask();
+        let ask = hosted.ask(rig.session.plugins.now);
         let held_since = ask.at;
         assert!(hosted.capture(held, ask));
         let _ = rig.events_at(0);
@@ -4532,6 +4550,35 @@ mod tests {
             panic!("one attempt, one landing: {events:?}");
         };
         assert_eq!(*attempt, 2, "the death, and the one failed attempt");
+    }
+
+    /// **A reload's snapshot age is read on the session's phase clock**
+    /// (state.last#1): a capture dated 90 s before the phase clock's
+    /// reading at the reload's start carries an age of exactly 90 s.
+    #[cfg(feature = "clap")]
+    #[test]
+    fn a_reload_carries_the_snapshot_age_on_the_phase_clock() {
+        let mut rig = rig(None);
+        rig.recovering_in_process();
+        let t0 = rig.t0;
+        let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
+        let saved = Saved::new(PeerState::of_plugin(hosted.plugin.clone(), vec![1]));
+        let ask = hosted.ask(t0 - Duration::from_secs(90));
+        assert!(hosted.capture(saved, ask));
+        let _ = rig.events_at(0);
+        rig.settle();
+        let ages: Vec<_> = rig
+            .session
+            .plugins
+            .inbox
+            .drain()
+            .into_iter()
+            .filter_map(|arrival| match arrival {
+                Arrival::Reload { snapshot_age, .. } => Some(snapshot_age),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ages, [Some(Duration::from_secs(90))]);
     }
 
     /// **A reload of a plugin whose load resolves in process is refused as

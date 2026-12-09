@@ -198,16 +198,13 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
 
 /// **A call on a plugin in this process is due at the state timeout after it
 /// was asked, and a plugin in a server has no deadline here** (the bridge's
-/// is its own): the instant is sampled around the call, so it is pinned
-/// whatever the clock reads.
+/// is its own): the ask is dated with the session's phase clock.
 #[test]
 fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     let (s, node, _fake) = hosted();
     let hosted = s.graph.plugins.get(&node.erase()).unwrap();
     let state = hosted.timeouts().state;
-    let before = tutti_platform::Instant::now();
     let save = s.saving(node.erase(), hosted, StateUse::Project);
-    let after = tutti_platform::Instant::now();
     let due = save
         .call
         .race
@@ -217,7 +214,7 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
         .at
         .instant()
         .expect("a limit the clock holds");
-    assert!(before + state <= due && due <= after + state, "{due:?}");
+    assert_eq!(due, s.plugins.now + state);
 
     let mut s = session();
     let served = Served::new();
@@ -386,35 +383,21 @@ fn last_good(s: &Session, node: Key<AnyPlugin>) -> Option<(Vec<u8>, tutti_platfo
 }
 
 /// **An app's project save that resolved `Ok` becomes the plugin's last good
-/// state, taken when the save was asked** (state.last#1).
+/// state, taken at the phase clock when the save was asked** (state.last#1).
 #[test]
 fn a_project_save_answered_ok_becomes_the_last_good_state() {
     let (mut s, node, fake) = hosted();
     fake.with_state(vec![7, 7]);
     assert_eq!(last_good(&s, node), None);
-    let before = tutti_platform::Instant::now();
     let saved = save_and_await(&s, node, StateUse::Project).unwrap();
-    let after = tutti_platform::Instant::now();
     land(&mut s);
     let (bytes, taken) = last_good(&s, node).expect("the save fed the capture");
     assert_eq!(bytes, saved.state().bytes());
     assert_eq!(bytes, vec![7, 7]);
-    assert!(before <= taken && taken <= after, "dated at its ask");
-}
-
-/// **A save is dated at its own ask, whatever the phase clock reads**
-/// (state.last#1): a phase clock left far behind does not date it.
-#[test]
-fn a_save_is_dated_at_its_ask_not_on_a_stale_phase_clock() {
-    let (mut s, node, fake) = hosted();
-    fake.with_state(vec![7]);
-    s.plugins.now -= std::time::Duration::from_secs(3_600);
-    let before = tutti_platform::Instant::now();
-    save_and_await(&s, node, StateUse::Project).unwrap();
-    let after = tutti_platform::Instant::now();
-    land(&mut s);
-    let (_, taken) = last_good(&s, node).expect("the save fed the capture");
-    assert!(before <= taken && taken <= after);
+    assert_eq!(
+        taken, s.plugins.now,
+        "dated with the phase clock at its ask"
+    );
 }
 
 /// Asks a Project save of the plugin at `node`, sent now.
@@ -430,7 +413,10 @@ fn a_periodic_capture_asked_before_a_save_does_not_replace_it() {
     let (mut s, node, fake) = hosted();
     fake.with_state(vec![9]);
     let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
-    let (token, periodic) = (std::sync::Arc::clone(&hosted.snapshot_token), hosted.ask());
+    let (token, periodic) = (
+        std::sync::Arc::clone(&hosted.snapshot_token),
+        hosted.ask(s.plugins.now),
+    );
     let saving = ask_save(&s, node);
     let saved = tutti_fixtures::block_on_between(saving, || {
         s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
@@ -485,14 +471,21 @@ fn a_dropped_save_and_a_duplicate_save_leave_the_last_good_state_alone() {
     assert_eq!(last_good(&s, node), None, "a duplicate save");
 }
 
-/// **An older save answer never replaces a newer capture.**
+/// **An ask earlier in the order never replaces a later one, whatever order the
+/// answers land in** (state.last#1).
 #[test]
 fn an_older_save_answer_does_not_replace_a_newer_capture() {
     let (mut s, node, _fake) = hosted();
     let key = node.erase();
     let gate = s.graph.plugins.get(&key).unwrap().gate.clone();
     let hosted = s.graph.plugins.get(&key).unwrap();
-    let (older, newer, latest) = (hosted.ask(), hosted.ask(), hosted.ask());
+    let t0 = s.plugins.now;
+    let second = std::time::Duration::from_secs(1);
+    let (older, newer, latest) = (
+        hosted.ask(t0),
+        hosted.ask(t0 + second),
+        hosted.ask(t0 + 2 * second),
+    );
     s.land_saved(key, &gate, saved_of(plugin(), vec![2]), newer);
     s.land_saved(key, &gate, saved_of(plugin(), vec![1]), older);
     assert_eq!(last_good(&s, node), Some((vec![2], newer.at)));
@@ -508,4 +501,48 @@ fn a_save_of_a_replaced_plugin_lands_nowhere() {
     let _new = replace(&mut s, node);
     land(&mut s);
     assert_eq!(last_good(&s, node), None);
+}
+
+/// **A save asked before a restore that landed never becomes the last good
+/// state, whatever order the answers land in; with no capture held before, there
+/// is none** (state.last#1): the restore replaced what the save read.
+#[test]
+fn a_save_asked_before_a_landed_restore_leaves_no_last_good_state() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![1]);
+    let before_restore = ask_save(&s, node);
+    let restored = restore(&s, node, saved_of(plugin(), vec![2])).unwrap();
+    tutti_fixtures::block_on_between(restored, || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+    .unwrap();
+    land(&mut s);
+    tutti_fixtures::block_on_between(before_restore, || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+    .unwrap();
+    land(&mut s);
+    assert_eq!(last_good(&s, node), None);
+}
+
+/// **A snapshot withheld from a reload carries its age on the session's phase
+/// clock, from the ask to the withholding** (state.last#1).
+#[test]
+fn a_withheld_snapshot_is_aged_on_the_phase_clock() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![5]);
+    let t0 = s.plugins.now;
+    save_and_await(&s, node, StateUse::Project).unwrap();
+    land(&mut s);
+    assert_eq!(last_good(&s, node).map(|(_, taken)| taken), Some(t0));
+    let ninety = std::time::Duration::from_secs(90);
+    s.graph
+        .plugins
+        .get_mut(&node.erase())
+        .unwrap()
+        .withhold_snapshot(t0 + ninety);
+    assert_eq!(
+        s.graph.plugins[&node.erase()].reload.withheld_age,
+        Some(ninety)
+    );
 }
