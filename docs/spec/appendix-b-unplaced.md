@@ -68,21 +68,23 @@ yet placed.
 | `effCanDo` | `fund` (capability, advisory query) | | placed: `chapters/notes.md` §5, row "capability query" (`01-fundamentals.md` has no mapping table) |
 | `audioMasterGetLanguage`, `audioMasterGetDirectory` | `services` | `services` §5, row "language, directory" | placed: `chapters/host-services.md` §5, row "language, directory" |
 | `kVstTransportChanged` | `transport` | `timing` §6, row "seek" | placed: `chapters/latency-tail.md` §6, row "seek" |
-| `effBeginLoadBank`, `effBeginLoadProgram` | `state` | | **Missing** (`aeffectx.h`: "-1: bank can't be loaded, 1: bank can be loaded, 0: unsupported") |
-| `effGetSpeakerArrangement` | `ports` | | **Missing** (`aeffectx.h`: "[value]: input #VstSpeakerArrangement* [ptr]: output #VstSpeakerArrangement*") |
-| `effGetNumMidiInputChannels`, `effGetNumMidiOutputChannels` | `notes` | | **Missing** (`aeffectx.h`: "number of used MIDI input channels (1-15)") |
-| `effGetPlugCategory` | `load` | | **Missing** (`aeffectx.h`: "[return value]: category"); `load` §6 reads no description before a load |
-| `effGetVstVersion` | `load` | | **Missing** (`aeffectx.h`: "[return value]: VST version") |
-| `effSetPanLaw` | `ports` | | **Missing** (`aeffectx.h`: "[value]: pan law [opt]: gain") |
-| `audioMasterUpdateDisplay` | `services` | | **Missing** (`aeffectx.h`: "no arguments") |
-| `effGetMidiProgramName`, `effGetMidiProgramCategory`, `effGetCurrentMidiProgram`, `effHasMidiProgramsChanged` | `notes` | | **Missing** (`aeffectx.h`: "number of used programs, 0 if unsupported"); `effGetMidiKeyName` is **Missing** in `notes` §5 |
-| `effClose`, `effEditClose` | `life`, `editor` | | **Missing** (`aeffect.h`: "no arguments"); no mapping row names the VST2 call (`appendix-c-vst2-opcodes.md`) |
-| `effGetProgramName`, `effSetProgramName` | `state` | | **Missing** (`aeffect.h`: "[ptr]: char buffer for current program name, limited to #kVstMaxProgNameLen" and "[ptr]: char* with new program name, limited to #kVstMaxProgNameLen") |
-| `effGetEffectName`, `effGetVendorString`, `effGetProductString`, `effGetVendorVersion`, `effVendorSpecific` | `load` | | **Missing** (`aeffectx.h`: "buffer for effect name, limited to #kVstMaxEffectNameLen" and the like); `effVendorSpecific`: "no definition, vendor specific handling" |
-| `effSetEditKnobMode` | `editor` | | **Missing** (`aeffectx.h`: "knob mode 0: circular, 1: circular relativ, 2: linear") |
-| `effOfflineNotify`, `effOfflinePrepare`, `effOfflineRun`, `audioMasterOfflineStart`, `audioMasterOfflineRead`, `audioMasterOfflineWrite`, `audioMasterOfflineGetCurrentPass`, `audioMasterOfflineGetCurrentMetaPass` | `services` | | **Missing** (`aeffectx.h`: `VstOfflineTask`, `VstAudioFile`) |
-| `effProcessVarIo` | `processing` | | **Missing** (`aeffectx.h`: "[ptr]: #VstVariableIo*") |
-| `audioMasterVendorSpecific` | `services` | | **Missing** (`aeffectx.h`: "no definition, vendor specific handling") |
+| `effBeginLoadBank`, `effBeginLoadProgram` | `state` | | placed: `chapters/state.md` §6, row "load" |
+| `effGetSpeakerArrangement` | `ports` | | placed: `chapters/ports.md` §5, row "propose" |
+| `effGetNumMidiInputChannels`, `effGetNumMidiOutputChannels` | `notes` | | placed: `chapters/notes.md` §5, row "MIDI programs and channel counts" |
+| `effGetPlugCategory` | `load` | | placed: `chapters/loading.md` §6, row "class sub-categories" |
+| `effGetVstVersion` | `load` | | placed: `chapters/loading.md` §6, row "describe reads" |
+| `effSetPanLaw` | `ports` | | placed: `chapters/ports.md` §5, row "pan law" |
+| `audioMasterUpdateDisplay` | `services` | | placed: `chapters/host-services.md` §5, row "display update" |
+| `effGetMidiProgramName`, `effGetMidiProgramCategory`, `effGetCurrentMidiProgram`, `effHasMidiProgramsChanged` | `notes` | | placed: `chapters/notes.md` §5, row "MIDI programs and channel counts"; `effGetMidiKeyName` is **Missing** in the same chapter, row "note names" |
+| `effClose` | `life` | | placed: `chapters/lifecycle.md` §4, row "destroy" |
+| `effEditClose` | `editor` | | placed: `chapters/editor.md` §6, row "close" |
+| `effGetProgramName`, `effSetProgramName` | `state` | | placed: `chapters/state.md` §6, row "current" |
+| `effGetEffectName`, `effGetVendorString`, `effGetProductString`, `effGetVendorVersion` | `load` | | placed: `chapters/loading.md` §6, row "describe reads" |
+| `effVendorSpecific` | `load` | | placed: `chapters/loading.md` §6, row "vendor-defined call" |
+| `effSetEditKnobMode` | `editor` | | placed: `chapters/editor.md` §6, row "knob mode" |
+| `effOfflineNotify`, `effOfflinePrepare`, `effOfflineRun`, `audioMasterOfflineStart`, `audioMasterOfflineRead`, `audioMasterOfflineWrite`, `audioMasterOfflineGetCurrentPass`, `audioMasterOfflineGetCurrentMetaPass` | `services` | | placed: `chapters/host-services.md` §5, row "offline tasks" |
+| `effProcessVarIo` | `processing` | | placed: `chapters/processing.md` §4, row "variable I/O" |
+| `audioMasterVendorSpecific` | `services` | | placed: `chapters/host-services.md` §5, row "vendor-defined call" |
 
 ## Steinberg base interfaces and tests
 

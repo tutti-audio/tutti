@@ -124,7 +124,8 @@ tags: [app -> host, control]
 | role | `IS_MAIN` | `kMain`/`kAux` | main only | main only |
 | topology | Mapped surround; **Missing** ambisonic | Mapped speaker bits; **Missing** ACN | Mapped tags; **Missing** ambisonic | Mapped arrangement types |
 | names | Mapped | Mapped | **Missing** `ElementName` | **Missing** pin labels |
-| propose | **Missing** `configurable-audio-ports` | Mapped `setBusArrangements` + read back; **Missing** from the app | **Missing** stream format + layout tag from the app | **Missing** from the app (`effSetSpeakerArrangement`) |
+| propose | **Missing** `configurable-audio-ports` | Mapped `setBusArrangements` + read back; **Missing** from the app | **Missing** stream format + layout tag from the app | **Missing** from the app (`effSetSpeakerArrangement`); the arrangement read back is **Missing** `effGetSpeakerArrangement` (`aeffectx.h`: "[value]: input #VstSpeakerArrangement* [ptr]: output #VstSpeakerArrangement*") |
+| pan law | N/A (`audio-ports.h` has no pan-law call) | N/A (`ivstaudioprocessor.h` has no pan-law call) | N/A (`AudioUnitProperties.h` has no pan-law call) | **Missing** `effSetPanLaw` (`aeffectx.h`: "[value]: pan law [opt]: gain"), the host telling the plugin its pan law |
 | port-configs | **Missing** `audio-ports-config` | N/A (`ivstcomponent.h`, `ivstaudioprocessor.h`: no list of configurations; the arrangement is set by `setBusArrangements`) | **Missing** `SupportedNumChannels`, layout tags | N/A (`aeffect.h` has no list of configurations) |
 | set-active | **Missing** `audio-ports-activation` | **Missing** after load (`activateBus`) | N/A (the version 2 calls have no bus enable: AUComponent.h, AudioUnitProperties.h; `ports.au#3`) | N/A (`aeffect.h` has no activation call) |
 | event buses | Mapped note ports | Mapped event buses | one, implicit (`MusicDevice.h`: MIDI goes to the unit, not through a bus) | one, implicit (`effProcessEvents` takes one event list) |

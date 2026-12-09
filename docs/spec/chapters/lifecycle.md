@@ -124,6 +124,7 @@ tags: [app -> host, control]
 | stop | `stop_processing` `[audio]` | `setProcessing(false)` | N/A (no call stops processing on a hosted unit: AUComponent.h) | `effStopProcess` |
 | deactivate | `deactivate` `[main]`: N/A as a refusal (returns `void`: plugin.h) | `setActive(false)`; a failed result is the plugin's no | `AudioUnitUninitialize`; an error status is the unit's no | `effMainsChanged(0)`: N/A as a refusal (the header gives the opcode no result: aeffect.h) |
 | changes needing a restart | rate, block sizes, ports, latency | rate, block sizes, width, mode, buses, latency | rate, maximum frames, formats, render mode | rate, block size, pins |
+| destroy | `destroy` `[main]` | `terminate`, then release | `AudioComponentInstanceDispose` | **Missing** `effClose` (`aeffect.h`: "no arguments") |
 | idle flush | `params.flush` on the claim's thread | a `process` call with `numChannels` 0 on every bus, between `setProcessing(true)` and `setProcessing(false)` (`life.vst3#17`) | `AUParameterSet` (`AudioUnitUtilities.h`) | `setParameter` |
 
 ## 5. Format obligations

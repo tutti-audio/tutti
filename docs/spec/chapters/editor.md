@@ -146,6 +146,8 @@ This chapter has no counter.
 | resize hints | Mapped `can_resize`, `get_resize_hints`; **Missing** `resize_hints_changed` | Mapped `canResize` | N/A (`AUCocoaUIView.h` has no hint call) | N/A (`aeffect.h` has no hint opcode) |
 | plugin-requested size | Mapped `request_resize`, answered true or false at the call | Mapped `IPlugFrame::resizeView` | N/A (`AUCocoaUIView.h` has no host callback for a size) | Mapped `audioMasterSizeWindow`, answered 1 only if the host will apply it |
 | after an accepted request | the host need not call `set_size` | `onSize` in the same call stack | N/A (no request: the row above) | the host applies the size |
+| close | Mapped `gui.destroy` | Mapped `IPlugView::removed` | N/A (`AUCocoaUIView.h` has no close call) | **Missing** `effEditClose` (`aeffect.h`: "no arguments") |
+| knob mode | N/A (`gui.h` has no knob-mode call) | N/A (`iplugview.h` has no knob-mode call) | N/A (`AUCocoaUIView.h` has no knob-mode call) | **Missing** `effSetEditKnobMode` (`aeffectx.h`: "knob mode 0: circular, 1: circular relativ, 2: linear") |
 | scale | Mapped `set_scale` (physical-pixel APIs only: `editor.clap#4`) | Mapped `IPlugViewContentScaleSupport::setContentScaleFactor` | N/A (`AUCocoaUIView.h` has no scale call) | N/A (`aeffect.h` has no scale opcode) |
 | keys | N/A (`gui.h` has no key call) | Mapped `onKeyDown`/`onKeyUp`; **Missing** `onWheel`, `onFocus` | N/A (`AUCocoaUIView.h` has no key call) | Mapped `effEditKeyDown`/`Up` |
 | floating owner | **Missing** `set_transient` | N/A (`iplugview.h` has no floating window) | N/A (`AUCocoaUIView.h` has no window) | N/A (`aeffect.h` has no floating window) |
