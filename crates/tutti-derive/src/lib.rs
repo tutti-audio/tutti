@@ -120,7 +120,11 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 /// config's. A config generic the node lacks (`Config<S>` over `Node<F>`) is no generic of the
 /// cells struct: `from_config::<S>(&Config<S>)` takes it, and no row's type may name it.
 /// `controls = Controls` makes insertion return `Controls` instead of the `ParamSet`, built by
-/// its `tutti_graph_node::NodeControls` impl from the `ParamSet` and the node. `new = ctor`
+/// its `tutti_graph_node::NodeControls` impl from the `ParamSet` and the node. `fork = path`
+/// (with `controls`, on a node whose first generic is the lane float) names the fn
+/// `fn(&Node) -> Option<Box<dyn ForkSource<F>>>` that makes the node's fork source, for a node
+/// whose fork is not a clone of itself: it runs before `NodeControls::from_node` takes the
+/// node's take-once cells, and the node gets no `ParamNode` and needs no `Clone`. `new = ctor`
 /// writes the required-argument constructor as a private `fn ctor` and no public `new`, for a
 /// config whose own constructors call it (`new = new` is refused). Each field takes one
 /// attribute:
@@ -143,13 +147,21 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 /// - `#[required]`: a constructor argument, structure of the config.
 /// - `#[option(default = ..)]`: a plain value with a default, structure of the config, no
 ///   cell.
+/// - `#[published_group]` (at most one, with `controls` and `fork`): a constructor argument
+///   whose type is a `tutti_graph_node::PublishedGroup` over the controls; it is no structure
+///   and no cell, writes its initials, and declares its published cells over the parts once
+///   the controls are built.
+///
+/// Everything the derive writes beside the config (the cells struct and its fields,
+/// `from_config`, `detached`, the `declared_*` methods) is `pub(crate)`.
 ///
 /// `unchained` beside either `#[option(..)]`'s default or a `#[param(..)]`'s kind writes no
 /// chained option for the field, so a hand builder sets it with other values it goes with.
 ///
-/// The node holds a field `cells` of the cells type and derives `Clone`; the config derives
+/// The node holds a field `cells` of the cells type (`pub(crate)`, so the derive's methods reach
+/// it from the config's module) and, without `fork`, derives `Clone`; the config derives
 /// `Clone`.
-#[proc_macro_derive(Params, attributes(params, param, required, option))]
+#[proc_macro_derive(Params, attributes(params, param, required, option, published_group))]
 pub fn derive_params(input: TokenStream) -> TokenStream {
     params::expand(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)

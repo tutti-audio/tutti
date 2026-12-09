@@ -147,7 +147,8 @@ std only. A rule the compiler already enforces is not a gate.
 ### The graph
 
 - Every node is a `tutti_graph_node::Node` (`shape`, `prepare`, `process`, `reset`). A node with
-  params also implements `ParamNode`, declares them with `tutti_graph_node::declare_params!`
+  params also implements `ParamNode` (or, when its fork is not a clone of itself, names the
+  fork with the derive's `fork =`), declares them with `tutti_graph_node::declare_params!`
   next to its `Param<U>` fields, is inserted as `Params(node)` (never `ForkByClone`), and
   reads a driven param through the declaration (`declared_param`), never by port index. A
   plain node is `ForkByClone` or `Unforkable`. The crate docs' "Writing a node" is the

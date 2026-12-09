@@ -163,7 +163,7 @@ pub fn placed_config<F: Float, S: ReadsAs<F>>(
 pub fn controlled<F: crate::SamplerFloat, D: crate::VoiceDrive>(
     node: crate::VoiceNode<F, D>,
 ) -> (crate::VoiceNode<F, D>, crate::VoiceNodeControls<F, D>) {
-    let controls = tutti_graph_node::NodeControls::from_node(node.param_set(), &node);
+    let controls = tutti_graph_node::NodeControls::from_node(node.declared_set(), &node);
     (node, controls)
 }
 

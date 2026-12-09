@@ -204,7 +204,7 @@ fn a_params_derive_refuses_what_it_cannot_declare() {
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { a: u8 } },
-            "`Pair` cannot derive Params: field `a` is none of `#[required]`, `#[option(..)]` and `#[param(..)]`",
+            "`Pair` cannot derive Params: field `a` is none of `#[required]`, `#[option(..)]`, `#[param(..)]` and `#[published_group]`",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Cutoff)] a: Hz } },
@@ -228,11 +228,11 @@ fn a_params_derive_refuses_what_it_cannot_declare() {
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[required] #[option(default = 0)] a: u8 } },
-            "`Pair` cannot derive Params: field `a` states more than one of `#[required]`, `#[option(..)]` and `#[param(..)]`",
+            "`Pair` cannot derive Params: field `a` states more than one of `#[required]`, `#[option(..)]`, `#[param(..)]` and `#[published_group]`",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Cutoff, default = Hz::new(1.0))] #[param(Mode, default = 0)] a: Hz } },
-            "`Pair` cannot derive Params: field `a` states more than one of `#[required]`, `#[option(..)]` and `#[param(..)]`",
+            "`Pair` cannot derive Params: field `a` states more than one of `#[required]`, `#[option(..)]`, `#[param(..)]` and `#[published_group]`",
         ),
     ] {
         assert_eq!(params_refusal(input), expected);
@@ -513,9 +513,9 @@ fn a_config_generic_the_node_lacks_goes_to_from_config() {
     })
     .expect("expands")
     .to_string();
-    assert!(out.contains("pub struct C {"), "{out}");
+    assert!(out.contains("pub (crate) struct C {"), "{out}");
     assert!(
-        out.contains("pub fn from_config < S : Sample > (config : & Cfg < S >)"),
+        out.contains("pub (crate) fn from_config < S : Sample > (config : & Cfg < S >)"),
         "{out}"
     );
     assert!(
@@ -560,6 +560,154 @@ fn a_controls_type_is_built_from_the_param_set_and_the_node() {
     assert!(!without.contains("NodeControls"), "{without}");
 }
 
+/// Every item the derive writes beside the config is `pub(crate)`: the cells struct and its
+/// fields, `from_config`, `detached` and the `declared_*` methods.
+#[test]
+fn every_emitted_item_is_crate_visible() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    })
+    .expect("expands")
+    .to_string();
+    for item in [
+        "pub (crate) struct C",
+        "pub (crate) gain :",
+        "pub (crate) fn from_config",
+        "pub (crate) fn detached",
+        "pub (crate) fn declared_visit",
+        "pub (crate) fn declared_ports",
+        "pub (crate) fn declared_set",
+        "pub (crate) fn declared_param <",
+    ] {
+        assert!(out.contains(item), "{item}: {out}");
+    }
+    assert!(!out.contains("pub struct"), "{out}");
+    assert!(!out.contains("pub fn from_config"), "{out}");
+}
+
+/// `fork = path` builds the fork source from `&node` before the controls take the node's cells,
+/// then the parts from the controls; the node is no `ParamNode` and needs no `Clone`.
+#[test]
+fn a_named_fork_is_made_before_the_controls_and_writes_no_param_node() {
+    let out = params::expand(quote! {
+        #[params(node = N<F>, cells = C, controls = Ctl, fork = N::<F>::fork_source)]
+        struct Cfg<F> {
+            #[param(Volume, default = x)] gain: Amplitude,
+            #[published_group] drive: Drive,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    let at = |needle: &str| {
+        out.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {out}"))
+    };
+    assert!(at("N :: < F > :: fork_source") < at("from_node"), "{out}");
+    assert!(!out.contains("param_parts"), "{out}");
+    assert!(!out.contains("ParamNode"), "{out}");
+    assert!(
+        out.contains("Drive : :: tutti_graph_node :: PublishedGroup < F , Controls = Ctl >"),
+        "{out}"
+    );
+    assert!(
+        at("NodeParts :: new") < at("PublishedGroup < F >> :: declare"),
+        "the group declares over the parts built from the controls: {out}"
+    );
+    assert!(out.contains("PublishedGroup < F >> :: initials"), "{out}");
+}
+
+/// A `#[published_group]` field is a constructor argument that is neither structure nor a cell.
+#[test]
+fn a_published_group_is_no_structure_and_no_cell() {
+    let out = params::expand(quote! {
+        #[params(node = N<F>, cells = C, controls = Ctl, fork = N::<F>::fork_source)]
+        struct Cfg<F> {
+            #[param(Volume, default = x)] gain: Amplitude,
+            #[required] width: u8,
+            #[published_group] drive: Drive,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    let same = &out[out.find("fn same_structure").expect("writes it")..];
+    let same = &same[..same.find("fn initials").expect("writes it")];
+    assert!(same.contains("width") && !same.contains("drive"), "{same}");
+    let cells = &out[out.find("struct C").expect("writes it")..];
+    let cells = &cells[..cells.find("impl").expect("an impl follows")];
+    assert!(
+        cells.contains("gain") && !cells.contains("drive"),
+        "{cells}"
+    );
+    assert!(
+        out.contains("drive : impl :: core :: convert :: Into < Drive >"),
+        "{out}"
+    );
+}
+
+/// `fork` without `controls`, and a group without both, are refused naming the config.
+#[test]
+fn a_fork_or_group_without_its_controls_is_refused() {
+    let msg = params_refusal(quote! {
+        #[params(node = N, cells = C, fork = N::fork_source)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    });
+    assert!(
+        msg.contains("`Cfg`") && msg.contains("add `controls = ..`"),
+        "{msg}"
+    );
+    for attr in [
+        quote!(#[params(node = N, cells = C)]),
+        quote!(#[params(node = N, cells = C, controls = Ctl)]),
+    ] {
+        let msg = params_refusal(quote! {
+            #attr
+            struct Cfg { #[published_group] drive: Drive }
+        });
+        assert!(
+            msg.contains("`Cfg`") && msg.contains("`controls = ..` and `fork = ..`"),
+            "{msg}"
+        );
+    }
+}
+
+/// `fork = path` is typed by the node's first generic, so a node with none is refused.
+#[test]
+fn a_fork_needs_a_node_generic_over_the_lane_float() {
+    let msg = params_refusal(quote! {
+        #[params(node = N, cells = C, controls = Ctl, fork = N::fork_source)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    });
+    assert!(
+        msg.contains("`Cfg`") && msg.contains("the lane float"),
+        "{msg}"
+    );
+}
+
+/// A group shares no field with another entry, and a config has one.
+#[test]
+fn a_published_group_is_alone_on_its_field_and_in_its_config() {
+    let attrs = quote!(#[params(node = N<F>, cells = C, controls = Ctl, fork = N::fork_source)]);
+    let msg = params_refusal(quote! {
+        #attrs
+        struct Cfg<F> { #[published_group] #[required] drive: Drive }
+    });
+    assert!(
+        msg.contains("`Cfg`") && msg.contains("more than one"),
+        "{msg}"
+    );
+    let msg = params_refusal(quote! {
+        #attrs
+        struct Cfg<F> { #[published_group] #[param(Volume, default = x)] drive: Drive }
+    });
+    assert!(msg.contains("more than one"), "{msg}");
+    let msg = params_refusal(quote! {
+        #attrs
+        struct Cfg<F> { #[published_group] a: Drive, #[published_group] b: Drive }
+    });
+    assert!(msg.contains("at most one `#[published_group]`"), "{msg}");
+}
+
 /// `new = ctor` writes a private required-argument constructor under that name and no `pub fn new`.
 #[test]
 fn a_named_constructor_is_private_and_replaces_the_public_new() {
@@ -597,7 +745,7 @@ fn a_constructor_named_new_and_an_unknown_key_are_refused() {
         struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
     });
     assert!(
-        msg.contains("expected `node`, `cells`, `controls`, `node_generics` or `new`"),
+        msg.contains("expected `node`, `cells`, `controls`, `fork`, `node_generics` or `new`"),
         "{msg}"
     );
 }
