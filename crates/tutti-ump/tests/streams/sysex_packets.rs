@@ -7,7 +7,7 @@ use tutti_ump::{
     SysexMessage, SysexPart, SysexStatus, SysexStep, U7, Ump,
 };
 
-/// The packets of a payload of 7-bit values: the plain-bytes door.
+/// The packets of a payload of 7-bit values, checked through `Sysex7Payload::try_from`.
 fn sysex7_packets(group: MidiGroup, payload: &[u8]) -> Sysex7Packets<'_> {
     Sysex7Packets::from_payload(
         group,

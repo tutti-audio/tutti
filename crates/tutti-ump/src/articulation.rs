@@ -6,7 +6,7 @@
 //! the Subclass, Variation, stroke direction, round-robin reset and string
 //! (M2-123 §4.1, Figure 1). [`NoteArticulation`] is that Note On, with every
 //! field typed so a value the specification reserves cannot be written;
-//! `NoteArticulation::try_from` an attribute refuses one on the wire with an
+//! `NoteArticulation`'s `TryFrom<Attribute>` refuses one on the wire with an
 //! [`ArticulationError`]. [`NoteOffArticulation`] is the Note Off's side
 //! (§7, Figure 2). Whether the Profile is enabled is a MIDI-CI matter, not
 //! this module's.
@@ -845,7 +845,7 @@ impl TryFrom<&Voice2> for NoteArticulation {
     /// # Errors
     ///
     /// [`ArticulationError::NotANoteOn`] for a message that is not a Note On,
-    /// and the errors of `NoteArticulation::try_from` an attribute.
+    /// and the errors of `NoteArticulation`'s `TryFrom<Attribute>`.
     fn try_from(message: &Voice2) -> Result<Self, ArticulationError> {
         match message {
             Voice2::NoteOn { attribute, .. } => Self::try_from(*attribute),
@@ -967,7 +967,7 @@ impl NoteOffArticulation {
     /// # Errors
     ///
     /// [`ArticulationError::NotANoteOff`] for a message that is not a Note Off,
-    /// and the errors of `NoteOffArticulation::try_from` an attribute.
+    /// and the errors of `NoteOffArticulation`'s `TryFrom<Attribute>`.
     pub fn from_note_off(message: &Voice2) -> Result<(Self, ReleaseTime), ArticulationError> {
         match message {
             Voice2::NoteOff {
@@ -1015,7 +1015,7 @@ impl TryFrom<Attribute> for NoteOffArticulation {
 /// `0x1F`), with its data. [`NoteArticulation::to_attribute`] and
 /// [`NoteOffArticulation::to_attribute`] write one for a defined articulation;
 /// the decoder reads one for any type of the range, a reserved Classification
-/// included, which `NoteArticulation::try_from` an attribute then refuses by name.
+/// included, which `NoteArticulation`'s `TryFrom<Attribute>` then refuses by name.
 ///
 /// ```compile_fail,E0451
 /// use tutti_ump::ArticulationAttribute;
