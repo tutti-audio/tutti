@@ -131,7 +131,6 @@ fn types::PluginInfo::new
 fn types::PluginInfo::sub_categories
 fn types::PluginInfo::total_input_channels
 fn types::PluginInfo::total_output_channels
-fn types::PluginInfo::vendor
 fn types::PluginInfo::version
 fn types::ProcessOutputRef::to_owned
 mod host

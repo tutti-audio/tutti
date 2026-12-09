@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// The version of the record layout [`PluginDb`] serializes and deserializes.
-pub const DB_VERSION: u64 = 8;
+pub const DB_VERSION: u64 = 9;
 
 /// Why a record is not a database this version can read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -226,7 +226,10 @@ mod tests {
                 PluginId::Vst3(Uid::new(std::array::from_fn(|i| {
                     name.as_bytes().get(i).copied().unwrap_or(0)
                 }))),
-                PluginDescriptor::new(name, PluginClass::Unknown),
+                PluginDescriptor {
+                    vendor: Some("Tutti".into()),
+                    ..PluginDescriptor::new(name, PluginClass::Unknown)
+                },
             )])
             .build()
             .expect("ids of the row's format")
@@ -285,6 +288,31 @@ mod tests {
             },
             verdict: Verdict { tail, latency },
         }
+    }
+
+    /// **A row's vendor is kept as the plugin gave it**: a vendor reads back `Some`, and a
+    /// plugin that gave none reads back `None`.
+    #[test]
+    fn a_rows_vendor_or_the_lack_of_one_round_trips() {
+        let mut db = db_of(&["named"]);
+        let mut anonymous = row("anonymous");
+        let FileState::Probed { plugins, .. } = &mut anonymous.state else {
+            unreachable!("a probed row");
+        };
+        plugins[0].descriptor.vendor = None;
+        db.apply(RowChange::put("/plugins/anonymous.vst3", anonymous));
+        let back = from_json(&to_json(&db)).unwrap();
+        let vendor_of = |name: &str| {
+            let row = back
+                .row(Path::new(&format!("/plugins/{name}.vst3")))
+                .unwrap();
+            let FileState::Probed { plugins, .. } = &row.state else {
+                unreachable!("a probed row");
+            };
+            plugins[0].descriptor.vendor.clone()
+        };
+        assert_eq!(vendor_of("named"), Some("Tutti".to_string()));
+        assert_eq!(vendor_of("anonymous"), None);
     }
 
     /// **A populated database survives a round trip**: probed rows, a

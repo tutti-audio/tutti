@@ -3,7 +3,7 @@
 use super::*;
 use crate::host::midi_mapping::{declared_assignments, scan};
 use tutti_plugin_types::{
-    Cacheability, MainThreadMarker, MainWorkHandle, PluginId, PluginRef, PluginVersion, Uid,
+    Cacheability, MainThreadMarker, MainWorkHandle, PluginId, PluginRef, Uid,
 };
 use tutti_vst3_ffi::RestartFlags;
 
@@ -379,22 +379,6 @@ pub(super) fn check_exists(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One factory class — the handful of fields that must stay together when
-/// walking the `IPluginFactory`. Returned by [`find_audio_class`].
-pub(in crate::host) struct AudioClass {
-    /// The class id, as `IPluginFactory::createInstance` takes it.
-    pub cid: [i8; 16],
-    /// Display name from `PClassInfo::name`.
-    pub name: String,
-    /// Per-class vendor, when declared. `None` falls back to the factory's.
-    pub vendor: Option<String>,
-    /// Per-class version string, when declared.
-    pub version: Option<String>,
-    /// `|`-delimited subcategories (`"Fx|Reverb"`), when declared. `None` when
-    /// the factory is v1-only, which cannot report them at all.
-    pub sub_categories: Option<String>,
-}
-
 pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
     if library.count_classes() == 0 {
         return Err(Vst3Error::LoadFailed {
@@ -415,31 +399,11 @@ pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
 /// component. A describe never initializes, and the load path reads them after
 /// `initialize` (`Vst3Loaded::reconcile_bus_counts`).
 pub(super) fn build_plugin_info_raw(library: &Library, class: &AudioClass) -> PluginInfo {
-    // The class's own vendor wins over the factory's: `ipluginbase.h:357`
-    // documents the field as "overwrite vendor information from factory info".
-    // They differ on distributor-published bundles, where the factory names the
-    // distributor and the class names the maker — reading only the factory
-    // credits the wrong one.
-    let vendor = class.vendor.clone().unwrap_or_else(|| {
-        library
-            .factory_info()
-            .map(|info| info.vendor)
-            .unwrap_or_default()
-    });
-    // The real version string lives on the class (e.g. "1.0.0.512",
-    // Major.Minor.Subversion.Build), and is kept as the plugin wrote it. A class that
-    // declares none is `Absent`.
-    let version = PluginVersion::text(class.version.clone().unwrap_or_default());
-
-    PluginInfo::new(id_of(&class.cid), class.name.clone())
-        .vendor(vendor)
-        .version(version)
-        .audio_io(0, 0)
-        .bus_channels(Vec::new(), Vec::new())
-        .midi(false)
-        .midi_output(false)
-        .f64_support(false)
-        .sub_categories(class.sub_categories.clone())
+    PluginInfo::from_class(
+        id_of(&class.cid),
+        class,
+        library.factory_info().and_then(|info| info.vendor),
+    )
 }
 
 /// The id of the class whose raw id is `cid`: the SDK's `TUID` bytes (signed on

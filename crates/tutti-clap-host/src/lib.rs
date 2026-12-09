@@ -64,7 +64,7 @@
 //! // `ClapLoaded` is the GUI / parameter / state stage. The rate and the block
 //! // length are not load parameters: they are the activation's.
 //! let loaded = ClapLoaded::load(main, &work, "/usr/lib/clap/MyPlugin.clap", LoadOptions::default())?;
-//! println!("{} by {}", loaded.info().name, loaded.info().vendor);
+//! println!("{} by {:?}", loaded.info().name, loaded.info().vendor);
 //!
 //! // A refusal hands the plugin back in the error, so a plugin that declines f64
 //! // can be retried at f32 without reloading.

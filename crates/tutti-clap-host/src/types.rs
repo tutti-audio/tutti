@@ -9,6 +9,8 @@
 use bitflags::bitflags;
 use std::fmt;
 
+use tutti_clap_ffi::DescriptorInfo;
+
 pub use tutti_plugin_types::{
     ChannelLayout, ContentScale, EditorCapabilities, NoteExpressionType, ParameterChanges,
     ParameterPoint, ParameterQueue, PluginVersion, TransportInfo, WindowHandle, WireMidi,
@@ -24,8 +26,8 @@ pub struct PluginInfo {
     pub id: String,
     /// Display name for user-facing lists.
     pub name: String,
-    /// Vendor name; empty when the descriptor omits it.
-    pub vendor: String,
+    /// Vendor name; `None` when the descriptor omits it.
+    pub vendor: Option<String>,
     /// The `clap_plugin_descriptor` version string verbatim, not parsed or ordered by this
     /// crate; [`PluginVersion::Absent`] when the descriptor omits it.
     pub version: PluginVersion,
@@ -38,6 +40,21 @@ pub struct PluginInfo {
     pub features: Vec<String>,
 }
 
+impl From<&DescriptorInfo> for PluginInfo {
+    /// The descriptor's strings as the plugin gave them: a vendor it left empty is `None`.
+    fn from(d: &DescriptorInfo) -> Self {
+        Self {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            vendor: d.vendor.clone(),
+            version: PluginVersion::text(d.version.clone()),
+            url: d.url.clone(),
+            description: d.description.clone(),
+            features: d.features.clone(),
+        }
+    }
+}
+
 impl PluginInfo {
     /// Creates a new [`PluginInfo`] with the given plugin ID and display name.
     /// Empty metadata fields but the id and name.
@@ -45,19 +62,12 @@ impl PluginInfo {
         Self {
             id: id.into(),
             name: name.into(),
-            vendor: String::new(),
+            vendor: None,
             version: PluginVersion::Absent,
             url: String::new(),
             description: String::new(),
             features: Vec::new(),
         }
-    }
-
-    /// Sets the plugin vendor (builder style).
-    #[must_use]
-    pub fn vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = vendor.into();
-        self
     }
 
     /// Sets the plugin version (builder style).
@@ -91,7 +101,8 @@ impl PluginInfo {
 
 impl fmt::Display for PluginInfo {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{} v{} by {}", self.name, self.version, self.vendor)
+        let vendor = self.vendor.as_deref().unwrap_or("unknown");
+        write!(f, "{} v{} by {}", self.name, self.version, vendor)
     }
 }
 

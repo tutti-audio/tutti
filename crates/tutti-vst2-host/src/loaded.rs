@@ -167,7 +167,7 @@ fn map_category(answer: std::result::Result<Category, vst::UnknownPrimitive>) ->
 /// let main = tutti_plugin_types::MainThreadMarker::new().expect("on the UI thread");
 /// let (_collector, work) = tutti_plugin_types::MainWork::new();
 /// let plugin = Vst2Loaded::load(main, &work, "/usr/lib/vst/MyPlugin.so")?;
-/// println!("{} by {}", plugin.metadata().name, plugin.metadata().vendor);
+/// println!("{} by {:?}", plugin.metadata().name, plugin.metadata().vendor);
 /// # Ok::<(), tutti_vst2_host::Vst2Error>(())
 /// ```
 pub struct Vst2Loaded {

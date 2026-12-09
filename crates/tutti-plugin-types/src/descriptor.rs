@@ -22,8 +22,8 @@ use crate::{ClapFeature, PluginRole, PluginVersion, Vst3SubCategories, Widths};
 pub struct PluginDescriptor {
     /// Display name.
     pub name: String,
-    /// Vendor / author string (may be empty).
-    pub vendor: String,
+    /// Vendor / author string; `None` when the plugin gave none.
+    pub vendor: Option<String>,
     /// The version the plugin declares, in its format's own shape.
     pub version: PluginVersion,
     /// The plugin's native classification, carried verbatim from its format.
@@ -151,13 +151,13 @@ impl PluginDescriptor {
         self.editor.is_present()
     }
 
-    /// Creates a descriptor with a name and class; the vendor is empty, the
+    /// Creates a descriptor with a name and class; the vendor is `None`, the
     /// version is [`PluginVersion::Absent`] and [`editor`](Self::editor) is
     /// [`EditorPresence::Unknown`].
     pub fn new(name: impl Into<String>, class: PluginClass) -> Self {
         Self {
             name: name.into(),
-            vendor: String::new(),
+            vendor: None,
             version: PluginVersion::Absent,
             class,
             editor: EditorPresence::Unknown,
@@ -442,6 +442,24 @@ mod tests {
             .expect("a record without `editor` parses, and reads it as unknown");
         assert_eq!(d.editor, EditorPresence::Unknown);
         assert_eq!(d.name, "AUDelay");
+    }
+
+    /// A vendor the plugin gave and one it did not survive the postcard wire
+    /// as themselves: an absent vendor never reads back as the empty string.
+    ///
+    /// Spec: tutti.load.describe#1
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_vendor_survives_the_postcard_round_trip_as_given() {
+        for want in [None, Some("Tutti".to_string())] {
+            let d = PluginDescriptor {
+                vendor: want.clone(),
+                ..PluginDescriptor::new("name", PluginClass::Unknown)
+            };
+            let bytes = postcard::to_allocvec(&d).expect("serialize");
+            let back: PluginDescriptor = postcard::from_bytes(&bytes).expect("deserialize");
+            assert_eq!(back.vendor, want);
+        }
     }
 
     /// The variant survives the postcard wire both IPC peers speak.

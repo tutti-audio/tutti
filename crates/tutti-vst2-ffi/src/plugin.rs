@@ -301,8 +301,8 @@ pub struct Info {
     /// The plugin's name (`effGetEffectName`, else `effGetProductString`).
     pub name: String,
 
-    /// The plugin's vendor (`effGetVendorString`).
-    pub vendor: String,
+    /// The plugin's vendor (`effGetVendorString`); `None` when it answered nothing.
+    pub vendor: Option<String>,
 
     /// Unique plugin ID, which identifies the plugin in a saved preset or project.
     pub unique_id: i32,
