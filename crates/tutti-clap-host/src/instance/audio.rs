@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{ByWidth, Float, InputOutput};
 use tutti_clap_ffi::{Planar, ProcessCall, ProcessError};
-use tutti_graph_node::UmpAt;
+use tutti_graph_node::{Helpers, UmpAt};
 use tutti_plugin_types::Flushed;
 use tutti_plugin_types::PluginError;
 use tutti_plugin_types::TransportChange;
@@ -88,7 +88,7 @@ impl<'a> ProcessOutputRef<'a> {
 /// })?;
 /// # Ok(()) }
 /// ```
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ClapProcessContext<'a> {
     /// MIDI to deliver during this block. Sorted by time before being handed
     /// to the plugin, so the caller need not pre-sort.
@@ -111,6 +111,25 @@ pub struct ClapProcessContext<'a> {
     /// at frame 0 or past the block is clamped into it. At most the graph's
     /// `MAX_TRANSPORT_CHANGES` are taken, the room reserved for them.
     pub transport_changes: &'a [TransportChange],
+    /// The render's helper threads, which serve the plugin's `clap.thread-pool`
+    /// `request_exec` for exactly the span of its `process` call. `None` lends
+    /// none: every request is refused, and the plugin runs its tasks itself.
+    pub helpers: Option<&'a dyn Helpers>,
+}
+
+/// Every field, the helpers as their participant count (a `dyn Helpers` has no
+/// `Debug`).
+impl std::fmt::Debug for ClapProcessContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClapProcessContext")
+            .field("midi", &self.midi)
+            .field("params", &self.params)
+            .field("expressions", &self.expressions)
+            .field("transport", &self.transport)
+            .field("transport_changes", &self.transport_changes)
+            .field("helpers", &self.helpers.map(Helpers::participants))
+            .finish()
+    }
 }
 
 impl ClapProcessor {
@@ -183,6 +202,7 @@ impl ClapProcessor {
                     ctx.expressions,
                     ctx.transport,
                     ctx.transport_changes,
+                    ctx.helpers,
                 )
             }
             (FloatWidth::F64, ByWidth::F64(io)) => {
@@ -196,6 +216,7 @@ impl ClapProcessor {
                     ctx.expressions,
                     ctx.transport,
                     ctx.transport_changes,
+                    ctx.helpers,
                 )
             }
             _ => Err(ClapError::FormatMismatch),
@@ -304,6 +325,7 @@ impl ClapProcessor {
         self.last_process_status() == CLAP_PROCESS_SLEEP
     }
 
+    #[allow(clippy::too_many_arguments)] // one block's inputs, as `process` splits them
     fn process_impl(
         &mut self,
         audio: Planar<'_, '_>,
@@ -313,6 +335,7 @@ impl ClapProcessor {
         note_expressions: &[ClapNoteExpression],
         transport: Option<&TransportInfo>,
         transport_changes: &[TransportChange],
+        helpers: Option<&dyn Helpers>,
     ) -> Result<ProcessOutputRef<'_>> {
         // Cheap early out; `AudioSide::process` checks again under the claim.
         if self.audio_side.is_retired() {
@@ -384,7 +407,7 @@ impl ClapProcessor {
 
         self.scratch.output_events.clear();
 
-        self.do_process(audio, num_samples, transport, drained)
+        self.do_process(audio, num_samples, transport, helpers, drained)
     }
 
     /// Delivers `changes` between blocks with `clap.params.flush`, the
@@ -492,13 +515,12 @@ impl ClapProcessor {
         audio: Planar<'_, '_>,
         num_samples: u32,
         transport: Option<&TransportInfo>,
+        helpers: Option<&dyn Helpers>,
         drained: Generation,
     ) -> Result<ProcessOutputRef<'_>> {
         let clap_transport = transport.map(build_clap_transport);
         let steady_time = self.scratch.steady_time;
 
-        let pool = self.pool.lend();
-        let handle = pool.0.as_ref().map(|snapshot| &snapshot.handle);
         let AudioScratch {
             process,
             input_events,
@@ -515,9 +537,8 @@ impl ClapProcessor {
             transport: clap_transport.as_ref(),
             in_events: &*input_events,
             out_events: output_events,
-            pool: handle,
+            helpers,
         });
-        drop(pool);
         // The plugin has the values the drain took once its call returned: a
         // call that never reached the plugin leaves them to the next one.
         if matches!(outcome, Ok(_) | Err(ProcessError::PluginReturnedError)) {

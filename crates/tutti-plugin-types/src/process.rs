@@ -8,7 +8,7 @@
 //! crates speak the same vocabulary.
 
 use arrayvec::ArrayVec;
-use tutti_graph_node::{Offset, RtRecord, UmpAt};
+use tutti_graph_node::{Helpers, Offset, RtRecord, UmpAt};
 
 use crate::{
     Changes, ChordValue, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
@@ -44,7 +44,7 @@ pub struct ExpressiveContext<'a> {
 /// Each gated field is `Some` only when the matching [`HostGates`](crate::HostGates)
 /// field is on — the host gates the send on the flag, never on the plugin's
 /// format.
-#[derive(Default, Debug)]
+#[derive(Default)]
 pub struct ProcessContext<'a> {
     /// MIDI for this block, in ascending time order. An empty slice rather than
     /// an `Option` — every format takes MIDI, so there is no "did not send"
@@ -66,6 +66,27 @@ pub struct ProcessContext<'a> {
     pub transport_changes: &'a [TransportChange],
     /// Sent only when [`HostGates::sequencer_context`](crate::HostGates::sequencer_context) is on.
     pub expressive: Option<ExpressiveContext<'a>>,
+    /// The render's helper threads, lent for this block's `process` call.
+    /// `None` when none are lent (inside a block the executor spreads over its
+    /// pool): a request for them is refused. Only the CLAP host reads it, to
+    /// serve `clap.thread-pool`.
+    pub helpers: Option<&'a dyn Helpers>,
+}
+
+/// Every field, the helpers as their participant count (a `dyn Helpers` has no
+/// `Debug`).
+impl std::fmt::Debug for ProcessContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessContext")
+            .field("midi_events", &self.midi_events)
+            .field("param_changes", &self.param_changes)
+            .field("note_expression", &self.note_expression)
+            .field("transport", &self.transport)
+            .field("transport_changes", &self.transport_changes)
+            .field("expressive", &self.expressive)
+            .field("helpers", &self.helpers.map(Helpers::participants))
+            .finish()
+    }
 }
 
 impl<'a> ProcessContext<'a> {
@@ -118,6 +139,13 @@ impl<'a> ProcessContext<'a> {
     #[must_use]
     pub fn expressive(mut self, ctx: ExpressiveContext<'a>) -> Self {
         self.expressive = Some(ctx);
+        self
+    }
+
+    /// Lends the render's helper threads for this block (builder).
+    #[must_use]
+    pub fn helpers(mut self, helpers: &'a dyn Helpers) -> Self {
+        self.helpers = Some(helpers);
         self
     }
 }

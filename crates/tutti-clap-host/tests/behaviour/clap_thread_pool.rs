@@ -1,5 +1,5 @@
-//! `clap.thread-pool`: the host runs a plugin's tasks on the pool it was given
-//! (`ClapLoaded::set_thread_pool`), and refuses every request it must.
+//! `clap.thread-pool`: the host runs a plugin's tasks on the helpers the block
+//! is lent (`ClapProcessContext::helpers`), and refuses every request it must.
 //!
 //! The reference plugin's thread-pool probe asks for N tasks per `process`
 //! and records, right after `request_exec` returns, whether every index ran
@@ -11,18 +11,16 @@
 //! without it the no-alloc test below would pass unconditionally.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 use tutti_platform::Instant;
 use tutti_rt::Mutex;
 
 use tutti_buffers::InputOutput;
-use tutti_clap_ffi::GraphPool;
 use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions};
 use tutti_clap_test_plugin::ThreadPoolCapture;
 use tutti_graph::Pool;
 use tutti_graph::WorkerPool;
-use tutti_graph_node::Helpers;
+use tutti_graph_node::{CallerOnly, Helpers};
 
 use crate::support::active::{Activate, Active, ActiveExt};
 use crate::support::main_thread;
@@ -99,8 +97,9 @@ fn load(tasks: u32, task_us: u32, nested: bool) -> Active<f32> {
         .expect("reference plugin activates")
 }
 
-/// One block, on stack buffers only (so it can run inside a no-alloc gate).
-fn block(inst: &mut Active<f32>) {
+/// One block lent `helpers`, on stack buffers only (so it can run inside a
+/// no-alloc gate).
+fn block(inst: &mut Active<f32>, helpers: Option<&dyn Helpers>) {
     let (inl, inr) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
     let (mut outl, mut outr) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
     let outs: &mut [&mut [f32]] = &mut [&mut outl[..], &mut outr[..]];
@@ -108,8 +107,14 @@ fn block(inst: &mut Active<f32>) {
     let mut buffer =
         InputOutput::from_slices(tutti_plugin_types::Samples::new(ins[0].len()), ins, outs)
             .expect("equal channels");
-    inst.process(&mut buffer, &ClapProcessContext::default())
-        .expect("block processes");
+    inst.process(
+        &mut buffer,
+        &ClapProcessContext {
+            helpers,
+            ..Default::default()
+        },
+    )
+    .expect("block processes");
 }
 
 /// `request_exec` with the last processing instance's host, from this thread
@@ -123,13 +128,11 @@ fn request_now(tasks: u32) -> i32 {
     }
 }
 
-fn pool(participants: usize) -> Arc<WorkerPool> {
-    Arc::new(
-        WorkerPool::builder()
-            .num_threads(participants)
-            .build()
-            .expect("a worker pool"),
-    )
+fn pool(participants: usize) -> WorkerPool {
+    WorkerPool::builder()
+        .num_threads(participants)
+        .build()
+        .expect("a worker pool")
 }
 
 /// Blocks until the capture shows a request spread over several threads,
@@ -144,44 +147,52 @@ fn until_spread(mut one: impl FnMut()) -> ThreadPoolCapture {
     capture()
 }
 
-/// With no pool, every request is refused, so the plugin runs its tasks
-/// itself (`ext/thread-pool.h`: `false` means the host did not run them).
+/// With no helpers lent (a block inside a spread block), every request is
+/// refused, so the plugin runs its tasks itself (`ext/thread-pool.h`: `false`
+/// means the host did not run them).
+/// Spec: tutti.services.pool#2, tutti.ext-clap-thread-pool.model#4
 #[test]
-fn without_a_pool_every_request_is_refused() {
+fn with_no_helpers_every_request_is_refused() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(8, 0, false);
     for _ in 0..4 {
-        block(&mut inst);
+        block(&mut inst, None);
     }
     let cap = capture();
     assert!(cap.host_offers, "the host offers clap.thread-pool");
     assert_eq!((cap.requests, cap.accepted, cap.refused), (4, 0, 4));
 }
 
-/// A pool of one participant is no pool: the plugin's own fallback does as
-/// well, so the request is refused.
+/// One participant is a pool of one included: `CallerOnly` runs the job once
+/// on the caller, so every index runs exactly once and the request is served.
+/// Spec: tutti.ext-clap-thread-pool.model#2
 #[test]
-fn a_pool_of_one_is_refused() {
+fn one_participant_runs_every_task_once() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(8, 0, false);
-    inst.set_thread_pool(Some(pool(1)));
     for _ in 0..4 {
-        block(&mut inst);
+        block(&mut inst, Some(&CallerOnly));
     }
     let cap = capture();
-    assert_eq!((cap.accepted, cap.refused), (0, 4));
+    assert_eq!(
+        (cap.requests, cap.accepted, cap.refused),
+        (4, 4, 0),
+        "{cap:?}"
+    );
+    assert_eq!(cap.accepted_incomplete, 0, "{cap:?}");
+    assert_eq!(cap.max_threads, 1, "{cap:?}");
 }
 
-/// With a pool, every request is accepted; when `request_exec` returns,
-/// every task index has run exactly once; and the pool's helpers take part.
-/// Spec: clap.ext.thread_pool.host.request_exec, clap.ext.thread_pool.exec
+/// With helpers, every request is accepted; when `request_exec` returns,
+/// every task index has run exactly once; and the helpers take part.
+/// Spec: clap.ext.thread_pool.host.request_exec, clap.ext.thread_pool.exec, tutti.services.pool#1, tutti.ext-clap-thread-pool.model#2, tutti.ext-clap-thread-pool.header#3, tutti.ext-clap-thread-pool.header#4
 #[test]
 #[cfg_attr(miri, ignore = "threads and a dlopen'd plugin")]
-fn a_pool_runs_every_task_once_before_the_request_returns() {
+fn helpers_run_every_task_once_before_the_request_returns() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(16, 50, false);
-    assert!(inst.set_thread_pool(Some(pool(4))).is_none());
-    let cap = until_spread(|| block(&mut inst));
+    let helpers = pool(4);
+    let cap = until_spread(|| block(&mut inst, Some(&helpers)));
     assert!(cap.requests >= 50);
     assert_eq!(cap.accepted, cap.requests, "every request accepted");
     assert_eq!(cap.refused, 0);
@@ -193,30 +204,19 @@ fn a_pool_runs_every_task_once_before_the_request_returns() {
     assert!(cap.max_threads <= 4);
 }
 
-/// Taking the pool back makes the next request refused again.
-#[test]
-fn removing_the_pool_refuses_again() {
-    let _l = PROBE_LOCK.lock();
-    let mut inst = load(4, 0, false);
-    inst.set_thread_pool(Some(pool(2)));
-    block(&mut inst);
-    assert!(inst.set_thread_pool(None).is_some());
-    block(&mut inst);
-    let cap = capture();
-    assert_eq!((cap.accepted, cap.refused), (1, 1));
-}
-
 /// A request from inside a task — on a helper, or on the caller while its
 /// request runs — is refused: the header says it "can't be called ... from
 /// the thread pool".
+///
+/// Spec: tutti.services.pool#4, tutti.services.pool#5, tutti.ext-clap-thread-pool.header#2
 #[test]
 #[cfg_attr(miri, ignore = "threads and a dlopen'd plugin")]
 fn a_request_from_inside_a_task_is_refused() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(8, 0, true);
-    inst.set_thread_pool(Some(pool(4)));
+    let helpers = pool(4);
     for _ in 0..50 {
-        block(&mut inst);
+        block(&mut inst, Some(&helpers));
     }
     let cap = capture();
     assert_eq!(cap.accepted, 50);
@@ -228,13 +228,14 @@ fn a_request_from_inside_a_task_is_refused() {
 /// running on the same pool — a parallel graph block's worker — has its
 /// request refused rather than waiting on the job it was made from: the
 /// block returns (no deadlock), and the plugin runs its tasks itself.
+///
+/// Spec: tutti.services.pool#2, tutti.ext-clap-thread-pool.header#1
 #[test]
 #[cfg_attr(miri, ignore = "threads and a dlopen'd plugin")]
 fn a_request_from_a_pool_worker_is_refused() {
     let _l = PROBE_LOCK.lock();
     let shared = pool(4);
     let mut inst = load(16, 0, false);
-    inst.set_thread_pool(Some(shared.clone()));
     let slot = Mutex::new(&mut inst);
     let processed = std::sync::atomic::AtomicU32::new(0);
     for _ in 0..50 {
@@ -242,7 +243,7 @@ fn a_request_from_a_pool_worker_is_refused() {
         // takes the plugin runs its `process` inside the job.
         shared.run(4, &|_| {
             if let Some(mut inst) = slot.try_lock() {
-                block(&mut inst);
+                block(&mut inst, Some(&shared));
                 processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         });
@@ -255,18 +256,18 @@ fn a_request_from_a_pool_worker_is_refused() {
 
 /// A request naming another instance's host is refused, even from inside
 /// this instance's `process` on the thread serving its request.
+///
+/// Spec: tutti.services.pool#2, tutti.ext-clap-thread-pool.amb#2
 #[test]
 fn a_request_naming_another_instance_is_refused() {
     let _l = PROBE_LOCK.lock();
     let mut a = load(4, 0, false);
     let mut b = load(4, 0, false);
-    a.set_thread_pool(Some(pool(2)));
-    b.set_thread_pool(Some(pool(2)));
-    block(&mut b);
+    block(&mut b, Some(&CallerOnly));
     switch_bool(b"tutti_test_plugin_set_thread_pool_foreign\0", true);
     // `a` names `b`'s host, then `b` names `a`'s.
-    block(&mut a);
-    block(&mut b);
+    block(&mut a, Some(&CallerOnly));
+    block(&mut b, Some(&CallerOnly));
     switch_bool(b"tutti_test_plugin_set_thread_pool_foreign\0", false);
     let cap = capture();
     assert_eq!(
@@ -279,24 +280,23 @@ fn a_request_naming_another_instance_is_refused() {
 /// A request made after `process` returned is refused, even on the thread
 /// that called `process` and with the instance's own host: the request is
 /// served only for the span of the call.
-/// Spec: clap.ext.thread_pool.host.request_exec
+/// Spec: clap.ext.thread_pool.host.request_exec, tutti.services.pool#2, tutti.ext-clap-thread-pool.header#5
 #[test]
 fn a_request_after_process_returns_is_refused() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(4, 0, false);
-    inst.set_thread_pool(Some(pool(2)));
-    block(&mut inst);
+    block(&mut inst, Some(&CallerOnly));
     assert_eq!(capture().accepted, 1, "the block itself is served");
     assert_eq!(request_now(4), 0, "a request outside `process` is refused");
     let from_another = std::thread::spawn(|| request_now(4)).join().unwrap();
     assert_eq!(from_another, 0, "and from another thread");
 }
 
-/// The pool, gated: every participant's share of a job runs inside
+/// The helpers, gated: every participant's share of a job runs inside
 /// `assert_no_alloc`, helpers included.
-struct GatedPool(WorkerPool);
+struct GatedHelpers(WorkerPool);
 
-impl Helpers for GatedPool {
+impl Helpers for GatedHelpers {
     fn participants(&self) -> usize {
         self.0.participants()
     }
@@ -306,28 +306,15 @@ impl Helpers for GatedPool {
     }
 }
 
-impl Pool for GatedPool {
-    fn run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) {
-        self.0
-            .run(wake, &|i| assert_no_alloc::assert_no_alloc(|| job(i)));
-    }
-    fn waits(&self) -> tutti_rt::BlockWaits {
-        self.0.waits()
-    }
-}
-
-fn gated(participants: usize) -> Arc<GraphPool> {
-    let wrapped = Arc::new(GatedPool(
+fn gated(participants: usize) -> GatedHelpers {
+    GatedHelpers(
         WorkerPool::builder()
             .num_threads(participants)
             .spin_budget(Duration::from_micros(1))
             .idle(Duration::from_micros(1))
             .build()
             .expect("a worker pool"),
-    ));
-    // SAFETY: `GatedPool` forwards `try_run` to a `WorkerPool` and only wraps
-    // the job it runs in the allocation gate, so the pool's contract holds.
-    Arc::new(unsafe { GraphPool::from_pool_for_test(wrapped) })
+    )
 }
 
 /// Serving requests allocates nothing on the audio thread or on the
@@ -337,12 +324,12 @@ fn gated(participants: usize) -> Arc<GraphPool> {
 fn serving_requests_does_not_allocate() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(16, 20, false);
-    inst.set_task_pool(Some(gated(4)));
+    let helpers = gated(4);
     // Warm-up outside the gate: the first block starts processing.
-    block(&mut inst);
+    block(&mut inst, Some(&helpers));
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..200 {
-            block(&mut inst);
+            block(&mut inst, Some(&helpers));
         }
     });
     let cap = capture();
@@ -359,13 +346,13 @@ fn serving_requests_does_not_allocate() {
 fn a_task_that_logs_does_not_allocate() {
     let _l = PROBE_LOCK.lock();
     let mut inst = load(16, 20, false);
-    inst.set_task_pool(Some(gated(4)));
-    block(&mut inst);
+    let helpers = gated(4);
+    block(&mut inst, Some(&helpers));
     switch_bool(b"tutti_test_plugin_set_thread_pool_log\0", true);
     let lost = tutti_plugin_types::Control::log_lines_lost(inst.loaded()).lost;
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..200 {
-            block(&mut inst);
+            block(&mut inst, Some(&helpers));
         }
     });
     switch_bool(b"tutti_test_plugin_set_thread_pool_log\0", false);

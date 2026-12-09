@@ -766,3 +766,40 @@ in_both_hostings! {
         );
     }
 }
+
+/// The node lends the plugin the render's helpers: a plugin that asks for tasks
+/// in `process` has each index run exactly once and the request answered `true`.
+/// The graph here has no pool, so the helpers are the caller alone
+/// ([`tutti_graph_node::CallerOnly`]), a participant count of one. The plugin's
+/// counters live in this process's copy of the image, so only the in-process
+/// hosting reads them; the served hosting's twin is the server's
+/// `a_thread_pool_plugin_has_its_requests_served_here`.
+///
+/// Spec: tutti.services.pool#1, tutti.services.pool#3, tutti.ext-clap-thread-pool.model#1, tutti.ext-clap-thread-pool.model#2, tutti.ext-clap-thread-pool.hosting#1
+#[test]
+fn in_process_the_node_serves_a_plugins_requests_on_the_renders_helpers() {
+    let _lock = tutti_fixtures::machine_lock();
+    let image = ClapProbe::open(
+        &tutti_fixtures::cdylib("tutti_clap_test_plugin", "tutti-clap-test-plugin"),
+        tutti_fixtures::clap_probe(),
+    );
+    // Read once, when the plugin loads.
+    image.set_thread_pool_tasks(8);
+    let mut probe = HostedProbe::load(
+        Hosting::InProcess,
+        LOAD_RATE,
+        REFUSED_RATE,
+        Render::Takes,
+        GuiMode::Absent,
+    );
+    assert!(probe.renders_live(), "the plugin renders at {LOAD_RATE}");
+    image.set_thread_pool_tasks(0);
+    let cap = image.thread_pool_capture();
+    assert!(cap.requests >= 2, "{cap:?}");
+    assert_eq!(
+        (cap.accepted, cap.refused, cap.accepted_incomplete),
+        (cap.requests, 0, 0),
+        "{cap:?}"
+    );
+    probe.dropped();
+}

@@ -586,6 +586,7 @@ fn probe_exit::ProbeExit::from_code
 fn probe_wire::read_result
 fn probe_wire::write_result
 fn process::ProcessContext::expressive
+fn process::ProcessContext::helpers
 fn process::ProcessContext::midi
 fn process::ProcessContext::new
 fn process::ProcessContext::note_expression

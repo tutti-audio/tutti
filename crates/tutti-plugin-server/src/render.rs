@@ -47,6 +47,8 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::Float;
 use tutti_buffers::FloatWidth;
+use tutti_graph::WorkerPool;
+use tutti_graph_node::Helpers;
 use tutti_plugin_ipc::{
     ApplyOutcome, AudioReply, AudioRequest, BlockWrites, Refusals, SlabLayout, SlabWriter,
 };
@@ -242,6 +244,9 @@ pub(crate) enum ToRender {
     /// values in, for the main thread to tell the plugin's edit controller of
     /// ([`Session::tick`](crate::session::Session::tick)).
     Informs(EditWriter),
+    /// The helper threads the plugin's blocks are lent (none: the caller
+    /// alone), which stay until the plugin is unseated or another arrives.
+    Helpers(Option<WorkerPool>),
     /// New figures for the blocks that follow.
     Config(RenderConfig),
     /// The plugin's end: its Processor arrives in it.
@@ -271,6 +276,10 @@ pub(crate) enum Back {
     /// The writer of the slots a new one replaced.
     #[expect(dead_code, reason = "handed back only to be dropped")]
     Informs(EditWriter),
+    /// The helper threads a new set replaced, or an unseat ended: dropping them
+    /// joins their threads.
+    #[expect(dead_code, reason = "handed back only to be dropped")]
+    Helpers(WorkerPool),
     /// Why the plugin failed a block, for the main thread to log.
     Failure(BlockFault),
     /// Why the plugin failed a parameter flush, on the same schedule as a
@@ -591,6 +600,9 @@ pub(crate) struct RenderSide {
     back: RingWriter<Back>,
     slab: Option<SlabWriter>,
     pipeline: AudioPipeline,
+    /// The helper threads the seated plugin's blocks are lent
+    /// ([`AudioBlock`]'s `extras.helpers`); none lends the caller alone.
+    helpers: Option<WorkerPool>,
     config: RenderConfig,
     seat: Option<Box<dyn RenderEnd>>,
     /// Where each block leaves the last value it carried for each parameter,
@@ -654,6 +666,7 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
             back: back_tx,
             slab: None,
             pipeline,
+            helpers: None,
             config,
             seat: None,
             informs: Informs::new(loads),
@@ -668,6 +681,14 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
 }
 
 impl RenderSide {
+    /// Lends `helpers` to the blocks that follow, handing back the set they
+    /// replace.
+    fn install_helpers(&mut self, helpers: Option<WorkerPool>) {
+        if let Some(old) = std::mem::replace(&mut self.helpers, helpers) {
+            self.give_back(Back::Helpers(old));
+        }
+    }
+
     /// Applies what the main thread queued. Allocates and frees nothing: a
     /// command carries finished values, and what a swap replaces goes back to
     /// the main thread.
@@ -696,6 +717,7 @@ impl RenderSide {
                         self.give_back(Back::Informs(old));
                     }
                 }
+                ToRender::Helpers(helpers) => self.install_helpers(helpers),
                 ToRender::Config(config) => {
                     self.config = config;
                     if let Some(seat) = self.seat.as_mut() {
@@ -709,6 +731,7 @@ impl RenderSide {
                     }
                 }
                 ToRender::Unseat => {
+                    self.install_helpers(None);
                     if let Some(old) = self.seat.take() {
                         self.give_back(Back::Seat(old));
                     }
@@ -937,6 +960,7 @@ impl RenderSide {
         let Self {
             slab,
             pipeline,
+            helpers,
             seat,
             back,
             losses,
@@ -950,6 +974,13 @@ impl RenderSide {
             return Ok(silent());
         };
 
+        let block = AudioBlock {
+            extras: ProcessExtras {
+                helpers: helpers.as_ref().map(|pool| pool as &dyn Helpers),
+                ..block.extras
+            },
+            ..block
+        };
         let mut output = pipeline.process(seat.as_mut(), slab, block);
         if let Some(fault) = output.failure.take() {
             *failures += 1;

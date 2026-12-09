@@ -134,6 +134,9 @@ where
             tempo,
         } = self;
         let size = io.frames();
+        // The render's helpers for this block's `process` calls, `None` inside a
+        // spread block.
+        let helpers = io.helpers();
         // The MIDI a reset or a re-prepare dropped with the chunk in flight.
         if this.owed_lost > 0 {
             io.count_lost(std::mem::take(&mut this.owed_lost));
@@ -336,6 +339,7 @@ where
                         transport: &this.chunk_info,
                         changes: this.changes.as_slice(),
                         expressive: expressive(gates, &this.chords, &this.scales),
+                        helpers,
                     },
                     &ins,
                     &mut outs,
@@ -546,6 +550,7 @@ where
                     transport: &transport,
                     changes: this.changes.as_slice(),
                     expressive: expressive(gates, &this.chords, &this.scales),
+                    helpers,
                 },
                 &ins,
                 &mut outs,

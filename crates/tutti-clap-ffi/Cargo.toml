@@ -32,8 +32,7 @@ bitflags = "2"
 tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # The sample width a CLAP port carries (`Float`).
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
-# `GraphPool`: a graph worker pool as the `TaskPool` that serves `clap.thread-pool`.
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+# `Helpers`: the threads a block's `clap.thread-pool` requests run on.
 tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 # `with_no_denormals`: the guard around a plugin's process call.
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }

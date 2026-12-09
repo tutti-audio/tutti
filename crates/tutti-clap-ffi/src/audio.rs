@@ -12,10 +12,11 @@ use clap_sys::process::{CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process}
 
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Planes, PlanesMut};
+use tutti_graph_node::Helpers;
 
 use crate::events::{EventSink, EventSource, with_input, with_output};
 use crate::plugin::{Core, InPlace, PortLayout};
-use crate::pool::{PoolHandle, PoolRequest};
+use crate::pool::PoolRequest;
 use crate::roles::Refused;
 
 /// Why a block did not run, or ran and failed.
@@ -429,8 +430,9 @@ pub struct ProcessCall<'a, 'b> {
     pub in_events: &'a dyn EventSource,
     /// Where the plugin's events go.
     pub out_events: &'a mut dyn EventSink,
-    /// A pool to serve `clap.thread-pool` requests on, if any.
-    pub pool: Option<&'a PoolHandle>,
+    /// The helpers to serve `clap.thread-pool` requests on for this call, or
+    /// `None` to refuse them.
+    pub helpers: Option<&'a dyn Helpers>,
 }
 
 impl std::fmt::Debug for ProcessCall<'_, '_> {
@@ -541,7 +543,7 @@ impl AudioSide {
     /// Runs one block: starts processing if it is not, binds the buffers and
     /// calls `process`.
     ///
-    /// Takes the audio claim for the whole call. A pool in `call` serves the
+    /// Takes the audio claim for the whole call. Helpers in `call` serve the
     /// plugin's `request_exec` calls for exactly the span of the plugin's
     /// `process`.
     ///
@@ -562,7 +564,7 @@ impl AudioSide {
             transport,
             in_events,
             out_events,
-            pool,
+            helpers,
         } = call;
         // A block of the wrong width is refused before anything else, so the
         // answer does not depend on the instance's state.
@@ -655,10 +657,10 @@ impl AudioSide {
                     // transport is borrowed from the caller. The claim is held,
                     // so this is the only audio-side call.
                     let run = || unsafe { process_fn(plugin, &data) };
-                    // A handle made for another instance is ignored.
-                    match pool.filter(|handle| handle.is_for(&self.core)) {
-                        Some(handle) => {
-                            PoolRequest::new(self.core.host_id(), handle, plugin).serve(run)
+                    // The `exec` is this instance's own, read from its vtable.
+                    match helpers.zip(self.core.thread_pool_exec()) {
+                        Some((helpers, exec)) => {
+                            PoolRequest::new(self.core.host_id(), helpers, plugin, exec).serve(run)
                         }
                         None => run(),
                     }

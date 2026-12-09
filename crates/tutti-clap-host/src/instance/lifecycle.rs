@@ -12,7 +12,6 @@ use super::config::{AudioScratch, INPUT_NOTE_EXPRESSIONS, RangeTable};
 use super::controller::ClapController;
 use super::params::declared_ids;
 use super::processor::{ClapProcessor, ProcessorParts};
-use super::thread_pool::PoolCell;
 use crate::error::{ClapError, LoadStage, Result};
 use crate::events::{InputRooms, OutputRooms};
 use crate::types::{ParameterChanges, ParameterQueue, PluginInfo};
@@ -58,6 +57,13 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
 }
 
 impl ClapLoaded {
+    /// Whether the plugin implements `clap.thread-pool` (it has tasks it can
+    /// spread over the render's helpers, which `process` is lent).
+    #[must_use]
+    pub fn supports_thread_pool(&self) -> bool {
+        self.plugin.supports_thread_pool()
+    }
+
     /// Tells the plugin `mode` through `clap.render`: what it answered, which
     /// [`Driven::set_render_mode`](tutti_plugin_types::Driven::set_render_mode) and an activation both report.
     pub(super) fn tell_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeAnswer {
@@ -198,7 +204,6 @@ impl ClapLoaded {
 
         let declared = declared_ids(&self.params);
         let ranges = Publisher::new(table);
-        let pools = Publisher::new(PoolCell(self.pool_snapshot()));
         let channels = |ports: &tutti_plugin_types::BusChannels| -> Vec<u32> {
             ports.iter().map(|c| u32::from(c.count())).collect()
         };
@@ -220,7 +225,6 @@ impl ClapLoaded {
         let reports = self.lane.lend(declared);
         let processor = ClapProcessor::new(ProcessorParts {
             audio_side,
-            pool: pools.reader(),
             input_ports,
             output_ports,
             max_frames: max_block.get_u32(),
@@ -230,7 +234,7 @@ impl ClapLoaded {
             reports,
             lines,
         });
-        let controller = ClapController::new(self, sink, ranges, pools);
+        let controller = ClapController::new(self, sink, ranges);
         Ok(Activation {
             processor,
             controller,

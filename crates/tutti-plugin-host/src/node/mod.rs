@@ -22,6 +22,8 @@ mod client;
 mod control_backend;
 mod fork;
 mod graph;
+#[cfg(test)]
+mod helpers_tests;
 mod host_edits;
 mod instance;
 #[cfg(test)]
