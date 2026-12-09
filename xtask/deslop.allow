@@ -71,8 +71,6 @@ module-cycle xtask::gates::carry,xtask::gates::conformance
 module-cycle xtask::gates::umbrella,xtask::gates::umbrella_collisions,xtask::gates::umbrella_root
 tangle tutti_alsa_ffi::client::Client,tutti_alsa_ffi::client::QueueClock,tutti_alsa_ffi::poll::ClientHandle,tutti_alsa_ffi::poll::Poller
 tangle tutti_buffers::bed::Bed,tutti_buffers::topology::ChannelTopology
-tangle tutti_buffers::channel_set::ChannelSet,tutti_buffers::channel_set::wire::ChannelSetWire
-tangle tutti_buffers::fold::Fold,tutti_buffers::fold::levels::FoldSpec
 tangle tutti_clap_ffi::library::Bundle,tutti_clap_ffi::plugin::Plugin
 tangle tutti_clap_host::instance::ClapLoaded,tutti_clap_host::instance::controller::ClapController,tutti_clap_host::instance::editor_instance::ClapEditor,tutti_clap_host::support::active::Active,tutti_clap_host::support::active::Clap
 tangle tutti_cpal::driver::TuttiDriver,tutti_cpal::output::AudioEngine
@@ -437,7 +435,6 @@ shallow-module tutti_vst3_ffi::types
 shallow-module tutti_vst3_ffi::types::events
 wide-directory crates/
 wide-directory crates/tutti-au-host/tests/
-wide-directory crates/tutti-buffers/src/
 wide-directory crates/tutti-clap-host/src/instance/
 wide-directory crates/tutti-codec/src/
 wide-directory crates/tutti-cpal/src/

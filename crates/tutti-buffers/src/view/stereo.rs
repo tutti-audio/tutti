@@ -1,7 +1,8 @@
 //! [`StereoPlanes`]: exactly two equal-length planes.
 
+use super::bounds;
 use crate::ChannelLayout;
-use crate::{BufferError, Mono, Sample, bounds};
+use crate::{BufferError, Mono, Sample};
 use core::fmt;
 use core::ops::Range;
 use tutti_units::Samples;
