@@ -1,7 +1,7 @@
 use super::*;
 use tutti_curve::Breakpoint;
 use tutti_curve::Exponent;
-use tutti_units::Mix;
+use tutti_units::{LineRange, Mix};
 
 fn trajectory() -> Trajectory<Mix> {
     let mut e = Trajectory::new();
@@ -57,13 +57,13 @@ fn trajectory_pieces_are_its_breakpoints() {
 fn a_bent_piece_is_no_segment() {
     assert!(
         trajectory()
-            .with_range(Mix::new(0.0), Mix::new(0.5))
+            .with_range(LineRange::new(Mix::new(0.0), Mix::new(0.5)).unwrap())
             .segment_at(Beat::new(1.5))
             .is_none()
     );
     assert!(
         trajectory()
-            .with_range(Mix::new(0.0), Mix::new(1.0))
+            .with_range(LineRange::new(Mix::new(0.0), Mix::new(1.0)).unwrap())
             .segment_at(Beat::new(1.5))
             .is_some()
     );

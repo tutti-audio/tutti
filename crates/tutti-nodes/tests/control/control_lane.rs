@@ -604,7 +604,8 @@ fn an_export_is_the_live_render_bit_for_bit() {
         let shaped: Arc<dyn Curve> = {
             // A range cutting into the 1500 breakpoint bends its two pieces, which
             // go as grid pieces beside the exact ones.
-            let mut e = Trajectory::new().with_range(Hz::new(0.0), Hz::new(1200.0));
+            let mut e = Trajectory::new()
+                .with_range(LineRange::new(Hz::new(0.0), Hz::new(1200.0)).unwrap());
             e.add_breakpoint(
                 Breakpoint::new(Beat::new(0.0), Hz::new(300.0))
                     .law(Law::PowerIn(Exponent::of(2.0))),

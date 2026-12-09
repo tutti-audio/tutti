@@ -24,7 +24,7 @@
 
 use tutti_curve::{Breakpoint, Law, Trajectory};
 use tutti_modulation::Curve;
-use tutti_units::{Beat, BeatDuration, Unit};
+use tutti_units::{Beat, BeatDuration, LineRange, Unit};
 
 // ───────────────────────────── mode ──────────────────────────────
 
@@ -163,17 +163,17 @@ pub struct AutomationRecorder<U: Unit<Raw = f64>> {
 }
 
 impl<U: Unit<Raw = f64>> AutomationRecorder<U> {
-    /// A recorder over an empty trajectory clamped to `[min, max]`.
+    /// A recorder over an empty trajectory clamped to `range`.
     #[must_use]
-    pub fn new(mode: RecordMode, min: U, max: U) -> Self {
-        Self::with_config(mode, min, max, RecordingConfig::new())
+    pub fn new(mode: RecordMode, range: LineRange<U>) -> Self {
+        Self::with_config(mode, range, RecordingConfig::new())
     }
 
     /// [`new`](Self::new) with an explicit capture policy.
     #[must_use]
-    pub fn with_config(mode: RecordMode, min: U, max: U, config: RecordingConfig) -> Self {
+    pub fn with_config(mode: RecordMode, range: LineRange<U>, config: RecordingConfig) -> Self {
         Self {
-            trajectory: Trajectory::new().with_range(min, max),
+            trajectory: Trajectory::new().with_range(range),
             mode,
             take: None,
             config,
@@ -310,8 +310,12 @@ mod tests {
     use super::*;
     use tutti_units::Db;
 
+    fn unit_db() -> LineRange<Db> {
+        LineRange::new(Db::new(0.0), Db::new(1.0)).unwrap()
+    }
+
     fn recorder(mode: RecordMode) -> AutomationRecorder<Db> {
-        let mut r = AutomationRecorder::new(mode, Db::new(0.0), Db::new(1.0));
+        let mut r = AutomationRecorder::new(mode, unit_db());
         // Point-count assertions below are about capture, not thinning.
         r.config = r.config.auto_simplify(false);
         r
@@ -475,8 +479,7 @@ mod tests {
     fn min_interval_drops_dense_samples() {
         let mut r = AutomationRecorder::with_config(
             RecordMode::Write,
-            Db::new(0.0),
-            Db::new(1.0),
+            unit_db(),
             RecordingConfig::new()
                 .min_point_interval(BeatDuration::new(0.5))
                 .auto_simplify(false),
@@ -495,8 +498,7 @@ mod tests {
         // density check must not swallow it.
         let mut r = AutomationRecorder::with_config(
             RecordMode::Write,
-            Db::new(0.0),
-            Db::new(1.0),
+            unit_db(),
             RecordingConfig::new()
                 .min_point_interval(BeatDuration::new(0.5))
                 .auto_simplify(false),
@@ -508,7 +510,7 @@ mod tests {
 
     #[test]
     fn finish_simplifies_when_configured() {
-        let mut r = AutomationRecorder::new(RecordMode::Write, Db::new(0.0), Db::new(1.0));
+        let mut r = AutomationRecorder::new(RecordMode::Write, unit_db());
         r.config = r.config.auto_simplify(true);
         // A dead-straight ramp: every interior point is redundant.
         r.config = r.config.min_point_interval(BeatDuration::new(0.0));
@@ -538,7 +540,7 @@ mod tests {
 
     #[test]
     fn overdub_starts_from_an_existing_trajectory() {
-        let mut env = Trajectory::new().with_range(Db::new(0.0), Db::new(1.0));
+        let mut env = Trajectory::new().with_range(unit_db());
         env.add_breakpoint(Breakpoint::new(Beat::new(0.0), Db::new(0.2)));
         env.add_breakpoint(Breakpoint::new(Beat::new(8.0), Db::new(0.4)));
 

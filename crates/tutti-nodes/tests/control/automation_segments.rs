@@ -35,7 +35,7 @@ use tutti_modulation::ControlProgram;
 use tutti_modulation::Curve;
 use tutti_music::{FrameClock, LoopRange};
 use tutti_nodes::automation::{ControlLaneNode, PortLane, UnitLaneConfig};
-use tutti_units::{Beat, Bpm, Hz, ParamKey, SampleRate, Samples, UnitParam};
+use tutti_units::{Beat, Bpm, Hz, LineRange, ParamKey, SampleRate, Samples, UnitParam};
 
 const RATE: f64 = 48_000.0;
 
@@ -297,7 +297,8 @@ fn check_grid(
 /// between, and the same frames whatever the blocks.
 #[test]
 fn an_unrepresentable_piece_is_linear_on_the_grid() {
-    let mut curve = Trajectory::new().with_range(Hz::new(0.0), Hz::new(0.5));
+    let mut curve =
+        Trajectory::new().with_range(LineRange::new(Hz::new(0.0), Hz::new(0.5)).unwrap());
     curve.add_breakpoint(
         Breakpoint::new(Beat::new(0.0), Hz::new(0.0)).law(Law::PowerIn(Exponent::of(2.0))),
     );

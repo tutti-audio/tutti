@@ -1,6 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
-use tutti_units::{Beat, Normalized, Unit};
+use tutti_units::{Beat, LineRange, Normalized, Unit};
 
 use crate::Law;
 
@@ -50,7 +50,7 @@ impl<U: Unit<Raw = f64>> Breakpoint<U> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trajectory<U: Unit<Raw = f64>> {
     breakpoints: Vec<Breakpoint<U>>,
-    range: Option<(U, U)>,
+    range: Option<LineRange<U>>,
 }
 
 impl<U: Unit<Raw = f64>> Default for Trajectory<U> {
@@ -69,16 +69,16 @@ impl<U: Unit<Raw = f64>> Trajectory<U> {
         Self::default()
     }
 
-    /// The same trajectory with every value it reads clamped to `[min, max]`.
+    /// The same trajectory with every value it reads clamped to `range`.
     #[must_use]
-    pub fn with_range(mut self, min: U, max: U) -> Self {
-        self.range = Some((min, max));
+    pub fn with_range(mut self, range: LineRange<U>) -> Self {
+        self.range = Some(range);
         self
     }
 
     /// The range values are clamped to, if there is one.
     #[must_use]
-    pub fn range(&self) -> Option<(U, U)> {
+    pub fn range(&self) -> Option<LineRange<U>> {
         self.range
     }
 
@@ -167,7 +167,7 @@ impl<U: Unit<Raw = f64>> Trajectory<U> {
 
     fn clamped(&self, value: f64) -> U {
         U::from_raw(match self.range {
-            Some((min, max)) => value.max(min.to_raw()).min(max.to_raw()),
+            Some(range) => value.max(range.lo().to_raw()).min(range.hi().to_raw()),
             None => value,
         })
     }
