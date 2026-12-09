@@ -181,13 +181,14 @@ impl RenderGate {
     /// When a render is still admitted after its wait ceiling (about ten seconds): a
     /// leaked [`GateGuard`], a render that never returns, or a call from a
     /// render or from a thread that holds a guard. In a debug build, also when
-    /// called inside an [`RtScope`].
+    /// called inside an [`RtScope`], unless the thread is already unwinding
+    /// (a first panic is not turned into an abort).
     pub fn close(&self) -> Option<Transition<'_>> {
         if !self.acquire(OPEN, CLOSING) {
             return None;
         }
         let closing = Transition::new(self, CLOSING, OPEN, CLOSED);
-        let outside = !RtScope::is_inside();
+        let outside = !RtScope::is_inside() || std::thread::panicking();
         debug_assert!(outside, "RenderGate::close waits: control thread only");
         let mut backoff = Backoff::new();
         for _ in 0..MAX_SNOOZES {
@@ -397,5 +398,27 @@ mod tests {
         let gate = open();
         std::mem::forget(gate.enter().expect("open"));
         let _ = gate.close();
+    }
+
+    /// **A close during an unwind inside a scope is no second panic**: the
+    /// scope assertion yields to the first panic, and the gate ends Closed.
+    #[test]
+    fn close_while_unwinding_inside_a_scope_does_not_double_panic() {
+        struct CloseOnDrop<'a>(&'a RenderGate);
+        impl Drop for CloseOnDrop<'_> {
+            fn drop(&mut self) {
+                if let Some(closing) = self.0.close() {
+                    closing.finish();
+                }
+            }
+        }
+        let gate = open();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _scope = RtScope::enter();
+            let _close = CloseOnDrop(&gate);
+            panic!("first panic");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(gate.state(), GateState::Closed);
     }
 }
