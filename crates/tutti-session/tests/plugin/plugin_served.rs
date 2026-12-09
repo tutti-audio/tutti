@@ -322,15 +322,14 @@ fn a_reload_awaited_on_a_spawned_thread_is_swapped_in_with_its_state() {
         .expect("a state");
 
     let info = handle.info();
-    let mut load = match s
+    let load = match s
         .load_plugin_as(info.id(), &catalog, info.hosting())
         .unwrap()
     {
         tutti_session::LoadPlugin::OutOfProcess(load) => load,
         other => panic!("{other:?}"),
     };
-    load.initial_state(tutti_session::Saved::new(state))
-        .expect("its own plugin's state");
+    let load = load.initial_state(tutti_session::Saved::new(state));
     let revived = std::thread::spawn(move || load.block())
         .join()
         .expect("the load's thread ends")
@@ -441,9 +440,9 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
         "the use reaches the plugin: a duplicate save is FOR_DUPLICATE"
     );
 
-    let mut load = s.load_out_of_process(&first_id(), &catalog);
-    load.initial_state(tutti_session::Saved::new(state))
-        .expect("its own plugin's state");
+    let load = s
+        .load_out_of_process(&first_id(), &catalog)
+        .initial_state(tutti_session::Saved::new(state));
     let second = load.block().expect("the plugin loads");
     let second_handle = second.instance();
     let b = declare_beside(&mut s, &kept, second);
@@ -1172,8 +1171,9 @@ fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
         .expect("the awaiting thread ends")
         .expect("a state");
 
-    let mut load = s.load_out_of_process(&first_id(), &catalog);
-    load.initial_state(state).expect("its own plugin's state");
+    let load = s
+        .load_out_of_process(&first_id(), &catalog)
+        .initial_state(state);
     let b = declare_beside(&mut s, &kept, load.block().expect("the plugin loads"));
     let read = s
         .plugin_view(b)
@@ -1265,10 +1265,9 @@ fn a_restore_dropped_once_asked_still_reaches_the_plugin() {
         after.pending().is_empty(),
         "the restore made the write before it stale"
     );
-    let mut loaded = s.load_out_of_process(&first_id(), &catalog);
-    loaded
-        .initial_state(tutti_session::Saved::new(after.into_state()))
-        .unwrap();
+    let loaded = s
+        .load_out_of_process(&first_id(), &catalog)
+        .initial_state(tutti_session::Saved::new(after.into_state()));
     let c = declare_beside(&mut s, &kept, loaded.block().unwrap());
     let held = s
         .plugin_view(c)
