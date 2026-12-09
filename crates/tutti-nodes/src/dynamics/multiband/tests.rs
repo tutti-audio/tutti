@@ -799,12 +799,13 @@ fn the_shape_declares_the_indexed_ports() {
         .chain((0..3).map(|i| UnitAddr::new(UnitParam::Cutoff, i)))
         .collect();
     assert_eq!(s.params.as_slice(), &want[..]);
-    for bands in 2..=4usize {
+    for bands in 2..=4u8 {
         let n = MultibandCompressorNode::<f32>::from(MultibandCompressorConfig::new(
             ChannelTopology::MONO,
-            MultibandBands::new(bands as u8).unwrap(),
+            MultibandBands::new(bands).unwrap(),
         ));
-        assert_eq!(n.shape().params.len(), 6 * bands + (bands - 1));
+        let b = usize::from(bands);
+        assert_eq!(n.shape().params.len(), 6 * b + (b - 1));
     }
 }
 
@@ -1104,8 +1105,8 @@ fn a_driven_control_is_sampled_on_the_grid_not_at_the_blocks_end() {
     assert!(y[255] < 0.3, "not reduced after it: {}", y[255]);
 }
 
-/// A driven crossover port moves its crossover: the port at `Cutoff` 0, and a driven 2 kHz leaves a 2 kHz tone at half amplitude
-/// in band 0 (soloed).
+/// A driven crossover port moves its crossover: the port at `Cutoff` 0, and a driven 2 kHz
+/// leaves a 2 kHz tone at half amplitude in band 0 (soloed).
 #[test]
 fn a_driven_crossover_port_moves_the_split() {
     let (n, c) = node(2);

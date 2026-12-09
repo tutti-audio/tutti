@@ -907,7 +907,7 @@ fn fir_convolver() {
     let fir = LinearPhaseDesign::new(Hz::new(200.0))
         .design(SampleRate::SR_48K, &[tilt])
         .unwrap();
-    IsolateRow::new("ConvolverNode (FirConvolverConfig)", move || {
+    IsolateRow::new("ConvolverNode (ConvolverPaths::fir)", move || {
         ConvolverNode::<f32>::from(
             ConvolverConfig::new(
                 ConvolverPaths::fir(

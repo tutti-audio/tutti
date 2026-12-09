@@ -3,10 +3,10 @@
 //!
 //! The algorithm is `tutti-dsp`'s ([`MultibandBank`]: the crossover, a
 //! [`CompressorBank`](tutti_dsp::CompressorBank) per band and the band sum); this file holds
-//! the cells and how a block reads them. It is **hand-written** and not a
-//! [`KernelNode`](crate::KernelNode): its band count varies per instance, its bypass and
-//! solo cells have no port, and a `KernelNode`'s [`ControlSet`](crate::ControlSet) takes
-//! `&'static` addresses.
+//! how a block reads the cells [`MultibandCompressorConfig`] declares. It is **hand-written**
+//! and not a [`KernelNode`](crate::KernelNode): its band count varies per instance, its
+//! bypass and solo cells have no port, and a `KernelNode`'s [`ControlSet`](crate::ControlSet)
+//! takes `&'static` addresses.
 
 use std::fmt;
 use std::ops::Range;

@@ -10,8 +10,9 @@
 //!
 //! **An IR's FFT partitions are stored once**, in its
 //! [`IrSpectra`](tutti_dsp::IrSpectra) behind an `Arc`: a shared IR is read by every
-//! channel, and a fork of the node ([`ParamNode::fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) reads the live node's, since
-//! nothing writes them after they are built. Each channel and each fork keeps only its own
+//! channel, and a fork of the node
+//! ([`ParamNode::fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) reads the live
+//! node's, since nothing writes them after they are built. Each channel and each fork keeps only its own
 //! running state.
 
 use tutti_buffers::{
@@ -639,7 +640,7 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
     }
 
     /// Scale `out` by the gain the graph drives on the wet-gain port, frame by
-    /// frame, floored at 0 like the setter. A non-finite value reads as the
+    /// frame, floored at 0 like the held gain. A non-finite value reads as the
     /// last finite one (see [`LastGood`]).
     #[inline]
     fn apply_driven_gain(out: &mut [F], signal: &[F], good: &mut LastGood<F>) {
