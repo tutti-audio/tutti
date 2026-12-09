@@ -29,10 +29,10 @@
 //! - `#[param(Kind, count = len, default = ..)]` on a `Vec<unit>`: as many indices as
 //!   the `#[required]` field `len` holds (any `Copy + Into<usize>`), or the `usize`
 //!   an expression over the required fields gives (`count = usize::from(bands.get()) - 1`,
-//!   evaluated in `new`), each at `default`, a fn `(index, count) -> unit`. The cells are a `Box<[Param<unit>]>` and
-//!   the config's `new` refuses a count of 0 or one past the row's cap (`MAX_PARAM_PORTS`
-//!   for a port, 256 for a `set` row) with a named panic, as it does a node whose
-//!   port rows together pass `MAX_PARAM_PORTS`. The config has no chained option for
+//!   evaluated in `new`), each at `default`, a fn `(index, count) -> unit`. The cells are
+//!   a `Box<[Param<unit>]>` and the config's `new` refuses a count of 0 or one past the
+//!   row's cap (`MAX_PARAM_PORTS` for a port, 256 for a `set` row) with a named panic, as
+//!   it does a node whose port rows together pass `MAX_PARAM_PORTS`. The config has no chained option for
 //!   the field, so the length is the count. Rows are field-major, and a node reads
 //!   one by kind and index (`declared_param_at`), never by port.
 //! - `#[param(Kind, stepped, default = ..)]`: a [`Stepped`] value (a `bool`, a
