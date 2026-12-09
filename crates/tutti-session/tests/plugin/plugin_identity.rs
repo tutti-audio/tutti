@@ -49,7 +49,7 @@ fn entry_ref(path: &std::path::Path, id: &str) -> PluginRef {
     PluginEntry {
         path,
         format: PluginFormat::Clap,
-        id: Some(&id),
+        id: &id,
         descriptor: &descriptor,
     }
     .plugin_ref()

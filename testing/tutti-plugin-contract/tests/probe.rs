@@ -31,7 +31,9 @@ use tutti_plugin_types::{
     Measured, NotChecked, PROBE_FLOOR, SampleRate, Samples, StateHash, TailVerdict,
 };
 use tutti_plugin_types::{Locator, PluginDescriptor, PluginId, PluginRef};
-use tutti_plugin_types::{ProbeDeath, ProbeError, ProbeExit, ProbeOutcome, ProbeRefusal};
+use tutti_plugin_types::{
+    ProbeDeath, ProbeError, ProbeExit, ProbeListing, ProbeOutcome, ProbeRefusal,
+};
 use tutti_vst2_author::shell::{ALPHA_ID, ALPHA_NAME, BETA_ID, BETA_NAME};
 use tutti_vst2_host::Vst2Loaded;
 
@@ -136,7 +138,7 @@ fn clap_is_probed_through_the_binary() {
         "the audio ports' 64-bit flags"
     );
     let db = probe_db(&clap_path()).expect("probes");
-    let id = db.plugins().next().and_then(|p| p.id.cloned());
+    let id = db.plugins().next().map(|p| p.id.clone());
     assert_eq!(id, Some(PluginId::Clap("tutti.shared-test-plugin".into())));
 }
 
@@ -166,7 +168,7 @@ fn vst2_is_probed_through_the_binary() {
 fn vst3_is_probed_through_the_binary() {
     let db = probe_db(&bundle_of(&vst3_module())).expect("probes");
     let found: Vec<_> = db.plugins().map(|p| p.descriptor.clone()).collect();
-    let classes: Vec<_> = db.plugins().map(|p| p.id.cloned()).collect();
+    let classes: Vec<_> = db.plugins().map(|p| p.id.clone()).collect();
     let names: Vec<_> = found.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(
         names,
@@ -181,9 +183,7 @@ fn vst3_is_probed_through_the_binary() {
         assert_named(d, "vst3", &d.name);
     }
     assert!(
-        classes
-            .iter()
-            .all(|id| matches!(id, Some(PluginId::Vst3(_)))),
+        classes.iter().all(|id| matches!(id, PluginId::Vst3(_))),
         "{classes:?}"
     );
     let ids: std::collections::HashSet<_> = classes.iter().collect();
@@ -274,18 +274,15 @@ fn a_clap_factory_of_two_plugins_is_probed_as_two() {
     )
     .expect("copy the plugin");
     let db = probe_db(&path).expect("probes");
-    let ids: Vec<_> = db.plugins().map(|p| p.id.cloned()).collect();
+    let ids: Vec<_> = db.plugins().map(|p| p.id.clone()).collect();
     // The factory's two descriptors, by the ids the reference plugin declares (the
     // crate is a dev-dependency to be built, not linked: its entry point would clash
     // with the shared plugin's).
-    assert_eq!(
-        ids,
-        [FACTORY_FIRST, FACTORY_SECOND].map(|text| Some(factory_id(text)))
-    );
+    assert_eq!(ids, [FACTORY_FIRST, FACTORY_SECOND].map(factory_id));
 
     for entry in db.plugins() {
         let plugin = entry.plugin_ref();
-        assert_eq!(Some(served_id(&plugin)), entry.id.cloned(), "{ids:?}");
+        assert_eq!(served_id(&plugin), *entry.id, "{ids:?}");
     }
 }
 
@@ -296,8 +293,8 @@ fn a_served_vst3_load_picks_the_class_its_ref_names() {
     let db = probe_db(&bundle_of(&vst3_module())).expect("probes");
     let entry = db.plugins().nth(3).expect("a fourth class");
     assert_eq!(
-        Some(served_id(&entry.plugin_ref())),
-        entry.id.cloned(),
+        served_id(&entry.plugin_ref()),
+        *entry.id,
         "{:?}",
         entry.descriptor
     );
@@ -319,16 +316,13 @@ fn a_vst2_shell_is_probed_as_its_sub_plugins() {
 
     let found: Vec<_> = db
         .plugins()
-        .map(|p| (p.id.cloned(), p.descriptor.name.clone()))
+        .map(|p| (p.id.clone(), p.descriptor.name.clone()))
         .collect();
     assert_eq!(
         found,
         [
-            (
-                Some(PluginId::Vst2(ALPHA_ID as u32)),
-                ALPHA_NAME.to_string()
-            ),
-            (Some(PluginId::Vst2(BETA_ID as u32)), BETA_NAME.to_string()),
+            (PluginId::Vst2(ALPHA_ID as u32), ALPHA_NAME.to_string()),
+            (PluginId::Vst2(BETA_ID as u32), BETA_NAME.to_string()),
         ]
     );
 
@@ -337,7 +331,7 @@ fn a_vst2_shell_is_probed_as_its_sub_plugins() {
         let plugin = entry.plugin_ref();
         let loaded = Vst2Loaded::load_in_process(main, &tutti_fixtures::detached_work(), &plugin)
             .expect("the sub-plugin loads");
-        assert_eq!(Some(&PluginId::Vst2(loaded.metadata().id)), entry.id);
+        assert_eq!(&PluginId::Vst2(loaded.metadata().id), entry.id);
     }
 }
 
@@ -821,20 +815,26 @@ fn a_spent_budget_loads_no_plugin_and_the_probe_finishes() {
     );
 
     assert_eq!(status.code(), Some(i32::from(ProbeExit::Written.code())));
-    let Some(ProbeOutcome::Described {
-        plugins,
+    let Some(ProbeOutcome::Described(ProbeListing {
+        listing,
         unmeasured,
-    }) = outcome
+    })) = outcome
     else {
         panic!("a described result: {outcome:?}");
     };
-    let ids: Vec<_> = plugins.iter().map(|p| p.id.clone()).collect();
     assert_eq!(
-        ids,
-        [FACTORY_FIRST, FACTORY_SECOND].map(|text| Some(factory_id(text)))
+        listing.cacheability(),
+        tutti_plugin_types::Cacheability::Cacheable
     );
-    assert!(plugins.iter().all(|p| p.descriptor.measured.is_none()));
-    let lost: Vec<_> = unmeasured.iter().map(|u| Some(u.plugin.clone())).collect();
+    let ids: Vec<_> = listing.plugins().iter().map(|p| p.id.clone()).collect();
+    assert_eq!(ids, [FACTORY_FIRST, FACTORY_SECOND].map(factory_id));
+    assert!(
+        listing
+            .plugins()
+            .iter()
+            .all(|p| p.descriptor.measured.is_none())
+    );
+    let lost: Vec<_> = unmeasured.iter().map(|u| u.plugin.clone()).collect();
     assert_eq!(lost, ids, "each plugin lost its own rows");
     assert!(
         unmeasured
@@ -959,7 +959,7 @@ mod host_watch {
         assert!(
             matches!(
                 tutti_plugin_types::read_result(&result),
-                Ok(Some(ProbeOutcome::Described { .. }))
+                Ok(Some(ProbeOutcome::Described(_)))
             ),
             "the probe wrote its result"
         );

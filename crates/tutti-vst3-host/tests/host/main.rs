@@ -22,6 +22,7 @@ mod class_choice;
 mod integration_tests;
 mod module_discard;
 mod param_mapping;
+mod vst3_discardable;
 mod vst3_event_lists;
 mod vst3_ffi_plugin;
 mod vst3_midi_groups;

@@ -83,6 +83,7 @@ enum format::PluginIdError
 enum format::serde_form::Raw
 enum host::Flushed
 enum host_edits::EditOutcome
+enum hosting::Cacheability
 enum invalidation::PluginInvalidation
 enum invalidation::PluginRefresh
 enum invalidation::ResyncClass
@@ -378,6 +379,10 @@ fn host_edits::HostEdits::holds
 fn host_edits::HostEdits::new
 fn host_edits::HostEdits::post
 fn host_edits::HostEdits::reset
+fn hosting::Listing::cacheability
+fn hosting::Listing::into_plugins
+fn hosting::Listing::new
+fn hosting::Listing::plugins
 fn instance_id::InstanceId::next
 fn invalidation::ResyncKind::classify
 fn layout_support::LayoutSupport::has_any
@@ -549,7 +554,6 @@ fn pipeline::ChunkCounters::server_losses
 fn pipeline::ChunkCounters::transport_refused_tally
 fn plugin_ref::PluginRef::at
 fn plugin_ref::PluginRef::file
-fn plugin_ref::PluginRef::first_of
 fn plugin_ref::PluginRef::format
 fn plugin_ref::PluginRef::id
 fn plugin_ref::PluginRef::id_for
@@ -755,6 +759,7 @@ struct host::Rebuilt
 struct host::Refused
 struct host::Stuck
 struct host_edits::HostEdits
+struct hosting::Listing
 struct instance_id::InstanceId
 struct lifecycle::Prepare
 struct lifecycle::RestartRules
@@ -794,7 +799,8 @@ struct plugin_state::PluginState
 struct points::PointBuf
 struct points::PointPool
 struct presets::PluginPreset
-struct probe_failure::Unmeasured
+struct probe_failure::UnmeasuredPlugin
+struct probe_wire::ProbeListing
 struct process::ExpressiveContext
 struct process::ProcessContext
 struct process::ProcessOutput

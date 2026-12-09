@@ -142,9 +142,9 @@ pub enum MeasureFailure {
     },
 }
 
-/// A plugin of the file the probe described and could not measure, and why.
+/// A plugin whose measurement failed: its id and why it has no measurement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Unmeasured {
+pub struct UnmeasuredPlugin {
     /// The plugin's id.
     pub plugin: crate::PluginId,
     /// Why it has no measurement.

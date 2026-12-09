@@ -71,12 +71,13 @@ pub use pedal::{CrashRecoveryFailure, PedalError, Recovered};
 pub use probe::DEFAULT_PROBE_TIMEOUT;
 pub use probing::DEFAULT_MEASURE_TIMEOUT;
 pub use scanner::{
-    FileFailure, FileFailureCause, FilesError, ForgetError, ProbeFailure, ProbeListing, ScanBusy,
-    ScanError, ScanFuture, ScanOutcome, ScanPlugins, ScanProgress, ScanProgressReader, ScanReport,
-    ScannedFile, ScannedPlugins, Scanner, StaleScan, UnmeasuredPlugin,
+    FileFailure, FileFailureCause, FilesError, ForgetError, ProbeFailure, ScanBusy, ScanError,
+    ScanFuture, ScanOutcome, ScanPlugins, ScanProgress, ScanProgressReader, ScanReport,
+    ScannedFile, ScannedPlugins, Scanner, StaleScan, UnmeasuredInFile,
 };
 pub use table::{
     BlacklistedFile, FileRow, FileState, FormatMismatch, PluginDb, PluginEntry, Probed, RowChange,
 };
+pub use tutti_plugin_types::ProbeListing;
 #[cfg(feature = "serde")]
 pub use wire::{DB_VERSION, InvalidDb};

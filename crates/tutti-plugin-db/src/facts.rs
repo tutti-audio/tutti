@@ -6,6 +6,7 @@
 
 use crate::mtime::Mtime;
 use crate::table::FileRow;
+use tutti_plugin_types::Cacheability;
 
 /// What the scan found on disk for one candidate, read once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,9 +66,13 @@ pub(crate) fn classify(row: Option<&FileRow>, facts: &FileFacts) -> ScanDecision
 
 /// Returns `true` unless the file's modification time equals the one the row
 /// stamped. A time missing on either side is never equal, so a file or a row
-/// without one is always rescanned.
+/// without one is always rescanned. A row whose plugin said its listing is not
+/// to be cached is rescanned whatever the time.
 #[must_use]
 pub(crate) fn needs_rescan(row: &FileRow, facts: &FileFacts) -> bool {
+    if row.cacheability() == Some(Cacheability::Uncacheable) {
+        return true;
+    }
     match (row.mtime, facts.mtime()) {
         (Some(stamped), Some(read)) => stamped != read,
         _ => true,
@@ -106,11 +111,40 @@ mod tests {
     fn healthy(mtime: Option<Mtime>) -> FileRow {
         FileRow::probed(PluginFormat::Clap, &facts(mtime))
             .plugins(vec![Described {
-                id: Some(PluginId::Clap("id".into())),
+                id: PluginId::Clap("id".into()),
                 descriptor: PluginDescriptor::new("name", PluginClass::Unknown),
             }])
             .build()
             .expect("ids of the row's format")
+    }
+
+    fn uncacheable(mtime: Option<Mtime>) -> FileRow {
+        FileRow::probed(PluginFormat::Clap, &facts(mtime))
+            .cacheability(Cacheability::Uncacheable)
+            .build()
+            .expect("no plugin ids to mismatch")
+    }
+
+    /// A row whose plugin said its listing is not to be cached is probed with its
+    /// time unchanged; a cacheable one with the same time is up to date, and a
+    /// blacklisted row holds no listing for the flag to act on.
+    ///
+    /// Spec: tutti.load.describe#4
+    #[test]
+    fn an_uncacheable_row_is_probed_whatever_the_time() {
+        assert_eq!(
+            classify(Some(&uncacheable(at(T))), &facts(at(T))),
+            ScanDecision::Probe
+        );
+        assert_eq!(
+            classify(Some(&healthy(at(T))), &facts(at(T))),
+            ScanDecision::UpToDate
+        );
+        assert_eq!(
+            classify(Some(&bad(at(T))), &facts(at(T))),
+            ScanDecision::Blacklisted
+        );
+        assert_eq!(bad(at(T)).cacheability(), None);
     }
 
     fn bad(mtime: Option<Mtime>) -> FileRow {

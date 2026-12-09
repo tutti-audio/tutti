@@ -144,7 +144,7 @@ fn an_in_process_load_refuses_another_plugins_state_and_runs_with_its_own() {
     let state_of = |plugin: &PluginId| {
         let entry = catalog
             .entries()
-            .find(|entry| entry.id == Some(plugin))
+            .find(|entry| entry.id == plugin)
             .expect("the plugin is listed");
         tutti_session::Saved::new(tutti_session::PeerState::of_plugin(
             entry.plugin_ref(),

@@ -18,9 +18,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 use tutti_platform::WeakExecutor;
-use tutti_plugin_types::{
-    Described, MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeRefusal, Unmeasured,
-};
+use tutti_plugin_types::{PluginFormat, ProbeError, ProbeListing, ProbeRefusal, UnmeasuredPlugin};
 use tutti_rt::{Mutex, Tally, TallyWriter};
 
 /// How many progress updates wait for the owner before the scan drops the
@@ -69,26 +67,6 @@ pub enum ScanProgress {
 
 /// What a probe's future resolves to: the plugins a file holds, or why it gave none.
 type ProbeResult = Result<ProbeListing, ProbeFailure>;
-
-/// What a probe read from one file: its plugins, and the ones it could not
-/// measure.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProbeListing {
-    /// The plugins the file holds.
-    pub plugins: Vec<Described>,
-    /// The plugins a measuring probe described and could not measure; empty for
-    /// a probe that does not measure.
-    pub unmeasured: Vec<Unmeasured>,
-}
-
-impl From<Vec<Described>> for ProbeListing {
-    fn from(plugins: Vec<Described>) -> Self {
-        Self {
-            plugins,
-            unmeasured: Vec::new(),
-        }
-    }
-}
 
 /// A probe in flight. Dropping it ends the probe (a real one kills its child).
 pub(crate) type ProbeFuture = Pin<Box<dyn Future<Output = ProbeResult> + Send>>;
@@ -598,10 +576,9 @@ impl Job {
             };
             result
                 .unmeasured
-                .extend(unmeasured.into_iter().map(|lost| UnmeasuredPlugin {
+                .extend(unmeasured.into_iter().map(|plugin| UnmeasuredInFile {
                     path: key.clone(),
-                    plugin: lost.plugin,
-                    failure: lost.failure,
+                    plugin,
                 }));
             result.files.push(ScannedFile { path: key, outcome });
             changes.extend(change);
@@ -682,10 +659,13 @@ impl Job {
         }
         Ok(match probed {
             Ok(ProbeListing {
-                plugins,
+                listing,
                 unmeasured,
             }) => {
-                match FileRow::probed(format, facts).plugins(plugins).build() {
+                let probed = FileRow::probed(format, facts)
+                    .cacheability(listing.cacheability())
+                    .plugins(listing.into_plugins());
+                match probed.build() {
                     Ok(row) => (ScanOutcome::New, Some(RowChange::put(key, row)), unmeasured),
                     // A probe that read the file as another format than it was asked
                     // for says nothing worth recording: the file is retried.
@@ -722,7 +702,7 @@ impl Job {
 
 /// What `probe_one` settles for a file: its outcome, the row to record, and the
 /// plugins that went unmeasured.
-type Probed = (ScanOutcome, Option<RowChange>, Vec<Unmeasured>);
+type Probed = (ScanOutcome, Option<RowChange>, Vec<UnmeasuredPlugin>);
 
 /// The pedal armed for the probe in flight: released when the probe ends,
 /// disarmed when the scan is dropped, never when a panic unwinds through it (the
@@ -796,19 +776,18 @@ pub struct ScannedFile {
 #[derive(Debug, Clone, Default)]
 pub struct ScanReport {
     files: Vec<ScannedFile>,
-    unmeasured: Vec<UnmeasuredPlugin>,
+    unmeasured: Vec<UnmeasuredInFile>,
     recovered: Recovered,
 }
 
-/// A plugin a measuring probe described and could not measure.
+/// A plugin a measuring probe described and could not measure, with the file
+/// that holds it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct UnmeasuredPlugin {
+pub struct UnmeasuredInFile {
     /// The file that holds it, by the path its row is keyed by.
     pub path: PathBuf,
-    /// The plugin's id.
-    pub plugin: PluginId,
-    /// Why it has no measurement.
-    pub failure: MeasureFailure,
+    /// The plugin and why it has no measurement.
+    pub plugin: UnmeasuredPlugin,
 }
 
 /// A probe failure: the typed account of what went wrong.
@@ -950,7 +929,7 @@ impl ScanReport {
     /// The plugins a measuring probe described and could not measure, in the
     /// order they were probed. Their rows are recorded with no measurement.
     #[must_use]
-    pub fn unmeasured(&self) -> &[UnmeasuredPlugin] {
+    pub fn unmeasured(&self) -> &[UnmeasuredInFile] {
         &self.unmeasured
     }
 
@@ -974,6 +953,11 @@ mod tests {
     use futures_lite::future::block_on;
     use std::future::ready;
 
+    /// A probe's answer for `plugins`, cacheable, with nothing unmeasured.
+    fn listing_of(plugins: Vec<Described>) -> ProbeListing {
+        Listing::new(plugins, Cacheability::Cacheable).into()
+    }
+
     /// A CLAP plugin listing named `name`.
     fn described(name: &str) -> Described {
         Described::new(
@@ -987,8 +971,8 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
     use tutti_plugin_types::{
-        LoadStage, PluginClass, PluginDescriptor, PluginId, ProbeDeath, ProbeExit, ProbeRefusal,
-        ResultError, Uid,
+        Cacheability, Described, Listing, LoadStage, MeasureFailure, PluginClass, PluginDescriptor,
+        PluginId, ProbeDeath, ProbeExit, ProbeRefusal, ResultError, Uid, Widths,
     };
 
     fn create_fake_plugin(dir: &Path, name: &str) -> PathBuf {
@@ -1012,17 +996,17 @@ mod tests {
             .unwrap();
     }
 
-    /// A listing named after the file, with no id and no class.
+    /// A listing named after the file, with no class, by an id of the file's format.
     fn named_plugin(path: &Path) -> Described {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-        Described {
-            id: None,
-            descriptor: PluginDescriptor::new(name, PluginClass::Unknown),
-        }
+            .unwrap_or("unknown");
+        let id = match PluginFormat::from_path(path) {
+            Some(PluginFormat::Vst3) => PluginId::Vst3(Uid::new([1; 16])),
+            _ => PluginId::Clap(name.into()),
+        };
+        Described::new(id, PluginDescriptor::new(name, PluginClass::Unknown))
     }
 
     fn filename_probe(
@@ -1030,7 +1014,7 @@ mod tests {
         path: &Path,
         _: PluginFormat,
     ) -> std::future::Ready<ProbeResult> {
-        ready(Ok(vec![named_plugin(path)].into()))
+        ready(Ok(listing_of(vec![named_plugin(path)])))
     }
 
     /// The executor the scans of these tests run on, for the whole test process.
@@ -1080,11 +1064,22 @@ mod tests {
         dir: &Path,
         answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
     ) -> (Scanner, Arc<AtomicUsize>) {
+        counting_scanner_as(dir, answer, Cacheability::Cacheable)
+    }
+
+    /// [`counting_scanner`] whose probe says its listing has `cacheability`.
+    fn counting_scanner_as(
+        dir: &Path,
+        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
+        cacheability: Cacheability,
+    ) -> (Scanner, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&calls);
         let scanner = Scanner::new(dir.join(".scanning"), move |_, path, _| {
             seen.fetch_add(1, Ordering::SeqCst);
-            ready(answer(path).map(Into::into))
+            ready(
+                answer(path).map(|plugins| ProbeListing::from(Listing::new(plugins, cacheability))),
+            )
         });
         (scanner, calls)
     }
@@ -1287,7 +1282,7 @@ mod tests {
             };
             FileRow::probed(PluginFormat::Vst3, &facts)
                 .plugins(vec![Described {
-                    id: Some(PluginId::Vst3(Uid::new([1; 16]))),
+                    id: PluginId::Vst3(Uid::new([1; 16])),
                     descriptor,
                 }])
                 .build()
@@ -1546,13 +1541,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn probe_plugin_fallback_returns_metadata() {
-        let meta = named_plugin(Path::new("/plugins/My Reverb.vst3"));
-        assert_eq!(meta.descriptor.name, "My Reverb");
-        assert_eq!(meta.id, None, "a file name holds no id");
-    }
-
     /// The consequence rather than the classification: once a crash is
     /// recorded, the scanner must stop re-probing it. Not writing a row once
     /// meant every scan paid a subprocess spawn to rediscover the same crash.
@@ -1622,6 +1610,8 @@ mod tests {
     }
 
     /// A second scan of an unchanged file does not probe it again.
+    ///
+    /// Spec: tutti.load.describe#4
     #[test]
     fn rescanning_an_unchanged_file_does_not_reprobe_it() {
         let dir = TempDir::new().unwrap();
@@ -1636,6 +1626,51 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(second.scanned(), 1);
         assert_eq!(second.added(), 0);
+    }
+
+    /// A file whose plugin says its listing is not to be cached is probed again
+    /// by every scan, its time unchanged: each rescan reports it new and the row it
+    /// replaces loses what an earlier read had measured.
+    ///
+    /// Spec: tutti.load.describe#4
+    #[test]
+    fn rescanning_an_unchanged_uncacheable_file_reprobes_it() {
+        fn widths_read(path: &Path) -> Result<Vec<Described>, ProbeFailure> {
+            named(path).map(|plugins| {
+                plugins
+                    .into_iter()
+                    .map(|Described { id, descriptor }| {
+                        let widths = Some(Widths::BOTH);
+                        Described::new(
+                            id,
+                            PluginDescriptor {
+                                widths,
+                                ..descriptor
+                            },
+                        )
+                    })
+                    .collect()
+            })
+        }
+        let dir = TempDir::new().unwrap();
+        let plugins_dir = plugins_dir(&dir);
+        let plugin = create_fake_plugin(&plugins_dir, "a.clap");
+        let (reading, _) = counting_scanner_as(dir.path(), widths_read, Cacheability::Uncacheable);
+        let (scanner, calls) = counting_scanner_as(dir.path(), named, Cacheability::Uncacheable);
+        let mut db = PluginDb::new();
+
+        scan_dirs(&reading, &mut db, [&plugins_dir], no_save).unwrap();
+        assert!(db.plugins().all(|p| p.descriptor.widths.is_some()));
+        let second = scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
+        let third = scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!((second.added(), third.added()), (1, 1));
+        assert!(db.plugins().all(|p| p.descriptor.widths.is_none()));
+        assert_eq!(
+            db.row(&plugin).unwrap().cacheability(),
+            Some(Cacheability::Uncacheable)
+        );
     }
 
     /// A changed file is probed again and its row replaced, not added to.
@@ -1747,7 +1782,7 @@ mod tests {
             if path.ends_with("fatal.clap") {
                 panic!("the host went down inside the plugin");
             }
-            ready(Ok(vec![named_plugin(path)].into()))
+            ready(Ok(listing_of(vec![named_plugin(path)])))
         });
         let mut before = PluginDb::new();
         let scan = dying
@@ -1829,7 +1864,7 @@ mod tests {
                     parked.send(path).unwrap();
                     gate.await.unwrap();
                 }
-                Ok(vec![described("new")].into())
+                Ok(listing_of(vec![described("new")]))
             }
         });
         let scan = scanner
@@ -1924,7 +1959,7 @@ mod tests {
                     parked.send(path.clone()).unwrap();
                     gate.await.unwrap();
                 }
-                answer(&path).map(Into::into)
+                answer(&path).map(listing_of)
             }
         });
         (scanner, parked_rx, release_tx, calls)
@@ -2049,7 +2084,7 @@ mod tests {
         let probes = AtomicUsize::new(0);
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, path, _| {
             ready(if probes.fetch_add(1, Ordering::SeqCst) == 0 {
-                named(path).map(Into::into)
+                named(path).map(listing_of)
             } else {
                 Err(ProbeError::ShutDown.into())
             })
@@ -2111,7 +2146,7 @@ mod tests {
         let seen = Arc::clone(&probed);
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, path, _| {
             seen.lock().push(path.to_path_buf());
-            ready(named(path).map(Into::into))
+            ready(named(path).map(listing_of))
         });
         let mut db = PluginDb::new();
         let scan = scanner
@@ -2193,7 +2228,7 @@ mod tests {
             ready(match path.file_stem().and_then(|s| s.to_str()) {
                 Some("crash") => Err(crashed()),
                 Some("env") => Err(ProbeError::ProbeNotFound.into()),
-                _ => Ok(vec![named_plugin(path)].into()),
+                _ => Ok(listing_of(vec![named_plugin(path)])),
             })
         });
         let mut db = PluginDb::new();
@@ -2262,7 +2297,7 @@ mod tests {
         let recorded = Arc::clone(&seen);
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, path, format| {
             recorded.lock().push(format);
-            ready(Ok(vec![named_plugin(path)].into()))
+            ready(Ok(listing_of(vec![named_plugin(path)])))
         });
         let mut db = PluginDb::new();
 
@@ -2490,7 +2525,7 @@ mod tests {
         let seen = Arc::clone(&calls);
         let scanner = Scanner::new(blocker.join(".scanning"), move |_, path, _| {
             seen.fetch_add(1, Ordering::SeqCst);
-            ready(named(path).map(Into::into))
+            ready(named(path).map(listing_of))
         });
         let mut db = PluginDb::new();
 
@@ -2550,12 +2585,15 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let plugins_dir = plugins_dir(&dir);
         let file = create_fake_plugin(&plugins_dir, "A.clap");
-        let lost = Unmeasured {
+        let lost = UnmeasuredPlugin {
             plugin: PluginId::Clap("b".into()),
             failure: MeasureFailure::NoAudioOutput,
         };
         let listing = ProbeListing {
-            plugins: vec![described("a"), described("b")],
+            listing: Listing::new(
+                vec![described("a"), described("b")],
+                Cacheability::Cacheable,
+            ),
             unmeasured: vec![lost.clone()],
         };
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, _, _| {
@@ -2567,10 +2605,9 @@ mod tests {
 
         assert_eq!(
             report.unmeasured(),
-            [UnmeasuredPlugin {
+            [UnmeasuredInFile {
                 path: file,
-                plugin: lost.plugin,
-                failure: lost.failure,
+                plugin: lost
             }]
         );
         assert_eq!(report.added(), 1);
