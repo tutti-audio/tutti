@@ -34,7 +34,7 @@ impl OutputStream {
     }
 
     /// The largest size the state would have reached, when a write was refused for passing
-    /// [`MAX_STATE_BYTES`]; `None` while every write fit.
+    /// [`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES); `None` while every write fit.
     pub(crate) fn refused_at(&self) -> Option<usize> {
         self.refused_at
     }

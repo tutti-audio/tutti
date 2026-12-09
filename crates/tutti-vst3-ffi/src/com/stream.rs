@@ -499,7 +499,7 @@ mod tests {
     /// answers `StateTooLarge` every later answer is the same refusal (refusal is monotonic),
     /// and after the writer is done the save is `StateTooLarge`. The save's reads of `cursor`
     /// and `refused_at` are never held together, so no lock-order inversion is reachable from
-    /// `saved` and `write`; a save that loses the race still completes within the guard.
+    /// `saved` and `write`; a save that loses the race still completes.
     ///
     /// Spec: tutti.state.model#4
     #[test]
@@ -511,7 +511,7 @@ mod tests {
         };
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
-            let writer = scope.spawn(|| {
+            scope.spawn(move || {
                 let mut at = 0i64;
                 let mut written = 0i32;
                 // SAFETY: COM methods on a live object, the buffer valid for 2 bytes; the
@@ -526,27 +526,25 @@ mod tests {
                         kInvalidArgument
                     );
                 }
+                let _ = done.send(());
             });
-            scope.spawn(|| {
-                let mut refused = false;
-                while !refused {
+            scope.spawn(move || {
+                // The loop ends: once the writer has returned, its refusal is recorded, so the
+                // next save is refused or the test fails.
+                loop {
+                    let writer_done = finished.try_recv().is_ok();
                     match stream.saved(Ok(())) {
-                        Ok(_) => {}
                         Err(error) => {
                             assert_eq!(error, too_large);
-                            refused = true;
+                            break;
                         }
+                        Ok(_) => assert!(!writer_done, "the writer returned and the save kept"),
                     }
                 }
                 for _ in 0..100 {
                     assert_eq!(stream.saved(Ok(())), Err(too_large));
                 }
-                let _ = done.send(());
             });
-            writer.join().expect("the writer finished");
-            finished
-                .recv_timeout(std::time::Duration::from_secs(60))
-                .expect("the saver saw the refusal and finished");
         });
         assert_eq!(stream.saved(Ok(())), Err(too_large));
         assert!(stream.data().is_empty());

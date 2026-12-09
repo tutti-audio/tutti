@@ -174,8 +174,8 @@ pub enum StateError {
     #[error("this backend has no state route")]
     NoStateRoute,
 
-    /// The state exceeded what the host will carry, in either direction: the transport's limit
-    /// out of process, the in-process stream's the same [`MAX_STATE_BYTES`].
+    /// The state exceeded what the host will carry, in either direction: [`MAX_STATE_BYTES`],
+    /// the one limit of every hosting, in process and out of process.
     ///
     /// A distinct variant rather than a [`Rejected`](Self::Rejected) string
     /// because the plugin did **not** reject anything: on save it produced a
