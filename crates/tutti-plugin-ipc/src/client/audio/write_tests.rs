@@ -1,8 +1,10 @@
 //! The host's writes on their way to the plugin: when a flush takes them, when
-//! one is asked for, and how a fork's save holds them back.
+//! one is asked for, and how a fork's save or a state or preset load holds
+//! them back.
 
 use super::tests::{bridge_without_a_lane, lane_state};
 use super::*;
+use crate::ControlReply;
 
 /// **A flush takes the writes when the lane dequeues it, not when it is
 /// asked for**: a write made after the request and before the lane reaches it
@@ -245,4 +247,313 @@ fn the_last_write_is_the_last_the_server_is_sent_whatever_is_queued() {
         }
     }
     assert_eq!(last, Some(0.75));
+}
+
+/// Completes the oldest control request with `outcome`, as the lane's thread
+/// does when it hears the server.
+fn answer_next(bridge: &AudioBridge, outcome: Outcome) {
+    let Some(channels::Sequenced {
+        cmd: ControlCommand::Ask(asked),
+        ..
+    }) = bridge.channels.pop_control()
+    else {
+        panic!("an answered request is queued");
+    };
+    (asked.call.done)(outcome);
+}
+
+fn state_taken() -> Outcome {
+    Ok(Received {
+        reply: ControlReply::StateLoaded { error: None },
+        object: Vec::new(),
+    })
+}
+
+fn state_refused() -> Outcome {
+    Ok(Received {
+        reply: ControlReply::StateLoaded {
+            error: Some(StateError::UnexpectedReply),
+        },
+        object: Vec::new(),
+    })
+}
+
+fn preset_answer(result: std::result::Result<(), PresetError>) -> Outcome {
+    Ok(Received {
+        reply: ControlReply::PresetLoaded { result },
+        object: Vec::new(),
+    })
+}
+
+/// A host write of `value` to the one declared parameter.
+fn write(bridge: &AudioBridge, value: f64) {
+    assert_eq!(
+        bridge.write_parameter(ParamId::new(1), Normalized::of(value)),
+        Ok(())
+    );
+}
+
+/// What the lane sends when it takes a flush the idle tick asked for.
+fn sent_after_tick(bridge: &AudioBridge, lane: &mut dispatch::AudioState) -> Vec<(ParamId, f64)> {
+    bridge.flush_idle_writes();
+    if bridge.channels.pop_block().is_none() {
+        return Vec::new();
+    }
+    let (changes, _) = lane.flush_frame(&bridge.channels);
+    changes
+        .queues
+        .iter()
+        .flat_map(|q| q.points.iter().map(|p| (q.param_id, p.value.get())))
+        .collect()
+}
+
+/// **A write made after a restore call leaves in no block or flush before the
+/// call's outcome, and the first one after it carries the write** (the control
+/// and audio lanes are unordered, so the hold is what orders it after the
+/// load): `begin` makes the call, `end` is the outcome.
+fn a_write_after_a_restore_call_waits_for_its_outcome<T>(
+    begin: impl FnOnce(&AudioBridge) -> T,
+    end: impl FnOnce(&AudioBridge, T),
+) {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    let mut lane = lane_state();
+    write(&bridge, 0.25);
+    let call = begin(&bridge);
+    write(&bridge, 0.75);
+    assert!(
+        sent_after_tick(&bridge, &mut lane).is_empty(),
+        "held before the outcome"
+    );
+    end(&bridge, call);
+    assert_eq!(
+        sent_after_tick(&bridge, &mut lane),
+        [(ParamId::new(1), 0.75)],
+        "the held write, and not the one the load voided, goes after the outcome"
+    );
+}
+
+type Sent<E> = std::result::Result<Answer<std::result::Result<(), E>>, E>;
+
+fn load_call(bridge: &AudioBridge) -> Sent<StateError> {
+    bridge.load_state(&[1, 2, 3], StateUse::Project)
+}
+
+fn preset_call(bridge: &AudioBridge) -> Sent<PresetError> {
+    bridge.load_preset(PresetId::Location("/x".into()))
+}
+
+fn load(bridge: &AudioBridge) -> Answer<std::result::Result<(), StateError>> {
+    load_call(bridge).expect("the load is sent")
+}
+
+fn preset(bridge: &AudioBridge) -> Answer<std::result::Result<(), PresetError>> {
+    preset_call(bridge).expect("the preset load is sent")
+}
+
+#[test]
+fn a_state_load_holds_later_writes_until_its_reply_is_accepted() {
+    a_write_after_a_restore_call_waits_for_its_outcome(load, |bridge, answer| {
+        answer_next(bridge, state_taken());
+        assert_eq!(futures_lite::future::block_on(answer), Some(Ok(())));
+    });
+}
+
+#[test]
+fn a_state_load_holds_later_writes_until_the_plugin_refuses_it() {
+    a_write_after_a_restore_call_waits_for_its_outcome(load, |bridge, answer| {
+        answer_next(bridge, state_refused());
+        assert_eq!(
+            futures_lite::future::block_on(answer),
+            Some(Err(StateError::UnexpectedReply))
+        );
+    });
+}
+
+#[test]
+fn a_state_load_holds_later_writes_until_its_reply_is_lost() {
+    a_write_after_a_restore_call_waits_for_its_outcome(load, |bridge, answer| {
+        answer_next(bridge, Err(Lost::Crashed));
+        assert_eq!(
+            futures_lite::future::block_on(answer),
+            Some(Err(StateError::PluginCrashed))
+        );
+    });
+}
+
+#[test]
+fn a_state_load_holds_later_writes_until_the_state_deadline_passes() {
+    let after = Timeouts::default().state;
+    a_write_after_a_restore_call_waits_for_its_outcome(load, |bridge, answer| {
+        answer_next(bridge, Err(Lost::NoAnswer { after }));
+        assert_eq!(
+            futures_lite::future::block_on(answer),
+            Some(Err(StateError::Stalled { after }))
+        );
+    });
+}
+
+#[test]
+fn a_state_load_holds_later_writes_until_its_request_is_dropped() {
+    a_write_after_a_restore_call_waits_for_its_outcome(load, |bridge, answer| {
+        drop(bridge.channels.pop_control());
+        assert_eq!(futures_lite::future::block_on(answer), None);
+    });
+}
+
+#[test]
+fn a_preset_load_holds_later_writes_until_its_reply_is_accepted() {
+    a_write_after_a_restore_call_waits_for_its_outcome(preset, |bridge, answer| {
+        answer_next(bridge, preset_answer(Ok(())));
+        assert_eq!(futures_lite::future::block_on(answer), Some(Ok(())));
+    });
+}
+
+#[test]
+fn a_preset_load_holds_later_writes_until_the_plugin_refuses_it() {
+    a_write_after_a_restore_call_waits_for_its_outcome(preset, |bridge, answer| {
+        answer_next(bridge, preset_answer(Err(PresetError::Refused)));
+        assert_eq!(
+            futures_lite::future::block_on(answer),
+            Some(Err(PresetError::Refused))
+        );
+    });
+}
+
+/// **A load the full control queue refused is the call's own error, holds
+/// nothing once it returns and restores what it set aside**: the write made
+/// before it is still pending and sent, so is the one made after.
+#[test]
+fn a_refused_load_ends_its_hold_at_the_call_and_restores_the_pending_writes() {
+    for refused in [
+        |bridge: &AudioBridge| {
+            assert_eq!(load_call(bridge).err(), Some(StateError::Busy));
+        },
+        |bridge: &AudioBridge| {
+            assert_eq!(preset_call(bridge).err(), Some(PresetError::Busy));
+        },
+    ] {
+        let bridge = bridge_without_a_lane();
+        bridge.declare_host_edits([ParamId::new(1), ParamId::new(2)]);
+        let mut lane = lane_state();
+        while bridge
+            .channels
+            .push_control(ControlCommand::tell(crate::CloseEditor))
+            .is_ok()
+        {}
+        assert_eq!(
+            bridge.write_parameter(ParamId::new(2), Normalized::of(0.25)),
+            Ok(())
+        );
+        refused(&bridge);
+        write(&bridge, 0.75);
+        let mut sent = sent_after_tick(&bridge, &mut lane);
+        sent.sort_by_key(|(id, _)| *id);
+        assert_eq!(
+            sent,
+            [(ParamId::new(1), 0.75), (ParamId::new(2), 0.25)],
+            "the write made before the refused load survives"
+        );
+    }
+}
+
+/// **A load that never leaves voids nothing and holds nothing**: a state over
+/// the limit is refused at the call, so the write made before survives and is
+/// sent, and so is one made after.
+#[test]
+fn a_state_over_the_limit_voids_and_holds_nothing() {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    let mut lane = lane_state();
+    write(&bridge, 0.25);
+    let over = vec![0u8; tutti_plugin_types::MAX_STATE_BYTES + 1];
+    assert!(matches!(
+        bridge.load_state(&over, StateUse::Project),
+        Err(StateError::TooLarge { .. })
+    ));
+    assert_eq!(bridge.pending_edits().len(), 1, "nothing was voided");
+    write(&bridge, 0.5);
+    assert_eq!(
+        sent_after_tick(&bridge, &mut lane),
+        [(ParamId::new(1), 0.5)],
+        "nothing is held"
+    );
+}
+
+/// **A write made before an accepted load is voided and never sent**: the
+/// load replaced the value it was written against.
+#[test]
+fn a_write_made_before_a_load_is_voided_and_never_sent() {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    let mut lane = lane_state();
+    write(&bridge, 0.25);
+    let answer = load(&bridge);
+    answer_next(&bridge, state_taken());
+    assert_eq!(futures_lite::future::block_on(answer), Some(Ok(())));
+    assert!(
+        bridge.pending_edits().is_empty(),
+        "the stale write is not wanted"
+    );
+    assert!(sent_after_tick(&bridge, &mut lane).is_empty());
+}
+
+/// **A write made after the call and before the request is queued is held and
+/// sent after the outcome**: the hold, the reset and the snapshot are one step
+/// under the edit lock, so nothing made after it slips ahead of the load.
+#[test]
+fn a_write_between_the_restore_step_and_the_queue_is_held_and_sent_after_the_reply() {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    let mut lane = lane_state();
+    write(&bridge, 0.25);
+    let (stale, hold) = bridge.begin_restore();
+    assert_eq!(stale, [(ParamId::new(1), Normalized::of(0.25))]);
+    write(&bridge, 0.75);
+    assert!(
+        sent_after_tick(&bridge, &mut lane).is_empty(),
+        "held while the request is not yet queued"
+    );
+    drop(hold);
+    assert_eq!(
+        sent_after_tick(&bridge, &mut lane),
+        [(ParamId::new(1), 0.75)],
+        "after the hold ends, the write made after the step"
+    );
+}
+
+/// **A write made between the reset and a refusal is kept: the put-back does
+/// not overwrite a slot written since**, and restores each slot that was not.
+#[test]
+fn a_put_back_leaves_a_slot_written_since_the_reset_alone() {
+    let bridge = bridge_without_a_lane();
+    let (a, b) = (ParamId::new(1), ParamId::new(2));
+    bridge.declare_host_edits([a, b]);
+    let mut lane = lane_state();
+    assert_eq!(bridge.write_parameter(a, Normalized::of(0.25)), Ok(()));
+    assert_eq!(bridge.write_parameter(b, Normalized::of(0.125)), Ok(()));
+    let (stale, hold) = bridge.begin_restore();
+    assert_eq!(bridge.write_parameter(a, Normalized::of(0.75)), Ok(()));
+    drop(hold);
+    bridge.put_back(&stale);
+    let mut sent = sent_after_tick(&bridge, &mut lane);
+    sent.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        sent,
+        [(a, 0.75), (b, 0.125)],
+        "the newer write stays, the untouched slot is restored"
+    );
+}
+
+/// **A load refused because the plugin is gone is the call's own error and
+/// keeps the pending write**, as a refusal of the queue does.
+#[test]
+fn a_load_on_a_crashed_plugin_is_refused_at_the_call_and_voids_nothing() {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    write(&bridge, 0.25);
+    bridge.lifecycle.mark_crashed(PluginFailure::StreamClosed);
+    // A crashed bridge refuses at the state check, before anything is set aside.
+    assert_eq!(load_call(&bridge).err(), Some(StateError::PluginCrashed));
+    assert_eq!(bridge.pending_edits().len(), 1, "nothing was voided");
 }

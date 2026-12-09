@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
-use tutti_plugin_types::{MainThreadMarker, PresetError, PresetId, PresetSupport};
+use tutti_plugin_types::{Answer, MainThreadMarker, PresetError, PresetId, PresetSupport};
 
 use super::{AnyPlugin, HostedPlugin, PluginCall, Race};
 use crate::{AppKey, Clock, Key, KeyError, ListedPreset, Session};
@@ -125,14 +125,11 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             Instant::now(),
             hosted.timeouts().state,
         );
-        let answer = self.followed(
-            node,
-            hosted,
-            ask,
-            hosted.handle.load_preset(id),
-            Vec::new(),
-            None,
-        );
+        let answer = match hosted.handle.load_preset(id) {
+            Ok(answer) => self.followed(node, hosted, ask, answer, Vec::new(), None),
+            // Nothing was sent: the epoch stands.
+            Err(refused) => Answer::ready(Err(refused)),
+        };
         PluginCall::new(answer, race)
     }
 }

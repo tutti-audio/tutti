@@ -233,6 +233,8 @@ pub(super) fn lose(
 pub(super) struct Served {
     pub(super) handle: PluginHandle,
     knobs: tutti_plugin::testing::Knobs,
+    /// What the server was sent, on the audio path and as holds read it.
+    records: [tutti_plugin::testing::Record; 2],
     _ipc: tutti_plugin_ipc::Ipc,
     _threads: tutti_plugin::testing::Threads,
 }
@@ -246,13 +248,28 @@ impl Served {
     /// The served plugin of `rig`, not activated.
     pub(super) fn over(rig: tutti_plugin::testing::Rig) -> Self {
         let knobs = rig.knobs.clone();
-        let (ipc, _record, threads) = tutti_plugin::testing::served(rig);
+        let seen = rig.seen.clone();
+        let (ipc, record, threads) = tutti_plugin::testing::served(rig);
         Self {
             handle: tutti_plugin::testing::served_handle(&ipc),
             knobs,
+            records: [record, seen],
             _ipc: ipc,
             _threads: threads,
         }
+    }
+
+    /// How many writes of `id` the server was sent, in a block or a flush,
+    /// after a save that flushes the writes no block has carried.
+    pub(super) fn writes_received(&self, id: tutti_units::ParamId) -> usize {
+        tutti_fixtures::block_on(
+            self.handle
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
+        .expect("the served plugin answers")
+        .expect("the served plugin saves");
+        let [record, seen] = &self.records;
+        tutti_plugin::testing::writes_received(&[record, seen], id)
     }
 
     /// The parameter the link's state is probed with: a write of it is

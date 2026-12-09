@@ -202,6 +202,32 @@ impl EditWriter {
         self.slots.new_epoch();
         self.wanted.fill(None);
     }
+
+    /// [`pending`](Self::pending), then [`reset`](Self::reset): the writes the
+    /// reset made stale, for [`put_back`](Self::put_back) when the change that
+    /// needed the reset did not happen.
+    #[must_use]
+    pub fn reset_taking_pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        let pending = self.pending();
+        self.reset();
+        pending
+    }
+
+    /// Writes each of `stale` (from [`reset_taking_pending`](Self::reset_taking_pending))
+    /// again whose slot has not been written since the reset: a slot holding a
+    /// write has a newer one, which stays. An id the activation does not declare
+    /// is skipped.
+    pub fn put_back(&mut self, stale: &[(ParamId, Normalized)]) {
+        for &(id, value) in stale {
+            let unwritten = self
+                .ids
+                .position(id)
+                .is_some_and(|slot| self.wanted[slot].is_none());
+            if unwritten {
+                let _ = self.write(id, value);
+            }
+        }
+    }
 }
 
 /// The audio side of the slots.
@@ -462,6 +488,29 @@ mod tests {
         writer.write(id(2), Normalized::of(0.125)).unwrap();
         writer.reset();
         assert!(writer.pending().is_empty(), "stale writes are not wanted");
+    }
+
+    /// **A put-back restores each slot not written since the reset and leaves
+    /// one that was**: the snapshot a reset set aside is older than a write made
+    /// after it.
+    #[test]
+    fn a_put_back_skips_a_slot_written_since_the_reset() {
+        let (mut writer, mut reader) = edit_slots([id(1), id(2)]);
+        writer.write(id(1), Normalized::of(0.25)).unwrap();
+        writer.write(id(2), Normalized::of(0.125)).unwrap();
+        let stale = writer.reset_taking_pending();
+        assert_eq!(stale.len(), 2);
+        assert!(writer.pending().is_empty(), "the reset made them stale");
+        writer.write(id(1), Normalized::of(0.75)).unwrap();
+        writer.put_back(&stale);
+        assert_eq!(
+            writer.pending(),
+            [
+                (id(1), Normalized::of(0.75)),
+                (id(2), Normalized::of(0.125))
+            ]
+        );
+        assert_eq!(drained(&mut reader), [(id(1), 0.75), (id(2), 0.125)]);
     }
 
     /// **A drain allocates nothing**, with every slot written (the crate's test

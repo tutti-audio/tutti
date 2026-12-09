@@ -114,11 +114,11 @@ pub(super) struct Channels {
     /// the lane has not yet dequeued it: a write made meanwhile rides it
     /// ([`AudioBridge::flush_idle_writes`](super::AudioBridge::flush_idle_writes)).
     idle_flush_queued: Arc<AtomicBool>,
-    /// The fork saves in flight ([`SaveHold`]): while it is not 0 the audio lane
-    /// keeps every write it drains owed and sends none
-    /// ([`Drain::held`]). One count for any number of forks gathered close
-    /// together, so the hold lasts until the last of their saves ends.
-    save_holds: WriteHolds,
+    /// The calls in flight that hold the host's writes ([`CallHold`]): while it
+    /// is not 0 the audio lane keeps every write it drains owed and sends none
+    /// ([`Drain::held`]). One count for any number of calls gathered close
+    /// together, so the hold lasts until the last of them ends.
+    call_holds: WriteHolds,
     /// How many chunks the bridge thread abandoned on a missed budget, ever:
     /// a loss, and with [`replies`](Self::replies) the hang verdict's input.
     abandoned: TallyWriter<Chunks>,
@@ -331,30 +331,31 @@ pub(super) struct Drain {
     /// The generation the drain swept: the request that carries its values
     /// publishes it as applied once the server's answer says they were.
     pub(super) swept: Generation,
-    /// A fork's save is in flight: the writes this drain took are kept owed,
+    /// A call holds the host's writes: the writes this drain took are kept owed,
     /// sent by the first drain after the hold ends, and the drain's `swept` is
     /// published for none of them.
     pub(super) held: bool,
 }
 
-/// The host's writes made after a fork's save was asked for, kept out of the
-/// plugin until the save's answer arrives or is lost: what the host can still
-/// change after the gather does not reach the fork's state. Dropped with the
-/// save's answer (or the ask, if its lane ends), which ends the hold and
+/// The host's writes made after a call was asked for, kept out of the plugin
+/// until the call's answer arrives or is lost: a fork's save (what the host can
+/// still change after the gather does not reach the fork's state) or a state or
+/// preset load (a write made after it is after the load, not beside it). Dropped
+/// with the call's answer (or the ask, if its lane ends), which ends the hold and
 /// owes the writes a flush.
 ///
 /// The slots keep one value per parameter and no write's number, so the hold
 /// is the whole drain: every write the lane drains while any hold lasts stays
-/// owed, the ones made before the save was asked for included (those are stated
-/// beside the state as pending and are sent after it).
-pub(super) struct SaveHold {
+/// owed, the ones made before the call was asked for included (a save states
+/// those pending beside the state and they are sent after it; a load voids them).
+pub(super) struct CallHold {
     /// Taken on drop, so the hold ends before `release` is told.
     hold: Option<WriteHold>,
     /// Told on release that writes wait for a flush no block may carry.
     release: Box<dyn Fn() + Send + Sync>,
 }
 
-impl SaveHold {
+impl CallHold {
     pub(super) fn new(holds: &WriteHolds, release: impl Fn() + Send + Sync + 'static) -> Self {
         // Under the lock the writes are made under, so a write after it is
         // after this begin.
@@ -365,7 +366,7 @@ impl SaveHold {
     }
 }
 
-impl Drop for SaveHold {
+impl Drop for CallHold {
     fn drop(&mut self) {
         drop(self.hold.take());
         (self.release)();
@@ -404,7 +405,7 @@ impl Channels {
             reply_wait_ns: Arc::new(AtomicU64::new(0)),
             host_edits: Arc::new(AudioThreadCell::new(None)),
             idle_flush_queued: Arc::new(AtomicBool::new(false)),
-            save_holds: WriteHolds::default(),
+            call_holds: WriteHolds::default(),
             abandoned: abandoned.writer(),
             late: late.writer(),
             commands_refused: commands_refused.writer(),
@@ -438,11 +439,11 @@ impl Channels {
         *cell = Some(HostSlots { table, reader });
     }
 
-    /// Begins a hold on the host's writes ([`SaveHold`]). Call it holding the
+    /// Begins a hold on the host's writes ([`CallHold`]). Call it holding the
     /// lock the writes are made under, so every write after it follows the
     /// count.
-    pub(super) fn hold_writes(&self, release: impl Fn() + Send + Sync + 'static) -> SaveHold {
-        SaveHold::new(&self.save_holds, release)
+    pub(super) fn hold_writes(&self, release: impl Fn() + Send + Sync + 'static) -> CallHold {
+        CallHold::new(&self.call_holds, release)
     }
 
     /// Claims the right to queue the idle flush: `false` when one is queued
@@ -477,7 +478,7 @@ impl Channels {
     ) -> Option<Drain> {
         let mut cell = self.host_edits.try_borrow_mut()?;
         let slots = cell.as_mut()?;
-        Some(slots.drain(&self.save_holds, apply))
+        Some(slots.drain(&self.call_holds, apply))
     }
 
     /// What no block has taken, claiming the cell, and the [`Drain`] that took
@@ -486,7 +487,7 @@ impl Channels {
         let mut cell = self.claim_host_edits();
         let slots = cell.as_mut()?;
         let mut taken = Vec::new();
-        let drain = slots.drain(&self.save_holds, |id, value, epoch| {
+        let drain = slots.drain(&self.call_holds, |id, value, epoch| {
             taken.push((id, value, epoch));
         });
         Some((taken, drain))

@@ -314,7 +314,8 @@ impl AudioState {
             }
             swept = Some((drain.table, drain.swept));
             if drain.held {
-                // A fork's save is in flight: the writes stay owed (the first
+                // A call holds the writes (a fork's save, a state or
+                // preset load): the writes stay owed (the first
                 // flight after the hold sends them), `newest` already names
                 // this request so a lost older flight re-owes nothing over
                 // them, and no mark is published for what was taken.
