@@ -5,19 +5,19 @@
 //! A format is a [`Format`] and a test file,
 //! `contract!(Format, gaps = N, hostings = [InProcess, OutOfProcess])`, with
 //! `only = [case, ..]` after it for a case only that format can run (a flag no
-//! other format has), in process. The
+//! other format has), which runs in process only. The
 //! expected figures are in [`spec`], not imported from the plugin. A case a
 //! format cannot pass is a [`Gap`]: it must fail with the stated text, and `N`
-//! must equal the number of gaps, so none is added unnoticed. `hostings` names
-//! the markers the format's loaded type implements, and each one listed is a
-//! run of every case: [`InProcessRun`] loads the plugin through the format's
-//! own host (tests under `in_process::`), [`OutOfProcessRun`] serves it from a
+//! must equal the number of gaps, so none is added unnoticed. `hostings` lists
+//! the hostings to run, `InProcess` and `OutOfProcess` (`cargo xtask
+//! check-hosting` fails a listing that leaves out a marker the format's loaded
+//! type implements), and each one listed is a run of every case:
+//! [`InProcessRun`] loads the plugin through the format's own host (tests under `in_process::`), [`OutOfProcessRun`] serves it from a
 //! `plugin-server` process (`out_of_process::`). A case is generic over
 //! [`Hosting`] and drives the plugin through `Loaded`, `Processor` and
 //! [`Shell`]; a case that reads the plugin through the format's own host is
 //! bounded `H: Hosting<F, L = F::L>`, which only [`InProcessRun`] meets, and runs
-//! in process alone. `cargo xtask check-hosting` fails an impl the list leaves
-//! out.
+//! in process alone.
 #![allow(
     clippy::disallowed_methods,
     reason = "test support: it starts the threads its tests race"
@@ -49,7 +49,6 @@ pub use transcript::{
     transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
-pub use tutti_plugin_types::{InProcess, OutOfProcess};
 
 /// The case list, once: a test per case in each listed hosting (`in_process::`
 /// and `out_of_process::`, the module the conformance report reads the hosting
