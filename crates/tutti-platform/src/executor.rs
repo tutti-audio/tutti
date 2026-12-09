@@ -18,7 +18,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::Instant;
-use crate::priority::PriorityRequest;
+use crate::PriorityRequest;
 
 mod timers;
 
@@ -276,6 +276,8 @@ struct Handle {
 struct Shared {
     queue: async_executor::Executor<'static>,
     timers: Arc<Timers>,
+    /// The threads parked for a task or a deadline.
+    parked: Arc<os::Parked>,
 }
 
 impl Drop for Handle {
@@ -334,11 +336,14 @@ impl Executor {
     /// [`tick`](Self::tick) is called, or threads are spawned.
     #[must_use]
     pub fn new() -> Self {
+        let parked = Arc::new(os::Parked::default());
+        let wake = Arc::clone(&parked);
         Self {
             handle: Arc::new(Handle {
                 shared: Arc::new(Shared {
                     queue: async_executor::Executor::new(),
-                    timers: Arc::new(Timers::new()),
+                    timers: Arc::new(Timers::new(move || wake.unpark_all())),
+                    parked,
                 }),
                 own: os::Own::new(),
             }),

@@ -26,7 +26,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::priority::{PriorityOutcome, PriorityRequest, request_priority};
+use crate::{PriorityOutcome, PriorityRequest, request_priority};
 
 /// A `Mutex`'s guard whether or not a panicking holder poisoned it. Each lock here guards
 /// a flag or `()` that no panic can leave half-written.

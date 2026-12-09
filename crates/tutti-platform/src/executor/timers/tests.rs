@@ -103,7 +103,7 @@ fn arming_a_fired_id_registers_it_again() {
 
 #[test]
 fn dropping_a_pending_sleep_frees_its_waker() {
-    let timers = Arc::new(Timers::new());
+    let timers = Arc::new(Timers::new(|| {}));
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
     let waker = Waker::from(Arc::clone(&counting));
     let mut sleep = Sleep::new(&timers, Instant::now() + Duration::from_secs(3600));
@@ -122,7 +122,7 @@ fn dropping_a_pending_sleep_frees_its_waker() {
 
 #[test]
 fn a_sleep_with_a_past_deadline_resolves_on_its_first_poll() {
-    let timers = Arc::new(Timers::new());
+    let timers = Arc::new(Timers::new(|| {}));
     let waker = waker();
     let mut cx = Context::from_waker(&waker);
     let mut sleep = Sleep::new(&timers, Instant::now());
@@ -131,7 +131,7 @@ fn a_sleep_with_a_past_deadline_resolves_on_its_first_poll() {
 
 #[test]
 fn fire_wakes_the_sleeps_due_and_counts_them() {
-    let timers = Arc::new(Timers::new());
+    let timers = Arc::new(Timers::new(|| {}));
     let base = Instant::now();
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
     let waker = Waker::from(Arc::clone(&counting));
@@ -151,7 +151,7 @@ fn fire_wakes_the_sleeps_due_and_counts_them() {
 
 #[test]
 fn closing_wakes_every_waiting_sleep_and_a_closed_queue_resolves_at_once() {
-    let timers = Arc::new(Timers::new());
+    let timers = Arc::new(Timers::new(|| {}));
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
     let waker = Waker::from(Arc::clone(&counting));
     let mut cx = Context::from_waker(&waker);
@@ -181,4 +181,34 @@ fn closing_wakes_every_waiting_sleep_and_a_closed_queue_resolves_at_once() {
     );
     assert_eq!(lock(&timers.state).due.next_deadline(), None);
     assert_eq!(Arc::strong_count(&counting), 2, "no waker is kept");
+}
+
+#[test]
+fn a_sleep_armed_before_the_earliest_deadline_calls_the_wake_once() {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&wakes);
+    let timers = Arc::new(Timers::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    }));
+    let waker = waker();
+    let mut cx = Context::from_waker(&waker);
+    let base = Instant::now();
+    let mut middle = Sleep::new(&timers, at(base, 3_600_000));
+    let mut later = Sleep::new(&timers, at(base, 7_200_000));
+    let mut earlier = Sleep::new(&timers, at(base, 1_800_000));
+    assert!(Pin::new(&mut middle).poll(&mut cx).is_pending());
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        1,
+        "the first sleep is the earliest"
+    );
+    assert!(Pin::new(&mut later).poll(&mut cx).is_pending());
+    assert!(Pin::new(&mut middle).poll(&mut cx).is_pending());
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        1,
+        "a later deadline or a re-poll does not wake"
+    );
+    assert!(Pin::new(&mut earlier).poll(&mut cx).is_pending());
+    assert_eq!(wakes.load(Ordering::SeqCst), 2, "an earlier deadline wakes");
 }

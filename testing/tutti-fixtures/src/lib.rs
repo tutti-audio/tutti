@@ -63,6 +63,7 @@ mod block_on;
 mod blocks;
 mod digest;
 mod env;
+mod event_count;
 #[cfg(feature = "graph")]
 mod event_rig;
 // A loom build leaves the executor out (see `tutti-platform`).
@@ -111,6 +112,7 @@ pub use block_on::{block_on, block_on_between, block_on_within};
 pub use blocks::{cycle_blocks, fixed_blocks};
 pub use digest::{Fnv, Noise, noise, uniform, uniform_noise};
 pub use env::{ScopedEnv, cases, remove_env, set_env};
+pub use event_count::EventCount;
 #[cfg(feature = "graph")]
 pub use event_rig::{BlockClock, EventRig, Output, Seen, Sink, heard};
 #[cfg(not(loom))]
