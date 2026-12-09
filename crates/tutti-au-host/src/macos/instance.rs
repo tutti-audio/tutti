@@ -1422,4 +1422,14 @@ mod state_limit_tests {
                 if bytes == MAX_STATE_BYTES + 1
         ));
     }
+
+    /// A unit's own failed read is its rejection (`State`), never the host's `StateFailed`
+    /// and never an editor error.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_failed_class_info_read_is_a_plugin_state_error() {
+        let failed = within_state_limit(Err(crate::AuError::NullComponent));
+        assert!(matches!(failed, Err(PluginError::State(_))));
+    }
 }

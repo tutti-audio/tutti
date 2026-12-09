@@ -12,11 +12,12 @@ impl ClapLoaded {
     /// Serializes the plugin's state to bytes via `CLAP_EXT_STATE`.
     ///
     /// The state is capped at 1 GiB: a plugin whose state is larger fails to
-    /// save, which is a `StateError`.
+    /// save with [`ClapError::StateTooLarge`].
     ///
     /// # Errors
     /// [`ClapError::StateError`] if the plugin does not implement state or
-    /// its `save` callback returns failure, or [`ClapError::StateTooLarge`] when a write passed the cap.
+    /// its `save` callback returns failure, or [`ClapError::StateTooLarge`] when a write passed
+    /// the cap.
     pub(crate) fn read_state(&self, main: MainThreadMarker) -> Result<Vec<u8>> {
         let mut stream = OutputStream::new(self.host_state.panics());
         match self.plugin.state_save(main, &mut stream) {
@@ -73,7 +74,7 @@ impl ClapLoaded {
     /// # Errors
     /// [`ClapError::StateError`] if the plugin implements the extension and its
     /// context-aware `save` fails, or — via the fallback — if the plain
-    /// `CLAP_EXT_STATE` save fails.
+    /// `CLAP_EXT_STATE` save fails. [`ClapError::StateTooLarge`] when a write passed the cap.
     ///
     /// `save` has no third "I don't handle this context" value — a plugin
     /// declines contexts by not exposing the extension — so `false` is a hard

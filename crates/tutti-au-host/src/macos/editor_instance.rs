@@ -137,18 +137,10 @@ impl EditorWindow for AuEditorInstance {
 mod tests {
     use super::*;
 
-    /// **A mirrored write is denormalized against the declared range.**
-    /// `PluginBridge::set_parameter_value` hands the same normalized value to the audio path and
-    /// to this mirror, but `AudioUnitSetParameter` takes plain units. Writing
-    /// `1.0` to AUDelay's "Lowpass Cutoff" (`[10, 22050]` Hz) once moved the
-    /// editor's knob to 1 Hz while the audio path went to full scale. The unit's
-    /// own reading after the write is what this asserts.
-    #[test]
-    fn the_gui_mirror_denormalizes_against_the_declared_range() {
+    fn audelay_editor(main: MainThreadMarker) -> AuEditorInstance {
         use tutti_plugin_types::{AuComponentType, FourCc, PluginId};
-        let main = tutti_fixtures::main_thread();
         let (_collector, work) = tutti_plugin_types::MainWork::new();
-        let mut gui = AuEditorInstance::load(
+        AuEditorInstance::load(
             main,
             &work,
             &PluginRef::new(
@@ -160,7 +152,19 @@ mod tests {
                 },
             ),
         )
-        .expect("AUDelay ships with macOS and loads");
+        .expect("AUDelay ships with macOS and loads")
+    }
+
+    /// **A mirrored write is denormalized against the declared range.**
+    /// `PluginBridge::set_parameter_value` hands the same normalized value to the audio path and
+    /// to this mirror, but `AudioUnitSetParameter` takes plain units. Writing
+    /// `1.0` to AUDelay's "Lowpass Cutoff" (`[10, 22050]` Hz) once moved the
+    /// editor's knob to 1 Hz while the audio path went to full scale. The unit's
+    /// own reading after the write is what this asserts.
+    #[test]
+    fn the_gui_mirror_denormalizes_against_the_declared_range() {
+        let main = tutti_fixtures::main_thread();
+        let mut gui = audelay_editor(main);
 
         // A parameter whose range is not 0..=1, or normalized and plain coincide
         // and the test cannot tell a conversion from a pass-through. AUDelay's
@@ -178,5 +182,18 @@ mod tests {
         assert_eq!(gui.inner.get_parameter(wide.id).unwrap(), wide.range.max);
         Editor::set_parameter(&mut gui, main, id, Normalized::of(0.0));
         assert_eq!(gui.inner.get_parameter(wide.id).unwrap(), wide.range.min);
+    }
+
+    /// The editor surface saves a project through `saved_class_info`, which answers a unit's
+    /// own failure as `PluginError::State` and a state past the limit as `StateFailed`, never
+    /// as an editor error; a unit within the limit answers its plist.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn the_editor_save_is_the_hosts_project_save() {
+        let main = tutti_fixtures::main_thread();
+        let mut gui = audelay_editor(main);
+        let saved = Editor::save_state(&mut gui, main).expect("AUDelay saves a project state");
+        assert!(!saved.is_empty());
     }
 }

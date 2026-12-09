@@ -33,7 +33,7 @@ impl OutputStream {
         }
     }
 
-    /// The size the state would have reached, when a write was refused for passing
+    /// The largest size the state would have reached, when a write was refused for passing
     /// [`MAX_STATE_BYTES`]; `None` while every write fit.
     pub(crate) fn refused_at(&self) -> Option<usize> {
         self.refused_at
@@ -98,7 +98,8 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
         // width: a plugin that writes without end gets `-1`, not the host's memory.
         let reach = (sink.len() as u64).saturating_add(size);
         if reach > MAX_STATE_BYTES as u64 {
-            *refused_at = Some(usize::try_from(reach).unwrap_or(usize::MAX));
+            let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+            *refused_at = Some(refused_at.map_or(reach, |earlier| earlier.max(reach)));
             return -1;
         }
         // The cap bounds `size`, so it is a length no slice refuses.
@@ -314,6 +315,20 @@ mod tests {
             });
             assert_eq!(stream.refused_at, Some(reach), "size {size}");
         }
+        let mut later = OutputStream::new(tutti_fixtures::panic_tally());
+        later.with_raw(|raw| {
+            // SAFETY: as above; the over-cap writes never read their buffer.
+            unsafe {
+                let write = (*raw).write.unwrap();
+                assert_eq!(write(raw, dangling, MAX_STATE_BYTES as u64 + 2), -1);
+                assert_eq!(write(raw, dangling, MAX_STATE_BYTES as u64 + 1), -1);
+            }
+        });
+        assert_eq!(
+            later.refused_at,
+            Some(MAX_STATE_BYTES + 2),
+            "a smaller later refusal keeps the largest reach"
+        );
         let mut fits = OutputStream::new(tutti_fixtures::panic_tally());
         fits.with_raw(|raw| {
             let one = [7u8];

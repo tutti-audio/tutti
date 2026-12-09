@@ -136,7 +136,9 @@ impl IBStreamTrait for BStream {
             // unbounded position is an unbounded allocation.
             let reach = cursor.position().saturating_add(len as u64);
             if reach > MAX_STREAM_BYTES {
-                *self.refused_at.lock() = Some(usize::try_from(reach).unwrap_or(usize::MAX));
+                let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+                let mut refused = self.refused_at.lock();
+                *refused = Some(refused.map_or(reach, |earlier| earlier.max(reach)));
                 return kInvalidArgument;
             }
             // SAFETY: `buffer` is non-null and `len` positive (both checked
@@ -460,40 +462,93 @@ mod tests {
         assert_eq!(stream.saved(Err(Vst3Error::InvalidArgument)), too_large);
     }
 
-    /// A save racing over-cap writes from another thread takes `refused_at` and `cursor` in
-    /// an order that cannot deadlock, and every answer is the plugin's or the too-large refusal.
+    /// A refusal keeps the largest size any refused write reached, so the save's `bytes` never
+    /// under-reports.
     ///
     /// Spec: tutti.state.model#4
     #[test]
-    fn a_save_racing_an_over_cap_write_takes_the_locks_in_one_order() {
+    fn a_smaller_later_refusal_keeps_the_largest_reach() {
         let stream = BStream::new(tutti_fixtures::panic_tally());
-        let stream: &BStream = &stream;
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                for _ in 0..2000 {
-                    let mut at = 0i64;
-                    let mut written = 0i32;
-                    // SAFETY: COM methods on a live object, the buffer valid for 2 bytes; the
-                    // write is refused without reading it.
-                    unsafe {
-                        assert_eq!(
-                            stream.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
-                            kResultOk
-                        );
-                        assert_eq!(
-                            stream.write(b"xy".as_ptr() as *mut c_void, 2, &mut written),
-                            kInvalidArgument
-                        );
-                    }
-                }
-            });
-            for _ in 0..2000 {
-                match stream.saved(Ok(())) {
-                    Ok(_) | Err(Vst3Error::StateTooLarge { .. }) => {}
-                    other => panic!("unexpected save answer {other:?}"),
+        with_ptr(&stream, |ptr| {
+            let mut at = 0i64;
+            // SAFETY: COM methods on a live object the test owns; refused writes never read
+            // their buffer.
+            unsafe {
+                assert_eq!(
+                    ptr.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
+                    kResultOk
+                );
+                let mut written = 0i32;
+                for len in [2, 1] {
+                    assert_eq!(
+                        ptr.write(b"xy".as_ptr() as *mut c_void, len, &mut written),
+                        kInvalidArgument
+                    );
                 }
             }
         });
+        assert_eq!(
+            stream.saved(Ok(())),
+            Err(Vst3Error::StateTooLarge {
+                bytes: MAX_STATE_BYTES + 2
+            })
+        );
+    }
+
+    /// A save racing an over-cap write answers the plugin's result or the refusal; once it
+    /// answers `StateTooLarge` every later answer is the same refusal (refusal is monotonic),
+    /// and after the writer is done the save is `StateTooLarge`. The save's reads of `cursor`
+    /// and `refused_at` are never held together, so no lock-order inversion is reachable from
+    /// `saved` and `write`; a save that loses the race still completes within the guard.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_save_racing_an_over_cap_write_refuses_monotonically_and_completes() {
+        let stream = BStream::new(tutti_fixtures::panic_tally());
+        let stream: &BStream = &stream;
+        let too_large = Vst3Error::StateTooLarge {
+            bytes: MAX_STATE_BYTES + 2,
+        };
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                let mut at = 0i64;
+                let mut written = 0i32;
+                // SAFETY: COM methods on a live object, the buffer valid for 2 bytes; the
+                // write is refused without reading it.
+                unsafe {
+                    assert_eq!(
+                        stream.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
+                        kResultOk
+                    );
+                    assert_eq!(
+                        stream.write(b"xy".as_ptr() as *mut c_void, 2, &mut written),
+                        kInvalidArgument
+                    );
+                }
+            });
+            scope.spawn(|| {
+                let mut refused = false;
+                while !refused {
+                    match stream.saved(Ok(())) {
+                        Ok(_) => {}
+                        Err(error) => {
+                            assert_eq!(error, too_large);
+                            refused = true;
+                        }
+                    }
+                }
+                for _ in 0..100 {
+                    assert_eq!(stream.saved(Ok(())), Err(too_large));
+                }
+                let _ = done.send(());
+            });
+            writer.join().expect("the writer finished");
+            finished
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .expect("the saver saw the refusal and finished");
+        });
+        assert_eq!(stream.saved(Ok(())), Err(too_large));
         assert!(stream.data().is_empty());
     }
 }
