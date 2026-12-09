@@ -2081,11 +2081,13 @@ impl OutputEventList {
         self.block_end = Some(frames);
     }
 
-    /// Whether an event at `time` may be kept: inside the block and not
-    /// before the latest one kept. Moves the order mark when it may.
-    fn admits(&mut self, event: &PluginEvent<'_>) -> bool {
+    /// The order mark the list takes if `event` is kept, or `None` (counted
+    /// as refused) when it is at or past the block's end or before the
+    /// latest one kept. Moves nothing: `push` commits the mark once the
+    /// event is stored.
+    fn admits(&mut self, event: &PluginEvent<'_>) -> Option<u32> {
         let Some(block_end) = self.block_end else {
-            return true;
+            return Some(self.last_time);
         };
         let (time, is_note_end) = match event {
             PluginEvent::Note(e) => (e.header.time, e.header.type_ == CLAP_EVENT_NOTE_END),
@@ -2097,14 +2099,13 @@ impl OutputEventList {
             PluginEvent::Sysex { event, .. } => (event.header.time, false),
         };
         if is_note_end {
-            return true;
+            return Some(self.last_time);
         }
         if time >= block_end || time < self.last_time {
             self.refused += 1;
-            return false;
+            return None;
         }
-        self.last_time = time;
-        true
+        Some(time)
     }
 
     /// How many notes, note expressions, MIDI events and SysEx messages the
@@ -2123,7 +2124,7 @@ impl OutputEventList {
 
     /// Pushes the plugin's `try_push` refused (the plugin was told `false`):
     /// one at or past the end of the block, or earlier than one already kept
-    /// ([`begin_block`](Self::begin_block); a note end is exempt), and those
+    /// (within a block; a note end is exempt), and those
     /// made past their room rather than grown into: an event other
     /// than `PARAM_VALUE` past [`OutputRooms::new`]'s room,
     /// or a `PARAM_VALUE` past the room set with
@@ -2383,14 +2384,25 @@ impl EventSink for OutputEventList {
         self.refused += 1;
     }
 
+    fn push(&mut self, event: PluginEvent<'_>) -> bool {
+        let Some(mark) = self.admits(&event) else {
+            return false;
+        };
+        let kept = self.store(event);
+        if kept {
+            self.last_time = mark;
+        }
+        kept
+    }
+}
+
+impl OutputEventList {
+    /// Stores an admitted event; `false` when the list refuses it.
     #[allow(
         clippy::cast_possible_truncation,
         reason = "SysEx payloads are bounded well below u32::MAX"
     )]
-    fn push(&mut self, event: PluginEvent<'_>) -> bool {
-        if !self.admits(&event) {
-            return false;
-        }
+    fn store(&mut self, event: PluginEvent<'_>) -> bool {
         if let PluginEvent::ParamValue(e) = &event {
             if self.param_pushed >= self.param_room {
                 return self.coalesce_param(e);
@@ -3353,6 +3365,31 @@ mod tests {
         assert!(!list.push(note_at(8)), "the note ends moved no mark");
         assert!(list.push(note_at(10)));
         assert_eq!(list.events().len(), 4);
+        assert_eq!(list.events_refused(), 1);
+    }
+
+    /// **A refused event does not move the order.** An oversized SysEx at 30
+    /// is refused, so a note at 20 still follows nothing kept and is kept.
+    #[test]
+    fn a_refused_event_does_not_move_the_order() {
+        let mut list = OutputEventList::new(OutputRooms::new(8));
+        list.begin_block(64);
+        let mut event = clap_event_midi_sysex {
+            header: clap_event_header {
+                size: header_size::<clap_event_midi_sysex>(),
+                time: 30,
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_MIDI_SYSEX,
+                flags: 0,
+            },
+            port_index: 0,
+            buffer: std::ptr::null(),
+            size: 0,
+        };
+        event.header.time = 30;
+        let long = vec![0x55; SYSEX_BUFFER_BYTES + 1];
+        assert!(!list.push(PluginEvent::Sysex { event, data: &long }));
+        assert!(list.push(note_at(20)));
         assert_eq!(list.events_refused(), 1);
     }
 
