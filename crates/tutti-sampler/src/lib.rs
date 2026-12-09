@@ -215,11 +215,11 @@ impl<F: tutti_rt::RingFloat + tutti_dsp::FftFloat> SamplerFloat for F {}
 //
 pub use voice::{
     DirectionKind, DiskVoice, DiskVoiceControls, Free, FreeRunning, GainError, Loop, LoopError,
-    LoopingKind, MemorySource, MemorySourceConfig, Placed, PlayDirection, Playback, PoolDrops, Row,
-    SlotId, SpeedKind, StreamHold, Streamed, TableError, Voice, VoiceCount, VoiceCountOutOfRange,
-    VoiceDrive, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceNodeError, VoicePool,
-    VoicePoolConfig, VoicePoolControls, VoiceSource, VoiceTable, VoiceTableKind, VoiceWindow,
-    WindowKind, memory_voice, voice_width,
+    LoopingKind, MemorySource, MemorySourceCells, MemorySourceConfig, Placed, PlayDirection,
+    Playback, PoolDrops, Row, SlotId, SpeedKind, StreamHold, Streamed, TableError, Voice,
+    VoiceCount, VoiceCountOutOfRange, VoiceDrive, VoiceNode, VoiceNodeConfig, VoiceNodeControls,
+    VoiceNodeError, VoicePool, VoicePoolConfig, VoicePoolControls, VoiceSource, VoiceTable,
+    VoiceTableKind, VoiceWindow, WindowKind, memory_voice, voice_width,
 };
 // The async disk-streaming engine (streamer future + the `DiskStreamer` handle).
 pub(crate) mod streamer;

@@ -11,16 +11,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{AnyWave, Float, ReadsAs, Wave, WrongFormat};
-use tutti_graph_node::{
-    Cx, FadeLaw, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
-    ParamSet, Prepare, Shape, Status, param_parts,
-};
-use tutti_rt::{AtomicCell, Param};
+use tutti_graph_node::{Cx, FadeLaw, Io, Node, Params, Prepare, Shape, Status};
+use tutti_rt::AtomicCell;
+use tutti_units::UnitParam;
 use tutti_units::{
     Amplitude, Beat, BeatDuration, PlaybackRate, ReadRate, SamplePosition, SampleRate, Samples,
     Seconds, SrcRatio, StretchFactor, Tail,
 };
-use tutti_units::{UnitAddr, UnitParam};
 
 use super::clock::{BlockClock, Clock};
 use super::command::GainError;
@@ -191,16 +188,47 @@ impl Default for VoiceWindow {
 ///     .gain(Amplitude::new(0.5));
 /// let source = MemorySource::from(config);
 /// ```
-#[derive(Clone)]
+#[derive(Clone, Params)]
+#[params(node = MemorySource<F>, cells = MemorySourceCells, new = from_placed)]
 pub struct MemorySourceConfig<F: Float> {
-    wave: Arc<dyn ResidentWave<F>>,
-    pub(crate) channels: ChannelLayout,
-    /// Where the wave's channels go in a frame of `channels`: what `new` checked.
-    place: Place<F>,
+    /// The wave, its width and where its channels go: what `new` checked.
+    #[required]
+    placed: PlacedWave<F>,
+    #[param(Volume, default = Amplitude::UNITY)]
     gain: Amplitude,
+    #[option(default = PlaybackRate::UNITY)]
     speed: PlaybackRate,
+    #[option(default = None, unchained)]
     loop_: Option<Loop>,
+    #[option(default = None, unchained)]
     window: Option<VoiceWindow>,
+}
+
+/// A resident wave checked against the width it is placed into: the wave, the width,
+/// and where the wave's channels go in a frame of it. Two are equal when they read the
+/// same wave allocation at the same width and placement.
+pub(crate) struct PlacedWave<F: Float> {
+    wave: Arc<dyn ResidentWave<F>>,
+    width: ChannelLayout,
+    place: Place<F>,
+}
+
+impl<F: Float> Clone for PlacedWave<F> {
+    fn clone(&self) -> Self {
+        Self {
+            wave: Arc::clone(&self.wave),
+            width: self.width,
+            place: self.place.clone(),
+        }
+    }
+}
+
+impl<F: Float> PartialEq for PlacedWave<F> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.wave, &other.wave)
+            && self.width == other.width
+            && self.place == other.place
+    }
 }
 
 impl<F: Float> MemorySourceConfig<F> {
@@ -241,32 +269,9 @@ impl<F: Float> MemorySourceConfig<F> {
         channels: impl Into<ChannelLayout>,
     ) -> Result<Self, PlaceError> {
         let wave: Arc<dyn ResidentWave<F>> = wave;
-        let channels = crate::voice_width(channels.into())?;
-        let place = wave.place(channels)?;
-        Ok(Self {
-            wave,
-            channels,
-            place,
-            gain: Amplitude::new(1.0),
-            speed: PlaybackRate::UNITY,
-            loop_: None,
-            window: None,
-        })
-    }
-
-    /// This config at linear output `gain`, applied as one scalar to every channel.
-    #[must_use]
-    pub fn gain(mut self, gain: Amplitude) -> Self {
-        self.gain = gain;
-        self
-    }
-
-    /// This config at varispeed `speed`. It composes with the sample-rate conversion
-    /// through [`PlaybackRate::read_rate`], never by a bare multiply.
-    #[must_use]
-    pub fn speed(mut self, speed: PlaybackRate) -> Self {
-        self.speed = speed;
-        self
+        let width = crate::voice_width(channels.into())?;
+        let place = wave.place(width)?;
+        Ok(Self::from_placed(PlacedWave { wave, width, place }))
     }
 
     /// This config looping over `looped`, with its crossfade.
@@ -331,6 +336,11 @@ impl<F: crate::SamplerFloat> TryFrom<AnyWave> for MemorySourceConfig<F> {
 }
 
 impl<F: Float> MemorySourceConfig<F> {
+    /// The output width the wave is placed into.
+    pub(crate) fn channels(&self) -> ChannelLayout {
+        self.placed.width
+    }
+
     /// The window this config plays on the transport: `None` when free-running.
     pub(crate) fn window_value(&self) -> Option<VoiceWindow> {
         self.window
@@ -344,7 +354,7 @@ impl<F: Float> MemorySourceConfig<F> {
     /// This config at the defaults of the values a voice node owns (unity gain
     /// and speed, no loop), which the node applies over the source.
     pub(crate) fn without_values(mut self) -> Self {
-        self.gain = Amplitude::new(1.0);
+        self.gain = Amplitude::UNITY;
         self.speed = PlaybackRate::UNITY;
         self.loop_ = None;
         self
@@ -353,11 +363,8 @@ impl<F: Float> MemorySourceConfig<F> {
     /// Whether `other` is this source with other values: the wave (by identity), the width
     /// and its placement, and whether the voice is placed on the transport are equal; the
     /// gain, speed, loop and window are not compared. Allocation-free.
-    pub(crate) fn same_structure(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.wave, &other.wave)
-            && self.channels == other.channels
-            && self.place == other.place
-            && self.window.is_some() == other.window.is_some()
+    pub(crate) fn same_window_presence(&self, other: &Self) -> bool {
+        self.placed == other.placed && self.window.is_some() == other.window.is_some()
     }
 }
 
@@ -365,8 +372,7 @@ impl<F: Float> MemorySourceConfig<F> {
 /// width, placement and values.
 impl<F: Float> PartialEq for MemorySourceConfig<F> {
     fn eq(&self, other: &Self) -> bool {
-        self.same_structure(other)
-            && self.channels == other.channels
+        self.placed == other.placed
             && self.gain == other.gain
             && self.speed == other.speed
             && self.loop_ == other.loop_
@@ -378,33 +384,13 @@ impl<F: Float> PartialEq for MemorySourceConfig<F> {
 impl<F: Float> std::fmt::Debug for MemorySourceConfig<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemorySourceConfig")
-            .field("frames", &self.wave.len())
-            .field("channels", &self.channels)
+            .field("frames", &self.placed.wave.len())
+            .field("channels", &self.placed.width)
             .field("gain", &self.gain)
             .field("speed", &self.speed)
             .field("loop", &self.loop_)
             .field("window", &self.window)
             .finish_non_exhaustive()
-    }
-}
-
-/// A source's config is its structure and the starting value of its gain; a change of
-/// the gain is a write to the running source, any other field builds a new one.
-impl<F: Float> NodeConfig<F> for MemorySourceConfig<F> {
-    type Node = MemorySource<F>;
-
-    fn build(&self, _: &HostValues) -> MemorySource<F> {
-        MemorySource::from(self.clone())
-    }
-
-    fn same_structure(&self, other: &Self) -> bool {
-        let mut with_other_values = self.clone();
-        with_other_values.gain = other.gain;
-        with_other_values == *other
-    }
-
-    fn initials(&self) -> Initials {
-        Initials::new().param(UnitAddr::first(UnitParam::Volume), self.gain.get())
     }
 }
 
@@ -428,9 +414,10 @@ impl<F: Float> NodeConfig<F> for MemorySourceConfig<F> {
 /// # As a graph node
 ///
 /// A graph [`Node`]: no inputs, [`channels`](Self::channels) outputs. It is
-/// a [`ParamNode`] whose one param is its gain ([`UnitParam::Volume`]), so it
-/// goes in through [`param_parts`]: its controls are that [`ParamSet`], and a
-/// fork of it ([`fork_fresh`](ParamNode::fork_fresh)) shares nothing — its own
+/// a [`ParamNode`](tutti_graph_node::ParamNode) whose one param is its gain ([`UnitParam::Volume`]), so it
+/// goes in as a derived node ([`MemorySourceConfig`] writes its [`MemorySourceCells`]): its
+/// controls are the [`ParamSet`](tutti_graph_node::ParamSet), and a
+/// fork of it ([`fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) shares nothing — its own
 /// gain cell at the authored value — and plays on its render's `Env`.
 ///
 /// A placed source reads through the block read a pool's slot and a
@@ -454,15 +441,15 @@ pub struct MemorySource<F: Float> {
     /// Defaults to true (auto-play).
     playing: AtomicBool,
 
-    /// Linear output gain — shared across clones, unlike every other
-    /// control field here: the cell the node's [`ParamSet`] addresses, so a
-    /// host's write reaches the node the graph renders. A fork detaches it
-    /// ([`fork_fresh`](ParamNode::fork_fresh)).
-    gain: Param<Amplitude>,
+    /// The node's param cells: the linear output gain, shared across clones unlike
+    /// every other control field here. It is the cell the node's [`ParamSet`](tutti_graph_node::ParamSet) addresses, so
+    /// a host's write reaches the node the graph renders. A fork detaches it
+    /// ([`fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)).
+    cells: MemorySourceCells<F>,
 
     /// The block's gain from the node's param port while a control lane
     /// drives it (its last frame), set by [`Node::process`] for that block;
-    /// `None` reads [`gain`](Self::gain). Never shared: a clone starts
+    /// `None` reads the cell ([`gain`](Self::gain)). Never shared: a clone starts
     /// undriven. Only a standalone node has a port: inside a
     /// [`VoiceNode`](super::VoiceNode) the voice reads its own port and
     /// hands the source its gain, and this stays `None`.
@@ -534,7 +521,7 @@ impl<F: Float> std::fmt::Debug for MemorySource<F> {
             .field("frames", &self.wave.len())
             .field("position", &self.position.load())
             .field("playing", &self.playing.load(Ordering::Relaxed))
-            .field("gain", &self.gain)
+            .field("cells", &self.cells)
             .field("speed", &self.speed)
             .field("sample_rate", &self.sample_rate)
             .field("src_ratio", &self.src_ratio)
@@ -550,7 +537,7 @@ impl<F: Float> Clone for MemorySource<F> {
             wave: Arc::clone(&self.wave),
             position: AtomicCell::new(self.position.load()),
             playing: AtomicBool::new(self.playing.load(Ordering::Relaxed)),
-            gain: self.gain.handle(),
+            cells: self.cells.clone(),
             driven_gain: None,
             speed: self.speed,
             sample_rate: self.sample_rate,
@@ -577,12 +564,13 @@ impl<F: Float> Clone for MemorySource<F> {
 /// `loop_` loops with its crossfade (via [`set_loop`](MemorySource::set_loop)).
 impl<F: Float> From<MemorySourceConfig<F>> for MemorySource<F> {
     fn from(config: MemorySourceConfig<F>) -> Self {
-        let sample_rate = config.wave.sample_rate();
+        let sample_rate = config.placed.wave.sample_rate();
+        let cells = MemorySourceCells::from_config(&config);
         let mut source = Self {
-            wave: Arc::clone(&config.wave),
+            wave: config.placed.wave,
             position: AtomicCell::new(SamplePosition::new(0.0)),
             playing: AtomicBool::new(true),
-            gain: Param::new(config.gain),
+            cells,
             driven_gain: None,
             speed: config.speed,
             sample_rate,
@@ -591,8 +579,8 @@ impl<F: Float> From<MemorySourceConfig<F>> for MemorySource<F> {
             placement: config.window,
             looped: AtomicBool::new(false),
             clock: Clock::new(),
-            channels: config.channels,
-            channel_place: config.place,
+            channels: config.placed.width,
+            channel_place: config.placed.place,
             positions: Vec::new(),
             gather: Gather::empty(),
             tail: Vec::new(),
@@ -714,13 +702,13 @@ impl<F: Float> MemorySource<F> {
     /// the audio thread's drain can apply what a control-side entry refused or
     /// passed.
     pub(crate) fn store_gain(&self, gain: Amplitude) {
-        self.gain.store(gain);
+        self.cells.gain.store(gain);
     }
 
     /// The current output gain, read from the shared cell — so a clone reports
     /// what the frontend last published, not what it was cloned at.
     pub fn gain(&self) -> Amplitude {
-        self.gain.load()
+        self.cells.gain.load()
     }
 
     /// Stop sharing the gain cell with whoever this was cloned from.
@@ -733,7 +721,7 @@ impl<F: Float> MemorySource<F> {
     /// Keeps the *current* value: the render must sound like what it was
     /// forked at, not snap to unity.
     pub(crate) fn detach_gain(&mut self) {
-        self.gain.detach();
+        self.cells = self.cells.detached();
     }
 
     /// Sets varispeed. Out-of-range and non-finite values are handled by
@@ -1546,7 +1534,7 @@ impl<F: Float> MemorySource<F> {
     /// A NaN or infinite one is silence ([`audible_gain`]).
     #[inline]
     fn block_gain(&self) -> F {
-        audible_gain(self.driven_gain.unwrap_or_else(|| self.gain.load()))
+        audible_gain(self.driven_gain.unwrap_or_else(|| self.cells.gain.load()))
     }
 
     /// Scale a frame by this unit's gain.
@@ -1759,35 +1747,6 @@ impl<F: Float> Node<F> for MemorySource<F> {
 
     fn param_base(&self, k: usize) -> Option<f64> {
         self.declared_base(k)
-    }
-}
-
-// Its gain, as `UnitParam::Volume`.
-tutti_graph_node::declare_params!([F: Float] MemorySource<F>, n {
-    Volume => Amplitude = &n.gain,
-} config [F: Float] MemorySourceConfig<F>);
-
-impl<F: Float> ParamNode<F> for MemorySource<F> {
-    /// Its gain, as [`UnitParam::Volume`].
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-
-    /// A copy that shares nothing: its own gain cell (at the value this
-    /// one's holds), rewound. The wave is shared read-only.
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.detach_gain();
-        fork.rewind();
-        fork
-    }
-}
-
-impl<F: Float> IntoNode<F> for MemorySource<F> {
-    type Controls = ParamSet;
-
-    fn into_parts(self) -> NodeParts<ParamSet, F> {
-        param_parts(self)
     }
 }
 

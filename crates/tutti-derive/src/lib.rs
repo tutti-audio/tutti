@@ -120,8 +120,10 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 /// config's. A config generic the node lacks (`Config<S>` over `Node<F>`) is no generic of the
 /// cells struct: `from_config::<S>(&Config<S>)` takes it, and no row's type may name it.
 /// `controls = Controls` makes insertion return `Controls` instead of the `ParamSet`, built by
-/// its `tutti_graph_node::NodeControls` impl from the `ParamSet` and the node. Each field
-/// takes one attribute:
+/// its `tutti_graph_node::NodeControls` impl from the `ParamSet` and the node. `new = ctor`
+/// writes the required-argument constructor as a private `fn ctor` and no public `new`, for a
+/// config whose own constructors call it (`new = new` is refused). Each field takes one
+/// attribute:
 ///
 /// - `#[param(Kind, default = ..)]`: a param addressed by the `UnitParam` `Kind`, whose value
 ///   the field's type is: a unit, an `Option<unit>` (a param the node has only when the config
