@@ -742,7 +742,7 @@ impl<F: Float> Fold<F> {
         levels: FoldLevels,
     ) -> Result<Self, FoldError> {
         levels.check()?;
-        let level = F::from_unit::<tutti_units::Amplitude>;
+        let level = |a: tutti_units::Amplitude| F::from_unit(a);
         let gains = Gains {
             centre: level(levels.centre),
             surround: level(levels.surround),

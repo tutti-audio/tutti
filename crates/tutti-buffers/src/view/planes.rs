@@ -105,7 +105,7 @@ impl<'data, S> Table<'data, S> {
 }
 
 impl<'data, S: Sample> Planes<'data, S> {
-    /// The whole of `planes`: `dims` is what [`check`] returned for them.
+    /// The whole of `planes`, whose layout and frame count [`check`] returned.
     fn whole(planes: Table<'data, S>, (layout, frames): (ChannelLayout, Samples)) -> Self {
         Self {
             planes,
@@ -438,7 +438,7 @@ pub struct PlanesMut<'list, 'data, S: Sample = f32> {
 }
 
 impl<'list, 'data, S: Sample> PlanesMut<'list, 'data, S> {
-    /// The whole of `planes`: `dims` is what [`check`] returned for them.
+    /// The whole of `planes`, whose layout and frame count [`check`] returned.
     fn whole(
         planes: MutTable<'list, 'data, S>,
         (layout, frames): (ChannelLayout, Samples),
