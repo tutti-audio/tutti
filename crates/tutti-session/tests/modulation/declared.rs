@@ -1082,7 +1082,10 @@ fn a_take_on_a_declared_automation_writes_its_finish_as_the_value() {
 
     s.record_automation(
         &cutoff(),
-        AutomationTake::record(RecordMode::Touch, Hz::new(0.0), Hz::new(1.0)),
+        AutomationTake::record(
+            RecordMode::Touch,
+            LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+        ),
     )
     .unwrap();
     s.automation_take_mut(&cutoff())
@@ -1118,7 +1121,10 @@ fn a_take_on_an_end_with_no_declared_automation_is_refused() {
     settle(&mut s);
     let refused = s.record_automation(
         &cutoff(),
-        AutomationTake::record(RecordMode::Touch, Hz::new(0.0), Hz::new(1.0)),
+        AutomationTake::record(
+            RecordMode::Touch,
+            LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+        ),
     );
     assert_eq!(
         refused,

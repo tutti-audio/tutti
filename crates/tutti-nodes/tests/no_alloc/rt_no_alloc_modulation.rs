@@ -157,7 +157,8 @@ fn lane_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
         Breakpoint::new(Beat::new(0.4), Hz::new(0.2)).law(Law::PowerInOut(Exponent::of(2.0))),
     );
     shaped.add_breakpoint(Breakpoint::new(Beat::new(0.55), Hz::new(0.9)));
-    let mut clamped = Trajectory::new().with_range(Hz::new(0.0), Hz::new(0.5));
+    let mut clamped =
+        Trajectory::new().with_range(LineRange::new(Hz::new(0.0), Hz::new(0.5)).unwrap());
     clamped.add_breakpoint(
         Breakpoint::new(Beat::new(0.1), Hz::new(0.0)).law(Law::PowerIn(Exponent::of(2.0))),
     );

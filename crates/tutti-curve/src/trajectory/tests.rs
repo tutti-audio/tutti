@@ -2,7 +2,7 @@
 //! out from each law's closed form.
 
 use crate::Exponent;
-use tutti_units::{Beat, Bipolar, Db};
+use tutti_units::{Beat, Bipolar, Db, LineRange};
 
 use super::{Breakpoint, Trajectory};
 use crate::Law;
@@ -84,13 +84,27 @@ fn add_breakpoint_keeps_time_order_and_replaces_a_tie() {
     assert_eq!((e.len(), e.is_empty()), (3, false));
 }
 
+fn unit_db() -> LineRange<Db> {
+    LineRange::new(Db::new(0.0), Db::new(1.0)).unwrap()
+}
+
+/// A range is unwritable with its ends reversed or either end NaN, so a
+/// trajectory never clamps by one.
+#[test]
+fn a_reversed_or_nan_range_cannot_be_built() {
+    assert!(LineRange::new(Db::new(1.0), Db::new(0.0)).is_none());
+    assert!(LineRange::new(Db::new(f64::NAN), Db::new(0.0)).is_none());
+    assert!(LineRange::new(Db::new(0.0), Db::new(f64::NAN)).is_none());
+    assert!(LineRange::new(Db::new(f64::NEG_INFINITY), Db::new(f64::INFINITY)).is_some());
+}
+
 /// A range clamps every value read, a held end and a piece's middle alike.
 #[test]
 fn a_range_clamps_what_is_read() {
-    let mut e = Trajectory::new().with_range(Db::new(0.0), Db::new(1.0));
+    let mut e = Trajectory::new().with_range(unit_db());
     e.add_breakpoint(point(0.0, -1.0));
     e.add_breakpoint(point(2.0, 3.0));
-    assert_eq!(e.range(), Some((Db::new(0.0), Db::new(1.0))));
+    assert_eq!(e.range(), Some(unit_db()));
     assert_eq!(e.value_at(Beat::new(0.0)), Some(Db::new(0.0)));
     assert_eq!(e.value_at(Beat::new(0.25)), Some(Db::new(0.0)));
     assert_eq!(e.value_at(Beat::new(1.0)), Some(Db::new(1.0)));
@@ -108,7 +122,7 @@ fn a_bipolar_trajectory_reads_in_its_unit() {
         .add_breakpoint(Breakpoint::new(Beat::new(4.0), Bipolar::MAX));
     assert_eq!(e.value_at(Beat::new(2.0)), Some(Bipolar::ZERO));
     assert_eq!(e.value_at(Beat::new(1.0)), Some(Bipolar::of(-0.5)));
-    let e = e.with_range(Bipolar::of(-0.5), Bipolar::of(0.5));
+    let e = e.with_range(LineRange::new(Bipolar::of(-0.5), Bipolar::of(0.5)).unwrap());
     assert_eq!(e.value_at(Beat::new(0.0)), Some(Bipolar::of(-0.5)));
     assert_eq!(e.value_at(Beat::new(4.0)), Some(Bipolar::of(0.5)));
 }
