@@ -1674,6 +1674,50 @@ fn an_unanswered_rate_change_is_a_refusal_and_its_late_answer_clears_it() {
     assert!(!mock.bridge.audio().is_crashed());
 }
 
+/// **A render mode asked before a rate change reaches the server before it,
+/// however late the audio lane wakes**: a mode sent behind a rate the bridge
+/// gave up on would wait out its own, shorter, window and end the control
+/// lane. The rate's answer is late (800 ms against a 300 ms wait) and the
+/// settle that follows reads it: no crash, no refusal standing.
+#[test]
+fn a_render_mode_asked_before_a_slow_rate_change_is_sent_before_it() {
+    let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let control = {
+        let log = Arc::clone(&log);
+        move |msg: ControlRequest| match msg {
+            ControlRequest::SetSampleRate { rate } => {
+                log.lock().push("rate");
+                Action::ReplyAfter {
+                    reply: ControlReply::SampleRateSet {
+                        rate,
+                        refusal: None,
+                    },
+                    gap: Duration::from_millis(800),
+                }
+            }
+            ControlRequest::SetRenderMode { .. } => {
+                log.lock().push("mode");
+                Action::Reply(Box::new(mode_took()))
+            }
+            ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
+            _ => Action::Silent,
+        }
+    };
+    let mock = MockServer::start_with_timeouts("mode-before-rate", rate_timeout(300), control);
+    let audio = mock.bridge.audio();
+    assert!(audio.set_render_mode(tutti_plugin_types::RenderMode::Offline));
+    assert!(audio.set_sample_rate(SampleRate::SR_96K));
+    let bridge = Arc::clone(&mock.bridge);
+    call_within(move || bridge.audio().settle()).expect("the settle returns");
+    assert_eq!(*log.lock(), ["mode", "rate"]);
+    assert_eq!(
+        audio.rate_refusal(),
+        None,
+        "the settle read the late answer"
+    );
+    assert!(!audio.is_crashed(), "a mode is not sent behind a slow rate");
+}
+
 /// **A late answer is applied in stream order.** Rate change A times out
 /// (1 s), then B is sent. The server answers A (accepted) while B waits,
 /// then B ("no") at once. B's answer is the later one in the stream and wins:
