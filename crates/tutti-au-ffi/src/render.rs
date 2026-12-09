@@ -490,11 +490,17 @@ impl Renderer {
                 max: self.block_size,
             });
         }
+        // The guard borrows `self.unit` until it drops, so the scratch is
+        // reached through a copy of the pointer taken before it.
+        let mut scratch_ptr = self.scratch;
         let Some(in_flight) = self.unit.rendering() else {
             return Err(uninitialized("AudioUnitRender"));
         };
         let (abl, sample_time) = {
-            let scratch = self.scratch();
+            // SAFETY: the pointer is a live leaked box that lives until `Drop`,
+            // and `render` has `&mut self`, so no other borrow of it exists; the
+            // borrow ends with this block, before the input callback can read.
+            let scratch = unsafe { scratch_ptr.as_mut() };
             let abl = scratch.bind_output(frames);
             (abl, scratch.advance(frames))
         };
