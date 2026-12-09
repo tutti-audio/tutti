@@ -216,8 +216,8 @@ impl Helpers for RunsNothing {
     }
 }
 
-/// Helpers that run the job on a second thread and the caller at once, then
-/// answer `true`.
+/// Helpers that run the job on a second thread while the caller runs it too
+/// (two participants drawing from one counter), then answer `true`.
 struct Overlapping;
 
 impl Helpers for Overlapping {
@@ -233,9 +233,23 @@ impl Helpers for Overlapping {
     }
 }
 
+/// Helpers that call the job twice on the caller, then answer `true`.
+struct Twice;
+
+impl Helpers for Twice {
+    fn participants(&self) -> usize {
+        2
+    }
+    fn try_run(&self, _wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
+        job(0);
+        job(0);
+        true
+    }
+}
+
 /// The caller drains what the helpers left: helpers that answer `true` having
 /// run nothing still have every index run exactly once, and so do helpers
-/// whose participants overlap.
+/// whose participants overlap or run the job twice.
 /// Spec: clap.ext.thread_pool.exec, tutti.ext-clap-thread-pool.model#2
 #[test]
 #[cfg_attr(miri, ignore = "threads and a dlopen'd plugin")]
@@ -255,6 +269,14 @@ fn an_early_true_still_runs_every_index_exactly_once() {
     let cap = capture();
     assert_eq!((cap.requests, cap.accepted), (8, 8), "{cap:?}");
     assert_eq!(cap.accepted_incomplete, 0, "{cap:?}");
+    // The probe flags an index whose run count is not exactly 1, so a
+    // duplicate run counts as incomplete.
+    for _ in 0..4 {
+        block(&mut inst, Some(&Twice));
+    }
+    let cap = capture();
+    assert_eq!((cap.requests, cap.accepted), (12, 12), "{cap:?}");
+    assert_eq!(cap.accepted_incomplete, 0, "no index ran twice: {cap:?}");
 }
 
 /// A request from inside a task — on a helper, or on the caller while its

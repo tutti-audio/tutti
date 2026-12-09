@@ -104,19 +104,21 @@ impl<'a> PoolRequest<'a> {
         if num_tasks == 0 {
             return true;
         }
-        // `plugin` is valid for every call: a call runs inside
-        // the helpers' job or the caller's drain, both inside `request_exec`,
-        // which is inside `process` under the audio claim, and `Helpers` owes
-        // that no participant is inside the job once `for_each` returns;
-        // `exec` is the entry CLAP defines for the host's pool threads to call
-        // concurrently during `process` (`ext/thread-pool.h`).
-        // SAFETY: `plugin` is the instance's live plugin (see `new`); `clap_plugin`
-        // is `Sync`, so the job may share the reference.
+        // SAFETY: `plugin` is the instance's live plugin (see `new`) and
+        // `clap_plugin` is `Sync`, so the job may share the reference.
         let plugin = unsafe { &*self.plugin };
         let exec = self.exec;
         self.helpers.for_each(num_tasks, &|i| {
             let _task = InTask::enter();
-            // SAFETY: see above.
+            // SAFETY: (a) `exec` is the entry CLAP defines for host pool threads
+            // to call concurrently during `process` (`ext/thread-pool.h`), and
+            // `plugin` is live for the whole `process` call under the audio
+            // claim. (b) The job is a `&dyn Fn + Sync` with a borrowed
+            // lifetime, so safe code cannot keep it past `Helpers::try_run` or
+            // `for_each`, and no participant calls `exec` after `request_exec`
+            // returns. (c) The only lifetime erasure is tutti-rt's
+            // loom-modelled `JobGate`, which owes that no participant is inside
+            // the job once `for_each` returns.
             unsafe { exec(ptr::from_ref(plugin), i) };
         })
     }
