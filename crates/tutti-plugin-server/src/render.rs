@@ -1989,6 +1989,9 @@ mod tests {
         .expect("the shared AU loads as the server loads it");
         assert!(state_error.is_none(), "the pull state was restored");
         let (_link, mut side, mut host) = seated_end(seat);
+        // The Processor the activation lent comes to the render side at its
+        // poll between blocks; a block before it renders silence.
+        side.poll_seat();
         for seq in 1..=2 {
             // The host's input, as the contract case sends it, so the pulls stage.
             for (ch, base) in [0.25f32, 0.5].into_iter().enumerate() {
