@@ -498,10 +498,10 @@ pub(super) mod tests {
         );
     }
 
-    /// **The host's input queue is read-only for the plugin**: `addPoint`
+    /// **The host's input queue is read-only for the plugin (it writes only the
+    /// output list's queues)**: `addPoint`
     /// answers `kResultFalse`, leaves `index` untouched and changes nothing.
-    /// Spec: vst3.IParamValueQueue.addPoint (the plugin writes only the
-    /// output list's queues)
+    /// Spec: vst3.IParamValueQueue.addPoint
     #[test]
     fn add_point_on_the_input_queue_is_refused_and_changes_nothing() {
         let queue = ParamValueQueueImpl::with_room(
