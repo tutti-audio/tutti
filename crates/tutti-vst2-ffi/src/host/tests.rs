@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::api::Supported;
+use tutti_plugin_types::MAX_STATE_BYTES;
 
 /// Pointer tables for building an `AudioBuffer` over test sample arrays.
 struct HostBuffer<T: Float> {

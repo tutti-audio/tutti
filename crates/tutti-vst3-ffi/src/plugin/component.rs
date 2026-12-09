@@ -303,8 +303,9 @@ impl Parts {
             .ok_or(Vst3Error::InternalError)?;
         // SAFETY: the stream is a live host object that `stream` keeps alive
         // across the call.
-        state_ok(unsafe { self.component.getState(stream_ptr.as_ptr()) })?;
-        Ok(stream.data())
+        stream.saved(state_ok(unsafe {
+            self.component.getState(stream_ptr.as_ptr())
+        }))
     }
 
     /// Restores the component's state.
@@ -328,17 +329,28 @@ impl Parts {
     }
 
     /// The controller's own saved state, `None` for a plugin without a
-    /// controller, a refusal or an empty state.
-    #[must_use]
-    pub fn controller_state(&self, main: MainThreadMarker) -> Option<Vec<u8>> {
+    /// controller, a failure of its own or an empty state.
+    ///
+    /// # Errors
+    ///
+    /// [`Vst3Error::StateTooLarge`] when a write passed the state cap: the host's limit is no
+    /// failure of the plugin's.
+    pub fn controller_state(&self, main: MainThreadMarker) -> Result<Option<Vec<u8>>, Vst3Error> {
         let _scope = self.scoped(main);
-        let ctrl = self.controller.get()?;
+        let Some(ctrl) = self.controller.get() else {
+            return Ok(None);
+        };
         let stream = BStream::new(self.panics.clone());
-        let stream_ptr = stream.as_com_ref::<IBStream>()?;
+        let Some(stream_ptr) = stream.as_com_ref::<IBStream>() else {
+            return Ok(None);
+        };
         // SAFETY: the stream is live for the call, kept by `stream`.
-        state_ok(unsafe { ctrl.getState(stream_ptr.as_ptr()) }).ok()?;
-        let data = stream.data();
-        (!data.is_empty()).then_some(data)
+        let answered = state_ok(unsafe { ctrl.getState(stream_ptr.as_ptr()) });
+        match stream.saved(answered) {
+            Ok(data) => Ok((!data.is_empty()).then_some(data)),
+            Err(too_large @ Vst3Error::StateTooLarge { .. }) => Err(too_large),
+            Err(_) => Ok(None),
+        }
     }
 
     /// Syncs the controller with the component's state

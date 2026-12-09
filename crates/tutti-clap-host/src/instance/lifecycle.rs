@@ -44,6 +44,9 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
     match error {
         ClapError::LoadFailed { stage, reason, .. } => PluginError::Load { stage, reason },
         ClapError::StateError(reason) => PluginError::State(reason),
+        ClapError::StateTooLarge { bytes } => {
+            PluginError::StateFailed(tutti_plugin_types::StateError::too_large(bytes))
+        }
         ClapError::EditorError(reason) => {
             PluginError::Editor(tutti_plugin_types::EditorError::PluginError(reason))
         }
@@ -382,6 +385,20 @@ mod tests {
     use super::*;
     use crate::ParamBounds;
     use tutti_midi_protocol::Midi1Translator;
+
+    /// A state past the host's limit reaches the app as the host's `TooLarge`, never as the
+    /// plugin's rejection.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_state_over_the_limit_maps_to_state_failed_too_large() {
+        let bytes = tutti_plugin_types::MAX_STATE_BYTES + 1;
+        assert!(matches!(
+            plugin_error(ClapError::StateTooLarge { bytes }),
+            PluginError::StateFailed(tutti_plugin_types::StateError::TooLarge { bytes: b, limit })
+                if b == bytes && limit == tutti_plugin_types::MAX_STATE_BYTES
+        ));
+    }
 
     /// **The input list built for a declared bound reports that bound as what
     /// it holds**: the Processor's `event_input`, which the node declares, is

@@ -111,6 +111,15 @@ pub enum ClapError {
     #[error("State error: {0}")]
     StateError(String),
 
+    /// A saved state passed the host's size limit
+    /// ([`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES)): the host refused it, the
+    /// plugin rejected nothing.
+    #[error("State of {bytes} bytes is over the limit")]
+    StateTooLarge {
+        /// The size the state would have reached.
+        bytes: usize,
+    },
+
     /// An operation that requires an active plugin was called on an
     /// inactive instance.
     #[error("Plugin not activated")]
