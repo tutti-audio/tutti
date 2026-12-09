@@ -1070,16 +1070,29 @@ impl AudioBridge {
         flush: Option<Ask<bool>>,
         finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
+        self.answer_sent(command, allowance, flush, finish).0
+    }
+
+    /// [`answer_with`](Self::answer_with), and whether the control queue took
+    /// the request (`false`: the plugin is gone or the queue refused it, and the
+    /// answer is already filled).
+    fn answer_sent<T: Send + 'static>(
+        &self,
+        command: impl FnOnce(Call) -> ControlCommand,
+        allowance: Allowance,
+        flush: Option<Ask<bool>>,
+        finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
+    ) -> (Answer<T>, bool) {
         if self.lifecycle.is_crashed() {
             let (answer, reply) = ask::awaited();
             if let Some(value) = finish(Err(Lost::Crashed)) {
                 reply.send(value);
             }
-            return answer;
+            return (answer, false);
         }
         let (call, answer) = Self::answered_call(allowance, flush, finish);
-        self.queue(command(call));
-        answer
+        let sent = self.queue(command(call));
+        (answer, sent)
     }
 
     /// The [`Call`] whose `finish` fills the [`Answer`] returned beside it.
@@ -1286,7 +1299,8 @@ impl AudioBridge {
     /// ordered, so a write made after this call is sent after the load, by the
     /// first block or flush after the hold ends. A write the audio lane already
     /// took into a request sent before the load reaches the server first and the
-    /// load replaces it. A call that never leaves (a crashed plugin, a state over
+    /// load replaces it. A call that never leaves (a crashed plugin, a queue that
+    /// refuses it, a state over
     /// [`MAX_STATE_BYTES`], an object that could not be made) voids and holds
     /// nothing.
     ///
@@ -1298,8 +1312,8 @@ impl AudioBridge {
     ) -> Answer<std::result::Result<(), StateError>> {
         match self.state_message(data, state_use) {
             Ok(announced) => {
-                let hold = self.begin_restore();
-                self.answer_with(
+                let hold = self.begin_hold(|_| ()).1;
+                let (answer, sent) = self.answer_sent(
                     |call| ControlCommand::ask_announcing(announced, call),
                     Allowance::State,
                     None,
@@ -1307,7 +1321,11 @@ impl AudioBridge {
                         drop(hold);
                         Some(state_loaded(typed::<LoadState>(outcome)))
                     },
-                )
+                );
+                if sent {
+                    self.void_writes();
+                }
+                answer
             }
             Err(error) => Answer::ready(Err(error)),
         }
@@ -1320,11 +1338,20 @@ impl AudioBridge {
     /// must leave its selection where it was. Voids and holds the host's writes
     /// as [`load_state`](Self::load_state) does.
     pub fn load_preset(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
-        let hold = (!self.lifecycle.is_crashed()).then(|| self.begin_restore());
-        self.call_answer(LoadPreset { id }, Allowance::Query, None, move |a| {
-            drop(hold);
-            Some(preset_loaded(a))
-        })
+        let hold = self.begin_hold(|_| ()).1;
+        let (answer, sent) = self.answer_sent(
+            |call| ControlCommand::ask(LoadPreset { id }, call),
+            Allowance::Query,
+            None,
+            move |outcome| {
+                drop(hold);
+                Some(preset_loaded(typed::<LoadPreset>(outcome)))
+            },
+        );
+        if sent {
+            self.void_writes();
+        }
+        answer
     }
 
     /// The plugin's parameter list: queued, and **the control lane's thread
@@ -1378,19 +1405,13 @@ impl AudioBridge {
         })
     }
 
-    /// Begins the hold of a state or preset load that has been committed to the
-    /// queue, and voids the writes made so far (they were made against the values
-    /// the load replaces; the old epoch ends). Every later write is after the
-    /// hold and waits for the load's outcome. A write the audio lane already took
-    /// into a request sent before the load reaches the server first and the load
-    /// replaces it.
-    fn begin_restore(&self) -> CallHold {
-        self.begin_hold(|table| {
-            if let Some(table) = table.as_mut() {
-                table.writer.reset();
-            }
-        })
-        .1
+    /// Voids the writes made before a state or preset load the queue took (they
+    /// were made against the values the load replaces). A refused request voids
+    /// nothing.
+    fn void_writes(&self) {
+        if let Some(table) = self.host_edits.lock().as_mut() {
+            table.writer.reset();
+        }
     }
 
     /// Runs `under_lock` over the host's edits and begins the hold on later
@@ -1483,10 +1504,12 @@ impl AudioBridge {
     }
 
     /// Queues `command`; a full queue answers it `Busy`.
-    fn queue(&self, command: ControlCommand) {
-        if let Err(refused) = self.channels.push_control_back(command) {
-            refused.refuse();
-        }
+    fn queue(&self, command: ControlCommand) -> bool {
+        let Err(refused) = self.channels.push_control_back(command) else {
+            return true;
+        };
+        refused.refuse();
+        false
     }
 
     /// Has the server open the slab `slab` names (laid out as `layout`) and

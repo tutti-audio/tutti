@@ -430,18 +430,25 @@ fn a_refused_load_ends_its_hold_at_the_call() {
         },
     ] {
         let bridge = bridge_without_a_lane();
-        bridge.declare_host_edits([ParamId::new(1)]);
+        bridge.declare_host_edits([ParamId::new(1), ParamId::new(2)]);
         let mut lane = lane_state();
         while bridge
             .channels
             .push_control(ControlCommand::tell(crate::CloseEditor))
             .is_ok()
         {}
+        assert_eq!(
+            bridge.write_parameter(ParamId::new(2), Normalized::of(0.25)),
+            Ok(())
+        );
         refused(&bridge);
         write(&bridge, 0.75);
+        let mut sent = sent_after_tick(&bridge, &mut lane);
+        sent.sort_by_key(|(id, _)| *id);
         assert_eq!(
-            sent_after_tick(&bridge, &mut lane),
-            [(ParamId::new(1), 0.75)]
+            sent,
+            [(ParamId::new(1), 0.75), (ParamId::new(2), 0.25)],
+            "the write made before the refused load survives"
         );
     }
 }

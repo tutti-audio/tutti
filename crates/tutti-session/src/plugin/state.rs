@@ -20,7 +20,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 
 use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
@@ -276,7 +276,23 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             Instant::now(),
             hosted.timeouts().state,
         );
-        let answer = hosted.handle.load_state(saved.state().bytes());
+        let mut answer = hosted.handle.load_state(saved.state().bytes());
+        // A request that was sent replaces the values the owed writes were
+        // written against: the epoch ends at the call, so a write made after it
+        // is of the new one. A refusal the call answered (a full queue, a state
+        // over the limit, a plugin that is gone) is ready at once, and nothing
+        // was sent.
+        let polled = Pin::new(&mut answer).poll(&mut Context::from_waker(Waker::noop()));
+        let refused = if let Poll::Ready(Some(result)) = polled {
+            let refused = result.is_err();
+            answer = Answer::ready(result);
+            refused
+        } else {
+            false
+        };
+        if !refused {
+            hosted.writes.end_epoch();
+        }
         let replay = Replay {
             pending: saved.pending().to_vec(),
             mirror: Some(Box::new(saved.into_state())),
@@ -290,8 +306,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// became of that future: a task on the session's executor awaits the
     /// plugin's answer and, when it took the call, leaves the note
     /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` read
-    /// the parameters again and, for a restore's `replay`, end the epoch of the
-    /// writes owed, send the `pending` writes and load `mirror` into the
+    /// the parameters again and, for a restore's `replay`, send the `pending` writes and load `mirror` into the
     /// editor-only instance. The note carries `ask`, the load's place in the
     /// order of the plugin's asks. The task ends the future's answer with the
     /// plugin's.

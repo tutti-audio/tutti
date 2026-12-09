@@ -383,11 +383,11 @@ fn owed_across(
     settle(s);
 }
 
-/// **A restore that lands ends the epoch of the writes owed** (state.load#1,
+/// **A restore ends the epoch of the writes owed at the call** (state.load#1,
 /// fund.wanted#6): a value the plugin did not answer for, written before the
 /// restore, is the old state's and is never sent.
 #[test]
-fn a_landed_restore_forgets_the_writes_owed_before_it() {
+fn a_restore_forgets_the_writes_owed_before_it() {
     let (mut s, key, served, id) = served_with_params();
     owed_across(&mut s, key, &served, id, |s| {
         let restoring = restore(s, key, saved_of(plugin(), vec![1])).unwrap();

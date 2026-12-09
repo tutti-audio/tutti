@@ -78,9 +78,8 @@ pub(crate) enum Arrival {
     },
 }
 
-/// What a state restore the plugin took leaves for the session: the restore
-/// made every write before it stale, so the session ends the epoch of the
-/// writes it owes and then sends `pending`, and loads `mirror` (the restored
+/// What a state restore the plugin took leaves for the session: it sends
+/// `pending`, and loads `mirror` (the restored
 /// state of a plugin in a server) into its editor-only instance.
 #[derive(Debug)]
 pub(crate) struct Replay {

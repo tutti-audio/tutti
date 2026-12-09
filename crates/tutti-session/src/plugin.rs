@@ -2110,8 +2110,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 
     /// A state restore or a preset load the plugin took: reads the parameters
-    /// again and, for a restore's `replay`, ends the epoch of the writes owed
-    /// (the restore replaced the values they were written against), sends the
+    /// again and, for a restore's `replay`, sends the
     /// `pending` writes of the restored state and loads `mirror` into its
     /// editor-only in-process instance on the main thread at the next update.
     /// A preset load ends no epoch. The load takes its `ask`'s place in the
@@ -2130,10 +2129,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             hosted.snapshot = None;
         }
         let mirror = replay.and_then(|Replay { pending, mirror }| {
-            // The restore made every write before it stale: what was owed for
-            // the old values is forgotten, and the writes the state does not hold
-            // are the plugin's wanted values, sent after it.
-            hosted.writes.end_epoch();
+            // The writes the state does not hold are the plugin's wanted values,
+            // sent after it.
             hosted.writes.send_each(&hosted.handle, &pending);
             mirror
         });
