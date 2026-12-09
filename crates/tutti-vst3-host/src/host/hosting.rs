@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle, OutOfProcess,
-    PluginFormat, PluginId, PluginRef, PluginResult,
+    Describe, Described, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle,
+    OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::control::{descriptor_of, plugin_error};
@@ -48,7 +48,7 @@ impl Describe for Vst3Loaded {
             classes
                 .iter()
                 .map(|info| {
-                    (
+                    Described::new(
                         PluginId::Vst3(info.id),
                         descriptor_of(info, EditorPresence::Unknown),
                     )

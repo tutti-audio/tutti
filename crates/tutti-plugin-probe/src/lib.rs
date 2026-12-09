@@ -10,7 +10,7 @@
 use std::path::Path;
 use tutti_platform::Deadline;
 use tutti_plugin_types::{
-    Listing, MainThreadMarker, PluginDescriptor, PluginFormat, PluginId, ProbeListing, ProbeRefusal,
+    Described, Listing, MainThreadMarker, PluginFormat, PluginId, ProbeListing, ProbeRefusal,
 };
 
 /// The format a file is read as: `format` when the caller names one, and the
@@ -61,8 +61,8 @@ pub fn read_widths(
     main: MainThreadMarker,
     path: &Path,
     format: Option<PluginFormat>,
-    plugins: Vec<(PluginId, PluginDescriptor)>,
-) -> Vec<(PluginId, PluginDescriptor)> {
+    plugins: Vec<Described>,
+) -> Vec<Described> {
     read_widths_with_host(main, path, format, plugins)
 }
 
@@ -127,16 +127,16 @@ mod hosted;
 )))]
 mod hosted {
     use super::{
-        MainThreadMarker, Measuring, Path, PluginDescriptor, PluginFormat, PluginId, ProbeListing,
-        ProbeRefusal, routing,
+        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeListing, ProbeRefusal,
+        routing,
     };
 
     pub(super) fn read_widths(
         _main: MainThreadMarker,
         _path: &Path,
         _format: Option<PluginFormat>,
-        plugins: Vec<(PluginId, PluginDescriptor)>,
-    ) -> Vec<(PluginId, PluginDescriptor)> {
+        plugins: Vec<Described>,
+    ) -> Vec<Described> {
         plugins
     }
 

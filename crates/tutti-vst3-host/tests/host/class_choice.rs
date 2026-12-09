@@ -2,7 +2,7 @@
 //! plugin id holds ([`Uid`]), never a display name.
 
 use tutti_fixtures::main_thread;
-use tutti_plugin_types::{Describe, PluginId, Uid};
+use tutti_plugin_types::{Describe, Described, PluginId, Uid};
 use tutti_vst3_host::{
     Library, LoadCause, LoadOptions, LoadStage, Vst3Error, Vst3Loaded, class_id,
 };
@@ -113,7 +113,7 @@ fn describing_a_bundle_lists_every_class_including_one_that_will_not_create() {
     let listed: Vec<_> = described
         .plugins()
         .iter()
-        .map(|(id, descriptor)| match id {
+        .map(|Described { id, descriptor }| match id {
             PluginId::Vst3(uid) => (*uid, descriptor.name.clone()),
             other => panic!("a VST3 listing holds VST3 ids, not {other:?}"),
         })

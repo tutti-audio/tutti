@@ -47,7 +47,7 @@ use tutti_rt::Mutex;
 use crate::active;
 #[allow(unused_imports)]
 use active::{Activate, Active, ActiveExt, LoadError, ParamExt, StateExt};
-use tutti_plugin_types::{Cacheability, Describe};
+use tutti_plugin_types::{Cacheability, Describe, Described, EditorPresence};
 use tutti_vst3_host::{InputEvents, LoadOptions, TransportInfo, Vst3Loaded};
 
 /// Guards `TUTTI_PROBE_MISBEHAVIOUR`, which is process-global.
@@ -811,6 +811,35 @@ fn a_factory_whose_info_cannot_be_read_describes_cacheable() {
         1,
         "the probe lists one audio class"
     );
+}
+
+/// **A describe never initializes the component**: the SDK allows the bus and
+/// 64-bit queries only on an initialized component, so a describe asks neither.
+/// A plugin whose `initialize` fails still describes, with its class listed and
+/// no widths read, where a load of the same plugin fails.
+///
+/// Spec: tutti.load.describe#4
+#[test]
+fn describing_a_plugin_whose_initialize_fails_lists_it_with_no_widths() {
+    let path = probe_path();
+    let _m = Misbehaviour::set(misbehave::INITIALIZE_FAILS);
+    let loaded = Vst3Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        &path,
+        LoadOptions::new(),
+    );
+    assert!(
+        loaded.is_err(),
+        "a load initializes, and the plugin refuses"
+    );
+
+    let listing = Vst3Loaded::describe(main_thread(), &path).expect("describe");
+    let [Described { descriptor, .. }] = listing.plugins() else {
+        panic!("the probe lists one audio class: {:?}", listing.plugins());
+    };
+    assert_eq!(descriptor.widths, None, "a describe reads no 64-bit answer");
+    assert_eq!(descriptor.editor, EditorPresence::Unknown);
 }
 
 /// A latency that is a duration moves with the rate, and is valid once the

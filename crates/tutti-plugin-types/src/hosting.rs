@@ -21,9 +21,9 @@ use dpi::Size;
 use tutti_plugin_ipc_ffi::Ready;
 
 use crate::{
-    AutomationMode, ContentScale, Control, EditorCapabilities, EditorError, EditorOpened, KeyEvent,
-    KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError,
-    PluginId, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
+    AutomationMode, ContentScale, Control, Described, EditorCapabilities, EditorError,
+    EditorOpened, KeyEvent, KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit,
+    PluginError, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -99,12 +99,12 @@ pub trait Describe: Loaded {
     feature = "serde",
     derive(Serialize, Deserialize),
     serde(
-        try_from = "(Vec<(PluginId, PluginDescriptor)>, Cacheability)",
-        into = "(Vec<(PluginId, PluginDescriptor)>, Cacheability)"
+        try_from = "(Vec<Described>, Cacheability)",
+        into = "(Vec<Described>, Cacheability)"
     )
 )]
 pub struct Listing {
-    plugins: Vec<(PluginId, PluginDescriptor)>,
+    plugins: Vec<Described>,
     cacheability: Cacheability,
 }
 
@@ -113,11 +113,11 @@ pub struct Listing {
     clippy::infallible_try_from,
     reason = "every plugin list and cacheability is a listing; `try_from` is the spelling `check-range-types` accepts for a private-field type"
 )]
-impl TryFrom<(Vec<(PluginId, PluginDescriptor)>, Cacheability)> for Listing {
+impl TryFrom<(Vec<Described>, Cacheability)> for Listing {
     type Error = std::convert::Infallible;
 
     fn try_from(
-        (plugins, cacheability): (Vec<(PluginId, PluginDescriptor)>, Cacheability),
+        (plugins, cacheability): (Vec<Described>, Cacheability),
     ) -> Result<Self, Self::Error> {
         Ok(Self {
             plugins,
@@ -127,7 +127,7 @@ impl TryFrom<(Vec<(PluginId, PluginDescriptor)>, Cacheability)> for Listing {
 }
 
 #[cfg(feature = "serde")]
-impl From<Listing> for (Vec<(PluginId, PluginDescriptor)>, Cacheability) {
+impl From<Listing> for (Vec<Described>, Cacheability) {
     fn from(listing: Listing) -> Self {
         (listing.plugins, listing.cacheability)
     }
@@ -137,29 +137,22 @@ impl Listing {
     /// A listing of `plugins`, each by the id its format names it by, which the
     /// file's plugin says is `cacheability`.
     #[must_use]
-    pub fn new(plugins: Vec<(PluginId, PluginDescriptor)>, cacheability: Cacheability) -> Self {
+    pub fn new(plugins: Vec<Described>, cacheability: Cacheability) -> Self {
         Self {
             plugins,
             cacheability,
         }
     }
 
-    /// The same file's listing with `plugins` in place of its own, to set what a
-    /// later read of each adds to its descriptor; its cacheability is kept.
-    #[must_use]
-    pub fn replacing_plugins(self, plugins: Vec<(PluginId, PluginDescriptor)>) -> Self {
-        Self { plugins, ..self }
-    }
-
     /// Every plugin of the file, in the file's own order.
     #[must_use]
-    pub fn plugins(&self) -> &[(PluginId, PluginDescriptor)] {
+    pub fn plugins(&self) -> &[Described] {
         &self.plugins
     }
 
     /// The plugins, owned, each with its id.
     #[must_use]
-    pub fn into_plugins(self) -> Vec<(PluginId, PluginDescriptor)> {
+    pub fn into_plugins(self) -> Vec<Described> {
         self.plugins
     }
 
@@ -455,34 +448,5 @@ pub trait Editor: EditorWindow + Send {
     /// without the concept.
     fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
         let _ = (main, mode);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::PluginClass;
-
-    fn plugin(name: &str) -> (PluginId, PluginDescriptor) {
-        (
-            PluginId::Clap(name.into()),
-            PluginDescriptor::new(name, PluginClass::Unknown),
-        )
-    }
-
-    /// **Replacing a listing's plugins keeps the file's cacheability**: it is the
-    /// file's, not the plugins'.
-    ///
-    /// Spec: tutti.load.describe#4
-    #[test]
-    fn replacing_plugins_keeps_the_cacheability_and_swaps_the_plugins() {
-        let uncacheable = Listing::new(vec![plugin("a")], Cacheability::Uncacheable);
-        let swapped = uncacheable.replacing_plugins(vec![plugin("b"), plugin("c")]);
-        assert_eq!(swapped.cacheability(), Cacheability::Uncacheable);
-        assert_eq!(swapped.plugins(), [plugin("b"), plugin("c")]);
-
-        let cacheable = Listing::new(vec![plugin("a")], Cacheability::Cacheable)
-            .replacing_plugins(vec![plugin("b")]);
-        assert_eq!(cacheable.cacheability(), Cacheability::Cacheable);
     }
 }

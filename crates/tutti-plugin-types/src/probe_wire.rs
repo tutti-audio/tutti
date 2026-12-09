@@ -185,11 +185,13 @@ pub fn read_result(result: &Path) -> Result<Option<ProbeOutcome>, ResultError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cacheability, MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths};
+    use crate::{
+        Cacheability, Described, MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths,
+    };
 
     fn described_as(cacheability: Cacheability) -> ProbeOutcome {
         let plugin = |id: &str, widths| {
-            (
+            Described::new(
                 PluginId::Clap(id.into()),
                 PluginDescriptor {
                     widths,
@@ -361,7 +363,7 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(k, (tail, latency))| {
-                (
+                Described::new(
                     PluginId::Vst2(k as u32),
                     PluginDescriptor {
                         measured: Some(measured(tail, latency)),
@@ -436,7 +438,7 @@ mod tests {
         ];
         let outcome = ProbeOutcome::Described(ProbeListing {
             listing: Listing::new(
-                vec![(
+                vec![Described::new(
                     PluginId::Vst2(1),
                     PluginDescriptor::new("", PluginClass::Unknown),
                 )],
@@ -464,7 +466,7 @@ mod tests {
             .listing
             .plugins()
             .iter()
-            .map(|(id, _)| id.clone())
+            .map(|p| p.id.clone())
             .collect();
         assert_eq!(
             ids,

@@ -19,8 +19,7 @@ use std::sync::Arc;
 use tracing::{debug, info, warn};
 use tutti_platform::WeakExecutor;
 use tutti_plugin_types::{
-    Described, MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeListing, ProbeRefusal,
-    Unmeasured,
+    MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeListing, ProbeRefusal, Unmeasured,
 };
 use tutti_rt::{Mutex, Tally, TallyWriter};
 
@@ -668,13 +667,7 @@ impl Job {
             }) => {
                 let probed = FileRow::probed(format, facts)
                     .cacheability(listing.cacheability())
-                    .plugins(
-                        listing
-                            .into_plugins()
-                            .into_iter()
-                            .map(|(id, descriptor)| Described::new(id, descriptor))
-                            .collect(),
-                    );
+                    .plugins(listing.into_plugins());
                 match probed.build() {
                     Ok(row) => (ScanOutcome::New, Some(RowChange::put(key, row)), unmeasured),
                     // A probe that read the file as another format than it was asked
@@ -965,13 +958,13 @@ mod tests {
     use std::future::ready;
 
     /// A probe's answer for `plugins`, cacheable, with nothing unmeasured.
-    fn listing_of(plugins: Vec<(PluginId, PluginDescriptor)>) -> ProbeListing {
+    fn listing_of(plugins: Vec<Described>) -> ProbeListing {
         Listing::new(plugins, Cacheability::Cacheable).into()
     }
 
     /// A CLAP plugin listing named `name`.
-    fn described(name: &str) -> (PluginId, PluginDescriptor) {
-        (
+    fn described(name: &str) -> Described {
+        Described::new(
             PluginId::Clap(name.into()),
             PluginDescriptor::new(name, PluginClass::Unknown),
         )
@@ -982,8 +975,8 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
     use tutti_plugin_types::{
-        Cacheability, Listing, LoadStage, PluginClass, PluginDescriptor, PluginId, ProbeDeath,
-        ProbeExit, ProbeRefusal, ResultError, Uid, Widths,
+        Cacheability, Described, Listing, LoadStage, PluginClass, PluginDescriptor, PluginId,
+        ProbeDeath, ProbeExit, ProbeRefusal, ResultError, Uid, Widths,
     };
 
     fn create_fake_plugin(dir: &Path, name: &str) -> PathBuf {
@@ -1008,7 +1001,7 @@ mod tests {
     }
 
     /// A listing named after the file, with no class, by an id of the file's format.
-    fn named_plugin(path: &Path) -> (PluginId, PluginDescriptor) {
+    fn named_plugin(path: &Path) -> Described {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1017,7 +1010,7 @@ mod tests {
             Some(PluginFormat::Vst3) => PluginId::Vst3(Uid::new([1; 16])),
             _ => PluginId::Clap(name.into()),
         };
-        (id, PluginDescriptor::new(name, PluginClass::Unknown))
+        Described::new(id, PluginDescriptor::new(name, PluginClass::Unknown))
     }
 
     fn filename_probe(
@@ -1073,7 +1066,7 @@ mod tests {
     /// A scanner whose probe counts its calls and answers `answer`.
     fn counting_scanner(
         dir: &Path,
-        answer: fn(&Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure>,
+        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
     ) -> (Scanner, Arc<AtomicUsize>) {
         counting_scanner_as(dir, answer, Cacheability::Cacheable)
     }
@@ -1081,7 +1074,7 @@ mod tests {
     /// [`counting_scanner`] whose probe says its listing has `cacheability`.
     fn counting_scanner_as(
         dir: &Path,
-        answer: fn(&Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure>,
+        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
         cacheability: Cacheability,
     ) -> (Scanner, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1095,7 +1088,7 @@ mod tests {
         (scanner, calls)
     }
 
-    fn named(path: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
+    fn named(path: &Path) -> Result<Vec<Described>, ProbeFailure> {
         Ok(vec![named_plugin(path)])
     }
 
@@ -1164,7 +1157,7 @@ mod tests {
         }
     }
 
-    fn crashes(_: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
+    fn crashes(_: &Path) -> Result<Vec<Described>, ProbeFailure> {
         Err(crashed())
     }
 
@@ -1595,7 +1588,7 @@ mod tests {
 
     // New tests.
 
-    fn two_plugins(path: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
+    fn two_plugins(path: &Path) -> Result<Vec<Described>, ProbeFailure> {
         let first = named_plugin(path);
         let second = described("second");
         Ok(vec![first, second])
@@ -1646,13 +1639,13 @@ mod tests {
     /// Spec: tutti.load.describe#4
     #[test]
     fn rescanning_an_unchanged_uncacheable_file_reprobes_it() {
-        fn widths_read(path: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
+        fn widths_read(path: &Path) -> Result<Vec<Described>, ProbeFailure> {
             named(path).map(|plugins| {
                 plugins
                     .into_iter()
-                    .map(|(id, descriptor)| {
+                    .map(|Described { id, descriptor }| {
                         let widths = Some(Widths::BOTH);
-                        (
+                        Described::new(
                             id,
                             PluginDescriptor {
                                 widths,
@@ -1855,12 +1848,7 @@ mod tests {
             db.apply(RowChange::put(
                 p,
                 FileRow::probed(PluginFormat::Clap, &facts)
-                    .plugins(
-                        stale
-                            .into_iter()
-                            .map(|(id, descriptor)| Described::new(id, descriptor))
-                            .collect(),
-                    )
+                    .plugins(stale)
                     .build()
                     .expect("ids of the row's format"),
             ));
@@ -1953,7 +1941,7 @@ mod tests {
     /// parked, the sender that releases it, and the probe count.
     fn gated_scanner(
         dir: &Path,
-        answer: fn(&Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure>,
+        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
     ) -> (
         Scanner,
         std::sync::mpsc::Receiver<PathBuf>,
@@ -1994,7 +1982,7 @@ mod tests {
         }));
     }
 
-    fn environmental(_: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
+    fn environmental(_: &Path) -> Result<Vec<Described>, ProbeFailure> {
         Err(ProbeError::ProbeNotFound.into())
     }
 

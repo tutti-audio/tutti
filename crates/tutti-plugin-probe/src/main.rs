@@ -47,7 +47,7 @@ use std::process::ExitCode;
 use tutti_platform::{Deadline, Executor, Instant, Task};
 use tutti_plugin_probe::{StateFor, describe, describe_measured, read_widths};
 use tutti_plugin_types::{
-    MainThreadMarker, ProbeExit, ProbeListing, ProbeOutcome, ProbeRefusal, write_result,
+    Listing, MainThreadMarker, ProbeExit, ProbeListing, ProbeOutcome, ProbeRefusal, write_result,
 };
 
 fn main() -> ExitCode {
@@ -118,20 +118,17 @@ fn main() -> ExitCode {
             // The listing is written before any plugin is loaded for its widths,
             // so a plugin that dies loading costs the widths and not the listing:
             // the host reads the result file whatever the exit.
-            let before = ProbeOutcome::Described(read);
-            if let Err(code) = write(&result, &before) {
+            if let Err(code) = write(&result, &ProbeOutcome::Described(read.clone())) {
                 return code;
             }
-            let ProbeOutcome::Described(ProbeListing {
+            let ProbeListing {
                 listing,
                 unmeasured,
-            }) = before
-            else {
-                unreachable!("`before` was built as `Described` above");
-            };
-            let plugins = read_widths(main, &path, format, listing.plugins().to_vec());
+            } = read;
+            let cacheability = listing.cacheability();
+            let plugins = read_widths(main, &path, format, listing.into_plugins());
             ProbeOutcome::Described(ProbeListing {
-                listing: listing.replacing_plugins(plugins),
+                listing: Listing::new(plugins, cacheability),
                 unmeasured,
             })
         }

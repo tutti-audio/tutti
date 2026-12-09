@@ -826,13 +826,13 @@ fn a_spent_budget_loads_no_plugin_and_the_probe_finishes() {
         listing.cacheability(),
         tutti_plugin_types::Cacheability::Cacheable
     );
-    let ids: Vec<_> = listing.plugins().iter().map(|(id, _)| id.clone()).collect();
+    let ids: Vec<_> = listing.plugins().iter().map(|p| p.id.clone()).collect();
     assert_eq!(ids, [FACTORY_FIRST, FACTORY_SECOND].map(factory_id));
     assert!(
         listing
             .plugins()
             .iter()
-            .all(|(_, descriptor)| descriptor.measured.is_none())
+            .all(|p| p.descriptor.measured.is_none())
     );
     let lost: Vec<_> = unmeasured.iter().map(|u| u.plugin.clone()).collect();
     assert_eq!(lost, ids, "each plugin lost its own rows");

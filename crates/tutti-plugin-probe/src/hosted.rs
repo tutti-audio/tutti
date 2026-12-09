@@ -4,8 +4,8 @@ use super::{MainThreadMarker, Measuring, StateFor, routing};
 use std::path::Path;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
-    Describe, InProcess, MeasureFailure, PluginDescriptor, PluginError, PluginFormat, PluginId,
-    PluginRef, ProbeListing, ProbeRefusal, Unmeasured, Widths,
+    Describe, Described, InProcess, Listing, MeasureFailure, PluginDescriptor, PluginError,
+    PluginFormat, PluginId, PluginRef, ProbeListing, ProbeRefusal, Unmeasured, Widths,
 };
 
 mod measure;
@@ -38,8 +38,8 @@ pub(super) fn read_widths(
     main: MainThreadMarker,
     path: &Path,
     format: Option<PluginFormat>,
-    plugins: Vec<(PluginId, PluginDescriptor)>,
-) -> Vec<(PluginId, PluginDescriptor)> {
+    plugins: Vec<Described>,
+) -> Vec<Described> {
     match routing(path, format) {
         #[cfg(feature = "vst3")]
         Some(PluginFormat::Vst3) => fill_widths::<tutti_vst3_host::Vst3Loaded>(main, path, plugins),
@@ -55,9 +55,7 @@ pub(super) fn read_widths(
 /// Audio Units are macOS's alone: the one module that differs by platform.
 #[cfg(all(feature = "au", target_os = "macos"))]
 mod audio_unit {
-    use super::{
-        MainThreadMarker, Measuring, Path, PluginDescriptor, PluginId, ProbeListing, ProbeRefusal,
-    };
+    use super::{Described, MainThreadMarker, Measuring, Path, ProbeListing, ProbeRefusal};
 
     pub(super) fn run(
         main: MainThreadMarker,
@@ -70,8 +68,8 @@ mod audio_unit {
     pub(super) fn widths(
         main: MainThreadMarker,
         path: &Path,
-        plugins: Vec<(PluginId, PluginDescriptor)>,
-    ) -> Vec<(PluginId, PluginDescriptor)> {
+        plugins: Vec<Described>,
+    ) -> Vec<Described> {
         super::fill_widths::<tutti_au_host::AuLoaded>(main, path, plugins)
     }
 }
@@ -80,8 +78,7 @@ mod audio_unit {
 #[cfg(not(all(feature = "au", target_os = "macos")))]
 mod audio_unit {
     use super::{
-        MainThreadMarker, Measuring, Path, PluginDescriptor, PluginFormat, PluginId, ProbeListing,
-        ProbeRefusal,
+        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeListing, ProbeRefusal,
     };
 
     pub(super) fn run(
@@ -95,8 +92,8 @@ mod audio_unit {
     pub(super) fn widths(
         _main: MainThreadMarker,
         _path: &Path,
-        plugins: Vec<(PluginId, PluginDescriptor)>,
-    ) -> Vec<(PluginId, PluginDescriptor)> {
+        plugins: Vec<Described>,
+    ) -> Vec<Described> {
         plugins
     }
 }
@@ -124,13 +121,13 @@ fn widths_of<L: InProcess>(main: MainThreadMarker, path: &Path, id: &PluginId) -
 fn fill_widths<L: InProcess>(
     main: MainThreadMarker,
     path: &Path,
-    plugins: Vec<(PluginId, PluginDescriptor)>,
-) -> Vec<(PluginId, PluginDescriptor)> {
+    plugins: Vec<Described>,
+) -> Vec<Described> {
     plugins
         .into_iter()
-        .map(|(id, descriptor)| {
+        .map(|Described { id, descriptor }| {
             let widths = widths_of::<L>(main, path, &id);
-            (
+            Described::new(
                 id,
                 PluginDescriptor {
                     widths,
@@ -152,20 +149,23 @@ fn run<L: InProcess + Describe>(
     let Some((state, run)) = measuring else {
         return Ok(listing.into());
     };
-    let ids: Vec<&PluginId> = listing.plugins().iter().map(|(id, _)| id).collect();
+    let cacheability = listing.cacheability();
+    let plugins = listing.into_plugins();
     match state.map(|s| s.plugin) {
-        Some(Some(wanted)) if !ids.contains(&wanted) => {
+        Some(Some(wanted)) if !plugins.iter().any(|p| &p.id == wanted) => {
             return Err(ProbeRefusal::UnknownPlugin(wanted.clone()));
         }
         // A state with no plugin named is for the file's plugin, which must be one.
-        Some(None) if ids.len() != 1 => {
-            return Err(ProbeRefusal::AmbiguousPlugin { count: ids.len() });
+        Some(None) if plugins.len() != 1 => {
+            return Err(ProbeRefusal::AmbiguousPlugin {
+                count: plugins.len(),
+            });
         }
         _ => {}
     }
     let mut unmeasured = Vec::new();
     let mut measured_plugins = Vec::new();
-    for (id, mut descriptor) in listing.plugins().to_vec() {
+    for Described { id, mut descriptor } in plugins {
         // A spent budget loads nothing more: the plugin is not loaded, activated
         // or rendered, and a state meant for it is not applied.
         if run.passed(Instant::now()) {
@@ -186,10 +186,10 @@ fn run<L: InProcess + Describe>(
                 }),
             }
         }
-        measured_plugins.push((id, descriptor));
+        measured_plugins.push(Described::new(id, descriptor));
     }
     Ok(ProbeListing {
-        listing: listing.replacing_plugins(measured_plugins),
+        listing: Listing::new(measured_plugins, cacheability),
         unmeasured,
     })
 }

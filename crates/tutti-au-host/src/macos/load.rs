@@ -92,13 +92,13 @@ impl AuLoaded {
     /// # Errors
     /// [`PluginError::Load`] at `Scanning`: `path` is not a bundle that declares an
     /// Audio Unit, or none of its units is registered.
-    pub fn describe_all(path: &Path) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
+    pub fn describe_all(path: &Path) -> PluginResult<Vec<Described>> {
         let units = declared(path)?;
         let found: Vec<_> = units
             .iter()
             .filter_map(|(id, key)| {
                 let info = find_component(*key).ok().and_then(component_info)?;
-                Some((
+                Some(Described::new(
                     id.clone(),
                     PluginDescriptor {
                         name: info.name,
