@@ -416,10 +416,17 @@ impl Renderer {
 
     /// The scratch, for this renderer's own methods.
     fn scratch(&mut self) -> &mut RenderScratch {
-        // SAFETY: the pointer is a live leaked box owned by `self`; `&mut self`
-        // makes this the only borrow, and the input callback (the one other
-        // reader) runs only inside `render`, where no borrow from here is held.
-        unsafe { self.scratch.as_mut() }
+        Self::scratch_mut(&mut self.scratch)
+    }
+
+    /// The scratch behind its pointer field, so a caller can hold it beside a
+    /// borrow of `self.unit`.
+    fn scratch_mut(scratch: &mut std::ptr::NonNull<RenderScratch>) -> &mut RenderScratch {
+        // SAFETY: the pointer is a live leaked box that lives until `Drop`; the
+        // `&mut` path to the field makes this the only borrow, and the input
+        // callback (the one other reader) runs only inside `AudioUnitRender`,
+        // where no borrow from here is held.
+        unsafe { scratch.as_mut() }
     }
 
     /// Points every input element the layout counts at this renderer's input
@@ -490,17 +497,12 @@ impl Renderer {
                 max: self.block_size,
             });
         }
-        // The guard borrows `self.unit` until it drops, so the scratch is
-        // reached through a copy of the pointer taken before it.
-        let mut scratch_ptr = self.scratch;
         let Some(in_flight) = self.unit.rendering() else {
             return Err(uninitialized("AudioUnitRender"));
         };
         let (abl, sample_time) = {
-            // SAFETY: the pointer is a live leaked box that lives until `Drop`,
-            // and `render` has `&mut self`, so no other borrow of it exists; the
-            // borrow ends with this block, before the input callback can read.
-            let scratch = unsafe { scratch_ptr.as_mut() };
+            // The borrow ends with this block, before the input callback can read.
+            let scratch = Self::scratch_mut(&mut self.scratch);
             let abl = scratch.bind_output(frames);
             (abl, scratch.advance(frames))
         };

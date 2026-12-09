@@ -472,8 +472,9 @@ mod halves {
     }
 
     /// **A processor is never dropped on the audio thread**: dropping one inside a
-    /// realtime scope panics in a debug build, by its `ControlDrop` mark, before
-    /// the guard waits for a render.
+    /// realtime scope panics in a debug build by its `ControlDrop` mark, and the
+    /// unwinding drop of the guard skips the uninitialize instead of waiting for
+    /// a render.
     #[cfg(debug_assertions)]
     #[test]
     fn dropping_a_processor_inside_a_realtime_scope_panics() {

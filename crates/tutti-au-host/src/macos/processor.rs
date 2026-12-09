@@ -192,13 +192,20 @@ impl Drop for MidiOut {
 /// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) having done so.
 ///
 /// Dropping it panics when a render stays admitted past the gate's wait ceiling
-/// ([`Unit::uninitialize`]).
+/// ([`Unit::uninitialize`]); a drop while the thread is unwinding skips the
+/// uninitialize.
 pub(crate) struct UninitializeOnDrop {
     pub(crate) unit: Unit,
 }
 
 impl Drop for UninitializeOnDrop {
     fn drop(&mut self) {
+        // While unwinding the unit stays initialized and leaks, as
+        // `AuMidiOutput::drop` leaks on refusal: `uninitialize` may wait to its
+        // ceiling for a render during the unwind.
+        if std::thread::panicking() {
+            return;
+        }
         // Teardown: the status has nowhere to go. An uninitialized unit is
         // already done; a refusal leaves it initialized.
         let _ = self.unit.uninitialize();

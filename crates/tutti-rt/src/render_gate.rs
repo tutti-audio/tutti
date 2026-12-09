@@ -55,7 +55,7 @@
 //! so every admitted render's work is ordered before what the caller does
 //! next). A render lasts at most one block, so it backs off:
 //! a spin, then yields, then sleeps of at most a millisecond, for a fixed
-//! ceiling of 10,000 backoff steps: at least ten seconds of sleeps, longer where
+//! ceiling of 10,200 backoff steps: at least ten seconds of sleeps, longer where
 //! the OS stretches a one-millisecond sleep. The ceiling counts steps and reads
 //! no clock.
 //!
@@ -85,10 +85,12 @@ const STATE: u64 = 0b111;
 /// One render in the count.
 const ONE: u64 = 1 << 3;
 /// The backoff steps `close` waits for the admitted renders before it panics:
-/// 10,000 here, so at least ten seconds of one-millisecond sleeps (longer where
-/// the OS stretches a sleep), after the spin and yield steps.
+/// 10,200 here. A `Backoff` takes 64 spin steps and 128 yield steps, then
+/// sleeps of 32, 64, 128, 256 and 512 us (992 us over 5 steps), then 1 ms per
+/// step: 192 + 5 + about 9,999 one-millisecond steps reach ten seconds, and
+/// 10,200 clears it with margin (longer where the OS stretches a sleep).
 #[cfg(not(loom))]
-const MAX_SNOOZES: u32 = 10_000;
+const MAX_SNOOZES: u32 = 10_200;
 /// Under `loom` the ceiling is 100,000 steps, each a model-thread yield; a
 /// render the model lets finish does so well inside this.
 #[cfg(loom)]
@@ -183,7 +185,7 @@ impl RenderGate {
     /// reopens the gate, so leave the plugin renderable before dropping it.
     ///
     /// # Panics
-    /// When a render is still admitted after its wait ceiling (10,000 backoff
+    /// When a render is still admitted after its wait ceiling (10,200 backoff
     /// steps, at least ten seconds of sleeps): a
     /// leaked [`GateGuard`], a render that never returns, or a call from a
     /// render or from a thread that holds a guard. In a debug build, also when
@@ -293,6 +295,16 @@ impl Drop for Transition<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The wait ceiling waits at least ten seconds**: the sleeps of the
+    /// backoff steps up to `MAX_SNOOZES` sum to ten seconds or more.
+    #[cfg(not(loom))]
+    #[test]
+    fn the_ceiling_waits_at_least_ten_seconds() {
+        let slept: std::time::Duration =
+            (0..MAX_SNOOZES).filter_map(crate::backoff::sleep_at).sum();
+        assert!(slept >= std::time::Duration::from_secs(10), "{slept:?}");
+    }
 
     fn open() -> RenderGate {
         let gate = RenderGate::new();
