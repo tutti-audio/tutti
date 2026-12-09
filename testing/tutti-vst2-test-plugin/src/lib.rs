@@ -102,11 +102,13 @@ struct ProbeParameters {
 impl ProbeParameters {
     fn new(serviced: i32, serviced_programs: i32, host: HostCallback) -> Self {
         let n = serviced.max(0) as usize;
+        // Distinct, recognisable starting values: parameter i starts at
+        // i/16, so a host that returns the wrong index is visible in the
+        // value rather than only in the name.
+        let initial: Vec<f32> = (0..n).map(|i| i as f32 / 16.0).collect();
+        switches::start_parameters(&initial);
         Self {
-            // Distinct, recognisable starting values: parameter i starts at
-            // i/16, so a host that returns the wrong index is visible in the
-            // value rather than only in the name.
-            values: std::sync::Mutex::new((0..n).map(|i| i as f32 / 16.0).collect()),
+            values: std::sync::Mutex::new(initial),
             serviced,
             serviced_programs,
             current_program: std::sync::atomic::AtomicI32::new(0),
@@ -149,6 +151,7 @@ impl PluginParameters for ProbeParameters {
         *slot = value.clamp(0.0, 1.0);
         let set = *slot;
         drop(values);
+        switches::record_parameter(index as usize, set);
         if switches::echo_set_parameter() {
             // Inside the host's `setParameter`, as an echoing plugin does.
             self.host.automate(index, set);

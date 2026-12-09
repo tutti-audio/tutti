@@ -14,7 +14,7 @@
 //! skip.
 
 use crate::bounced::bounced;
-use crate::loading::{Block as _, OpenFrom as _, OpenPlugin as _, Spec};
+use crate::loading::{Block as _, OpenFrom as _, OpenPlugin as _, Perform as _, Spec};
 use crate::probe::{PROBE, declare_probe, probe_on_main};
 use crate::support;
 use tutti_fixtures::block_on;
@@ -104,13 +104,12 @@ fn latency(s: &Session, node: impl Into<NodeKey>) -> Samples {
 /// `LatencyChanged` a `render.set` caused after that call's reply, and the
 /// bridge thread reads it off the socket only while it waits for the next
 /// reply; live, any later control call (a snapshot, a parameter read) carries
-/// it, and here this one does.
-fn round_trip(s: &Session, node: Key<AnyPlugin>) {
+/// it, and here a state save does.
+fn round_trip(s: &Session) {
     let _ = s
-        .plugin_view(node)
+        .save_state(&PROBE, tutti_plugin_types::StateUse::Project)
         .expect("hosted")
-        .handle()
-        .presets(tutti_fixtures::main_thread());
+        .perform();
 }
 
 /// Waits (up to 10 s) for the probe's latency to read `want`: the
@@ -120,7 +119,7 @@ fn await_latency(s: &Session, node: Key<AnyPlugin>, want: Samples, why: &str) {
         &format!("{why}: the probe's latency to read {want:?}"),
         tutti_fixtures::HANG_GUARD,
         || {
-            round_trip(s, node);
+            round_trip(s);
             latency(s, node) == want
         },
     );
@@ -134,7 +133,7 @@ fn await_latency(s: &Session, node: Key<AnyPlugin>, want: Samples, why: &str) {
 /// chance to show.
 fn stays_latency(s: &Session, node: Key<AnyPlugin>, want: Samples, why: &str) {
     for _ in 0..20 {
-        round_trip(s, node);
+        round_trip(s);
         assert_eq!(latency(s, node), want, "{why}");
     }
 }
@@ -454,15 +453,13 @@ fn gain_param(_s: &Session, _node: impl Into<NodeKey>) -> tutti_units::ParamId {
 
 /// The plugin's own value of `id`, normalized over its declared range: read from the
 /// state the plugin saves, not from the host's mirror.
-fn param(s: &Session, node: &Key<AnyPlugin>, id: tutti_units::ParamId) -> Option<f64> {
-    let state = tutti_fixtures::block_on(
-        s.plugin_view(*node)
-            .ok()?
-            .handle()
-            .save_state(tutti_plugin_types::StateUse::Project),
-    )?
-    .ok()?;
-    tutti_clap_test_plugin::saved_normalized(&state.bytes, id.get())
+fn param(s: &Session, id: tutti_units::ParamId) -> Option<f64> {
+    let state = s
+        .save_state(&PROBE, tutti_plugin_types::StateUse::Project)
+        .ok()?
+        .perform()
+        .ok()?;
+    tutti_clap_test_plugin::saved_normalized(state.bytes(), id.get())
 }
 
 /// Whether a read-back value is the 0.25 that was set (it passes through the
@@ -476,10 +473,10 @@ fn is_quarter(v: Option<f64>) -> bool {
 /// rendering: the number of blocks the plugin has processed does not depend on how long
 /// the echo takes, which a plugin that aborts on its Nth block relies on. A hang guard
 /// bounds the wait.
-fn take_value(s: &mut Session, node: &Key<AnyPlugin>, id: tutti_units::ParamId) {
+fn take_value(s: &mut Session, id: tutti_units::ParamId) {
     let _ = renders_sound(s);
     let guard = Instant::now() + Duration::from_secs(30);
-    while !is_quarter(param(s, node, id)) {
+    while !is_quarter(param(s, id)) {
         assert!(Instant::now() < guard, "the probe never took the value");
         std::thread::yield_now();
     }
@@ -621,7 +618,7 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
 
     s.set(target.to(tutti_units::Normalized::of(0.25)))
         .expect("the gain is writable");
-    take_value(&mut s, &node, id);
+    take_value(&mut s, id);
     let t0 = Instant::now();
     snapshot_now(&mut s, node);
     let total_before = s.latency();
@@ -712,7 +709,7 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
     tutti_fixtures::wait_until(
         "the replacement's parameter to be the snapshot's 0.25",
         tutti_fixtures::HANG_GUARD,
-        || is_quarter(param(&s, &node, id)),
+        || is_quarter(param(&s, id)),
     );
 
     // And it stays restored: nothing writes the load-time values over it
@@ -732,9 +729,9 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
         let _ = renders_sound(&mut s);
     }
     assert!(
-        is_quarter(param(&s, &node, id)),
+        is_quarter(param(&s, id)),
         "the restored parameter was overwritten: {:?}",
-        param(&s, &node, id)
+        param(&s, id)
     );
 
     // The commit re-plans PDC for the new latency, and the outputs (never
@@ -872,7 +869,7 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
         .target();
     s.set(target.to(tutti_units::Normalized::of(0.25))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !is_quarter(param(&s, &node, gain)) {
+    while !is_quarter(param(&s, gain)) {
         assert!(Instant::now() < deadline, "the probe never took the value");
         let _ = s.update();
         std::thread::yield_now();
@@ -910,7 +907,7 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
     let revived = load.block().expect("the plugin loads again");
     s.swap_plugin(node, revived, main).expect("it swaps in");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !(is_quarter(param(&s, &node, gain)) && renders_sound(&mut s)) {
+    while !(is_quarter(param(&s, gain)) && renders_sound(&mut s)) {
         assert!(
             Instant::now() < deadline,
             "the revived node never rendered with its state"
@@ -1543,7 +1540,7 @@ fn a_snapshot_that_kills_the_load_is_withheld_from_the_next_attempt() {
 
     s.set(target.to(tutti_units::Normalized::of(0.25)))
         .expect("the gain is writable");
-    take_value(&mut s, &node, id);
+    take_value(&mut s, id);
     snapshot_now(&mut s, node);
     let users = s
         .plugin_view(node)

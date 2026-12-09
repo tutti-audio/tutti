@@ -676,9 +676,9 @@ pub mod sampler {
     // The pool a `Session` reading (`Session::pool_drops`, `Session::stream_hold`) is keyed by, and what it reads.
     pub use tutti_sampler::{DirectionKind, LoopingKind, SpeedKind, WindowKind};
     pub use tutti_sampler::{
-        DiskVoice, DiskVoiceControls, Free, MemorySource, MemorySourceCells, MemorySourceConfig,
-        Placed, PoolDrops, Row, Streamed, TableError, VoiceCount, VoiceCountOutOfRange, VoiceDrive,
-        VoiceNodeConfig, VoicePool, VoicePoolConfig, VoicePoolControls, VoiceTable,
+        DiskVoice, DiskVoiceControls, Free, MemorySource, MemorySourceConfig, Placed, PoolDrops,
+        Row, Streamed, TableError, VoiceCount, VoiceCountOutOfRange, VoiceDrive, VoiceNodeConfig,
+        VoicePool, VoicePoolConfig, VoicePoolControls, VoiceTable,
     };
     // A file's probe needs a decoder.
     pub use tutti_sampler::{
@@ -793,11 +793,11 @@ pub mod modulation {
 pub mod polysynth {
     pub use tutti_polysynth::{
         AdditiveVoice, AdditiveVoiceConfig, FilterModConfig, FilterType, GlideTime, GlideTimeError,
-        InstrumentCells, InstrumentConfig, InstrumentVoice, KarplusVoice, KarplusVoiceConfig, Lane,
-        ModalVoice, ModalVoiceConfig, NoteInstrument, OscillatorType, PolySynth, PortamentoConfig,
+        InstrumentConfig, InstrumentVoice, KarplusVoice, KarplusVoiceConfig, Lane, ModalVoice,
+        ModalVoiceConfig, NoteInstrument, OscillatorType, PolySynth, PortamentoConfig,
         PortamentoMode, ReferencePitch, ReferencePitchOutOfRange, Strike, SvfMode, SvfQ,
-        SvfQOutOfRange, SynthCells, SynthConfig, SynthFloat, Tuning, TuningError, UnisonConfig,
-        UnisonVoices, UnisonVoicesError, VoiceMode, WaveguideVoice, WaveguideVoiceConfig,
+        SvfQOutOfRange, SynthConfig, SynthFloat, Tuning, TuningError, UnisonConfig, UnisonVoices,
+        UnisonVoicesError, VoiceMode, WaveguideVoice, WaveguideVoiceConfig,
     };
 }
 

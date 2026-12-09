@@ -28,6 +28,9 @@ struct Node {
     /// The name of the private required-argument constructor, when the config keeps its own
     /// public constructors; the derive writes `pub fn new` when none.
     constructor: Option<Ident>,
+    /// The fn that makes the node's fork source from `&node`; the derive then writes no
+    /// `ParamNode` and builds the parts from the controls first.
+    fork: Option<Expr>,
 }
 
 impl Node {
@@ -96,6 +99,9 @@ enum Entry<'a> {
     Required,
     Option(TokenStream2),
     Param(Row<'a>),
+    /// The field stands for the node's published cells (`#[published_group]`): a constructor
+    /// argument that is no param, no structure and no cell of the cells struct.
+    Group,
 }
 
 struct Item<'a> {
@@ -120,8 +126,8 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
     let cfg = &input.ident;
     let mut found = None;
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("params")) {
-        let (mut ty, mut cells, mut generics, mut controls, mut constructor) =
-            (None, None, None, None, None);
+        let (mut ty, mut cells, mut generics, mut controls, mut constructor, mut fork) =
+            (None, None, None, None, None, None);
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("node") {
                 ty = Some(meta.value()?.parse::<Type>()?);
@@ -129,6 +135,8 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
                 cells = Some(meta.value()?.parse::<Ident>()?);
             } else if meta.path.is_ident("controls") {
                 controls = Some(meta.value()?.parse::<Type>()?);
+            } else if meta.path.is_ident("fork") {
+                fork = Some(meta.value()?.parse::<Expr>()?);
             } else if meta.path.is_ident("new") {
                 let name = meta.value()?.parse::<Ident>()?;
                 if name == "new" {
@@ -143,9 +151,9 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
                 let content;
                 syn::parenthesized!(content in meta.input);
                 let params = Punctuated::<GenericParam, Token![,]>::parse_terminated(&content)?;
-                generics = Some(params.into_iter().collect());
+                generics = Some(params.into_iter().collect::<Vec<_>>());
             } else {
-                return Err(meta.error("expected `node`, `cells`, `controls`, `node_generics` or `new`"));
+                return Err(meta.error("expected `node`, `cells`, `controls`, `fork`, `node_generics` or `new`"));
             }
             Ok(())
         })?;
@@ -156,16 +164,44 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
                 "`#[params(node = Node, cells = Cells)]` names the node and its cells",
             ));
         };
-        let generics = generics.unwrap_or_else(|| input.generics.params.iter().cloned().collect());
+        if fork.is_some() && controls.is_none() {
+            return Err(refusal(
+                attr,
+                cfg,
+                "`fork = ..` builds the fork source of a node whose controls it also names: add `controls = ..`",
+            ));
+        }
+        let generics: Vec<GenericParam> = generics
+            .unwrap_or_else(|| input.generics.params.iter().cloned().collect())
+            .into_iter()
+            .map(without_default)
+            .collect();
+        if fork.is_some() && !matches!(generics.first(), Some(GenericParam::Type(_))) {
+            return Err(refusal(
+                attr,
+                cfg,
+                "`fork = ..` types the fork source by the node's first generic, the lane float: the node has no type parameter",
+            ));
+        }
         found = Some(Node {
             ty,
             generics,
             cells,
             controls,
             constructor,
+            fork,
         });
     }
     found.ok_or_else(|| refusal(cfg, cfg, "it needs `#[params(node = Node, cells = Cells)]`"))
+}
+
+/// `param` without its default: an impl's generics take none.
+fn without_default(mut param: GenericParam) -> GenericParam {
+    if let GenericParam::Type(t) = &mut param {
+        t.eq_token = None;
+        t.default = None;
+    }
+    param
 }
 
 fn shape_of(ty: &Type) -> Shape<'_> {
@@ -198,7 +234,7 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)>
     let mut entry = None;
     let mut unchained = false;
     for attr in &field.attrs {
-        let states = ["required", "option", "param"]
+        let states = ["required", "option", "param", "published_group"]
             .iter()
             .any(|word| attr.path().is_ident(word));
         if states && entry.is_some() {
@@ -206,12 +242,14 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)>
                 attr,
                 cfg,
                 &format!(
-                    "field `{name}` states more than one of `#[required]`, `#[option(..)]` and `#[param(..)]`"
+                    "field `{name}` states more than one of `#[required]`, `#[option(..)]`, `#[param(..)]` and `#[published_group]`"
                 ),
             ));
         }
         if attr.path().is_ident("required") {
             entry = Some(Entry::Required);
+        } else if attr.path().is_ident("published_group") {
+            entry = Some(Entry::Group);
         } else if attr.path().is_ident("option") {
             let mut default = None;
             attr.parse_nested_meta(|meta| {
@@ -303,7 +341,9 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)>
         refusal(
             field,
             cfg,
-            &format!("field `{name}` is none of `#[required]`, `#[option(..)]` and `#[param(..)]`"),
+            &format!(
+                "field `{name}` is none of `#[required]`, `#[option(..)]`, `#[param(..)]` and `#[published_group]`"
+            ),
         )
     })?;
     Ok((entry, unchained))
@@ -348,6 +388,23 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    let groups = items.iter().filter(|i| matches!(i.entry, Entry::Group));
+    if let Some(second) = groups.clone().nth(1) {
+        return Err(refusal(
+            second.name,
+            cfg,
+            "a config has at most one `#[published_group]` field",
+        ));
+    }
+    if let Some(group) = groups.clone().next()
+        && (node.fork.is_none() || node.controls.is_none())
+    {
+        return Err(refusal(
+            group.name,
+            cfg,
+            "`#[published_group]` declares its cells over the node's controls, so `#[params(..)]` names both `controls = ..` and `fork = ..`",
+        ));
+    }
     for (item, row) in items.iter().filter_map(|item| match &item.entry {
         Entry::Param(row) => Some((item, row)),
         _ => None,
@@ -533,15 +590,15 @@ impl<'a> Written<'a> {
         quote! {
             #[doc = #doc]
             #[derive(Clone, Debug)]
-            pub struct #cells #generics #wc {
-                #(#names: #types,)*
+            pub(crate) struct #cells #generics #wc {
+                #(pub(crate) #names: #types,)*
                 #marker
             }
 
             impl #ig #cells #tg #wc {
                 /// The cells at the values `config` holds.
                 #[must_use]
-                pub fn from_config #extra_generics (config: &#cfg #config_tg) -> Self
+                pub(crate) fn from_config #extra_generics (config: &#cfg #config_tg) -> Self
                 #extra_where
                 {
                     // A config with no params reads nothing from it.
@@ -552,7 +609,7 @@ impl<'a> Written<'a> {
                 /// Cells that share nothing with these, each holding the value its
                 /// cell holds now.
                 #[must_use]
-                pub fn detached(&self) -> Self {
+                pub(crate) fn detached(&self) -> Self {
                     Self { #(#detached,)* #marker_init }
                 }
             }
@@ -566,7 +623,7 @@ impl<'a> Written<'a> {
         let required: Vec<_> = self
             .items
             .iter()
-            .filter(|i| matches!(i.entry, Entry::Required))
+            .filter(|i| matches!(i.entry, Entry::Required | Entry::Group))
             .collect();
         let args = required.iter().map(|i| {
             let (name, ty) = (i.name, i.ty);
@@ -581,7 +638,7 @@ impl<'a> Written<'a> {
         let defaults = self.items.iter().filter_map(|item| {
             let name = item.name;
             match &item.entry {
-                Entry::Required => None,
+                Entry::Required | Entry::Group => None,
                 Entry::Option(default) => Some(quote!(#name: #default)),
                 Entry::Param(row) => {
                     let default = match (&row.shape, &row.default) {
@@ -604,7 +661,7 @@ impl<'a> Written<'a> {
             .filter(|i| {
                 !i.unchained
                     && match &i.entry {
-                        Entry::Required => false,
+                        Entry::Required | Entry::Group => false,
                         Entry::Param(row) => !matches!(row.shape, Shape::Sized(..)),
                         Entry::Option(_) => true,
                     }
@@ -613,6 +670,7 @@ impl<'a> Written<'a> {
                 let (name, ty) = (item.name, item.ty);
                 let doc = match item.entry {
                     Entry::Param(_) => format!("The initial value of `{name}`."),
+                    Entry::Group => unreachable!("a group has no chained option"),
                     _ => format!("The option `{name}`."),
                 };
                 quote! {
@@ -777,7 +835,7 @@ impl<'a> Written<'a> {
         quote! {
             impl<#(#params),*> #ty {
                 #[allow(dead_code, clippy::cast_possible_truncation)]
-                fn declared_visit(&self, visit: #private::Visit<'_>) -> bool {
+                pub(crate) fn declared_visit(&self, visit: #private::Visit<'_>) -> bool {
                     let n = self;
                     // A node with no rows visits nothing.
                     let _ = (&n, &visit);
@@ -787,26 +845,26 @@ impl<'a> Written<'a> {
 
                 /// The params the graph may modulate, in port order.
                 #[allow(dead_code)]
-                fn declared_ports(&self) -> #graph::ParamPorts {
+                pub(crate) fn declared_ports(&self) -> #graph::ParamPorts {
                     #private::ports(|visit| self.declared_visit(visit))
                 }
 
                 /// The params a host reaches by address.
                 #[allow(dead_code)]
-                fn declared_set(&self) -> #graph::ParamSet {
+                pub(crate) fn declared_set(&self) -> #graph::ParamSet {
                     #private::set(|visit| self.declared_visit(visit))
                 }
 
                 /// Port `k`'s cell value.
                 #[allow(dead_code)]
-                fn declared_base(&self, k: usize) -> Option<f64> {
+                pub(crate) fn declared_base(&self, k: usize) -> Option<f64> {
                     #private::base(|visit| self.declared_visit(visit), k)
                 }
 
                 /// What this block reads for the param of kind `P` (a `UnitParam` as `u16`),
                 /// through the port its row declares.
                 #[allow(dead_code)]
-                fn declared_param<'a, const P: u16, __LaneF: #private::Float>(
+                pub(crate) fn declared_param<'a, const P: u16, __LaneF: #private::Float>(
                     &self,
                     io: &#graph::Io<'a, __LaneF>,
                 ) -> #graph::ParamInput<'a, __LaneF>
@@ -819,7 +877,7 @@ impl<'a> Written<'a> {
                 /// [`declared_param`](Self::declared_param) for index `index` of a counted
                 /// param.
                 #[allow(dead_code)]
-                fn declared_param_at<'a, const P: u16, __LaneF: #private::Float>(
+                pub(crate) fn declared_param_at<'a, const P: u16, __LaneF: #private::Float>(
                     &self,
                     io: &#graph::Io<'a, __LaneF>,
                     index: u8,
@@ -839,26 +897,45 @@ impl<'a> Written<'a> {
         let (ty, params) = (&node.ty, &node.generics);
         let private = quote!(#graph::__private);
         let (_, tg, _) = self.generics.split_for_impl();
-        let cfg_params = &self.generics.params;
-        // The node's first generic is the lane float when the config does not have it too.
+        // The node's first generic is the lane float when the config does not have it too, and
+        // always when the node names its `fork` (the fork source is typed by the float).
         let float_param = match params.first() {
-            Some(GenericParam::Type(first)) if !self.has_generic(&first.ident) => {
+            Some(GenericParam::Type(first))
+                if node.fork.is_some() || !self.has_generic(&first.ident) =>
+            {
                 Some(first.ident.clone())
             }
             _ => None,
         };
         let (_, extra) = self.split_generics();
         let extra_params = extra.params.iter();
+        let cfg_params = self
+            .generics
+            .params
+            .iter()
+            .cloned()
+            .map(without_default)
+            .collect::<Vec<_>>();
         let (float, impl_generics) = match &float_param {
             Some(float) => (quote!(#float), quote!(#(#params,)* #(#extra_params),*)),
             None => (
                 quote!(__LaneF),
-                quote!(__LaneF: #private::Float, #cfg_params),
+                quote!(__LaneF: #private::Float, #(#cfg_params),*),
             ),
+        };
+        // The node's own impls are generic over the float they add, unless the fork source
+        // pins it to the node's first generic.
+        let (lane, node_generics) = if node.fork.is_some() {
+            (float.clone(), quote!(#(#params),*))
+        } else {
+            (
+                quote!(__LaneF),
+                quote!(__LaneF: #private::Float, #(#params),*),
+            )
         };
         let compared = self.items.iter().filter_map(|item| match item.entry {
             Entry::Required | Entry::Option(_) => Some(item.ty),
-            Entry::Param(_) => None,
+            Entry::Param(_) | Entry::Group => None,
         });
         let same = self.items.iter().filter_map(|item| {
             let name = item.name;
@@ -870,12 +947,25 @@ impl<'a> Written<'a> {
                             == #private::Initial::present(other.#name)
                     })
                 }
-                Entry::Param(_) => None,
+                Entry::Param(_) | Entry::Group => None,
             }
         });
-        let initials = self.rows().map(|(item, row)| {
-            let (name, kind) = (item.name, &row.kind);
-            if row.stepped && !matches!(row.shape, Shape::Sized(..)) {
+        let initials = self.items.iter().filter_map(|item| {
+            let (name, ty) = (item.name, item.ty);
+            let row = match &item.entry {
+                Entry::Param(row) => row,
+                Entry::Group => {
+                    return Some(quote! {
+                        let initials = <#ty as #graph::PublishedGroup<#float>>::initials(
+                            &self.#name,
+                            initials,
+                        );
+                    });
+                }
+                _ => return None,
+            };
+            let kind = &row.kind;
+            Some(if row.stepped && !matches!(row.shape, Shape::Sized(..)) {
                 quote! {
                     let initials = initials.param(
                         #private::UnitAddr::first(#private::UnitParam::#kind),
@@ -895,15 +985,51 @@ impl<'a> Written<'a> {
                         initials,
                     );
                 }
-            }
+            })
         });
-        let (controls, controls_bound, into_parts) = match &node.controls {
-            Some(controls) => (
+        let group = self
+            .items
+            .iter()
+            .find(|item| matches!(item.entry, Entry::Group))
+            .map(|item| item.ty);
+        let (controls, controls_bound, into_parts) = match (&node.controls, &node.fork) {
+            (Some(controls), Some(fork)) => {
+                let declare = group.map(|group| {
+                    quote! {
+                        let parts = <#group as #graph::PublishedGroup<#lane>>::declare(parts);
+                    }
+                });
+                let group_bound = group.map(
+                    |group| quote!(#group: #graph::PublishedGroup<#lane, Controls = #controls>,),
+                );
+                (
+                    quote!(#controls),
+                    quote!(#controls: #graph::NodeControls<#ty>, #group_bound),
+                    quote! {
+                        let fork = (#fork)(&self);
+                        let params = self.declared_set();
+                        let controls = <#controls as #graph::NodeControls<#ty>>::from_node(
+                            params.clone(),
+                            &self,
+                        );
+                        let parts = #graph::NodeParts::new(
+                            ::std::boxed::Box::new(self),
+                            controls,
+                            fork,
+                            ::core::option::Option::None,
+                        )
+                        .params(params);
+                        #declare
+                        parts
+                    },
+                )
+            }
+            (Some(controls), None) => (
                 quote!(#controls),
                 quote!(#controls: #graph::NodeControls<#ty>,),
                 quote! {
                     let controls = <#controls as #graph::NodeControls<#ty>>::from_node(
-                        #graph::ParamNode::<__LaneF>::param_set(&self),
+                        #graph::ParamNode::<#lane>::param_set(&self),
                         &self,
                     );
                     let #graph::NodeParts {
@@ -928,37 +1054,48 @@ impl<'a> Written<'a> {
                     }
                 },
             ),
-            None => (
+            (None, _) => (
                 quote!(#graph::ParamSet),
                 quote!(),
                 quote!(#graph::param_parts(self)),
             ),
         };
+        // A node that names its fork has no clone to fork from, so it is no `ParamNode`.
+        let (param_node, into_where) = if node.fork.is_some() {
+            (quote!(), quote!(#ty: #graph::Node<#lane>,))
+        } else {
+            (
+                quote! {
+                    impl<#node_generics> #graph::ParamNode<#lane> for #ty
+                    where
+                        #ty: #graph::Node<#lane> + Clone,
+                    {
+                        fn param_set(&self) -> #graph::ParamSet {
+                            self.declared_set()
+                        }
+
+                        fn fork_fresh(&self) -> Self {
+                            let mut fork = self.clone();
+                            fork.cells = self.cells.detached();
+                            #graph::Node::<#lane>::reset(&mut fork);
+                            fork
+                        }
+                    }
+                },
+                quote!(#ty: #graph::ParamNode<#lane> + Clone,),
+            )
+        };
         quote! {
-            impl<__LaneF: #private::Float, #(#params),*> #graph::ParamNode<__LaneF> for #ty
-            where
-                #ty: #graph::Node<__LaneF> + Clone,
-            {
-                fn param_set(&self) -> #graph::ParamSet {
-                    self.declared_set()
-                }
+            #param_node
 
-                fn fork_fresh(&self) -> Self {
-                    let mut fork = self.clone();
-                    fork.cells = self.cells.detached();
-                    #graph::Node::<__LaneF>::reset(&mut fork);
-                    fork
-                }
-            }
-
-            impl<__LaneF: #private::Float, #(#params),*> #graph::IntoNode<__LaneF> for #ty
+            impl<#node_generics> #graph::IntoNode<#lane> for #ty
             where
-                #ty: #graph::ParamNode<__LaneF> + Clone,
+                #into_where
                 #controls_bound
             {
                 type Controls = #controls;
 
-                fn into_parts(self) -> #graph::NodeParts<#controls, __LaneF> {
+                fn into_parts(self) -> #graph::NodeParts<#controls, #lane> {
                     #into_parts
                 }
             }

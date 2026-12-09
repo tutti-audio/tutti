@@ -21,8 +21,6 @@ fn derive_raw_enum
 fn derive_stepped
 fn derive_text_enum
 fn derive_wire_enum
-fn params::impl::detached
-fn params::impl::from_config
 fn ranged::impl::clamped
 fn ranged::impl::get
 fn ranged::impl::masked

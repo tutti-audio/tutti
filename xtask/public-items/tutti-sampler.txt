@@ -144,7 +144,6 @@ fn voice::memory_source::MemorySourceConfig::window
 fn voice::memory_source::VoiceWindow::from
 fn voice::memory_source::VoiceWindow::span
 fn voice::node::VoiceNode::channels
-fn voice::node::VoiceNode::param_set
 fn voice::node::VoiceNode::voice
 fn voice::node_config::VoiceNodeConfig::direction
 fn voice::node_config::VoiceNodeConfig::free

@@ -19,7 +19,7 @@ use super::disk_voice::{DiskVoice, VoiceHealth};
 use super::home::Seat;
 use super::loop_span::Loop;
 use super::memory_source::VoiceWindow;
-use super::node_config::{Free, VoiceDrive};
+use super::node_config::{DriveValues, Free, VoiceDrive, VoiceNodeCells};
 use super::node_controls::{DriveCells, FreeRunning, Steering, StreamHold, VoiceNodeControls};
 use super::slot::{PlaybackSlot, stretch_wanted};
 use super::stretched;
@@ -27,10 +27,10 @@ use super::types::{PlayDirection, Reach, SlotId, Voice, VoiceSource};
 use crate::{PlaceError, SamplerFloat};
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
-    Cx, ForkCause, ForkSource, Forked, HasPublished, Initials, IntoNode, Io, Node, NodeControls,
-    NodeParts, ParamSet, Prepare, PublishedKind, RenderMode, Shape, Status,
+    Cx, ForkCause, ForkSource, Forked, HasPublished, Initials, Io, Node, NodeControls, NodeParts,
+    ParamSet, Prepare, PublishedGroup, PublishedKind, RenderMode, Shape, Status,
 };
-use tutti_rt::{AtomicCell, Mutex, Param, Publisher, Reader};
+use tutti_rt::{AtomicCell, Mutex, Publisher, Reader};
 use tutti_units::{Amplitude, PlaybackRate, SampleRate, Tail, UnitParam};
 
 /// Why a [`VoiceNode`] cannot be built over a voice.
@@ -284,8 +284,9 @@ pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
     pub(crate) hold: Option<Arc<AtomicCell<StreamHold>>>,
     /// The rate and mode `prepare` gave, which a reader taken later is given.
     render: Option<(SampleRate, RenderMode)>,
-    /// The gain the controls write; read once per block.
-    gain: Param<Amplitude>,
+    /// The node's scalar cells (its gain, which the controls write and the node reads once per
+    /// block): the derived cells of its config. Nothing the node owns beyond scalars.
+    pub(crate) cells: VoiceNodeCells<F, D>,
     /// The transport as the voice reads it, kept across blocks so a jump is
     /// flushed where it happens.
     clock: Clock,
@@ -299,8 +300,8 @@ pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
-    /// A `channels`-wide node over `voice`, of either tier, reading `cells`: what
-    /// the config's `From` and a fork build on.
+    /// A `channels`-wide node over `voice`, of either tier, with scalar cells `scalars` and
+    /// reading `cells`: what the config's `From` and a fork build on.
     ///
     /// Builds the vocoder here when `voice.play` asks for one. This
     /// is a control-thread constructor, so the allocation is free; the
@@ -314,10 +315,10 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
     pub(crate) fn of_voice(
         voice: Voice<F>,
         channels: ChannelLayout,
+        scalars: VoiceNodeCells<F, D>,
         cells: DriveCells<F, D>,
     ) -> Self {
         let stretch = stretch_wanted(&voice.play).then(|| stretched::vocoder::<F>(channels, true));
-        let gain = Param::new(voice.play.gain);
         let mut slot = PlaybackSlot::new(SlotId(0), Box::new(voice));
         slot.stretch = stretch;
         Self {
@@ -331,7 +332,7 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
             seat: Seat::Detached,
             hold: None,
             render: None,
-            gain,
+            cells: scalars,
             clock: Clock::new(),
             scratch: BlockScratch::new(UNPREPARED_FRAMES, channels.count() as usize),
             reach: Reach::Live,
@@ -344,11 +345,21 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
         self.unclaimed.lock().take()
     }
 
-    /// The node's params by address: its gain, as [`UnitParam::Volume`].
-    /// The cells the node reads, so a set taken before the node is inserted
-    /// addresses the inserted node (it is the set the controls carry).
-    pub fn param_set(&self) -> ParamSet {
-        self.declared_set()
+    /// The fork source of this node: a template of its voice and copies of its cells (see
+    /// "Forks" on [`VoiceNode`]), made before the controls take the node's cells.
+    pub(crate) fn fork_source(&self) -> Option<Box<dyn ForkSource<F>>> {
+        let cells = self
+            .unclaimed
+            .lock()
+            .as_ref()
+            .map(DriveCells::unstreamed)
+            .expect("a node is unclaimed until its controls are built");
+        Some(Box::new(VoiceNodeFork::<F, D> {
+            template: self.slot.voice.as_ref().clone(),
+            channels: self.channels,
+            scalars: self.cells.clone(),
+            cells,
+        }))
     }
 
     /// Apply the published steering, and the gain. Runs at the top of each
@@ -381,7 +392,7 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
         // scales by, the source's own cell what the disk tier's does.
         // A cell holding a NaN or an infinity (a host can write anything into
         // it) is the gain the voice already has.
-        let gain = driven.map_or_else(|| self.gain.load(), |v| Amplitude::new(v.max(0.0)));
+        let gain = driven.map_or_else(|| self.cells.gain.load(), |v| Amplitude::new(v.max(0.0)));
         let gain = if gain.get().is_finite() {
             gain
         } else {
@@ -494,14 +505,6 @@ impl<F: SamplerFloat, D: VoiceDrive> std::fmt::Debug for VoiceNode<F, D> {
     }
 }
 
-// The param a `VoiceNode` lets the graph modulate: its gain, as
-// `UnitParam::Volume`. Block-rate in the voice (read once per block, as its
-// cell is), so a driven port is read the same way: its value on the block's
-// last frame.
-tutti_graph_node::declare_params!([F: SamplerFloat, D: VoiceDrive] VoiceNode<F, D>, n {
-    Volume => Amplitude = &n.gain,
-});
-
 impl<F: SamplerFloat, D: VoiceDrive> Node<F> for VoiceNode<F, D> {
     /// No inputs, [`channels`](Self::channels) outputs; a source, never
     /// skipped, with the ring-out of `ring_out`.
@@ -609,10 +612,10 @@ struct VoiceNodeFork<F: SamplerFloat, D: VoiceDrive> {
     channels: ChannelLayout,
     /// The live node's cells, read when a fork is taken ([`DriveCells::detached`]).
     cells: DriveCells<F, D>,
-    /// The node's params: a fork starts from the gain cell, which holds the
+    /// The live node's scalar cells: a fork starts from the gain cell, which holds the
     /// gain last set (a modulation lane sends its composite to the
     /// port and never writes the cell).
-    params: ParamSet,
+    scalars: VoiceNodeCells<F, D>,
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> ForkSource<F> for VoiceNodeFork<F, D> {
@@ -624,16 +627,14 @@ impl<F: SamplerFloat, D: VoiceDrive> ForkSource<F> for VoiceNodeFork<F, D> {
         apply_loop(&mut voice, *cells.looping.current());
         voice.play.direction = *cells.direction.current();
         apply_speed(&mut voice, *cells.speed.current());
-        let gain = self
-            .params
-            .get(UnitParam::Volume)
-            .map_or(voice.play.gain, Amplitude::new);
+        let scalars = self.scalars.detached();
+        let gain = scalars.gain.load();
         voice.play.gain = gain;
         voice.source.apply_gain(gain);
         let health = voice.fault().map(VoiceHealth);
         // A driven gain that is not finite refuses the fork.
         GainError::check(voice.play.gain).map_err(ForkCause::new)?;
-        let mut node = VoiceNode::<F, D>::of_voice(voice, self.channels, cells);
+        let mut node = VoiceNode::<F, D>::of_voice(voice, self.channels, scalars, cells);
         node.reach = Reach::Frozen;
         let forked = Forked::new(Box::new(node));
         Ok(match health {
@@ -643,35 +644,32 @@ impl<F: SamplerFloat, D: VoiceDrive> ForkSource<F> for VoiceNodeFork<F, D> {
     }
 }
 
-impl<F: SamplerFloat, D: VoiceDrive> IntoNode<F> for VoiceNode<F, D> {
+/// The values of a node's drive, as the published cells the node lends: their initial
+/// values, and each cell declared once as an entry of the node, over the controls that hold
+/// them (the node's own are adopted with it, a stream's by the streamer).
+impl<F: SamplerFloat, D: VoiceDrive> PublishedGroup<F> for DriveValues<D> {
     type Controls = VoiceNodeControls<F, D>;
 
-    fn into_parts(self) -> NodeParts<VoiceNodeControls<F, D>, F> {
-        let params = self.param_set();
-        // The fork source's cells, before the controls take the node's.
-        let cells = self
-            .unclaimed
-            .lock()
-            .as_ref()
-            .map(DriveCells::unstreamed)
-            .expect("a node is unclaimed until its controls are built");
-        let controls = VoiceNodeControls::from_node(params.clone(), &self);
-        let fork = VoiceNodeFork::<F, D> {
-            template: self.slot.voice.as_ref().clone(),
-            channels: self.channels,
-            cells: cells.clone(),
-            params: params.clone(),
-        };
-        let parts =
-            NodeParts::new(Box::new(self), controls, Some(Box::new(fork)), None).params(params);
-        // Every cell is a published entry: the node's own are adopted with it,
-        // a stream's by the streamer.
+    fn initials(&self, initials: Initials) -> Initials {
+        let initials = initials
+            .published::<LoopingKind>(self.looping)
+            .published::<DirectionKind>(self.direction)
+            .published::<SpeedKind>(self.speed);
+        D::initial(self.value, initials)
+    }
+
+    fn declare(
+        parts: NodeParts<VoiceNodeControls<F, D>, F>,
+    ) -> NodeParts<VoiceNodeControls<F, D>, F> {
+        let cells = parts.controls.cells.clone();
         let parts = D::declare(&cells.head, parts);
-        let parts = cells.looping.declared_in::<Self, LoopingKind, _, _>(parts);
+        let parts = cells
+            .looping
+            .declared_in::<VoiceNode<F, D>, LoopingKind, _, _>(parts);
         let parts = cells
             .direction
-            .declared_in::<Self, DirectionKind, _, _>(parts);
-        parts.published::<Self, SpeedKind>(Arc::new(cells.speed))
+            .declared_in::<VoiceNode<F, D>, DirectionKind, _, _>(parts);
+        parts.published::<VoiceNode<F, D>, SpeedKind>(Arc::new(cells.speed))
     }
 }
 
@@ -683,7 +681,7 @@ impl<F: SamplerFloat, D: VoiceDrive> IntoNode<F> for VoiceNode<F, D> {
 impl<F: SamplerFloat, D: VoiceDrive> NodeControls<VoiceNode<F, D>> for VoiceNodeControls<F, D> {
     fn from_node(params: ParamSet, node: &VoiceNode<F, D>) -> Self {
         let cells = node.take_cells().expect("a node's controls are built once");
-        Self::over(params, cells, node.gain.handle(), node.hold.clone())
+        Self::over(params, cells, node.cells.gain.handle(), node.hold.clone())
     }
 }
 
@@ -744,6 +742,7 @@ mod tests {
     };
     use crate::{Playback, VoiceWindow};
     use tutti_buffers::Mono;
+    use tutti_graph_node::IntoNode;
     use tutti_units::{Beat, SampleRate};
 
     /// A window the node held across the next publish is freed by the
@@ -957,7 +956,7 @@ mod tests {
     fn the_controls_take_the_cells_once() {
         let (_dir, _streamer, _served, config) = streamed_config();
         let node = VoiceNode::from(config);
-        let controls = VoiceNodeControls::from_node(node.param_set(), &node);
+        let controls = VoiceNodeControls::from_node(node.declared_set(), &node);
         assert!(controls.status().is_some(), "the controls took the stream");
         assert!(node.take_cells().is_none(), "a second take yields nothing");
         assert!(controls.cells.detached().stream.is_none());

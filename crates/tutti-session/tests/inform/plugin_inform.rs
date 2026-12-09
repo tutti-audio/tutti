@@ -16,7 +16,8 @@ use tutti_modulation::Macro;
 use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    Declarations, Graph, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl, Session, Wires,
+    Declarations, Graph, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl, Session,
+    Target as _, Wires,
 };
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_units::LineRange;
@@ -131,13 +132,11 @@ impl Rig {
         let _ = self.session.update_on(tutti_fixtures::main_thread());
     }
 
-    /// The host writes `value` to the helper, as the session's own writes do.
-    fn write(&self, value: f64) {
+    /// The host writes `value` to the helper, as an app does: through the key's param target.
+    fn write(&mut self, value: f64) {
+        let key = self.session.plugin_key(&"fx").expect("declared");
         self.session
-            .plugin_view(self.node)
-            .expect("hosted")
-            .handle()
-            .send_parameter(HELPER, Normalized::of(value))
+            .set(key.param(HELPER).to(Normalized::of(value)))
             .expect("the helper is declared");
     }
 
@@ -228,7 +227,15 @@ pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_valu
     rig.until_heard(true, "the lane's value to reach the controller", |heard| {
         heard.last() == Some(&0.25)
     });
-    rig.write(0.875);
+    // A write to the plugin itself, not to the key's knob: through the knob the lane would
+    // add its offset to the written value, and the write would no longer be one the preset
+    // makes stale.
+    rig.session
+        .plugin_view(rig.node)
+        .expect("hosted")
+        .handle()
+        .send_parameter(HELPER, Normalized::of(0.875))
+        .expect("the helper is declared");
     let main = tutti_fixtures::main_thread();
     let preset = rig
         .session

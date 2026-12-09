@@ -497,7 +497,7 @@ fn a_preroll_only_click_sounds_in_the_count_in_and_a_stopped_take_has_none() {
 #[cfg(feature = "clap")]
 #[test]
 fn a_plugin_is_told_the_host_records_during_a_take() {
-    use crate::loading::{OpenPlugin, Spec};
+    use crate::loading::{OpenPlugin, Perform as _, Spec};
     use tutti_shared_plugin::transcript::{Transcript, find_blob};
 
     tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
@@ -522,7 +522,6 @@ fn a_plugin_is_told_the_host_records_during_a_take() {
             Mention::new("plugin").connect(MainOutput),
         )
     });
-    let node = rig.session.plugin_key(&"plugin").expect("declared");
 
     rig.session.play().expect("queued");
     rig.step(64);
@@ -535,16 +534,13 @@ fn a_plugin_is_told_the_host_records_during_a_take() {
     while rig.pushed < 24_000 {
         rig.step(BLOCK);
     }
-    let state = tutti_fixtures::block_on(
-        rig.session
-            .plugin_view(node)
-            .expect("the plugin is hosted")
-            .handle()
-            .save_state(tutti_plugin_types::StateUse::Project),
-    )
-    .expect("answered")
-    .expect("the plugin saves its state");
-    let told = Transcript::parse(&find_blob(&state.bytes)).transports;
+    let state = rig
+        .session
+        .save_state(&"plugin", tutti_plugin_types::StateUse::Project)
+        .expect("the plugin is hosted")
+        .perform()
+        .expect("the plugin saves its state");
+    let told = Transcript::parse(&find_blob(state.bytes())).transports;
     assert!(
         told.iter()
             .all(|t| t.recording == (0.25..0.5).contains(&t.beat)),

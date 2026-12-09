@@ -110,3 +110,47 @@ fn a_removed_vst2_node_is_dropped_on_the_control_side() {
         "the control-side drop closed the plugin, once"
     );
 }
+
+/// The probe loaded with its main-thread work going to `work`, then dropped whole on a
+/// thread that is not the one that made it: the close it owes goes to `work`'s collector.
+fn loaded_and_dropped_off_main(work: &tutti_plugin_types::MainWorkHandle, path: &std::path::Path) {
+    let (unit, handle) = load_client::<Vst2Loaded, f32>(
+        tutti_fixtures::main_thread(),
+        work,
+        &tutti_plugin_types::PluginRef::file(path),
+        SampleRate::of(RATE),
+    )
+    .expect("the probe loads in process");
+    std::thread::spawn(move || drop((unit, handle)))
+        .join()
+        .expect("the drop does not panic");
+}
+
+/// **A collector closes only the plugins loaded onto its own handle.** Two collectors each
+/// get a plugin that is then dropped off the main thread: running one closes one plugin,
+/// running the other closes the other, and a second run closes nothing.
+#[test]
+fn a_collector_runs_only_its_own_plugins_closes() {
+    let main = tutti_fixtures::main_thread();
+    let path = tutti_fixtures::vst2_probe().to_path_buf();
+    let ((a, work_a), (b, work_b)) = (
+        tutti_plugin_types::MainWork::new(),
+        tutti_plugin_types::MainWork::new(),
+    );
+    let before = close_count(&path);
+    loaded_and_dropped_off_main(&work_a, &path);
+    loaded_and_dropped_off_main(&work_b, &path);
+    assert_eq!(
+        close_count(&path),
+        before,
+        "no close ran off the main thread"
+    );
+
+    a.run(main);
+    assert_eq!(close_count(&path), before + 1, "a closed a's plugin alone");
+    b.run(main);
+    assert_eq!(close_count(&path), before + 2, "b closed b's");
+    a.run(main);
+    b.run(main);
+    assert_eq!(close_count(&path), before + 2, "each close ran once");
+}

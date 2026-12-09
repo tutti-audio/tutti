@@ -4,7 +4,12 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float};
+use tutti_graph::testing as common;
+use tutti_graph::testing::prepare;
+use tutti_graph_node::NodeKey;
 use tutti_graph_node::{Cx, HasParam, Io, Node, ParamNode, Params, Prepare, Shape, Status};
+
+const NODE: NodeKey = NodeKey(1);
 use tutti_units::{Hz, Mix, UnitParam};
 
 /// A node holding a table of the graph float, so its config and its cells
@@ -227,4 +232,245 @@ fn a_hand_constructor_builds_through_the_derived_one_and_a_default_is_its_attrib
         Checked::from(moved).declared_set().get(UnitParam::Cutoff),
         Some(900.0)
     );
+}
+
+/// A config in one module and its node in a sibling: the derive's cells, constructors and
+/// `declared_*` methods reach across them, a node names its fork with `fork =`, and a
+/// `#[published_group]` declares the cells its controls hold.
+mod grouped {
+    pub(crate) mod config {
+        use std::sync::Arc;
+
+        use tutti_buffers::Float;
+        use tutti_graph_node::{
+            HasPublished, Initials, NodeParts, Params, PublishedGroup, PublishedKind,
+        };
+        use tutti_units::Hz;
+
+        use super::node::{LevelControls, Levelled};
+
+        /// The published level's kind.
+        pub(crate) enum LevelKind {}
+
+        impl PublishedKind for LevelKind {
+            type Value = u32;
+        }
+
+        impl<F: Float> HasPublished<LevelKind> for Levelled<F> {}
+
+        /// The group: one published value the node's controls hold.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub(crate) struct Levels(pub(crate) u32);
+
+        impl<F: Float> PublishedGroup<F> for Levels {
+            type Controls = LevelControls;
+
+            fn initials(&self, initials: Initials) -> Initials {
+                initials.published::<LevelKind>(self.0)
+            }
+
+            fn declare(parts: NodeParts<LevelControls, F>) -> NodeParts<LevelControls, F> {
+                let cell = Arc::new(parts.controls.level.clone());
+                parts.published::<Levelled<F>, LevelKind>(cell)
+            }
+        }
+
+        #[derive(Clone, Debug, Params)]
+        #[params(
+            node = Levelled<F>,
+            cells = LevelledCells,
+            controls = LevelControls,
+            fork = Levelled::<F>::fork_source,
+            node_generics(F: Float),
+        )]
+        pub(crate) struct LevelledConfig {
+            #[param(Cutoff, default = Hz::new(1_000.0))]
+            cutoff: Hz,
+            #[option(default = 0)]
+            seed: u8,
+            #[published_group]
+            levels: Levels,
+        }
+
+        impl<F: Float> From<LevelledConfig> for Levelled<F> {
+            fn from(config: LevelledConfig) -> Self {
+                Self::over(
+                    tutti_rt::Publisher::new(config.levels.0),
+                    LevelledCells::from_config(&config),
+                )
+            }
+        }
+    }
+
+    pub(crate) mod node {
+        use std::marker::PhantomData;
+
+        use tutti_buffers::{ChannelLayout, Float};
+        use tutti_graph_node::{
+            Cx, ForkCause, ForkSource, Forked, Io, Node, NodeControls, ParamSet, Prepare,
+            RenderMode, Shape, Status,
+        };
+        use tutti_rt::{Mutex, Publisher, Reader};
+
+        use super::config::LevelledCells;
+
+        /// Two outputs: the level it lends and the cutoff cell it holds. It owns its level only
+        /// until its controls take it.
+        pub(crate) struct Levelled<F: Float> {
+            pub(crate) cells: LevelledCells,
+            held: Mutex<Option<Publisher<u32>>>,
+            reader: Reader<u32>,
+            float: PhantomData<fn() -> F>,
+        }
+
+        /// The controls: the level's writer, taken from the node.
+        pub(crate) struct LevelControls {
+            pub(crate) params: ParamSet,
+            pub(crate) level: Publisher<u32>,
+        }
+
+        impl<F: Float> NodeControls<Levelled<F>> for LevelControls {
+            fn from_node(params: ParamSet, node: &Levelled<F>) -> Self {
+                let level = node
+                    .held
+                    .lock()
+                    .take()
+                    .expect("the controls are built once");
+                Self { params, level }
+            }
+        }
+
+        /// A fork starts from the level the live cell holds when it is taken.
+        struct LevelFork {
+            level: Publisher<u32>,
+            cells: LevelledCells,
+        }
+
+        impl<F: Float> ForkSource<F> for LevelFork {
+            fn fork(&self, _: RenderMode) -> Result<Forked<F>, ForkCause> {
+                let level = Publisher::new(*self.level.current());
+                Ok(Forked::new(Box::new(Levelled::<F>::over(
+                    level,
+                    self.cells.detached(),
+                ))))
+            }
+        }
+
+        impl<F: Float> Levelled<F> {
+            pub(crate) fn over(level: Publisher<u32>, cells: LevelledCells) -> Self {
+                Self {
+                    cells,
+                    reader: level.reader(),
+                    held: Mutex::new(Some(level)),
+                    float: PhantomData,
+                }
+            }
+
+            /// Runs before the controls take the level: a fork source holds a copy of it.
+            pub(crate) fn fork_source(&self) -> Option<Box<dyn ForkSource<F>>> {
+                let level = self
+                    .held
+                    .lock()
+                    .clone()
+                    .expect("the fork source is made before the controls take the level");
+                Some(Box::new(LevelFork {
+                    level,
+                    cells: self.cells.clone(),
+                }))
+            }
+        }
+
+        impl<F: Float> Node<F> for Levelled<F> {
+            fn shape(&self) -> Shape {
+                Shape::source_unassigned(ChannelLayout::STEREO).param_ports(self.declared_ports())
+            }
+            fn prepare(&mut self, _: &Prepare) {}
+            fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
+                io.output(0)
+                    .fill(F::from_f64(f64::from(*self.reader.lend())));
+                io.output(1)
+                    .fill(F::from_f64(self.cells.cutoff.load().get()));
+                Status::Modified
+            }
+            fn reset(&mut self) {}
+            fn param_base(&self, port: usize) -> Option<f64> {
+                self.declared_base(port)
+            }
+        }
+    }
+}
+
+use grouped::config::{LevelKind, LevelledConfig, Levels};
+use grouped::node::Levelled;
+
+/// A group's initials come from the group, and its value is no structure: two configs that
+/// differ only in the group are the same node, and a different option is another.
+#[test]
+fn a_published_group_gives_initials_and_no_structure() {
+    use tutti_graph_node::{Initials, NodeConfig};
+    let config = LevelledConfig::new(Levels(3));
+    assert_eq!(
+        NodeConfig::<f32>::initials(&config).published_values(),
+        Initials::new().published::<LevelKind>(3).published_values()
+    );
+    assert!(NodeConfig::<f32>::same_structure(
+        &config,
+        &LevelledConfig::new(Levels(9))
+    ));
+    assert!(!NodeConfig::<f32>::same_structure(
+        &config,
+        &LevelledConfig::new(Levels(3)).seed(1)
+    ));
+}
+
+/// The parts of a node that names its fork carry the group's cell as a published entry the
+/// node adopts, declared over the controls that took the level.
+#[test]
+fn a_groups_parts_carry_its_entry_adopted_once() {
+    use tutti_graph_node::IntoNode;
+    let node = Levelled::<f32>::from(LevelledConfig::new(Levels(3)));
+    let parts = IntoNode::<f32>::into_parts(node);
+    assert_eq!(parts.published.len(), 1);
+    assert_eq!(parts.adopted.len(), 1);
+    assert!(parts.published[0].cell::<LevelKind>().is_some());
+    assert!(parts.fork.is_some());
+    assert_eq!(*parts.controls.level.current(), 3);
+}
+
+/// A fork reads the group's cell at the value it holds when the fork is taken, not the value
+/// the node was built with, and its cell is its own afterwards.
+#[test]
+fn a_fork_reads_the_groups_cell_as_it_is_now() {
+    use tutti_graph::{
+        Editor, Executor, ForkTarget, OutputPort, PortSource, testing::WireDeclared,
+    };
+    let (mut ed, mut exec): (Editor, Executor) = Editor::new(prepare(64));
+    let controls = ed
+        .insert(
+            NODE,
+            "levelled",
+            Levelled::<f32>::from(LevelledConfig::new(Levels(3))),
+        )
+        .controls;
+    ed.wire_declared_outputs(
+        (0..2)
+            .map(|port| PortSource::Node(OutputPort::new(NODE, port)))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    ed.commit().expect("commits");
+    exec.apply_pending();
+    assert_eq!(controls.params.get(UnitParam::Cutoff), Some(1_000.0));
+    controls.level.publish(9);
+    let (mut fork_ed, mut fork_exec) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
+    controls.level.publish(1);
+    let fork = common::block(&mut fork_exec, 64, 2);
+    assert!(
+        fork[0].iter().all(|&x| x == 9.0),
+        "the fork holds the level at the fork"
+    );
+    assert!(fork[1].iter().all(|&x| x == 1_000.0), "and the cutoff");
+    fork_ed.collect();
+    let live = common::block(&mut exec, 64, 2);
+    assert!(live[0].iter().all(|&x| x == 1.0), "the live node moved on");
 }
