@@ -13,7 +13,7 @@ of the three words speaks of the code: what the code issues, reads or answers is
 chapter's "Differences from the code today". No opcode is declined by choice. A **Missing** row not in a
 chapter's mapping is also listed in `appendix-b-unplaced.md` where Appendix B names it.
 
-Counts: 129 opcodes: Mapped 55, **Missing** 37, N/A 37.
+Counts: 129 opcodes: Mapped 58, **Missing** 34, N/A 37.
 
 
 ## C.1 Host to plugin (`eff*`)
@@ -21,7 +21,7 @@ Counts: 129 opcodes: Mapped 55, **Missing** 37, N/A 37.
 | value | opcode | header section | status | carried by, or the header's marking |
 |---|---|---|---|---|
 | 0 | `effOpen` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/loading.md` §6, row "init"; `load.amb#1` |
-| 1 | `effClose` | `AEffectOpcodes` (aeffect.h) | **Missing** | **Missing**, `chapters/lifecycle.md` §4, row "destroy" |
+| 1 | `effClose` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/lifecycle.md` §4, row "destroy" |
 | 2 | `effSetProgram` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/state.md` §6, row "load" |
 | 3 | `effGetProgram` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/state.md` §6, row "current" |
 | 4 | `effSetProgramName` | `AEffectOpcodes` (aeffect.h) | **Missing** | **Missing**, `chapters/state.md` §6, row "current" |
@@ -35,7 +35,7 @@ Counts: 129 opcodes: Mapped 55, **Missing** 37, N/A 37.
 | 12 | `effMainsChanged` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/lifecycle.md` §4, rows "activate", "deactivate" |
 | 13 | `effEditGetRect` | `AEffectOpcodes` (aeffect.h) | Mapped | `editor.amb#3`; `chapters/editor.md` §6, row "resize (host)" (read only) |
 | 14 | `effEditOpen` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/editor.md` §6, row "embedded" |
-| 15 | `effEditClose` | `AEffectOpcodes` (aeffect.h) | **Missing** | **Missing**, `chapters/editor.md` §6, row "close" |
+| 15 | `effEditClose` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/editor.md` §6, row "close" |
 | 16 | `effEditDraw` | `AEffectOpcodes` (aeffect.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffect.h) |
 | 17 | `effEditMouse` | `AEffectOpcodes` (aeffect.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffect.h) |
 | 18 | `effEditKey` | `AEffectOpcodes` (aeffect.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffect.h) |
@@ -146,7 +146,7 @@ Counts: 129 opcodes: Mapped 55, **Missing** 37, N/A 37.
 | 39 | `audioMasterOpenWindow` | `AudioMasterOpcodesX` (aeffectx.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffectx.h) |
 | 40 | `audioMasterCloseWindow` | `AudioMasterOpcodesX` (aeffectx.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffectx.h) |
 | 41 | `audioMasterGetDirectory` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, chapter `services` (`chapters/host-services.md` §5, row "language, directory") |
-| 42 | `audioMasterUpdateDisplay` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, `chapters/host-services.md` §5, row "display update" |
+| 42 | `audioMasterUpdateDisplay` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `chapters/host-services.md` §5, row "display update" |
 | 43 | `audioMasterBeginEdit` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `chapters/parameters.md` §6, row "plugin edits" (begin/end) |
 | 44 | `audioMasterEndEdit` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `chapters/parameters.md` §6, row "plugin edits" (begin/end) |
 | 45 | `audioMasterOpenFileSelector` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `tutti.ext.vst2.file-selector` (`ext-vst2-file-selector.deliver#8`) |
