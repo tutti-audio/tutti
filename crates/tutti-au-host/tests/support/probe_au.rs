@@ -339,9 +339,9 @@ unsafe fn pull_host_transport(p: &mut Probe) {
 /// The parameter id the probe marks `kAudioUnitParameterFlag_IsGlobalMeta` and
 /// publishes dependents for.
 ///
-/// A probe is the only way to reach either path: measured on macOS 15.6, no
-/// registered unit implements `kAudioUnitProperty_DependentParameters` at all,
-/// including the 28 that do carry a meta flag. See
+/// A probe is the only way to reach either path: no
+/// corpus unit implements `kAudioUnitProperty_DependentParameters` at all,
+/// including those that carry a meta flag. See
 /// [`tutti_au_host::parameters::dependents_of`].
 pub(crate) const PROBE_META_PARAM_ID: u32 = 0;
 
@@ -495,10 +495,9 @@ pub(crate) enum Misbehaviour {
     /// `kAudioUnitErr_InvalidProperty`, the way every Apple unit refuses
     /// `TailTime`.
     ///
-    /// No AU registered on macOS 15.6 does this — all 29 answer — so the
-    /// refusal path is unreachable from the real corpus and only a probe can
-    /// reach it. That is exactly why it is here: a `get_latency` that swallows
-    /// the refusal internally is invisible to every real unit on this machine.
+    /// No corpus unit does this, so the refusal path is unreachable from the
+    /// real corpus and only a probe can reach it: a `get_latency` that swallows
+    /// the refusal internally is invisible to every real unit.
     RefusesLatency,
     /// Claims [`LYING_ELEMENT_COUNT`] elements on every scope while owning one.
     OverReportsElementCount,
@@ -524,9 +523,8 @@ pub(crate) enum Misbehaviour {
     /// The property is documented as writable, so returning `noErr` from a write
     /// the AU only partly honoured is within what a unit may do — which is
     /// exactly why a host cannot learn the truth from the set's status and has to
-    /// read the value back. Every Apple unit measured on macOS 15.6 accepts every
-    /// size offered from 64 to 8192, so nothing in the corpus reaches this path
-    /// and only a probe can drive it.
+    /// read the value back. Corpus units accept every size offered, so only a
+    /// probe can drive this path.
     ClampsBlockSize,
     /// Returns a `DependentParameters` array whose byte count is **not** a
     /// multiple of `AUDependentParameter`'s 8 bytes: three whole entries plus a
@@ -540,11 +538,8 @@ pub(crate) enum Misbehaviour {
     /// would read 4 bytes of the fragment plus 4 bytes past the end of the
     /// allocation and report them as a real dependent.
     ///
-    /// No registered unit reaches this, for the reason the whole item's docs
-    /// give: none implements the property at all. This variant exists because
-    /// the alternative was an unfalsifiable assertion — `chunks_exact` versus
-    /// `chunks` went undetected with no input in the suite able to tell them
-    /// apart.
+    /// No corpus unit reaches this: none implements the property. Without it an
+    /// assertion could not tell `chunks_exact` from `chunks`.
     RaggedDependentParameters,
     /// Refuses a write of `kAudioUnitProperty_HostCallbacks` (property 27) with
     /// `kAudioUnitErr_InvalidProperty`, as a unit that has no transport

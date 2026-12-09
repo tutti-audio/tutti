@@ -18,32 +18,20 @@
 //! knobs matter and generally shows the first N in declaration order — which is
 //! not the same list, see below.
 //!
-//! # Which AUs actually implement these (measured, macOS 15.6, 52 units)
+//! # Which AUs implement these
 //!
-//! ```text
-//! ContextName            52/52   round-trips the exact string
-//! NickName               52/52   round-trips the exact string
-//! IconLocation           36/52   non-null URL
-//! ParametersForOverview  26/52   a genuine subset, reordered
-//! ```
-//!
-//! The first two are answered by *every* instantiable unit on the machine,
-//! including the third-party ones, which is why they are plain `Result` writes
-//! with no capability query: there is no meaningful "does this AU support it"
-//! branch for a host to take.
+//! Context name and nick name are plain `Result` writes with no capability
+//! query: a unit that implements them returns the exact string written, so there
+//! is no meaningful "does this AU support it" branch for a host to take. The
+//! icon location is a non-null URL on units that implement it, and
+//! [`parameters_for_overview`] is a property many units do not implement.
 //!
 //! [`parameters_for_overview`] is the one that carries real information. The AU
-//! is not merely truncating its parameter list — it curates and *reorders*:
+//! is not merely truncating its parameter list — it curates and *reorders* it,
+//! so the overview of a unit with 24 parameters can name 4 of them, and can lead
+//! with ids that are not first in the parameter list.
 //!
-//! ```text
-//! AUMatrixReverb         8 of 17 parameters
-//! AUTimePitch            4 of 24
-//! AUMultibandCompressor 19 of 31, first ids [0, 1, 13, 14, 2, 3]
-//! AUDynamicsProcessor    7 of 10, first ids [4, 5, 6, 0, 1, 2]
-//! ```
-//!
-//! Note the id order in the last two: the overview leads with parameters that
-//! are *not* first in the parameter list. A host that approximated this by
+//! A host that approximated this by
 //! taking the first N of [`crate::parameters`] would show a different and worse
 //! set. That reordering is the reason this property is worth reading at all,
 //! and it is what the round-trip test pins.
@@ -56,7 +44,7 @@
 //! the protocol the host wants the unit's MIDI *output* delivered in. This host
 //! takes output through the legacy `MIDIOutputCallback` ([`crate::midi_out`]),
 //! MIDI 1.0 bytes, so MIDI 2.0 is not what it wants delivered, and writing the
-//! property at all breaks that callback: measured on macOS 26.6, once
+//! property at all breaks that callback: once
 //! `HostMIDIProtocol` has been written (at load or at activation) a callback
 //! installed before `initialize` is refused its withdrawal with -4
 //! (`au_midi_out`'s `install_then_withdraw_leaves_the_au_renderable`). So input
@@ -72,7 +60,7 @@
 //! The two properties are independent: 64 is the AU's protocol, 65 the host's,
 //! and the framework converts between them, so 64's value says nothing about
 //! whether 65 was needed. One trap for that lane: the header says twice that 65
-//! cannot be changed after initialize, but 0 of 55 units enforce that.
+//! cannot be changed after initialize, but a unit does not enforce that.
 
 use tutti_au_ffi::Unit;
 use tutti_au_ffi::property::{ContextName, IconLocation, NickName, ParametersForOverview};
@@ -121,8 +109,8 @@ pub(crate) fn set_context_name(unit: &Unit, name: &str) -> Result<()> {
 
 /// Reads back the context name set by [`set_context_name`].
 ///
-/// Apple's header marks this property `Read / Write`, and all 57 instantiable
-/// units measured on macOS 15.6 return the exact string written. It exists
+/// Apple's header marks this property `Read / Write`, and a unit that implements it
+/// returns the exact string written. It exists
 /// mainly so a test can assert the *write landed* rather than merely that it
 /// returned `noErr` — a distinction this crate has been bitten by twice
 /// (`HostCallbacks`, `HostMIDIProtocol`).
@@ -182,8 +170,8 @@ pub(crate) fn nick_name(unit: &Unit) -> Result<Option<String>> {
 /// An AU that implements the property but curates nothing returns an empty vec.
 ///
 /// # Errors
-/// `kAudioUnitErr_InvalidProperty` from the 26 of 52 units that do not
-/// implement it, which is the common case and not an error condition for a host
+/// `kAudioUnitErr_InvalidProperty` from a unit that does not
+/// implement it, which is common and not an error condition for a host
 /// — fall back to [`crate::parameters`].
 pub(crate) fn parameters_for_overview(unit: &Unit) -> Result<Vec<OverviewParameter>> {
     // Trailing bytes short of a whole struct are dropped rather than trusted:

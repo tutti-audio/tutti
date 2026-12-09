@@ -170,8 +170,7 @@ mod tests {
 
         // A parameter whose range is not 0..=1, or normalized and plain coincide
         // and the test cannot tell a conversion from a pass-through. AUDelay's
-        // "Delay Time" is `[0, 2]` s and "Lowpass Cutoff" `[10, 22050]` Hz
-        // (measured, macOS 15.6).
+        // "Delay Time" is `[0, 2]` s and "Lowpass Cutoff" `[10, 22050]` Hz.
         let wide = gui
             .inner
             .get_parameter_list()

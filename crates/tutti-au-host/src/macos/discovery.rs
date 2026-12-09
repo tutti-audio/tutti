@@ -91,13 +91,7 @@ pub(crate) fn component_info(component: AuComponentRef) -> Option<AuComponentInf
 /// Decodes `AudioComponentGetVersion`, `0xMMMMmmdd` (a 16-bit major, an 8-bit minor and an
 /// 8-bit dot, as `AudioComponent.h` documents), into a [`PluginVersion`].
 ///
-/// [`PluginVersion::Absent`] when the component refuses the call. Every AU registered on
-/// macOS 15.6 answers (measured: 0 of ~130 fail), so this is the unmeasured third-party
-/// case rather than a path the corpus exercises.
-///
-/// The minor/dot split is measured: `0x00020202` / `0x00050006` / `0x00040004` for TDR Nova,
-/// TAL-NoiseMaker and TAL-Reverb-4, whose bundles declare `2.2.2`, `5.0.6` and `4.0.4` in
-/// `CFBundleShortVersionString`.
+/// [`PluginVersion::Absent`] when the component refuses the call, a path the corpus does not exercise.
 fn component_version(component: AuComponentRef) -> PluginVersion {
     component
         .version()

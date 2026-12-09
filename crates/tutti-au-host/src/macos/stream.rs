@@ -110,9 +110,8 @@ impl StreamConfig {
     /// The requested width is sent **as asked** — there is no stereo floor here.
     /// That is what makes the return value meaningful: a floor would turn a mono
     /// request into an accurate-looking `Stereo`, indistinguishable from a
-    /// genuine refusal. Measured on macOS 15.6, 12 of 15 Apple units accept a
-    /// 1-channel format and initialize at it; the 3 that refuse report `-10868`
-    /// and keep their own width, which is what this returns.
+    /// genuine refusal. A unit that refuses the format reports `-10868` and keeps
+    /// its own width, which is what this returns.
     ///
     /// The **sample rate**, unlike the channel layout, is NOT best-effort.
     /// A channel-count rejection is recoverable — resize the scratch and carry
