@@ -1,7 +1,8 @@
 //! [`AuProcessor`]: the realtime half of an initialized Audio Unit.
 //!
-//! It owns what only the render path touches: the renderer and the guard that
-//! uninitializes the unit, the SysEx reassembly buffer, the transport the AU
+//! It owns what only the render path touches: the renderer, the notify and the
+//! MIDI-out registration (each freed after the unit is uninitialized), the
+//! SysEx reassembly buffer, the transport the AU
 //! pulls from, and a copy of the parameter ranges. The main thread's half,
 //! [`AuController`](crate::AuController), holds the unit's loaded state; both
 //! reach the one unit through AudioToolbox, which documents parameter access
@@ -22,7 +23,7 @@ use tutti_plugin_types::{
     PluginResult, ProcessContext, ProcessOutput, Processor, Samples, TransportInfo, Window,
     WireMidi,
 };
-use tutti_rt::{Counter, Reader, RtVec, counter};
+use tutti_rt::{ControlDrop, Counter, Reader, RtVec, counter};
 use tutti_ump::{MessageType, SysexAssembler, SysexRef, Ump};
 use tutti_units::{Losses, ParamId};
 
@@ -35,24 +36,110 @@ use tutti_plugin_types::fake::{at_frame, unit_value};
 
 /// What an initialized unit holds beside its loaded state.
 ///
-/// Field order is drop order. The guard goes first: it uninitializes the unit
-/// before the renderer (whose input callback the unit may still call while
-/// initialized) is dropped.
+/// The one owner of what the unit may still call: its input callback (the
+/// renderer), its notify and its MIDI-out state. Dropping it
+/// uninitializes the unit first ([`Unit::uninitialize`], a no-op once
+/// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) has done
+/// it), then drops those in order, so none is freed under a render. They leak,
+/// with the unit still initialized, when the uninitialize is refused, when it
+/// panics at the gate's wait ceiling ([`RenderGate::close`](tutti_rt::RenderGate::close):
+/// a render stuck inside the unit), or when the thread is already unwinding:
+/// a stuck render keeps reading valid memory.
+///
+/// The control-drop mark is checked first in the drop, before the wait.
 pub(crate) struct Rendering {
-    pub(crate) guard: UninitializeOnDrop,
-    /// The pre-render notify that schedules a block's automation at its frames
-    /// ([`crate::automation`]); `None` when the unit refused it, and a block's
-    /// points are then written at its head. Dropped after the guard, before
-    /// the renderer: it removes itself from the unit.
-    pub(crate) notify: Option<RenderNotify>,
-    pub(crate) renderer: Renderer,
-    /// The MIDI the unit generates while it renders, for a unit that publishes
-    /// output streams. After the guard, so the unit is uninitialized when it is
-    /// dropped: withdrawn then, which frees its state when the unit is
-    /// uninitialized and no render is in flight.
-    pub(crate) midi_out: Option<MidiOut>,
+    control: Option<ControlDrop<Rendering>>,
+    pub(crate) unit: Unit,
+    held: Option<Held>,
     /// The unit publishes MIDI output streams and refused the callback.
     pub(crate) midi_out_refusal: Option<String>,
+}
+
+/// What the unit may call while it is initialized, in drop order.
+struct Held {
+    /// The pre-render notify that schedules a block's automation at its frames
+    /// ([`crate::automation`]); `None` when the unit refused it, and a block's
+    /// points are then written at its head. Dropped before the renderer: it
+    /// removes itself from the unit, which is uninitialized first.
+    notify: Option<RenderNotify>,
+    renderer: Renderer,
+    /// The MIDI the unit generates while it renders, for a unit that publishes
+    /// output streams: withdrawn after the unit is uninitialized, which frees
+    /// its state.
+    midi_out: Option<MidiOut>,
+}
+
+impl Rendering {
+    pub(crate) fn new(
+        unit: Unit,
+        notify: Option<RenderNotify>,
+        renderer: Renderer,
+        midi_out: Option<MidiOut>,
+        midi_out_refusal: Option<String>,
+    ) -> Self {
+        Self {
+            control: Some(ControlDrop::new()),
+            unit,
+            held: Some(Held {
+                notify,
+                renderer,
+                midi_out,
+            }),
+            midi_out_refusal,
+        }
+    }
+
+    fn held(&self) -> &Held {
+        self.held.as_ref().expect("held until drop")
+    }
+
+    fn held_mut(&mut self) -> &mut Held {
+        self.held.as_mut().expect("held until drop")
+    }
+
+    pub(crate) fn renderer(&self) -> &Renderer {
+        &self.held().renderer
+    }
+
+    pub(crate) fn renderer_mut(&mut self) -> &mut Renderer {
+        &mut self.held_mut().renderer
+    }
+
+    pub(crate) fn notify(&self) -> Option<&RenderNotify> {
+        self.held().notify.as_ref()
+    }
+
+    pub(crate) fn midi_out_mut(&mut self) -> Option<&mut MidiOut> {
+        self.held_mut().midi_out.as_mut()
+    }
+}
+
+impl Drop for Rendering {
+    fn drop(&mut self) {
+        // Field drops run after this body, so the mark is dropped by hand to
+        // assert before the gate waits.
+        let control = self.control.take();
+        // Leaked unless the uninitialize below returns Ok: a panic from the
+        // mark or the gate's wait unwinds past it without freeing it.
+        let held = std::mem::ManuallyDrop::new(self.held.take());
+        if std::thread::panicking() {
+            return;
+        }
+        drop(control);
+        // Teardown: the status has nowhere to go; a refusal leaves the unit
+        // initialized, so what it may call leaks.
+        if self.unit.uninitialize().is_ok()
+            && let Some(Held {
+                notify,
+                renderer,
+                midi_out,
+            }) = std::mem::ManuallyDrop::into_inner(held)
+        {
+            drop(notify);
+            drop(renderer);
+            drop(midi_out);
+        }
+    }
 }
 
 /// What the unit's output callback pushes inside `AudioUnitRender` and the block
@@ -172,32 +259,16 @@ impl MidiOut {
 }
 
 impl Drop for MidiOut {
-    /// Withdraws the registration, which frees its state when the unit is
-    /// uninitialized and no render of it is in flight, and leaves it allocated
-    /// otherwise ([`AuMidiOutput::withdraw`]): a `Rendering` dropped by
-    /// `deactivate` has uninitialized the unit, and one dropped on a failed
-    /// uninitialize leaks.
+    /// Withdraws the registration ([`AuMidiOutput::withdraw`]).
+    ///
+    /// The withdrawal frees the callback's state when the unit is
+    /// uninitialized, as it is after `deactivate`, and leaks it otherwise, as
+    /// after a failed uninitialize.
     fn drop(&mut self) {
         if let Some(registration) = self.registration.take() {
             // Teardown: a refused withdrawal is dropped here, which leaks its
             // state on purpose (the unit may still call it).
             let _ = registration.withdraw();
-        }
-    }
-}
-
-/// Uninitializes the unit when a [`Rendering`] is dropped without
-/// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) having done so.
-pub(crate) struct UninitializeOnDrop {
-    pub(crate) unit: Unit,
-    pub(crate) armed: bool,
-}
-
-impl Drop for UninitializeOnDrop {
-    fn drop(&mut self) {
-        if self.armed {
-            // Teardown: the status has nowhere to go.
-            let _ = self.unit.uninitialize();
         }
     }
 }
@@ -397,7 +468,7 @@ impl AuProcessor {
             stage,
         } = parts;
         Self {
-            refused_pulls: rendering.renderer.refused_pulls(),
+            refused_pulls: rendering.renderer().refused_pulls(),
             refused_pulls_seen: Losses::NONE,
             rendering,
             unit,
@@ -430,7 +501,7 @@ impl AuProcessor {
     /// on this activation.
     #[cfg(feature = "testing")]
     pub fn input_callback_installs(&self) -> u32 {
-        self.rendering.renderer.input_callback_installs()
+        self.rendering.renderer().input_callback_installs()
     }
 
     /// Clears the AU's internal audio state (reverb tails, delay lines, filter
@@ -463,7 +534,7 @@ impl AuProcessor {
         // Global scope / element 0 is the documented address for a whole-unit
         // reset; per-bus reset is not a thing AUv2 offers.
         self.unit.reset(Scope::GLOBAL, Element::ZERO)?;
-        self.rendering.renderer.reset_position();
+        self.rendering.renderer_mut().reset_position();
         self.sysex.reset();
         // A new timeline breaks the previous block's prediction of the playhead.
         self.playhead.reset();
@@ -736,11 +807,11 @@ impl AuProcessor {
         };
         let (input, mut output) = io.split();
         self.rendering
-            .renderer
+            .renderer_mut()
             .stage_input(input.slice(frames_of(input.channels())));
         self.render_frames(frames)?;
         let mut part = output.slice_mut(frames_of(output.channels()));
-        self.rendering.renderer.emit_output(&mut part);
+        self.rendering.renderer_mut().emit_output(&mut part);
         Ok(())
     }
 
@@ -766,7 +837,7 @@ impl AuProcessor {
         // a failed render carries only its status: the unit's
         // last render error is a property read, left to the control side
         // (`Unit::last_render_error`).
-        self.rendering.renderer.render(num_frames)?;
+        self.rendering.renderer_mut().render(num_frames)?;
         Ok(())
     }
 
@@ -868,7 +939,7 @@ impl AuProcessor {
         self.stage.borrow_mut().begin_block();
         if let Some(changes) = ctx.param_changes {
             let table = self.ranges.lend();
-            let scheduled = self.rendering.notify.is_some();
+            let scheduled = self.rendering.notify().is_some();
             for queue in &changes.queues {
                 let id = queue.param_id.get();
                 // One policy on every route: a parameter the AU does not declare,
@@ -991,7 +1062,7 @@ impl AuProcessor {
         // The MIDI the unit generated while it rendered, taken even from a block
         // that failed: what it emitted before the failure happened. AUv2 reports
         // no parameter or note-expression output through this path.
-        if let Some(midi_out) = &mut self.rendering.midi_out {
+        if let Some(midi_out) = self.rendering.midi_out_mut() {
             midi_out.take_into(out);
         }
         // The input pulls the unit made that the renderer refused.
@@ -1086,7 +1157,7 @@ impl Processor for AuProcessor {
         // A refusal leaves the AU holding the history it had and the cursor
         // where it was (see `flush`); `Processor::reset` has nowhere to put it.
         let _ = self.flush();
-        if let Some(midi_out) = &mut self.rendering.midi_out {
+        if let Some(midi_out) = self.rendering.midi_out_mut() {
             midi_out.reset();
         }
         // The unit starts over from its own state: no value it reports is a host write.
@@ -1199,11 +1270,7 @@ mod tests {
             "the parameter was staged, ending on the last point's plain value"
         );
         assert_eq!(stage.pending(), 0, "the notify handed the events over");
-        let notify = processor
-            .rendering
-            .notify
-            .as_ref()
-            .expect("AUDelay takes it");
+        let notify = processor.rendering.notify().expect("AUDelay takes it");
         assert_eq!(notify.deliveries(), 2, "one pre and one post per render");
     }
 

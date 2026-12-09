@@ -8,6 +8,9 @@ pub(crate) const NO_ERR: i32 = 0;
 /// What a callback answers when it could not do its work (a contained panic, a
 /// null argument it cannot serve).
 pub(crate) const CANNOT_DO_IN_CURRENT_CONTEXT: i32 = sys::kAudioUnitErr_CannotDoInCurrentContext;
+/// What a unit answers a render it is not initialized for, and what a refused
+/// render reports: the unit was not called.
+pub(crate) const UNINITIALIZED: i32 = sys::kAudioUnitErr_Uninitialized;
 
 /// An `OSStatus` from an AudioToolbox call: the `kAudioUnitErr_*` family by
 /// name, anything else as [`Status::Other`].

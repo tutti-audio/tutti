@@ -2,9 +2,9 @@
 //! in flight, in one word, so the control side that opens or closes the plugin
 //! has the render side's answer without a lock.
 //!
-//! [`RenderCount`](crate::RenderCount) counts renders for a thread that clears
-//! what they read. A gate adds the lifecycle around them: an OS-level
-//! initialise and uninitialise that renders must not overlap.
+//! The lifecycle around the renders: an OS-level initialise and uninitialise
+//! that renders must not overlap, and a hold that keeps the plugin closed while
+//! the control side frees what a render reads.
 //!
 //! # The states
 //!
@@ -42,9 +42,8 @@
 //!
 //! # Why no fence
 //!
-//! `RenderCount` needs a `SeqCst` fence because the render's count and its read
-//! of the cleared slot are two words. Here the admission and the count are one
-//! word, so `close`'s compare-exchange and an `enter`'s add are ordered in that
+//! The admission and the count are one word, so no `SeqCst` fence is needed:
+//! `close`'s compare-exchange and an `enter`'s add are ordered in that
 //! word's modification order: an `enter` before the close is counted in what
 //! the close waits for, one after it reads `Closing` and is refused. No
 //! render is admitted after `close` has changed the state, and none that was
@@ -55,18 +54,24 @@
 //! `close` waits on the control thread until the count reads zero (`Acquire`,
 //! so every admitted render's work is ordered before what the caller does
 //! next). A render lasts at most one block, so it backs off:
-//! a spin, then yields, then sleeps of at most a millisecond. The render's
-//! drop stays one `fetch_sub`: waking a parked waiter would need an unparker
-//! per gate, and a wait is rare and short, so polling costs the audio side
-//! nothing and the control side a bounded latency.
+//! a spin, then yields, then sleeps of at most a millisecond, up to a fixed
+//! ceiling (see [`RenderGate::close`], "Panics"). The ceiling counts steps and
+//! reads no clock.
 //!
-//! A leaked guard keeps the count above zero for good, so `close` never
-//! returns: the safe direction.
+//! The render's drop stays one `fetch_sub`: waking a parked waiter would need an
+//! unparker per gate, and a wait is rare and short, so polling costs the audio
+//! side nothing and the control side a bounded latency.
+//!
+//! A leaked guard keeps the count above zero for good, and a render that
+//! never ends does the same: past the ceiling `close` panics, naming the gate,
+//! with the gate left `Closing` for the panic's unwind to revert. It never
+//! spins without bound.
 //!
 //! The model in `tests/render_gate_loom.rs` runs this code.
 
 use crate::sync::{AtomicU64, Ordering};
 
+use crate::RtScope;
 use crate::backoff::Backoff;
 
 const CLOSED: u64 = 0;
@@ -78,6 +83,18 @@ const HELD: u64 = 4;
 const STATE: u64 = 0b111;
 /// One render in the count.
 const ONE: u64 = 1 << 3;
+/// The backoff steps `close` waits for the admitted renders before it panics
+/// (the figure is on [`RenderGate::close`], "Panics"). A `Backoff` takes 64
+/// spin steps and 128 yield steps, then sleeps of 32, 64, 128, 256 and 512 us
+/// (992 us over 5 steps), then 1 ms per step: 192 + 5 + about 9,999
+/// one-millisecond steps reach the ten-second floor, and the ceiling clears it
+/// with margin.
+#[cfg(not(loom))]
+const MAX_SNOOZES: u32 = 10_200;
+/// Under `loom` the ceiling is 100,000 steps, each a model-thread yield; a
+/// render the model lets finish does so well inside this.
+#[cfg(loom)]
+const MAX_SNOOZES: u32 = 100_000;
 
 /// Where a [`RenderGate`] is in its lifecycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,18 +183,36 @@ impl RenderGate {
     /// it. Control side: it waits (module docs, "Waiting"). Uninitialise the
     /// plugin after it returns, then finish. Dropped unfinished, the guard
     /// reopens the gate, so leave the plugin renderable before dropping it.
-    /// Called from a render, or while its own thread holds a [`GateGuard`], it
-    /// never returns: it waits for that render.
+    ///
+    /// # Panics
+    /// When a render is still admitted after its wait ceiling (10,200 backoff
+    /// steps, at least ten seconds of sleeps): a
+    /// leaked [`GateGuard`], a render that never returns, or a call from a
+    /// render or from a thread that holds a guard. In a debug build, also when
+    /// called inside an [`RtScope`], unless the thread is already unwinding
+    /// (a first panic is not turned into an abort).
     pub fn close(&self) -> Option<Transition<'_>> {
+        self.close_within(MAX_SNOOZES)
+    }
+
+    /// [`close`](Self::close) with a ceiling of `steps` backoff steps.
+    fn close_within(&self, steps: u32) -> Option<Transition<'_>> {
         if !self.acquire(OPEN, CLOSING) {
             return None;
         }
         let closing = Transition::new(self, CLOSING, OPEN, CLOSED);
+        let outside = !RtScope::is_inside() || std::thread::panicking();
+        debug_assert!(outside, "RenderGate::close waits: control thread only");
         let mut backoff = Backoff::new();
-        while self.word.load(Ordering::Acquire) >> 3 != 0 {
+        for _ in 0..steps {
+            if self.word.load(Ordering::Acquire) >> 3 == 0 {
+                return Some(closing);
+            }
             backoff.snooze();
         }
-        Some(closing)
+        panic!(
+            "RenderGate::close: a render stayed admitted (a leaked GateGuard or a render that never returns)"
+        );
     }
 
     /// `Closed` to `Held`: [`begin_open`](Self::begin_open) refuses until the
@@ -260,6 +295,16 @@ impl Drop for Transition<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The wait ceiling waits at least ten seconds**: the sleeps of the
+    /// backoff steps up to `MAX_SNOOZES` sum to ten seconds or more.
+    #[cfg(not(loom))]
+    #[test]
+    fn the_ceiling_waits_at_least_ten_seconds() {
+        let slept: std::time::Duration =
+            (0..MAX_SNOOZES).filter_map(crate::backoff::sleep_at).sum();
+        assert!(slept >= std::time::Duration::from_secs(10), "{slept:?}");
+    }
 
     fn open() -> RenderGate {
         let gate = RenderGate::new();
@@ -366,5 +411,45 @@ mod tests {
             gate.close().is_some(),
             "no refused enter left a count behind"
         );
+    }
+
+    /// **A leaked guard is a named panic, not a hang**: `close_within` gives up
+    /// after its step ceiling on a render that never drops, and the unwind's
+    /// dropped transition reopens the gate.
+    #[test]
+    fn close_gives_up_on_a_leaked_guard_and_the_unwind_reopens() {
+        let gate = open();
+        let leaked = gate.enter().expect("open");
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = gate.close_within(8);
+        }));
+        let message =
+            tutti_platform::panic_message(unwound.expect_err("the ceiling is a panic").as_ref());
+        assert!(message.contains("a render stayed admitted"), "{message}");
+        assert_eq!(gate.state(), GateState::Open);
+        drop(leaked);
+        assert!(gate.enter().is_some(), "the reopened gate admits renders");
+    }
+
+    /// **A close during an unwind inside a scope is no second panic**: the
+    /// scope assertion yields to the first panic, and the gate ends Closed.
+    #[test]
+    fn close_while_unwinding_inside_a_scope_does_not_double_panic() {
+        struct CloseOnDrop<'a>(&'a RenderGate);
+        impl Drop for CloseOnDrop<'_> {
+            fn drop(&mut self) {
+                if let Some(closing) = self.0.close() {
+                    closing.finish();
+                }
+            }
+        }
+        let gate = open();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _scope = RtScope::enter();
+            let _close = CloseOnDrop(&gate);
+            panic!("first panic");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(gate.state(), GateState::Closed);
     }
 }

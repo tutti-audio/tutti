@@ -59,6 +59,9 @@ static ACCEPT_SOFT_BYPASS: AtomicBool = AtomicBool::new(false);
 /// it accepted. `-1` until the host sends one, so "never asked" is distinct
 /// from "asked with 0".
 static LAST_BYPASS: AtomicI32 = AtomicI32::new(-1);
+/// What each parameter of the latest instance holds: its starting value, then the last
+/// `setParameter` it took.
+static PARAMETERS: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
 /// How many `audioMasterAutomate` reports each `process` call sends. Zero
 /// (the default) sends none.
 static AUTOMATE_BURST: AtomicU32 = AtomicU32::new(0);
@@ -173,6 +176,32 @@ pub extern "C" fn tutti_vst2_probe_set_accept_soft_bypass(enable: bool) {
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_vst2_probe_last_bypass() -> i32 {
     LAST_BYPASS.load(Ordering::SeqCst)
+}
+
+/// What parameter `index` of the loaded plugin holds now (its own value, as `getParameter`
+/// answers), or `NaN` for an index it does not have.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_vst2_probe_parameter(index: i32) -> f32 {
+    let values = PARAMETERS.lock().unwrap_or_else(PoisonError::into_inner);
+    usize::try_from(index)
+        .ok()
+        .and_then(|i| values.get(i))
+        .copied()
+        .unwrap_or(f32::NAN)
+}
+
+/// Records that parameter `index` of the loaded plugin now holds `value`; a new plugin
+/// starts the record over with its own values.
+pub(crate) fn record_parameter(index: usize, value: f32) {
+    let mut values = PARAMETERS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(slot) = values.get_mut(index) {
+        *slot = value;
+    }
+}
+
+/// Starts the record over with a new plugin's `initial` values.
+pub(crate) fn start_parameters(initial: &[f32]) {
+    *PARAMETERS.lock().unwrap_or_else(PoisonError::into_inner) = initial.to_vec();
 }
 
 pub(crate) fn accept_soft_bypass() -> bool {

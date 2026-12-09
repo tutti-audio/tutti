@@ -69,7 +69,7 @@ pub use disk_voice::{DiskVoice, DiskVoiceControls};
 pub use loop_span::{Loop, LoopError};
 /// In-memory playback: the reader, its loop and window vocabulary, and its
 /// configuration. Documented on `memory_source`.
-pub use memory_source::{MemorySource, MemorySourceCells, MemorySourceConfig, VoiceWindow};
+pub use memory_source::{MemorySource, MemorySourceConfig, VoiceWindow};
 /// One voice as a standalone graph node. Documented on `node`.
 pub use node::{DirectionKind, LoopingKind, SpeedKind, VoiceNode, VoiceNodeError, WindowKind};
 /// The per-track multi-voice mixer. Documented on `pool`.

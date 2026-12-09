@@ -56,6 +56,35 @@ fn test_initialize_uninitialize() {
     assert!(!inst.is_initialized());
 }
 
+/// **One uninitialize ends any number of initializes**: `Unit::initialize` on an
+/// initialized unit and `Unit::uninitialize` on an uninitialized one are `Ok` and
+/// call nothing, a render is admitted only between them, and the cycle can be
+/// entered again.
+#[test]
+fn a_units_lifecycle_calls_are_idempotent_and_gate_its_renders() {
+    let comp = find_apple_delay().unwrap();
+    let inst = Au::new(comp, tutti_units::SampleRate::SR_44K1, 512).unwrap();
+    let unit = inst.unit();
+
+    assert!(unit.rendering().is_none(), "a new unit is uninitialized");
+    unit.initialize().expect("first initialize");
+    unit.initialize().expect("a second initialize is a no-op");
+    assert!(
+        unit.rendering().is_some(),
+        "an initialized unit admits a render"
+    );
+    unit.uninitialize().expect("one uninitialize");
+    assert!(
+        unit.rendering().is_none(),
+        "one uninitialize ends two initializes"
+    );
+    unit.uninitialize()
+        .expect("a second uninitialize is a no-op");
+    unit.initialize().expect("initialize again");
+    assert!(unit.rendering().is_some());
+    unit.uninitialize().expect("uninitialize again");
+}
+
 #[test]
 fn test_get_name() {
     let comp = find_apple_delay().unwrap();
@@ -440,6 +469,22 @@ mod halves {
         assert_eq!(c.sample_rate(), tutti_units::SampleRate::SR_48K);
         assert_eq!(c.block_size(), 256);
         drop((p, c));
+    }
+
+    /// **A processor is never dropped on the audio thread**: dropping one inside a
+    /// realtime scope panics in a debug build by its `ControlDrop` mark, and the
+    /// unwinding drop of the guard skips the uninitialize instead of waiting for
+    /// a render.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn dropping_a_processor_inside_a_realtime_scope_panics() {
+        let (processor, controller) = active(tutti_units::SampleRate::SR_44K1, 64);
+        let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _block = tutti_rt::RtScope::enter();
+            drop(processor);
+        }));
+        assert!(dropped.is_err(), "the drop ran inside the scope unchecked");
+        drop(controller);
     }
 
     /// Halves of two activations are not one plugin: the pair is handed back

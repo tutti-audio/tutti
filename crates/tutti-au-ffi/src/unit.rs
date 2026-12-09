@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::mem::{MaybeUninit, size_of};
 use std::os::raw::c_void;
 use std::sync::Arc;
-use tutti_rt::Mutex;
+use tutti_rt::{GateGuard, GateState, RenderGate, Transition};
 
 use coreaudio_sys as sys;
 
@@ -18,7 +18,7 @@ use crate::property::{
     AudioUnitMidiProtocol, Element, FactoryPresets, LastRenderStatus, PresentPreset, Property,
     Scope,
 };
-use crate::status::NO_ERR;
+use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, NO_ERR};
 use tutti_plugin_types::MainWorkHandle;
 
 /// The size and writability of a property, from `AudioUnitGetPropertyInfo`.
@@ -49,16 +49,12 @@ pub(crate) struct Inner {
     /// back): `kAudioUnitProperty_MIDIOutputCallback` cannot be read, so this is
     /// how a second registration is refused.
     midi_output: std::sync::atomic::AtomicBool,
-    /// The safe render calls of this crate in flight on the unit
-    /// ([`Unit::rendering`]): what a withdrawal checks, after its write, before
-    /// it frees what the AU's callback reads.
-    renders: tutti_rt::RenderCount,
-    /// Whether the unit is initialized: `AudioUnitInitialize` has succeeded and
-    /// `AudioUnitUninitialize` has not since. The lock is held across each of
-    /// those calls and across a withdrawal's free ([`Unit::while_uninitialized`]),
-    /// so no `initialize` overlaps the free; only control-side calls take it, the
-    /// render path never does.
-    initialized: Mutex<bool>,
+    /// Whether the unit is initialized and which renders are in flight: open
+    /// once `AudioUnitInitialize` has succeeded, closed again once
+    /// `AudioUnitUninitialize` has. Every render this crate makes runs inside an
+    /// admission ([`Unit::rendering`]), so an uninitialize waits for them, and a
+    /// MIDI-output withdrawal holds the gate closed across its free.
+    gate: RenderGate,
 }
 
 // SAFETY: the instance is an opaque handle into AudioToolbox. Nothing in Rust
@@ -144,8 +140,7 @@ impl Unit {
                 home: std::thread::current().id(),
                 work: work.clone(),
                 midi_output: std::sync::atomic::AtomicBool::new(false),
-                renders: tutti_rt::RenderCount::new(),
-                initialized: Mutex::new(false),
+                gate: RenderGate::new(),
             }),
             _not_sync: PhantomData,
         })
@@ -168,8 +163,8 @@ impl Unit {
 
     /// The raw `AudioUnit`, for a call this crate does not wrap. Using it is the
     /// caller's `unsafe`, and it is valid only while a `Unit` clone lives. A
-    /// render made through it is not counted: hold [`rendering`](Self::rendering)
-    /// across it, or keep it from overlapping
+    /// render made through it is not guarded: it must not overlap
+    /// [`uninitialize`](Self::uninitialize) or
     /// [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw).
     #[cfg(feature = "testing")]
     pub fn as_raw(&self) -> sys::AudioUnit {
@@ -201,80 +196,95 @@ impl Unit {
 
     // ---- lifecycle ----
 
-    /// `AudioUnitInitialize`. Serialized with every other lifecycle call and with
-    /// a withdrawal's free of what the AU's callbacks read.
+    /// `AudioUnitInitialize`, which admits this crate's renders once it
+    /// succeeds. Initializing an initialized unit is `Ok` and calls nothing.
+    ///
+    /// Control side only. A failed call leaves the unit uninitialized (a refused
+    /// `AudioUnitInitialize` leaves it so), which is what lets a withdrawal free;
+    /// an AU that took its callbacks before refusing would break that, and none
+    /// measured does.
     ///
     /// # Errors
-    /// The `OSStatus` of the call. The unit is then taken to be uninitialized (a
-    /// refused `AudioUnitInitialize` leaves it so), which is what lets a
-    /// withdrawal free; an AU that took its callbacks before refusing would
-    /// break that, and none measured does.
+    /// The `OSStatus` of the call, or `kAudioUnitErr_CannotDoInCurrentContext`
+    /// when another clone is initializing, uninitializing or withdrawing a
+    /// MIDI-output callback.
     pub fn initialize(&self) -> std::result::Result<(), OsError> {
-        let mut initialized = self.inner.initialized.lock();
+        let Some(opening) = self.inner.gate.begin_open() else {
+            return self.lifecycle_refused("AudioUnitInitialize", GateState::Open);
+        };
         // SAFETY: `raw()` is a live instance.
         check("AudioUnitInitialize", unsafe {
             sys::AudioUnitInitialize(self.raw())
         })?;
-        *initialized = true;
+        opening.finish();
         Ok(())
     }
 
-    /// `AudioUnitUninitialize`. Serialized as [`initialize`](Self::initialize) is.
+    /// `AudioUnitUninitialize`, after the renders this crate admitted have
+    /// finished; it refuses every later one. Uninitializing an uninitialized
+    /// unit is `Ok` and calls nothing.
     ///
-    /// Must not overlap a render of the unit on any thread (a `Unit` clone may
-    /// be rendering): whether the AU waits for a render in flight is the AU's, and
-    /// nothing here orders the two. The host keeps the lifecycle calls on the
-    /// thread that renders, or between its blocks.
+    /// Control side only: called from a render, or while the calling thread
+    /// holds a [`rendering`](Self::rendering) guard, it panics. A render
+    /// made through the raw handle ([`RenderUnit::get`], `as_raw` under the
+    /// `testing` feature) is not guarded: the caller keeps it from overlapping.
     ///
     /// # Errors
-    /// The `OSStatus` of the call, which leaves the unit initialized.
+    /// The `OSStatus` of the call, which leaves the unit initialized and
+    /// renderable, or `kAudioUnitErr_CannotDoInCurrentContext` when another
+    /// clone is initializing, uninitializing or withdrawing a MIDI-output
+    /// callback.
+    ///
+    /// # Panics
+    /// When a render is still admitted after the gate's wait ceiling
+    /// ([`RenderGate::close`](tutti_rt::RenderGate::close), "Panics"): a leaked
+    /// [`rendering`](Self::rendering) guard, a render that never returns, or a
+    /// call from a render or from a thread holding a guard.
     pub fn uninitialize(&self) -> std::result::Result<(), OsError> {
-        let mut initialized = self.inner.initialized.lock();
-        // SAFETY: `raw()` is a live instance.
+        let Some(closing) = self.inner.gate.close() else {
+            return self.lifecycle_refused("AudioUnitUninitialize", GateState::Closed);
+        };
+        // SAFETY: `raw()` is a live instance, and `close` returned after every
+        // admitted render dropped.
         check("AudioUnitUninitialize", unsafe {
             sys::AudioUnitUninitialize(self.raw())
         })?;
-        *initialized = false;
+        closing.finish();
         Ok(())
     }
 
-    /// Runs `f` while the unit is known uninitialized and no `initialize` can
-    /// begin: `None`, without running it, when the unit is initialized (or its
-    /// `AudioUnitUninitialize` failed). A unit that was never initialized is
-    /// uninitialized.
-    pub(crate) fn while_uninitialized<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
-        let initialized = self.inner.initialized.lock();
-        if *initialized {
-            return None;
+    /// What a refused gate transition answers: `Ok` when the unit is already in
+    /// the state asked for, else another clone is mid-call.
+    fn lifecycle_refused(
+        &self,
+        function: &'static str,
+        wanted: GateState,
+    ) -> std::result::Result<(), OsError> {
+        if self.inner.gate.state() == wanted {
+            return Ok(());
         }
-        let result = f();
-        drop(initialized);
-        Some(result)
+        Err(OsError {
+            function,
+            status: CANNOT_DO_IN_CURRENT_CONTEXT,
+        })
     }
 
-    /// Counts a render of the unit as in flight until the guard drops. Every
-    /// call this crate makes that can run the unit's MIDI-output callback
-    /// (`AudioUnitRender`, `AudioUnitProcess`, `AudioUnitProcessMultiple`) holds
-    /// one across it. Two atomic operations and a fence
-    /// ([`RenderCount::enter`](tutti_rt::RenderCount::enter)): no lock, so the
-    /// render thread may call it. A guard that is leaked counts forever, so
-    /// [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw) on this unit
-    /// always refuses and leaves the callback's state allocated.
-    ///
-    /// A render made through the raw handle (`as_raw` (the `testing` feature),
-    /// [`RenderUnit::get`]) is not counted for its caller: it holds this guard
-    /// across the call, or it does not overlap
-    /// [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw), which frees the
-    /// state the unit's MIDI-output callback reads once the count shows no render.
-    pub fn rendering(&self) -> tutti_rt::RenderGuard<'_> {
-        self.inner.renders.enter()
+    /// Holds the unit uninitialized, and refuses [`initialize`](Self::initialize),
+    /// until the guard drops: `None` when the unit is initialized or another
+    /// lifecycle call is in flight.
+    pub(crate) fn hold_uninitialized(&self) -> Option<Transition<'_>> {
+        self.inner.gate.hold_closed()
     }
 
-    /// Whether no render of this crate's is in flight on the unit, as of a
-    /// fence after the caller's last write to the unit
-    /// ([`RenderCount::quiescent`](tutti_rt::RenderCount::quiescent)).
-    pub(crate) fn no_render_in_flight(&self) -> bool {
-        self.inner.renders.quiescent()
+    /// Admits a render of the unit until the guard drops: `None` unless the unit
+    /// is initialized. Every call this crate makes that can run the unit's
+    /// MIDI-output callback (`AudioUnitRender`, `AudioUnitProcess`,
+    /// `AudioUnitProcessMultiple`) holds one across it. Wait-free, so the render
+    /// thread may call it. A guard that is leaked makes
+    /// [`uninitialize`](Self::uninitialize) panic after its wait ceiling and
+    /// keeps [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw) refusing.
+    pub fn rendering(&self) -> Option<GateGuard<'_>> {
+        self.inner.gate.enter()
     }
 
     /// The unit's `kAudioUnitProperty_LastRenderError`, when it is readable and
@@ -921,17 +931,11 @@ impl RenderUnit {
     /// The raw `AudioUnit`, valid while a `RenderUnit` or `Unit` lives, for a
     /// call this crate does not wrap (`AudioUnitRender` from a notify
     /// callback, `schedule`). Using it is the caller's `unsafe`, and a render
-    /// made through it is not counted: hold [`rendering`](Self::rendering)
-    /// across it, or keep it from overlapping
+    /// made through it is not guarded: it must not overlap
+    /// [`Unit::uninitialize`] or
     /// [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw), which frees the
-    /// MIDI-output callback's state once no counted render is in flight.
+    /// MIDI-output callback's state.
     pub fn get(&self) -> sys::AudioUnit {
         self.0.instance
-    }
-
-    /// Counts a render through [`get`](Self::get) in flight until the guard
-    /// drops: [`Unit::rendering`], for the thread that holds this handle.
-    pub fn rendering(&self) -> tutti_rt::RenderGuard<'_> {
-        self.0.renders.enter()
     }
 }

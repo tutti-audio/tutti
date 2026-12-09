@@ -4,17 +4,16 @@
 //! The plugin is the reference VST2 probe, in process.
 
 use crate::loading::{OpenPlugin as _, Spec};
-use crate::param_reads::ParamReads as _;
 use tutti_modulation::Macro;
 use tutti_platform::Instant;
 use tutti_session::MainOutput;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
-use tutti_plugin_types::PluginRef;
+use tutti_plugin_types::{ContentScale, PluginRef};
 use tutti_session::{
-    Declarations, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES,
-    PhaseCx, PluginDecl, RangeDecl, Session, SessionEvent, Wires,
+    Declarations, Editor, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, NodeDecl,
+    PHASES, PhaseCx, PluginDecl, RangeDecl, Session, SessionEvent, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::Normalized;
@@ -69,12 +68,15 @@ fn session_with_probe(value: f64, routes: &[(u32, f64)]) -> (Session, LoadedPlug
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
+    // The probe reads its own switch at construction: it has an editor only when asked.
+    tutti_fixtures::set_env("TUTTI_VST2_PROBE_EDITOR", "1");
     let loaded = s
         .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(vst2_probe())),
         )
         .expect("the in-process VST2 loads");
+    tutti_fixtures::remove_env("TUTTI_VST2_PROBE_EDITOR");
     s.patch(declarations(&loaded, value, routes, false))
         .unwrap();
     let node = s.plugins().next().expect("a plugin is hosted").node();
@@ -123,12 +125,33 @@ fn lanes_built(s: &mut Session) {
     });
 }
 
-/// What the plugin holds of parameter `id`.
-fn held(s: &Session, node: NodeKey, id: u32) -> Option<Normalized> {
-    s.plugin_view(node)
-        .expect("the handle")
-        .handle()
-        .parameter_value(ParamId::new(id))
+/// What the plugin holds of parameter `id`: its own value, as `getParameter` answers it,
+/// read from the probe's image.
+fn held(id: u32) -> Option<Normalized> {
+    let path = vst2_probe();
+    // SAFETY: the path is the cdylib this crate's dev-dependency built.
+    let lib = unsafe { libloading::Library::new(&path) }.expect("re-open the probe");
+    // SAFETY: the probe exports this as `extern "C" fn(i32) -> f32`.
+    let read: libloading::Symbol<extern "C" fn(i32) -> f32> =
+        unsafe { lib.get(b"tutti_vst2_probe_parameter\0") }.expect("the probe's reading");
+    let value = read(i32::try_from(id).expect("an index"));
+    // Never unloaded: the host still runs this image, and its record is what was read.
+    std::mem::forget(lib);
+    Normalized::new(f64::from(value))
+}
+
+/// An editor open on the probe's `node`: each update of `s` then runs the plugin's
+/// `effEditIdle`, which hands the plugin's reported edits to the host. The probe is loaded
+/// with an editor (see [`session_with_probe`]) and told to let it open.
+fn open_editor(s: &mut Session, node: NodeKey) -> Editor {
+    probe_switch::<bool>(b"tutti_vst2_probe_set_editor_opens\0", true);
+    let mut editor = s
+        .editor(node, &tutti_fixtures::main_thread())
+        .expect("it is hosted");
+    let _ = editor
+        .open(&tutti_fixtures::StandInWindow, ContentScale::IDENTITY)
+        .expect("the editor opens");
+    editor
 }
 
 /// Calls the one-argument switch `name` the probe exports, in the image the
@@ -154,32 +177,30 @@ fn probe_switch<T>(name: &[u8], arg: T) {
 /// parameter 1's knob where the plugin started it.
 fn a_plugin_gui_edit_becomes_the_knob() {
     let (mut s, _, node) = session_with_probe(0.0, &[(0, 1.0), (1, 1.0)]);
+    let _editor = open_editor(&mut s, node);
     lanes_built(&mut s);
     render(&mut s, 1_024, 128);
     update(&mut s, Instant::now());
     // The probe's parameter `i` starts at `i / 16`, and the macro adds nothing.
-    assert_eq!(held(&s, node, 0), Some(Normalized::of(0.0)));
-    assert_eq!(held(&s, node, 1), Some(Normalized::of(1.0 / 16.0)));
+    assert_eq!(held(0), Some(Normalized::of(0.0)));
+    assert_eq!(held(1), Some(Normalized::of(1.0 / 16.0)));
 
     probe_switch::<u32>(b"tutti_vst2_probe_set_automate_burst\0", 1);
     let mut out = [0.0f32; 2];
     s.render(&mut tutti_buffers::InterleavedMut::one_frame(&mut out).unwrap());
     probe_switch::<u32>(b"tutti_vst2_probe_set_automate_burst\0", 0);
-    s.plugin_view(node)
-        .expect("the plugin's handle")
-        .handle()
-        .editor_idle(tutti_fixtures::main_thread());
+    update(&mut s, Instant::now());
     update(&mut s, Instant::now());
     render(&mut s, 1_024, 128);
     update(&mut s, Instant::now());
 
     assert_eq!(
-        held(&s, node, 0),
+        held(0),
         Some(Normalized::of(0.5)),
         "the edit is the knob, and the lane plays it"
     );
     assert_eq!(
-        held(&s, node, 1),
+        held(1),
         Some(Normalized::of(1.0 / 16.0)),
         "the other parameter's knob stays where the plugin started it"
     );
@@ -219,7 +240,7 @@ impl Node for EventSource1 {
 /// step: the lane still follows the macro after each rewrite of the port's
 /// declared sources, so the plugin reads the macro's new value times `0.25`.
 fn a_plugins_midi_rewiring_keeps_its_lanes() {
-    let (mut s, loaded, node) = session_with_probe(1.0, &[(0, 0.25)]);
+    let (mut s, loaded, _) = session_with_probe(1.0, &[(0, 0.25)]);
     lanes_built(&mut s);
     let check = |s: &mut Session, clip: bool, value: f64, what: &str| {
         s.patch(declarations(&loaded, value, &[(0, 0.25)], clip))
@@ -230,7 +251,7 @@ fn a_plugins_midi_rewiring_keeps_its_lanes() {
         render(s, 1_024, 128);
         update(s, Instant::now());
         assert_eq!(
-            held(s, node, 0),
+            held(0),
             Some(Normalized::of(0.25 * value)),
             "{what}: the lane follows the macro"
         );
@@ -251,20 +272,15 @@ fn a_plugins_midi_rewiring_keeps_its_lanes() {
 /// and update the knob is still 0 and the plugin still reads 0.25.
 fn a_plugin_echoing_the_lane_keeps_its_knob() {
     let (mut s, _, node) = session_with_probe(1.0, &[(0, 0.25)]);
+    let _editor = open_editor(&mut s, node);
     lanes_built(&mut s);
     probe_switch::<bool>(b"tutti_vst2_probe_set_echo_set_parameter\0", true);
 
     for round in 0..4 {
         render(&mut s, 1_024, 128);
-        let handle = s
-            .plugin_view(node)
-            .expect("the plugin's handle")
-            .handle()
-            .clone();
-        handle.editor_idle(tutti_fixtures::main_thread());
         update(&mut s, Instant::now());
         assert_eq!(
-            handle.parameter_value(ParamId::new(0)),
+            held(0),
             Some(Normalized::of(0.25)),
             "round {round}: the plugin reads the knob (0) plus the offset"
         );
