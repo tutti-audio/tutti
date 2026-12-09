@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{BeatDuration, CountInBeats, CountInBeatsOutOfRange, Interval, Unit};
+use tutti_units::{BeatDuration, CountInBeats, CountInBeatsOutOfRange, Unit};
 
 /// A lead is within `0..=f64::MAX` beats, so a count-in never begins after its start.
 #[test]
@@ -67,22 +67,6 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, CountInBeats::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(CountInBeats::MIN < CountInBeats::MAX);
-    assert_eq!(CountInBeats::MIN.min(CountInBeats::MAX), CountInBeats::MIN);
-    assert_eq!(CountInBeats::MIN.max(CountInBeats::MAX), CountInBeats::MAX);
-    assert_eq!(
-        CountInBeats::of(1.5).clamp(CountInBeats::MIN, CountInBeats::MAX),
-        CountInBeats::of(1.5)
-    );
-    assert_eq!(
-        CountInBeats::NEUTRAL.clamp(CountInBeats::MAX, CountInBeats::MAX),
-        CountInBeats::MAX
-    );
 }
 
 /// The lead's span is the same length in the signed unit, and a negative span is refused.

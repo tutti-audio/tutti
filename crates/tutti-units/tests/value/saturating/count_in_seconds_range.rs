@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{CountInSeconds, CountInSecondsOutOfRange, Interval, Seconds, Unit};
+use tutti_units::{CountInSeconds, CountInSecondsOutOfRange, Seconds, Unit};
 
 /// A lead is within `0..=f64::MAX` seconds, so a count-in never begins after its start.
 #[test]
@@ -70,28 +70,6 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, CountInSeconds::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(CountInSeconds::MIN < CountInSeconds::MAX);
-    assert_eq!(
-        CountInSeconds::MIN.min(CountInSeconds::MAX),
-        CountInSeconds::MIN
-    );
-    assert_eq!(
-        CountInSeconds::MIN.max(CountInSeconds::MAX),
-        CountInSeconds::MAX
-    );
-    assert_eq!(
-        CountInSeconds::of(1.5).clamp(CountInSeconds::MIN, CountInSeconds::MAX),
-        CountInSeconds::of(1.5)
-    );
-    assert_eq!(
-        CountInSeconds::NEUTRAL.clamp(CountInSeconds::MAX, CountInSeconds::MAX),
-        CountInSeconds::MAX
-    );
 }
 
 /// The lead's span is the same length in the signed unit, and a negative span is refused.

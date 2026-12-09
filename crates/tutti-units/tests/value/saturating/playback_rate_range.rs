@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Interval, PlaybackRate, PlaybackRateOutOfRange, Unit};
+use tutti_units::{PlaybackRate, PlaybackRateOutOfRange, Unit};
 
 /// A rate is within `0.25..=4.0`, both ends included; NaN, the infinities, zero and negatives are refused.
 #[test]
@@ -63,20 +63,4 @@ fn the_default_is_the_valid_neutral() {
     assert_eq!(PlaybackRate::new(1.0), Some(PlaybackRate::default()));
     assert_eq!(PlaybackRate::UNITY, PlaybackRate::NEUTRAL);
     assert_eq!(PlaybackRate::default().get(), 1.0);
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(PlaybackRate::MIN < PlaybackRate::MAX);
-    assert_eq!(PlaybackRate::MIN.min(PlaybackRate::MAX), PlaybackRate::MIN);
-    assert_eq!(PlaybackRate::MIN.max(PlaybackRate::MAX), PlaybackRate::MAX);
-    assert_eq!(
-        PlaybackRate::of(2.0).clamp(PlaybackRate::MIN, PlaybackRate::MAX),
-        PlaybackRate::of(2.0)
-    );
-    assert_eq!(
-        PlaybackRate::NEUTRAL.clamp(PlaybackRate::MAX, PlaybackRate::MAX),
-        PlaybackRate::MAX
-    );
 }

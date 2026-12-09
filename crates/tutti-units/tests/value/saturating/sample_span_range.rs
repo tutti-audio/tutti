@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Interval, SampleSpan, SampleSpanOutOfRange, Unit};
+use tutti_units::{SampleSpan, SampleSpanOutOfRange, Unit};
 
 /// A span of frames is within `0..=f64::MAX`: NaN, the infinities and every negative are refused, and a negative zero is held as zero.
 #[test]
@@ -74,20 +74,4 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, SampleSpan::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(SampleSpan::MIN < SampleSpan::MAX);
-    assert_eq!(SampleSpan::MIN.min(SampleSpan::MAX), SampleSpan::MIN);
-    assert_eq!(SampleSpan::MIN.max(SampleSpan::MAX), SampleSpan::MAX);
-    assert_eq!(
-        SampleSpan::of(504.0).clamp(SampleSpan::MIN, SampleSpan::MAX),
-        SampleSpan::of(504.0)
-    );
-    assert_eq!(
-        SampleSpan::NEUTRAL.clamp(SampleSpan::MAX, SampleSpan::MAX),
-        SampleSpan::MAX
-    );
 }

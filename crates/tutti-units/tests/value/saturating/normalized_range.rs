@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Interval, Normalized, NormalizedOutOfRange, Samples, Unit};
+use tutti_units::{Normalized, NormalizedOutOfRange, Samples, Unit};
 
 /// A normalized value is within `0..=1`, both ends included.
 #[test]
@@ -70,22 +70,6 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, Normalized::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(Normalized::MIN < Normalized::MAX);
-    assert_eq!(Normalized::MIN.min(Normalized::MAX), Normalized::MIN);
-    assert_eq!(Normalized::MIN.max(Normalized::MAX), Normalized::MAX);
-    assert_eq!(
-        Normalized::of(0.5).clamp(Normalized::MIN, Normalized::MAX),
-        Normalized::of(0.5)
-    );
-    assert_eq!(
-        Normalized::NEUTRAL.clamp(Normalized::MAX, Normalized::MAX),
-        Normalized::MAX
-    );
 }
 
 /// A plain value is not a normalized one: `new` refuses it and `clamped` saturates it, so

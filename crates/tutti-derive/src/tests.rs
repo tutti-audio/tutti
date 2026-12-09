@@ -716,7 +716,7 @@ fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
 /// The literal interval form writes each ability, derives its predicate and words from the
 /// literals, and writes no `Quantity` beside the `Unit` impl.
 #[test]
-fn a_ranged_interval_writes_every_ability_and_no_quantity() {
+fn a_ranged_interval_writes_every_ability() {
     let out = ranged_out(quote! {
         #[ranged(error = E, min = -1.0, max = 1.0, neutral = 0.0)]
         struct S(f64);

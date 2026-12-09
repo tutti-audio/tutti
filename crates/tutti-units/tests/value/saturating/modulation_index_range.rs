@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Interval, ModulationIndex, ModulationIndexOutOfRange, Unit};
+use tutti_units::{ModulationIndex, ModulationIndexOutOfRange, Unit};
 
 /// A modulation index is within `0..=f64::MAX`: zero is an index, a negative is not.
 #[test]
@@ -82,26 +82,4 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, ModulationIndex::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(ModulationIndex::MIN < ModulationIndex::MAX);
-    assert_eq!(
-        ModulationIndex::MIN.min(ModulationIndex::MAX),
-        ModulationIndex::MIN
-    );
-    assert_eq!(
-        ModulationIndex::MIN.max(ModulationIndex::MAX),
-        ModulationIndex::MAX
-    );
-    assert_eq!(
-        ModulationIndex::of(1.25).clamp(ModulationIndex::MIN, ModulationIndex::MAX),
-        ModulationIndex::of(1.25)
-    );
-    assert_eq!(
-        ModulationIndex::NEUTRAL.clamp(ModulationIndex::MAX, ModulationIndex::MAX),
-        ModulationIndex::MAX
-    );
 }

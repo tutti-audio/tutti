@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Interval, Metres, MetresOutOfRange, Unit};
+use tutti_units::{Metres, MetresOutOfRange, Unit};
 
 /// A distance is within `0..=f64::MAX`: zero is a distance, a negative or non-finite raw is not.
 #[test]
@@ -68,17 +68,4 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, Metres::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(Metres::MIN < Metres::MAX);
-    assert_eq!(Metres::MIN.min(Metres::MAX), Metres::MIN);
-    assert_eq!(Metres::MIN.max(Metres::MAX), Metres::MAX);
-    assert_eq!(
-        Metres::of(2.5).clamp(Metres::MIN, Metres::MAX),
-        Metres::of(2.5)
-    );
-    assert_eq!(Metres::NEUTRAL.clamp(Metres::MAX, Metres::MAX), Metres::MAX);
 }

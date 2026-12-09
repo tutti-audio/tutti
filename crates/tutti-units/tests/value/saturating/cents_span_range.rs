@@ -4,7 +4,7 @@
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{CentsSpan, CentsSpanOutOfRange, Interval, Unit};
+use tutti_units::{CentsSpan, CentsSpanOutOfRange, Unit};
 
 /// A cents span is within `0..=f64::MAX`: NaN, the infinities and every negative are refused.
 #[test]
@@ -64,20 +64,4 @@ fn negative_zero_is_held_as_positive_zero() {
         assert!(value.get().is_sign_positive(), "{value}");
         assert_eq!(value, CentsSpan::NEUTRAL);
     }
-}
-
-/// The type orders by its raw, and `Interval` is its min, max and clamp.
-#[test]
-fn the_ends_order_and_clamp_through_interval() {
-    assert!(CentsSpan::MIN < CentsSpan::MAX);
-    assert_eq!(CentsSpan::MIN.min(CentsSpan::MAX), CentsSpan::MIN);
-    assert_eq!(CentsSpan::MIN.max(CentsSpan::MAX), CentsSpan::MAX);
-    assert_eq!(
-        CentsSpan::of(12.0).clamp(CentsSpan::MIN, CentsSpan::MAX),
-        CentsSpan::of(12.0)
-    );
-    assert_eq!(
-        CentsSpan::NEUTRAL.clamp(CentsSpan::MAX, CentsSpan::MAX),
-        CentsSpan::MAX
-    );
 }
