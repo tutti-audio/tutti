@@ -363,7 +363,7 @@ impl<F: Float> MemorySourceConfig<F> {
     /// Whether `other` is this source with other values: the wave (by identity), the width
     /// and its placement, and whether the voice is placed on the transport are equal; the
     /// gain, speed, loop and window are not compared. Allocation-free.
-    pub(crate) fn same_window_presence(&self, other: &Self) -> bool {
+    pub(crate) fn same_wave_and_placement(&self, other: &Self) -> bool {
         self.placed == other.placed && self.window.is_some() == other.window.is_some()
     }
 }

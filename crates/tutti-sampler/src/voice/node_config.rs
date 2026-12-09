@@ -359,7 +359,7 @@ impl<F: SamplerFloat, D: VoiceDrive> NodeConfig<F> for VoiceNodeConfig<F, D> {
     /// a copy of a folded source's matrix would allocate.
     fn same_structure(&self, other: &Self) -> bool {
         let same_form = match (&self.form, &other.form) {
-            (Form::Memory(mine), Form::Memory(theirs)) => mine.same_window_presence(theirs),
+            (Form::Memory(mine), Form::Memory(theirs)) => mine.same_wave_and_placement(theirs),
             // The voice is the stream's own reader, so the stream is the identity.
             (Form::Streamed { stream: a, .. }, Form::Streamed { stream: b, .. }) => a == b,
             _ => false,
