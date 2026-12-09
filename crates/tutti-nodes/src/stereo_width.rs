@@ -16,7 +16,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// [`ParamSet`](tutti_graph_node::ParamSet) (`UnitParam::StereoWidth`) or the graph's `set_param`. A cell that moves is sampled at
 /// the stream grid (16 frames, [`Kernel::GRID`]) and ramps over
 /// [`GAIN_RAMP`](tutti_dsp::GAIN_RAMP), 5 ms, so a write is no step and renders the same
-/// whatever the blocks; a value that is not finite reads as the last one that was.
+/// whatever the blocks; a NaN reads the natural width (1) and a value past `0` or `12` saturates at that end.
 ///
 /// Memoryless past the ramp: no latency and no tail. Made from the width it starts at
 /// ([`StereoWidthConfig`], `StereoWidthNode::from`).

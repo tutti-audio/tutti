@@ -34,7 +34,6 @@ fn a_stereo_width_is_finite_and_within_its_range() {
     );
 }
 
-/// The ceiling is the widest figure the engine produces: a panner offsetting each virtual
 /// `from_raw` holds the range whatever it is handed: a value past an end lands on that end,
 /// an infinity on its nearer end, and a NaN reads the neutral.
 #[test]
