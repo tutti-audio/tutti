@@ -774,7 +774,7 @@ pub struct Rerate {
     /// ([`topology`](Self::topology)); `None` takes the engine's order for
     /// the device's width, and the device is read back as
     /// [`Placement::Default`](tutti_buffers::Placement::Default). It is the
-    /// request's own: another device is wired another way, so a statement
+    /// restart's own: another device is wired another way, so a statement
     /// made for the device the session opened on is not carried over.
     pub topology: Option<ChannelTopology>,
 }
