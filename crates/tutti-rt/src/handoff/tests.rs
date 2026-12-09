@@ -12,11 +12,7 @@ impl Drop for Counted {
 // `Counted` holds an `Rc`, which is not `Send`; these tests stay on one thread
 // and reach the ends' methods, which ask nothing of `T`.
 fn pair<T>() -> (Handoff<T>, Rt<T>) {
-    pair_with(())
-}
-
-fn pair_with<T, W: AtomicWord>(unstated: W) -> (Handoff<T, W>, Rt<T, W>) {
-    ends(unstated)
+    ends()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, tutti_derive::AtomicWord)]
@@ -31,7 +27,7 @@ enum Why {
 /// unlent offer; a lend clears it; a later recall replaces it.
 #[test]
 fn away_reads_the_last_recalls_reason_until_the_next_lend() {
-    let (mut hand, mut rt) = pair_with::<u32, Why>(Why::Rate);
+    let (mut hand, mut rt) = ends::<u32, Why>();
     assert_eq!(rt.away(), None, "no recall yet");
 
     hand.lend(1).unwrap();
@@ -52,11 +48,45 @@ fn away_reads_the_last_recalls_reason_until_the_next_lend() {
     assert_eq!(rt.away(), Some(Why::Restart), "the latest recall's");
 }
 
+/// **A relabel replaces the reason of a recall while the value is away, wherever
+/// the value is, and does nothing otherwise**: not before any recall, not after
+/// the lend that cleared the reason; it lends and recalls nothing.
+#[test]
+fn a_relabel_replaces_a_reason_only_while_the_value_is_away() {
+    let (mut hand, mut rt) = ends::<u32, Why>();
+    hand.relabel(Why::Restart);
+    assert_eq!(rt.away(), None, "no recall to relabel");
+
+    hand.lend(1).unwrap();
+    assert_eq!(rt.poll(|_| {}).copied(), Some(1));
+    assert_eq!(hand.recall(Why::Restart), None, "held by the audio end");
+    hand.relabel(Why::Rate);
+    assert_eq!(rt.poll(|_| {}), None, "returned, still recalled");
+    assert_eq!(rt.away(), Some(Why::Rate), "relabelled while in flight");
+    assert_eq!(hand.take(), Some(Handback::Recalled(1)));
+    hand.relabel(Why::Restart);
+    assert_eq!(rt.away(), Some(Why::Restart), "relabelled while held here");
+
+    hand.lend(2).unwrap();
+    assert_eq!(rt.away(), None, "the lend cleared it");
+    hand.relabel(Why::Rate);
+    assert_eq!(
+        rt.away(),
+        None,
+        "a relabel never sets the mark after a lend"
+    );
+    assert_eq!(
+        rt.poll(|_| unreachable!()).copied(),
+        Some(2),
+        "still on offer"
+    );
+}
+
 /// **A stale recall cleared at a poll leaves its reason owed**: the
 /// recall bit goes, the away bit stays until a lend.
 #[test]
 fn a_stale_recall_cleared_at_a_poll_leaves_its_reason_owed() {
-    let (mut hand, mut rt) = pair_with::<u32, Why>(Why::Rate);
+    let (mut hand, mut rt) = ends::<u32, Why>();
     assert_eq!(hand.recall(Why::Restart), None);
     assert_eq!(rt.poll(|_| unreachable!()), None, "the stale recall clears");
     assert_eq!(rt.away(), Some(Why::Restart));
@@ -69,7 +99,7 @@ fn a_stale_recall_cleared_at_a_poll_leaves_its_reason_owed() {
 /// through `take` after the next poll, with `last` run on it once.
 #[test]
 fn a_lent_value_comes_back_after_a_recall() {
-    let (mut hand, mut rt) = handoff::<u32>();
+    let (mut hand, mut rt) = handoff::<u32, ()>();
     hand.lend(7).unwrap();
     assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(7), "taken");
     assert_eq!(hand.take(), None, "nothing returned yet");
@@ -96,7 +126,7 @@ fn a_lent_value_comes_back_after_a_recall() {
 /// audio end then finds nothing.
 #[test]
 fn a_recall_withdraws_an_offer_not_yet_taken() {
-    let (mut hand, mut rt) = handoff::<u32>();
+    let (mut hand, mut rt) = handoff::<u32, ()>();
     hand.lend(3).unwrap();
     assert_eq!(hand.recall(()), Some(3));
     assert_eq!(rt.poll(|_| unreachable!()), None);
@@ -107,7 +137,7 @@ fn a_recall_withdraws_an_offer_not_yet_taken() {
 /// so is one while a returned value waits to be taken.
 #[test]
 fn a_lend_into_a_full_slot_is_refused() {
-    let (mut hand, mut rt) = handoff::<u32>();
+    let (mut hand, mut rt) = handoff::<u32, ()>();
     hand.lend(1).unwrap();
     assert_eq!(hand.lend(2), Err(2), "an offer is waiting");
     rt.poll(|_| {});
@@ -125,7 +155,7 @@ fn a_lend_into_a_full_slot_is_refused() {
 /// nothing asking for it). That value then comes back at the next poll.
 #[test]
 fn a_lend_is_refused_while_a_recall_is_raised() {
-    let (mut hand, mut rt) = handoff::<u32>();
+    let (mut hand, mut rt) = handoff::<u32, ()>();
     hand.lend(1).unwrap();
     assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(1));
     assert_eq!(hand.recall(()), None);
@@ -140,7 +170,7 @@ fn a_lend_is_refused_while_a_recall_is_raised() {
 /// poll, and a lend after that is taken and kept, not sent straight back.
 #[test]
 fn the_audio_end_clears_a_stale_recall() {
-    let (mut hand, mut rt) = handoff::<u32>();
+    let (mut hand, mut rt) = handoff::<u32, ()>();
     assert_eq!(hand.recall(()), None);
     assert_eq!(hand.lend(5), Err(5), "refused until the audio end polls");
     assert_eq!(rt.poll(|_| unreachable!()), None);
@@ -230,7 +260,7 @@ fn a_value_taken_out_of_the_audio_end_does_not_go_back() {
 #[test]
 #[should_panic(expected = "Rt<u32> dropped on the audio thread")]
 fn the_audio_end_dropped_in_a_block_panics() {
-    let (_hand, rt) = handoff::<u32>();
+    let (_hand, rt) = handoff::<u32, ()>();
     let _inside = crate::RtScope::enter();
     drop(rt);
 }

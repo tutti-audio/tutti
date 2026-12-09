@@ -749,6 +749,80 @@ fn the_realtime_end_reads_why_the_processor_is_away() {
     assert!(poll(&mut rt));
 }
 
+/// **The reason follows the plan wherever the Processor is**: a restart turned
+/// into a rate change is read as one by the realtime end before it polls, after
+/// it returned the Processor, and a reason told after the lend changes nothing.
+/// A local hand has no realtime end to tell and keeps its Processor.
+///
+/// Spec: tutti.life.restart#1, tutti.life.counter#1
+#[test]
+fn a_restart_turned_into_a_rate_change_is_read_as_one_wherever_the_processor_is() {
+    let latency_restart = |rig: &mut Rig| {
+        rig.plugin.set_latency(Samples::new(128));
+        Request::LatencyChanged.raise(rig.plugin.request_flags());
+        for request in taken(rig.plugin.request_flags()).collect::<Vec<_>>() {
+            rig.drive(Event::Request(request));
+        }
+        rig.drive(Event::Tick);
+    };
+    for returned_first in [false, true] {
+        let (mut rig, mut rt) = Rig::threaded();
+        rig.op(HostOp::Activate(prepare(48_000.0)));
+        assert!(poll(&mut rt));
+        latency_restart(&mut rig);
+        assert!(rig.state.is_parked());
+        if returned_first {
+            assert!(!poll(&mut rt), "returned");
+            assert_eq!(rt.away(), Some(Recall::Restart), "the restart's");
+        }
+        rig.op(HostOp::Reconfigure(prepare(44_100.0)));
+        assert!(!poll(&mut rt), "returned");
+        assert_eq!(
+            rt.away(),
+            Some(Recall::Rate),
+            "a rate change, returned first: {returned_first}"
+        );
+        rig.tick();
+        assert_eq!(rt.away(), None, "lent again");
+        rig.hand.relabel(Recall::Restart);
+        assert_eq!(
+            rt.away(),
+            None,
+            "a reason after the lend marks nothing away"
+        );
+        assert!(poll(&mut rt));
+    }
+
+    let mut rig = Rig::new();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    let reply = rig
+        .lifecycle
+        .apply(Effect::Reason(Recall::Restart), &mut rig.hand, main());
+    assert!(matches!(reply, Reply::Done));
+    assert!(
+        rig.lifecycle.processor().is_some(),
+        "a local hand keeps its Processor"
+    );
+}
+
+/// **An offer the realtime end never took, whose end is gone, is withdrawn on a
+/// tick**: the Processor is held again, and the plugin is not lost.
+#[test]
+fn an_offer_a_gone_end_never_took_is_withdrawn() {
+    let (mut rig, rt) = Rig::threaded();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(rig.lifecycle.processor().is_none(), "lent at activation");
+    drop(rt);
+    rig.tick();
+    assert!(rig.lifecycle.processor().is_some(), "withdrawn");
+    assert!(!rig.lifecycle.is_poisoned());
+    assert!(
+        !rig.take_notices()
+            .iter()
+            .any(|n| matches!(n, Notice::Lost { .. }))
+    );
+}
+
 /// **A restart that loses the plugin leaves its reason standing**: no
 /// Processor is lent again, so the realtime end keeps reading a restart.
 #[test]

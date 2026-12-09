@@ -26,6 +26,10 @@ enum Fx {
     Recall,
     /// A recall for a restart.
     RecallRestart,
+    /// The realtime end told a new-activation reason.
+    ReasonRate,
+    /// The realtime end told a restart reason.
+    ReasonRestart,
     Lend,
     SetMode(RenderMode),
     Latency,
@@ -58,6 +62,8 @@ fn tag(effect: &Effect) -> Fx {
         Effect::Rebuild => Fx::Rebuild,
         Effect::Recall(Recall::Rate) => Fx::Recall,
         Effect::Recall(Recall::Restart) => Fx::RecallRestart,
+        Effect::Reason(Recall::Rate) => Fx::ReasonRate,
+        Effect::Reason(Recall::Restart) => Fx::ReasonRestart,
         Effect::Lend => Fx::Lend,
         Effect::SetMode(mode) => Fx::SetMode(*mode),
         Effect::ReadLatency => Fx::Latency,
@@ -986,7 +992,10 @@ fn rule_3_a_restart_refused_at_the_running_setting_is_inactive_and_does_not_loop
     let (s, fx) = reply(s, Reply::Deactivated);
     assert_eq!(fx, [Fx::Activate(prep(1))]);
     let (s, out) = step(s, Event::Replied(Reply::Refused(err())));
-    assert_eq!(out.iter().map(tag).collect::<Vec<_>>(), [Fx::RefusedNotice]);
+    assert_eq!(
+        out.iter().map(tag).collect::<Vec<_>>(),
+        [Fx::ReasonRate, Fx::RefusedNotice]
+    );
     assert!(matches!(
         out.last(),
         Some(Effect::Notify(Notice::Refused {
@@ -1784,7 +1793,7 @@ fn a_refused_rebuild_is_retried_before_the_activation() {
     let (s, fx) = reply(s, Reply::Deactivated);
     assert_eq!(fx, [Fx::Rebuild]);
     let (s, fx) = reply(s, Reply::Refused(err()));
-    assert_eq!(fx, [Fx::RefusedNotice]);
+    assert_eq!(fx, [Fx::ReasonRate, Fx::RefusedNotice]);
     assert!(matches!(s.stage(), Stage::Refused { .. }));
     let (s, fx) = go(s, Event::Op(HostOp::Activate(p)));
     assert_eq!(fx, [Fx::Rebuild]);
@@ -2487,4 +2496,122 @@ fn a_standing_says_running_or_deactivated() {
         "running at 48000"
     );
     assert_eq!(crate::standing(false, SampleRate::SR_48K), "deactivated");
+}
+
+/// **The reason the realtime end reads follows the plan until the lend**: an op
+/// that changes where a plan in flight leads while the Processor is away tells
+/// the new kind once ([`Effect::Reason`]), a restart plan that goes to a new
+/// rate or a deactivation counts as a new activation, a new activation plan that
+/// comes back to the running one counts as a restart, and a kind that did not
+/// change says nothing. Spec: tutti.life.restart#1, tutti.life.counter#1
+#[test]
+fn the_reason_the_realtime_end_reads_follows_the_plan_until_the_lend() {
+    let (p, q) = (prep(1), prep(2));
+    // The steps that leave the plan in flight: a plugin's own restart recalled
+    // (the Processor still on the realtime thread, then parked), or a
+    // deactivation recalled.
+    let restart = move |parked: bool| {
+        let s = req(active(RESTARTS, p), Request::Restart);
+        let (s, fx) = go(s, Event::Tick);
+        assert_eq!(fx, [Fx::RecallRestart]);
+        if parked { reply(s, Reply::Lent).0 } else { s }
+    };
+    let deactivating = move |parked: bool| {
+        let (s, fx) = go(active(REST, p), Event::Op(HostOp::Deactivate));
+        assert_eq!(fx, [Fx::Recall]);
+        if parked { reply(s, Reply::Lent).0 } else { s }
+    };
+    type Start = Box<dyn Fn(bool) -> State>;
+    let table: [(&str, Start, HostOp, &[Fx]); 7] = [
+        (
+            "a restart to a new rate",
+            Box::new(restart),
+            HostOp::Reconfigure(q),
+            &[Fx::ReasonRate],
+        ),
+        (
+            "a restart to a deactivation",
+            Box::new(restart),
+            HostOp::Deactivate,
+            &[Fx::ReasonRate],
+        ),
+        (
+            "a restart to the running setting stays one",
+            Box::new(restart),
+            HostOp::Reconfigure(p),
+            &[],
+        ),
+        (
+            "a deactivation to the running setting is a restart",
+            Box::new(deactivating),
+            HostOp::Reconfigure(p),
+            &[Fx::ReasonRestart],
+        ),
+        (
+            "a deactivation activated again at the running setting is a restart",
+            Box::new(deactivating),
+            HostOp::Activate(p),
+            &[Fx::ReasonRestart],
+        ),
+        (
+            "a deactivation to a new rate stays a new activation",
+            Box::new(deactivating),
+            HostOp::Reconfigure(q),
+            &[],
+        ),
+        (
+            "a deactivation asked again is told nothing",
+            Box::new(deactivating),
+            HostOp::Deactivate,
+            &[],
+        ),
+    ];
+    for (what, start, op, expected) in table {
+        for parked in [false, true] {
+            let (_, fx) = go(start(parked), Event::Op(op));
+            assert_eq!(fx, expected, "{what}, parked {parked}");
+        }
+    }
+}
+
+/// **The reason follows the plan through the tasks held on the main thread**: a
+/// restart whose Processor is back and deactivated turns into a deactivation
+/// the same way, and a restart plan still ends with the lend. Spec:
+/// tutti.life.restart#1, tutti.life.counter#1
+#[test]
+fn a_restart_turned_into_a_deactivation_while_held_is_told_and_a_plan_that_ends_active_lends() {
+    let (p, q) = (prep(1), prep(2));
+    let s = req(active(RESTARTS, p), Request::Restart);
+    let (s, _) = go(s, Event::Tick);
+    let (s, fx) = reply(s, Reply::Returned);
+    assert_eq!(fx, [Fx::Deactivate]);
+    let (s, fx) = go(s, Event::Op(HostOp::Deactivate));
+    assert_eq!(fx, [Fx::ReasonRate], "deactivating, Processor held");
+    let (s, fx) = reply(s, Reply::Deactivated);
+    assert!(fx.is_empty(), "the plan ends deactivated: {fx:?}");
+    assert!(!s.renders());
+
+    let s = req(active(RESTARTS, p), Request::Restart);
+    let (s, _) = go(s, Event::Tick);
+    let (s, _) = reply(s, Reply::Returned);
+    let (s, fx) = go(s, Event::Op(HostOp::Reconfigure(q)));
+    assert_eq!(fx, [Fx::ReasonRate], "a new rate while deactivating");
+    let (s, fx) = reply(s, Reply::Deactivated);
+    assert_eq!(fx, [Fx::Activate(q)]);
+    let mut all = Vec::new();
+    let mut s = s;
+    for r in [
+        Reply::Activated(ModeTold::Answered(ModeAnswer::Took)),
+        Reply::Latency(Samples::new(0)),
+        Reply::Tail(PluginTail::Unknown),
+        Reply::Layout(stereo()),
+    ] {
+        let (next, fx) = reply(s, r);
+        (s, all) = (next, [all, fx].concat());
+    }
+    assert!(
+        all.contains(&Fx::Lend),
+        "the plan ends with the lend: {all:?}"
+    );
+    assert!(!all.contains(&Fx::ReasonRestart) && !all.contains(&Fx::ReasonRate));
 }

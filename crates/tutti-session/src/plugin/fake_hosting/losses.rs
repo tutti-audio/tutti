@@ -291,6 +291,35 @@ fn leave_restarting(controls: &PluginControls, blocks: usize) {
     }
 }
 
+/// `blocks` blocks a node over the fake plugin rendered silent because the main
+/// thread recalled its Processor for a new activation, counted in `controls`:
+/// the node took its Processor, a node built for the plugin asked for a larger
+/// block ceiling (an activation the plugin runs at another setting, not the
+/// same one again), the main thread's tick recalled the Processor for it, and no
+/// tick has lent one again. A new rate would silence the node as
+/// not yet prepared, and count nothing, until the activation ends.
+fn leave_rate_changed(controls: &PluginControls, blocks: usize) {
+    use tutti_buffers::MaxBlock;
+    use tutti_graph_node::{Node as _, Prepare};
+    use tutti_node_contract::Direct;
+
+    let (client, _fake) = client_over_fake(controls, tutti_plugin_types::HostGates::default());
+    let rebinder = client.rebinder(tutti_fixtures::tempo());
+    let mut unit = Direct::new(client.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
+    unit.block();
+    let (mut successor, _pending) = rebinder.prepare().expect("a successor");
+    // The node's prepare records what it was asked for (off the main thread it
+    // can do no more), and the main thread's tick recalls the Processor for it.
+    successor.prepare(&Prepare::new(
+        SampleRate::SR_48K,
+        MaxBlock::of(Samples::new(128)),
+    ));
+    rebinder.tick(tutti_fixtures::main_thread());
+    for _ in 0..blocks {
+        unit.block();
+    }
+}
+
 /// `blocks` blocks a node over the fake plugin did not render, counted in
 /// `controls`: a node built for new ports and not yet given the Processor.
 fn leave_unlent(controls: &PluginControls, blocks: usize) {
@@ -316,7 +345,8 @@ fn block_losses(s: &Session, node: NodeKey) -> tutti_plugin_host::BlockLosses {
 /// and never as `unlent`, in a served node's counters as in a node's own.** The
 /// plugin requests a restart, the main thread recalls the Processor with the
 /// restart's reason, and 5 blocks render before the lend. A node built for a
-/// rebind that has not yet been given the Processor counts `unlent` instead.
+/// rebind that has not yet been given the Processor counts `unlent` instead
+/// (the Processor was never recalled).
 ///
 /// Spec: tutti.life.restart#2, tutti.life.counter#1, tutti.fund.rt#4, tutti.fund.counter#5, tutti.ports.change#3, tutti.timing.latency#1
 #[test]
@@ -336,6 +366,33 @@ fn a_plugins_own_restart_counts_restart_silent_blocks_and_never_unlent_ones() {
         Blocks::new(5),
         "still the restart's"
     );
+}
+
+/// **A recall for a new activation counts the blocks it silences as `unlent` and
+/// never as `restart_silent`, in a served node's counters as in a node's own**:
+/// a change of rate, block ceiling or format is a new activation, not the same
+/// one activated again. 3
+/// blocks render before the lend, beside the 5 a restart silenced, which stay
+/// the restart's.
+///
+/// Spec: tutti.life.restart#1, tutti.life.counter#1, tutti.fund.rt#4, tutti.fund.counter#5
+#[test]
+fn a_rate_change_recall_counts_unlent_blocks_and_never_restart_silent_ones() {
+    use tutti_units::Blocks;
+    let (s, node, counters, _fake) = hosted_as(true);
+    leave_rate_changed(&counters.controls, 3);
+    let counted = block_losses(&s, node);
+    assert_eq!(counted.unlent, Blocks::new(3));
+    assert_eq!(
+        counted.restart_silent,
+        Blocks::ZERO,
+        "a rate change is no restart"
+    );
+
+    leave_restarting(&counters.controls, 5);
+    let counted = block_losses(&s, node);
+    assert_eq!(counted.restart_silent, Blocks::new(5));
+    assert_eq!(counted.unlent, Blocks::new(3), "still the rate change's");
 }
 
 /// **The blocks a node did not render are counted over the life of the plugin

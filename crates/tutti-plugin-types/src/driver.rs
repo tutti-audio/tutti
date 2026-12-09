@@ -25,12 +25,14 @@ use crate::{
 /// The main thread's end of the Processor's trip to the realtime thread.
 ///
 /// [`local`](Self::local) is the end for a user with no realtime thread:
-/// [`Effect::Lend`] does nothing and [`Effect::Recall`] answers
-/// [`Reply::Returned`] at once (whatever its [`Recall`]). [`threaded`](Self::threaded) pairs it with the
-/// realtime thread's [`tutti_rt::Rt`]: `Lend` moves the
-/// Processor into the handoff, `Recall` asks for it back (the realtime end
-/// reads its [`Recall`] with [`tutti_rt::Rt::away`] until the next lend), and
-/// [`Lifecycle::drive`] collects it on a tick and steps [`Event::Returned`].
+/// [`Effect::Lend`] does nothing, [`Effect::Recall`] answers
+/// [`Reply::Returned`] at once and [`Effect::Reason`] has no reader to tell.
+/// [`threaded`](Self::threaded) pairs it with the realtime thread's
+/// [`tutti_rt::Rt`]: `Lend` moves the Processor into the handoff, `Recall`
+/// asks for it back (the realtime end reads its [`Recall`] with
+/// [`tutti_rt::Rt::away`] until the next lend), `Reason` replaces that
+/// [`Recall`] while the Processor is away, and [`Lifecycle::drive`] collects
+/// the Processor on a tick and steps [`Event::Returned`].
 #[derive(Debug)]
 pub struct Hand<P> {
     /// `None` for a local hand.
@@ -60,7 +62,7 @@ impl<P> Hand<P> {
     where
         P: Send,
     {
-        let (end, rt) = tutti_rt::handoff_with_reason(Recall::Rate);
+        let (end, rt) = tutti_rt::handoff();
         (
             Self {
                 end: Some(end),
@@ -69,6 +71,16 @@ impl<P> Hand<P> {
             },
             rt,
         )
+    }
+
+    /// Replaces the [`Recall`] the realtime end reads, while the Processor is
+    /// away from it: on the realtime thread, in flight or held here. After a
+    /// lend there is none to replace, and a local hand has no realtime end to
+    /// tell.
+    fn relabel(&mut self, kind: Recall) {
+        if let Some(end) = self.end.as_mut() {
+            end.relabel(kind);
+        }
     }
 
     /// Names `successor` as the realtime end the Processor moves to: the end of
@@ -134,7 +146,7 @@ impl<P: Send> Successor<P> {
     /// Processor to it; a node over it renders silence until then.
     #[must_use]
     pub fn new() -> (Self, tutti_rt::Rt<P, Recall>) {
-        let (end, rt) = tutti_rt::handoff_with_reason(Recall::Rate);
+        let (end, rt) = tutti_rt::handoff();
         (Self(end), rt)
     }
 }
@@ -272,6 +284,7 @@ impl<L: Loaded> Lifecycle<L> {
                     | Effect::CallDeactivate
                     | Effect::Rebuild
                     | Effect::Recall(_)
+                    | Effect::Reason(_)
                     | Effect::SetMode(_)
                     | Effect::ReadParams(_)
                     | Effect::RebuildMidiMapping
@@ -351,6 +364,10 @@ impl<L: Loaded> Lifecycle<L> {
             Effect::Rebuild => self.rebuild(main),
             Effect::Lend => self.lend(hand),
             Effect::Recall(kind) => self.recall(hand, kind),
+            Effect::Reason(kind) => {
+                hand.relabel(kind);
+                Reply::Done
+            }
             other => self
                 .guarded(|this| this.apply_in_place(other, main))
                 .unwrap_or(Reply::NotActive),
@@ -382,7 +399,8 @@ impl<L: Loaded> Lifecycle<L> {
             | Effect::CallDeactivate
             | Effect::Rebuild
             | Effect::Lend
-            | Effect::Recall(_) => {
+            | Effect::Recall(_)
+            | Effect::Reason(_) => {
                 unreachable!("transitions and moves are applied by `apply`")
             }
             Effect::SetMode(mode) => match self.driven() {

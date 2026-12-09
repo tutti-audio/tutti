@@ -23,9 +23,13 @@
 //!   lend, a recall and a second lend, every value lent ends in the control
 //!   end's hands (taken, withdrawn or refused), and none drops before the
 //!   control end drops it;
-//! - **a reason is one a recall wrote, and a lend's value is found**: an audio
-//!   end that read the reason of a recall and later reads none (a lend cleared
-//!   it) finds the lent value at its next poll;
+//! - **a reason is one a recall or a relabel wrote, and a lend's value is
+//!   found**: the mark and its reason are one word, so a read never has one
+//!   without the other; an audio end that read the reason of a recall and later
+//!   reads none (a lend cleared it) finds the lent value at its next poll;
+//! - **a relabel races a lend and the audio end's reads**: a reader that read
+//!   the relabelled reason never reads the earlier one afterwards, and a
+//!   relabel after a lend never marks the value away again;
 //! - **the ends dropped against each other**, the audio end holding a value,
 //!   free it exactly once.
 
@@ -34,7 +38,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use loom::thread;
-use tutti_rt::{AtomicWord, Handback, Rt, handoff, handoff_with_reason};
+use tutti_rt::{AtomicWord, Handback, Rt, handoff};
 
 /// Executions loom ran, to report.
 static RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -73,7 +77,7 @@ fn a_lent_value_is_in_one_place_and_a_recall_is_never_lost() {
     loom::model(|| {
         RUNS.fetch_add(1, Ordering::Relaxed);
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked>();
+        let (mut hand, mut rt) = handoff::<Tracked, ()>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
 
         let audio = thread::spawn(move || {
@@ -117,7 +121,7 @@ fn a_lent_value_is_in_one_place_and_a_recall_is_never_lost() {
 fn a_lend_racing_a_return_loses_and_duplicates_nothing() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked>();
+        let (mut hand, mut rt) = handoff::<Tracked, ()>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "taken");
         assert!(hand.recall(()).is_none(), "held by the audio end");
@@ -160,7 +164,7 @@ fn a_lend_racing_a_return_loses_and_duplicates_nothing() {
 fn lends_overlapping_the_polls_are_ordered_with_them() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked>();
+        let (mut hand, mut rt) = handoff::<Tracked, ()>();
         let audio = thread::spawn(move || {
             for _ in 0..2 {
                 let _ = rt.poll(stop);
@@ -204,7 +208,7 @@ fn lends_overlapping_the_polls_are_ordered_with_them() {
 fn a_lend_never_erases_a_recall_for_a_held_value() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked>();
+        let (mut hand, mut rt) = handoff::<Tracked, ()>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "A taken");
         assert!(hand.recall(()).is_none(), "A is held: the bit is raised");
@@ -237,7 +241,7 @@ fn a_lend_never_erases_a_recall_for_a_held_value() {
 fn the_audio_end_goes_after(polls: usize) {
     loom::model(move || {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked>();
+        let (mut hand, mut rt) = handoff::<Tracked, ()>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         let audio = thread::spawn(move || {
             for _ in 0..polls {
@@ -309,7 +313,7 @@ fn an_audio_end_dropped_after_two_polls_destroys_nothing() {
 fn the_ends_dropped_against_each_other_free_a_held_value_once() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked>();
+        let (mut hand, mut rt) = handoff::<Tracked, ()>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "held");
         let audio = thread::spawn(move || drop(rt));
@@ -322,7 +326,6 @@ fn the_ends_dropped_against_each_other_free_a_held_value_once() {
 /// Why a value was recalled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, AtomicWord)]
 enum Why {
-    Unstated,
     Rate,
     Restart,
 }
@@ -336,7 +339,7 @@ enum Why {
 fn an_audio_end_that_reads_no_reason_after_a_lend_finds_the_value() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff_with_reason::<Tracked, Why>(Why::Unstated);
+        let (mut hand, mut rt) = handoff::<Tracked, Why>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "taken");
 
@@ -345,10 +348,7 @@ fn an_audio_end_that_reads_no_reason_after_a_lend_finds_the_value() {
             for _ in 0..3 {
                 let polled = rt.poll(stop).is_some();
                 match rt.away() {
-                    Some(why) => {
-                        assert_ne!(why, Why::Unstated, "a reason a recall wrote");
-                        saw_reason = true;
-                    }
+                    Some(_) => saw_reason = true,
                     None if saw_reason && !polled => {
                         assert!(
                             rt.poll(stop).is_some(),
@@ -378,7 +378,64 @@ fn an_audio_end_that_reads_no_reason_after_a_lend_finds_the_value() {
             thread::yield_now();
         }
         let mut rt = audio.join().unwrap();
-        assert_ne!(rt.away(), Some(Why::Unstated), "no recall wrote it");
+        drop((back, lent, hand, rt.take_held()));
+        drop(rt);
+    });
+}
+
+/// The audio end holds a value; the control end recalls it for a rate, then
+/// relabels the recall a restart, collects the value and lends a second.
+/// Whatever the interleaving, a reader that saw the restart never sees the
+/// rate afterwards (one writer, one word), a read of none after a reason means
+/// the lend is on offer, and the relabel the lend overtook marks nothing away.
+#[test]
+fn a_relabel_racing_a_lend_never_marks_a_lent_value_away() {
+    loom::model(|| {
+        let drops = std::sync::Arc::new(AtomicUsize::new(0));
+        let (mut hand, mut rt) = handoff::<Tracked, Why>();
+        assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
+        assert!(rt.poll(stop).is_some(), "taken");
+        assert!(hand.recall(Why::Rate).is_none(), "held");
+
+        let audio = thread::spawn(move || {
+            let (mut saw_restart, mut saw_reason) = (false, false);
+            for _ in 0..3 {
+                let polled = rt.poll(stop).is_some();
+                match rt.away() {
+                    Some(Why::Restart) => (saw_restart, saw_reason) = (true, true),
+                    Some(Why::Rate) => {
+                        assert!(
+                            !saw_restart,
+                            "a reader never goes back to an earlier reason"
+                        );
+                        saw_reason = true;
+                    }
+                    None if saw_reason && !polled => {
+                        assert!(rt.poll(stop).is_some(), "no reason after a lend: on offer");
+                    }
+                    None => {}
+                }
+            }
+            rt
+        });
+        hand.relabel(Why::Restart);
+        let mut back = None;
+        let mut lent = Some(Tracked::new(2, &drops));
+        for _ in 0..3 {
+            back = back.or_else(|| hand.take());
+            if let Some(v) = lent.take() {
+                lent = hand.lend(v).err();
+            }
+            thread::yield_now();
+        }
+        let mut rt = audio.join().unwrap();
+        let lent_away = lent.is_none();
+        hand.relabel(Why::Rate);
+        if lent_away {
+            assert_eq!(rt.away(), None, "a relabel after a lend marks nothing away");
+        } else {
+            assert_eq!(rt.away(), Some(Why::Rate), "still away: relabelled");
+        }
         drop((back, lent, hand, rt.take_held()));
         drop(rt);
     });

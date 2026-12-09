@@ -370,7 +370,7 @@ fn rt_scope_is_allocation_free() {
 /// end's lend and recall inside the gate too.
 #[test]
 fn a_handoff_trades_without_allocating() {
-    let (mut hand, mut rt) = tutti_rt::handoff::<[u64; 8]>();
+    let (mut hand, mut rt) = tutti_rt::handoff::<[u64; 8], ()>();
     assert_no_alloc::assert_no_alloc(|| {
         for round in 0..1_000u64 {
             assert!(hand.lend([round; 8]).is_ok());

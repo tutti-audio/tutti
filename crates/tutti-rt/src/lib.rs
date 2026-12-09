@@ -249,7 +249,7 @@ pub use gauge::{
     Count, Counter, CounterWriter, Gauge, GaugeWord, GaugeWriter, Tally, TallyWriter, Words,
     counter, gauge, tally,
 };
-pub use handoff::{Handback, Handoff, Rt, handoff, handoff_with_reason};
+pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
 pub use main_thread::MainThread;
