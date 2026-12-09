@@ -241,6 +241,9 @@ fn device::DeviceRestart::new
 fn device::DeviceRestart::quantum
 fn device::DeviceRestart::topology
 fn device::DeviceRestarted::rate_changed
+fn device::Rerate::max_block
+fn device::Rerate::new
+fn device::Rerate::topology
 fn device::RestartError::error
 fn device::Session::device
 fn device::Session::device_latency
@@ -811,10 +814,12 @@ fn watch::DeviceWatch::observe
 fn watch::DeviceWatch::poll
 fn watch::DeviceWatch::retry_start
 fn watch::DeviceWatch::roster
+fn watch::DeviceWatch::running_on
 fn watch::DeviceWatch::without_stream
 fn watch::Follow::hold
 fn watch::Follow::not_started
 fn watch::Follow::running
+fn watch::Follow::running_on
 fn watch::Follow::step
 fn watch::Follow::want
 fn wire_ends::Chain::connect
@@ -878,6 +883,7 @@ struct device::DeviceHandle
 struct device::DeviceLatency
 struct device::DeviceRestart
 struct device::DeviceRestarted
+struct device::Rerate
 struct device::RestartError
 struct editor::Editor
 struct error::NoSuchNode

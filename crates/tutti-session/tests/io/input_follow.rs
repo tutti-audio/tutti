@@ -15,7 +15,7 @@ use tutti_rt::Mutex;
 use tutti_session::{
     DeviceEvent, Error, InletError, InputConfig, InputDecl, InputFollowConfig, InputOpener,
     KeyError, LIVE_MAX_BLOCK, LiveSession, MainOutput, Mention, OpenedInput, PatchError, Phase,
-    PhaseCx, Session, SessionEvent, Wires,
+    PhaseCx, Rerate, Session, SessionEvent, Wires,
 };
 use tutti_units::{Losses, SampleRate, Samples, Seconds};
 
@@ -201,7 +201,7 @@ fn a_restart_reopens_a_following_input_as_a_following_input() {
 
     let (driver, stream) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(44_100.0), driver, None, None)
+        .restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("restarts");
     assert_eq!(
         session.input::<InletFollowNode<f32>>(&"in").unwrap(),
@@ -225,7 +225,7 @@ fn a_restart_raising_the_block_past_the_ring_reports_it_and_leaves_the_input_sil
     let (driver, stream) = ManualStreamDriver::new();
     let raised = MaxBlock::of(Samples::new(4096));
     session
-        .restart_on(spec_at(48_000.0), driver, Some(raised), None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new().max_block(raised))
         .expect("restarts");
     let events = poll(&mut session);
     let failed = events.iter().find_map(|event| match event {
@@ -270,7 +270,7 @@ fn a_capture_opened_before_a_restart_raising_the_block_is_refused_when_declared(
     let (driver, _stream) = ManualStreamDriver::new();
     let raised = MaxBlock::of(Samples::new(4096));
     session
-        .restart_on(spec_at(48_000.0), driver, Some(raised), None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new().max_block(raised))
         .expect("restarts");
     let refused = session.patch(InputDecl::new("in", capture)).map(drop);
     assert!(

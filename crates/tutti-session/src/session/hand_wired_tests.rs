@@ -16,7 +16,7 @@ use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
 use tutti_timeline::MotionCommand;
 use tutti_units::{At, Db, Frame, Hz, SampleRate, Samples};
 
-use crate::{Error, InputPort, LiveSession, MainOutput, OutputPort, Session};
+use crate::{Error, InputPort, LiveSession, MainOutput, OutputPort, Rerate, Session};
 
 #[path = "../../tests/support/device_rig.rs"]
 mod device_rig;
@@ -107,7 +107,7 @@ fn a_restart_at_a_new_rate_re_rates_the_graph_and_everything_on_it() {
     assert_eq!(s.latency(), old_latency, "the 44.1 kHz figure is published");
 
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(NEW), driver, None, None)
+    s.restart_on(spec_at(NEW), driver, Rerate::new())
         .expect("restarts");
     assert!(!old.is_open() && new.is_open(), "on the new device");
     assert_eq!(s.sample_rate(), SampleRate::of(NEW), "the transport's rate");
@@ -191,7 +191,7 @@ fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
         .connect(OutputPort::new(loop_back, 0), InputPort::new(lim, 0))
         .unwrap();
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(NEW), driver, None, None)
+    s.restart_on(spec_at(NEW), driver, Rerate::new())
         .expect_err("the graph no longer compiles");
     assert!(!old.is_open() && !new.is_open(), "left stopped");
     assert_eq!(s.device().spec().sample_rate, SampleRate::of(OLD));
@@ -204,7 +204,7 @@ fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
     s.remove(loop_back).unwrap();
     let _ = s.update();
     let (driver, back) = ManualStreamDriver::new();
-    s.restart_on(spec_at(OLD), driver, None, None)
+    s.restart_on(spec_at(OLD), driver, Rerate::new())
         .expect("recovers");
     assert!(back.is_open());
     let out = play(|| s.update(), &back, 441, 20);
@@ -235,8 +235,7 @@ fn a_restart_the_hook_refuses_leaves_the_device_placement_as_it_was() {
     s.restart_on(
         spec_with(NEW, 6),
         driver,
-        None,
-        Some(Bed::Surround51.topology()),
+        Rerate::new().topology(Bed::Surround51.topology()),
     )
     .expect_err("the graph no longer compiles");
     assert_eq!(s.output_device(), Some(before), "still the stereo device");
@@ -275,7 +274,7 @@ fn a_rerate_keeps_the_published_compensation_in_step_with_the_plan() {
     assert!(at48 > Samples::new(0), "a lookahead to compensate");
 
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(96_000.0), driver, None, None)
+    s.restart_on(spec_at(96_000.0), driver, Rerate::new())
         .expect("restarts");
     assert!(!old.is_open() && new.is_open(), "on the new device");
     assert_eq!(s.sample_rate(), SampleRate::SR_96K);

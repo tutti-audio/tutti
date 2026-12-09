@@ -15,7 +15,8 @@ use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec, StreamLatency};
 use tutti_graph::{InletNode, InletRing, TapAlign, TapOptions, TapWriter};
 use tutti_session::{
     DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, KeyError, LiveSession,
-    MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, Wires,
+    MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Rerate, Session, SessionEvent,
+    Wires,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -165,7 +166,7 @@ fn a_restart_reopens_a_declared_input_into_the_same_node() {
 
     let (driver, new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(44_100.0), driver, None, None)
+        .restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("restarts");
     assert_eq!(
         record.lock().log,
@@ -273,7 +274,7 @@ fn an_input_that_cannot_be_reopened_is_reported_with_its_error() {
 
     let (driver, _new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(44_100.0), driver, None, None)
+        .restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("the output restarts whatever the input does");
 
     let events = poll(&mut session);
@@ -306,8 +307,7 @@ fn a_failed_restart_is_a_device_event_with_the_typed_error_as_its_source() {
     let refused = session.restart_on(
         spec_at(96_000.0),
         driver,
-        Some(tutti_buffers::MaxBlock::of(Samples::new(16_384))),
-        None,
+        Rerate::new().max_block(tutti_buffers::MaxBlock::of(Samples::new(16_384))),
     );
     assert!(refused.is_err());
 
@@ -357,7 +357,7 @@ fn device_latency_is_the_reported_delay_in_frames_and_none_before_a_report() {
 
     let (driver, new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(44_100.0), driver, None, None)
+        .restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("restarts");
     let after = session.device().latency();
     assert_eq!(
@@ -389,7 +389,7 @@ fn removing_an_inputs_node_closes_the_capture_and_a_restart_does_not_reopen_it()
 
     let (driver, _new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(44_100.0), driver, None, None)
+        .restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("restarts");
     let log = record.lock().log.clone();
     assert_eq!(
@@ -563,7 +563,7 @@ fn a_capture_opened_before_a_restart_to_another_rate_is_refused() {
     let capture = session.open_input(InputConfig::default()).expect("opens");
     let (driver, _new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(44_100.0), driver, None, None)
+        .restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("restarts");
     let refused = session.patch(InputDecl::new("in", capture));
     assert_eq!(refused.map(drop), Err(PatchError::CaptureRate("in")));

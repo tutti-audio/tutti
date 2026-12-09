@@ -288,8 +288,11 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         policy: DevicePolicy,
     ) {
         let want = self.device().chosen.clone();
-        let running_on = self.device().opened_id(&want);
-        self.start_watch(source, policy, want, running_on);
+        let watch = DeviceWatch::new(source, policy, want.clone());
+        self.start_watch(match self.device().opened_id(&want) {
+            Some(id) => watch.running_on(id),
+            None => watch,
+        });
     }
 
     /// Starts watching `host`'s devices: [`watch_devices`](Self::watch_devices)
@@ -328,14 +331,13 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         request: DeviceRestart,
     ) -> std::result::Result<DeviceRestarted, RestartError> {
         let selector = request.device.clone();
-        let max_block = request.max_block;
-        let topology = request.topology;
+        let rerate = request.rerate;
         let quantum = request.quantum;
-        let outcome = self.check_restart(max_block).and_then(|()| {
+        let outcome = self.check_restart(&rerate).and_then(|()| {
             let previous = self.device().spec().sample_rate;
             self.with_device(|session, device| {
                 let hook = |spec: &OutputSpec, stopped: &Stopped<'_, F>| {
-                    session.rerate(spec, stopped, max_block, topology)
+                    session.rerate(spec, stopped, &rerate)
                 };
                 match quantum {
                     Some(quantum) => {
@@ -364,9 +366,8 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
 
     /// A restart on a driver of the caller's choosing, `spec` standing for the
     /// config the new device reports: the device-free restart, for a test.
-    /// `topology` states what the new device's channels are
-    /// ([`DeviceRestart::topology`]); `None` takes the engine's order for its
-    /// width. Behind `testing`.
+    /// `rerate` holds the options of the restart ([`Rerate`]). Behind
+    /// `testing`.
     ///
     /// # Errors
     ///
@@ -376,17 +377,16 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         &mut self,
         spec: OutputSpec,
         driver: D,
-        max_block: Option<MaxBlock>,
-        topology: Option<ChannelTopology>,
+        rerate: Rerate,
     ) -> std::result::Result<DeviceRestarted, RestartError>
     where
         D::Error: Into<tutti_cpal::DeviceError>,
     {
-        let outcome = self.check_restart(max_block).and_then(|()| {
+        let outcome = self.check_restart(&rerate).and_then(|()| {
             let previous = self.device().spec().sample_rate;
             self.with_device(|session, device| {
                 device.driver.switch(spec, driver, |spec, stopped| {
-                    session.rerate(spec, stopped, max_block, topology)
+                    session.rerate(spec, stopped, &rerate)
                 })
             })
             .map(|()| previous)
@@ -475,30 +475,18 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         }
     }
 
-    /// Starts the watch: [`Session::watch_devices`]'s, with the selector
-    /// and the device it opened told.
-    fn start_watch(
-        &mut self,
-        source: impl SnapshotSource + Send + 'static,
-        policy: DevicePolicy,
-        want: DeviceSelector,
-        running_on: Option<DeviceId>,
-    ) {
-        self.running.watch = Some(DeviceWatch::new(source, policy, want, running_on));
+    /// Starts the watch: [`Session::watch_devices`]'s, `watch` holding the
+    /// selector and the device it opened.
+    fn start_watch(&mut self, watch: DeviceWatch) {
+        self.running.watch = Some(watch);
     }
 
-    /// [`Session::watch_devices`] over a session on its own, `want` the
-    /// selector the stream was started with and `running_on` the device it
-    /// opened (`None`: unknown): for a test that holds the pair apart.
+    /// [`Session::watch_devices`] over a session on its own, `watch` holding
+    /// the selector the stream was started with and the device it opened: for
+    /// a test that holds the pair apart.
     #[cfg(feature = "testing")]
-    pub fn watch_devices_on(
-        &mut self,
-        source: impl SnapshotSource + Send + 'static,
-        policy: DevicePolicy,
-        want: DeviceSelector,
-        running_on: Option<DeviceId>,
-    ) {
-        self.start_watch(source, policy, want, running_on);
+    pub fn watch_devices_on(&mut self, watch: DeviceWatch) {
+        self.start_watch(watch);
     }
 }
 
@@ -692,36 +680,22 @@ impl DeviceRestarted {
 }
 
 /// What a restart asks for ([`Session::restart`]): the output device, and
-/// at most how large a block the graph is prepared for from then on.
+/// what the graph and the device's channels are re-prepared with ([`Rerate`]).
 ///
 /// ```
 /// use tutti_cpal::DeviceSelector;
-/// use tutti_session::DeviceRestart;
+/// use tutti_session::{DeviceRestart, Rerate};
 ///
 /// let request = DeviceRestart::new(DeviceSelector::named("Interface"));
-/// assert_eq!(request.max_block, None);
+/// assert_eq!(request.rerate, Rerate::new());
 /// assert_eq!(DeviceRestart::default().device, DeviceSelector::Default);
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceRestart {
     /// The output device; the host's default by default.
     pub device: DeviceSelector,
-    /// The largest block the graph is prepared for from the restart on;
-    /// `None` keeps the one it has. At most the engine's block capacity
-    /// (`Engine::block_capacity`): past it the restart is refused before the
-    /// stream stops.
-    ///
-    /// A host's choice, not the device's: the device hands over whatever
-    /// callback it likes, and the engine renders one longer than this as
-    /// consecutive graph blocks.
-    pub max_block: Option<MaxBlock>,
-    /// What the new device's channels are, when the host states it
-    /// ([`topology`](Self::topology)); `None` takes the engine's order for
-    /// the device's width, and the device is read back as
-    /// [`Placement::Default`](tutti_buffers::Placement::Default). It is the
-    /// request's own: another device is wired another way, so a statement
-    /// made for the device the session opened on is not carried over.
-    pub topology: Option<ChannelTopology>,
+    /// The graph's block size and the new device's channels.
+    pub rerate: Rerate,
     /// The callback size to open the device with; `None` keeps the one it was
     /// opened with. The size a device that delivers callbacks other than the
     /// requested one settled at is asked for this way
@@ -746,26 +720,25 @@ impl DeviceRestart {
     pub fn new(device: impl Into<DeviceSelector>) -> Self {
         Self {
             device: device.into(),
-            max_block: None,
-            topology: None,
+            rerate: Rerate::new(),
             quantum: None,
             wanted: false,
         }
     }
 
-    /// This restart stating what the new device's channels are: the graph
-    /// main output is folded into `topology` by speaker. The restart is refused
-    /// ([`RestartError`]) when `topology` is not the new device's width.
+    /// This restart stating what the new device's channels are
+    /// ([`Rerate::topology`]).
     #[must_use]
     pub fn topology(mut self, topology: ChannelTopology) -> Self {
-        self.topology = Some(topology);
+        self.rerate = self.rerate.topology(topology);
         self
     }
 
-    /// This restart preparing the graph for blocks of up to `max_block`.
+    /// This restart preparing the graph for blocks of up to `max_block`
+    /// ([`Rerate::max_block`]).
     #[must_use]
     pub fn max_block(mut self, max_block: MaxBlock) -> Self {
-        self.max_block = Some(max_block);
+        self.rerate = self.rerate.max_block(max_block);
         self
     }
 
@@ -782,11 +755,65 @@ impl DeviceRestart {
     pub(crate) fn wanted(device: DeviceSelector) -> Self {
         Self {
             device,
-            max_block: None,
-            topology: None,
+            rerate: Rerate::new(),
             quantum: None,
             wanted: true,
         }
+    }
+}
+
+/// What a restart re-prepares the session with, besides the device
+/// ([`Session::restart`], [`DeviceRestart`]): the graph's block size and what
+/// the new device's channels are. Both keep what the session has by default.
+///
+/// ```
+/// use tutti_session::Rerate;
+///
+/// let rerate = Rerate::new();
+/// assert_eq!(rerate.max_block, None);
+/// assert_eq!(rerate.topology, None);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rerate {
+    /// The largest block the graph is prepared for from the restart on;
+    /// `None` keeps the one it has. At most the engine's block capacity
+    /// (`Engine::block_capacity`): past it the restart is refused before the
+    /// stream stops.
+    ///
+    /// A host's choice, not the device's: the device hands over whatever
+    /// callback it likes, and the engine renders one longer than this as
+    /// consecutive graph blocks.
+    pub max_block: Option<MaxBlock>,
+    /// What the new device's channels are, when the host states it
+    /// ([`topology`](Self::topology)); `None` takes the engine's order for
+    /// the device's width, and the device is read back as
+    /// [`Placement::Default`](tutti_buffers::Placement::Default). It is the
+    /// request's own: another device is wired another way, so a statement
+    /// made for the device the session opened on is not carried over.
+    pub topology: Option<ChannelTopology>,
+}
+
+impl Rerate {
+    /// Keeping the graph's block size and taking the engine's channel order.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stating what the new device's channels are: the graph main output is
+    /// folded into `topology` by speaker. The restart is refused
+    /// ([`RestartError`]) when `topology` is not the new device's width.
+    #[must_use]
+    pub fn topology(mut self, topology: ChannelTopology) -> Self {
+        self.topology = Some(topology);
+        self
+    }
+
+    /// Preparing the graph for blocks of up to `max_block`.
+    #[must_use]
+    pub fn max_block(mut self, max_block: MaxBlock) -> Self {
+        self.max_block = Some(max_block);
+        self
     }
 }
 
@@ -949,8 +976,8 @@ impl<K: crate::AppKey, C: RealTime> Session<K, C> {
 
 impl<K: crate::AppKey, C: Clock> Session<K, C> {
     /// The checks that must pass before the stream stops.
-    pub(crate) fn check_restart(&self, max_block: Option<MaxBlock>) -> Result<()> {
-        self.graph.check_reprepare(max_block)?;
+    pub(crate) fn check_restart(&self, rerate: &Rerate) -> Result<()> {
+        self.graph.check_reprepare(rerate.max_block)?;
         Ok(())
     }
 
@@ -988,20 +1015,22 @@ impl<K: crate::AppKey, C: Clock> Session<K, C> {
         &mut self,
         spec: &OutputSpec,
         stopped: &Stopped<'_, C::Float>,
-        max_block: Option<MaxBlock>,
-        topology: Option<ChannelTopology>,
+        rerate: &Rerate,
     ) -> Result<()> {
         let rate = spec.sample_rate;
         // The new device is what the request states or the engine's order for
         // its width. The main output in force has to be placeable on it:
         // refused before the graph moves, the stream still stopped, like any
         // refusal here.
-        let device = crate::policy::device_placement(spec.channels, topology)?;
+        let device = crate::policy::device_placement(spec.channels, rerate.topology)?;
         self.check_device(&device.channels)?;
         // The new device's callback size too: a hosted plugin's pipeline
         // follows it, and its declared latency with it.
-        self.graph
-            .reprepare(rate, max_block, spec.quantum.map(OutputQuantum::max_block))?;
+        self.graph.reprepare(
+            rate,
+            rerate.max_block,
+            spec.quantum.map(OutputQuantum::max_block),
+        )?;
         // The transport's rate first: it marks every frame-timed command sent
         // from here on as already in the new rate's frames, and the engine's
         // settle below rescales only the ones before the mark.
