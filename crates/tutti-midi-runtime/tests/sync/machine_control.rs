@@ -13,7 +13,7 @@ use tutti_midi_runtime::{
     NoTimeCode, SegmentFault,
 };
 use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
-use tutti_ump::{MidiGroup, Sysex7Packets};
+use tutti_ump::{MidiGroup, Sysex7Packets, Sysex7Payload};
 use tutti_units::{Frame, SampleRate, Seconds};
 
 const OURS: SysexDeviceId = SysexDeviceId::of(5);
@@ -26,7 +26,10 @@ fn feed(
     let mut payload = vec![0x7F, device, 0x06];
     payload.extend_from_slice(commands);
     let mut heard = Vec::new();
-    for ump in Sysex7Packets::from_payload(MidiGroup::FIRST, &payload).expect("a 7-bit payload") {
+    for ump in Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+    ) {
         follower.step(ump, &mut |e| heard.push(e));
     }
     heard

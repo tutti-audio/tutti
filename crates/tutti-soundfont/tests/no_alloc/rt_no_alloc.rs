@@ -471,7 +471,7 @@ fn soundfont_note_logic_is_allocation_free() {
 fn soundfont_mts_is_allocation_free() {
     let mut unit = unit();
     let message = |bytes: &[u8]| -> Vec<UmpAt> {
-        tutti_ump::SysexMessage::from_framed(bytes)
+        tutti_ump::SysexMessage::try_from(bytes)
             .unwrap()
             .packets(MidiGroup::FIRST)
             .map(|u| (at(0), u))

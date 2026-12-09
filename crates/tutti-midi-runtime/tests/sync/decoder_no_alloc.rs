@@ -126,7 +126,7 @@ fn machine_control_follower_segments_are_allocation_free() {
         Recipient, SysexDeviceId,
     };
     use tutti_midi_runtime::{MachineControlEvent, MachineControlFollower, SegmentFault};
-    use tutti_ump::{MidiGroup, Sysex7Packets, Ump};
+    use tutti_ump::{MidiGroup, Sysex7Packets, Sysex7Payload, Ump};
 
     let to = Recipient::Device(SysexDeviceId::of(1));
     let raw = |commands: &[u8]| {
@@ -164,9 +164,11 @@ fn machine_control_follower_segments_are_allocation_free() {
     let messages: Vec<Vec<Ump>> = payloads
         .iter()
         .map(|payload| {
-            Sysex7Packets::from_payload(MidiGroup::FIRST, payload)
-                .unwrap()
-                .collect()
+            Sysex7Packets::from_payload(
+                MidiGroup::FIRST,
+                Sysex7Payload::try_from(&payload[..]).unwrap(),
+            )
+            .collect()
         })
         .collect();
     let mut follower = MachineControlFollower::new(SysexDeviceId::of(1));

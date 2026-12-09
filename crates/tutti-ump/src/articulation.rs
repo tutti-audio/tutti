@@ -6,7 +6,7 @@
 //! the Subclass, Variation, stroke direction, round-robin reset and string
 //! (M2-123 §4.1, Figure 1). [`NoteArticulation`] is that Note On, with every
 //! field typed so a value the specification reserves cannot be written;
-//! [`NoteArticulation::from_attribute`] refuses one on the wire with an
+//! `NoteArticulation::try_from` an attribute refuses one on the wire with an
 //! [`ArticulationError`]. [`NoteOffArticulation`] is the Note Off's side
 //! (§7, Figure 2). Whether the Profile is enabled is a MIDI-CI matter, not
 //! this module's.
@@ -495,6 +495,10 @@ impl Classification {
             Self::Custom(custom) => custom.attribute_type(),
         }
     }
+}
+
+impl TryFrom<u8> for Classification {
+    type Error = ArticulationError;
 
     /// The Classification an attribute type names.
     ///
@@ -503,7 +507,7 @@ impl Classification {
     /// [`ArticulationError::ReservedClassification`] for `0x18` and `0x19`;
     /// [`ArticulationError::NotAnArticulation`] for a type outside `0x10` to
     /// `0x1F`.
-    pub const fn from_attribute_type(kind: u8) -> Result<Self, ArticulationError> {
+    fn try_from(kind: u8) -> Result<Self, ArticulationError> {
         match kind {
             0x10 => Ok(Self::Core),
             0x11 => Ok(Self::Shorts),
@@ -761,56 +765,6 @@ impl NoteArticulation {
         ))
     }
 
-    /// The articulation a Note On attribute carries.
-    ///
-    /// # Errors
-    ///
-    /// [`ArticulationError`] when the attribute type is not an articulation's,
-    /// or names a reserved Classification, Subclass or stroke, or sets a
-    /// reserved bit.
-    pub fn from_attribute(attribute: Attribute) -> Result<Self, ArticulationError> {
-        let (kind, data) = match attribute {
-            Attribute::None => (0x00, 0),
-            Attribute::Manufacturer(data) => (0x01, data),
-            Attribute::Profile(data) => (0x02, data),
-            Attribute::Pitch(data) => (0x03, data.q7_9()),
-            Attribute::Reserved(r) => (r.kind(), r.data()),
-            Attribute::Articulation(a) => (a.kind(), a.data()),
-        };
-        let classification = Classification::from_attribute_type(kind)?;
-        let subclass = U4::masked((data >> 12) as u8);
-        let articulation = Articulation::from_parts(classification, subclass)?;
-        let stroke = match (data >> 6) & 0x3 {
-            0 => Stroke::Automatic,
-            1 => Stroke::Down,
-            2 => Stroke::Up,
-            _ => return Err(ArticulationError::ReservedStroke),
-        };
-        if data & ON_RESERVED != 0 {
-            return Err(ArticulationError::ReservedBits(data & ON_RESERVED));
-        }
-        Ok(Self {
-            articulation,
-            variation: U4::masked((data >> 8) as u8),
-            stroke,
-            reset_round_robin: data & 0x8 != 0,
-            string: StringAssignment::from_bits(data),
-        })
-    }
-
-    /// The articulation of a Note On.
-    ///
-    /// # Errors
-    ///
-    /// [`ArticulationError::NotANoteOn`] for a message that is not a Note On,
-    /// and the errors of [`from_attribute`](Self::from_attribute).
-    pub fn from_note_on(message: &Voice2) -> Result<Self, ArticulationError> {
-        match message {
-            Voice2::NoteOn { attribute, .. } => Self::from_attribute(*attribute),
-            _ => Err(ArticulationError::NotANoteOn),
-        }
-    }
-
     /// A Note On of `note` carrying this articulation.
     ///
     /// ```
@@ -820,7 +774,7 @@ impl NoteArticulation {
     ///
     /// let articulation = NoteArticulation::new(Articulation::Short(ShortSound::Pizzicato));
     /// let note_on = articulation.note_on(NoteNumber::of(60), NoteVelocity::new(0x8000));
-    /// assert_eq!(NoteArticulation::from_note_on(&note_on), Ok(articulation));
+    /// assert_eq!(NoteArticulation::try_from(&note_on), Ok(articulation));
     /// assert!(matches!(note_on, Voice2::NoteOn { .. }));
     /// ```
     #[must_use]
@@ -847,6 +801,57 @@ pub enum NoteEnding {
     PitchRise,
     /// `0x4`: a pitch fall.
     PitchFall,
+}
+
+impl TryFrom<Attribute> for NoteArticulation {
+    type Error = ArticulationError;
+
+    /// The articulation a Note On attribute carries.
+    ///
+    /// # Errors
+    ///
+    /// [`ArticulationError`] when the attribute type is not an articulation's,
+    /// or names a reserved Classification, Subclass or stroke, or sets a
+    /// reserved bit.
+    fn try_from(attribute: Attribute) -> Result<Self, ArticulationError> {
+        let (kind, data) = attribute.wire_parts();
+        let classification = Classification::try_from(kind)?;
+        let subclass = U4::masked((data >> 12) as u8);
+        let articulation = Articulation::from_parts(classification, subclass)?;
+        let stroke = match (data >> 6) & 0x3 {
+            0 => Stroke::Automatic,
+            1 => Stroke::Down,
+            2 => Stroke::Up,
+            _ => return Err(ArticulationError::ReservedStroke),
+        };
+        if data & ON_RESERVED != 0 {
+            return Err(ArticulationError::ReservedBits(data & ON_RESERVED));
+        }
+        Ok(Self {
+            articulation,
+            variation: U4::masked((data >> 8) as u8),
+            stroke,
+            reset_round_robin: data & 0x8 != 0,
+            string: StringAssignment::from_bits(data),
+        })
+    }
+}
+
+impl TryFrom<&Voice2> for NoteArticulation {
+    type Error = ArticulationError;
+
+    /// The articulation of a Note On.
+    ///
+    /// # Errors
+    ///
+    /// [`ArticulationError::NotANoteOn`] for a message that is not a Note On,
+    /// and the errors of `NoteArticulation::try_from` an attribute.
+    fn try_from(message: &Voice2) -> Result<Self, ArticulationError> {
+        match message {
+            Voice2::NoteOn { attribute, .. } => Self::try_from(*attribute),
+            _ => Err(ArticulationError::NotANoteOn),
+        }
+    }
 }
 
 impl NoteEnding {
@@ -947,37 +952,6 @@ impl NoteOffArticulation {
         Attribute::Articulation(ArticulationAttribute::wire(Self::ATTRIBUTE_TYPE, data))
     }
 
-    /// The articulation a Note Off attribute carries.
-    ///
-    /// # Errors
-    ///
-    /// [`ArticulationError`] when the attribute type is not `0x10`, the Subclass
-    /// is reserved, or a reserved bit is set.
-    pub fn from_attribute(attribute: Attribute) -> Result<Self, ArticulationError> {
-        let (kind, data) = match attribute {
-            Attribute::None => (0x00, 0),
-            Attribute::Manufacturer(data) => (0x01, data),
-            Attribute::Profile(data) => (0x02, data),
-            Attribute::Pitch(data) => (0x03, data.q7_9()),
-            Attribute::Reserved(r) => (r.kind(), r.data()),
-            Attribute::Articulation(a) => (a.kind(), a.data()),
-        };
-        if kind != Self::ATTRIBUTE_TYPE {
-            return Err(ArticulationError::NotAnArticulation(kind));
-        }
-        let subclass = U4::masked((data >> 12) as u8);
-        let ending = NoteEnding::from_subclass(subclass)
-            .ok_or(ArticulationError::ReservedEnding(subclass))?;
-        if data & OFF_RESERVED != 0 {
-            return Err(ArticulationError::ReservedBits(data & OFF_RESERVED));
-        }
-        Ok(Self {
-            ending,
-            variation: U4::masked((data >> 8) as u8),
-            string: StringAssignment::from_bits(data),
-        })
-    }
-
     /// A Note Off of `note` with `release` carrying this articulation.
     #[must_use]
     pub const fn note_off(self, note: NoteNumber, release: ReleaseTime) -> Voice2 {
@@ -993,7 +967,7 @@ impl NoteOffArticulation {
     /// # Errors
     ///
     /// [`ArticulationError::NotANoteOff`] for a message that is not a Note Off,
-    /// and the errors of [`from_attribute`](Self::from_attribute).
+    /// and the errors of `NoteOffArticulation::try_from` an attribute.
     pub fn from_note_off(message: &Voice2) -> Result<(Self, ReleaseTime), ArticulationError> {
         match message {
             Voice2::NoteOff {
@@ -1001,7 +975,7 @@ impl NoteOffArticulation {
                 attribute,
                 ..
             } => Ok((
-                Self::from_attribute(*attribute)?,
+                Self::try_from(*attribute)?,
                 ReleaseTime::new(velocity.get()),
             )),
             _ => Err(ArticulationError::NotANoteOff),
@@ -1009,11 +983,39 @@ impl NoteOffArticulation {
     }
 }
 
+impl TryFrom<Attribute> for NoteOffArticulation {
+    type Error = ArticulationError;
+
+    /// The articulation a Note Off attribute carries.
+    ///
+    /// # Errors
+    ///
+    /// [`ArticulationError`] when the attribute type is not `0x10`, the Subclass
+    /// is reserved, or a reserved bit is set.
+    fn try_from(attribute: Attribute) -> Result<Self, ArticulationError> {
+        let (kind, data) = attribute.wire_parts();
+        if kind != NoteOffArticulation::ATTRIBUTE_TYPE {
+            return Err(ArticulationError::NotAnArticulation(kind));
+        }
+        let subclass = U4::masked((data >> 12) as u8);
+        let ending = NoteEnding::from_subclass(subclass)
+            .ok_or(ArticulationError::ReservedEnding(subclass))?;
+        if data & OFF_RESERVED != 0 {
+            return Err(ArticulationError::ReservedBits(data & OFF_RESERVED));
+        }
+        Ok(Self {
+            ending,
+            variation: U4::masked((data >> 8) as u8),
+            string: StringAssignment::from_bits(data),
+        })
+    }
+}
+
 /// A Note On or Note Off attribute of an M2-123 articulation type (`0x10` to
 /// `0x1F`), with its data. [`NoteArticulation::to_attribute`] and
 /// [`NoteOffArticulation::to_attribute`] write one for a defined articulation;
 /// the decoder reads one for any type of the range, a reserved Classification
-/// included, which [`NoteArticulation::from_attribute`] then refuses by name.
+/// included, which `NoteArticulation::try_from` an attribute then refuses by name.
 ///
 /// ```compile_fail,E0451
 /// use tutti_ump::ArticulationAttribute;

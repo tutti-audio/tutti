@@ -9,7 +9,7 @@ use tutti_ump::RegisteredPerNoteController;
 use tutti_ump::{
     Address, BendValue, CCNumber, ControlValue, FlexTempo, JrTicks, Message, MidiChannel,
     MidiGroup, NoteId, NoteNumber, NoteVelocity, PerNoteManagement, Pitch, Sysex7Packets,
-    SysexStatus, System, U7, U14, Ump, Voice2,
+    Sysex7Payload, SysexStatus, System, U7, U14, Ump, Voice2,
 };
 use tutti_units::{Bipolar, Samples};
 use tutti_vst3_ffi::EventList;
@@ -668,10 +668,12 @@ fn single_packet_sysex_round_trips_through_data_event() {
     // A short SysEx (identity request) → VST3 Data event with the SysEx
     // subtype and 0xF0 … 0xF7 framing, then back to the same UMP payload.
     let payload = [0x7E, 0x7F, 0x06, 0x01];
-    let single = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-        .unwrap()
-        .next()
-        .unwrap();
+    let single = Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        Sysex7Payload::try_from(&payload[..]).unwrap(),
+    )
+    .next()
+    .unwrap();
     let event = (at(7), single);
     let vst3 = encode(&event).expect("SysEx should map to Data");
     match &vst3.payload {
@@ -703,10 +705,10 @@ fn single_packet_sysex_round_trips_through_data_event() {
 #[test]
 fn a_sysex_fragment_does_not_convert_alone() {
     let mut frags = Vec::new();
-    frags.extend(
-        tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &[1, 2, 3, 4, 5, 6, 7, 8])
-            .expect("a 7-bit payload"),
-    );
+    frags.extend(tutti_ump::Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::of(&[1, 2, 3, 4, 5, 6, 7, 8]),
+    ));
     assert!(frags.len() > 1);
     for frag in &frags {
         assert!(
@@ -1511,9 +1513,11 @@ mod message {
         assert_eq!(whole.offset, 2);
         assert_eq!(
             whole.ump,
-            Sysex7Packets::from_payload(MidiGroup::FIRST, &[0x7E, 0x7F, 0x06, 0x01])
-                .expect("a payload of 7-bit bytes")
-                .collect::<Vec<Ump>>()[0]
+            Sysex7Packets::from_payload(
+                MidiGroup::FIRST,
+                Sysex7Payload::of(&[0x7E, 0x7F, 0x06, 0x01])
+            )
+            .collect::<Vec<Ump>>()[0]
         );
         assert!(
             data(&[0xF0, 0x7E, 0x7F, 0x06, 0x01])
@@ -1540,10 +1544,12 @@ mod message {
     fn a_sysex_that_does_not_fit_the_block_is_counted_lost() {
         let drain = |bytes: usize| {
             let payload: Vec<u8> = (0..bytes).map(|i| 1 + (i % 100) as u8).collect();
-            let events: Vec<UmpAt> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-                .expect("7-bit bytes")
-                .map(|ump| (at(7), ump))
-                .collect();
+            let events: Vec<UmpAt> = Sysex7Packets::from_payload(
+                MidiGroup::FIRST,
+                Sysex7Payload::try_from(&payload[..]).expect("7-bit bytes"),
+            )
+            .map(|ump| (at(7), ump))
+            .collect();
             let list = EventList::input(tutti_fixtures::panic_tally());
             assert!(Stager::default().stage(
                 &list,

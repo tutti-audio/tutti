@@ -1058,7 +1058,7 @@ impl Running {
             let SysexStep::Complete(done) = self.assembler.push(ump) else {
                 continue;
             };
-            let decoded = CiMessage::decode(self.assembler.message(done).payload());
+            let decoded = CiMessage::decode(self.assembler.message(done).payload().bytes());
             if matches!(decoded, Decoded::NotCi) {
                 continue;
             }

@@ -1,4 +1,4 @@
-//! `Voice1::try_from` and `midi1`: a message at MIDI 1.0.
+//! `ExtremeValues::translate` and `midi1`: a message at MIDI 1.0.
 //!
 //! The expected bytes are written out from M2-104 Appendix D and M2-115, or
 //! follow from `Voice2::from` and the figures `to_midi1.rs` pins.
@@ -6,9 +6,9 @@
 use tutti_fixtures::midi;
 use tutti_midi_protocol::midi1;
 use tutti_ump::{
-    Address, Attribute, Bank, CCNumber, DeltaTicks, JrTicks, ManufacturerId, MdsChunkUmps,
-    MdsIdentity, Message, MidiChannel, MidiGroup, MixedDataSet, NoMidi1Form, NoteNumber,
-    NoteVelocity, PerNoteManagement, Pitch, RegisteredPerNoteController, Sysex7Packet,
+    Address, Attribute, Bank, CCNumber, DeltaTicks, ExtremeValues, JrTicks, ManufacturerId,
+    MdsChunkUmps, MdsIdentity, Message, MidiChannel, MidiGroup, MixedDataSet, NoMidi1Form,
+    NoteNumber, NoteVelocity, PerNoteManagement, Pitch, RegisteredPerNoteController, Sysex7Packet,
     Sysex8StreamIds, SysexStatus, System, TicksPerQuarterNote, U4, U7, U14, Utility, Voice1,
     Voice2,
 };
@@ -32,11 +32,13 @@ fn bytes(message: Message) -> Vec<Vec<u8>> {
 #[test]
 fn a_note_on_never_translates_to_velocity_zero() {
     for velocity in 0..=u16::MAX {
-        let Ok(Voice1::NoteOn { velocity: got, .. }) = Voice1::try_from(Voice2::NoteOn {
-            note: NoteNumber::of(60),
-            velocity: NoteVelocity::new(velocity),
-            attribute: Attribute::None,
-        }) else {
+        let Ok(Voice1::NoteOn { velocity: got, .. }) =
+            ExtremeValues::Scaled.translate(Voice2::NoteOn {
+                note: NoteNumber::of(60),
+                velocity: NoteVelocity::new(velocity),
+                attribute: Attribute::None,
+            })
+        else {
             panic!("{velocity:#x}");
         };
         assert_eq!(
@@ -52,7 +54,7 @@ fn a_note_on_never_translates_to_velocity_zero() {
 #[test]
 fn a_note_off_keeps_a_zero_velocity() {
     for (velocity, want) in [(0, 0), (0x01FF, 0), (0x0200, 1), (0xFFFF, 127)] {
-        let off = Voice1::try_from(Voice2::NoteOff {
+        let off = ExtremeValues::Scaled.translate(Voice2::NoteOff {
             note: NoteNumber::of(60),
             velocity: NoteVelocity::new(velocity),
             attribute: Attribute::None,
@@ -209,7 +211,7 @@ fn messages_without_a_midi1_form_send_nothing() {
         },
     ];
     for voice in none {
-        assert!(Voice1::try_from(voice).is_err(), "{voice:?}");
+        assert!(ExtremeValues::Scaled.translate(voice).is_err(), "{voice:?}");
         assert!(
             bytes(Message::Midi2(address(0), voice)).is_empty(),
             "{voice:?}"
@@ -241,7 +243,7 @@ fn to_midi1_returns_what_to_midi2_was_given() {
             ];
             for voice in voices {
                 assert_eq!(
-                    Voice1::try_from(Voice2::from(voice)),
+                    ExtremeValues::Scaled.translate(Voice2::from(voice)),
                     Ok(voice),
                     "{voice:?}"
                 );
@@ -255,7 +257,11 @@ fn to_midi1_returns_what_to_midi2_was_given() {
             } else {
                 on
             };
-            assert_eq!(Voice1::try_from(Voice2::from(on)), Ok(want), "{on:?}");
+            assert_eq!(
+                ExtremeValues::Scaled.translate(Voice2::from(on)),
+                Ok(want),
+                "{on:?}"
+            );
         }
     }
 }
@@ -267,14 +273,14 @@ fn to_midi1_returns_what_to_midi2_was_given() {
 fn a_refusal_names_why_there_is_no_midi1_message() {
     let note = NoteNumber::of(60);
     assert_eq!(
-        Voice1::try_from(Voice2::PerNotePitchBend {
+        ExtremeValues::Scaled.translate(Voice2::PerNotePitchBend {
             note,
             value: BendValue::new(0)
         }),
         Err(NoMidi1Form::PerNote)
     );
     assert_eq!(
-        Voice1::try_from(Voice2::Registered {
+        ExtremeValues::Scaled.translate(Voice2::Registered {
             bank: U7::of(0),
             index: U7::of(0),
             value: ControlValue::new(0)
@@ -282,7 +288,7 @@ fn a_refusal_names_why_there_is_no_midi1_message() {
         Err(NoMidi1Form::Parameter)
     );
     assert_eq!(
-        Voice1::try_from(Voice2::PerNoteManagement {
+        ExtremeValues::Scaled.translate(Voice2::PerNoteManagement {
             note,
             management: PerNoteManagement::Detach
         }),
@@ -290,7 +296,7 @@ fn a_refusal_names_why_there_is_no_midi1_message() {
     );
 }
 
-/// `Message::to_midi1` is `Voice1::try_from` on the voice with the Group and Channel kept
+/// `Message::to_midi1` is `ExtremeValues::translate` on the voice with the Group and Channel kept
 /// (M2-104 Appendix D.2): a MIDI 2.0 Note On on Group 2, Channel 5 is the MIDI
 /// 1.0 Note On there, and a message that is not MIDI 2.0 channel voice is as
 /// it came.
@@ -310,7 +316,7 @@ fn to_midi1_keeps_the_address() {
 }
 
 /// A message MIDI 1.0 has no single message for is refused with the reason
-/// `Voice1::try_from` gives, not dropped: a Per-Note Pitch Bend (D.2.8).
+/// `ExtremeValues::translate` gives, not dropped: a Per-Note Pitch Bend (D.2.8).
 #[test]
 fn to_midi1_refuses_what_try_from_refuses() {
     let bend = Message::Midi2(

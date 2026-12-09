@@ -23,7 +23,7 @@ fn the_synth_takes_short_messages_and_a_sysex_and_opens_again_after_a_close() {
             .unwrap_or_else(|e| panic!("the synth opens in round {round}: {e:?}"));
         out.send(&Ump([0x2090_3C64, 0, 0, 0])).expect("note on");
         out.send(&Ump([0x2080_3C00, 0, 0, 0])).expect("note off");
-        out.long(SysexMessage::from_framed(&GS_RESET).expect("a framed message"))
+        out.long(SysexMessage::try_from(&GS_RESET[..]).expect("a framed message"))
             .expect("the GS reset is sent whole");
         // Dropping resets and closes the port, so the next open is not refused
         // as allocated.

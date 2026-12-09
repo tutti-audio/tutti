@@ -450,9 +450,11 @@ fn midi1_wire_ci(ci: Option<tutti_ump::DeviceIdentity>) -> Wire {
 
 /// The SysEx7 packets of the payload between `F0` and `F7`.
 fn sysex(payload: &[u8]) -> Vec<Ump> {
-    tutti_ump::Sysex7Packets::from_payload(tutti_ump::MidiGroup::FIRST, payload)
-        .expect("7-bit payload")
-        .collect()
+    tutti_ump::Sysex7Packets::from_payload(
+        tutti_ump::MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(payload).expect("7-bit payload"),
+    )
+    .collect()
 }
 
 /// M1 p.40: `F0 7E <device ID> 06 02 mm ff ff dd dd ss ss ss ss F7`.
@@ -591,10 +593,11 @@ fn a_gap_in_the_stream_ring_never_joins_an_identity_reply() {
         0x7E, 0x7F, 0x06, 0x02, 0x41, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
     ];
     let payload: Vec<u8> = [&valid[..6], &[0x11; 6], &valid[6..]].concat();
-    let packets: Vec<Ump> =
-        tutti_ump::Sysex7Packets::from_payload(tutti_ump::MidiGroup::FIRST, &payload)
-            .unwrap()
-            .collect();
+    let packets: Vec<Ump> = tutti_ump::Sysex7Packets::from_payload(
+        tutti_ump::MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(&payload[..]).unwrap(),
+    )
+    .collect();
     assert_eq!(packets.len(), 4, "Start, Continue, Continue, End");
     let filler = Ump::from(Message::Stream(Stream::EndpointDiscovery {
         version: tutti_midi_device::UMP_VERSION,
@@ -635,10 +638,11 @@ fn an_event_the_driver_could_not_read_never_joins_an_identity_reply() {
     let valid = [
         0x7E, 0x7F, 0x06, 0x02, 0x41, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
     ];
-    let packets: Vec<Ump> =
-        tutti_ump::Sysex7Packets::from_payload(tutti_ump::MidiGroup::FIRST, &valid)
-            .unwrap()
-            .collect();
+    let packets: Vec<Ump> = tutti_ump::Sysex7Packets::from_payload(
+        tutti_ump::MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(&valid[..]).unwrap(),
+    )
+    .collect();
     assert!(packets.len() >= 3, "a Start, a Continue and an End");
     reply_at(&wire, vec![packets[0]], 1);
     assert!(wire.counters.count_lost(wire.raw));
@@ -787,7 +791,7 @@ fn payloads(packets: &[Ump]) -> Vec<(tutti_ump::MidiGroup, Vec<u8>)> {
         assembler.begin_block();
         if let SysexStep::Complete(done) = assembler.push(ump) {
             let group = ump.group().expect("a SysEx7 packet has a Group");
-            found.push((group, assembler.message(done).payload().to_vec()));
+            found.push((group, assembler.message(done).payload().bytes().to_vec()));
         }
     }
     found

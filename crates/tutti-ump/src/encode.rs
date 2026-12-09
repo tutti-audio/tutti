@@ -159,29 +159,17 @@ fn data128(g: MidiGroup, d: Data128) -> [u32; 4] {
             (u32::from(m.identity.manufacturer.get()) << 16) | u32::from(m.identity.device),
             (u32::from(m.identity.sub_id_1) << 16) | u32::from(m.identity.sub_id_2),
         ],
-        Data128::MixedDataPayload { mds_id, bytes: b } => [
-            h | (0x9 << 20)
-                | (u32::from(mds_id.get()) << 16)
-                | (u32::from(b[0]) << 8)
-                | u32::from(b[1]),
-            word([b[2], b[3], b[4], b[5]]),
-            word([b[6], b[7], b[8], b[9]]),
-            word([b[10], b[11], b[12], b[13]]),
-        ],
+        Data128::MixedDataPayload { mds_id, bytes } => {
+            bytes14(h | (0x9 << 20) | (u32::from(mds_id.get()) << 16), bytes)
+        }
     }
 }
 
 // ---- MIDI 2.0 channel voice ------------------------------------------------
 
 fn attribute(a: Attribute) -> (u32, u32) {
-    match a {
-        Attribute::None => (0x00, 0),
-        Attribute::Manufacturer(d) => (0x01, u32::from(d)),
-        Attribute::Profile(d) => (0x02, u32::from(d)),
-        Attribute::Pitch(d) => (0x03, u32::from(d.q7_9())),
-        Attribute::Articulation(a) => (u32::from(a.kind()), u32::from(a.data())),
-        Attribute::Reserved(r) => (u32::from(r.kind()), u32::from(r.data())),
-    }
+    let (kind, data) = a.wire_parts();
+    (u32::from(kind), u32::from(data))
 }
 
 fn voice2(a: Address, v: Voice2) -> [u32; 4] {
@@ -423,7 +411,7 @@ fn stream_config(c: StreamConfig) -> u32 {
     (protocol << 8) | (u32::from(c.rx_jr) << 1) | u32::from(c.tx_jr)
 }
 
-fn text14(h: u32, b: [u8; 14]) -> [u32; 4] {
+fn bytes14(h: u32, b: [u8; 14]) -> [u32; 4] {
     [
         h | (u32::from(b[0]) << 8) | u32::from(b[1]),
         word([b[2], b[3], b[4], b[5]]),
@@ -476,8 +464,8 @@ fn stream(s: Stream) -> [u32; 4] {
                 | (u7(d.revision.get()[2]) << 8)
                 | u7(d.revision.get()[3]),
         ],
-        Stream::EndpointName(f, b) => text14(stream_head(f, 0x03), b),
-        Stream::ProductInstanceId(f, b) => text14(stream_head(f, 0x04), b),
+        Stream::EndpointName(f, b) => bytes14(stream_head(f, 0x03), b),
+        Stream::ProductInstanceId(f, b) => bytes14(stream_head(f, 0x04), b),
         Stream::StreamConfigurationRequest(c) => {
             [stream_head(done, 0x05) | stream_config(c), 0, 0, 0]
         }

@@ -40,22 +40,85 @@ const BYTES_PER_PACKET: usize = 8;
 /// It borrows its bytes, framed as they appear on a MIDI 1.0 wire. A host that
 /// sends one builds it at the edge, and the check is the type's, so no function
 /// below it accepts a message with or without its delimiters. Bytes without
-/// the delimiters are a payload, which [`Sysex7Packets::from_payload`] takes.
+/// the delimiters are a [`Sysex7Payload`].
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_ump::{SysexError, SysexMessage};
 ///
-/// let message = SysexMessage::from_framed(&[0xF0, 0x7E, 0x7F, 0xF7]).unwrap();
-/// assert_eq!(message.payload(), [0x7E, 0x7F]);
-/// assert_eq!(SysexMessage::from_framed(&[0x7E, 0x7F]), Err(SysexError::MissingStart));
+/// let message = SysexMessage::try_from(&[0xF0, 0x7E, 0x7F, 0xF7][..]).unwrap();
+/// assert_eq!(message.payload().bytes(), [0x7E, 0x7F]);
+/// assert_eq!(SysexMessage::try_from(&[0x7E, 0x7F][..]), Err(SysexError::MissingStart));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SysexMessage<'a>(&'a [u8]);
 
-/// Why bytes are not a System Exclusive message ([`SysexMessage::from_framed`])
-/// or a SysEx7 payload ([`Sysex7Packets::from_payload`]).
+/// The bytes between the `0xF0` and `0xF7` of a SysEx7 message, checked once:
+/// every byte is 7-bit (M2-104 section 7.7).
+///
+/// It borrows its bytes, as [`SysexMessage`] does, so it has `try_from`, a const
+/// [`of`](Self::of) for literals and [`bytes`](Self::bytes), and no `new` or
+/// `get`: a derived range-checked type cannot cover a slice. A host that holds
+/// unchecked bytes, a plugin's for one, checks them here, and
+/// [`Sysex7Packets::from_payload`] then cannot refuse.
+///
+/// ```
+/// use tutti_ump::{Sysex7Payload, SysexError};
+///
+/// assert_eq!(Sysex7Payload::of(&[1, 2]).bytes(), [1, 2]);
+/// assert_eq!(
+///     Sysex7Payload::try_from(&[1, 0x80][..]),
+///     Err(SysexError::NotSevenBit { index: 1 })
+/// );
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Sysex7Payload<'a>(&'a [u8]);
+
+impl<'a> Sysex7Payload<'a> {
+    /// The payload `bytes`, for a literal.
+    ///
+    /// # Panics
+    ///
+    /// When a byte is 128 or more.
+    #[must_use]
+    pub const fn of(bytes: &'a [u8]) -> Self {
+        assert!(
+            first_non_seven_bit(bytes).is_none(),
+            "a SysEx7 payload byte is below 128"
+        );
+        Self(bytes)
+    }
+
+    /// The payload's bytes, none of them 128 or more.
+    #[must_use]
+    pub const fn bytes(self) -> &'a [u8] {
+        self.0
+    }
+}
+
+impl<'a> TryFrom<&'a [u8]> for Sysex7Payload<'a> {
+    type Error = SysexError;
+
+    /// # Errors
+    ///
+    /// [`SysexError::NotSevenBit`] for the first byte that is 128 or more.
+    fn try_from(bytes: &'a [u8]) -> Result<Self, SysexError> {
+        match first_non_seven_bit(bytes) {
+            Some(index) => Err(SysexError::NotSevenBit { index }),
+            None => Ok(Self(bytes)),
+        }
+    }
+}
+
+impl<'a> From<Sysex7Payload<'a>> for &'a [u8] {
+    fn from(payload: Sysex7Payload<'a>) -> Self {
+        payload.0
+    }
+}
+
+/// Why bytes are not a System Exclusive message ([`SysexMessage`]) or a SysEx7
+/// payload ([`Sysex7Payload`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
 pub enum SysexError {
@@ -75,31 +138,6 @@ pub enum SysexError {
 }
 
 impl<'a> SysexMessage<'a> {
-    /// The message in `bytes`, framed as `0xF0`, any number of 7-bit bytes,
-    /// then `0xF7`.
-    ///
-    /// # Errors
-    ///
-    /// [`SysexError::MissingStart`] unless the first byte is `0xF0`,
-    /// [`SysexError::MissingEnd`] unless the last is `0xF7` (and it is not the
-    /// same byte), and [`SysexError::NotSevenBit`] for the first byte between
-    /// them that is 128 or more.
-    pub fn from_framed(bytes: &'a [u8]) -> Result<Self, SysexError> {
-        let Some((&first, rest)) = bytes.split_first() else {
-            return Err(SysexError::MissingStart);
-        };
-        if first != 0xF0 {
-            return Err(SysexError::MissingStart);
-        }
-        let Some((&0xF7, interior)) = rest.split_last() else {
-            return Err(SysexError::MissingEnd);
-        };
-        match first_non_seven_bit(interior) {
-            Some(i) => Err(SysexError::NotSevenBit { index: i + 1 }),
-            None => Ok(Self(bytes)),
-        }
-    }
-
     /// The whole message, delimiters included.
     #[must_use]
     pub const fn bytes(self) -> &'a [u8] {
@@ -108,24 +146,22 @@ impl<'a> SysexMessage<'a> {
 
     /// The message without its `0xF0` and `0xF7`: the payload SysEx7 carries.
     #[must_use]
-    pub fn payload(self) -> &'a [u8] {
-        self.0.split_at(1).1.split_at(self.0.len() - 2).0
+    pub fn payload(self) -> Sysex7Payload<'a> {
+        // Checked in `try_from`: every byte between the delimiters is below 128.
+        Sysex7Payload(self.0.split_at(1).1.split_at(self.0.len() - 2).0)
     }
 
     /// The message as SysEx7 packets on `group` (M2-104 section 7.7): see
-    /// [`Sysex7Packets`]. The one way to packetise a checked message; a
-    /// payload of unchecked bytes goes through [`Sysex7Packets::from_payload`].
+    /// [`Sysex7Packets`]: [`Sysex7Packets::from_payload`] of its payload.
     #[must_use]
     pub fn packets(self, group: MidiGroup) -> Sysex7Packets<'a> {
-        // Checked in `new`: every byte between the delimiters is below 128.
-        Sysex7Packets::over(group, self.payload())
+        Sysex7Packets::from_payload(group, self.payload())
     }
 }
 
 /// The SysEx7 packets (M2-104 section 7.7) of one payload: the bytes between
 /// `0xF0` and `0xF7`, without them. Made by [`SysexMessage::packets`] for a
-/// checked message, or by [`Sysex7Packets::from_payload`] for a payload of plain
-/// bytes that arrives unchecked.
+/// checked message, or by [`Sysex7Packets::from_payload`] for a [`Sysex7Payload`].
 ///
 /// A payload of up to six bytes is one `Complete` packet (an empty one is a
 /// `Complete` with no bytes). A longer one is a `Start`, any number of
@@ -134,9 +170,9 @@ impl<'a> SysexMessage<'a> {
 /// the caller pairs each with an offset. [`SysexAssembler`] is the inverse.
 ///
 /// ```
-/// use tutti_ump::{MidiGroup, SysexStatus, Sysex7Packets, Message};
+/// use tutti_ump::{MidiGroup, SysexStatus, Sysex7Packets, Sysex7Payload, Message};
 ///
-/// let mut packets = Sysex7Packets::from_payload(MidiGroup::of(0), &[1; 7]).unwrap();
+/// let mut packets = Sysex7Packets::from_payload(MidiGroup::of(0), Sysex7Payload::of(&[1; 7]));
 /// assert_eq!(packets.len(), 2);
 /// let Ok(Message::Sysex7(_, first)) = packets.next().unwrap().decode() else { unreachable!() };
 /// assert_eq!(first.status(), SysexStatus::Start);
@@ -155,7 +191,7 @@ pub struct Sysex7Packets<'a> {
 /// The payload of a [`Sysex7Packets`] run, 7-bit by its owner's type.
 #[derive(Clone, Copy, Debug)]
 enum Rest<'a> {
-    /// Plain bytes checked by [`first_non_seven_bit`] or [`SysexMessage`].
+    /// A [`Sysex7Payload`]'s bytes.
     Bytes(&'a [u8]),
     /// A part's values, 7-bit by their type.
     Seven(&'a [U7]),
@@ -220,18 +256,15 @@ impl SysexPart {
 }
 
 impl<'a> Sysex7Packets<'a> {
-    /// The packets of `payload` (the bytes between `0xF0` and `0xF7`, without
-    /// them) from plain bytes: the entry for a payload that arrives unchecked,
-    /// such as a plugin's. Nothing is masked and nothing is allocated; a
-    /// message with its delimiters is a [`SysexMessage`].
-    ///
-    /// # Errors
-    ///
-    /// [`SysexError::NotSevenBit`] for the first byte that is 128 or more.
-    pub fn from_payload(group: MidiGroup, payload: &'a [u8]) -> Result<Self, SysexError> {
-        match first_non_seven_bit(payload) {
-            Some(index) => Err(SysexError::NotSevenBit { index }),
-            None => Ok(Self::over(group, payload)),
+    /// The packets of `payload`, a [`SysexMessage`]'s or a checked
+    /// [`Sysex7Payload`]. Nothing is masked and nothing is allocated.
+    #[must_use]
+    pub const fn from_payload(group: MidiGroup, payload: Sysex7Payload<'a>) -> Self {
+        Self {
+            group,
+            rest: Rest::Bytes(payload.0),
+            part: SysexPart::Only,
+            emitted: false,
         }
     }
 
@@ -249,15 +282,6 @@ impl<'a> Sysex7Packets<'a> {
             group,
             rest: Rest::Seven(data),
             part,
-            emitted: false,
-        }
-    }
-
-    fn over(group: MidiGroup, payload: &'a [u8]) -> Self {
-        Self {
-            group,
-            rest: Rest::Bytes(payload),
-            part: SysexPart::Only,
             emitted: false,
         }
     }
@@ -296,8 +320,26 @@ impl FusedIterator for Sysex7Packets<'_> {}
 impl<'a> TryFrom<&'a [u8]> for SysexMessage<'a> {
     type Error = SysexError;
 
+    /// # Errors
+    ///
+    /// [`SysexError::MissingStart`] unless the first byte is `0xF0`,
+    /// [`SysexError::MissingEnd`] unless the last is `0xF7` (and it is not the
+    /// same byte), and [`SysexError::NotSevenBit`] for the first byte between
+    /// them that is 128 or more.
     fn try_from(bytes: &'a [u8]) -> Result<Self, SysexError> {
-        Self::from_framed(bytes)
+        let Some((&first, rest)) = bytes.split_first() else {
+            return Err(SysexError::MissingStart);
+        };
+        if first != 0xF0 {
+            return Err(SysexError::MissingStart);
+        }
+        let Some((&0xF7, interior)) = rest.split_last() else {
+            return Err(SysexError::MissingEnd);
+        };
+        match first_non_seven_bit(interior) {
+            Some(i) => Err(SysexError::NotSevenBit { index: i + 1 }),
+            None => Ok(Self(bytes)),
+        }
     }
 }
 
@@ -584,7 +626,7 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>> SysexAssembler<B> {
     /// If `message` is not one this assembler returned this block.
     #[must_use]
     pub fn message(&self, message: SysexRef) -> SysexMessage<'_> {
-        SysexMessage::from_framed(&self.bytes()[message.range()])
+        SysexMessage::try_from(&self.bytes()[message.range()])
             .expect("a completed message is F0, 7-bit bytes, F7")
     }
 

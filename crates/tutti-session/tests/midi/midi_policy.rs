@@ -95,7 +95,8 @@ fn ci(sent: &[Ump]) -> Vec<CiMessage> {
     for &ump in sent {
         assembler.begin_block();
         if let SysexStep::Complete(done) = assembler.push(ump)
-            && let Decoded::Message(message) = CiMessage::decode(assembler.message(done).payload())
+            && let Decoded::Message(message) =
+                CiMessage::decode(assembler.message(done).payload().bytes())
         {
             found.push(message);
         }

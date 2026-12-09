@@ -111,7 +111,7 @@ impl Midi1Translator {
         };
         let extremes = self.extremes;
         let plain = |out: &mut dyn FnMut(Midi1Bytes)| {
-            if let Ok(voice) = Voice1::from_voice2(voice, extremes) {
+            if let Ok(voice) = extremes.translate(voice) {
                 out(voice.bytes(address.channel));
             }
         };

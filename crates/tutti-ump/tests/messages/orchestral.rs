@@ -59,7 +59,7 @@ fn table_19_mute_type_subranges() {
     for (first, last, expected) in TABLE_19 {
         let middle = first + (last - first) / 2;
         for value in [first, middle, last] {
-            match (MuteType::from_value(value), expected) {
+            match (MuteType::try_from(value), expected) {
                 (Ok(got), Ok(want)) => assert_eq!(got, want, "{value:#010x}"),
                 (Err(reserved), Err(())) => assert_eq!(reserved.value(), value),
                 (got, want) => panic!("{value:#010x}: {got:?} against {want:?}"),
@@ -93,7 +93,7 @@ fn the_mute_controls_are_registered_controllers_20_22_and_20_23() {
     let Ok(Message::Midi2(_, voice)) = Ump([0x4020_2022, 0x1800_0000, 0, 0]).decode() else {
         panic!("not a Midi2 message")
     };
-    assert_eq!(MuteMessage::from_voice(&voice), Ok(MuteMessage::Type(Cup)));
+    assert_eq!(MuteMessage::try_from(&voice), Ok(MuteMessage::Type(Cup)));
 }
 
 #[test]
@@ -101,14 +101,14 @@ fn a_reserved_mute_type_is_refused_and_a_mute_amount_is_any_value() {
     // M2-123 Table 19: 0x80000000 to 0xCFFFFFFF are reserved.
     for value in [0x8000_0000, 0xCFFF_FFFF] {
         let voice = Voice2::registered(Rpn::ORCHESTRAL_MUTE_TYPE, ControlValue::new(value));
-        let Err(MuteError::Reserved(reserved)) = MuteMessage::from_voice(&voice) else {
+        let Err(MuteError::Reserved(reserved)) = MuteMessage::try_from(&voice) else {
             panic!("{value:#010x} is reserved")
         };
         assert_eq!(reserved.value(), value);
     }
     let amount = Voice2::registered(Rpn::ORCHESTRAL_MUTE_AMOUNT, ControlValue::new(0x1234_5678));
     assert_eq!(
-        MuteMessage::from_voice(&amount),
+        MuteMessage::try_from(&amount),
         Ok(MuteMessage::Amount(MuteAmount::new(0x1234_5678)))
     );
 }
@@ -122,13 +122,13 @@ fn another_registered_controller_is_not_a_mute_message() {
             value: ControlValue::new(0),
         };
         assert_eq!(
-            MuteMessage::from_voice(&voice),
+            MuteMessage::try_from(&voice),
             Err(MuteError::NotAMuteMessage),
             "{bank:#x}/{index:#x}"
         );
     }
     assert_eq!(
-        MuteMessage::from_voice(&Voice2::note_on(
+        MuteMessage::try_from(&Voice2::note_on(
             NoteNumber::of(60),
             tutti_ump::NoteVelocity::new(0)
         )),

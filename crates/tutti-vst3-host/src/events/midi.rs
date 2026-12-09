@@ -541,7 +541,7 @@ pub(super) fn decode(event: &Event, stream: &mut OutputStream) -> Option<WireMid
             // and so is one with a payload byte of 128 or more (malformed); both are
             // counted lost.
             if bytes[0] == 0xF0 {
-                let single = SysexMessage::from_framed(bytes)
+                let single = SysexMessage::try_from(bytes)
                     .ok()
                     .map(|message| message.packets(group))
                     .filter(|packets| packets.len() == 1)

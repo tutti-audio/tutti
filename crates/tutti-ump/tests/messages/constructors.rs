@@ -4,8 +4,8 @@
 
 use tutti_ump::{
     Address, Attribute, BendValue, CCNumber, ControlValue, Message, MidiChannel, MidiGroup,
-    NoteNumber, NoteVelocity, Rpn, Sysex7Packets, System, U7, U14, Ump, Unknown, Voice1, Voice2,
-    parse_exact,
+    NoteNumber, NoteVelocity, Rpn, Sysex7Packets, Sysex7Payload, System, U7, U14, Ump, Unknown,
+    Voice1, Voice2, parse_exact,
 };
 
 #[test]
@@ -364,8 +364,7 @@ fn the_midi2_constructors_are_the_section_7_4_words_for_every_status() {
 #[test]
 fn a_sysex7_payload_of_seven_bytes_is_two_packets() {
     let packets = |payload: &[u8]| {
-        Sysex7Packets::from_payload(MidiGroup::FIRST, payload)
-            .unwrap()
+        Sysex7Packets::from_payload(MidiGroup::FIRST, Sysex7Payload::try_from(payload).unwrap())
             .count()
     };
     assert_eq!(packets(&[1, 2, 3]), 1);

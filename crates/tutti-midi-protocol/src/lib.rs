@@ -66,7 +66,7 @@
 //!   stateless [`Message`](tutti_ump::Message) to its MIDI 1.0
 //!   [`Message`](tutti_ump::Message), the group and channel kept (the inverse of
 //!   [`Message::to_midi2`](tutti_ump::Message::to_midi2)).
-//! - `Voice1::try_from` for one [`Voice2`](tutti_ump::Voice2) to its
+//! - `ExtremeValues::translate` for one [`Voice2`](tutti_ump::Voice2) to its
 //!   [`Voice1`](tutti_ump::Voice1), when you already hold the voice message.
 //! - [`Midi1Translator`] for a stream of packets that must keep Registered and
 //!   Assignable Controllers and Bank Select: it is the only one with state,

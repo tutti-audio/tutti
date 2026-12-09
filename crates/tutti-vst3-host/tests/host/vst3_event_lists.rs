@@ -10,7 +10,7 @@ use tutti_fixtures::midi;
 use tutti_graph_node::{Offset, UmpAt};
 use tutti_plugin_types::Window;
 use tutti_plugin_types::{MIDI_STACK_CAPACITY, RT_MIDI_CAPACITY, RtMidiEvents, WireMidi};
-use tutti_ump::{Bank, MidiChannel, MidiGroup, Sysex7Packets, SysexStep, U7, Ump};
+use tutti_ump::{Bank, MidiChannel, MidiGroup, Sysex7Packets, Sysex7Payload, SysexStep, U7, Ump};
 use tutti_units::Samples;
 use tutti_vst3_ffi::{EventKind, EventList, K_DATA_TYPE_MIDI_SYSEX, SYSEX_OUT_ROOM, TextArena};
 use tutti_vst3_host::{EventText, InputEvents, Stager, Utf16Chord, drain_midi};
@@ -374,12 +374,14 @@ fn a_banked_program_change_is_not_staged_and_is_counted() {
 }
 
 fn sysex_packets(payload: &[u8], frame: usize) -> Vec<UmpAt> {
-    Sysex7Packets::from_payload(MidiGroup::FIRST, payload)
-        .expect("a payload of 7-bit bytes")
-        .collect::<Vec<Ump>>()
-        .into_iter()
-        .map(|ump| (at(frame), ump))
-        .collect()
+    Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        Sysex7Payload::try_from(payload).expect("a payload of 7-bit bytes"),
+    )
+    .collect::<Vec<Ump>>()
+    .into_iter()
+    .map(|ump| (at(frame), ump))
+    .collect()
 }
 
 fn framed(payload: &[u8]) -> Vec<u8> {

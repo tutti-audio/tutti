@@ -641,9 +641,11 @@ fn profile_payload(device: u8, version: u8, profile: [u8; 5], channels: &[u8]) -
     payload.extend([0x7F; 8]);
     payload.extend(profile);
     payload.extend(channels);
-    tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-        .unwrap()
-        .collect()
+    tutti_ump::Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(&payload[..]).unwrap(),
+    )
+    .collect()
 }
 
 fn set_profile_on_of(id: [u8; 5]) -> Vec<Ump> {

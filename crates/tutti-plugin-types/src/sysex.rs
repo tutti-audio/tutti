@@ -10,7 +10,7 @@
 //! it was handed out in. The other direction, a plugin's message to packets,
 //! is [`push_sysex`].
 
-use tutti_ump::{MidiGroup, SYSEX7_MAX_PAYLOAD, Sysex7Packets, SysexAssembler};
+use tutti_ump::{MidiGroup, SYSEX7_MAX_PAYLOAD, Sysex7Packets, Sysex7Payload, SysexAssembler};
 
 use crate::{MIDI_STACK_CAPACITY, RtMidiEvents, WireMidi};
 
@@ -56,7 +56,8 @@ fn unframed(message: &[u8]) -> &[u8] {
 /// (nothing is masked into a different message).
 #[must_use]
 pub fn sysex_packets(group: MidiGroup, message: &[u8]) -> Option<Sysex7Packets<'_>> {
-    Sysex7Packets::from_payload(group, unframed(message)).ok()
+    let payload = Sysex7Payload::try_from(unframed(message)).ok()?;
+    Some(Sysex7Packets::from_payload(group, payload))
 }
 
 /// Pushes one complete SysEx message a plugin emitted on `group` onto `out` as UMP
@@ -101,9 +102,11 @@ mod tests {
     use tutti_ump::{MidiChannel, SysexStep, Ump, frame};
 
     fn packets(group: MidiGroup, payload: &[u8]) -> Vec<Ump> {
-        Sysex7Packets::from_payload(group, payload)
-            .expect("a 7-bit payload")
-            .collect()
+        Sysex7Packets::from_payload(
+            group,
+            Sysex7Payload::try_from(payload).expect("a 7-bit payload"),
+        )
+        .collect()
     }
 
     fn framed(payload: &[u8]) -> Vec<u8> {

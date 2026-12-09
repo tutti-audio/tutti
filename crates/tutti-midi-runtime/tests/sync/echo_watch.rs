@@ -5,7 +5,9 @@
 //! Message time), heard at `t` for one sent at `s` with `s <= t <= s + WINDOW`.
 
 use tutti_midi_runtime::EchoWatch;
-use tutti_ump::{Flex, FlexTempo, Message, MidiGroup, Sysex7Packets, System, U14, Ump};
+use tutti_ump::{
+    Flex, FlexTempo, Message, MidiGroup, Sysex7Packets, Sysex7Payload, System, U14, Ump,
+};
 use tutti_units::Seconds;
 
 const G: MidiGroup = MidiGroup::FIRST;
@@ -20,9 +22,11 @@ fn system(group: MidiGroup, message: System) -> Ump {
 }
 
 fn full(group: MidiGroup, seconds: u8) -> Vec<Ump> {
-    Sysex7Packets::from_payload(group, &[0x7F, 0x7F, 0x01, 0x01, 0x20, 0, seconds, 0])
-        .expect("a 7-bit payload")
-        .collect()
+    Sysex7Packets::from_payload(
+        group,
+        Sysex7Payload::of(&[0x7F, 0x7F, 0x01, 0x01, 0x20, 0, seconds, 0]),
+    )
+    .collect()
 }
 
 /// **A message repeated inside the window is an echo; outside it, or before

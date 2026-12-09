@@ -37,8 +37,8 @@ use std::vec::Vec;
 use tutti_units::Ranged;
 
 use tutti_ump::{
-    CiVersion, MidiChannel, MidiGroup, ProductInstanceId, Sysex7Packets, SysexError, U7, U14, U28,
-    UNIVERSAL_NON_REAL_TIME, Ump,
+    CiVersion, MidiChannel, MidiGroup, ProductInstanceId, Sysex7Packets, Sysex7Payload, SysexError,
+    U7, U14, U28, UNIVERSAL_NON_REAL_TIME, Ump,
 };
 
 mod action;
@@ -419,9 +419,11 @@ impl CiHeader {
 /// and sizes are cut to 7-bit bytes and a text is ASCII), so a refusal is a
 /// codec fault, and it is returned rather than sent short.
 fn sysex7_packets(group: MidiGroup, payload: &[u8]) -> Result<std::vec::IntoIter<Ump>, SysexError> {
-    Ok(Sysex7Packets::from_payload(group, payload)?
-        .collect::<Vec<_>>()
-        .into_iter())
+    Ok(
+        Sysex7Packets::from_payload(group, Sysex7Payload::try_from(payload)?)
+            .collect::<Vec<_>>()
+            .into_iter(),
+    )
 }
 
 /// Appends the preamble (§5.2.1): `7E device_id 0D sub_id2 version`, the Source

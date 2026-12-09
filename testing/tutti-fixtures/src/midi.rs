@@ -82,7 +82,7 @@ pub fn sysex7(status: SysexStatus, data: &[u8]) -> Ump {
 ///
 /// When `bytes` is not a framed message or `group` is above 15.
 pub fn sysex_packets(group: u8, bytes: &[u8]) -> Vec<Ump> {
-    SysexMessage::from_framed(bytes)
+    SysexMessage::try_from(bytes)
         .expect("a framed message")
         .packets(MidiGroup::of(group))
         .collect()

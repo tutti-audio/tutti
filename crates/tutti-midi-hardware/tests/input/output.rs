@@ -57,7 +57,7 @@ fn an_output_sends_every_timed_event_without_a_loss_and_opens_again_after_a_clos
     let id = output(&devices).id;
     let note_on = Ump([0x2090_3C64, 0, 0, 0]);
     let note_off = Ump([0x2080_3C00, 0, 0, 0]);
-    let reset: Vec<Ump> = SysexMessage::from_framed(&GS_RESET)
+    let reset: Vec<Ump> = SysexMessage::try_from(&GS_RESET[..])
         .unwrap()
         .packets(MidiGroup::FIRST)
         .collect();

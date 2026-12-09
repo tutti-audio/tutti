@@ -41,7 +41,7 @@ use tutti_clap_test_plugin::{
 };
 use tutti_fixtures::midi;
 use tutti_graph_node::Offset;
-use tutti_ump::{MidiChannel, MidiGroup, Sysex7Packets, Ump};
+use tutti_ump::{MidiChannel, MidiGroup, Sysex7Packets, Sysex7Payload, Ump};
 use tutti_units::Samples;
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -918,12 +918,14 @@ fn at(k: usize) -> Offset {
 
 /// The SysEx7 packets of `payload`, each `k` frames into the block.
 fn sysex_packets(payload: &[u8], k: usize) -> Vec<UmpAt> {
-    Sysex7Packets::from_payload(MidiGroup::FIRST, payload)
-        .expect("a payload of 7-bit bytes")
-        .collect::<Vec<Ump>>()
-        .into_iter()
-        .map(|ump| (at(k), ump))
-        .collect()
+    Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        Sysex7Payload::try_from(payload).expect("a payload of 7-bit bytes"),
+    )
+    .collect::<Vec<Ump>>()
+    .into_iter()
+    .map(|ump| (at(k), ump))
+    .collect()
 }
 
 /// Run one block carrying `midi`.

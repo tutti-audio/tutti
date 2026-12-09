@@ -3,13 +3,16 @@
 
 use crate::support::payload;
 use tutti_ump::{
-    Message, MidiGroup, Sysex7Packet, Sysex7Packets, SysexAssembler, SysexError, SysexMessage,
-    SysexPart, SysexStatus, SysexStep, U7, Ump,
+    Message, MidiGroup, Sysex7Packet, Sysex7Packets, Sysex7Payload, SysexAssembler, SysexError,
+    SysexMessage, SysexPart, SysexStatus, SysexStep, U7, Ump,
 };
 
 /// The packets of a payload of 7-bit values: the plain-bytes door.
 fn sysex7_packets(group: MidiGroup, payload: &[u8]) -> Sysex7Packets<'_> {
-    Sysex7Packets::from_payload(group, payload).expect("7-bit bytes")
+    Sysex7Packets::from_payload(
+        group,
+        Sysex7Payload::try_from(payload).expect("7-bit bytes"),
+    )
 }
 
 fn raw(payload: &[u8]) -> Vec<u8> {
@@ -138,7 +141,7 @@ fn the_assembler_gives_back_the_message() {
         let mut framed = vec![0xF0];
         framed.extend(raw(&p));
         framed.push(0xF7);
-        let message = SysexMessage::from_framed(&framed).unwrap();
+        let message = SysexMessage::try_from(&framed[..]).unwrap();
         let group = MidiGroup::of(3);
 
         let mut asm = SysexAssembler::new(vec![0u8; 128], 64, 1);
@@ -200,22 +203,36 @@ fn a_single_packet_is_the_spec_words() {
     assert_eq!(words(15, &[1, 2, 3, 4, 5, 6]), [0x3F06_0102, 0x0304_0506]);
 }
 
-/// `Sysex7Packets::from_payload` refuses a byte of 128 or more instead of masking
-/// it, naming its index, and accepts every 7-bit payload.
+/// `Sysex7Payload` refuses a byte of 128 or more instead of masking it, naming its
+/// index, and accepts every 7-bit payload (M2-104 section 7.7).
 #[test]
 fn a_high_bit_is_refused_not_masked() {
     assert_eq!(
-        Sysex7Packets::from_payload(MidiGroup::of(0), &[1, 0x80, 2]).unwrap_err(),
-        SysexError::NotSevenBit { index: 1 }
+        Sysex7Payload::try_from(&[1, 0x80, 2][..]),
+        Err(SysexError::NotSevenBit { index: 1 })
     );
     assert_eq!(
-        Sysex7Packets::from_payload(MidiGroup::of(0), &[0xF7]).unwrap_err(),
-        SysexError::NotSevenBit { index: 0 }
+        Sysex7Payload::try_from(&[0xF7][..]),
+        Err(SysexError::NotSevenBit { index: 0 })
     );
-    assert!(Sysex7Packets::from_payload(MidiGroup::of(0), &[0x7F]).is_ok());
+    assert!(Sysex7Payload::try_from(&[0x7F][..]).is_ok());
+    assert!(Sysex7Payload::try_from(&[][..]).is_ok());
     for len in 0..=20 {
-        assert!(Sysex7Packets::from_payload(MidiGroup::of(2), &raw(&payload(len))).is_ok());
+        assert!(Sysex7Payload::try_from(&raw(&payload(len))[..]).is_ok());
     }
+}
+
+/// `Sysex7Payload::of` keeps a 7-bit literal as it is.
+#[test]
+fn of_keeps_a_seven_bit_literal() {
+    assert_eq!(Sysex7Payload::of(&[1, 0x7F]).bytes(), [1, 0x7F]);
+}
+
+/// `Sysex7Payload::of` panics on a byte of 128 or more.
+#[test]
+#[should_panic(expected = "below 128")]
+fn of_panics_on_a_high_bit() {
+    let _ = Sysex7Payload::of(&[1, 0x80]);
 }
 
 /// Section 7.7, `# of bytes`: the bytes after the valid ones are zero, and a

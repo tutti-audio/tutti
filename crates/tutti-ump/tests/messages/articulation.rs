@@ -253,7 +253,7 @@ fn table_7_classifications_by_attribute_type() {
     ];
     for kind in 0..=255u8 {
         let expected = rows.iter().find(|(k, _)| *k == kind).map(|(_, c)| *c);
-        match (Classification::from_attribute_type(kind), expected) {
+        match (Classification::try_from(kind), expected) {
             (Ok(got), Some(want)) => assert_eq!(got, want, "{kind:#x}"),
             (Err(ArticulationError::ReservedClassification(k)), None) => {
                 assert!(matches!(kind, 0x18 | 0x19) && k == kind, "{kind:#x}");
@@ -279,13 +279,13 @@ fn table_5_stroke_direction() {
     ] {
         let attribute = attr(0x10, bits << 6);
         assert_eq!(
-            NoteArticulation::from_attribute(attribute).unwrap().stroke,
+            NoteArticulation::try_from(attribute).unwrap().stroke,
             stroke
         );
     }
     let reserved = attr(0x10, 3 << 6);
     assert_eq!(
-        NoteArticulation::from_attribute(reserved),
+        NoteArticulation::try_from(reserved),
         Err(ArticulationError::ReservedStroke)
     );
 }
@@ -308,7 +308,7 @@ fn table_6_string_assignment_in_a_note_on() {
     for (bits, string) in rows {
         // Bit 3 is the reset flag, set here.
         let attribute = attr(0x10, bits | 0x0008);
-        let read = NoteArticulation::from_attribute(attribute).unwrap();
+        let read = NoteArticulation::try_from(attribute).unwrap();
         assert_eq!((read.string, read.reset_round_robin), (string, true));
     }
 }
@@ -331,7 +331,7 @@ fn table_18_string_assignment_in_a_note_off() {
     for (bits, string) in rows {
         // Subclass 1 (Soft Ending) in bits 15-12.
         let attribute = attr(0x10, bits | 0x1000);
-        let read = NoteOffArticulation::from_attribute(attribute).unwrap();
+        let read = NoteOffArticulation::try_from(attribute).unwrap();
         assert_eq!((read.string, read.ending), (string, NoteEnding::Soft));
     }
 }
@@ -354,14 +354,12 @@ fn table_17_note_off_subclasses() {
         match expected {
             Some(ending) => {
                 assert_eq!(
-                    NoteOffArticulation::from_attribute(attribute)
-                        .unwrap()
-                        .ending,
+                    NoteOffArticulation::try_from(attribute).unwrap().ending,
                     ending
                 );
             }
             None => assert_eq!(
-                NoteOffArticulation::from_attribute(attribute),
+                NoteOffArticulation::try_from(attribute),
                 Err(ArticulationError::ReservedEnding(u4(raw)))
             ),
         }
@@ -444,7 +442,7 @@ fn note_on_words_follow_figure_1() {
         let Message::Midi2(_, voice) = decoded else {
             panic!("{decoded:?}")
         };
-        assert_eq!(NoteArticulation::from_note_on(&voice), Ok(articulation));
+        assert_eq!(NoteArticulation::try_from(&voice), Ok(articulation));
     }
 }
 
@@ -461,10 +459,7 @@ fn note_off_words_follow_figure_2() {
     };
     let voice = off.note_off(NoteNumber::of(60), ReleaseTime::DEFAULT);
     assert_eq!(word_of(voice), [0x4080_3C10, 0x8000_2503, 0, 0]);
-    assert_eq!(
-        NoteOffArticulation::from_attribute(attr(0x10, 0x2503)),
-        Ok(off)
-    );
+    assert_eq!(NoteOffArticulation::try_from(attr(0x10, 0x2503)), Ok(off));
 }
 
 /// M2-123 7.1: the release time is the Note Off's 16-bit velocity, with the
@@ -528,9 +523,9 @@ fn a_reserved_subclass_is_refused_with_its_classification() {
         for &subclass in subclasses {
             let attribute = attr(kind, u16::from(subclass) << 12);
             assert_eq!(
-                NoteArticulation::from_attribute(attribute),
+                NoteArticulation::try_from(attribute),
                 Err(ArticulationError::ReservedSubclass {
-                    classification: Classification::from_attribute_type(kind).unwrap(),
+                    classification: Classification::try_from(kind).unwrap(),
                     subclass: u4(subclass),
                 }),
                 "{kind:#x}/{subclass:#x}"
@@ -545,29 +540,29 @@ fn a_reserved_subclass_is_refused_with_its_classification() {
 fn an_attribute_that_is_not_an_articulation_is_refused() {
     for kind in [0x18, 0x19] {
         assert_eq!(
-            NoteArticulation::from_attribute(attr(kind, 0)),
+            NoteArticulation::try_from(attr(kind, 0)),
             Err(ArticulationError::ReservedClassification(kind))
         );
     }
     assert_eq!(
-        NoteArticulation::from_attribute(Attribute::None),
+        NoteArticulation::try_from(Attribute::None),
         Err(ArticulationError::NotAnArticulation(0x00))
     );
     assert_eq!(
-        NoteArticulation::from_attribute(Attribute::Manufacturer(0x1000)),
+        NoteArticulation::try_from(Attribute::Manufacturer(0x1000)),
         Err(ArticulationError::NotAnArticulation(0x01))
     );
     assert_eq!(
-        NoteArticulation::from_attribute(Attribute::Pitch(Pitch::from_q7_9(0))),
+        NoteArticulation::try_from(Attribute::Pitch(Pitch::from_q7_9(0))),
         Err(ArticulationError::NotAnArticulation(0x03))
     );
     assert_eq!(
-        NoteArticulation::from_attribute(attr(0x20, 0)),
+        NoteArticulation::try_from(attr(0x20, 0)),
         Err(ArticulationError::NotAnArticulation(0x20))
     );
     let off = Voice2::note_off(NoteNumber::of(60), NoteVelocity::new(0));
     assert_eq!(
-        NoteArticulation::from_note_on(&off),
+        NoteArticulation::try_from(&off),
         Err(ArticulationError::NotANoteOn)
     );
     let on = Voice2::note_on(NoteNumber::of(60), NoteVelocity::new(0));
@@ -577,7 +572,7 @@ fn an_attribute_that_is_not_an_articulation_is_refused() {
     );
     // A Note Off carries only type 0x10 of the Profile (Table 16).
     assert_eq!(
-        NoteOffArticulation::from_attribute(attr(0x11, 0)),
+        NoteOffArticulation::try_from(attr(0x11, 0)),
         Err(ArticulationError::NotAnArticulation(0x11))
     );
 }
@@ -588,14 +583,14 @@ fn a_reserved_bit_of_the_data_is_refused() {
     // Note On: bits 5 and 4 (Figure 1).
     for bit in [0x0020, 0x0010] {
         assert_eq!(
-            NoteArticulation::from_attribute(attr(0x10, bit)),
+            NoteArticulation::try_from(attr(0x10, bit)),
             Err(ArticulationError::ReservedBits(bit))
         );
     }
     // Note Off: bits 7 to 3 (Figure 2).
     for bit in [0x0080, 0x0040, 0x0020, 0x0010, 0x0008] {
         assert_eq!(
-            NoteOffArticulation::from_attribute(attr(0x10, bit)),
+            NoteOffArticulation::try_from(attr(0x10, bit)),
             Err(ArticulationError::ReservedBits(bit))
         );
     }
@@ -623,10 +618,7 @@ fn every_value_the_types_hold_round_trips_through_the_attribute() {
                             reset_round_robin: reset,
                             string: StringAssignment::Fifth,
                         };
-                        assert_eq!(
-                            NoteArticulation::from_attribute(value.to_attribute()),
-                            Ok(value)
-                        );
+                        assert_eq!(NoteArticulation::try_from(value.to_attribute()), Ok(value));
                     }
                 }
             }

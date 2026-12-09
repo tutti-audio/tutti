@@ -125,12 +125,12 @@ fn seconds_of(position: MmcPosition) -> Seconds {
 /// ```
 /// use tutti_midi_runtime::{MachineControlEvent, MachineControlFollower};
 /// use tutti_midi_protocol::SysexDeviceId;
-/// use tutti_ump::{MidiGroup, Sysex7Packets};
+/// use tutti_ump::{MidiGroup, Sysex7Packets, Sysex7Payload};
 ///
 /// let mut follower = MachineControlFollower::new(SysexDeviceId::of(1));
 /// // F0 7F 01 06 02 F7: PLAY to device 1.
 /// let mut heard = Vec::new();
-/// for packet in Sysex7Packets::from_payload(MidiGroup::FIRST, &[0x7F, 0x01, 0x06, 0x02]).unwrap() {
+/// for packet in Sysex7Packets::from_payload(MidiGroup::FIRST, Sysex7Payload::of(&[0x7F, 0x01, 0x06, 0x02])) {
 ///     follower.step(packet, &mut |e| heard.push(e));
 /// }
 /// assert_eq!(heard, [MachineControlEvent::Play]);

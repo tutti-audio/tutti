@@ -75,7 +75,7 @@ use tutti_graph_node::{
 };
 use tutti_midi_protocol::Recipient;
 use tutti_rt::{AtomicCell, Counter, CounterWriter, RtVec, counter};
-use tutti_ump::{MidiGroup, Sysex7Packets};
+use tutti_ump::{MidiGroup, Sysex7Packets, Sysex7Payload};
 use tutti_units::{Beat, Losses, SampleRate};
 
 use super::clock_master::ClockMaster;
@@ -258,10 +258,11 @@ fn push_message(
     payload: &[u8],
 ) {
     // A payload the sender built is seven-bit and short.
-    let Ok(packets) = Sysex7Packets::from_payload(group, payload) else {
+    let Ok(payload) = Sysex7Payload::try_from(payload) else {
         losses.add(Losses::refused(1));
         return;
     };
+    let packets = Sysex7Packets::from_payload(group, payload);
     if packets.len() > SYNC_OUT_EVENT_CAPACITY.saturating_sub(pending.len()) {
         losses.add(Losses::lost(1));
         return;

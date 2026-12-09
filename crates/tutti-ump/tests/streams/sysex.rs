@@ -7,23 +7,23 @@ use tutti_ump::{
 /// The least message is the two delimiters.
 #[test]
 fn the_minimum_message_is_f0_f7() {
-    let message = SysexMessage::from_framed(&[0xF0, 0xF7]).unwrap();
+    let message = SysexMessage::try_from(&[0xF0, 0xF7][..]).unwrap();
     assert_eq!(message.bytes(), [0xF0, 0xF7]);
-    assert_eq!(message.payload(), [] as [u8; 0]);
+    assert_eq!(message.payload().bytes(), [] as [u8; 0]);
 }
 
 /// A message with a payload hands back both views.
 #[test]
 fn bytes_and_payload() {
     let raw = [0xF0, 0x7E, 0x7F, 0x00, 0xF7];
-    let message = SysexMessage::from_framed(&raw).unwrap();
+    let message = SysexMessage::try_from(&raw[..]).unwrap();
     assert_eq!(message.bytes(), raw);
-    assert_eq!(message.payload(), [0x7E, 0x7F, 0x00]);
+    assert_eq!(message.payload().bytes(), [0x7E, 0x7F, 0x00]);
     assert_eq!(<&[u8]>::from(message), raw);
 }
 
 /// A message that does not start with `F0` (or is empty) is refused as
-/// `MissingStart`, whatever else is wrong with it.
+/// `MissingStart`, whatever else is wrong with it, and the error says why in words.
 #[test]
 fn no_f0_is_missing_start() {
     for raw in [
@@ -34,11 +34,15 @@ fn no_f0_is_missing_start() {
         &[0x80, 0xF7],
     ] {
         assert_eq!(
-            SysexMessage::from_framed(raw),
+            SysexMessage::try_from(raw),
             Err(SysexError::MissingStart),
             "{raw:x?}"
         );
     }
+    let why = SysexMessage::try_from(&[1u8, 2][..])
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("0xF0"), "{why}");
 }
 
 /// A message that starts with `F0` but does not end with `F7` is refused as
@@ -53,7 +57,7 @@ fn no_f7_is_missing_end() {
         &[0xF0, 0x01, 0xFF],
     ] {
         assert_eq!(
-            SysexMessage::from_framed(raw),
+            SysexMessage::try_from(raw),
             Err(SysexError::MissingEnd),
             "{raw:x?}"
         );
@@ -66,31 +70,12 @@ fn no_f7_is_missing_end() {
 fn a_wide_interior_byte_names_its_index() {
     for bad in [0x80, 0x90, 0xF0, 0xF7, 0xFF] {
         assert_eq!(
-            SysexMessage::from_framed(&[0xF0, 0x01, bad, 0x02, 0xF7]),
+            SysexMessage::try_from(&[0xF0, 0x01, bad, 0x02, 0xF7][..]),
             Err(SysexError::NotSevenBit { index: 2 }),
             "{bad:#x}"
         );
     }
-    assert!(SysexMessage::from_framed(&[0xF0, 0x7F, 0xF7]).is_ok());
-}
-
-/// `TryFrom` is `from_framed`, and the error says why in words.
-#[test]
-fn try_from_agrees_with_from_framed() {
-    let cases: [&[u8]; 5] = [
-        &[0xF0, 0xF7],
-        &[0xF0, 1, 2, 0xF7],
-        &[1, 2],
-        &[0xF0, 0x80, 0xF7],
-        &[],
-    ];
-    for raw in cases {
-        assert_eq!(SysexMessage::try_from(raw), SysexMessage::from_framed(raw));
-    }
-    let why = SysexMessage::try_from(&[1u8, 2][..])
-        .unwrap_err()
-        .to_string();
-    assert!(why.contains("0xF0"), "{why}");
+    assert!(SysexMessage::try_from(&[0xF0, 0x7F, 0xF7][..]).is_ok());
 }
 
 /// M1 p.34: the Universal System Exclusive ids are `7E` (Non-Real Time) and `7F`
@@ -101,6 +86,6 @@ fn the_universal_ids_and_the_identity_request_are_m1s() {
     assert_eq!(UNIVERSAL_NON_REAL_TIME, 0x7E);
     assert_eq!(UNIVERSAL_REAL_TIME, 0x7F);
     let framed = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7];
-    let request = SysexMessage::from_framed(&framed).unwrap();
-    assert_eq!(request.payload(), IDENTITY_REQUEST);
+    let request = SysexMessage::try_from(&framed[..]).unwrap();
+    assert_eq!(request.payload().bytes(), IDENTITY_REQUEST);
 }

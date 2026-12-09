@@ -588,7 +588,7 @@ fn polysynth_universal_sysex_is_allocation_free() {
             .oscillator(OscillatorType::Saw),
     ));
     let message = |bytes: &[u8]| -> Vec<Ump> {
-        tutti_ump::SysexMessage::from_framed(bytes)
+        tutti_ump::SysexMessage::try_from(bytes)
             .unwrap()
             .packets(MidiGroup::FIRST)
             .collect()
@@ -629,7 +629,7 @@ fn polysynth_mts_is_allocation_free() {
             .oscillator(OscillatorType::Saw),
     ));
     let message = |bytes: &[u8]| -> Vec<Ump> {
-        tutti_ump::SysexMessage::from_framed(bytes)
+        tutti_ump::SysexMessage::try_from(bytes)
             .unwrap()
             .packets(MidiGroup::FIRST)
             .collect()
