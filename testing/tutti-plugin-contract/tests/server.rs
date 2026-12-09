@@ -20,7 +20,7 @@ use tutti_plugin_contract::{
     prepare, select, vst3_cpp_module, vst3_module,
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcController};
-use tutti_plugin_types::{ParamEdit, SampleRate};
+use tutti_plugin_types::{OutOfProcess, ParamEdit, SampleRate};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -173,13 +173,19 @@ fn vst3_cpp_mode_and_transcript_cross_the_process_boundary() {
 }
 
 /// The shell of a served plugin's controller.
-fn shell<F: Format>(controller: &mut IpcController) -> impl Shell + '_ {
+fn shell<F: Format>(controller: &mut IpcController) -> impl Shell + '_
+where
+    F::L: OutOfProcess,
+{
     <OutOfProcessRun as Hosting<F>>::shell(controller)
 }
 
 /// A served plugin, active: its parameter edits are heard by the returned
 /// listener, as the plugin node hears them.
-fn served<F: Format>() -> (Active<Ipc>, <OutOfProcessRun as Hosting<F>>::Ear) {
+fn served<F: Format>() -> (Active<Ipc>, <OutOfProcessRun as Hosting<F>>::Ear)
+where
+    F::L: OutOfProcess,
+{
     let (ipc, heard) = <OutOfProcessRun as Hosting<F>>::load_hearing();
     let active = Active::activate(ipc, prepare(RATE, BLOCK, FloatWidth::F32))
         .unwrap_or_else(|(_, why)| panic!("{}: the served plugin activates: {why:?}", F::NAME));
@@ -209,7 +215,10 @@ impl HangGuard {
 /// **A host gesture crosses the wire and reaches the plugin in the server as it
 /// reaches one in process**: begin, the latest value, end on a helper parameter,
 /// nothing for an automatable one, and `NotDefined` at the call for it.
-fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>() {
+fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>()
+where
+    F::L: OutOfProcess,
+{
     use tutti_plugin_types::{EditOutcome, ParamRole};
     let (mut a, _heard) = served::<F>();
     let helper = spec::HELPER_ID;
@@ -372,7 +381,10 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
 /// A parameter value keeps its width across the wire: 0.3, which an `f32`
 /// cannot hold, is read back as sent (the wire carried an `f32` before version
 /// 31, which returned 0.30000001192092896).
-fn a_served_value_keeps_its_f64_width<F: Format>() {
+fn a_served_value_keeps_its_f64_width<F: Format>()
+where
+    F::L: OutOfProcess,
+{
     const SENT: f64 = 0.3;
     assert_ne!(
         f64::from(SENT as f32),
@@ -416,7 +428,10 @@ fn a_served_value_keeps_its_f64_width<F: Format>() {
 /// (the client checks only that the plugin declares it), and the server's own
 /// `Writes::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
 /// writable write sent the same way, and none for the meter.
-fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>() {
+fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>()
+where
+    F::L: OutOfProcess,
+{
     use tutti_plugin_contract::Kind;
 
     let (mut a, _) = served::<F>();

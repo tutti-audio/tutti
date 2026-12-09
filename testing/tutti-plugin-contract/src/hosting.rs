@@ -10,14 +10,16 @@
 use std::borrow::BorrowMut;
 use std::sync::Arc;
 
-use tutti_fixtures::{HANG_GUARD, block_on, detached_work, executor, plugin_server, wait_until};
+use tutti_fixtures::{
+    HANG_GUARD, block_on, detached_work, executor, plugin_server, set_env, wait_until,
+};
 use tutti_plugin_ipc::{
     EditorLoader, Ipc, IpcConfig, IpcController, IpcEvent, Launched, LoadRequest,
 };
 use tutti_plugin_types::{
     AutomationMode, Control, Driven, EditPasses, Editor, Features, IpcError, IpcResult, LoadStage,
-    Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError,
-    PluginFormat, PluginRef, PluginResult, SampleRate, StateError, StateUse, Wraps,
+    Loaded, MainThreadMarker, MainWorkHandle, OutOfProcess, ParamEdit, PluginDescriptor,
+    PluginError, PluginFormat, PluginRef, PluginResult, SampleRate, StateError, StateUse, Wraps,
 };
 
 use crate::spec::Param;
@@ -251,7 +253,10 @@ fn no_editor(
     })
 }
 
-impl<F: Format> Hosting<F> for OutOfProcessRun {
+impl<F: Format> Hosting<F> for OutOfProcessRun
+where
+    F::L: OutOfProcess,
+{
     type L = Ipc;
     const GAPS: &'static [(&'static str, Gap)] = F::SERVED_GAPS;
     const ON_CALLERS_THREAD: bool = false;
@@ -283,8 +288,7 @@ impl<F: Format> Hosting<F> for OutOfProcessRun {
             PluginFormat::Vst3 => bundle_of(&F::module()),
             _ => F::module(),
         };
-        // SAFETY: set before any thread of this test reads it.
-        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", plugin_server()) };
+        set_env("TUTTI_PLUGIN_SERVER", plugin_server());
         let Launched { ipc, .. } = Ipc::launch(
             IpcConfig::new(),
             &LoadRequest {
