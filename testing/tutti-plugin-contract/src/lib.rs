@@ -12,7 +12,8 @@
 //! the hostings to run, `InProcess` and `OutOfProcess` (`cargo xtask
 //! check-hosting` fails a listing that leaves out a marker the format's loaded
 //! type implements), and each one listed is a run of every case:
-//! [`InProcessRun`] loads the plugin through the format's own host (tests under `in_process::`), [`OutOfProcessRun`] serves it from a
+//! [`InProcessRun`] loads the plugin through the format's own host (tests
+//! under `in_process::`), and [`OutOfProcessRun`] serves it from a
 //! `plugin-server` process (`out_of_process::`). A case is generic over
 //! [`Hosting`] and drives the plugin through `Loaded`, `Processor` and
 //! [`Shell`]; a case that reads the plugin through the format's own host is
