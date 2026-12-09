@@ -152,7 +152,7 @@ pub struct VbapPannerNode<F: Float> {
     /// The bearing (wrapped onto the circle when read), the height (clamped to the poles when
     /// read), the VBAP diffusion `0..1` (how many speakers a point source is smeared across;
     /// see [`Spread`]: it is not a `Mix`, because it blends nothing) and the mid/side stereo
-    /// width `0..` (1.0 is unchanged, above 1.0 is wider than the source; not an `Amplitude`
+    /// width `0..=12` (1.0 is unchanged, above 1.0 is wider than the source; not an `Amplitude`
     /// despite the matching range: it scales the SIDE component against the mid, see
     /// [`StereoWidth`]).
     cells: VbapPannerCells,
