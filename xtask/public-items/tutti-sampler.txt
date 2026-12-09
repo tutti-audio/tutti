@@ -224,5 +224,3 @@ struct voice::types::Voice
 trait SamplerFloat
 trait voice::node::sealed::VoiceDrive
 trait voice::node::sealed::Windowed
-trait voice::node_config::VoiceDrive
-trait voice::node_config::Windowed

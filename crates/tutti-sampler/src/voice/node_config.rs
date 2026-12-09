@@ -7,7 +7,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
     ForkCause, HasParam, HasParams, HostValues, Initials, NodeConfig, RenderMode, Shared,
 };
-use tutti_rt::{AtomicCell, Mutex, Publisher};
+use tutti_rt::{AtomicCell, Mutex};
 use tutti_units::{Amplitude, Cents, PlaybackRate, StretchFactor, UnitAddr, UnitParam};
 
 use super::command::GainError;
@@ -26,18 +26,7 @@ use super::types::{PlayDirection, Playback, Voice, VoiceSource};
 use crate::SamplerFloat;
 use crate::streamer::StreamHandle;
 
-/// How a [`VoiceNodeConfig`] drives its voice, fixed by the type: [`Free`],
-/// [`Placed`] or [`Streamed`].
-pub trait VoiceDrive: super::node::sealed::VoiceDrive {}
-impl<D: super::node::sealed::VoiceDrive> VoiceDrive for D {}
-
-/// A drive that places the voice on the transport at a window: [`Placed`] or
-/// [`Streamed`].
-pub trait Windowed:
-    super::node::sealed::Windowed + VoiceDrive<Head = Publisher<VoiceWindow>>
-{
-}
-impl<D: super::node::sealed::Windowed> Windowed for D {}
+pub use super::node::sealed::{VoiceDrive, Windowed};
 
 /// A voice on its own cursor, played and stopped through its steering.
 #[derive(Clone, Copy, Debug)]
@@ -49,8 +38,8 @@ pub struct Placed;
 #[derive(Clone, Copy, Debug)]
 pub struct Streamed;
 
-impl super::node::sealed::Windowed for Placed {}
-impl super::node::sealed::Windowed for Streamed {}
+impl Windowed for Placed {}
+impl Windowed for Streamed {}
 
 /// What the voice reads.
 #[derive(Clone)]

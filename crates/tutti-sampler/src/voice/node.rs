@@ -100,6 +100,8 @@ pub(super) mod sealed {
     use super::{DiskVoice, Initials, NodeParts, Steering, Voice, VoiceWindow};
     use crate::SamplerFloat;
 
+    /// How a [`VoiceNodeConfig`](super::VoiceNodeConfig) drives its voice, fixed by the
+    /// type: [`Free`](super::Free), [`Placed`](super::Placed) or [`Streamed`](super::Streamed).
     pub trait VoiceDrive: Clone + std::fmt::Debug + Send + Sync + 'static {
         /// The control side of the drive: the cell a host writes that says how
         /// the voice is driven, and which the fork source and the node's
@@ -131,8 +133,8 @@ pub(super) mod sealed {
         fn initial(steering: Steering, window: VoiceWindow, initials: Initials) -> Initials;
     }
 
-    /// The drives a window drives: [`Placed`](super::Placed) and
-    /// [`Streamed`](super::Streamed).
+    /// A drive that places the voice on the transport at a window:
+    /// [`Placed`](super::Placed) or [`Streamed`](super::Streamed).
     pub trait Windowed: Clone + std::fmt::Debug + Send + Sync + 'static {}
 }
 
