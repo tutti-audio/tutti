@@ -309,7 +309,9 @@ impl OutputParameterChangesImpl {
             Some(())
         });
         // Counted once the read is whole: a refused read is made again.
-        self.outside.add(outside);
+        if read.is_some() {
+            self.outside.add(outside);
+        }
         read.ok_or(Busy)
     }
 

@@ -32,8 +32,8 @@ use tutti_graph_node::Offset;
 use tutti_plugin_types::PointPool;
 use tutti_plugin_types::Window;
 use tutti_plugin_types::{ParameterChanges, ParameterPoint, ParameterQueue};
+use tutti_units::Normalized;
 use tutti_units::ParamId;
-use tutti_units::{Normalized, Samples};
 
 use tutti_rt::{AudioThreadCell, BorrowGuard};
 
@@ -42,9 +42,7 @@ use tutti_rt::{AudioThreadCell, BorrowGuard};
 /// construction.
 ///
 /// The host reaches the list only through [`try_begin`](Self::try_begin)'s
-/// [`ParamStaging`] (to stage a block) or
-/// [`fill_changes`](Self::fill_changes) (to read what the plugin
-/// wrote); both take `try_` borrows and count a refusal in
+/// [`ParamStaging`] (to stage a block); it takes `try_` borrows and counts a refusal in
 /// [`busy`](Self::busy), so a plugin thread still inside the list or one of
 /// its queues costs the host a skipped block, never a wait or a panic.
 #[derive(OpaqueDebug)]
@@ -123,8 +121,7 @@ impl ParameterChangesImpl {
     }
 
     /// How many calls the host skipped because a plugin thread held the list
-    /// or one of its queues ([`try_begin`](Self::try_begin),
-    /// [`fill_changes`](Self::fill_changes)).
+    /// or one of its queues ([`try_begin`](Self::try_begin)).
     pub fn busy(&self) -> u64 {
         self.busy.get()
     }
@@ -201,51 +198,6 @@ impl ParameterChangesImpl {
             None => Some(false),
         });
         all
-    }
-
-    /// Appends the plugin's emitted parameter changes to a caller-supplied
-    /// pooled [`ParameterChanges`], each point `start` frames later: the
-    /// frames of the block that precede the call's own. The caller clears `out`
-    /// ([`ParameterChanges::clear`], which hands its queues back to its spares
-    /// with their point storage kept) once per block, so a block rendered in
-    /// several calls collects every call's points in order, and for an `out`
-    /// built [`ParameterChanges::reserved`] this never allocates: past a
-    /// queue's room with `out`'s pool spent, the queue keeps the parameter's
-    /// latest value, counted in [`ParameterChanges::points_overflowed`].
-    ///
-    /// `false`, counted in [`busy`](Self::busy) (which also counts the refused
-    /// [`try_begin`](Self::try_begin)s, so a caller reports a refused read from
-    /// this answer, not from `busy`'s change), while a plugin thread is
-    /// inside the list or one of its queues: the read yields nothing, and `out`
-    /// keeps what it held before the call ([`ParameterChanges::append_all_or_none`]),
-    /// the points of the calls before this one.
-    #[must_use = "a refused read yields nothing"]
-    pub fn fill_changes(&self, out: &mut ParameterChanges, start: Samples) -> bool {
-        let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
-        let read = out.append_all_or_none(|out| {
-            let Some(inner) = self.inner.try_borrow() else {
-                self.count_busy();
-                return None;
-            };
-            for queue in self.queues.iter().take(inner.live) {
-                let Some(state) = queue.try_stage() else {
-                    self.count_busy();
-                    return None;
-                };
-                // The plugin answered with a bare `ParamID`, and VST3 ids are opaque: tag it.
-                let param_id = state.param_id();
-                state.for_each_point(|point| {
-                    // The block is not known here, as in `addPoint`: any frame is in range.
-                    let at = Offset::clamped(
-                        point.sample_offset.get().saturating_add(start),
-                        Samples::new(i32::MAX as usize),
-                    );
-                    out.add_change(param_id, at, point.value);
-                });
-            }
-            Some(())
-        });
-        read.is_some()
     }
 
     /// Counts the points of `changes` that `block` holds none of (a frame past

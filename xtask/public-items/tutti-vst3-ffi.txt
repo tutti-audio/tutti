@@ -84,7 +84,6 @@ fn com::parameters::param_changes::ParamStaging::refill
 fn com::parameters::param_changes::ParamStaging::refill_where
 fn com::parameters::param_changes::ParameterChangesImpl::busy
 fn com::parameters::param_changes::ParameterChangesImpl::count_unheld
-fn com::parameters::param_changes::ParameterChangesImpl::fill_changes
 fn com::parameters::param_changes::ParameterChangesImpl::hold_queue_as_plugin
 fn com::parameters::param_changes::ParameterChangesImpl::points_dropped
 fn com::parameters::param_changes::ParameterChangesImpl::try_begin

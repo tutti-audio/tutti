@@ -1,4 +1,5 @@
 use super::*;
+use tutti_units::Samples;
 
 use super::super::MIN_POINT_ROOM;
 #[cfg(test)]
@@ -36,7 +37,7 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     drop(staging);
 
     let mut out = ParameterChanges::reserved(4, 4);
-    assert!(list.fill_changes(&mut out, Samples::ZERO));
+    assert!(read_back(&list, &mut out, Samples::ZERO));
     let points = |id: u32| -> Vec<(i32, f64)> {
         out.queues
             .iter()
@@ -56,6 +57,35 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     );
     assert_eq!(points(9), [(0, 0.4)]);
     assert!(points(11).is_empty());
+}
+
+/// What the plugin's list holds, appended to `out` with each point `start`
+/// frames later; `false`, counted in `busy`, with `out` as it was while a
+/// plugin thread holds the list or a queue.
+fn read_back(list: &ParameterChangesImpl, out: &mut ParameterChanges, start: Samples) -> bool {
+    let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
+    out.append_all_or_none(|out| {
+        let Some(inner) = list.inner.try_borrow() else {
+            list.count_busy();
+            return None;
+        };
+        for queue in list.queues.iter().take(inner.live) {
+            let Some(state) = queue.try_stage() else {
+                list.count_busy();
+                return None;
+            };
+            let param_id = state.param_id();
+            state.for_each_point(|point| {
+                let at = Offset::clamped(
+                    point.sample_offset.get().saturating_add(start),
+                    Samples::new(i32::MAX as usize),
+                );
+                out.add_change(param_id, at, point.value);
+            });
+        }
+        Some(())
+    })
+    .is_some()
 }
 
 /// A list of `queues` queues of `points` each, with no pool: the
@@ -94,7 +124,7 @@ fn a_refill_leaves_out_the_parameter_it_refuses() {
         .unwrap();
     assert_eq!(list.points_dropped(), 2, "the refused queue's points");
     let mut out = ParameterChanges::reserved(4, 4);
-    assert!(list.fill_changes(&mut out, Samples::ZERO));
+    assert!(read_back(&list, &mut out, Samples::ZERO));
     let ids: Vec<u32> = out.queues.iter().map(|q| q.param_id.get()).collect();
     assert_eq!(ids, [0, 2], "parameter 1 never reaches the list");
 }
@@ -270,9 +300,9 @@ fn add_parameter_data_reuses_pooled_queues() {
             block(id);
         }
     });
-    // Reserved: `fill_changes` fills within the set's room.
+    // Reserved: `read_back` fills within the set's room.
     let mut out = ParameterChanges::reserved(4, 1);
-    assert!(changes.fill_changes(&mut out, Samples::ZERO));
+    assert!(read_back(&changes, &mut out, Samples::ZERO));
     assert_eq!(out.queues.len(), 1);
     assert_eq!(out.queues[0].points.len(), 1);
     assert_eq!(changes.pooled(), 4);
@@ -372,12 +402,12 @@ fn emitted_changes_drain_into_the_reserved_set_without_allocating() {
         }
     };
     emit(0..pooled, None);
-    assert!(list.fill_changes(&mut out, Samples::ZERO));
+    assert!(read_back(&list, &mut out, Samples::ZERO));
     let storage = out.point_storage();
     assert_no_alloc::assert_no_alloc(|| {
         emit(pooled..2 * pooled, Some(2 * pooled));
         out.clear();
-        assert!(list.fill_changes(&mut out, Samples::ZERO));
+        assert!(read_back(&list, &mut out, Samples::ZERO));
     });
     assert_eq!(out.point_storage(), storage);
     assert_eq!(out.points_overflowed(), 1);
@@ -674,7 +704,7 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
         let mut out = ParameterChanges::reserved(2, 4);
         assert!(
-            !list.fill_changes(&mut out, Samples::ZERO),
+            !read_back(&list, &mut out, Samples::ZERO),
             "the read is refused"
         );
         assert!(out.is_empty(), "and leaves nothing half read");
@@ -741,7 +771,7 @@ fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_bef
     );
     assert_eq!(list.points_dropped(), 0);
     let mut out = ParameterChanges::reserved(2, 8);
-    assert!(list.fill_changes(&mut out, Samples::ZERO));
+    assert!(read_back(&list, &mut out, Samples::ZERO));
     let frames: Vec<u32> = out.queues[0]
         .points
         .iter()
@@ -758,7 +788,7 @@ fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_bef
             },
         )
         .unwrap();
-    assert!(list.fill_changes(&mut out, Samples::new(32)));
+    assert!(read_back(&list, &mut out, Samples::new(32)));
     let frames: Vec<u32> = out.queues[0]
         .points
         .iter()
@@ -790,7 +820,7 @@ fn a_refused_read_leaves_the_points_of_the_calls_before_it() {
         len: Samples::new(32),
     };
     list.begin().refill(&changes, early).unwrap();
-    assert!(list.fill_changes(&mut out, Samples::ZERO));
+    assert!(read_back(&list, &mut out, Samples::ZERO));
     let frames = |out: &ParameterChanges, id: u32| -> Vec<u32> {
         out.queue(ParamId::new(id))
             .map(|q| q.points.iter().map(|p| p.sample_offset.get()).collect())
@@ -805,7 +835,7 @@ fn a_refused_read_leaves_the_points_of_the_calls_before_it() {
     list.begin().refill(&changes, late).unwrap();
     {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(1);
-        assert!(!list.fill_changes(&mut out, Samples::new(32)));
+        assert!(!read_back(&list, &mut out, Samples::new(32)));
     }
     assert_eq!(frames(&out, 7), [0, 5], "parameter 7's read was undone");
     assert_eq!(
@@ -814,7 +844,7 @@ fn a_refused_read_leaves_the_points_of_the_calls_before_it() {
         "parameter 8 has nothing"
     );
     assert_eq!(list.busy(), 1);
-    assert!(list.fill_changes(&mut out, Samples::new(32)), "released");
+    assert!(read_back(&list, &mut out, Samples::new(32)), "released");
     assert_eq!(frames(&out, 7), [0, 5, 40], "the third point, a block on");
     assert_eq!(frames(&out, 8), [41]);
 }

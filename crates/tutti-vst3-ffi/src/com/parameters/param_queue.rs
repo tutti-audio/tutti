@@ -154,7 +154,8 @@ impl QueueState {
         self.points.push_front(point).is_ok()
     }
 
-    /// Iterates over each `ParameterPoint` in this queue. RT-safe.
+    /// Iterates over each `ParameterPoint` in this queue.
+    #[cfg(test)]
     pub(crate) fn for_each_point(&self, mut f: impl FnMut(&ParameterPoint)) {
         for point in self.points.iter() {
             f(point);

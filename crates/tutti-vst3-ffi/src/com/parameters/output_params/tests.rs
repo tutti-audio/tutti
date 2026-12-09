@@ -300,3 +300,22 @@ fn a_value_outside_the_unit_interval_is_clamped_at_the_read() {
     assert_eq!(changes.fill_changes(&mut out, window(0, 4)), Ok(()));
     assert_eq!(read(&out), [(1, vec![(0, 1.0), (1, 0.0), (2, 0.0)])]);
 }
+
+/// **A refused read counts no out-of-window point**: queue 0 holds a stamp past
+/// the window and queue 1 is held, so the read is refused and made again; the
+/// point is counted once, by the read that is whole.
+#[test]
+fn a_refused_read_counts_no_point_outside_the_block() {
+    let changes = list(2, 4);
+    plugin_emits(&changes, 1, &[(9, 0.5)]);
+    plugin_emits(&changes, 2, &[(1, 0.5)]);
+    let mut out = ParameterChanges::reserved(2, 4);
+    {
+        let _plugin_in_addpoint = changes.hold_queue(1);
+        assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
+        assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
+    }
+    assert_eq!(changes.points_outside_block(), 0);
+    assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Ok(()));
+    assert_eq!(changes.points_outside_block(), 1);
+}
