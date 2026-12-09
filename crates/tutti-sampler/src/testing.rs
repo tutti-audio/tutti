@@ -82,40 +82,58 @@ pub fn source_config<F: Float, S: ReadsAs<F>>(
     }
 }
 
-/// The node over `source`, played as `play` says: placed when the source has a window,
-/// free-running when it has none. `play`'s gain, speed and loop replace the source's.
+/// `source` with `play`'s gain, speed and loop in place of its own.
+fn source_played<F: crate::SamplerFloat>(
+    source: MemorySourceConfig<F>,
+    play: crate::Playback,
+) -> MemorySourceConfig<F> {
+    let source = source.gain(play.gain).speed(play.speed);
+    match play.loop_ {
+        Some(looped) => source.looped(looped),
+        None => source,
+    }
+}
+
+/// The free-running node over `source`, played as `play` says: `play`'s gain,
+/// speed and loop replace the source's.
 ///
 /// # Panics
 ///
-/// On a non-finite gain in `play`: a test's gain is a literal.
-pub fn voice_node<F: crate::SamplerFloat>(
+/// On a non-finite gain in `play` or a source with a window: a test's gain is a
+/// literal, and its source is free.
+pub fn free_voice_node<F: crate::SamplerFloat>(
     source: MemorySourceConfig<F>,
     play: crate::Playback,
-) -> crate::VoiceNode<F> {
-    use crate::VoiceNodeConfig;
-    let source = source.gain(play.gain).speed(play.speed);
-    let source = match play.loop_ {
-        Some(looped) => source.looped(looped),
-        None => source,
-    };
-    let expected = "a test's gain is finite";
-    if source.window_value().is_some() {
-        let config = VoiceNodeConfig::placed(source).expect(expected);
-        crate::VoiceNode::from(
-            config
-                .direction(play.direction)
-                .stretch(play.stretch)
-                .pitch(play.pitch),
-        )
-    } else {
-        let config = VoiceNodeConfig::free(source).expect(expected);
-        crate::VoiceNode::from(
-            config
-                .direction(play.direction)
-                .stretch(play.stretch)
-                .pitch(play.pitch),
-        )
-    }
+) -> crate::VoiceNode<F, crate::Free> {
+    let config = crate::VoiceNodeConfig::free(source_played(source, play))
+        .expect("a test's gain is finite and its source free");
+    crate::VoiceNode::from(
+        config
+            .direction(play.direction)
+            .stretch(play.stretch)
+            .pitch(play.pitch),
+    )
+}
+
+/// The node over `source`, placed on the transport at its window and played as
+/// `play` says: `play`'s gain, speed and loop replace the source's.
+///
+/// # Panics
+///
+/// On a non-finite gain in `play` or a source with no window: a test's gain is
+/// a literal, and its source is placed.
+pub fn placed_voice_node<F: crate::SamplerFloat>(
+    source: MemorySourceConfig<F>,
+    play: crate::Playback,
+) -> crate::VoiceNode<F, crate::Placed> {
+    let config = crate::VoiceNodeConfig::placed(source_played(source, play))
+        .expect("a test's gain is finite and its source placed");
+    crate::VoiceNode::from(
+        config
+            .direction(play.direction)
+            .stretch(play.stretch)
+            .pitch(play.pitch),
+    )
 }
 
 /// A stereo source config over `wave`, free-running.
@@ -142,9 +160,9 @@ pub fn placed_config<F: Float, S: ReadsAs<F>>(
 /// `node` with fresh cells and the controls that write them, without a graph:
 /// what a test that drives a node by hand steers it through. A node inserted
 /// into a graph takes its controls from `into_parts`.
-pub fn controlled<F: crate::SamplerFloat>(
-    node: crate::VoiceNode<F>,
-) -> (crate::VoiceNode<F>, crate::VoiceNodeControls<F>) {
+pub fn controlled<F: crate::SamplerFloat, D: crate::VoiceDrive>(
+    node: crate::VoiceNode<F, D>,
+) -> (crate::VoiceNode<F, D>, crate::VoiceNodeControls<F, D>) {
     node.controlled()
 }
 

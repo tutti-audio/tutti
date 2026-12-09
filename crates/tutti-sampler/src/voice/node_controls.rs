@@ -20,6 +20,7 @@ use tutti_rt::{AtomicCell, Mutex, Param, Publisher};
 use tutti_units::{Amplitude, PlaybackRate, UnitParam};
 
 use super::command::GainError;
+use super::node_config::{Free, VoiceDrive, Windowed};
 
 /// Whether a streamed voice's node holds its stream's reader.
 ///
@@ -59,7 +60,7 @@ pub(crate) type SteeringCell = Publisher<Steering>;
 /// [`stop`](Self::stop) it on its own cursor.
 ///
 /// A voice placed on the transport has none
-/// ([`VoiceNodeControls::steering`] is `None`): its window says when it sounds,
+/// ([`VoiceNodeControls::steering`] exists only for a [`Free`] voice): its window says when it sounds,
 /// so playing or stopping it by hand is unwritable.
 ///
 /// A free-running voice reads forwards, or backwards when built reversed, on its
@@ -124,30 +125,18 @@ impl FreeRunning {
     }
 }
 
-/// How a voice is driven, fixed for the node's life: a free-running voice has
-/// a steering and no window, a placed voice a window and no steering. No cell
-/// turns one into the other, so a window never goes from none to some and a
-/// placed voice is never steered by hand.
+/// The cells a node reads, shared by its controls and its fork source: the
+/// drive's own (a free voice's steering, a windowed voice's window), the loop
+/// and the direction.
 #[derive(Clone, Debug)]
-pub(crate) enum Driving {
-    /// On its own cursor: written through [`FreeRunning`].
-    Free(FreeRunning),
-    /// On the transport: the window the session or a host moves.
-    Placed(Publisher<VoiceWindow>),
-}
-
-/// The cells a node reads, shared by its controls and its fork source.
-#[derive(Clone, Debug)]
-pub(crate) struct Cells {
-    pub(crate) driving: Driving,
+pub(crate) struct Cells<H> {
+    /// The cell that says how the voice is driven: the drive's head: a [`FreeRunning`] or the window's publisher.
+    pub(crate) drive: H,
     /// The voice's loop. A streamed voice's is its [`StreamHandle`]'s cell; a
     /// memory voice's is the node's alone.
     pub(crate) looping: ControlCell<Option<Loop>>,
     /// The voice's direction, held as the loop is.
     pub(crate) direction: ControlCell<PlayDirection>,
-    /// The voice's varispeed: the node writes it into a streamed voice's
-    /// playback cells.
-    pub(crate) speed: Publisher<PlaybackRate>,
 }
 
 /// The controls of a standalone [`VoiceNode`](super::node::VoiceNode): what its
@@ -156,11 +145,12 @@ pub(crate) struct Cells {
 /// direction and speed. For a voice that streams, it owns the disk
 /// [`StreamHandle`] that feeds it.
 ///
-/// A voice is **free-running or placed for the node's life**.
-/// [`steering`](Self::steering) is `Some` only for a free voice and
-/// [`window_cell`](Self::window_cell) only for a placed one, so playing a placed
-/// voice by hand, or freeing it by publishing no window, cannot be written. A
-/// placed voice's window can still be moved.
+/// A voice is **free-running or placed for the node's life**, which its drive
+/// `D` says. [`steering`](Self::steering) exists only for a [`Free`] voice and
+/// [`window_cell`](Self::window_cell) only for a [`Windowed`] one ([`Placed`](super::node_config::Placed) or
+/// [`Streamed`](super::node_config::Streamed)), so playing a placed voice by hand, or freeing it by
+/// publishing no window, cannot be written. A placed voice's window can still
+/// be moved.
 ///
 /// # Who writes and who reads each cell
 ///
@@ -202,9 +192,30 @@ pub(crate) struct Cells {
 /// // A standalone voice node has no door for a pool's wave swap.
 /// let _ = parts.controls.replace_wave(tutti_sampler::SlotId(0), wave);
 /// ```
+///
+/// A placed voice has no steering:
+///
+/// ```compile_fail,E0599
+/// # use tutti_sampler::{Placed, VoiceNodeControls};
+/// fn steer(controls: &VoiceNodeControls<f32, Placed>) {
+///     let _ = controls.steering();
+/// }
+/// ```
+///
+/// A free voice has no window:
+///
+/// ```compile_fail,E0599
+/// # use tutti_sampler::{Free, VoiceNodeControls};
+/// fn place(controls: &VoiceNodeControls<f32, Free>) {
+///     let _ = controls.window_cell();
+/// }
+/// ```
 #[derive(Clone, Debug)]
-pub struct VoiceNodeControls<F: SamplerFloat> {
-    pub(crate) cells: Cells,
+pub struct VoiceNodeControls<F: SamplerFloat, D: VoiceDrive> {
+    pub(crate) cells: Cells<D::Head>,
+    /// The voice's varispeed: the node writes it into a streamed voice's
+    /// playback cells.
+    pub(crate) speed: Publisher<PlaybackRate>,
     /// The voice's gain: the cell the node reads once per block.
     pub(crate) gain: Param<Amplitude>,
     /// The gain by address ([`UnitParam::Volume`]), for a host that sets params
@@ -217,9 +228,10 @@ pub struct VoiceNodeControls<F: SamplerFloat> {
     hold: Option<Arc<AtomicCell<StreamHold>>>,
 }
 
-impl<F: SamplerFloat> VoiceNodeControls<F> {
+impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeControls<F, D> {
     pub(crate) fn new(
-        cells: Cells,
+        cells: Cells<D::Head>,
+        speed: Publisher<PlaybackRate>,
         gain: Param<Amplitude>,
         params: ParamSet,
         stream: Option<Arc<Mutex<StreamHandle<F>>>>,
@@ -227,41 +239,11 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     ) -> Self {
         Self {
             cells,
+            speed,
             gain,
             params,
             stream,
             hold,
-        }
-    }
-
-    /// The play state of a free-running voice; `None` for a placed one, whose
-    /// window says when it sounds.
-    #[must_use]
-    pub fn steering(&self) -> Option<&FreeRunning> {
-        match &self.cells.driving {
-            Driving::Free(steering) => Some(steering),
-            Driving::Placed(_) => None,
-        }
-    }
-
-    /// The cell holding a placed voice's window; `None` for a free-running
-    /// voice.
-    ///
-    /// A window is a [`Beat`](tutti_units::Beat) (`f64`) plus an optional
-    /// duration: two values, and a precision the transport cannot afford to
-    /// lose, so it is no scalar param (an `f32` beat position loses whole
-    /// frames past ~2²⁴). The node lends the cell once per block, so a window
-    /// published twice between two blocks plays the second. A fork of the node
-    /// taken after a publish starts from it. Stretch applies only to a placed
-    /// voice.
-    ///
-    /// The session writes it (`window()` on the key); a host driving a node by
-    /// hand publishes into it.
-    #[must_use]
-    pub fn window_cell(&self) -> Option<&Publisher<VoiceWindow>> {
-        match &self.cells.driving {
-            Driving::Free(_) => None,
-            Driving::Placed(window) => Some(window),
         }
     }
 
@@ -293,7 +275,7 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     /// (`speed()` on the key); a host driving a node by hand publishes into it.
     #[must_use]
     pub fn speed_cell(&self) -> &Publisher<PlaybackRate> {
-        &self.cells.speed
+        &self.speed
     }
 
     /// What the streamer reports of a disk voice's stream (whether it is still
@@ -342,5 +324,32 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     #[must_use]
     pub fn params(&self) -> &ParamSet {
         &self.params
+    }
+}
+
+impl<F: SamplerFloat> VoiceNodeControls<F, Free> {
+    /// The play state of a free-running voice.
+    #[must_use]
+    pub fn steering(&self) -> &FreeRunning {
+        &self.cells.drive
+    }
+}
+
+impl<F: SamplerFloat, D: Windowed> VoiceNodeControls<F, D> {
+    /// The cell holding a placed voice's window.
+    ///
+    /// A window is a [`Beat`](tutti_units::Beat) (`f64`) plus an optional
+    /// duration: two values, and a precision the transport cannot afford to
+    /// lose, so it is no scalar param (an `f32` beat position loses whole
+    /// frames past ~2²⁴). The node lends the cell once per block, so a window
+    /// published twice between two blocks plays the second. A fork of the node
+    /// taken after a publish starts from it. Stretch applies only to a placed
+    /// voice.
+    ///
+    /// The session writes it (`window()` on the key); a host driving a node by
+    /// hand publishes into it.
+    #[must_use]
+    pub fn window_cell(&self) -> &Publisher<VoiceWindow> {
+        &self.cells.drive
     }
 }

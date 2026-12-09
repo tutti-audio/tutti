@@ -39,8 +39,10 @@ use tutti_buffers::Mono;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
 use tutti_graph_node::{NodeKey, Prepare, TransportPosition, Unforkable};
-use tutti_sampler::testing::{MockTransport, source_config, voice_node};
-use tutti_sampler::{MemorySourceConfig, Playback, VoiceNode, VoiceWindow};
+use tutti_sampler::testing::{MockTransport, placed_voice_node, source_config};
+use tutti_sampler::{
+    MemorySourceConfig, Placed, Playback, VoiceNode, VoiceNodeControls, VoiceWindow,
+};
 use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -63,8 +65,8 @@ fn voice_at(start: f64) -> MemorySourceConfig<f32> {
     )
 }
 
-fn node_at(start: f64) -> VoiceNode<f32> {
-    voice_node(voice_at(start), Playback::default())
+fn node_at(start: f64) -> VoiceNode<f32, Placed> {
+    placed_voice_node(voice_at(start), Playback::default())
 }
 
 /// Peak over a 64-frame block of `node` under a transport rolling at `beat`
@@ -77,7 +79,7 @@ fn peak(node: &mut dyn tutti_graph_node::Node, beat: f64) -> f32 {
 }
 
 /// A graph holding `node` at key 1 on output 0, committed; its controls.
-fn graph_with(node: VoiceNode<f32>) -> (Editor, Executor, tutti_sampler::VoiceNodeControls<f32>) {
+fn graph_with(node: VoiceNode<f32, Placed>) -> (Editor, Executor, VoiceNodeControls<f32, Placed>) {
     let (mut ed, mut exec) = Editor::new(Prepare::new(RATE, MaxBlock::of(Samples::new(256))));
     let handle = ed.insert(NodeKey(1), "voice", node).controls;
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(1), 0))])
@@ -133,7 +135,6 @@ fn a_queued_placement_moves_a_live_voice() {
 
     handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(10.0), BeatDuration::new(1.0)));
 
     assert!(
@@ -181,7 +182,6 @@ fn a_command_reaches_a_node_across_a_commit() {
 
     handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(10.0), BeatDuration::new(1.0)));
 
     assert!(
@@ -214,7 +214,6 @@ fn a_fork_steals_no_commands() {
 
     handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(10.0), BeatDuration::new(1.0)));
 
     // The fork renders first, and must take nothing.
@@ -258,7 +257,6 @@ fn a_placement_sent_after_the_insert_reaches_a_fork() {
 
     handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(10.0), BeatDuration::new(1.0)));
 
     let (_after_ed, mut after) = ed.fork(ForkTarget::MainOutput, prepare).expect("forks");
@@ -285,7 +283,6 @@ fn the_latest_placement_wins() {
     let (mut first_only, first_handle) = tutti_sampler::testing::controlled(node_at(0.0));
     first_handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(10.0), BeatDuration::new(1.0)));
     assert!(
         peak(&mut first_only, 10.0) > 0.5,
@@ -295,11 +292,9 @@ fn the_latest_placement_wins() {
     let (mut node, handle) = tutti_sampler::testing::controlled(node_at(0.0));
     handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(10.0), BeatDuration::new(1.0)));
     handle
         .window_cell()
-        .expect("a placed voice")
         .publish(VoiceWindow::span(Beat::new(20.0), BeatDuration::new(1.0)));
     assert!(
         peak(&mut node, 10.0) < 1e-6,
@@ -321,7 +316,7 @@ fn a_speed_published_after_the_insert_reaches_a_fork() {
     const LEN: usize = 1_024;
     let samples: Vec<f32> = (0..LEN).map(|i| i as f32 / LEN as f32).collect();
     let wave = Arc::new(Wave::from_mono(SampleRate::SR_48K, Mono::new(&samples)));
-    let node = voice_node(
+    let node = placed_voice_node(
         source_config(
             wave,
             ChannelLayout::MONO,

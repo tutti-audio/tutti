@@ -11,8 +11,8 @@ use crate::streamed_patch::{declared, streamed_config};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_sampler::{
-    MemorySourceConfig, OpenError, StreamPhase, StreamStart, Streamed, VoiceNode, VoiceNodeConfig,
-    VoiceWindow,
+    MemorySourceConfig, OpenError, Placed, StreamPhase, StreamStart, Streamed, VoiceDrive,
+    VoiceNode, VoiceNodeConfig, VoiceWindow,
 };
 use tutti_session::{AudioData, Key, LoadError, OpenStreamError, Session, Tier};
 use tutti_units::{Beat, SampleRate};
@@ -123,52 +123,50 @@ fn primed(s: &Session) -> bool {
 }
 
 /// A voice declared in a session, and the node's key.
-type Declare = Box<dyn FnOnce(&mut Session) -> Key<VoiceNode<f32>>>;
+type Declare<D> = Box<dyn FnOnce(&mut Session) -> Key<VoiceNode<f32, D>>>;
 
-/// The voice over the file's `load_audio` handle at beat 0, loaded in the tier
-/// `streamed` names: the wave of a resident load, the stream a streamed load's
-/// path opens. The session is returned with it: it owns the streamer that feeds
-/// a streamed voice's ring, which ends with it.
-fn voice_of(path: &Path, streamed: bool) -> (Session, Declare) {
-    let mut s = offline_48k();
-    let audio = tutti_fixtures::block_on(s.load_audio(path).tier(if streamed {
-        Tier::Streamed
-    } else {
-        Tier::Resident
-    }))
-    .expect("loads");
-    let window = VoiceWindow::from(Beat::new(0.0));
-    let voice: Declare = match audio.data() {
-        AudioData::Resident(wave) => {
-            let source = MemorySourceConfig::try_from(Arc::clone(wave))
-                .expect("a placeable wave")
-                .window(window);
-            let config = VoiceNodeConfig::placed(source).expect("a windowed source");
-            Box::new(move |s| declared(s, config, &[(0, 0)], false))
-        }
-        AudioData::Streamed(_) => {
-            let opened = tutti_fixtures::block_on(
-                s.open_stream(audio.asset().clone(), StreamStart::HEAD)
-                    .expect("a streamer"),
-            )
-            .expect("the file reads");
-            let (stream, reader) = s.apply(opened).expect("the session serves it");
-            let config = streamed_config(reader, stream, window);
-            Box::new(move |s| declared(s, config, &[(0, 0)], false))
-        }
-        other => panic!("unexpected load {other:?}"),
+/// The placed voice over the file's resident `load_audio` handle at beat 0: the
+/// wave of the load. The session is returned with it.
+fn resident_voice_of(path: &Path) -> (Session, Declare<Placed>) {
+    let s = offline_48k();
+    let audio = tutti_fixtures::block_on(s.load_audio(path).tier(Tier::Resident)).expect("loads");
+    let AudioData::Resident(wave) = audio.data() else {
+        panic!("unexpected load {:?}", audio.data());
     };
-    (s, voice)
+    let source = MemorySourceConfig::try_from(Arc::clone(wave))
+        .expect("a placeable wave")
+        .window(VoiceWindow::from(Beat::new(0.0)));
+    let config = VoiceNodeConfig::placed(source).expect("a windowed source");
+    (s, Box::new(move |s| declared(s, config, &[(0, 0)], false)))
+}
+
+/// The streamed voice over the file's streamed `load_audio` handle at beat 0:
+/// the stream the load's path opens. The session is returned with it: it owns
+/// the streamer that feeds the voice's ring, which ends with it.
+fn streamed_voice_of(path: &Path) -> (Session, Declare<Streamed>) {
+    let mut s = offline_48k();
+    let audio = tutti_fixtures::block_on(s.load_audio(path).tier(Tier::Streamed)).expect("loads");
+    let AudioData::Streamed(_) = audio.data() else {
+        panic!("unexpected load {:?}", audio.data());
+    };
+    let opened = tutti_fixtures::block_on(
+        s.open_stream(audio.asset().clone(), StreamStart::HEAD)
+            .expect("a streamer"),
+    )
+    .expect("the file reads");
+    let (stream, reader) = s.apply(opened).expect("the session serves it");
+    let config = streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)));
+    (s, Box::new(move |s| declared(s, config, &[(0, 0)], false)))
 }
 
 /// Renders `voice` on a rolling session for `frames` frames,
 /// waiting first for a streamed voice's ring to prime.
-fn play(voice: Declare, frames: usize) -> Vec<f32> {
+fn play<D: VoiceDrive>(voice: Declare<D>, frames: usize) -> Vec<f32> {
     play_in(&mut offline_48k(), voice, frames)
 }
 
 /// [`play`] in `s`.
-fn play_in(s: &mut Session, voice: Declare, frames: usize) -> Vec<f32> {
+fn play_in<D: VoiceDrive>(s: &mut Session, voice: Declare<D>, frames: usize) -> Vec<f32> {
     let _ = voice(s);
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread, and an
@@ -190,6 +188,52 @@ fn play_in(s: &mut Session, voice: Declare, frames: usize) -> Vec<f32> {
     out
 }
 
+/// The ramp file's frames, as `voice` of `what` plays them.
+fn assert_plays_the_files_samples<D: VoiceDrive>(what: &str, voice: Declare<D>) {
+    let heard = play(voice, 3_000);
+    // The transport starts on the render's next block, so the file begins
+    // a block or so in, under the engine's start fade: over
+    // `n = declick_frames(rate)` frames, frame `k` scales the output by the
+    // smootherstep at `x = (k + 1) / (n + 1)`. A clip at beat 0 plays the
+    // file's frame 0 on the fade's frame 0, and no fade gain and no file
+    // frame is zero, so the first sound is the file's frame 0 times
+    // `s(1 / (n + 1))`. Past the fade the output is the file's frames, one
+    // per frame.
+    let n = tutti_graph_node::declick_frames(SampleRate::of(RATE)).get();
+    let gain = |k: usize| {
+        let x = (k + 1) as f64 / (n + 1) as f64;
+        x * x * x * (6.0 * x * x - 15.0 * x + 10.0)
+    };
+    // The file's frame 0 is output frame `first`, the first sound.
+    let first = heard
+        .iter()
+        .position(|&x| x != 0.0)
+        .unwrap_or_else(|| panic!("{what}: silent"));
+    let want = f64::from(value(0)) * gain(0);
+    assert!(
+        (f64::from(heard[first]) - want).abs() <= want * 1e-3,
+        "{what}: the first sound {} is not the file's frame 0 under the fade's frame 0, {want}",
+        heard[first]
+    );
+    assert!(first <= 2 * BLOCK, "{what}: began at frame {first}");
+    for k in 0..n {
+        let want = f64::from(value(k)) * gain(k);
+        assert!(
+            (f64::from(heard[first + k]) - want).abs() <= 1e-8,
+            "{what}: fade frame {k}: {}, want {want}",
+            heard[first + k]
+        );
+    }
+    for k in 1_100..2_000 {
+        assert_eq!(
+            heard[first + k],
+            value(k),
+            "{what}: file frame {k} at output frame {}",
+            first + k
+        );
+    }
+}
+
 /// **A clip of either tier plays the file's own samples.** The same ramp file
 /// declared resident and streamed: each is checked against the ramp the test
 /// wrote (frame `i` is `value(i)`), neither against the other.
@@ -198,51 +242,10 @@ fn a_clip_of_either_tier_plays_the_files_samples() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
     write_ramp(&path);
-    for residency in [false, true] {
-        let (_origin, voice) = voice_of(&path, residency);
-        let heard = play(voice, 3_000);
-        // The transport starts on the render's next block, so the file begins
-        // a block or so in, under the engine's start fade: over
-        // `n = declick_frames(rate)` frames, frame `k` scales the output by the
-        // smootherstep at `x = (k + 1) / (n + 1)`. A clip at beat 0 plays the
-        // file's frame 0 on the fade's frame 0, and no fade gain and no file
-        // frame is zero, so the first sound is the file's frame 0 times
-        // `s(1 / (n + 1))`. Past the fade the output is the file's frames, one
-        // per frame.
-        let n = tutti_graph_node::declick_frames(SampleRate::of(RATE)).get();
-        let gain = |k: usize| {
-            let x = (k + 1) as f64 / (n + 1) as f64;
-            x * x * x * (6.0 * x * x - 15.0 * x + 10.0)
-        };
-        // The file's frame 0 is output frame `first`, the first sound.
-        let first = heard
-            .iter()
-            .position(|&x| x != 0.0)
-            .unwrap_or_else(|| panic!("{residency}: silent"));
-        let want = f64::from(value(0)) * gain(0);
-        assert!(
-            (f64::from(heard[first]) - want).abs() <= want * 1e-3,
-            "{residency}: the first sound {} is not the file's frame 0 under the fade's frame 0, {want}",
-            heard[first]
-        );
-        assert!(first <= 2 * BLOCK, "{residency}: began at frame {first}");
-        for k in 0..n {
-            let want = f64::from(value(k)) * gain(k);
-            assert!(
-                (f64::from(heard[first + k]) - want).abs() <= 1e-8,
-                "{residency}: fade frame {k}: {}, want {want}",
-                heard[first + k]
-            );
-        }
-        for k in 1_100..2_000 {
-            assert_eq!(
-                heard[first + k],
-                value(k),
-                "{residency}: file frame {k} at output frame {}",
-                first + k
-            );
-        }
-    }
+    let (_origin, resident) = resident_voice_of(&path);
+    assert_plays_the_files_samples("resident", resident);
+    let (_origin, streamed) = streamed_voice_of(&path);
+    assert_plays_the_files_samples("streamed", streamed);
 }
 
 /// **A stream plays on at its pitch after a re-rate**: a 48 kHz ramp file
@@ -255,7 +258,7 @@ fn a_stream_plays_on_at_its_pitch_after_a_rerate() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
     write_ramp(&path);
-    let (mut s, voice) = voice_of(&path, true);
+    let (mut s, voice) = streamed_voice_of(&path);
     let _ = voice(&mut s);
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread: wait for it.

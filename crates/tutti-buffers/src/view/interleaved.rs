@@ -1,12 +1,18 @@
 //! [`Interleaved`] and [`InterleavedMut`]: a flat run of whole frames that
 //! carries its own width.
 
+use super::bounds;
 use crate::ChannelLayout;
-use crate::{BufferError, Sample, bounds};
+use crate::{BufferError, Sample};
 use core::fmt;
 use core::iter::FusedIterator;
 use core::ops::Range;
 use tutti_units::Samples;
+
+/// The layout of one frame of `len` values: a channel per value.
+fn one_frame_layout(len: usize) -> Result<ChannelLayout, BufferError> {
+    ChannelLayout::try_from(len).map_err(BufferError::from)
+}
 
 /// Checks that `len` samples are whole frames of `layout`.
 fn check(len: usize, layout: ChannelLayout) -> Result<(), BufferError> {
@@ -74,8 +80,7 @@ impl<'a, S: Sample> Interleaved<'a, S> {
     /// [`BufferError::ZeroWidth`] for no values, and [`BufferError::Layout`]
     /// for more values than a layout holds.
     pub fn one_frame(data: &'a [S]) -> Result<Self, BufferError> {
-        let layout = ChannelLayout::try_from(data.len()).map_err(BufferError::from)?;
-        Self::new(data, layout)
+        Self::new(data, one_frame_layout(data.len())?)
     }
 
     /// Returns the width these frames carry.
@@ -263,8 +268,7 @@ impl<'a, S: Sample> InterleavedMut<'a, S> {
     ///
     /// The same as [`Interleaved::one_frame`].
     pub fn one_frame(data: &'a mut [S]) -> Result<Self, BufferError> {
-        let layout = ChannelLayout::try_from(data.len()).map_err(BufferError::from)?;
-        Self::new(data, layout)
+        Self::new(data, one_frame_layout(data.len())?)
     }
 
     /// Returns the width these frames carry.
@@ -285,14 +289,14 @@ impl<'a, S: Sample> InterleavedMut<'a, S> {
     #[inline]
     #[must_use]
     pub const fn frames(&self) -> Samples {
-        self.layout.from_interleaved_len(self.data.len())
+        self.as_interleaved().frames()
     }
 
     /// Returns whether there are no frames.
     #[inline]
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.data.is_empty()
+        self.as_interleaved().is_empty()
     }
 
     /// Returns the flat interleaved samples.

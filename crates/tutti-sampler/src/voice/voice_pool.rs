@@ -7,7 +7,9 @@
 //! [`slot`](super::slot), [`command`](super::command), [`pool`](super::pool),
 //! [`node`](super::node).
 
-use crate::testing::{controlled_pool, loop_frames, placed_config, source_config, voice_node};
+use crate::testing::{
+    controlled_pool, loop_frames, placed_config, placed_voice_node, source_config,
+};
 use tutti_buffers::Mono;
 
 use super::command::{GainError, VoicePoolControls};
@@ -171,7 +173,7 @@ fn resetting_a_fork_leaves_the_live_voice_playing() {
     let wave = make_wave(48_000);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let sampler = mono_placed(wave);
-    let node = voice_node(
+    let node = placed_voice_node(
         sampler,
         Playback {
             stretch: StretchFactor::new(2.0),
@@ -239,7 +241,7 @@ fn a_standalone_voices_fork_shares_no_stretch_state() {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let node = || {
         let sampler = mono_placed(Arc::clone(&wave));
-        voice_node(
+        placed_voice_node(
             sampler,
             Playback {
                 stretch: StretchFactor::new(2.0),
@@ -444,7 +446,7 @@ fn a_transport_seek_flushes_a_standalone_voice_node() {
 
     let transport = MockTransport::rolling(Beat::new(SILENT_BEAT), Bpm::of(120.0));
     let sampler = mono_placed(wave);
-    let mut node = voice_node(
+    let mut node = placed_voice_node(
         sampler,
         Playback {
             stretch: StretchFactor::new(2.0),
@@ -491,7 +493,7 @@ fn continuous_playback_does_not_flush_a_standalone_voice_node() {
 
     let transport = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     let sampler = mono_placed(wave);
-    let mut node = voice_node(
+    let mut node = placed_voice_node(
         sampler,
         Playback {
             stretch: StretchFactor::new(2.0),
@@ -603,7 +605,7 @@ fn a_voice_node_reads_a_wave_at_another_rate_at_any_block_length() {
         for via_tick in [false, true] {
             let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
             let sampler = mono_placed(Arc::clone(&wave));
-            let mut node = voice_node(
+            let mut node = placed_voice_node(
                 sampler,
                 Playback {
                     direction,
@@ -1132,7 +1134,7 @@ fn voice_node_is_a_standalone_graph_node() {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let sampler = placed_config(make_wave(100), VoiceWindow::from(Beat::new(0.0)));
 
-    let mut node = voice_node(sampler, Playback::default());
+    let mut node = placed_voice_node(sampler, Playback::default());
     assert_eq!(node.shape().audio_in().count(), 0);
     assert_eq!(node.shape().audio_out().count(), 2);
 
@@ -1159,7 +1161,7 @@ fn a_voices_fork_keeps_its_window_and_reads_the_renders_transport() {
         ChannelLayout::MONO,
         Some(VoiceWindow::from(Beat::new(2.0))),
     );
-    let NodeParts { fork, .. } = voice_node(sampler, Playback::default()).into_parts();
+    let NodeParts { fork, .. } = placed_voice_node(sampler, Playback::default()).into_parts();
     let mut node = fork
         .expect("a memory voice forks")
         .fork(tutti_graph_node::RenderMode::Realtime)
@@ -1557,7 +1559,7 @@ fn both_nodes_declare_their_width() {
             ChannelLayout::try_from(w).expect("a test width is small"),
             Some(VoiceWindow::default()),
         );
-        let vn = voice_node(sampler, Playback::default());
+        let vn = placed_voice_node(sampler, Playback::default());
         // A pool takes voices while it plays, so it promises no ceiling; a
         // node over a placed voice is the programme, which has no ring-out.
         for (what, shape, tail) in [

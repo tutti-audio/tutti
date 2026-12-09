@@ -186,10 +186,26 @@ impl<N: ?Sized> crate::Key<N> {
 
     /// Where a placed sampler voice sits on the transport: a
     /// [`VoiceWindow`](tutti_sampler::VoiceWindow) moves it. A voice is placed
-    /// or free-running for its node's life, so only a placed voice has a
-    /// window: a write to a free-running voice's names a value the node does
-    /// not have and fails at the call. Stretch applies only to a placed voice.
-    /// Only a node that publishes it has this method.
+    /// or free-running for its node's life, which its drive says, so only a
+    /// placed or streamed voice has a window: the key of a free-running voice
+    /// has no such method. Stretch applies only to a placed voice. Only a node
+    /// that publishes it has this method.
+    ///
+    /// ```
+    /// # use tutti_sampler::{Placed, VoiceNode};
+    /// # use tutti_session::Key;
+    /// fn place(clip: Key<VoiceNode<f32, Placed>>) {
+    ///     let _ = clip.window();
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0599
+    /// # use tutti_sampler::{Free, VoiceNode};
+    /// # use tutti_session::Key;
+    /// fn place(clip: Key<VoiceNode<f32, Free>>) {
+    ///     let _ = clip.window();
+    /// }
+    /// ```
     ///
     /// A write is staged and published by the next
     /// [`Session::update`](crate::Session::update); the voice reads the window

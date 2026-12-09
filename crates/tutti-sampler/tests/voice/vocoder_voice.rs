@@ -14,7 +14,7 @@ use tutti_buffers::{ChannelLayout, Interleaved, Planes, Wave};
 use tutti_dsp::{ColaGeometry, HopSize, PhaseVocoder, StftGeometry, WindowLength};
 use tutti_graph_node::{Env, Node, PlayClock, Published, TransportChanges, TransportPosition};
 use tutti_music::{FrameClock, LoopRange};
-use tutti_sampler::testing::{MockTransport, controlled_pool, voice_node};
+use tutti_sampler::testing::{MockTransport, controlled_pool, placed_voice_node};
 use tutti_sampler::{
     MemorySourceConfig, Placed, Playback, Row, SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig,
     VoicePoolControls, VoiceWindow,
@@ -337,7 +337,7 @@ fn a_stretching_memory_voice_declares_no_latency() {
         (1.0, 700.0),
         (1.5, -1200.0),
     ] {
-        let node = voice_node(
+        let node = placed_voice_node(
             source(&clip),
             Playback {
                 stretch: StretchFactor::new(stretch),
@@ -398,7 +398,7 @@ fn an_onset_lands_at_its_timeline_frame_through_a_node() {
         }
     };
     let clip = wave(30_000, &[&tone_from, &tone_from]);
-    let node = voice_node(
+    let node = placed_voice_node(
         source(&clip),
         Playback {
             stretch: StretchFactor::new(1.5),

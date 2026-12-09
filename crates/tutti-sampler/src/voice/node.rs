@@ -16,21 +16,20 @@ use crate::streamer::{ControlCell, StreamHandle};
 
 use super::clock::{BlockClock, Clock};
 use super::command::GainError;
-use super::disk_voice::VoiceHealth;
+use super::disk_voice::{DiskVoice, VoiceHealth};
 use super::home::Seat;
 use super::loop_span::Loop;
 use super::memory_source::VoiceWindow;
-use super::node_controls::{
-    Cells, Driving, FreeRunning, Steering, SteeringCell, StreamHold, VoiceNodeControls,
-};
+use super::node_config::{Form, Free, VoiceDrive};
+use super::node_controls::{Cells, FreeRunning, Steering, StreamHold, VoiceNodeControls};
 use super::slot::{PlaybackSlot, stretch_wanted};
 use super::stretched;
 use super::types::{PlayDirection, Reach, SlotId, Voice, VoiceSource};
 use crate::{PlaceError, SamplerFloat};
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
-    Cx, ForkCause, ForkSource, Forked, HasPublished, IntoNode, Io, Node, NodeParts, ParamSet,
-    Prepare, PublishedKind, RenderMode, Shape, Status,
+    Cx, ForkCause, ForkSource, Forked, HasPublished, Initials, IntoNode, Io, Node, NodeParts,
+    ParamSet, Prepare, PublishedKind, RenderMode, Shape, Status,
 };
 use tutti_rt::{AtomicCell, Mutex, Param, Publisher, Reader};
 use tutti_units::{Amplitude, PlaybackRate, SampleRate, Tail, UnitParam};
@@ -53,35 +52,170 @@ pub enum VoiceNodeError {
     Free,
 }
 
-/// How the node reads its drive, fixed for its life: a free-running voice
-/// lends a steering, a placed one a window. The audio-side half of
-/// [`Driving`].
-enum Driven {
-    /// The steering the controls publish, lent once per block, and the one
-    /// last applied, so a block applies a field once, when it changes.
-    Free(Reader<Steering>, Steering),
-    /// The window the controls publish, lent once per block, and the one last
-    /// applied.
-    Placed(Reader<VoiceWindow>, VoiceWindow),
+/// A cell the node lends once per block, and the value last applied, so a
+/// block applies a change once, when it happens. The audio-side half of every
+/// published value a node reads: its drive's, loop, direction and speed.
+#[derive(Debug)]
+pub(crate) struct Lent<V: Copy + PartialEq> {
+    reader: Reader<V>,
+    applied: V,
 }
 
-impl Driven {
-    /// The drive of a voice whose source is at `window`: placed there, or
-    /// free-running. The readers are of cells nothing publishes to until
-    /// [`controlled`](VoiceNode::controlled), so a node driven by hand keeps
-    /// what it was built with. The publishers drop here, so the node's reader
+impl<V: Copy + PartialEq + Send + Sync + 'static> Lent<V> {
+    /// A reader of a cell nothing publishes to: a node driven by hand keeps
+    /// what it was built with. The publisher drops here, so the node's reader
     /// is the cell's last owner and the cell dies with the node, which the
     /// control side drops (`NodeBox`'s `ControlDrop`).
-    fn of(window: Option<VoiceWindow>, steering: Steering) -> Self {
-        match window {
-            Some(window) => Self::Placed(Publisher::new(window).reader(), window),
-            None => Self::Free(Publisher::new(steering).reader(), steering),
-        }
+    pub(crate) fn detached(value: V) -> Self {
+        Self::publishing(value).1
     }
 
-    /// Whether the voice is stopped by hand: only a free-running voice is.
-    fn stopped(&self) -> bool {
-        matches!(self, Self::Free(_, applied) if applied.stopped)
+    /// A new cell at `value` and the node's reader of it.
+    pub(crate) fn publishing(value: V) -> (Publisher<V>, Self) {
+        let cell = Publisher::new(value);
+        let reads = Self::reading(cell.reader(), value);
+        (cell, reads)
+    }
+
+    /// The node's `reader` of a cell that holds `applied`, which someone else
+    /// owns (a stream's cell, which the streamer reads and adopts).
+    pub(crate) fn reading(reader: Reader<V>, applied: V) -> Self {
+        Self { reader, applied }
+    }
+
+    /// The value last applied.
+    pub(crate) fn applied(&self) -> V {
+        self.applied
+    }
+
+    /// Lends the cell and, when its value differs from the one last applied,
+    /// takes it as applied and returns the old value and the new one.
+    #[inline]
+    pub(crate) fn changed(&mut self) -> Option<(V, V)> {
+        let now = *self.reader.lend();
+        (now != self.applied).then(|| (std::mem::replace(&mut self.applied, now), now))
+    }
+}
+
+/// What a drive is made of, which no downstream crate can name or implement.
+pub(super) mod sealed {
+    use super::{DiskVoice, Initials, NodeParts, Steering, Voice};
+    use crate::SamplerFloat;
+    use crate::voice::node_config::Form;
+    use tutti_rt::Publisher;
+
+    /// How a `VoiceNodeConfig` drives its voice, fixed by the type: `Free`,
+    /// `Placed` or `Streamed`.
+    pub(crate) trait Drive: Clone + std::fmt::Debug + Send + Sync + 'static {
+        /// The one value the drive publishes: the node lends it once per block
+        /// and applies a change.
+        type Value: Copy + Default + PartialEq + Send + Sync + 'static;
+        /// The control side of the drive: the cell a host writes, which the fork
+        /// source and the node's published entries share.
+        type Head: Clone + std::fmt::Debug + Send + Sync + 'static;
+
+        /// The value a config over `form` starts at: a free voice's `steering`,
+        /// a windowed voice's window.
+        fn value<F: SamplerFloat>(steering: Steering, form: &Form<F>) -> Self::Value;
+        /// The head over a new `cell`.
+        fn head(cell: Publisher<Self::Value>) -> Self::Head;
+        /// The value the head holds, read on the control side.
+        fn current(head: &Self::Head) -> Self::Value;
+        /// Applies `now` to `voice`, which had `was` applied.
+        fn apply<F: SamplerFloat>(voice: &mut Voice<F>, was: Self::Value, now: Self::Value);
+        /// Whether the voice is stopped by hand.
+        fn stopped(value: Self::Value) -> bool;
+        /// Gives a streamed voice, which just took its reader, the `value` in force.
+        fn seat<F: SamplerFloat>(value: Self::Value, disk: &mut DiskVoice<F>);
+        /// Registers the head as one of the node's published entries.
+        fn declare<F: SamplerFloat, C>(
+            head: &Self::Head,
+            parts: NodeParts<C, F>,
+        ) -> NodeParts<C, F>;
+        /// `initials` with the drive's published `value`.
+        fn initial(value: Self::Value, initials: Initials) -> Initials;
+    }
+
+    /// A drive that places the voice on the transport at a window.
+    pub(crate) trait Windowed: Clone + std::fmt::Debug + Send + Sync + 'static {}
+}
+
+impl sealed::Drive for Free {
+    type Value = Steering;
+    type Head = FreeRunning;
+
+    fn value<F: SamplerFloat>(steering: Steering, _: &Form<F>) -> Steering {
+        steering
+    }
+
+    fn head(cell: Publisher<Steering>) -> FreeRunning {
+        FreeRunning::new(cell)
+    }
+
+    fn current(head: &FreeRunning) -> Steering {
+        head.current()
+    }
+
+    fn apply<F: SamplerFloat>(voice: &mut Voice<F>, was: Steering, now: Steering) {
+        apply_steering(voice, &was, &now);
+    }
+
+    fn stopped(value: Steering) -> bool {
+        value.stopped
+    }
+
+    fn seat<F: SamplerFloat>(_: Steering, _: &mut DiskVoice<F>) {}
+
+    fn declare<F: SamplerFloat, C>(head: &FreeRunning, parts: NodeParts<C, F>) -> NodeParts<C, F> {
+        parts.published::<VoiceNode<F, Self>, SteeringKind>(Arc::new(head.cell().clone()))
+    }
+
+    fn initial(value: Steering, initials: Initials) -> Initials {
+        initials.published::<SteeringKind>(value)
+    }
+}
+
+/// A window-driven voice's drive: the window the controls publish. The window
+/// is the source's alone: `Playback` has no window field (two copies kept in
+/// sync by hand is how a fork reaches the wrong one), so there is exactly one
+/// write.
+impl<D: sealed::Windowed> sealed::Drive for D {
+    type Value = VoiceWindow;
+    type Head = Publisher<VoiceWindow>;
+
+    fn value<F: SamplerFloat>(_: Steering, form: &Form<F>) -> VoiceWindow {
+        form.window()
+    }
+
+    fn head(cell: Publisher<VoiceWindow>) -> Publisher<VoiceWindow> {
+        cell
+    }
+
+    fn current(head: &Publisher<VoiceWindow>) -> VoiceWindow {
+        *head.current()
+    }
+
+    fn apply<F: SamplerFloat>(voice: &mut Voice<F>, _: VoiceWindow, now: VoiceWindow) {
+        voice.source.apply_window(now);
+    }
+
+    fn stopped(_: VoiceWindow) -> bool {
+        false
+    }
+
+    fn seat<F: SamplerFloat>(value: VoiceWindow, disk: &mut DiskVoice<F>) {
+        disk.set_window(value);
+    }
+
+    fn declare<F: SamplerFloat, C>(
+        head: &Publisher<VoiceWindow>,
+        parts: NodeParts<C, F>,
+    ) -> NodeParts<C, F> {
+        parts.published::<VoiceNode<F, D>, WindowKind>(Arc::new(head.clone()))
+    }
+
+    fn initial(value: VoiceWindow, initials: Initials) -> Initials {
+        initials.published::<WindowKind>(value)
     }
 }
 
@@ -125,7 +259,7 @@ impl Driven {
 /// 4 097 frames (85 ms at 48 kHz) before it sounds on the timeline; a clip placed ahead
 /// of the playhead, or at a position the transport has stood at, primes before it
 /// plays and is not silent.
-pub struct VoiceNode<F: SamplerFloat> {
+pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
     /// The single voice plus its resident vocoder and the per-sample
     /// read, shared with the pool's slots.
     pub(crate) slot: PlaybackSlot<F>,
@@ -134,19 +268,13 @@ pub struct VoiceNode<F: SamplerFloat> {
     /// it cannot be re-arityed under a live graph.
     pub(crate) channels: ChannelLayout,
     /// How the voice is driven, fixed for the node's life.
-    driven: Driven,
-    /// A reader of the loop the controls publish, lent once per block.
-    looping: Reader<Option<Loop>>,
-    /// The loop last applied.
-    applied_loop: Option<Loop>,
-    /// A reader of the direction the controls publish, lent once per block.
-    direction: Reader<PlayDirection>,
-    /// The direction last applied.
-    applied_direction: PlayDirection,
-    /// A reader of the speed the controls publish, lent once per block.
-    speed: Reader<PlaybackRate>,
-    /// The speed last applied.
-    applied_speed: PlaybackRate,
+    reads: Lent<D::Value>,
+    /// The loop the controls publish.
+    looping: Lent<Option<Loop>>,
+    /// The direction the controls publish.
+    direction: Lent<PlayDirection>,
+    /// The speed the controls publish.
+    speed: Lent<PlaybackRate>,
     /// The disk stream of a streaming node, until [`controlled`](Self::controlled)
     /// hands it to the controls: a stream is control-thread only (its drop
     /// sends on a bounded queue), so the node never keeps one it plays with.
@@ -173,9 +301,9 @@ pub struct VoiceNode<F: SamplerFloat> {
     reach: Reach,
 }
 
-impl<F: SamplerFloat> VoiceNode<F> {
+impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
     /// A `channels`-wide node over `voice`, of either tier, with no stream, and
-    /// with `steering` if the voice is free-running: what the config's `From`
+    /// with the drive's `value`: what the config's `From`
     /// and a fork build on.
     ///
     /// Builds the vocoder here when `voice.play` asks for one. This
@@ -187,24 +315,20 @@ impl<F: SamplerFloat> VoiceNode<F> {
     /// — no stretch, no pitch shift, and no error — because
     /// `PlaybackSlot::new` always leaves the field `None` and nothing
     /// else on this path fills it in.
-    pub(crate) fn of_voice(voice: Voice<F>, channels: ChannelLayout, steering: Steering) -> Self {
+    pub(crate) fn of_voice(voice: Voice<F>, channels: ChannelLayout, value: D::Value) -> Self {
         let stretch = stretch_wanted(&voice.play).then(|| stretched::vocoder::<F>(channels, true));
         let gain = Param::new(voice.play.gain);
-        let window = voice.source.window();
         let play = voice.play;
         let mut slot = PlaybackSlot::new(SlotId(0), Box::new(voice));
         slot.stretch = stretch;
         Self {
             slot,
             channels,
-            driven: Driven::of(window, steering),
-            looping: ControlCell::new(play.loop_).reader(),
-            applied_loop: play.loop_,
-            direction: ControlCell::new(play.direction).reader(),
-            applied_direction: play.direction,
-            // As `driven`: a cell of this node's alone, until `controlled`.
-            speed: Publisher::new(play.speed).reader(),
-            applied_speed: play.speed,
+            // Cells of this node's alone, until `controlled`.
+            reads: Lent::detached(value),
+            looping: Lent::detached(play.loop_),
+            direction: Lent::detached(play.direction),
+            speed: Lent::detached(play.speed),
             stream: None,
             seat: Seat::Detached,
             hold: None,
@@ -219,26 +343,12 @@ impl<F: SamplerFloat> VoiceNode<F> {
     /// This node with fresh cells, and the controls that drive them: what
     /// [`into_parts`](IntoNode::into_parts) hands the graph and the caller.
     /// The cells start at what the voice was built with; a free voice gets a
-    /// steering and no window, a placed one a window and no steering. A
-    /// streaming node's stream moves into the controls.
-    pub(crate) fn controlled(mut self) -> (Self, VoiceNodeControls<F>) {
-        let (driven, driving) = match &self.driven {
-            Driven::Placed(_, window) => {
-                let cell = Publisher::new(*window);
-                (
-                    Driven::Placed(cell.reader(), *window),
-                    Driving::Placed(cell),
-                )
-            }
-            Driven::Free(_, steering) => {
-                let cell = SteeringCell::new(*steering);
-                (
-                    Driven::Free(cell.reader(), *steering),
-                    Driving::Free(FreeRunning::new(cell)),
-                )
-            }
-        };
-        self.driven = driven;
+    /// steering and no window, a placed one a window and no steering (its drive
+    /// says which). A streaming node's stream moves into the controls.
+    pub(crate) fn controlled(mut self) -> (Self, VoiceNodeControls<F, D>) {
+        let (cell, reads) = Lent::publishing(self.reads.applied());
+        let drive = D::head(cell);
+        self.reads = reads;
         // A streamed voice's loop and direction are its stream's cells, which
         // the streamer reads; a memory voice's are the node's alone.
         let play = self.slot.voice.play;
@@ -255,22 +365,19 @@ impl<F: SamplerFloat> VoiceNode<F> {
                 ControlCell::new(play.direction),
             ),
         };
-        self.looping = looping.reader();
-        self.applied_loop = *looping.current();
-        self.direction = direction.reader();
-        self.applied_direction = *direction.current();
-        let speed = Publisher::new(play.speed);
-        self.speed = speed.reader();
-        self.applied_speed = play.speed;
+        self.looping = Lent::reading(looping.reader(), *looping.current());
+        self.direction = Lent::reading(direction.reader(), *direction.current());
+        let (speed, reads) = Lent::publishing(play.speed);
+        self.speed = reads;
         let cells = Cells {
-            driving,
+            drive,
             looping,
             direction,
-            speed,
         };
         let params = self.param_set();
         let controls = VoiceNodeControls::new(
             cells,
+            speed,
             self.gain.handle(),
             params,
             self.stream.take(),
@@ -300,36 +407,17 @@ impl<F: SamplerFloat> VoiceNode<F> {
     /// drives it (its last frame); `None` reads the cell.
     #[inline]
     fn drain_commands(&mut self, driven: Option<f64>) {
-        match &mut self.driven {
-            Driven::Free(steering, applied) => {
-                let published = *steering.lend();
-                if published != *applied {
-                    apply_steering(&mut self.slot.voice, applied, &published);
-                    *applied = published;
-                }
-            }
-            Driven::Placed(window, applied) => {
-                let published = *window.lend();
-                if published != *applied {
-                    self.slot.voice.source.apply_window(published);
-                    *applied = published;
-                }
-            }
+        if let Some((was, now)) = self.reads.changed() {
+            D::apply(&mut self.slot.voice, was, now);
         }
-        let looping = *self.looping.lend();
-        if looping != self.applied_loop {
-            apply_loop(&mut self.slot.voice, looping);
-            self.applied_loop = looping;
+        if let Some((_, now)) = self.looping.changed() {
+            apply_loop(&mut self.slot.voice, now);
         }
-        let direction = *self.direction.lend();
-        if direction != self.applied_direction {
-            self.slot.voice.play.direction = direction;
-            self.applied_direction = direction;
+        if let Some((_, now)) = self.direction.changed() {
+            self.slot.voice.play.direction = now;
         }
-        let speed = *self.speed.lend();
-        if speed != self.applied_speed {
-            apply_speed(&mut self.slot.voice, speed);
-            self.applied_speed = speed;
+        if let Some((_, now)) = self.speed.changed() {
+            apply_speed(&mut self.slot.voice, now);
         }
         // Both halves of the gain: `Playback` is what the memory tier's read
         // scales by, the source's own cell what the disk tier's does.
@@ -363,9 +451,7 @@ impl<F: SamplerFloat> VoiceNode<F> {
         }
         disk.store_gain(self.slot.voice.play.gain);
         disk.set_speed(self.slot.voice.play.speed);
-        if let Driven::Placed(_, window) = &self.driven {
-            disk.set_window(*window);
-        }
+        D::seat(self.reads.applied(), disk);
         if let Some(hold) = &self.hold {
             hold.store(StreamHold::Holding);
         }
@@ -431,7 +517,7 @@ impl<F: SamplerFloat> VoiceNode<F> {
 /// A node returns its stream's reader to the config it was built from. A node is
 /// dropped on the control side (the editor's collect, or a refused plan's built
 /// node), where the blocking `Mutex` is allowed.
-impl<F: SamplerFloat> Drop for VoiceNode<F> {
+impl<F: SamplerFloat, D: VoiceDrive> Drop for VoiceNode<F, D> {
     fn drop(&mut self) {
         let seat = std::mem::replace(&mut self.seat, Seat::Detached);
         if let VoiceSource::Disk(disk) = &mut self.slot.voice.source {
@@ -442,7 +528,7 @@ impl<F: SamplerFloat> Drop for VoiceNode<F> {
 
 // Hand-rolled: wraps a non-`Debug` `PlaybackSlot`. Print the wrapped `Voice`
 // (which is `Debug`) and leave the resident stretch DSP out.
-impl<F: SamplerFloat> std::fmt::Debug for VoiceNode<F> {
+impl<F: SamplerFloat, D: VoiceDrive> std::fmt::Debug for VoiceNode<F, D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VoiceNode")
             .field("voice", &self.slot.voice)
@@ -454,11 +540,11 @@ impl<F: SamplerFloat> std::fmt::Debug for VoiceNode<F> {
 // `UnitParam::Volume`. Block-rate in the voice (read once per block, as its
 // cell is), so a driven port is read the same way: its value on the block's
 // last frame.
-tutti_graph_node::declare_params!([F: SamplerFloat] VoiceNode<F>, n {
+tutti_graph_node::declare_params!([F: SamplerFloat, D: VoiceDrive] VoiceNode<F, D>, n {
     Volume => Amplitude = &n.gain,
 });
 
-impl<F: SamplerFloat> Node<F> for VoiceNode<F> {
+impl<F: SamplerFloat, D: VoiceDrive> Node<F> for VoiceNode<F, D> {
     /// No inputs, [`channels`](Self::channels) outputs; a source, never
     /// skipped, with the ring-out of `ring_out`.
     fn shape(&self) -> Shape {
@@ -492,7 +578,7 @@ impl<F: SamplerFloat> Node<F> for VoiceNode<F> {
         let frames = io.frames();
         let (_, mut outs) = io.split();
         let (mut refs, n) = silenced_slices(&mut outs, self.channels.count() as usize);
-        if self.driven.stopped() {
+        if D::stopped(self.reads.applied()) {
             // Silent, and nothing read. A disk voice's ring read by position
             // is dropped, so the block it resumes in reads from the playhead
             // as a jump does; a free-running memory voice keeps its cursor.
@@ -556,7 +642,7 @@ pub(crate) fn apply_speed<F: SamplerFloat>(voice: &mut Voice<F>, speed: Playback
 }
 
 /// A voice node's fork source: see "Forks" on [`VoiceNode`].
-struct VoiceNodeFork<F: SamplerFloat> {
+struct VoiceNodeFork<F: SamplerFloat, D: VoiceDrive> {
     /// The voice as inserted. Shares with the live node what a `Voice`
     /// clone shares (a memory voice's gain cell, a disk voice's stream
     /// record and control cell, never its ring reader); a fork copies it
@@ -565,28 +651,24 @@ struct VoiceNodeFork<F: SamplerFloat> {
     channels: ChannelLayout,
     /// The live node's cells, read with `current` when a fork is taken (an
     /// owning read on the control side, never a lend).
-    cells: Cells,
+    cells: Cells<D::Head>,
+    /// The live node's varispeed cell, read as the cells are.
+    speed: Publisher<PlaybackRate>,
     /// The node's params: a fork starts from the gain cell, which holds the
     /// gain last set (a modulation lane sends its composite to the
     /// port and never writes the cell).
     params: ParamSet,
 }
 
-impl<F: SamplerFloat> ForkSource<F> for VoiceNodeFork<F> {
+impl<F: SamplerFloat, D: VoiceDrive> ForkSource<F> for VoiceNodeFork<F, D> {
     fn fork(&self, mode: RenderMode) -> Result<Forked<F>, ForkCause> {
         let mut voice = self.template.fork_copy(mode)?;
-        match &self.cells.driving {
-            Driving::Free(steering) => {
-                apply_steering(&mut voice, &Steering::default(), &steering.current());
-            }
-            // The window is the source's alone: `Playback` has no window field
-            // (two copies kept in sync by hand is how a fork reaches the wrong
-            // one), so there is exactly one write.
-            Driving::Placed(window) => voice.source.apply_window(*window.current()),
-        }
+        let value = D::current(&self.cells.drive);
+        // A fresh copy has applied nothing, so a free voice's plays count.
+        D::apply(&mut voice, D::Value::default(), value);
         apply_loop(&mut voice, *self.cells.looping.current());
         voice.play.direction = *self.cells.direction.current();
-        apply_speed(&mut voice, *self.cells.speed.current());
+        apply_speed(&mut voice, *self.speed.current());
         let gain = self
             .params
             .get(UnitParam::Volume)
@@ -596,7 +678,7 @@ impl<F: SamplerFloat> ForkSource<F> for VoiceNodeFork<F> {
         let health = voice.fault().map(VoiceHealth);
         // A driven gain that is not finite refuses the fork.
         GainError::check(voice.play.gain).map_err(ForkCause::new)?;
-        let mut node = VoiceNode::of_voice(voice, self.channels, Steering::default());
+        let mut node = VoiceNode::<F, D>::of_voice(voice, self.channels, value);
         node.reach = Reach::Frozen;
         let forked = Forked::new(Box::new(node));
         Ok(match health {
@@ -606,34 +688,30 @@ impl<F: SamplerFloat> ForkSource<F> for VoiceNodeFork<F> {
     }
 }
 
-impl<F: SamplerFloat> IntoNode<F> for VoiceNode<F> {
-    type Controls = VoiceNodeControls<F>;
+impl<F: SamplerFloat, D: VoiceDrive> IntoNode<F> for VoiceNode<F, D> {
+    type Controls = VoiceNodeControls<F, D>;
 
-    fn into_parts(self) -> NodeParts<VoiceNodeControls<F>, F> {
+    fn into_parts(self) -> NodeParts<VoiceNodeControls<F, D>, F> {
         let (node, controls) = self.controlled();
-        let fork = VoiceNodeFork {
+        let fork = VoiceNodeFork::<F, D> {
             template: node.slot.voice.as_ref().clone(),
             channels: node.channels,
             cells: controls.cells.clone(),
+            speed: controls.speed.clone(),
             params: controls.params.clone(),
         };
         let params = controls.params.clone();
         let Cells {
-            driving,
+            drive,
             looping,
             direction,
-            speed,
         } = controls.cells.clone();
+        let speed = controls.speed.clone();
         let parts =
             NodeParts::new(Box::new(node), controls, Some(Box::new(fork)), None).params(params);
         // Every cell is a published entry: the node's own are adopted with it,
         // a stream's by the streamer.
-        let parts = match driving {
-            Driving::Free(steering) => {
-                parts.published::<Self, SteeringKind>(Arc::new(steering.cell().clone()))
-            }
-            Driving::Placed(window) => parts.published::<Self, WindowKind>(Arc::new(window)),
-        };
+        let parts = D::declare(&drive, parts);
         let parts = looping.declared_in::<Self, LoopingKind, _, _>(parts);
         let parts = direction.declared_in::<Self, DirectionKind, _, _>(parts);
         parts.published::<Self, SpeedKind>(Arc::new(speed))
@@ -682,17 +760,17 @@ impl PublishedKind for SpeedKind {
     type Value = PlaybackRate;
 }
 
-impl<F: SamplerFloat> HasPublished<SteeringKind> for VoiceNode<F> {}
-impl<F: SamplerFloat> HasPublished<WindowKind> for VoiceNode<F> {}
-impl<F: SamplerFloat> HasPublished<LoopingKind> for VoiceNode<F> {}
-impl<F: SamplerFloat> HasPublished<DirectionKind> for VoiceNode<F> {}
-impl<F: SamplerFloat> HasPublished<SpeedKind> for VoiceNode<F> {}
+impl<F: SamplerFloat> HasPublished<SteeringKind> for VoiceNode<F, Free> {}
+impl<F: SamplerFloat, D: sealed::Windowed> HasPublished<WindowKind> for VoiceNode<F, D> {}
+impl<F: SamplerFloat, D: VoiceDrive> HasPublished<LoopingKind> for VoiceNode<F, D> {}
+impl<F: SamplerFloat, D: VoiceDrive> HasPublished<DirectionKind> for VoiceNode<F, D> {}
+impl<F: SamplerFloat, D: VoiceDrive> HasPublished<SpeedKind> for VoiceNode<F, D> {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::VoiceNodeConfig;
-    use crate::testing::{free_config, placed_config, voice_node};
+    use crate::testing::{free_config, free_voice_node, placed_config, placed_voice_node};
     use crate::{Playback, VoiceWindow};
     use tutti_buffers::Mono;
     use tutti_units::{Beat, SampleRate};
@@ -706,16 +784,13 @@ mod tests {
             Mono::new(&[0.0; 64]),
         ));
         let source = placed_config(wave, VoiceWindow::from(Beat::new(0.0)));
-        let (mut node, controls) = voice_node(source, Playback::default()).controlled();
-        let window = controls.window_cell().expect("a placed voice has a window");
+        let (mut node, controls) = placed_voice_node(source, Playback::default()).controlled();
+        let window = controls.window_cell();
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(window, &mut collector);
         {
             // A block in progress across the move.
-            let Driven::Placed(reader, _) = &mut node.driven else {
-                panic!("a placed voice reads a window");
-            };
-            let _held = reader.lend();
+            let _held = node.reads.reader.lend();
             window.publish(VoiceWindow::from(Beat::new(1.0)));
         }
         assert_eq!(window.retired_len(), 1, "pinned until a scan");
@@ -731,13 +806,14 @@ mod tests {
             SampleRate::SR_48K,
             Mono::new(&[0.0; 64]),
         ));
-        let (mut node, controls) = voice_node(free_config(wave), Playback::default()).controlled();
+        let (mut node, controls) =
+            free_voice_node(free_config(wave), Playback::default()).controlled();
         let speed = controls.speed_cell();
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(speed, &mut collector);
         {
             // A block in progress across the move.
-            let _held = node.speed.lend();
+            let _held = node.speed.reader.lend();
             speed.publish(PlaybackRate::of(2.0));
         }
         assert_eq!(speed.retired_len(), 1, "pinned until a scan");
@@ -765,7 +841,7 @@ mod tests {
                 node: mut live,
                 fork,
                 ..
-            } = voice_node(free_config(Arc::clone(&wave)), play).into_parts();
+            } = free_voice_node(free_config(Arc::clone(&wave)), play).into_parts();
             live.prepare(&prepare);
             let mut fork = fork
                 .expect("forks")
@@ -791,7 +867,7 @@ mod tests {
 
         let placed = placed_config(Arc::clone(&wave), VoiceWindow::from(Beat::new(0.0)));
         assert_eq!(
-            voice_node(placed, Playback::default()).shape().tail,
+            placed_voice_node(placed, Playback::default()).shape().tail,
             Tail::None
         );
     }

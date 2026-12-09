@@ -22,7 +22,7 @@
 //! in-crate, in `voice::disk_voice`'s tests.
 
 use tutti_sampler::testing::{
-    controlled_pool, free_source, loop_frames, placed_config, placed_source, voice_node,
+    controlled_pool, free_source, loop_frames, placed_config, placed_source, placed_voice_node,
 };
 
 use std::sync::Arc;
@@ -35,7 +35,7 @@ use tutti_rt::Reclaim;
 use tutti_sampler::testing::MockTransport;
 use tutti_sampler::{
     MemorySource, MemorySourceConfig, Placed, Playback, Row, SlotId, VoiceNode, VoiceNodeConfig,
-    VoicePool, VoicePoolConfig, VoicePoolControls, VoiceWindow,
+    VoicePool, VoicePoolConfig, VoicePoolControls, VoiceSource, VoiceWindow,
 };
 use tutti_units::{
     Amplitude, Beat, BeatDuration, Bpm, Cents, PlaybackRate, SamplePosition, SampleRate, Seconds,
@@ -540,7 +540,7 @@ fn placed_voice(source: MemorySourceConfig<f32>) -> VoiceNodeConfig<f32, Placed>
 }
 
 /// [`placed_parts`] as a standalone voice node.
-fn placed_node(wave: &Arc<Wave>, stretch: f64) -> VoiceNode<f32> {
+fn placed_node(wave: &Arc<Wave>, stretch: f64) -> VoiceNode<f32, Placed> {
     VoiceNode::from(placed_parts(wave, stretch))
 }
 
@@ -1062,7 +1062,7 @@ fn voice_node_command_drain_does_not_allocate() {
     );
 
     let (node, handle) =
-        tutti_sampler::testing::controlled(voice_node(source, Playback::default()));
+        tutti_sampler::testing::controlled(placed_voice_node(source, Playback::default()));
     let mut rig = Rig::new(node, 64);
 
     // Warm-up outside the gate: the first blocks touch lazily-sized state, and
@@ -1073,18 +1073,21 @@ fn voice_node_command_drain_does_not_allocate() {
 
     // Queue more than one block's worth, so the drain loop runs repeatedly
     // rather than taking its empty fast path once.
-    for i in 0..8u64 {
-        handle
-            .window_cell()
-            .expect("a placed voice")
-            .publish(VoiceWindow::span(
-                Beat::new(i as f64 * 0.25),
-                BeatDuration::new(4.0),
-            ));
+    let window_at = |i: u64| VoiceWindow::span(Beat::new(i as f64 * 0.25), BeatDuration::new(4.0));
+    for i in 0..8 {
+        handle.window_cell().publish(window_at(i));
     }
 
     // First block drains the eight queued commands...
     rig.block();
+    let VoiceSource::Memory(source) = &rig.node().voice().source else {
+        panic!("a placed wave is a resident voice");
+    };
+    assert_eq!(
+        source.window(),
+        Some(window_at(7)),
+        "the block applied the last window published"
+    );
     // ...and the rest take the empty path, which is what every steady-state
     // block does.
     for _ in 0..64 {

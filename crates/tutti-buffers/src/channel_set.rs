@@ -27,11 +27,13 @@ use crate::{ChannelLayout, ChannelTopology};
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(try_from = "wire::ChannelSetWire", into = "wire::ChannelSetWire")
+    serde(try_from = "Repr", into = "Repr")
 )]
 pub struct ChannelSet(Repr);
 
+/// The wire form: a topology, or a bare width past [`MAX_CHANNELS`](crate::MAX_CHANNELS).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 enum Repr {
     /// Placed by a topology: every width up to [`MAX_CHANNELS`](crate::MAX_CHANNELS).
     Placed(ChannelTopology),
@@ -80,40 +82,23 @@ impl From<ChannelTopology> for ChannelSet {
 }
 
 #[cfg(feature = "serde")]
-mod wire {
-    use super::{ChannelSet, Repr};
-    use crate::{ChannelLayout, ChannelTopology, MAX_CHANNELS};
+impl TryFrom<Repr> for ChannelSet {
+    type Error = &'static str;
 
-    /// The wire form: a topology, or a bare width past [`MAX_CHANNELS`].
-    #[derive(serde::Serialize, serde::Deserialize)]
-    pub(super) enum ChannelSetWire {
-        Placed(ChannelTopology),
-        Wide(ChannelLayout),
-    }
-
-    impl From<ChannelSet> for ChannelSetWire {
-        fn from(set: ChannelSet) -> Self {
-            match set.0 {
-                Repr::Placed(topology) => Self::Placed(topology),
-                Repr::Wide(width) => Self::Wide(width),
+    fn try_from(repr: Repr) -> Result<Self, Self::Error> {
+        match repr {
+            Repr::Wide(width) if width.count() as usize <= crate::MAX_CHANNELS => {
+                Err("a width with no topology is wider than MAX_CHANNELS")
             }
+            repr => Ok(Self(repr)),
         }
     }
+}
 
-    impl TryFrom<ChannelSetWire> for ChannelSet {
-        type Error = &'static str;
-
-        fn try_from(wire: ChannelSetWire) -> Result<Self, Self::Error> {
-            match wire {
-                ChannelSetWire::Placed(topology) => Ok(Self::from(topology)),
-                ChannelSetWire::Wide(width) if width.count() as usize > MAX_CHANNELS => {
-                    Ok(Self(Repr::Wide(width)))
-                }
-                ChannelSetWire::Wide(_) => {
-                    Err("a width with no topology is wider than MAX_CHANNELS")
-                }
-            }
-        }
+#[cfg(feature = "serde")]
+impl From<ChannelSet> for Repr {
+    fn from(set: ChannelSet) -> Self {
+        set.0
     }
 }
 

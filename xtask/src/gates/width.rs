@@ -79,7 +79,7 @@ pub(super) const EDGES: &[(&str, &str)] = &[
         "`Real::from_unit`, `Real::from_design` and `Real::lit`: the quantity and design-figure crossings into data",
     ),
     (
-        "crates/tutti-buffers/src/sample.rs",
+        "crates/tutti-buffers/src/format/sample.rs",
         "the `Sample` and `Float` impls",
     ),
     (

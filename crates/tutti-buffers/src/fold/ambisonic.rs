@@ -147,7 +147,7 @@ pub(super) fn rows<F: Float>(
                 Expr::Copy(c)
             } else {
                 Expr::Sum(Box::new([Term {
-                    gain: F::from_f64(gain),
+                    gain: F::from_design(gain),
                     srcs: Box::new([c]),
                 }]))
             })

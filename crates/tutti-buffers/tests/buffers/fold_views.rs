@@ -2,7 +2,9 @@
 //! pair, and each refuses a width or length mismatch before it writes.
 
 use tutti_buffers::Float;
-use tutti_buffers::{BufferError, Fold, Interleaved, InterleavedMut, MonoMut, Planes, PlanesMut};
+use tutti_buffers::{
+    BufferError, Fold, FoldLevels, Interleaved, InterleavedMut, MonoMut, Planes, PlanesMut,
+};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_units::Samples;
 
@@ -323,4 +325,19 @@ fn the_mono_mix_is_the_average_through_every_applier() {
     )
     .unwrap();
     assert_eq!(planar[0], want);
+}
+
+/// A level past the float's range narrows to the float's largest finite value,
+/// never to an infinity.
+#[test]
+fn a_level_past_the_float_range_narrows_to_the_float_max() {
+    let levels = FoldLevels {
+        centre: tutti_units::Amplitude::new(1e300),
+        ..FoldLevels::default()
+    };
+    let fold = Fold::<f32>::spec(&smpte(6), &smpte(2))
+        .levels(levels)
+        .build()
+        .unwrap();
+    assert_eq!(fold.contributions(0)[1], (2, f32::MAX));
 }
