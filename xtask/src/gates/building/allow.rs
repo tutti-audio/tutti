@@ -314,6 +314,12 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
     ),
     ty(
         "crates/tutti-tempo/",
+        "TempoMap::new",
+        CTOR,
+        "points are valid only together: their order, the first at beat 0, the last a step and each segment representable are checked by the terminal call, T5's stated exception",
+    ),
+    ty(
+        "crates/tutti-tempo/",
         "TempoMap::from_beats",
         CTOR,
         "a conversion from measured beats that can fail on the input: the beats' count and order are the caller's, not a value's",
@@ -798,6 +804,24 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "ParameterInfo::with_plain_map",
         &[Rule::WithPrefix],
         COPY_WITH_ONE_FIELD,
+    ),
+    ty(
+        "crates/tutti-curve/",
+        "Trajectory::with_range",
+        &[Rule::WithPrefix],
+        COPY_WITH_ONE_FIELD,
+    ),
+    ty(
+        "crates/tutti-music/src/frame_clock.rs",
+        "FrameClock::set_sample_rate",
+        SETTER,
+        "a knob of a running playhead: the sample rate changes alone, from the frame it is applied, each caller names one fact",
+    ),
+    ty(
+        "crates/tutti-music/src/frame_clock.rs",
+        "FrameClock::set_tempo",
+        SETTER,
+        "a knob of a running playhead: the tempo changes alone, from the frame it is applied, each caller names one fact",
     ),
     ty(
         "crates/tutti-plugin-types/src/parameters.rs",

@@ -107,9 +107,9 @@ impl<U: Unit<Raw = f64> + Send + Sync> Curve for Trajectory<U> {
             return None;
         }
         let inside = |v: U| {
-            self.range().is_none_or(|(min, max)| {
+            self.range().is_none_or(|range| {
                 let v = v.to_raw();
-                v >= min.to_raw() && v <= max.to_raw()
+                v >= range.lo().to_raw() && v <= range.hi().to_raw()
             })
         };
         // The first point after `beat`: the piece is the one before it.

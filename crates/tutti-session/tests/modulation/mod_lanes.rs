@@ -516,7 +516,8 @@ fn a_latch_take_becomes_the_automation_when_stopped() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(300.0)));
     let end = level.ends().cutoff();
-    let mut lane = Trajectory::new().with_range(Hz::new(0.0), Hz::new(1_000.0));
+    let mut lane =
+        Trajectory::new().with_range(LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap());
     lane.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(800.0)));
     let mut d = Parts::default();
     d.extend([RangeDecl::new(
@@ -530,7 +531,10 @@ fn a_latch_take_becomes_the_automation_when_stopped() {
     settle(&mut s);
     s.record_automation(
         &end,
-        AutomationTake::record(RecordMode::Latch, Hz::new(0.0), Hz::new(1_000.0)),
+        AutomationTake::record(
+            RecordMode::Latch,
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        ),
     )
     .unwrap();
     let take = s.automation_take_mut(&end).expect("the take is open");

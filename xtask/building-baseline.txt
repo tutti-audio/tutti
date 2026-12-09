@@ -64,7 +64,6 @@ tutti-codec  ctor-result  crates/tutti-codec/src/format.rs::Format::from_path
 tutti-cpal  ctor-result  crates/tutti-cpal/src/mic.rs::MicIn::open
 
 # tutti-curve
-tutti-curve  with-prefix  crates/tutti-curve/src/trajectory.rs::Trajectory::with_range
 
 # tutti-dsp
 
@@ -114,8 +113,6 @@ tutti-midi-runtime  node-ctor  crates/tutti-midi-runtime/src/outbound/out_node.r
 
 
 # tutti-music
-tutti-music  setter  crates/tutti-music/src/frame_clock.rs::FrameClock::set_sample_rate
-tutti-music  setter  crates/tutti-music/src/frame_clock.rs::FrameClock::set_tempo
 
 # tutti-nodes
 
@@ -190,7 +187,6 @@ tutti-session  setter  crates/tutti-session/src/session/transport.rs::Session::s
 
 # tutti-tempo
 tutti-tempo  ctor-result  crates/tutti-tempo/src/map.rs::TempoMap::constant
-tutti-tempo  ctor-result  crates/tutti-tempo/src/map.rs::TempoMap::new
 
 # tutti-timeline
 tutti-timeline  setter  crates/tutti-timeline/src/audio.rs::TransportAudio::set_playhead

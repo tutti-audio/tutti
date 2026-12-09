@@ -37,6 +37,7 @@ use tutti_platform::Instant;
 use tutti_nodes::automation::{AutomationRecorder, RecordMode, Trajectory};
 
 use tutti_buffers::Float;
+use tutti_units::LineRange;
 
 use crate::graph::Graph;
 use crate::value::{Automation, AutomationCell, ValueTable};
@@ -84,9 +85,9 @@ impl<U: crate::Scalar> AutomationTake<U> {
         }
     }
 
-    /// A fresh `mode` take over `min..=max`.
-    pub fn record(mode: RecordMode, min: U, max: U) -> Self {
-        Self::new(AutomationRecorder::new(mode, min, max))
+    /// A fresh `mode` take over `range`.
+    pub fn record(mode: RecordMode, range: LineRange<U>) -> Self {
+        Self::new(AutomationRecorder::new(mode, range))
     }
 
     /// The recorder.

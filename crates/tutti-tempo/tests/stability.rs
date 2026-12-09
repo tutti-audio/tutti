@@ -14,10 +14,31 @@ use common::pt;
 use tutti_tempo::{TempoMap, Transition};
 use tutti_units::{Beat, Seconds};
 
+/// The ramp shapes a case's figures hold for.
+#[derive(Clone, Copy)]
+enum Ramps {
+    /// Both shapes: their decimal figures are equal.
+    Both,
+    Time,
+    Beats,
+}
+
+impl Ramps {
+    fn transitions(self) -> &'static [Transition] {
+        const TIME: Transition = Transition::RampTime { end: None };
+        const BEATS: Transition = Transition::RampBeats { end: None };
+        match self {
+            Self::Both => &[TIME, BEATS],
+            Self::Time => &[TIME],
+            Self::Beats => &[BEATS],
+        }
+    }
+}
+
 /// One ramp and its rows: (beat in, seconds out, seconds in, beat out).
 struct Case {
     name: &'static str,
-    ramp_beats: bool,
+    ramps: Ramps,
     from: f64,
     to: f64,
     span: f64,
@@ -41,29 +62,26 @@ fn close(got: f64, want: f64) -> bool {
 #[test]
 fn ramps_match_decimal_figures() {
     for case in figures::CASES {
-        let shape = if case.ramp_beats {
-            Transition::RampBeats { end: None }
-        } else {
-            Transition::RampTime { end: None }
-        };
-        let map = TempoMap::new([
-            pt(0.0, case.from, shape),
-            pt(case.span, case.to, Transition::Step),
-        ])
-        .unwrap();
-        for &(beat_in, sec_out, sec_in, beat_out) in case.rows {
-            let got = map.seconds_at(Beat::new(beat_in)).get();
-            assert!(
-                close(got, sec_out),
-                "{} {shape:?} seconds_at({beat_in}) = {got:e}, want {sec_out:e}",
-                case.name
-            );
-            let got = map.beat_at_seconds(Seconds::new(sec_in)).get();
-            assert!(
-                close(got, beat_out),
-                "{} {shape:?} beat_at_seconds({sec_in}) = {got:e}, want {beat_out:e}",
-                case.name
-            );
+        for &shape in case.ramps.transitions() {
+            let map = TempoMap::new([
+                pt(0.0, case.from, shape),
+                pt(case.span, case.to, Transition::Step),
+            ])
+            .unwrap();
+            for &(beat_in, sec_out, sec_in, beat_out) in case.rows {
+                let got = map.seconds_at(Beat::new(beat_in)).get();
+                assert!(
+                    close(got, sec_out),
+                    "{} {shape:?} seconds_at({beat_in}) = {got:e}, want {sec_out:e}",
+                    case.name
+                );
+                let got = map.beat_at_seconds(Seconds::new(sec_in)).get();
+                assert!(
+                    close(got, beat_out),
+                    "{} {shape:?} beat_at_seconds({sec_in}) = {got:e}, want {beat_out:e}",
+                    case.name
+                );
+            }
         }
     }
 }
