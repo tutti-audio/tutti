@@ -60,9 +60,12 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 assert_no_alloc = { version = "1", default-features = false }
 tempfile = "3.10"
+# The tests' shared rigs (`EventCount`, `main_thread_cases`, `HANG_GUARD`). It depends
+# on this crate, so a test build links a second copy of it; no platform type crosses.
+tutti-fixtures = { path = "../../testing/tutti-fixtures" }
 
 # `MainThreadMarker::new` against the process's real main thread: the default harness
-# runs every test on a spawned thread.
+# runs every test on a spawned thread; `tutti_fixtures::main_thread_cases` runs the cases there.
 [[test]]
 name = "main_thread"
 path = "tests/main_thread/main.rs"

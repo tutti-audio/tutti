@@ -21,9 +21,9 @@ use std::thread::{self, Thread, ThreadId};
 use std::time::Duration;
 
 use super::{Executor, Handle, Shared, Task, Timers, Unjoined, lock};
-use crate::priority::{PriorityOutcome, PriorityRequest};
-use crate::thread::{ThreadHandle, spawn_named};
 use crate::{Deadline, Instant};
+use crate::{PriorityOutcome, PriorityRequest};
+use crate::{ThreadHandle, spawn_named};
 
 #[path = "native/blocking.rs"]
 mod blocking;
@@ -76,7 +76,7 @@ impl Own {
     pub(super) fn shut_down(&self, shared: &Shared) {
         self.blocking.close();
         let threads = std::mem::take(&mut *lock(&self.dedicated));
-        stop_and_join(threads, &shared.timers);
+        stop_and_join(threads, &shared.parked);
     }
 }
 
@@ -192,10 +192,10 @@ impl Wake for Unpark {
 /// `timers`, runs the tasks `queue` has ready one at a time, and parks until a task is
 /// scheduled or the next deadline. `stopped` is read after every task and every wake, and
 /// whoever sets it unparks every registered thread.
-fn drive(queue: &impl Queue, timers: &Timers, stopped: &dyn Fn() -> bool) {
+fn drive(queue: &impl Queue, timers: &Timers, parked: &Parked, stopped: &dyn Fn() -> bool) {
     let _driving = Driving::enter();
     let thread = thread::current();
-    timers.parked.register(thread.clone());
+    parked.register(thread.clone());
     let waker = Waker::from(Arc::new(Unpark(thread.clone())));
     let mut cx = Context::from_waker(&waker);
     'tasks: loop {
@@ -224,7 +224,7 @@ fn drive(queue: &impl Queue, timers: &Timers, stopped: &dyn Fn() -> bool) {
             }
         }
     }
-    timers.parked.forget(thread.id());
+    parked.forget(thread.id());
 }
 
 /// A run queue [`drive`] runs: the shared one, or a dedicated thread's local one.
@@ -253,11 +253,11 @@ pub(super) const STOP_BOUND: Duration = Duration::from_secs(1);
 /// except the calling thread, which a drop on one of them leaves to end by itself. A
 /// thread still running at the bound is detached, named in a warning: it holds only the
 /// queue and timers it drives, and ends when its future does.
-fn stop_and_join(threads: Vec<Worker>, timers: &Timers) {
+fn stop_and_join(threads: Vec<Worker>, parked: &Parked) {
     for worker in &threads {
         worker.handle.token().stop();
     }
-    timers.parked.unpark_all();
+    parked.unpark_all();
     let current = thread::current().id();
     let deadline = Deadline::after(Instant::now(), STOP_BOUND);
     for worker in threads {
@@ -282,9 +282,9 @@ fn stop_and_join(threads: Vec<Worker>, timers: &Timers) {
 /// No value: a native target has threads, so nothing builds a [`super::PageDriver`].
 pub(super) enum Page {}
 
-/// The native half of [`super::Threads`]: the started threads and the executor they drive.
+/// The native half of [`super::Threads`]: the started threads and the executor's handle they keep alive.
 pub(super) struct Threads {
-    executor: Executor,
+    handle: Arc<Handle>,
     workers: Vec<Worker>,
 }
 
@@ -299,7 +299,7 @@ impl std::fmt::Debug for Threads {
 impl Drop for Threads {
     fn drop(&mut self) {
         let workers = std::mem::take(&mut self.workers);
-        stop_and_join(workers, &self.executor.handle.shared.timers);
+        stop_and_join(workers, &self.handle.shared.parked);
     }
 }
 
@@ -319,19 +319,21 @@ impl Executor {
             let (queue, id_slot) = (Arc::clone(shared), Arc::clone(&id));
             let spawned = spawn_named(&format!("tutti-exec-{index}"), None, move |stop| {
                 let _ = id_slot.set(thread::current().id());
-                drive(&queue.queue, &queue.timers, &|| stop.is_stopped());
+                drive(&queue.queue, &queue.timers, &queue.parked, &|| {
+                    stop.is_stopped()
+                });
             });
             match spawned {
                 Ok(handle) => started.push(Worker { handle, id }),
                 Err(error) => {
-                    stop_and_join(started, &shared.timers);
+                    stop_and_join(started, &shared.parked);
                     return Err(error);
                 }
             }
         }
         Ok(super::Threads {
             _threads: Threads {
-                executor: self.clone(),
+                handle: Arc::clone(&self.handle),
                 workers: started,
             },
         })
@@ -377,7 +379,7 @@ pub(super) fn spawn_dedicated<T: Send + 'static>(
         priority,
         finished,
         move |shared, stopped| {
-            drive(&*queue, &shared.timers, stopped);
+            drive(&*queue, &shared.timers, &shared.parked, stopped);
         },
     )?;
     Ok(Task::new(task))
@@ -412,7 +414,7 @@ where
                 let _guard = guard;
                 make().await
             }));
-            drive(&queue, &shared.timers, stopped);
+            drive(&queue, &shared.timers, &shared.parked, stopped);
         },
     )?;
     // The thread sends the task before it drives: a thread that ends before sending has

@@ -1299,6 +1299,7 @@ mod tests {
     use crate::transport::{AUDIO_REPLY_BYTES, Transport};
     use std::io::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tutti_fixtures::EventCount;
     use tutti_plugin_ipc::{AudioSlab, FrameBuf, ProcessAudioData, SlabLayout, write_frame};
     use tutti_plugin_types::{
         ChannelLayout, MIDI_STACK_CAPACITY, NoteExpressionIntValue, PluginError, SampleRate,
@@ -1698,25 +1699,6 @@ mod tests {
         assert_eq!(side.pipeline().param_queues(), 8);
     }
 
-    /// A subscriber that counts the events it is told of.
-    struct CountEvents(Arc<AtomicUsize>);
-
-    impl tracing::Subscriber for CountEvents {
-        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-            true
-        }
-        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-        fn event(&self, _: &tracing::Event<'_>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-        fn enter(&self, _: &tracing::span::Id) {}
-        fn exit(&self, _: &tracing::span::Id) {}
-    }
-
     /// How a stand-in plugin behaves.
     enum Mode {
         /// Fails every block with a constant.
@@ -1975,17 +1957,13 @@ mod tests {
     /// thread logs it.
     #[test]
     fn nothing_that_goes_wrong_in_a_block_logs_on_the_render_thread() {
-        let events = Arc::new(AtomicUsize::new(0));
+        let events = EventCount::new();
         let on_render_thread = |f: &mut dyn FnMut()| {
-            let before = events.load(Ordering::Relaxed);
+            let before = events.count();
             f();
-            assert_eq!(
-                events.load(Ordering::Relaxed),
-                before,
-                "the render thread logged"
-            );
+            assert_eq!(events.count(), before, "the render thread logged");
         };
-        tracing::subscriber::with_default(CountEvents(Arc::clone(&events)), || {
+        tracing::subscriber::with_default(events.clone(), || {
             let (mut link, mut side, _host) = seated(Faulty::new(Mode::Fail));
             let mut filled = 0;
             on_render_thread(&mut || filled = fill_back_queue(&mut side, &link));
@@ -2058,15 +2036,11 @@ mod tests {
                 }
             );
             // The main thread says it once, with the totals.
-            let before = events.load(Ordering::Relaxed);
+            let before = events.count();
             link.report_losses();
-            assert_eq!(events.load(Ordering::Relaxed), before + 1);
+            assert_eq!(events.count(), before + 1);
             link.report_losses();
-            assert_eq!(
-                events.load(Ordering::Relaxed),
-                before + 1,
-                "once per change"
-            );
+            assert_eq!(events.count(), before + 1, "once per change");
         });
     }
 
@@ -2120,28 +2094,24 @@ mod tests {
     /// counts if they are not what was last logged.
     #[test]
     fn the_final_counts_are_reported_when_they_differ_from_the_last_report() {
-        let events = Arc::new(AtomicUsize::new(0));
-        tracing::subscriber::with_default(CountEvents(Arc::clone(&events)), || {
+        let events = EventCount::new();
+        tracing::subscriber::with_default(events.clone(), || {
             let (mut link, mut side, _host) = seated(Faulty::new(Mode::Fail));
             for seq in 1..=2 {
                 side.handle(block(seq)).expect("answered");
             }
             // The causes of failures 1 and 2, and the counts at 2.
             link.report_losses();
-            let after_two = events.load(Ordering::Relaxed);
+            let after_two = events.count();
             assert_eq!(after_two, 3);
             side.handle(block(3)).expect("answered");
             // 3 is not twice 2, and failure 3's cause is not sent home.
             link.report_losses();
-            assert_eq!(events.load(Ordering::Relaxed), after_two);
+            assert_eq!(events.count(), after_two);
             link.report_final_losses();
-            assert_eq!(
-                events.load(Ordering::Relaxed),
-                after_two + 1,
-                "the final 3 is reported"
-            );
+            assert_eq!(events.count(), after_two + 1, "the final 3 is reported");
             link.report_final_losses();
-            assert_eq!(events.load(Ordering::Relaxed), after_two + 1, "once");
+            assert_eq!(events.count(), after_two + 1, "once");
         });
     }
 

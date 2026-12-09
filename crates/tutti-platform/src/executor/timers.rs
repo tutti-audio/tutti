@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use super::{lock, os};
+use super::lock;
 use crate::Instant;
 
 /// The sleeps waiting for a deadline.
@@ -89,12 +89,12 @@ pub(super) struct State {
 
 /// An executor's deadline queue, and the threads that fire it and park until it
 /// changes.
-#[derive(Default)]
 pub(super) struct Timers {
     pub(super) state: Mutex<State>,
-    /// The threads parked for a task or a deadline: a deadline earlier than the
-    /// queue's earliest unparks them. None on the web.
-    pub(super) parked: os::Parked,
+    /// Called when a sleep is armed before the queue's earliest deadline: it wakes the
+    /// threads parked for a task or a deadline (the page's nudge on the web), so they
+    /// re-read the deadline.
+    wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl std::fmt::Debug for Timers {
@@ -104,8 +104,11 @@ impl std::fmt::Debug for Timers {
 }
 
 impl Timers {
-    pub(super) fn new() -> Self {
-        Self::default()
+    pub(super) fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            state: Mutex::default(),
+            wake: Box::new(wake),
+        }
     }
 
     /// Wakes every sleep due at `now`; returns how many.
@@ -228,7 +231,7 @@ impl Future for Sleep {
         let armed = self.id.replace(id) != Some(id);
         drop(state);
         if armed && earliest.is_none_or(|earliest| self.deadline < earliest) {
-            timers.parked.unpark_all();
+            (timers.wake)();
         }
         Poll::Pending
     }

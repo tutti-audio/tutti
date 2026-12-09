@@ -69,13 +69,13 @@
 //!
 //! - `monotonic_ns` (`clock/`): `clock_gettime` on Unix, `QueryPerformanceCounter`
 //!   and `QueryPerformanceFrequency` on Windows.
-//! - `sleep_until_ns` (`sleep/absolute.rs`): the `clock_nanosleep` call on Linux and
+//! - `sleep_until_ns` (`clock/sleep/absolute.rs`): the `clock_nanosleep` call on Linux and
 //!   Android.
-//! - `MainThreadMarker::new` (`main_thread/`): the OS's "is this the main thread"
+//! - `MainThreadMarker::new` (`current_thread/main_thread/`): the OS's "is this the main thread"
 //!   query, one module per OS (on Windows, a `.CRT$XCU` initializer entry), and
 //!   `MainThreadMarker::new_unchecked`, whose `# Safety` names the caller's duty (a
 //!   test harness's constructor).
-//! - `with_no_denormals` (`denormals/`): saves, sets and restores the FPU control
+//! - `with_no_denormals` (`current_thread/denormals/`): saves, sets and restores the FPU control
 //!   register with `asm!`, which has no safe spelling; its `# Soundness` docs say
 //!   what it does and does not guarantee.
 #![deny(missing_docs)]
@@ -95,28 +95,25 @@
 
 mod asset;
 mod clock;
+mod current_thread;
 mod deadline;
-mod denormals;
 // A loom build leaves the executor out (see the manifest).
 #[cfg(not(loom))]
 mod executor;
 mod instant;
-mod main_thread;
-mod priority;
-mod sleep;
 mod thread;
 
 pub use asset::{
     Asset, FileStamp, Identity, InPlace, Open, ReadSeek, Staged, StagedCommitError, StagedFile,
     StagedKeep, WriteTarget,
 };
-pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of};
+pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of, sleep_until_ns};
+pub use current_thread::{
+    MainThreadMarker, PriorityOutcome, PriorityRequest, Scheduling, request_priority,
+    with_no_denormals,
+};
 pub use deadline::Deadline;
-pub use denormals::with_no_denormals;
 #[cfg(not(loom))]
 pub use executor::*;
 pub use instant::Instant;
-pub use main_thread::MainThreadMarker;
-pub use priority::{PriorityOutcome, PriorityRequest, Scheduling, request_priority};
-pub use sleep::sleep_until_ns;
 pub use thread::{Panicked, StopToken, ThreadHandle, panic_message, spawn_named};
