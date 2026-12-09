@@ -29,23 +29,6 @@ tutti-au-host  setter  crates/tutti-au-host/src/macos/instance.rs::AuLoaded::set
 tutti-au-host  setter  crates/tutti-au-host/src/macos/instance.rs::AuLoaded::set_render_quality
 tutti-au-host  setter  crates/tutti-au-host/src/macos/instance.rs::AuLoaded::set_transport
 
-# tutti-buffers
-tutti-buffers  ctor-result  crates/tutti-buffers/src/fold.rs::Fold::between
-tutti-buffers  ctor-result  crates/tutti-buffers/src/fold.rs::Fold::by_index
-tutti-buffers  ctor-result  crates/tutti-buffers/src/fold.rs::Fold::select
-tutti-buffers  ctor-result  crates/tutti-buffers/src/fold/compose.rs::Fold::route
-tutti-buffers  ctor-result  crates/tutti-buffers/src/interleaved.rs::Interleaved::new
-tutti-buffers  ctor-result  crates/tutti-buffers/src/interleaved.rs::Interleaved::one_frame
-tutti-buffers  ctor-result  crates/tutti-buffers/src/interleaved.rs::InterleavedMut::new
-tutti-buffers  ctor-result  crates/tutti-buffers/src/interleaved.rs::InterleavedMut::one_frame
-tutti-buffers  ctor-result  crates/tutti-buffers/src/planes.rs::Planes::from_vecs
-tutti-buffers  ctor-result  crates/tutti-buffers/src/planes.rs::Planes::new
-tutti-buffers  ctor-result  crates/tutti-buffers/src/planes.rs::PlanesMut::from_vecs
-tutti-buffers  ctor-result  crates/tutti-buffers/src/planes.rs::PlanesMut::new
-tutti-buffers  ctor-result  crates/tutti-buffers/src/stereo.rs::StereoPlanes::new
-tutti-buffers  ctor-result  crates/tutti-buffers/src/topology.rs::ChannelTopology::new
-tutti-buffers  ctor-result  crates/tutti-buffers/src/topology.rs::Speakers::new
-
 # tutti-clap-host
 tutti-clap-host  setter  crates/tutti-clap-host/src/events.rs::InputEventList::set_note_ports
 tutti-clap-host  setter  crates/tutti-clap-host/src/instance/controller.rs::ClapController::set_task_pool

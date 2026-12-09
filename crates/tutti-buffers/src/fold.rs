@@ -1,6 +1,6 @@
 //! [`Fold`]: the one way a signal of one channel topology becomes another's.
 
-use crate::convert::same_frames;
+use crate::view::convert::same_frames;
 use crate::{AmbisonicNormalization, ChannelLayout, ChannelSet, ChannelTopology, Speaker};
 use crate::{BufferError, Float, Interleaved, InterleavedMut, MonoMut, Planes, PlanesMut, Sample};
 use alloc::boxed::Box;
@@ -689,7 +689,7 @@ impl<F: Float> Fold<F> {
     ///
     /// [`FoldError`] when a channel cannot be placed, never a silent drop.
     pub fn between(src: &ChannelTopology, dst: &ChannelTopology) -> Result<Self, FoldError> {
-        Self::spec(src, dst).build()
+        Self::build(src, dst, FoldLevels::default())
     }
 
     /// The fold from `src` into `dst` as a spec, to state other downmix levels
@@ -742,7 +742,7 @@ impl<F: Float> Fold<F> {
         levels: FoldLevels,
     ) -> Result<Self, FoldError> {
         levels.check()?;
-        let level = |a: tutti_units::Amplitude| F::from_f64(a.get());
+        let level = F::from_unit::<tutti_units::Amplitude>;
         let gains = Gains {
             centre: level(levels.centre),
             surround: level(levels.surround),

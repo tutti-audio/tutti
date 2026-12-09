@@ -1,7 +1,8 @@
 //! [`Mono`] and [`MonoMut`]: one channel's run of samples.
 
+use super::bounds;
 use crate::ChannelLayout;
-use crate::{Sample, bounds};
+use crate::Sample;
 use core::fmt;
 use core::ops::Range;
 use tutti_units::Samples;
@@ -186,28 +187,28 @@ impl<'a, S: Sample> MonoMut<'a, S> {
     #[inline]
     #[must_use]
     pub const fn frames(&self) -> Samples {
-        Samples::new(self.0.len())
+        self.as_mono().frames()
     }
 
     /// Returns whether there are no frames.
     #[inline]
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.as_mono().is_empty()
     }
 
     /// Returns the width, always [`ChannelLayout::MONO`].
     #[inline]
     #[must_use]
     pub const fn layout(&self) -> ChannelLayout {
-        ChannelLayout::MONO
+        self.as_mono().layout()
     }
 
     /// Returns the channel count, always 1.
     #[inline]
     #[must_use]
     pub const fn channels(&self) -> usize {
-        1
+        self.as_mono().channels()
     }
 
     /// Returns the samples as a slice.

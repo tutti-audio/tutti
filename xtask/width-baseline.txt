@@ -14,8 +14,6 @@
 #       dsp S7/instruments  the instruments' f32 engines
 #       midi units  the MIDI crates' f32 units
 #       foundation  units, types, curve and plumbing: the last f32 unit families
-crates/tutti-buffers/src/fold.rs  1  migrating: foundation
-crates/tutti-buffers/src/fold/ambisonic.rs  1  migrating: foundation
 crates/tutti-export/src/control.rs  5  migrating: foundation
 crates/tutti-export/src/render/outputs.rs  2  migrating: foundation
 crates/tutti-plugin-host/src/loader.rs  1  spec: f32 is the audio width every plugin format processes (CLAP, VST3, VST2, AU)

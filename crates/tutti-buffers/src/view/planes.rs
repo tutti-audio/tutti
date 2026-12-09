@@ -1,7 +1,8 @@
 //! [`Planes`] and [`PlanesMut`]: one equal-length run per channel.
 
+use super::bounds;
 use crate::ChannelLayout;
-use crate::{BufferError, Mono, MonoMut, Sample, bounds};
+use crate::{BufferError, Mono, MonoMut, Sample};
 use alloc::vec::Vec;
 use core::fmt;
 use core::iter::FusedIterator;
@@ -104,6 +105,16 @@ impl<'data, S> Table<'data, S> {
 }
 
 impl<'data, S: Sample> Planes<'data, S> {
+    /// The whole of `planes`: `dims` is what [`check`] returned for them.
+    fn whole(planes: Table<'data, S>, (layout, frames): (ChannelLayout, Samples)) -> Self {
+        Self {
+            planes,
+            layout,
+            start: 0,
+            frames: frames.get(),
+        }
+    }
+
     /// Wraps `planes`, one slice per channel.
     ///
     /// # Errors
@@ -112,13 +123,8 @@ impl<'data, S: Sample> Planes<'data, S> {
     /// more than `u16::MAX`, and [`BufferError::RaggedPlane`] for a plane whose
     /// length differs from the first's. Nothing is truncated.
     pub fn new(planes: &'data [&'data [S]]) -> Result<Self, BufferError> {
-        let (layout, frames) = check(planes)?;
-        Ok(Self {
-            planes: Table::Shared(planes),
-            layout,
-            start: 0,
-            frames: frames.get(),
-        })
+        let dims = check(planes)?;
+        Ok(Self::whole(Table::Shared(planes), dims))
     }
 
     /// Wraps `planes`, one `Vec` per channel, each read whole. Nothing is
@@ -128,13 +134,8 @@ impl<'data, S: Sample> Planes<'data, S> {
     ///
     /// The same as [`new`](Self::new).
     pub fn from_vecs(planes: &'data [Vec<S>]) -> Result<Self, BufferError> {
-        let (layout, frames) = check(planes)?;
-        Ok(Self {
-            planes: Table::Vecs(planes),
-            layout,
-            start: 0,
-            frames: frames.get(),
-        })
+        let dims = check(planes)?;
+        Ok(Self::whole(Table::Vecs(planes), dims))
     }
 
     /// Returns the width: the number of planes.
@@ -437,19 +438,27 @@ pub struct PlanesMut<'list, 'data, S: Sample = f32> {
 }
 
 impl<'list, 'data, S: Sample> PlanesMut<'list, 'data, S> {
+    /// The whole of `planes`: `dims` is what [`check`] returned for them.
+    fn whole(
+        planes: MutTable<'list, 'data, S>,
+        (layout, frames): (ChannelLayout, Samples),
+    ) -> Self {
+        Self {
+            planes,
+            layout,
+            start: 0,
+            frames: frames.get(),
+        }
+    }
+
     /// Wraps `planes`, one writable slice per channel.
     ///
     /// # Errors
     ///
     /// The same as [`Planes::new`].
     pub fn new(planes: &'list mut [&'data mut [S]]) -> Result<Self, BufferError> {
-        let (layout, frames) = check(planes)?;
-        Ok(Self {
-            planes: MutTable::Slices(planes),
-            layout,
-            start: 0,
-            frames: frames.get(),
-        })
+        let dims = check(planes)?;
+        Ok(Self::whole(MutTable::Slices(planes), dims))
     }
 
     /// Wraps `planes`, one `Vec` per channel, each written whole. Nothing is
@@ -459,41 +468,36 @@ impl<'list, 'data, S: Sample> PlanesMut<'list, 'data, S> {
     ///
     /// The same as [`Planes::new`].
     pub fn from_vecs(planes: &'list mut [Vec<S>]) -> Result<Self, BufferError> {
-        let (layout, frames) = check(planes)?;
-        Ok(Self {
-            planes: MutTable::Vecs(planes),
-            layout,
-            start: 0,
-            frames: frames.get(),
-        })
+        let dims = check(planes)?;
+        Ok(Self::whole(MutTable::Vecs(planes), dims))
     }
 
     /// Returns the width: the number of planes.
     #[inline]
     #[must_use]
-    pub const fn layout(&self) -> ChannelLayout {
-        self.layout
+    pub fn layout(&self) -> ChannelLayout {
+        self.as_planes().layout()
     }
 
     /// Returns the channel count.
     #[inline]
     #[must_use]
-    pub const fn channels(&self) -> usize {
-        self.layout.count() as usize
+    pub fn channels(&self) -> usize {
+        self.as_planes().channels()
     }
 
     /// Returns the frame count of every plane.
     #[inline]
     #[must_use]
-    pub const fn frames(&self) -> Samples {
-        Samples::new(self.frames)
+    pub fn frames(&self) -> Samples {
+        self.as_planes().frames()
     }
 
     /// Returns whether there are no frames.
     #[inline]
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.frames == 0
+    pub fn is_empty(&self) -> bool {
+        self.as_planes().is_empty()
     }
 
     /// Reads every channel as it is now.
