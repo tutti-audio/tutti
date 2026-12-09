@@ -2,6 +2,11 @@
 //!
 //! The binary's global allocator is armed (`RtAllocCheck`), so its no-alloc gates bite.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test drops a plugin on a thread that is not the one that made it, outside any executor"
+)]
+
 // `assert_no_alloc` is inert unless `RtAllocCheck` is the global allocator. It
 // does nothing outside an `assert_no_alloc` closure, so the other tests here are
 // unaffected.

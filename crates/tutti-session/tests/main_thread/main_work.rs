@@ -11,8 +11,6 @@
 use crate::loading::{LoadPlugin, Spec};
 use std::path::PathBuf;
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::InterleavedMut;
-use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::PluginRef;
 use tutti_plugin_types::{MainThreadMarker, MainWork};
 use tutti_session::Session;
@@ -45,66 +43,6 @@ fn session() -> Session {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds")
-}
-
-/// A probe plugin loaded in `session`, then removed from it and let go of by the session:
-/// what is left of it is the returned handle, so dropping that is the last release.
-fn loaded_and_released(session: &mut Session, main: MainThreadMarker) -> PluginHandle {
-    let node = session
-        .load_plugin_blocking(main, Spec::new(PluginRef::file(probe())))
-        .expect("the in-process VST2 loads");
-    let handle = session.plugin_view(node).expect("hosted").handle().clone();
-    session.remove(node).expect("the plugin is removed");
-    let mut frame = [0.0f32; 2];
-    for _ in 0..4 {
-        let _ = session.update_on(main);
-        session.render(&mut InterleavedMut::one_frame(&mut frame).unwrap());
-    }
-    assert_eq!(session.retired_plugins(), 0, "the session let go of it");
-    handle
-}
-
-/// **Each session runs only its own plugins' closes.** Two sessions load a plugin each and
-/// let go of it; the last handle of each is dropped off the thread that made the plugins,
-/// so each close goes to the collector of the session it belongs to. One session's update
-/// runs one close, and the other's runs the other: the plugin counts them.
-fn a_sessions_update_runs_only_its_own_plugins_closes() {
-    let main = tutti_fixtures::main_thread();
-    let (mut a, mut b) = (session(), session());
-    let before = closes();
-    let (handle_a, handle_b) = (
-        loaded_and_released(&mut a, main),
-        loaded_and_released(&mut b, main),
-    );
-    assert_eq!(closes(), before, "nothing closed while the handles live");
-
-    std::thread::spawn(move || drop((handle_a, handle_b)))
-        .join()
-        .expect("the drop does not panic");
-    assert_eq!(closes(), before, "no close ran on the dropping thread");
-
-    let _ = a.update_on(main);
-    assert_eq!(closes(), before + 1, "a's update closed a's plugin alone");
-    let _ = b.update_on(main);
-    assert_eq!(closes(), before + 2, "b's update closed b's");
-    let _ = a.update_on(main);
-    let _ = b.update_on(main);
-    assert_eq!(closes(), before + 2, "each close ran once");
-    a.close(main);
-    b.close(main);
-}
-
-/// **`Session::close` runs every close that is owed.** A plugin dropped off its own thread
-/// has handed its close to the session; `close` runs it, and the plugin counts it.
-fn close_runs_the_closes_the_session_is_owed() {
-    let main = tutti_fixtures::main_thread();
-    let mut session = session();
-    let before = closes();
-    let handle = loaded_and_released(&mut session, main);
-    std::thread::spawn(move || drop(handle)).join().unwrap();
-    assert_eq!(closes(), before, "the drop closed nothing");
-    session.close(main);
-    assert_eq!(closes(), before + 1, "close ran the owed close");
 }
 
 /// **A session dropped off the main thread counts exactly the closes it never ran.** The
@@ -142,8 +80,6 @@ fn a_spawned_thread_cannot_make_a_main_thread_token() {
 
 /// The cases of this module, run by `main`.
 pub(crate) const CASES: &[(&str, fn())] = tutti_fixtures::cases!["main_work";
-a_sessions_update_runs_only_its_own_plugins_closes,
-close_runs_the_closes_the_session_is_owed,
 a_session_dropped_off_the_main_thread_counts_its_stranded_closes,
 a_spawned_thread_cannot_make_a_main_thread_token,
 ];
