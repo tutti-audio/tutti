@@ -44,15 +44,35 @@ enum Range {
     },
 }
 
-/// A float literal written in an attribute, with its sign.
+/// A bound written in an attribute: a float literal with its sign, or the path `f64::MAX`.
 #[derive(Clone)]
 struct Bound {
     tokens: TokenStream2,
     value: f64,
+    /// How the bound reads in a message: the number, or `f64::MAX` (never its 309 digits).
+    words: String,
 }
 
 impl Bound {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        if input.peek(Ident) {
+            let path = input.parse::<syn::Path>()?;
+            let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+            if path.leading_colon.is_some()
+                || names != ["f64", "MAX"]
+                || path.segments.iter().any(|s| !s.arguments.is_empty())
+            {
+                return Err(syn::Error::new(
+                    path.span(),
+                    "a bound is a float literal or the path `f64::MAX`",
+                ));
+            }
+            return Ok(Self {
+                tokens: quote!(f64::MAX),
+                value: f64::MAX,
+                words: "f64::MAX".to_owned(),
+            });
+        }
         let negative = input.parse::<Option<Token![-]>>()?;
         let lit = input.parse::<LitFloat>()?;
         let magnitude: f64 = lit.base10_parse()?;
@@ -60,7 +80,11 @@ impl Bound {
             Some(minus) => (quote!(#minus #lit), -magnitude),
             None => (quote!(#lit), magnitude),
         };
-        Ok(Self { tokens, value })
+        Ok(Self {
+            tokens,
+            value,
+            words: value.to_string(),
+        })
     }
 }
 
@@ -68,7 +92,6 @@ impl Bound {
 struct Attr {
     error: Ident,
     range: Range,
-    no_quantity: bool,
 }
 
 fn refusal(span: impl Spanned, ty: &Ident, why: &str) -> syn::Error {
@@ -93,8 +116,7 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
             "it needs exactly one `#[ranged(error = Name, what = \"..\", valid = |raw| ..)]` or `#[ranged(error = Name, bits = W)]`",
         ));
     };
-    let (mut error, mut what, mut valid, mut bits, mut no_quantity) =
-        (None, None, None, None, false);
+    let (mut error, mut what, mut valid, mut bits) = (None, None, None, None);
     let (mut min, mut max, mut neutral) = (None, None, None);
     attr.parse_nested_meta(|meta| {
         let once = |taken: bool| {
@@ -125,11 +147,10 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
         } else if meta.path.is_ident("neutral") {
             once(neutral.is_some())?;
             neutral = Some(Bound::parse(meta.value()?)?);
-        } else if meta.path.is_ident("no_quantity") {
-            once(no_quantity)?;
-            no_quantity = true;
         } else {
-            return Err(meta.error("expected `error`, `what`, `valid`, `bits`, `min`, `max`, `neutral` or `no_quantity`"));
+            return Err(
+                meta.error("expected `error`, `what`, `valid`, `bits`, `min`, `max` or `neutral`")
+            );
         }
         Ok(())
     })?;
@@ -142,13 +163,6 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
     };
     let range = match (what, valid, bits, min, max, neutral) {
         (None, None, None, Some(min), Some(max), Some(neutral)) => {
-            if no_quantity {
-                return Err(refusal(
-                    attr,
-                    ty,
-                    "`min`, `max` and `neutral` write the `Unit` impl: `no_quantity` is for the other form",
-                ));
-            }
             if !(min.value <= neutral.value && neutral.value <= max.value) {
                 return Err(refusal(attr, ty, "`neutral` lies within `min..=max`"));
             }
@@ -184,11 +198,7 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
             ));
         }
     };
-    Ok(Attr {
-        error,
-        range,
-        no_quantity,
-    })
+    Ok(Attr { error, range })
 }
 
 /// The one private field's type of a non-generic tuple struct.
@@ -240,13 +250,6 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         .as_deref()
         .and_then(|n| INTEGERS.iter().find(|(int, _)| *int == n));
     let is_f64 = name.as_deref() == Some("f64");
-    if attr.no_quantity && !is_f64 {
-        return Err(refusal(
-            ty,
-            ty,
-            "`no_quantity` is for an `f64` raw, the only one with a `Quantity`",
-        ));
-    }
     let err = &attr.error;
     let (what, binding, valid, width) = match &attr.range {
         Range::Valid { what, raw, valid } => {
@@ -262,7 +265,7 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             }
             let (low, high) = (&min.tokens, &max.tokens);
             (
-                format!("within {}..={}", min.value, max.value),
+                format!("within {}..={}", min.words, max.words),
                 Ident::new("raw", Span::call_site()),
                 quote!(raw >= #low && raw <= #high),
                 None,
@@ -299,19 +302,24 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let vis = &input.vis;
     let new_doc = format!("The value, or `None` unless the raw is {what}. Never clamps.");
     let err_doc = format!("A raw value that is not {what}.");
+    // `raw + 0.0` holds -0.0 as +0.0 and leaves every other float as it is.
+    let held = if is_f64 {
+        quote!(#binding + 0.0)
+    } else {
+        quote!(#binding)
+    };
     let panic_text = format!("not {what}").replace('{', "{{").replace('}', "}}");
     let units = units_crate();
-    let quantity = (is_f64 && !attr.no_quantity && !matches!(attr.range, Range::Interval { .. }))
-        .then(|| {
-            quote! {
-                impl #units::Quantity for #ty {
-                    #[inline]
-                    fn value(self) -> f64 {
-                        self.0
-                    }
+    let quantity = (is_f64 && !matches!(attr.range, Range::Interval { .. })).then(|| {
+        quote! {
+            impl #units::Quantity for #ty {
+                #[inline]
+                fn value(self) -> f64 {
+                    self.0
                 }
             }
-        });
+        }
+    });
     let bits = width.map(|width| {
         let max_doc = format!("The largest value, {width} bits all set.");
         quote! {
@@ -351,7 +359,7 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             #[must_use]
             pub const fn new(#binding: #raw) -> ::core::option::Option<Self> {
                 if #valid {
-                    ::core::option::Option::Some(Self(#binding))
+                    ::core::option::Option::Some(Self(#held))
                 } else {
                     ::core::option::Option::None
                 }
@@ -409,15 +417,15 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
 fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStream2 {
     let units = units_crate();
     let (low, high, mid) = (&min.tokens, &max.tokens, &neutral.tokens);
-    let min_doc = format!("The smallest value, {}.", min.value);
-    let max_doc = format!("The largest value, {}.", max.value);
+    let min_doc = format!("The smallest value, {}.", min.words);
+    let max_doc = format!("The largest value, {}.", max.words);
     let neutral_doc = format!(
         "The neutral value, {}: `Default` and the reading of a NaN.",
-        neutral.value
+        neutral.words
     );
     let clamped_doc = format!(
         "`raw` held within `{}..={}`: a NaN is the neutral {}, an infinity its nearer end.",
-        min.value, max.value, neutral.value
+        min.words, max.words, neutral.words
     );
     let symmetric = min.value == -max.value;
     let neg = symmetric.then(|| {
@@ -426,7 +434,7 @@ fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStrea
                 type Output = Self;
                 #[inline]
                 fn neg(self) -> Self {
-                    Self(-self.0)
+                    Self(0.0 - self.0)
                 }
             }
         }
@@ -451,7 +459,7 @@ fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStrea
                 } else if raw > #high {
                     Self::MAX
                 } else {
-                    Self(raw)
+                    Self(raw + 0.0)
                 }
             }
         }

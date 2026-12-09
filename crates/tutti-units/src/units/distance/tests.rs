@@ -16,8 +16,6 @@ use super::*;
 // - `Metres / Seconds -> Speed` — not yet used.
 // - `Speed + Speed`, `Speed * f64` — the speed of sound is one medium's
 //   constant, not an amount.
-// - `Metres::{min, clamp}`, `Display` — not yet used; `PartialOrd` compares, and `max` is
-//   the floor a reference distance puts under a distance.
 
 /// **A distance over the speed of sound is the delay `r / c`**: 343 m at 343 m/s
 /// is one second, and the delay is linear in the distance.
@@ -76,18 +74,4 @@ fn a_distance_and_a_speed_order() {
     assert!(Metres::of(1.0) < Metres::of(3.0));
     assert!(Speed::of(300.0) < Speed::SOUND_IN_AIR_20C);
     assert_eq!(Metres::default(), Metres::ZERO);
-}
-
-/// **`clamped` saturates into the range**, NaN is zero, and it is what a parameter cell's
-/// `from_raw` reads; `max` is the larger distance.
-#[test]
-fn clamped_saturates_and_max_is_the_larger() {
-    assert_eq!(Metres::clamped(2.5), Metres::of(2.5));
-    assert_eq!(Metres::clamped(-3.0), Metres::ZERO);
-    assert_eq!(Metres::clamped(f64::NAN), Metres::ZERO);
-    assert_eq!(Metres::clamped(f64::INFINITY), Metres::of(f64::MAX));
-    assert_eq!(Metres::from_raw(-1.0), Metres::ZERO);
-    assert_eq!(Metres::of(2.5).to_raw(), 2.5);
-    assert_eq!(Metres::of(1.0).max(Metres::of(4.0)), Metres::of(4.0));
-    assert_eq!(Metres::of(5.0).max(Metres::of(4.0)), Metres::of(5.0));
 }

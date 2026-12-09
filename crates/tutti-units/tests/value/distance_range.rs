@@ -1,32 +1,9 @@
-//! `Metres` and `Speed` keep the range-checked contract: `new` refuses, `TryFrom`
+//! `Speed` keeps the range-checked contract: `new` refuses, `TryFrom`
 //! and serde agree with it.
 #![cfg(feature = "serde")]
 
 use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
-use tutti_units::{Metres, MetresOutOfRange, Speed, SpeedOutOfRange};
-
-/// A distance is finite and at least zero: zero is a distance, a negative or
-/// non-finite raw is not.
-#[test]
-fn a_distance_is_finite_and_at_least_zero() {
-    let c = RangeContract {
-        new: Metres::new,
-        get: Metres::get,
-        of: Some(Metres::of),
-        valid: &[0.0, f64::MIN_POSITIVE, 0.5, 343.0, f64::MAX],
-        invalid: &[
-            -1.0,
-            -f64::MIN_POSITIVE,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NAN,
-        ],
-    };
-    check_range_contract(&c);
-    check_range_serde(&c);
-    assert_eq!(Metres::try_from(-1.0), Err(MetresOutOfRange(-1.0)));
-    assert!(MetresOutOfRange(-5.0).to_string().contains("-5"));
-}
+use tutti_units::{Speed, SpeedOutOfRange};
 
 /// A speed is finite and above zero: zero is refused.
 #[test]

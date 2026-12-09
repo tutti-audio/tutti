@@ -1,7 +1,7 @@
 //! [`NetworkCapacity`]: the reverb's worst-case sizes, what a
 //! [`FdnLayout`](crate::FdnLayout) sizes its bank from.
 
-use tutti_units::{Db, SampleSpan, Samples};
+use tutti_units::{Db, Interval, SampleSpan, Samples};
 
 use super::{Network, NetworkStage};
 use crate::{DecayTime, System};

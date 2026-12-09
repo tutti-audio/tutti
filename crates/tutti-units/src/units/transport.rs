@@ -290,7 +290,7 @@ impl SrcRatio {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = PlaybackRateOutOfRange, what = "within 0.25..=4.0", valid = |raw| raw >= 0.25 && raw <= 4.0, no_quantity)]
+#[ranged(error = PlaybackRateOutOfRange, min = 0.25, max = 4.0, neutral = 1.0)]
 pub struct PlaybackRate(f64);
 // NOT `Additive`: 2× plus 2× is not 4× — rates compose by multiplication.
 // NOT `Scalable`: scaling by a bare `f64` is how the three rate kinds got
@@ -298,54 +298,7 @@ pub struct PlaybackRate(f64);
 // which names both operands.
 impl PlaybackRate {
     /// Normal speed.
-    pub const UNITY: Self = Self(1.0);
-
-    /// Slowest supported varispeed (quarter speed).
-    pub const MIN: Self = Self(0.25);
-
-    /// Fastest supported varispeed (4× speed).
-    pub const MAX: Self = Self(4.0);
-
-    /// `raw` constrained into [`MIN`](Self::MIN)..=[`MAX`](Self::MAX); NaN is
-    /// [`UNITY`](Self::UNITY).
-    #[inline]
-    #[must_use]
-    pub const fn clamped(raw: f64) -> Self {
-        if raw.is_nan() {
-            Self::UNITY
-        } else if raw < Self::MIN.0 {
-            Self::MIN
-        } else if raw > Self::MAX.0 {
-            Self::MAX
-        } else {
-            Self(raw)
-        }
-    }
-
-    /// Returns the smaller of the two, in this unit.
-    #[inline]
-    #[must_use]
-    pub fn min(self, other: Self) -> Self {
-        Self(self.0.min(other.0))
-    }
-
-    /// Returns the larger of the two, in this unit.
-    #[inline]
-    #[must_use]
-    pub fn max(self, other: Self) -> Self {
-        Self(self.0.max(other.0))
-    }
-
-    /// Clamps into `lo..=hi`, in this unit.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `lo > hi`, matching `f64::clamp`.
-    #[inline]
-    #[must_use]
-    pub fn clamp(self, lo: Self, hi: Self) -> Self {
-        Self(self.0.clamp(lo.0, hi.0))
-    }
+    pub const UNITY: Self = Self::NEUTRAL;
 
     /// Source samples consumed per output sample: varispeed × conversion.
     ///
@@ -355,42 +308,6 @@ impl PlaybackRate {
     #[must_use]
     pub fn read_rate(self, src: SrcRatio) -> ReadRate {
         ReadRate(self.0 * src.0)
-    }
-}
-
-/// Normal speed.
-impl Default for PlaybackRate {
-    #[inline]
-    fn default() -> Self {
-        Self::UNITY
-    }
-}
-
-impl PartialOrd for PlaybackRate {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
-    }
-}
-
-impl core::fmt::Display for PlaybackRate {
-    #[inline]
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-/// `from_raw` saturates ([`PlaybackRate::clamped`]): a parameter cell holds any
-/// float, and a unit's `from_raw` cannot refuse.
-impl Unit for PlaybackRate {
-    type Raw = f64;
-    #[inline]
-    fn from_raw(v: f64) -> Self {
-        Self::clamped(v)
-    }
-    #[inline]
-    fn to_raw(self) -> f64 {
-        self.0
     }
 }
 
@@ -733,24 +650,23 @@ impl TryFrom<BeatDuration> for BeatsPerCycle {
     }
 }
 
-/// A count-in lead before a beat start, in beats: finite and not below zero, so
+/// A count-in lead before a beat start, in beats, within `0..=f64::MAX`, so
 /// the lead never places the count-in after the start it leads.
 ///
 /// `new` and `of` take beats, and serde reads and writes the bare `f64` and
 /// refuses what `new` refuses. Negative zero is accepted and equals
 /// [`ZERO`](Self::ZERO).
 #[repr(transparent)]
-#[derive(PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = CountInBeatsOutOfRange, what = "a count-in lead: finite and not below zero beats", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+#[ranged(error = CountInBeatsOutOfRange, min = 0.0, max = f64::MAX, neutral = 0.0)]
 pub struct CountInBeats(f64);
 
 // NOT `Sub`, `Neg`, `Mul<f64>`: each can leave the range.
 impl CountInBeats {
     /// No lead: the count-in begins where the take starts.
-    pub const ZERO: CountInBeats = CountInBeats(0.0);
+    pub const ZERO: CountInBeats = CountInBeats::NEUTRAL;
 
     /// Returns the lead as a [`BeatDuration`].
     #[inline]
