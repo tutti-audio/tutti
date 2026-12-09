@@ -2481,7 +2481,8 @@ fn an_awaited_load_state_the_server_never_acknowledges_stalls_at_the_lanes_deadl
     let answer = mock
         .bridge
         .audio()
-        .load_state(&[3u8; 128], tutti_plugin_types::StateUse::Project);
+        .load_state(&[3u8; 128], tutti_plugin_types::StateUse::Project)
+        .expect("sent");
     let stalled = await_answer(answer).expect("the lane answered");
     assert!(
         matches!(stalled, Err(StateError::Stalled { after }) if after == STATE_TIMEOUT),
@@ -2502,7 +2503,8 @@ fn an_awaited_preset_load_the_server_never_answers_stalls_at_the_lanes_deadline(
     let answer = mock
         .bridge
         .audio()
-        .load_preset(tutti_plugin_types::PresetId::Location("/x.preset".into()));
+        .load_preset(tutti_plugin_types::PresetId::Location("/x.preset".into()))
+        .expect("sent");
     let stalled = await_answer(answer).expect("the lane answered");
     assert_eq!(
         stalled,
@@ -2549,7 +2551,7 @@ fn a_preset_load_reaches_the_client_as_the_servers_plugin_answered() {
         });
         let id = PresetId::Number(3);
         assert_eq!(
-            await_answer(mock.bridge.audio().load_preset(id)),
+            await_answer(mock.bridge.audio().load_preset(id).expect("sent")),
             Some(answer.clone()),
             "the load answers {answer:?}"
         );
@@ -3322,7 +3324,11 @@ fn a_write_from_before_an_accepted_load_is_not_sent_after_it() {
         audio.unapplied_edits() == 1
     });
     assert_eq!(
-        await_answer(audio.load_state(&[1], tutti_plugin_types::StateUse::Project)),
+        await_answer(
+            audio
+                .load_state(&[1], tutti_plugin_types::StateUse::Project)
+                .expect("sent")
+        ),
         Some(Ok(()))
     );
     assert_eq!(pending(&audio), 0, "a stale write is not wanted");
@@ -3345,7 +3351,11 @@ fn a_write_made_before_a_load_is_not_carried_after_it() {
         .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.875))
         .expect("declared");
     assert_eq!(
-        await_answer(audio.load_state(&[1], tutti_plugin_types::StateUse::Project)),
+        await_answer(
+            audio
+                .load_state(&[1], tutti_plugin_types::StateUse::Project)
+                .expect("sent")
+        ),
         Some(Ok(()))
     );
     submit_block(&mock.bridge, 1);

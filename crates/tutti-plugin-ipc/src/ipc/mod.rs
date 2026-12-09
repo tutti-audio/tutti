@@ -612,7 +612,11 @@ impl Ipc {
     /// The plugin's own [`PresetError`](tutti_plugin_types::PresetError), or
     /// `Lost`, `Busy` or `Stalled` when the bridge has no answer.
     pub fn load_preset(&self, id: &PresetId) -> Result<(), tutti_plugin_types::PresetError> {
-        waited_preset(self.link.bridge.audio().load_preset(id.clone()))
+        self.link
+            .bridge
+            .audio()
+            .load_preset(id.clone())
+            .and_then(waited_preset)
     }
 
     /// Loads `state` into this plugin, into its audio instance alone (an
@@ -623,7 +627,11 @@ impl Ipc {
     ///
     /// The plugin is dead, refused the state, or the transfer stalled.
     pub fn load_state(&self, state: &[u8], state_use: StateUse) -> Result<(), StateError> {
-        waited_state(self.link.bridge.audio().load_state(state, state_use))
+        self.link
+            .bridge
+            .audio()
+            .load_state(state, state_use)
+            .and_then(waited_state)
     }
 
     /// Watches this plugin as a fork: the returned [`OfflineWait`] holds what

@@ -333,12 +333,22 @@ fn a_write_after_a_restore_call_waits_for_its_outcome<T>(
     );
 }
 
-fn load(bridge: &AudioBridge) -> Answer<std::result::Result<(), StateError>> {
+type Sent<E> = std::result::Result<Answer<std::result::Result<(), E>>, E>;
+
+fn load_call(bridge: &AudioBridge) -> Sent<StateError> {
     bridge.load_state(&[1, 2, 3], StateUse::Project)
 }
 
-fn preset(bridge: &AudioBridge) -> Answer<std::result::Result<(), PresetError>> {
+fn preset_call(bridge: &AudioBridge) -> Sent<PresetError> {
     bridge.load_preset(PresetId::Location("/x".into()))
+}
+
+fn load(bridge: &AudioBridge) -> Answer<std::result::Result<(), StateError>> {
+    load_call(bridge).expect("the load is sent")
+}
+
+fn preset(bridge: &AudioBridge) -> Answer<std::result::Result<(), PresetError>> {
+    preset_call(bridge).expect("the preset load is sent")
 }
 
 #[test]
@@ -410,23 +420,17 @@ fn a_preset_load_holds_later_writes_until_the_plugin_refuses_it() {
     });
 }
 
-/// **A load the full control queue refused holds nothing after its call
-/// returns**: the refusal is the outcome, so the write made after the call is
-/// sent by the next flush.
+/// **A load the full control queue refused is the call's own error, holds
+/// nothing once it returns and restores what it set aside**: the write made
+/// before it is still pending and sent, so is the one made after.
 #[test]
-fn a_refused_load_ends_its_hold_at_the_call() {
+fn a_refused_load_ends_its_hold_at_the_call_and_restores_the_pending_writes() {
     for refused in [
         |bridge: &AudioBridge| {
-            assert_eq!(
-                futures_lite::future::block_on(load(bridge)),
-                Some(Err(StateError::Busy))
-            );
+            assert_eq!(load_call(bridge).err(), Some(StateError::Busy));
         },
         |bridge: &AudioBridge| {
-            assert_eq!(
-                futures_lite::future::block_on(preset(bridge)),
-                Some(Err(PresetError::Busy))
-            );
+            assert_eq!(preset_call(bridge).err(), Some(PresetError::Busy));
         },
     ] {
         let bridge = bridge_without_a_lane();
@@ -464,8 +468,8 @@ fn a_state_over_the_limit_voids_and_holds_nothing() {
     write(&bridge, 0.25);
     let over = vec![0u8; tutti_plugin_types::MAX_STATE_BYTES + 1];
     assert!(matches!(
-        futures_lite::future::block_on(bridge.load_state(&over, StateUse::Project)),
-        Some(Err(StateError::TooLarge { .. }))
+        bridge.load_state(&over, StateUse::Project),
+        Err(StateError::TooLarge { .. })
     ));
     assert_eq!(bridge.pending_edits().len(), 1, "nothing was voided");
     write(&bridge, 0.5);
@@ -492,4 +496,64 @@ fn a_write_made_before_a_load_is_voided_and_never_sent() {
         "the stale write is not wanted"
     );
     assert!(sent_after_tick(&bridge, &mut lane).is_empty());
+}
+
+/// **A write made after the call and before the request is queued is held and
+/// sent after the outcome**: the hold, the reset and the snapshot are one step
+/// under the edit lock, so nothing made after it slips ahead of the load.
+#[test]
+fn a_write_between_the_restore_step_and_the_queue_is_held_and_sent_after_the_reply() {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    let mut lane = lane_state();
+    write(&bridge, 0.25);
+    let (stale, hold) = bridge.begin_restore();
+    assert_eq!(stale, [(ParamId::new(1), Normalized::of(0.25))]);
+    write(&bridge, 0.75);
+    assert!(
+        sent_after_tick(&bridge, &mut lane).is_empty(),
+        "held while the request is not yet queued"
+    );
+    drop(hold);
+    assert_eq!(
+        sent_after_tick(&bridge, &mut lane),
+        [(ParamId::new(1), 0.75)],
+        "after the hold ends, the write made after the step"
+    );
+}
+
+/// **A write made between the reset and a refusal is kept: the put-back does
+/// not overwrite a slot written since**, and restores each slot that was not.
+#[test]
+fn a_put_back_leaves_a_slot_written_since_the_reset_alone() {
+    let bridge = bridge_without_a_lane();
+    let (a, b) = (ParamId::new(1), ParamId::new(2));
+    bridge.declare_host_edits([a, b]);
+    let mut lane = lane_state();
+    assert_eq!(bridge.write_parameter(a, Normalized::of(0.25)), Ok(()));
+    assert_eq!(bridge.write_parameter(b, Normalized::of(0.125)), Ok(()));
+    let (stale, hold) = bridge.begin_restore();
+    assert_eq!(bridge.write_parameter(a, Normalized::of(0.75)), Ok(()));
+    drop(hold);
+    bridge.put_back(&stale);
+    let mut sent = sent_after_tick(&bridge, &mut lane);
+    sent.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        sent,
+        [(a, 0.75), (b, 0.125)],
+        "the newer write stays, the untouched slot is restored"
+    );
+}
+
+/// **A load refused because the plugin is gone is the call's own error and
+/// keeps the pending write**, as a refusal of the queue does.
+#[test]
+fn a_load_on_a_crashed_plugin_is_refused_at_the_call_and_voids_nothing() {
+    let bridge = bridge_without_a_lane();
+    bridge.declare_host_edits([ParamId::new(1)]);
+    write(&bridge, 0.25);
+    bridge.lifecycle.mark_crashed(PluginFailure::StreamClosed);
+    // A crashed bridge refuses at the state check, before anything is set aside.
+    assert_eq!(load_call(&bridge).err(), Some(StateError::PluginCrashed));
+    assert_eq!(bridge.pending_edits().len(), 1, "nothing was voided");
 }

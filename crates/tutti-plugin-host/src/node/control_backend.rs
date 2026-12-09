@@ -233,12 +233,18 @@ impl ControlBackend {
     /// unchanged). A node that is draining the writes holds the
     /// claim the load needs for the length of one drain: the job queues itself
     /// for the next tick until it has it, or until its answer is dropped.
-    /// `lost` answers a lost plugin.
-    fn restoring<R: Send + 'static>(
+    ///
+    /// The outer error is `lost` for a plugin already lost at the call: nothing
+    /// was started, as the served hosting refuses a gone plugin. A plugin lost
+    /// after the job is queued answers `lost` in the answer.
+    fn restoring<T: Send + 'static, E: Send + 'static>(
         &self,
-        lost: R,
-        work: impl FnOnce(MainThreadMarker, &mut dyn Writes) -> R + Send + 'static,
-    ) -> Answer<R> {
+        lost: fn() -> E,
+        work: impl FnOnce(MainThreadMarker, &mut dyn Writes) -> Result<T, E> + Send + 'static,
+    ) -> Result<Answer<Result<T, E>>, E> {
+        if self.lost.is_lost() {
+            return Err(lost());
+        }
         let (tx, answer) = Answer::channel();
         let job = Restoring {
             inner: Arc::clone(&self.inner),
@@ -252,7 +258,7 @@ impl ControlBackend {
             Some(main) => job.run(main),
             None => self.work.defer(move |main| job.run(main)),
         }
-        answer
+        Ok(answer)
     }
 
     /// A question about a parameter, answered by the plugin's `Control`:
@@ -302,16 +308,16 @@ impl ControlBackend {
 
 /// A state or preset load waiting for the claim it needs
 /// ([`ControlBackend::restoring`]).
-struct Restoring<R> {
+struct Restoring<T, E> {
     inner: Arc<Mutex<dyn Resident>>,
     edits: super::host_edits::EditPost,
     queue: MainWorkHandle,
-    tx: AnswerSender<R>,
-    lost: R,
-    work: Box<dyn FnOnce(MainThreadMarker, &mut dyn Writes) -> R + Send>,
+    tx: AnswerSender<Result<T, E>>,
+    lost: fn() -> E,
+    work: Box<dyn FnOnce(MainThreadMarker, &mut dyn Writes) -> Result<T, E> + Send>,
 }
 
-impl<R: Send + 'static> Restoring<R> {
+impl<T: Send + 'static, E: Send + 'static> Restoring<T, E> {
     /// Runs the load on the main thread if no drain holds the claim, else
     /// queues itself again; ends unrun when its answer was dropped.
     fn run(self, main: MainThreadMarker) {
@@ -325,7 +331,7 @@ impl<R: Send + 'static> Restoring<R> {
         };
         let answer = match self.inner.lock().writes() {
             Some(writes) => (self.work)(main, writes),
-            None => self.lost,
+            None => Err((self.lost)()),
         };
         // A dropped answer has no one to tell.
         drop(self.tx.send(answer));
@@ -594,20 +600,30 @@ impl ControlBackend {
         })
     }
 
-    pub(crate) fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+    pub(crate) fn load_state(
+        &self,
+        state: &[u8],
+    ) -> Result<Answer<Result<(), StateError>>, StateError> {
         let state = state.to_vec();
-        self.restoring(Err(StateError::PluginCrashed), move |main, writes| {
-            writes
-                .load_state(main, &state, StateUse::Project)
-                .map_err(StateError::from)
-        })
+        self.restoring(
+            || StateError::PluginCrashed,
+            move |main, writes| {
+                writes
+                    .load_state(main, &state, StateUse::Project)
+                    .map_err(StateError::from)
+            },
+        )
     }
 
-    pub(crate) fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>> {
+    pub(crate) fn load_preset(
+        &self,
+        id: &PresetId,
+    ) -> Result<Answer<Result<(), PresetError>>, PresetError> {
         let id = id.clone();
-        self.restoring(Err(PresetError::Lost), move |main, writes| {
-            writes.load_preset(main, &id)
-        })
+        self.restoring(
+            || PresetError::Lost,
+            move |main, writes| writes.load_preset(main, &id),
+        )
     }
 
     /// The bypass the plugin holds now, read without waiting for the instance:
@@ -1044,6 +1060,46 @@ mod inform_tests {
     #[test]
     fn a_write_made_before_the_first_pump_reaches_the_controller_at_the_next_tick() {
         let (collector, work) = MainWork::new();
+        let (fake, backend) = backend_over_fake(work);
+        let id = ParamId::new(1);
+        let main = main_thread();
+        backend
+            .set_parameter_value(id, Normalized::of(0.25))
+            .expect("declared");
+        collector.run(main);
+        assert!(informs(&fake).is_empty(), "no job was queued unpumped");
+        backend.editor_idle(main);
+        assert_eq!(informs(&fake), [(id, 0.25)]);
+    }
+
+    /// **A restore is sent (`Ok`) for a live plugin and is the call's own error
+    /// (`Err`) for a lost one**, as the served hosting
+    /// answers a plugin that is gone: nothing is queued, so nothing ends.
+    #[test]
+    fn a_restore_is_refused_at_the_call_only_for_a_lost_plugin() {
+        use tutti_plugin_types::Request;
+        let (collector, work) = MainWork::new();
+        let (fake, backend) = backend_over_fake(work);
+        let main = main_thread();
+        let sent = backend.load_state(&[1]).expect("a live plugin is sent");
+        collector.run(main);
+        assert!(futures_lite::future::block_on(sent).is_some());
+        fake.panic_in_latency(true);
+        assert!(Request::LatencyChanged.raise(fake.request_flags()));
+        backend.inner.lock().pump(main);
+        assert!(backend.lost.is_lost());
+        assert!(matches!(
+            backend.load_state(&[1]),
+            Err(StateError::PluginCrashed)
+        ));
+        assert!(matches!(
+            backend.load_preset(&PresetId::Number(1)),
+            Err(PresetError::Lost)
+        ));
+    }
+
+    /// A backend over a fake plugin that declares parameter 1, and the fake.
+    fn backend_over_fake(work: MainWorkHandle) -> (FakePlugin, ControlBackend) {
         let (fake, loaded) = FakePlugin::new();
         let id = ParamId::new(1);
         fake.declare(&[(id, false)]);
@@ -1086,14 +1142,7 @@ mod inform_tests {
             class: descriptor.class,
             work,
         };
-
-        backend
-            .set_parameter_value(id, Normalized::of(0.25))
-            .expect("declared");
-        collector.run(main);
-        assert!(informs(&fake).is_empty(), "no job was queued unpumped");
-        backend.editor_idle(main);
-        assert_eq!(informs(&fake), [(id, 0.25)]);
+        (fake, backend)
     }
 }
 
@@ -1152,7 +1201,7 @@ mod handle_internals_tests {
             "a dropped load did not run"
         );
 
-        let mut waiting = handle.load_state(&bytes);
+        let mut waiting = handle.load_state(&bytes).expect("sent");
         // The drain holds the claim for the length of its callback.
         let drained = port.drain(|_, _, _| {
             assert_eq!(

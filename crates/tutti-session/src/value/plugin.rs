@@ -410,9 +410,9 @@ pub(crate) struct PluginEntry {
 ///   ([`PluginParamRefusal::ReadOnly`]), and no hosting's handle answers it.
 ///
 /// What is owed or told belongs to the plugin instance it was written for:
-/// [`end_epoch`](Self::end_epoch) forgets it when the plugin is replaced or a
-/// state restore lands. The
-/// count of lost writes is cumulative, as the plugin's other losses are.
+/// [`end_epoch`](Self::end_epoch) forgets it when the plugin is replaced, and
+/// when a state restore or a preset load is sent (at the call: a refused one
+/// ends nothing). The count of lost writes is cumulative, as the plugin's other losses are.
 #[derive(Debug, Default)]
 pub(crate) struct WriteLedger {
     lost: AtomicU64,
@@ -460,9 +460,10 @@ impl WriteLedger {
         std::mem::take(&mut owed.refused)
     }
 
-    /// The plugin instance these writes were for is gone, or a state restore
-    /// replaced the values they were written against: nothing owed or untold is
-    /// carried to its successor or past the restore.
+    /// The plugin instance these writes were for is gone, or a sent state
+    /// restore or preset load replaces the values they were written against:
+    /// nothing owed or untold is carried to its successor or past the load. A
+    /// load that was refused ends nothing.
     pub(crate) fn end_epoch(&self) {
         *self.state.lock() = Owed::default();
     }

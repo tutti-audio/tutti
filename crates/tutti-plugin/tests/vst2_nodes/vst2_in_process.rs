@@ -157,7 +157,7 @@ fn handle_state_roundtrip() {
     modified.extend_from_slice(b"tutti-roundtrip-marker");
 
     assert_eq!(
-        block_on(handle.load_state(&modified)),
+        block_on(handle.load_state(&modified).expect("sent")),
         Some(Ok(())),
         "the probe accepts a chunk it just produced"
     );
@@ -190,7 +190,7 @@ fn an_accepted_chunk_reports_success() {
         .expect("probe declares state")
         .bytes;
     assert_eq!(
-        block_on(handle.load_state(&blob)),
+        block_on(handle.load_state(&blob).expect("sent")),
         Some(Ok(())),
         "a chunk the plugin just produced must be accepted"
     );

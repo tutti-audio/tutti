@@ -200,8 +200,8 @@ use crate::{
     Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, ReloadCause, ReplaceRefused, Session,
     SessionEvent,
 };
+use inbox::Arrival;
 pub(crate) use inbox::Inbox;
-use inbox::{Arrival, Replay};
 
 /// A plugin load: what a [`LoadPlugin`]'s `run` runs, and what a recovery reload
 /// runs again on a task. [`run`](Self::run) and
@@ -2085,9 +2085,10 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 Arrival::Landed {
                     node,
                     gate,
-                    replay,
+                    pending,
+                    mirror,
                     ask,
-                } => self.land_loaded(node, &gate, replay, ask),
+                } => self.land_loaded(node, &gate, &pending, mirror, ask),
                 Arrival::Saved {
                     node,
                     gate,
@@ -2109,16 +2110,22 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
     }
 
-    /// A state restore or a preset load the plugin took: reads the parameters
-    /// again and, for a restore's `replay`, sends the
-    /// `pending` writes of the restored state and loads `mirror` into its
-    /// editor-only in-process instance on the main thread at the next update.
-    /// A preset load ends no epoch. The load takes its `ask`'s place in the
+    /// A state restore or a preset load the plugin took: sends the `pending`
+    /// writes of the restored state, reads the parameters again, and loads
+    /// `mirror` into its editor-only in-process instance on the
+    /// main thread at the next update. The load takes its `ask`'s place in the
     /// order of asks: a save asked before it never becomes the last good
     /// state, a restore or a preset load having replaced what it saved, and a
     /// capture held from before it is dropped. A note
     /// of a plugin the node no longer hosts is dropped.
-    fn land_loaded(&mut self, node: NodeKey, gate: &Gate, replay: Option<Replay>, ask: Ask) {
+    fn land_loaded(
+        &mut self,
+        node: NodeKey,
+        gate: &Gate,
+        pending: &[(ParamId, Normalized)],
+        mirror: Option<Box<crate::PeerState>>,
+        ask: Ask,
+    ) {
         let Some(hosted) = self.graph.plugins.get_mut(&node) else {
             return;
         };
@@ -2128,12 +2135,9 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         if hosted.place(ask) {
             hosted.snapshot = None;
         }
-        let mirror = replay.and_then(|Replay { pending, mirror }| {
-            // The writes the state does not hold are the plugin's wanted values,
-            // sent after it.
-            hosted.writes.send_each(&hosted.handle, &pending);
-            mirror
-        });
+        // The writes the state does not hold, after it: the load made every write
+        // before it stale, so these are the plugin's wanted values.
+        hosted.writes.send_each(&hosted.handle, pending);
         hosted.refresh_values();
         if let Some(state) = mirror {
             let handle = hosted.handle.clone();

@@ -421,9 +421,12 @@ fn a_restore_refused_at_the_call_leaves_the_writes_owed_owed() {
     assert_eq!(served.writes_received(id), 1, "sent once, after the update");
 }
 
-/// **A preset load that lands ends no epoch**: the writes owed stay owed.
+/// **A sent preset load ends the epoch at the call, as a sent restore does**
+/// (fund.wanted#6): a value the plugin did not answer for, written before the
+/// load, is the old preset's and is never sent; a write made after the call is
+/// of the new epoch and is sent.
 #[test]
-fn a_landed_preset_load_leaves_the_writes_owed_owed() {
+fn a_sent_preset_load_ends_the_epoch_of_the_writes_owed_before_it() {
     let (mut s, key, served, id) = served_with_params();
     owed_across(&mut s, key, &served, id, |s| {
         let hosted = s.graph.plugins.get(&key.erase()).unwrap();
@@ -432,10 +435,16 @@ fn a_landed_preset_load_leaves_the_writes_owed_owed() {
             hosted,
             &tutti_plugin_types::PresetId::Location("/x.preset".into()),
         );
+        s.set(key.param(id).to(tutti_units::Normalized::of(0.3)))
+            .unwrap();
         assert_eq!(tutti_fixtures::block_on(loading), Ok(()));
         land(s);
     });
-    assert_eq!(served.writes_received(id), 1, "sent once, after the update");
+    assert_eq!(
+        served.writes_received(id),
+        1,
+        "only the write made after the call is sent"
+    );
 }
 
 /// **A restore in flight when its node is removed answers `Released`, never
@@ -648,7 +657,7 @@ fn a_save_landed_before_a_later_asked_restore_is_dropped_when_it_lands() {
     let (save, load) = (hosted.ask(t0), hosted.ask(t0));
     s.land_saved(key, &gate, saved_of(plugin(), vec![1]), save);
     assert_eq!(last_good(&s, node), Some((vec![1], save.at)));
-    s.land_loaded(key, &gate, None, load);
+    s.land_loaded(key, &gate, &[], None, load);
     assert_eq!(last_good(&s, node), None);
 }
 

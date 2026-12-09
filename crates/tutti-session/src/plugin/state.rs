@@ -20,14 +20,14 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll};
 
 use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
 use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
-use super::inbox::{Post, Replay};
+use super::inbox::Post;
 use super::{AnyPlugin, Ask, Gate, HostedPlugin, PluginCall, Race};
 use crate::session::parts::Loop;
 use crate::{
@@ -200,9 +200,11 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// writes are sent (each as any write is: one the plugin does not answer for
     /// is owed, one it refuses is told), the session reads the plugin's
     /// parameters again and, for a plugin in a server, loads the state into its
-    /// editor-only in-process instance. The restore makes the host's parameter
-    /// writes made before it stale: when it lands, a write the plugin did not
-    /// answer for is forgotten. **The session's mirror of the parameters
+    /// editor-only in-process instance. A restore that is sent ends the owed
+    /// writes' epoch at the call: a write made before it that the plugin did not
+    /// answer for is forgotten, one made after it is of the new epoch, and a
+    /// restore that is refused (a plugin that is gone, a state over the limit, a
+    /// full queue) ends nothing. **The session's mirror of the parameters
     /// follows at that update**, so a read between the future and the update is
     /// the old one.
     ///
@@ -276,38 +278,28 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             Instant::now(),
             hosted.timeouts().state,
         );
-        let mut answer = hosted.handle.load_state(saved.state().bytes());
-        // A request that was sent replaces the values the owed writes were
-        // written against: the epoch ends at the call, so a write made after it
-        // is of the new one. A refusal the call answered (a full queue, a state
-        // over the limit, a plugin that is gone) is ready at once, and nothing
-        // was sent.
-        let polled = Pin::new(&mut answer).poll(&mut Context::from_waker(Waker::noop()));
-        let refused = if let Poll::Ready(Some(result)) = polled {
-            let refused = result.is_err();
-            answer = Answer::ready(result);
-            refused
-        } else {
-            false
+        let answer = match hosted.handle.load_state(saved.state().bytes()) {
+            Ok(answer) => {
+                let (pending, state) = (saved.pending().to_vec(), saved.into_state());
+                self.followed(node, hosted, ask, answer, pending, Some(state))
+            }
+            // Nothing was sent: the epoch stands.
+            Err(refused) => Answer::ready(Err(refused)),
         };
-        if !refused {
-            hosted.writes.end_epoch();
-        }
-        let replay = Replay {
-            pending: saved.pending().to_vec(),
-            mirror: Some(Box::new(saved.into_state())),
-        };
-        let answer = self.followed(node, hosted, ask, answer, Some(replay));
         Ok(PluginCall::new(answer, race))
     }
 
-    /// `answer`, a restore's or a preset load's, as the app's future sees it,
-    /// and what the session does when the plugin has answered it, whatever
+    /// `answer`, a sent restore's or preset load's, as the app's future sees it.
+    /// **A sent load ends the write ledger's epoch at the call**, before the
+    /// plugin has answered: the values the owed and untold writes were made
+    /// against are replaced, so none is sent again and a write made after the
+    /// call is of the new epoch. A refused call never reaches here and ends
+    /// nothing. Then what the session does when the plugin has answered it, whatever
     /// became of that future: a task on the session's executor awaits the
     /// plugin's answer and, when it took the call, leaves the note
-    /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` read
-    /// the parameters again and, for a restore's `replay`, send the `pending` writes and load `mirror` into the
-    /// editor-only instance. The note carries `ask`, the load's place in the
+    /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` send
+    /// the `pending` writes, read the parameters again and load `mirror` into
+    /// the editor-only instance. The note carries `ask`, the load's place in the
     /// order of the plugin's asks. The task ends the future's answer with the
     /// plugin's.
     pub(super) fn followed<E: Send + 'static>(
@@ -316,8 +308,10 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         ask: Ask,
         answer: Answer<Result<(), E>>,
-        replay: Option<Replay>,
+        pending: Vec<(ParamId, Normalized)>,
+        mirror: Option<PeerState>,
     ) -> Answer<Result<(), E>> {
+        hosted.writes.end_epoch();
         let (tx, outcome) = Answer::channel();
         let landing = Landing {
             post: self.plugins.inbox.post(),
@@ -340,11 +334,13 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
                         gate,
                         served,
                     } = landing;
-                    let replay = replay.map(|replay| Replay {
-                        mirror: replay.mirror.filter(|_| served),
-                        ..replay
-                    });
-                    post.landed(node, gate, replay, ask);
+                    post.landed(
+                        node,
+                        gate,
+                        pending,
+                        mirror.filter(|_| served).map(Box::new),
+                        ask,
+                    );
                 }
                 // The future was dropped: nobody to tell.
                 drop(tx.send(result));
