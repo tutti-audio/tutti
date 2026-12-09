@@ -17,39 +17,26 @@
 //!
 //! # Running the tasks
 //!
-//! The helpers run one job; each participant claims task indices from a shared
-//! counter until none is left, so every index runs exactly once whatever
-//! the number of participants, one included ([`tutti_graph_node::CallerOnly`]
-//! runs them all on the caller). [`Helpers::try_run`] returns `true` only once
-//! no participant is inside the job, so every task's writes happen-before the
-//! plugin reads them (the trait's contract). After `true` the caller drains
-//! the same counter itself, so whatever the helpers did (ran every index, some,
-//! or none) every index has run exactly once when `request_exec` returns.
+//! [`Helpers::for_each`] runs `exec(plugin, i)` for each index: every
+//! participant claims indices from one counter, and the caller drains what the
+//! helpers left, so every index runs exactly once when `request_exec` returns,
+//! whatever the number of participants, one included.
 //!
 //! The helpers may be busy: the caller can itself be a participant of a graph
-//! block running on the same pool. The request is then refused
-//! (`try_run` returns `false`), as with no helpers: the plugin's own fallback is
-//! never worse than running the tasks alone on the caller, and the request
-//! never waits on the job it was made from.
+//! block running on the same pool. `for_each` then answers `false` and runs
+//! nothing, as with no helpers: the plugin's own fallback is never worse than
+//! running the tasks alone on the caller, and the request never waits on the
+//! job it was made from.
 //!
-//! # Why the tasks may borrow the request
-//!
-//! The job borrows `request_exec`'s stack (the task counter) and the plugin.
-//! `Helpers` is a safe trait, and the job's borrowed, non-`'static` lifetime
-//! means safe code cannot keep it past `try_run`. The only lifetime erasure is
-//! `tutti-rt`'s loom-modelled `JobGate` (`WorkerPool` and the test gate go
-//! through it; `CallerOnly` runs the job on the caller), which owes that no
-//! participant is inside the job once `try_run` returns. So the plugin and the
-//! counter are valid for every `exec` call. The caller's drain makes
-//! exactly-once independent of what the helpers ran: an early `true` costs
-//! parallelism, never a skipped or repeated task.
+//! The tasks borrow the plugin through `for_each`'s non-`'static` job, which
+//! `Helpers` owes is not running once `for_each` returns, so the plugin is
+//! valid for every `exec` call.
 //!
 //! Nothing here allocates, locks or frees: the request lives on `process`'s
-//! stack, the counter on `request_exec`'s.
+//! stack.
 
 use std::cell::Cell;
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use clap_sys::plugin::clap_plugin;
 use tutti_graph_node::Helpers;
@@ -112,38 +99,26 @@ impl<'a> PoolRequest<'a> {
     }
 
     /// Run `exec(plugin, 0..num_tasks)` on the helpers and return `true` when
-    /// all have run, or return `false` at once, having run none, when the
-    /// helpers refuse.
+    /// all have run, or `false`, having run none, when the helpers refuse.
     fn run(&self, num_tasks: u32) -> bool {
         if num_tasks == 0 {
             return true;
         }
-        let tasks = Tasks {
-            next: AtomicU64::new(0),
-            num_tasks: u64::from(num_tasks),
-            plugin: self.plugin,
-            exec: self.exec,
-        };
-        let wake = (num_tasks as usize).min(self.helpers.participants());
-        // Each participant runs the plugin's DSP under the audio thread's float
-        // mode, as the helpers run a node's.
-        let ran = self.helpers.try_run(wake, &|_| {
-            tutti_platform::with_no_denormals(|| {
-                let _task = InTask::enter();
-                tasks.drain();
-            });
-        });
-        if !ran {
-            return false;
-        }
-        // The caller is a participant: it claims what the helpers left (every
-        // index when they ran nothing), so each index runs exactly once
-        // whatever the helpers did. Nothing is left once they ran it all.
-        tutti_platform::with_no_denormals(|| {
+        // `plugin` is valid for every call: a call runs inside
+        // the helpers' job or the caller's drain, both inside `request_exec`,
+        // which is inside `process` under the audio claim, and `Helpers` owes
+        // that no participant is inside the job once `for_each` returns;
+        // `exec` is the entry CLAP defines for the host's pool threads to call
+        // concurrently during `process` (`ext/thread-pool.h`).
+        // SAFETY: `plugin` is the instance's live plugin (see `new`); `clap_plugin`
+        // is `Sync`, so the job may share the reference.
+        let plugin = unsafe { &*self.plugin };
+        let exec = self.exec;
+        self.helpers.for_each(num_tasks, &|i| {
             let _task = InTask::enter();
-            tasks.drain();
-        });
-        true
+            // SAFETY: see above.
+            unsafe { exec(ptr::from_ref(plugin), i) };
+        })
     }
 }
 
@@ -181,43 +156,6 @@ impl Swap {
 impl Drop for Swap {
     fn drop(&mut self) {
         CURRENT.with(|c| c.set(self.prev));
-    }
-}
-
-/// The tasks of one request, claimed by index.
-struct Tasks {
-    /// The next unclaimed index. 64-bit so that `num_tasks` near `u32::MAX`
-    /// plus one overshoot per participant cannot wrap.
-    next: AtomicU64,
-    num_tasks: u64,
-    plugin: *const clap_plugin,
-    exec: ExecFn,
-}
-
-// SAFETY: `exec` is the entry point CLAP defines for the host's pool threads
-// to call, concurrently, during the plugin's `process` (`ext/thread-pool.h`);
-// the counter is an atomic. `plugin` is valid for every `exec` call: a call
-// runs inside the job or the caller's drain, both inside `request_exec`, which
-// is inside `process` under the audio claim. The job's borrowed, non-`'static`
-// lifetime means safe code cannot keep it past `try_run`; the only lifetime
-// erasure is `tutti-rt`'s `JobGate` (`WorkerPool` and the test gate go through
-// it), so no participant is inside the job once `try_run` returns.
-unsafe impl Sync for Tasks {}
-
-impl Tasks {
-    /// Claim and run tasks until none is left.
-    fn drain(&self) {
-        loop {
-            // `Relaxed`: the counter only hands out distinct indices; the
-            // tasks' own writes are ordered by the pool's return.
-            let i = self.next.fetch_add(1, Ordering::Relaxed);
-            if i >= self.num_tasks {
-                return;
-            }
-            // SAFETY: see `impl Sync for Tasks`; `i < num_tasks <= u32::MAX`, so
-            // the cast is exact.
-            unsafe { (self.exec)(self.plugin, i as u32) };
-        }
     }
 }
 

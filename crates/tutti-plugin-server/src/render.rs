@@ -29,7 +29,9 @@
 //!   A hand-back the queue refuses is dropped where it is and counted
 //!   ([`Losses::back_refused`]), which only an abandoned session reaches. A
 //!   block's failure is a constant ([`BlockFault`]), so losing one frees
-//!   nothing.
+//!   nothing. A replaced helper pool, whose drop joins its threads, is never
+//!   dropped here: it waits on the render side until the queue takes it, and
+//!   no command is applied meanwhile.
 //! - **Losses** ([`Losses`]) are `tutti_rt` tallies the render thread adds to
 //!   and the main thread reads and logs ([`RenderLink::report_losses`]): the
 //!   render thread never calls `tracing`.
@@ -278,7 +280,6 @@ pub(crate) enum Back {
     Informs(EditWriter),
     /// The helper threads a new set replaced, or an unseat ended: dropping them
     /// joins their threads.
-    #[expect(dead_code, reason = "handed back only to be dropped")]
     Helpers(WorkerPool),
     /// Why the plugin failed a block, for the main thread to log.
     Failure(BlockFault),
@@ -603,6 +604,10 @@ pub(crate) struct RenderSide {
     /// The helper threads the seated plugin's blocks are lent
     /// ([`AudioBlock`]'s `extras.helpers`); none lends the caller alone.
     helpers: Option<WorkerPool>,
+    /// A replaced pool the back queue has not yet taken. Dropping a pool joins
+    /// its threads, so it waits here, never dropped on this thread, and
+    /// [`Self::drain`] applies no command until it has gone home.
+    retired: Option<WorkerPool>,
     config: RenderConfig,
     seat: Option<Box<dyn RenderEnd>>,
     /// Where each block leaves the last value it carried for each parameter,
@@ -668,6 +673,7 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
             pipeline,
             helpers: None,
             config,
+            retired: None,
             seat: None,
             informs: Informs::new(loads),
             wake: render_ties.wake,
@@ -685,7 +691,28 @@ impl RenderSide {
     /// replace.
     fn install_helpers(&mut self, helpers: Option<WorkerPool>) {
         if let Some(old) = std::mem::replace(&mut self.helpers, helpers) {
-            self.give_back(Back::Helpers(old));
+            self.retired = Some(old);
+            self.send_retired();
+        }
+    }
+
+    /// Tries to hand the retired pool back; it stays in `retired` when the
+    /// queue refuses it. Returns whether none is left waiting.
+    fn send_retired(&mut self) -> bool {
+        let Some(pool) = self.retired.take() else {
+            return true;
+        };
+        match self.back.push(Back::Helpers(pool)) {
+            Ok(()) => {
+                self.notify.bump();
+                true
+            }
+            Err(refused) => {
+                if let Back::Helpers(pool) = refused.value {
+                    self.retired = Some(pool);
+                }
+                false
+            }
         }
     }
 
@@ -694,7 +721,9 @@ impl RenderSide {
     /// the main thread.
     pub(crate) fn drain(&mut self) {
         let mut took = false;
-        while let Some(command) = self.commands.pop() {
+        while self.send_retired()
+            && let Some(command) = self.commands.pop()
+        {
             took = true;
             match command {
                 ToRender::Slab { slab, scratch } => {
