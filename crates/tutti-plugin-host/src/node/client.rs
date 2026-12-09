@@ -28,7 +28,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_derive::OpaqueDebug;
-use tutti_graph_node::UmpAt;
+use tutti_graph_node::{Helpers, UmpAt};
 use tutti_plugin_types::{
     Loaded, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginError, PluginRef,
     ProcessContext, ProcessOutput, Processor, Recall, process_block, sanitize,
@@ -1028,6 +1028,8 @@ pub(super) struct Inputs<'a> {
     pub(super) changes: &'a [TransportChange],
     /// Sequencer context, for a plugin that takes it.
     pub(super) expressive: Option<ExpressiveContext<'a>>,
+    /// The render's helper threads, or `None` inside a spread block.
+    pub(super) helpers: Option<&'a dyn Helpers>,
 }
 
 /// Render one block through the plugin, from `inputs` into `outputs`: the
@@ -1076,6 +1078,9 @@ pub(super) fn render_with<P: Processor, S: Float>(
         block_context(&timed, params.chunk(), with.transport).transport_changes(with.changes);
     if let Some(expressive) = with.expressive {
         ctx = ctx.expressive(expressive);
+    }
+    if let Some(helpers) = with.helpers {
+        ctx = ctx.helpers(helpers);
     }
     let processed = process_block(processor, inputs, outputs, block, &ctx, out);
     match processed {
@@ -1468,6 +1473,7 @@ mod render_tests {
                 transport: &TransportInfo::new(SampleRate::SR_48K),
                 changes: &[],
                 expressive: None,
+                helpers: None,
             },
             &[],
             &mut [&mut channel[..]],
@@ -1532,6 +1538,7 @@ mod render_tests {
                     transport: &TransportInfo::new(SampleRate::SR_48K),
                     changes: &[],
                     expressive: None,
+                    helpers: None,
                 },
                 &[],
                 &mut [],
@@ -1689,6 +1696,7 @@ mod sanitize_tests {
                 transport: &TransportInfo::new(SampleRate::SR_48K),
                 changes: &[],
                 expressive: None,
+                helpers: None,
             },
             &[],
             &mut [&mut channel[..]],

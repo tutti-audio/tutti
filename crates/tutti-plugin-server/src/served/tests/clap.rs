@@ -1,5 +1,5 @@
 use super::*;
-use crate::served::format::clap::{THREAD_POOL, pool_participants};
+use crate::served::format::clap::pool_participants;
 use tutti_buffers::InputOutput;
 use tutti_fixtures::main_thread;
 use tutti_plugin_ipc::News;
@@ -1081,6 +1081,15 @@ fn thread_pool_capture() -> tutti_clap_test_plugin::ThreadPoolCapture {
 }
 
 fn process_blocks(instance: &mut ClapInstance, blocks: usize) {
+    process_blocks_lent(instance, blocks, None);
+}
+
+/// `blocks` blocks of silence, each lent `helpers`.
+fn process_blocks_lent(
+    instance: &mut ClapInstance,
+    blocks: usize,
+    helpers: Option<&dyn tutti_graph_node::Helpers>,
+) {
     let num_samples = 64;
     let input_data = vec![vec![0.0f32; num_samples]; 2];
     let mut output_data = vec![vec![0.0f32; num_samples]; 2];
@@ -1098,16 +1107,18 @@ fn process_blocks(instance: &mut ClapInstance, blocks: usize) {
         instance
             .render_f32(&mut PluginIo {
                 buffer,
-                ctx: &ProcessContext::new(),
+                ctx: &helpers
+                    .map_or_else(ProcessContext::new, |h| ProcessContext::new().helpers(h)),
                 out: &mut out,
             })
             .expect("block processes");
     }
 }
 
-/// A plugin that implements `clap.thread-pool` has its requests served
-/// by the server's own pool: the host's pool is in another process.
-/// Spec: clap.ext.thread_pool.host.request_exec, clap.ext.thread_pool.exec
+/// A plugin that implements `clap.thread-pool` has its requests served on the
+/// helpers the render lane lends (its own pool, or the caller alone on a machine
+/// too small for one): the host's pool is in another process.
+/// Spec: clap.ext.thread_pool.host.request_exec, clap.ext.thread_pool.exec, tutti.services.pool#3, tutti.ext-clap-thread-pool.hosting#1
 #[test]
 fn a_thread_pool_plugin_has_its_requests_served_here() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
@@ -1120,24 +1131,28 @@ fn a_thread_pool_plugin_has_its_requests_served_here() {
         FloatWidth::F32,
     )
     .expect("Failed to load CLAP plugin");
-    process_blocks(&mut instance, 4);
+    let pool = instance.seat(Hand::threaded().1).1;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    assert_eq!(
+        pool.is_some(),
+        pool_participants(cores) >= 2,
+        "the lane's pool is built where the plugin loads, on a machine with room"
+    );
+    let lent: &dyn tutti_graph_node::Helpers = match &pool {
+        Some(pool) => pool,
+        None => &tutti_graph_node::CallerOnly,
+    };
+    process_blocks_lent(&mut instance, 4, Some(lent));
     set_thread_pool_tasks(0);
     let cap = thread_pool_capture();
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    // Below 4 cores the server builds no pool, and requests are refused.
-    let served = if pool_participants(cores) >= 2 { 4 } else { 0 };
-    assert_eq!(cap.requests, 4, "{cap:?}");
-    assert_eq!((cap.accepted, cap.refused), (served, 4 - served), "{cap:?}");
+    assert_eq!(
+        (cap.requests, cap.accepted, cap.refused),
+        (4, 4, 0),
+        "{cap:?}"
+    );
     assert_eq!(cap.accepted_incomplete, 0);
 }
 
-/// A plugin without the extension costs no threads: the pool is built
-/// only for one that has it.
-///
-/// `THREAD_POOL` is process-global, so this relies on nextest running
-/// each test in its own process: under `cargo test`, a thread-pool test
-/// that ran first in the same process would have built it.
-///
 /// Half the cores, at most 4, and below 2 no pool.
 #[test]
 fn the_server_pool_takes_half_the_cores_up_to_four() {
@@ -1145,11 +1160,13 @@ fn the_server_pool_takes_half_the_cores_up_to_four() {
     assert_eq!(sizes, [0, 1, 1, 2, 3, 4, 4]);
 }
 
+/// A plugin without the extension costs no threads: the pool is built only for
+/// one that has it.
 #[test]
 fn a_plugin_without_a_thread_pool_builds_no_pool() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     set_thread_pool_tasks(0);
-    let _instance = ClapInstance::load_first(
+    let mut instance = ClapInstance::load_first(
         main_thread(),
         Path::new(clap_plugin()),
         44100.0,
@@ -1157,7 +1174,7 @@ fn a_plugin_without_a_thread_pool_builds_no_pool() {
         FloatWidth::F32,
     )
     .expect("Failed to load CLAP plugin");
-    assert!(THREAD_POOL.get().is_none());
+    assert!(instance.seat(Hand::threaded().1).1.is_none());
 }
 
 #[test]
@@ -1505,26 +1522,7 @@ fn test_clap_lifecycle_processing_starts_on_process() {
         "Should not be processing before first process()"
     );
 
-    let num_samples = 128;
-    let input_data: Vec<Vec<f32>> = vec![vec![0.0f32; num_samples]; 2];
-    let mut output_data = vec![vec![0.0f32; num_samples]; 2];
-    let input_slices: Vec<&[f32]> = input_data.iter().map(|v| v.as_slice()).collect();
-    let mut output_slices: Vec<&mut [f32]> =
-        output_data.iter_mut().map(|v| v.as_mut_slice()).collect();
-    let buffer = InputOutput::from_slices(
-        tutti_plugin_types::Samples::new(input_slices[0].len()),
-        &input_slices,
-        &mut output_slices,
-    )
-    .expect("equal channels");
-    let mut out = tutti_plugin_types::ProcessOutput::default();
-    instance
-        .render_f32(&mut PluginIo {
-            buffer,
-            ctx: &ProcessContext::new(),
-            out: &mut out,
-        })
-        .expect("process should succeed");
+    process_blocks(&mut instance, 1);
 
     assert!(
         instance.is_processing(),

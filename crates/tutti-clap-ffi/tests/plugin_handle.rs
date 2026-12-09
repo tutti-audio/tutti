@@ -28,9 +28,10 @@ use tutti_buffers::{Planes, PlanesMut};
 use tutti_clap_ffi::{
     ActivateError, Bundle, CallError, EventRef, EventSink, EventSource, Host, HostCallbacks,
     InputStream, OutputStream, Planar, Plugin, PluginEvent, PortScratch, ProcessCall, ProcessError,
-    TaskPool, ThreadRoles, header_size,
+    ThreadRoles, header_size,
 };
 use tutti_clap_test_plugin::{PLUGIN_ID, REPORTED_LATENCY_SAMPLES, probe_tag};
+use tutti_graph_node::Helpers;
 use tutti_units::{SampleRate, Samples};
 
 fn probe_path() -> &'static str {
@@ -198,7 +199,7 @@ fn render(
         transport: None,
         in_events: &NoEvents,
         out_events: &mut sink,
-        pool: None,
+        helpers: None,
     })
 }
 
@@ -496,7 +497,7 @@ fn a_mismatched_block_is_refused_before_the_retired_check() {
             transport: None,
             in_events: &NoEvents,
             out_events: &mut sink,
-            pool: None,
+            helpers: None,
         }),
         Err(ProcessError::FormatMismatch)
     );
@@ -590,14 +591,13 @@ fn switch_u32(symbol: &[u8], value: u32) {
     }
 }
 
-/// A pool that counts the jobs it is given and runs them on the caller.
+/// Helpers that count the jobs they are given and run them on the caller.
 #[derive(Default)]
-struct CountingPool {
+struct CountingHelpers {
     runs: AtomicU32,
 }
 
-// SAFETY: `try_run` runs the job on this thread alone and returns after it.
-unsafe impl TaskPool for CountingPool {
+impl Helpers for CountingHelpers {
     fn participants(&self) -> usize {
         2
     }
@@ -606,6 +606,16 @@ unsafe impl TaskPool for CountingPool {
         self.runs.fetch_add(1, Ordering::SeqCst);
         job(0);
         true
+    }
+}
+
+/// Calls an exported `extern "C" fn(bool)` switch of the reference plugin.
+fn switch_bool(symbol: &[u8], value: bool) {
+    // SAFETY: the reference cdylib's exported switch, documented signature.
+    unsafe {
+        let f: libloading::Symbol<unsafe extern "C" fn(bool)> =
+            library().get(symbol).expect("switch symbol");
+        f(value);
     }
 }
 
@@ -623,11 +633,11 @@ fn start(plugin: &mut Plugin, max_frames: u32) -> (tutti_clap_ffi::AudioSide, Po
     (plugin.audio_side().unwrap(), scratch)
 }
 
-/// A block through `side` with `pool`, four tasks requested by the plugin.
-fn render_with_pool(
+/// A block through `side` lent `helpers`, four tasks requested by the plugin.
+fn render_with_helpers(
     side: &mut tutti_clap_ffi::AudioSide,
     scratch: &mut PortScratch,
-    pool: &tutti_clap_ffi::PoolHandle,
+    helpers: &CountingHelpers,
 ) {
     let mut left = vec![0.0f32; FRAMES];
     let mut right = vec![0.0f32; FRAMES];
@@ -646,34 +656,37 @@ fn render_with_pool(
         transport: None,
         in_events: &NoEvents,
         out_events: &mut sink,
-        pool: Some(pool),
+        helpers: Some(helpers),
     })
     .expect("the block runs");
 }
 
-/// A pool handle serves only the instance whose vtable its `exec` came from.
-/// Handed to another instance's `process` it is ignored, so `exec` is never
-/// called with a `clap_plugin` it does not belong to.
+/// A request names the host of the instance it came from, and `process` serves
+/// it only for that instance: a plugin that names another instance's host is
+/// refused, so `exec` is never called with a `clap_plugin` it does not belong to.
+///
+/// Spec: tutti.services.pool#2, tutti.ext-clap-thread-pool.amb#2
 #[test]
-fn a_pool_handle_serves_only_its_own_instance() {
+fn a_request_naming_another_instance_is_refused() {
     let _g = PLUGIN_LOCK.lock();
     switch_u32(b"tutti_test_plugin_set_thread_pool_tasks\0", 4);
     let mut a = load(Arc::default());
     let mut b = load(Arc::default());
     let (mut side_a, mut scratch_a) = start(&mut a, 512);
     let (mut side_b, mut scratch_b) = start(&mut b, 512);
-    let pool = Arc::new(CountingPool::default());
-    let handle_a = a.pool_handle(pool.clone()).expect("the plugin has exec");
+    let helpers = CountingHelpers::default();
 
-    render_with_pool(&mut side_a, &mut scratch_a, &handle_a);
-    let own = pool.runs.load(Ordering::SeqCst);
-    assert!(own > 0, "A's own handle is served on A");
+    render_with_helpers(&mut side_a, &mut scratch_a, &helpers);
+    let own = helpers.runs.load(Ordering::SeqCst);
+    assert!(own > 0, "A's own request is served");
 
-    render_with_pool(&mut side_b, &mut scratch_b, &handle_a);
+    switch_bool(b"tutti_test_plugin_set_thread_pool_foreign\0", true);
+    render_with_helpers(&mut side_b, &mut scratch_b, &helpers);
+    switch_bool(b"tutti_test_plugin_set_thread_pool_foreign\0", false);
     assert_eq!(
-        pool.runs.load(Ordering::SeqCst),
+        helpers.runs.load(Ordering::SeqCst),
         own,
-        "A's handle is ignored on B"
+        "B's request naming A's host is refused"
     );
     switch_u32(b"tutti_test_plugin_set_thread_pool_tasks\0", 0);
 }
@@ -879,7 +892,7 @@ fn one_process_call_runs_either_width_and_refuses_a_mismatch() {
             transport: None,
             in_events: &NoEvents,
             out_events: &mut sink,
-            pool: None,
+            helpers: None,
         })
     };
     call(
@@ -1024,7 +1037,7 @@ fn a_block_outside_the_activation_is_refused_before_the_plugin_is_called() {
             transport: None,
             in_events: &NoEvents,
             out_events: &mut Count::default(),
-            pool: None,
+            helpers: None,
         });
         assert_eq!(
             result,

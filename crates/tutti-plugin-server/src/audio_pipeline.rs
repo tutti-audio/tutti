@@ -13,7 +13,7 @@
 use crate::served::Render;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
-use tutti_graph_node::{Offset, UmpAt};
+use tutti_graph_node::{CallerOnly, Helpers, Offset, UmpAt};
 use tutti_plugin_ipc::{BlockWrites, ProcessAudioData, Refusals, SlabLayout, SlabWriter};
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
@@ -137,7 +137,6 @@ impl AudioScratch {
 /// its loader turned the matching `HostGates` field on** — the engine hands a
 /// plugin what its gates allow. `param_changes` is the exception and goes through
 /// unconditionally; see `AudioPipeline::process` for why.
-#[derive(Debug)]
 pub(crate) struct ProcessExtras<'a> {
     /// Sample-accurate parameter automation for this block. Forwarded
     /// unconditionally: automation has no gate.
@@ -160,6 +159,10 @@ pub(crate) struct ProcessExtras<'a> {
     /// `HostGates::transport`; only a format with an inter-block transport event
     /// (CLAP) reads them.
     pub transport_changes: &'a [TransportChange],
+    /// The helper threads the render lane lends this block's `process`, or
+    /// `None` for the caller alone ([`CallerOnly`]). Not from the request: the
+    /// lane sets it.
+    pub helpers: Option<&'a dyn Helpers>,
 }
 
 impl<'a> ProcessExtras<'a> {
@@ -174,6 +177,7 @@ impl<'a> ProcessExtras<'a> {
             expr_ints: &data.expr_ints,
             transport: &data.transport,
             transport_changes: &data.transport_changes,
+            helpers: None,
         }
     }
 }
@@ -444,7 +448,12 @@ impl AudioPipeline {
             let gates = plugin.gates();
             let mut timed = [(Offset::ZERO, Ump([0; 4])); MIDI_STACK_CAPACITY];
             let timed_len = block_midi(block.midi, num_samples, &mut timed);
-            let mut ctx = ProcessContext::new().midi(&timed[..timed_len]);
+            // The lane's helpers, else the caller alone: every block is lent
+            // some, so a plugin's request is refused only for want of them
+            // being free.
+            let mut ctx = ProcessContext::new()
+                .midi(&timed[..timed_len])
+                .helpers(block.extras.helpers.unwrap_or(&CallerOnly));
             let ex = &block.extras;
             ctx = ctx.params(ex.param_changes);
             if gates.note_expression {
@@ -1056,6 +1065,8 @@ mod tests {
         gates: HostGates,
         /// `(transport, note_expression, expressive)` presence, per block.
         seen: Vec<(bool, bool, bool)>,
+        /// The participants of the helpers each block was lent.
+        lent: Vec<Option<usize>>,
     }
 
     impl Render for FeedProbe {
@@ -1070,6 +1081,7 @@ mod tests {
                 ctx.note_expression.is_some(),
                 ctx.expressive.is_some(),
             ));
+            self.lent.push(ctx.helpers.map(Helpers::participants));
             Ok(())
         }
 
@@ -1081,6 +1093,12 @@ mod tests {
     /// **A block is sent only the feeds its gate allows** (fund.capability#17,
     /// transport.model#6): the context the plugin saw lacks exactly the feeds
     /// whose gate is off, and automation, which has no gate, is always there.
+    ///
+    /// The lane's helpers are no feed: every block is lent some, the caller alone
+    /// when the lane lends none, else the lane's own, as many participants as it
+    /// has.
+    ///
+    /// Spec: tutti.services.pool#1, tutti.services.pool#3
     #[test]
     fn a_block_is_sent_only_the_feeds_its_gate_allows() {
         const N: usize = 16;
@@ -1125,6 +1143,7 @@ mod tests {
             let mut plugin = FeedProbe {
                 gates,
                 seen: Vec::new(),
+                lent: Vec::new(),
             };
             pipeline.process(
                 &mut plugin,
@@ -1137,7 +1156,29 @@ mod tests {
                 },
             );
             assert_eq!(plugin.seen, [want], "{gates:?}");
+            assert_eq!(plugin.lent, [Some(1)], "the caller alone, {gates:?}");
         }
+
+        let pool = tutti_graph::WorkerPool::builder()
+            .num_threads(3)
+            .build()
+            .expect("a pool");
+        let mut pipeline = pipeline_for(&shm, FloatWidth::F32);
+        let mut plugin = FeedProbe {
+            gates: HostGates::default(),
+            seen: Vec::new(),
+            lent: Vec::new(),
+        };
+        let mut extras = ProcessExtras::of(&QUIET);
+        extras.helpers = Some(&pool);
+        let block = AudioBlock {
+            seq: SEQ,
+            num_samples: N,
+            midi: &[],
+            extras,
+        };
+        pipeline.process(&mut plugin, &mut shm, block);
+        assert_eq!(plugin.lent, [Some(3)], "the lane's own helpers");
     }
 
     /// A block whose input slot the host already recycled must not have its

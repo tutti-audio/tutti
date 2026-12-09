@@ -72,7 +72,7 @@ record track-info { name: option<string>, color: option<rgba>, kind: option<trac
 | log | Mapped | N/A (`ivsthostapplication.h` has no log call) | N/A (`AudioUnitProperties.h` has no log call) | N/A (`aeffectx.h` has no log opcode) |
 | identity | Mapped, fixed; **Missing** from the app | Mapped name; **Missing** from the app | **Missing** | Mapped; **Missing** from the app |
 | track info | Mapped | Mapped `IInfoListener` | **Missing** `ContextName` | N/A (`aeffectx.h` has no track-info opcode) |
-| thread pool | **Missing** as `services.pool` (served-only pool today) | N/A (`ivsthostapplication.h` has no pool call) | N/A (`AudioUnitProperties.h` has no pool call) | N/A (`aeffectx.h` has no pool opcode) |
+| thread pool | Mapped `thread-pool` on the render's helpers (`services.pool#1`-`#5`); the refusal count is **Missing** (`services.counter#3`) | N/A (`ivsthostapplication.h` has no pool call) | N/A (`AudioUnitProperties.h` has no pool call) | N/A (`aeffectx.h` has no pool opcode) |
 | context menu | **Missing** | **Missing** `IComponentHandler3` | N/A (`AudioUnitProperties.h` has no menu call) | N/A (`aeffectx.h` has no menu opcode) |
 | messages | N/A (`clap/` has no message object) | Mapped `IConnectionPoint` | N/A (`AudioUnitProperties.h` has no message call) | N/A (`aeffectx.h` has no message opcode) |
 | data exchange | N/A (`clap/` has no data-exchange call) | **Missing** | N/A (`AudioUnitProperties.h` has no such call) | N/A (`aeffectx.h` has no such opcode) |
@@ -197,7 +197,7 @@ counted in `fund.off-context-calls` (`fund.counter#3`).
   host's queue receives it today, a queue it shares with the plugin's edits (512 slots,
   the newest dropped), so a `started` or a `finished` can be lost against
   `ext-vst3-progress.model#4`.
-- The thread pool is the server's own sleeping pool; in process there is none.
+- The thread pool in process is the render's helpers; out of process it is the server render lane's own pool, whose helpers park between requests (`services.pool#1`). A refusal is not counted (`services.counter#3`).
 - VST2: `audioMasterIdle` is answered and ignored.
 - Host identity cannot be set. Deferred main work is unbounded.
 - In process, `request_callback` is served for every instance; timers and descriptors are

@@ -79,13 +79,12 @@ fn instance::control::ClapLoaded::layout
 fn instance::control::ClapLoaded::take_raised
 fn instance::controller::ClapController::loaded
 fn instance::controller::ClapController::loaded_mut
-fn instance::controller::ClapController::set_task_pool
-fn instance::controller::ClapController::set_thread_pool
 fn instance::editor_instance::ClapEditor::loaded
 fn instance::editor_instance::ClapEditor::loaded_mut
 fn instance::lifecycle::ClapLoaded::info
 fn instance::lifecycle::ClapLoaded::is_active
 fn instance::lifecycle::ClapLoaded::supports_f64
+fn instance::lifecycle::ClapLoaded::supports_thread_pool
 fn instance::load::ClapLoaded::load
 fn instance::load::ClapLoaded::probe
 fn instance::load::ClapLoaded::probe_all
@@ -147,9 +146,6 @@ fn instance::state::ClapLoaded::set_state_with_context
 fn instance::state::ClapLoaded::state_with_context
 fn instance::state::ClapLoaded::supports_preset_load
 fn instance::state::ClapLoaded::supports_state_context
-fn instance::thread_pool::ClapLoaded::set_task_pool
-fn instance::thread_pool::ClapLoaded::set_thread_pool
-fn instance::thread_pool::ClapLoaded::supports_thread_pool
 fn topology::topology_of
 fn types::ClapNoteExpression::at
 fn types::ClapNoteExpression::new

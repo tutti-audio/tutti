@@ -18,13 +18,11 @@ use super::ClapProcessContext;
 use super::audio::ProcessOutputRef;
 use super::config::{AudioScratch, RangeTable};
 use super::held::HeldWrites;
-use super::thread_pool::PoolCell;
 use crate::types::ClapNoteExpression;
 
 /// What activation hands [`ClapProcessor::new`].
 pub(crate) struct ProcessorParts {
     pub audio_side: AudioSide,
-    pub pool: Reader<PoolCell>,
     pub input_ports: Vec<u32>,
     pub output_ports: Vec<u32>,
     pub max_frames: u32,
@@ -67,7 +65,6 @@ pub struct ClapProcessor {
     /// hold the audio claim, on their way to the block's `ProcessOutput`.
     pub(crate) lines: RingReader<RtRecord>,
     pub(crate) audio_side: AudioSide,
-    pub(crate) pool: Reader<PoolCell>,
     pub(crate) input_ports: Vec<u32>,
     pub(crate) output_ports: Vec<u32>,
     pub(crate) max_frames: u32,
@@ -98,7 +95,6 @@ impl ClapProcessor {
     pub(crate) fn new(parts: ProcessorParts) -> Self {
         let ProcessorParts {
             audio_side,
-            pool,
             input_ports,
             output_ports,
             max_frames,
@@ -117,7 +113,6 @@ impl ClapProcessor {
             reports,
             lines,
             audio_side,
-            pool,
             input_ports,
             output_ports,
             max_frames,
@@ -261,6 +256,7 @@ impl ClapProcessor {
             expressions: &expressions,
             transport: ctx.transport,
             transport_changes: ctx.transport_changes,
+            helpers: ctx.helpers,
         };
         let result = self.process(buffer, &clap_ctx);
         let result = result

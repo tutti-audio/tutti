@@ -84,7 +84,6 @@ fn plugin::Plugin::param_text_to_value
 fn plugin::Plugin::param_value
 fn plugin::Plugin::param_value_to_text
 fn plugin::Plugin::params_flush
-fn plugin::Plugin::pool_handle
 fn plugin::Plugin::preset_load_file
 fn plugin::Plugin::select_audio_ports_config
 fn plugin::Plugin::set_audio_port_active
@@ -103,8 +102,6 @@ fn plugin::Plugin::surround_channel_map
 fn plugin::Plugin::tail
 fn plugin::Plugin::track_info_changed
 fn plugin::Plugin::voice_info
-fn pool::GraphPool::from_pool_for_test
-fn pool::GraphPool::new
 fn roles::ThreadRoles::is_audio_thread
 fn roles::ThreadRoles::is_main_thread
 fn roles::ThreadRoles::new
@@ -133,8 +130,6 @@ struct library::DescriptorInfo
 struct plugin::AudioPortInfo
 struct plugin::Plugin
 struct plugin::PortConfigRequest
-struct pool::GraphPool
-struct pool::PoolHandle
 struct roles::ThreadRoles
 struct stream::InputStream
 struct stream::OutputStream
@@ -150,4 +145,3 @@ struct types::VoiceInfo
 trait events::EventSink
 trait events::EventSource
 trait host::HostCallbacks
-trait pool::TaskPool

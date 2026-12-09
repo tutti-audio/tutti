@@ -89,10 +89,12 @@ This extension raises no notice. Refusals are counted in `services.pool-refused`
 
 ## 6. Differences from the code today
 
-- Offered and wired for the server's own pool: the check, the serving thread, the
-  once-each index counter and the busy refusal are as above.
-- In process there is no pool, so the request is always refused: **Missing** until the
-  render's helpers are reachable from the processor (`services` §9).
-- The server's pool is a sleeping pool of its own, not the render's helpers
-  (`context#3` differs). A refusal is not counted: `services.pool-refused` has no source.
+- Offered and served in both hostings (`model#1`, `model#2`, `hosting#1`): in process
+  the node lends the processor the render's helpers each block (`Io::helpers()`, none
+  inside a spread block, where the request is refused); out of process the server's
+  render lane lends a pool of its own to a plugin that has the extension. A pool of one
+  participant serves a request on the caller alone.
+- The server's pool is a pool of its own, not the render's helpers, whose helpers park
+  between requests (`context#3` differs there). A refusal is not counted:
+  `services.pool-refused` has no source (**Missing**, `services.counter#3`).
 - A panic in `exec` follows the process-wide guard; `amb#3` is unverified.
