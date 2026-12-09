@@ -131,7 +131,7 @@ mod tests {
     use std::process::{Command, Stdio};
     use tempfile::TempDir;
     use tutti_plugin_ipc_ffi::HOST_PID_ENV;
-    use tutti_plugin_types::Listing;
+    use tutti_plugin_types::{Cacheability, Listing};
     use tutti_plugin_types::{Described, ProbeDeath, ProbeExit, ResultError};
 
     /// A `plugin-probe` stand-in: a shell script given the plugin path as `$1`
@@ -261,7 +261,7 @@ mod tests {
         let prepared = dir.path().join("listing");
         write_result(
             &prepared,
-            &ProbeOutcome::Described(Listing::new(listed.clone()).into()),
+            &ProbeOutcome::Described(Listing::new(listed.clone(), Cacheability::Cacheable).into()),
         )
         .unwrap();
         let locator = stand_in(
@@ -292,13 +292,16 @@ mod tests {
         write_result(
             &prepared,
             &ProbeOutcome::Described(ProbeListing {
-                listing: Listing::new(vec![(
-                    PluginId::Clap("a.plugin".into()),
-                    tutti_plugin_types::PluginDescriptor::new(
-                        "A",
-                        tutti_plugin_types::PluginClass::Unknown,
-                    ),
-                )]),
+                listing: Listing::new(
+                    vec![(
+                        PluginId::Clap("a.plugin".into()),
+                        tutti_plugin_types::PluginDescriptor::new(
+                            "A",
+                            tutti_plugin_types::PluginClass::Unknown,
+                        ),
+                    )],
+                    Cacheability::Cacheable,
+                ),
                 unmeasured: vec![lost.clone()],
             }),
         )

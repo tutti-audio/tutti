@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle, OutOfProcess,
-    PluginFormat, PluginId, PluginRef, PluginResult,
+    Cacheability, Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle,
+    OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::ClapLoaded;
@@ -58,6 +58,7 @@ impl Describe for ClapLoaded {
                     )
                 })
                 .collect(),
+            Cacheability::Cacheable,
         ))
     }
 }

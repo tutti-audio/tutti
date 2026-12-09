@@ -384,7 +384,6 @@ fn hosting::Listing::into_plugins
 fn hosting::Listing::new
 fn hosting::Listing::plugins
 fn hosting::Listing::replacing_plugins
-fn hosting::Listing::uncacheable
 fn instance_id::InstanceId::next
 fn invalidation::ResyncKind::classify
 fn layout_support::LayoutSupport::has_any

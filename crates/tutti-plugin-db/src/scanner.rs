@@ -966,7 +966,7 @@ mod tests {
 
     /// A probe's answer for `plugins`, cacheable, with nothing unmeasured.
     fn listing_of(plugins: Vec<(PluginId, PluginDescriptor)>) -> ProbeListing {
-        Listing::new(plugins).into()
+        Listing::new(plugins, Cacheability::Cacheable).into()
     }
 
     /// A CLAP plugin listing named `name`.
@@ -1088,13 +1088,9 @@ mod tests {
         let seen = Arc::clone(&calls);
         let scanner = Scanner::new(dir.join(".scanning"), move |_, path, _| {
             seen.fetch_add(1, Ordering::SeqCst);
-            ready(answer(path).map(|plugins| {
-                let listing = Listing::new(plugins);
-                ProbeListing::from(match cacheability {
-                    Cacheability::Cacheable => listing,
-                    Cacheability::Uncacheable => listing.uncacheable(),
-                })
-            }))
+            ready(
+                answer(path).map(|plugins| ProbeListing::from(Listing::new(plugins, cacheability))),
+            )
         });
         (scanner, calls)
     }
@@ -2610,7 +2606,10 @@ mod tests {
             failure: MeasureFailure::NoAudioOutput,
         };
         let listing = ProbeListing {
-            listing: Listing::new(vec![described("a"), described("b")]),
+            listing: Listing::new(
+                vec![described("a"), described("b")],
+                Cacheability::Cacheable,
+            ),
             unmeasured: vec![lost.clone()],
         };
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, _, _| {

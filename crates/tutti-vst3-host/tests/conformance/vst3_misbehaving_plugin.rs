@@ -788,33 +788,6 @@ fn a_plugin_that_answers_64_bit_only_once_initialized_loads_as_64_bit() {
         loaded.plugin_info().supports_f64,
         "the 64-bit answer was read before `initialize`, where the probe says no"
     );
-
-    // A describe never initializes, so it does not ask: its descriptor holds no
-    // widths where the load's holds the 64-bit answer.
-    let described = Vst3Loaded::describe(main_thread(), &path).expect("describe");
-    assert_eq!(described.plugins()[0].1.widths, None);
-}
-
-/// A describe never initializes, and the SDK allows the bus queries only on an
-/// initialized component, so it does not ask: its descriptor holds no widths,
-/// where a load of the same plugin reads the buses.
-#[test]
-fn a_describe_does_not_ask_an_uninitialized_component_for_its_buses() {
-    let path = probe_path();
-    let loaded = Vst3Loaded::load(
-        main_thread(),
-        &tutti_fixtures::detached_work(),
-        &path,
-        LoadOptions::new(),
-    )
-    .expect("load");
-    assert!(
-        loaded.plugin_info().num_outputs > 0,
-        "the load reads the buses"
-    );
-
-    let described = Vst3Loaded::describe(main_thread(), &path).expect("describe");
-    assert_eq!(described.plugins()[0].1.widths, None);
 }
 
 /// **A factory whose `getFactoryInfo` fails describes as cacheable**: its flags

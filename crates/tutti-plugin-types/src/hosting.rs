@@ -134,20 +134,14 @@ impl From<Listing> for (Vec<(PluginId, PluginDescriptor)>, Cacheability) {
 }
 
 impl Listing {
-    /// A cacheable listing of `plugins`, each by the id its format names it by.
+    /// A listing of `plugins`, each by the id its format names it by, which the
+    /// file's plugin says is `cacheability`.
     #[must_use]
-    pub fn new(plugins: Vec<(PluginId, PluginDescriptor)>) -> Self {
+    pub fn new(plugins: Vec<(PluginId, PluginDescriptor)>, cacheability: Cacheability) -> Self {
         Self {
             plugins,
-            cacheability: Cacheability::Cacheable,
+            cacheability,
         }
-    }
-
-    /// The same listing, which the file's plugin says is not to be cached.
-    #[must_use]
-    pub fn uncacheable(mut self) -> Self {
-        self.cacheability = Cacheability::Uncacheable;
-        self
     }
 
     /// The same file's listing with `plugins` in place of its own, to set what a
@@ -182,11 +176,10 @@ impl Listing {
 /// A plugin that says its list is not to be cached (a VST3 factory's
 /// `kClassesDiscardable`) makes a scan read the file again each time, whatever
 /// its modification time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Cacheability {
     /// The listing stands until the file changes.
-    #[default]
     Cacheable,
     /// The plugin says its list is not to be cached: every scan reads the file.
     Uncacheable,
@@ -483,12 +476,13 @@ mod tests {
     /// Spec: tutti.load.describe#4
     #[test]
     fn replacing_plugins_keeps_the_cacheability_and_swaps_the_plugins() {
-        let uncacheable = Listing::new(vec![plugin("a")]).uncacheable();
+        let uncacheable = Listing::new(vec![plugin("a")], Cacheability::Uncacheable);
         let swapped = uncacheable.replacing_plugins(vec![plugin("b"), plugin("c")]);
         assert_eq!(swapped.cacheability(), Cacheability::Uncacheable);
         assert_eq!(swapped.plugins(), [plugin("b"), plugin("c")]);
 
-        let cacheable = Listing::new(vec![plugin("a")]).replacing_plugins(vec![plugin("b")]);
+        let cacheable = Listing::new(vec![plugin("a")], Cacheability::Cacheable)
+            .replacing_plugins(vec![plugin("b")]);
         assert_eq!(cacheable.cacheability(), Cacheability::Cacheable);
     }
 }

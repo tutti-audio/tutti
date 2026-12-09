@@ -223,7 +223,7 @@ fn pause(slice: Duration) {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
-    use tutti_plugin_types::Listing;
+    use tutti_plugin_types::{Cacheability, Listing};
 
     /// **The deadline rule over constructed instants**: a running child is timed out
     /// at its deadline and after, never before; an exit is told whatever the clock
@@ -275,7 +275,7 @@ mod tests {
         )];
         let written = || {
             Ok(Some(ProbeOutcome::Described(
-                Listing::new(plugins.clone()).into(),
+                Listing::new(plugins.clone(), Cacheability::Cacheable).into(),
             )))
         };
         let ends = || {

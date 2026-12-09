@@ -197,15 +197,11 @@ mod tests {
                 },
             )
         };
-        let listing = Listing::new(vec![
-            plugin("test", Some(Widths::BOTH)),
-            plugin("other", None),
-        ]);
         ProbeOutcome::Described(ProbeListing {
-            listing: match cacheability {
-                Cacheability::Cacheable => listing,
-                Cacheability::Uncacheable => listing.uncacheable(),
-            },
+            listing: Listing::new(
+                vec![plugin("test", Some(Widths::BOTH)), plugin("other", None)],
+                cacheability,
+            ),
             unmeasured: vec![Unmeasured {
                 plugin: PluginId::Clap("other".into()),
                 failure: MeasureFailure::NoAudioOutput,
@@ -374,7 +370,8 @@ mod tests {
                 )
             })
             .collect();
-        let outcome = ProbeOutcome::Described(Listing::new(plugins).into());
+        let outcome =
+            ProbeOutcome::Described(Listing::new(plugins, Cacheability::Cacheable).into());
         assert_eq!(decode_result(&encode_result(&outcome)), Ok(outcome));
     }
 
@@ -438,10 +435,13 @@ mod tests {
             MeasureFailure::TimedOut { rate, block },
         ];
         let outcome = ProbeOutcome::Described(ProbeListing {
-            listing: Listing::new(vec![(
-                PluginId::Vst2(1),
-                PluginDescriptor::new("", PluginClass::Unknown),
-            )]),
+            listing: Listing::new(
+                vec![(
+                    PluginId::Vst2(1),
+                    PluginDescriptor::new("", PluginClass::Unknown),
+                )],
+                Cacheability::Cacheable,
+            ),
             unmeasured: failures
                 .into_iter()
                 .map(|failure| Unmeasured {

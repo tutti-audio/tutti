@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Cacheability, Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle,
-    OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
+    Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle, OutOfProcess,
+    PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::control::{descriptor_of, plugin_error};
@@ -44,7 +44,7 @@ impl Describe for Vst3Loaded {
     fn describe(_main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
         let module = native_module_path(path, ModuleKind::Vst3)?;
         let (classes, cacheability) = read_classes(&module).map_err(plugin_error)?;
-        let listing = Listing::new(
+        Ok(Listing::new(
             classes
                 .iter()
                 .map(|info| {
@@ -54,11 +54,8 @@ impl Describe for Vst3Loaded {
                     )
                 })
                 .collect(),
-        );
-        Ok(match cacheability {
-            Cacheability::Cacheable => listing,
-            Cacheability::Uncacheable => listing.uncacheable(),
-        })
+            cacheability,
+        ))
     }
 }
 
