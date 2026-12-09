@@ -113,7 +113,6 @@ fn host::processor::Vst3Processor::is_processing
 fn host::processor::Vst3Processor::lists_busy
 fn host::processor::Vst3Processor::output_events_dropped
 fn host::processor::Vst3Processor::output_param_points_dropped
-fn host::processor::Vst3Processor::output_param_points_outside_block
 fn host::processor::Vst3Processor::output_stream
 fn host::processor::Vst3Processor::param_points_dropped
 fn host::processor::Vst3Processor::process

@@ -180,8 +180,6 @@ pub(crate) trait ActiveExt<T: Vst3Sample>: Sized {
     fn param_points_dropped(&self) -> u64;
     /// [`Vst3Processor::output_param_points_dropped`].
     fn output_param_points_dropped(&self) -> u64;
-    /// [`Vst3Processor::output_param_points_outside_block`].
-    fn output_param_points_outside_block(&self) -> u64;
     /// [`Vst3Processor::stop`].
     fn stop(&mut self);
     /// The rate this activation runs at.
@@ -289,10 +287,6 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
 
     fn output_param_points_dropped(&self) -> u64 {
         self.processor_shared().output_param_points_dropped()
-    }
-
-    fn output_param_points_outside_block(&self) -> u64 {
-        self.processor_shared().output_param_points_outside_block()
     }
 
     fn stop(&mut self) {

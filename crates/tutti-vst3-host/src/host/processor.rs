@@ -956,15 +956,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             + self.audio.output.param_changes.points_dropped()
     }
 
-    /// Points the plugin emitted with a stamp outside the call that carried
-    /// them (negative, or at or past the call's frames) since activation: each
-    /// was placed on the call's nearest frame, and none is in
-    /// [`output_param_points_dropped`](Self::output_param_points_dropped).
-    /// Read on this instance only, like it.
-    pub fn output_param_points_outside_block(&self) -> u64 {
-        self.audio.output.param_changes.points_outside_block()
-    }
-
     /// Toggles between [`Realtime`](ProcessMode::Realtime) and
     /// [`Prefetch`](ProcessMode::Prefetch) on a live instance, without
     /// re-running `setupProcessing`.

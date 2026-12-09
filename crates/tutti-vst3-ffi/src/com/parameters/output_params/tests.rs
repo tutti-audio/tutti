@@ -23,11 +23,7 @@ fn plugin_queue(
     let ptr = list
         .as_com_ref::<IParameterChanges>()
         .expect("an IParameterChanges");
-    let mut index = -1;
-    // SAFETY: a COM call on a live object, with arguments valid for the call.
-    let queue = unsafe { ptr.addParameterData(&id, &mut index) };
-    // SAFETY: a non-null queue the list returns lives as long as the list.
-    (unsafe { ComRef::from_raw(queue) }, index)
+    tutti_fixtures::plugin_queue(ptr, id)
 }
 
 /// The plugin emits `(stamp, value)` for `id` through `addPoint`; the result
