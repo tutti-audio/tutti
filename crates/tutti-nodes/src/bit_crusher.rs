@@ -25,7 +25,7 @@ impl BitCrusherConfig {
         }
     }
 
-    /// The word length it starts at, read within [`BitDepth::MIN`] and [`BitDepth::MAX`].
+    /// The word length it starts at.
     #[must_use]
     pub fn bits(self, bits: BitDepth) -> Self {
         Self {
@@ -165,14 +165,14 @@ mod tests {
     use super::*;
     use crate::test_support::{drive_block, prepared};
     use tutti_graph_node::{Node, ParamNode};
-    use tutti_units::UnitParam;
+    use tutti_units::{Unit, UnitParam};
 
     // The node tests run `F = f32`, the session's audio format.
     fn node(width: u16, bits: f64, hold: f64) -> BitCrusherNode<f32> {
         prepared(BitCrusherNode::<f32>::from(
             BitCrusherConfig::new(width)
-                .bits(BitDepth::new(bits))
-                .hold(HoldFactor::new(hold)),
+                .bits(BitDepth::from_raw(bits))
+                .hold(HoldFactor::from_raw(hold)),
         ))
     }
 

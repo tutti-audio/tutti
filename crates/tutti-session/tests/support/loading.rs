@@ -89,7 +89,7 @@ pub(crate) fn catalog_of(plugin: &PluginRef) -> (Catalog, PluginId, tempfile::Te
     let id = catalog
         .entries()
         .filter(|entry| entry.path == file)
-        .filter_map(|entry| entry.id.cloned())
+        .map(|entry| entry.id.clone())
         .find(|id| plugin.id().is_none_or(|wanted| wanted == id))
         .expect("the probed file lists the plugin");
     (catalog, id, dir)

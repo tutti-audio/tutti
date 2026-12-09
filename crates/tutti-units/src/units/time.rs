@@ -460,24 +460,23 @@ impl SampleRate {
     }
 }
 
-/// A count-in lead before a frame start, in seconds: finite and not below
-/// zero, so the lead never places the count-in after the start it leads.
+/// A count-in lead before a frame start, in seconds, within `0..=f64::MAX`, so
+/// the lead never places the count-in after the start it leads.
 ///
 /// `new` and `of` take seconds, and serde reads and writes the bare `f64` and
 /// refuses what `new` refuses. Negative zero is accepted and equals
 /// [`ZERO`](Self::ZERO).
 #[repr(transparent)]
-#[derive(PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = CountInSecondsOutOfRange, what = "a count-in lead: finite and not below zero seconds", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+#[ranged(error = CountInSecondsOutOfRange, min = 0.0, max = f64::MAX, neutral = 0.0)]
 pub struct CountInSeconds(f64);
 
 // NOT `Sub`, `Neg`, `Mul<f64>`: each can leave the range.
 impl CountInSeconds {
     /// No lead: the count-in begins where the take starts.
-    pub const ZERO: CountInSeconds = CountInSeconds(0.0);
+    pub const ZERO: CountInSeconds = CountInSeconds::NEUTRAL;
 
     /// Returns the lead as [`Seconds`].
     #[inline]

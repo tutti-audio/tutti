@@ -156,7 +156,7 @@ pub enum UnitParam {
     /// A quantizer's word length (`BitDepth`, `1..=32`): fractional values are
     /// depths between two whole ones.
     BitDepth = 37,
-    /// A sample-and-hold's frames per held sample (`HoldFactor`, `>= 1`), read
+    /// A sample-and-hold's frames per held sample (`HoldFactor`, `1..=4294967295`), read
     /// rounded to a whole number of frames. Not [`Hold`](Self::Hold), a gate's
     /// time in seconds.
     HoldFactor = 38,

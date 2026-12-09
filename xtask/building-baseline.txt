@@ -31,13 +31,9 @@ tutti-au-host  setter  crates/tutti-au-host/src/macos/instance.rs::AuLoaded::set
 
 # tutti-clap-host
 tutti-clap-host  setter  crates/tutti-clap-host/src/events.rs::InputEventList::set_note_ports
-tutti-clap-host  setter  crates/tutti-clap-host/src/instance/controller.rs::ClapController::set_task_pool
-tutti-clap-host  setter  crates/tutti-clap-host/src/instance/controller.rs::ClapController::set_thread_pool
 tutti-clap-host  setter  crates/tutti-clap-host/src/instance/params.rs::ClapLoaded::set_param_automation
 tutti-clap-host  setter  crates/tutti-clap-host/src/instance/params.rs::ClapLoaded::set_plain_value
 tutti-clap-host  setter  crates/tutti-clap-host/src/instance/state.rs::ClapLoaded::set_state_with_context
-tutti-clap-host  setter  crates/tutti-clap-host/src/instance/thread_pool.rs::ClapLoaded::set_task_pool
-tutti-clap-host  setter  crates/tutti-clap-host/src/instance/thread_pool.rs::ClapLoaded::set_thread_pool
 
 # tutti-codec
 tutti-codec  ctor-result  crates/tutti-codec/src/format.rs::Format::from_extension

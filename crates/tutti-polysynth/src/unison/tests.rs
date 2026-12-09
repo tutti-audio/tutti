@@ -75,7 +75,7 @@ fn a_full_spread_pans_the_outer_voices_hard_left_and_right() {
     let config = UnisonConfig::new()
         .voice_count(UnisonVoices::of(3))
         .detune(CentsSpan::ZERO)
-        .spread(Spread::new(1.0))
+        .spread(Spread::of(1.0))
         .phase_randomize(false);
     let unison = engine(config);
 
@@ -169,7 +169,7 @@ fn a_synced_detune_and_spread_are_the_applied_ones() {
     let mut unison = engine(UnisonConfig::new().voice_count(UnisonVoices::of(5)));
     assert_eq!(unison.voice_count(), UnisonVoices::of(5));
 
-    unison.sync(Some(CentsSpan::of(20.0)), Some(Spread::new(0.5)));
+    unison.sync(Some(CentsSpan::of(20.0)), Some(Spread::of(0.5)));
     let (low, high) = (unison.voice_params(0), unison.voice_params(4));
     assert!((high.freq_ratio - outer_ratio(20.0)).abs() < 1e-12);
     assert!((low.freq_ratio * outer_ratio(20.0) - 1.0).abs() < 1e-12);

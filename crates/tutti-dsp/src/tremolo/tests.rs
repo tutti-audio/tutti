@@ -174,7 +174,7 @@ fn auto_pan_places_by_pan_gains_at_the_lfo_position() {
             let out = run(960, &[37, 200], &ones, |block| p.process(block));
             for (n, (&out_l, &out_r)) in out[0].iter().zip(&out[1]).enumerate() {
                 let u = (TAU * HZ * n as f64 / RATE.get()).sin();
-                let (l, r) = pan_gains(Pan::new(d * u), law);
+                let (l, r) = pan_gains(Pan::clamped(d * u), law);
                 assert!(
                     (f64::from(out_l) - l.get()).abs() < 1e-5,
                     "{law:?} {d} L {n}"
@@ -265,7 +265,7 @@ fn an_f64_tremolo_and_auto_pan_are_their_closed_forms_in_f64() {
         .unwrap();
         for n in 0..frames {
             let u = (TAU * HZ * n as f64 / RATE.get()).sin();
-            let (gl, gr) = pan_gains(Pan::new(d * u), law);
+            let (gl, gr) = pan_gains(Pan::clamped(d * u), law);
             assert!((l[n] - gl.get()).abs() < 1e-12, "{law:?} left {n}");
             assert!((r[n] - gr.get()).abs() < 1e-12, "{law:?} right {n}");
         }

@@ -71,7 +71,6 @@ fn host::loaded::lifecycle::Vst3Loaded::midi_learn_dropped
 fn host::loaded::lifecycle::Vst3Loaded::pending_notifications
 fn host::loaded::lifecycle::Vst3Loaded::plugin_info
 fn host::loaded::lifecycle::Vst3Loaded::poll_plugin_notifications
-fn host::loaded::lifecycle::Vst3Loaded::probe_all
 fn host::loaded::lifecycle::Vst3Loaded::reap_retired
 fn host::loaded::lifecycle::class_id
 fn host::loaded::parameters::Vst3Loaded::context_requirements

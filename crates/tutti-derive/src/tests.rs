@@ -668,7 +668,7 @@ fn a_ranged_error_is_eq_only_for_an_integer_raw() {
     assert!(!eq(quote!(f64)) && !eq(quote!(Db)) && !eq(quote!(f32)));
 }
 
-/// `Quantity` is written for an `f64` raw unless `no_quantity` omits it.
+/// `Quantity` is written for an `f64` raw of the predicate form only.
 #[test]
 fn a_ranged_quantity_is_written_for_an_f64_raw_only() {
     let out = |raw: proc_macro2::TokenStream, flag: proc_macro2::TokenStream| {
@@ -680,11 +680,11 @@ fn a_ranged_quantity_is_written_for_an_f64_raw_only() {
     };
     assert!(out(quote!(f64), quote!()));
     assert!(!out(quote!(u8), quote!()) && !out(quote!(Db), quote!()));
-    let skipped = ranged_out(quote! {
-        #[ranged(error = E, what = "positive", valid = |raw| raw > 0.0, no_quantity)]
+    let interval = ranged_out(quote! {
+        #[ranged(error = E, min = 0.0, max = 1.0, neutral = 0.5)]
         struct S(f64);
     });
-    assert!(!skipped.contains("Quantity"), "{skipped}");
+    assert!(!interval.contains("Quantity for S"), "{interval}");
 }
 
 /// The `bits` form adds `MAX` and `masked`, its width assert and an `Eq` error.
@@ -711,6 +711,144 @@ fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
         !plain.contains("fn masked") && !plain.contains("MAX"),
         "{plain}"
     );
+}
+
+/// The literal interval form writes each ability, derives its predicate and words from the
+/// literals, and writes no `Quantity` beside the `Unit` impl.
+#[test]
+fn a_ranged_interval_writes_every_ability() {
+    let out = ranged_out(quote! {
+        #[ranged(error = E, min = -1.0, max = 1.0, neutral = 0.0)]
+        struct S(f64);
+    });
+    for ability in [
+        "const MIN : Self = Self (- 1.0)",
+        "const MAX : Self = Self (1.0)",
+        "const fn clamped (raw : f64) -> Self",
+        "const NEUTRAL : Self = Self (0.0)",
+        "if raw . is_nan () { Self :: NEUTRAL }",
+        "Unit for S",
+        "fn from_raw (raw : f64) -> Self { Self :: clamped (raw) }",
+        "Interval for S",
+        "PartialOrd for S",
+        "Display for S",
+        "Default for S",
+        "Neg for S",
+        "if raw >= - 1.0 && raw <= 1.0 {",
+    ] {
+        assert!(out.contains(ability), "missing `{ability}` in {out}");
+    }
+    assert!(out.contains("within -1..=1"), "{out}");
+    assert!(!out.contains("Quantity"), "{out}");
+}
+
+/// A path bound other than `f64::MAX` is refused with the accepted forms named.
+#[test]
+fn a_ranged_interval_bound_is_a_literal_or_f64_max() {
+    for max in [quote!(f64::MIN), quote!(f32::MAX), quote!(MAX)] {
+        let msg = ranged_refusal(quote! {
+            #[ranged(error = E, min = 0.0, max = #max, neutral = 0.5)]
+            struct S(f64);
+        });
+        assert!(
+            msg.contains("float literal or the path `f64::MAX`"),
+            "{msg}"
+        );
+    }
+}
+
+/// `max = f64::MAX` writes the path into the predicate and the words, never the digits.
+#[test]
+fn a_ranged_interval_may_end_at_f64_max() {
+    let out = ranged_out(quote! {
+        #[ranged(error = E, min = 0.0, max = f64::MAX, neutral = 0.0)]
+        struct S(f64);
+    });
+    assert!(out.contains("raw <= f64 :: MAX"), "{out}");
+    assert!(out.contains("within 0..=f64::MAX"), "{out}");
+    assert!(
+        out.contains("const MAX : Self = Self (f64 :: MAX)"),
+        "{out}"
+    );
+    assert!(!out.contains("17976931348623157"), "{out}");
+}
+
+/// An `f64` raw is stored as `raw + 0.0` by `new` of either form and by an interval's
+/// `clamped`, so negative zero is never held; an integer raw is stored as it is.
+#[test]
+fn a_ranged_f64_raw_is_stored_as_canonical_zero() {
+    for attr in [
+        quote!(min = 0.0, max = 1.0, neutral = 0.5),
+        quote!(min = -1.0, max = 1.0, neutral = 0.0),
+        quote!(what = "w", valid = |raw| raw >= 0.0),
+    ] {
+        let out = ranged_out(quote! {
+            #[ranged(error = E, #attr)]
+            struct S(f64);
+        });
+        assert!(out.contains("Some (Self (raw + 0.0))"), "{out}");
+        if out.contains("fn clamped") {
+            assert!(out.contains("else { Self (raw + 0.0) }"), "{out}");
+        }
+    }
+    let int = ranged_out(quote! {
+        #[ranged(error = E, what = "w", valid = |raw| raw < 4)]
+        struct S(u8);
+    });
+    assert!(
+        int.contains("Some (Self (raw))") && !int.contains("+ 0.0"),
+        "{int}"
+    );
+}
+
+/// `Neg` is written exactly for a range whose `min` is the negated `max`.
+#[test]
+fn a_ranged_interval_negates_only_when_symmetric() {
+    let neg = |min: proc_macro2::TokenStream, max: proc_macro2::TokenStream| {
+        ranged_out(quote! {
+            #[ranged(error = E, min = #min, max = #max, neutral = 0.5)]
+            struct S(f64);
+        })
+        .contains("Neg for S")
+    };
+    assert!(neg(quote!(-1.0), quote!(1.0)));
+    assert!(!neg(quote!(0.0), quote!(1.0)));
+    assert!(!neg(quote!(-1.0), quote!(2.0)));
+}
+
+/// The interval keys come together, take an `f64` raw, hold the neutral inside the range and
+/// exclude the other range keys, and a bound is a literal or `f64::MAX` only.
+#[test]
+fn a_ranged_interval_refuses_a_partial_or_inconsistent_range() {
+    for (attr, raw, want) in [
+        (quote!(min = 0.0, max = 1.0), quote!(f64), "together"),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 2.0),
+            quote!(f64),
+            "within",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5),
+            quote!(f32),
+            "`f64` raw",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5, bits = 3),
+            quote!(f64),
+            "together",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5, what = "w"),
+            quote!(f64),
+            "together",
+        ),
+    ] {
+        let msg = ranged_refusal(quote! {
+            #[ranged(error = E, #attr)]
+            struct S(#raw);
+        });
+        assert!(msg.contains("`S`") && msg.contains(want), "{msg}");
+    }
 }
 
 /// The closure's binding names the predicate's parameter and the body is kept whole.
@@ -804,7 +942,7 @@ fn a_ranged_derive_refuses_what_it_cannot_write_naming_the_type() {
         ),
         (
             quote!(
-                #[ranged(error = E, what = "w", valid = |raw| raw < 4, no_quantity)]
+                #[ranged(error = E, min = 0.0, max = 1.0, neutral = 0.5)]
                 struct T(u8);
             ),
             "`f64` raw",

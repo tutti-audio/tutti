@@ -16,11 +16,11 @@ use super::loop_span::Loop;
 use super::memory_source::VoiceWindow;
 use super::types::PlayDirection;
 use tutti_graph_node::ParamSet;
-use tutti_rt::{AtomicCell, Mutex, Param, Publisher};
+use tutti_rt::{AtomicCell, Mutex, Param, Publisher, Reader};
 use tutti_units::{Amplitude, PlaybackRate, UnitParam};
 
 use super::command::GainError;
-use super::node_config::{Free, VoiceDrive, Windowed};
+use super::node_config::{DriveValues, Free, VoiceDrive, Windowed};
 
 /// Whether a streamed voice's node holds its stream's reader.
 ///
@@ -94,6 +94,11 @@ impl FreeRunning {
         &self.cell
     }
 
+    /// A reader of the cell, which the node lends once per block.
+    pub(crate) fn reader(&self) -> Reader<Steering> {
+        self.cell.reader()
+    }
+
     /// Edits the steering under the lock and publishes the result. Control
     /// thread: publishing allocates the new value and frees the one it
     /// replaces, here, so the node never does either.
@@ -126,17 +131,82 @@ impl FreeRunning {
 }
 
 /// The cells a node reads, shared by its controls and its fork source: the
-/// drive's own (a free voice's steering, a windowed voice's window), the loop
-/// and the direction.
-#[derive(Clone, Debug)]
-pub(crate) struct Cells<H> {
+/// drive's own (a free voice's steering, a windowed voice's window), the loop,
+/// the direction and the speed, and the stream a disk voice plays.
+#[derive(Clone)]
+pub(crate) struct DriveCells<F: SamplerFloat, D: VoiceDrive> {
     /// The cell that says how the voice is driven: the drive's head: a [`FreeRunning`] or the window's publisher.
-    pub(crate) drive: H,
+    pub(crate) head: D::Head,
     /// The voice's loop. A streamed voice's is its [`StreamHandle`]'s cell; a
     /// memory voice's is the node's alone.
     pub(crate) looping: ControlCell<Option<Loop>>,
     /// The voice's direction, held as the loop is.
     pub(crate) direction: ControlCell<PlayDirection>,
+    /// The voice's varispeed: the node writes it into a streamed voice's
+    /// playback cells.
+    pub(crate) speed: Publisher<PlaybackRate>,
+    /// The disk stream a streamed voice plays, which ends when its last clone
+    /// drops: a stream is control-thread only (its drop sends on a bounded
+    /// queue), so only the controls' cells hold it. `None` for a resident voice
+    /// and for the cells of a fork source or a fork.
+    pub(crate) stream: Option<Arc<Mutex<StreamHandle<F>>>>,
+}
+
+// Hand-written: a stream handle is not `Debug`.
+impl<F: SamplerFloat, D: VoiceDrive> std::fmt::Debug for DriveCells<F, D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DriveCells")
+            .field("streamed", &self.stream.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: SamplerFloat, D: VoiceDrive> DriveCells<F, D> {
+    /// Cells at `values`. A streamed node's `stream` gives its loop and direction
+    /// cells, which the streamer reads.
+    pub(crate) fn new(values: DriveValues<D>, stream: Option<Arc<Mutex<StreamHandle<F>>>>) -> Self {
+        let (looping, direction) = match &stream {
+            Some(stream) => {
+                let handle = stream.lock();
+                (
+                    handle.looping_cell().clone(),
+                    handle.direction_cell().clone(),
+                )
+            }
+            None => (
+                ControlCell::new(values.looping),
+                ControlCell::new(values.direction),
+            ),
+        };
+        Self {
+            head: D::head(Publisher::new(values.value)),
+            looping,
+            direction,
+            speed: Publisher::new(values.speed),
+            stream,
+        }
+    }
+
+    /// These cells without the stream: what a fork source shares with the live
+    /// node, so a stream ends with the controls alone.
+    pub(crate) fn unstreamed(&self) -> Self {
+        Self {
+            stream: None,
+            ..self.clone()
+        }
+    }
+
+    /// Cells of a fork's alone, at what these hold now (an owning read on the
+    /// control side, never a lend).
+    pub(crate) fn detached(&self) -> Self {
+        Self {
+            head: D::head(Publisher::new(D::current(&self.head))),
+            looping: ControlCell::new(*self.looping.current()),
+            direction: ControlCell::new(*self.direction.current()),
+            speed: Publisher::new(*self.speed.current()),
+            stream: None,
+        }
+    }
 }
 
 /// The controls of a standalone [`VoiceNode`](super::node::VoiceNode): what its
@@ -172,10 +242,11 @@ pub(crate) struct Cells<H> {
 ///
 /// A host keeps this where the node's control thread is. It is `Clone` so a UI
 /// and an automation thread can both hold one, and it owns the stream because a
-/// stream ends when its handle drops: the stream lives exactly as long as the
-/// last clone, which the session's graph keeps for as long as the node is in
-/// it. A stream is control-thread only (its drop sends on a bounded queue), so
-/// it is never the node's.
+/// stream ends when its handle drops: the controls take the node's cells, stream
+/// included, once, when they are built, and the stream lives exactly as long
+/// as the last clone, which the session's graph keeps for as long as the node is
+/// in it. A stream is control-thread only (its drop sends on a bounded queue), so
+/// the node holds none after.
 ///
 /// There is no command queue: nothing a caller does here hands the node a
 /// payload (a boxed `Voice`, a wave, a vocoder) to drop on the audio thread.
@@ -212,37 +283,28 @@ pub(crate) struct Cells<H> {
 /// ```
 #[derive(Clone, Debug)]
 pub struct VoiceNodeControls<F: SamplerFloat, D: VoiceDrive> {
-    pub(crate) cells: Cells<D::Head>,
-    /// The voice's varispeed: the node writes it into a streamed voice's
-    /// playback cells.
-    pub(crate) speed: Publisher<PlaybackRate>,
+    pub(crate) cells: DriveCells<F, D>,
     /// The voice's gain: the cell the node reads once per block.
     pub(crate) gain: Param<Amplitude>,
     /// The gain by address ([`UnitParam::Volume`]), for a host that sets params
     /// by address.
     pub(crate) params: ParamSet,
-    /// The stream that feeds a disk voice, whose loop and direction cells the
-    /// controls' are.
-    stream: Option<Arc<Mutex<StreamHandle<F>>>>,
     /// Whether the node holds the stream's reader yet; the node's own writes.
     hold: Option<Arc<AtomicCell<StreamHold>>>,
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeControls<F, D> {
-    pub(crate) fn new(
-        cells: Cells<D::Head>,
-        speed: Publisher<PlaybackRate>,
-        gain: Param<Amplitude>,
+    /// The controls over `cells`, which the node handed over (they hold the stream).
+    pub(crate) fn over(
         params: ParamSet,
-        stream: Option<Arc<Mutex<StreamHandle<F>>>>,
+        cells: DriveCells<F, D>,
+        gain: Param<Amplitude>,
         hold: Option<Arc<AtomicCell<StreamHold>>>,
     ) -> Self {
         Self {
             cells,
-            speed,
             gain,
             params,
-            stream,
             hold,
         }
     }
@@ -275,7 +337,7 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeControls<F, D> {
     /// (`speed()` on the key); a host driving a node by hand publishes into it.
     #[must_use]
     pub fn speed_cell(&self) -> &Publisher<PlaybackRate> {
-        &self.speed
+        &self.cells.speed
     }
 
     /// What the streamer reports of a disk voice's stream (whether it is still
@@ -283,7 +345,7 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeControls<F, D> {
     /// voice, which has no stream.
     #[must_use]
     pub fn status(&self) -> Option<StreamStatus> {
-        self.stream.as_ref().map(|s| s.lock().status())
+        self.cells.stream.as_ref().map(|s| s.lock().status())
     }
 
     /// Whether a streamed voice's node holds its stream's reader: `Waiting` while
@@ -331,7 +393,7 @@ impl<F: SamplerFloat> VoiceNodeControls<F, Free> {
     /// The play state of a free-running voice.
     #[must_use]
     pub fn steering(&self) -> &FreeRunning {
-        &self.cells.drive
+        &self.cells.head
     }
 }
 
@@ -350,6 +412,6 @@ impl<F: SamplerFloat, D: Windowed> VoiceNodeControls<F, D> {
     /// hand publishes into it.
     #[must_use]
     pub fn window_cell(&self) -> &Publisher<VoiceWindow> {
-        &self.cells.drive
+        &self.cells.head
     }
 }

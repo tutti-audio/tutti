@@ -320,19 +320,22 @@ scalar_unit!(
 );
 
 scalar_units!(
-    ranged CentsSpan,
+    ranged Balance,
     Bipolar,
+    BitDepth,
+    CentsSpan,
+    HoldFactor,
     Metres,
     ModulationIndex,
     Normalized,
+    Pan,
     SampleSpan,
+    Spread,
 );
 
 scalar_units!(
     finite
     Amplitude,
-    Balance,
-    BitDepth,
     Cents,
     CompressionRatio,
     Db,
@@ -340,15 +343,12 @@ scalar_units!(
     Elevation,
     Feedback,
     Gain,
-    HoldFactor,
     Hz,
     Mix,
-    Pan,
     Q,
     Resonance,
     Seconds,
     Semitones,
-    Spread,
     StereoWidth,
 );
 

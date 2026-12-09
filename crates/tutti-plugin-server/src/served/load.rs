@@ -10,6 +10,7 @@
 //! the defaults in what this process does, a `ServerSide` impl.
 
 use tutti_buffers::FloatWidth;
+use tutti_graph::WorkerPool;
 #[cfg(served)]
 use tutti_plugin_types::Hand;
 use tutti_plugin_types::{
@@ -20,8 +21,6 @@ use tutti_plugin_types::{
 use super::ServerPlugin;
 #[cfg(served)]
 use super::{Server, ServerSide};
-#[cfg(served)]
-use crate::render::End;
 use crate::render::RenderEnd;
 use crate::ties::Ties;
 
@@ -30,7 +29,8 @@ use crate::ties::Ties;
 /// is opened as the format it was catalogued as.
 ///
 /// The plugin's Processor is lent to the render thread: the third value is the
-/// seat it arrives in ([`crate::render::End`]), which that thread installs.
+/// seat it arrives in ([`crate::render::End`]), which that thread installs, and
+/// the fourth the helpers it lends the plugin's blocks.
 ///
 /// # Errors
 ///
@@ -113,11 +113,13 @@ type Loader = for<'a> fn(
 ) -> PluginResult<LoadedServer>;
 
 /// What a load hands the session: the plugin with its format erased, what the
-/// state restore refused, and the render thread's seat for the Processor.
+/// state restore refused, the render thread's seat for the Processor and the
+/// helper threads the render lane lends it, if it uses any.
 pub(crate) type LoadedServer = (
     Box<dyn ServerPlugin>,
     Option<PluginError>,
     Box<dyn RenderEnd>,
+    Option<WorkerPool>,
 );
 
 /// One load of the format `L`.
@@ -142,7 +144,7 @@ where
     // buffers; a format that inlines a large one fails the build.
     const { assert!(size_of::<Server<L>>() <= 8192) };
     let (hand, rt) = Hand::threaded();
-    let (plugin, state_error) = Server::<L>::load(
+    let (mut plugin, state_error) = Server::<L>::load(
         main,
         work,
         plugin,
@@ -154,6 +156,6 @@ where
         hand,
         ties,
     )?;
-    let end = End::new(rt, plugin.loaded().gates);
-    Ok((Box::new(plugin), state_error, Box::new(end)))
+    let (seat, helpers) = plugin.seat(rt);
+    Ok((Box::new(plugin), state_error, seat, helpers))
 }

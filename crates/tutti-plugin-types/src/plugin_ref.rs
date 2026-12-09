@@ -22,16 +22,7 @@ use std::path::{Path, PathBuf};
 pub struct PluginRef {
     path: PathBuf,
     /// `None`: the file's first plugin, of the format its extension names.
-    choice: Option<Choice>,
-}
-
-/// What a ref says beyond its file: the plugin, whose id gives the format, or
-/// the file's first plugin as a format the extension need not name.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-enum Choice {
-    Plugin(PluginId),
-    Format(PluginFormat),
+    id: Option<PluginId>,
 }
 
 impl PluginRef {
@@ -40,7 +31,7 @@ impl PluginRef {
     pub fn new(path: impl Into<PathBuf>, id: PluginId) -> Self {
         Self {
             path: path.into(),
-            choice: Some(Choice::Plugin(id)),
+            id: Some(id),
         }
     }
 
@@ -63,18 +54,7 @@ impl PluginRef {
     pub fn file(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            choice: None,
-        }
-    }
-
-    /// The first plugin of the file at `path`, opened as `format`: for a file
-    /// whose extension does not name its format (a `Foo.clap` link keyed by its
-    /// target `libfoo.so`).
-    #[must_use]
-    pub fn first_of(path: impl Into<PathBuf>, format: PluginFormat) -> Self {
-        Self {
-            path: path.into(),
-            choice: Some(Choice::Format(format)),
+            id: None,
         }
     }
 
@@ -85,26 +65,21 @@ impl PluginRef {
     }
 
     /// The plugin's id in its file; `None` for the file's first plugin
-    /// ([`file`](Self::file), [`first_of`](Self::first_of)).
+    /// ([`file`](Self::file)).
     #[must_use]
     pub fn id(&self) -> Option<&PluginId> {
-        match &self.choice {
-            Some(Choice::Plugin(id)) => Some(id),
-            _ => None,
-        }
+        self.id.as_ref()
     }
 
-    /// The format whose loader opens it: its id's, else the one it was made
-    /// with ([`first_of`](Self::first_of)), else its file's extension's.
+    /// The format whose loader opens it: its id's, else its file's extension's.
     ///
     /// # Errors
     ///
     /// [`UnknownExtension`] when it names no plugin and no format and its file's
     /// extension names none.
     pub fn format(&self) -> Result<PluginFormat, UnknownExtension> {
-        match &self.choice {
-            Some(Choice::Plugin(id)) => Ok(id.format()),
-            Some(Choice::Format(format)) => Ok(*format),
+        match &self.id {
+            Some(id) => Ok(id.format()),
             None => PluginFormat::from_extension(
                 self.path
                     .extension()
@@ -151,13 +126,13 @@ impl PluginRef {
         }
     }
 
-    /// The plugin at `path` with this ref's choice: the file a loader opened,
+    /// The plugin at `path` with this ref's id: the file a loader opened,
     /// which can be the module inside the bundle the ref names.
     #[must_use]
     pub fn at(&self, path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            choice: self.choice.clone(),
+            id: self.id.clone(),
         }
     }
 
@@ -434,13 +409,13 @@ mod tests {
     #[test]
     fn a_document_cannot_make_an_id_the_text_refuses() {
         let read = |json: &str| serde_json::from_str::<PluginRef>(json);
-        assert!(read(r#"{"path":"/p/x.clap","choice":{"Plugin":{"Clap":""}}}"#).is_err());
+        assert!(read(r#"{"path":"/p/x.clap","id":{"Clap":""}}"#).is_err());
         // The shape before ids were typed (`format` and a string `id`) is
         // refused whole, not read as the file's first plugin.
         assert!(read(r#"{"path":"/p/x.clap","format":"Clap","id":"com.vendor.synth"}"#).is_err());
         assert!(read(r#"{"path":"/p/x.clap","format":"Clap","id":null}"#).is_err());
         assert_eq!(
-            read(r#"{"path":"/p/x.clap","choice":null}"#).unwrap(),
+            read(r#"{"path":"/p/x.clap","id":null}"#).unwrap(),
             PluginRef::file("/p/x.clap")
         );
         let unknown = AuComponentType::Unknown(AuComponentType::Effect.code());
@@ -449,21 +424,5 @@ mod tests {
         assert_eq!(back, AuComponentType::Effect);
         let postcard = postcard::to_allocvec(&PluginId::Clap(String::new())).unwrap();
         assert!(postcard::from_bytes::<PluginId>(&postcard).is_err());
-    }
-
-    /// **A ref made `first_of` a format keeps it whatever the extension**: a
-    /// `.so` that is CLAP is CLAP; the extension answers only when nothing else
-    /// does; a plugin id's format wins over both.
-    #[test]
-    fn first_of_keeps_the_format_the_extension_does_not_name() {
-        let link = PluginRef::first_of("/p/libfoo.bin", PluginFormat::Clap);
-        assert_eq!(link.format(), Ok(PluginFormat::Clap));
-        assert_eq!(link.id(), None);
-        assert!(PluginRef::file("/p/libfoo.bin").format().is_err());
-        assert!(link.is_same_plugin(&PluginRef::first_of("/p/libfoo.bin", PluginFormat::Clap)));
-        assert!(!link.is_same_plugin(&PluginRef::first_of("/p/libfoo.bin", PluginFormat::Vst3)));
-        let named = link.identified(PluginId::Vst2(3));
-        assert_eq!(named.format(), Ok(PluginFormat::Vst2));
-        assert_eq!(link.at("/q/libfoo.bin").format(), Ok(PluginFormat::Clap));
     }
 }

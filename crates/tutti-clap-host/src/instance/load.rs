@@ -193,7 +193,6 @@ impl ClapLoaded {
             flags: LifecycleFlags::default(),
             params,
             woken: Default::default(),
-            thread_pool: None,
             origin,
             work: work.clone(),
             flush_lost: 0,

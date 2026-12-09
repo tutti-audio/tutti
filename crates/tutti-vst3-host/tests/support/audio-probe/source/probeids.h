@@ -450,6 +450,10 @@ enum ProbeMisbehaviour : int32
     /// The plugin declares no event input bus at all (only an event output
     /// bus): it takes no events, so a host must send it none.
     kMisbehaveNoEventInput = 17,
+
+    /// The factory's `getFactoryInfo` answers `kResultFalse`, so its flags
+    /// (and `kClassesDiscardable` among them) cannot be read.
+    kMisbehaveFactoryInfoFails = 18,
 };
 
 static const double kRefusedAboveHz = 50000.0;
@@ -495,7 +499,7 @@ inline int32 probeMisbehaviour ()
     // whose value falls outside this range is silently read as `kMisbehaveNone`,
     // so the plugin behaves and the test passes against a probe that never
     // misbehaved.
-    return (v >= kMisbehaveNone && v <= kMisbehaveNoEventInput) ? v : kMisbehaveNone;
+    return (v >= kMisbehaveNone && v <= kMisbehaveFactoryInfoFails) ? v : kMisbehaveNone;
 }
 
 /// Bus count reported under [`kMisbehaveExtraBuses`]. Larger than any real

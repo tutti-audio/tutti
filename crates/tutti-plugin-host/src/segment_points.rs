@@ -63,7 +63,7 @@ use tutti_graph_node::ParamSegment;
 use tutti_rt::CappedVec;
 use tutti_units::Samples;
 
-use super::param_delivery::{ParamDelivery, chunk_offset};
+use super::param_delivery::ParamDelivery;
 #[cfg(test)]
 use tutti_plugin_types::fake::at_frame;
 use tutti_units::ParamId;
@@ -152,9 +152,18 @@ impl Track {
     /// each segment in flight has there, then what has arrived is done: the
     /// plugin holds its end value. The union of the two parts' frames is the
     /// frames this is called on.
-    fn point(&mut self, changes: &mut ParamDelivery, frame: u64, at: usize, grid: bool) {
+    fn point(
+        &mut self,
+        changes: &mut ParamDelivery,
+        chunk: Samples,
+        frame: u64,
+        at: usize,
+        grid: bool,
+    ) {
         let value = |r: Option<Run>| r.and_then(|r| r.value_at(frame));
-        let at = chunk_offset(at);
+        let Some(at) = changes.chunk_offset(at, chunk) else {
+            return;
+        };
         match (value(self.base), value(self.offset)) {
             (Some(base), Some(offset)) => {
                 changes.base_and_offset(self.address, at, base, offset, grid);
@@ -186,7 +195,7 @@ pub(crate) struct SegmentPoints {
     /// The slots, sized by [`prepare`](Self::prepare); live ones first.
     tracks: CappedVec<Track>,
     /// The current chunk's length: where its last frame is.
-    chunk: usize,
+    chunk: Samples,
 }
 
 impl SegmentPoints {
@@ -206,7 +215,7 @@ impl SegmentPoints {
     }
 
     /// A chunk of `chunk` frames begins.
-    pub(crate) fn begin(&mut self, chunk: usize) {
+    pub(crate) fn begin(&mut self, chunk: Samples) {
         self.chunk = chunk;
     }
 
@@ -315,10 +324,12 @@ impl SegmentPoints {
                 // Past the cap the fallback (module docs), not a refused push.
                 if !self.tracks.push(track) {
                     let end = segment.raw_value_after(Samples::new(u32::MAX as usize));
-                    match part {
-                        Part::Base => changes.point(address, chunk_offset(at), end),
-                        Part::Offset => changes.offset(address, chunk_offset(at), end),
-                    };
+                    if let Some(at) = changes.chunk_offset(at, self.chunk) {
+                        match part {
+                            Part::Base => changes.point(address, at, end),
+                            Part::Offset => changes.offset(address, at, end),
+                        };
+                    }
                     return;
                 }
                 self.tracks.len() - 1
@@ -328,11 +339,11 @@ impl SegmentPoints {
         // the chunk edge is in `points`: a parameter's last point in a
         // chunk is never the one dropped first, so a full queue still ends
         // the chunk on its latest value. A segment that is a step is a corner.
-        let grid = grid && at != self.chunk.saturating_sub(1) && arrives != Samples::new(0);
+        let grid = grid && at != self.chunk.get().saturating_sub(1) && arrives != Samples::new(0);
         let track = &mut self.tracks.as_mut_slice()[index];
         *track.run_mut(part) = Some(run);
         track.next = frame + 1;
-        track.point(changes, frame, at, grid);
+        track.point(changes, self.chunk, frame, at, grid);
         if track.is_empty() {
             self.tracks.swap_remove(index);
         }
@@ -352,7 +363,8 @@ impl SegmentPoints {
         if from >= to {
             return;
         }
-        let last = self.chunk.saturating_sub(1);
+        let chunk = self.chunk;
+        let last = chunk.get().saturating_sub(1);
         self.tracks.retain_mut(|t| {
             let mut f = t.next.max(from);
             while f < to {
@@ -361,7 +373,7 @@ impl SegmentPoints {
                 // The arrival and the chunk edge are corners: never dropped.
                 let on_grid = !arrived && c != last && grid(f);
                 if arrived || c == last || on_grid {
-                    t.point(changes, f, c, on_grid);
+                    t.point(changes, chunk, f, c, on_grid);
                     if t.is_empty() {
                         return false;
                     }
@@ -436,7 +448,7 @@ mod tests {
         sp.prepare(MAX_SEGMENTS);
         let room = d.prepare(64);
         d.begin();
-        sp.begin(64);
+        sp.begin(Samples::new(64));
         // Alternating values to the room, on frames before the last.
         for k in 0..room {
             let v = if k.is_multiple_of(2) { 0.25 } else { 0.75 };
@@ -468,7 +480,7 @@ mod tests {
         let mut chunks = Vec::new();
         for k in 0..4u64 {
             d.begin();
-            sp.begin(chunk);
+            sp.begin(Samples::new(chunk));
             let base = k * chunk as u64;
             if k == 0 {
                 // The event on frame 10.
@@ -511,7 +523,7 @@ mod tests {
         let mut d = delivery([7, 8]);
         sp.prepare(MAX_SEGMENTS);
         d.begin();
-        sp.begin(64);
+        sp.begin(Samples::new(64));
         sp.start_base(&mut d, A, seg, 0, 0, false);
         sp.start_base(&mut d, b, seg, 0, 0, false);
         sp.points(&mut d, 1, 20, 1, no_grid);
@@ -542,7 +554,7 @@ mod tests {
         let mut latest = vec![f64::NAN; n as usize];
         for chunk in 0..8u64 {
             d.begin();
-            sp.begin(64);
+            sp.begin(Samples::new(64));
             let base = chunk * 64;
             if chunk == 0 {
                 for k in 0..n {
@@ -596,7 +608,7 @@ mod tests {
         sp.prepare(2);
         let seg = |id: u32| ParamSegment::by_id(ParamId::new(id), 0.0, 1.0, Samples::new(500));
         d.begin();
-        sp.begin(64);
+        sp.begin(Samples::new(64));
         for id in [1, 2, 3] {
             sp.start_base(&mut d, ParamId::new(id), seg(id), 5, 5, false);
         }

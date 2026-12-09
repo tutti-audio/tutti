@@ -66,13 +66,16 @@ record track-info { name: option<string>, color: option<rgba>, kind: option<trac
 | service | CLAP | VST3 | AU | VST2 |
 |---|---|---|---|---|
 | main callback | Mapped `request_callback` | N/A (`ivsthostapplication.h` has no main-thread request) | N/A (`AudioUnitProperties.h` has no such call) | **Missing** `audioMasterIdle` (`aeffect.h`: "no arguments"): a plugin's request for main-thread service |
+| display update | Mapped `chapters/parameters.md` §8, row "rescan" | Mapped `chapters/parameters.md` §8, row "rescan" | Mapped `chapters/parameters.md` §8, row "rescan" | Mapped `audioMasterUpdateDisplay` (`aeffectx.h`: "no arguments") as `chapters/parameters.md` §8, row "rescan" |
+| offline tasks | N/A (`host.h` has no offline-task call) | N/A (`ivsthostapplication.h` has no offline-task call) | **Missing** `kAudioUnitType_OfflineEffect`, `kAudioOfflineUnitRenderAction_Preflight`, `kAudioOfflineUnitRenderAction_Render` (`AUComponent.h`: an offline effect "is used to process data from a file" with a priming stage) | **Missing** `effOfflineNotify`, `effOfflinePrepare`, `effOfflineRun`, `audioMasterOfflineStart`, `audioMasterOfflineRead`, `audioMasterOfflineWrite`, `audioMasterOfflineGetCurrentPass`, `audioMasterOfflineGetCurrentMetaPass` (`aeffectx.h`: `VstOfflineTask`, `VstAudioFile`) |
+| vendor-defined call | **Missing** `clap_host.get_extension` with an id the spec does not define (`host.h`: "Query an extension") | **Missing** `FUnknown::queryInterface` for an interface the spec does not define (`funknown.h`) | **Missing** `AudioUnitGetProperty`, `AudioUnitSetProperty` with a property id the spec does not define (`AUComponent.h`) | **Missing** `audioMasterVendorSpecific` (`aeffectx.h`: "no definition, vendor specific handling") |
 | timers | Mapped `timer-support` | Mapped `IRunLoop` (Linux) | N/A (`AudioUnitProperties.h` has no timer call) | N/A (`aeffectx.h` has no timer opcode) |
 | descriptors | Mapped `posix-fd-support` (unix) | Mapped `IRunLoop` (Linux) | N/A (`AudioUnitProperties.h` has no descriptor call) | N/A (`aeffectx.h` has no descriptor opcode) |
 | thread check | Mapped `thread-check` | N/A (`ivstcomponent.h` tags threads in comments and offers no query) | N/A (`AudioUnitProperties.h` has no such call) | Mapped `audioMasterGetCurrentProcessLevel` (`services.vst2#3`) |
 | log | Mapped | N/A (`ivsthostapplication.h` has no log call) | N/A (`AudioUnitProperties.h` has no log call) | N/A (`aeffectx.h` has no log opcode) |
 | identity | Mapped, fixed; **Missing** from the app | Mapped name; **Missing** from the app | **Missing** | Mapped; **Missing** from the app |
 | track info | Mapped | Mapped `IInfoListener` | **Missing** `ContextName` | N/A (`aeffectx.h` has no track-info opcode) |
-| thread pool | **Missing** as `services.pool` (served-only pool today) | N/A (`ivsthostapplication.h` has no pool call) | N/A (`AudioUnitProperties.h` has no pool call) | N/A (`aeffectx.h` has no pool opcode) |
+| thread pool | Mapped `thread-pool` on the render's helpers (`services.pool#1`-`#5`); the refusal count is **Missing** (`services.counter#3`) | N/A (`ivsthostapplication.h` has no pool call) | N/A (`AudioUnitProperties.h` has no pool call) | N/A (`aeffectx.h` has no pool opcode) |
 | context menu | **Missing** | **Missing** `IComponentHandler3` | N/A (`AudioUnitProperties.h` has no menu call) | N/A (`aeffectx.h` has no menu opcode) |
 | messages | N/A (`clap/` has no message object) | Mapped `IConnectionPoint` | N/A (`AudioUnitProperties.h` has no message call) | N/A (`aeffectx.h` has no message opcode) |
 | data exchange | N/A (`clap/` has no data-exchange call) | **Missing** | N/A (`AudioUnitProperties.h` has no such call) | N/A (`aeffectx.h` has no such opcode) |
@@ -197,7 +200,7 @@ counted in `fund.off-context-calls` (`fund.counter#3`).
   host's queue receives it today, a queue it shares with the plugin's edits (512 slots,
   the newest dropped), so a `started` or a `finished` can be lost against
   `ext-vst3-progress.model#4`.
-- The thread pool is the server's own sleeping pool; in process there is none.
+- The thread pool in process is the render's helpers; out of process it is the server render lane's own pool, whose helpers park between requests (`services.pool#1`). A refusal is not counted (`services.counter#3`).
 - VST2: `audioMasterIdle` is answered and ignored.
 - Host identity cannot be set. Deferred main work is unbounded.
 - In process, `request_callback` is served for every instance; timers and descriptors are

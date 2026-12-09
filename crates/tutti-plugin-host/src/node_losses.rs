@@ -52,6 +52,7 @@ pub(crate) struct LossCounts {
     pub(crate) entries_refused: Count,
     pub(crate) inputs_refused: Count,
     pub(crate) input_pulls_refused: Count,
+    pub(crate) outside_chunk: Count,
     pub(crate) midi_out: Count,
     pub(crate) harmony: Count,
     /// Rate and render-mode changes the plugin refused, in either hosting
@@ -69,6 +70,7 @@ impl LossCounts {
             entries_refused: Blocks::new(self.entries_refused.get()),
             inputs_refused: self.inputs_refused.get(),
             input_pulls_refused: Losses::refused(self.input_pulls_refused.get()),
+            outside_chunk: Losses::refused(self.outside_chunk.get()),
         }
     }
 }
@@ -114,6 +116,9 @@ pub struct BlockLosses {
     /// Input pulls the plugin made that its host refused for want of an answer:
     /// the plugin heard an error for each, in a block that ran or failed.
     pub input_pulls_refused: Losses,
+    /// Parameter points (a map's, a host write's, a lane's) on a frame outside
+    /// the chunk they were placed in, skipped: the plugin never heard them.
+    pub outside_chunk: Losses,
 }
 
 impl std::ops::Add for BlockLosses {
@@ -128,6 +133,7 @@ impl std::ops::Add for BlockLosses {
             entries_refused: self.entries_refused + rhs.entries_refused,
             inputs_refused: self.inputs_refused.saturating_add(rhs.inputs_refused),
             input_pulls_refused: self.input_pulls_refused + rhs.input_pulls_refused,
+            outside_chunk: self.outside_chunk + rhs.outside_chunk,
         }
     }
 }

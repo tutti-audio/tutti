@@ -1,6 +1,6 @@
 //! Serving `clap.thread-pool`: a plugin's `request_exec(host, n)` from inside
-//! its `process` runs `exec(plugin, 0..n)` on the [`TaskPool`] the plugin was
-//! given, and returns once every task has run.
+//! its `process` runs `exec(plugin, 0..n)` on the [`Helpers`] the block was
+//! lent, and returns once every task has run.
 //!
 //! # Which calls are served
 //!
@@ -13,212 +13,44 @@
 //! call (outside `process`, on another thread, from another instance, or
 //! from inside a task, since the request is taken while it runs) is refused
 //! with `false`, and the plugin runs its tasks itself, as the header tells it
-//! to.
+//! to. So is every call of a block that was lent no helpers.
 //!
 //! # Running the tasks
 //!
-//! The pool runs one job; each participant claims task indices from a shared
-//! counter until none is left, so every index runs exactly once whatever
-//! the number of participants, one included. [`TaskPool::try_run`] returns
-//! only once no participant is inside the job, so `request_exec` returns
-//! after the last task, and every task's writes happen-before the plugin
-//! reads them (the pool's contract).
+//! [`Helpers::for_each`] runs `exec(plugin, i)` for each index: every
+//! participant claims indices from one counter, and the caller drains what the
+//! helpers left, so every index runs exactly once when `request_exec` returns,
+//! whatever the number of participants, one included.
 //!
-//! The pool may be busy: the caller can itself be a participant of a graph
-//! block running on the same pool. The request is then refused
-//! (`try_run` returns `false`), as with no pool: the plugin's own fallback is
-//! never worse than running the tasks alone on the caller, and the request
-//! never waits on the job it was made from.
+//! The helpers may be busy: the caller can itself be a participant of a graph
+//! block running on the same pool. `for_each` then answers `false` and runs
+//! nothing, as with no helpers: the plugin's own fallback is never worse than
+//! running the tasks alone on the caller, and the request never waits on the
+//! job it was made from.
+//!
+//! The tasks borrow the plugin through `for_each`'s non-`'static` job, which
+//! `Helpers` owes is not running once `for_each` returns, so the plugin is
+//! valid for every `exec` call.
 //!
 //! Nothing here allocates, locks or frees: the request lives on `process`'s
-//! stack, the counter on `request_exec`'s.
+//! stack.
 
 use std::cell::Cell;
 use std::ptr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use clap_sys::plugin::clap_plugin;
-
-/// A pool of threads a job can be spread over.
-///
-/// # Safety
-///
-/// The implementor owes the contract below, which this crate cannot check.
-/// `job` borrows the caller's stack (the task counter, the plugin), so when
-/// `try_run` returns `true`:
-///
-/// - no participant is inside `job`, and none can enter it later (a slow,
-///   leaked or late helper would run the plugin's tasks on a dead frame);
-/// - every participant ran `job` with its own `i`, distinct from the others';
-/// - every task ran: `true` means the job was run to completion by the
-///   participants that took part (the caller included), not skipped.
-///
-/// When the pool is busy it runs nothing and returns `false` rather than
-/// wait. A `try_run` that returns early with `true` is a use-after-free of
-/// `request_exec`'s stack.
-///
-/// Safe code cannot claim it:
-///
-/// ```compile_fail
-/// struct Early;
-///
-/// impl tutti_clap_ffi::TaskPool for Early {
-///     fn participants(&self) -> usize {
-///         2
-///     }
-///
-///     fn try_run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) -> bool {
-///         true // "every participant has left" -- nobody ran anything
-///     }
-/// }
-/// ```
-pub unsafe trait TaskPool: Send + Sync + 'static {
-    /// Participants a job can have, the caller included. At least 1.
-    fn participants(&self) -> usize;
-
-    /// Run `job` on up to `wake` participants (the caller included) and
-    /// return `true` once all have left it, or, when the pool is busy, run
-    /// nothing and return `false`. Every participant runs `job` with its own
-    /// index; the participants' writes happen-before this call returns.
-    ///
-    /// A participant runs the job under the audio thread's float mode: an
-    /// implementation that moves it to a helper thread sets that thread's
-    /// denormal mode first.
-    fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool;
-}
-
-/// A [`tutti_graph::WorkerPool`] as a [`TaskPool`]: every participant runs
-/// under the audio thread's float mode, as the helpers run the plugin's DSP on
-/// its behalf.
-///
-/// It takes the one pool whose [`Helpers::try_run`](tutti_graph_node::Helpers::try_run) is known to keep the contract (its
-/// gate closes a job to late entrants and waits for the ones inside), not any
-/// `tutti_graph::Pool`: that trait is safe to implement, and a wrong
-/// implementation would make the `unsafe impl` below false.
-pub struct GraphPool(Arc<dyn tutti_graph::Pool>);
-
-impl GraphPool {
-    /// `pool`, served to a plugin's `request_exec`.
-    ///
-    /// Only a `WorkerPool` is accepted. Another pool is refused at compile
-    /// time, since a safe `tutti_graph::Pool` that returned `true` early would
-    /// break the `unsafe impl` below:
-    ///
-    /// ```compile_fail
-    /// use std::sync::Arc;
-    ///
-    /// struct Early;
-    ///
-    /// impl tutti_graph_node::Helpers for Early {
-    ///     fn participants(&self) -> usize {
-    ///         2
-    ///     }
-    ///     fn try_run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) -> bool {
-    ///         true
-    ///     }
-    /// }
-    ///
-    /// impl tutti_graph::Pool for Early {
-    ///     fn run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) {}
-    ///     fn waits(&self) -> tutti_rt::BlockWaits {
-    ///         unimplemented!()
-    ///     }
-    /// }
-    ///
-    /// let _ = tutti_clap_ffi::GraphPool::new(Arc::new(Early));
-    /// ```
-    #[must_use]
-    pub fn new(pool: Arc<tutti_graph::WorkerPool>) -> Self {
-        Self(pool)
-    }
-
-    /// Any [`tutti_graph::Pool`], for a test that wraps the worker pool (to
-    /// gate allocation on its participants, say).
-    ///
-    /// # Safety
-    /// `pool`'s `Helpers::try_run` must keep [`TaskPool::try_run`]'s contract: when it
-    /// returns `true`, no participant is inside the job or can enter it later,
-    /// and every participant ran it. A wrapper that only decorates the job of
-    /// a `WorkerPool` does.
-    #[cfg(feature = "testing")]
-    #[doc(hidden)]
-    #[must_use]
-    pub unsafe fn from_pool_for_test(pool: Arc<dyn tutti_graph::Pool>) -> Self {
-        Self(pool)
-    }
-}
-
-impl std::fmt::Debug for GraphPool {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GraphPool")
-            .field("participants", &self.0.participants())
-            .finish()
-    }
-}
-
-// SAFETY: `GraphPool::new` takes a `WorkerPool`, whose `try_run` runs the job
-// through its gate: a job is open to participants only while the gate is held,
-// the caller waits for every participant to leave before it returns `true`, and
-// a busy gate returns `false` having run nothing. The wrapper only adds
-// `with_no_denormals` inside the job, which returns before the participant
-// leaves it. (`from_pool_for_test` puts the same duty on its caller.)
-unsafe impl TaskPool for GraphPool {
-    fn participants(&self) -> usize {
-        self.0.participants()
-    }
-
-    fn try_run(&self, wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
-        self.0
-            .try_run(wake, &|i| tutti_platform::with_no_denormals(|| job(i)))
-    }
-}
+use tutti_graph_node::Helpers;
 
 /// The plugin's `clap_plugin_thread_pool::exec`.
-type ExecFn = unsafe extern "C" fn(plugin: *const clap_plugin, task_index: u32);
+pub(crate) type ExecFn = unsafe extern "C" fn(plugin: *const clap_plugin, task_index: u32);
 
-/// A pool paired with the `exec` entry of the plugin it serves.
-///
-/// Built by [`Plugin::pool_handle`](crate::Plugin::pool_handle) and handed to
-/// [`AudioSide::process`](crate::AudioSide::process), which serves it for the
-/// span of one `process` call.
-///
-/// The handle names the instance whose vtable `exec` came from (a `Weak`
-/// of its private core, which also keeps the address from being reused), and
-/// `process` serves it only for that instance: a handle given to another
-/// instance's `process` is ignored, as if there were no pool, so `exec` is
-/// never called with a `clap_plugin` it does not belong to, and never after
-/// its library is gone (a live instance's core is only reachable while its
-/// `Plugin`, and so its library, is).
-#[derive(Clone)]
-pub struct PoolHandle {
-    pub(crate) pool: Arc<dyn TaskPool>,
-    pub(crate) exec: ExecFn,
-    pub(crate) owner: std::sync::Weak<crate::plugin::Core>,
-}
-
-impl PoolHandle {
-    /// Whether this handle was made for the instance `core` belongs to.
-    pub(crate) fn is_for(&self, core: &Arc<crate::plugin::Core>) -> bool {
-        std::ptr::eq(self.owner.as_ptr(), Arc::as_ptr(core))
-    }
-}
-
-impl std::fmt::Debug for PoolHandle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PoolHandle")
-            .field("participants", &self.pool.participants())
-            .finish_non_exhaustive()
-    }
-}
-
-/// What one `process` call lends its `request_exec` calls: the instance's
-/// pool, plugin and `exec`.
+/// What one `process` call lends its `request_exec` calls: the block's
+/// helpers and the instance's plugin and `exec`.
 pub(crate) struct PoolRequest<'a> {
     /// The instance's host, which `request_exec` matches against the
     /// `host_data` it is called with.
     host: usize,
-    pool: &'a dyn TaskPool,
+    helpers: &'a dyn Helpers,
     plugin: *const clap_plugin,
     exec: ExecFn,
 }
@@ -240,15 +72,21 @@ pub(crate) fn in_served_task() -> bool {
 }
 
 impl<'a> PoolRequest<'a> {
-    /// A request for `plugin`'s `exec` on `handle`'s pool, for the instance
-    /// whose host is `host`. `plugin` must stay valid while the request is
-    /// served; the caller (`process`) holds the plugin's audio claim for it.
-    pub(crate) fn new(host: usize, handle: &'a PoolHandle, plugin: *const clap_plugin) -> Self {
+    /// A request for `plugin`'s `exec` on `helpers`, for the instance whose
+    /// host is `host`. `plugin` must stay valid while the request is served;
+    /// the caller (`process`) holds the plugin's audio claim for it, and
+    /// `exec` is that plugin's own entry.
+    pub(crate) fn new(
+        host: usize,
+        helpers: &'a dyn Helpers,
+        plugin: *const clap_plugin,
+        exec: ExecFn,
+    ) -> Self {
         Self {
             host,
-            pool: &*handle.pool,
+            helpers,
             plugin,
-            exec: handle.exec,
+            exec,
         }
     }
 
@@ -260,32 +98,29 @@ impl<'a> PoolRequest<'a> {
         process()
     }
 
-    /// Run `exec(plugin, 0..num_tasks)` on the pool and return when all
-    /// have run, or return `false` at once, having run none, when the pool
-    /// is busy.
+    /// Run `exec(plugin, 0..num_tasks)` on the helpers and return `true` when
+    /// all have run, or `false`, having run none, when the helpers refuse.
     fn run(&self, num_tasks: u32) -> bool {
         if num_tasks == 0 {
             return true;
         }
-        let tasks = Tasks {
-            next: AtomicU64::new(0),
-            num_tasks: u64::from(num_tasks),
-            plugin: self.plugin,
-            exec: self.exec,
-        };
-        let wake = (num_tasks as usize).min(self.pool.participants());
-        let ran = self.pool.try_run(wake, &|_| {
+        // SAFETY: `plugin` is the instance's live plugin (see `new`) and
+        // `clap_plugin` is `Sync`, so the job may share the reference.
+        let plugin = unsafe { &*self.plugin };
+        let exec = self.exec;
+        self.helpers.for_each(num_tasks, &|i| {
             let _task = InTask::enter();
-            tasks.drain();
-        });
-        // `true` is the pool's word that every task ran (`TaskPool`'s contract):
-        // every index has been claimed, and the participants that claimed them
-        // are out of the job.
-        debug_assert!(
-            !ran || tasks.next.load(Ordering::Relaxed) >= tasks.num_tasks,
-            "a pool answered `true` without running every task"
-        );
-        ran
+            // SAFETY: (a) `exec` is the entry CLAP defines for host pool threads
+            // to call concurrently during `process` (`ext/thread-pool.h`), and
+            // `plugin` is live for the whole `process` call under the audio
+            // claim. (b) The job is a `&dyn Fn + Sync` with a borrowed
+            // lifetime, so safe code cannot keep it past `Helpers::try_run` or
+            // `for_each`, and no participant calls `exec` after `request_exec`
+            // returns. (c) The only lifetime erasure is tutti-rt's
+            // loom-modelled `JobGate`, which owes that no participant is inside
+            // the job once `for_each` returns.
+            unsafe { exec(ptr::from_ref(plugin), i) };
+        })
     }
 }
 
@@ -323,40 +158,6 @@ impl Swap {
 impl Drop for Swap {
     fn drop(&mut self) {
         CURRENT.with(|c| c.set(self.prev));
-    }
-}
-
-/// The tasks of one request, claimed by index.
-struct Tasks {
-    /// The next unclaimed index. 64-bit so that `num_tasks` near `u32::MAX`
-    /// plus one overshoot per participant cannot wrap.
-    next: AtomicU64,
-    num_tasks: u64,
-    plugin: *const clap_plugin,
-    exec: ExecFn,
-}
-
-// SAFETY: `exec` is the entry point CLAP defines for the host's pool threads
-// to call, concurrently, during the plugin's `process` (`ext/thread-pool.h`);
-// `plugin` is valid for that whole call, which `request_exec` is inside (the
-// request is served only for the span of `process`, under the audio claim,
-// and `try_run` returns after every participant has left the job). The
-// counter is an atomic.
-unsafe impl Sync for Tasks {}
-
-impl Tasks {
-    /// Claim and run tasks until none is left.
-    fn drain(&self) {
-        loop {
-            // `Relaxed`: the counter only hands out distinct indices; the
-            // tasks' own writes are ordered by the pool's return.
-            let i = self.next.fetch_add(1, Ordering::Relaxed);
-            if i >= self.num_tasks {
-                return;
-            }
-            // SAFETY: see `impl Sync for Tasks`; `i < num_tasks <= u32::MAX`.
-            unsafe { (self.exec)(self.plugin, i as u32) };
-        }
     }
 }
 

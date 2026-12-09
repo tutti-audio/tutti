@@ -18,6 +18,9 @@ use tutti_platform::with_no_denormals;
 /// number of participants, one included. On the audio thread it does not
 /// allocate or lock.
 ///
+/// An implementation that erases `job`'s lifetime to hand it to a thread owes
+/// that no call of `job` is running once `try_run` returns.
+///
 /// A job runs on helper threads outside any realtime scope (the caller's
 /// thread is the one already inside), and it must not unwind.
 ///
@@ -38,16 +41,17 @@ pub trait Helpers: Send + Sync {
     ///
     /// Each participant draws indices from one counter until it passes `n`,
     /// so a participant's loop is bounded by `n`, and every participant runs
-    /// its tasks with subnormals flushed to zero as the caller's render is. No
-    /// call allocates or locks.
+    /// its tasks with subnormals flushed to zero as the caller's render is.
+    /// After the helpers return, the caller draws what they left, so each
+    /// index runs exactly once whatever the helpers ran. No call allocates or
+    /// locks.
     fn for_each(&self, n: u32, task: &(dyn Fn(u32) + Sync)) -> bool {
         if n == 0 {
             return true;
         }
         // 64 bits: a participant's overshoot past `n` cannot wrap it.
         let next = AtomicU64::new(0);
-        let wake = self.participants().min(n as usize);
-        self.try_run(wake, &|_| {
+        let drain = || {
             with_no_denormals(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
@@ -58,7 +62,13 @@ pub trait Helpers: Send + Sync {
                     task(i as u32);
                 }
             });
-        })
+        };
+        let wake = self.participants().min(n as usize);
+        let ran = self.try_run(wake, &|_| drain());
+        if ran {
+            drain();
+        }
+        ran
     }
 }
 

@@ -130,8 +130,8 @@ fn each_node_declares_its_shape() {
             check(
                 prepared(BitCrusherNode::<f32>::from(
                     BitCrusherConfig::new(3u16)
-                        .bits(BitDepth::new(8.0))
-                        .hold(HoldFactor::new(1.0)),
+                        .bits(BitDepth::of(8.0))
+                        .hold(HoldFactor::of(1.0)),
                 )),
                 Facts::default()
                     .io(3, 3)

@@ -12,9 +12,9 @@ use super::*;
 /// [`SamplePosition`] and [`Seconds`], so a span survives being added to a
 /// position far into a long buffer.
 ///
-/// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
-/// anything below zero (negative zero included), and so do `TryFrom<f64>`
-/// and serde. [`of`](Self::of) is for a literal. [`clamped`](Self::clamped)
+/// **Range-checked**, within `0..=f64::MAX`: [`new`](Self::new) refuses NaN, the
+/// infinities and anything below zero, and so do `TryFrom<f64>` and serde; a
+/// negative zero is held as zero. [`of`](Self::of) is for a literal. [`clamped`](Self::clamped)
 /// is the one saturating constructor; [`Unit::from_raw`] is it too, since a
 /// parameter cell holds any float.
 ///
@@ -28,31 +28,17 @@ use super::*;
 /// assert_eq!(SampleSpan::new(-1.0), None);
 /// ```
 #[repr(transparent)]
-#[derive(PartialOrd, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = SampleSpanOutOfRange, what = "a span of frames, finite and not below zero", valid = |raw| raw.is_sign_positive() && raw <= f64::MAX, no_quantity)]
+#[ranged(error = SampleSpanOutOfRange, min = 0.0, max = f64::MAX, neutral = 0.0)]
 pub struct SampleSpan(f64);
 
 // NOT `Sub`, `Neg`, `Mul<f64>`, `Div<f64>`: each can leave the range. The
 // replacements are `checked_sub`, `saturating_sub` and `scaled`.
 impl SampleSpan {
     /// No frames.
-    pub const ZERO: SampleSpan = SampleSpan(0.0);
-
-    /// `raw` constrained into `0..=f64::MAX`; NaN and negative zero are [`ZERO`](Self::ZERO).
-    #[inline]
-    #[must_use]
-    pub const fn clamped(raw: f64) -> SampleSpan {
-        if raw.is_nan() || !raw.is_sign_positive() {
-            SampleSpan::ZERO
-        } else if raw > f64::MAX {
-            SampleSpan(f64::MAX)
-        } else {
-            SampleSpan(raw)
-        }
-    }
+    pub const ZERO: SampleSpan = SampleSpan::NEUTRAL;
 
     /// The span of a whole number of frames, exact up to 2^53 frames.
     #[inline]
@@ -64,12 +50,11 @@ impl SampleSpan {
     /// The frames `time` occupies at `rate`, kept fractional; the inverse of
     /// [`to_seconds`](Self::to_seconds).
     ///
-    /// Negative zero is [`ZERO`](Self::ZERO). `None` for a negative or NaN
-    /// time, and for a product past `f64::MAX`.
+    /// `None` for a negative or NaN time, and for a product past `f64::MAX`.
     #[inline]
     #[must_use]
     pub fn from_seconds(time: Seconds, rate: impl Into<SampleRate>) -> Option<SampleSpan> {
-        SampleSpan::new(time.get() * rate.into().get() + 0.0)
+        SampleSpan::new(time.get() * rate.into().get())
     }
 
     /// The time this span takes at `rate`.
@@ -123,33 +108,7 @@ impl SampleSpan {
     #[inline]
     #[must_use]
     pub fn scaled(self, factor: f64) -> Option<SampleSpan> {
-        // `0 * negative` is negative zero: a span of nothing, not a refusal.
-        SampleSpan::new(self.0 * factor + 0.0)
-    }
-
-    /// Returns the shorter of the two.
-    #[inline]
-    #[must_use]
-    pub fn min(self, other: SampleSpan) -> SampleSpan {
-        SampleSpan(self.0.min(other.0))
-    }
-
-    /// Returns the longer of the two.
-    #[inline]
-    #[must_use]
-    pub fn max(self, other: SampleSpan) -> SampleSpan {
-        SampleSpan(self.0.max(other.0))
-    }
-
-    /// Clamps into `lo..=hi`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `lo > hi`, matching `f64::clamp`.
-    #[inline]
-    #[must_use]
-    pub fn clamp(self, lo: SampleSpan, hi: SampleSpan) -> SampleSpan {
-        SampleSpan(self.0.clamp(lo.0, hi.0))
+        SampleSpan::new(self.0 * factor)
     }
 }
 
@@ -176,27 +135,6 @@ impl core::ops::Div for SampleSpan {
     #[inline]
     fn div(self, rhs: SampleSpan) -> f64 {
         self.0 / rhs.0
-    }
-}
-
-impl core::fmt::Display for SampleSpan {
-    #[inline]
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-/// `from_raw` saturates ([`SampleSpan::clamped`]): a parameter cell holds any
-/// float, and a unit's `from_raw` cannot refuse.
-impl Unit for SampleSpan {
-    type Raw = f64;
-    #[inline]
-    fn from_raw(v: f64) -> Self {
-        Self::clamped(v)
-    }
-    #[inline]
-    fn to_raw(self) -> f64 {
-        self.0
     }
 }
 

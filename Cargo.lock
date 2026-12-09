@@ -2642,7 +2642,6 @@ dependencies = [
  "tutti-buffers",
  "tutti-clap-test-plugin",
  "tutti-fixtures",
- "tutti-graph",
  "tutti-graph-node",
  "tutti-music",
  "tutti-platform",

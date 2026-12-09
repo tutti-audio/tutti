@@ -10,7 +10,7 @@
 //! probe did not finish (a crash or a hang), which the reader tells from the
 //! process, not from the file.
 
-use crate::{Described, ProbeRefusal, ResultError, Unmeasured};
+use crate::{Listing, ProbeRefusal, ResultError, UnmeasuredPlugin};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ const TAG: [u8; 4] = *b"TPRB";
 /// version mismatch is [`ResultError::ProtocolMismatch`] and not a decode
 /// error. Nothing derives the version from the types; a test that pinned the
 /// bytes of a value would pin tutti's own output, which is no spec.
-const VERSION: u8 = 8;
+const VERSION: u8 = 9;
 
 /// Magic, the version, then the payload length as a little-endian `u64`.
 const HEADER: usize = TAG.len() + 1 + 8;
@@ -39,16 +39,33 @@ pub enum ProbeOutcome {
     /// factory, each audio class of a VST3 factory, each unit an AU bundle
     /// declares, each sub-plugin of a VST2 shell. Never empty: a file that holds
     /// no plugin is a [`Failed`](Self::Failed).
-    Described {
-        /// The descriptors.
-        plugins: Vec<Described>,
-        /// The plugins a measuring probe could not measure, and why; empty when
-        /// it did not measure. Such a plugin's descriptor has no
-        /// [`measured`](crate::PluginDescriptor::measured).
-        unmeasured: Vec<Unmeasured>,
-    },
+    Described(ProbeListing),
     /// The probe ran to its end and refused the plugin.
     Failed(ProbeRefusal),
+}
+
+/// What a probe read from one file: its listing, and the plugins it described and
+/// could not measure.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProbeListing {
+    /// The plugins the file holds and whether the file's plugin allows the list
+    /// to be cached; an [`Uncacheable`](crate::Cacheability::Uncacheable) file is
+    /// probed again by every scan.
+    pub listing: Listing,
+    /// The plugins a measuring probe could not measure, and why; empty when it
+    /// did not measure. Such a plugin's descriptor has no
+    /// [`measured`](crate::PluginDescriptor::measured).
+    pub unmeasured: Vec<UnmeasuredPlugin>,
+}
+
+impl From<Listing> for ProbeListing {
+    /// A listing of a probe that measured nothing.
+    fn from(listing: Listing) -> Self {
+        Self {
+            listing,
+            unmeasured: Vec::new(),
+        }
+    }
 }
 
 /// The bytes of a result file for `outcome`.
@@ -168,23 +185,34 @@ pub fn read_result(result: &Path) -> Result<Option<ProbeOutcome>, ResultError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths};
+    use crate::{
+        Cacheability, Described, MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths,
+    };
 
-    fn described() -> ProbeOutcome {
-        let plugin = |id: &str, widths| Described {
-            id: Some(PluginId::Clap(id.into())),
-            descriptor: PluginDescriptor {
-                widths,
-                ..PluginDescriptor::new(id, PluginClass::Unknown)
-            },
+    fn described_as(cacheability: Cacheability) -> ProbeOutcome {
+        let plugin = |id: &str, widths| {
+            Described::new(
+                PluginId::Clap(id.into()),
+                PluginDescriptor {
+                    widths,
+                    ..PluginDescriptor::new(id, PluginClass::Unknown)
+                },
+            )
         };
-        ProbeOutcome::Described {
-            plugins: vec![plugin("test", Some(Widths::BOTH)), plugin("other", None)],
-            unmeasured: vec![Unmeasured {
+        ProbeOutcome::Described(ProbeListing {
+            listing: Listing::new(
+                vec![plugin("test", Some(Widths::BOTH)), plugin("other", None)],
+                cacheability,
+            ),
+            unmeasured: vec![UnmeasuredPlugin {
                 plugin: PluginId::Clap("other".into()),
                 failure: MeasureFailure::NoAudioOutput,
             }],
-        }
+        })
+    }
+
+    fn described() -> ProbeOutcome {
+        described_as(Cacheability::Cacheable)
     }
 
     /// A file already at the staging name is refused, never written through
@@ -202,13 +230,17 @@ mod tests {
         assert_eq!(std::fs::read(&victim).unwrap(), b"mine");
     }
 
-    /// Both outcomes survive the file.
+    /// Both outcomes survive the file, and a listing keeps which of the two
+    /// cacheabilities the plugin said.
+    ///
+    /// Spec: tutti.load.describe#4
     #[test]
     fn an_outcome_round_trips_through_its_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("result");
         for outcome in [
-            described(),
+            described_as(Cacheability::Cacheable),
+            described_as(Cacheability::Uncacheable),
             ProbeOutcome::Failed(ProbeRefusal::Describe("no factory".into())),
         ] {
             write_result(&path, &outcome).unwrap();
@@ -330,18 +362,18 @@ mod tests {
         let plugins = verdicts
             .into_iter()
             .enumerate()
-            .map(|(k, (tail, latency))| Described {
-                id: Some(PluginId::Vst2(k as u32)),
-                descriptor: PluginDescriptor {
-                    measured: Some(measured(tail, latency)),
-                    ..PluginDescriptor::new("", PluginClass::Unknown)
-                },
+            .map(|(k, (tail, latency))| {
+                Described::new(
+                    PluginId::Vst2(k as u32),
+                    PluginDescriptor {
+                        measured: Some(measured(tail, latency)),
+                        ..PluginDescriptor::new("", PluginClass::Unknown)
+                    },
+                )
             })
             .collect();
-        let outcome = ProbeOutcome::Described {
-            plugins,
-            unmeasured: Vec::new(),
-        };
+        let outcome =
+            ProbeOutcome::Described(Listing::new(plugins, Cacheability::Cacheable).into());
         assert_eq!(decode_result(&encode_result(&outcome)), Ok(outcome));
     }
 
@@ -404,31 +436,38 @@ mod tests {
             },
             MeasureFailure::TimedOut { rate, block },
         ];
-        let outcome = ProbeOutcome::Described {
-            plugins: vec![Described {
-                id: None,
-                descriptor: PluginDescriptor::new("", PluginClass::Unknown),
-            }],
+        let outcome = ProbeOutcome::Described(ProbeListing {
+            listing: Listing::new(
+                vec![Described::new(
+                    PluginId::Vst2(1),
+                    PluginDescriptor::new("", PluginClass::Unknown),
+                )],
+                Cacheability::Cacheable,
+            ),
             unmeasured: failures
                 .into_iter()
-                .map(|failure| Unmeasured {
+                .map(|failure| UnmeasuredPlugin {
                     plugin: PluginId::Vst2(1),
                     failure,
                 })
                 .collect(),
-        };
+        });
         assert_eq!(decode_result(&encode_result(&outcome)), Ok(outcome));
     }
 
     /// Every plugin of a file, in order, is in the file: the list is the outcome.
     #[test]
     fn every_plugin_of_a_file_survives_it_in_order() {
-        let ProbeOutcome::Described { plugins, .. } =
-            decode_result(&encode_result(&described())).unwrap()
+        let ProbeOutcome::Described(read) = decode_result(&encode_result(&described())).unwrap()
         else {
             panic!("described");
         };
-        let ids: Vec<_> = plugins.iter().map(|p| p.id.clone().unwrap()).collect();
+        let ids: Vec<_> = read
+            .listing
+            .plugins()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
         assert_eq!(
             ids,
             [

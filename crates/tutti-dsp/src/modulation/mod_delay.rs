@@ -37,8 +37,8 @@ use crate::block::expect_widths;
 use tutti_buffers::{ChannelTopology, MAX_CHANNELS};
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{
-    Bipolar, Feedback, Hz, PhaseIncrement, Ranged, ReadPosition, SampleRate, SampleSpan, Samples,
-    Seconds,
+    Bipolar, Feedback, Hz, Interval, PhaseIncrement, Ranged, ReadPosition, SampleRate, SampleSpan,
+    Samples, Seconds,
 };
 
 use super::sweep::{Stagger, StaggerError, Sweep};

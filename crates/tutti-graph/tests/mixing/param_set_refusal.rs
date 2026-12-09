@@ -11,7 +11,9 @@ use std::sync::atomic::Ordering;
 
 use tutti_graph_node::{DeclaredUnit, ParamSet, ParamValue, SetError};
 use tutti_rt::{Param, ParamCell};
-use tutti_units::{Hz, Normalized, UnitAddr, UnitParam};
+use tutti_units::{
+    Balance, BitDepth, HoldFactor, Hz, Normalized, Pan, Spread, UnitAddr, UnitParam,
+};
 
 /// A set of one param, declared in `U`, holding `initial`; and its cell.
 fn one<U: ParamValue>(param: UnitParam, initial: f64) -> (ParamSet, ParamCell) {
@@ -63,6 +65,54 @@ fn a_ranged_unit_refuses_what_its_own_constructor_refuses() {
         assert_eq!(set.set(UnitParam::Wet, good), Ok(()));
         assert_eq!(set.get(UnitParam::Wet), Some(good));
     }
+}
+
+/// A saturating unit refuses, through its own `new`, every value outside its range and every
+/// non-finite one, and the cell keeps `kept`; a value on either end lands.
+fn assert_range_refused<U: ParamValue>(
+    param: UnitParam,
+    kept: f64,
+    ends: [f64; 2],
+    past: [f64; 2],
+) {
+    let (set, cell) = one::<U>(param, kept);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, past[0], past[1]] {
+        assert_refused(&set, &cell, param, bad, kept);
+    }
+    for end in ends {
+        assert_eq!(set.set(param, end), Ok(()));
+        assert_eq!(set.get(param), Some(end));
+    }
+}
+
+#[test]
+fn a_pan_refuses_what_is_outside_minus_one_to_one() {
+    assert_range_refused::<Pan>(UnitParam::Pan, 0.25, [-1.0, 1.0], [-1.5, 1.5]);
+}
+
+#[test]
+fn a_balance_refuses_what_is_outside_minus_one_to_one() {
+    assert_range_refused::<Balance>(UnitParam::Balance, -0.5, [-1.0, 1.0], [-2.0, 1.0001]);
+}
+
+#[test]
+fn a_spread_refuses_what_is_outside_zero_to_one() {
+    assert_range_refused::<Spread>(UnitParam::Spread, 0.5, [0.0, 1.0], [-0.001, 1.5]);
+}
+
+#[test]
+fn a_bit_depth_refuses_what_is_outside_one_to_thirty_two() {
+    assert_range_refused::<BitDepth>(UnitParam::BitDepth, 12.0, [1.0, 32.0], [0.5, 33.0]);
+}
+
+#[test]
+fn a_hold_factor_refuses_what_is_below_one_or_beyond_a_frame_count() {
+    assert_range_refused::<HoldFactor>(
+        UnitParam::HoldFactor,
+        4.0,
+        [1.0, 4_294_967_295.0],
+        [0.5, 4_294_967_296.0],
+    );
 }
 
 /// A switch takes its two steps, 0 and 1, and refuses every other number, NaN

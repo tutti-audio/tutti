@@ -13,7 +13,7 @@ use super::*;
 ///   meant).
 /// - `HoldFactor + HoldFactor`, `HoldFactor * f64` — a hold is a count of frames
 ///   read after rounding; a sum or a scaled factor can fall below 1. Build the
-///   new factor from the raw number with `HoldFactor::new_clamped`.
+///   new factor from the raw number with `HoldFactor::new` (refusing) or `HoldFactor::clamped`.
 /// - `From<raw> for Unit`, `From<Unit> for raw`, so `.into()` between a unit and
 ///   its bare number — a bare float must not become a unit unnamed at the call
 ///   site, and a unit must not leave as a float by an `.into()` that hides which
@@ -86,7 +86,7 @@ fn fr(raw: f64) -> FrequencyRatio {
 fn the_ratios_hold_full_f64_figures() {
     let fine = 1.0 + f64::EPSILON;
     assert_eq!(CompressionRatio::new_clamped(fine).get(), fine);
-    assert_eq!(HoldFactor::new_clamped(fine).get(), fine);
+    assert_eq!(HoldFactor::new(fine).map(HoldFactor::get), Some(fine));
     assert_eq!(Q::new_clamped(fine).get(), fine);
     assert_eq!(
         Resonance::new_clamped(1.0 - f64::EPSILON).get(),
@@ -116,32 +116,6 @@ fn the_three_ratios_have_disjoint_ranges() {
     assert_eq!(Resonance(1.0), Resonance::SELF_OSCILLATION);
 }
 
-/// A cents span is finite and not below zero: `new`, `TryFrom`, `of` and serde
-/// agree, and NaN, the infinities and every negative are refused.
-#[cfg(feature = "serde")]
-#[test]
-fn cents_span_keeps_the_range_contract() {
-    tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
-        new: CentsSpan::new,
-        get: CentsSpan::get,
-        of: Some(CentsSpan::of),
-        valid: &[0.0, 0.5, 12.0, 1200.0],
-        invalid: &[-0.001, -50.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY],
-    });
-}
-
-/// The one saturating constructor floors a negative at zero and maps NaN to
-/// zero, and `Unit::from_raw` (a parameter cell's read) is it: a cell can hold
-/// any float and a span never leaves its range.
-#[test]
-fn cents_span_saturates_only_by_name_and_through_a_cell() {
-    assert_eq!(CentsSpan::clamped(-10.0), CentsSpan::ZERO);
-    assert_eq!(CentsSpan::clamped(f64::NAN), CentsSpan::ZERO);
-    assert_eq!(CentsSpan::clamped(f64::INFINITY).get(), f64::MAX);
-    assert_eq!(<CentsSpan as Unit>::from_raw(-10.0), CentsSpan::ZERO);
-    assert_eq!(<CentsSpan as Unit>::from_raw(12.0).get(), 12.0);
-}
-
 /// 100 cents is one semitone, by the span's own converter.
 #[test]
 fn cents_span_converts_to_semitones() {
@@ -160,18 +134,6 @@ fn a_semitone_is_the_twelfth_root_of_two() {
     let want = 1.059_463_094_359_295_3_f64;
     assert!((Semitones(1.0).to_pitch_ratio() - want).abs() <= want * f64::EPSILON * 4.0);
     assert!((Cents(100.0).to_pitch_ratio() - want).abs() <= want * f64::EPSILON * 4.0);
-}
-
-/// A hold factor is at least 1: `new_clamped` raises a smaller value to `NONE`,
-/// passes a larger one, fractional or not, and leaves NaN to the reader.
-#[test]
-fn a_hold_factor_is_at_least_one() {
-    assert_eq!(HoldFactor::new_clamped(0.5), HoldFactor::NONE);
-    assert_eq!(HoldFactor::new_clamped(-4.0), HoldFactor::NONE);
-    assert_eq!(HoldFactor::new_clamped(2.6), HoldFactor::new(2.6));
-    assert_eq!(HoldFactor::new_clamped(f64::INFINITY).get(), f64::INFINITY);
-    assert!(HoldFactor::new_clamped(f64::NAN).get().is_nan());
-    assert_eq!(HoldFactor::NONE.get(), 1.0);
 }
 
 /// A kernel that runs in `f32` narrows the converter's `f64` once; the narrowed ratio is the

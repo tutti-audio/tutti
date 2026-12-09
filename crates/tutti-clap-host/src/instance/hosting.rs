@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, EditorPresence, InProcess, MainThreadMarker, MainWorkHandle, OutOfProcess,
-    PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginResult,
+    Cacheability, Describe, Described, EditorPresence, InProcess, Listing, MainThreadMarker,
+    MainWorkHandle, OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::ClapLoaded;
@@ -44,22 +44,22 @@ impl InProcess for ClapLoaded {
 impl Describe for ClapLoaded {
     /// The factory's plugins, read without instantiating one: an editor is a
     /// property of an instance, so each is [`EditorPresence::Unknown`].
-    fn describe(
-        _main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
+    fn describe(_main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
         let module = native_module_path(path, ModuleKind::Clap)?;
         let library = (module != path).then_some(module.as_path());
         let infos = ClapLoaded::probe_all(path, library).map_err(plugin_error)?;
-        Ok(infos
-            .iter()
-            .map(|info| {
-                (
-                    PluginId::Clap(info.id.clone()),
-                    descriptor_of(info, EditorPresence::Unknown),
-                )
-            })
-            .collect())
+        Ok(Listing::new(
+            infos
+                .iter()
+                .map(|info| {
+                    Described::new(
+                        PluginId::Clap(info.id.clone()),
+                        descriptor_of(info, EditorPresence::Unknown),
+                    )
+                })
+                .collect(),
+            Cacheability::Cacheable,
+        ))
     }
 }
 

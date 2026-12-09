@@ -148,7 +148,7 @@ fn the_dynamics_that_do_nothing_return_a_wide_signal_as_it_is() {
 fn the_bit_crusher_at_thirty_two_bits_passes_a_wide_signal_exactly() {
     let x = wide_signal(300);
     let node = BitCrusherNode::<f64>::from(
-        BitCrusherConfig::new(ChannelLayout::MONO).bits(BitDepth::new(32.0)),
+        BitCrusherConfig::new(ChannelLayout::MONO).bits(BitDepth::of(32.0)),
     );
     assert_close(&render(node, RATE, &on(1, &x))[0], &x, F64_TOLERANCE);
 }

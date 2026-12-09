@@ -105,6 +105,7 @@ use clap_sys::plugin::clap_plugin;
 use crate::gui::EditorKind;
 use crate::host::Host;
 use crate::library::{Bundle, LoadError, Stage};
+use crate::pool::ExecFn;
 use crate::roles::ThreadRoles;
 use tutti_plugin_types::{ContentScale, MainThreadMarker, MainWorkHandle, read_c_chars};
 use tutti_rt::PanicTally;
@@ -260,6 +261,18 @@ impl Core {
 
     pub(crate) fn host_id(&self) -> usize {
         self.host_id
+    }
+
+    /// The plugin's own `clap.thread-pool` `exec`, if it has one.
+    pub(crate) fn thread_pool_exec(&self) -> Option<ExecFn> {
+        let ext = self.exts.thread_pool;
+        if ext.is_null() {
+            return None;
+        }
+        // SAFETY: a vtable the plugin returned from `get_extension`, valid
+        // until the instance is destroyed, which a caller holding `&self`
+        // through the plugin's claim (or `Plugin`) outlasts.
+        unsafe { (*ext).exec }
     }
 }
 
@@ -1141,23 +1154,10 @@ impl Plugin {
             .is_some_and(|e| e.on_fd.is_some())
     }
 
-    /// A [`PoolHandle`](crate::PoolHandle) serving `clap.thread-pool` on
-    /// `pool`, `None` when the plugin has no `exec` entry.
-    #[must_use]
-    pub fn pool_handle(&self, pool: Arc<dyn crate::TaskPool>) -> Option<crate::PoolHandle> {
-        let exec = self.ext(self.core.exts.thread_pool)?.exec?;
-        Some(crate::PoolHandle {
-            pool,
-            exec,
-            owner: Arc::downgrade(&self.core),
-        })
-    }
-
     /// Whether the plugin has a `thread-pool.exec` entry.
     #[must_use]
     pub fn supports_thread_pool(&self) -> bool {
-        self.ext(self.core.exts.thread_pool)
-            .is_some_and(|e| e.exec.is_some())
+        self.core.thread_pool_exec().is_some()
     }
 
     // ---- gui (see `gui.rs`) ----------------------------------------------

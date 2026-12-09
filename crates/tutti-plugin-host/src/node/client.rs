@@ -23,12 +23,11 @@
 use crate::MidiTranslation;
 use crate::midi_map::MidiTranslator;
 use crate::node_losses::LossCounts;
-use crate::param_delivery::chunk_offset;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_derive::OpaqueDebug;
-use tutti_graph_node::UmpAt;
+use tutti_graph_node::{Helpers, UmpAt};
 use tutti_plugin_types::{
     Loaded, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginError, PluginRef,
     ProcessContext, ProcessOutput, Processor, Recall, process_block, sanitize,
@@ -764,9 +763,10 @@ impl<L: Loaded + 'static> ModeAnnouncer for LiveView<L> {
 }
 
 /// Moves the host's parameter writes since the last call into the block's
-/// changes, at chunk frame `at`: each is sent though the plugin has the value
-/// from this node already, since the write says where it stands, and carries
-/// the epoch it was drained in. Returns the generation the drain swept (`None`
+/// changes, at frame `at` of a chunk of `chunk` frames (a frame outside it is
+/// skipped and counted per write by the delivery): each is sent though the
+/// plugin has the value from this node already, since the write says where it
+/// stands, and carries the epoch it was drained in. Returns the generation the drain swept (`None`
 /// when it took nothing: no port, a refused claim or a load in progress), which
 /// is what [`EditPort::publish_applied`] takes once the plugin's call returns.
 /// Allocation-free, and takes no lock.
@@ -774,10 +774,12 @@ pub(super) fn take_edits(
     edits: Option<&EditPort>,
     params: &mut ParamDelivery,
     at: usize,
+    chunk: Samples,
 ) -> Option<Generation> {
-    let offset = chunk_offset(at);
     edits?.drain(|id, value, epoch| {
-        params.write(id, offset, value.get(), epoch);
+        if let Some(offset) = params.chunk_offset(at, chunk) {
+            params.write(id, offset, value.get(), epoch);
+        }
     })
 }
 
@@ -1028,6 +1030,8 @@ pub(super) struct Inputs<'a> {
     pub(super) changes: &'a [TransportChange],
     /// Sequencer context, for a plugin that takes it.
     pub(super) expressive: Option<ExpressiveContext<'a>>,
+    /// The render's helper threads, or `None` inside a spread block.
+    pub(super) helpers: Option<&'a dyn Helpers>,
 }
 
 /// Render one block through the plugin, from `inputs` into `outputs`: the
@@ -1076,6 +1080,9 @@ pub(super) fn render_with<P: Processor, S: Float>(
         block_context(&timed, params.chunk(), with.transport).transport_changes(with.changes);
     if let Some(expressive) = with.expressive {
         ctx = ctx.expressive(expressive);
+    }
+    if let Some(helpers) = with.helpers {
+        ctx = ctx.helpers(helpers);
     }
     let processed = process_block(processor, inputs, outputs, block, &ctx, out);
     match processed {
@@ -1468,6 +1475,7 @@ mod render_tests {
                 transport: &TransportInfo::new(SampleRate::SR_48K),
                 changes: &[],
                 expressive: None,
+                helpers: None,
             },
             &[],
             &mut [&mut channel[..]],
@@ -1532,6 +1540,7 @@ mod render_tests {
                     transport: &TransportInfo::new(SampleRate::SR_48K),
                     changes: &[],
                     expressive: None,
+                    helpers: None,
                 },
                 &[],
                 &mut [],
@@ -1689,6 +1698,7 @@ mod sanitize_tests {
                 transport: &TransportInfo::new(SampleRate::SR_48K),
                 changes: &[],
                 expressive: None,
+                helpers: None,
             },
             &[],
             &mut [&mut channel[..]],

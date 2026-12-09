@@ -1,9 +1,10 @@
 // Distance and the speed of sound.
 
-/// A distance in metres: finite and at least zero.
+/// A distance in metres, within `0..=f64::MAX`.
 ///
 /// [`new`](Self::new) refuses NaN, the infinities and anything negative, and so
-/// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. A
+/// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal;
+/// [`clamped`](Self::clamped) saturates. A
 /// separation between two points has no direction, so there is no signed
 /// distance type: [`abs_diff`](Self::abs_diff) is the gap between two
 /// distances.
@@ -20,7 +21,7 @@
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = MetresOutOfRange, what = "finite and at least zero", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+#[ranged(error = MetresOutOfRange, min = 0.0, max = f64::MAX, neutral = 0.0)]
 pub struct Metres(f64);
 
 /// A speed in metres per second: finite and above zero. It is the speed of
@@ -44,7 +45,7 @@ pub struct Metres(f64);
 #[ranged(error = SpeedOutOfRange, what = "finite and above zero", valid = |raw| raw > 0.0 && raw <= f64::MAX)]
 pub struct Speed(f64);
 
-use crate::{Ranged, Seconds, Unit};
+use crate::{Ranged, Seconds};
 
 // Deliberately absent, and the omissions are load-bearing:
 //
@@ -58,7 +59,7 @@ use crate::{Ranged, Seconds, Unit};
 // - `Speed * Seconds -> Metres` and `Metres / Seconds -> Speed` — not yet used.
 impl Metres {
     /// No distance.
-    pub const ZERO: Self = Self(0.0);
+    pub const ZERO: Self = Self::NEUTRAL;
 
     /// The distance scaled by `factor`, or `None` when the product is not a
     /// distance: a negative or NaN factor, or an overflow.
@@ -66,28 +67,6 @@ impl Metres {
     #[must_use]
     pub const fn scaled(self, factor: f64) -> Option<Self> {
         Self::new(self.0 * factor)
-    }
-
-    /// `raw` constrained into the range; NaN is [`ZERO`](Self::ZERO). The saturating
-    /// constructor, for a value that arrives from a parameter cell, which holds any
-    /// float.
-    #[inline]
-    #[must_use]
-    pub const fn clamped(raw: f64) -> Self {
-        if raw.is_nan() || raw < 0.0 {
-            Self::ZERO
-        } else if raw > f64::MAX {
-            Self(f64::MAX)
-        } else {
-            Self(raw)
-        }
-    }
-
-    /// The larger of the two distances.
-    #[inline]
-    #[must_use]
-    pub fn max(self, other: Self) -> Self {
-        Self(self.0.max(other.0))
     }
 
     /// The gap between two distances, `|self - other|`: the replacement for
@@ -102,34 +81,6 @@ impl Metres {
 impl Speed {
     /// The speed of sound in dry air at 20 degrees Celsius, 343 m/s.
     pub const SOUND_IN_AIR_20C: Self = Self(343.0);
-}
-
-/// `from_raw` saturates ([`Metres::clamped`]): a parameter cell holds any float, and a
-/// unit's `from_raw` cannot refuse.
-impl Unit for Metres {
-    type Raw = f64;
-    #[inline]
-    fn from_raw(v: f64) -> Self {
-        Self::clamped(v)
-    }
-    #[inline]
-    fn to_raw(self) -> f64 {
-        self.0
-    }
-}
-
-impl Default for Metres {
-    #[inline]
-    fn default() -> Self {
-        Self::ZERO
-    }
-}
-
-impl PartialOrd for Metres {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
-    }
 }
 
 impl PartialOrd for Speed {

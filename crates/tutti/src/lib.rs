@@ -379,19 +379,20 @@ pub mod types {
     };
     pub use tutti_rt::{Mint, Param, ParamCell};
     pub use tutti_units::{
-        ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
-        BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
-        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, CountInBeats,
-        CountInBeatsOutOfRange, CountInSeconds, CountInSecondsOutOfRange, DelaySync, Direction,
-        Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilter, Latency, LineBounds, LineRange,
-        Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
-        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
-        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
-        SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
-        StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange,
-        Velocity,
+        ArcDegrees, ArcRange, Azimuth, Balance, BalanceOutOfRange, Ballistics, BarCount,
+        BeatDuration, BeatsPerCycle, BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth,
+        BitDepthOutOfRange, BpmOutOfRange, CentsSpan, CentsSpanOutOfRange, CompressionRatio,
+        Confidence, Correlation, CountInBeats, CountInBeatsOutOfRange, CountInSeconds,
+        CountInSecondsOutOfRange, DelaySync, Direction, Drive, Elevation, Feedback, FramesPerBeat,
+        FramesPerBeatOutOfRange, FrequencyRatio, FrequencyRatioOutOfRange, Gain, HoldFactor,
+        HoldFactorOutOfRange, Interval, KeyFilter, Latency, LineBounds, LineRange, Metres,
+        MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
+        NormalizedOutOfRange, Pan, PanOutOfRange, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
+        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
+        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SpreadOutOfRange, SrcRatio,
+        StereoBalance, StereoWidth, StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam,
+        UnitParamOutOfRange, Velocity,
     };
     pub use tutti_units::{
         Blocks, Calls, Chunks, Messages, Phase, Quantity, Real, Resyncs, UndoSteps,
@@ -841,7 +842,7 @@ pub mod plugin {
         BeforeEpoch, BlacklistedFile, CrashRecoveryFailure, FileFacts, FileFailure,
         FileFailureCause, FileRow, FileState, FilesError, Mtime, PedalError, PluginEntry,
         ProbeFailure, Recovered, RowChange, ScanBusy, ScanOutcome, ScanProgress, ScannedFile,
-        UnmeasuredPlugin,
+        UnmeasuredInFile,
     };
     pub use tutti_plugin_db::{BindError, BlacklistView, Loadable, PersistError, Resolved};
     pub use tutti_plugin_host::{BlockLosses, RebindError};
@@ -850,14 +851,14 @@ pub mod plugin {
     pub use tutti_plugin_types::bundle::ModuleKind;
     pub use tutti_plugin_types::features::{FeatureReport, Features};
     pub use tutti_plugin_types::{
-        AuComponentType, AutomationModeError, Axis, BridgeLosses, ChunkOutcomes, ClapFeature,
-        ContentScale, ControlRole, EditOutcome, EditorPresence, EmptyVersionText, Helper,
-        InvalidContentScale, IpcError, IpcResult, KeyEvent, KeyUse, LatencyVerdict, LinearRange,
-        Locator, Measured, NotChecked, ParamFlags, ParamRole, ParamSteps, ParamUnit, ParameterInfo,
-        PipelineCounts, PlainMap, PlainUnit, PluginClass, PluginError, PluginFormat,
-        PluginParamRange, PluginTooWide, PluginVersion, ProbeConfig, ServerLosses, StateError,
-        StateHash, TailVerdict, UnknownExtension, Verdict, VersionText, Vst2Category, Vst3PlugType,
-        Vst3SubCategories,
+        AuComponentType, AutomationModeError, Axis, BridgeLosses, Cacheability, ChunkOutcomes,
+        ClapFeature, ContentScale, ControlRole, EditOutcome, EditorPresence, EmptyVersionText,
+        Helper, InvalidContentScale, IpcError, IpcResult, KeyEvent, KeyUse, LatencyVerdict,
+        LinearRange, Listing, Locator, Measured, NotChecked, ParamFlags, ParamRole, ParamSteps,
+        ParamUnit, ParameterInfo, PipelineCounts, PlainMap, PlainUnit, PluginClass, PluginError,
+        PluginFormat, PluginParamRange, PluginTooWide, PluginVersion, ProbeConfig, ProbeListing,
+        ServerLosses, StateError, StateHash, TailVerdict, UnknownExtension, Verdict, VersionText,
+        Vst2Category, Vst3PlugType, Vst3SubCategories,
     };
     pub use tutti_plugin_types::{
         AutomationMode, MainThreadMarker, MainWork, MainWorkHandle, MidiAssignment, MidiSource,
@@ -871,8 +872,10 @@ pub mod plugin {
         FrameTooLarge, ResultError, SampleWidthMismatch, SlabAccessError, SlabError,
         SlabLayoutError,
     };
-    // What a `ProbeFailure` holds.
-    pub use tutti_plugin_types::{MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal};
+    // What a `ProbeFailure` and a `ProbeListing` hold.
+    pub use tutti_plugin_types::{
+        MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal, UnmeasuredPlugin,
+    };
     pub use tutti_plugin_types::{Timeouts, ZeroTimeout};
 
     pub use tutti_plugin_db::Hosting;

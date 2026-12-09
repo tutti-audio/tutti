@@ -10,7 +10,7 @@
 use std::path::Path;
 use tutti_platform::Deadline;
 use tutti_plugin_types::{
-    Described, MainThreadMarker, PluginFormat, PluginId, ProbeRefusal, Unmeasured,
+    Described, Listing, MainThreadMarker, PluginFormat, PluginId, ProbeListing, ProbeRefusal,
 };
 
 /// The format a file is read as: `format` when the caller names one, and the
@@ -23,7 +23,8 @@ fn routing(path: &Path, format: Option<PluginFormat>) -> Option<PluginFormat> {
 /// with none, as its extension says, in the file's own order, or why it
 /// could not be read. A CLAP factory gives each plugin it lists, a VST3 factory
 /// each audio class, an AU bundle each unit it declares, a VST2 shell each
-/// sub-plugin; any other file is one plugin.
+/// sub-plugin; any other file is one plugin. The listing comes with its
+/// [`Cacheability`](tutti_plugin_types::Cacheability): whether the file's plugin lets it be kept.
 /// `main` proves the caller is on the main thread, which VST2's load needs and the
 /// other formats' probes do not.
 ///
@@ -36,8 +37,8 @@ pub fn describe(
     main: MainThreadMarker,
     path: &Path,
     format: Option<PluginFormat>,
-) -> Result<Vec<Described>, ProbeRefusal> {
-    with_host(main, path, format, None).map(|(plugins, _)| plugins)
+) -> Result<Listing, ProbeRefusal> {
+    with_host(main, path, format, None).map(|read| read.listing)
 }
 
 /// Reads the audio widths of each plugin in `plugins`, as `format` or, with
@@ -60,9 +61,9 @@ pub fn read_widths(
     main: MainThreadMarker,
     path: &Path,
     format: Option<PluginFormat>,
-    plugins: &mut [Described],
-) {
-    read_widths_with_host(main, path, format, plugins);
+    plugins: Vec<Described>,
+) -> Vec<Described> {
+    read_widths_with_host(main, path, format, plugins)
 }
 
 /// The plugins a measuring probe was asked about: which one takes the state.
@@ -101,16 +102,13 @@ pub fn describe_measured(
     format: Option<PluginFormat>,
     state: Option<StateFor<'_>>,
     run: Deadline,
-) -> Read {
+) -> Result<ProbeListing, ProbeRefusal> {
     with_host(main, path, format, Some((state, run)))
 }
 
 /// What the probe was asked beyond a description: the state for one plugin, and
 /// the deadline of the whole run.
 type Measuring<'a> = (Option<StateFor<'a>>, Deadline);
-
-/// What a read of a file answers: its plugins, and those that could not be measured.
-type Read = Result<(Vec<Described>, Vec<Unmeasured>), ProbeRefusal>;
 
 /// The one module that differs by build: with a format to host it reads files; with
 /// none (no format feature, or only `au` off macOS) every format is refused.
@@ -129,15 +127,17 @@ mod hosted;
 )))]
 mod hosted {
     use super::{
-        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeRefusal, Read, routing,
+        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeListing, ProbeRefusal,
+        routing,
     };
 
     pub(super) fn read_widths(
         _main: MainThreadMarker,
         _path: &Path,
         _format: Option<PluginFormat>,
-        _plugins: &mut [Described],
-    ) {
+        plugins: Vec<Described>,
+    ) -> Vec<Described> {
+        plugins
     }
 
     pub(super) fn with_host(
@@ -145,7 +145,7 @@ mod hosted {
         path: &Path,
         format: Option<PluginFormat>,
         _measuring: Option<Measuring<'_>>,
-    ) -> Read {
+    ) -> Result<ProbeListing, ProbeRefusal> {
         Err(match routing(path, format) {
             Some(format) => ProbeRefusal::FormatNotCompiled(format),
             None => ProbeRefusal::UnsupportedFormat,

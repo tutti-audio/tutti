@@ -11,11 +11,10 @@
 //! at the deadline means it hung. The host states its pid to the child
 //! ([`HOST_PID_ENV`](tutti_plugin_ipc_ffi::HOST_PID_ENV)), which ends itself with the host.
 
-use crate::scanner::ProbeListing;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tutti_platform::WeakExecutor;
-use tutti_plugin_types::{Locator, PluginFormat, PluginId, ProbeError};
+use tutti_plugin_types::{Locator, PluginFormat, PluginId, ProbeError, ProbeListing};
 
 // The one place the platform is chosen: a target that starts no processes answers every
 // probe as unsupported.
@@ -132,6 +131,7 @@ mod tests {
     use std::process::{Command, Stdio};
     use tempfile::TempDir;
     use tutti_plugin_ipc_ffi::HOST_PID_ENV;
+    use tutti_plugin_types::{Cacheability, Listing};
     use tutti_plugin_types::{Described, ProbeDeath, ProbeExit, ResultError};
 
     /// A `plugin-probe` stand-in: a shell script given the plugin path as `$1`
@@ -152,7 +152,7 @@ mod tests {
             PluginFormat::Clap,
             timeout,
         ))
-        .map(|listing| listing.plugins)
+        .map(|read| read.listing.into_plugins())
     }
 
     /// **Dropping the probe's future kills and reaps its child**: the future loses a
@@ -255,10 +255,7 @@ mod tests {
         let prepared = dir.path().join("listing");
         write_result(
             &prepared,
-            &ProbeOutcome::Described {
-                plugins: listed.clone(),
-                unmeasured: Vec::new(),
-            },
+            &ProbeOutcome::Described(Listing::new(listed.clone(), Cacheability::Cacheable).into()),
         )
         .unwrap();
         let locator = stand_in(
@@ -273,25 +270,28 @@ mod tests {
     /// listing**, each with why, and are not dropped after a log line.
     #[test]
     fn the_unmeasured_plugins_of_a_result_are_returned() {
-        use tutti_plugin_types::{MeasureFailure, ProbeOutcome, Unmeasured, write_result};
+        use tutti_plugin_types::{MeasureFailure, ProbeOutcome, UnmeasuredPlugin, write_result};
         let dir = TempDir::new().unwrap();
-        let lost = Unmeasured {
+        let lost = UnmeasuredPlugin {
             plugin: PluginId::Clap("a.plugin".into()),
             failure: MeasureFailure::NoAudioOutput,
         };
         let prepared = dir.path().join("listing");
         write_result(
             &prepared,
-            &ProbeOutcome::Described {
-                plugins: vec![Described::new(
-                    PluginId::Clap("a.plugin".into()),
-                    tutti_plugin_types::PluginDescriptor::new(
-                        "A",
-                        tutti_plugin_types::PluginClass::Unknown,
-                    ),
-                )],
+            &ProbeOutcome::Described(ProbeListing {
+                listing: Listing::new(
+                    vec![Described::new(
+                        PluginId::Clap("a.plugin".into()),
+                        tutti_plugin_types::PluginDescriptor::new(
+                            "A",
+                            tutti_plugin_types::PluginClass::Unknown,
+                        ),
+                    )],
+                    Cacheability::Cacheable,
+                ),
                 unmeasured: vec![lost.clone()],
-            },
+            }),
         )
         .unwrap();
         let locator = stand_in(&dir, &format!("cp {} \"$2\"", prepared.display()));
@@ -306,7 +306,7 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(listing.plugins.len(), 1);
+        assert_eq!(listing.listing.plugins().len(), 1);
         assert_eq!(listing.unmeasured, [lost]);
     }
 

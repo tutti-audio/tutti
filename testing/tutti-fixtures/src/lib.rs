@@ -125,7 +125,7 @@ pub use panics::panic_tally;
 #[cfg(feature = "plugin")]
 pub use plugin::{
     Activation, Active, Pump, StandInWindow, Whole, detached_work, pump, pumped_work, tempo,
-    vst3_module,
+    vst3_bundle_module, vst3_module,
 };
 pub use range_contract::{RangeContract, check_range_contract, check_range_serde};
 pub use record::{BlockLog, Record};

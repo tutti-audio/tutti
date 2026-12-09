@@ -101,6 +101,7 @@ output is `fund.non-finite-blocks` (`fund.counter#9`).
 | shortest, longest block | Mapped `activate(min, max)` | N/A (no shortest: `ProcessSetup` has `maxSamplesPerBlock` only, ivstaudioprocessor.h); longest Mapped in `setupProcessing` | N/A (no shortest: `MaximumFramesPerSlice` is a maximum, AudioUnitProperties.h); longest Mapped `MaximumFramesPerSlice` | N/A (no shortest: `effSetBlockSize` is the "new maximum block size", aeffect.h); longest Mapped `effSetBlockSize` |
 | a block the plugin failed | Mapped `CLAP_PROCESS_ERROR` | Mapped the result of `process` (`process.amb#5`) | Mapped the render's error status (`process.au#7`) | N/A (`processReplacing` returns `void`, aeffect.h) |
 | time of the call | Mapped `steady_time` | N/A (`ProcessData` has no call counter; `continousTimeSamples` is the transport's, ivstaudioprocessor.h, ivstprocesscontext.h) | Mapped the sample time of the time stamp | N/A (the process call has no call time; `VstTimeInfo` is the transport's, aeffectx.h) |
+| variable I/O | N/A (`process` takes one `frames_count`, process.h) | N/A (`ProcessData` has one `numSamples`, ivstaudioprocessor.h) | N/A (`AudioUnitRender` takes one frame count, AUComponent.h) | **Missing** `effProcessVarIo` (`aeffectx.h`: "[ptr]: #VstVariableIo*") |
 | input source | pushed with the call | pushed with the call | pulled by the unit | pushed with the call |
 
 ## 5. Format obligations
