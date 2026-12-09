@@ -1,31 +1,9 @@
 use std::sync::mpsc;
-use std::task::{Context, Poll, Wake, Waker};
-use std::{future::Future, pin::Pin};
+
+use tutti_fixtures::HANG_GUARD;
 
 use super::*;
-
-/// Generous: only guards a hang.
-const HANG_GUARD: Duration = Duration::from_secs(30);
-
-fn wait<T>(task: Task<T>) -> T {
-    struct Notify(Mutex<mpsc::Sender<()>>);
-    impl Wake for Notify {
-        fn wake(self: Arc<Self>) {
-            let _ = lock(&self.0).send(());
-        }
-    }
-    let (tx, rx) = mpsc::channel();
-    let waker = Waker::from(Arc::new(Notify(Mutex::new(tx))));
-    let mut cx = Context::from_waker(&waker);
-    let mut task = task;
-    loop {
-        if let Poll::Ready(output) = Pin::new(&mut task).poll(&mut cx) {
-            return output;
-        }
-        rx.recv_timeout(HANG_GUARD)
-            .expect("the task never finished");
-    }
-}
+use crate::executor::tests::wait;
 
 #[test]
 fn an_idle_thread_ends_and_a_later_closure_starts_another() {

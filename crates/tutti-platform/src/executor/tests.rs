@@ -6,11 +6,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 use std::time::Duration;
 
+use tutti_fixtures::HANG_GUARD;
+
 use super::*;
 use crate::Deadline;
-
-/// Generous: only guards a hang.
-const HANG_GUARD: Duration = Duration::from_secs(30);
 
 fn _assert_send_sync<T: Send + Sync + Clone>() {}
 const _: fn() = _assert_send_sync::<Executor>;
@@ -45,8 +44,9 @@ impl Drop for DropSignal {
     }
 }
 
-/// Blocks the test thread on `task`, failing after a hang guard.
-fn wait<T>(task: Task<T>) -> T {
+/// Blocks the test thread on `task` (this module's or the blocking pool's), failing
+/// after a hang guard.
+pub(in crate::executor) fn wait<F: Future + Unpin>(mut task: F) -> F::Output {
     struct Notify(Mutex<mpsc::Sender<()>>);
     impl Wake for Notify {
         fn wake(self: Arc<Self>) {
@@ -56,7 +56,6 @@ fn wait<T>(task: Task<T>) -> T {
     let (tx, rx) = mpsc::channel();
     let waker = Waker::from(Arc::new(Notify(Mutex::new(tx))));
     let mut cx = Context::from_waker(&waker);
-    let mut task = task;
     loop {
         if let Poll::Ready(output) = Pin::new(&mut task).poll(&mut cx) {
             return output;
@@ -64,6 +63,23 @@ fn wait<T>(task: Task<T>) -> T {
         rx.recv_timeout(HANG_GUARD)
             .expect("the task never finished");
     }
+}
+
+/// Spawns a task that holds the returned marker and never ends, and returns once it
+/// has run: the marker's count is 2 while the task lives and 1 once it is dropped.
+fn armed_pending_task(executor: &Executor) -> Arc<()> {
+    let marker = Arc::new(());
+    let held = Arc::clone(&marker);
+    let (armed_tx, armed_rx) = mpsc::channel();
+    executor
+        .spawn(async move {
+            let _held = held;
+            armed_tx.send(()).unwrap();
+            std::future::pending::<()>().await;
+        })
+        .detach();
+    armed_rx.recv_timeout(HANG_GUARD).unwrap();
+    marker
 }
 
 /// A thread name as the running code sees it.
@@ -384,17 +400,7 @@ fn dropping_threads_leaves_the_queue_to_the_caller() {
 #[test]
 fn the_last_drop_drops_the_pending_futures() {
     let (executor, threads) = with_threads(2);
-    let marker = Arc::new(());
-    let held = Arc::clone(&marker);
-    let (armed_tx, armed_rx) = mpsc::channel();
-    executor
-        .spawn(async move {
-            let _held = held;
-            armed_tx.send(()).unwrap();
-            std::future::pending::<()>().await;
-        })
-        .detach();
-    armed_rx.recv_timeout(HANG_GUARD).unwrap();
+    let marker = armed_pending_task(&executor);
     assert_eq!(Arc::strong_count(&marker), 2);
     drop(threads);
     drop(executor);
@@ -455,17 +461,7 @@ fn a_pending_sleep_resolves_once_its_executor_drops() {
 fn a_timer_keeps_no_executor_alive() {
     let (executor, threads) = with_threads(2);
     let timer = executor.timer();
-    let marker = Arc::new(());
-    let held = Arc::clone(&marker);
-    let (armed_tx, armed_rx) = mpsc::channel();
-    executor
-        .spawn(async move {
-            let _held = held;
-            armed_tx.send(()).unwrap();
-            std::future::pending::<()>().await;
-        })
-        .detach();
-    armed_rx.recv_timeout(HANG_GUARD).unwrap();
+    let marker = armed_pending_task(&executor);
     assert_eq!(Arc::strong_count(&marker), 2);
     drop(threads);
     drop(executor);
@@ -481,17 +477,7 @@ fn a_timer_keeps_no_executor_alive() {
 fn a_weak_executor_keeps_no_executor_alive_and_upgrades_while_one_lives() {
     let (executor, threads) = with_threads(1);
     let weak = executor.downgrade();
-    let marker = Arc::new(());
-    let held = Arc::clone(&marker);
-    let (armed_tx, armed_rx) = mpsc::channel();
-    executor
-        .spawn(async move {
-            let _held = held;
-            armed_tx.send(()).unwrap();
-            std::future::pending::<()>().await;
-        })
-        .detach();
-    armed_rx.recv_timeout(HANG_GUARD).unwrap();
+    let marker = armed_pending_task(&executor);
     assert!(weak.is_alive(), "a clone lives");
     let upgraded = weak.upgrade().expect("a clone lives, so it upgrades");
     assert_eq!(

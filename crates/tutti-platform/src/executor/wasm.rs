@@ -29,7 +29,7 @@ use gloo_timers::future::TimeoutFuture;
 
 use super::{Executor, Handle, Shared, Task, Unjoined, lock};
 use crate::Instant;
-use crate::priority::PriorityRequest;
+use crate::PriorityRequest;
 
 /// The most tasks a turn runs before it yields to the page, so a long or self-waking queue
 /// never holds the page's own tasks off.
@@ -216,7 +216,7 @@ async fn drive(shared: Arc<Shared>, stop: Arc<Gate>) {
             continue;
         }
         // Cleared before the deadline is read: a sleep armed after nudges the wait below.
-        shared.timers.parked.clear();
+        shared.parked.clear();
         let next = lock(&shared.timers.state).due.next_deadline();
         let deadline = async {
             match next {
@@ -231,7 +231,7 @@ async fn drive(shared: Arc<Shared>, stop: Arc<Gate>) {
             Woke::Other
         };
         let nudged = async {
-            shared.timers.parked.nudged().await;
+            shared.parked.nudged().await;
             Woke::Other
         };
         let task = async {

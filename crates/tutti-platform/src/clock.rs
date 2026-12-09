@@ -21,6 +21,10 @@ use std::time::Duration;
 
 use crate::Instant;
 
+mod sleep;
+
+pub use sleep::sleep_until_ns;
+
 /// The OS monotonic clock now, in nanoseconds since the OS's own epoch (see
 /// the module docs). Audio-thread safe: no lock, no allocation and no syscall
 /// beyond the vDSO's or QPC's. 2^63 ns is 292 years of uptime, so the

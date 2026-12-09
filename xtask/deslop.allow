@@ -36,7 +36,6 @@ module-cycle tutti_midi_protocol::universal::machine_control::read,tutti_midi_pr
 module-cycle tutti_node_contract::drive,tutti_node_contract::rig
 module-cycle tutti_nodes::kernel,tutti_nodes::params
 module-cycle tutti_nodes::reverb_fdn,tutti_nodes::reverb_shimmer
-module-cycle tutti_platform::executor::os,tutti_platform::executor::timers
 module-cycle tutti_plugin_db::catalog,tutti_plugin_db::config,tutti_plugin_db::loadable,tutti_plugin_db::probe,tutti_plugin_db::probing,tutti_plugin_db::scanner
 module-cycle tutti_plugin_db::facts,tutti_plugin_db::table
 module-cycle tutti_plugin_host::node::client,tutti_plugin_host::node::control_backend,tutti_plugin_host::node::instance,tutti_plugin_host::node::rebind
@@ -88,7 +87,6 @@ tangle tutti_midi_file::file::MetricalSequences,tutti_midi_file::file::MetricalV
 tangle tutti_midi_protocol::universal::Recipient,tutti_midi_protocol::universal::machine_control::read::recipient,tutti_midi_protocol::universal::machine_control::write::recipient
 tangle tutti_midi_protocol::universal::machine_control::MmcCommands,tutti_midi_protocol::universal::machine_control::MmcFields,tutti_midi_protocol::universal::machine_control::command::MmcCommand,tutti_midi_protocol::universal::machine_control::command::MmcEvent,tutti_midi_protocol::universal::machine_control::command::MmcProcedure,tutti_midi_protocol::universal::machine_control::field::MmcEventResponse,tutti_midi_protocol::universal::machine_control::field::MmcInfoField,tutti_midi_protocol::universal::machine_control::field::MmcProcedureResponse,tutti_midi_protocol::universal::machine_control::read::command,tutti_midi_protocol::universal::machine_control::read::counted_command,tutti_midi_protocol::universal::machine_control::read::event,tutti_midi_protocol::universal::machine_control::read::event_response,tutti_midi_protocol::universal::machine_control::read::field_data,tutti_midi_protocol::universal::machine_control::read::info_field,tutti_midi_protocol::universal::machine_control::read::one_command,tutti_midi_protocol::universal::machine_control::read::procedure,tutti_midi_protocol::universal::machine_control::read::procedure_response,tutti_midi_protocol::universal::machine_control::read::unit_command,tutti_midi_protocol::universal::machine_control::write::command,tutti_midi_protocol::universal::machine_control::write::info_field
 tangle tutti_midi_protocol::universal::machine_control::read::name,tutti_midi_protocol::universal::machine_control::values::MmcName,tutti_midi_protocol::universal::machine_control::write::name
-tangle tutti_platform::executor::Executor,tutti_platform::executor::Threads,tutti_platform::executor::WeakExecutor,tutti_platform::executor::os::Threads
 tangle tutti_plugin::host::node::PluginClient,tutti_plugin::host::node::fork::Capture,tutti_plugin::host::node::fork::ServedFork,tutti_plugin::host::node::fork::forked
 tangle tutti_plugin_db::catalog::Catalog,tutti_plugin_db::loadable::BindError,tutti_plugin_db::loadable::Loadable,tutti_plugin_db::loadable::Resolved
 tangle tutti_plugin_host::node::client::InProcessClient,tutti_plugin_host::node::client::PluginNode,tutti_plugin_host::node::fork::Fork,tutti_plugin_host::node::rebind::Rebinder,tutti_plugin_host::node::wire::Wired,tutti_plugin_host::node::wire::Wiring,tutti_plugin_host::node::wire::load_wired,tutti_plugin_host::node::wire::wire
@@ -466,7 +464,6 @@ wide-directory crates/tutti-midi-runtime/src/
 wide-directory crates/tutti-midi-runtime/src/live/
 wide-directory crates/tutti-nodes/src/
 wide-directory crates/tutti-nodes/tests/no_alloc/
-wide-directory crates/tutti-platform/src/
 wide-directory crates/tutti-plugin-host/src/
 wide-directory crates/tutti-plugin-ipc-ffi/src/
 wide-directory crates/tutti-plugin-types/src/
