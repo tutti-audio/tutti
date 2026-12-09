@@ -182,21 +182,22 @@ fn push_refuses_a_scratch_with_no_input_bus() {
 #[test]
 fn the_two_input_elements_inferences_are_indistinguishable_on_this_machine() {
     use crate::support::au::Au;
-    use tutti_au_host::component::{AuType, enumerate_components_of_type};
+    use tutti_au_host::component::enumerate_components_of_type;
+    use tutti_plugin_types::AuComponentType;
 
     let _g = AU_LOCK.lock();
     let mut checked = 0;
     let mut disagree = Vec::new();
 
     for ty in [
-        AuType::Effect,
-        AuType::Instrument,
-        AuType::Mixer,
-        AuType::Generator,
-        AuType::MusicEffect,
-        AuType::Converter,
-        AuType::Output,
-        AuType::MidiProcessor,
+        AuComponentType::Effect,
+        AuComponentType::Instrument,
+        AuComponentType::Mixer,
+        AuComponentType::Generator,
+        AuComponentType::MusicEffect,
+        AuComponentType::Converter,
+        AuComponentType::Output,
+        AuComponentType::MidiProcessor,
     ] {
         for info in enumerate_components_of_type(ty) {
             // A unit that will not instantiate says nothing either way; several

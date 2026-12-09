@@ -42,8 +42,8 @@ use support::corpus::{
 
 use coreaudio_sys::kAudioUnitErr_Uninitialized;
 use tutti_au_host::AuError;
-use tutti_au_host::component::AuType;
 use tutti_fixtures::midi;
+use tutti_plugin_types::AuComponentType;
 use tutti_ump::{CCNumber, MidiChannel};
 use tutti_units::Samples;
 
@@ -157,28 +157,19 @@ fn instrument_with_no_input_bus_initializes() {
     }
 }
 
-/// The type classification drives MIDI routing, so it has to survive the trip
+/// The type classification drives MIDI routing (an instrument is sent MIDI, an
+/// effect is not), so it has to survive the trip
 /// through `AudioComponentGetDescription` and the fourcc mapping.
 #[test]
 fn component_type_classification_matches_the_registry() {
     let _g = AU_LOCK.lock();
     for unit in EFFECTS {
         let au = unit.open_uninitialized(RATE, BLOCK);
-        assert_eq!(au.au_type(), AuType::Effect, "{}", unit.label);
-        assert!(
-            !au.au_type().receives_midi(),
-            "{}: an effect must not be routed MIDI",
-            unit.label
-        );
+        assert_eq!(au.au_type(), AuComponentType::Effect, "{}", unit.label);
     }
     for unit in INSTRUMENTS {
         let au = unit.open_uninitialized(RATE, BLOCK);
-        assert_eq!(au.au_type(), AuType::Instrument, "{}", unit.label);
-        assert!(
-            au.au_type().receives_midi(),
-            "{}: an instrument must be routed MIDI",
-            unit.label
-        );
+        assert_eq!(au.au_type(), AuComponentType::Instrument, "{}", unit.label);
     }
 }
 

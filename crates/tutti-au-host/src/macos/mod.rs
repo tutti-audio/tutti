@@ -3,6 +3,8 @@
 //! re-exports it at the crate root, so each path below is also a path of the
 //! crate (`tutti_au_host::offline`, ...).
 
+use tutti_plugin_types::AuComponentType;
+
 pub(crate) mod aupreset;
 pub(crate) mod automation;
 pub(crate) mod bus;
@@ -37,16 +39,20 @@ pub(crate) mod watch;
 /// The failure of a lookup by exact key, as the safe handle layer names it.
 pub(crate) use tutti_au_ffi::NotRegistered;
 
-/// How an [`AuType::Unknown`](crate::component::AuType::Unknown) code reads:
-/// its four characters.
-pub(crate) fn unknown_code(code: u32) -> String {
-    fourcc_to_string(code)
-}
-
 /// A big-endian four-character code (`b"aufx"`) as its string; an invalid UTF-8
 /// byte reads as the Unicode replacement character.
 pub(crate) fn fourcc_to_string(code: u32) -> String {
     String::from_utf8_lossy(&code.to_be_bytes()).to_string()
+}
+
+/// Whether a unit of this type is sent MIDI input: an instrument, a music
+/// effect or a MIDI processor. The process path and the reported
+/// `Features::MIDI_IN` both read it.
+pub(crate) fn receives_midi(component_type: AuComponentType) -> bool {
+    matches!(
+        component_type,
+        AuComponentType::Instrument | AuComponentType::MusicEffect | AuComponentType::MidiProcessor
+    )
 }
 
 /// Decodes a well-known AudioUnit `OSStatus` into a short description, falling
@@ -129,3 +135,39 @@ pub use stream::{AuBusLayout, StreamConfig};
 // the thing a host writes each block, so a caller cannot use that method
 // without being able to name it.
 pub use tutti_au_ffi::TransportState;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_instrument_a_music_effect_and_a_midi_processor_receive_midi() {
+        assert!(receives_midi(AuComponentType::Instrument));
+        assert!(receives_midi(AuComponentType::MusicEffect));
+        assert!(receives_midi(AuComponentType::MidiProcessor));
+        assert!(!receives_midi(AuComponentType::Effect));
+        assert!(!receives_midi(AuComponentType::Generator));
+    }
+
+    #[test]
+    fn a_fourcc_reads_big_endian_with_its_trailing_space() {
+        assert_eq!(fourcc_to_string(u32::from_be_bytes(*b"aufx")), "aufx");
+        assert_eq!(fourcc_to_string(u32::from_be_bytes(*b"dely")), "dely");
+        assert_eq!(fourcc_to_string(u32::from_be_bytes(*b"dls ")), "dls ");
+    }
+
+    /// A byte that is not UTF-8 reads as U+FFFD (three bytes), so 0xFFFFFFFF
+    /// is four characters in twelve bytes, and a NUL code is four NULs, not
+    /// an empty string.
+    #[test]
+    fn a_non_utf8_fourcc_reads_as_replacement_characters() {
+        let all = fourcc_to_string(0xFFFF_FFFF);
+        assert_eq!(all.chars().count(), 4);
+        assert_eq!(all.len(), 12);
+        assert!(all.chars().all(|c| c == char::REPLACEMENT_CHARACTER));
+        let nul = fourcc_to_string(0);
+        assert_eq!(nul.chars().count(), 4);
+        assert!(nul.chars().all(|c| c == '\0'));
+        assert_eq!(fourcc_to_string(0x8081_8283).chars().count(), 4);
+    }
+}
