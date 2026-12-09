@@ -1045,14 +1045,14 @@ pub fn process_push(
         });
     }
 
+    let Some(in_flight) = unit.rendering() else {
+        return Err(uninitialized("AudioUnitProcess"));
+    };
     scratch.bind_inputs(frames);
     let list = scratch.input_slabs[0].as_mut_ptr() as *mut AudioBufferList;
     let timestamp = timestamp_at(scratch.advance(frames));
     let mut flags: AudioUnitRenderActionFlags = 0;
 
-    let Some(in_flight) = unit.rendering() else {
-        return Err(uninitialized("AudioUnitProcess"));
-    };
     // SAFETY: `list` is input slab 0, bound to buffers of `frames` frames by
     // `bind_inputs`, and `timestamp` and `flags` are live for the call.
     let status = unsafe {
@@ -1129,6 +1129,9 @@ pub fn process_push_multiple(
         });
     }
 
+    let Some(in_flight) = unit.rendering() else {
+        return Err(uninitialized("AudioUnitProcessMultiple"));
+    };
     scratch.bind_inputs(frames);
     scratch.bind_outputs(frames);
     let timestamp = timestamp_at(scratch.advance(frames));
@@ -1138,9 +1141,6 @@ pub fn process_push_multiple(
     // is a field read and nothing on this path allocates.
     let n_in = scratch.input_ptrs.len() as u32;
     let n_out = scratch.output_ptrs.len() as u32;
-    let Some(in_flight) = unit.rendering() else {
-        return Err(uninitialized("AudioUnitProcessMultiple"));
-    };
     // SAFETY: both pointer tables name `n_in` and `n_out` slabs bound by
     // `bind_inputs`/`bind_outputs` to buffers of `frames` frames; the timestamp
     // and flags are live for the call.

@@ -190,6 +190,9 @@ impl Drop for MidiOut {
 
 /// Uninitializes the unit when a [`Rendering`] is dropped without
 /// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) having done so.
+///
+/// Dropping it panics when a render stays admitted past the gate's wait ceiling
+/// ([`Unit::uninitialize`]).
 pub(crate) struct UninitializeOnDrop {
     pub(crate) unit: Unit,
 }

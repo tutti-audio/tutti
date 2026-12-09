@@ -225,7 +225,7 @@ impl Unit {
     /// unit is `Ok` and calls nothing.
     ///
     /// Control side only: called from a render, or while the calling thread
-    /// holds a [`rendering`](Self::rendering) guard, it never returns. A render
+    /// holds a [`rendering`](Self::rendering) guard, it panics. A render
     /// made through the raw handle ([`RenderUnit::get`], `as_raw` under the
     /// `testing` feature) is not guarded: the caller keeps it from overlapping.
     ///
@@ -234,6 +234,11 @@ impl Unit {
     /// renderable, or `kAudioUnitErr_CannotDoInCurrentContext` when another
     /// clone is initializing, uninitializing or withdrawing a MIDI-output
     /// callback.
+    ///
+    /// # Panics
+    /// When a render is still admitted after the gate's wait ceiling (about ten
+    /// seconds): a leaked [`rendering`](Self::rendering) guard, a render that
+    /// never returns, or a call from a render or from a thread holding a guard.
     pub fn uninitialize(&self) -> std::result::Result<(), OsError> {
         let Some(closing) = self.inner.gate.close() else {
             return self.lifecycle_refused("AudioUnitUninitialize", GateState::Closed);
@@ -274,9 +279,9 @@ impl Unit {
     /// is initialized. Every call this crate makes that can run the unit's
     /// MIDI-output callback (`AudioUnitRender`, `AudioUnitProcess`,
     /// `AudioUnitProcessMultiple`) holds one across it. Wait-free, so the render
-    /// thread may call it. A guard that is leaked keeps
-    /// [`uninitialize`](Self::uninitialize) waiting for good and
-    /// [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw) refusing.
+    /// thread may call it. A guard that is leaked makes
+    /// [`uninitialize`](Self::uninitialize) panic after its wait ceiling and
+    /// keeps [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw) refusing.
     pub fn rendering(&self) -> Option<GateGuard<'_>> {
         self.inner.gate.enter()
     }
