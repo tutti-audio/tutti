@@ -403,6 +403,9 @@ pub const PULLS_TWO_PIECES: u32 = 1;
 /// The AU shell's input pull behaviour that pulls bus 0 whole and then bus 1, which
 /// the unit has no element for (`PULLS_AND_SECOND_BUS`).
 pub const PULLS_AND_SECOND_BUS: u32 = 2;
+/// The AU shell's input pull behaviour that pulls bus 0 whole and then nine times with
+/// no buffer, one past the answers a host keeps apart per render (`PULLS_PAST_SLOTS`).
+pub const PULLS_PAST_SLOTS: u32 = 3;
 /// `kAudioUnitRenderAction_OutputIsSilence` (`AUComponent.h`, `1 << 4`): the flag a
 /// host raises over an input pull it answered with silence.
 pub const OUTPUT_IS_SILENCE: u32 = 1 << 4;

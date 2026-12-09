@@ -185,4 +185,18 @@ mod pulls {
         );
         assert_eq!(other.nonzero, 0, "and is zeros");
     }
+
+    /// A pull the host cannot answer is counted in the block's own `ProcessOutput`,
+    /// which the node reads as its refused input pulls: the unit pulls nine more
+    /// times than the host keeps answers for, so one pull is refused in each block,
+    /// and the second block reads one again, not two.
+    #[test]
+    fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block() {
+        let mut a = active_pulling(spec::PULLS_PAST_SLOTS);
+        let ins = [ramp(0.25), ramp(0.5)];
+        for block in 1..=2 {
+            let (_, out) = a.render_out(&ins, BLOCK, &ProcessContext::new());
+            assert_eq!(out.input_pulls_refused(), 1, "block {block}");
+        }
+    }
 }

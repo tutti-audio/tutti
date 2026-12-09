@@ -546,9 +546,3 @@ pub(crate) fn with_document_notice(state: &[u8]) -> Vec<u8> {
         tutti_shared_plugin::core::NOTICE_DOCUMENT_STATE << 16,
     )
 }
-
-/// A state the shared plugin's unit saved, with the input pull behaviour
-/// `pulls` (`PULLS_*`, bits 18 and 19 of the mode word) selected.
-pub(crate) fn with_pulls(state: &[u8], pulls: u32) -> Vec<u8> {
-    with_mode_bits(state, 0b11 << 18, pulls << 18)
-}
