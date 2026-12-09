@@ -320,7 +320,7 @@ fn a_clone_ramps_at_the_originals_sample_rate() {
 /// saturates reads in range: the node renders finite audio and follows the next finite
 /// write.
 #[test]
-fn a_non_finite_control_reads_as_unchanged() {
+fn a_non_finite_control_renders_finite_and_follows_the_next_write() {
     let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
     for value in bad {
         for which in 0..4 {
