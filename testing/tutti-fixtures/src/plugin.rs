@@ -329,16 +329,8 @@ impl<A: Activation> DerefMut for Active<A> {
     }
 }
 
-/// The shared plugin's library as the module of a `.vst3` bundle,
-/// `<name>.vst3/Contents/<arch>/<module>`, the layout the VST3 host walks.
-///
-/// The bundle is `<profile>/vst3-bundles/<key>/`, keyed by the library's
-/// modified time and length. It is built in a directory of this process's own
-/// and published by renaming that directory to `<key>`, which fails where one
-/// is already there: the first process to publish wins, and no process changes
-/// a bundle once it is visible, so no process loads a path another is making.
-/// The module is a hard link (a copy where linking fails), so a rebuild that
-/// replaces the library leaves a published bundle as it was.
+/// The shared plugin's library as the module of a `.vst3` bundle: the shared-plugin
+/// case of [`vst3_bundle_module`], staged once per process.
 ///
 /// # Panics
 ///
@@ -348,48 +340,77 @@ impl<A: Activation> DerefMut for Active<A> {
 pub fn vst3_module() -> PathBuf {
     static MODULE: OnceLock<PathBuf> = OnceLock::new();
     MODULE
-        .get_or_init(|| {
-            let real = cdylib("tutti_shared_plugin", "tutti-shared-plugin");
-            let meta = std::fs::metadata(&real).expect("the library's metadata");
-            let nanos = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            let root = profile_dir().join("vst3-bundles");
-            let name = real.file_name().expect("file name");
-            let inside = Path::new(&format!("{nanos}-{}", meta.len()))
-                .join(Path::new(name).with_extension("vst3"))
-                .join("Contents")
-                .join(tutti_plugin_types::bundle::native_arch_subdirs()[0])
-                .join(name);
-            let published = root.join(&inside);
-            if published.exists() {
-                return published;
-            }
-            let key = inside.components().next().expect("a key").as_os_str();
-            let tmp = root.join(format!(".tmp-{}", std::process::id()));
-            let module = tmp.join(inside.components().skip(1).collect::<PathBuf>());
-            // A directory of an earlier process of this id is not in use.
-            let _ = std::fs::remove_dir_all(&tmp);
-            std::fs::create_dir_all(module.parent().expect("module directory"))
-                .expect("bundle directory");
-            if std::fs::hard_link(&real, &module).is_err() {
-                std::fs::copy(&real, &module).expect("copy the bundle module");
-            }
-            let renamed = std::fs::rename(&tmp, root.join(key));
-            if renamed.is_err() {
-                // Another process published first; its bundle is whole.
-                let _ = std::fs::remove_dir_all(&tmp);
-            }
-            assert!(
-                published.exists(),
-                "no module at {} (publishing the bundle: {renamed:?})",
-                published.display()
-            );
-            published
-        })
+        .get_or_init(|| stage_vst3_bundle(&cdylib("tutti_shared_plugin", "tutti-shared-plugin")))
         .clone()
+}
+
+/// A reference plugin's library as the module of a `.vst3` bundle,
+/// `<name>.vst3/Contents/<arch>/<module>`, the layout the VST3 host walks.
+///
+/// The bundle is `<profile>/vst3-bundles/<key>/`, keyed by the library's
+/// modified time, length and file name. It is built in a directory of this
+/// process's own for that library and published by renaming that directory to
+/// `<key>`, which fails where one is already there: the first process to
+/// publish wins, and no process changes a bundle once it is visible, so no
+/// process loads a path another is making. The module is a hard link (a copy
+/// where linking fails), so a rebuild that replaces the library leaves a
+/// published bundle as it was.
+///
+/// Two threads of one process staging the same library race on that directory:
+/// a caller stages a library once and keeps the path, as [`vst3_module`] does.
+///
+/// # Panics
+///
+/// If the bundle cannot be made, or the library has not been built
+/// ([`cdylib`]).
+#[must_use]
+pub fn vst3_bundle_module(lib_stem: &str, package: &str) -> PathBuf {
+    stage_vst3_bundle(&cdylib(lib_stem, package))
+}
+
+/// Publishes the bundle holding the library `real` and returns its module's path.
+fn stage_vst3_bundle(real: &Path) -> PathBuf {
+    let meta = std::fs::metadata(real).expect("the library's metadata");
+    let nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let root = profile_dir().join("vst3-bundles");
+    let name = real.file_name().expect("file name");
+    let inside = Path::new(&format!("{nanos}-{}", meta.len()))
+        .join(Path::new(name).with_extension("vst3"))
+        .join("Contents")
+        .join(tutti_plugin_types::bundle::native_arch_subdirs()[0])
+        .join(name);
+    let published = root.join(&inside);
+    if published.exists() {
+        return published;
+    }
+    let key = inside.components().next().expect("a key").as_os_str();
+    let tmp = root.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        name.to_string_lossy()
+    ));
+    let module = tmp.join(inside.components().skip(1).collect::<PathBuf>());
+    // A directory of an earlier process of this id is not in use.
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(module.parent().expect("module directory")).expect("bundle directory");
+    if std::fs::hard_link(real, &module).is_err() {
+        std::fs::copy(real, &module).expect("copy the bundle module");
+    }
+    let renamed = std::fs::rename(&tmp, root.join(key));
+    if renamed.is_err() {
+        // Another process published first; its bundle is whole.
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    assert!(
+        published.exists(),
+        "no module at {} (publishing the bundle: {renamed:?})",
+        published.display()
+    );
+    published
 }
 
 #[cfg(test)]
