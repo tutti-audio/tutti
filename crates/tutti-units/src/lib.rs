@@ -56,14 +56,16 @@
 //! assert_eq!(Cents::new(1200.0).to_semitones(), Semitones::new(12.0));
 //! ```
 //!
-//! ## Units are labels
+//! ## Some units are labels, some are checked
 //!
-//! A unit is a name on a float, not a validated value: `Pan::new(5.0)` builds. The
-//! range a type documents is what its `new_clamped` or wrap produces, and
-//! `new_clamped` passes NaN through (see the `units` module docs). The types that
-//! do validate are `SampleRate`, `Bpm`, `Bipolar`, `Metres`, `Speed`,
-//! `FrequencyRatio` and `ModulationIndex`: `SampleRate::new` (finite and above zero)
-//! returns `None` for a raw it cannot hold.
+//! A unit built with `unit!` is a name on a float, not a validated value: the range
+//! such a type documents is what its `new_clamped` or wrap produces, and
+//! `new_clamped` passes NaN through (see the `units` module docs). The checked
+//! types refuse a raw they cannot hold: `SampleRate`, `Bpm`, `Bipolar`, `Pan`,
+//! `Balance`, `Spread`, `BitDepth`, `HoldFactor`, `Metres`, `Speed`,
+//! `FrequencyRatio` and `ModulationIndex`. `SampleRate::new` (finite and above zero)
+//! and `Pan::new` (finite, `-1..=1`) return `None` for one. A checked unit with a
+//! declared neutral also saturates through `Unit::from_raw`, a NaN reading the neutral.
 //!
 //! ## Operators are opt-in, and every omission is deliberate
 //!
@@ -219,19 +221,43 @@ pub use text::{Text, TextError};
 ///
 /// A type that is already a [`Quantity`] through [`Unit`] adds `no_quantity` to its
 /// `#[ranged(..)]`, so the derive writes none of its own.
+///
+/// `min = -1.0, max = 1.0, neutral = 0.0` (float literals, an `f64` raw) in place of `what`
+/// and `valid` states a closed interval once: `new` refuses outside it, and the derive
+/// writes `pub const MIN` and `MAX`, a const `clamped` (a NaN is the neutral, an infinity its
+/// nearer end), the [`Unit`] impl (`from_raw` is `clamped`), [`Interval`], `PartialOrd`,
+/// `Display`, `Default` at the neutral and, when `min` is `-max`, `Neg`. It writes no
+/// `Quantity`: the blanket impl over a `Unit` is the type's. The type derives neither `Default`
+/// nor `PartialOrd`.
+///
+/// ```
+/// use tutti_units::{Interval, Ranged, Unit};
+///
+/// /// A tilt, `-1..=1`.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = TiltOutOfRange, min = -1.0, max = 1.0, neutral = 0.0)]
+/// pub struct Tilt(f64);
+///
+/// assert_eq!(Tilt::new(2.0), None);
+/// assert_eq!(Tilt::from_raw(f64::NAN), Tilt::default());
+/// assert_eq!(Tilt::from_raw(f64::INFINITY), Tilt::MAX);
+/// assert_eq!(-Tilt::MAX, Tilt::MIN);
+/// assert_eq!(Tilt::of(0.5).max(Tilt::MIN), Tilt::of(0.5));
+/// ```
 pub use tutti_derive::Ranged;
 pub use unit_param::{ParamAddr, ParamId, ParamKey, UnitAddr, UnitParam, UnitParamOutOfRange};
-pub use units::Quantity;
 pub use units::{
-    Amplitude, ArcDegrees, Azimuth, Balance, Ballistics, Beat, BeatDuration, BeatsPerCycle,
-    BeatsPerCycleOutOfRange, Bipolar, BipolarOutOfRange, BitDepth, Bpm, BpmOutOfRange, Cents,
-    CentsSpan, CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, CountInBeats,
-    CountInBeatsOutOfRange, CountInSeconds, CountInSecondsOutOfRange, Db, Direction, Drive,
-    Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-    FrequencyRatioOutOfRange, Gain, GainRefused, HoldFactor, Hz, Metres, MetresOutOfRange, Mix,
-    ModulationIndex, ModulationIndexOutOfRange, Pan, Phase, PhaseIncrement, PhaseStep,
-    PlaybackRate, PlaybackRateOutOfRange, Q, Radians, ReadPosition, ReadRate, Resonance,
+    Amplitude, ArcDegrees, Azimuth, Balance, BalanceOutOfRange, Ballistics, Beat, BeatDuration,
+    BeatsPerCycle, BeatsPerCycleOutOfRange, Bipolar, BipolarOutOfRange, BitDepth,
+    BitDepthOutOfRange, Bpm, BpmOutOfRange, Cents, CentsSpan, CentsSpanOutOfRange,
+    CompressionRatio, Confidence, Correlation, CountInBeats, CountInBeatsOutOfRange,
+    CountInSeconds, CountInSecondsOutOfRange, Db, Direction, Drive, Elevation, Feedback,
+    FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio, FrequencyRatioOutOfRange, Gain,
+    GainRefused, HoldFactor, HoldFactorOutOfRange, Hz, Metres, MetresOutOfRange, Mix,
+    ModulationIndex, ModulationIndexOutOfRange, Pan, PanOutOfRange, Phase, PhaseIncrement,
+    PhaseStep, PlaybackRate, PlaybackRateOutOfRange, Q, Radians, ReadPosition, ReadRate, Resonance,
     RunningPhase, SamplePosition, SampleRate, SampleRateOutOfRange, SampleSpan,
-    SampleSpanOutOfRange, Seconds, Semitones, Speed, SpeedOutOfRange, Spread, SrcRatio,
-    StereoBalance, StereoWidth, StretchFactor, TimecodeFrames, Unit, Velocity,
+    SampleSpanOutOfRange, Seconds, Semitones, Speed, SpeedOutOfRange, Spread, SpreadOutOfRange,
+    SrcRatio, StereoBalance, StereoWidth, StretchFactor, TimecodeFrames, Unit, Velocity,
 };
+pub use units::{Interval, Quantity};

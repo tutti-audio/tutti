@@ -178,7 +178,10 @@ pub fn derive_opaque_debug(input: TokenStream) -> TokenStream {
 /// error struct `Err(pub Raw)` (`Eq` exactly when the raw is a primitive integer), the
 /// range's words (`"within 1..=8"`: the error reads "`9` is not within 1..=8") and the
 /// predicate, a `const` expression over the raw named by the closure's parameter, which a
-/// NaN or an infinity must fail. `#[ranged(error = Err, bits = W)]` is the range
+/// NaN or an infinity must fail. `#[ranged(error = Err, min = a, max = b, neutral = n)]` is a closed
+/// `f64` interval written as literals: it adds `pub const MIN`, `MAX` and `NEUTRAL` (the value a
+/// NaN reads), `Unit`, `Interval`, `PartialOrd`, `Display`, `Default` at `NEUTRAL`, and `Neg` when
+/// `min == -max`. `#[ranged(error = Err, bits = W)]` is the range
 /// `0..=(1 << W) - 1` of an unsigned integer raw: it adds `pub const MAX` and `pub const fn masked`,
 /// and a signed raw or a `W` as wide as the integer does not compile. `no_quantity` omits the `Quantity`
 /// impl of an `f64` raw that is already one (a `Unit`) or is none.

@@ -357,7 +357,7 @@ impl ChannelState {
     pub fn pan(&self) -> Pan {
         const STEPS: f64 = 126.0 * 128.0;
         let along = (f64::from(self.pan.get().saturating_sub(128)) / STEPS).min(1.0);
-        Pan::new(2.0 * along - 1.0)
+        Pan::clamped(2.0 * along - 1.0)
     }
 
     /// Where the channel's pitch stands: the wheel over its sensitivity, and the

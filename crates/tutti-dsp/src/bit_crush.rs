@@ -20,35 +20,20 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{BitDepth, HoldFactor};
 
-/// The word length a quantizer keeps by default, and the one a depth that is not finite
-/// reads as: 8 bits.
-pub(crate) const DEFAULT_BIT_DEPTH: BitDepth = BitDepth::new(8.0);
-
 /// The frames one held sample lasts at `hold`: the factor rounded to the nearest whole
 /// number, ties to even (`2.4` is 2, `2.6` is 3, `2.5` is 2 and `3.5` is 4), and at least 1.
-/// A factor above the largest count saturates there, as `+inf` does (a hold that never
-/// captures again); NaN reads as 1, no hold.
+/// The largest factor, [`HoldFactor::MAX`], is `u32::MAX` frames: a hold that in practice
+/// never captures again.
 #[must_use]
 pub fn hold_frames(hold: HoldFactor) -> usize {
-    let hold = hold.get();
-    if hold.is_nan() {
-        1
-    } else {
-        // A float to integer cast saturates, so a huge factor and `+inf` hold for the
-        // longest span, and a factor under 1 reads as 1.
-        (hold.round_ties_even() as usize).max(1)
-    }
+    // A factor is within `1..=u32::MAX`, which `usize` holds on every target.
+    hold.get().round_ties_even() as usize
 }
 
-/// The levels per unit of amplitude, `q = 2^(b-1)`, of `bits` read within
-/// [`BitDepth::MIN`] and [`BitDepth::MAX`] (a depth that is not finite reads as
-/// [`DEFAULT_BIT_DEPTH`]). Whole depths are exact powers of two.
+/// The levels per unit of amplitude, `q = 2^(b-1)`, of `bits`. Whole depths are exact
+/// powers of two.
 fn levels(bits: BitDepth) -> f64 {
-    let b = if bits.get().is_finite() {
-        BitDepth::new_clamped(bits.get()).get()
-    } else {
-        DEFAULT_BIT_DEPTH.get()
-    };
+    let b = bits.get();
     if b.fract() == 0.0 {
         f64::from(1u32 << (b as u32 - 1))
     } else {
@@ -78,8 +63,7 @@ fn crush<F: Float>(x: F, q: F) -> F {
 /// The controls of a [`BitCrusher`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BitCrusherControls {
-    /// The word length of the quantizer, read within [`BitDepth::MIN`] and
-    /// [`BitDepth::MAX`].
+    /// The word length of the quantizer.
     pub bits: BitDepth,
     /// The frames each held sample lasts, read by [`hold_frames`].
     pub hold: HoldFactor,
@@ -88,7 +72,7 @@ pub struct BitCrusherControls {
 impl BitCrusherControls {
     /// 8 bits and no hold.
     pub const DEFAULT: Self = Self {
-        bits: DEFAULT_BIT_DEPTH,
+        bits: BitDepth::NEUTRAL,
         hold: HoldFactor::NONE,
     };
 }

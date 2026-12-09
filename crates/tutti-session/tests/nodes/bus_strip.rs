@@ -116,12 +116,10 @@ fn a_strip_without_a_pair_refuses_a_balance_by_name() {
     .expect("patches");
     let stereo = s.key::<BusStripConfig>(&"stereo").expect("declared");
     let mono = s.key::<BusStripConfig>(&"mono").expect("declared");
-    s.set(stereo.balance().to(Balance::new(0.5)))
+    s.set(stereo.balance().to(Balance::of(0.5)))
         .expect("a stereo strip balances");
     assert_eq!(
-        s.set(mono.balance().to(Balance::new(0.5)))
-            .unwrap_err()
-            .kind,
+        s.set(mono.balance().to(Balance::of(0.5))).unwrap_err().kind,
         ValueErrorKind::NoSuchTarget
     );
 }

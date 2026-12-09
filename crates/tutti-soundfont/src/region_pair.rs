@@ -158,7 +158,7 @@ impl<'a> RegionPair<'a> {
     /// The zone's pan, `-1` hard left to `1` hard right: the generator's tenths of a
     /// percent over its 500.
     pub(crate) fn pan(&self) -> Pan {
-        Pan::new(f64::from(self.gs(SummedGenerator::Pan)) / 500.0)
+        Pan::clamped(f64::from(self.gs(SummedGenerator::Pan)) / 500.0)
     }
 
     pub(crate) fn delay_modulation_lfo(&self) -> Seconds {
@@ -358,7 +358,7 @@ mod tests {
         let font = both(generator::INITIAL_ATTENUATION, 1000);
         assert_eq!(with(&font, |p| p.initial_attenuation()), Db::new(144.0));
         let font = both(17, -400);
-        assert_eq!(with(&font, |p| p.pan()), Pan::new(-1.0));
+        assert_eq!(with(&font, |p| p.pan()), Pan::of(-1.0));
         let font = pair(
             vec![(generator::RELEASE_VOL_ENV, 1200)],
             vec![(generator::RELEASE_VOL_ENV, 1200)],
@@ -390,7 +390,7 @@ mod tests {
         const PAN: u16 = 17;
         const REVERB_SEND: u16 = 16;
         let font = pair(vec![], vec![(PAN, -500), (REVERB_SEND, 250)]);
-        assert_eq!(with(&font, |p| p.pan()), Pan::new(-1.0));
+        assert_eq!(with(&font, |p| p.pan()), Pan::of(-1.0));
         assert_eq!(with(&font, |p| p.reverb_effects_send()), 250);
     }
 

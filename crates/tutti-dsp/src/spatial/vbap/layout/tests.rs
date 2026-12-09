@@ -202,7 +202,7 @@ fn the_corrected_gains_are_unit_power_everywhere() {
                         .gains_into(
                             Azimuth::new(f64::from(az)),
                             Elevation::new(f64::from(el)),
-                            Spread::new_clamped(spread),
+                            Spread::clamped(spread),
                             &mut gains,
                         )
                         .unwrap();
@@ -586,7 +586,7 @@ fn a_non_finite_direction_gives_silence_without_panicking() {
                     .gains_into(
                         Azimuth::new(az),
                         Elevation::new(el),
-                        Spread::new_clamped(spread),
+                        Spread::clamped(spread),
                         &mut gains,
                     )
                     .unwrap();

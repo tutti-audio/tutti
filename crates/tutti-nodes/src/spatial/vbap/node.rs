@@ -249,7 +249,7 @@ impl<F: Float> VbapPannerNode<F> {
         let signal = |k: usize| driven[k].and_then(|signal| signal.get(at)).copied();
         let azimuth = self.good.azimuth.block(signal(0), cells.0.get());
         let elevation = self.good.elevation.block(signal(1), cells.1.get());
-        let spread = Spread::new_clamped(self.good.spread.block(signal(2), cells.2.get()));
+        let spread = Spread::clamped(self.good.spread.block(signal(2), cells.2.get()));
         let width = StereoWidth::new(self.good.width.block(signal(3), cells.3.get()));
         let whole = !self.seated;
         steer(

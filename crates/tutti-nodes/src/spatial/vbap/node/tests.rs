@@ -66,7 +66,7 @@ fn reset_keeps_the_authored_placement() {
         Azimuth::new(45.0),
         Elevation::new(15.0),
     );
-    panner.cells.spread.store(Spread::new(0.3));
+    panner.cells.spread.store(Spread::of(0.3));
     panner.cells.width.store(StereoWidth::new(1.5));
 
     Node::reset(&mut panner);
@@ -268,14 +268,14 @@ fn vbap_clone_shares_atomics() {
     );
 
     // -- spread: its own cell.
-    panner.cells.spread.store(Spread::new(0.3));
+    panner.cells.spread.store(Spread::of(0.3));
     assert!(
         (cloned.cells.spread.load().get() - 0.3).abs() < 0.001,
         "the clone did not see the original's spread: {} -- a snapshotting \
          clone would freeze an offline render at the clone-time value",
         cloned.cells.spread.load().get()
     );
-    cloned.cells.spread.store(Spread::new(0.8));
+    cloned.cells.spread.store(Spread::of(0.8));
     assert!(
         (panner.cells.spread.load().get() - 0.8).abs() < 0.001,
         "the original did not see the clone's spread: {}",
@@ -346,7 +346,7 @@ fn a_non_finite_control_reads_as_unchanged() {
             match which {
                 0 => node.cells.azimuth.store(Azimuth::new(value)),
                 1 => node.cells.elevation.store(Elevation::new(value)),
-                2 => node.cells.spread.store(Spread::new(value)),
+                2 => node.cells.spread.store(Spread::clamped(value)),
                 _ => node.cells.width.store(StereoWidth::new(value)),
             }
             // Everything else moves in the same block.
@@ -354,11 +354,11 @@ fn a_non_finite_control_reads_as_unchanged() {
                 node.cells.azimuth.store(Azimuth::new(-70.0));
             }
             if which != 2 {
-                node.cells.spread.store(Spread::new(0.4));
+                node.cells.spread.store(Spread::of(0.4));
             }
             run(&mut node, 4_800);
             aim(&node.param_set(), Azimuth::new(10.0), Elevation::new(5.0));
-            node.cells.spread.store(Spread::new(0.1));
+            node.cells.spread.store(Spread::of(0.1));
             node.cells.width.store(StereoWidth::new(1.0));
             run(&mut node, 4_800);
             assert!(all_finite, "control {which} = {value} reached the output");
@@ -427,7 +427,7 @@ fn the_panner_declares_its_params() {
     let node = vbap::<f32>(tutti_buffers::Bed::Stereo);
     node.cells.azimuth.store(Azimuth::new(10.0));
     node.cells.elevation.store(Elevation::new(20.0));
-    node.cells.spread.store(Spread::new(0.3));
+    node.cells.spread.store(Spread::of(0.3));
     node.cells.width.store(StereoWidth::new(1.5));
     assert_eq!(
         node.shape().params.as_slice(),

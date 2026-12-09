@@ -379,19 +379,20 @@ pub mod types {
     };
     pub use tutti_rt::{Mint, Param, ParamCell};
     pub use tutti_units::{
-        ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
-        BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
-        CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, CountInBeats,
-        CountInBeatsOutOfRange, CountInSeconds, CountInSecondsOutOfRange, DelaySync, Direction,
-        Drive, Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilter, Latency, LineBounds, LineRange,
-        Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
-        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
-        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
-        SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
-        StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange,
-        Velocity,
+        ArcDegrees, ArcRange, Azimuth, Balance, BalanceOutOfRange, Ballistics, BarCount,
+        BeatDuration, BeatsPerCycle, BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth,
+        BitDepthOutOfRange, BpmOutOfRange, CentsSpan, CentsSpanOutOfRange, CompressionRatio,
+        Confidence, Correlation, CountInBeats, CountInBeatsOutOfRange, CountInSeconds,
+        CountInSecondsOutOfRange, DelaySync, Direction, Drive, Elevation, Feedback, FramesPerBeat,
+        FramesPerBeatOutOfRange, FrequencyRatio, FrequencyRatioOutOfRange, Gain, HoldFactor,
+        HoldFactorOutOfRange, Interval, KeyFilter, Latency, LineBounds, LineRange, Metres,
+        MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
+        NormalizedOutOfRange, Pan, PanOutOfRange, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
+        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
+        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SpreadOutOfRange, SrcRatio,
+        StereoBalance, StereoWidth, StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam,
+        UnitParamOutOfRange, Velocity,
     };
     pub use tutti_units::{
         Blocks, Calls, Chunks, Messages, Phase, Quantity, Real, Resyncs, UndoSteps,

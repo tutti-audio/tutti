@@ -572,7 +572,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
     check(
         "bit crusher",
         &bits,
-        Some(&bits.bits(BitDepth::new(12.0)).hold(HoldFactor::new(4.0))),
+        Some(&bits.bits(BitDepth::of(12.0)).hold(HoldFactor::of(4.0))),
         &[BitCrusherConfig::new(stereo())],
     );
     let diode = DiodeClipperConfig::new(mono());
@@ -849,7 +849,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
                 .clone()
                 .azimuth(Azimuth::new(45.0))
                 .elevation(Elevation::new(30.0))
-                .spread(Spread::new(0.5))
+                .spread(Spread::of(0.5))
                 .width(StereoWidth::new(1.5)),
         ),
         &[VbapPannerConfig::new(

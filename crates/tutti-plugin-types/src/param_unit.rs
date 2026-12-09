@@ -230,7 +230,9 @@ impl PlainUnit for Pan {
         unit == ParamUnit::Pan
     }
     fn from_plain(unit: ParamUnit, plain: f64) -> Option<Self> {
-        (unit == ParamUnit::Pan && (-1.0..=1.0).contains(&plain)).then(|| Self::new(plain))
+        (unit == ParamUnit::Pan)
+            .then_some(plain)
+            .and_then(Self::new)
     }
     fn to_plain(self, _unit: ParamUnit) -> f64 {
         self.get()
@@ -486,7 +488,7 @@ mod tests {
             Semitones::from_plain(U::Semitones, -2.0),
             Some(Semitones::new(-2.0))
         );
-        assert_eq!(Pan::from_plain(U::Pan, 0.5), Some(Pan::new(0.5)));
+        assert_eq!(Pan::from_plain(U::Pan, 0.5), Some(Pan::of(0.5)));
         assert_eq!(Pan::from_plain(U::Pan, 1.5), None);
         assert_eq!(
             BeatDuration::from_plain(U::Beats, 0.25),

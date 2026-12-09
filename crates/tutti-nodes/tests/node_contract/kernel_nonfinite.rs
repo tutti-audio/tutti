@@ -165,8 +165,8 @@ fn rows() -> Vec<(&'static str, Box<dyn Node>)> {
             "bit crusher",
             Box::new(BitCrusherNode::<f32>::from(
                 BitCrusherConfig::new(ChannelLayout::STEREO)
-                    .bits(BitDepth::new(12.0))
-                    .hold(HoldFactor::new(91.0)),
+                    .bits(BitDepth::of(12.0))
+                    .hold(HoldFactor::of(91.0)),
             )),
         ),
         (

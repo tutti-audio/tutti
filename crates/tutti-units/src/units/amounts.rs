@@ -7,7 +7,7 @@ use super::*;
 //
 //   Amplitude  [0, inf)   scalable      a gain multiplier
 //   Mix        [0, 1]     NOT scalable  a blend position between two signals
-//   Pan        [-1, 1]    NOT scalable  a position on the left/right axis
+//   Pan        [-1, 1]    NOT scalable  a position on the left/right axis, range-checked
 //   Feedback   [0, 0.99]  NOT scalable  a recirculation coefficient
 //   Bipolar    [-1, 1]    signed, range-checked: a modulation depth, a bend, a macro
 //   Drive      [0, inf)   NOT scalable  shaper-curve intensity
@@ -59,21 +59,25 @@ impl Mix {
     }
 }
 
-unit! {
-    /// Position on the left/right axis, `-1..1`. `-1` is hard left, `0`
-    /// center, `+1` hard right.
-    ///
-    /// A *position*, like [`Azimuth`] — but on a segment rather than a circle,
-    /// so it saturates at the ends instead of wrapping, and unlike `Azimuth`
-    /// it orders (left really is less than right).
-    ///
-    /// A control a caller sets. The engine's measured left/right balance is
-    /// [`StereoBalance`], a reading; there is no conversion between them. A
-    /// balance control on a stereo pair is [`Balance`].
-    /// Distinct from [`Bipolar`]: a pan position and a modulation amount are
-    /// different quantities that happen to share a range.
-    pub struct Pan(f64): Unit, Ordered, Bounded, Signed;
-}
+/// Position on the left/right axis, `-1..1`. `-1` is hard left, `0`
+/// center, `+1` hard right.
+///
+/// A *position*, like [`Azimuth`] — but on a segment rather than a circle,
+/// so it saturates at the ends instead of wrapping, and unlike `Azimuth`
+/// it orders (left really is less than right).
+///
+/// A control a caller sets. The engine's measured left/right balance is
+/// [`StereoBalance`], a reading; there is no conversion between them. A
+/// balance control on a stereo pair is [`Balance`].
+///
+/// Distinct from [`Bipolar`]: a pan position and a modulation amount are
+/// different quantities that happen to share a range.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = PanOutOfRange, min = -1.0, max = 1.0, neutral = 0.0)]
+pub struct Pan(f64);
 // NOT `Scalable`: half of a pan position is not a pan position — the
 // same argument `Mix` makes. Moving a source is `Azimuth::lerp_shortest`'s
 // job on the circle, and interpolation here is a `lerp`, not a `*`.
@@ -81,59 +85,47 @@ unit! {
 
 impl Pan {
     /// Hard left.
-    pub const LEFT: Pan = Pan(-1.0);
+    pub const LEFT: Pan = Pan::MIN;
     /// Centered — equal in both channels.
-    pub const CENTER: Pan = Pan(0.0);
+    pub const CENTER: Pan = Pan::NEUTRAL;
     /// Hard right.
-    pub const RIGHT: Pan = Pan(1.0);
-
-    /// Constrain into `-1..=1`.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Pan {
-        Pan(v).clamp(Self::LEFT, Self::RIGHT)
-    }
+    pub const RIGHT: Pan = Pan::MAX;
 }
 
-unit! {
-    /// A stereo balance, `-1..1`: `-1` keeps only the left channel, `0` both at
-    /// unity, `+1` only the right.
-    ///
-    /// A control on a signal that is already a left/right pair. It attenuates
-    /// the side it moves away from and never boosts the other, so its centre is
-    /// exactly unity, where a panner's equal-power law reads -3 dB on each
-    /// side, and it holds no power constant. A [`Pan`] places a source with a
-    /// panner's law, and [`StereoBalance`] is the engine's measured balance, a
-    /// reading; there is no conversion between the three.
-    pub struct Balance(f64): Unit, Ordered, Bounded, Signed;
-}
+/// A stereo balance, `-1..1`: `-1` keeps only the left channel, `0` both at
+/// unity, `+1` only the right.
+///
+/// A control on a signal that is already a left/right pair. It attenuates
+/// the side it moves away from and never boosts the other, so its centre is
+/// exactly unity, where a panner's equal-power law reads -3 dB on each
+/// side, and it holds no power constant. A [`Pan`] places a source with a
+/// panner's law, and [`StereoBalance`] is the engine's measured balance, a
+/// reading; there is no conversion between the three.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = BalanceOutOfRange, min = -1.0, max = 1.0, neutral = 0.0)]
+pub struct Balance(f64);
 // NOT `Scalable` / `Additive`: a position on a segment, as `Pan` is; half a
 // balance is not a balance, and two do not sum.
 
 impl Balance {
     /// Only the left channel.
-    pub const LEFT: Balance = Balance(-1.0);
+    pub const LEFT: Balance = Balance::MIN;
     /// Both channels at unity.
-    pub const CENTER: Balance = Balance(0.0);
+    pub const CENTER: Balance = Balance::NEUTRAL;
     /// Only the right channel.
-    pub const RIGHT: Balance = Balance(1.0);
-
-    /// Constrain into `-1..=1`.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Balance {
-        Balance(v).clamp(Self::LEFT, Self::RIGHT)
-    }
+    pub const RIGHT: Balance = Balance::MAX;
 
     /// The `(left, right)` amplitudes of the linear balance law:
     /// `left = min(1, 1 - b)`, `right = min(1, 1 + b)`. `(1, 1)` at centre,
     /// `(1, 0)` at [`LEFT`](Self::LEFT), `(0, 1)` at [`RIGHT`](Self::RIGHT).
-    /// A balance outside `-1..=1` reads as the nearer end, and a NaN as unity
-    /// on both sides. Neither side exceeds unity.
+    /// Neither side exceeds unity.
     #[inline]
     #[must_use]
     pub fn gains(self) -> (Amplitude, Amplitude) {
-        let b = self.0.clamp(-1.0, 1.0);
+        let b = self.0;
         (
             Amplitude::new((1.0 - b).min(1.0)),
             Amplitude::new((1.0 + b).min(1.0)),
@@ -241,99 +233,18 @@ impl Feedback {
 /// assert_eq!(Bipolar::clamped(1.5), Bipolar::MAX);
 /// ```
 #[repr(transparent)]
-#[derive(Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = BipolarOutOfRange, what = "within -1..=1", valid = |raw| raw >= -1.0 && raw <= 1.0, no_quantity)]
+#[ranged(error = BipolarOutOfRange, min = -1.0, max = 1.0, neutral = 0.0)]
 pub struct Bipolar(f64);
 
 // NOT `Additive` and NOT `Scalable`: a sum or a scaled amount can leave
 // `-1..=1`. Do the arithmetic on the raw number and call `new` (or
 // `clamped`, where saturating is meant).
 impl Bipolar {
-    /// The negative end.
-    pub const MIN: Bipolar = Bipolar(-1.0);
     /// The middle.
-    pub const ZERO: Bipolar = Bipolar(0.0);
-    /// The positive end.
-    pub const MAX: Bipolar = Bipolar(1.0);
-
-    /// `raw` constrained into `-1..=1`; NaN is [`ZERO`](Self::ZERO).
-    #[inline]
-    #[must_use]
-    pub const fn clamped(raw: f64) -> Bipolar {
-        if raw.is_nan() {
-            Bipolar::ZERO
-        } else if raw < -1.0 {
-            Bipolar::MIN
-        } else if raw > 1.0 {
-            Bipolar::MAX
-        } else {
-            Bipolar(raw)
-        }
-    }
-
-    /// Returns the smaller of the two, in this unit.
-    #[inline]
-    #[must_use]
-    pub fn min(self, other: Self) -> Self {
-        Self(self.0.min(other.0))
-    }
-
-    /// Returns the larger of the two, in this unit.
-    #[inline]
-    #[must_use]
-    pub fn max(self, other: Self) -> Self {
-        Self(self.0.max(other.0))
-    }
-
-    /// Clamps into `lo..=hi`, in this unit.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `lo > hi`, matching `f64::clamp`.
-    #[inline]
-    #[must_use]
-    pub fn clamp(self, lo: Self, hi: Self) -> Self {
-        Self(self.0.clamp(lo.0, hi.0))
-    }
-}
-
-impl PartialOrd for Bipolar {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
-    }
-}
-
-impl core::ops::Neg for Bipolar {
-    type Output = Self;
-    #[inline]
-    fn neg(self) -> Self {
-        Self(-self.0)
-    }
-}
-
-impl core::fmt::Display for Bipolar {
-    #[inline]
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-/// `from_raw` saturates ([`Bipolar::clamped`]): a parameter cell holds any
-/// float, and a unit's `from_raw` cannot refuse.
-impl Unit for Bipolar {
-    type Raw = f64;
-    #[inline]
-    fn from_raw(v: f64) -> Self {
-        Self::clamped(v)
-    }
-    #[inline]
-    fn to_raw(self) -> f64 {
-        self.0
-    }
+    pub const ZERO: Bipolar = Bipolar::NEUTRAL;
 }
 
 unit! {
@@ -354,28 +265,24 @@ impl Drive {
     pub const UNITY: Drive = Drive(1.0);
 }
 
-unit! {
-    /// Spatial diffusion, `0..1`: how widely a point source is smeared across
-    /// a speaker array. 0 is a point, 1 is fully diffuse.
-    ///
-    /// Not a [`Mix`] — it blends no pair of signals; it is a geometric
-    /// property of the panning solution, and the VBAP panner consumes it as
-    /// such. Sharing `Mix`'s range is not sharing its meaning.
-    pub struct Spread(f64): Unit, Ordered, Bounded;
-}
+/// Spatial diffusion, `0..1`: how widely a point source is smeared across
+/// a speaker array. 0 is a point, 1 is fully diffuse.
+///
+/// Not a [`Mix`] — it blends no pair of signals; it is a geometric
+/// property of the panning solution, and the VBAP panner consumes it as
+/// such. Sharing `Mix`'s range is not sharing its meaning.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = SpreadOutOfRange, min = 0.0, max = 1.0, neutral = 0.0)]
+pub struct Spread(f64);
 
 impl Spread {
     /// A point source — no diffusion.
-    pub const POINT: Spread = Spread(0.0);
+    pub const POINT: Spread = Spread::MIN;
     /// Fully diffuse across the array.
-    pub const DIFFUSE: Spread = Spread(1.0);
-
-    /// Constrain into `0..=1`.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Spread {
-        Spread(v).clamp(Self::POINT, Self::DIFFUSE)
-    }
+    pub const DIFFUSE: Spread = Spread::MAX;
 }
 
 unit! {
@@ -404,38 +311,28 @@ impl StereoWidth {
     }
 }
 
-unit! {
-    /// A word length in bits, `1..=32`: the resolution a quantizer keeps. A depth of
-    /// `b` bits has the step `1 / 2^(b-1)` over a signal of peak 1 (`2^b + 1` levels
-    /// across `-1..=1`).
-    ///
-    /// Fractional depths are values: the step is `2^-(b-1)` for any real `b`, so
-    /// `3.5` bits is a step between those of 3 and 4 bits, and a depth moves
-    /// smoothly. A value outside the range, or not finite, is not a depth:
-    /// [`new_clamped`](Self::new_clamped) is the way in from a raw number.
-    ///
-    /// Not an [`Amplitude`] or a [`Drive`]: it is a resolution, a count of bits and
-    /// not a factor on a signal.
-    pub struct BitDepth(f64): Unit, Ordered, Bounded;
-}
+/// A word length in bits, `1..=32`: the resolution a quantizer keeps. A depth of
+/// `b` bits has the step `1 / 2^(b-1)` over a signal of peak 1 (`2^b + 1` levels
+/// across `-1..=1`).
+///
+/// Fractional depths are values: the step is `2^-(b-1)` for any real `b`, so
+/// `3.5` bits is a step between those of 3 and 4 bits, and a depth moves
+/// smoothly. A value outside the range, or not finite, is not a depth: [`new`](Self::new)
+/// refuses it, and [`clamped`](Self::clamped) (`Unit::from_raw`) saturates it, a NaN reading
+/// the neutral 8 bits.
+///
+/// Not an [`Amplitude`] or a [`Drive`]: it is a resolution, a count of bits and
+/// not a factor on a signal.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = BitDepthOutOfRange, min = 1.0, max = 32.0, neutral = 8.0)]
+pub struct BitDepth(f64);
 // NOT `Additive`: two word lengths do not sum into a third; the bits a quantizer
 // keeps are chosen, not accumulated.
 // NOT `Scalable`: twice the bits is not twice anything audible (each bit is
 // about 6 dB of signal-to-noise ratio, so the scale is logarithmic).
-
-impl BitDepth {
-    /// One bit: three levels, `-1`, `0` and `1`.
-    pub const MIN: BitDepth = BitDepth(1.0);
-    /// Thirty-two bits: finer than an `f32` signal's own resolution.
-    pub const MAX: BitDepth = BitDepth(32.0);
-
-    /// Constrain into `1..=32`. NaN stays NaN.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> BitDepth {
-        BitDepth(v).clamp(Self::MIN, Self::MAX)
-    }
-}
 
 #[cfg(test)]
 mod tests;

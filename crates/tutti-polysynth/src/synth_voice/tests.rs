@@ -68,7 +68,7 @@ fn the_cutoff_control_moves_two_octaves_per_unit() {
 #[test]
 fn a_channels_pan_is_rp_036_scaled_to_unity_at_the_centre_with_exact_dead_sides() {
     let pair = |p: f64| {
-        let (l, r) = unity_centre_pan(Pan::new(p));
+        let (l, r) = unity_centre_pan(Pan::clamped(p));
         (l.get(), r.get())
     };
     let root = std::f64::consts::SQRT_2;

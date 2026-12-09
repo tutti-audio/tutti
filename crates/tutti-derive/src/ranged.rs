@@ -4,7 +4,7 @@ use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{ToTokens, quote};
 use syn::parse::ParseStream;
 use syn::{
-    Data, DeriveInput, Expr, Fields, Ident, LitInt, LitStr, Token, Type, Visibility,
+    Data, DeriveInput, Expr, Fields, Ident, LitFloat, LitInt, LitStr, Token, Type, Visibility,
     spanned::Spanned,
 };
 
@@ -36,6 +36,32 @@ enum Range {
     },
     /// `bits = W`: `0..=(1 << W) - 1`.
     Bits(LitInt),
+    /// `min = -1.0, max = 1.0, neutral = 0.0`: a closed `f64` interval and the value a NaN reads.
+    Interval {
+        min: Bound,
+        max: Bound,
+        neutral: Bound,
+    },
+}
+
+/// A float literal written in an attribute, with its sign.
+#[derive(Clone)]
+struct Bound {
+    tokens: TokenStream2,
+    value: f64,
+}
+
+impl Bound {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let negative = input.parse::<Option<Token![-]>>()?;
+        let lit = input.parse::<LitFloat>()?;
+        let magnitude: f64 = lit.base10_parse()?;
+        let (tokens, value) = match negative {
+            Some(minus) => (quote!(#minus #lit), -magnitude),
+            None => (quote!(#lit), magnitude),
+        };
+        Ok(Self { tokens, value })
+    }
 }
 
 /// `#[ranged(error = Err, ..)]`, read.
@@ -69,6 +95,7 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
     };
     let (mut error, mut what, mut valid, mut bits, mut no_quantity) =
         (None, None, None, None, false);
+    let (mut min, mut max, mut neutral) = (None, None, None);
     attr.parse_nested_meta(|meta| {
         let once = |taken: bool| {
             if taken {
@@ -89,11 +116,20 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
         } else if meta.path.is_ident("bits") {
             once(bits.is_some())?;
             bits = Some(meta.value()?.parse::<LitInt>()?);
+        } else if meta.path.is_ident("min") {
+            once(min.is_some())?;
+            min = Some(Bound::parse(meta.value()?)?);
+        } else if meta.path.is_ident("max") {
+            once(max.is_some())?;
+            max = Some(Bound::parse(meta.value()?)?);
+        } else if meta.path.is_ident("neutral") {
+            once(neutral.is_some())?;
+            neutral = Some(Bound::parse(meta.value()?)?);
         } else if meta.path.is_ident("no_quantity") {
             once(no_quantity)?;
             no_quantity = true;
         } else {
-            return Err(meta.error("expected `error`, `what`, `valid`, `bits` or `no_quantity`"));
+            return Err(meta.error("expected `error`, `what`, `valid`, `bits`, `min`, `max`, `neutral` or `no_quantity`"));
         }
         Ok(())
     })?;
@@ -104,25 +140,47 @@ fn attr_of(input: &DeriveInput) -> syn::Result<Attr> {
             "`#[ranged(error = Name)]` names its error type",
         ));
     };
-    let range = match (what, valid, bits) {
-        (Some(what), Some((raw, valid)), None) => Range::Valid {
-            what,
-            raw,
-            valid: Box::new(valid),
-        },
-        (None, None, Some(width)) => Range::Bits(width),
-        (_, _, Some(_)) => {
-            return Err(refusal(
-                attr,
-                ty,
-                "`bits` states the range: it takes no `what` or `valid`",
-            ));
+    let range = match (what, valid, bits, min, max, neutral) {
+        (None, None, None, Some(min), Some(max), Some(neutral)) => {
+            if no_quantity {
+                return Err(refusal(
+                    attr,
+                    ty,
+                    "`min`, `max` and `neutral` write the `Unit` impl: `no_quantity` is for the other form",
+                ));
+            }
+            if !(min.value <= neutral.value && neutral.value <= max.value) {
+                return Err(refusal(attr, ty, "`neutral` lies within `min..=max`"));
+            }
+            Range::Interval { min, max, neutral }
         }
+        (what, valid, bits, None, None, None) => match (what, valid, bits) {
+            (Some(what), Some((raw, valid)), None) => Range::Valid {
+                what,
+                raw,
+                valid: Box::new(valid),
+            },
+            (None, None, Some(width)) => Range::Bits(width),
+            (_, _, Some(_)) => {
+                return Err(refusal(
+                    attr,
+                    ty,
+                    "`bits` states the range: it takes no `what` or `valid`",
+                ));
+            }
+            _ => {
+                return Err(refusal(
+                    attr,
+                    ty,
+                    "the range is `what = \"..\", valid = |raw| ..` together, or `bits = W`",
+                ));
+            }
+        },
         _ => {
             return Err(refusal(
                 attr,
                 ty,
-                "the range is `what = \"..\", valid = |raw| ..` together, or `bits = W`",
+                "the literal range is `min`, `max` and `neutral` together, and no other range key",
             ));
         }
     };
@@ -194,6 +252,22 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         Range::Valid { what, raw, valid } => {
             (what.value(), raw.clone(), valid.to_token_stream(), None)
         }
+        Range::Interval { min, max, .. } => {
+            if !is_f64 {
+                return Err(refusal(
+                    raw,
+                    ty,
+                    "`min`, `max` and `neutral` need an `f64` raw",
+                ));
+            }
+            let (low, high) = (&min.tokens, &max.tokens);
+            (
+                format!("within {}..={}", min.value, max.value),
+                Ident::new("raw", Span::call_site()),
+                quote!(raw >= #low && raw <= #high),
+                None,
+            )
+        }
         Range::Bits(width) => {
             let Some((_, bits)) = integer else {
                 return Err(refusal(raw, ty, "`bits` needs an integer raw"));
@@ -227,16 +301,17 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let err_doc = format!("A raw value that is not {what}.");
     let panic_text = format!("not {what}").replace('{', "{{").replace('}', "}}");
     let units = units_crate();
-    let quantity = (is_f64 && !attr.no_quantity).then(|| {
-        quote! {
-            impl #units::Quantity for #ty {
-                #[inline]
-                fn value(self) -> f64 {
-                    self.0
+    let quantity = (is_f64 && !attr.no_quantity && !matches!(attr.range, Range::Interval { .. }))
+        .then(|| {
+            quote! {
+                impl #units::Quantity for #ty {
+                    #[inline]
+                    fn value(self) -> f64 {
+                        self.0
+                    }
                 }
             }
-        }
-    });
+        });
     let bits = width.map(|width| {
         let max_doc = format!("The largest value, {width} bits all set.");
         quote! {
@@ -260,6 +335,10 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             }
         }
     });
+    let interval = match &attr.range {
+        Range::Interval { min, max, neutral } => Some(interval(ty, min, max, neutral)),
+        _ => None,
+    };
     Ok(quote! {
         #[doc = #err_doc]
         #[derive(Clone, Copy, Debug, PartialEq, #eq ::thiserror::Error)]
@@ -321,5 +400,100 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
 
         #quantity
         #bits
+        #interval
     })
+}
+
+/// What a closed `f64` interval adds: its ends, the saturating constructor, `Unit`, order,
+/// `Display`, `NEUTRAL` and `Default` at it, `Neg` for a symmetric range and `Interval`.
+fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStream2 {
+    let units = units_crate();
+    let (low, high, mid) = (&min.tokens, &max.tokens, &neutral.tokens);
+    let min_doc = format!("The smallest value, {}.", min.value);
+    let max_doc = format!("The largest value, {}.", max.value);
+    let neutral_doc = format!(
+        "The neutral value, {}: `Default` and the reading of a NaN.",
+        neutral.value
+    );
+    let clamped_doc = format!(
+        "`raw` held within `{}..={}`: a NaN is the neutral {}, an infinity its nearer end.",
+        min.value, max.value, neutral.value
+    );
+    let symmetric = min.value == -max.value;
+    let neg = symmetric.then(|| {
+        quote! {
+            impl ::core::ops::Neg for #ty {
+                type Output = Self;
+                #[inline]
+                fn neg(self) -> Self {
+                    Self(-self.0)
+                }
+            }
+        }
+    });
+    quote! {
+        impl #ty {
+            #[doc = #min_doc]
+            pub const MIN: Self = Self(#low);
+            #[doc = #max_doc]
+            pub const MAX: Self = Self(#high);
+            #[doc = #neutral_doc]
+            pub const NEUTRAL: Self = Self(#mid);
+
+            #[doc = #clamped_doc]
+            #[inline]
+            #[must_use]
+            pub const fn clamped(raw: f64) -> Self {
+                if raw.is_nan() {
+                    Self::NEUTRAL
+                } else if raw < #low {
+                    Self::MIN
+                } else if raw > #high {
+                    Self::MAX
+                } else {
+                    Self(raw)
+                }
+            }
+        }
+
+        /// `from_raw` saturates ([`clamped`](Self::clamped)): a parameter cell holds any float,
+        /// and a unit's `from_raw` cannot refuse.
+        impl #units::Unit for #ty {
+            type Raw = f64;
+            #[inline]
+            fn from_raw(raw: f64) -> Self {
+                Self::clamped(raw)
+            }
+            #[inline]
+            fn to_raw(self) -> f64 {
+                self.0
+            }
+        }
+
+        impl #units::Interval for #ty {}
+
+        impl ::core::cmp::PartialOrd for #ty {
+            #[inline]
+            fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {
+                self.0.partial_cmp(&other.0)
+            }
+        }
+
+        impl ::core::fmt::Display for #ty {
+            #[inline]
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Display::fmt(&self.0, f)
+            }
+        }
+
+        /// The neutral value.
+        impl ::core::default::Default for #ty {
+            #[inline]
+            fn default() -> Self {
+                Self::NEUTRAL
+            }
+        }
+
+        #neg
+    }
 }
