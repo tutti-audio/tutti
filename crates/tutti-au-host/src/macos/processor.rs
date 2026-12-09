@@ -119,37 +119,25 @@ impl Drop for Rendering {
         // Field drops run after this body, so the mark is dropped by hand to
         // assert before the gate waits.
         let control = self.control.take();
-        let held = self.held.take();
+        // Leaked unless the uninitialize below returns Ok: a panic from the
+        // mark or the gate's wait unwinds past it without freeing it.
+        let held = std::mem::ManuallyDrop::new(self.held.take());
         if std::thread::panicking() {
-            std::mem::forget(held);
             return;
         }
+        drop(control);
         // Teardown: the status has nowhere to go; a refusal leaves the unit
-        // initialized, so what it may call leaks, as does a panic from the
-        // mark or the gate's wait.
-        let unit = &self.unit;
-        let uninitialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            drop(control);
-            unit.uninitialize().is_ok()
-        }));
-        match (uninitialized, held) {
-            (
-                Ok(true),
-                Some(Held {
-                    notify,
-                    renderer,
-                    midi_out,
-                }),
-            ) => {
-                drop(notify);
-                drop(renderer);
-                drop(midi_out);
-            }
-            (Err(panic), held) => {
-                std::mem::forget(held);
-                std::panic::resume_unwind(panic);
-            }
-            (Ok(_), held) => std::mem::forget(held),
+        // initialized, so what it may call leaks.
+        if self.unit.uninitialize().is_ok()
+            && let Some(Held {
+                notify,
+                renderer,
+                midi_out,
+            }) = std::mem::ManuallyDrop::into_inner(held)
+        {
+            drop(notify);
+            drop(renderer);
+            drop(midi_out);
         }
     }
 }
