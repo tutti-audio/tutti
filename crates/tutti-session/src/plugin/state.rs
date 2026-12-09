@@ -122,7 +122,7 @@ pub struct SaveState {
     pub(super) call: PluginCall<PluginState, StateError>,
     plugin: Option<PluginRef>,
     /// Where a [`StateUse::Project`] save's answer goes as the plugin's last
-    /// good state, and when the save was asked for.
+    /// good state, and when the save was asked for, on the phase clock.
     feeds: Option<(Landing, tutti_platform::Instant)>,
 }
 
@@ -223,8 +223,14 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         state_use: StateUse,
     ) -> SaveState {
-        let asked = tutti_platform::Instant::now();
-        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let race = Race::of(
+            hosted,
+            &self.plugins.timer,
+            tutti_platform::Instant::now(),
+            hosted.timeouts().state,
+        );
+        // A capture is dated on the phase clock, as the periodic snapshot's is.
+        let asked = self.plugins.now;
         let feeds = (state_use == StateUse::Project).then(|| {
             let landing = Landing {
                 post: self.plugins.inbox.post(),

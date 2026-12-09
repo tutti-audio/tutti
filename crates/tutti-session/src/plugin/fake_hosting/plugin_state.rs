@@ -392,14 +392,13 @@ fn a_project_save_answered_ok_becomes_the_last_good_state() {
     let (mut s, node, fake) = hosted();
     fake.with_state(vec![7, 7]);
     assert_eq!(last_good(&s, node), None);
-    let before = tutti_platform::Instant::now();
+    let phase_now = s.plugins.now;
     let saved = save_and_await(&s, node, StateUse::Project).unwrap();
-    let after = tutti_platform::Instant::now();
     land(&mut s);
     let (bytes, taken) = last_good(&s, node).expect("the save fed the capture");
     assert_eq!(bytes, saved.state().bytes());
     assert_eq!(bytes, vec![7, 7]);
-    assert!(before <= taken && taken <= after, "{taken:?}");
+    assert_eq!(taken, phase_now, "a save is dated on the phase clock");
 }
 
 /// **A save dropped before it resolves, and a duplicate save that resolved,
