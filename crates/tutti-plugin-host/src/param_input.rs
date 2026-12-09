@@ -15,13 +15,14 @@ use tutti_units::{ParamAddr, Samples};
 use tutti_plugin_types::ParameterQueue;
 use tutti_units::ParamId;
 
-use super::param_delivery::{ParamDelivery, chunk_offset};
+use super::param_delivery::ParamDelivery;
 use super::segment_points::SegmentPoints;
 
 /// The events of `events` and the param events of `params_in` (each sorted by
 /// frame) on block frames `from..from + n`, placed on chunk frames from `at`
-/// on. On one frame a param event comes before an event: a note sounds with
-/// the value its frame sets.
+/// on in a chunk of `chunk` frames (a point past it is skipped and counted by
+/// the delivery). On one frame a param event comes before an event: a note
+/// sounds with the value its frame sets.
 ///
 /// - A ramp moves from where its parameter stood at the end of the frame
 ///   before its own (the segment in flight there, else the value the node
@@ -62,6 +63,7 @@ pub(crate) fn take(
     from: usize,
     n: usize,
     at: usize,
+    chunk: Samples,
     cx: &Cx<'_>,
     segments: &mut SegmentPoints,
     params: &mut ParamDelivery,
@@ -72,6 +74,7 @@ pub(crate) fn take(
         params_in.partition_point(|e| e.offset.index() < from),
     );
     params.begin_walk();
+    segments.begin(chunk);
     // A block's first walk ends the hold of every parameter whose range the
     // block does not carry: the range is sent at frame 0 of each block a lane
     // runs, so a lane that stopped, was unwired or was removed lets go here.
@@ -81,7 +84,9 @@ pub(crate) fn take(
                 params.keep_hold(id);
             }
         }
-        params.end_holds(chunk_offset(at), |id| segments.release(id));
+        if let Some(at) = params.chunk_offset(at, chunk) {
+            params.end_holds(at, |id| segments.release(id));
+        }
     }
     // This call's frame `i` as the node's absolute frame.
     let base = cx.env.frame.get();
@@ -146,7 +151,9 @@ pub(crate) fn take(
                         // A step: it stops a segment in flight on its
                         // parameter.
                         segments.interrupt(id);
-                        params.point(id, chunk_offset(frame), value);
+                        if let Some(at) = params.chunk_offset(frame, chunk) {
+                            params.point(id, at, value);
+                        }
                     }
                 }
             }
@@ -179,7 +186,9 @@ pub(crate) fn take(
                 kind: ParamKind::Range(id, range),
                 ..
             }) => {
-                params.range(*id, chunk_offset(frame), *range);
+                if let Some(at) = params.chunk_offset(frame, chunk) {
+                    params.range(*id, at, *range);
+                }
             }
             Next::Event(e) => match e.kind {
                 EventKind::Midi(_) | EventKind::Harmony(_) => other(e, frame, params),
@@ -275,13 +284,6 @@ mod tests {
         const TOL: f64 = 1e-12;
         let (mut params, mut segments) = rig(&[7], 64);
         let len = 64;
-        let env = env(len, 1);
-        let cx = Cx {
-            env: &env,
-            arrival: Latency::ZERO,
-            history: TransportHistory::none(),
-            project: ProjectValues::NONE,
-        };
         let at = |i: usize, ramp: ParamRamp| {
             ParamEvent::ramp(Offset::of(Samples::new(i), Samples::new(len)), ramp)
         };
@@ -294,17 +296,7 @@ mod tests {
             ),
             at(40, ParamRamp::by_id(ParamId::new(7), 0.0, Samples::new(4))),
         ];
-        take(
-            &[],
-            &events,
-            0,
-            len,
-            0,
-            &cx,
-            &mut segments,
-            &mut params,
-            |_, _, _| {},
-        );
+        walk(&events, len, &mut segments, &mut params);
         let points: Vec<(u32, f64)> = params.changes().queues[0]
             .points
             .iter()
@@ -344,7 +336,6 @@ mod tests {
         let mut segments = SegmentPoints::default();
         segments.prepare(params.room());
         params.begin();
-        segments.begin(len);
         (params, segments, counters)
     }
 
@@ -416,13 +407,11 @@ mod tests {
         assert_eq!(queue(&mut params, a), [(0, 0.5), (4, 0.8)]);
         params.handed_off(true);
         params.begin();
-        segments.begin(16);
         let again = [ParamEvent::range(at(0), a, range(0.0, 0.9))];
         walk(&again, 16, &mut segments, &mut params);
         assert_eq!(queue(&mut params, a), []);
         params.handed_off(true);
         params.begin();
-        segments.begin(16);
         let gone = [ParamEvent::offset(at(12), step(a, 0.8))];
         walk(&gone, 16, &mut segments, &mut params);
         assert_eq!(queue(&mut params, a), [(0, 0.5), (12, 1.0)]);
@@ -470,13 +459,6 @@ mod tests {
         const TOL: f64 = 1e-12;
         let (mut params, mut segments) = rig(&[7], 64);
         let len = 64;
-        let env = env(len, 1);
-        let cx = Cx {
-            env: &env,
-            arrival: Latency::ZERO,
-            history: TransportHistory::none(),
-            project: ProjectValues::NONE,
-        };
         let off = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
         let events = [
             ParamEvent::ramp(
@@ -500,17 +482,7 @@ mod tests {
                 ParamRamp::by_id(ParamId::new(7), 0.0, Samples::new(2)),
             ),
         ];
-        take(
-            &[],
-            &events,
-            0,
-            len,
-            0,
-            &cx,
-            &mut segments,
-            &mut params,
-            |_, _, _| {},
-        );
+        walk(&events, len, &mut segments, &mut params);
         let points: Vec<(u32, f64)> = params.changes().queues[0]
             .points
             .iter()
@@ -615,7 +587,18 @@ mod tests {
             history: TransportHistory::none(),
             project: ProjectValues::NONE,
         };
-        take(&[], events, 0, len, 0, &cx, segments, params, |_, _, _| {});
+        take(
+            &[],
+            events,
+            0,
+            len,
+            0,
+            Samples::new(len),
+            &cx,
+            segments,
+            params,
+            |_, _, _| {},
+        );
     }
 
     /// **A parameter the plugin's list did not name keeps its start too.**
@@ -658,7 +641,6 @@ mod tests {
         walk(&step, 64, &mut segments, &mut params);
         params.handed_off(false);
         params.begin();
-        segments.begin(64);
         let ramp = [ParamEvent::ramp(
             off(10),
             ParamRamp::by_id(ParamId::new(7), 1.0, Samples::new(4)),
@@ -710,6 +692,7 @@ mod tests {
             0,
             len,
             0,
+            Samples::new(len),
             &cx,
             &mut segments,
             &mut params,
@@ -781,6 +764,7 @@ mod tests {
             0,
             64,
             0,
+            Samples::new(64),
             &cx,
             &mut segments,
             &mut delivery,
@@ -793,5 +777,43 @@ mod tests {
             .map(|p| p.sample_offset.get())
             .collect();
         assert_eq!(frames, [5, 10], "the param points land on frames 5 and 10");
+    }
+
+    /// **A point the walk places outside its chunk is skipped and counted once.**
+    /// A 16-frame piece placed at chunk frame 56 of a 64-frame chunk: a step on
+    /// piece frame 7 lands on the chunk's last frame, 63, and keeps it; a step on
+    /// piece frame 8 would land on frame 64, which the chunk does not have.
+    #[test]
+    fn a_walked_point_outside_the_chunk_is_skipped_and_counted_once() {
+        let address = ParamId::new(7);
+        let (mut params, mut segments) = rig(&[7], 64);
+        let env = env(16, 1);
+        let cx = Cx {
+            env: &env,
+            arrival: Latency::ZERO,
+            history: TransportHistory::none(),
+            project: ProjectValues::NONE,
+        };
+        let step = |i: usize, v: f64| {
+            ParamEvent::ramp(
+                Offset::of(Samples::new(i), Samples::new(16)),
+                ParamRamp::by_id(address, v, Samples::new(0)),
+            )
+        };
+        let events = [step(7, 0.25), step(8, 0.75)];
+        take(
+            &[],
+            &events,
+            0,
+            16,
+            56,
+            Samples::new(64),
+            &cx,
+            &mut segments,
+            &mut params,
+            |_, _, _| {},
+        );
+        assert_eq!(queue(&mut params, address), [(63, 0.25)]);
+        assert_eq!(params.losses().outside_chunk.get(), 1);
     }
 }

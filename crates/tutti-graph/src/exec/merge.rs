@@ -136,8 +136,12 @@ mod tests {
     use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Ump, Voice1};
     use tutti_units::Samples;
 
+    /// The block length the test offsets are in: past the largest offset any
+    /// test uses.
+    const BLOCK: Samples = Samples::new(64);
+
     fn at(offset: u32) -> Offset {
-        Offset::clamped(offset, Samples::new(u32::MAX as usize))
+        Offset::of(Samples::new(offset as usize), BLOCK)
     }
 
     fn ev(offset: u32, tag: u32) -> Event {
