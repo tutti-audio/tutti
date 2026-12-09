@@ -20,7 +20,6 @@ fn derive_text_enum
 fn derive_wire_enum
 fn params::impl::detached
 fn params::impl::from_config
-fn params::impl::new
 fn ranged::impl::get
 fn ranged::impl::masked
 fn ranged::impl::new

@@ -171,3 +171,60 @@ fn a_cells_config_states_its_params_unit_at_every_float() {
     assert_eq!(unit_of::<TableConfig<f64>, CUTOFF>(), hz);
     assert_eq!(unit_of::<Table<f32>, CUTOFF>(), hz);
 }
+
+/// A config that keeps its own constructors: the derive writes the required-argument
+/// one under the name `new =` gives, and a hand constructor builds through it.
+#[derive(Clone)]
+pub struct Checked {
+    seed: u64,
+    cells: CheckedCells,
+}
+
+#[derive(Clone, Debug, PartialEq, Params)]
+#[params(node = Checked, cells = CheckedCells, new = from_seed)]
+pub struct CheckedConfig {
+    #[required]
+    seed: u64,
+    #[param(Cutoff, default = Hz::new(250.0))]
+    cutoff: Hz,
+}
+
+/// The config's own fallible constructor: the one way a caller builds it.
+#[derive(Debug, PartialEq)]
+pub struct Odd;
+
+impl CheckedConfig {
+    pub fn new(seed: u64) -> Result<Self, Odd> {
+        if seed % 2 == 1 {
+            Err(Odd)
+        } else {
+            Ok(Self::from_seed(seed))
+        }
+    }
+}
+
+impl From<CheckedConfig> for Checked {
+    fn from(config: CheckedConfig) -> Self {
+        Self {
+            seed: config.seed,
+            cells: CheckedCells::from_config(&config),
+        }
+    }
+}
+
+/// A hand constructor builds through the derived one, so the seed it checked is the node's
+/// and a param's default is the one its attribute states.
+#[test]
+fn a_hand_constructor_builds_through_the_derived_one_and_a_default_is_its_attribute() {
+    assert_eq!(CheckedConfig::new(3), Err(Odd));
+    let node = Checked::from(CheckedConfig::new(4).expect("an even seed"));
+    assert_eq!(node.seed, 4);
+    assert_eq!(node.declared_set().get(UnitParam::Cutoff), Some(250.0));
+    let moved = CheckedConfig::new(4)
+        .expect("an even seed")
+        .cutoff(Hz::new(900.0));
+    assert_eq!(
+        Checked::from(moved).declared_set().get(UnitParam::Cutoff),
+        Some(900.0)
+    );
+}
