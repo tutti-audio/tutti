@@ -1998,8 +1998,17 @@ mod tests {
             }
             host.publish(seq);
             match side.handle(block(seq)).unwrap() {
-                Some(AudioReply::AudioProcessed { refusals, .. }) => {
-                    assert_eq!(refusals.input_pulls, 1, "block {seq}");
+                Some(AudioReply::AudioProcessed {
+                    refused,
+                    status,
+                    refusals,
+                    ..
+                }) => {
+                    assert!(!refused, "block {seq} was refused ({status:?})");
+                    assert_eq!(
+                        refusals.input_pulls, 1,
+                        "block {seq} ({status:?}, {refusals:?})"
+                    );
                 }
                 other => panic!("not a block's answer: {other:?}"),
             }
