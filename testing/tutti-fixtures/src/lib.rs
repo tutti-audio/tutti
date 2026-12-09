@@ -141,7 +141,7 @@ pub use vbap_mix::{bass_send, vbap_mix};
 #[cfg(feature = "vst3-cpp")]
 pub use vst3_cpp::{bundle_of, vst3_cpp_module};
 #[cfg(feature = "vst3-sdk")]
-pub use vst3_sdk::{SdkRecord, sdk_zeroed};
+pub use vst3_sdk::{SdkRecord, plugin_emits_point, sdk_zeroed};
 pub use wait::{HANG_GUARD, wait_until};
 pub use wave::WavePlanes;
 

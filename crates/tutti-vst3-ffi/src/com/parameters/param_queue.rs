@@ -3,7 +3,7 @@
 //! # Real-time safety
 //!
 //! The queue is one object, `{ param_id, points }`, in one
-//! [`AudioThreadCell`] (see [`super::event_list`]), and its drop count is an
+//! [`AudioThreadCell`] (see [`super::super::event_list`]), and its drop count is an
 //! atomic beside it. A plugin thread may be inside a COM entry point of the
 //! queue (it can keep the `IParamValueQueue*` and read it from a worker) when
 //! the host comes to stage the next block, so every borrow of the queue, the

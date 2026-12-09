@@ -55,6 +55,17 @@ impl Window {
         let rest = self.offset(at)?;
         Some(i32::try_from(rest.get()).unwrap_or(i32::MAX))
     }
+
+    /// The inverse of [`sample_offset`](Self::sample_offset): the window frame
+    /// `stamp` as a frame of the block, judged against the window's end
+    /// (which is at most the block's), or `None` for a negative stamp or one
+    /// at or past the window's length.
+    #[must_use]
+    pub fn block_offset(self, stamp: i32) -> Option<Offset> {
+        let end = self.start.get().checked_add(self.len.get())?;
+        let frame = self.start.get().checked_add(usize::try_from(stamp).ok()?)?;
+        Offset::new(Samples::new(frame), Samples::new(end))
+    }
 }
 
 /// One stretch of a block over which the transport is one reading: the
@@ -269,5 +280,20 @@ mod tests {
         assert_eq!(window().sample_offset(48), None);
         assert_eq!(window().sample_offset(-1), None);
         assert_eq!(Window::default().sample_offset(i32::MAX), Some(i32::MAX));
+    }
+
+    #[test]
+    fn a_block_offset_inverts_sample_offset_inside_the_window_and_is_none_outside() {
+        for stamp in [0, 1, 15] {
+            let at = window().block_offset(stamp).expect("inside");
+            assert_eq!(at.index(), 32 + stamp as usize);
+            assert_eq!(
+                window().sample_offset(i32::try_from(at.get()).unwrap()),
+                Some(stamp)
+            );
+        }
+        for stamp in [-1, 16, 17, i32::MAX] {
+            assert_eq!(window().block_offset(stamp), None, "stamp {stamp}");
+        }
     }
 }
