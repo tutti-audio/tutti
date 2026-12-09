@@ -327,10 +327,9 @@ pub use types::{
     BusInfo, BusType, ContentScale, EditorCapabilities, KeyswitchKind, NoteExpressionFlags,
     NoteExpressionIntValue, NoteExpressionType, NoteExpressionValue, ParameterChanges,
     ParameterFlags, ParameterPoint, ParameterQueue, PhysicalUiType, PlainRange, PluginInfo,
-    PrefetchSupport, ProbedClasses, ProcessContextRequirements, ProcessMode, ProcessOutput,
-    ProcessOutputRef, TransportInfo, UnitId, Vst3KeyswitchInfo, Vst3NoteExpressionInfo,
-    Vst3ParameterInfo, Vst3ProgramListInfo, Vst3Sample, Vst3UnitInfo, WindowHandle, WireMidi,
-    to_process_context,
+    PrefetchSupport, ProcessContextRequirements, ProcessMode, ProcessOutput, ProcessOutputRef,
+    TransportInfo, UnitId, Vst3KeyswitchInfo, Vst3NoteExpressionInfo, Vst3ParameterInfo,
+    Vst3ProgramListInfo, Vst3Sample, Vst3UnitInfo, WindowHandle, WireMidi, to_process_context,
 };
 
 // Test-only global allocator for RT-safety regression tests. Panics on

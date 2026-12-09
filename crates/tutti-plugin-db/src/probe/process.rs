@@ -267,9 +267,9 @@ mod tests {
     /// `TimedOut` after the caller's deadline.
     #[test]
     fn a_listing_wins_over_how_the_wait_ended() {
-        use tutti_plugin_types::{Described, PluginClass, PluginDescriptor, PluginId};
+        use tutti_plugin_types::{PluginClass, PluginDescriptor, PluginId};
         let timeout = Duration::from_secs(15);
-        let plugins = vec![Described::new(
+        let plugins = vec![(
             PluginId::Clap("a.plugin".into()),
             PluginDescriptor::new("A", PluginClass::Unknown),
         )];

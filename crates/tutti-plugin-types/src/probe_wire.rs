@@ -185,17 +185,17 @@ pub fn read_result(result: &Path) -> Result<Option<ProbeOutcome>, ResultError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Cacheability, Described, MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths,
-    };
+    use crate::{Cacheability, MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths};
 
     fn described_as(cacheability: Cacheability) -> ProbeOutcome {
-        let plugin = |id: &str, widths| Described {
-            id: Some(PluginId::Clap(id.into())),
-            descriptor: PluginDescriptor {
-                widths,
-                ..PluginDescriptor::new(id, PluginClass::Unknown)
-            },
+        let plugin = |id: &str, widths| {
+            (
+                PluginId::Clap(id.into()),
+                PluginDescriptor {
+                    widths,
+                    ..PluginDescriptor::new(id, PluginClass::Unknown)
+                },
+            )
         };
         let listing = Listing::new(vec![
             plugin("test", Some(Widths::BOTH)),
@@ -364,12 +364,14 @@ mod tests {
         let plugins = verdicts
             .into_iter()
             .enumerate()
-            .map(|(k, (tail, latency))| Described {
-                id: Some(PluginId::Vst2(k as u32)),
-                descriptor: PluginDescriptor {
-                    measured: Some(measured(tail, latency)),
-                    ..PluginDescriptor::new("", PluginClass::Unknown)
-                },
+            .map(|(k, (tail, latency))| {
+                (
+                    PluginId::Vst2(k as u32),
+                    PluginDescriptor {
+                        measured: Some(measured(tail, latency)),
+                        ..PluginDescriptor::new("", PluginClass::Unknown)
+                    },
+                )
             })
             .collect();
         let outcome = ProbeOutcome::Described(Listing::new(plugins).into());
@@ -436,10 +438,10 @@ mod tests {
             MeasureFailure::TimedOut { rate, block },
         ];
         let outcome = ProbeOutcome::Described(ProbeListing {
-            listing: Listing::new(vec![Described {
-                id: None,
-                descriptor: PluginDescriptor::new("", PluginClass::Unknown),
-            }]),
+            listing: Listing::new(vec![(
+                PluginId::Vst2(1),
+                PluginDescriptor::new("", PluginClass::Unknown),
+            )]),
             unmeasured: failures
                 .into_iter()
                 .map(|failure| Unmeasured {
@@ -462,7 +464,7 @@ mod tests {
             .listing
             .plugins()
             .iter()
-            .map(|p| p.id.clone().unwrap())
+            .map(|(id, _)| id.clone())
             .collect();
         assert_eq!(
             ids,

@@ -114,15 +114,22 @@ fn main() -> ExitCode {
     };
     let outcome = match described {
         Ok(read) if read.listing.plugins().is_empty() => ProbeOutcome::Failed(ProbeRefusal::Empty),
-        Ok(mut read) => {
+        Ok(read) => {
             // The listing is written before any plugin is loaded for its widths,
             // so a plugin that dies loading costs the widths and not the listing:
             // the host reads the result file whatever the exit.
             if let Err(code) = write(&result, &ProbeOutcome::Described(read.clone())) {
                 return code;
             }
-            read_widths(main, &path, format, read.listing.plugins_mut());
-            ProbeOutcome::Described(read)
+            let ProbeListing {
+                listing,
+                unmeasured,
+            } = read;
+            let plugins = read_widths(main, &path, format, listing.plugins().to_vec());
+            ProbeOutcome::Described(ProbeListing {
+                listing: listing.replacing_plugins(plugins),
+                unmeasured,
+            })
         }
         Err(refusal) => ProbeOutcome::Failed(refusal),
     };

@@ -110,11 +110,7 @@ fn describing_a_bundle_lists_every_class_including_one_that_will_not_create() {
     assert_eq!(classes.len(), 4, "the factory lists four audio classes");
 
     let described = Vst3Loaded::probe_all(&path).expect("describes");
-    let listed: Vec<_> = described
-        .classes()
-        .iter()
-        .map(|i| (i.id, i.name.clone()))
-        .collect();
+    let listed: Vec<_> = described.iter().map(|i| (i.id, i.name.clone())).collect();
     assert_eq!(listed, classes);
     let ids: std::collections::HashSet<_> = classes.iter().map(|c| c.0).collect();
     assert_eq!(ids.len(), 4, "one id per class");

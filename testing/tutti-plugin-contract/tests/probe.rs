@@ -31,7 +31,9 @@ use tutti_plugin_types::{
     Measured, NotChecked, PROBE_FLOOR, SampleRate, Samples, StateHash, TailVerdict,
 };
 use tutti_plugin_types::{Locator, PluginDescriptor, PluginId, PluginRef};
-use tutti_plugin_types::{ProbeDeath, ProbeError, ProbeExit, ProbeOutcome, ProbeRefusal};
+use tutti_plugin_types::{
+    ProbeDeath, ProbeError, ProbeExit, ProbeListing, ProbeOutcome, ProbeRefusal,
+};
 use tutti_vst2_author::shell::{ALPHA_ID, ALPHA_NAME, BETA_ID, BETA_NAME};
 use tutti_vst2_host::Vst2Loaded;
 
@@ -821,22 +823,26 @@ fn a_spent_budget_loads_no_plugin_and_the_probe_finishes() {
     );
 
     assert_eq!(status.code(), Some(i32::from(ProbeExit::Written.code())));
-    let Some(ProbeOutcome::Described {
-        plugins,
-        cacheability,
+    let Some(ProbeOutcome::Described(ProbeListing {
+        listing,
         unmeasured,
-    }) = outcome
+    })) = outcome
     else {
         panic!("a described result: {outcome:?}");
     };
-    assert_eq!(cacheability, tutti_plugin_types::Cacheability::Cacheable);
-    let ids: Vec<_> = plugins.iter().map(|p| p.id.clone()).collect();
     assert_eq!(
-        ids,
-        [FACTORY_FIRST, FACTORY_SECOND].map(|text| Some(factory_id(text)))
+        listing.cacheability(),
+        tutti_plugin_types::Cacheability::Cacheable
     );
-    assert!(plugins.iter().all(|p| p.descriptor.measured.is_none()));
-    let lost: Vec<_> = unmeasured.iter().map(|u| Some(u.plugin.clone())).collect();
+    let ids: Vec<_> = listing.plugins().iter().map(|(id, _)| id.clone()).collect();
+    assert_eq!(ids, [FACTORY_FIRST, FACTORY_SECOND].map(factory_id));
+    assert!(
+        listing
+            .plugins()
+            .iter()
+            .all(|(_, descriptor)| descriptor.measured.is_none())
+    );
+    let lost: Vec<_> = unmeasured.iter().map(|u| u.plugin.clone()).collect();
     assert_eq!(lost, ids, "each plugin lost its own rows");
     assert!(
         unmeasured
@@ -961,7 +967,7 @@ mod host_watch {
         assert!(
             matches!(
                 tutti_plugin_types::read_result(&result),
-                Ok(Some(ProbeOutcome::Described { .. }))
+                Ok(Some(ProbeOutcome::Described(_)))
             ),
             "the probe wrote its result"
         );

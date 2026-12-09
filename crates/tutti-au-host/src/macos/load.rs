@@ -9,8 +9,8 @@ use std::path::Path;
 
 use tutti_au_ffi::declared_components;
 use tutti_plugin_types::{
-    Described, EditorPresence, LoadStage, MainThreadMarker, MainWorkHandle, PluginClass,
-    PluginDescriptor, PluginError, PluginFormat, PluginId, PluginRef, PluginResult, SampleRate,
+    EditorPresence, LoadStage, MainThreadMarker, MainWorkHandle, PluginClass, PluginDescriptor,
+    PluginError, PluginFormat, PluginId, PluginRef, PluginResult, SampleRate,
 };
 
 use crate::component::component_info;
@@ -92,13 +92,13 @@ impl AuLoaded {
     /// # Errors
     /// [`PluginError::Load`] at `Scanning`: `path` is not a bundle that declares an
     /// Audio Unit, or none of its units is registered.
-    pub fn describe_all(path: &Path) -> PluginResult<Vec<Described>> {
+    pub fn describe_all(path: &Path) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
         let units = declared(path)?;
         let found: Vec<_> = units
             .iter()
             .filter_map(|(id, key)| {
                 let info = find_component(*key).ok().and_then(component_info)?;
-                Some(Described::new(
+                Some((
                     id.clone(),
                     PluginDescriptor {
                         name: info.name,

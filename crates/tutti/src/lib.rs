@@ -850,11 +850,11 @@ pub mod plugin {
     pub use tutti_plugin_types::bundle::ModuleKind;
     pub use tutti_plugin_types::features::{FeatureReport, Features};
     pub use tutti_plugin_types::{
-        AuComponentType, AutomationModeError, Axis, BridgeLosses, ChunkOutcomes, ClapFeature,
-        ContentScale, ControlRole, EditOutcome, EditorPresence, EmptyVersionText, Helper,
-        InvalidContentScale, IpcError, IpcResult, KeyEvent, KeyUse, LatencyVerdict, LinearRange,
-        Locator, Measured, NotChecked, ParamFlags, ParamRole, ParamSteps, ParamUnit, ParameterInfo,
-        PipelineCounts, PlainMap, PlainUnit, PluginClass, PluginError, PluginFormat,
+        AuComponentType, AutomationModeError, Axis, BridgeLosses, Cacheability, ChunkOutcomes,
+        ClapFeature, ContentScale, ControlRole, EditOutcome, EditorPresence, EmptyVersionText,
+        Helper, InvalidContentScale, IpcError, IpcResult, KeyEvent, KeyUse, LatencyVerdict,
+        LinearRange, Locator, Measured, NotChecked, ParamFlags, ParamRole, ParamSteps, ParamUnit,
+        ParameterInfo, PipelineCounts, PlainMap, PlainUnit, PluginClass, PluginError, PluginFormat,
         PluginParamRange, PluginTooWide, PluginVersion, ProbeConfig, ServerLosses, StateError,
         StateHash, TailVerdict, UnknownExtension, Verdict, VersionText, Vst2Category, Vst3PlugType,
         Vst3SubCategories,

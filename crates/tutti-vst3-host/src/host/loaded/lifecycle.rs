@@ -1,7 +1,6 @@
 //! Loading, initialization and the plugin's requests and notifications.
 
 use super::*;
-use crate::ProbedClasses;
 use crate::host::midi_mapping::{declared_assignments, scan};
 use tutti_plugin_types::{
     Cacheability, MainThreadMarker, MainWorkHandle, PluginId, PluginRef, PluginVersion, Uid,
@@ -24,38 +23,12 @@ impl Vst3Loaded {
     /// 32-bit only, whatever the plugin has. A loaded instance's
     /// [`info`](tutti_plugin_types::Control::info) is the answer for them.
     ///
-    /// The classes come with the file's [`Cacheability`]: the factory's
-    /// `kClassesDiscardable` makes it [`Uncacheable`](Cacheability::Uncacheable),
-    /// and a factory whose `getFactoryInfo` fails is read as cacheable.
-    ///
     /// # Errors
     ///
     /// Returns [`Vst3Error::LoadFailed`] if the file is missing, the DSO can't be
     /// opened, the factory is empty, or no audio class is found.
-    pub fn probe_all(path: impl AsRef<Path>) -> Result<ProbedClasses> {
-        let path = path.as_ref();
-        check_exists(path)?;
-        // A probe answers metadata, so its panic count has no reader.
-        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
-        ensure_has_classes(&library, path)?;
-
-        let classes = audio_classes(&library);
-        if classes.is_empty() {
-            return Err(Vst3Error::LoadFailed {
-                path: path.to_path_buf(),
-                stage: LoadStage::Factory,
-                cause: LoadCause::NoAudioClass,
-            });
-        }
-        let cacheability = match library.factory_info() {
-            Some(info) if info.classes_discardable() => Cacheability::Uncacheable,
-            _ => Cacheability::Cacheable,
-        };
-        let infos = classes
-            .iter()
-            .map(|class| build_plugin_info_raw(&library, class))
-            .collect();
-        Ok(ProbedClasses::new(infos, cacheability))
+    pub fn probe_all(path: impl AsRef<Path>) -> Result<Vec<PluginInfo>> {
+        read_classes(path.as_ref()).map(|(infos, _)| infos)
     }
 
     /// Loads a VST3 plugin: the bundle's first audio class, or the one
@@ -577,4 +550,33 @@ pub(super) fn find_audio_class(library: &Library, path: &Path) -> Result<AudioCl
             stage: LoadStage::Factory,
             cause: LoadCause::NoAudioClass,
         })
+}
+
+/// The metadata of every audio class the factory of the file at `path` lists, and
+/// whether the factory allows that list to be cached: its `kClassesDiscardable`
+/// makes it [`Uncacheable`](Cacheability::Uncacheable), and a factory whose
+/// `getFactoryInfo` fails is read as cacheable. No component is created.
+pub(crate) fn read_classes(path: &Path) -> Result<(Vec<PluginInfo>, Cacheability)> {
+    check_exists(path)?;
+    // A probe answers metadata, so its panic count has no reader.
+    let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
+    ensure_has_classes(&library, path)?;
+
+    let classes = audio_classes(&library);
+    if classes.is_empty() {
+        return Err(Vst3Error::LoadFailed {
+            path: path.to_path_buf(),
+            stage: LoadStage::Factory,
+            cause: LoadCause::NoAudioClass,
+        });
+    }
+    let cacheability = match library.factory_info() {
+        Some(info) if info.classes_discardable() => Cacheability::Uncacheable,
+        _ => Cacheability::Cacheable,
+    };
+    let infos = classes
+        .iter()
+        .map(|class| build_plugin_info_raw(&library, class))
+        .collect();
+    Ok((infos, cacheability))
 }

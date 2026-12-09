@@ -19,7 +19,7 @@ use tutti_units::Normalized;
 use vst::Category;
 use vst::{PluginInstance, PluginLoadError, PluginLoader};
 
-use tutti_plugin_types::{Described, PluginDescriptor, PluginId, PluginRef, PluginVersion};
+use tutti_plugin_types::{PluginDescriptor, PluginId, PluginRef, PluginVersion};
 
 use crate::error::{LoadStage, Result, Vst2Error};
 use crate::host::{HostState, MIDI_OUT_QUEUE_CAPACITY, PARAM_QUEUE_CAPACITY, ParameterChange};
@@ -303,14 +303,17 @@ impl Vst2Loaded {
     ///
     /// As [`load`](Self::load), and [`LoadStage::Initialization`] for a shell that names no
     /// sub-plugin.
-    pub fn describe_all(main: MainThreadMarker, path: impl AsRef<Path>) -> Result<Vec<Described>> {
+    pub fn describe_all(
+        main: MainThreadMarker,
+        path: impl AsRef<Path>,
+    ) -> Result<Vec<(PluginId, PluginDescriptor)>> {
         let path = path.as_ref();
         // Every instance here closes on this thread before the next opens, so its
         // collector never receives work.
         let (_collector, work) = tutti_plugin_types::MainWork::new();
         let first = Self::load(main, &work, path)?;
         if first.metadata.category != Vst2Category::Shell {
-            return Ok(vec![Described::new(
+            return Ok(vec![(
                 PluginId::Vst2(first.metadata.id),
                 first.descriptor.clone(),
             )]);
@@ -328,10 +331,8 @@ impl Vst2Loaded {
         Ok(subs
             .into_iter()
             .map(|sub| match Self::load_plugin(main, &work, path, sub.id) {
-                Ok(loaded) => {
-                    Described::new(PluginId::Vst2(sub.id as u32), loaded.descriptor.clone())
-                }
-                Err(_) => Described::new(
+                Ok(loaded) => (PluginId::Vst2(sub.id as u32), loaded.descriptor.clone()),
+                Err(_) => (
                     PluginId::Vst2(sub.id as u32),
                     PluginDescriptor {
                         name: sub.name,

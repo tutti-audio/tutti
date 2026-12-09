@@ -152,7 +152,13 @@ mod tests {
             PluginFormat::Clap,
             timeout,
         ))
-        .map(|read| read.listing.into_plugins())
+        .map(|read| {
+            read.listing
+                .into_plugins()
+                .into_iter()
+                .map(|(id, d)| Described::new(id, d))
+                .collect()
+        })
     }
 
     /// **Dropping the probe's future kills and reaps its child**: the future loses a
@@ -242,7 +248,7 @@ mod tests {
     #[test]
     fn a_listing_written_before_the_probe_died_is_the_result() {
         use tutti_plugin_types::{ProbeOutcome, write_result};
-        let listed = vec![Described::new(
+        let listed = vec![(
             PluginId::Clap("a.plugin".into()),
             tutti_plugin_types::PluginDescriptor::new(
                 "A",
@@ -263,7 +269,13 @@ mod tests {
             &format!("cp {} \"$2\"\nkill -SEGV $$", prepared.display()),
         );
         let result = probe(&locator, Duration::from_secs(60));
-        assert_eq!(result, Ok(listed));
+        assert_eq!(
+            result,
+            Ok(listed
+                .into_iter()
+                .map(|(id, descriptor)| Described::new(id, descriptor))
+                .collect())
+        );
     }
 
     /// **The plugins a measuring probe could not measure come back with the
@@ -280,7 +292,7 @@ mod tests {
         write_result(
             &prepared,
             &ProbeOutcome::Described(ProbeListing {
-                listing: Listing::new(vec![Described::new(
+                listing: Listing::new(vec![(
                     PluginId::Clap("a.plugin".into()),
                     tutti_plugin_types::PluginDescriptor::new(
                         "A",

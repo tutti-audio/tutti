@@ -19,7 +19,8 @@ use std::sync::Arc;
 use tracing::{debug, info, warn};
 use tutti_platform::WeakExecutor;
 use tutti_plugin_types::{
-    MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeListing, ProbeRefusal, Unmeasured,
+    Described, MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeListing, ProbeRefusal,
+    Unmeasured,
 };
 use tutti_rt::{Mutex, Tally, TallyWriter};
 
@@ -667,7 +668,13 @@ impl Job {
             }) => {
                 let probed = FileRow::probed(format, facts)
                     .cacheability(listing.cacheability())
-                    .plugins(listing.into_plugins());
+                    .plugins(
+                        listing
+                            .into_plugins()
+                            .into_iter()
+                            .map(|(id, descriptor)| Described::new(id, descriptor))
+                            .collect(),
+                    );
                 match probed.build() {
                     Ok(row) => (ScanOutcome::New, Some(RowChange::put(key, row)), unmeasured),
                     // A probe that read the file as another format than it was asked
@@ -957,14 +964,14 @@ mod tests {
     use futures_lite::future::block_on;
     use std::future::ready;
 
-    /// A CLAP plugin listing named `name`.
     /// A probe's answer for `plugins`, cacheable, with nothing unmeasured.
-    fn listing_of(plugins: Vec<Described>) -> ProbeListing {
+    fn listing_of(plugins: Vec<(PluginId, PluginDescriptor)>) -> ProbeListing {
         Listing::new(plugins).into()
     }
 
-    fn described(name: &str) -> Described {
-        Described::new(
+    /// A CLAP plugin listing named `name`.
+    fn described(name: &str) -> (PluginId, PluginDescriptor) {
+        (
             PluginId::Clap(name.into()),
             PluginDescriptor::new(name, PluginClass::Unknown),
         )
@@ -975,8 +982,8 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
     use tutti_plugin_types::{
-        Cacheability, Described, Listing, LoadStage, PluginClass, PluginDescriptor, PluginId,
-        ProbeDeath, ProbeExit, ProbeRefusal, ResultError, Uid,
+        Cacheability, Listing, LoadStage, PluginClass, PluginDescriptor, PluginId, ProbeDeath,
+        ProbeExit, ProbeRefusal, ResultError, Uid, Widths,
     };
 
     fn create_fake_plugin(dir: &Path, name: &str) -> PathBuf {
@@ -1000,17 +1007,17 @@ mod tests {
             .unwrap();
     }
 
-    /// A listing named after the file, with no id and no class.
-    fn named_plugin(path: &Path) -> Described {
+    /// A listing named after the file, with no class, by an id of the file's format.
+    fn named_plugin(path: &Path) -> (PluginId, PluginDescriptor) {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-        Described {
-            id: None,
-            descriptor: PluginDescriptor::new(name, PluginClass::Unknown),
-        }
+            .unwrap_or("unknown");
+        let id = match PluginFormat::from_path(path) {
+            Some(PluginFormat::Vst3) => PluginId::Vst3(Uid::new([1; 16])),
+            _ => PluginId::Clap(name.into()),
+        };
+        (id, PluginDescriptor::new(name, PluginClass::Unknown))
     }
 
     fn filename_probe(
@@ -1066,7 +1073,7 @@ mod tests {
     /// A scanner whose probe counts its calls and answers `answer`.
     fn counting_scanner(
         dir: &Path,
-        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
+        answer: fn(&Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure>,
     ) -> (Scanner, Arc<AtomicUsize>) {
         counting_scanner_as(dir, answer, Cacheability::Cacheable)
     }
@@ -1074,7 +1081,7 @@ mod tests {
     /// [`counting_scanner`] whose probe says its listing has `cacheability`.
     fn counting_scanner_as(
         dir: &Path,
-        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
+        answer: fn(&Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure>,
         cacheability: Cacheability,
     ) -> (Scanner, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1092,7 +1099,7 @@ mod tests {
         (scanner, calls)
     }
 
-    fn named(path: &Path) -> Result<Vec<Described>, ProbeFailure> {
+    fn named(path: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
         Ok(vec![named_plugin(path)])
     }
 
@@ -1161,7 +1168,7 @@ mod tests {
         }
     }
 
-    fn crashes(_: &Path) -> Result<Vec<Described>, ProbeFailure> {
+    fn crashes(_: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
         Err(crashed())
     }
 
@@ -1549,13 +1556,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn probe_plugin_fallback_returns_metadata() {
-        let meta = named_plugin(Path::new("/plugins/My Reverb.vst3"));
-        assert_eq!(meta.descriptor.name, "My Reverb");
-        assert_eq!(meta.id, None, "a file name holds no id");
-    }
-
     /// The consequence rather than the classification: once a crash is
     /// recorded, the scanner must stop re-probing it. Not writing a row once
     /// meant every scan paid a subprocess spawn to rediscover the same crash.
@@ -1599,7 +1599,7 @@ mod tests {
 
     // New tests.
 
-    fn two_plugins(path: &Path) -> Result<Vec<Described>, ProbeFailure> {
+    fn two_plugins(path: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
         let first = named_plugin(path);
         let second = described("second");
         Ok(vec![first, second])
@@ -1644,22 +1644,44 @@ mod tests {
     }
 
     /// A file whose plugin says its listing is not to be cached is probed again
-    /// by every scan, its time unchanged.
+    /// by every scan, its time unchanged: each rescan reports it new and the row it
+    /// replaces loses what an earlier read had measured.
     ///
     /// Spec: tutti.load.describe#4
     #[test]
     fn rescanning_an_unchanged_uncacheable_file_reprobes_it() {
+        fn widths_read(path: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
+            named(path).map(|plugins| {
+                plugins
+                    .into_iter()
+                    .map(|(id, descriptor)| {
+                        let widths = Some(Widths::BOTH);
+                        (
+                            id,
+                            PluginDescriptor {
+                                widths,
+                                ..descriptor
+                            },
+                        )
+                    })
+                    .collect()
+            })
+        }
         let dir = TempDir::new().unwrap();
         let plugins_dir = plugins_dir(&dir);
         let plugin = create_fake_plugin(&plugins_dir, "a.clap");
+        let (reading, _) = counting_scanner_as(dir.path(), widths_read, Cacheability::Uncacheable);
         let (scanner, calls) = counting_scanner_as(dir.path(), named, Cacheability::Uncacheable);
         let mut db = PluginDb::new();
 
-        scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
+        scan_dirs(&reading, &mut db, [&plugins_dir], no_save).unwrap();
+        assert!(db.plugins().all(|p| p.descriptor.widths.is_some()));
         let second = scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
+        let third = scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
 
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert_eq!(second.added(), 1);
+        assert_eq!((second.added(), third.added()), (1, 1));
+        assert!(db.plugins().all(|p| p.descriptor.widths.is_none()));
         assert_eq!(
             db.row(&plugin).unwrap().cacheability(),
             Some(Cacheability::Uncacheable)
@@ -1837,7 +1859,12 @@ mod tests {
             db.apply(RowChange::put(
                 p,
                 FileRow::probed(PluginFormat::Clap, &facts)
-                    .plugins(stale)
+                    .plugins(
+                        stale
+                            .into_iter()
+                            .map(|(id, descriptor)| Described::new(id, descriptor))
+                            .collect(),
+                    )
                     .build()
                     .expect("ids of the row's format"),
             ));
@@ -1930,7 +1957,7 @@ mod tests {
     /// parked, the sender that releases it, and the probe count.
     fn gated_scanner(
         dir: &Path,
-        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
+        answer: fn(&Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure>,
     ) -> (
         Scanner,
         std::sync::mpsc::Receiver<PathBuf>,
@@ -1971,7 +1998,7 @@ mod tests {
         }));
     }
 
-    fn environmental(_: &Path) -> Result<Vec<Described>, ProbeFailure> {
+    fn environmental(_: &Path) -> Result<Vec<(PluginId, PluginDescriptor)>, ProbeFailure> {
         Err(ProbeError::ProbeNotFound.into())
     }
 

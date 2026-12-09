@@ -41,6 +41,7 @@ mod editor;
 mod lifecycle;
 
 pub use lifecycle::class_id;
+pub(crate) use lifecycle::read_classes;
 mod parameters;
 pub(crate) use parameters::unit_groups;
 mod state;

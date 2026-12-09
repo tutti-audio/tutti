@@ -5,13 +5,13 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Cacheability, Describe, Described, EditorPresence, InProcess, Listing, MainThreadMarker,
-    MainWorkHandle, OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
+    Cacheability, Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle,
+    OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::control::{descriptor_of, plugin_error};
 use super::editor_instance::Vst3Editor;
-use super::loaded::{LoadOptions, Vst3Loaded};
+use super::loaded::{LoadOptions, Vst3Loaded, read_classes};
 
 impl InProcess for Vst3Loaded {
     fn load_in_process(
@@ -43,20 +43,19 @@ impl Describe for Vst3Loaded {
     /// listing is uncacheable when the factory sets `kClassesDiscardable`.
     fn describe(_main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
         let module = native_module_path(path, ModuleKind::Vst3)?;
-        let probed = Vst3Loaded::probe_all(&module).map_err(plugin_error)?;
+        let (classes, cacheability) = read_classes(&module).map_err(plugin_error)?;
         let listing = Listing::new(
-            probed
-                .classes()
+            classes
                 .iter()
                 .map(|info| {
-                    Described::new(
+                    (
                         PluginId::Vst3(info.id),
                         descriptor_of(info, EditorPresence::Unknown),
                     )
                 })
                 .collect(),
         );
-        Ok(match probed.cacheability() {
+        Ok(match cacheability {
             Cacheability::Cacheable => listing,
             Cacheability::Uncacheable => listing.uncacheable(),
         })

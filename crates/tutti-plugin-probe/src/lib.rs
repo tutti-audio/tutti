@@ -10,7 +10,7 @@
 use std::path::Path;
 use tutti_platform::Deadline;
 use tutti_plugin_types::{
-    Described, Listing, MainThreadMarker, PluginFormat, PluginId, ProbeListing, ProbeRefusal,
+    Listing, MainThreadMarker, PluginDescriptor, PluginFormat, PluginId, ProbeListing, ProbeRefusal,
 };
 
 /// The format a file is read as: `format` when the caller names one, and the
@@ -24,7 +24,7 @@ fn routing(path: &Path, format: Option<PluginFormat>) -> Option<PluginFormat> {
 /// could not be read. A CLAP factory gives each plugin it lists, a VST3 factory
 /// each audio class, an AU bundle each unit it declares, a VST2 shell each
 /// sub-plugin; any other file is one plugin. The listing comes with its
-/// [`Cacheability`]: whether the file's plugin lets it be kept.
+/// [`Cacheability`](tutti_plugin_types::Cacheability): whether the file's plugin lets it be kept.
 /// `main` proves the caller is on the main thread, which VST2's load needs and the
 /// other formats' probes do not.
 ///
@@ -61,9 +61,9 @@ pub fn read_widths(
     main: MainThreadMarker,
     path: &Path,
     format: Option<PluginFormat>,
-    plugins: &mut [Described],
-) {
-    read_widths_with_host(main, path, format, plugins);
+    plugins: Vec<(PluginId, PluginDescriptor)>,
+) -> Vec<(PluginId, PluginDescriptor)> {
+    read_widths_with_host(main, path, format, plugins)
 }
 
 /// The plugins a measuring probe was asked about: which one takes the state.
@@ -127,16 +127,17 @@ mod hosted;
 )))]
 mod hosted {
     use super::{
-        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeListing, ProbeRefusal,
-        routing,
+        MainThreadMarker, Measuring, Path, PluginDescriptor, PluginFormat, PluginId, ProbeListing,
+        ProbeRefusal, routing,
     };
 
     pub(super) fn read_widths(
         _main: MainThreadMarker,
         _path: &Path,
         _format: Option<PluginFormat>,
-        _plugins: &mut [Described],
-    ) {
+        plugins: Vec<(PluginId, PluginDescriptor)>,
+    ) -> Vec<(PluginId, PluginDescriptor)> {
+        plugins
     }
 
     pub(super) fn with_host(
