@@ -1308,7 +1308,7 @@ mod tests {
 
     /// A slab of `samples` frames, stereo each way, and the host's end that
     /// keeps its memory alive.
-    fn slab(samples: usize) -> (impl Sized, SlabWriter) {
+    fn slab(samples: usize) -> (SlabWriter, SlabWriter) {
         let layout = SlabLayout::new(
             samples,
             FloatWidth::F32,
@@ -1824,7 +1824,7 @@ mod tests {
     }
 
     /// [`seated`] for any end, as a load hands it.
-    fn seated_end(plugin: Box<dyn RenderEnd>) -> (RenderLink, RenderSide, impl Sized) {
+    fn seated_end(plugin: Box<dyn RenderEnd>) -> (RenderLink, RenderSide, SlabWriter) {
         let (mut link, mut side) = link().expect("bells");
         let (host, writer) = slab(FRAMES);
         link.attach_slab(writer).unwrap();
@@ -1988,8 +1988,15 @@ mod tests {
         )
         .expect("the shared AU loads as the server loads it");
         assert!(state_error.is_none(), "the pull state was restored");
-        let (_link, mut side, _host) = seated_end(seat);
+        let (_link, mut side, mut host) = seated_end(seat);
         for seq in 1..=2 {
+            // The host's input, as the contract case sends it, so the pulls stage.
+            for (ch, base) in [0.25f32, 0.5].into_iter().enumerate() {
+                let ramp: Vec<f32> = (0..FRAMES).map(|i| base + i as f32 * 0.001).collect();
+                host.write::<f32>(seq, ch, &ramp)
+                    .expect("the input channel");
+            }
+            host.publish(seq);
             match side.handle(block(seq)).unwrap() {
                 Some(AudioReply::AudioProcessed { refusals, .. }) => {
                     assert_eq!(refusals.input_pulls, 1, "block {seq}");

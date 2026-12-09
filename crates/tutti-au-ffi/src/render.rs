@@ -700,11 +700,14 @@ unsafe fn fill_input(
                             answered(out, staged, requested, lead)
                         })
                 }
-                None => scratch.silence.get_mut(ch).map(|c| {
+                None => {
                     // A unit may process a null-pointer pull's buffers in place.
-                    c.fill(f32::SILENCE);
-                    c
-                }),
+                    let mut silence = scratch.silence.get_mut(ch);
+                    if let Some(c) = silence.as_deref_mut() {
+                        c.fill(f32::SILENCE);
+                    }
+                    silence
+                }
             };
             match supplied {
                 Some(src) if planar => {
