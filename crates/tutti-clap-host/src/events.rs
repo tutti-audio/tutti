@@ -2385,6 +2385,10 @@ impl EventSink for OutputEventList {
     }
 
     fn push(&mut self, event: PluginEvent<'_>) -> bool {
+        if matches!(&event, PluginEvent::Sysex { data, .. } if data.is_empty()) {
+            // An empty payload stores nothing: no mark, no refusal.
+            return true;
+        }
         let Some(mark) = self.admits(&event) else {
             return false;
         };
@@ -3390,6 +3394,40 @@ mod tests {
         let long = vec![0x55; SYSEX_BUFFER_BYTES + 1];
         assert!(!list.push(PluginEvent::Sysex { event, data: &long }));
         assert!(list.push(note_at(20)));
+        assert_eq!(list.events_refused(), 1);
+    }
+
+    /// **An empty SysEx stores nothing and moves no order mark.** In a
+    /// 64-frame block an empty SysEx at 30 is accepted and counts nothing, so
+    /// a note at 20 is kept; a note at 20 after a real note at 30 is refused.
+    /// Spec: tutti.notes.amb#4
+    #[test]
+    fn an_empty_sysex_does_not_move_the_order() {
+        let sysex_at = |time, data| {
+            let event = clap_event_midi_sysex {
+                header: clap_event_header {
+                    size: header_size::<clap_event_midi_sysex>(),
+                    time,
+                    space_id: CLAP_CORE_EVENT_SPACE_ID,
+                    type_: CLAP_EVENT_MIDI_SYSEX,
+                    flags: 0,
+                },
+                port_index: 0,
+                buffer: std::ptr::null(),
+                size: 0,
+            };
+            PluginEvent::Sysex { event, data }
+        };
+        let mut list = OutputEventList::new(OutputRooms::new(8));
+        list.begin_block(64);
+        assert!(list.push(sysex_at(30, &[])));
+        assert!(list.push(note_at(20)));
+        assert_eq!(list.events().len(), 1);
+        assert_eq!(list.events_refused(), 0);
+
+        list.begin_block(64);
+        assert!(list.push(note_at(30)));
+        assert!(!list.push(note_at(20)));
         assert_eq!(list.events_refused(), 1);
     }
 

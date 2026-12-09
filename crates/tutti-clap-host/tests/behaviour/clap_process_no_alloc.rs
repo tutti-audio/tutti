@@ -1085,16 +1085,24 @@ fn output_outside_the_block_or_out_of_order_is_refused_and_counted() {
 fn output_in_time_order_is_never_refused() {
     let _lock = PROBE_LOCK.lock();
     reset_probe();
+    set_switch_u32(b"tutti_test_plugin_set_render_mode\0", 4); // Notes: MIDI thru
     let mut inst = load_probe();
     let mut bufs = StereoBufs::new();
     let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
+    let notes = [
+        (at(10), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
+        (at(20), midi::note_off(MidiChannel::FIRST, 60, 0)),
+    ];
     let ctx = ClapProcessContext {
+        midi: &notes,
         transport: Some(&transport),
         ..Default::default()
     };
     set_sysex_output(2, 16);
     set_param_output(4, 50);
-    drive(&mut inst, &mut bufs, 16, &ctx).expect("process");
+    drive(&mut inst, &mut bufs, 15, &ctx).expect("warm-up blocks should succeed");
+    let (_, note_offs, _) = drive_and_read_output(&mut inst, &mut bufs, &notes);
+    assert_eq!(note_offs, 1, "the echoed note-off reaches the output");
     assert_eq!(inst.output_events_refused(), 0);
 }
 
