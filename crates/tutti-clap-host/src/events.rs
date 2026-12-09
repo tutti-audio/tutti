@@ -3320,6 +3320,23 @@ mod tests {
         assert_eq!(list.lost(), 1 + 2);
     }
 
+    /// A SysEx carrying `data`, pushed at `time`.
+    fn sysex_at(time: u32, data: &[u8]) -> PluginEvent<'_> {
+        let event = clap_event_midi_sysex {
+            header: clap_event_header {
+                size: header_size::<clap_event_midi_sysex>(),
+                time,
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_MIDI_SYSEX,
+                flags: 0,
+            },
+            port_index: 0,
+            buffer: std::ptr::null(),
+            size: 0,
+        };
+        PluginEvent::Sysex { event, data }
+    }
+
     /// A note-on pushed at `time`.
     fn note_at(time: u32) -> PluginEvent<'static> {
         match ClapEvent::note_on(time, 0, 60, 0.5) {
@@ -3378,21 +3395,8 @@ mod tests {
     fn a_refused_event_does_not_move_the_order() {
         let mut list = OutputEventList::new(OutputRooms::new(8));
         list.begin_block(64);
-        let mut event = clap_event_midi_sysex {
-            header: clap_event_header {
-                size: header_size::<clap_event_midi_sysex>(),
-                time: 30,
-                space_id: CLAP_CORE_EVENT_SPACE_ID,
-                type_: CLAP_EVENT_MIDI_SYSEX,
-                flags: 0,
-            },
-            port_index: 0,
-            buffer: std::ptr::null(),
-            size: 0,
-        };
-        event.header.time = 30;
         let long = vec![0x55; SYSEX_BUFFER_BYTES + 1];
-        assert!(!list.push(PluginEvent::Sysex { event, data: &long }));
+        assert!(!list.push(sysex_at(30, &long)));
         assert!(list.push(note_at(20)));
         assert_eq!(list.events_refused(), 1);
     }
@@ -3403,21 +3407,6 @@ mod tests {
     /// Spec: tutti.notes.amb#4
     #[test]
     fn an_empty_sysex_does_not_move_the_order() {
-        let sysex_at = |time, data| {
-            let event = clap_event_midi_sysex {
-                header: clap_event_header {
-                    size: header_size::<clap_event_midi_sysex>(),
-                    time,
-                    space_id: CLAP_CORE_EVENT_SPACE_ID,
-                    type_: CLAP_EVENT_MIDI_SYSEX,
-                    flags: 0,
-                },
-                port_index: 0,
-                buffer: std::ptr::null(),
-                size: 0,
-            };
-            PluginEvent::Sysex { event, data }
-        };
         let mut list = OutputEventList::new(OutputRooms::new(8));
         list.begin_block(64);
         assert!(list.push(sysex_at(30, &[])));
@@ -3460,28 +3449,13 @@ mod tests {
     #[test]
     fn output_sysex_is_bounded_by_the_pool_and_counted() {
         let mut list = OutputEventList::new(OutputRooms::new(32));
-        let event = clap_event_midi_sysex {
-            header: clap_event_header {
-                size: header_size::<clap_event_midi_sysex>(),
-                time: 0,
-                space_id: CLAP_CORE_EVENT_SPACE_ID,
-                type_: CLAP_EVENT_MIDI_SYSEX,
-                flags: 0,
-            },
-            port_index: 0,
-            buffer: std::ptr::null(),
-            size: 0,
-        };
         let short = [0xF0, 1, 2, 0xF7];
         let long = vec![0x55; SYSEX_BUFFER_BYTES + 1];
         let mut accepted = 0;
         assert_no_alloc::assert_no_alloc(|| {
-            assert!(!list.push(PluginEvent::Sysex { event, data: &long }));
+            assert!(!list.push(sysex_at(0, &long)));
             for _ in 0..SYSEX_POOL_BUFFERS + 2 {
-                accepted += usize::from(list.push(PluginEvent::Sysex {
-                    event,
-                    data: &short,
-                }));
+                accepted += usize::from(list.push(sysex_at(0, &short)));
             }
             list.clear();
         });
