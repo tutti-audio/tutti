@@ -16,7 +16,7 @@ use super::loop_span::Loop;
 use super::memory_source::VoiceWindow;
 use super::types::PlayDirection;
 use tutti_graph_node::ParamSet;
-use tutti_rt::{AtomicCell, Mutex, Param, Publisher};
+use tutti_rt::{AtomicCell, Mutex, Param, Publisher, Reader};
 use tutti_units::{Amplitude, PlaybackRate, UnitParam};
 
 use super::command::GainError;
@@ -92,6 +92,11 @@ impl FreeRunning {
     /// The cell the node reads, which is the node's published entry.
     pub(crate) fn cell(&self) -> &SteeringCell {
         &self.cell
+    }
+
+    /// A reader of the cell, which the node lends once per block.
+    pub(crate) fn reader(&self) -> Reader<Steering> {
+        self.cell.reader()
     }
 
     /// Edits the steering under the lock and publishes the result. Control

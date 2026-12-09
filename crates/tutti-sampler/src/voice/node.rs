@@ -138,7 +138,7 @@ impl sealed::Drive for Free {
     }
 
     fn lent(head: &FreeRunning) -> Lent<Steering> {
-        Lent::reading(head.cell().reader(), head.current())
+        Lent::reading(head.reader(), head.current())
     }
 
     fn current(head: &FreeRunning) -> Steering {
@@ -234,7 +234,7 @@ impl<D: sealed::Windowed> sealed::Drive for D {
 ///   fits ([`VoiceNodeControls::steering`], [`VoiceNodeControls::window_cell`]).
 /// - loop, direction and speed: not scalars, so the controls publish them to a
 ///   cell the node reads once per block, latest wins, allocation-free. A disk
-///   voice's loop and direction are its [`StreamHandle`]'s, which the controls
+///   voice's loop and direction are its [`StreamHandle`](crate::StreamHandle)'s, which the controls
 ///   own (a streamed [`VoiceNodeConfig`](super::node_config::VoiceNodeConfig)).
 ///
 /// # Forks
@@ -243,7 +243,7 @@ impl<D: sealed::Windowed> sealed::Drive for D {
 /// fork is that copy made to share nothing with the live node
 /// (`Voice::fork_copy`: its own gain cell; a disk voice reading its file
 /// itself), moved to the window, loop, direction and speed the node's cells
-/// hold now ([`DriveCells::detached`]) and set to the gain last set, with a
+/// hold now and set to the gain last set, with a
 /// vocoder of its own. It reads its render's
 /// transport from its block's `Env`. A disk voice's node
 /// forks only for an offline render.
