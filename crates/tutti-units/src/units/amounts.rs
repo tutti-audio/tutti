@@ -285,30 +285,30 @@ impl Spread {
     pub const DIFFUSE: Spread = Spread::MAX;
 }
 
-unit! {
-    /// Mid/side stereo width. `0` collapses to mono, `1` leaves the image
-    /// unchanged, and above `1` widens it past the source.
-    ///
-    /// Not an [`Amplitude`] despite the matching range: it scales the *side*
-    /// component against the mid, so it reshapes the stereo image rather than
-    /// making the signal louder. Typing it as a gain would invite it into
-    /// signal multiplications where it does not belong.
-    pub struct StereoWidth(f64): Unit, Ordered, Bounded;
-}
+/// Mid/side stereo width, `0..=12`. `0` collapses to mono, `1` leaves the image
+/// unchanged, and above `1` widens it past the source.
+///
+/// The ceiling `12` is the widest figure the engine produces: a panner spreading a source
+/// over `180` degrees in steps of `15`. A width above it is not a width, and
+/// [`new`](Self::new) refuses it; [`clamped`](Self::clamped) (`Unit::from_raw`) saturates,
+/// a NaN reading the neutral `1`.
+///
+/// Not an [`Amplitude`] despite the matching range: it scales the *side*
+/// component against the mid, so it reshapes the stereo image rather than
+/// making the signal louder. Typing it as a gain would invite it into
+/// signal multiplications where it does not belong.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = StereoWidthOutOfRange, min = 0.0, max = 12.0, neutral = 1.0)]
+pub struct StereoWidth(f64);
 
 impl StereoWidth {
     /// Collapsed to mono.
-    pub const MONO: StereoWidth = StereoWidth(0.0);
+    pub const MONO: StereoWidth = StereoWidth::MIN;
     /// The source image, unchanged.
-    pub const NATURAL: StereoWidth = StereoWidth(1.0);
-
-    /// Constrain to non-negative. Deliberately no upper bound — widening past
-    /// the source is a legitimate effect. NaN stays NaN.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> StereoWidth {
-        StereoWidth(if v < 0.0 { 0.0 } else { v })
-    }
+    pub const NATURAL: StereoWidth = StereoWidth::NEUTRAL;
 }
 
 /// A word length in bits, `1..=32`: the resolution a quantizer keeps. A depth of

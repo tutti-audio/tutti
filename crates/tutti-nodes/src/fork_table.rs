@@ -52,7 +52,7 @@ fn a_fork_starts_from_the_values_set_and_shares_no_cell() {
         }),
         ("stereo_width", || {
             assert_param_fork(StereoWidthNode::<f32>::from(
-                StereoWidthConfig::new().width(StereoWidth::new(0.5)),
+                StereoWidthConfig::new().width(StereoWidth::of(0.5)),
             ))
         }),
         ("hysteresis", || {

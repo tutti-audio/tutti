@@ -72,8 +72,8 @@ fn azimuth_rotation_stays_on_the_circle() {
 fn elevation_saturates_where_azimuth_wraps() {
     // Same numbers, opposite correct answers — which is why one angle
     // type could not serve both. Past the pole, elevation stops.
-    assert_eq!(Elevation::new_clamped(120.0), Elevation::UP);
-    assert_eq!(Elevation::new_clamped(-120.0), Elevation::DOWN);
+    assert_eq!(Elevation::clamped(120.0), Elevation::UP);
+    assert_eq!(Elevation::clamped(-120.0), Elevation::DOWN);
     // Where the identical azimuth input wraps to the far side instead.
     assert_eq!(Azimuth(120.0).wrap(), Azimuth(120.0));
     assert_eq!(Azimuth(200.0).wrap(), Azimuth(-160.0));

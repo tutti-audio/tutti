@@ -79,17 +79,21 @@ impl Azimuth {
     }
 }
 
-unit! {
-    /// Height above the horizontal plane, in degrees. `-90` = directly below,
-    /// `0` = level, `+90` = directly overhead.
-    ///
-    /// A *saturating* coordinate, and this is the whole reason it is a separate
-    /// type from [`Azimuth`]. The poles are endpoints, not a seam: tilting past
-    /// straight up does not continue over the top and come out behind you at
-    /// this layer, it stops. So ordering and `clamp` — traps on a circle — are
-    /// exactly right here.
-    pub struct Elevation(f64): Unit, Ordered, Bounded, Signed;
-}
+/// Height above the horizontal plane, in degrees, `-90..=90`. `-90` = directly below,
+/// `0` = level, `+90` = directly overhead.
+///
+/// A *saturating* coordinate, and this is the whole reason it is a separate
+/// type from [`Azimuth`]. The poles are endpoints, not a seam: tilting past
+/// straight up does not continue over the top and come out behind you at
+/// this layer, it stops. So ordering and `clamp` — traps on a circle — are
+/// exactly right here. [`new`](Self::new) refuses a value past a pole;
+/// [`clamped`](Self::clamped) (`Unit::from_raw`) saturates, a NaN reading level.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = ElevationOutOfRange, min = -90.0, max = 90.0, neutral = 0.0)]
+pub struct Elevation(f64);
 // NOT `Additive`: `Elevation + Elevation` is a position sum with no
 // origin, and it would also bypass the pole clamp. `tilt_by` is the addition.
 
@@ -116,25 +120,17 @@ impl Direction {
 
 impl Elevation {
     /// Directly below.
-    pub const DOWN: Elevation = Elevation(-90.0);
+    pub const DOWN: Elevation = Elevation::MIN;
     /// The horizontal plane.
-    pub const LEVEL: Elevation = Elevation(0.0);
+    pub const LEVEL: Elevation = Elevation::NEUTRAL;
     /// Directly overhead.
-    pub const UP: Elevation = Elevation(90.0);
-
-    /// Constrain to the pole-to-pole range. Saturating, unlike
-    /// [`Azimuth::wrap`] — the distinction the split exists to enforce.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Elevation {
-        Elevation(v).clamp(Self::DOWN, Self::UP)
-    }
+    pub const UP: Elevation = Elevation::MAX;
 
     /// Tilt by a signed arc, clamped at the poles. The replacement for `+`.
     #[inline]
     #[must_use]
     pub fn tilt_by(self, arc: ArcDegrees) -> Elevation {
-        Elevation::new_clamped(self.0 + arc.0)
+        Elevation::from_raw(self.0 + arc.0)
     }
 
     /// Straight-line interpolation, `t` in `0..=1`. Correct here precisely
@@ -142,7 +138,7 @@ impl Elevation {
     #[inline]
     #[must_use]
     pub fn lerp(self, to: Elevation, t: f64) -> Elevation {
-        Elevation::new_clamped(self.0 + (to.0 - self.0) * t)
+        Elevation::from_raw(self.0 + (to.0 - self.0) * t)
     }
 }
 

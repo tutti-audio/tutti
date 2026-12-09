@@ -25,7 +25,7 @@
 //! The shimmer's own layout and controls are in [`ShimmerLayout`](crate::ShimmerLayout).
 
 use tutti_units::{
-    Bipolar, Db, Gain, Hz, Mix, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
+    Bipolar, Db, Gain, Hz, Interval, Mix, SampleRate, SampleSpan, Samples, Seconds, StereoWidth,
 };
 
 use super::kind::FreezeControls;
@@ -68,7 +68,7 @@ const RATES: (Hz, Hz) = (Hz::new(0.05), Hz::new(5.0));
 /// The shortest RT60 a control may ask for, and the least a [`MaxDecay`] holds.
 pub const MIN_DECAY: Seconds = Seconds::new(0.05);
 /// The widest stereo image.
-const MAX_WIDTH: f64 = 2.0;
+const MAX_WIDTH: StereoWidth = StereoWidth::of(2.0);
 /// The wet gain at or below which the network is silent.
 const SILENT_WET: Db = Db::new(-120.0);
 /// The loudest wet gain.
@@ -233,11 +233,7 @@ impl FdnLayout {
             .clamp(Seconds::ZERO, MAX_PRE_DELAY);
         let depth = c.modulation.get().abs().min(1.0);
         let mod_rate = c.rate.finite_or(d.rate).clamp(RATES.0, RATES.1);
-        let width = c
-            .width
-            .finite_or(StereoWidth::NATURAL)
-            .get()
-            .clamp(0.0, MAX_WIDTH);
+        let width = c.width.min(MAX_WIDTH);
         let wet = {
             let w = c.wet;
             if w.get().is_nan() {
@@ -330,7 +326,7 @@ impl FdnLayout {
             output: NetworkOutputMap { rows },
             loop_delay: SampleSpan::ZERO,
         }));
-        out.width = StereoWidth::new(width);
+        out.width = width;
         out.wet = wet;
     }
 }

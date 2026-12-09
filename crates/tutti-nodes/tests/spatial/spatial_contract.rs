@@ -28,7 +28,7 @@ fn node() -> HrtfBinauralNode<f32> {
     let bytes = synthetic_hrir_sphere(rate, 64);
     // Born at the contract's rate; the graph prepares it at that rate too.
     let node = hrtf::<f32>(&bytes).expect("the sphere parses");
-    aim(&node.param_set(), Azimuth::new(90.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(90.0), Elevation::of(0.0));
     node
 }
 

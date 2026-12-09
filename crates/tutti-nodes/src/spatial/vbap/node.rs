@@ -152,7 +152,7 @@ pub struct VbapPannerNode<F: Float> {
     /// The bearing (wrapped onto the circle when read), the height (clamped to the poles when
     /// read), the VBAP diffusion `0..1` (how many speakers a point source is smeared across;
     /// see [`Spread`]: it is not a `Mix`, because it blends nothing) and the mid/side stereo
-    /// width `0..` (1.0 is unchanged, above 1.0 is wider than the source; not an `Amplitude`
+    /// width `0..=12` (1.0 is unchanged, above 1.0 is wider than the source; not an `Amplitude`
     /// despite the matching range: it scales the SIDE component against the mid, see
     /// [`StereoWidth`]).
     cells: VbapPannerCells,
@@ -243,14 +243,14 @@ impl<F: Float> VbapPannerNode<F> {
         driven: &[Option<&[f64]>; 4],
         cells: (Azimuth, Elevation, Spread, StereoWidth),
     ) {
-        // A control signal shorter than the block reads as the cell. A control signal is the unit's `f64`; the
-        // angles are `f64`, so a driven coordinate widens here, once per grid point, and
-        // `Spread` and `StereoWidth` hold an `f32`.
+        // A control signal shorter than the block reads as the cell. A driven coordinate is the
+        // control signal's value at the grid point; `block` resolves it against the cell, and
+        // `Spread`, `StereoWidth` and `Elevation` are clamped and `Azimuth` wrapped from the result.
         let signal = |k: usize| driven[k].and_then(|signal| signal.get(at)).copied();
         let azimuth = self.good.azimuth.block(signal(0), cells.0.get());
         let elevation = self.good.elevation.block(signal(1), cells.1.get());
         let spread = Spread::clamped(self.good.spread.block(signal(2), cells.2.get()));
-        let width = StereoWidth::new(self.good.width.block(signal(3), cells.3.get()));
+        let width = StereoWidth::clamped(self.good.width.block(signal(3), cells.3.get()));
         let whole = !self.seated;
         steer(
             &mut self.aim_azimuth,
@@ -260,7 +260,7 @@ impl<F: Float> VbapPannerNode<F> {
         );
         steer(
             &mut self.aim_elevation,
-            Elevation::new_clamped(elevation),
+            Elevation::clamped(elevation),
             whole || signal(1).is_some(),
             self.steps,
         );
