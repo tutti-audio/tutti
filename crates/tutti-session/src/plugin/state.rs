@@ -294,8 +294,10 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// plugin has answered: the values the owed and untold writes were made
     /// against are replaced, so none is sent again and a write made after the
     /// call is of the new epoch. A refused call never reaches here and ends
-    /// nothing. Then what the session does when the plugin has answered it, whatever
-    /// became of that future: a task on the session's executor awaits the
+    /// nothing.
+    ///
+    /// When the plugin has answered, whatever became of that future, a task on
+    /// the session's executor awaits the
     /// plugin's answer and, when it took the call, leaves the note
     /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` send
     /// the `pending` writes, read the parameters again and load `mirror` into
