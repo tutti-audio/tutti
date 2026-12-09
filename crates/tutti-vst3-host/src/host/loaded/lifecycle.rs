@@ -8,49 +8,25 @@ use tutti_plugin_types::{
 use tutti_vst3_ffi::RestartFlags;
 
 impl Vst3Loaded {
-    /// Reads a plugin's metadata without initializing it.
+    /// Reads the metadata of every audio-effect class the factory lists
+    /// (`kVstAudioEffectClass`), one [`PluginInfo`] per class id, without creating a
+    /// component.
     ///
-    /// Loads the library and reads the factory's class info, but never calls
-    /// `initialize()` or `setActive()`. Safe for plugins that would otherwise
-    /// pop license dialogs or hit the network during a full load.
+    /// Loads the library and reads the factory's class info, but never creates a
+    /// component, calls `initialize()` or `setActive()`. Safe for plugins that would
+    /// otherwise pop license dialogs or hit the network during a full load. A class
+    /// that will not instantiate is listed: [`load`](Self::load) learns that.
     ///
     /// The bus counts, the MIDI buses and the 64-bit answer are not read: the
     /// SDK allows those queries (`getBusCount`, `canProcessSampleSize`) only on
-    /// an initialized component, so the result carries none, no MIDI and
+    /// an initialized component, so each result carries none, no MIDI and
     /// 32-bit only, whatever the plugin has. A loaded instance's
     /// [`info`](tutti_plugin_types::Control::info) is the answer for them.
     ///
     /// # Errors
     ///
-    /// Returns [`Vst3Error::LoadFailed`] if the
-    /// file is missing, the DSO can't be opened, the factory is empty, no
-    /// audio class is found, or the component cannot be created.
-    pub fn probe(path: impl AsRef<Path>) -> Result<PluginInfo> {
-        let path = path.as_ref();
-        check_exists(path)?;
-        // A probe answers metadata, so its panic count has no reader.
-        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
-        ensure_has_classes(&library, path)?;
-
-        let class = find_audio_class(&library, path)?;
-        library
-            .module()
-            .check_instantiable(&class.cid)
-            .map_err(|e| Vst3Error::PluginError {
-                stage: LoadStage::Instantiation,
-                source: e,
-            })?;
-        Ok(build_plugin_info_raw(&library, &class))
-    }
-
-    /// Reads the metadata of every audio-effect class the factory lists
-    /// (`kVstAudioEffectClass`), one [`PluginInfo`] per class id, as
-    /// [`probe`](Self::probe) reads the first. A class the factory lists but cannot create is
-    /// left out; the error is the first such class's when none can be created.
-    ///
-    /// # Errors
-    ///
-    /// As [`probe`](Self::probe).
+    /// Returns [`Vst3Error::LoadFailed`] if the file is missing, the DSO can't be
+    /// opened, the factory is empty, or no audio class is found.
     pub fn probe_all(path: impl AsRef<Path>) -> Result<Vec<PluginInfo>> {
         let path = path.as_ref();
         check_exists(path)?;
@@ -66,23 +42,10 @@ impl Vst3Loaded {
                 cause: LoadCause::NoAudioClass,
             });
         }
-        let mut infos = Vec::new();
-        let mut refused = None;
-        for class in &classes {
-            match library.module().check_instantiable(&class.cid) {
-                Ok(()) => infos.push(build_plugin_info_raw(&library, class)),
-                Err(e) => {
-                    refused.get_or_insert(Vst3Error::PluginError {
-                        stage: LoadStage::Instantiation,
-                        source: e,
-                    });
-                }
-            }
-        }
-        match (infos.is_empty(), refused) {
-            (true, Some(e)) => Err(e),
-            _ => Ok(infos),
-        }
+        Ok(classes
+            .iter()
+            .map(|class| build_plugin_info_raw(&library, class))
+            .collect())
     }
 
     /// Loads a VST3 plugin: the bundle's first audio class, or the one
@@ -484,12 +447,12 @@ pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
 }
 
 /// Assembles `PluginInfo` from a class descriptor and the factory. Used by
-/// both [`Vst3Loaded::probe`] (which never creates the processor) and
+/// both [`Vst3Loaded::probe_all`] (which never creates a component) and
 /// [`Vst3Loaded::load`].
 ///
 /// The bus counts, the MIDI buses and the 64-bit answer are left at their
 /// empty defaults: the SDK allows those queries only on an initialized
-/// component. `probe` never initializes, and the load path reads them after
+/// component. `probe_all` never initializes, and the load path reads them after
 /// `initialize` (`Vst3Loaded::reconcile_bus_counts`).
 pub(super) fn build_plugin_info_raw(library: &Library, class: &AudioClass) -> PluginInfo {
     // The class's own vendor wins over the factory's: `ipluginbase.h:357`
