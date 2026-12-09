@@ -22,11 +22,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use tutti_graph_node::NodeKey;
-use tutti_platform::Instant;
 use tutti_plugin_types::StateError;
 use tutti_units::{Normalized, ParamId};
 
-use super::{Gate, ParamValues, PluginLoaded};
+use super::{Ask, Gate, ParamValues, PluginLoaded};
 use crate::{PeerState, RecoveryFailure, Saved};
 
 /// What a loop's task ended with.
@@ -68,14 +67,13 @@ pub(crate) enum Arrival {
         /// The plugin instance the save was asked of.
         gate: Gate,
         saved: Box<Saved>,
-        /// When the save was asked for.
-        asked: Instant,
+        ask: Ask,
     },
     /// A state snapshot ended with its state.
     Snapshot {
         node: NodeKey,
         token: Arc<()>,
-        asked: Instant,
+        ask: Ask,
         state: Result<tutti_plugin_types::PluginState, StateError>,
     },
 }
@@ -129,24 +127,24 @@ impl Post {
         &self,
         node: NodeKey,
         token: Arc<()>,
-        asked: Instant,
+        ask: Ask,
         state: Result<tutti_plugin_types::PluginState, StateError>,
     ) {
         let _ = self.0.send(Arrival::Snapshot {
             node,
             token,
-            asked,
+            ask,
             state,
         });
     }
 
     /// An app's project save the plugin answered.
-    pub(crate) fn saved(&self, node: NodeKey, gate: Gate, saved: Saved, asked: Instant) {
+    pub(crate) fn saved(&self, node: NodeKey, gate: Gate, saved: Saved, ask: Ask) {
         let _ = self.0.send(Arrival::Saved {
             node,
             gate,
             saved: Box::new(saved),
-            asked,
+            ask,
         });
     }
 

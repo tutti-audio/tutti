@@ -27,7 +27,7 @@ use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
 use super::inbox::Post;
-use super::{AnyPlugin, Gate, HostedPlugin, PluginCall, Race};
+use super::{AnyPlugin, Ask, Gate, HostedPlugin, PluginCall, Race};
 use crate::session::parts::Loop;
 use crate::{
     AppKey, Clock, Key, KeyError, NoSuchNode, OtherPeer, PeerError, PeerState, SavedPeer, Session,
@@ -122,8 +122,8 @@ pub struct SaveState {
     pub(super) call: PluginCall<PluginState, StateError>,
     plugin: Option<PluginRef>,
     /// Where a [`StateUse::Project`] save's answer goes as the plugin's last
-    /// good state, and when the save was asked for, on the phase clock.
-    feeds: Option<(Landing, tutti_platform::Instant)>,
+    /// good state.
+    feeds: Option<SaveFeed>,
 }
 
 impl Future for SaveState {
@@ -138,14 +138,24 @@ impl Future for SaveState {
                 .expect("a future is not polled once ready");
             let saved =
                 Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending);
-            if let Some((landing, asked)) = this.feeds.take() {
-                landing
-                    .post
-                    .saved(landing.node, landing.gate, saved.clone(), asked);
+            if let Some(feed) = this.feeds.take() {
+                feed.post
+                    .saved(feed.node, feed.gate, saved.clone(), feed.ask);
             }
             saved
         })
     }
+}
+
+/// Where a [`StateUse::Project`] save's answer is posted: the plugin it was
+/// asked of and the ask.
+#[derive(Debug)]
+struct SaveFeed {
+    post: Post,
+    node: NodeKey,
+    /// The plugin instance the save was asked of.
+    gate: Gate,
+    ask: Ask,
 }
 
 /// Where a plugin took a state or a preset: the note it leaves in the plugin
@@ -223,22 +233,13 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         state_use: StateUse,
     ) -> SaveState {
-        let race = Race::of(
-            hosted,
-            &self.plugins.timer,
-            tutti_platform::Instant::now(),
-            hosted.timeouts().state,
-        );
-        // A capture is dated on the phase clock, as the periodic snapshot's is.
-        let asked = self.plugins.now;
-        let feeds = (state_use == StateUse::Project).then(|| {
-            let landing = Landing {
-                post: self.plugins.inbox.post(),
-                node,
-                gate: hosted.gate.clone(),
-                served: !hosted.runs_in_process(),
-            };
-            (landing, asked)
+        let ask = hosted.ask();
+        let race = Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state);
+        let feeds = (state_use == StateUse::Project).then(|| SaveFeed {
+            post: self.plugins.inbox.post(),
+            node,
+            gate: hosted.gate.clone(),
+            ask,
         });
         SaveState {
             call: PluginCall::new(hosted.handle.save_state(state_use), race),

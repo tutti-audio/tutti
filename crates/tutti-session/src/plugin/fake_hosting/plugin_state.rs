@@ -392,13 +392,77 @@ fn a_project_save_answered_ok_becomes_the_last_good_state() {
     let (mut s, node, fake) = hosted();
     fake.with_state(vec![7, 7]);
     assert_eq!(last_good(&s, node), None);
-    let phase_now = s.plugins.now;
+    let before = tutti_platform::Instant::now();
     let saved = save_and_await(&s, node, StateUse::Project).unwrap();
+    let after = tutti_platform::Instant::now();
     land(&mut s);
     let (bytes, taken) = last_good(&s, node).expect("the save fed the capture");
     assert_eq!(bytes, saved.state().bytes());
     assert_eq!(bytes, vec![7, 7]);
-    assert_eq!(taken, phase_now, "a save is dated on the phase clock");
+    assert!(before <= taken && taken <= after, "dated at its ask");
+}
+
+/// **A save is dated at its own ask, whatever the phase clock reads**
+/// (state.last#1): a phase clock left far behind does not date it.
+#[test]
+fn a_save_is_dated_at_its_ask_not_on_a_stale_phase_clock() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![7]);
+    s.plugins.now -= std::time::Duration::from_secs(3_600);
+    let before = tutti_platform::Instant::now();
+    save_and_await(&s, node, StateUse::Project).unwrap();
+    let after = tutti_platform::Instant::now();
+    land(&mut s);
+    let (_, taken) = last_good(&s, node).expect("the save fed the capture");
+    assert!(before <= taken && taken <= after);
+}
+
+/// Asks a Project save of the plugin at `node`, sent now.
+fn ask_save(s: &Session, node: Key<AnyPlugin>) -> crate::SaveState {
+    let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
+    s.saving(node.erase(), hosted, StateUse::Project)
+}
+
+/// **A slow periodic capture asked before an app's save never replaces it**,
+/// whatever order the answers land in (state.last#1).
+#[test]
+fn a_periodic_capture_asked_before_a_save_does_not_replace_it() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![9]);
+    let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
+    let (token, periodic) = (std::sync::Arc::clone(&hosted.snapshot_token), hosted.ask());
+    let saving = ask_save(&s, node);
+    let saved = tutti_fixtures::block_on_between(saving, || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+    .unwrap();
+    land(&mut s);
+    assert!(!s.land_snapshot(
+        node.erase(),
+        &token,
+        periodic,
+        Ok(tutti_plugin_types::PluginState::new(vec![1])),
+    ));
+    let (bytes, _) = last_good(&s, node).expect("held");
+    assert_eq!(bytes, saved.state().bytes());
+    assert_eq!(bytes, vec![9]);
+}
+
+/// **Two saves answered out of their ask order leave the later ask's state**
+/// (state.last#1).
+#[test]
+fn two_saves_answered_out_of_order_leave_the_later_ask() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![1]);
+    let first = ask_save(&s, node);
+    fake.with_state(vec![2]);
+    let second = ask_save(&s, node);
+    let run = || s.plugins.run_main_work(Some(tutti_fixtures::main_thread()));
+    tutti_fixtures::block_on_between(second, run).unwrap();
+    tutti_fixtures::block_on_between(first, run).unwrap();
+    land(&mut s);
+    let (bytes, _) = last_good(&s, node).expect("held");
+    assert_eq!(bytes, vec![2]);
 }
 
 /// **A save dropped before it resolves, and a duplicate save that resolved,
@@ -427,14 +491,13 @@ fn an_older_save_answer_does_not_replace_a_newer_capture() {
     let (mut s, node, _fake) = hosted();
     let key = node.erase();
     let gate = s.graph.plugins.get(&key).unwrap().gate.clone();
-    let older = tutti_platform::Instant::now();
-    let newer = older + std::time::Duration::from_secs(1);
+    let hosted = s.graph.plugins.get(&key).unwrap();
+    let (older, newer, latest) = (hosted.ask(), hosted.ask(), hosted.ask());
     s.land_saved(key, &gate, saved_of(plugin(), vec![2]), newer);
     s.land_saved(key, &gate, saved_of(plugin(), vec![1]), older);
-    assert_eq!(last_good(&s, node), Some((vec![2], newer)));
-    let latest = newer + std::time::Duration::from_secs(1);
+    assert_eq!(last_good(&s, node), Some((vec![2], newer.at)));
     s.land_saved(key, &gate, saved_of(plugin(), vec![3]), latest);
-    assert_eq!(last_good(&s, node), Some((vec![3], latest)));
+    assert_eq!(last_good(&s, node), Some((vec![3], latest.at)));
 }
 
 /// **A save answered by the plugin before a replacement lands nowhere.**

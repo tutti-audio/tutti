@@ -141,13 +141,14 @@
 use crate::Target;
 use std::future::{Future as _, IntoFuture as _};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use std::time::Duration;
 
 use tutti_platform::Instant;
 use tutti_plugin_types::{MainThreadMarker, StateUse};
-use tutti_rt::Mutex;
+use tutti_rt::{Generation, Mutex};
 
 use tutti_graph_node::NodeKey;
 use tutti_plugin::catalog::Plugin as HostPlugin;
@@ -1004,6 +1005,8 @@ pub(crate) struct HostedPlugin {
     /// The state captured while the plugin was healthy, with when its capture
     /// was asked for ([`StateView::last_good`]).
     snapshot: Option<Capture>,
+    /// The next place in the order of this plugin's capture asks ([`HostedPlugin::ask`]).
+    asks: AtomicU32,
     /// A snapshot left out of a reload ([`StateRestore::Withheld`]), kept for
     /// the host ([`StateView::withheld`]); later
     /// snapshots go to `snapshot` and never replace it.
@@ -1258,6 +1261,7 @@ impl HostedPlugin {
             told: false,
             bypass: crate::bypass::BypassSync::default(),
             snapshot: None,
+            asks: AtomicU32::new(0),
             withheld: None,
             probation_until: None,
             reload: Reload::default(),
@@ -1554,19 +1558,35 @@ impl HostedPlugin {
         outgoing
     }
 
-    /// Keeps `saved`, whose capture was asked for at `asked`, as the plugin's
-    /// last good state. An older ask than the one held is refused (returns
-    /// `false`): the one writer of the capture, for a periodic snapshot and an
-    /// app's save alike.
-    fn capture(&mut self, saved: Saved, asked: Instant) -> bool {
-        if self.snapshot.as_ref().is_some_and(|c| asked < c.taken) {
+    /// Keeps `saved`, whose capture was `ask`ed, as the plugin's last good
+    /// state. An ask earlier in the order than the one held is refused (returns
+    /// `false`), whenever its answer arrives and whatever the dates: the one
+    /// writer of the capture, for a periodic snapshot and an app's save alike.
+    /// A capture is dated on the clock of [`Instant::now`] read at its ask,
+    /// never on the phase clock.
+    fn capture(&mut self, saved: Saved, ask: Ask) -> bool {
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|c| !ask.seq.has_reached(c.seq))
+        {
             return false;
         }
         self.snapshot = Some(Capture {
             saved,
-            taken: asked,
+            taken: ask.at,
+            seq: ask.seq,
         });
         true
+    }
+
+    /// A capture asked for now: the instant it is asked at, read here, and
+    /// its place in this plugin's order of asks.
+    pub(crate) fn ask(&self) -> Ask {
+        Ask {
+            at: Instant::now(),
+            seq: Generation::new(self.asks.fetch_add(1, Ordering::Relaxed)),
+        }
     }
 
     /// Takes the snapshot for the cause of a failure: the next load goes
@@ -1942,11 +1962,21 @@ impl<'a> Plugin<'a> {
     }
 }
 
+/// A capture asked of a plugin: when, and where in the plugin's order of asks.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ask {
+    /// The instant the ask was made, read at the ask.
+    at: Instant,
+    /// The ask's place in the order, which decides which capture is newer.
+    seq: Generation,
+}
+
 /// A state kept as a plugin's last good one, and when its capture was asked for.
 #[derive(Debug, Clone)]
 struct Capture {
     saved: Saved,
     taken: Instant,
+    seq: Generation,
 }
 
 /// The state a plugin was last captured in while healthy ([`StateView::last_good`]):
@@ -1955,7 +1985,7 @@ struct Capture {
 pub struct LastGood<'a> {
     /// The captured state.
     pub saved: &'a Saved,
-    /// The instant the ask for the capture was made.
+    /// The instant the ask for the capture was made, read at the ask.
     pub taken: Instant,
 }
 
@@ -2032,10 +2062,10 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 Arrival::Snapshot {
                     node,
                     token,
-                    asked,
+                    ask,
                     state,
                 } => {
-                    self.land_snapshot(node, &token, asked, state);
+                    self.land_snapshot(node, &token, ask, state);
                 }
                 Arrival::Landed {
                     node,
@@ -2047,8 +2077,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     node,
                     gate,
                     saved,
-                    asked,
-                } => self.land_saved(node, &gate, *saved, asked),
+                    ask,
+                } => self.land_saved(node, &gate, *saved, ask),
             }
         }
     }
@@ -2056,11 +2086,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// An app's [`StateUse::Project`] save the plugin answered: it becomes the
     /// plugin's last good state unless a newer capture is held. A save of a
     /// plugin the node no longer hosts lands nowhere.
-    fn land_saved(&mut self, node: NodeKey, gate: &Gate, saved: Saved, asked: Instant) {
+    fn land_saved(&mut self, node: NodeKey, gate: &Gate, saved: Saved, ask: Ask) {
         if let Some(hosted) = self.graph.plugins.get_mut(&node)
             && hosted.gate.is(gate)
         {
-            hosted.capture(saved, asked);
+            hosted.capture(saved, ask);
         }
     }
 
@@ -2217,7 +2247,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         &mut self,
         node: NodeKey,
         token: &Arc<()>,
-        asked: Instant,
+        ask: Ask,
         state: Result<tutti_plugin_types::PluginState, StateError>,
     ) -> bool {
         let Some(hosted) = self.graph.plugins.get_mut(&node) else {
@@ -2233,7 +2263,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     PeerState::of_plugin(hosted.plugin.clone(), state.bytes),
                     state.pending,
                 );
-                hosted.capture(saved, asked)
+                hosted.capture(saved, ask)
             }
             Err(e) => {
                 tracing::warn!("plugin {node:?}: periodic state snapshot failed: {e}");
@@ -2967,11 +2997,13 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 });
             let snapshot = due.then(|| {
                 hosted.snapshot_at = Some(now);
+                let ask = hosted.ask();
                 (
                     hosted.handle.clone(),
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
-                    Race::of(hosted, &self.plugins.timer, now, hosted.timeouts().state),
+                    Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state),
+                    ask,
                 )
             });
 
@@ -3013,8 +3045,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             if self.graph.past_limit(node) && (!was_past || own_moved) {
                 out.push(event(node, PluginChange::LatencyPastLimit));
             }
-            if let Some((handle, token, timeouts, race)) = snapshot {
-                let asked = now;
+            if let Some((handle, token, timeouts, race, ask)) = snapshot {
                 let post = self.plugins.inbox.post();
                 // The save is awaited on the executor: the plugin's answer wakes it, and no
                 // thread waits for it. A refused task drops its token, which frees the
@@ -3038,7 +3069,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                                     // lands nowhere.
                                     _ => StateError::PluginCrashed,
                                 });
-                        post.snapshot(node, token, asked, state);
+                        post.snapshot(node, token, ask, state);
                     });
             }
         }
@@ -3752,7 +3783,9 @@ mod tests {
         );
         let _ = rig.events_at(500);
         assert_eq!(rig.snapshot_holders(), 1, "inside the interval");
+        let before = Instant::now();
         let _ = rig.events_at(1_000);
+        let after = Instant::now();
         assert_eq!(rig.snapshot_holders(), 2, "one task at the interval");
         let _ = rig.events_at(5_000);
         assert_eq!(
@@ -3785,15 +3818,17 @@ mod tests {
             Some(&[1u8, 2, 3][..])
         );
         assert_eq!(rig.snapshot_holders(), 2, "a landed task frees it");
-        assert_eq!(
-            rig.session
-                .plugin_view(rig.node)
-                .unwrap()
-                .state()
-                .last_good()
-                .map(|good| good.taken),
-            Some(rig.t0 + Duration::from_millis(1_000)),
-            "the capture is dated by its ask"
+        let taken = rig
+            .session
+            .plugin_view(rig.node)
+            .unwrap()
+            .state()
+            .last_good()
+            .map(|good| good.taken)
+            .expect("the capture landed");
+        assert!(
+            before <= taken && taken <= after,
+            "the capture is dated by its own ask, not the phase clock"
         );
 
         // The second ends, and the third waits for the interval from the second's ask.
@@ -3835,10 +3870,11 @@ mod tests {
     #[test]
     fn a_declined_save_keeps_the_previous_snapshot() {
         let mut rig = rig(None);
-        let held_since = rig.t0;
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         let held = Saved::new(PeerState::of_plugin(hosted.plugin.clone(), vec![4, 2]));
-        assert!(hosted.capture(held, held_since));
+        let ask = hosted.ask();
+        let held_since = ask.at;
+        assert!(hosted.capture(held, ask));
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         rig.settle();

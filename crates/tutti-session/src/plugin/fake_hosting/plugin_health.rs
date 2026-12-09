@@ -475,7 +475,7 @@ fn a_failed_periodic_snapshot_is_counted() {
     assert!(s.land_snapshot(
         node,
         &token,
-        Instant::now(),
+        s.graph.plugins[&node].ask(),
         Ok(tutti_plugin_types::PluginState::new(vec![1, 2, 3])),
     ));
     assert_eq!(
@@ -486,7 +486,7 @@ fn a_failed_periodic_snapshot_is_counted() {
     assert!(!s.land_snapshot(
         node,
         &token,
-        Instant::now(),
+        s.graph.plugins[&node].ask(),
         Err(tutti_plugin_types::StateError::PluginCrashed),
     ));
     assert_eq!(diagnostics(&s), Calls::new(1));
