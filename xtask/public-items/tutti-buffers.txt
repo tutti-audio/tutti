@@ -279,8 +279,10 @@ fn wave::Wave::with_placement
 fn wave::Wave::with_topology
 fn wave::Wave::zero
 struct ambisonic::AmbisonicFormat
+struct ambisonic::AmbisonicOrder
 struct any_wave::WrongFormat
 struct channel_set::ChannelSet
+struct channels::ChannelIndex
 struct channels::ChannelLayout
 struct edge::SinkFailed
 struct fold::Fold

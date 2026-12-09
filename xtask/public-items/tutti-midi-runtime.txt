@@ -258,6 +258,7 @@ struct outbound::sync_out::SyncOutConfig
 struct outbound::sync_out::SyncOutControls
 struct output_plan::Outgoing
 struct output_plan::OutputLatency
+struct output_plan::OutputOffset
 struct output_plan::OutputPlan
 struct output_plan::OutputTerms
 struct schedule::clip_node::ClipEvents

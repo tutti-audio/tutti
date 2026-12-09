@@ -321,6 +321,7 @@ struct automation::recording::RecordingConfig
 struct bit_crusher::BitCrusherConfig
 struct bit_crusher::BitCrusherKernel
 struct bit_crusher::BitCrusherSet
+struct click::ClickLevel
 struct click::ClickNode
 struct click::ClickNodeConfig
 struct click::ClickSettings

@@ -60,7 +60,7 @@ use std::sync::Arc;
 
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Float, Mono, MonoMut, Sample};
-use tutti_units::{Db, Hz, SampleRate, SampleSpan, Samples};
+use tutti_units::{Db, Hz, Ranged, SampleRate, SampleSpan, Samples};
 
 use crate::{FirDesign, FirError, FirResponse};
 
@@ -69,16 +69,18 @@ use crate::{FirDesign, FirError, FirResponse};
 /// and a few dB under what `f32` does, for about 70 taps in the first stage.
 const DEFAULT_ATTENUATION: Db = Db::new(100.0);
 
-tutti_units::ranged! {
-    /// The top of the band the oversampler keeps flat, as a fraction of the base rate's
-    /// Nyquist frequency: above 0 and below 1.
-    ///
-    /// [`new`](Self::new) refuses anything else and never clamps. The first stage's transition
-    /// is `1 - p` of the base rate wide, so a value near 1 asks for a long filter.
-    #[derive(PartialOrd)]
-    Passband(f32), PassbandError, "a passband edge above 0 and below 1 of the base Nyquist",
-    |raw| raw.is_finite() && raw > 0.0 && raw < 1.0
-}
+/// The top of the band the oversampler keeps flat, as a fraction of the base rate's
+/// Nyquist frequency: above 0 and below 1.
+///
+/// [`new`](Self::new) refuses anything else and never clamps. The first stage's transition
+/// is `1 - p` of the base rate wide, so a value near 1 asks for a long filter.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Ranged)]
+#[ranged(
+    error = PassbandError,
+    what = "a passband edge above 0 and below 1 of the base Nyquist",
+    valid = |raw| raw.is_finite() && raw > 0.0 && raw < 1.0
+)]
+pub struct Passband(f64);
 
 /// A block longer than the oversampler's prepared maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -188,7 +190,7 @@ impl Oversampling {
         // A rate that overflows when scaled is refused with this error.
         let overflow = FirError::NonPositiveTransition(Hz::new(f64::INFINITY));
         let high = SampleRate::new(base * self.factor.get() as f64).ok_or(overflow)?;
-        let passband = f64::from(self.passband.get());
+        let passband = self.passband.get();
         let mut taps = Vec::with_capacity(stages);
         for j in 0..stages {
             let transition =

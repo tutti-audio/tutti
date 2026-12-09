@@ -78,6 +78,8 @@ struct portamento::GlideTime
 struct portamento::GlideTimeError
 struct portamento::PortamentoConfig
 struct synth::FilterModConfig
+struct synth::SvfQ
+struct tuning::ReferencePitch
 struct tuning::Tuning
 struct unison::UnisonConfig
 struct unison::UnisonVoices

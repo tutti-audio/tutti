@@ -296,6 +296,7 @@ struct midi2_translator::Midi2Translator
 struct mpe::profile::MpeFeatures
 struct mpe::zone::InvalidMpeLayout
 struct mpe::zone::InvalidProfileZone
+struct mpe::zone::MemberCount
 struct mpe::zone::Mpe11Zone
 struct mpe::zone::Mpe11Zones
 struct mpe::zone::MpeLayout
@@ -310,6 +311,7 @@ struct tuning::InvalidKeyTable
 struct tuning::KeyChange
 struct tuning::KeyChanges
 struct tuning::KeyTable
+struct tuning::TuningFrequency
 struct tuning::TuningName
 struct universal::Addressed
 struct universal::BadChecksum
@@ -319,6 +321,8 @@ struct universal::MtcFullMessage
 struct universal::MtcTimeCode
 struct universal::QuarterFrame
 struct universal::QuarterFrameCycle
+struct universal::QuarterFramePiece
+struct universal::SysexDeviceId
 struct universal::UniversalReader
 struct universal::machine_control::MmcBytes
 struct universal::machine_control::MmcItems
@@ -337,6 +341,7 @@ struct universal::machine_control::field::MmcEventFlags
 struct universal::machine_control::field::MmcOtherField
 struct universal::machine_control::field::MmcRecordStatus
 struct universal::machine_control::field::MmcSegment
+struct universal::machine_control::field::MmcSegmentCount
 struct universal::machine_control::field::MmcSignature
 struct universal::machine_control::field::MmcSupportBitmap
 struct universal::machine_control::field::MotionControlTally
@@ -347,14 +352,20 @@ struct universal::machine_control::field::VitcInsert
 struct universal::machine_control::segmentation::MmcReassembler
 struct universal::machine_control::segmentation::MmcSegments
 struct universal::machine_control::segmentation::MmcString
+struct universal::machine_control::values::MmcAudioTrack
 struct universal::machine_control::values::MmcCodeStatus
 struct universal::machine_control::values::MmcFragment
+struct universal::machine_control::values::MmcMantissa
 struct universal::machine_control::values::MmcName
 struct universal::machine_control::values::MmcPosition
 struct universal::machine_control::values::MmcSegmentBytes
+struct universal::machine_control::values::MmcShift
 struct universal::machine_control::values::MmcShortTimeCode
+struct universal::machine_control::values::MmcSlot
 struct universal::machine_control::values::MmcSpeed
 struct universal::machine_control::values::MmcStep
+struct universal::machine_control::values::MmcStepCount
+struct universal::machine_control::values::MmcSubframes
 struct universal::machine_control::values::MmcTimeCode
 struct universal::machine_control::values::MmcTimeLabel
 struct universal::machine_control::values::MmcTrackBitmap

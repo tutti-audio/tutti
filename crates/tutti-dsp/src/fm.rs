@@ -23,8 +23,8 @@
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Float, MonoMut};
 use tutti_units::{
-    Amplitude, FrequencyRatio, Hz, ModulationIndex, PhaseIncrement, PhaseStep, RunningPhase,
-    SampleRate, SampleSpan,
+    Amplitude, FrequencyRatio, Hz, ModulationIndex, PhaseIncrement, PhaseStep, Ranged,
+    RunningPhase, SampleRate, SampleSpan,
 };
 
 use crate::{BlockTooLong, FirError, Oversampler, Oversampling, OversamplingPlan};
@@ -32,19 +32,23 @@ use crate::{BlockTooLong, FirError, Oversampler, Oversampling, OversamplingPlan}
 /// The most operators an algorithm has.
 pub const MAX_OPERATORS: usize = 6;
 
-tutti_units::ranged! {
-    /// How many operators an [`Algorithm`] has: `1..=6`.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    OperatorCount(u8), OperatorCountError, "an operator count within 1..=6",
-    |raw| raw >= 1 && raw as usize <= MAX_OPERATORS
-}
+/// How many operators an [`Algorithm`] has: `1..=6`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = OperatorCountError,
+    what = "an operator count within 1..=6",
+    valid = |raw| raw >= 1 && raw as usize <= MAX_OPERATORS
+)]
+pub struct OperatorCount(u8);
 
-tutti_units::ranged! {
-    /// An operator's place in an [`Algorithm`]: `0..6`. Operators are evaluated in this order.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    Operator(u8), OperatorError, "an operator index below 6",
-    |raw| (raw as usize) < MAX_OPERATORS
-}
+/// An operator's place in an [`Algorithm`]: `0..6`. Operators are evaluated in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = OperatorError,
+    what = "an operator index below 6",
+    valid = |raw| (raw as usize) < MAX_OPERATORS
+)]
+pub struct Operator(u8);
 
 /// One operator modulating another: the output of `modulator` moves the phase of `target`. A
 /// route from an operator to itself is its feedback.

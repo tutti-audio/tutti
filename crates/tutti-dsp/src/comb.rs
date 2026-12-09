@@ -17,23 +17,25 @@ use crate::BlockMismatch;
 use crate::block::tick_channels;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Feedback, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Feedback, Ranged, SampleRate, Samples, Seconds, Tail};
 
 use crate::MaxDelay;
 use crate::TAIL_FLOOR;
 use crate::delay::{DelayRing, MAX_FRAMES, ring_seconds, trips};
 
-tutti_units::ranged! {
-    /// The delay of a comb: the time its ring holds.
-    ///
-    /// A range-checked value: finite, above zero and at most [`CAP`](Self::CAP).
-    /// [`new`](Self::new) refuses anything else and never clamps: the delay becomes an
-    /// allocation (a ring per channel), so a NaN, a negative time or one of 1e30 seconds must
-    /// not reach it.
-    #[derive(PartialOrd)]
-    CombDelay(Seconds), CombDelayError, "a comb delay, above zero and at most 10 seconds",
-    |raw| raw.get().is_finite() && raw.get() > 0.0 && raw.get() <= CombDelay::CAP.get()
-}
+/// The delay of a comb: the time its ring holds.
+///
+/// A range-checked value: finite, above zero and at most [`CAP`](Self::CAP).
+/// [`new`](Self::new) refuses anything else and never clamps: the delay becomes an
+/// allocation (a ring per channel), so a NaN, a negative time or one of 1e30 seconds must
+/// not reach it.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Ranged)]
+#[ranged(
+    error = CombDelayError,
+    what = "a comb delay, above zero and at most 10 seconds",
+    valid = |raw| raw.get().is_finite() && raw.get() > 0.0 && raw.get() <= CombDelay::CAP.get()
+)]
+pub struct CombDelay(Seconds);
 
 impl CombDelay {
     /// The longest delay [`new`](Self::new) accepts: 10 s, a [`MaxDelay`]'s

@@ -11,7 +11,7 @@ use tutti_ump::DeviceIdentity;
 
 use super::super::body::BodyLimit;
 use super::super::header::PeEncoding;
-use tutti_units::Text;
+use tutti_units::{Ranged, Text};
 
 use super::super::limits::{Held, MediaType, PeTextError, PropertyName, ResourceId, alphabet};
 use super::super::tree::{PeJson, PeObject};
@@ -27,23 +27,27 @@ use super::kind::{PeResource, StandardResource};
 use super::request::{RequestRefused, ResourceGet, ResourceSet, ResourceTarget};
 use super::store::{ResourceStore, StoreError};
 
-tutti_units::ranged! {
-    /// A time as Unix seconds: seconds since 1 January 1970 UTC, leap seconds not
-    /// counted, as the `timestamp` of a state is (M2-111 §2.3). The
-    /// largest value is the largest JSON integer the crate reads.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
-    UnixSeconds(u64), NotUnixSeconds, "a time in Unix seconds (below 2^63)",
-    |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
-}
+/// A time as Unix seconds: seconds since 1 January 1970 UTC, leap seconds not
+/// counted, as the `timestamp` of a state is (M2-111 §2.3). The
+/// largest value is the largest JSON integer the crate reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u64", into = "u64"))]
+#[ranged(
+    error = NotUnixSeconds,
+    what = "a time in Unix seconds (below 2^63)",
+    valid = |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
+)]
+pub struct UnixSeconds(u64);
 
-tutti_units::ranged! {
-    /// The size of a state in bytes, the `size` of a StateList entry (M2-111 §2.3).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    StateSize(u64), NotAStateSize, "a state size (below 2^63)",
-    |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
-}
+/// The size of a state in bytes, the `size` of a StateList entry (M2-111 §2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = NotAStateSize,
+    what = "a state size (below 2^63)",
+    valid = |raw| raw <= 0x7FFF_FFFF_FFFF_FFFF
+)]
+pub struct StateSize(u64);
 
 /// The id of a state: 1 to 36 characters of letters, digits and `_`. The spec's
 /// text says `a-z`, `0-9` and `_` (M2-111 §2.3) and its own ids have capitals

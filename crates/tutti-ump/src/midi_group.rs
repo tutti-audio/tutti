@@ -12,19 +12,20 @@
 //! takes(MidiChannel::of(3), MidiGroup::of(1));
 //! ```
 
-tutti_units::ranged! {
-    /// One of the 16 groups (virtual cables) in a UMP Endpoint.
-    ///
-    /// Always in `0..=MAX`: [`new`](Self::new) refuses a larger number, and
-    /// [`masked`](Self::masked) is the one constructor that masks. Serialized
-    /// as the bare number, read back through `TryFrom<u8>`, so a document
-    /// cannot carry a value the type refuses.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    MidiGroup(u8), MidiGroupOutOfRange, bits 4
-}
+use tutti_units::Ranged;
+
+/// One of the 16 groups (virtual cables) in a UMP Endpoint.
+///
+/// Always in `0..=MAX`: [`new`](Self::new) refuses a larger number, and
+/// [`masked`](Self::masked) is the one constructor that masks. Serialized
+/// as the bare number, read back through `TryFrom<u8>`, so a document
+/// cannot carry a value the type refuses.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = MidiGroupOutOfRange, bits = 4)]
+pub struct MidiGroup(u8);
 
 impl MidiGroup {
     /// The first group — and the only one a single-cable endpoint uses.

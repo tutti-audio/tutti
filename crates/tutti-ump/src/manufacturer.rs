@@ -1,45 +1,44 @@
 //! [`ManufacturerId`]: the 16-bit manufacturer id of M2-104 section 7.10.
 
 use crate::U7;
+use tutti_units::Ranged;
 
-tutti_units::ranged! {
-    /// A manufacturer's id in the 16-bit form (MfrID) that System Exclusive 8,
-    /// Mixed Data Sets and the Device Identity use (M2-104 section 7.10), and the
-    /// MIDI 1.0 System Exclusive ids it encodes: a 7-bit id (one byte, which includes
-    /// the Special and Universal ids) or a 21-bit id (`00 xx yy`).
-    ///
-    /// A one-byte id is `0x00xx`. A three-byte id has the high bit of the word set
-    /// and its second and third bytes in the high and low bytes: `0x8000 | xx << 8 | yy`.
-    /// So a word is a valid id when it is `0x0001..=0x007F`, or when its top bit is set
-    /// and bits 14 to 8 and 6 to 0 hold the two 7-bit bytes, and bit 7 is clear:
-    /// [`new`](Self::new) refuses any other word and never masks.
-    ///
-    /// `00` and `00 00 00` (unusable per the MIDI 1.0 Detailed Specification,
-    /// Manufacturer SysEx ID Numbers; `0x0000` is Reserved in Table 20) are no id:
-    /// [`new`](Self::new) refuses `0x0000` and `0x8000`, and
-    /// the [`TryFrom`] of three bytes refuses three zero bytes.
-    ///
-    /// ```
-    /// use tutti_ump::{ManufacturerId, U7};
-    ///
-    /// // A 21-bit id, 00 21 09 (Table 21's style of example).
-    /// let id = ManufacturerId::try_from([0x00, 0x21, 0x09].map(U7::of)).unwrap();
-    /// assert_eq!(id.get(), 0xA109);
-    /// assert_eq!(id.sysex_bytes().map(U7::get), [0x00, 0x21, 0x09]);
-    /// // A 7-bit id, 0x41, is 0x0041 and writes as `41 00 00` in a Device Identity.
-    /// let id = ManufacturerId::try_from([0x41, 0, 0].map(U7::of)).unwrap();
-    /// assert_eq!(id.get(), 0x0041);
-    /// ```
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
-    ManufacturerId(u16), NotManufacturerId, "a 16-bit manufacturer id",
-    |raw| if raw & 0x8000 == 0 {
-        raw != 0 && raw <= 0x007F
-    } else {
-        raw != 0x8000 && raw & 0x0080 == 0
-    }
-}
+/// A manufacturer's id in the 16-bit form (MfrID) that System Exclusive 8,
+/// Mixed Data Sets and the Device Identity use (M2-104 section 7.10), and the
+/// MIDI 1.0 System Exclusive ids it encodes: a 7-bit id (one byte, which includes
+/// the Special and Universal ids) or a 21-bit id (`00 xx yy`).
+///
+/// A one-byte id is `0x00xx`. A three-byte id has the high bit of the word set
+/// and its second and third bytes in the high and low bytes: `0x8000 | xx << 8 | yy`.
+/// So a word is a valid id when it is `0x0001..=0x007F`, or when its top bit is set
+/// and bits 14 to 8 and 6 to 0 hold the two 7-bit bytes, and bit 7 is clear:
+/// [`new`](Self::new) refuses any other word and never masks.
+///
+/// `00` and `00 00 00` (unusable per the MIDI 1.0 Detailed Specification,
+/// Manufacturer SysEx ID Numbers; `0x0000` is Reserved in Table 20) are no id:
+/// [`new`](Self::new) refuses `0x0000` and `0x8000`, and
+/// the [`TryFrom`] of three bytes refuses three zero bytes.
+///
+/// ```
+/// use tutti_ump::{ManufacturerId, U7};
+///
+/// // A 21-bit id, 00 21 09 (Table 21's style of example).
+/// let id = ManufacturerId::try_from([0x00, 0x21, 0x09].map(U7::of)).unwrap();
+/// assert_eq!(id.get(), 0xA109);
+/// assert_eq!(id.sysex_bytes().map(U7::get), [0x00, 0x21, 0x09]);
+/// // A 7-bit id, 0x41, is 0x0041 and writes as `41 00 00` in a Device Identity.
+/// let id = ManufacturerId::try_from([0x41, 0, 0].map(U7::of)).unwrap();
+/// assert_eq!(id.get(), 0x0041);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
+#[ranged(
+    error = NotManufacturerId,
+    what = "a 16-bit manufacturer id",
+    valid = |raw| if raw & 0x8000 == 0 { raw != 0 && raw <= 0x007F } else { raw != 0x8000 && raw & 0x0080 == 0 }
+)]
+pub struct ManufacturerId(u16);
 
 /// Three System Exclusive id bytes that are no [`ManufacturerId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

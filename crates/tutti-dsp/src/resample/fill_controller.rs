@@ -1,6 +1,6 @@
 //! A PI controller from a buffer's fill to a resampler's read ratio.
 
-use tutti_units::{Hz, SampleRate, Samples};
+use tutti_units::{Hz, Ranged, SampleRate, Samples};
 
 use super::VariableRate;
 
@@ -8,12 +8,15 @@ use super::VariableRate;
 /// so the integration step stays small against the loop's own time.
 const MAX_STEP: f64 = 0.25;
 
-tutti_units::ranged! {
-    /// The natural frequency of a [`FillController`]'s loop: `0.001..=1` Hz.
-    /// [`new`](Self::new) refuses NaN and anything outside the range.
-    LoopBandwidth(Hz), LoopBandwidthError, "a bandwidth from 0.001 to 1 Hz",
-    |raw| raw.get() >= 0.001 && raw.get() <= 1.0
-}
+/// The natural frequency of a [`FillController`]'s loop: `0.001..=1` Hz.
+/// [`new`](Self::new) refuses NaN and anything outside the range.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = LoopBandwidthError,
+    what = "a bandwidth from 0.001 to 1 Hz",
+    valid = |raw| raw.get() >= 0.001 && raw.get() <= 1.0
+)]
+pub struct LoopBandwidth(Hz);
 
 impl LoopBandwidth {
     /// The slowest bandwidth, 0.001 Hz.

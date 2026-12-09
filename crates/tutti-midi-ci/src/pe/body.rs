@@ -3,6 +3,7 @@
 
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
+use tutti_units::Ranged;
 
 use super::PeEncoding;
 use super::mcoded7::{self, Mcoded7Error};
@@ -10,12 +11,11 @@ use super::mcoded7::{self, Mcoded7Error};
 /// The zlib compression level of [`encode_body`]: 6, zlib's default.
 const ZLIB_LEVEL: u8 = 6;
 
-tutti_units::ranged! {
-    /// The most bytes a decoded body may have: the caller's bound on what a peer
-    /// can make it allocate, since a few bytes of zlib inflate to a great many.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    BodyLimit(usize), NotABodyLimit, "a body limit (at least 1)", |raw| raw >= 1
-}
+/// The most bytes a decoded body may have: the caller's bound on what a peer
+/// can make it allocate, since a few bytes of zlib inflate to a great many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(error = NotABodyLimit, what = "a body limit (at least 1)", valid = |raw| raw >= 1)]
+pub struct BodyLimit(usize);
 
 /// A body that cannot be encoded or decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

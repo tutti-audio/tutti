@@ -13,6 +13,7 @@ use tutti_ump::{
     Address, ControlValue, Message, MidiChannel, MidiGroup, MpeChannels, MpeZoneSet, MpeZoneSpan,
     Rpn, Ump, Voice2,
 };
+use tutti_units::Ranged;
 
 use crate::{ChannelResponse, MpeFeatures, PitchBendSensitivity};
 
@@ -40,17 +41,16 @@ impl MpeZone {
     }
 }
 
-tutti_units::ranged! {
-    /// How many Member Channels an MPE zone claims: `1..=15`, the sixteen
-    /// channels less the zone's own master (RP-053). A count of `0` is not a
-    /// zone: in an MPE Configuration Message it disables one
-    /// ([`Mcm::Disable`]). A Profile zone has at most the channels above its
-    /// Manager.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    MemberCount(u8), NotMemberCount, "within 1..=15", |raw| raw >= 1 && raw <= 15
-}
+/// How many Member Channels an MPE zone claims: `1..=15`, the sixteen
+/// channels less the zone's own master (RP-053). A count of `0` is not a
+/// zone: in an MPE Configuration Message it disables one
+/// ([`Mcm::Disable`]). A Profile zone has at most the channels above its
+/// Manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = NotMemberCount, what = "within 1..=15", valid = |raw| raw >= 1 && raw <= 15)]
+pub struct MemberCount(u8);
 
 /// An MPE Configuration Message (RP-053, M2-104 section 7.4.7) read off the
 /// wire: the zone it addresses, and either its Number of Member Channels or the

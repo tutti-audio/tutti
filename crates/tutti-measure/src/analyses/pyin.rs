@@ -45,7 +45,7 @@ use core::marker::PhantomData;
 
 use tutti_buffers::{Mono, Sample};
 use tutti_dsp::{BandedTransition, FrameCount, viterbi};
-use tutti_units::{Cents, Confidence, Hz, SampleRate, Samples, ranged};
+use tutti_units::{Cents, Confidence, Hz, Ranged, SampleRate, Samples};
 
 use crate::analyses::notes::PitchHop;
 use crate::analyses::yin::{PitchDetector, YinConfig, YinPlan};
@@ -55,43 +55,49 @@ use crate::measure::measure_whole;
 use crate::meters::chroma::FrequencyBand;
 use crate::{Measure, MeterError, PitchError, StreamMeter};
 
-ranged! {
-    /// The mean of pYIN's Beta prior on the threshold: within `0.02..=0.5`.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Confidence", into = "Confidence")
-    )]
-    PyinThresholdMean(Confidence), PyinThresholdMeanError,
-    "a mean threshold within 0.02..=0.5",
-    |raw| raw.get() >= 0.02 && raw.get() <= 0.5
-}
+/// The mean of pYIN's Beta prior on the threshold: within `0.02..=0.5`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Confidence", into = "Confidence")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PyinThresholdMeanError,
+    what = "a mean threshold within 0.02..=0.5",
+    valid = |raw| raw.get() >= 0.02 && raw.get() <= 0.5
+)]
+pub struct PyinThresholdMean(Confidence);
 
-ranged! {
-    /// The probability of changing between voiced and unvoiced from one frame
-    /// to the next: within `(0, 0.5]`.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Confidence", into = "Confidence")
-    )]
-    PyinSwitch(Confidence), PyinSwitchError,
-    "a voiced/unvoiced switch probability within (0, 0.5]",
-    |raw| raw.get() > 0.0 && raw.get() <= 0.5
-}
+/// The probability of changing between voiced and unvoiced from one frame
+/// to the next: within `(0, 0.5]`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Confidence", into = "Confidence")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PyinSwitchError,
+    what = "a voiced/unvoiced switch probability within (0, 0.5]",
+    valid = |raw| raw.get() > 0.0 && raw.get() <= 0.5
+)]
+pub struct PyinSwitch(Confidence);
 
-ranged! {
-    /// The largest pitch change from one frame to the next: within
-    /// `10..=1200` cents, from one grid step to an octave.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Cents", into = "Cents")
-    )]
-    PyinTransitionWidth(Cents), PyinTransitionWidthError,
-    "a transition width within 10..=1200 cents",
-    |raw| raw.get() >= 10.0 && raw.get() <= 1200.0
-}
+/// The largest pitch change from one frame to the next: within
+/// `10..=1200` cents, from one grid step to an octave.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Cents", into = "Cents")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PyinTransitionWidthError,
+    what = "a transition width within 10..=1200 cents",
+    valid = |raw| raw.get() >= 10.0 && raw.get() <= 1200.0
+)]
+pub struct PyinTransitionWidth(Cents);
 
 /// The pitch grid's step: the paper's tenth of a semitone.
 const BIN: Cents = Cents::new(10.0);

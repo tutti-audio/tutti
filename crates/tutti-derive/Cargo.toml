@@ -14,7 +14,8 @@ workspace = true
 proc-macro = true
 
 [dependencies]
-# Reads the enum or struct and writes the impls; nothing else of syn's is needed.
-syn = { version = "2.0.119", default-features = false, features = ["derive", "parsing", "printing", "proc-macro", "clone-impls"] }
+# Reads the enum or struct and writes the impls; `full` is for the `#[ranged(valid = ..)]`
+# predicate, a closure whose body is any expression (an `if`).
+syn = { version = "2.0.119", default-features = false, features = ["derive", "full", "parsing", "printing", "proc-macro", "clone-impls"] }
 quote = "1"
 proc-macro2 = "1"

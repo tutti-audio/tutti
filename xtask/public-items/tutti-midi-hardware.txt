@@ -217,6 +217,7 @@ struct devices::OpenInput
 struct devices::OpenOutput
 struct devices::Pending
 struct devices::SeedError
+struct fault::Errno
 struct peer::PeerRef
 struct port::async_port::InputProducerHandle
 struct port::async_port::StreamDrain
@@ -226,6 +227,7 @@ struct port::manager::StaleInput
 struct process::ReportAsk
 struct process::ReportInquiry
 struct process::Reporter
+struct profiles::ChannelCount
 struct profiles::ChannelSwitcher
 struct profiles::PeerProfiles
 struct profiles::ProfileSwitch

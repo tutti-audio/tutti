@@ -40,7 +40,7 @@ use tutti_platform::Instant;
 
 use tutti_graph_node::Offset;
 use tutti_ump::{Join, Spans, Ump, spans_joined};
-use tutti_units::{Frame, Seconds};
+use tutti_units::{Frame, Ranged, Seconds};
 
 use crate::ClockMap;
 
@@ -122,15 +122,18 @@ impl Outgoing {
     }
 }
 
-tutti_units::ranged! {
-    /// A user's trim of when an output sends, in seconds, signed and at most
-    /// [`MAX_OUTPUT_LATENCY`] (1 s) either way: positive sends later.
-    ///
-    /// `new` refuses what it cannot hold (NaN, infinity, beyond a second) and
-    /// never clamps; `get` returns the seconds.
-    OutputOffset(Seconds), OffsetOutOfRange, "finite and at most one second either way",
-    |raw| raw.get().is_finite() && raw.get().abs() <= MAX_OUTPUT_LATENCY.get()
-}
+/// A user's trim of when an output sends, in seconds, signed and at most
+/// [`MAX_OUTPUT_LATENCY`] (1 s) either way: positive sends later.
+///
+/// `new` refuses what it cannot hold (NaN, infinity, beyond a second) and
+/// never clamps; `get` returns the seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = OffsetOutOfRange,
+    what = "finite and at most one second either way",
+    valid = |raw| raw.get().is_finite() && raw.get().abs() <= MAX_OUTPUT_LATENCY.get()
+)]
+pub struct OutputOffset(Seconds);
 
 impl OutputOffset {
     /// No trim.

@@ -10,7 +10,7 @@
 use tutti_midi_protocol::{KeyTable, TuningFrequency};
 use tutti_music::Note;
 use tutti_ump::NoteNumber;
-use tutti_units::{Cents, FrequencyRatio, Hz, Semitones};
+use tutti_units::{Cents, FrequencyRatio, Hz, Ranged, Semitones};
 
 const A4_NOTE: NoteNumber = NoteNumber::of(69);
 
@@ -43,12 +43,15 @@ pub(crate) fn key_freq(note: f64, tune: Semitones) -> Hz {
     Note::A4_HZ * (Semitones::new(note - f64::from(A4_NOTE.get())) + tune).to_pitch_ratio()
 }
 
-tutti_units::ranged! {
-    /// The frequency a [`Tuning`] pins its reference note to: `1 Hz` to `1 MHz`. The
-    /// table spans 128 keys from it, so every key stays a finite frequency above zero.
-    ReferencePitch(Hz), ReferencePitchOutOfRange, "a reference pitch from 1 Hz to 1 MHz",
-    |raw| raw.get() >= 1.0 && raw.get() <= 1.0e6
-}
+/// The frequency a [`Tuning`] pins its reference note to: `1 Hz` to `1 MHz`. The
+/// table spans 128 keys from it, so every key stays a finite frequency above zero.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ReferencePitchOutOfRange,
+    what = "a reference pitch from 1 Hz to 1 MHz",
+    valid = |raw| raw.get() >= 1.0 && raw.get() <= 1.0e6
+)]
+pub struct ReferencePitch(Hz);
 
 /// Why a [`Tuning`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

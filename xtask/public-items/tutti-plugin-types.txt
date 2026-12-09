@@ -719,6 +719,7 @@ struct editor::AspectRatio
 struct editor::ContentScale
 struct editor::EditorCapabilities
 struct editor::EditorOpened
+struct editor::EditorSize
 struct editor::InvalidContentScale
 struct editor::KeyEvent
 struct editor::ResizeHints

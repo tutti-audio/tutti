@@ -68,7 +68,7 @@ use tutti_dsp::FftScratch;
 use tutti_dsp::StftGeometry;
 use tutti_dsp::parabolic_peak;
 use tutti_dsp::{BinCount, FrameCount, Grid};
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
 /// The pitch classes in a chroma frame.
 pub(crate) const CLASSES: usize = 12;
@@ -84,54 +84,66 @@ pub(crate) const MAX_FRAMES: FrameCount = FrameCount(1 << 19);
 /// its logarithm is taken.
 const TINY: f64 = 1e-30;
 
-ranged! {
-    /// How many partials a peak may be, itself included: `1..=16`. 1 folds a
-    /// peak to its own class only.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "usize", into = "usize")
-    )]
-    HarmonicCount(usize), HarmonicCountError, "a harmonic count within 1..=16",
-    |raw| raw >= 1 && raw <= 16
-}
+/// How many partials a peak may be, itself included: `1..=16`. 1 folds a
+/// peak to its own class only.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "usize", into = "usize")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = HarmonicCountError,
+    what = "a harmonic count within 1..=16",
+    valid = |raw| raw >= 1 && raw <= 16
+)]
+pub struct HarmonicCount(usize);
 
-ranged! {
-    /// The weight of a subharmonic, per order past the first: finite and in
-    /// `(0, 1]`.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "f64", into = "f64")
-    )]
-    HarmonicDecay(f64), HarmonicDecayError, "a harmonic decay within (0, 1]",
-    |raw| raw > 0.0 && raw <= 1.0
-}
+/// The weight of a subharmonic, per order past the first: finite and in
+/// `(0, 1]`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "f64", into = "f64")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = HarmonicDecayError,
+    what = "a harmonic decay within (0, 1]",
+    valid = |raw| raw > 0.0 && raw <= 1.0
+)]
+pub struct HarmonicDecay(f64);
 
-ranged! {
-    /// How far under a frame's strongest peak a peak is still counted: within
-    /// `-120..=0` dB, a practical bound: a peak a million times under the
-    /// strongest is below any spectrum's resolution.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Db", into = "Db")
-    )]
-    PeakFloor(Db), PeakFloorError, "a peak floor within -120..=0 dB",
-    |raw| raw.get() >= -120.0 && raw.get() <= 0.0
-}
+/// How far under a frame's strongest peak a peak is still counted: within
+/// `-120..=0` dB, a practical bound: a peak a million times under the
+/// strongest is below any spectrum's resolution.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Db", into = "Db")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PeakFloorError,
+    what = "a peak floor within -120..=0 dB",
+    valid = |raw| raw.get() >= -120.0 && raw.get() <= 0.0
+)]
+pub struct PeakFloor(Db);
 
-ranged! {
-    /// A fixed offset from A4 = 440 Hz, within `-50..=50` cents: the range a
-    /// tuning is read in, since a peak folds to its nearest class.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Cents", into = "Cents")
-    )]
-    TuningOffset(Cents), TuningOffsetError, "a tuning offset within -50..=50 cents",
-    |raw| raw.get() >= -50.0 && raw.get() <= 50.0
-}
+/// A fixed offset from A4 = 440 Hz, within `-50..=50` cents: the range a
+/// tuning is read in, since a peak folds to its nearest class.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Cents", into = "Cents")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TuningOffsetError,
+    what = "a tuning offset within -50..=50 cents",
+    valid = |raw| raw.get() >= -50.0 && raw.get() <= 50.0
+)]
+pub struct TuningOffset(Cents);
 
 impl TuningOffset {
     /// In tune: no offset.

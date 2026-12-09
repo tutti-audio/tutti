@@ -21,25 +21,23 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{ChannelTopology, MAX_CHANNELS};
 use tutti_buffers::{Float, InputOutput};
-use tutti_units::{Bipolar, Feedback, Hz};
+use tutti_units::{Bipolar, Feedback, Hz, Ranged};
 
 use crate::{Lerp, Ramp};
 
 /// The most channels a phaser has: a bus's.
 pub const MAX_PHASER_CHANNELS: usize = MAX_CHANNELS;
 
-tutti_units::ranged! {
-    /// How many first-order all-pass sections a phaser's chain has, per channel: 2 to 12.
-    ///
-    /// Stages come in pairs, each pair making one notch: 4 gives the classic two-notch phaser
-    /// and higher counts thicken the effect.
-    ///
-    /// A range-checked value: [`new`](Self::new) refuses a
-    /// count the chain is not defined for and never clamps.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    Stages(usize), StagesError, "within 2..=12 stages",
-    |raw| raw >= 2 && raw <= 12
-}
+/// How many first-order all-pass sections a phaser's chain has, per channel: 2 to 12.
+///
+/// Stages come in pairs, each pair making one notch: 4 gives the classic two-notch phaser
+/// and higher counts thicken the effect.
+///
+/// A range-checked value: [`new`](Self::new) refuses a
+/// count the chain is not defined for and never clamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(error = StagesError, what = "within 2..=12 stages", valid = |raw| raw >= 2 && raw <= 12)]
+pub struct Stages(usize);
 
 impl Stages {
     /// The fewest stages: 2, one notch.

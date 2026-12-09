@@ -154,6 +154,7 @@ struct routing::OutputMap
 struct routing::Routing
 struct stage::GainCell
 struct stream::OpenedOutput
+struct stream::OutputQuantum
 struct stream::OutputSpec
 struct stream::OutputStream
 struct timer::TimerDriver
