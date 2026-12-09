@@ -488,7 +488,8 @@ pub use node::bus::{Bus, BusRole, Buses, InBus, InEvents, MAX_BUSES, OutBus, Out
 pub use node::clock::{ProjectValues, RenderClock};
 pub use node::config::{HostValues, Initials, NodeConfig, PublishedInitial, Shared};
 pub use node::controls::{
-    DeclaredUnit, ParamFork, ParamNode, ParamSet, ParamSetBuilder, Params, SetError, param_parts,
+    DeclaredUnit, NodeControls, ParamFork, ParamNode, ParamSet, ParamSetBuilder, Params, SetError,
+    param_parts,
 };
 pub use node::cost::Cost;
 pub use node::declare::{HasParam, HasParams, ParamValue, Scalar, Stepped};

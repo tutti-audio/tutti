@@ -187,7 +187,7 @@ pub use tutti_codec::{Encoding, ToFile};
 ///
 /// ```
 /// use tutti::dsp::{LinearPhaseDesign, MatchedBell, Tilt};
-/// use tutti::nodes::{ConvolverNode, FirConvolverConfig};
+/// use tutti::nodes::{ConvolverConfig, ConvolverNode, ConvolverPaths};
 /// use tutti::{ChannelTopology, Db, Hz, Q, SampleRate};
 ///
 /// let rate = SampleRate::SR_48K;
@@ -197,9 +197,9 @@ pub use tutti_codec::{Encoding, ToFile};
 /// ];
 /// let fir = LinearPhaseDesign::new(Hz::new(100.0)).design(rate, &bands).unwrap();
 /// let latency = 512 + (fir.len().get() - 1) / 2;
-/// let node = ConvolverNode::<f32>::from(
-///     FirConvolverConfig::new(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
-/// );
+/// let node = ConvolverNode::<f32>::from(ConvolverConfig::new(
+///     ConvolverPaths::fir(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
+/// ));
 /// assert_eq!(node.latency_samples().get(), latency);
 /// ```
 pub mod nodes {
@@ -216,15 +216,15 @@ pub mod nodes {
         BusStripConfig, BusStripNode, ChannelOutOfRange, ChannelTimes, ChannelTimesError,
         ClickConfig, ClickLevel, ClickLevelError, ClickNode, ClickNodeConfig, ClickSettings,
         ClickState, CombFilterConfig, CombFilterNode, CompressorConfig, CompressorNode,
-        ConvolverConfig, ConvolverError, ConvolverNode, CrossoverConfig, CrossoverError,
-        CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode, DcBlockerConfig,
-        DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode, DelayConfig, DelayLayout,
-        DelayLayoutBuilder, DelayLayoutError, DelayNode, DiodeClipperConfig, DiodeClipperNode,
-        DistanceConfig, DistanceNode, DistortionConfig, DistortionNode, DynamicEqConfig,
-        DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
-        EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig, EnvelopeFollowerNode,
-        EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode, FeedbackRouting,
-        FeedbackRoutingBuilder, FeedbackRoutingError, FirConvolverConfig, FmConfig, FmNode,
+        ConvolverConfig, ConvolverError, ConvolverNode, ConvolverPaths, CrossoverConfig,
+        CrossoverError, CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode,
+        DcBlockerConfig, DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode,
+        DelayConfig, DelayLayout, DelayLayoutBuilder, DelayLayoutError, DelayNode,
+        DiodeClipperConfig, DiodeClipperNode, DistanceConfig, DistanceNode, DistortionConfig,
+        DistortionNode, DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig,
+        EarlyReflectionsNode, EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig,
+        EnvelopeFollowerNode, EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode,
+        FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError, FmConfig, FmNode,
         FreeverbConfig, FreeverbNode, FrequencyShifterConfig, FrequencyShifterNode, GateConfig,
         GateNode, GranularConfig, GranularError, GranularNode, GranularSource, GraphicBands,
         GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode, HysteresisConfig,

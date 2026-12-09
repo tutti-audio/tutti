@@ -23,19 +23,19 @@ use tutti_graph_node::{HostValues, IntoNode, NodeConfig, ParamSet};
 use tutti_nodes::{
     AdditiveConfig, AmbisonicDecoderConfig, AmbisonicEncoderConfig, AmbisonicRotatorConfig,
     AutoPanConfig, BellFilterConfig, BitCrusherConfig, BrickwallLimiterConfig, ClickNodeConfig,
-    ClickSettings, CombFilterConfig, CompressorConfig, ConvolverConfig, CrossoverConfig,
-    CutFilterConfig, DcBlockerConfig, Decoding, DecorrelatorConfig, DelayConfig, DelayControls,
-    DelayLayout, DiodeClipperConfig, DistanceConfig, DistortionConfig, DynamicEqConfig,
-    EarlyReflectionsConfig, EnvelopeFilterConfig, EqBandConfig, FdnConfig, FdnNodeControls,
-    FirConvolverConfig, FmConfig, FreeverbConfig, FrequencyShifterConfig, GateConfig,
-    GranularConfig, GranularSource, GraphicEqConfig, HrtfBinauralConfig, HysteresisConfig,
-    ImpulseResponses, InterpolationMode, IrLayout, KarplusStrongConfig, LadderFilterConfig,
-    LevellerConfig, LimiterConfig, MatrixLayout, MaxDelay, MidSideConfig, ModDelayConfig,
-    ModalBankConfig, MultibandBands, MultibandCompressorConfig, MultibandControls, PhaserConfig,
-    PitchShifterConfig, PlateReverbConfig, PolarityConfig, RingModConfig, ShimmerConfig,
-    SpringReverbConfig, Stagger, StereoWidthConfig, SvfFilterConfig, SvfType, SweepRange,
-    TiltFilterConfig, TransientShaperConfig, TremoloConfig, TubeStageConfig, VbapPannerConfig,
-    WaveguideStringConfig, WavetableConfig,
+    ClickSettings, CombFilterConfig, CompressorConfig, ConvolverConfig, ConvolverPaths,
+    CrossoverConfig, CutFilterConfig, DcBlockerConfig, Decoding, DecorrelatorConfig, DelayConfig,
+    DelayControls, DelayLayout, DiodeClipperConfig, DistanceConfig, DistortionConfig,
+    DynamicEqConfig, EarlyReflectionsConfig, EnvelopeFilterConfig, EqBandConfig, FdnConfig,
+    FdnNodeControls, FmConfig, FreeverbConfig, FrequencyShifterConfig, GateConfig, GranularConfig,
+    GranularSource, GraphicEqConfig, HrtfBinauralConfig, HysteresisConfig, ImpulseResponses,
+    InterpolationMode, IrLayout, KarplusStrongConfig, LadderFilterConfig, LevellerConfig,
+    LimiterConfig, MatrixLayout, MaxDelay, MidSideConfig, ModDelayConfig, ModalBankConfig,
+    MultibandBands, MultibandCompressorConfig, MultibandControls, PhaserConfig, PitchShifterConfig,
+    PlateReverbConfig, PolarityConfig, RingModConfig, ShimmerConfig, SpringReverbConfig, Stagger,
+    StereoWidthConfig, SvfFilterConfig, SvfType, SweepRange, TiltFilterConfig,
+    TransientShaperConfig, TremoloConfig, TubeStageConfig, VbapPannerConfig, WaveguideStringConfig,
+    WavetableConfig,
 };
 use tutti_units::{
     Amplitude, ArcDegrees, Azimuth, Bipolar, BitDepth, Cents, CompressionRatio, Db, DelaySync,
@@ -957,7 +957,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
     );
     let responses = Arc::new(ImpulseResponses::new(&[Mono::new(&[1.0_f64, 0.5])]));
     let convolver = |output, layout, responses: &Arc<ImpulseResponses<f64>>| {
-        ConvolverConfig::new(output, layout, Arc::clone(responses)).unwrap()
+        ConvolverConfig::new(ConvolverPaths::new(output, layout, Arc::clone(responses)).unwrap())
     };
     let base = convolver(ChannelTopology::MONO, IrLayout::PerChannel, &responses);
     check(
@@ -972,7 +972,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
                 &Arc::new(ImpulseResponses::new(&[Mono::new(&[1.0_f64, 0.5])])),
             ),
             base.clone().block_size(Samples::new(64)),
-            base.clone().zero_latency(),
+            base.clone().zero_latency(true),
         ],
     );
     let tilt = Tilt::new(Db::new(6.0))
@@ -983,13 +983,14 @@ fn each_config_lists_its_values_and_compares_its_structure() {
             .design(SampleRate::SR_48K, &[tilt])
             .unwrap(),
     );
-    let fir_config = FirConvolverConfig::new(ChannelTopology::MONO, Arc::clone(&fir)).unwrap();
+    let fir_config =
+        ConvolverConfig::new(ConvolverPaths::fir(ChannelTopology::MONO, Arc::clone(&fir)).unwrap());
     check(
         "fir convolver",
         &fir_config,
         None,
         &[
-            FirConvolverConfig::new(ChannelTopology::STEREO, fir).unwrap(),
+            ConvolverConfig::new(ConvolverPaths::fir(ChannelTopology::STEREO, fir).unwrap()),
             fir_config.clone().block_size(Samples::new(64)),
         ],
     );
@@ -1007,7 +1008,7 @@ fn convolver_configs_follow_the_handle_of_their_responses_for_every_layout() {
     let direct = |layout: IrLayout, output: ChannelTopology, n: usize| {
         let handle = Arc::new(ImpulseResponses::new(&irs(n)));
         let make = move |h: &Arc<ImpulseResponses<f64>>| {
-            ConvolverConfig::new(output, layout, Arc::clone(h)).unwrap()
+            ConvolverConfig::new(ConvolverPaths::new(output, layout, Arc::clone(h)).unwrap())
         };
         let other = Arc::new(ImpulseResponses::new(&irs(n)));
         (make(&handle), make(&handle), make(&other))
@@ -1018,7 +1019,7 @@ fn convolver_configs_follow_the_handle_of_their_responses_for_every_layout() {
             || Arc::new(MatrixResponses::new(inputs.into(), outputs.into(), &irs(n)).unwrap());
         let (handle, other) = (set(), set());
         let make = move |h: &Arc<MatrixResponses<f64>>| {
-            ConvolverConfig::matrix(output, layout, Arc::clone(h)).unwrap()
+            ConvolverConfig::new(ConvolverPaths::matrix(output, layout, Arc::clone(h)).unwrap())
         };
         (make(&handle), make(&handle), make(&other))
     };

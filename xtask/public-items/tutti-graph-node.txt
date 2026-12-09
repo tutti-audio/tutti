@@ -514,6 +514,7 @@ trait node::IntoNode
 trait node::Node
 trait node::clock::RenderClock
 trait node::config::NodeConfig
+trait node::controls::NodeControls
 trait node::controls::ParamNode
 trait node::declare::BuiltFrom
 trait node::declare::Cells

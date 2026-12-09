@@ -16,7 +16,6 @@ pub(crate) mod svf;
 mod tilt;
 
 pub use bell::{BellFilterConfig, BellFilterKernel, BellFilterNode, BellFilterSet};
-pub(crate) use crossover::Splits;
 pub use crossover::{CrossoverConfig, CrossoverKernel, CrossoverNode, CrossoverSet};
 pub use cut::{CutFilterConfig, CutFilterKernel, CutFilterNode, CutFilterSet};
 pub use envelope::{
