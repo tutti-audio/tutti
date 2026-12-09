@@ -18,7 +18,7 @@ const FIRST_OF_BLOCK: CCNumber = CCNumber::VOLUME;
 const LAST_OF_BLOCK: CCNumber = CCNumber::PAN;
 
 /// A live controller reaches the plugin's own MIDI learn: see
-/// [`live_controllers_reach_the_plugins_learn`].
+/// `live_controllers_reach_the_plugins_learn`.
 ///
 /// # Panics
 ///

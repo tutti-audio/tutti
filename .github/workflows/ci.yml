@@ -366,6 +366,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@nextest
+      # The `out_of_process::` runs spawn the server, which a test run does not build.
+      - run: cargo build --locked -p tutti-plugin-server -p tutti-plugin-probe
       - run: cargo nextest run --locked -p tutti-plugin-contract
 
   features:

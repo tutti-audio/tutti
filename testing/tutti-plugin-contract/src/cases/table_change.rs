@@ -6,7 +6,7 @@ use crate::{Format, Hosting, Shell, select_table, set_mode};
 use tutti_plugin_types::{Lifecycle, Loaded, MidiAssignment, PluginWiring};
 
 /// A plugin's changed controller table reaches the app unasked: see
-/// [`table_changes_reach_the_app`].
+/// `table_changes_reach_the_app`.
 ///
 /// # Panics
 ///
