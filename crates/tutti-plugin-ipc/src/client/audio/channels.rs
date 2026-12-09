@@ -275,18 +275,16 @@ struct Settings {
     closed: bool,
 }
 
-/// The settings a caller has requested and the audio lane has not taken, each
-/// with the newest block sequence submitted when it was requested: the blocks
-/// after it (a greater sequence) wait for it. A kind requested again replaces
-/// the one waiting: the latest value stands, **and so does its stamp** (the
-/// blocks between the two requests are held for the later value too). Render
-/// modes queue, each with its own stamp. The mode queue is unbounded: it holds
-/// only the app's mode calls the server has not yet answered.
+/// The settings a caller has requested and the audio lane has not taken, in
+/// the order they were requested, each with the newest block sequence submitted
+/// when it was requested: the blocks after it (a greater sequence) wait for it.
+/// A rate requested again replaces the one waiting and goes to the back: the
+/// latest value stands, **and so does its stamp** (the blocks between the two
+/// requests are held for the later value too). Render modes queue, each with
+/// its own stamp. The queue is unbounded: it holds only the app's calls the
+/// server has not yet answered.
 #[derive(Default)]
-struct Requests {
-    rate: Option<(tutti_units::SampleRate, u64)>,
-    modes: std::collections::VecDeque<(tutti_plugin_types::RenderMode, u64)>,
-}
+struct Requests(std::collections::VecDeque<(Setting, u64)>);
 
 /// The waits of the two lane threads, each moved to the thread that waits.
 pub(super) struct Waits {
@@ -546,15 +544,20 @@ impl Channels {
     }
 
     /// Asks for `setting` to be applied, ordered against the blocks: the blocks
-    /// submitted after this call are held for it. Latest value per kind; never
+    /// submitted after this call are held for it. Applied in the order asked, a rate asked again replacing the one waiting; never
     /// refused. Wakes the audio lane's thread. Not for the audio thread (a lock).
     pub(super) fn request_setting(&self, setting: Setting) {
         let after = self.newest_submitted();
         {
             let mut slots = self.requests.lock();
             match setting {
-                Setting::SampleRate(rate) => slots.rate = Some((rate, after)),
-                Setting::RenderMode(mode) => slots.modes.push_back((mode, after)),
+                Setting::SampleRate(_) => {
+                    slots
+                        .0
+                        .retain(|(waiting, _)| !matches!(waiting, Setting::SampleRate(_)));
+                    slots.0.push_back((setting, after));
+                }
+                Setting::RenderMode(_) => slots.0.push_back((setting, after)),
                 // A fence rides the audio queue (`AudioCommand::Settle`), never
                 // a request.
                 Setting::Fence => {}
@@ -565,29 +568,20 @@ impl Channels {
 
     /// Whether a requested setting waits for the audio lane.
     fn requested(&self) -> bool {
-        let slots = self.requests.lock();
-        slots.rate.is_some() || !slots.modes.is_empty()
+        !self.requests.lock().0.is_empty()
     }
 
-    /// The requested setting the block `before` must wait for (one requested
-    /// while a lesser sequence was the newest), or any with `None`; a rate
-    /// before a render mode.
+    /// The oldest requested setting, if the block `before` must wait for it
+    /// (one requested while a lesser sequence was the newest), or whatever the
+    /// oldest is with `None`. A later request is stamped no earlier, so one
+    /// that is not due holds the ones behind it back.
     pub(super) fn take_request(&self, before: Option<u64>) -> Option<Setting> {
         let mut slots = self.requests.lock();
-        let due = |after: u64| before.is_none_or(|seq| seq > after);
-        if let Some((rate, after)) = slots.rate
-            && due(after)
-        {
-            slots.rate = None;
-            return Some(Setting::SampleRate(rate));
-        }
-        if let Some(&(mode, after)) = slots.modes.front()
-            && due(after)
-        {
-            slots.modes.pop_front();
-            return Some(Setting::RenderMode(mode));
-        }
-        None
+        let &(setting, after) = slots.0.front()?;
+        before.is_none_or(|seq| seq > after).then(|| {
+            slots.0.pop_front();
+            setting
+        })
     }
 
     /// Wake both lanes' threads to re-check their stop condition (shutdown, a
@@ -843,8 +837,8 @@ impl Channels {
     /// **A setting jumps the control queue**: the control lane takes the slots
     /// before it pops a queued command, so a `SetParameter` queued before a
     /// render mode is sent after it. Across kinds the lane takes a rate before a
-    /// render mode, which is also the order the audio lane's given-up settings
-    /// are applied in.
+    /// render mode (the audio lane puts one at a time, so only a setting it gave
+    /// up on can wait behind another).
     pub(super) fn put_setting(&self, setting: Setting, applied: Reply<()>) {
         {
             let mut slots = self.settings.lock();
@@ -1037,6 +1031,31 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(c.pop_control().map(|s| s.after), Some(5));
+    }
+
+    /// **Requested settings are taken in the order they were asked**, a rate
+    /// asked again taking the place of its last ask at the back, and a request
+    /// a block waits for is taken only by the blocks after it.
+    #[test]
+    fn requested_settings_are_taken_in_the_order_asked() {
+        let (c, _parker) = channels();
+        let mode = tutti_plugin_types::RenderMode::Offline;
+        c.note_submitted(3);
+        c.request_setting(Setting::SampleRate(SampleRate::SR_44K1));
+        c.request_setting(Setting::RenderMode(mode));
+        c.request_setting(Setting::SampleRate(SampleRate::SR_96K));
+        assert!(
+            c.take_request(Some(3)).is_none(),
+            "block 3 was submitted before them"
+        );
+        let order: Vec<_> = std::iter::from_fn(|| c.take_request(None)).collect();
+        assert!(
+            matches!(
+                order[..],
+                [Setting::RenderMode(_), Setting::SampleRate(rate)] if rate == SampleRate::SR_96K
+            ),
+            "{order:?}"
+        );
     }
 
     fn channels() -> (Channels, Parker) {
