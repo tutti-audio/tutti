@@ -2,10 +2,10 @@
 
 use super::{activated, main_thread, tick, tick_until};
 use crate::spec::{self, Mode};
-use crate::{Format, ThroughController, select_table, set_mode};
+use crate::{Format, Hosting, Shell, select_table, set_mode};
 use tutti_plugin_types::{Lifecycle, Loaded, MidiAssignment, PluginWiring};
 
-/// A plugin's changed controller table reaches the app unasked, in-process: see
+/// A plugin's changed controller table reaches the app unasked: see
 /// [`table_changes_reach_the_app`].
 ///
 /// # Panics
@@ -13,14 +13,18 @@ use tutti_plugin_types::{Lifecycle, Loaded, MidiAssignment, PluginWiring};
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: vst3.IMidiMapping.getMidiControllerAssignment, vst3.IComponentHandler.restartComponent, tutti.midimap.notice#1
-pub fn a_changed_controller_table_reaches_the_app_unasked<F: Format>() {
-    let mut loaded = F::load();
-    set_mode::<F, _>(&mut loaded, Mode::Silent);
+pub fn a_changed_controller_table_reaches_the_app_unasked<F: Format, H: Hosting<F>>() {
+    let mut loaded = H::load();
+    set_mode::<F, _>(&mut H::loaded_shell(&mut loaded), Mode::Silent);
     table_changes_reach_the_app::<F, _>(loaded, |lifecycle, table| {
         let Lifecycle::Active { controller, .. } = lifecycle else {
             panic!("{}: the plugin is active", F::NAME);
         };
-        select_table::<F, _>(&mut ThroughController(controller), table);
+        let mut shell = H::shell(controller);
+        select_table::<F, _>(&mut shell, table);
+        // A served plugin's answer to this save follows what its server sent
+        // before it, on the one ordered control connection.
+        shell.save_project().expect("saves");
     });
 }
 
@@ -39,7 +43,7 @@ pub fn a_changed_controller_table_reaches_the_app_unasked<F: Format>() {
 /// # Panics
 ///
 /// Panics when the notice or the wiring disagrees with the spec.
-pub fn table_changes_reach_the_app<F: Format, L: Loaded>(
+fn table_changes_reach_the_app<F: Format, L: Loaded>(
     loaded: L,
     mut select: impl FnMut(&mut Lifecycle<L>, u32),
 ) {

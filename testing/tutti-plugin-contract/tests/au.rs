@@ -1,16 +1,18 @@
-//! The contract against AU, from the shared plugin's Audio Unit shell. Its cases
-//! run in process because the shared AU registers in process only (an
+//! The contract against AU, from the shared plugin's Audio Unit shell. It lists
+//! `hostings = [InProcess]` alone: the shared AU registers in process only (an
 //! in-process registration is visible to this process only, and a served run
 //! would need a system install or a registration in the server's production
-//! code). The refused-pull count's wire is covered by `tutti-plugin-server`'s
-//! `render.rs` test `a_real_aus_refused_pull_crosses_the_wire_in_each_blocks_refusals`,
-//! which serves the shared AU through the server's load and render path.
+//! code), so `AuLoaded`'s `OutOfProcess` impl is the one marker `cargo xtask
+//! check-hosting` exempts (its `UNLISTED_MARKERS`). The refused-pull count's wire is
+//! covered by `tutti-plugin-server`'s `render.rs` test
+//! `a_real_aus_refused_pull_crosses_the_wire_in_each_blocks_refusals`, which
+//! serves the shared AU through the server's load and render path.
 #![cfg(target_os = "macos")]
 
 tutti_plugin_contract::contract!(
     tutti_plugin_contract::Au,
     gaps = 4,
-    hostings = [InProcess, OutOfProcess],
+    hostings = [InProcess],
     only = [
         an_output_flag_is_never_trusted_over_the_buffer,
         a_pull_past_the_hosts_answers_is_one_refused_pull_per_block

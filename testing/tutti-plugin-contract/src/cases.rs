@@ -20,8 +20,8 @@ use tutti_units::Normalized;
 
 use crate::spec::{self, Mode, Param};
 use crate::{
-    Active, BLOCK, Format, Kind, ParamTiming, RATE, Render, Shell, ThroughController, prepare,
-    select, set_level, set_mode, transcript,
+    Active, BLOCK, Format, Hosting, Kind, ParamTiming, RATE, Render, Shell, ThroughController,
+    prepare, select, set_level, set_mode, transcript,
 };
 use crate::{CLOSED_ON_CREATOR, close_record_path, state_with_fault};
 use tutti_fixtures::midi;
@@ -33,10 +33,7 @@ mod ports;
 mod requires_process;
 mod table_change;
 mod transport_change;
-pub use midi_learn::{
-    live_controllers_reach_the_plugins_learn,
-    the_plugins_own_midi_learn_is_told_every_live_controller,
-};
+pub use midi_learn::the_plugins_own_midi_learn_is_told_every_live_controller;
 pub use ports::{
     a_declared_port_pair_shares_one_buffer,
     a_pull_past_the_hosts_answers_is_one_refused_pull_per_block,
@@ -46,9 +43,7 @@ pub use ports::{
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
 };
-pub use table_change::{
-    a_changed_controller_table_reaches_the_app_unasked, table_changes_reach_the_app,
-};
+pub use table_change::a_changed_controller_table_reaches_the_app_unasked;
 pub use transport_change::{
     a_loop_wrap_inside_a_block_is_told_at_its_frame, a_seek_inside_a_block_is_told_at_its_frame,
     events_after_a_transport_change_keep_their_frames, transport_change_is_told_at_its_frame,
@@ -160,13 +155,17 @@ fn activate<L: Loaded>(loaded: L, block: usize) -> Active<L> {
         .unwrap_or_else(|(_, why)| panic!("activation refused: {why:?}"))
 }
 
-fn active_in<F: Format>(mode: Mode) -> Active<F::L> {
-    active_with::<F>(mode, BLOCK, FloatWidth::F32)
+fn active_in<F: Format, H: Hosting<F>>(mode: Mode) -> Active<H::L> {
+    active_with::<F, H>(mode, BLOCK, FloatWidth::F32)
 }
 
-fn active_with<F: Format>(mode: Mode, block: usize, format: FloatWidth) -> Active<F::L> {
-    let mut loaded = F::load();
-    set_mode::<F, _>(&mut loaded, mode);
+fn active_with<F: Format, H: Hosting<F>>(
+    mode: Mode,
+    block: usize,
+    format: FloatWidth,
+) -> Active<H::L> {
+    let mut loaded = H::load();
+    set_mode::<F, _>(&mut H::loaded_shell(&mut loaded), mode);
     Active::activate(loaded, prepare(RATE, block, format))
         .unwrap_or_else(|(_, why)| panic!("activation refused: {why:?}"))
 }
@@ -247,8 +246,8 @@ fn changes(points: &[(Param, i32, f64)]) -> ParameterChanges {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.plugin.process, vst3.IAudioProcessor.process, vst2.field.processReplacing, au.select.AudioUnitRender
-pub fn routing_tag_oracle<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
+pub fn routing_tag_oracle<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
     let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
     let out = a.render(&ins, BLOCK, &ProcessContext::new());
     for c in 0..2 {
@@ -263,15 +262,15 @@ pub fn routing_tag_oracle<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn reconfigure_keeps_rendering<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
+pub fn reconfigure_keeps_rendering<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
     a.silent(BLOCK);
     a.reconfigure(prepare(44_100.0, 128, FloatWidth::F32))
         .expect("the reference plugin takes 44.1k");
     let out = a.render(&silence(128), 128, &ProcessContext::new());
     assert!(out[0].iter().all(|&v| v == spec::tag(0)));
     assert!(out[1].iter().all(|&v| v == spec::tag(1)));
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     assert_eq!((t.rate, t.max_block), (44_100.0, 128), "what it was told");
     assert_eq!(t.prepares, 2);
     assert_eq!((t.calls, t.frames), (1, 128), "counted from the activation");
@@ -286,15 +285,16 @@ pub fn reconfigure_keeps_rendering<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.audio_ports.count, clap.ext.audio_ports.get, vst3.IComponent.getBusCount, vst3.IComponent.getBusInfo, vst2.field.numInputs, vst2.field.numOutputs
-pub fn buses_reported<F: Format>() {
+pub fn buses_reported<F: Format, H: Hosting<F>>() {
     let main = main_thread();
     let want = [(spec::MAIN_BUS, BusRole::Main)];
     let of =
         |buses: &[PluginBus]| -> Vec<_> { buses.iter().map(|b| (b.channels, b.role)).collect() };
-    let loaded = F::load().wiring(main);
+    let loaded = H::load().wiring(main);
     assert_eq!(of(&loaded.inputs), want, "loaded inputs");
     assert_eq!(of(&loaded.outputs), want, "loaded outputs");
-    let active = active_in::<F>(Mode::Tag).controller().plugin().wiring(main);
+    let mut a = active_in::<F, H>(Mode::Tag);
+    let active = H::shell(a.controller_mut()).driven().wiring(main);
     assert_eq!(of(&active.inputs), want, "active inputs");
     assert_eq!(of(&active.outputs), want, "active outputs");
 }
@@ -306,21 +306,13 @@ pub fn buses_reported<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.latency.get, vst3.IAudioProcessor.getLatencySamples, vst2.field.initialDelay, au.prop.Latency
-pub fn latency_reported<F: Format>() {
-    assert_eq!(
-        active_in::<F>(Mode::Delay)
-            .controller()
-            .plugin()
-            .latency(main_thread()),
-        spec::LATENCY
-    );
-    assert_eq!(
-        active_in::<F>(Mode::Tag)
-            .controller()
-            .plugin()
-            .latency(main_thread()),
-        Samples::new(0)
-    );
+pub fn latency_reported<F: Format, H: Hosting<F>>() {
+    let latency = |mode| {
+        let mut a = active_in::<F, H>(mode);
+        H::shell(a.controller_mut()).driven().latency(main_thread())
+    };
+    assert_eq!(latency(Mode::Delay), spec::LATENCY);
+    assert_eq!(latency(Mode::Tag), Samples::new(0));
 }
 
 /// The reported latency is the delay the plugin applies, across blocks.
@@ -328,8 +320,8 @@ pub fn latency_reported<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn latency_applied<F: Format>() {
-    let mut a = active_with::<F>(Mode::Delay, 128, FloatWidth::F32);
+pub fn latency_applied<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_with::<F, H>(Mode::Delay, 128, FloatWidth::F32);
     let frames = 100;
     let mut impulse = vec![0.0f32; frames];
     impulse[0] = 1.0;
@@ -358,8 +350,8 @@ pub fn latency_applied<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.plugin.reset, vst3.IAudioProcessor.setProcessing, vst2.eff.StopProcess, au.select.AudioUnitReset
-pub fn reset_clears_the_delay_line<F: Format>() {
-    let mut a = active_with::<F>(Mode::Delay, 128, FloatWidth::F32);
+pub fn reset_clears_the_delay_line<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_with::<F, H>(Mode::Delay, 128, FloatWidth::F32);
     let frames = 100;
     let mut impulse = vec![0.0f32; frames];
     impulse[0] = 1.0;
@@ -387,12 +379,10 @@ pub fn reset_clears_the_delay_line<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.tail.get, vst3.IAudioProcessor.getTailSamples, vst2.eff.GetTailSize, au.prop.TailTime
-pub fn tail_reported<F: Format>() {
+pub fn tail_reported<F: Format, H: Hosting<F>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
     assert_eq!(
-        active_in::<F>(Mode::Tag)
-            .controller()
-            .plugin()
-            .tail(main_thread()),
+        H::shell(a.controller_mut()).driven().tail(main_thread()),
         PluginTail::Finite(spec::TAIL)
     );
 }
@@ -405,21 +395,21 @@ pub fn tail_reported<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn tail_markers_reported<F: Format>() {
+pub fn tail_markers_reported<F: Format, H: Hosting<F>>() {
     let spec = F::SURFACE;
     if !spec.selects_tail {
         return;
     }
     let main = main_thread();
-    let mut loaded = F::load();
-    select_tail::<F, _>(&mut loaded, spec::TAIL_PAST_CAP);
+    let mut loaded = H::load();
+    select_tail::<F, _>(&mut H::loaded_shell(&mut loaded), spec::TAIL_PAST_CAP);
     assert_eq!(
         loaded.wiring(main).tail,
         PluginTail::Finite(spec::TAIL_PAST_CAP_FRAMES),
         "a finite tail past the graph's bound"
     );
     if let Some(infinite) = spec.infinite_tail {
-        select_tail::<F, _>(&mut loaded, spec::TAIL_INFINITE);
+        select_tail::<F, _>(&mut H::loaded_shell(&mut loaded), spec::TAIL_INFINITE);
         assert_eq!(loaded.wiring(main).tail, infinite, "the infinite marker");
     }
 }
@@ -433,8 +423,8 @@ pub fn tail_markers_reported<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.params.count, clap.ext.params.get_info, vst3.IEditController.getParameterCount, vst3.IEditController.getParameterInfo, vst2.field.numParams, vst2.eff.GetParamName, au.prop.ParameterList, au.prop.ParameterInfo
-pub fn parameters_listed<F: Format>() {
-    let mut got = F::load().parameters(main_thread());
+pub fn parameters_listed<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut got = H::load().parameters(main_thread());
     // The bypass parameter some formats list is the bypass cases' witness.
     got.retain(|p| p.id() != spec::BYPASS_ID);
     if F::SURFACE.preset_ids == spec::PresetIds::Programs {
@@ -514,9 +504,9 @@ pub fn parameters_listed<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: vst3.IUnitInfo.getProgramListCount, vst3.IUnitInfo.getProgramListInfo, vst3.IUnitInfo.getProgramName, vst2.eff.GetProgramNameIndexed, vst2.eff.SetProgram, vst2.eff.GetProgram, au.prop.FactoryPresets, au.prop.PresentPreset
-pub fn presets_listed_in_order<F: Format>() {
+pub fn presets_listed_in_order<F: Format, H: Hosting<F, L = F::L>>() {
     let main = main_thread();
-    let mut loaded = F::load();
+    let mut loaded = H::load();
     let programs = &spec::PROGRAMS;
     let want: Vec<PluginPreset> = programs
         .names
@@ -568,9 +558,9 @@ pub fn presets_listed_in_order<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: vst3.IUnitInfo.getProgramListInfo, vst2.eff.SetProgram, au.prop.FactoryPresets, clap.ext.preset_load.from_location
-pub fn an_unlisted_preset_is_answered_as_the_format_defines<F: Format>() {
+pub fn an_unlisted_preset_is_answered_as_the_format_defines<F: Format, H: Hosting<F, L = F::L>>() {
     let main = main_thread();
-    let mut loaded = F::load();
+    let mut loaded = H::load();
     let before = loaded.current_preset(main);
     for id in spec::unlisted_ids(F::SURFACE.preset_ids) {
         assert_eq!(
@@ -602,7 +592,7 @@ pub fn an_unlisted_preset_is_answered_as_the_format_defines<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.params.get_info, vst3.IEditController.getParameterInfo, vst2.eff.SetBypass, au.prop.BypassEffect
-pub fn own_bypass_is_declared_and_written<F: Format>() {
+pub fn own_bypass_is_declared_and_written<F: Format, H: Hosting<F, L = F::L>>() {
     let main = main_thread();
     let site = |wiring: tutti_plugin_types::PluginWiring, when: &str| {
         let site = wiring
@@ -619,8 +609,8 @@ pub fn own_bypass_is_declared_and_written<F: Format>() {
             (want, got) => panic!("{}: the bypass is {got:?}, the spec says {want:?}", F::NAME),
         }
     };
-    site(F::load().wiring(main), "loaded");
-    let mut a = active_in::<F>(Mode::Tag);
+    site(H::load().wiring(main), "loaded");
+    let mut a = active_in::<F, H>(Mode::Tag);
     site(a.controller().plugin().wiring(main), "active");
     for (bypassed, want) in [(true, 1.0), (false, 0.0)] {
         assert_eq!(
@@ -636,7 +626,7 @@ pub fn own_bypass_is_declared_and_written<F: Format>() {
             "{}: the plugin reads its bypass back as written",
             F::NAME
         );
-        let told = transcript::<F, _>(a.controller_mut().plugin_mut());
+        let told = transcript::<F, _>(&mut ThroughController(a.controller_mut()));
         let last = told
             .events
             .iter()
@@ -657,9 +647,9 @@ pub fn own_bypass_is_declared_and_written<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.params.get_info, vst3.IEditController.getParameterInfo, vst2.eff.SetBypass, au.prop.BypassEffect
-pub fn the_bypass_parameter_is_not_a_listed_control<F: Format>() {
+pub fn the_bypass_parameter_is_not_a_listed_control<F: Format, H: Hosting<F, L = F::L>>() {
     let main = main_thread();
-    let loaded = F::load();
+    let loaded = H::load();
     let listed = loaded.parameters(main);
     let controls = loaded.controls(main);
     let flagged: Vec<_> = listed
@@ -702,7 +692,7 @@ pub fn the_bypass_parameter_is_not_a_listed_control<F: Format>() {
 /// shortlist, and the shape a control surface draws (`mode` is a
 /// five-position selector, the others continuous), loaded and active alike.
 /// Spec: clap.ext.params.get_info, vst3.IUnitInfo.getUnitInfo, vst3.IParameterFunctionName.getParameterIDFromFunctionName, au.prop.ParameterClumpName, au.prop.ParameterIDName, au.prop.ParametersForOverview, au.prop.ParameterInfo
-pub fn a_control_carries_what_the_plugin_declares_of_it<F: Format>() {
+pub fn a_control_carries_what_the_plugin_declares_of_it<F: Format, H: Hosting<F, L = F::L>>() {
     fn check<F: Format, C: Control + ?Sized>(c: &C, when: &str) {
         let spec = F::SURFACE;
         for info in c.controls(main_thread()) {
@@ -751,7 +741,7 @@ pub fn a_control_carries_what_the_plugin_declares_of_it<F: Format>() {
             assert_eq!(info.steps(), steps, "{what} steps");
         }
     }
-    let loaded = F::load();
+    let loaded = H::load();
     check::<F, _>(&loaded, "loaded");
     let active = activate(loaded, BLOCK);
     check::<F, _>(active.controller().plugin(), "active");
@@ -769,12 +759,14 @@ pub fn a_control_carries_what_the_plugin_declares_of_it<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: vst3.IMidiMapping.getMidiControllerAssignment, au.prop.AllParameterMIDIMappings, clap.ext.note_name.get, vst3.IKeyswitchController.getKeyswitchInfo, vst2.eff.GetMidiKeyName, vst3.IUnitInfo.getUnitInfo, clap.ext.params.get_info
-pub fn the_plugins_declared_tables_are_listed<F: Format>() {
-    let loaded = F::load();
+pub fn the_plugins_declared_tables_are_listed<F: Format, H: Hosting<F>>() {
+    let loaded = H::load();
     assert_tables::<F>(&loaded.wiring(main_thread()), "loaded");
-    let active = activate(loaded, BLOCK);
+    let mut active = activate(loaded, BLOCK);
     assert_tables::<F>(
-        &active.controller().plugin().wiring(main_thread()),
+        &H::shell(active.controller_mut())
+            .driven()
+            .wiring(main_thread()),
         "active",
     );
 }
@@ -835,7 +827,7 @@ fn assert_reads<F: Format>(got: Option<f64>, want: f64, what: &str) {
 /// host's line over the range the plugin declares, and VST2, with no integer
 /// range, has no plain value. Each plain value converts back to the value it
 /// came from, and an id the plugin lacks has none, loaded and active.
-pub fn parameter_conversion_is_the_formats_own<F: Format>() {
+pub fn parameter_conversion_is_the_formats_own<F: Format, H: Hosting<F, L = F::L>>() {
     fn check<F: Format, C: Control + ?Sized>(c: &C, when: &str) {
         let main = main_thread();
         let tone = F::SURFACE.tone;
@@ -893,7 +885,7 @@ pub fn parameter_conversion_is_the_formats_own<F: Format>() {
             "an unlisted id has a normalized value ({when})"
         );
     }
-    let loaded = F::load();
+    let loaded = H::load();
     check::<F, _>(&loaded, "loaded");
     let a = activate(loaded, BLOCK);
     check::<F, _>(a.controller().plugin(), "active");
@@ -901,8 +893,8 @@ pub fn parameter_conversion_is_the_formats_own<F: Format>() {
 
 /// A parameter written loaded reads back, loaded and active.
 /// Spec: clap.ext.params.get_value, vst3.IEditController.getParamNormalized, vst3.IEditController.setParamNormalized, vst2.field.getParameter, vst2.field.setParameter, au.select.AudioUnitGetParameter, au.select.AudioUnitSetParameter
-pub fn parameter_round_trip<F: Format>() {
-    let mut loaded = F::load();
+pub fn parameter_round_trip<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut loaded = H::load();
     write(&mut loaded, Param::Aux, 0.75);
     assert_reads::<F>(read(&loaded, Param::Aux), 0.75, "loaded");
     let a = activate(loaded, BLOCK);
@@ -914,8 +906,8 @@ pub fn parameter_round_trip<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn unlisted_parameter_is_none<F: Format>() {
-    let loaded = F::load();
+pub fn unlisted_parameter_is_none<F: Format, H: Hosting<F, L = F::L>>() {
+    let loaded = H::load();
     assert_eq!(
         loaded.parameter(main_thread(), spec::UNLISTED),
         None,
@@ -964,14 +956,14 @@ pub fn unlisted_parameter_is_none<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn read_only_parameter_write_is_refused<F: Format>() {
+pub fn read_only_parameter_write_is_refused<F: Format, H: Hosting<F, L = F::L>>() {
     if !F::SURFACE.reports_access {
         return;
     }
     let main = main_thread();
     let id = Param::Meter.id();
     let refused = Err(ParamWriteError::ReadOnly(id));
-    let mut loaded = F::load();
+    let mut loaded = H::load();
     assert_eq!(
         loaded.set_parameter(main, id, Normalized::of(spec::WRITE)),
         refused,
@@ -987,7 +979,7 @@ pub fn read_only_parameter_write_is_refused<F: Format>() {
     write(a.controller_mut(), Param::Level, spec::WRITE);
     a.silent(BLOCK);
     tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut ThroughController(a.controller_mut()));
     assert_eq!(
         t.level,
         spec::WRITE,
@@ -1010,11 +1002,11 @@ pub fn read_only_parameter_write_is_refused<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
+pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format, H: Hosting<F, L = F::L>>() {
     if !F::SURFACE.reports_access {
         return;
     }
-    let mut a = active_in::<F>(Mode::Level);
+    let mut a = active_in::<F, H>(Mode::Level);
     let points = changes(&[
         (Param::Meter, 0, spec::WRITE),
         (Param::Level, 0, spec::WRITE),
@@ -1034,7 +1026,7 @@ pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
         "the queue of the read-only parameter is the one write refused"
     );
     tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     assert!(
         t.of(Kind::Param).all(|e| e.id != Param::Meter.id().get()),
         "automation reached the read-only parameter: {:?}",
@@ -1055,8 +1047,8 @@ pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format>() {
-    let mut a = active_in::<F>(Mode::Level);
+pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Level);
     let points = undeclared_and_level_points();
     let (out, counted) = a.render_out(
         &silence(BLOCK),
@@ -1073,7 +1065,7 @@ pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format>() {
         "the queue of the undeclared id is the one write refused"
     );
     tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     assert!(
         t.of(Kind::Param).all(|e| e.id != spec::UNLISTED.get()),
         "automation reached an undeclared parameter: {:?}",
@@ -1087,10 +1079,10 @@ pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn undeclared_parameter_write_is_refused<F: Format>() {
+pub fn undeclared_parameter_write_is_refused<F: Format, H: Hosting<F, L = F::L>>() {
     let main = main_thread();
     let refused = Err(ParamWriteError::Undeclared(spec::UNLISTED));
-    let mut loaded = F::load();
+    let mut loaded = H::load();
     assert_eq!(
         loaded.set_parameter(main, spec::UNLISTED, Normalized::of(0.25)),
         refused,
@@ -1110,8 +1102,8 @@ pub fn undeclared_parameter_write_is_refused<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn active_write_applied<F: Format>() {
-    let mut a = active_in::<F>(Mode::Level);
+pub fn active_write_applied<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Level);
     assert!(
         a.silent(BLOCK)[0].iter().all(|&v| v == 0.5),
         "default level"
@@ -1129,8 +1121,8 @@ pub fn active_write_applied<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.param_value, vst3.IParamValueQueue.getPoint, vst3.IParamValueQueue.getPointCount, au.select.AudioUnitScheduleParameters, au.param.event.Immediate
-pub fn automation_point_offset<F: Format>() {
-    let mut a = active_in::<F>(Mode::Level);
+pub fn automation_point_offset<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Level);
     let points = changes(&[(Param::Level, 32, 0.75)]);
     let ctx = ProcessContext::new().params(&points);
     let out = a.render(&silence(BLOCK), BLOCK, &ctx);
@@ -1151,10 +1143,10 @@ pub fn automation_point_offset<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.param_value, vst3.IParamValueQueue.getPoint, vst3.IParamValueQueue.getPointCount, au.select.AudioUnitScheduleParameters, au.param.event.Immediate, au.param.event.Ramped
-pub fn automation_segment_and_step<F: Format>() {
+pub fn automation_segment_and_step<F: Format, H: Hosting<F>>() {
     let [(from_at, from), (to_at, to)] = spec::SEGMENT;
     let step = spec::SEGMENT_STEP;
-    let mut a = active_in::<F>(Mode::Level);
+    let mut a = active_in::<F, H>(Mode::Level);
     let points = changes(&[
         (Param::Level, from_at, from),
         (Param::Level, to_at, to),
@@ -1166,7 +1158,7 @@ pub fn automation_segment_and_step<F: Format>() {
         &ProcessContext::new().params(&points),
     );
     tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     let sent: Vec<(u32, f64)> = t.of(Kind::Param).map(|e| (e.offset, e.value)).collect();
     let level = Param::Level.id().get();
     match F::PARAM_TIMING {
@@ -1223,8 +1215,8 @@ pub fn automation_segment_and_step<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.note_on, clap.event.note_off, vst3.IEventList.getEvent, vst2.eff.ProcessEvents, vst2.event.kVstMidiType, au.midi.MusicDeviceMIDIEventList
-pub fn note_at_offset<F: Format>() {
-    let mut a = active_in::<F>(Mode::Notes);
+pub fn note_at_offset<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Notes);
     let events = [note(10, true), note(40, false)];
     let out = a.render(&silence(BLOCK), BLOCK, &ProcessContext::new().midi(&events));
     for (i, (&c0, &c1)) in out[0].iter().zip(&out[1]).enumerate() {
@@ -1239,8 +1231,8 @@ pub fn note_at_offset<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn arrival_is_ordered_and_sized<F: Format>() {
-    let mut a = active_in::<F>(Mode::Notes);
+pub fn arrival_is_ordered_and_sized<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Notes);
     let events = [note(5, true), note(20, false), note(30, true)];
     let points = changes(&[(Param::Aux, 3, 0.5), (Param::Aux, 25, 0.75)]);
     let ctx = ProcessContext::new().midi(&events).params(&points);
@@ -1251,7 +1243,7 @@ pub fn arrival_is_ordered_and_sized<F: Format>() {
     // The control side's tick: a host that tells its listeners of the block's
     // parameters writes the unit here, and the transcript would show it.
     tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     assert_eq!(t.blocks, [64, 1, 7, 33], "block sizes the host sent");
     for kind in [Kind::Param, Kind::NoteOn, Kind::NoteOff] {
         let offsets: Vec<u32> = t.of(kind).map(|e| e.offset).collect();
@@ -1312,8 +1304,8 @@ fn transport(playing: bool, tempo: f64, beat: f64) -> TransportInfo {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn transport_reaches_the_plugin<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
+pub fn transport_reaches_the_plugin<F: Format, H: Hosting<F>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
     let (rolling, stopped) = (transport(true, 132.0, 6.5), transport(false, 90.0, 12.0));
     a.render(
         &silence(BLOCK),
@@ -1325,7 +1317,7 @@ pub fn transport_reaches_the_plugin<F: Format>() {
         BLOCK,
         &ProcessContext::new().transport(&stopped),
     );
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     let heads: Vec<_> = t
         .transports
         .iter()
@@ -1367,24 +1359,22 @@ pub fn transport_reaches_the_plugin<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.param_indication.set_automation, vst3.IAutomationState.setAutomationState, vst2.audioMaster.GetAutomationState
-pub fn the_automation_mode_reaches_the_plugin<F: Format>() {
+pub fn the_automation_mode_reaches_the_plugin<F: Format, H: Hosting<F>>() {
     use tutti_plugin_types::AutomationMode;
     if F::SURFACE.automation.is_empty() {
-        let mut a = active_in::<F>(Mode::Tag);
-        let before = transcript::<F, _>(a.controller_mut().plugin_mut()).automation_sent;
-        a.controller_mut()
-            .plugin_mut()
-            .set_automation_state(main_thread(), AutomationMode::Writing);
+        let mut a = active_in::<F, H>(Mode::Tag);
+        let before = transcript::<F, _>(&mut H::shell(a.controller_mut())).automation_sent;
+        H::set_automation_state(a.controller_mut(), AutomationMode::Writing);
         a.silent(BLOCK);
         assert_eq!(
-            transcript::<F, _>(a.controller_mut().plugin_mut()).automation_sent,
+            transcript::<F, _>(&mut H::shell(a.controller_mut())).automation_sent,
             before,
             "the host told a format with no automation state"
         );
         return;
     }
-    let mut a = active_in::<F>(Mode::Tag);
-    let mut told_before = transcript::<F, _>(a.controller_mut().plugin_mut()).automation_sent;
+    let mut a = active_in::<F, H>(Mode::Tag);
+    let mut told_before = transcript::<F, _>(&mut H::shell(a.controller_mut())).automation_sent;
     for mode in [
         AutomationMode::Off,
         AutomationMode::Reading,
@@ -1392,11 +1382,9 @@ pub fn the_automation_mode_reaches_the_plugin<F: Format>() {
         AutomationMode::ReadWriting,
         AutomationMode::Off,
     ] {
-        a.controller_mut()
-            .plugin_mut()
-            .set_automation_state(main_thread(), mode);
+        H::set_automation_state(a.controller_mut(), mode);
         a.silent(BLOCK);
-        let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+        let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
         let (_, raw) = F::SURFACE
             .automation
             .iter()
@@ -1468,15 +1456,15 @@ fn surfaced<F: Format>(c: &mut dyn Shell) -> Surfaced {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn the_control_surface_answers_alike_loaded_and_active<F: Format>() {
+pub fn the_control_surface_answers_alike_loaded_and_active<F: Format, H: Hosting<F>>() {
     let spec = F::SURFACE;
-    let mut loaded = F::load();
+    let mut loaded = H::load();
     if spec.selects_editor && !spec.notices {
-        select::<F, _>(&mut loaded, spec::EDITOR_TIDY, 0);
+        select::<F, _>(&mut H::loaded_shell(&mut loaded), spec::EDITOR_TIDY, 0);
     }
-    let on_loaded = surfaced::<F>(&mut loaded);
+    let on_loaded = surfaced::<F>(&mut H::loaded_shell(&mut loaded));
     let mut active = activate(loaded, BLOCK);
-    let on_active = surfaced::<F>(&mut ThroughController(active.controller_mut()));
+    let on_active = surfaced::<F>(&mut H::shell(active.controller_mut()));
 
     let expected = Surfaced {
         has_editor: spec.has_editor,
@@ -1506,13 +1494,13 @@ pub fn gesture_edits() -> Vec<ParamEdit> {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.param_gesture_begin, clap.event.param_gesture_end, clap.event.param_value, vst3.IComponentHandler.beginEdit, vst3.IComponentHandler.performEdit, vst3.IComponentHandler.endEdit, vst2.audioMaster.BeginEdit, vst2.audioMaster.Automate, vst2.audioMaster.EndEdit
-pub fn a_gesture_is_reported_in_order<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
-    let main = main_thread();
-    let mut setup = Vec::new();
-    a.controller_mut().take_reported_edits(main, &mut setup);
+pub fn a_gesture_is_reported_in_order<F: Format, H: Hosting<F>>() {
+    let (loaded, ear) = H::load_hearing();
+    let mut a = activate(loaded, BLOCK);
+    // What the setup itself reported is not the witness.
+    H::reported(&mut a, &ear, 0);
     select::<F, _>(
-        &mut ThroughController(a.controller_mut()),
+        &mut H::shell(a.controller_mut()),
         if F::SURFACE.selects_editor {
             spec::EDITOR_TIDY
         } else {
@@ -1520,15 +1508,11 @@ pub fn a_gesture_is_reported_in_order<F: Format>() {
         },
         spec::NOTICE_GESTURE_ON_LOAD,
     );
-    a.silent(BLOCK);
-    let mut got = Vec::new();
-    a.controller_mut().take_reported_edits(main, &mut got);
+    let got = H::reported(&mut a, &ear, gesture_edits().len());
     assert_eq!(got, gesture_edits(), "the gesture, in order");
 
     // One load is one gesture: nothing more arrives from a quiet block.
-    a.silent(BLOCK);
-    let mut more = Vec::new();
-    a.controller_mut().take_reported_edits(main, &mut more);
+    let more = H::reported(&mut a, &ear, 0);
     assert_eq!(more, [], "the gesture is reported once");
 }
 
@@ -1541,14 +1525,14 @@ pub fn a_gesture_is_reported_in_order<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn the_document_state_notice_raises_nothing<F: Format>() {
+pub fn the_document_state_notice_raises_nothing<F: Format, H: Hosting<F>>() {
     if !F::SURFACE.notices {
         return;
     }
-    let mut a = active_in::<F>(Mode::Tag);
+    let mut a = active_in::<F, H>(Mode::Tag);
     let main = main_thread();
     let taken = |a: &mut _| {
-        let mut c = ThroughController(a);
+        let mut c = H::shell(a);
         let (mut requests, mut edits) = (Vec::new(), Vec::new());
         c.driven().take_requests(main, &mut requests);
         c.edit_passes().take_reported_edits(main, &mut edits);
@@ -1557,7 +1541,7 @@ pub fn the_document_state_notice_raises_nothing<F: Format>() {
     // What the setup itself raised is not the witness.
     taken(a.controller_mut());
     select::<F, _>(
-        &mut ThroughController(a.controller_mut()),
+        &mut H::shell(a.controller_mut()),
         if F::SURFACE.selects_editor {
             spec::EDITOR_TIDY
         } else {
@@ -1581,9 +1565,12 @@ pub fn the_document_state_notice_raises_nothing<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: vst3.IEditControllerHostEditing.beginEditFromHost, vst3.IEditControllerHostEditing.endEditFromHost, vst3.IEditController.setParamNormalized, au.select.AUEventListenerNotify
-pub fn a_host_gesture_reaches_the_plugin_as_the_format_defines<F: Format>() {
+pub fn a_host_gesture_reaches_the_plugin_as_the_format_defines<
+    F: Format,
+    H: Hosting<F, L = F::L>,
+>() {
     use tutti_plugin_types::ParamEdit;
-    let mut a = active_in::<F>(Mode::Tag);
+    let mut a = active_in::<F, H>(Mode::Tag);
     let main = main_thread();
     let helper = spec::HELPER_ID;
     let level = Param::Level.id();
@@ -1615,7 +1602,7 @@ pub fn a_host_gesture_reaches_the_plugin_as_the_format_defines<F: Format>() {
                 list.post(edit);
             }
             a.controller_mut().flush_edits(main);
-            let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+            let t = transcript::<F, _>(&mut ThroughController(a.controller_mut()));
             let heard: Vec<_> = t
                 .events
                 .iter()
@@ -1654,8 +1641,8 @@ pub fn a_host_gesture_reaches_the_plugin_as_the_format_defines<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.state.save, clap.ext.state.load, clap.stream.istream.read, clap.stream.ostream.write, vst3.IComponent.getState, vst3.IComponent.setState, vst3.IBStream.read, vst3.IBStream.write, vst2.eff.GetChunk, vst2.eff.SetChunk, au.prop.ClassInfo
-pub fn state_round_trip<F: Format>() {
-    let mut loaded = F::load();
+pub fn state_round_trip<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut loaded = H::load();
     write(&mut loaded, Param::Level, 0.75);
     write(&mut loaded, Param::Aux, 0.5);
     let saved = save(&mut loaded);
@@ -1671,8 +1658,8 @@ pub fn state_round_trip<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn loaded_write_reaches_the_audio<F: Format>() {
-    let mut loaded = F::load();
+pub fn loaded_write_reaches_the_audio<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut loaded = H::load();
     set_mode::<F, _>(&mut loaded, Mode::Level);
     write(&mut loaded, Param::Level, 0.75);
     let out = activate(loaded, BLOCK).silent(BLOCK);
@@ -1686,12 +1673,12 @@ pub fn loaded_write_reaches_the_audio<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn loaded_write_survives_a_save<F: Format>() {
-    let mut loaded = F::load();
+pub fn loaded_write_survives_a_save<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut loaded = H::load();
     set_mode::<F, _>(&mut loaded, Mode::Level);
     write(&mut loaded, Param::Level, 0.75);
     let saved = save(&mut loaded);
-    let mut other = F::load();
+    let mut other = H::load();
     restore(&mut other, &saved);
     assert_eq!(read(&other, Param::Level), Some(0.75), "read");
     let out = activate(other, BLOCK).silent(BLOCK);
@@ -1708,11 +1695,11 @@ pub fn loaded_write_survives_a_save<F: Format>() {
 // Not covered: a reopen that carries the original's state over (`reopen` takes
 // `&self`, and saving a state takes `&mut`, so the impl cannot write one); the fresh-
 // default read is what would catch it.
-pub fn reopen_is_a_fresh_instance<F: Format>()
+pub fn reopen_is_a_fresh_instance<F: Format, H: Hosting<F, L = F::L>>()
 where
     F::L: Reopen,
 {
-    let mut loaded = F::load();
+    let mut loaded = H::load();
     write(&mut loaded, Param::Level, 0.75);
     let mut fresh = loaded.reopen(main_thread()).expect("reopens");
     assert_eq!(fresh.info(), loaded.info(), "the same plugin");
@@ -1738,8 +1725,8 @@ where
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn corrupt_state_leaves_plugin_usable<F: Format>() {
-    let mut loaded = F::load();
+pub fn corrupt_state_leaves_plugin_usable<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut loaded = H::load();
     set_mode::<F, _>(&mut loaded, Mode::Level);
     set_level::<F, _>(&mut loaded, 0.75);
     let _refused = loaded.load_state(
@@ -1757,13 +1744,13 @@ pub fn corrupt_state_leaves_plugin_usable<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn halves_of_two_activations_are_stuck<F: Format>() {
+pub fn halves_of_two_activations_are_stuck<F: Format, H: Hosting<F>>() {
     let p = prepare(RATE, BLOCK, FloatWidth::F32);
     let Activation {
         processor: pa,
         controller: ca,
         ..
-    } = F::load()
+    } = H::load()
         .activate(main_thread(), p)
         .map_err(|r| r.reason)
         .expect("first");
@@ -1771,11 +1758,11 @@ pub fn halves_of_two_activations_are_stuck<F: Format>() {
         processor: pb,
         controller: cb,
         ..
-    } = F::load()
+    } = H::load()
         .activate(main_thread(), p)
         .map_err(|r| r.reason)
         .expect("second");
-    let stuck = <F::L as Loaded>::deactivate(main_thread(), pa, cb);
+    let stuck = <H::L as Loaded>::deactivate(main_thread(), pa, cb);
     assert!(stuck.is_err(), "halves of two activations joined");
     drop((stuck, pb, ca));
 }
@@ -1787,8 +1774,8 @@ pub fn halves_of_two_activations_are_stuck<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn widths_report_the_declared_precision<F: Format>() {
-    let mut loaded = F::load();
+pub fn widths_report_the_declared_precision<F: Format, H: Hosting<F>>() {
+    let mut loaded = H::load();
     let widths = loaded.widths(main_thread());
     assert!(
         widths.accepts(FloatWidth::F64),
@@ -1796,7 +1783,7 @@ pub fn widths_report_the_declared_precision<F: Format>() {
     );
     assert!(widths.accepts(FloatWidth::F32), "every plugin takes 32-bit");
     assert_eq!(
-        loaded.info().widths,
+        H::descriptor(&loaded).widths,
         Some(spec::WIDTHS),
         "the loaded plugin's descriptor carries its widths, as the scan record does"
     );
@@ -1814,8 +1801,8 @@ pub fn widths_report_the_declared_precision<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn f64_carries_same_audio<F: Format>() {
-    let mut a = active_with::<F>(Mode::Tag, BLOCK, FloatWidth::F64);
+pub fn f64_carries_same_audio<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_with::<F, H>(Mode::Tag, BLOCK, FloatWidth::F64);
     let ins = [vec![0.1f64; BLOCK], vec![0.2f64; BLOCK]];
     let out = a.render(&ins, BLOCK, &ProcessContext::new());
     assert!(
@@ -1836,13 +1823,13 @@ pub fn f64_carries_same_audio<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn overflowing_log_fails_the_oracle<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
+pub fn overflowing_log_fails_the_oracle<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
     for _ in 0..=spec::LOG_BLOCKS {
         a.silent(BLOCK);
     }
     let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        transcript::<F, _>(a.controller_mut().plugin_mut())
+        transcript::<F, _>(&mut H::shell(a.controller_mut()))
     }));
     let why = read.expect_err("a transcript past the log's room is refused");
     let text = why
@@ -1863,8 +1850,8 @@ pub fn overflowing_log_fails_the_oracle<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn process_does_not_allocate<F: Format>() {
-    let mut a = active_in::<F>(Mode::Notes);
+pub fn process_does_not_allocate<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_in::<F, H>(Mode::Notes);
     let events = [note(5, true), note(20, false)];
     let points = changes(&[(Param::Aux, 3, 0.5)]);
     let ctx = ProcessContext::new().midi(&events).params(&points);
@@ -1899,7 +1886,10 @@ pub fn process_does_not_allocate<F: Format>() {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn the_last_handle_dropped_off_the_main_thread_closes_on_the_main_thread<F: Format>()
+pub fn the_last_handle_dropped_off_the_main_thread_closes_on_the_main_thread<
+    F: Format,
+    H: Hosting<F, L = F::L>,
+>()
 where
     F::L: 'static,
 {

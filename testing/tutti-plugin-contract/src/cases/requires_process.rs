@@ -2,7 +2,7 @@
 
 use super::{BLOCK, Saved, active_in, read, restore, save, write};
 use crate::spec::{self, Mode, Param};
-use crate::{Active, Format, Kind, Render, Transcript};
+use crate::{Active, Format, Hosting, Kind, Render, Transcript};
 use tutti_plugin_types::{Wraps, Writes};
 use tutti_units::Normalized;
 
@@ -78,7 +78,10 @@ pub fn assert_requires_process_write<F: Format>(
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.ext.params.flush, clap.ext.params.get_value, clap.event.param_value, clap.plugin.process
-pub fn a_requires_process_write_is_stated_pending_until_a_block<F: Format>() {
+pub fn a_requires_process_write_is_stated_pending_until_a_block<
+    F: Format,
+    H: Hosting<F, L = F::L>,
+>() {
     /// What the host states of `aux` from an active plugin's controller: the
     /// wanted value (the pending write, else the plugin's own) and the save.
     fn observed<F: Format>(a: &mut Active<F::L>) -> (Option<f64>, Saved) {
@@ -91,11 +94,11 @@ pub fn a_requires_process_write_is_stated_pending_until_a_block<F: Format>() {
         let bytes = save(a.controller_mut().plugin_mut()).0;
         (wanted, (bytes, pending))
     }
-    let mut a = active_in::<F>(Mode::Level);
+    let mut a = active_in::<F, H>(Mode::Level);
     write(a.controller_mut(), Param::Aux, spec::WRITE);
     let (wanted, saved) = observed::<F>(&mut a);
     assert_requires_process_write::<F>(wanted, &saved.0, &saved.1, 0);
-    let mut other = F::load();
+    let mut other = H::load();
     restore(&mut other, &saved);
     assert_eq!(
         read(&other, Param::Aux),

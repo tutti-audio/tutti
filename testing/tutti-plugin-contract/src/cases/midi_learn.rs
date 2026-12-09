@@ -1,13 +1,13 @@
 //! The case a live controller reaches the plugin's own MIDI learn by, and its
 //! oracle.
 
-use super::{activated, main_thread, read, tick_until};
+use super::{activated, main_thread, tick_until};
 use crate::active::render_through;
 use crate::spec::{self, Mode, Param};
-use crate::{BLOCK, Format, set_mode};
+use crate::{BLOCK, Format, Hosting, set_mode};
 use tutti_fixtures::midi;
 use tutti_graph_node::{Offset, UmpAt};
-use tutti_plugin_types::{Lifecycle, Loaded, ProcessContext, Seat, Wraps};
+use tutti_plugin_types::{Lifecycle, Loaded, ProcessContext, Seat};
 use tutti_ump::{Address, CCNumber, MidiChannel, MidiGroup};
 use tutti_units::Samples;
 
@@ -17,7 +17,7 @@ use tutti_units::Samples;
 const FIRST_OF_BLOCK: CCNumber = CCNumber::VOLUME;
 const LAST_OF_BLOCK: CCNumber = CCNumber::PAN;
 
-/// A live controller reaches the plugin's own MIDI learn, in-process: see
+/// A live controller reaches the plugin's own MIDI learn: see
 /// [`live_controllers_reach_the_plugins_learn`].
 ///
 /// # Panics
@@ -25,17 +25,17 @@ const LAST_OF_BLOCK: CCNumber = CCNumber::PAN;
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#3
-pub fn the_plugins_own_midi_learn_is_told_every_live_controller<F: Format>() {
+pub fn the_plugins_own_midi_learn_is_told_every_live_controller<F: Format, H: Hosting<F>>() {
     if F::SURFACE.plugin_learn != spec::PluginLearn::Forwards {
         return;
     }
-    let mut loaded = F::load();
-    set_mode::<F, _>(&mut loaded, Mode::Silent);
-    live_controllers_reach_the_plugins_learn::<F, _>(loaded, true, |lifecycle| {
+    let mut loaded = H::load();
+    set_mode::<F, _>(&mut H::loaded_shell(&mut loaded), Mode::Silent);
+    live_controllers_reach_the_plugins_learn::<F, _>(loaded, H::ON_CALLERS_THREAD, |lifecycle| {
         let Lifecycle::Active { controller, .. } = lifecycle else {
             panic!("{}: the plugin is active", F::NAME);
         };
-        read(Wraps::plugin(controller), Param::Aux).expect("aux is listed")
+        H::own_value(controller, Param::Aux)
     });
 }
 
@@ -55,7 +55,7 @@ pub fn the_plugins_own_midi_learn_is_told_every_live_controller<F: Format>() {
 /// # Panics
 ///
 /// Panics when the plugin, the notice or the wiring disagrees with the spec.
-pub fn live_controllers_reach_the_plugins_learn<F: Format, L: Loaded>(
+fn live_controllers_reach_the_plugins_learn<F: Format, L: Loaded>(
     loaded: L,
     ordered: bool,
     mut aux: impl FnMut(&mut Lifecycle<L>) -> f64,

@@ -12,6 +12,10 @@ publish = false
 # so cargo builds its cdylib in the same invocation.
 [dependencies]
 tutti-plugin-types = { path = "../../crates/tutti-plugin-types" }
+# The out-of-process run listens for the served plugin's edits under a lock.
+tutti-rt = { path = "../../crates/tutti-rt" }
+# The out-of-process run drives the served plugin through `Ipc`.
+tutti-plugin-ipc = { path = "../../crates/tutti-plugin-ipc" }
 tutti-units = { path = "../../crates/tutti-units" }
 tutti-music = { version = "0.0.1", path = "../../crates/tutti-music" }
 tutti-buffers = { path = "../../crates/tutti-buffers" }
@@ -54,13 +58,9 @@ tutti-node-contract = { path = "../tutti-node-contract" }
 tutti-graph = { path = "../../crates/tutti-graph" }
 # Test reads block on a `ParamRead` (a test may block).
 futures-lite.workspace = true
-# `tests/server.rs` collects the bridge's parameter edits under a `tutti_rt::Mutex`.
-tutti-rt = { path = "../../crates/tutti-rt" }
 # `tests/probe.rs` applies a probe's `Delta` to a `PluginDb` to read the descriptor.
 tutti-plugin-host = { path = "../../crates/tutti-plugin-host" }
 tutti-plugin-db = { path = "../../crates/tutti-plugin-db" }
-# `tests/server.rs` drives a served plugin through `Ipc`, a `Loaded` of its own.
-tutti-plugin-ipc = { path = "../../crates/tutti-plugin-ipc" }
 # `tests/server.rs` and `tests/probe.rs` (feature `server`) name it; the library
 # does not.
 # Those tests need `cargo build -p tutti-plugin-server --no-default-features

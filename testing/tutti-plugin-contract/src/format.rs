@@ -58,9 +58,16 @@ pub trait Format {
     /// The cases this format fails, by name. [`contract!`](crate::contract)
     /// is given the number, so adding one is a second edit.
     const GAPS: &'static [(&'static str, Gap)];
+    /// The cases this format fails when the plugin is served, by name: what
+    /// the process boundary changes for it. [`contract!`](crate::contract)
+    /// counts them with [`GAPS`](Self::GAPS).
+    const SERVED_GAPS: &'static [(&'static str, Gap)] = &[];
     /// What the format's control surface answers for the shared plugin (the
     /// spec's row for it).
     const SURFACE: crate::spec::Surface;
+    /// The shared plugin's file as this format's host opens it (the module
+    /// inside a bundle for VST3).
+    fn module() -> std::path::PathBuf;
     /// Loads a fresh instance of the shared plugin, whose off-thread close goes
     /// to `work`.
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L;
@@ -95,14 +102,15 @@ fn message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("(not a text panic)")
 }
 
-/// Runs `body` as the case `name` of `F`: plainly, or, for a gap, requiring
-/// that it fail with the gap's text.
+/// Runs `body` as the case `name` of `F`, whose gaps in the hosting it runs in
+/// are `gaps`: plainly, or, for a gap, requiring that it fail with the gap's
+/// text.
 ///
 /// # Panics
 ///
 /// When the case fails, or a gapped case passes or fails for another reason.
-pub fn run<F: Format>(name: &str, body: impl FnOnce()) {
-    run_gapped(F::NAME, F::GAPS, name, body);
+pub fn run<F: Format>(gaps: &[(&str, Gap)], name: &str, body: impl FnOnce()) {
+    run_gapped(F::NAME, gaps, name, body);
 }
 
 /// The line a gapped case prints before it runs, which `cargo xtask
