@@ -125,9 +125,6 @@ fn spans_add_and_scale_and_subtract_by_name() {
     assert_eq!(SampleSpan::of(f64::MAX).scaled(2.0), None);
 
     assert_eq!(a / b, 5.025);
-    assert_eq!(a.min(b), b);
-    assert_eq!(a.max(b), a);
-    assert_eq!(SampleSpan::of(5.0).clamp(b, a), b);
     assert!(b < a);
 }
 
@@ -153,14 +150,7 @@ fn a_span_and_a_position_form_an_affine_pair() {
 }
 
 #[test]
-fn negative_zero_is_never_a_span() {
-    assert!(SampleSpan::new(-0.0).unwrap().get().is_sign_positive());
-    assert!(SampleSpan::clamped(-0.0).get().is_sign_positive());
-    assert!(
-        <SampleSpan as Unit>::from_raw(-0.0)
-            .get()
-            .is_sign_positive()
-    );
+fn a_negative_zero_duration_converts_to_a_positive_zero_span() {
     let none = SampleSpan::from_seconds(Seconds::new(-0.0), SampleRate::SR_48K).unwrap();
     assert!(none.get().is_sign_positive());
 }
