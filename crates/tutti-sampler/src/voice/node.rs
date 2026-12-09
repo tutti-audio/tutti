@@ -30,7 +30,7 @@ use tutti_graph_node::{
     Cx, ForkCause, ForkSource, Forked, HasPublished, Initials, IntoNode, Io, Node, NodeControls,
     NodeParts, ParamSet, Prepare, PublishedKind, RenderMode, Shape, Status,
 };
-use tutti_rt::{AtomicCell, Param, Publisher, Reader};
+use tutti_rt::{AtomicCell, Mutex, Param, Publisher, Reader};
 use tutti_units::{Amplitude, PlaybackRate, SampleRate, Tail, UnitParam};
 
 /// Why a [`VoiceNode`] cannot be built over a voice.
@@ -261,10 +261,13 @@ pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
     /// Declared rather than inferred from the voice, so an edge wired against
     /// it cannot be re-arityed under a live graph.
     pub(crate) channels: ChannelLayout,
-    /// The cells the node reads and its controls write, which they share: the
-    /// node's lends below are readers of them. A streamed node's stream waits in
-    /// them until its controls take it, and the node holds none after.
-    cells: DriveCells<F, D>,
+    /// The cells the node's lends below read, waiting for the controls to take
+    /// them ([`take_cells`](Self::take_cells)), stream included: the node holds
+    /// none after. **The audio thread never locks or touches this slot**: only
+    /// the controls' construction (the take) and the node's control-side drop
+    /// do. A node dropped uncontrolled drops its cells and stream there (the
+    /// graph's `ControlDrop` path), never on the audio thread.
+    unclaimed: Mutex<Option<DriveCells<F, D>>>,
     /// How the voice is driven, fixed for the node's life.
     reads: Lent<D::Value>,
     /// The loop the controls publish.
@@ -324,7 +327,7 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
             looping: Lent::reading(cells.looping.reader(), *cells.looping.current()),
             direction: Lent::reading(cells.direction.reader(), *cells.direction.current()),
             speed: Lent::reading(cells.speed.reader(), *cells.speed.current()),
-            cells,
+            unclaimed: Mutex::new(Some(cells)),
             seat: Seat::Detached,
             hold: None,
             render: None,
@@ -333,6 +336,12 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
             scratch: BlockScratch::new(UNPREPARED_FRAMES, channels.count() as usize),
             reach: Reach::Live,
         }
+    }
+
+    /// The cells the node reads, the first time they are asked for; `None`
+    /// after. Control thread: the controls' construction.
+    fn take_cells(&self) -> Option<DriveCells<F, D>> {
+        self.unclaimed.lock().take()
     }
 
     /// The node's params by address: its gain, as [`UnitParam::Volume`].
@@ -639,8 +648,14 @@ impl<F: SamplerFloat, D: VoiceDrive> IntoNode<F> for VoiceNode<F, D> {
 
     fn into_parts(self) -> NodeParts<VoiceNodeControls<F, D>, F> {
         let params = self.param_set();
+        // The fork source's cells, before the controls take the node's.
+        let cells = self
+            .unclaimed
+            .lock()
+            .as_ref()
+            .map(DriveCells::unstreamed)
+            .expect("a node is unclaimed until its controls are built");
         let controls = VoiceNodeControls::from_node(params.clone(), &self);
-        let cells = self.cells.clone();
         let fork = VoiceNodeFork::<F, D> {
             template: self.slot.voice.as_ref().clone(),
             channels: self.channels,
@@ -660,15 +675,15 @@ impl<F: SamplerFloat, D: VoiceDrive> IntoNode<F> for VoiceNode<F, D> {
     }
 }
 
-/// The controls of a node: its own cells, which take the node's stream.
+/// The controls of a node: they take its cells, stream included, once.
+///
+/// # Panics
+///
+/// On a second call over one node: the cells are the controls' alone.
 impl<F: SamplerFloat, D: VoiceDrive> NodeControls<VoiceNode<F, D>> for VoiceNodeControls<F, D> {
     fn from_node(params: ParamSet, node: &VoiceNode<F, D>) -> Self {
-        Self::over(
-            params,
-            node.cells.clone(),
-            node.gain.handle(),
-            node.hold.clone(),
-        )
+        let cells = node.take_cells().expect("a node's controls are built once");
+        Self::over(params, cells, node.gain.handle(), node.hold.clone())
     }
 }
 
@@ -722,7 +737,6 @@ impl<F: SamplerFloat, D: VoiceDrive> HasPublished<SpeedKind> for VoiceNode<F, D>
 
 #[cfg(test)]
 mod tests {
-    use super::super::node_controls::StreamKeep;
     use super::*;
     use crate::VoiceNodeConfig;
     use crate::testing::{
@@ -936,20 +950,17 @@ mod tests {
         assert!(served.closed(), "the controls' drop ended the stream");
     }
 
-    /// **The controls take the stream from the node's cells once**: the node holds
-    /// none after, a second controls over the same node has none, and the cells of
-    /// a fork never hold one.
+    /// **The controls take the node's cells once**, stream included: the node
+    /// holds none after, a second take yields nothing, and the cells of a fork
+    /// never hold a stream.
     #[test]
-    fn the_controls_take_the_stream_once() {
+    fn the_controls_take_the_cells_once() {
         let (_dir, _streamer, _served, config) = streamed_config();
         let node = VoiceNode::from(config);
-        assert!(matches!(node.cells.stream, StreamKeep::Held(_)));
-        let first = VoiceNodeControls::from_node(node.param_set(), &node);
-        let second = VoiceNodeControls::from_node(node.param_set(), &node);
-        assert!(first.status().is_some(), "the first controls took it");
-        assert!(second.status().is_none(), "a second take yields nothing");
-        assert!(node.cells.stream.take().is_none(), "the node holds none");
-        assert!(matches!(node.cells.detached().stream, StreamKeep::Fork));
+        let controls = VoiceNodeControls::from_node(node.param_set(), &node);
+        assert!(controls.status().is_some(), "the controls took the stream");
+        assert!(node.take_cells().is_none(), "a second take yields nothing");
+        assert!(controls.cells.detached().stream.is_none());
     }
 
     /// **A streamed node's loop and direction cells are its stream's** (the
@@ -960,7 +971,11 @@ mod tests {
     fn a_streamed_nodes_loop_and_direction_are_the_streams_and_a_resident_nodes_its_own() {
         let (_dir, _streamer, _served, config) = streamed_config();
         let node = VoiceNode::from(config);
-        let stream = node.cells.stream.take().expect("the node holds its stream");
+        let cells = node.take_cells().expect("the node holds its cells");
+        let stream = cells
+            .stream
+            .clone()
+            .expect("a streamed node's cells hold its stream");
         stream
             .lock()
             .looping_cell()
@@ -970,10 +985,10 @@ mod tests {
             .direction_cell()
             .publish(PlayDirection::Reverse);
         assert_eq!(
-            *node.cells.looping.current(),
+            *cells.looping.current(),
             Some(crate::testing::loop_frames(1, 3, 0))
         );
-        assert_eq!(*node.cells.direction.current(), PlayDirection::Reverse);
+        assert_eq!(*cells.direction.current(), PlayDirection::Reverse);
 
         let wave = Arc::new(tutti_buffers::Wave::from_mono(
             SampleRate::SR_48K,
@@ -981,9 +996,13 @@ mod tests {
         ));
         let config = VoiceNodeConfig::free(free_config(wave)).expect("a free source");
         let (one, other) = (VoiceNode::from(config.clone()), VoiceNode::from(config));
-        one.cells.direction.publish(PlayDirection::Reverse);
-        assert_eq!(*one.cells.direction.current(), PlayDirection::Reverse);
-        assert_eq!(*other.cells.direction.current(), PlayDirection::Forward);
-        assert!(matches!(one.cells.stream, StreamKeep::Resident));
+        let (one, other) = (
+            one.take_cells().expect("the node holds its cells"),
+            other.take_cells().expect("the node holds its cells"),
+        );
+        one.direction.publish(PlayDirection::Reverse);
+        assert_eq!(*one.direction.current(), PlayDirection::Reverse);
+        assert_eq!(*other.direction.current(), PlayDirection::Forward);
+        assert!(one.stream.is_none());
     }
 }

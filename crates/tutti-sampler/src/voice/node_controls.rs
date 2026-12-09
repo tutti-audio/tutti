@@ -130,49 +130,10 @@ impl FreeRunning {
     }
 }
 
-/// Who holds a streamed voice's [`StreamHandle`], which ends the stream when its
-/// last clone drops: a stream is control-thread only (its drop sends on a bounded
-/// queue), so the node plays with none.
-#[derive(Clone)]
-pub(crate) enum StreamKeep<F: SamplerFloat> {
-    /// A resident voice has no stream.
-    Resident,
-    /// A streamed node's stream waits in a slot the cells' clones share, until
-    /// the controls take it ([`take`](Self::take)); the node holds none after.
-    /// The slot is touched on the control side alone: the node's controls are
-    /// built from it, and a node that is dropped uncontrolled drops its stream
-    /// there, never on the audio thread.
-    Held(Arc<Mutex<Option<Arc<Mutex<StreamHandle<F>>>>>>),
-    /// A fork reads its file itself and holds no stream.
-    Fork,
-}
-
-impl<F: SamplerFloat> StreamKeep<F> {
-    /// The stream, the first time it is asked for; `None` after, and for a
-    /// resident voice and a fork.
-    pub(crate) fn take(&self) -> Option<Arc<Mutex<StreamHandle<F>>>> {
-        match self {
-            Self::Held(slot) => slot.lock().take(),
-            Self::Resident | Self::Fork => None,
-        }
-    }
-}
-
-// Hand-written: a stream handle is not `Debug`.
-impl<F: SamplerFloat> std::fmt::Debug for StreamKeep<F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Resident => "Resident",
-            Self::Held(_) => "Held",
-            Self::Fork => "Fork",
-        })
-    }
-}
-
 /// The cells a node reads, shared by its controls and its fork source: the
 /// drive's own (a free voice's steering, a windowed voice's window), the loop,
-/// the direction and the speed, and who keeps the stream.
-#[derive(Clone, Debug)]
+/// the direction and the speed, and the stream a disk voice plays.
+#[derive(Clone)]
 pub(crate) struct DriveCells<F: SamplerFloat, D: VoiceDrive> {
     /// The cell that says how the voice is driven: the drive's head: a [`FreeRunning`] or the window's publisher.
     pub(crate) head: D::Head,
@@ -184,29 +145,37 @@ pub(crate) struct DriveCells<F: SamplerFloat, D: VoiceDrive> {
     /// The voice's varispeed: the node writes it into a streamed voice's
     /// playback cells.
     pub(crate) speed: Publisher<PlaybackRate>,
-    pub(crate) stream: StreamKeep<F>,
+    /// The disk stream a streamed voice plays, which ends when its last clone
+    /// drops: a stream is control-thread only (its drop sends on a bounded
+    /// queue), so only the controls' cells hold it. `None` for a resident voice
+    /// and for the cells of a fork source or a fork.
+    pub(crate) stream: Option<Arc<Mutex<StreamHandle<F>>>>,
+}
+
+// Hand-written: a stream handle is not `Debug`.
+impl<F: SamplerFloat, D: VoiceDrive> std::fmt::Debug for DriveCells<F, D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DriveCells")
+            .field("streamed", &self.stream.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> DriveCells<F, D> {
     /// Cells at `values`. A streamed node's `stream` gives its loop and direction
-    /// cells, which the streamer reads, and waits in the cells for the controls.
+    /// cells, which the streamer reads.
     pub(crate) fn new(values: DriveValues<D>, stream: Option<Arc<Mutex<StreamHandle<F>>>>) -> Self {
-        let (looping, direction, stream) = match stream {
+        let (looping, direction) = match &stream {
             Some(stream) => {
-                let (looping, direction) = {
-                    let handle = stream.lock();
-                    (
-                        handle.looping_cell().clone(),
-                        handle.direction_cell().clone(),
-                    )
-                };
-                let keep = StreamKeep::Held(Arc::new(Mutex::new(Some(stream))));
-                (looping, direction, keep)
+                let handle = stream.lock();
+                (
+                    handle.looping_cell().clone(),
+                    handle.direction_cell().clone(),
+                )
             }
             None => (
                 ControlCell::new(values.looping),
                 ControlCell::new(values.direction),
-                StreamKeep::Resident,
             ),
         };
         Self {
@@ -218,6 +187,15 @@ impl<F: SamplerFloat, D: VoiceDrive> DriveCells<F, D> {
         }
     }
 
+    /// These cells without the stream: what a fork source shares with the live
+    /// node, so a stream ends with the controls alone.
+    pub(crate) fn unstreamed(&self) -> Self {
+        Self {
+            stream: None,
+            ..self.clone()
+        }
+    }
+
     /// Cells of a fork's alone, at what these hold now (an owning read on the
     /// control side, never a lend).
     pub(crate) fn detached(&self) -> Self {
@@ -226,7 +204,7 @@ impl<F: SamplerFloat, D: VoiceDrive> DriveCells<F, D> {
             looping: ControlCell::new(*self.looping.current()),
             direction: ControlCell::new(*self.direction.current()),
             speed: Publisher::new(*self.speed.current()),
-            stream: StreamKeep::Fork,
+            stream: None,
         }
     }
 }
@@ -264,8 +242,8 @@ impl<F: SamplerFloat, D: VoiceDrive> DriveCells<F, D> {
 ///
 /// A host keeps this where the node's control thread is. It is `Clone` so a UI
 /// and an automation thread can both hold one, and it owns the stream because a
-/// stream ends when its handle drops: the controls take the stream from the
-/// node's cells once, when they are built, and the stream lives exactly as long
+/// stream ends when its handle drops: the controls take the node's cells, stream
+/// included, once, when they are built, and the stream lives exactly as long
 /// as the last clone, which the session's graph keeps for as long as the node is
 /// in it. A stream is control-thread only (its drop sends on a bounded queue), so
 /// the node holds none after.
@@ -311,27 +289,22 @@ pub struct VoiceNodeControls<F: SamplerFloat, D: VoiceDrive> {
     /// The gain by address ([`UnitParam::Volume`]), for a host that sets params
     /// by address.
     pub(crate) params: ParamSet,
-    /// The stream that feeds a disk voice, whose loop and direction cells the
-    /// controls' are: taken from the node's cells once, so the node holds none.
-    stream: Option<Arc<Mutex<StreamHandle<F>>>>,
     /// Whether the node holds the stream's reader yet; the node's own writes.
     hold: Option<Arc<AtomicCell<StreamHold>>>,
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeControls<F, D> {
-    /// The controls of a node over `cells`, taking the stream they hold.
+    /// The controls over `cells`, which the node handed over (they hold the stream).
     pub(crate) fn over(
         params: ParamSet,
         cells: DriveCells<F, D>,
         gain: Param<Amplitude>,
         hold: Option<Arc<AtomicCell<StreamHold>>>,
     ) -> Self {
-        let stream = cells.stream.take();
         Self {
             cells,
             gain,
             params,
-            stream,
             hold,
         }
     }
@@ -372,7 +345,7 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeControls<F, D> {
     /// voice, which has no stream.
     #[must_use]
     pub fn status(&self) -> Option<StreamStatus> {
-        self.stream.as_ref().map(|s| s.lock().status())
+        self.cells.stream.as_ref().map(|s| s.lock().status())
     }
 
     /// Whether a streamed voice's node holds its stream's reader: `Waiting` while
