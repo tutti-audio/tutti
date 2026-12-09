@@ -15,16 +15,6 @@ mod clap;
 #[cfg(feature = "vst3")]
 mod vst3;
 
-impl<L: ServerSide> Server<L>
-where
-    L::Processor: 'static,
-{
-    /// The helper threads the render lane would lend this plugin's blocks.
-    fn lane_helpers(&mut self) -> Option<tutti_graph::WorkerPool> {
-        self.seat(Hand::threaded().1).1
-    }
-}
-
 impl<L: ServerSide> Server<L> {
     /// The plugin a file's first, at `rate`, for blocks of up to `block`, with no
     /// state to restore: the shortest load a test needs.

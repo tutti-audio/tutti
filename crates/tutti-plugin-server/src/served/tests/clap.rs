@@ -1131,7 +1131,7 @@ fn a_thread_pool_plugin_has_its_requests_served_here() {
         FloatWidth::F32,
     )
     .expect("Failed to load CLAP plugin");
-    let pool = instance.lane_helpers();
+    let pool = instance.seat(Hand::threaded().1).1;
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     assert_eq!(
         pool.is_some(),
@@ -1174,7 +1174,7 @@ fn a_plugin_without_a_thread_pool_builds_no_pool() {
         FloatWidth::F32,
     )
     .expect("Failed to load CLAP plugin");
-    assert!(instance.lane_helpers().is_none());
+    assert!(instance.seat(Hand::threaded().1).1.is_none());
 }
 
 #[test]
