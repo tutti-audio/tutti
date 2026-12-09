@@ -36,8 +36,9 @@
 //! The job borrows `request_exec`'s stack (the task counter) and the plugin.
 //! `Helpers` is a safe trait, so this crate cannot check that an
 //! implementation returns `true` only after every participant has left the
-//! job; the erasure that lets a helper thread hold such a borrow is `tutti-rt`'s
-//! `JobGate`, which every implementation in the workspace goes through. An
+//! job. Safe code cannot hand the borrow to a thread that outlives the call;
+//! the erasure that lets a helper thread hold it is `tutti-rt`'s `JobGate`,
+//! which `WorkerPool` goes through (`CallerOnly` runs the job on the caller). An
 //! implementation that returned early would have the plugin read tasks'
 //! results that were never written (wrong output), which the
 //! `debug_assert!` in `PoolRequest::run` catches in a debug build.
