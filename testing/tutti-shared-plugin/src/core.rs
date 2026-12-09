@@ -82,6 +82,22 @@
 //! (`transcript::CLOSED_ON_CREATOR`, `transcript::CLOSED_OFF_CREATOR`), the
 //! witness a host's close has when the plugin is gone.
 //!
+//! # Input pulls
+//!
+//! Bits 18 and 19 of the mode word (`notice << 16 | pulls << 18`, the notice being two
+//! bits) are how the AU shell pulls its input, which every other shell ignores:
+//! `PULLS_WHOLE` (the default) pulls the block's input bus 0 in one call;
+//! `PULLS_TWO_PIECES` pulls it in two, the first over the block's first half at the
+//! block's sample time and the second over the rest at the sample time moved on by
+//! the first's frames; `PULLS_AND_SECOND_BUS` pulls bus 0 whole and then bus 1,
+//! which the unit has no element for; `PULLS_PAST_SLOTS` pulls bus 0 whole and then nine
+//! more times with null buffers, one past the answers a host keeps apart for a render's
+//! pulls. The plugin records every pull of the last
+//! block as the host answered it (`Transcript::pulls`: the bus, the frame the pull
+//! began at, its frames, the flags word the host returned, and how many of the
+//! frames it received are not zero), before it orders or repairs anything; the C++
+//! twin keeps the selection and records nothing.
+//!
 //! # Ports
 //!
 //! Bits 6 and 7 of the mode word (`mode | fault << 4 | ports << 6`, the fault being
@@ -142,7 +158,7 @@
 //!
 //! # Notice
 //!
-//! The low nibble of the third byte of the mode word (`mode | editor << 8 | notice << 16`) is the
+//! The low two bits of the third byte of the mode word (`mode | editor << 8 | notice << 16`) are the
 //! notice behaviour: `NOTICE_NONE`, or `NOTICE_ON_LOAD`, which makes every
 //! shell but the AU tell the host something on every state load, so a host's
 //! read of what a plugin asked for has a witness in either state: CLAP a
@@ -408,8 +424,21 @@ pub const GESTURE_VALUES: [f64; 2] = [0.375, 0.625];
 /// The AU declares `kAudioUnitProperty_ClassInfoFromDocument` (the AU shell,
 /// "State"); every other shell treats it as [`NOTICE_NONE`].
 pub const NOTICE_DOCUMENT_STATE: u32 = 3;
-/// Number of notice behaviours.
-pub const NOTICES: u32 = 4;
+/// The AU shell pulls its input bus 0 in one call over the block (the default).
+pub const PULLS_WHOLE: u32 = 0;
+/// The AU shell pulls bus 0 in two calls: the block's first half, then the rest at
+/// the sample time moved on by the first's frames.
+pub const PULLS_TWO_PIECES: u32 = 1;
+/// The AU shell pulls bus 0 whole, then bus 1.
+pub const PULLS_AND_SECOND_BUS: u32 = 2;
+/// The AU shell pulls bus 0 whole, then nine more times with null buffers, one
+/// past the answer slots a host keeps apart per render, and ignores the statuses.
+pub const PULLS_PAST_SLOTS: u32 = 3;
+/// Pulls kept in the transcript: those of the last block.
+pub const LOG_PULLS: usize = 4;
+/// Words of one recorded pull: the bus, the first frame, the frames, the flags the host
+/// returned and the count of received frames that are not zero.
+pub const PULL_WORDS: usize = 5;
 /// The controller tables a state selects between (core, "Controller tables"), each
 /// the one `(controller, parameter)` the plugin maps on event bus 0, channel 0.
 pub const MIDI_TABLES: [(u8, u32); 2] = [(74, LEVEL), (71, AUX)];
@@ -689,6 +718,7 @@ pub struct Core {
     editor: AtomicU32,
     lines: AtomicU32,
     notice: AtomicU32,
+    pulls: AtomicU32,
     table: AtomicU32,
     table_changed: AtomicU32,
     tail: AtomicU32,
@@ -707,6 +737,8 @@ pub struct Core {
     log: [[AtomicU64; 3]; LOG_EVENTS],
     told_n: AtomicU32,
     told: [[AtomicU64; 4]; LOG_TRANSPORTS],
+    pulled_n: AtomicU32,
+    pulled: [[AtomicU32; PULL_WORDS]; LOG_PULLS],
     automation_n: AtomicU32,
     automation_last: AtomicU32,
     creator: usize,
@@ -834,6 +866,7 @@ impl Core {
             editor: z(),
             lines: z(),
             notice: z(),
+            pulls: z(),
             table: z(),
             table_changed: z(),
             tail: z(),
@@ -851,6 +884,8 @@ impl Core {
             log_n: z(),
             log: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
             told_n: z(),
+            pulled_n: z(),
+            pulled: std::array::from_fn(|_| std::array::from_fn(|_| z())),
             told: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
             automation_n: z(),
             automation_last: z(),
@@ -883,6 +918,31 @@ impl Core {
     /// The ring behaviour a state load selected (`RINGS_*`).
     pub fn rings(&self) -> u32 {
         self.rings.load(Relaxed)
+    }
+
+    /// How the AU shell pulls its input, as the state selected (`PULLS_*`).
+    pub fn pulls(&self) -> u32 {
+        self.pulls.load(Relaxed)
+    }
+
+    /// Forgets the pulls of the previous block: the AU shell calls it as a block
+    /// begins.
+    pub fn begin_pulls(&self) {
+        self.pulled_n.store(0, Relaxed);
+    }
+
+    /// Records one pull of the host's input as it was answered: the `bus`, the
+    /// first `frame` and the `frames` asked, the `flags` word the host returned
+    /// and the `nonzero` frames received. Never allocates; past [`LOG_PULLS`] it
+    /// only counts.
+    pub fn note_pull(&self, bus: u32, frame: u32, frames: u32, flags: u32, nonzero: u32) {
+        let n = self.pulled_n.load(Relaxed);
+        if let Some(slot) = self.pulled.get(n as usize) {
+            for (word, v) in slot.iter().zip([bus, frame, frames, flags, nonzero]) {
+                word.store(v, Relaxed);
+            }
+        }
+        self.pulled_n.store(n.saturating_add(1), Release);
     }
 
     /// The notice behaviour a state load selected (`NOTICE_*`).
@@ -1390,6 +1450,7 @@ impl Core {
             | self.editor.load(Relaxed) << 8
             | self.lines.load(Relaxed) << 12
             | self.notice.load(Relaxed) << 16
+            | self.pulls.load(Relaxed) << 18
             | self.table.load(Relaxed) << 20
             | (self.tail.load(Relaxed) | self.rings.load(Relaxed) << 4) << 24;
         b.extend_from_slice(&word.to_le_bytes());
@@ -1431,6 +1492,13 @@ impl Core {
         b.extend_from_slice(&self.automation_last.load(Relaxed).to_le_bytes());
         b.extend_from_slice(&self.seen_constant.load(Relaxed).to_le_bytes());
         b.extend_from_slice(&self.seen_aliased.load(Relaxed).to_le_bytes());
+        let np = (self.pulled_n.load(Acquire) as usize).min(LOG_PULLS);
+        b.extend_from_slice(&(np as u32).to_le_bytes());
+        for pull in &self.pulled[..np] {
+            for w in pull {
+                b.extend_from_slice(&w.load(Relaxed).to_le_bytes());
+            }
+        }
         b
     }
 
@@ -1468,11 +1536,12 @@ impl Core {
         if word(0) != MAGIC {
             return Err(BadState);
         }
-        let (mode, editor, lines, notice, table, tail, rings, fault) = (
+        let (mode, editor, lines, notice, pulls, table, tail, rings, fault) = (
             word(4) & 0xF,
             (word(4) >> 8) & 0xF,
             (word(4) >> 12) & 0xF,
-            (word(4) >> 16) & 0xF,
+            (word(4) >> 16) & 0x3,
+            (word(4) >> 18) & 0x3,
             (word(4) >> 20) & 0xF,
             (word(4) >> 24) & 0xF,
             word(4) >> 28,
@@ -1482,7 +1551,6 @@ impl Core {
         let (level, aux) = (float(8), float(16));
         if mode >= MODES
             || editor >= EDITORS
-            || notice >= NOTICES
             || table as usize >= MIDI_TABLES.len()
             || tail >= TAILS
             || rings >= RINGS
@@ -1495,6 +1563,7 @@ impl Core {
         self.editor.store(editor, Relaxed);
         self.lines.store(lines, Relaxed);
         self.notice.store(notice, Relaxed);
+        self.pulls.store(pulls, Relaxed);
         if self.table.swap(table, Relaxed) != table {
             self.table_changed.store(1, Relaxed);
         }
@@ -1610,8 +1679,48 @@ mod tests {
             &core.save()[4..8],
             &(2 | EDITOR_TIDY << 8 | NOTICE_ON_LOAD << 16).to_le_bytes()
         );
-        blob[4..8].copy_from_slice(&(NOTICES << 16).to_le_bytes());
-        assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
+    fn the_pull_selection_round_trips_beside_the_notice_and_the_log_ends_the_blob() {
+        let core = Core::new();
+        let mut blob = core.save();
+        blob[4..8]
+            .copy_from_slice(&(NOTICE_ON_LOAD << 16 | PULLS_AND_SECOND_BUS << 18).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!(
+            (core.notice(), core.pulls()),
+            (NOTICE_ON_LOAD, PULLS_AND_SECOND_BUS)
+        );
+        assert_eq!(
+            &core.save()[4..8],
+            &(NOTICE_ON_LOAD << 16 | PULLS_AND_SECOND_BUS << 18).to_le_bytes()
+        );
+
+        core.note_pull(1, 24, 40, 16, 3);
+        let saved = core.save();
+        let n = saved.len();
+        assert_eq!(&saved[n - 24..n - 20], &1u32.to_le_bytes(), "one pull");
+        let word = |at: usize| u32::from_le_bytes(saved[at..at + 4].try_into().unwrap());
+        let words: Vec<u32> = (0..PULL_WORDS).map(|w| word(n - 20 + 4 * w)).collect();
+        assert_eq!(words, [1, 24, 40, 16, 3]);
+        core.begin_pulls();
+        let forgotten = core.save();
+        assert_eq!(
+            &forgotten[forgotten.len() - 4..],
+            &0u32.to_le_bytes(),
+            "a block's pulls are forgotten"
+        );
+    }
+
+    /// A blob cut inside the pull log is a decode error, never an empty log.
+    #[test]
+    #[should_panic(expected = "the blob is complete")]
+    fn a_blob_cut_inside_the_pull_log_does_not_parse() {
+        let core = Core::new();
+        core.note_pull(0, 0, 8, 0, 8);
+        let saved = core.save();
+        let _ = crate::transcript::Transcript::parse(&saved[..saved.len() - 2]);
     }
 
     #[test]

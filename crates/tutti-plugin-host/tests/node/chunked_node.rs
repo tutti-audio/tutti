@@ -38,7 +38,7 @@ use tutti_timeline::TempoReader;
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Voice2};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
-use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate};
+use tutti_units::{Beat, Blocks, Bpm, Frame, Losses, SampleRate};
 
 const SR: SampleRate = SampleRate::SR_48K;
 /// Quarter notes per frame at 120 BPM and 48 kHz.
@@ -102,6 +102,8 @@ struct Rig {
     refuse: AtomicBool,
     /// Chords the chunk had no room for, said in every `process` call.
     harmony_lost: AtomicUsize,
+    /// Input pulls the host refused, said in every `process` call.
+    pulls_refused: AtomicUsize,
     /// Log lines each `process` call carries.
     lines: AtomicUsize,
     /// MIDI events each `process` call sends out.
@@ -141,6 +143,7 @@ impl Rig {
             fail: AtomicBool::new(false),
             refuse: AtomicBool::new(false),
             harmony_lost: AtomicUsize::new(0),
+            pulls_refused: AtomicUsize::new(0),
             lines: AtomicUsize::new(0),
             emit: AtomicUsize::new(0),
             poison: AtomicBool::new(false),
@@ -444,6 +447,8 @@ impl RecProcessor {
         out: &mut ProcessOutput,
     ) -> PluginResult<()> {
         let call = self.rig.calls.fetch_add(1, Ordering::Relaxed);
+        // Counted before a failure: a renderer's cursor moves when it reads them.
+        out.count_input_pulls_refused(self.rig.pulls_refused.load(Ordering::Relaxed));
         if self.rig.fail.load(Ordering::Relaxed)
             || (call == 1 && self.rig.fail_second.load(Ordering::Relaxed))
         {
@@ -1675,6 +1680,42 @@ fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
     };
     assert_eq!(record.message(), HARMONY_LOST);
     assert_eq!(record.fields(), [("count", RtValue::U64(6))]);
+}
+
+/// **The input pulls a Processor's host refused are the node's own loss
+/// count**, in its units and apart from the refused audio entries: each piece
+/// says two, the block of two pieces counts four, and no entry was refused.
+#[test]
+fn input_pulls_the_host_refused_reach_block_losses_apart_from_entries() {
+    let rig = Rig::new(Some(64), transport());
+    rig.pulls_refused.store(2, Ordering::Relaxed);
+    let (mut unit, controls) = node(&rig, 128, tempo(None));
+    run_block(&mut unit, 0, 128);
+    let losses = controls.block_losses();
+    assert_eq!(losses.input_pulls_refused, Losses::refused(4));
+    assert_eq!(losses.entries_refused, Blocks::ZERO);
+}
+
+/// **A failed block still reports the pulls its Processor counted before it
+/// failed**: the renderer's cursor has moved, so the node's loss count and the
+/// logged causes both name them, and the failure is named beside them.
+#[test]
+fn input_pulls_refused_in_a_failed_block_are_counted_and_named() {
+    let rig = Rig::new(None, transport());
+    rig.pulls_refused.store(3, Ordering::Relaxed);
+    rig.fail.store(true, Ordering::Relaxed);
+    let (unit, controls) = node(&rig, 128, tempo(None));
+    let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
+    run_block(&mut unit, 0, 128);
+    let losses = controls.block_losses();
+    assert_eq!(losses.input_pulls_refused, Losses::refused(3));
+    assert_eq!(losses.failed, Blocks::new(1));
+    let messages: Vec<_> = unit.logged().iter().map(|r| r.message()).collect();
+    assert!(
+        messages.contains(&"the host refused an input pull of the plugin"),
+        "{messages:?}"
+    );
+    assert!(messages.contains(&FAILURE), "{messages:?}");
 }
 
 /// The text of the rig's log lines.

@@ -150,7 +150,25 @@ pub struct Transcript {
     /// The last raw automation state it was told, in the format's own number
     /// (0 before any).
     pub automation_last: u32,
+    /// The pulls of the host's input the plugin made in the last block, in
+    /// order, as the host answered them (empty for a shell that records none).
+    pub pulls: Vec<Pulled>,
     ports: Option<PortsSeen>,
+}
+
+/// One pull of the host's input, as the host answered it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pulled {
+    /// The input bus the plugin pulled.
+    pub bus: u32,
+    /// The block frame the pull began at.
+    pub frame: u32,
+    /// The frames the plugin asked for.
+    pub frames: u32,
+    /// The flags word the host returned.
+    pub flags: u32,
+    /// How many frames of the answer are not zero.
+    pub nonzero: u32,
 }
 
 /// What the plugin recorded of its first input port in the last block, as the
@@ -305,6 +323,21 @@ impl Transcript {
             constant_mask: c.u64(),
             aliased: c.u64(),
         });
+        // A shell that records no pulls ends its blob before the log; one that does
+        // writes the count, and a blob cut inside the log fails `take`.
+        let pulls = if c.0.is_empty() {
+            Vec::new()
+        } else {
+            (0..c.u32())
+                .map(|_| Pulled {
+                    bus: c.u32(),
+                    frame: c.u32(),
+                    frames: c.u32(),
+                    flags: c.u32(),
+                    nonzero: c.u32(),
+                })
+                .collect()
+        };
         Self {
             mode,
             level,
@@ -321,6 +354,7 @@ impl Transcript {
             transports_sent,
             automation_sent,
             automation_last,
+            pulls,
             ports,
         }
     }

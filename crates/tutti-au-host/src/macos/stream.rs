@@ -11,7 +11,7 @@ use coreaudio_sys as sys;
 use coreaudio_sys::AudioStreamBasicDescription;
 
 /// Input/output channel layouts for an AU: `tutti-au-ffi`'s [`BusLayout`](tutti_au_ffi::BusLayout), whose
-/// `has_input` carries the "has an input bus at all" distinction that
+/// `input_elements` carries the "has an input bus at all" distinction that
 /// [`ChannelLayout`] (which cannot be zero) cannot.
 pub use tutti_au_ffi::BusLayout as AuBusLayout;
 
@@ -53,7 +53,7 @@ impl StreamConfig {
     /// per-bus, so widening the probe would size buffers for buses nothing
     /// reads.
     ///
-    /// `has_input` is taken from the AU's own input **element count**, not from
+    /// `input_elements` is the AU's own input **element count**, not inferred from
     /// whether the stream-format query happened to succeed. Those differ: an AU
     /// can have an input element whose format it declines to report, which is
     /// an error here, not an absent input bus (a unit that genuinely needs the
@@ -70,8 +70,8 @@ impl StreamConfig {
 
         // An AU with zero input elements has no bus 0 to ask about, so skip the
         // format query entirely rather than reading -10877 and inferring from it.
-        let has_input = crate::bus::bus_count(unit, BusDirection::Input) > 0;
-        let inputs = if has_input {
+        let input_elements = crate::bus::bus_count(unit, BusDirection::Input);
+        let inputs = if input_elements > 0 {
             crate::bus::bus_layout(unit, BusDirection::Input, 0)?
         } else {
             ChannelLayout::EMPTY
@@ -80,7 +80,7 @@ impl StreamConfig {
         Ok(AuBusLayout {
             inputs,
             outputs,
-            has_input,
+            input_elements,
         })
     }
 
@@ -133,7 +133,7 @@ impl StreamConfig {
             // two. Both writes are best-effort here — the read-back below is
             // what actually decides whether the rate took.
             let _ = unit.set::<SampleRate>(Scope::OUTPUT, Element::ZERO, &self.sample_rate.get());
-            if self.channels.has_input {
+            if self.channels.input_elements > 0 {
                 let _ =
                     unit.set::<SampleRate>(Scope::INPUT, Element::ZERO, &self.sample_rate.get());
             }
@@ -171,7 +171,7 @@ impl StreamConfig {
             };
 
             let mut effective_inputs = self.channels.inputs;
-            if self.channels.has_input {
+            if self.channels.input_elements > 0 {
                 let in_asbd = float32_asbd(
                     // The ASBD is the ABI edge: `mSampleRate` is a raw `f64`.
                     self.sample_rate.get(),
@@ -192,7 +192,7 @@ impl StreamConfig {
             AuBusLayout {
                 inputs: effective_inputs,
                 outputs: effective_outputs,
-                has_input: self.channels.has_input,
+                input_elements: self.channels.input_elements,
             }
         };
 
@@ -306,7 +306,7 @@ mod tests {
             AuBusLayout {
                 inputs: ChannelLayout::STEREO,
                 outputs: ChannelLayout::STEREO,
-                has_input: true,
+                input_elements: 1,
             },
         )
     }

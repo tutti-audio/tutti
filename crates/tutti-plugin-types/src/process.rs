@@ -188,6 +188,8 @@ pub struct ProcessOutput {
     entries_refused: usize,
     // Input messages a Processor's host refused this block.
     input_refused: usize,
+    // Input pulls the plugin made that its host refused this block.
+    input_pulls_refused: usize,
     // Whether a chunk this call completed went without its parameter changes.
     params_unsent: bool,
     // What the plugin said of itself at the end of the block.
@@ -222,6 +224,7 @@ impl ProcessOutput {
         self.midi_lost = 0;
         self.entries_refused = 0;
         self.input_refused = 0;
+        self.input_pulls_refused = 0;
         self.params_unsent = false;
         self.status = BlockStatus::Continue;
         self.faults.clear();
@@ -375,6 +378,20 @@ impl ProcessOutput {
     /// since the last [`clear`](Self::clear).
     pub fn entries_refused(&self) -> usize {
         self.entries_refused
+    }
+
+    /// Adds `n` to the input pulls the plugin made in this block that its host refused for
+    /// want of an answer (the plugin heard an error for each). Not an entry the plugin
+    /// refused ([`count_entries_refused`](Self::count_entries_refused)): the render ran.
+    /// Reset by [`clear`](Self::clear).
+    pub fn count_input_pulls_refused(&mut self, n: usize) {
+        self.input_pulls_refused += n;
+    }
+
+    /// The pulls counted by [`count_input_pulls_refused`](Self::count_input_pulls_refused)
+    /// since the last [`clear`](Self::clear).
+    pub fn input_pulls_refused(&self) -> usize {
+        self.input_pulls_refused
     }
 
     /// Says the chunk this call completed shipped without its parameter

@@ -3,7 +3,7 @@
 //! refused, the MIDI out and harmony it had no room for.
 
 use tutti_rt::{Tally, TallyWriter, tally};
-use tutti_units::Blocks;
+use tutti_units::{Blocks, Losses};
 
 /// One count the audio thread adds to and any thread reads.
 #[derive(Debug)]
@@ -51,6 +51,7 @@ pub(crate) struct LossCounts {
     pub(crate) nonfinite: Count,
     pub(crate) entries_refused: Count,
     pub(crate) inputs_refused: Count,
+    pub(crate) input_pulls_refused: Count,
     pub(crate) midi_out: Count,
     pub(crate) harmony: Count,
     /// Rate and render-mode changes the plugin refused, in either hosting
@@ -67,6 +68,7 @@ impl LossCounts {
             nonfinite: Blocks::new(self.nonfinite.get()),
             entries_refused: Blocks::new(self.entries_refused.get()),
             inputs_refused: self.inputs_refused.get(),
+            input_pulls_refused: Losses::refused(self.input_pulls_refused.get()),
         }
     }
 }
@@ -109,6 +111,9 @@ pub struct BlockLosses {
     /// Input messages the plugin's host refused, in the host's unit: a MIDI 1.0
     /// message or a whole SysEx message, not the node's events.
     pub inputs_refused: u64,
+    /// Input pulls the plugin made that its host refused for want of an answer:
+    /// the plugin heard an error for each, in a block that ran or failed.
+    pub input_pulls_refused: Losses,
 }
 
 impl std::ops::Add for BlockLosses {
@@ -122,6 +127,7 @@ impl std::ops::Add for BlockLosses {
             nonfinite: self.nonfinite + rhs.nonfinite,
             entries_refused: self.entries_refused + rhs.entries_refused,
             inputs_refused: self.inputs_refused.saturating_add(rhs.inputs_refused),
+            input_pulls_refused: self.input_pulls_refused + rhs.input_pulls_refused,
         }
     }
 }

@@ -1309,7 +1309,7 @@ mod tests {
 
     /// A slab of `samples` frames, stereo each way, and the host's end that
     /// keeps its memory alive.
-    fn slab(samples: usize) -> (impl Sized, SlabWriter) {
+    fn slab(samples: usize) -> (SlabWriter, SlabWriter) {
         let layout = SlabLayout::new(
             samples,
             FloatWidth::F32,
@@ -1713,6 +1713,8 @@ mod tests {
         /// Runs every block, refusing two inputs and three
         /// parameter writes.
         Refuse,
+        /// Counts four refused input pulls and fails.
+        RefuseThenFail,
     }
 
     /// A stand-in plugin.
@@ -1756,8 +1758,13 @@ mod tests {
                 Mode::Flood => false,
                 Mode::Refuse => {
                     out.count_input_refused(2);
+                    out.count_input_pulls_refused(4);
                     out.count_params_refused(3);
                     return Ok(());
+                }
+                Mode::RefuseThenFail => {
+                    out.count_input_pulls_refused(4);
+                    true
                 }
                 Mode::Alternate => self.blocks % 2 == 1,
                 Mode::Owned(errors) => {
@@ -1801,6 +1808,11 @@ mod tests {
     /// A render side with a stereo slab and `plugin` seated, and the host's
     /// end of the slab.
     fn seated(plugin: Faulty) -> (RenderLink, RenderSide, impl Sized) {
+        seated_end(Box::new(plugin))
+    }
+
+    /// [`seated`] for any end, as a load hands it.
+    fn seated_end(plugin: Box<dyn RenderEnd>) -> (RenderLink, RenderSide, SlabWriter) {
         let (mut link, mut side) = link().expect("bells");
         let (host, writer) = slab(FRAMES);
         link.attach_slab(writer).unwrap();
@@ -1811,7 +1823,7 @@ mod tests {
             ..RenderConfig::new()
         }))
         .unwrap();
-        link.send(ToRender::Seat(Box::new(plugin))).unwrap();
+        link.send(ToRender::Seat(plugin)).unwrap();
         side.drain();
         (link, side, host)
     }
@@ -1921,6 +1933,7 @@ mod tests {
         let (_link, mut side, _host) = seated(Faulty::new(Mode::Refuse));
         let one_block = Refusals {
             inputs: 2,
+            input_pulls: 4,
             params: 3,
             faults: tutti_plugin_types::Faults::default(),
         };
@@ -1928,6 +1941,84 @@ mod tests {
         assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");
         let (_link, mut side) = link().expect("bells");
         assert_eq!(refusals(&mut side, 1), Refusals::default(), "no seat");
+    }
+
+    /// **A failed block's reply still carries the input pulls it counted**, as
+    /// the in-process node adds them for a failed block.
+    #[test]
+    fn a_failed_blocks_reply_carries_its_refused_input_pulls() {
+        let (_link, mut side, _host) = seated(Faulty::new(Mode::RefuseThenFail));
+        for seq in 1..=2 {
+            match side.handle(block(seq)).unwrap() {
+                Some(AudioReply::AudioProcessed { refusals, .. }) => {
+                    assert_eq!(refusals.input_pulls, 4, "block {seq}");
+                }
+                other => panic!("not a block's answer: {other:?}"),
+            }
+        }
+    }
+
+    /// **The refused input pulls of a real AU cross the wire per block**: the
+    /// shared unit, its state selecting a pull past the answers the host keeps,
+    /// is loaded as the server loads a plugin and seated; each block's reply
+    /// carries the one pull the unit's own render refused, not a running total.
+    ///
+    /// Spec: tutti.process.au#2
+    #[cfg(served_au)]
+    #[test]
+    fn a_real_aus_refused_pull_crosses_the_wire_in_each_blocks_refusals() {
+        use tutti_plugin_contract::{Au, Format, Shell, au_bundle, set_pulls, spec};
+        let plugin = tutti_plugin_types::PluginRef::new(
+            au_bundle(),
+            tutti_shared_plugin::AU_ID
+                .parse()
+                .expect("the shared AU's id is an AU id"),
+        );
+        let mut unit = Au::load();
+        set_pulls::<Au, _>(&mut unit, spec::PULLS_PAST_SLOTS);
+        let state = unit.save_project().expect("the unit saves");
+        let (_served, state_error, seat) = crate::served::load(
+            tutti_fixtures::main_thread(),
+            &tutti_fixtures::detached_work(),
+            &plugin,
+            tutti_plugin_types::PluginFormat::AudioUnit,
+            tutti_plugin_types::SampleRate::SR_48K,
+            FRAMES,
+            tutti_buffers::FloatWidth::F32,
+            Some((&state, tutti_plugin_types::StateUse::Project)),
+            &mut || {},
+            crate::ties::ties().expect("bells").0,
+        )
+        .expect("the shared AU loads as the server loads it");
+        assert!(state_error.is_none(), "the pull state was restored");
+        let (_link, mut side, mut host) = seated_end(seat);
+        // The Processor the activation lent comes to the render side at its
+        // poll between blocks; a block before it renders silence.
+        side.poll_seat();
+        for seq in 1..=2 {
+            // The host's input, as the contract case sends it, so the pulls stage.
+            for (ch, base) in [0.25f32, 0.5].into_iter().enumerate() {
+                let ramp: Vec<f32> = (0..FRAMES).map(|i| base + i as f32 * 0.001).collect();
+                host.write::<f32>(seq, ch, &ramp)
+                    .expect("the input channel");
+            }
+            host.publish(seq);
+            match side.handle(block(seq)).unwrap() {
+                Some(AudioReply::AudioProcessed {
+                    refused,
+                    status,
+                    refusals,
+                    ..
+                }) => {
+                    assert!(!refused, "block {seq} was refused ({status:?})");
+                    assert_eq!(
+                        refusals.input_pulls, 1,
+                        "block {seq} ({status:?}, {refusals:?})"
+                    );
+                }
+                other => panic!("not a block's answer: {other:?}"),
+            }
+        }
     }
 
     fn block(seq: u64) -> AudioRequest {

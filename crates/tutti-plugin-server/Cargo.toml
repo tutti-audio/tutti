@@ -115,3 +115,7 @@ tempfile = "3"
 # The AU loader's transport test pulls the host-callback procs through
 # `TransportState::test_pull`, which `tutti-au-ffi` keeps behind `testing`.
 tutti-au-host = { path = "../tutti-au-host", features = ["testing"] }
+# The wire test over the shared AU (`render.rs`): its state selects the pull
+# behaviour, and the unit is registered in this process.
+tutti-plugin-contract = { path = "../../testing/tutti-plugin-contract" }
+tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }

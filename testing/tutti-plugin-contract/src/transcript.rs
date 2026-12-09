@@ -14,7 +14,7 @@ use tutti_plugin_types::{
 use crate::Format;
 use crate::spec::Mode;
 pub use tutti_shared_plugin::transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, MAGIC, Told, Transcript, close_record_path, find_blob,
+    CLOSED_ON_CREATOR, Kind, Logged, MAGIC, Pulled, Told, Transcript, close_record_path, find_blob,
     replace_blob,
 };
 
@@ -116,8 +116,14 @@ pub fn transcript<F: Format, S: Shell + ?Sized>(c: &mut S) -> Transcript {
 ///
 /// Panics when an assertion of the case fails.
 pub fn set_mode<F: Format, S: Shell + ?Sized>(c: &mut S, mode: Mode) {
+    patch_state::<F, S>(c, |blob| patch_mode(blob, mode));
+}
+
+/// Saves `c`'s project state, patches the plugin's blob with `patch` and loads
+/// it back: how every `set_*` selects a configuration.
+fn patch_state<F: Format, S: Shell + ?Sized>(c: &mut S, patch: impl FnOnce(Vec<u8>) -> Vec<u8>) {
     let state = c.save_project().expect("the plugin saves");
-    let patched = F::embed_blob(&state, &patch_mode(F::extract_blob(&state), mode));
+    let patched = F::embed_blob(&state, &patch(F::extract_blob(&state)));
     c.load_project(&patched)
         .expect("the plugin takes its configuration");
 }
@@ -237,12 +243,26 @@ pub fn state_with_fault<F: Format>(fault: u32) -> Vec<u8> {
 ///
 /// Panics when the plugin does not save or take its state.
 pub fn set_ports<F: Format, S: Shell + ?Sized>(c: &mut S, ports: u32) {
-    let state = c.save_project().expect("the plugin saves");
-    let mut blob = F::extract_blob(&state);
-    let at = MAGIC.len();
-    blob[at] = blob[at] & 0x3F | (ports as u8) << 6;
-    c.load_project(&F::embed_blob(&state, &blob))
-        .expect("the plugin takes its configuration");
+    patch_state::<F, S>(c, |mut blob| {
+        let at = MAGIC.len();
+        blob[at] = blob[at] & 0x3F | (ports as u8) << 6;
+        blob
+    });
+}
+
+/// Selects how the AU shell pulls its input (`spec::PULLS_*`, bits 18 and 19 of the
+/// mode word), keeping the rest of it, through the state like [`set_mode`]. The
+/// other shells keep the selection and ignore it.
+///
+/// # Panics
+///
+/// Panics when the plugin does not save or take its state.
+pub fn set_pulls<F: Format, S: Shell + ?Sized>(c: &mut S, pulls: u32) {
+    patch_state::<F, S>(c, |mut blob| {
+        let at = MAGIC.len() + 2;
+        blob[at] = blob[at] & !0b1100 | (pulls as u8) << 2;
+        blob
+    });
 }
 
 /// `blob` with its `level` set.
@@ -356,13 +376,14 @@ mod tests {
     #[test]
     fn a_blob_is_found_and_replaced_inside_a_wrapper() {
         let mut state = b"wrap".to_vec();
-        state.extend(blob(0, &[64]));
+        let held = blob(0, &[64]);
+        state.extend(&held);
         state.extend_from_slice(b"tail");
         let found = find_blob(&state);
         let patched = replace_blob(&state, &patch_mode(found, Mode::Notes));
         assert!(patched.starts_with(b"wrap") && patched.ends_with(b"tail"));
         assert_eq!(
-            Transcript::parse(&find_blob(&patched)).mode,
+            Transcript::parse(&find_blob(&patched)[..held.len()]).mode,
             Mode::Notes.index()
         );
     }

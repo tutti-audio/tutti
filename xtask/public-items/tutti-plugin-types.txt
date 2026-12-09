@@ -595,6 +595,7 @@ fn process::ProcessContext::transport_changes
 fn process::ProcessOutput::clear
 fn process::ProcessOutput::count_entries_refused
 fn process::ProcessOutput::count_harmony_lost
+fn process::ProcessOutput::count_input_pulls_refused
 fn process::ProcessOutput::count_input_refused
 fn process::ProcessOutput::count_midi_dropped
 fn process::ProcessOutput::count_midi_lost
@@ -605,6 +606,7 @@ fn process::ProcessOutput::entries_refused
 fn process::ProcessOutput::fault
 fn process::ProcessOutput::faults
 fn process::ProcessOutput::harmony_lost
+fn process::ProcessOutput::input_pulls_refused
 fn process::ProcessOutput::input_refused
 fn process::ProcessOutput::mark_unanswered
 fn process::ProcessOutput::merge_faults

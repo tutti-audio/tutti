@@ -186,13 +186,16 @@ pub enum AudioReply {
 }
 
 /// What a block's host refused or hit, as a `ProcessOutput` holds it: input
-/// messages the host refused, parameter writes the plugin refused, and the
-/// faults that have no count of their own (a cause and its count each). Each refusal count saturates at `u16::MAX`,
-/// which no block reaches.
+/// messages the host refused, input pulls the host refused, parameter writes
+/// the plugin refused, and the faults that have no count of their own (a cause
+/// and its count each). Each refusal count saturates at `u16::MAX`, which no
+/// block reaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusals {
     /// [`ProcessOutput::input_refused`](tutti_plugin_types::ProcessOutput::input_refused).
     pub inputs: u16,
+    /// [`ProcessOutput::input_pulls_refused`](tutti_plugin_types::ProcessOutput::input_pulls_refused).
+    pub input_pulls: u16,
     /// [`ProcessOutput::params_refused`](tutti_plugin_types::ProcessOutput::params_refused).
     pub params: u16,
     /// [`ProcessOutput::faults`](tutti_plugin_types::ProcessOutput::faults).
@@ -206,6 +209,7 @@ impl Refusals {
         let narrow = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
         Self {
             inputs: narrow(out.input_refused()),
+            input_pulls: narrow(out.input_pulls_refused()),
             params: narrow(out.params_refused()),
             faults: out.faults().clone(),
         }
@@ -214,6 +218,7 @@ impl Refusals {
     /// Adds these counts to `out`'s.
     pub(crate) fn count_in(self, out: &mut tutti_plugin_types::ProcessOutput) {
         out.count_input_refused(usize::from(self.inputs));
+        out.count_input_pulls_refused(usize::from(self.input_pulls));
         out.count_params_refused(usize::from(self.params));
         out.merge_faults(&self.faults);
     }
@@ -226,6 +231,7 @@ impl Refusals {
     /// Adds another block's counts and faults to these.
     pub(crate) fn add(&mut self, rhs: &Self) {
         self.inputs = self.inputs.saturating_add(rhs.inputs);
+        self.input_pulls = self.input_pulls.saturating_add(rhs.input_pulls);
         self.params = self.params.saturating_add(rhs.params);
         self.faults.merge(&rhs.faults);
     }

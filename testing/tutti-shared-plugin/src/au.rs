@@ -283,6 +283,9 @@ struct HostCallbacks {
 /// that hands no memory) and the `AudioBufferList` over the input.
 struct Buffers {
     input: [Vec<f32>; CHANNELS],
+    /// What a pull on the second input bus is answered into, so its answer never
+    /// touches the block's input.
+    second: [Vec<f32>; CHANNELS],
     output: [Vec<f32>; CHANNELS],
     /// Backing of an `AudioBufferList` of `CHANNELS` buffers.
     list: Vec<u64>,
@@ -292,6 +295,7 @@ impl Buffers {
     fn new(frames: usize) -> Self {
         Self {
             input: std::array::from_fn(|_| vec![0.0; frames.max(1)]),
+            second: std::array::from_fn(|_| vec![0.0; frames.max(1)]),
             output: std::array::from_fn(|_| vec![0.0; frames.max(1)]),
             list: vec![0; 2 + 2 * CHANNELS],
         }
@@ -327,6 +331,7 @@ struct Frame {
     notify: [Option<(RenderProc, *mut c_void)>; MAX_NOTIFY],
     list: *mut sys::AudioBufferList,
     input_ch: [*mut f32; CHANNELS],
+    second_ch: [*mut f32; CHANNELS],
     output_ch: [*mut f32; CHANNELS],
 }
 
@@ -359,12 +364,14 @@ impl Instance {
             notify: ctl.notify,
             list: std::ptr::null_mut(),
             input_ch: [std::ptr::null_mut(); CHANNELS],
+            second_ch: [std::ptr::null_mut(); CHANNELS],
             output_ch: [std::ptr::null_mut(); CHANNELS],
         };
         if let Some(b) = ctl.buffers.as_mut() {
             frame.list = b.list.as_mut_ptr().cast();
             for c in 0..CHANNELS {
                 frame.input_ch[c] = b.input[c].as_mut_ptr();
+                frame.second_ch[c] = b.second[c].as_mut_ptr();
                 frame.output_ch[c] = b.output[c].as_mut_ptr();
             }
         }
@@ -1548,6 +1555,96 @@ unsafe fn notify(
     }
 }
 
+/// One pull of the host's input callback for the `(start, n)` frames of every
+/// input channel, on input `bus` and at the time stamp `ts`, recorded as
+/// the host answered it (the flags word it returned, the frames it gave that are
+/// not zero). With `settle` a buffer the host pointed at memory of its own is
+/// copied into the channel, so the channel holds the answer.
+///
+/// # Safety
+///
+/// `f`'s list and `channels` are this instance's, sized for the block (`start + n`
+/// frames at most); `proc_` and `ud` are the host's callback; `ts` is null or a
+/// valid stamp.
+unsafe fn pull_input(
+    core: &Core,
+    f: &Frame,
+    (proc_, ud): (RenderProc, *mut c_void),
+    channels: &[*mut f32; CHANNELS],
+    ts: *const sys::AudioTimeStamp,
+    bus: u32,
+    (start, n): (u32, u32),
+    settle: bool,
+) -> sys::OSStatus {
+    // SAFETY: the caller's contract; every buffer is one of the list's
+    // `CHANNELS`, bound to a channel of at least `start + n` frames.
+    unsafe {
+        let list = &mut *f.list;
+        list.mNumberBuffers = CHANNELS as u32;
+        let buffers = list.mBuffers.as_mut_ptr();
+        for (c, &ptr) in channels.iter().enumerate() {
+            *buffers.add(c) = sys::AudioBuffer {
+                mNumberChannels: 1,
+                mDataByteSize: n * 4,
+                mData: ptr.add(start as usize).cast(),
+            };
+        }
+        let mut returned = 0u32;
+        let status = proc_(ud, &mut returned, ts, bus, n, f.list);
+        let mut nonzero = 0u32;
+        for (c, &ptr) in channels.iter().enumerate() {
+            let (data, bytes) = ((*buffers.add(c)).mData, (*buffers.add(c)).mDataByteSize);
+            if data.is_null() {
+                continue;
+            }
+            let answered = (bytes / 4).min(n) as usize;
+            let data = data.cast::<f32>();
+            nonzero += std::slice::from_raw_parts(data, answered)
+                .iter()
+                .filter(|&&v| v != 0.0)
+                .count() as u32;
+            let channel = ptr.add(start as usize);
+            if settle && data != channel {
+                std::ptr::copy(data, channel, answered);
+            }
+        }
+        core.note_pull(bus, start, n, returned, nonzero);
+        status
+    }
+}
+
+/// Pulls made with no buffer of the plugin's, past a host's answer slots.
+const PAST_SLOTS_PULLS: u32 = 9;
+
+/// One pull of input bus 0 over `frames` frames whose buffers have no data
+/// pointer, so the host supplies its own; the answer is not read.
+///
+/// # Safety
+/// `f`'s list is this instance's, with `CHANNELS` buffers; `proc_` and `ud` are
+/// the host's callback; `ts` is null or a valid stamp.
+unsafe fn pull_unbound(
+    f: &Frame,
+    (proc_, ud): (RenderProc, *mut c_void),
+    ts: *const sys::AudioTimeStamp,
+    frames: u32,
+) -> sys::OSStatus {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let list = &mut *f.list;
+        list.mNumberBuffers = CHANNELS as u32;
+        let buffers = list.mBuffers.as_mut_ptr();
+        for c in 0..CHANNELS {
+            *buffers.add(c) = sys::AudioBuffer {
+                mNumberChannels: 1,
+                mDataByteSize: frames * 4,
+                mData: std::ptr::null_mut(),
+            };
+        }
+        let mut returned = 0u32;
+        proc_(ud, &mut returned, ts, 0, frames, f.list)
+    }
+}
+
 unsafe extern "C" fn render(
     self_: *mut c_void,
     flags: *mut u32,
@@ -1593,29 +1690,68 @@ unsafe extern "C" fn render(
             );
 
             // The input: the host's callback fills our list, and may point its
-            // buffers at memory of its own.
+            // buffers at memory of its own. The state selects how the block is
+            // pulled (core, "Input pulls"); each pull is recorded as answered.
             let mut input = f.input_ch;
             if let Some((proc_, ud)) = f.input {
-                let list = &mut *f.list;
-                list.mNumberBuffers = CHANNELS as u32;
-                let buffers = list.mBuffers.as_mut_ptr();
-                for (c, &ptr) in f.input_ch.iter().enumerate() {
-                    *buffers.add(c) = sys::AudioBuffer {
-                        mNumberChannels: 1,
-                        mDataByteSize: frames * 4,
-                        mData: ptr.cast(),
-                    };
-                }
-                let mut pulled = 0u32;
-                let status = proc_(ud, &mut pulled, ts, 0, frames, f.list);
-                if status != 0 {
-                    return status;
-                }
-                for (c, slot) in input.iter_mut().enumerate() {
-                    let data = (*buffers.add(c)).mData;
-                    if !data.is_null() {
-                        *slot = data.cast();
+                i.core.begin_pulls();
+                let first = frames / 2;
+                let two = i.core.pulls() == core::PULLS_TWO_PIECES && first > 0;
+                let pieces: &[(u32, u32)] = if two {
+                    &[(0, first), (first, frames - first)]
+                } else {
+                    &[(0, frames)]
+                };
+                for &(start, n) in pieces {
+                    let moved = ts.as_ref().map(|t| sys::AudioTimeStamp {
+                        mSampleTime: t.mSampleTime + f64::from(start),
+                        ..*t
+                    });
+                    let stamp = moved.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+                    let status = pull_input(
+                        &i.core,
+                        &f,
+                        (proc_, ud),
+                        &f.input_ch,
+                        stamp,
+                        0,
+                        (start, n),
+                        two,
+                    );
+                    if status != 0 {
+                        return status;
                     }
+                }
+                if !two {
+                    let buffers = (*f.list).mBuffers.as_mut_ptr();
+                    for (c, slot) in input.iter_mut().enumerate() {
+                        let data = (*buffers.add(c)).mData;
+                        if !data.is_null() {
+                            *slot = data.cast();
+                        }
+                    }
+                }
+                if i.core.pulls() == core::PULLS_PAST_SLOTS {
+                    // Nine pulls with no buffer of ours: the host answers each
+                    // from its answer slots, and the ninth has none left.
+                    // Neither the statuses nor the answers are the plugin's to act on.
+                    for _ in 0..PAST_SLOTS_PULLS {
+                        pull_unbound(&f, (proc_, ud), ts, frames);
+                    }
+                }
+                if i.core.pulls() == core::PULLS_AND_SECOND_BUS {
+                    // The unit has one input element: the host answers bus 1
+                    // with silence, flagged. The status is not the plugin's to act on.
+                    pull_input(
+                        &i.core,
+                        &f,
+                        (proc_, ud),
+                        &f.second_ch,
+                        ts,
+                        1,
+                        (0, frames),
+                        false,
+                    );
                 }
             } else {
                 for ch in f.input_ch {

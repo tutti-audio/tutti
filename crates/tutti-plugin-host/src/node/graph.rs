@@ -350,6 +350,12 @@ where
                         _ => None,
                     };
                     this.causes.take(&this.out, why, start);
+                    // Counted for a failed piece too: the Processor's cursor
+                    // moved when it read them.
+                    this.params
+                        .losses()
+                        .input_pulls_refused
+                        .add(this.out.input_pulls_refused() as u64);
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
                 if rendered == Rendered::Ran {
@@ -565,6 +571,12 @@ where
                 _ => None,
             };
             this.causes.take(&this.out, why, Offset::ZERO);
+            // Counted for a failed block too: the Processor's cursor moved
+            // when it read them.
+            this.params
+                .losses()
+                .input_pulls_refused
+                .add(this.out.input_pulls_refused() as u64);
         }
         this.causes.finish(&io);
         if processed {

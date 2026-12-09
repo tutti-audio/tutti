@@ -519,13 +519,11 @@ pub(crate) fn document_entry(state: &[u8]) -> Option<i32> {
     })
 }
 
-/// A state the shared plugin's unit saved, with the document-state notice
-/// selected (`NOTICE_DOCUMENT_STATE`, bits 16 to 19 of the mode word): the
-/// plugin's blob sits verbatim in the plist's `data` entry, so the word is
-/// patched where the blob's magic is found.
-pub(crate) fn with_document_notice(state: &[u8]) -> Vec<u8> {
-    use tutti_shared_plugin::core::{MAGIC, NOTICE_DOCUMENT_STATE};
-    let magic = MAGIC.to_le_bytes();
+/// `state` with the bits of the plugin's mode word selected by `mask` set to
+/// `bits`: the plugin's blob sits verbatim in the plist's `data` entry, so the
+/// word is patched where the blob's magic is found.
+fn with_mode_bits(state: &[u8], mask: u32, bits: u32) -> Vec<u8> {
+    let magic = tutti_shared_plugin::core::MAGIC.to_le_bytes();
     let at = state
         .windows(magic.len())
         .position(|w| w == magic)
@@ -534,7 +532,17 @@ pub(crate) fn with_document_notice(state: &[u8]) -> Vec<u8> {
     let mut patched = state.to_vec();
     let mut word = [0u8; 4];
     word.copy_from_slice(&patched[at..at + 4]);
-    let word = u32::from_le_bytes(word) & !(0xF << 16) | NOTICE_DOCUMENT_STATE << 16;
+    let word = u32::from_le_bytes(word) & !mask | bits;
     patched[at..at + 4].copy_from_slice(&word.to_le_bytes());
     patched
+}
+
+/// A state the shared plugin's unit saved, with the document-state notice
+/// selected (`NOTICE_DOCUMENT_STATE`, bits 16 to 19 of the mode word).
+pub(crate) fn with_document_notice(state: &[u8]) -> Vec<u8> {
+    with_mode_bits(
+        state,
+        0xF << 16,
+        tutti_shared_plugin::core::NOTICE_DOCUMENT_STATE << 16,
+    )
 }

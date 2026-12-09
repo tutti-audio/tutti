@@ -202,7 +202,5 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   `BlockTooLarge`), is counted as a failed block and not as a refused one
   (`process.block#9`).
 - CLAP: the steady time restarts at zero at a stop (`process.amb#2`).
-- AU: the pull callback ignores the bus and the time stamp and serves the staged block
-  from its start; chunked or repeated pulls are unverified (`process.au#1`, `#2`).
-- AU: the 16-byte alignment of host buffers is unverified (`process.au#5`).
 - AU: the sample time does not advance across a skipped block and restarts at 0 at every reset (`process.au#6`).
+- AU: Missing (work to do, follow-up row `au-input-elements`): the host stages input element 0 only, so a pull on another element is answered with flagged silence (`process.au#1`, `#3`).

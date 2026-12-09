@@ -87,6 +87,7 @@ fn render::Renderer::emit_output
 fn render::Renderer::input_callback_installs
 fn render::Renderer::install_input_callback
 fn render::Renderer::new
+fn render::Renderer::refused_pulls
 fn render::Renderer::render
 fn render::Renderer::reset_position
 fn render::Renderer::stage_input
