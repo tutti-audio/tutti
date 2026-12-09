@@ -258,7 +258,9 @@ fn edit_slots::EditReader::swept
 fn edit_slots::EditWriter::has_applied
 fn edit_slots::EditWriter::ids
 fn edit_slots::EditWriter::pending
+fn edit_slots::EditWriter::put_back
 fn edit_slots::EditWriter::reset
+fn edit_slots::EditWriter::reset_taking_pending
 fn edit_slots::EditWriter::write
 fn edit_slots::EditWriter::written
 fn edit_slots::ParamIds::at

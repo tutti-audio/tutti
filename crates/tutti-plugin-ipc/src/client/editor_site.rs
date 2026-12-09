@@ -702,10 +702,9 @@ impl InProcessEditor {
     fn pull_editor_state(&self, main: MainThreadMarker, gui: &mut dyn Editor) {
         let mut baseline = self.baseline.lock();
         let pulled = pull_editor_state(main, gui, &mut baseline, |state| {
-            waited_state(
-                self.audio
-                    .load_state(state, tutti_plugin_types::StateUse::Project),
-            )
+            self.audio
+                .load_state(state, tutti_plugin_types::StateUse::Project)
+                .and_then(waited_state)
         });
         if let Err(e) = pulled {
             tracing::warn!("[bridge] the editor's state did not reach the audio instance: {e}");
