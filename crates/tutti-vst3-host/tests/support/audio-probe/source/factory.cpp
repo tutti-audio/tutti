@@ -11,7 +11,27 @@
 
 #define stringPluginName "AudioProbe"
 
-BEGIN_FACTORY_DEF (stringCompanyName, stringCompanyWeb, stringCompanyEmail)
+namespace {
+
+/// The SDK's factory, except that `kMisbehaveFactoryInfoFails` makes
+/// `getFactoryInfo` refuse.
+class ProbeFactory : public Steinberg::CPluginFactory
+{
+public:
+	using CPluginFactory::CPluginFactory;
+
+	Steinberg::tresult PLUGIN_API getFactoryInfo (Steinberg::PFactoryInfo* info) SMTG_OVERRIDE
+	{
+		if (Steinberg::Vst::probeMisbehaviour () == Steinberg::Vst::kMisbehaveFactoryInfoFails)
+			return Steinberg::kResultFalse;
+		return CPluginFactory::getFactoryInfo (info);
+	}
+};
+
+} // namespace
+
+BEGIN_FACTORY_CLASS (ProbeFactory, stringCompanyName, stringCompanyWeb, stringCompanyEmail,
+                     Steinberg::Vst::kDefaultFactoryFlags)
 
 DEF_CLASS2 (INLINE_UID_FROM_FUID (Steinberg::Vst::AudioProbeProcessorUID),
             PClassInfo::kManyInstances,

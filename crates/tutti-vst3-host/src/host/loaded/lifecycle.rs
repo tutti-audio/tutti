@@ -8,29 +8,6 @@ use tutti_plugin_types::{
 use tutti_vst3_ffi::RestartFlags;
 
 impl Vst3Loaded {
-    /// Reads the metadata of every audio-effect class the factory lists
-    /// (`kVstAudioEffectClass`), one [`PluginInfo`] per class id, without creating a
-    /// component.
-    ///
-    /// Loads the library and reads the factory's class info, but never creates a
-    /// component, calls `initialize()` or `setActive()`. Safe for plugins that would
-    /// otherwise pop license dialogs or hit the network during a full load. A class
-    /// that will not instantiate is listed: [`load`](Self::load) learns that.
-    ///
-    /// The bus counts, the MIDI buses and the 64-bit answer are not read: the
-    /// SDK allows those queries (`getBusCount`, `canProcessSampleSize`) only on
-    /// an initialized component, so each result carries none, no MIDI and
-    /// 32-bit only, whatever the plugin has. A loaded instance's
-    /// [`info`](tutti_plugin_types::Control::info) is the answer for them.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Vst3Error::LoadFailed`] if the file is missing, the DSO can't be
-    /// opened, the factory is empty, or no audio class is found.
-    pub fn probe_all(path: impl AsRef<Path>) -> Result<Vec<PluginInfo>> {
-        read_classes(path.as_ref()).map(|(infos, _)| infos)
-    }
-
     /// Loads a VST3 plugin: the bundle's first audio class, or the one
     /// [`LoadOptions::class_id`] names. It stays loaded (not activated) until
     /// [`Loaded::activate`](tutti_plugin_types::Loaded::activate), and a GUI-only
@@ -430,12 +407,12 @@ pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
 }
 
 /// Assembles `PluginInfo` from a class descriptor and the factory. Used by
-/// both [`Vst3Loaded::probe_all`] (which never creates a component) and
-/// [`Vst3Loaded::load`].
+/// both [`Describe::describe`](tutti_plugin_types::Describe::describe) (which
+/// never creates a component) and [`Vst3Loaded::load`].
 ///
 /// The bus counts, the MIDI buses and the 64-bit answer are left at their
 /// empty defaults: the SDK allows those queries only on an initialized
-/// component. `probe_all` never initializes, and the load path reads them after
+/// component. A describe never initializes, and the load path reads them after
 /// `initialize` (`Vst3Loaded::reconcile_bus_counts`).
 pub(super) fn build_plugin_info_raw(library: &Library, class: &AudioClass) -> PluginInfo {
     // The class's own vendor wins over the factory's: `ipluginbase.h:357`

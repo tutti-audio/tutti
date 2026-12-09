@@ -47,6 +47,7 @@ use tutti_rt::Mutex;
 use crate::active;
 #[allow(unused_imports)]
 use active::{Activate, Active, ActiveExt, LoadError, ParamExt, StateExt};
+use tutti_plugin_types::{Cacheability, Describe};
 use tutti_vst3_host::{InputEvents, LoadOptions, TransportInfo, Vst3Loaded};
 
 /// Guards `TUTTI_PROBE_MISBEHAVIOUR`, which is process-global.
@@ -70,6 +71,7 @@ mod misbehave {
     pub(super) const LATENCY_FOLLOWS_RATE: &str = "12";
     pub(super) const SAMPLE64_AFTER_INIT: &str = "13";
     pub(super) const OBSERVED_WRITABLE_LATE: &str = "16";
+    pub(super) const FACTORY_INFO_FAILS: &str = "18";
 }
 
 /// Width the probe's main *input* keeps under `ARRANGEMENT_REFUSED`, having
@@ -787,15 +789,17 @@ fn a_plugin_that_answers_64_bit_only_once_initialized_loads_as_64_bit() {
         "the 64-bit answer was read before `initialize`, where the probe says no"
     );
 
-    // `probe_all` never initializes, so it does not ask.
-    assert!(!Vst3Loaded::probe_all(&path).expect("probe")[0].supports_f64);
+    // A describe never initializes, so it does not ask: its descriptor holds no
+    // widths where the load's holds the 64-bit answer.
+    let described = Vst3Loaded::describe(main_thread(), &path).expect("describe");
+    assert_eq!(described.plugins()[0].1.widths, None);
 }
 
-/// `probe_all` never initializes, and the SDK allows the bus queries only on an
-/// initialized component, so it does not ask: no buses, no MIDI, 32-bit only,
-/// where a load of the same plugin reads them.
+/// A describe never initializes, and the SDK allows the bus queries only on an
+/// initialized component, so it does not ask: its descriptor holds no widths,
+/// where a load of the same plugin reads the buses.
 #[test]
-fn a_probe_does_not_ask_an_uninitialized_component_for_its_buses() {
+fn a_describe_does_not_ask_an_uninitialized_component_for_its_buses() {
     let path = probe_path();
     let loaded = Vst3Loaded::load(
         main_thread(),
@@ -809,12 +813,31 @@ fn a_probe_does_not_ask_an_uninitialized_component_for_its_buses() {
         "the load reads the buses"
     );
 
-    let probed = Vst3Loaded::probe_all(&path).expect("probe");
-    let probed = &probed[0];
-    assert_eq!(probed.num_inputs, 0);
-    assert_eq!(probed.num_outputs, 0);
-    assert!(probed.input_bus_channels.is_empty() && probed.output_bus_channels.is_empty());
-    assert!(!probed.supports_f64);
+    let described = Vst3Loaded::describe(main_thread(), &path).expect("describe");
+    assert_eq!(described.plugins()[0].1.widths, None);
+}
+
+/// **A factory whose `getFactoryInfo` fails describes as cacheable**: its flags
+/// cannot be read, so `kClassesDiscardable` is not claimed, and the class list
+/// is still read.
+///
+/// Spec: tutti.load.describe#4
+#[test]
+fn a_factory_whose_info_cannot_be_read_describes_cacheable() {
+    let _m = Misbehaviour::set(misbehave::FACTORY_INFO_FAILS);
+    let library = tutti_vst3_host::Library::load(&probe_path(), active::panics()).expect("opens");
+    assert!(
+        library.factory_info().is_none(),
+        "the probe's factory refuses getFactoryInfo"
+    );
+    drop(library);
+    let listing = Vst3Loaded::describe(main_thread(), &probe_path()).expect("describe");
+    assert_eq!(listing.cacheability(), Cacheability::Cacheable);
+    assert_eq!(
+        listing.plugins().len(),
+        1,
+        "the probe lists one audio class"
+    );
 }
 
 /// A latency that is a duration moves with the rate, and is valid once the

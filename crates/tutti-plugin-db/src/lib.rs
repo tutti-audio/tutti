@@ -78,5 +78,6 @@ pub use scanner::{
 pub use table::{
     BlacklistedFile, FileRow, FileState, FormatMismatch, PluginDb, PluginEntry, Probed, RowChange,
 };
+pub use tutti_plugin_types::ProbeListing;
 #[cfg(feature = "serde")]
 pub use wire::{DB_VERSION, InvalidDb};

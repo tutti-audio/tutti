@@ -73,7 +73,7 @@ impl<'a> ProcessOutputRef<'a> {
 
 /// Identity + capability descriptor for a plugin class.
 ///
-/// Populated by [`Vst3Loaded::probe_all`](crate::Vst3Loaded::probe_all) /
+/// Populated by [`Describe::describe`](tutti_plugin_types::Describe::describe) /
 /// [`Vst3Loaded::load`](crate::Vst3Loaded::load); builder methods on this
 /// type are exposed so hosts that wrap multiple plugin formats can
 /// construct equivalent `PluginInfo` values by hand.

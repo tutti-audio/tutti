@@ -2,7 +2,7 @@
 //! plugin id holds ([`Uid`]), never a display name.
 
 use tutti_fixtures::main_thread;
-use tutti_plugin_types::Uid;
+use tutti_plugin_types::{Describe, PluginId, Uid};
 use tutti_vst3_host::{
     Library, LoadCause, LoadOptions, LoadStage, Vst3Error, Vst3Loaded, class_id,
 };
@@ -109,8 +109,15 @@ fn describing_a_bundle_lists_every_class_including_one_that_will_not_create() {
     let classes = audio_classes(&path);
     assert_eq!(classes.len(), 4, "the factory lists four audio classes");
 
-    let described = Vst3Loaded::probe_all(&path).expect("describes");
-    let listed: Vec<_> = described.iter().map(|i| (i.id, i.name.clone())).collect();
+    let described = Vst3Loaded::describe(main_thread(), &path).expect("describes");
+    let listed: Vec<_> = described
+        .plugins()
+        .iter()
+        .map(|(id, descriptor)| match id {
+            PluginId::Vst3(uid) => (*uid, descriptor.name.clone()),
+            other => panic!("a VST3 listing holds VST3 ids, not {other:?}"),
+        })
+        .collect();
     assert_eq!(listed, classes);
     let ids: std::collections::HashSet<_> = classes.iter().map(|c| c.0).collect();
     assert_eq!(ids.len(), 4, "one id per class");
