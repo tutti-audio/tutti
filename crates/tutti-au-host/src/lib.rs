@@ -26,8 +26,9 @@
 //!   else, and is the only thing the realtime thread holds; the Controller is the
 //!   main thread's, and derefs to `AuLoaded`. `Loaded::deactivate` rejoins them
 //!   (see [below](#why-an-activation-splits-the-unit)).
-//! - [`AuComponentInfo`] and [`AuType`]: an installed AU, as returned by
-//!   `component::enumerate_components_of_type` (macOS).
+//! - [`AuComponentInfo`]: an installed AU, as returned by
+//!   `component::enumerate_components_of_type` (macOS); its type is a
+//!   `tutti_plugin_types::AuComponentType`.
 //! - `StreamConfig` / `AuBusLayout`: the sample rate, block size and channel
 //!   layout to instantiate with.
 //! - `AuParameterListener`: parameter and property change notifications.
@@ -74,11 +75,11 @@
 //! # #[cfg(target_os = "macos")]
 //! # {
 //! use tutti_au_host::component::enumerate_components_of_type;
-//! use tutti_au_host::{AuLoaded, AuType};
+//! use tutti_au_host::AuLoaded;
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};
-//! use tutti_plugin_types::{Activation, Loaded, MainThreadMarker, MainWork, MaxBlock, Prepare, SampleRate, Samples};
+//! use tutti_plugin_types::{Activation, AuComponentType, Loaded, MainThreadMarker, MainWork, MaxBlock, Prepare, SampleRate, Samples};
 //!
-//! let effects = enumerate_components_of_type(AuType::Effect);
+//! let effects = enumerate_components_of_type(AuComponentType::Effect);
 //! if let Some(info) = effects.first() {
 //!     let main = MainThreadMarker::new().unwrap();
 //!     let (_collector, work) = MainWork::new();
@@ -109,10 +110,10 @@
 //! # #[cfg(target_os = "macos")]
 //! # {
 //! use tutti_au_host::component::enumerate_components_of_type;
-//! use tutti_au_host::{AuLoaded, AuType};
-//! use tutti_plugin_types::{MainWork, SampleRate};
+//! use tutti_au_host::AuLoaded;
+//! use tutti_plugin_types::{AuComponentType, MainWork, SampleRate};
 //!
-//! # let effects = enumerate_components_of_type(AuType::Effect);
+//! # let effects = enumerate_components_of_type(AuComponentType::Effect);
 //! # if let Some(info) = effects.first() {
 //! let (_collector, work) = MainWork::new();
 //! let au = AuLoaded::new(info.component, SampleRate::SR_44K1, 512, &work).unwrap();
@@ -199,7 +200,6 @@
 //! and `AuEditor` takes the marker on `open`, `close` and `editor_size`.
 //!
 //! [`AuComponentInfo`]: crate::AuComponentInfo
-//! [`AuType`]: crate::AuType
 //! [`component`]: crate::component
 //! [`AuError`]: crate::AuError
 //! [`LoadStage`]: crate::LoadStage
@@ -239,7 +239,7 @@ mod platform;
 )]
 pub use platform::*;
 
-pub use component::{AuComponentInfo, AuType};
+pub use component::AuComponentInfo;
 pub use error::{AuError, LoadFailure, LoadStage, PresetFileFailure, PresetMismatch, Result};
 pub use unit_code::unit_measures;
 

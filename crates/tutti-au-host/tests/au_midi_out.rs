@@ -56,10 +56,10 @@ use support::corpus::{DELAY, DLS_SYNTH, LOWPASS, SAMPLER, every_component};
 
 use coreaudio_sys::MIDIPacketList;
 use tutti_au_ffi::{decode_packet_list_for_test, split_packet_list_for_test};
-use tutti_au_host::AuType;
 use tutti_fixtures::midi;
 use tutti_graph_node::Offset;
 use tutti_midi_protocol::channel_voice;
+use tutti_plugin_types::AuComponentType;
 use tutti_ump::{CCNumber, MidiChannel, NoteNumber, Voice2};
 
 /// Same rationale as `au_conformance.rs`'s `AU_LOCK`.
@@ -235,7 +235,7 @@ fn no_installed_au_publishes_midi_output_info() {
         // Output units are skipped: they are hardware endpoints, several of them
         // take exclusive device access on instantiation, and none is a plugin a
         // host would ask about MIDI output. Everything else is probed.
-        if matches!(info.component_type, AuType::Output) {
+        if matches!(info.component_type, AuComponentType::Output) {
             continue;
         }
         let Ok(au) = crate::support::au::Au::new(info.component, RATE, BLOCK) else {

@@ -25,15 +25,16 @@ use std::sync::Arc;
 use tutti_au_ffi::property::{BypassEffect, ClassInfo, ClassInfoFromDocument, Latency};
 use tutti_au_ffi::{AuEditor, Element, HostCallbacks, Scope, TransportState, Unit};
 use tutti_plugin_types::{
-    AtomicRequestFlags, ChannelLayout, MainThreadMarker, MainWorkHandle, PluginDescriptor,
-    PluginError, PluginResult, StateError, StateUse, TransportInfo, check_state_len,
+    AtomicRequestFlags, AuComponentType, ChannelLayout, MainThreadMarker, MainWorkHandle,
+    PluginDescriptor, PluginError, PluginResult, StateError, StateUse, TransportInfo,
+    check_state_len,
 };
 use tutti_units::Seconds;
 use tutti_units::{SampleRate, Samples};
 
 use crate::bus::{self, AuChannelConfig, BusDirection};
 use crate::channel_layout::{self, AuLayoutTag};
-use crate::component::{AuComponentRef, AuType};
+use crate::component::AuComponentRef;
 use crate::control::describe;
 use crate::edits::ReportedEdits;
 use crate::error::Result;
@@ -506,8 +507,8 @@ impl AuLoaded {
         &self.last_latency
     }
 
-    /// High-level [`AuType`] this component was classified as.
-    pub fn au_type(&self) -> AuType {
+    /// High-level [`AuComponentType`] this component was classified as.
+    pub fn au_type(&self) -> AuComponentType {
         self.handle.au_type()
     }
 

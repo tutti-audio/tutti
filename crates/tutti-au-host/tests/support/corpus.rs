@@ -26,8 +26,9 @@
 #![cfg(target_os = "macos")]
 
 use crate::support::au::Au;
-use tutti_au_host::component::{AuComponentInfo, AuType, enumerate_components_of_type};
+use tutti_au_host::component::{AuComponentInfo, enumerate_components_of_type};
 use tutti_au_host::{AuLayoutTag, BusDirection};
+use tutti_plugin_types::AuComponentType;
 
 /// One Apple Audio Unit, addressed by the codes AudioToolbox registers it under.
 #[derive(Debug, Clone, Copy)]
@@ -37,7 +38,7 @@ pub(crate) struct AuRef {
     /// Four-char `componentSubType`.
     pub sub_type: &'static [u8; 4],
     /// High-level type, which also selects the enumeration scope.
-    pub au_type: AuType,
+    pub au_type: AuComponentType,
 }
 
 impl AuRef {
@@ -45,7 +46,7 @@ impl AuRef {
         Self {
             label,
             sub_type,
-            au_type: AuType::Effect,
+            au_type: AuComponentType::Effect,
         }
     }
 
@@ -53,7 +54,7 @@ impl AuRef {
         Self {
             label,
             sub_type,
-            au_type: AuType::Instrument,
+            au_type: AuComponentType::Instrument,
         }
     }
 
@@ -61,7 +62,7 @@ impl AuRef {
         Self {
             label,
             sub_type,
-            au_type: AuType::Mixer,
+            au_type: AuComponentType::Mixer,
         }
     }
 

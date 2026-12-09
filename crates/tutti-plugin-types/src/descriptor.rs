@@ -346,7 +346,7 @@ impl AuComponentType {
 
 /// An Audio Unit component type (`aufx`, `aumu`, …).
 ///
-/// A mirror of `tutti-au-host`'s native type, so this crate needs no AU
+/// The one type the AU host and the wire share, so this crate needs no AU
 /// dependency. [`Unknown`](Self::Unknown) carries the raw four-char code of a
 /// type this enum does not name.
 ///

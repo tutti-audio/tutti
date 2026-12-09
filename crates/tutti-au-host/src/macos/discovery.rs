@@ -1,46 +1,14 @@
 //! Audio Component discovery over AudioToolbox: the macOS half of
 //! [`crate::component`], which re-exports every public item here.
 
-use crate::component::{AuComponentInfo, AuType};
+use crate::component::AuComponentInfo;
 use crate::error::Result;
 use crate::fourcc_to_string;
 use coreaudio_sys as sys;
 use coreaudio_sys::AudioComponentDescription;
 pub use tutti_au_ffi::ComponentKey;
 pub use tutti_au_ffi::ComponentRef as AuComponentRef;
-use tutti_plugin_types::PluginVersion;
-
-impl AuType {
-    /// Converts a raw AudioToolbox `componentType` code to its typed variant.
-    pub fn from_raw(component_type: u32) -> Self {
-        match component_type {
-            sys::kAudioUnitType_Effect => AuType::Effect,
-            sys::kAudioUnitType_MusicDevice => AuType::Instrument,
-            sys::kAudioUnitType_Generator => AuType::Generator,
-            sys::kAudioUnitType_MusicEffect => AuType::MusicEffect,
-            sys::kAudioUnitType_Mixer => AuType::Mixer,
-            sys::kAudioUnitType_FormatConverter => AuType::Converter,
-            sys::kAudioUnitType_Output => AuType::Output,
-            sys::kAudioUnitType_MIDIProcessor => AuType::MidiProcessor,
-            other => AuType::Unknown(other),
-        }
-    }
-
-    /// Converts back to the raw AudioToolbox four-char code.
-    pub fn to_raw(self) -> u32 {
-        match self {
-            AuType::Effect => sys::kAudioUnitType_Effect,
-            AuType::Instrument => sys::kAudioUnitType_MusicDevice,
-            AuType::Generator => sys::kAudioUnitType_Generator,
-            AuType::MusicEffect => sys::kAudioUnitType_MusicEffect,
-            AuType::Mixer => sys::kAudioUnitType_Mixer,
-            AuType::Converter => sys::kAudioUnitType_FormatConverter,
-            AuType::Output => sys::kAudioUnitType_Output,
-            AuType::MidiProcessor => sys::kAudioUnitType_MIDIProcessor,
-            AuType::Unknown(code) => code,
-        }
-    }
-}
+use tutti_plugin_types::{AuComponentType, PluginVersion};
 
 impl AuComponentInfo {
     /// Whether this component must be created with `AudioComponentInstantiate`.
@@ -74,19 +42,19 @@ fn enumerate_with_desc(desc: AudioComponentDescription) -> Vec<AuComponentInfo> 
 /// The wildcard description matches every AudioComponent, and AudioToolbox
 /// registers its codecs as components too (encoders, decoders, the Dolby
 /// transcoders); those are not Audio Units, so a component whose type is no
-/// [`AuType`] is left out. A scan that listed them offered a decoder as a
+/// [`AuComponentType`] is left out. A scan that listed them offered a decoder as a
 /// plugin, and instantiating one as a unit fails, or on some systems traps.
 pub fn enumerate_components() -> Vec<AuComponentInfo> {
     enumerate_with_desc(AudioComponentDescription::default())
         .into_iter()
-        .filter(|c| !matches!(c.component_type, AuType::Unknown(_)))
+        .filter(|c| !matches!(c.component_type, AuComponentType::Unknown(_)))
         .collect()
 }
 
-/// Enumerates only Audio Units of a given [`AuType`].
-pub fn enumerate_components_of_type(au_type: AuType) -> Vec<AuComponentInfo> {
+/// Enumerates only Audio Units of a given [`AuComponentType`].
+pub fn enumerate_components_of_type(au_type: AuComponentType) -> Vec<AuComponentInfo> {
     enumerate_with_desc(AudioComponentDescription {
-        componentType: au_type.to_raw(),
+        componentType: au_type.code(),
         ..Default::default()
     })
 }
@@ -114,7 +82,7 @@ pub(crate) fn component_info(component: AuComponentRef) -> Option<AuComponentInf
         manufacturer: fourcc_to_string(comp_desc.componentManufacturer),
         manufacturer_code: comp_desc.componentManufacturer,
         sub_type: comp_desc.componentSubType,
-        component_type: AuType::from_raw(comp_desc.componentType),
+        component_type: AuComponentType::from_code(comp_desc.componentType),
         version: component_version(component),
         component,
     })
@@ -140,22 +108,31 @@ fn component_version(component: AuComponentRef) -> PluginVersion {
 mod tests {
     use super::*;
 
+    /// The plugin-types mapping agrees with CoreAudio's own constants.
     #[test]
-    fn test_au_type_roundtrip() {
-        let types = [
-            AuType::Effect,
-            AuType::Instrument,
-            AuType::Generator,
-            AuType::MusicEffect,
-            AuType::Mixer,
+    fn each_component_type_code_is_its_coreaudio_constant() {
+        let table = [
+            (AuComponentType::Effect, sys::kAudioUnitType_Effect),
+            (AuComponentType::Instrument, sys::kAudioUnitType_MusicDevice),
+            (AuComponentType::Generator, sys::kAudioUnitType_Generator),
+            (
+                AuComponentType::MusicEffect,
+                sys::kAudioUnitType_MusicEffect,
+            ),
+            (AuComponentType::Mixer, sys::kAudioUnitType_Mixer),
+            (
+                AuComponentType::Converter,
+                sys::kAudioUnitType_FormatConverter,
+            ),
+            (AuComponentType::Output, sys::kAudioUnitType_Output),
+            (
+                AuComponentType::MidiProcessor,
+                sys::kAudioUnitType_MIDIProcessor,
+            ),
         ];
-        for ty in &types {
-            let back = AuType::from_raw(ty.to_raw());
-            assert_eq!(
-                std::mem::discriminant(ty),
-                std::mem::discriminant(&back),
-                "Roundtrip failed for {ty:?}"
-            );
+        for (ty, constant) in table {
+            assert_eq!(ty.code(), constant, "{ty:?}");
+            assert_eq!(AuComponentType::from_code(constant), ty, "{ty:?}");
         }
     }
 
@@ -175,7 +152,7 @@ mod tests {
         let components = enumerate_components();
         let odd: Vec<_> = components
             .iter()
-            .filter(|c| matches!(c.component_type, AuType::Unknown(_)))
+            .filter(|c| matches!(c.component_type, AuComponentType::Unknown(_)))
             .map(|c| c.name.as_str())
             .collect();
         assert!(odd.is_empty(), "listed as Audio Units: {odd:?}");
@@ -187,10 +164,10 @@ mod tests {
 
     #[test]
     fn test_enumerate_effects() {
-        let effects = enumerate_components_of_type(AuType::Effect);
+        let effects = enumerate_components_of_type(AuComponentType::Effect);
         assert!(!effects.is_empty(), "Expected at least one Effect AU");
         for c in &effects {
-            assert_eq!(c.component_type, AuType::Effect);
+            assert_eq!(c.component_type, AuComponentType::Effect);
         }
     }
 
