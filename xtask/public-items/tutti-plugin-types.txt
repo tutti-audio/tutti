@@ -182,7 +182,6 @@ fn bypass::bypass_parameter
 fn bypass::bypass_value
 fn bypass::is_bypassed
 fn c_string::c_str_prefix
-fn c_string::non_empty
 fn c_string::read_c_chars
 fn c_string::read_c_str
 fn c_string::read_utf16_str

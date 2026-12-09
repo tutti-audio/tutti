@@ -3,7 +3,7 @@
 use super::*;
 use crate::host::midi_mapping::{declared_assignments, scan};
 use tutti_plugin_types::{
-    Cacheability, MainThreadMarker, MainWorkHandle, PluginId, PluginRef, PluginVersion, Uid,
+    Cacheability, MainThreadMarker, MainWorkHandle, PluginId, PluginRef, Uid,
 };
 use tutti_vst3_ffi::RestartFlags;
 
@@ -379,22 +379,6 @@ pub(super) fn check_exists(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One factory class — the handful of fields that must stay together when
-/// walking the `IPluginFactory`. Returned by [`find_audio_class`].
-pub(in crate::host) struct AudioClass {
-    /// The class id, as `IPluginFactory::createInstance` takes it.
-    pub cid: [i8; 16],
-    /// Display name from `PClassInfo::name`.
-    pub name: String,
-    /// Per-class vendor, when declared. `None` falls back to the factory's.
-    pub vendor: Option<String>,
-    /// Per-class version string, when declared.
-    pub version: Option<String>,
-    /// `|`-delimited subcategories (`"Fx|Reverb"`), when declared. `None` when
-    /// the factory is v1-only, which cannot report them at all.
-    pub sub_categories: Option<String>,
-}
-
 pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
     if library.count_classes() == 0 {
         return Err(Vst3Error::LoadFailed {
@@ -406,11 +390,6 @@ pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The class's own vendor, else the factory's, else `None`.
-fn class_or_factory_vendor(class: Option<String>, factory: Option<String>) -> Option<String> {
-    class.or(factory)
-}
-
 /// Assembles `PluginInfo` from a class descriptor and the factory. Used by
 /// both [`Describe::describe`](tutti_plugin_types::Describe::describe) (which
 /// never creates a component) and [`Vst3Loaded::load`].
@@ -420,29 +399,11 @@ fn class_or_factory_vendor(class: Option<String>, factory: Option<String>) -> Op
 /// component. A describe never initializes, and the load path reads them after
 /// `initialize` (`Vst3Loaded::reconcile_bus_counts`).
 pub(super) fn build_plugin_info_raw(library: &Library, class: &AudioClass) -> PluginInfo {
-    // The class's own vendor wins over the factory's: `ipluginbase.h:357`
-    // documents the field as "overwrite vendor information from factory info".
-    // They differ on distributor-published bundles, where the factory names the
-    // distributor and the class names the maker — reading only the factory
-    // credits the wrong one.
-    let vendor = class_or_factory_vendor(
-        class.vendor.clone(),
+    PluginInfo::from_class(
+        id_of(&class.cid),
+        class,
         library.factory_info().and_then(|info| info.vendor),
-    );
-    // The real version string lives on the class (e.g. "1.0.0.512",
-    // Major.Minor.Subversion.Build), and is kept as the plugin wrote it. A class that
-    // declares none is `Absent`.
-    let version = PluginVersion::text(class.version.clone().unwrap_or_default());
-
-    let mut info = PluginInfo::new(id_of(&class.cid), class.name.clone());
-    info.vendor = vendor;
-    info.version(version)
-        .audio_io(0, 0)
-        .bus_channels(Vec::new(), Vec::new())
-        .midi(false)
-        .midi_output(false)
-        .f64_support(false)
-        .sub_categories(class.sub_categories.clone())
+    )
 }
 
 /// The id of the class whose raw id is `cid`: the SDK's `TUID` bytes (signed on
@@ -559,25 +520,4 @@ pub(crate) fn read_classes(path: &Path) -> Result<(Vec<PluginInfo>, Cacheability
         .map(|class| build_plugin_info_raw(&library, class))
         .collect();
     Ok((infos, cacheability))
-}
-
-#[cfg(test)]
-mod vendor_tests {
-    use super::class_or_factory_vendor;
-
-    /// The class's vendor wins over the factory's, the factory's fills a class that declares
-    /// none, and neither declared reads as `None`.
-    #[test]
-    fn the_class_vendor_wins_and_the_factory_fills_a_missing_one() {
-        let some = |s: &str| Some(s.to_string());
-        assert_eq!(
-            class_or_factory_vendor(some("maker"), some("distributor")),
-            some("maker")
-        );
-        assert_eq!(
-            class_or_factory_vendor(None, some("distributor")),
-            some("distributor")
-        );
-        assert_eq!(class_or_factory_vendor(None, None), None);
-    }
 }

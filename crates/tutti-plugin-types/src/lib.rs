@@ -285,7 +285,7 @@ pub use automation::{ParameterChanges, ParameterPoint, ParameterQueue};
 pub use automation_mode::{AutomationMode, AutomationModeError};
 pub use bridge_error::{IpcError, IpcResult, NoEditorHost, PluginForkError};
 pub use c_string::{
-    c_str_prefix, non_empty, read_c_chars, read_c_str, read_utf16_str, write_c_chars, write_c_str,
+    c_str_prefix, read_c_chars, read_c_str, read_utf16_str, write_c_chars, write_c_str,
     write_utf16_str, write_utf16_units,
 };
 pub use capability::{AbilityId, Absent, Attached, BellSlot};

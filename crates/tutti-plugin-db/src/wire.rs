@@ -290,6 +290,31 @@ mod tests {
         }
     }
 
+    /// **A row's vendor is kept as the plugin gave it**: a vendor reads back `Some`, and a
+    /// plugin that gave none reads back `None`.
+    #[test]
+    fn a_rows_vendor_or_the_lack_of_one_round_trips() {
+        let mut db = db_of(&["named"]);
+        let mut anonymous = row("anonymous");
+        let FileState::Probed { plugins, .. } = &mut anonymous.state else {
+            unreachable!("a probed row");
+        };
+        plugins[0].descriptor.vendor = None;
+        db.apply(RowChange::put("/plugins/anonymous.vst3", anonymous));
+        let back = from_json(&to_json(&db)).unwrap();
+        let vendor_of = |name: &str| {
+            let row = back
+                .row(Path::new(&format!("/plugins/{name}.vst3")))
+                .unwrap();
+            let FileState::Probed { plugins, .. } = &row.state else {
+                unreachable!("a probed row");
+            };
+            plugins[0].descriptor.vendor.clone()
+        };
+        assert_eq!(vendor_of("named"), Some("Tutti".to_string()));
+        assert_eq!(vendor_of("anonymous"), None);
+    }
+
     /// **A populated database survives a round trip**: probed rows, a
     /// blacklisted file with no time, and a measurement of every verdict a probe
     /// can write read back equal.

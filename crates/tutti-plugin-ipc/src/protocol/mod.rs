@@ -755,6 +755,32 @@ mod tests {
         assert_eq!(replies.last().map(|(name, _)| *name), Some("Error"));
     }
 
+    /// **A described plugin's vendor crosses the wire as the plugin gave it**: a vendor it
+    /// gave reads back `Some`, and one it gave none reads back `None`.
+    #[test]
+    fn a_loaded_plugin_keeps_its_vendor_or_the_lack_of_one() {
+        use tutti_plugin_types::{PluginClass, PluginDescriptor};
+        for vendor in [Some("Tutti".to_string()), None] {
+            let reply = ControlReply::PluginLoaded {
+                id: PluginId::Vst3(Uid::new([0; 16])),
+                descriptor: Box::new(PluginDescriptor {
+                    vendor: vendor.clone(),
+                    ..PluginDescriptor::new("", PluginClass::Unknown)
+                }),
+                loaded: Box::default(),
+                negotiated_format: FloatWidth::F32,
+                state_error: None,
+            };
+            let bytes = postcard::to_allocvec(&reply).expect("serialize");
+            let ControlReply::PluginLoaded { descriptor, .. } =
+                postcard::from_bytes(&bytes).expect("deserialize")
+            else {
+                panic!("a PluginLoaded reply reads back as one");
+            };
+            assert_eq!(descriptor.vendor, vendor);
+        }
+    }
+
     /// **A frame that lost its last byte is refused**: no field is made up for a
     /// peer that did not send it.
     #[test]
