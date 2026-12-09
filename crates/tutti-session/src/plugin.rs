@@ -2115,7 +2115,8 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// `mirror` into its editor-only in-process instance on the
     /// main thread at the next update. The load takes its `ask`'s place in the
     /// order of asks: a save asked before it never becomes the last good
-    /// state, a restore or a preset load having replaced what it saved. A note
+    /// state, a restore or a preset load having replaced what it saved, and a
+    /// capture held from before it is dropped. A note
     /// of a plugin the node no longer hosts is dropped.
     fn land_loaded(
         &mut self,
@@ -2131,7 +2132,9 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         if !hosted.gate.is(gate) {
             return;
         }
-        hosted.place(ask);
+        if hosted.place(ask) {
+            hosted.snapshot = None;
+        }
         // The writes the state does not hold, after it: the load made every write
         // before it stale, so these are the plugin's wanted values.
         hosted.writes.send_each(&hosted.handle, pending);

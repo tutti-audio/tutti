@@ -541,6 +541,22 @@ fn a_save_asked_before_a_landed_restore_leaves_no_last_good_state() {
     assert_eq!(last_good(&s, node), None);
 }
 
+/// **A save answer landing before the restore it was asked ahead of is dropped
+/// when the restore lands** (state.last#1).
+#[test]
+fn a_save_landed_before_a_later_asked_restore_is_dropped_when_it_lands() {
+    let (mut s, node, _fake) = hosted();
+    let key = node.erase();
+    let gate = s.graph.plugins.get(&key).unwrap().gate.clone();
+    let hosted = s.graph.plugins.get(&key).unwrap();
+    let t0 = s.plugins.now;
+    let (save, load) = (hosted.ask(t0), hosted.ask(t0));
+    s.land_saved(key, &gate, saved_of(plugin(), vec![1]), save);
+    assert_eq!(last_good(&s, node), Some((vec![1], save.at)));
+    s.land_loaded(key, &gate, &[], None, load);
+    assert_eq!(last_good(&s, node), None);
+}
+
 /// **A snapshot withheld from a reload carries its age on the session's phase
 /// clock, from the ask to the withholding** (state.last#1).
 #[test]
