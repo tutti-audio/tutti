@@ -1,8 +1,9 @@
 //! `BitDepth` keeps the range-checked contract: `new` refuses, `TryFrom` and serde agree
 //! with it, and `Unit::from_raw` saturates.
-#![cfg(feature = "serde")]
 
-use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
+#[cfg(feature = "serde")]
+use tutti_fixtures::check_range_serde;
+use tutti_fixtures::{RangeContract, check_range_contract};
 use tutti_units::{BitDepth, BitDepthOutOfRange, Interval, Unit};
 
 /// A bit depth is finite and within `1.0..=32.0`, both ends included.
@@ -24,6 +25,7 @@ fn a_bit_depth_is_finite_and_within_its_range() {
         ],
     };
     check_range_contract(&c);
+    #[cfg(feature = "serde")]
     check_range_serde(&c);
     assert_eq!(BitDepth::try_from(64.0), Err(BitDepthOutOfRange(64.0)));
 }

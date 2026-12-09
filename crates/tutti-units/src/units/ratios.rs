@@ -47,14 +47,14 @@ impl CompressionRatio {
 /// sample for four frames. It is a real number so that it can be automated
 /// like any control; where it counts frames it is read **rounded to the
 /// nearest whole number, ties to even** by the hold stage, so `2.4`
-/// holds for 2 frames and `2.6` for 3. The ceiling is `u32::MAX`, the longest
-/// count of frames the hold stage converts without loss on every target: `new`
-/// refuses `+inf` and a larger factor, and `Unit::from_raw` saturates them at
-/// it. A NaN is the neutral `1`, no hold.
+/// holds for 2 frames and `2.6` for 3. The ceiling is `u32::MAX` (the
+/// `max` literal below), the longest count of frames the hold stage converts
+/// without loss on every target: `new` refuses `+inf` and a larger factor, and
+/// `Unit::from_raw` saturates them at it. A NaN is the neutral `1`, no hold.
 ///
 /// Not a [`CompressionRatio`] despite the matching range (a unitless
-/// input:output ratio of level changes), and not a `Samples` count: a count is whole and this
-/// moves continuously.
+/// input:output ratio of level changes), and not a `Samples` count: a count
+/// is whole and this moves continuously.
 #[repr(transparent)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
@@ -67,7 +67,7 @@ pub struct HoldFactor(f64);
 
 impl HoldFactor {
     /// No hold: every frame is a new sample.
-    pub const NONE: HoldFactor = HoldFactor(1.0);
+    pub const NONE: HoldFactor = HoldFactor::NEUTRAL;
 }
 
 unit! {

@@ -69,6 +69,7 @@ impl Mix {
 /// A control a caller sets. The engine's measured left/right balance is
 /// [`StereoBalance`], a reading; there is no conversion between them. A
 /// balance control on a stereo pair is [`Balance`].
+///
 /// Distinct from [`Bipolar`]: a pan position and a modulation amount are
 /// different quantities that happen to share a range.
 #[repr(transparent)]
@@ -84,11 +85,11 @@ pub struct Pan(f64);
 
 impl Pan {
     /// Hard left.
-    pub const LEFT: Pan = Pan(-1.0);
+    pub const LEFT: Pan = Pan::MIN;
     /// Centered — equal in both channels.
-    pub const CENTER: Pan = Pan(0.0);
+    pub const CENTER: Pan = Pan::NEUTRAL;
     /// Hard right.
-    pub const RIGHT: Pan = Pan(1.0);
+    pub const RIGHT: Pan = Pan::MAX;
 }
 
 /// A stereo balance, `-1..1`: `-1` keeps only the left channel, `0` both at
@@ -111,11 +112,11 @@ pub struct Balance(f64);
 
 impl Balance {
     /// Only the left channel.
-    pub const LEFT: Balance = Balance(-1.0);
+    pub const LEFT: Balance = Balance::MIN;
     /// Both channels at unity.
-    pub const CENTER: Balance = Balance(0.0);
+    pub const CENTER: Balance = Balance::NEUTRAL;
     /// Only the right channel.
-    pub const RIGHT: Balance = Balance(1.0);
+    pub const RIGHT: Balance = Balance::MAX;
 
     /// The `(left, right)` amplitudes of the linear balance law:
     /// `left = min(1, 1 - b)`, `right = min(1, 1 + b)`. `(1, 1)` at centre,
@@ -243,7 +244,7 @@ pub struct Bipolar(f64);
 // `clamped`, where saturating is meant).
 impl Bipolar {
     /// The middle.
-    pub const ZERO: Bipolar = Bipolar(0.0);
+    pub const ZERO: Bipolar = Bipolar::NEUTRAL;
 }
 
 unit! {
@@ -279,9 +280,9 @@ pub struct Spread(f64);
 
 impl Spread {
     /// A point source — no diffusion.
-    pub const POINT: Spread = Spread(0.0);
+    pub const POINT: Spread = Spread::MIN;
     /// Fully diffuse across the array.
-    pub const DIFFUSE: Spread = Spread(1.0);
+    pub const DIFFUSE: Spread = Spread::MAX;
 }
 
 unit! {

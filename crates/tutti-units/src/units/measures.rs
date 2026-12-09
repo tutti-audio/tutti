@@ -118,7 +118,8 @@ unit! {
     ///
     /// A reading, not a [`Pan`]: it is measured from a signal, not set on a
     /// processor. Feeding a meter's balance back as a pan position is a
-    /// crossing a caller spells out, `Pan::new(balance.get())`.
+    /// crossing a caller spells out, `Pan::new(balance.get())`, an
+    /// `Option` like every range-checked `new`.
     pub struct StereoBalance(f64): Unit, Ordered, Bounded, Signed;
 }
 // NOT `Scalable`: a ratio of measured energy rescaled is no longer that ratio.

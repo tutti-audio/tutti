@@ -1,8 +1,9 @@
 //! `Spread` keeps the range-checked contract: `new` refuses, `TryFrom` and serde agree
 //! with it, and `Unit::from_raw` saturates.
-#![cfg(feature = "serde")]
 
-use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
+#[cfg(feature = "serde")]
+use tutti_fixtures::check_range_serde;
+use tutti_fixtures::{RangeContract, check_range_contract};
 use tutti_units::{Interval, Spread, SpreadOutOfRange, Unit};
 
 /// A spread is finite and within `0.0..=1.0`, both ends included.
@@ -23,6 +24,7 @@ fn a_spread_is_finite_and_within_its_range() {
         ],
     };
     check_range_contract(&c);
+    #[cfg(feature = "serde")]
     check_range_serde(&c);
     assert_eq!(Spread::try_from(2.0), Err(SpreadOutOfRange(2.0)));
 }
