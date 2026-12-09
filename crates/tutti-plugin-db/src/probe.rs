@@ -270,9 +270,9 @@ mod tests {
     /// listing**, each with why, and are not dropped after a log line.
     #[test]
     fn the_unmeasured_plugins_of_a_result_are_returned() {
-        use tutti_plugin_types::{MeasureFailure, ProbeOutcome, Unmeasured, write_result};
+        use tutti_plugin_types::{MeasureFailure, ProbeOutcome, UnmeasuredPlugin, write_result};
         let dir = TempDir::new().unwrap();
-        let lost = Unmeasured {
+        let lost = UnmeasuredPlugin {
             plugin: PluginId::Clap("a.plugin".into()),
             failure: MeasureFailure::NoAudioOutput,
         };

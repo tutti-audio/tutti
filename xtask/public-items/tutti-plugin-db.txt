@@ -142,7 +142,7 @@ struct scanner::ScannedFile
 struct scanner::ScannedPlugins
 struct scanner::Scanner
 struct scanner::StaleScan
-struct scanner::UnmeasuredPlugin
+struct scanner::UnmeasuredInFile
 struct table::BlacklistedFile
 struct table::FileRow
 struct table::FormatMismatch

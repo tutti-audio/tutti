@@ -841,7 +841,7 @@ pub mod plugin {
         BeforeEpoch, BlacklistedFile, CrashRecoveryFailure, FileFacts, FileFailure,
         FileFailureCause, FileRow, FileState, FilesError, Mtime, PedalError, PluginEntry,
         ProbeFailure, Recovered, RowChange, ScanBusy, ScanOutcome, ScanProgress, ScannedFile,
-        UnmeasuredPlugin,
+        UnmeasuredInFile,
     };
     pub use tutti_plugin_db::{BindError, BlacklistView, Loadable, PersistError, Resolved};
     pub use tutti_plugin_host::{BlockLosses, RebindError};
@@ -873,7 +873,7 @@ pub mod plugin {
     };
     // What a `ProbeFailure` and a `ProbeListing` hold.
     pub use tutti_plugin_types::{
-        MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal, Unmeasured,
+        MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal, UnmeasuredPlugin,
     };
     pub use tutti_plugin_types::{Timeouts, ZeroTimeout};
 

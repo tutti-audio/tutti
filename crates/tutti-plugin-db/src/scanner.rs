@@ -18,9 +18,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 use tutti_platform::WeakExecutor;
-use tutti_plugin_types::{
-    MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeListing, ProbeRefusal, Unmeasured,
-};
+use tutti_plugin_types::{PluginFormat, ProbeError, ProbeListing, ProbeRefusal, UnmeasuredPlugin};
 use tutti_rt::{Mutex, Tally, TallyWriter};
 
 /// How many progress updates wait for the owner before the scan drops the
@@ -578,10 +576,9 @@ impl Job {
             };
             result
                 .unmeasured
-                .extend(unmeasured.into_iter().map(|lost| UnmeasuredPlugin {
+                .extend(unmeasured.into_iter().map(|plugin| UnmeasuredInFile {
                     path: key.clone(),
-                    plugin: lost.plugin,
-                    failure: lost.failure,
+                    plugin,
                 }));
             result.files.push(ScannedFile { path: key, outcome });
             changes.extend(change);
@@ -705,7 +702,7 @@ impl Job {
 
 /// What `probe_one` settles for a file: its outcome, the row to record, and the
 /// plugins that went unmeasured.
-type Probed = (ScanOutcome, Option<RowChange>, Vec<Unmeasured>);
+type Probed = (ScanOutcome, Option<RowChange>, Vec<UnmeasuredPlugin>);
 
 /// The pedal armed for the probe in flight: released when the probe ends,
 /// disarmed when the scan is dropped, never when a panic unwinds through it (the
@@ -779,19 +776,18 @@ pub struct ScannedFile {
 #[derive(Debug, Clone, Default)]
 pub struct ScanReport {
     files: Vec<ScannedFile>,
-    unmeasured: Vec<UnmeasuredPlugin>,
+    unmeasured: Vec<UnmeasuredInFile>,
     recovered: Recovered,
 }
 
-/// A plugin a measuring probe described and could not measure.
+/// A plugin a measuring probe described and could not measure, with the file
+/// that holds it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct UnmeasuredPlugin {
+pub struct UnmeasuredInFile {
     /// The file that holds it, by the path its row is keyed by.
     pub path: PathBuf,
-    /// The plugin's id.
-    pub plugin: PluginId,
-    /// Why it has no measurement.
-    pub failure: MeasureFailure,
+    /// The plugin and why it has no measurement.
+    pub plugin: UnmeasuredPlugin,
 }
 
 /// A probe failure: the typed account of what went wrong.
@@ -933,7 +929,7 @@ impl ScanReport {
     /// The plugins a measuring probe described and could not measure, in the
     /// order they were probed. Their rows are recorded with no measurement.
     #[must_use]
-    pub fn unmeasured(&self) -> &[UnmeasuredPlugin] {
+    pub fn unmeasured(&self) -> &[UnmeasuredInFile] {
         &self.unmeasured
     }
 
@@ -975,8 +971,8 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
     use tutti_plugin_types::{
-        Cacheability, Described, Listing, LoadStage, PluginClass, PluginDescriptor, PluginId,
-        ProbeDeath, ProbeExit, ProbeRefusal, ResultError, Uid, Widths,
+        Cacheability, Described, Listing, LoadStage, MeasureFailure, PluginClass, PluginDescriptor,
+        PluginId, ProbeDeath, ProbeExit, ProbeRefusal, ResultError, Uid, Widths,
     };
 
     fn create_fake_plugin(dir: &Path, name: &str) -> PathBuf {
@@ -2589,7 +2585,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let plugins_dir = plugins_dir(&dir);
         let file = create_fake_plugin(&plugins_dir, "A.clap");
-        let lost = Unmeasured {
+        let lost = UnmeasuredPlugin {
             plugin: PluginId::Clap("b".into()),
             failure: MeasureFailure::NoAudioOutput,
         };
@@ -2609,10 +2605,9 @@ mod tests {
 
         assert_eq!(
             report.unmeasured(),
-            [UnmeasuredPlugin {
+            [UnmeasuredInFile {
                 path: file,
-                plugin: lost.plugin,
-                failure: lost.failure,
+                plugin: lost
             }]
         );
         assert_eq!(report.added(), 1);

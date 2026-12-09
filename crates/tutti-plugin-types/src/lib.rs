@@ -394,7 +394,7 @@ pub use presets::{PluginPreset, PresetId, PresetSupport};
 #[cfg(feature = "probe-wire")]
 pub use probe_exit::{ProbeDeath, ProbeExit};
 #[cfg(feature = "probe-wire")]
-pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, Unmeasured};
+pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, UnmeasuredPlugin};
 #[cfg(feature = "probe-wire")]
 pub use probe_wire::{ProbeListing, ProbeOutcome, read_result, write_result};
 pub use process::{

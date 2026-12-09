@@ -551,8 +551,8 @@ fn param_id_for_function_name_resolves_known_functions() {
 /// The factory's flag word survives the read.
 ///
 /// `PFactoryInfo::flags` is easy to drop on the floor — copying vendor, url and
-/// email and simply not mentioning the fourth field. Nothing in tutti acts on
-/// the flags yet, which is exactly why such an omission goes unnoticed: no
+/// email and simply not mentioning the fourth field. The scan acts on
+/// `kClassesDiscardable`, but an omission of any other flag goes unnoticed: no
 /// caller can miss what no caller can ask for.
 ///
 /// Every plugin in the corpus reports `kUnicode` and nothing else, so this is

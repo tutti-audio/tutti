@@ -5,7 +5,7 @@ use std::path::Path;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
     Describe, Described, InProcess, Listing, MeasureFailure, PluginDescriptor, PluginError,
-    PluginFormat, PluginId, PluginRef, ProbeListing, ProbeRefusal, Unmeasured, Widths,
+    PluginFormat, PluginId, PluginRef, ProbeListing, ProbeRefusal, UnmeasuredPlugin, Widths,
 };
 
 mod measure;
@@ -169,7 +169,7 @@ fn run<L: InProcess + Describe>(
         // A spent budget loads nothing more: the plugin is not loaded, activated
         // or rendered, and a state meant for it is not applied.
         if run.passed(Instant::now()) {
-            unmeasured.push(Unmeasured {
+            unmeasured.push(UnmeasuredPlugin {
                 plugin: id.clone(),
                 failure: MeasureFailure::BudgetSpent,
             });
@@ -180,7 +180,7 @@ fn run<L: InProcess + Describe>(
                 Err(MeasureFailure::StateRefused { reason }) => {
                     return Err(ProbeRefusal::StateRefused { plugin: id, reason });
                 }
-                Err(failure) => unmeasured.push(Unmeasured {
+                Err(failure) => unmeasured.push(UnmeasuredPlugin {
                     plugin: id.clone(),
                     failure,
                 }),

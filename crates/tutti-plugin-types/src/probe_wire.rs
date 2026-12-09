@@ -10,7 +10,7 @@
 //! probe did not finish (a crash or a hang), which the reader tells from the
 //! process, not from the file.
 
-use crate::{Listing, ProbeRefusal, ResultError, Unmeasured};
+use crate::{Listing, ProbeRefusal, ResultError, UnmeasuredPlugin};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -55,7 +55,7 @@ pub struct ProbeListing {
     /// The plugins a measuring probe could not measure, and why; empty when it
     /// did not measure. Such a plugin's descriptor has no
     /// [`measured`](crate::PluginDescriptor::measured).
-    pub unmeasured: Vec<Unmeasured>,
+    pub unmeasured: Vec<UnmeasuredPlugin>,
 }
 
 impl From<Listing> for ProbeListing {
@@ -204,7 +204,7 @@ mod tests {
                 vec![plugin("test", Some(Widths::BOTH)), plugin("other", None)],
                 cacheability,
             ),
-            unmeasured: vec![Unmeasured {
+            unmeasured: vec![UnmeasuredPlugin {
                 plugin: PluginId::Clap("other".into()),
                 failure: MeasureFailure::NoAudioOutput,
             }],
@@ -446,7 +446,7 @@ mod tests {
             ),
             unmeasured: failures
                 .into_iter()
-                .map(|failure| Unmeasured {
+                .map(|failure| UnmeasuredPlugin {
                     plugin: PluginId::Vst2(1),
                     failure,
                 })

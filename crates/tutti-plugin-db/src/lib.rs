@@ -73,7 +73,7 @@ pub use probing::DEFAULT_MEASURE_TIMEOUT;
 pub use scanner::{
     FileFailure, FileFailureCause, FilesError, ForgetError, ProbeFailure, ScanBusy, ScanError,
     ScanFuture, ScanOutcome, ScanPlugins, ScanProgress, ScanProgressReader, ScanReport,
-    ScannedFile, ScannedPlugins, Scanner, StaleScan, UnmeasuredPlugin,
+    ScannedFile, ScannedPlugins, Scanner, StaleScan, UnmeasuredInFile,
 };
 pub use table::{
     BlacklistedFile, FileRow, FileState, FormatMismatch, PluginDb, PluginEntry, Probed, RowChange,

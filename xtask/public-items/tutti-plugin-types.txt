@@ -798,7 +798,7 @@ struct plugin_state::PluginState
 struct points::PointBuf
 struct points::PointPool
 struct presets::PluginPreset
-struct probe_failure::Unmeasured
+struct probe_failure::UnmeasuredPlugin
 struct probe_wire::ProbeListing
 struct process::ExpressiveContext
 struct process::ProcessContext
