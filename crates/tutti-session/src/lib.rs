@@ -226,8 +226,8 @@ pub use clock::{
 pub use destination::{ToMemory, ToSink};
 #[cfg(feature = "device")]
 pub use device::{
-    Device, DeviceEvent, DeviceLatency, DeviceRestart, DeviceRestarted, LiveSession, RestartError,
-    RestartOutcome,
+    Device, DeviceEvent, DeviceLatency, DeviceRestart, DeviceRestarted, LiveSession, Rerate,
+    RestartError, RestartOutcome,
 };
 #[cfg(feature = "plugin")]
 pub use editor::{Editor, EditorCallError, Opened};

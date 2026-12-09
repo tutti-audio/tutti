@@ -17,7 +17,7 @@ use tutti_graph::{EventCapacity, EventTapOptions, TapAlign};
 use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
     Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, LiveSession, Mention, NodeDecl,
-    Phase, PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
+    Phase, PhaseCx, Rerate, RestartOutcome, Session, SessionEvent, Workers,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -167,10 +167,12 @@ fn the_watch_reports_what_the_host_lists() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        DevicePolicy::default(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(
+            fake.clone(),
+            DevicePolicy::default(),
+            DeviceSelector::Default,
+        )
+        .running_on(id("A")),
     );
     let base = Instant::now();
     assert!(poll(&mut session, base, 0).is_empty(), "no snapshot yet");
@@ -227,10 +229,7 @@ fn following_the_default_restarts_and_reports_the_rate() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "B"], Some("A"));
@@ -243,7 +242,7 @@ fn following_the_default_restarts_and_reports_the_rate() {
     // The host runs it (here on a device-free driver at 48 kHz).
     let (driver, new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(48_000.0), driver, None, None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new())
         .unwrap();
     assert!(new.is_open());
     let events = poll(&mut session, base, 110);
@@ -259,7 +258,7 @@ fn following_the_default_restarts_and_reports_the_rate() {
     // Another restart at the same rate is not a rate change.
     let (driver, _s) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(48_000.0), driver, None, None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new())
         .unwrap();
     let events = poll(&mut session, base, 120);
     let [SessionEvent::Device(DeviceEvent::Restarted(r))] = events.as_slice() else {
@@ -280,10 +279,7 @@ fn an_explicit_device_is_not_replaced_by_the_default() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::named("A"),
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::named("A")).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "B"], Some("B"));
@@ -315,10 +311,7 @@ fn a_disconnect_fault_asks_for_a_restart_once() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "B"], Some("A"));
@@ -347,10 +340,7 @@ fn a_flapping_device_is_not_restarted_on_every_change() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::named("A"),
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::named("A")).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A"], Some("A"));
@@ -384,10 +374,7 @@ fn a_refused_restart_keeps_the_old_spec_and_is_retried_later() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "B"], Some("A"));
@@ -400,8 +387,7 @@ fn a_refused_restart_keeps_the_old_spec_and_is_retried_later() {
     let err = session.restart_on(
         spec_at(96_000.0),
         driver,
-        Some(MaxBlock::of(Samples::new(16_384))),
-        None,
+        Rerate::new().max_block(MaxBlock::of(Samples::new(16_384))),
     );
     assert!(err.is_err());
     assert_eq!(
@@ -434,10 +420,7 @@ fn a_restart_that_stopped_the_stream_is_retried() {
         .unwrap();
     let fake = Fake::default();
     live.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "B"], Some("A"));
@@ -452,8 +435,7 @@ fn a_restart_that_stopped_the_stream_is_retried() {
     let err = live.restart_on(
         spec_at(48_000.0),
         replacement,
-        None,
-        Some(ChannelTopology::default_for(ChannelLayout::clamped(6)).unwrap()),
+        Rerate::new().topology(ChannelTopology::default_for(ChannelLayout::clamped(6)).unwrap()),
     );
     assert!(err.is_err());
     assert!(!live.device().is_running(), "stopped");
@@ -488,10 +470,7 @@ fn a_stale_wanted_restart_does_not_replace_a_later_choice() {
         .unwrap();
     let fake = Fake::default();
     live.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "X"], Some("A"));
@@ -538,7 +517,7 @@ fn a_fault_after_a_restart_is_reported_again() {
     let base = Instant::now();
     let (driver, second) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(48_000.0), driver, None, None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new())
         .unwrap();
     second.fail(
         BackendErrorKind::DeviceGone,
@@ -549,7 +528,7 @@ fn a_fault_after_a_restart_is_reported_again() {
     assert!(events.iter().any(|e| matches!(e, SessionEvent::Fault(_))));
     let (driver, third) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(48_000.0), driver, None, None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new())
         .unwrap();
     third.fail(
         BackendErrorKind::DeviceGone,
@@ -573,10 +552,7 @@ fn a_host_can_hold_restarts() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     session.pause_device_restarts(true);
@@ -603,10 +579,7 @@ fn a_stalled_backend_run_becomes_a_lost_stream() {
         .unwrap();
     let fake = Fake::default();
     session.watch_devices_on(
-        fake.clone(),
-        policy(),
-        DeviceSelector::Default,
-        Some(id("A")),
+        DeviceWatch::new(fake.clone(), policy(), DeviceSelector::Default).running_on(id("A")),
     );
     let base = Instant::now();
     fake.show(&["A", "B"], Some("A"));
@@ -710,7 +683,7 @@ fn the_heard_tap_reopens_at_the_width_of_the_device_after_a_restart() {
         tutti_buffers::SampleFormat::F32,
     );
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(six, driver, None, None).expect("restarts");
+    s.restart_on(six, driver, Rerate::new()).expect("restarts");
     new.render_block(Samples::new(64)).expect("open");
     assert_eq!(
         across.available(),
@@ -782,7 +755,7 @@ fn an_event_tap_keeps_receiving_across_a_restart_at_another_rate() {
     assert_eq!(before, vec![SampleRate::SR_48K]);
 
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(44_100.0), driver, None, None)
+    s.restart_on(spec_at(44_100.0), driver, Rerate::new())
         .expect("restarts");
     let _ = s.update();
     new.render_block(Samples::new(64)).expect("open");
@@ -803,7 +776,7 @@ fn a_restart_before_the_first_update_then_renders() {
         .expect("builds with no device");
     to_main_hard(&mut s, "dc", tutti_nodes::testing::Const::mono(0.5));
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(48_000.0), driver, None, None)
+    s.restart_on(spec_at(48_000.0), driver, Rerate::new())
         .expect("restarts");
     let _ = s.update();
     new.render_block(Samples::new(64)).expect("open");
@@ -889,7 +862,7 @@ fn a_restart_onto_a_device_that_cannot_place_the_declared_main_output_is_refused
 
     let (driver, _new) = ManualStreamDriver::new();
     session
-        .restart_on(wide(44_100.0), driver, None, None)
+        .restart_on(wide(44_100.0), driver, Rerate::new())
         .expect("another six-wide device takes it");
     assert_eq!(
         session.main_output_topology().width(),
@@ -898,7 +871,7 @@ fn a_restart_onto_a_device_that_cannot_place_the_declared_main_output_is_refused
     );
 
     let (driver, _stereo) = ManualStreamDriver::new();
-    let refused = session.restart_on(spec_at(48_000.0), driver, None, None);
+    let refused = session.restart_on(spec_at(48_000.0), driver, Rerate::new());
     assert!(
         matches!(
             &refused,
@@ -941,7 +914,7 @@ fn a_restart_states_or_defaults_the_new_devices_placement() {
     let (driver, _new) = ManualStreamDriver::new();
     let wired = Bed::Surround51.topology();
     session
-        .restart_on(six.clone(), driver, None, Some(wired))
+        .restart_on(six.clone(), driver, Rerate::new().topology(wired))
         .unwrap();
     let placed = session.output_device().unwrap();
     assert_eq!(
@@ -951,7 +924,11 @@ fn a_restart_states_or_defaults_the_new_devices_placement() {
 
     // A statement of the wrong width is refused, and the old one stands.
     let (driver, _new) = ManualStreamDriver::new();
-    let refused = session.restart_on(six.clone(), driver, None, Some(Bed::Stereo.topology()));
+    let refused = session.restart_on(
+        six.clone(),
+        driver,
+        Rerate::new().topology(Bed::Stereo.topology()),
+    );
     assert!(
         matches!(
             &refused,
@@ -971,7 +948,7 @@ fn a_restart_states_or_defaults_the_new_devices_placement() {
 
     // The same width again with nothing stated: the default again.
     let (driver, _new) = ManualStreamDriver::new();
-    session.restart_on(six, driver, None, None).unwrap();
+    session.restart_on(six, driver, Rerate::new()).unwrap();
     assert_eq!(
         session.output_device().map(|d| d.placement),
         Some(Placement::Default)
@@ -1005,7 +982,7 @@ fn a_refused_declaration_is_retried_on_a_restart() {
         tutti_buffers::SampleFormat::F32,
     );
     let (driver, _new) = ManualStreamDriver::new();
-    session.restart_on(wide, driver, None, None).unwrap();
+    session.restart_on(wide, driver, Rerate::new()).unwrap();
     assert_eq!(
         session.main_output_topology_status(),
         MainOutputTopologyStatus::Applied
@@ -1050,7 +1027,7 @@ fn a_waiting_declaration_the_device_no_longer_places_is_refused_and_retried_on_a
     // The device changes under it to one that cannot place four buses.
     let (driver, narrow) = ManualStreamDriver::new();
     session
-        .restart_on(spec_at(48_000.0), driver, None, None)
+        .restart_on(spec_at(48_000.0), driver, Rerate::new())
         .expect("the main output in force places on stereo");
     for _ in 0..5 {
         narrow.render_block(Samples::new(64)).expect("open");
@@ -1071,7 +1048,7 @@ fn a_waiting_declaration_the_device_no_longer_places_is_refused_and_retried_on_a
     );
 
     let (driver, _wide) = ManualStreamDriver::new();
-    session.restart_on(wide, driver, None, None).unwrap();
+    session.restart_on(wide, driver, Rerate::new()).unwrap();
     assert_eq!(
         session.main_output_topology_status(),
         MainOutputTopologyStatus::Applied
@@ -1241,7 +1218,7 @@ fn a_restart_onto_a_device_the_map_does_not_fit_is_refused_and_keeps_the_map() {
     let _ = session.update();
 
     let (driver, _four) = ManualStreamDriver::new();
-    let refused = session.restart_on(spec(4), driver, None, None);
+    let refused = session.restart_on(spec(4), driver, Rerate::new());
     match refused {
         Err(e) => match e.error() {
             tutti_session::Error::MapUnplaceable { map, device, .. } => {
@@ -1267,7 +1244,7 @@ fn a_restart_onto_a_device_the_map_does_not_fit_is_refused_and_keeps_the_map() {
         .unwrap();
     let (driver, _four) = ManualStreamDriver::new();
     session
-        .restart_on(spec(4), driver, None, None)
+        .restart_on(spec(4), driver, Rerate::new())
         .expect("outputs 3 and 4 are there");
     assert_eq!(session.output_device().unwrap().channels.width().count(), 4);
 }
@@ -1406,7 +1383,7 @@ fn a_stream_that_opened_at_another_size_than_the_graph_is_prepared_for_is_still_
     // that size ask for nothing.
     let (driver, new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_with_quantum(48_000.0, 480), driver, None, None)
+        .restart_on(spec_with_quantum(48_000.0, 480), driver, Rerate::new())
         .unwrap();
     assert_eq!(prepared.quantum(), Some(MaxBlock::of(Samples::new(480))));
     let mut later = poll(&mut session, base, 200);
@@ -1454,7 +1431,7 @@ fn callbacks_that_settle_at_another_size_move_the_graph_and_the_stream_to_it() {
     // names.
     let (driver, new) = ManualStreamDriver::new();
     session
-        .restart_on(spec_with_quantum(48_000.0, 480), driver, None, None)
+        .restart_on(spec_with_quantum(48_000.0, 480), driver, Rerate::new())
         .unwrap();
     assert_eq!(prepared.quantum(), Some(MaxBlock::of(Samples::new(480))));
     assert_eq!(
@@ -1552,7 +1529,7 @@ fn a_device_that_keeps_changing_size_after_restarts_is_asked_twice_then_reported
         if let Some(size) = asked_size {
             let (driver, next) = ManualStreamDriver::new();
             session
-                .restart_on(spec_with_quantum(48_000.0, size), driver, None, None)
+                .restart_on(spec_with_quantum(48_000.0, size), driver, Rerate::new())
                 .unwrap();
             stream = next;
         }
