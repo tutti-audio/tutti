@@ -165,9 +165,12 @@
 //! A rate, block ceiling or render mode is the `Prepare` of an activation
 //! (`AuLoaded::initialize` is the same transition with the typed `AuError`): the
 //! stream is configured, the mode written, and the unit initialized, in that
-//! order, so a change is a deactivate and an activate. The invariant
-//! `AfterUninitialize` keeps: `AudioUnitUninitialize` runs before the heap-pinned render scratch is
-//! freed, since that call is what proves the AU's `ref_con` is dead.
+//! order, so a change is a deactivate and an activate.
+//!
+//! `AudioUnitUninitialize` runs before the heap-pinned render scratch, the notify
+//! target and the MIDI-out registration are freed, since that call proves the AU's
+//! `ref_con` is dead. A refused or stuck uninitialize, or a drop that panics, leaks
+//! them: a unit that is still initialized may render into them.
 //!
 //! ## Channel order is keyed on the tag, never on the count
 //!
