@@ -1522,26 +1522,7 @@ fn test_clap_lifecycle_processing_starts_on_process() {
         "Should not be processing before first process()"
     );
 
-    let num_samples = 128;
-    let input_data: Vec<Vec<f32>> = vec![vec![0.0f32; num_samples]; 2];
-    let mut output_data = vec![vec![0.0f32; num_samples]; 2];
-    let input_slices: Vec<&[f32]> = input_data.iter().map(|v| v.as_slice()).collect();
-    let mut output_slices: Vec<&mut [f32]> =
-        output_data.iter_mut().map(|v| v.as_mut_slice()).collect();
-    let buffer = InputOutput::from_slices(
-        tutti_plugin_types::Samples::new(input_slices[0].len()),
-        &input_slices,
-        &mut output_slices,
-    )
-    .expect("equal channels");
-    let mut out = tutti_plugin_types::ProcessOutput::default();
-    instance
-        .render_f32(&mut PluginIo {
-            buffer,
-            ctx: &ProcessContext::new(),
-            out: &mut out,
-        })
-        .expect("process should succeed");
+    process_blocks(&mut instance, 1);
 
     assert!(
         instance.is_processing(),
