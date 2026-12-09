@@ -94,8 +94,8 @@ fn clamp_stays_in_the_unit_type() {
 }
 
 /// The module's one non-finite rule, for every `new_clamped` (the checked units saturate
-/// through `Unit::from_raw` instead, in their own range tests): NaN stays NaN, an infinity lands on the bound on its side, and an unbounded side
-/// stays infinite.
+/// through `Unit::from_raw` instead, in their own range tests): NaN stays NaN, an infinity
+/// lands on the bound on its side, and an unbounded side stays infinite.
 #[test]
 fn every_new_clamped_passes_nan_and_saturates_infinity() {
     // Each unit is checked at its own width.

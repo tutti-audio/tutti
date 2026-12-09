@@ -25,7 +25,7 @@ impl BitCrusherConfig {
         }
     }
 
-    /// The word length it starts at, read within [`BitDepth::MIN`] and [`BitDepth::MAX`].
+    /// The word length it starts at.
     #[must_use]
     pub fn bits(self, bits: BitDepth) -> Self {
         Self {

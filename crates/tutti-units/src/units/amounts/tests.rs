@@ -15,7 +15,7 @@ use super::*;
 ///   `Mix` makes: half a pan position is not a pan position, and two of them do
 ///   not sum. Interpolation is a `lerp`, not a `*`. A measured balance is
 ///   [`StereoBalance`], and there is no `From` either way: a reading fed back
-///   as a pan is `Pan(balance.get())`.
+///   as a pan is `Pan::new(balance.get())`, an `Option`.
 /// - `Balance * f64`, `Balance + Balance` — a position on a segment, as `Pan`
 ///   is. There is no `From` between `Balance`, `Pan` and `StereoBalance`: a
 ///   balance only attenuates, a pan places a source, a reading is not a control.

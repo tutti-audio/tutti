@@ -72,8 +72,9 @@ pub(crate) fn pan_gains_in<F: Float>(p: F, law: PanLaw) -> (F, F) {
 
 /// The `(left, right)` gains of the balance `b`, as data of the float `F`:
 /// [`Balance::gains`](tutti_units::Balance::gains) evaluated at the width the signal runs in,
-/// `left = min(1, 1 - b)` and `right = min(1, 1 + b)`. A balance outside `-1..=1` reads as the
-/// nearer end, and a NaN as unity on both sides. Comparisons, not `clamp` and `min`, so the
+/// `left = min(1, 1 - b)` and `right = min(1, 1 + b)`. A lane is a raw float, which a `Balance`
+/// is not: a lane outside `-1..=1` reads as the nearer end, and a NaN as unity on both sides
+/// (the gains of [`Balance::CENTER`](tutti_units::Balance::CENTER)). Comparisons, not `clamp` and `min`, so the
 /// selects vectorise where the NaN-propagating forms do not.
 #[inline]
 #[must_use]

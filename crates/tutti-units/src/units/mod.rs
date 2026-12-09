@@ -21,10 +21,9 @@
 //!
 //! # Non-finite input
 //!
-//! One rule for every `new_clamped` (the units not yet range-checked): a NaN comes
-//! out as NaN, and an infinity saturates at the bound on its side (an unbounded
-//! side stays infinite). A
-//! constructor never invents a finite value for a NaN, so a caller that guards
+//! One rule for every `new_clamped` (the units `unit!` builds): a NaN comes out as
+//! NaN, and an infinity saturates at the bound on its side (an unbounded side stays
+//! infinite). A constructor never invents a finite value for a NaN, so a caller that guards
 //! non-finite values downstream, by holding the last good one, still sees the
 //! NaN and can do so. Where no finite value must reach a cell, the caller
 //! guards before the constructor.
@@ -129,8 +128,9 @@ pub trait Unit: Copy + Clone + core::fmt::Debug + PartialEq {
 
 /// A unit's ordered min, max and clamp, in the unit's own type.
 ///
-/// `#[derive(Ranged)]` over a literal `min`, `max` and `neutral` writes the empty impl. A unit
-/// holds no NaN, so the order is total over its values.
+/// `#[derive(Ranged)]` over a literal `min`, `max` and `neutral` writes the empty impl. An
+/// implementor holds no NaN, so the order is total over its values; a type that can hold one
+/// does not implement it.
 pub trait Interval: Copy + PartialOrd {
     /// The smaller of the two.
     #[inline]
