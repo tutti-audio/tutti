@@ -24,8 +24,9 @@ use tutti_plugin_types::{
     Control, Event, Features, Hand, HostGates, HostOp, Layout, Lifecycle, LoadStage,
     MainThreadMarker, MainWorkHandle, MaxBlock, Notice, OutOfProcess, ParamEdit, PluginClass,
     PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult, PluginWiring, Prepare,
-    ProcessWake, RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, Request,
-    SampleRate, Samples, Seat, ServerLosses, Stage, State, StateError, StateUse, Widths, Writes,
+    ProcessWake, RateRefusal, RateRefusalCause, Recall, Recovery, RenderMode, RenderModeSupport,
+    Request, SampleRate, Samples, Seat, ServerLosses, Stage, State, StateError, StateUse, Widths,
+    Writes,
 };
 use tutti_units::{Blocks, Calls};
 
@@ -144,6 +145,9 @@ pub(crate) struct Server<L: OutOfProcess> {
     events: Vec<News>,
     /// A refusal was told since the last [`finish_refusals`](Self::finish_refusals).
     refused: bool,
+    /// The helper threads the render lane lends the plugin, until
+    /// [`seat`](Self::seat) hands them to it.
+    helpers: Option<tutti_graph::WorkerPool>,
     /// What wakes the render thread, and what it wakes. Its bell is rung by
     /// the plugin's request to be processed again (any thread), and taken by
     /// `poll`, which tells the host.
@@ -197,9 +201,7 @@ impl<L: ServerSide> Server<L> {
         work: &MainWorkHandle,
         plugin: &PluginRef,
     ) -> PluginResult<L> {
-        let mut loaded = L::load_served(main, work, plugin)?;
-        loaded.adopt();
-        Ok(loaded)
+        L::load_served(main, work, plugin)
     }
 
     /// [`open`](Self::open) and [`activate`](Self::activate).
@@ -282,6 +284,7 @@ impl<L: ServerSide> Server<L> {
         // The width is chosen from the plugin's widths now, once: a plugin that
         // refuses the width it declared fails the activation.
         let format = loaded.widths(main).negotiate(requested);
+        let helpers = loaded.helpers();
         let mut this = Self {
             origin: loaded.origin().clone(),
             lifecycle: Lifecycle::new(loaded),
@@ -294,6 +297,7 @@ impl<L: ServerSide> Server<L> {
             edits: Vec::new(),
             events: Vec::new(),
             refused: false,
+            helpers,
             told_losses: ServerLosses::default(),
             ties,
         };
@@ -325,6 +329,24 @@ impl<L: ServerSide> Server<L> {
         // Whatever the activation told the host is what the load reply carries.
         this.events.clear();
         Ok((this, state_error))
+    }
+
+    /// The render thread's seat for this plugin's Processor, `rt` the render
+    /// end of its [`Hand`], and the helper threads the lane lends the plugin's
+    /// blocks ([`ToRender::Helpers`](crate::render::ToRender::Helpers)), handed
+    /// over once, after the load.
+    pub(crate) fn seat(
+        &mut self,
+        rt: tutti_rt::Rt<L::Processor, Recall>,
+    ) -> (
+        Box<dyn crate::render::RenderEnd>,
+        Option<tutti_graph::WorkerPool>,
+    )
+    where
+        L::Processor: 'static,
+    {
+        let end = crate::render::End::new(rt, self.wiring.gates);
+        (Box::new(end), self.helpers.take())
     }
 
     /// Steps one event through the core, applying its effects. Returns the

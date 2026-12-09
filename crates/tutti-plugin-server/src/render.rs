@@ -29,7 +29,9 @@
 //!   A hand-back the queue refuses is dropped where it is and counted
 //!   ([`Losses::back_refused`]), which only an abandoned session reaches. A
 //!   block's failure is a constant ([`BlockFault`]), so losing one frees
-//!   nothing.
+//!   nothing. A replaced helper pool, whose drop joins its threads, is never
+//!   dropped here: it waits on the render side until the queue takes it, and
+//!   no command is applied meanwhile.
 //! - **Losses** ([`Losses`]) are `tutti_rt` tallies the render thread adds to
 //!   and the main thread reads and logs ([`RenderLink::report_losses`]): the
 //!   render thread never calls `tracing`.
@@ -47,6 +49,8 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::Float;
 use tutti_buffers::FloatWidth;
+use tutti_graph::WorkerPool;
+use tutti_graph_node::Helpers;
 use tutti_plugin_ipc::{
     ApplyOutcome, AudioReply, AudioRequest, BlockWrites, Refusals, SlabLayout, SlabWriter,
 };
@@ -242,6 +246,9 @@ pub(crate) enum ToRender {
     /// values in, for the main thread to tell the plugin's edit controller of
     /// ([`Session::tick`](crate::session::Session::tick)).
     Informs(EditWriter),
+    /// The helper threads the plugin's blocks are lent (none: the caller
+    /// alone), which stay until the plugin is unseated or another arrives.
+    Helpers(Option<WorkerPool>),
     /// New figures for the blocks that follow.
     Config(RenderConfig),
     /// The plugin's end: its Processor arrives in it.
@@ -271,6 +278,9 @@ pub(crate) enum Back {
     /// The writer of the slots a new one replaced.
     #[expect(dead_code, reason = "handed back only to be dropped")]
     Informs(EditWriter),
+    /// The helper threads a new set replaced, or an unseat ended: dropping them
+    /// joins their threads.
+    Helpers(WorkerPool),
     /// Why the plugin failed a block, for the main thread to log.
     Failure(BlockFault),
     /// Why the plugin failed a parameter flush, on the same schedule as a
@@ -591,6 +601,13 @@ pub(crate) struct RenderSide {
     back: RingWriter<Back>,
     slab: Option<SlabWriter>,
     pipeline: AudioPipeline,
+    /// The helper threads the seated plugin's blocks are lent
+    /// ([`AudioBlock`]'s `extras.helpers`); none lends the caller alone.
+    helpers: Option<WorkerPool>,
+    /// A replaced pool the back queue has not yet taken. Dropping a pool joins
+    /// its threads, so it waits here, never dropped on this thread, and
+    /// [`Self::drain`] applies no command until it has gone home.
+    retired: Option<WorkerPool>,
     config: RenderConfig,
     seat: Option<Box<dyn RenderEnd>>,
     /// Where each block leaves the last value it carried for each parameter,
@@ -654,7 +671,9 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
             back: back_tx,
             slab: None,
             pipeline,
+            helpers: None,
             config,
+            retired: None,
             seat: None,
             informs: Informs::new(loads),
             wake: render_ties.wake,
@@ -668,12 +687,43 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
 }
 
 impl RenderSide {
+    /// Lends `helpers` to the blocks that follow, handing back the set they
+    /// replace.
+    fn install_helpers(&mut self, helpers: Option<WorkerPool>) {
+        if let Some(old) = std::mem::replace(&mut self.helpers, helpers) {
+            self.retired = Some(old);
+            self.send_retired();
+        }
+    }
+
+    /// Tries to hand the retired pool back; it stays in `retired` when the
+    /// queue refuses it. Returns whether none is left waiting.
+    fn send_retired(&mut self) -> bool {
+        let Some(pool) = self.retired.take() else {
+            return true;
+        };
+        match self.back.push(Back::Helpers(pool)) {
+            Ok(()) => {
+                self.notify.bump();
+                true
+            }
+            Err(refused) => {
+                if let Back::Helpers(pool) = refused.value {
+                    self.retired = Some(pool);
+                }
+                false
+            }
+        }
+    }
+
     /// Applies what the main thread queued. Allocates and frees nothing: a
     /// command carries finished values, and what a swap replaces goes back to
     /// the main thread.
     pub(crate) fn drain(&mut self) {
         let mut took = false;
-        while let Some(command) = self.commands.pop() {
+        while self.send_retired()
+            && let Some(command) = self.commands.pop()
+        {
             took = true;
             match command {
                 ToRender::Slab { slab, scratch } => {
@@ -696,6 +746,7 @@ impl RenderSide {
                         self.give_back(Back::Informs(old));
                     }
                 }
+                ToRender::Helpers(helpers) => self.install_helpers(helpers),
                 ToRender::Config(config) => {
                     self.config = config;
                     if let Some(seat) = self.seat.as_mut() {
@@ -709,6 +760,7 @@ impl RenderSide {
                     }
                 }
                 ToRender::Unseat => {
+                    self.install_helpers(None);
                     if let Some(old) = self.seat.take() {
                         self.give_back(Back::Seat(old));
                     }
@@ -937,6 +989,7 @@ impl RenderSide {
         let Self {
             slab,
             pipeline,
+            helpers,
             seat,
             back,
             losses,
@@ -950,6 +1003,13 @@ impl RenderSide {
             return Ok(silent());
         };
 
+        let block = AudioBlock {
+            extras: ProcessExtras {
+                helpers: helpers.as_ref().map(|pool| pool as &dyn Helpers),
+                ..block.extras
+            },
+            ..block
+        };
         let mut output = pipeline.process(seat.as_mut(), slab, block);
         if let Some(fault) = output.failure.take() {
             *failures += 1;
@@ -2327,6 +2387,51 @@ mod tests {
         assert_eq!(losses.refused_blocks, 0);
         assert_eq!(losses.back_refused, 0);
     }
+    /// **A replaced helper pool is never dropped on the render side**: with
+    /// the back queue full, the pool a second `Helpers` or an `Unseat`
+    /// replaces waits on the render side, and no later command is applied
+    /// until the queue has taken it and the main thread has reaped it.
+    #[test]
+    fn a_replaced_helper_pool_waits_for_the_back_queue_and_holds_later_commands() {
+        let pool = || {
+            WorkerPool::builder()
+                .num_threads(2)
+                .build()
+                .expect("a pool")
+        };
+        let replaced = [
+            ToRender::Helpers(Some(pool())),
+            ToRender::Helpers(None),
+            ToRender::Unseat,
+        ];
+        for replacing in replaced {
+            let (mut link, mut side) = link().expect("bells");
+            link.tell(ToRender::Helpers(Some(pool())));
+            side.drain();
+            assert!(side.helpers.is_some() && side.retired.is_none());
+
+            let mut wanted = RenderConfig::new();
+            wanted.max_block = 512;
+            link.tell(replacing);
+            link.tell(ToRender::Config(wanted));
+            // `send` reaps, so the queue is filled after both are told.
+            for _ in 0..COMMANDS {
+                side.give_back(Back::Failure(BlockFault("full")));
+            }
+            side.drain();
+            assert!(side.retired.is_some(), "the pool waits, undropped");
+            assert_eq!(side.config.max_block, 0, "the later command waits");
+            assert_eq!(link.losses().back_refused, 0, "the pool is not dropped");
+
+            link.reap();
+            side.drain();
+            assert!(side.retired.is_none(), "the queue took the pool");
+            assert_eq!(side.config.max_block, 512, "the held command ran");
+            assert_eq!(link.losses().back_refused, 0);
+            link.reap();
+        }
+    }
+
     /// **A command nothing could take is counted** in the losses: with the render
     /// side gone, each command the main thread tells is refused, and none of
     /// them is counted twice.

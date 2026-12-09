@@ -99,7 +99,7 @@ fn load_any(path: &Path, format: PluginFormat) -> PluginResult<Box<dyn ServerPlu
         &mut || {},
         crate::ties::ties().expect("bells").0,
     )
-    .map(|(plugin, _, _)| plugin)
+    .map(|(plugin, _, _, _)| plugin)
 }
 
 fn assert_refused(result: PluginResult<Box<dyn ServerPlugin>>, at: LoadStage, reason: &str) {

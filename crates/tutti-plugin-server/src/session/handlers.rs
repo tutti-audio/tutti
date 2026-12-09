@@ -60,7 +60,7 @@ impl Handle<LoadPlugin> for Session {
             }
         }
         let mut restoring = || cx.interim(Working::Restoring);
-        let (plugin, state_error, seat) = match load(
+        let (plugin, state_error, seat, helpers) = match load(
             main,
             &self.work_handle,
             &PluginRef::of(path, plugin),
@@ -82,7 +82,13 @@ impl Handle<LoadPlugin> for Session {
         let loaded = plugin.loaded().clone();
         let negotiated = self.install_plugin(main, plugin, block_size, preferred_format);
         self.declare_informs(main);
-        if let Err(e) = self.render.send(ToRender::Seat(seat)) {
+        // The helpers come before the seat: the first block the Processor renders
+        // is lent them.
+        let seated = self
+            .render
+            .send(ToRender::Helpers(helpers))
+            .and_then(|()| self.render.send(ToRender::Seat(seat)));
+        if let Err(e) = seated {
             // The load is not answered as done: the render thread has no
             // plugin to run, and every block would be refused.
             return Err(ServerError::NotSeated {

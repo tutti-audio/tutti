@@ -13,7 +13,7 @@
 //! `GraphSource::fill` allocates its slice lists every block by design (the
 //! executor's own walk inside `render_graph` is what stays allocation-free).
 //! The gate that runs every participant inside `assert_no_alloc`, helpers
-//! included, is `tutti-engine`'s `rt_no_alloc_engine` (`GatedPool`), over the
+//! included, is `tutti-engine`'s `rt_no_alloc_engine`, over the
 //! same executor.
 
 use crate::bounced::bounced;

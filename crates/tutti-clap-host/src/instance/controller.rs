@@ -3,7 +3,6 @@
 
 use std::cell::Cell;
 use std::marker::PhantomData;
-use std::sync::Arc;
 use tutti_plugin_types::MainThreadMarker;
 
 use tutti_plugin_types::{
@@ -18,7 +17,6 @@ use super::ClapLoaded;
 use super::config::RangeTable;
 use super::params::declared_ids;
 use super::processor::ClapProcessor;
-use super::thread_pool::PoolCell;
 
 /// The main-thread half of an activation: the control surface of a
 /// [`ClapLoaded`] (the [`tutti_plugin_types::Control`] trait and the methods
@@ -46,9 +44,7 @@ pub struct ClapController {
     /// The ranges the Processor denormalizes against, republished after a
     /// rescan that changed the parameters.
     pub(crate) ranges: Publisher<RangeTable>,
-    /// The pool the Processor serves `clap.thread-pool` requests on.
-    pools: Publisher<PoolCell>,
-    /// Adopts the ranges' and the pool's cells where the Controller is built;
+    /// Adopts the ranges' cell where the Controller is built;
     /// [`reclaim`](Self::reclaim) is its tick. Last, so it drops after the
     /// plugin.
     collector: tutti_rt::Collector,
@@ -68,16 +64,13 @@ impl ClapController {
         loaded: ClapLoaded,
         edits: EditWriter,
         ranges: Publisher<RangeTable>,
-        pools: Publisher<PoolCell>,
     ) -> Self {
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(&ranges, &mut collector);
-        tutti_rt::Adopt::adopt(&pools, &mut collector);
         Self {
             loaded: Some(loaded),
             edits,
             ranges,
-            pools,
             collector,
             _not_sync: PhantomData,
         }
@@ -99,7 +92,7 @@ impl ClapController {
     }
 
     /// [`loaded`](Self::loaded), mutably. Prefer a method of the Controller
-    /// where one exists (`set_thread_pool`).
+    /// where one exists.
     ///
     /// # Panics
     ///
@@ -108,34 +101,6 @@ impl ClapController {
         self.loaded
             .as_mut()
             .expect("a Controller holds its plugin until it is consumed")
-    }
-
-    /// Serves the plugin's `clap.thread-pool` requests on `pool` from the next
-    /// block, or refuses them (`None`), and returns the pool it replaces. See
-    /// [`ClapLoaded::set_thread_pool`], which the controller no longer
-    /// reaches through `Deref`: this one tells the Processor too.
-    ///
-    /// Control thread. The Processor lets go of a replaced pool at its next block
-    /// boundary and the controller frees it on a later tick, so dropping the
-    /// pool never happens on the audio thread.
-    pub fn set_thread_pool(
-        &mut self,
-        pool: Option<Arc<tutti_graph::WorkerPool>>,
-    ) -> Option<Arc<tutti_clap_ffi::GraphPool>> {
-        self.set_task_pool(pool.map(|pool| Arc::new(tutti_clap_ffi::GraphPool::new(pool))))
-    }
-
-    /// [`set_thread_pool`](Self::set_thread_pool) with the served pool built by
-    /// the caller, for a test that gates a wrapped pool.
-    #[doc(hidden)]
-    pub fn set_task_pool(
-        &mut self,
-        pool: Option<Arc<tutti_clap_ffi::GraphPool>>,
-    ) -> Option<Arc<tutti_clap_ffi::GraphPool>> {
-        let old = self.loaded_mut().set_task_pool(pool);
-        let snapshot = self.loaded().pool_snapshot();
-        self.pools.publish(PoolCell(snapshot));
-        old
     }
 }
 

@@ -4,7 +4,7 @@
 //! nothing is an empty `impl`. What differs is not the format's own behaviour
 //! (that is its `-host` crate's, behind [`Control`](tutti_plugin_types::Control)
 //! and [`Loaded`](tutti_plugin_types::Loaded)) but what this process does around
-//! it: the pool it serves a plugin's thread-pool extension on, what it drops
+//! it: the helper threads the render lane lends a plugin's thread-pool extension, what it drops
 //! unread, and how a write waiting for a block is delivered early.
 
 use tutti_plugin_types::{
@@ -14,9 +14,13 @@ use tutti_plugin_types::{
 /// What the server does to a loaded plugin of format `Self`, beyond what the
 /// format's [`OutOfProcess::load_served`] and its `Control` give.
 pub(crate) trait ServerSide: OutOfProcess + InProcess + 'static {
-    /// Called once on a plugin just loaded, before it is activated: what this
-    /// process lends it (CLAP's `clap.thread-pool`).
-    fn adopt(&mut self) {}
+    /// The helper threads the render lane lends this plugin's `process` calls
+    /// ([`Helpers`](tutti_graph_node::Helpers)), built once where it loads:
+    /// none for a plugin with no use for them (the lane then lends
+    /// [`CallerOnly`](tutti_graph_node::CallerOnly)).
+    fn helpers(&self) -> Option<tutti_graph::WorkerPool> {
+        None
+    }
 
     /// Appends the parameter edits the plugin made of its own accord since the
     /// last call to `out`, in order, for the server to forward to the host
@@ -59,15 +63,16 @@ pub(in crate::served) mod clap {
 
     use super::ServerSide;
 
-    /// The pool this process serves `clap.thread-pool` requests on, built the
-    /// first time a plugin that implements the extension loads; `None` on a
-    /// machine too small for one (below) or that refuses a thread.
+    /// The helper threads this process lends `clap.thread-pool` requests, built
+    /// for a plugin that implements the extension; `None` on a machine too small
+    /// for one (below) or that refuses a thread.
     ///
     /// The engine's own pool lives in the host process, and a plugin's `process`
-    /// runs here, in another: a request cannot reach it. So the server keeps a
-    /// `WorkerPool` of its own, with its helpers asking for the audio thread's
-    /// priority (the highest the OS grants, not real time), as `tutti_graph::WorkerPool` requires of helpers. A
-    /// plugin that does not implement the extension costs no threads.
+    /// runs here, in another: a request cannot reach it. So the render lane
+    /// owns a `WorkerPool` of its own, with its helpers asking for the audio
+    /// thread's priority (the highest the OS grants, not real time), as
+    /// `tutti_graph::WorkerPool` requires of helpers. A plugin that does not
+    /// implement the extension costs no threads.
     ///
     /// Sized by [`pool_participants`]: half the cores, at most 4, the server's
     /// audio thread included. Each plugin instance has a server process of its
@@ -75,8 +80,8 @@ pub(in crate::served) mod clap {
     /// host wants the same cores; half leaves the other half to them, and the cap
     /// keeps a few pooled instances from oversubscribing a large machine, where
     /// one block's tasks rarely keep more than a few threads busy anyway. Below
-    /// two participants (fewer than 4 cores) no pool is built, and requests are
-    /// refused: the plugin's own fallback does as well as a pool of one.
+    /// two participants (fewer than 4 cores) no pool is built and the lane lends
+    /// the caller alone, which runs every task itself.
     ///
     /// A request is one span of one block, so its helpers spin only briefly and
     /// park soon after (10 µs, then 50 µs of yielding) rather than holding cores
@@ -84,51 +89,37 @@ pub(in crate::served) mod clap {
     /// never waits for a helper that has not started a task (the audio thread
     /// runs tasks from the start, and helpers join as they arrive), though a
     /// helper preempted mid-task delays the request.
-    pub(in crate::served) fn thread_pool() -> Option<std::sync::Arc<tutti_graph::WorkerPool>> {
-        THREAD_POOL
-            .get_or_init(|| {
-                let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-                let participants = pool_participants(cores);
-                if participants < 2 {
-                    return None;
-                }
-                tutti_graph::WorkerPool::builder()
-                    .num_threads(participants)
-                    .thread_name(|i| format!("tutti-clap-pool-{i}"))
-                    .spin_budget(std::time::Duration::from_micros(10))
-                    .idle(std::time::Duration::from_micros(50))
-                    .start_handler(|_| {
-                        crate::server::request_audio_priority("a clap.thread-pool helper")
-                    })
-                    .build()
-                    .inspect_err(|e| {
-                        tracing::warn!(
-                            "clap.thread-pool: a {participants}-thread pool was refused, \
-                             requests are refused: {e}"
-                        );
-                    })
-                    .ok()
-                    .map(std::sync::Arc::new)
+    fn lane_pool() -> Option<tutti_graph::WorkerPool> {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let participants = pool_participants(cores);
+        if participants < 2 {
+            return None;
+        }
+        tutti_graph::WorkerPool::builder()
+            .num_threads(participants)
+            .thread_name(|i| format!("tutti-clap-pool-{i}"))
+            .spin_budget(std::time::Duration::from_micros(10))
+            .idle(std::time::Duration::from_micros(50))
+            .start_handler(|_| crate::server::request_audio_priority("a clap.thread-pool helper"))
+            .build()
+            .inspect_err(|e| {
+                tracing::warn!(
+                    "clap.thread-pool: a {participants}-thread pool was refused, \
+                     the plugin runs its tasks on the audio thread: {e}"
+                );
             })
-            .clone()
+            .ok()
     }
 
-    /// Participants of the server's pool on a machine with `cores` cores (see
-    /// [`thread_pool`]): half of them, at most 4.
+    /// Participants of the lane's pool on a machine with `cores` cores (see
+    /// [`lane_pool`]): half of them, at most 4.
     pub(in crate::served) fn pool_participants(cores: usize) -> usize {
         (cores / 2).min(4)
     }
 
-    /// [`thread_pool`]'s pool, once decided.
-    pub(in crate::served) static THREAD_POOL: std::sync::OnceLock<
-        Option<std::sync::Arc<tutti_graph::WorkerPool>>,
-    > = std::sync::OnceLock::new();
-
     impl ServerSide for ClapLoaded {
-        fn adopt(&mut self) {
-            if self.supports_thread_pool() {
-                self.set_thread_pool(thread_pool());
-            }
+        fn helpers(&self) -> Option<tutti_graph::WorkerPool> {
+            self.supports_thread_pool().then(lane_pool).flatten()
         }
 
         /// Timers and descriptors are polled once per pass of the host's loop;

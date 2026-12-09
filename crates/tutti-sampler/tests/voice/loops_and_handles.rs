@@ -428,6 +428,35 @@ fn a_looped_free_running_voice_wraps_at_the_loops_end() {
     assert_frames("looped", &got, |n| looped_frame(n, 300, 700));
 }
 
+/// **A fork starts from the cells' values as they are when it is taken**, not
+/// from the template the node was inserted with: a speed, a loop and a direction
+/// the controls published before the fork are the ones the fork plays.
+#[test]
+fn a_fork_plays_the_loop_direction_and_speed_the_controls_last_published() {
+    use tutti_graph_node::{IntoNode, NodeParts, Prepare, RenderMode};
+    let forked = |steer: &dyn Fn(&VoiceNodeControls<f32, Free>)| {
+        let NodeParts { controls, fork, .. } = free_node(Playback::default()).into_parts();
+        steer(&controls);
+        let mut fork = fork
+            .expect("forks")
+            .fork(RenderMode::Offline)
+            .expect("forks")
+            .node;
+        fork.prepare(&Prepare::new(
+            RATE,
+            tutti_buffers::MaxBlock::of(Samples::new(BLOCK)),
+        ));
+        let t = rolling();
+        render_blocks(&mut *fork, LEN + 128, BLOCK, |n| t.next_block(n, RATE)).swap_remove(0)
+    };
+    let got = forked(&|c| c.speed_cell().publish(PlaybackRate::of(2.0)));
+    assert_frames("speed 2", &got[..FRAMES], |n| 2 * n);
+    let got = forked(&|c| c.looping_cell().publish(Some(loop_frames(300, 700, 0))));
+    assert_frames("looped", &got[..FRAMES], |n| looped_frame(n, 300, 700));
+    let got = forked(&|c| c.direction_cell().publish(PlayDirection::Reverse));
+    assert_frames("reversed", &got[..LEN], |n| LEN - 1 - n);
+}
+
 /// **`play` starts a free-running voice a reset left stopped**: after the
 /// node is reset (which rewinds and stops its cursor) it is silent until
 /// `play`, which sounds it from the ramp's first frame. The transport rolls on

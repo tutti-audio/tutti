@@ -157,13 +157,14 @@ pub fn placed_config<F: Float, S: ReadsAs<F>>(
     source_config(wave, ChannelLayout::STEREO, Some(window))
 }
 
-/// `node` with fresh cells and the controls that write them, without a graph:
-/// what a test that drives a node by hand steers it through. A node inserted
-/// into a graph takes its controls from `into_parts`.
+/// `node` and the controls over its own cells, without a graph: what a test that
+/// drives a node by hand steers it through. A node inserted into a graph takes its
+/// controls from `into_parts`.
 pub fn controlled<F: crate::SamplerFloat, D: crate::VoiceDrive>(
     node: crate::VoiceNode<F, D>,
 ) -> (crate::VoiceNode<F, D>, crate::VoiceNodeControls<F, D>) {
-    node.controlled()
+    let controls = tutti_graph_node::NodeControls::from_node(node.param_set(), &node);
+    (node, controls)
 }
 
 /// The spare vocoders `pool`'s voices carry: what a loop under the voices asks of a pool's

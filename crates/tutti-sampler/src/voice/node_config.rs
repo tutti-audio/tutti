@@ -15,12 +15,11 @@ use super::command::ask;
 use super::disk_voice::DiskVoice;
 use super::home::{Home, Seat};
 use super::loop_span::Loop;
-use super::memory_source::MemorySource;
-use super::memory_source::{MemorySourceConfig, VoiceWindow};
+use super::memory_source::{MemorySource, MemorySourceConfig, PlacedWave, VoiceWindow};
 use super::node::{
     DirectionKind, LoopingKind, SpeedKind, VoiceNode, VoiceNodeError, apply_loop, apply_speed,
 };
-use super::node_controls::{Steering, StreamHold};
+use super::node_controls::{DriveCells, Steering, StreamHold};
 use super::slot::stretch_wanted;
 use super::types::{PlayDirection, Playback, Voice, VoiceSource};
 use crate::SamplerFloat;
@@ -75,27 +74,68 @@ impl Windowed for Streamed {}
 #[derive(Clone)]
 pub(crate) enum Form<F: SamplerFloat> {
     /// A resident wave.
-    Memory(MemorySourceConfig<F>),
+    Memory(PlacedWave<F>),
     /// A stream, read through its voice. The voice has one ring reader, which
     /// the config's [`Home`] keeps: a node takes it at build, or waits for it, and hands it back
     /// when it drops. A stream is control-thread only (its drop sends on a
-    /// bounded queue), so a node hands it to its controls.
+    /// bounded queue): the node's cells hold it until its controls take it, and
+    /// the node holds none after.
     Streamed {
         home: Shared<Mutex<Home<F>>>,
         stream: Shared<Mutex<StreamHandle<F>>>,
     },
 }
 
-impl<F: SamplerFloat> Form<F> {
-    /// The window of a placed or streamed form: a placed source has one
-    /// (`placed` refuses one without).
-    pub(crate) fn window(&self) -> VoiceWindow {
-        match self {
-            Self::Memory(source) => source
-                .window_value()
-                .expect("a placed config's source has a window"),
-            Self::Streamed { home, .. } => home.lock().window,
+/// The same form: one wave allocation at one width and placement, or one stream.
+/// The voice of a streamed form is the stream's own reader, so the stream is its
+/// identity. Allocation-free: a pool asks it on the audio thread.
+impl<F: SamplerFloat> PartialEq for Form<F> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Memory(a), Self::Memory(b)) => a == b,
+            (Self::Streamed { stream: a, .. }, Self::Streamed { stream: b, .. }) => a == b,
+            _ => false,
         }
+    }
+}
+
+/// The values of a node's drive that the controls write and the node applies: the
+/// drive's own (a free voice's steering, a windowed voice's window), the loop,
+/// the direction and the varispeed. Each lives here once; [`Playback`] is only
+/// assembled from them.
+pub(crate) struct DriveValues<D: VoiceDrive> {
+    pub(crate) value: D::Value,
+    pub(crate) looping: Option<Loop>,
+    pub(crate) direction: PlayDirection,
+    pub(crate) speed: PlaybackRate,
+}
+
+impl<D: VoiceDrive> DriveValues<D> {
+    /// The drive's `value`, playing once forwards at normal speed.
+    fn at(value: D::Value) -> Self {
+        Self {
+            value,
+            looping: None,
+            direction: PlayDirection::Forward,
+            speed: PlaybackRate::UNITY,
+        }
+    }
+}
+
+impl<D: VoiceDrive> Clone for DriveValues<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D: VoiceDrive> Copy for DriveValues<D> {}
+
+impl<D: VoiceDrive> PartialEq for DriveValues<D> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+            && self.looping == other.looping
+            && self.direction == other.direction
+            && self.speed == other.speed
     }
 }
 
@@ -134,8 +174,10 @@ impl<F: SamplerFloat> Form<F> {
 pub struct VoiceNodeConfig<F: SamplerFloat, D: VoiceDrive = Free> {
     form: Form<F>,
     channels: ChannelLayout,
-    play: Playback,
-    steering: Steering,
+    gain: Amplitude,
+    stretch: StretchFactor,
+    pitch: Cents,
+    values: DriveValues<D>,
     drive: PhantomData<fn() -> D>,
 }
 
@@ -144,44 +186,58 @@ impl<F: SamplerFloat, D: VoiceDrive> Clone for VoiceNodeConfig<F, D> {
         Self {
             form: self.form.clone(),
             channels: self.channels,
-            play: self.play,
-            steering: self.steering,
+            gain: self.gain,
+            stretch: self.stretch,
+            pitch: self.pitch,
+            values: self.values,
             drive: PhantomData,
         }
     }
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeConfig<F, D> {
-    fn of(form: Form<F>, channels: ChannelLayout, play: Playback) -> Self {
+    /// A config over `form` at `gain`, with the drive's `value` and every other
+    /// value at its default.
+    fn of(form: Form<F>, channels: ChannelLayout, gain: Amplitude, value: D::Value) -> Self {
         Self {
             form,
             channels,
-            play,
-            steering: Steering::default(),
+            gain,
+            stretch: StretchFactor::UNITY,
+            pitch: Cents::new(0.0),
+            values: DriveValues::at(value),
             drive: PhantomData,
         }
     }
 
-    /// The value the node's drive publishes, at the config's.
-    pub(crate) fn value(&self) -> D::Value {
-        D::value(self.steering, &self.form)
+    /// The voice's record of the config's gain, speed, loop, direction, stretch
+    /// and pitch.
+    pub(crate) fn playback(&self) -> Playback {
+        Playback {
+            gain: self.gain,
+            speed: self.values.speed,
+            direction: self.values.direction,
+            loop_: self.values.looping,
+            stretch: self.stretch,
+            pitch: self.pitch,
+        }
     }
 
     /// This config with its stretch and pitch at their defaults, and the
     /// stretch and pitch it asked for when they ask for a vocoder: what a
     /// pool's row keeps apart.
     pub(crate) fn split_stretch(mut self) -> (Self, Option<(StretchFactor, Cents)>) {
-        let stretch = stretch_wanted(&self.play).then_some((self.play.stretch, self.play.pitch));
-        self.play.stretch = StretchFactor::UNITY;
-        self.play.pitch = Cents::new(0.0);
+        let stretch = stretch_wanted(&self.playback()).then_some((self.stretch, self.pitch));
+        self.stretch = StretchFactor::UNITY;
+        self.pitch = Cents::new(0.0);
         (self, stretch)
     }
 
     /// This config with `factor` and `pitch` as its stretch and pitch: a pool's row
     /// keeps them apart from the config's.
     pub(crate) fn stretched_by(mut self, factor: StretchFactor, pitch: Cents) -> Self {
-        self.play.stretch = factor;
-        self.play.pitch = pitch;
+        self.stretch = factor;
+        self.pitch = pitch;
         self
     }
 
@@ -189,39 +245,37 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeConfig<F, D> {
     /// direction, stretch and pitch; the window of a placed resident voice (a
     /// streamed voice's is its stream's); and the play state of a free-running one.
     pub(crate) fn asks(&self) -> (Playback, Option<VoiceWindow>, Steering) {
-        let window = match &self.form {
-            Form::Memory(source) => source.window_value(),
-            Form::Streamed { .. } => None,
-        };
-        (self.play, window, self.steering)
+        let (window, steering) = D::asks(self.values.value);
+        let window = window.filter(|_| matches!(self.form, Form::Memory(_)));
+        (self.playback(), window, steering)
     }
 
     /// Writes a streamed config's loop and direction to its stream's cells; nothing
     /// for a resident one.
     pub(crate) fn steer_stream(&self) {
         if let Form::Streamed { stream, .. } = &self.form {
-            steer_stream(&stream.lock(), self.play.loop_, self.play.direction);
+            steer_stream(&stream.lock(), self.values.looping, self.values.direction);
         }
     }
 
     /// This config at varispeed `speed`.
     #[must_use]
     pub fn speed(mut self, speed: PlaybackRate) -> Self {
-        self.play.speed = speed;
+        self.values.speed = speed;
         self
     }
 
     /// This config looping over `looped`.
     #[must_use]
     pub fn looped(mut self, looped: Loop) -> Self {
-        self.play.loop_ = Some(looped);
+        self.values.looping = Some(looped);
         self
     }
 
     /// This config reading in `direction`.
     #[must_use]
     pub fn direction(mut self, direction: PlayDirection) -> Self {
-        self.play.direction = direction;
+        self.values.direction = direction;
         self
     }
 }
@@ -234,14 +288,14 @@ macro_rules! stretch_options {
             /// This config time-stretched by `stretch`.
             #[must_use]
             pub fn stretch(mut self, stretch: StretchFactor) -> Self {
-                self.play.stretch = stretch;
+                self.stretch = stretch;
                 self
             }
 
             /// This config pitch-shifted by `pitch`.
             #[must_use]
             pub fn pitch(mut self, pitch: Cents) -> Self {
-                self.play.pitch = pitch;
+                self.pitch = pitch;
                 self
             }
         }
@@ -249,22 +303,6 @@ macro_rules! stretch_options {
 }
 stretch_options!(Free);
 stretch_options!(Placed);
-
-/// The voice's own values, taken from `source`: its gain (checked), speed and loop.
-fn memory_voice<F: SamplerFloat>(
-    source: MemorySourceConfig<F>,
-) -> Result<(Form<F>, ChannelLayout, Playback), VoiceNodeError> {
-    let (gain, speed, loop_) = source.values();
-    GainError::check(gain)?;
-    let channels = source.channels();
-    let play = Playback {
-        gain,
-        speed,
-        loop_,
-        ..Playback::default()
-    };
-    Ok((Form::Memory(source.without_values()), channels, play))
-}
 
 impl<F: SamplerFloat> VoiceNodeConfig<F, Free> {
     /// A config over `source`, free-running. The voice's gain, speed and loop are
@@ -275,17 +313,22 @@ impl<F: SamplerFloat> VoiceNodeConfig<F, Free> {
     /// [`VoiceNodeError::Gain`] for a source gain that is not finite, and
     /// [`VoiceNodeError::Placed`] for a source on the transport.
     pub fn free(source: MemorySourceConfig<F>) -> Result<Self, VoiceNodeError> {
-        if source.window_value().is_some() {
+        let (placed, gain, speed, looping, window) = source.into_parts();
+        if window.is_some() {
             return Err(VoiceNodeError::Placed);
         }
-        let (form, channels, play) = memory_voice(source)?;
-        Ok(Self::of(form, channels, play))
+        GainError::check(gain)?;
+        let channels = placed.width();
+        let mut config = Self::of(Form::Memory(placed), channels, gain, Steering::default());
+        config.values.speed = speed;
+        config.values.looping = looping;
+        Ok(config)
     }
 
     /// This config starting stopped: the voice is silent until it is played.
     #[must_use]
     pub fn stopped(mut self) -> Self {
-        self.steering.stopped = true;
+        self.values.value.stopped = true;
         self
     }
 }
@@ -299,19 +342,20 @@ impl<F: SamplerFloat> VoiceNodeConfig<F, Placed> {
     /// [`VoiceNodeError::Gain`] for a source gain that is not finite, and
     /// [`VoiceNodeError::Free`] for a source with no window.
     pub fn placed(source: MemorySourceConfig<F>) -> Result<Self, VoiceNodeError> {
-        if source.window_value().is_none() {
-            return Err(VoiceNodeError::Free);
-        }
-        let (form, channels, play) = memory_voice(source)?;
-        Ok(Self::of(form, channels, play))
+        let (placed, gain, speed, looping, window) = source.into_parts();
+        let window = window.ok_or(VoiceNodeError::Free)?;
+        GainError::check(gain)?;
+        let channels = placed.width();
+        let mut config = Self::of(Form::Memory(placed), channels, gain, window);
+        config.values.speed = speed;
+        config.values.looping = looping;
+        Ok(config)
     }
 
     /// This config at `window` of the timeline.
     #[must_use]
     pub fn window(mut self, window: VoiceWindow) -> Self {
-        if let Form::Memory(source) = self.form {
-            self.form = Form::Memory(source.window(window));
-        }
+        self.values.value = window;
         self
     }
 }
@@ -341,19 +385,22 @@ impl<F: SamplerFloat> VoiceNodeConfig<F, Streamed> {
     ) -> Result<Self, VoiceNodeError> {
         GainError::check(gain)?;
         let channels = crate::voice_width(ChannelLayout::from_count(voice.width() as u16))?;
-        Ok(Self::of(
+        let home = Home::of(voice);
+        let window = home.window;
+        let config = Self::of(
             Form::Streamed {
-                home: Shared::new(Mutex::new(Home::of(voice))),
+                home: Shared::new(Mutex::new(home)),
                 stream: Shared::new(Mutex::new(stream)),
             },
             channels,
-            Playback {
-                gain,
-                stretch,
-                pitch,
-                ..Playback::default()
-            },
-        ))
+            gain,
+            window,
+        );
+        Ok(Self {
+            stretch,
+            pitch,
+            ..config
+        })
     }
 }
 
@@ -364,24 +411,14 @@ impl<F: SamplerFloat, D: VoiceDrive> std::fmt::Debug for VoiceNodeConfig<F, D> {
         f.debug_struct("VoiceNodeConfig")
             .field("drive", &std::any::type_name::<D>())
             .field("channels", &self.channels)
-            .field("play", &self.play)
-            .field("steering", &self.steering)
+            .field("play", &self.playback())
             .finish_non_exhaustive()
     }
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> PartialEq for VoiceNodeConfig<F, D> {
     fn eq(&self, other: &Self) -> bool {
-        let same_form = match (&self.form, &other.form) {
-            (Form::Memory(a), Form::Memory(b)) => a == b,
-            // The voice is the stream's own reader, so the stream is the identity.
-            (Form::Streamed { stream: a, .. }, Form::Streamed { stream: b, .. }) => a == b,
-            _ => false,
-        };
-        same_form
-            && self.channels == other.channels
-            && self.play == other.play
-            && self.steering == other.steering
+        self.same_structure(other) && self.gain == other.gain && self.values == other.values
     }
 }
 
@@ -395,25 +432,19 @@ impl<F: SamplerFloat, D: VoiceDrive> NodeConfig<F> for VoiceNodeConfig<F, D> {
     /// Compared field by field, without a copy: a pool asks it on the audio thread, where
     /// a copy of a folded source's matrix would allocate.
     fn same_structure(&self, other: &Self) -> bool {
-        let same_form = match (&self.form, &other.form) {
-            (Form::Memory(mine), Form::Memory(theirs)) => mine.same_wave_and_placement(theirs),
-            // The voice is the stream's own reader, so the stream is the identity.
-            (Form::Streamed { stream: a, .. }, Form::Streamed { stream: b, .. }) => a == b,
-            _ => false,
-        };
-        same_form
+        self.form == other.form
             && self.channels == other.channels
-            && self.play.stretch == other.play.stretch
-            && self.play.pitch == other.play.pitch
+            && self.stretch == other.stretch
+            && self.pitch == other.pitch
     }
 
     fn initials(&self) -> Initials {
         let initials = Initials::new()
-            .param(UnitAddr::first(UnitParam::Volume), self.play.gain.get())
-            .published::<LoopingKind>(self.play.loop_)
-            .published::<DirectionKind>(self.play.direction)
-            .published::<SpeedKind>(self.play.speed);
-        D::initial(self.value(), initials)
+            .param(UnitAddr::first(UnitParam::Volume), self.gain.get())
+            .published::<LoopingKind>(self.values.looping)
+            .published::<DirectionKind>(self.values.direction)
+            .published::<SpeedKind>(self.values.speed);
+        D::initial(self.values.value, initials)
     }
 }
 
@@ -464,15 +495,11 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeConfig<F, D> {
     /// disk voice's loop and direction are first requested of its stream. A streamed
     /// config's reader is taken, or waited for ([`Home::seat`]). Control side.
     pub(crate) fn built(self) -> Built<F> {
-        let Self {
-            form,
-            channels,
-            play,
-            ..
-        } = self;
+        let (play, window, _) = self.asks();
+        let Self { form, channels, .. } = self;
         match form {
-            Form::Memory(source) => Built {
-                voice: memory_voice_at(source, play),
+            Form::Memory(placed) => Built {
+                voice: memory_voice_at(placed, play, window),
                 channels,
                 held: None,
             },
@@ -505,27 +532,38 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeConfig<F, D> {
     /// The voice a fork of a node over this config plays: a copy that shares nothing
     /// with the live one ([`Voice::fork_copy`]), at the config's values.
     pub(crate) fn forked(&self, mode: RenderMode) -> Result<Voice<F>, ForkCause> {
+        let (play, window, _) = self.asks();
         match &self.form {
-            Form::Memory(source) => memory_voice_at(source.clone(), self.play).fork_copy(mode),
+            Form::Memory(placed) => memory_voice_at(placed.clone(), play, window).fork_copy(mode),
             Form::Streamed { home, .. } => {
                 let mut voice = Voice {
                     source: VoiceSource::Disk(home.lock().template()),
-                    play: self.play,
+                    play,
                 }
                 .fork_copy(mode)?;
                 // The fork's detached cells hold what the live cells hold now, which
                 // the audio thread writes at its next block: the config's values
                 // are the ones in force (the stretch rate is the slot's, per block).
-                voice.source.apply_gain(self.play.gain);
-                apply_speed(&mut voice, self.play.speed);
+                voice.source.apply_gain(play.gain);
+                apply_speed(&mut voice, play.speed);
                 Ok(voice)
             }
         }
     }
 }
 
-/// A resident voice over `source` at `play`'s gain, speed and loop.
-fn memory_voice_at<F: SamplerFloat>(source: MemorySourceConfig<F>, play: Playback) -> Voice<F> {
+/// A resident voice over `placed` at `play`'s gain, speed and loop, on the transport
+/// at `window` when it has one.
+fn memory_voice_at<F: SamplerFloat>(
+    placed: PlacedWave<F>,
+    play: Playback,
+    window: Option<VoiceWindow>,
+) -> Voice<F> {
+    let source = MemorySourceConfig::over(placed);
+    let source = match window {
+        Some(window) => source.window(window),
+        None => source,
+    };
     let mut voice = Voice {
         source: VoiceSource::Memory(MemorySource::from(source)),
         play,
@@ -536,22 +574,23 @@ fn memory_voice_at<F: SamplerFloat>(source: MemorySourceConfig<F>, play: Playbac
     voice
 }
 
-/// The node a config describes: its voice, at the config's values. A streamed config's
-/// stream moves into the node's controls.
+/// The node a config describes: its voice, at the config's values. A streamed
+/// config's stream waits in the node's cells for its controls to take it.
 impl<F: SamplerFloat, D: VoiceDrive> From<VoiceNodeConfig<F, D>> for VoiceNode<F, D> {
     fn from(config: VoiceNodeConfig<F, D>) -> Self {
-        let value = config.value();
+        let values = config.values;
         let Built {
             voice,
             channels,
             held,
         } = config.built();
-        let mut node = Self::of_voice(voice, channels, value);
-        if let Some(Held { seat, stream, hold }) = held {
-            node.stream = Some(stream);
-            node.hold = Some(hold);
-            node.seat = seat;
-        }
+        let (stream, seat, hold) = match held {
+            Some(Held { seat, stream, hold }) => (Some(stream), seat, Some(hold)),
+            None => (None, Seat::Detached, None),
+        };
+        let mut node = Self::of_voice(voice, channels, DriveCells::new(values, stream));
+        node.seat = seat;
+        node.hold = hold;
         node
     }
 }

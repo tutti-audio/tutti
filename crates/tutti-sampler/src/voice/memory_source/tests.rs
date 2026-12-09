@@ -1277,16 +1277,11 @@ fn the_fork_shares_no_gain_and_rewinds() {
     assert_eq!(live.fork_fresh().position(), SamplePosition::new(0.0));
 }
 
-/// A source built from a config starts at unity gain, normal speed, no loop and no
-/// window: the defaults the config's attributes state.
+/// A source built from a config starts at unity gain: the default the config's
+/// `gain` attribute states.
 #[test]
-fn a_config_starts_at_unity_gain_and_the_default_values() {
+fn a_source_starts_at_unity_gain() {
     let config = MemorySourceConfig::new(ramp_wave(64, 48_000.0), 1u16).expect("a placeable wave");
-    assert_eq!(
-        config.values(),
-        (Amplitude::UNITY, PlaybackRate::UNITY, None)
-    );
-    assert_eq!(config.window_value(), None);
     let source = MemorySource::from(config);
     assert_eq!(source.gain(), Amplitude::UNITY);
     assert_eq!(

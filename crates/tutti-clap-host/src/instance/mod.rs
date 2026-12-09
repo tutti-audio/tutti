@@ -35,7 +35,6 @@ mod ports;
 mod processor;
 mod state;
 mod table;
-mod thread_pool;
 
 pub use audio::{ClapProcessContext, ProcessOutput, ProcessOutputRef};
 pub use controller::ClapController;
@@ -80,9 +79,6 @@ pub struct ClapLoaded {
     pub(crate) params: table::ParamTable,
     /// What a wake latched for the next take.
     pub(crate) woken: polling::Woken,
-    /// The pool `clap.thread-pool` requests run on, or `None` to refuse them
-    /// ([`set_thread_pool`](ClapLoaded::set_thread_pool)).
-    pub(crate) thread_pool: Option<Arc<tutti_clap_ffi::GraphPool>>,
     /// The file and plugin this instance was loaded from, what a reopen
     /// loads again.
     pub(crate) origin: tutti_plugin_types::PluginRef,
@@ -112,7 +108,6 @@ impl std::fmt::Debug for ClapLoaded {
             .field("audio", &self.audio)
             .field("ports", &self.ports)
             .field("flags", &self.flags)
-            .field("thread_pool", &self.thread_pool)
             .finish_non_exhaustive()
     }
 }
