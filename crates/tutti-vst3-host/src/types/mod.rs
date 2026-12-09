@@ -118,6 +118,40 @@ pub struct PluginInfo {
     pub sub_categories: Option<String>,
 }
 
+/// What [`Vst3Loaded::probe_all`](crate::Vst3Loaded::probe_all) read of a file:
+/// the metadata of each audio class, and whether the factory allows the list to
+/// be cached.
+#[derive(Debug, Clone)]
+pub struct ProbedClasses {
+    classes: Vec<PluginInfo>,
+    cacheability: tutti_plugin_types::Cacheability,
+}
+
+impl ProbedClasses {
+    pub(crate) fn new(
+        classes: Vec<PluginInfo>,
+        cacheability: tutti_plugin_types::Cacheability,
+    ) -> Self {
+        Self {
+            classes,
+            cacheability,
+        }
+    }
+
+    /// One [`PluginInfo`] per audio class, in the factory's order.
+    #[must_use]
+    pub fn classes(&self) -> &[PluginInfo] {
+        &self.classes
+    }
+
+    /// [`Uncacheable`](tutti_plugin_types::Cacheability::Uncacheable) when the
+    /// factory sets `kClassesDiscardable`.
+    #[must_use]
+    pub fn cacheability(&self) -> tutti_plugin_types::Cacheability {
+        self.cacheability
+    }
+}
+
 impl PluginInfo {
     /// Starts a descriptor from the two fields with no sensible default.
     /// Channel counts default to stereo in and out; every other field is empty

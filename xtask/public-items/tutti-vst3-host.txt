@@ -134,6 +134,8 @@ fn types::PluginInfo::total_input_channels
 fn types::PluginInfo::total_output_channels
 fn types::PluginInfo::vendor
 fn types::PluginInfo::version
+fn types::ProbedClasses::cacheability
+fn types::ProbedClasses::classes
 fn types::ProcessOutputRef::to_owned
 mod host
 mod host::conformance
@@ -155,6 +157,7 @@ struct host::processor::ProcessFailed
 struct host::processor::Vst3Processor
 struct types::PlainRange
 struct types::PluginInfo
+struct types::ProbedClasses
 struct types::ProcessOutput
 struct types::ProcessOutputRef
 trait events::EventExt

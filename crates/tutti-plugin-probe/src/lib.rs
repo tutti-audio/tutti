@@ -10,7 +10,7 @@
 use std::path::Path;
 use tutti_platform::Deadline;
 use tutti_plugin_types::{
-    Cacheability, Described, MainThreadMarker, PluginFormat, PluginId, ProbeRefusal, Unmeasured,
+    Described, Listing, MainThreadMarker, PluginFormat, PluginId, ProbeListing, ProbeRefusal,
 };
 
 /// The format a file is read as: `format` when the caller names one, and the
@@ -37,8 +37,8 @@ pub fn describe(
     main: MainThreadMarker,
     path: &Path,
     format: Option<PluginFormat>,
-) -> Result<(Vec<Described>, Cacheability), ProbeRefusal> {
-    with_host(main, path, format, None).map(|(plugins, cacheability, _)| (plugins, cacheability))
+) -> Result<Listing, ProbeRefusal> {
+    with_host(main, path, format, None).map(|read| read.listing)
 }
 
 /// Reads the audio widths of each plugin in `plugins`, as `format` or, with
@@ -102,17 +102,13 @@ pub fn describe_measured(
     format: Option<PluginFormat>,
     state: Option<StateFor<'_>>,
     run: Deadline,
-) -> Read {
+) -> Result<ProbeListing, ProbeRefusal> {
     with_host(main, path, format, Some((state, run)))
 }
 
 /// What the probe was asked beyond a description: the state for one plugin, and
 /// the deadline of the whole run.
 type Measuring<'a> = (Option<StateFor<'a>>, Deadline);
-
-/// What a read of a file answers: its plugins, whether the listing may be cached,
-/// and the plugins that could not be measured.
-type Read = Result<(Vec<Described>, Cacheability, Vec<Unmeasured>), ProbeRefusal>;
 
 /// The one module that differs by build: with a format to host it reads files; with
 /// none (no format feature, or only `au` off macOS) every format is refused.
@@ -131,7 +127,8 @@ mod hosted;
 )))]
 mod hosted {
     use super::{
-        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeRefusal, Read, routing,
+        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeListing, ProbeRefusal,
+        routing,
     };
 
     pub(super) fn read_widths(
@@ -147,7 +144,7 @@ mod hosted {
         path: &Path,
         format: Option<PluginFormat>,
         _measuring: Option<Measuring<'_>>,
-    ) -> Read {
+    ) -> Result<ProbeListing, ProbeRefusal> {
         Err(match routing(path, format) {
             Some(format) => ProbeRefusal::FormatNotCompiled(format),
             None => ProbeRefusal::UnsupportedFormat,

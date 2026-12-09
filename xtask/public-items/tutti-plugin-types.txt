@@ -377,7 +377,11 @@ fn host_edits::HostEdits::holds
 fn host_edits::HostEdits::new
 fn host_edits::HostEdits::post
 fn host_edits::HostEdits::reset
+fn hosting::Listing::cacheability
+fn hosting::Listing::into_plugins
 fn hosting::Listing::new
+fn hosting::Listing::plugins
+fn hosting::Listing::plugins_mut
 fn hosting::Listing::uncacheable
 fn instance_id::InstanceId::next
 fn invalidation::ResyncKind::classify
@@ -796,6 +800,7 @@ struct points::PointBuf
 struct points::PointPool
 struct presets::PluginPreset
 struct probe_failure::Unmeasured
+struct probe_wire::ProbeListing
 struct process::ExpressiveContext
 struct process::ProcessContext
 struct process::ProcessOutput

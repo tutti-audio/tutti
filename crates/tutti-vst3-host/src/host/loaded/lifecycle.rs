@@ -1,6 +1,7 @@
 //! Loading, initialization and the plugin's requests and notifications.
 
 use super::*;
+use crate::ProbedClasses;
 use crate::host::midi_mapping::{declared_assignments, scan};
 use tutti_plugin_types::{
     Cacheability, MainThreadMarker, MainWorkHandle, PluginId, PluginRef, PluginVersion, Uid,
@@ -31,7 +32,7 @@ impl Vst3Loaded {
     ///
     /// Returns [`Vst3Error::LoadFailed`] if the file is missing, the DSO can't be
     /// opened, the factory is empty, or no audio class is found.
-    pub fn probe_all(path: impl AsRef<Path>) -> Result<(Vec<PluginInfo>, Cacheability)> {
+    pub fn probe_all(path: impl AsRef<Path>) -> Result<ProbedClasses> {
         let path = path.as_ref();
         check_exists(path)?;
         // A probe answers metadata, so its panic count has no reader.
@@ -54,7 +55,7 @@ impl Vst3Loaded {
             .iter()
             .map(|class| build_plugin_info_raw(&library, class))
             .collect();
-        Ok((infos, cacheability))
+        Ok(ProbedClasses::new(infos, cacheability))
     }
 
     /// Loads a VST3 plugin: the bundle's first audio class, or the one

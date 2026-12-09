@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle, OutOfProcess,
-    PluginFormat, PluginId, PluginRef, PluginResult,
+    Describe, Described, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle,
+    OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::ClapLoaded;
@@ -52,7 +52,7 @@ impl Describe for ClapLoaded {
             infos
                 .iter()
                 .map(|info| {
-                    (
+                    Described::new(
                         PluginId::Clap(info.id.clone()),
                         descriptor_of(info, EditorPresence::Unknown),
                     )

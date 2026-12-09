@@ -396,7 +396,7 @@ pub use probe_exit::{ProbeDeath, ProbeExit};
 #[cfg(feature = "probe-wire")]
 pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, Unmeasured};
 #[cfg(feature = "probe-wire")]
-pub use probe_wire::{ProbeOutcome, read_result, write_result};
+pub use probe_wire::{ProbeListing, ProbeOutcome, read_result, write_result};
 pub use process::{
     BlockStatus, ExpressiveContext, LineVec, MAX_LINES, ProcessContext, ProcessOutput,
 };

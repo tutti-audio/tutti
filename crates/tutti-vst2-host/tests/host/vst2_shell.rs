@@ -27,16 +27,17 @@ fn id(unique: i32) -> PluginId {
 fn describing_a_shell_lists_each_sub_plugin_as_that_plugin() {
     let plugins = Vst2Loaded::describe(main_thread(), &shell())
         .expect("describes")
-        .plugins;
+        .plugins()
+        .to_vec();
 
-    let ids: Vec<_> = plugins.iter().map(|(id, _)| id.clone()).collect();
+    let ids: Vec<_> = plugins.iter().map(|p| p.id.clone().unwrap()).collect();
     assert_eq!(ids, [id(ALPHA_ID), id(BETA_ID)], "{plugins:?}");
-    let names: Vec<_> = plugins.iter().map(|(_, d)| d.name.as_str()).collect();
+    let names: Vec<_> = plugins.iter().map(|p| p.descriptor.name.as_str()).collect();
     assert_eq!(names, [ALPHA_NAME, BETA_NAME]);
-    assert_eq!(plugins[0].1.class.role(), PluginRole::Effect);
-    assert_eq!(plugins[1].1.class.role(), PluginRole::Instrument);
+    assert_eq!(plugins[0].descriptor.class.role(), PluginRole::Effect);
+    assert_eq!(plugins[1].descriptor.class.role(), PluginRole::Instrument);
     assert!(
-        plugins.iter().all(|(_, d)| d.vendor == "Tutti"),
+        plugins.iter().all(|p| p.descriptor.vendor == "Tutti"),
         "each is described from its own load: {plugins:?}"
     );
 }

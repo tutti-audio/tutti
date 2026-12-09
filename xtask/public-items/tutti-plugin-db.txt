@@ -134,7 +134,6 @@ struct pedal::PedalError
 struct pedal::Recovered
 struct scanner::FileFailure
 struct scanner::ProbeFailure
-struct scanner::ProbeListing
 struct scanner::ScanBusy
 struct scanner::ScanPlugins
 struct scanner::ScanProgressReader

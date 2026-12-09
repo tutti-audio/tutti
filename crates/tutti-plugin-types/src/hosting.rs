@@ -21,9 +21,9 @@ use dpi::Size;
 use tutti_plugin_ipc_ffi::Ready;
 
 use crate::{
-    AutomationMode, ContentScale, Control, EditorCapabilities, EditorError, EditorOpened, KeyEvent,
-    KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError,
-    PluginId, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
+    AutomationMode, ContentScale, Control, Described, EditorCapabilities, EditorError,
+    EditorOpened, KeyEvent, KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit,
+    PluginError, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -77,7 +77,7 @@ pub trait InProcess:
     note = "implement `Describe` only if the file can be read without activating a plugin"
 )]
 pub trait Describe: Loaded {
-    /// Every plugin in the file at `path`, with its id, in the file's own
+    /// Every plugin in the file at `path`, each with its id (never `None`), in the file's own
     /// order, and whether the file's plugin lets that list be cached.
     /// `main` is the caller's proof that it is on the main thread, which a
     /// format that loads to describe needs and the others ignore.
@@ -95,18 +95,54 @@ pub trait Describe: Loaded {
 ///
 /// The cacheability is the file's, one per listing, never one per plugin.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(try_from = "ListingFields", into = "ListingFields")
+)]
 pub struct Listing {
-    /// Every plugin of the file with its id, in the file's own order.
-    pub plugins: Vec<(PluginId, PluginDescriptor)>,
-    /// Whether a scan may answer "what does this file hold?" from this listing
-    /// later.
+    plugins: Vec<Described>,
+    cacheability: Cacheability,
+}
+
+/// The wire form of a [`Listing`]: its two fields, of which every combination is a listing.
+#[cfg(feature = "serde")]
+#[derive(Serialize, Deserialize)]
+struct ListingFields {
+    pub plugins: Vec<Described>,
     pub cacheability: Cacheability,
+}
+
+#[cfg(feature = "serde")]
+#[expect(
+    clippy::infallible_try_from,
+    reason = "serde's `try_from` is how a private-field type deserializes (`check-range-types`)"
+)]
+impl TryFrom<ListingFields> for Listing {
+    type Error = std::convert::Infallible;
+
+    fn try_from(fields: ListingFields) -> Result<Self, Self::Error> {
+        Ok(Self {
+            plugins: fields.plugins,
+            cacheability: fields.cacheability,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Listing> for ListingFields {
+    fn from(listing: Listing) -> Self {
+        Self {
+            plugins: listing.plugins,
+            cacheability: listing.cacheability,
+        }
+    }
 }
 
 impl Listing {
     /// A cacheable listing of `plugins`.
     #[must_use]
-    pub fn new(plugins: Vec<(PluginId, PluginDescriptor)>) -> Self {
+    pub fn new(plugins: Vec<Described>) -> Self {
         Self {
             plugins,
             cacheability: Cacheability::Cacheable,
@@ -118,6 +154,31 @@ impl Listing {
     pub fn uncacheable(mut self) -> Self {
         self.cacheability = Cacheability::Uncacheable;
         self
+    }
+
+    /// Every plugin of the file, in the file's own order.
+    #[must_use]
+    pub fn plugins(&self) -> &[Described] {
+        &self.plugins
+    }
+
+    /// The plugins, to set what a later read of each adds to its descriptor.
+    #[must_use]
+    pub fn plugins_mut(&mut self) -> &mut [Described] {
+        &mut self.plugins
+    }
+
+    /// The plugins, owned.
+    #[must_use]
+    pub fn into_plugins(self) -> Vec<Described> {
+        self.plugins
+    }
+
+    /// Whether a scan may answer "what does this file hold?" from this listing
+    /// later.
+    #[must_use]
+    pub fn cacheability(&self) -> Cacheability {
+        self.cacheability
     }
 }
 

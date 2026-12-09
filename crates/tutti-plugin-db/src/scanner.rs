@@ -19,8 +19,7 @@ use std::sync::Arc;
 use tracing::{debug, info, warn};
 use tutti_platform::WeakExecutor;
 use tutti_plugin_types::{
-    Cacheability, Described, MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeRefusal,
-    Unmeasured,
+    MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeListing, ProbeRefusal, Unmeasured,
 };
 use tutti_rt::{Mutex, Tally, TallyWriter};
 
@@ -70,31 +69,6 @@ pub enum ScanProgress {
 
 /// What a probe's future resolves to: the plugins a file holds, or why it gave none.
 type ProbeResult = Result<ProbeListing, ProbeFailure>;
-
-/// What a probe read from one file: its plugins, whether the file's plugin lets
-/// them be cached, and the ones it could not measure.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProbeListing {
-    /// The plugins the file holds.
-    pub plugins: Vec<Described>,
-    /// Whether the file's plugin allows the listing to be cached; an
-    /// [`Uncacheable`](Cacheability::Uncacheable) file is probed again by every
-    /// scan.
-    pub cacheability: Cacheability,
-    /// The plugins a measuring probe described and could not measure; empty for
-    /// a probe that does not measure.
-    pub unmeasured: Vec<Unmeasured>,
-}
-
-impl From<Vec<Described>> for ProbeListing {
-    fn from(plugins: Vec<Described>) -> Self {
-        Self {
-            plugins,
-            cacheability: Cacheability::Cacheable,
-            unmeasured: Vec::new(),
-        }
-    }
-}
 
 /// A probe in flight. Dropping it ends the probe (a real one kills its child).
 pub(crate) type ProbeFuture = Pin<Box<dyn Future<Output = ProbeResult> + Send>>;
@@ -688,13 +662,12 @@ impl Job {
         }
         Ok(match probed {
             Ok(ProbeListing {
-                plugins,
-                cacheability,
+                listing,
                 unmeasured,
             }) => {
                 let probed = FileRow::probed(format, facts)
-                    .plugins(plugins)
-                    .cacheability(cacheability);
+                    .cacheability(listing.cacheability())
+                    .plugins(listing.into_plugins());
                 match probed.build() {
                     Ok(row) => (ScanOutcome::New, Some(RowChange::put(key, row)), unmeasured),
                     // A probe that read the file as another format than it was asked
@@ -985,6 +958,11 @@ mod tests {
     use std::future::ready;
 
     /// A CLAP plugin listing named `name`.
+    /// A probe's answer for `plugins`, cacheable, with nothing unmeasured.
+    fn listing_of(plugins: Vec<Described>) -> ProbeListing {
+        Listing::new(plugins).into()
+    }
+
     fn described(name: &str) -> Described {
         Described::new(
             PluginId::Clap(name.into()),
@@ -997,8 +975,8 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
     use tutti_plugin_types::{
-        LoadStage, PluginClass, PluginDescriptor, PluginId, ProbeDeath, ProbeExit, ProbeRefusal,
-        ResultError, Uid,
+        Cacheability, Described, Listing, LoadStage, PluginClass, PluginDescriptor, PluginId,
+        ProbeDeath, ProbeExit, ProbeRefusal, ResultError, Uid,
     };
 
     fn create_fake_plugin(dir: &Path, name: &str) -> PathBuf {
@@ -1040,7 +1018,7 @@ mod tests {
         path: &Path,
         _: PluginFormat,
     ) -> std::future::Ready<ProbeResult> {
-        ready(Ok(vec![named_plugin(path)].into()))
+        ready(Ok(listing_of(vec![named_plugin(path)])))
     }
 
     /// The executor the scans of these tests run on, for the whole test process.
@@ -1103,9 +1081,12 @@ mod tests {
         let seen = Arc::clone(&calls);
         let scanner = Scanner::new(dir.join(".scanning"), move |_, path, _| {
             seen.fetch_add(1, Ordering::SeqCst);
-            ready(answer(path).map(|plugins| ProbeListing {
-                cacheability,
-                ..ProbeListing::from(plugins)
+            ready(answer(path).map(|plugins| {
+                let listing = Listing::new(plugins);
+                ProbeListing::from(match cacheability {
+                    Cacheability::Cacheable => listing,
+                    Cacheability::Uncacheable => listing.uncacheable(),
+                })
             }))
         });
         (scanner, calls)
@@ -1794,7 +1775,7 @@ mod tests {
             if path.ends_with("fatal.clap") {
                 panic!("the host went down inside the plugin");
             }
-            ready(Ok(vec![named_plugin(path)].into()))
+            ready(Ok(listing_of(vec![named_plugin(path)])))
         });
         let mut before = PluginDb::new();
         let scan = dying
@@ -1876,7 +1857,7 @@ mod tests {
                     parked.send(path).unwrap();
                     gate.await.unwrap();
                 }
-                Ok(vec![described("new")].into())
+                Ok(listing_of(vec![described("new")]))
             }
         });
         let scan = scanner
@@ -1971,7 +1952,7 @@ mod tests {
                     parked.send(path.clone()).unwrap();
                     gate.await.unwrap();
                 }
-                answer(&path).map(Into::into)
+                answer(&path).map(listing_of)
             }
         });
         (scanner, parked_rx, release_tx, calls)
@@ -2096,7 +2077,7 @@ mod tests {
         let probes = AtomicUsize::new(0);
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, path, _| {
             ready(if probes.fetch_add(1, Ordering::SeqCst) == 0 {
-                named(path).map(Into::into)
+                named(path).map(listing_of)
             } else {
                 Err(ProbeError::ShutDown.into())
             })
@@ -2158,7 +2139,7 @@ mod tests {
         let seen = Arc::clone(&probed);
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, path, _| {
             seen.lock().push(path.to_path_buf());
-            ready(named(path).map(Into::into))
+            ready(named(path).map(listing_of))
         });
         let mut db = PluginDb::new();
         let scan = scanner
@@ -2240,7 +2221,7 @@ mod tests {
             ready(match path.file_stem().and_then(|s| s.to_str()) {
                 Some("crash") => Err(crashed()),
                 Some("env") => Err(ProbeError::ProbeNotFound.into()),
-                _ => Ok(vec![named_plugin(path)].into()),
+                _ => Ok(listing_of(vec![named_plugin(path)])),
             })
         });
         let mut db = PluginDb::new();
@@ -2309,7 +2290,7 @@ mod tests {
         let recorded = Arc::clone(&seen);
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, path, format| {
             recorded.lock().push(format);
-            ready(Ok(vec![named_plugin(path)].into()))
+            ready(Ok(listing_of(vec![named_plugin(path)])))
         });
         let mut db = PluginDb::new();
 
@@ -2537,7 +2518,7 @@ mod tests {
         let seen = Arc::clone(&calls);
         let scanner = Scanner::new(blocker.join(".scanning"), move |_, path, _| {
             seen.fetch_add(1, Ordering::SeqCst);
-            ready(named(path).map(Into::into))
+            ready(named(path).map(listing_of))
         });
         let mut db = PluginDb::new();
 
@@ -2602,9 +2583,8 @@ mod tests {
             failure: MeasureFailure::NoAudioOutput,
         };
         let listing = ProbeListing {
-            plugins: vec![described("a"), described("b")],
+            listing: Listing::new(vec![described("a"), described("b")]),
             unmeasured: vec![lost.clone()],
-            ..ProbeListing::default()
         };
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, _, _| {
             ready(Ok(listing.clone()))

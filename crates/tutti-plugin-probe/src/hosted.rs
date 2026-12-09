@@ -1,11 +1,11 @@
 //! Reading a file through the host of its format, built only with a format to host.
 
-use super::{MainThreadMarker, Measuring, Read, StateFor, routing};
+use super::{MainThreadMarker, Measuring, StateFor, routing};
 use std::path::Path;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
-    Describe, Described, InProcess, Listing, MeasureFailure, PluginError, PluginFormat, PluginId,
-    PluginRef, ProbeRefusal, Unmeasured, Widths,
+    Describe, Described, InProcess, MeasureFailure, PluginError, PluginFormat, PluginId, PluginRef,
+    ProbeListing, ProbeRefusal, Unmeasured, Widths,
 };
 
 mod measure;
@@ -18,7 +18,7 @@ pub(super) fn with_host(
     path: &Path,
     format: Option<PluginFormat>,
     measuring: Option<Measuring<'_>>,
-) -> Read {
+) -> Result<ProbeListing, ProbeRefusal> {
     match routing(path, format) {
         #[cfg(feature = "vst3")]
         Some(PluginFormat::Vst3) => run::<tutti_vst3_host::Vst3Loaded>(main, path, measuring),
@@ -55,13 +55,13 @@ pub(super) fn read_widths(
 /// Audio Units are macOS's alone: the one module that differs by platform.
 #[cfg(all(feature = "au", target_os = "macos"))]
 mod audio_unit {
-    use super::{Described, MainThreadMarker, Measuring, Path, Read};
+    use super::{Described, MainThreadMarker, Measuring, Path, ProbeListing, ProbeRefusal};
 
     pub(super) fn run(
         main: MainThreadMarker,
         path: &Path,
         measuring: Option<Measuring<'_>>,
-    ) -> Read {
+    ) -> Result<ProbeListing, ProbeRefusal> {
         super::run::<tutti_au_host::AuLoaded>(main, path, measuring)
     }
 
@@ -73,13 +73,15 @@ mod audio_unit {
 /// Without macOS or the feature, the format is not compiled in.
 #[cfg(not(all(feature = "au", target_os = "macos")))]
 mod audio_unit {
-    use super::{Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeRefusal, Read};
+    use super::{
+        Described, MainThreadMarker, Measuring, Path, PluginFormat, ProbeListing, ProbeRefusal,
+    };
 
     pub(super) fn run(
         _main: MainThreadMarker,
         _path: &Path,
         _measuring: Option<Measuring<'_>>,
-    ) -> Read {
+    ) -> Result<ProbeListing, ProbeRefusal> {
         Err(ProbeRefusal::FormatNotCompiled(PluginFormat::AudioUnit))
     }
 
@@ -120,61 +122,56 @@ fn run<L: InProcess + Describe>(
     main: MainThreadMarker,
     path: &Path,
     measuring: Option<Measuring<'_>>,
-) -> Read {
-    let Listing {
-        mut plugins,
-        cacheability,
-    } = L::describe(main, path).map_err(|e| refusal(path, e))?;
+) -> Result<ProbeListing, ProbeRefusal> {
+    let mut listing = L::describe(main, path).map_err(|e| refusal(path, e))?;
     let Some((state, run)) = measuring else {
-        return Ok((listed(plugins), cacheability, Vec::new()));
+        return Ok(listing.into());
     };
+    let ids: Vec<&PluginId> = listing
+        .plugins()
+        .iter()
+        .filter_map(|plugin| plugin.id.as_ref())
+        .collect();
     match state.map(|s| s.plugin) {
-        Some(Some(wanted)) if !plugins.iter().any(|(id, _)| id == wanted) => {
+        Some(Some(wanted)) if !ids.contains(&wanted) => {
             return Err(ProbeRefusal::UnknownPlugin(wanted.clone()));
         }
         // A state with no plugin named is for the file's plugin, which must be one.
-        Some(None) if plugins.len() != 1 => {
-            return Err(ProbeRefusal::AmbiguousPlugin {
-                count: plugins.len(),
-            });
+        Some(None) if ids.len() != 1 => {
+            return Err(ProbeRefusal::AmbiguousPlugin { count: ids.len() });
         }
         _ => {}
     }
     let mut unmeasured = Vec::new();
-    for (id, descriptor) in &mut plugins {
+    for plugin in listing.plugins_mut() {
+        let Some(id) = plugin.id.clone() else {
+            continue;
+        };
         // A spent budget loads nothing more: the plugin is not loaded, activated
         // or rendered, and a state meant for it is not applied.
         if run.passed(Instant::now()) {
             unmeasured.push(Unmeasured {
-                plugin: id.clone(),
+                plugin: id,
                 failure: MeasureFailure::BudgetSpent,
             });
             continue;
         }
-        let state = state.filter(|s| is_for(s, id)).map(|s| s.bytes);
-        match measure::<L>(main, path, id, state, run) {
-            Ok(measured) => descriptor.measured = Some(measured),
+        let state = state.filter(|s| is_for(s, &id)).map(|s| s.bytes);
+        match measure::<L>(main, path, &id, state, run) {
+            Ok(measured) => plugin.descriptor.measured = Some(measured),
             Err(MeasureFailure::StateRefused { reason }) => {
-                return Err(ProbeRefusal::StateRefused {
-                    plugin: id.clone(),
-                    reason,
-                });
+                return Err(ProbeRefusal::StateRefused { plugin: id, reason });
             }
             Err(failure) => unmeasured.push(Unmeasured {
-                plugin: id.clone(),
+                plugin: id,
                 failure,
             }),
         }
     }
-    Ok((listed(plugins), cacheability, unmeasured))
-}
-
-/// The plugins as the result file lists them: each with the id its format named.
-fn listed(plugins: Vec<(PluginId, tutti_plugin_types::PluginDescriptor)>) -> Vec<Described> {
-    plugins
-        .into_iter()
-        .map(|(id, descriptor)| Described::new(id, descriptor))
-        .collect()
+    Ok(ProbeListing {
+        listing,
+        unmeasured,
+    })
 }
 
 /// Why the host `error` read the file at `path` as no plugins: a file that is
