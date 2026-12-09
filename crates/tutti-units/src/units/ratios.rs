@@ -170,7 +170,7 @@ impl Cents {
     }
 }
 
-/// A pitch distance in cents, never below zero: how far a unison stack spreads
+/// A pitch distance in cents, within `0..=f64::MAX`: how far a unison stack spreads
 /// its sub-voices to either side of the written pitch.
 ///
 /// Distinct from [`Cents`], which is a signed offset: a distance has no
@@ -190,11 +190,10 @@ impl Cents {
 /// assert_eq!(CentsSpan::clamped(-1.0), CentsSpan::ZERO);
 /// ```
 #[repr(transparent)]
-#[derive(Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = CentsSpanOutOfRange, what = "a cents span: finite and not below zero", valid = |raw| raw >= 0.0 && raw <= f64::MAX, no_quantity)]
+#[ranged(error = CentsSpanOutOfRange, min = 0.0, max = f64::MAX, neutral = 0.0)]
 pub struct CentsSpan(f64);
 
 // NOT `Additive` and NOT `Scalable`: a difference or a negative factor leaves
@@ -202,20 +201,7 @@ pub struct CentsSpan(f64);
 // `clamped`, where saturating is meant).
 impl CentsSpan {
     /// No distance.
-    pub const ZERO: CentsSpan = CentsSpan(0.0);
-
-    /// `raw` constrained into `0..=f64::MAX`; NaN is [`ZERO`](Self::ZERO).
-    #[inline]
-    #[must_use]
-    pub const fn clamped(raw: f64) -> CentsSpan {
-        if raw.is_nan() || raw < 0.0 {
-            CentsSpan::ZERO
-        } else if raw > f64::MAX {
-            CentsSpan(f64::MAX)
-        } else {
-            CentsSpan(raw)
-        }
-    }
+    pub const ZERO: CentsSpan = CentsSpan::NEUTRAL;
 
     /// This distance as a signed offset upward.
     #[inline]
@@ -229,34 +215,6 @@ impl CentsSpan {
     #[must_use]
     pub fn to_semitones(self) -> Semitones {
         self.to_cents().to_semitones()
-    }
-}
-
-impl PartialOrd for CentsSpan {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
-    }
-}
-
-impl core::fmt::Display for CentsSpan {
-    #[inline]
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-/// `from_raw` saturates ([`CentsSpan::clamped`]): a parameter cell holds any
-/// float, and a unit's `from_raw` cannot refuse.
-impl Unit for CentsSpan {
-    type Raw = f64;
-    #[inline]
-    fn from_raw(v: f64) -> Self {
-        Self::clamped(v)
-    }
-    #[inline]
-    fn to_raw(self) -> f64 {
-        self.0
     }
 }
 

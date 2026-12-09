@@ -11,7 +11,7 @@
 use crate::BlockMismatch;
 use crate::block::expect_output_width;
 use tutti_buffers::{Float, InputOutput};
-use tutti_units::{ReadPosition, SampleSpan, Samples};
+use tutti_units::{Interval, ReadPosition, SampleSpan, Samples};
 
 use crate::delay::DelayRing;
 use crate::{MAX_CHANNELS, TapSet, lerp};
