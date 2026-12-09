@@ -237,6 +237,11 @@ fn a_free_voice_config_lists_its_values_and_compares_its_structure() {
 
     // Every value changes and the structure holds, both ways.
     assert!(base.same_structure(&values) && values.same_structure(&base));
+    assert!(
+        base != values,
+        "the steering, with every other value, is not equal"
+    );
+    assert!(base == base.clone());
     for (what, other) in [
         ("speed", base.clone().speed(PlaybackRate::UNITY)),
         ("loop", values.clone().looped(loop_frames(2, 4, 0))),
@@ -249,6 +254,7 @@ fn a_free_voice_config_lists_its_values_and_compares_its_structure() {
             base.same_structure(&other) && other.same_structure(&base),
             "{what} is a value"
         );
+        assert!(base != other, "{what} is another value");
         assert_ne!(base.initials(), other.initials(), "{what} moves an initial");
     }
 
@@ -302,6 +308,11 @@ fn a_placed_voice_config_lists_its_values_and_compares_its_structure() {
 
     // The window is a value: a moved one is the same node.
     assert!(base.same_structure(&values) && values.same_structure(&base));
+    assert!(base != values, "a moved window is another value");
+    assert!(
+        base != base.clone().window(at(2.0)),
+        "the window alone makes another value"
+    );
     assert_ne!(base.initials(), values.initials());
 
     let structures = [

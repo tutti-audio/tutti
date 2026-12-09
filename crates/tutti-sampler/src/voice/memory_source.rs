@@ -223,6 +223,13 @@ impl<F: Float> Clone for PlacedWave<F> {
     }
 }
 
+impl<F: Float> PlacedWave<F> {
+    /// The output width the wave is placed into.
+    pub(crate) fn width(&self) -> ChannelLayout {
+        self.width
+    }
+}
+
 impl<F: Float> PartialEq for PlacedWave<F> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.wave, &other.wave)
@@ -336,35 +343,23 @@ impl<F: crate::SamplerFloat> TryFrom<AnyWave> for MemorySourceConfig<F> {
 }
 
 impl<F: Float> MemorySourceConfig<F> {
-    /// The output width the wave is placed into.
-    pub(crate) fn channels(&self) -> ChannelLayout {
-        self.placed.width
+    /// A config over `placed` at the defaults: what a voice node rebuilds its
+    /// source from, and moves to its own values.
+    pub(crate) fn over(placed: PlacedWave<F>) -> Self {
+        Self::from_placed(placed)
     }
 
-    /// The window this config plays on the transport: `None` when free-running.
-    pub(crate) fn window_value(&self) -> Option<VoiceWindow> {
-        self.window
-    }
-
-    /// The gain, speed and loop this config was given: what a voice takes as its own.
-    pub(crate) fn values(&self) -> (Amplitude, PlaybackRate, Option<Loop>) {
-        (self.gain, self.speed, self.loop_)
-    }
-
-    /// This config at the defaults of the values a voice node owns (unity gain
-    /// and speed, no loop), which the node applies over the source.
-    pub(crate) fn without_values(mut self) -> Self {
-        self.gain = Amplitude::UNITY;
-        self.speed = PlaybackRate::UNITY;
-        self.loop_ = None;
-        self
-    }
-
-    /// Whether `other` is this source with other values: the wave (by identity), the width
-    /// and its placement, and whether the voice is placed on the transport are equal; the
-    /// gain, speed, loop and window are not compared. Allocation-free.
-    pub(crate) fn same_wave_and_placement(&self, other: &Self) -> bool {
-        self.placed == other.placed && self.window.is_some() == other.window.is_some()
+    /// The placed wave, gain, speed, loop and window this config was given.
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        PlacedWave<F>,
+        Amplitude,
+        PlaybackRate,
+        Option<Loop>,
+        Option<VoiceWindow>,
+    ) {
+        (self.placed, self.gain, self.speed, self.loop_, self.window)
     }
 }
 
