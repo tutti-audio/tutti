@@ -236,9 +236,10 @@ impl Unit {
     /// callback.
     ///
     /// # Panics
-    /// When a render is still admitted after the gate's wait ceiling (about ten
-    /// seconds): a leaked [`rendering`](Self::rendering) guard, a render that
-    /// never returns, or a call from a render or from a thread holding a guard.
+    /// When a render is still admitted after the gate's wait ceiling (10,000
+    /// backoff steps, at least ten seconds of sleeps): a leaked
+    /// [`rendering`](Self::rendering) guard, a render that never returns, or a
+    /// call from a render or from a thread holding a guard.
     pub fn uninitialize(&self) -> std::result::Result<(), OsError> {
         let Some(closing) = self.inner.gate.close() else {
             return self.lifecycle_refused("AudioUnitUninitialize", GateState::Closed);
