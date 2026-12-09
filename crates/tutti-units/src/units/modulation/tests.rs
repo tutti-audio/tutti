@@ -36,23 +36,6 @@ fn octave_doubles_and_unison_keeps() {
     assert!(FrequencyRatio::UNISON < FrequencyRatio::OCTAVE);
 }
 
-/// **`clamped` maps NaN and a negative to zero** and keeps a valid value; infinity
-/// saturates.
-#[test]
-fn clamped_maps_nan_and_negatives_to_zero_and_keeps_a_valid_value() {
-    assert_eq!(ModulationIndex::clamped(f64::NAN), ModulationIndex::ZERO);
-    assert_eq!(ModulationIndex::clamped(-0.5), ModulationIndex::ZERO);
-    assert_eq!(
-        ModulationIndex::clamped(f64::NEG_INFINITY),
-        ModulationIndex::ZERO
-    );
-    assert_eq!(ModulationIndex::clamped(3.0), ModulationIndex::of(3.0));
-    assert_eq!(
-        ModulationIndex::clamped(f64::INFINITY),
-        ModulationIndex::of(f64::MAX)
-    );
-}
-
 /// **`scaled` refuses what `new` refuses**: a negative or NaN factor and an overflow.
 #[test]
 fn scaled_refuses_a_product_that_is_not_an_index() {
@@ -74,19 +57,4 @@ fn scaled_refuses_a_product_that_is_not_an_index() {
 fn to_radians_keeps_the_value() {
     assert_eq!(ModulationIndex::of(2.5).to_radians(), Radians::new(2.5));
     assert_eq!(ModulationIndex::ZERO.to_radians(), Radians::new(0.0));
-}
-
-/// **`from_raw` saturates** like `clamped`, `to_raw` reads the value back, and the default
-/// is zero.
-#[test]
-fn from_raw_saturates_and_default_is_zero() {
-    assert_eq!(ModulationIndex::from_raw(-1.0), ModulationIndex::ZERO);
-    assert_eq!(ModulationIndex::from_raw(f64::NAN), ModulationIndex::ZERO);
-    assert_eq!(
-        ModulationIndex::from_raw(f64::INFINITY),
-        ModulationIndex::of(f64::MAX)
-    );
-    assert_eq!(ModulationIndex::from_raw(1.25).to_raw(), 1.25);
-    assert_eq!(ModulationIndex::default(), ModulationIndex::ZERO);
-    assert!(ModulationIndex::of(1.0) < ModulationIndex::of(2.0));
 }

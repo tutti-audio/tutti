@@ -75,7 +75,7 @@ use crate::BlockMismatch;
 use crate::block::{MixdownBlock, stereo_planes};
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{
-    Gain, Hz, Quantity, ReadPosition, SampleRate, SampleSpan, Samples, Seconds, Tail,
+    Gain, Hz, Interval, Quantity, ReadPosition, SampleRate, SampleSpan, Samples, Seconds, Tail,
 };
 
 use super::design::{CROSSOVER, FdnControls, set_loop_delay};

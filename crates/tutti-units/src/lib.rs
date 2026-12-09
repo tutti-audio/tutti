@@ -219,16 +219,14 @@ pub use text::{Text, TextError};
 /// pub struct Signed(i8);
 /// ```
 ///
-/// A type that is already a [`Quantity`] through [`Unit`] adds `no_quantity` to its
-/// `#[ranged(..)]`, so the derive writes none of its own.
-///
-/// `min = -1.0, max = 1.0, neutral = 0.0` (float literals, an `f64` raw) in place of `what`
+/// `min = -1.0, max = 1.0, neutral = 0.0` (float literals or `f64::MAX`, an `f64` raw) in place of `what`
 /// and `valid` states a closed interval once: `new` refuses outside it, and the derive
 /// writes `pub const MIN` and `MAX`, a const `clamped` (a NaN is the neutral, an infinity its
 /// nearer end), the [`Unit`] impl (`from_raw` is `clamped`), [`Interval`], `PartialOrd`,
 /// `Display`, `Default` at the neutral and, when `min` is `-max`, `Neg`. It writes no
 /// `Quantity`: the blanket impl over a `Unit` is the type's. The type derives neither `Default`
-/// nor `PartialOrd`.
+/// nor `PartialOrd`. An `f64` raw never holds negative zero: `new`, `from_raw` and `clamped`
+/// store `raw + 0.0`, so a -0.0 reads as +0.0.
 ///
 /// ```
 /// use tutti_units::{Interval, Ranged, Unit};

@@ -82,8 +82,6 @@ const units::time::SampleRate::SR_96K
 const units::time::Seconds::ZERO
 const units::time::TimecodeFrames::ZERO
 const units::transport::CountInBeats::ZERO
-const units::transport::PlaybackRate::MAX
-const units::transport::PlaybackRate::MIN
 const units::transport::PlaybackRate::UNITY
 const units::transport::ReadRate::UNITY
 const units::transport::SrcRatio::UNITY
@@ -127,7 +125,6 @@ fn losses::Losses::late
 fn losses::Losses::lost
 fn losses::Losses::refused
 fn losses::Losses::total
-fn normalized::Normalized::clamped
 fn normalized::Normalized::progress
 fn param_range::ArcRange::centre
 fn param_range::ArcRange::half
@@ -201,8 +198,6 @@ fn units::ballistics::Ballistics::coeffs
 fn units::ballistics::Ballistics::new
 fn units::ballistics::Ballistics::release
 fn units::distance::Metres::abs_diff
-fn units::distance::Metres::clamped
-fn units::distance::Metres::max
 fn units::distance::Metres::scaled
 fn units::frames::ReadPosition::advanced
 fn units::frames::ReadPosition::frames
@@ -215,13 +210,9 @@ fn units::frames::ReadPosition::saturating_sub
 fn units::frames::ReadPosition::span
 fn units::frames::SamplePosition::span_since
 fn units::frames::SampleSpan::checked_sub
-fn units::frames::SampleSpan::clamp
-fn units::frames::SampleSpan::clamped
 fn units::frames::SampleSpan::fract
 fn units::frames::SampleSpan::from_samples
 fn units::frames::SampleSpan::from_seconds
-fn units::frames::SampleSpan::max
-fn units::frames::SampleSpan::min
 fn units::frames::SampleSpan::saturating_sub
 fn units::frames::SampleSpan::scaled
 fn units::frames::SampleSpan::to_samples_ceil
@@ -245,13 +236,11 @@ fn units::measures::Correlation::to_stereo_width
 fn units::measures::StereoBalance::new_clamped
 fn units::measures::Velocity::new_clamped
 fn units::measures::Velocity::scaled
-fn units::modulation::ModulationIndex::clamped
 fn units::modulation::ModulationIndex::scaled
 fn units::modulation::ModulationIndex::to_radians
 fn units::ratios::Cents::from_pitch_ratio
 fn units::ratios::Cents::to_pitch_ratio
 fn units::ratios::Cents::to_semitones
-fn units::ratios::CentsSpan::clamped
 fn units::ratios::CentsSpan::to_cents
 fn units::ratios::CentsSpan::to_semitones
 fn units::ratios::CompressionRatio::new_clamped
@@ -303,10 +292,6 @@ fn units::transport::CountInBeats::span
 fn units::transport::FramesPerBeat::beats_over
 fn units::transport::FramesPerBeat::beats_per_frame
 fn units::transport::FramesPerBeat::frames_in
-fn units::transport::PlaybackRate::clamp
-fn units::transport::PlaybackRate::clamped
-fn units::transport::PlaybackRate::max
-fn units::transport::PlaybackRate::min
 fn units::transport::PlaybackRate::read_rate
 fn units::transport::ReadRate::advance
 fn units::transport::ReadRate::step

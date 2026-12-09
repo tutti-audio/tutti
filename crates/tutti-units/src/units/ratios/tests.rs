@@ -116,32 +116,6 @@ fn the_three_ratios_have_disjoint_ranges() {
     assert_eq!(Resonance(1.0), Resonance::SELF_OSCILLATION);
 }
 
-/// A cents span is finite and not below zero: `new`, `TryFrom`, `of` and serde
-/// agree, and NaN, the infinities and every negative are refused.
-#[cfg(feature = "serde")]
-#[test]
-fn cents_span_keeps_the_range_contract() {
-    tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
-        new: CentsSpan::new,
-        get: CentsSpan::get,
-        of: Some(CentsSpan::of),
-        valid: &[0.0, 0.5, 12.0, 1200.0],
-        invalid: &[-0.001, -50.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY],
-    });
-}
-
-/// The one saturating constructor floors a negative at zero and maps NaN to
-/// zero, and `Unit::from_raw` (a parameter cell's read) is it: a cell can hold
-/// any float and a span never leaves its range.
-#[test]
-fn cents_span_saturates_only_by_name_and_through_a_cell() {
-    assert_eq!(CentsSpan::clamped(-10.0), CentsSpan::ZERO);
-    assert_eq!(CentsSpan::clamped(f64::NAN), CentsSpan::ZERO);
-    assert_eq!(CentsSpan::clamped(f64::INFINITY).get(), f64::MAX);
-    assert_eq!(<CentsSpan as Unit>::from_raw(-10.0), CentsSpan::ZERO);
-    assert_eq!(<CentsSpan as Unit>::from_raw(12.0).get(), 12.0);
-}
-
 /// 100 cents is one semitone, by the span's own converter.
 #[test]
 fn cents_span_converts_to_semitones() {

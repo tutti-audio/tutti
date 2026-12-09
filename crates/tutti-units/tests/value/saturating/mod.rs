@@ -2,6 +2,14 @@
 
 mod balance_range;
 mod bit_depth_range;
+mod cents_span_range;
+mod count_in_beats_range;
+mod count_in_seconds_range;
 mod hold_factor_range;
+mod metres_range;
+mod modulation_index_range;
+mod normalized_range;
 mod pan_range;
+mod playback_rate_range;
+mod sample_span_range;
 mod spread_range;

@@ -22,48 +22,6 @@ use super::*;
 //   at the call site. Build with `new` (or `of`, `clamped`, `from_seconds`);
 //   `From<SampleSpan> for f64` is the range-checked shape's, beside `TryFrom`.
 
-/// A span is finite and not below zero: `new`, `TryFrom`, `of` and serde
-/// agree, and NaN, the infinities and every negative are refused.
-#[cfg(feature = "serde")]
-#[test]
-fn sample_span_keeps_the_range_contract() {
-    tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
-        new: SampleSpan::new,
-        get: SampleSpan::get,
-        of: Some(SampleSpan::of),
-        valid: &[0.0, 0.5, 504.0, 1.0e12],
-        invalid: &[
-            -0.0,
-            -0.001,
-            -50.0,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ],
-    });
-}
-
-#[test]
-fn a_span_refuses_nan_infinity_and_negatives() {
-    assert_eq!(SampleSpan::new(f64::NAN), None);
-    assert_eq!(SampleSpan::new(f64::INFINITY), None);
-    assert_eq!(SampleSpan::new(-f64::MIN_POSITIVE), None);
-    assert_eq!(
-        SampleSpan::new(f64::MAX).map(SampleSpan::get),
-        Some(f64::MAX)
-    );
-    assert!(SampleSpan::try_from(-1.0).is_err());
-}
-
-#[test]
-fn saturation_is_by_name_and_through_a_cell_only() {
-    assert_eq!(SampleSpan::clamped(-10.0), SampleSpan::ZERO);
-    assert_eq!(SampleSpan::clamped(f64::NAN), SampleSpan::ZERO);
-    assert_eq!(SampleSpan::clamped(f64::INFINITY).get(), f64::MAX);
-    assert_eq!(<SampleSpan as Unit>::from_raw(-3.0), SampleSpan::ZERO);
-    assert_eq!(<SampleSpan as Unit>::from_raw(12.5).to_raw(), 12.5);
-}
-
 /// 48 kHz: one second is 48 000 frames, 10.5 ms is 504, and a time that is
 /// not a whole number of frames keeps its fraction.
 #[test]
@@ -167,9 +125,6 @@ fn spans_add_and_scale_and_subtract_by_name() {
     assert_eq!(SampleSpan::of(f64::MAX).scaled(2.0), None);
 
     assert_eq!(a / b, 5.025);
-    assert_eq!(a.min(b), b);
-    assert_eq!(a.max(b), a);
-    assert_eq!(SampleSpan::of(5.0).clamp(b, a), b);
     assert!(b < a);
 }
 
@@ -195,14 +150,7 @@ fn a_span_and_a_position_form_an_affine_pair() {
 }
 
 #[test]
-fn negative_zero_is_never_a_span() {
-    assert_eq!(SampleSpan::new(-0.0), None);
-    assert!(SampleSpan::clamped(-0.0).get().is_sign_positive());
-    assert!(
-        <SampleSpan as Unit>::from_raw(-0.0)
-            .get()
-            .is_sign_positive()
-    );
+fn a_negative_zero_duration_converts_to_a_positive_zero_span() {
     let none = SampleSpan::from_seconds(Seconds::new(-0.0), SampleRate::SR_48K).unwrap();
     assert!(none.get().is_sign_positive());
 }

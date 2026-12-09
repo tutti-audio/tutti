@@ -12,7 +12,7 @@
 //! `pi / 2` while `P >= 2 (2 + step)`, which keeps `|eta| < 1`: the all-pass is stable. A
 //! caller holds its frequency to `fs / ` [`min_period`] and no higher.
 
-use tutti_units::{Feedback, Hz, Ranged, SampleRate, SampleSpan, Samples, Seconds};
+use tutti_units::{Feedback, Hz, Interval, Ranged, SampleRate, SampleSpan, Samples, Seconds};
 
 /// The lowest pitch a string model plays: finite and at least 1 Hz. It sizes the string's
 /// delay line (`rate / lowest` frames), so zero, a negative or a non-finite pitch cannot

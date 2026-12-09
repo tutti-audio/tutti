@@ -15,7 +15,7 @@ fn first_class_name(module: &Module) -> String {
 /// Spec: tutti.load.vst3#4, tutti.load.module#1
 #[test]
 fn a_non_discardable_module_is_exited_and_stays_mapped_after_its_drop() {
-    let path = tutti_fixtures::cdylib("tutti_module_plugin", "tutti-module-plugin");
+    let path = tutti_fixtures::vst3_bundle_module("tutti_module_plugin", "tutti-module-plugin");
 
     let first = Module::open(&path, crate::active::panics()).expect("the fixture opens");
     assert_eq!(first_class_name(&first), "entries=1 exits=0");
