@@ -17,7 +17,10 @@
 //! node's own generics when they are not the config's; a config generic the node
 //! lacks goes to `from_config::<S>` and no row may name it). `controls = T` makes
 //! insertion return `T`, built by [`NodeControls`](crate::NodeControls) from the
-//! `ParamSet` and the node. `new = ctor` writes the required-argument constructor
+//! `ParamSet` and the node. `fork = path` (with `controls`, on a node generic over the lane
+//! float first) names the fn that makes the node's fork source from `&node`, for a node whose
+//! fork is not a clone of itself: it runs before the controls take the node's cells, and the
+//! node gets no [`ParamNode`](crate::ParamNode). `new = ctor` writes the required-argument constructor
 //! as a private `fn ctor` and no public `new`, for a config whose own constructors
 //! call it. Each field takes one attribute:
 //!
@@ -45,6 +48,12 @@
 //! - `#[required]`: a constructor argument, structure of the config.
 //! - `#[option(default = ..)]`: a plain value with a default, structure of the
 //!   config, no cell.
+//! - `#[published_group]`: at most one, with `controls` and `fork`: a constructor argument that
+//!   is a [`PublishedGroup`](crate::PublishedGroup), the published cells the node's controls
+//!   hold. It is no structure and no cell: it writes its initials and declares its cells over
+//!   the parts once the controls are built.
+//!
+//! Everything the derive writes beside the config is `pub(crate)`.
 //!
 //! `unchained` in an `#[option(..)]` or a `#[param(..)]` writes no chained option for the
 //! field: a hand builder on the config sets it together with the values it goes with.

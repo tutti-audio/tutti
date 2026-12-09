@@ -12,7 +12,26 @@ use tutti_units::UnitAddr;
 
 use crate::published::PublishedKind;
 
-use crate::node::IntoNode;
+use crate::node::{IntoNode, NodeParts};
+
+/// The published cells a config's `#[published_group]` field stands for.
+///
+/// A config states the values of cells its node does not hold (the controls hold them and the
+/// node lends them): the group writes their initial values and, once the node's controls are
+/// built, declares each cell as one of the node's published entries over `F`, the graph's float.
+/// `#[derive(Params)]` calls `initials` from the config's `NodeConfig::initials` and `declare`
+/// from the node's `IntoNode::into_parts`, over parts whose `controls` are `Controls`.
+pub trait PublishedGroup<F: Float> {
+    /// The controls the node hands its caller, which hold the group's cells.
+    type Controls;
+
+    /// `initials` with the group's values added, each under its kind.
+    fn initials(&self, initials: Initials) -> Initials;
+
+    /// `parts` with every cell of its controls declared as a published entry of the node, each
+    /// one once: a cell the node owns is adopted with the node, one a stream owns is shared.
+    fn declare(parts: NodeParts<Self::Controls, F>) -> NodeParts<Self::Controls, F>;
+}
 
 /// A node's config: plain data from which the node is built, and by whose
 /// difference a session decides whether a running node is kept.

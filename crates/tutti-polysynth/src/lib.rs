@@ -175,14 +175,14 @@ pub use tutti_music::Adsr;
 pub use tutti_dsp::LadderSaturation;
 
 mod polysynth;
-pub use polysynth::{PolySynth, SynthCells, SynthConfig};
+pub use polysynth::{PolySynth, SynthConfig};
 
 mod instrument;
 // A voice that sounds a `tutti-dsp` resonator, and the node that plays them by MIDI.
 pub use instrument::{
-    AdditiveVoice, AdditiveVoiceConfig, InstrumentCells, InstrumentConfig, InstrumentVoice,
-    KarplusVoice, KarplusVoiceConfig, ModalVoice, ModalVoiceConfig, NoteInstrument, Strike,
-    WaveguideVoice, WaveguideVoiceConfig,
+    AdditiveVoice, AdditiveVoiceConfig, InstrumentConfig, InstrumentVoice, KarplusVoice,
+    KarplusVoiceConfig, ModalVoice, ModalVoiceConfig, NoteInstrument, Strike, WaveguideVoice,
+    WaveguideVoiceConfig,
 };
 
 mod synth_voice;

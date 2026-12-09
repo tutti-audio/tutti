@@ -411,7 +411,7 @@ impl<F: Float> std::fmt::Debug for MemorySourceConfig<F> {
 /// A graph [`Node`]: no inputs, [`channels`](Self::channels) outputs. It is a
 /// [`ParamNode`](tutti_graph_node::ParamNode) whose one param is its gain
 /// ([`UnitParam::Volume`]), so it goes in as a derived node: [`MemorySourceConfig`]
-/// writes its [`MemorySourceCells`], the exported cells type. Its controls are the
+/// writes its `MemorySourceCells`. Its controls are the
 /// [`ParamSet`](tutti_graph_node::ParamSet), and a fork of it
 /// ([`fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) shares nothing: its own
 /// gain cell at the authored value, playing on its render's `Env`.
