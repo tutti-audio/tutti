@@ -413,12 +413,13 @@ impl<F: Float> std::fmt::Debug for MemorySourceConfig<F> {
 ///
 /// # As a graph node
 ///
-/// A graph [`Node`]: no inputs, [`channels`](Self::channels) outputs. It is
-/// a [`ParamNode`](tutti_graph_node::ParamNode) whose one param is its gain ([`UnitParam::Volume`]), so it
-/// goes in as a derived node ([`MemorySourceConfig`] writes its [`MemorySourceCells`]): its
-/// controls are the [`ParamSet`](tutti_graph_node::ParamSet), and a
-/// fork of it ([`fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) shares nothing — its own
-/// gain cell at the authored value — and plays on its render's `Env`.
+/// A graph [`Node`]: no inputs, [`channels`](Self::channels) outputs. It is a
+/// [`ParamNode`](tutti_graph_node::ParamNode) whose one param is its gain
+/// ([`UnitParam::Volume`]), so it goes in as a derived node: [`MemorySourceConfig`]
+/// writes its [`MemorySourceCells`], the exported cells type. Its controls are the
+/// [`ParamSet`](tutti_graph_node::ParamSet), and a fork of it
+/// ([`fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) shares nothing: its own
+/// gain cell at the authored value, playing on its render's `Env`.
 ///
 /// A placed source reads through the block read a pool's slot and a
 /// [`VoiceNode`](super::VoiceNode) use, so a transport loop wrap sounds the
@@ -442,8 +443,9 @@ pub struct MemorySource<F: Float> {
     playing: AtomicBool,
 
     /// The node's param cells: the linear output gain, shared across clones unlike
-    /// every other control field here. It is the cell the node's [`ParamSet`](tutti_graph_node::ParamSet) addresses, so
-    /// a host's write reaches the node the graph renders. A fork detaches it
+    /// every other control field here. It is the cell the node's
+    /// [`ParamSet`](tutti_graph_node::ParamSet) addresses, so a host's write reaches
+    /// the node the graph renders. A fork detaches it
     /// ([`fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)).
     cells: MemorySourceCells<F>,
 

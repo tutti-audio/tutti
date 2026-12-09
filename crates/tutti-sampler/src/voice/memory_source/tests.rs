@@ -1261,12 +1261,20 @@ fn a_gain_change_reaches_the_rendering_node() {
     );
 }
 
-/// A fork of the node shares nothing with it, and starts from the gain
-/// last set — the graph's fork check (`assert_param_fork`): gain is
-/// this node's one cell.
+/// A fork of the node shares no gain cell with it and starts from the gain last
+/// set (`assert_param_fork`), and starts again from the wave's start.
 #[test]
-fn the_fork_shares_no_gain() {
+fn the_fork_shares_no_gain_and_rewinds() {
+    use tutti_graph_node::ParamNode;
     tutti_node_contract::assert_param_fork(free_source(ramp_wave(48_000, 48_000.0)));
+
+    let mut live = free_source(ramp_wave(64, 48_000.0));
+    let mut out = [0.0_f32; 1];
+    for _ in 0..8 {
+        frame_into(&mut live, None, &mut out);
+    }
+    assert!(live.position().get() > 0.0);
+    assert_eq!(live.fork_fresh().position(), SamplePosition::new(0.0));
 }
 
 /// A source built from a config starts at unity gain, normal speed, no loop and no
@@ -1285,29 +1293,6 @@ fn a_config_starts_at_unity_gain_and_the_default_values() {
         tutti_graph_node::ParamNode::param_set(&source).get(UnitParam::Volume),
         Some(1.0)
     );
-}
-
-/// A fork holds the gain the source holds now, shares no cell with it (a write to
-/// either is not seen by the other) and starts again from the wave's start.
-#[test]
-fn a_fork_holds_the_gain_value_shares_no_cell_and_rewinds() {
-    use tutti_graph_node::ParamNode;
-    let mut live = free_source(ramp_wave(64, 48_000.0));
-    live.set_gain(Amplitude::new(0.25)).expect("a finite gain");
-    let mut out = [0.0_f32; 1];
-    for _ in 0..8 {
-        frame_into(&mut live, None, &mut out);
-    }
-    assert!(live.position().get() > 0.0);
-
-    let fork = live.fork_fresh();
-    assert_eq!(fork.gain(), Amplitude::new(0.25));
-    assert_eq!(fork.position(), SamplePosition::new(0.0));
-
-    live.set_gain(Amplitude::new(0.5)).expect("a finite gain");
-    assert_eq!(fork.gain(), Amplitude::new(0.25));
-    fork.set_gain(Amplitude::new(0.75)).expect("a finite gain");
-    assert_eq!(live.gain(), Amplitude::new(0.5));
 }
 
 /// Its gain is a port, its base the cell
