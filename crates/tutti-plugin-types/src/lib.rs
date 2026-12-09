@@ -309,7 +309,9 @@ pub use host::{
     Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
     Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
 };
-pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
+pub use hosting::{
+    Cacheability, Describe, Editor, EditorWindow, InProcess, Listing, OutOfProcess, Reopen,
+};
 pub use instance_id::InstanceId;
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
@@ -392,9 +394,9 @@ pub use presets::{PluginPreset, PresetId, PresetSupport};
 #[cfg(feature = "probe-wire")]
 pub use probe_exit::{ProbeDeath, ProbeExit};
 #[cfg(feature = "probe-wire")]
-pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, Unmeasured};
+pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, UnmeasuredPlugin};
 #[cfg(feature = "probe-wire")]
-pub use probe_wire::{ProbeOutcome, read_result, write_result};
+pub use probe_wire::{ProbeListing, ProbeOutcome, read_result, write_result};
 pub use process::{
     BlockStatus, ExpressiveContext, LineVec, MAX_LINES, ProcessContext, ProcessOutput,
 };

@@ -13,7 +13,7 @@ use crate::mtime::Mtime;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use tutti_plugin_types::{
-    Described, PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginRole,
+    Cacheability, Described, PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginRole,
 };
 
 /// What the database knows about one plugin file.
@@ -35,12 +35,19 @@ pub struct Probed {
     format: PluginFormat,
     mtime: Option<Mtime>,
     plugins: Vec<Described>,
+    cacheability: Cacheability,
 }
 
 impl Probed {
     /// The plugins the file held, in the probe's order.
     pub fn plugins(mut self, plugins: Vec<Described>) -> Self {
         self.plugins = plugins;
+        self
+    }
+
+    /// Whether the file's plugin lets the listing be kept; cacheable unless set.
+    pub fn cacheability(mut self, cacheability: Cacheability) -> Self {
+        self.cacheability = cacheability;
         self
     }
 
@@ -56,6 +63,7 @@ impl Probed {
             state: FileState::Probed {
                 format: self.format,
                 plugins: self.plugins,
+                cacheability: self.cacheability,
             },
         };
         row.check_formats()?;
@@ -89,6 +97,9 @@ pub enum FileState {
         /// of an AU bundle, every sub-plugin of a VST2 shell; one for any other
         /// file.
         plugins: Vec<Described>,
+        /// Whether the file's plugin says this list may be cached: an
+        /// uncacheable file is probed again by every scan.
+        cacheability: Cacheability,
     },
     /// The file brought a scan down and will not be opened.
     Blacklisted {
@@ -106,6 +117,7 @@ impl FileRow {
             format,
             mtime: facts.mtime(),
             plugins: Vec::new(),
+            cacheability: Cacheability::Cacheable,
         }
     }
 
@@ -115,12 +127,15 @@ impl FileRow {
     ///
     /// [`FormatMismatch`] naming the first id that is not.
     pub fn check_formats(&self) -> Result<(), FormatMismatch> {
-        let FileState::Probed { format, plugins } = &self.state else {
+        let FileState::Probed {
+            format, plugins, ..
+        } = &self.state
+        else {
             return Ok(());
         };
         match plugins
             .iter()
-            .filter_map(|p| p.id.as_ref())
+            .map(|p| &p.id)
             .find(|id| id.format() != *format)
         {
             Some(id) => Err(FormatMismatch {
@@ -146,7 +161,9 @@ impl FileRow {
     #[must_use]
     pub fn probe_result(&self) -> Option<(PluginFormat, &[Described])> {
         match &self.state {
-            FileState::Probed { format, plugins } => Some((*format, plugins)),
+            FileState::Probed {
+                format, plugins, ..
+            } => Some((*format, plugins)),
             FileState::Blacklisted { .. } => None,
         }
     }
@@ -161,6 +178,16 @@ impl FileRow {
     #[must_use]
     pub fn format(&self) -> Option<PluginFormat> {
         self.probe_result().map(|(format, _)| format)
+    }
+
+    /// Whether the file's plugin lets its listing be cached; `None` when the
+    /// row is blacklisted, which holds no listing.
+    #[must_use]
+    pub fn cacheability(&self) -> Option<Cacheability> {
+        match &self.state {
+            FileState::Probed { cacheability, .. } => Some(*cacheability),
+            FileState::Blacklisted { .. } => None,
+        }
     }
 
     /// Whether this row is a blacklist and its file has not changed since, by
@@ -238,10 +265,8 @@ pub struct PluginEntry<'a> {
     pub path: &'a Path,
     /// Which format's loader opens it.
     pub format: PluginFormat,
-    /// The format's own id for it; `None` for a plugin listed by its file name
-    /// alone (a scan whose probe was unavailable), which names the file's first
-    /// plugin.
-    pub id: Option<&'a PluginId>,
+    /// The format's own id for it.
+    pub id: &'a PluginId,
     /// What the probe reported.
     pub descriptor: &'a PluginDescriptor,
 }
@@ -250,10 +275,7 @@ impl PluginEntry<'_> {
     /// The plugin as a ref: its file and id.
     #[must_use]
     pub fn plugin_ref(&self) -> PluginRef {
-        match self.id {
-            Some(id) => PluginRef::new(self.path, id.clone()),
-            None => PluginRef::first_of(self.path, self.format),
-        }
+        PluginRef::new(self.path, self.id.clone())
     }
 
     /// What the plugin is (instrument, effect, ...), normalized across formats.
@@ -352,7 +374,7 @@ impl PluginDb {
                 plugins.iter().map(move |plugin| PluginEntry {
                     path,
                     format,
-                    id: plugin.id.as_ref(),
+                    id: &plugin.id,
                     descriptor: &plugin.descriptor,
                 })
             })
@@ -450,7 +472,7 @@ mod tests {
     fn row(mtime: u64) -> FileRow {
         FileRow::probed(PluginFormat::Vst3, &facts(mtime))
             .plugins(vec![Described {
-                id: Some(PluginId::Vst3(Uid::new([1; 16]))),
+                id: PluginId::Vst3(Uid::new([1; 16])),
                 descriptor: PluginDescriptor::new("name", PluginClass::Unknown),
             }])
             .build()
@@ -639,25 +661,5 @@ mod tests {
             }
         );
         assert!(refused.to_string().contains("vst3") && refused.to_string().contains("vst2.1"));
-    }
-
-    /// **An id-less listing keeps its row's format in its ref**, whatever its
-    /// path's extension: a link keyed by its target `libfoo.bin` is still CLAP.
-    #[test]
-    fn an_id_less_entry_keeps_its_rows_format() {
-        let listing = Described {
-            id: None,
-            descriptor: PluginDescriptor::new("foo", PluginClass::Unknown),
-        };
-        let db = db_with(
-            "/p/libfoo.bin",
-            FileRow::probed(PluginFormat::Clap, &facts(T))
-                .plugins(vec![listing])
-                .build()
-                .expect("no ids to disagree"),
-        );
-        let entry = db.plugins().next().expect("one entry");
-        assert_eq!(entry.plugin_ref().format(), Ok(PluginFormat::Clap));
-        assert_eq!(entry.plugin_ref().id(), None);
     }
 }

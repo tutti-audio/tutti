@@ -90,6 +90,7 @@ fn scanner::Scanner::scan
 fn scanner::Scanner::scan_files
 fn table::FileRow::blacklist_reason
 fn table::FileRow::blacklisted
+fn table::FileRow::cacheability
 fn table::FileRow::check_formats
 fn table::FileRow::format
 fn table::FileRow::is_blacklisted_and_unchanged
@@ -114,6 +115,7 @@ fn table::PluginEntry::is_instrument
 fn table::PluginEntry::plugin_ref
 fn table::PluginEntry::role
 fn table::Probed::build
+fn table::Probed::cacheability
 fn table::Probed::plugins
 fn table::RowChange::path
 fn table::RowChange::put
@@ -132,7 +134,6 @@ struct pedal::PedalError
 struct pedal::Recovered
 struct scanner::FileFailure
 struct scanner::ProbeFailure
-struct scanner::ProbeListing
 struct scanner::ScanBusy
 struct scanner::ScanPlugins
 struct scanner::ScanProgressReader
@@ -141,7 +142,7 @@ struct scanner::ScannedFile
 struct scanner::ScannedPlugins
 struct scanner::Scanner
 struct scanner::StaleScan
-struct scanner::UnmeasuredPlugin
+struct scanner::UnmeasuredInFile
 struct table::BlacklistedFile
 struct table::FileRow
 struct table::FormatMismatch

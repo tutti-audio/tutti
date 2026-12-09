@@ -180,7 +180,7 @@ fn a_failed_load_returns_its_error() {
 
     let entry = catalog
         .entries()
-        .find(|entry| entry.id == Some(&first_id()))
+        .find(|entry| entry.id == &first_id())
         .expect("the plugin is listed");
     let other = tutti_session::PeerState::of_plugin(entry.plugin_ref(), Vec::new());
     let refused = s

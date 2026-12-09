@@ -14,13 +14,16 @@
 use std::path::Path;
 use tutti_platform::Instant;
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 use dpi::Size;
 use tutti_plugin_ipc_ffi::Ready;
 
 use crate::{
-    AutomationMode, ContentScale, Control, EditorCapabilities, EditorError, EditorOpened, KeyEvent,
-    KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError,
-    PluginId, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
+    AutomationMode, ContentScale, Control, Described, EditorCapabilities, EditorError,
+    EditorOpened, KeyEvent, KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit,
+    PluginError, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -74,8 +77,9 @@ pub trait InProcess:
     note = "implement `Describe` only if the file can be read without activating a plugin"
 )]
 pub trait Describe: Loaded {
-    /// Every plugin in the file at `path`, with its id, in the file's own
-    /// order. `main` is the caller's proof that it is on the main thread, which a
+    /// Every plugin in the file at `path`, each with its id, in the file's own
+    /// order, and whether the file's plugin lets that list be cached.
+    /// `main` is the caller's proof that it is on the main thread, which a
     /// format that loads to describe needs and the others ignore.
     ///
     /// # Errors
@@ -83,10 +87,95 @@ pub trait Describe: Loaded {
     /// [`PluginError::Load`] at the stage the format's loader refused the file
     /// (a path that is no file or bundle for the format included), or another
     /// [`PluginError`] for a refusal with no stage.
-    fn describe(
-        main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>>;
+    fn describe(main: MainThreadMarker, path: &Path) -> PluginResult<Listing>;
+}
+
+/// What [`Describe::describe`] read of one file: its plugins, each with its id,
+/// and whether the file's plugin allows the list to be cached.
+///
+/// The cacheability is the file's, one per listing, never one per plugin.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(
+        try_from = "(Vec<Described>, Cacheability)",
+        into = "(Vec<Described>, Cacheability)"
+    )
+)]
+pub struct Listing {
+    plugins: Vec<Described>,
+    cacheability: Cacheability,
+}
+
+#[cfg(feature = "serde")]
+#[expect(
+    clippy::infallible_try_from,
+    reason = "every plugin list and cacheability is a listing; `try_from` is the spelling `check-range-types` accepts for a private-field type"
+)]
+impl TryFrom<(Vec<Described>, Cacheability)> for Listing {
+    type Error = std::convert::Infallible;
+
+    fn try_from(
+        (plugins, cacheability): (Vec<Described>, Cacheability),
+    ) -> Result<Self, Self::Error> {
+        Ok(Self {
+            plugins,
+            cacheability,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Listing> for (Vec<Described>, Cacheability) {
+    fn from(listing: Listing) -> Self {
+        (listing.plugins, listing.cacheability)
+    }
+}
+
+impl Listing {
+    /// A listing of `plugins`, each by the id its format names it by, which the
+    /// file's plugin says is `cacheability`.
+    #[must_use]
+    pub fn new(plugins: Vec<Described>, cacheability: Cacheability) -> Self {
+        Self {
+            plugins,
+            cacheability,
+        }
+    }
+
+    /// Every plugin of the file, in the file's own order.
+    #[must_use]
+    pub fn plugins(&self) -> &[Described] {
+        &self.plugins
+    }
+
+    /// The plugins, owned, each with its id.
+    #[must_use]
+    pub fn into_plugins(self) -> Vec<Described> {
+        self.plugins
+    }
+
+    /// Whether a scan may answer "what does this file hold?" from this listing
+    /// later.
+    #[must_use]
+    pub fn cacheability(&self) -> Cacheability {
+        self.cacheability
+    }
+}
+
+/// Whether a file's listing may be kept and answered from later.
+///
+/// A plugin that says its list is not to be cached (a VST3 factory's
+/// `kClassesDiscardable`) makes a scan read the file again each time, whatever
+/// its modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum Cacheability {
+    /// The listing stands until the file changes.
+    Cacheable,
+    /// The plugin says its list is not to be cached: every scan reads the file.
+    Uncacheable,
 }
 
 /// The format can be served from another process, with its editor elsewhere.

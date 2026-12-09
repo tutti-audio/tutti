@@ -46,7 +46,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use tutti_platform::{Deadline, Executor, Instant, Task};
 use tutti_plugin_probe::{StateFor, describe, describe_measured, read_widths};
-use tutti_plugin_types::{MainThreadMarker, ProbeExit, ProbeOutcome, ProbeRefusal, write_result};
+use tutti_plugin_types::{
+    Listing, MainThreadMarker, ProbeExit, ProbeListing, ProbeOutcome, ProbeRefusal, write_result,
+};
 
 fn main() -> ExitCode {
     // Held for the process. Its drop joins the host watch's thread, which can
@@ -108,26 +110,27 @@ fn main() -> ExitCode {
                 });
             describe_measured(main, &path, format, state, run)
         }
-        None => describe(main, &path, format).map(|plugins| (plugins, Vec::new())),
+        None => describe(main, &path, format).map(ProbeListing::from),
     };
     let outcome = match described {
-        Ok((plugins, _)) if plugins.is_empty() => ProbeOutcome::Failed(ProbeRefusal::Empty),
-        Ok((mut plugins, unmeasured)) => {
+        Ok(read) if read.listing.plugins().is_empty() => ProbeOutcome::Failed(ProbeRefusal::Empty),
+        Ok(read) => {
             // The listing is written before any plugin is loaded for its widths,
             // so a plugin that dies loading costs the widths and not the listing:
             // the host reads the result file whatever the exit.
-            let listing = ProbeOutcome::Described {
-                plugins: plugins.clone(),
-                unmeasured: unmeasured.clone(),
-            };
-            if let Err(code) = write(&result, &listing) {
+            if let Err(code) = write(&result, &ProbeOutcome::Described(read.clone())) {
                 return code;
             }
-            read_widths(main, &path, format, &mut plugins);
-            ProbeOutcome::Described {
-                plugins,
+            let ProbeListing {
+                listing,
                 unmeasured,
-            }
+            } = read;
+            let cacheability = listing.cacheability();
+            let plugins = read_widths(main, &path, format, listing.into_plugins());
+            ProbeOutcome::Described(ProbeListing {
+                listing: Listing::new(plugins, cacheability),
+                unmeasured,
+            })
         }
         Err(refusal) => ProbeOutcome::Failed(refusal),
     };

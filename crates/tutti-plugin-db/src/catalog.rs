@@ -508,7 +508,7 @@ impl Catalog {
         let mut found: Vec<PluginRef> = self
             .db
             .plugins()
-            .filter(|p| p.id == Some(id) && FileFacts::read(p.path).exists())
+            .filter(|p| p.id == id && FileFacts::read(p.path).exists())
             .map(|p| p.plugin_ref())
             .collect();
         found.sort_by(|a, b| a.path().cmp(b.path()));
@@ -533,7 +533,7 @@ impl Catalog {
         let file = key(plugin.path());
         self.db
             .plugins()
-            .find(|p| p.path == file && plugin.id().is_none_or(|id| p.id == Some(id)))
+            .find(|p| p.path == file && plugin.id().is_none_or(|id| p.id == id))
             .map(|p| p.descriptor)
     }
 
@@ -811,7 +811,7 @@ mod tests {
         let path = std::env::temp_dir().join("tutti-two-plugins.clap");
         std::fs::write(&path, b"x").unwrap();
         let describe = |id: &str| Described {
-            id: Some(PluginId::Clap(id.into())),
+            id: PluginId::Clap(id.into()),
             descriptor: PluginDescriptor::new(id, PluginClass::Unknown),
         };
         let row = FileRow::probed(PluginFormat::Clap, &FileFacts::read(&path))
@@ -955,7 +955,7 @@ mod tests {
         let plugins = ids
             .iter()
             .map(|id| Described {
-                id: Some(id.clone()),
+                id: id.clone(),
                 descriptor: PluginDescriptor::new(id.to_string(), PluginClass::Unknown),
             })
             .collect();
@@ -1061,7 +1061,7 @@ mod tests {
                 key(path),
                 FileRow::probed(PluginFormat::Clap, &FileFacts::read(path))
                     .plugins(vec![Described {
-                        id: Some(clap("twice")),
+                        id: clap("twice"),
                         descriptor: PluginDescriptor::new("twice", PluginClass::Unknown),
                     }])
                     .build()
@@ -1097,7 +1097,7 @@ mod tests {
                 key(path),
                 FileRow::probed(PluginFormat::Clap, &FileFacts::read(path))
                     .plugins(vec![Described {
-                        id: Some(clap("moved")),
+                        id: clap("moved"),
                         descriptor: PluginDescriptor::new("moved", PluginClass::Unknown),
                     }])
                     .build()
@@ -1132,7 +1132,7 @@ mod tests {
                 path,
                 FileRow::probed(PluginFormat::Vst3, &FileFacts::read(path))
                     .plugins(vec![Described {
-                        id: None,
+                        id: PluginId::Vst3(tutti_plugin_types::Uid::new([1; 16])),
                         descriptor: PluginDescriptor::new(
                             "",
                             tutti_plugin_types::PluginClass::Unknown,
