@@ -92,6 +92,16 @@ impl Encoding {
         self
     }
 
+    /// This encoding's format and resample for another file: the channels are that file's
+    /// source's and its dither seed is its own.
+    pub(crate) fn for_another_file(&self) -> Self {
+        Self {
+            channels: Channels::Source,
+            seed: None,
+            ..self.clone()
+        }
+    }
+
     /// The container and its settings.
     #[must_use]
     pub fn format(&self) -> Format {

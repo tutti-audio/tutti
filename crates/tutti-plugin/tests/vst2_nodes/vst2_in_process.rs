@@ -427,8 +427,9 @@ fn the_node_reports_the_decoded_tail_rather_than_unknown() {
 
 /// **MIDI past a block's inline capacity is counted, not lost silently.**
 /// 300 note-ons on the node's event input in one 512-frame block: the plugin
-/// is handed `MIDI_STACK_CAPACITY` (256) of them, and the controls count the
-/// other 44. A block within the cap adds nothing.
+/// is handed `MIDI_STACK_CAPACITY` (256) of them, and the node reports the
+/// other 44 as dropped events, not as the plugin's loss. A block within the cap
+/// adds nothing.
 #[test]
 fn midi_past_the_blocks_capacity_is_counted() {
     use tutti_graph_node::{Event, Node as _, Offset};
@@ -470,13 +471,16 @@ fn midi_past_the_blocks_capacity_is_counted() {
     unit.events(unit_in, &notes(300));
     unit.block();
     assert_eq!(
-        controls.dropped_midi_in(),
-        (300 - MIDI_STACK_CAPACITY) as u64
+        unit.lost().lost,
+        (300 - MIDI_STACK_CAPACITY) as u64,
+        "the node's cut, reported as dropped events"
     );
+    assert_eq!(controls.dropped_midi_in(), 0, "not the plugin's loss");
     unit.events(unit_in, &notes(10));
     unit.block();
     assert_eq!(
-        controls.dropped_midi_in(),
-        (300 - MIDI_STACK_CAPACITY) as u64
+        unit.lost().lost,
+        (300 - MIDI_STACK_CAPACITY) as u64,
+        "a block within the bound adds nothing"
     );
 }

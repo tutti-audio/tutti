@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use tutti_buffers::{ChannelLayout, ChannelSet, Placement as ChannelPlacement};
 use tutti_buffers::{Float, Fold, Interleaved, InterleavedMut, Planes, PlanesMut, Wave};
-use tutti_codec::{Chain, Converter, Kept, Landed};
+use tutti_codec::{Chain, Converter, Encoding, Kept, Landed};
 use tutti_dsp::FftFloat;
 use tutti_graph::TapReader;
 use tutti_graph_node::RenderClock;
@@ -48,7 +48,8 @@ struct TapFeed<F: Float> {
 /// A file that waits for its gain: what the graph rendered for it, and what
 /// decides the gain.
 struct Waiting<F: Float> {
-    target: FileTarget,
+    /// How the file is encoded: resolved once when the render starts.
+    encoding: Encoding,
     /// The channels of the file: what the spill holds.
     channels: ChannelSet,
     spill: Spill<F>,
@@ -186,13 +187,26 @@ pub(crate) fn render_outputs<F: FftFloat>(
     spill_budget: usize,
 ) -> Result<Outcome<Done<F>>> {
     let parts = outputs.into_parts();
+    // Before anything is opened: a file whose extension names no format fails here.
+    let encodings = parts
+        .files
+        .iter()
+        .map(|placed| placed.output.target().to_file().resolve())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     let stamp = parts.stamp();
     control.weigh(Weights::of(parts.files.iter().map(|f| f.output.target())));
     let plan = RenderPlan::of(job);
     let (done, _lost) = with_source(graph, job.rate(), clock, |src| {
-        check_outputs(&parts, src)?;
-        let (mut files, mut buffers, mut sinks) =
-            open_lanes(parts.files, parts.buffers, parts.sinks, job, &plan, src)?;
+        check_outputs(&parts, &encodings, src)?;
+        let (mut files, mut buffers, mut sinks) = open_lanes(
+            parts.files,
+            encodings,
+            parts.buffers,
+            parts.sinks,
+            job,
+            &plan,
+            src,
+        )?;
         let mut budget = SpillBudget::new(spill_budget);
 
         let driven = drive(
@@ -247,7 +261,11 @@ pub(crate) fn render_outputs<F: FftFloat>(
 /// zero width, a tap that is not as wide as its placement, a gain taken from an
 /// output that does not measure or from another `Outputs`, and two files with
 /// one path.
-fn check_outputs<F: Float>(parts: &Parts<F>, src: &GraphSource<'_, F>) -> Result<()> {
+fn check_outputs<F: Float>(
+    parts: &Parts<F>,
+    encodings: &[Encoding],
+    src: &GraphSource<'_, F>,
+) -> Result<()> {
     if parts.files.is_empty() && parts.buffers.is_empty() && parts.sinks.is_empty() {
         return Err(RenderError::NoOutputs);
     }
@@ -280,13 +298,13 @@ fn check_outputs<F: Float>(parts: &Parts<F>, src: &GraphSource<'_, F>) -> Result
             target_error,
         )?;
     }
-    for (i, placed) in parts.files.iter().enumerate() {
+    for (i, (placed, encoding)) in parts.files.iter().zip(encodings).enumerate() {
         let file = placed.output.target();
         let target_error = |why| RenderError::Target {
             output: placed.position,
             why,
         };
-        let channels = src.channels_of(placed.output.feed(), file.to_file().channel_set());
+        let channels = src.channels_of(placed.output.feed(), encoding.channel_set());
         check_feed(placed, &channels, target_error)?;
         if let Some(Gain::Own(Normalize::Lufs { .. })) = file.normalize {
             // Loudness is weighted by placement: refused here, not after the render.
@@ -352,6 +370,7 @@ fn check_feed<T, F: Float>(
 /// the format cannot hold the render) or its planes.
 fn open_lanes<F: FftFloat>(
     file_outputs: Vec<Placed<FileTarget, F>>,
+    encodings: Vec<Encoding>,
     buffer_outputs: Vec<Placed<BufferTarget, F>>,
     sink_outputs: Vec<Placed<SinkTarget<F>, F>>,
     job: &Job,
@@ -359,10 +378,10 @@ fn open_lanes<F: FftFloat>(
     src: &GraphSource<'_, F>,
 ) -> Result<(Vec<FileLane<F>>, Vec<BufferLane<F>>, Vec<SinkLane<F>>)> {
     let mut files = Vec::with_capacity(file_outputs.len());
-    for Placed { position, output } in file_outputs {
+    for (Placed { position, output }, encoding) in file_outputs.into_iter().zip(encodings) {
         let (feed, file) = output.into_parts();
-        let set = src.channels_of(&feed, file.to_file().channel_set());
-        let lane = open_lane(position, feed, set, file.to_file().placement(), src)?;
+        let set = src.channels_of(&feed, encoding.channel_set());
+        let lane = open_lane(position, feed, set, encoding.placement(), src)?;
         // The blocks the chain is given are folded onto the file's channels by the
         // lane, which also holds them for a normalize: its source is the file's.
         let chain = Box::new(Chain::new(
@@ -379,7 +398,7 @@ fn open_lanes<F: FftFloat>(
                 waiting: Box::new(Waiting {
                     spill: Spill::new(lane.layout, &path),
                     channels: set,
-                    target: file,
+                    encoding,
                     gain,
                 }),
             },
@@ -533,7 +552,7 @@ fn finish<F: FftFloat>(
             let position = files[i].lane.position;
             let w = waiting_of(&files[i]);
             let Gain::Own(mode) = &w.gain else { continue };
-            let normalize = mode.within(w.target.to_file(), rate);
+            let normalize = mode.within(&w.encoding, rate);
             let Outcome::Finished((reading, at)) = measure(
                 w,
                 position,
@@ -590,7 +609,7 @@ fn finish<F: FftFloat>(
             if let Some(chosen) = chosen[i] {
                 chain.set_gain(chosen.gain);
             }
-            let block = if waiting.target.to_file().resampling().is_some() {
+            let block = if waiting.encoding.resampling().is_some() {
                 chunk_frames(rate).get()
             } else {
                 REPLAY_BLOCK
@@ -687,7 +706,7 @@ fn measure<F: FftFloat>(
     total: Samples,
     control: &mut Control<'_>,
 ) -> Result<Outcome<(Reading, Samples)>> {
-    let out_rate = waiting.target.to_file().rate(rate);
+    let out_rate = waiting.encoding.rate(rate);
     let unmeasurable = |reason: Unmeasured| RenderError::Unmeasurable {
         output: Some(output),
         channels: layout,
@@ -699,7 +718,7 @@ fn measure<F: FftFloat>(
         .topology()
         .ok_or_else(|| unmeasurable(Unmeasured::Placement))?;
     let mut measurer = Measurer::new(out_rate, topology, normalize).map_err(unmeasurable)?;
-    let mut converter: Option<Converter<F>> = match waiting.target.to_file().resampling() {
+    let mut converter: Option<Converter<F>> = match waiting.encoding.resampling() {
         Some(resample) => resample.converter(layout, rate)?,
         None => None,
     };

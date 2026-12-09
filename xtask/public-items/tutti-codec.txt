@@ -3,6 +3,7 @@
 # A new public item needs its row in the change that adds it, argued in the pull request;
 # a row with no item is deleted, so the list only shrinks on its own.
 enum decode_error::DecodeError
+enum disk_target::DiskTarget
 enum encoder::Kept
 enum error::Codec
 enum error::EncodeError
@@ -36,6 +37,9 @@ fn decode::read::WaveMetadata::channels
 fn decode::read::read_any
 fn decode::read::read_wave
 fn decode::read::read_wave_metadata
+fn disk_target::DiskTarget::create_new
+fn disk_target::DiskTarget::in_place
+fn disk_target::DiskTarget::path
 fn encoder::Encoder::clipped
 fn encoder::Encoder::finish
 fn encoder::Encoder::write
@@ -52,8 +56,6 @@ fn encoder::FileEncoder::finish
 fn encoder::FileEncoder::finish_keeping
 fn encoder::FileEncoder::write
 fn encoder::FileOptions::create
-fn encoder::FileOptions::in_place
-fn encoder::FileOptions::replace
 fn encoder::FinalizedFile::commit
 fn encoder::Kept::discard
 fn encoder_sink::EncoderSink::frames
@@ -100,17 +102,13 @@ fn spec::Spec::new
 fn spec::Spec::of_channels
 fn spec::Spec::rate
 fn spec::Spec::topology
-fn to_file::ToFile::channel_set
-fn to_file::ToFile::format
+fn to_file::ToFile::create_new
+fn to_file::ToFile::encoding
 fn to_file::ToFile::in_place
-fn to_file::ToFile::map_encoding
 fn to_file::ToFile::new
 fn to_file::ToFile::path
-fn to_file::ToFile::placement
-fn to_file::ToFile::rate
-fn to_file::ToFile::replace
-fn to_file::ToFile::replaces
-fn to_file::ToFile::resampling
+fn to_file::ToFile::resolve
+fn to_file::ToFile::with_path
 fn wave_write::encode
 fn wave_write::write
 struct chain::Chain

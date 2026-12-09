@@ -2,7 +2,9 @@
 
 use tutti_units::{Ballistics, Frame, SampleRate, Samples};
 
-use super::{CONTROL_GRID, ControlSource, Leg, PlayGrid};
+use tutti_music::{CONTROL_GRID, PlayGrid};
+
+use super::{ControlSource, Leg};
 
 /// Below this the envelope is 0: a release decays to silence in finite time
 /// (`ln(1e7) ≈ 16.1` release time constants from full scale, at any `τ`)

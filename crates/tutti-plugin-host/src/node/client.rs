@@ -25,7 +25,7 @@ use crate::node_losses::LossCounts;
 use crate::param_delivery::chunk_offset;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use tutti_buffers::Float;
+use tutti_buffers::{Float, MaxBlock};
 use tutti_derive::OpaqueDebug;
 use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{
@@ -171,7 +171,9 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) gates: HostGates,
     pub(super) sample_rate: SampleRate,
     /// The events per block the node declares it accepts on its event input
-    /// (`Shape::event_input_capacity`): `MIDI_STACK_BOUND`, held to `event_room`.
+    /// (`Shape::event_input_capacity`): [`note_bound`](Self::note_bound) notes
+    /// and [`PARAM_EVENTS_PER_ID`](tutti_graph_node::PARAM_EVENTS_PER_ID)
+    /// parameter events a parameter, at the block of the last prepare.
     pub(super) event_input: std::num::NonZeroU32,
     /// The room of the last Processor this node saw (`Processor::event_input`),
     /// kept while the Processor is away (recalled for a restart or lent to the
@@ -581,7 +583,8 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             .map(|processor| processor.event_input())
             .or(event_room)
             .unwrap_or(tutti_plugin_types::MIDI_STACK_BOUND);
-        let event_input = event_room;
+        let event_input =
+            Self::declared_room(event_room, params.room(), MaxBlock::of(Samples::new(1)));
         let shape = declared.event_shape(features);
         let event_in = shape.event_input(0).expect("one event input is declared");
         let event_out = shape.event_output(0);
@@ -848,15 +851,42 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         self.rt.held().is_none()
     }
 
-    /// The events per block the node declares: the node's own intake
-    /// (`MIDI_STACK_BOUND`), at most the room of the Processor's input storage.
-    /// The room is read from the Processor when it is held here and kept across
-    /// a recall.
-    pub(super) fn event_bound(&mut self) -> std::num::NonZeroU32 {
+    /// The events per block the node declares: its [`note_bound`](Self::note_bound)
+    /// notes and [`PARAM_EVENTS_PER_ID`](tutti_graph_node::PARAM_EVENTS_PER_ID)
+    /// parameter events a parameter in a block of up to `block` frames. The
+    /// room is read from the Processor when it is held here and kept across a
+    /// recall.
+    pub(super) fn event_bound(&mut self, block: MaxBlock) -> std::num::NonZeroU32 {
         if let Some(processor) = self.rt.held() {
             self.event_room = processor.event_input();
         }
-        tutti_plugin_types::MIDI_STACK_BOUND.min(self.event_room)
+        Self::declared_room(self.event_room, self.params.room(), block)
+    }
+
+    /// The notes per block the node delivers: the intake's bound, at most the
+    /// room of the Processor's input storage. Note-ons past it are cut by the
+    /// node and reported as dropped events (no other event is cut by it);
+    /// parameter events use the room above it.
+    pub(super) fn note_bound(&self) -> u32 {
+        Self::notes_room(self.event_room).get()
+    }
+
+    /// The notes the intake takes out of an input list of `event_room`.
+    fn notes_room(event_room: std::num::NonZeroU32) -> std::num::NonZeroU32 {
+        tutti_plugin_types::MIDI_STACK_BOUND.min(event_room)
+    }
+
+    /// The event capacity of one chunk: the notes' room plus every param's
+    /// events over `block`. Before `prepare` the block is a 1-frame
+    /// placeholder, so the room is the minimum a later prepare widens.
+    fn declared_room(
+        event_room: std::num::NonZeroU32,
+        params: usize,
+        block: MaxBlock,
+    ) -> std::num::NonZeroU32 {
+        let notes = Self::notes_room(event_room);
+        let params = params.saturating_mul(tutti_graph_node::PARAM_EVENTS_PER_ID.in_block(block));
+        notes.saturating_add(u32::try_from(params).unwrap_or(u32::MAX))
     }
 
     /// Sets the per-chunk wait of an out-of-process fork from the graph's
@@ -1671,5 +1701,154 @@ mod declared_buses {
                 .ports
                 .own_bypass
         );
+    }
+}
+
+/// The cut of one block's notes past `InProcessClient::note_bound`: the node's
+/// own, reported to the graph as dropped events and not as the plugin's loss.
+/// [`admits`](Self::admits) refuses only note-ons: every other packet (a
+/// note-off, a controller, a SysEx7 packet of a multi-packet message) is
+/// admitted, so a cut packet is never part of a message. A packet admitted
+/// into a full chunk list is lost there, through the list's cap and
+/// `push_displacing`, and the intake marks a refused SysEx group skipping.
+pub(super) struct NoteCut {
+    left: u32,
+    cut: u64,
+}
+
+impl NoteCut {
+    pub(super) fn new(bound: u32) -> Self {
+        Self {
+            left: bound,
+            cut: 0,
+        }
+    }
+
+    /// Whether `ump` is delivered; a refused one is counted in [`cut`](Self::cut).
+    pub(super) fn admits(&mut self, ump: &tutti_ump::Ump) -> bool {
+        if !matches!(ump.note_key_event(), Some(tutti_ump::NoteKeyEvent::On(_))) {
+            return true;
+        }
+        match self.left.checked_sub(1) {
+            Some(left) => {
+                self.left = left;
+                true
+            }
+            None => {
+                self.cut += 1;
+                false
+            }
+        }
+    }
+
+    /// The events refused so far.
+    pub(super) fn cut(&self) -> u64 {
+        self.cut
+    }
+}
+
+#[cfg(test)]
+mod note_cut_tests {
+    use super::NoteCut;
+    use tutti_ump::{
+        CCNumber, ControlValue, Message, MidiChannel, NoteNumber, NoteVelocity, U7, Voice2,
+    };
+
+    fn ump(voice: Voice2) -> tutti_ump::Ump {
+        tutti_ump::Ump::from(Message::midi2(MidiChannel::of(1), voice))
+    }
+
+    /// **A note-off is admitted at any count and only note-ons spend the
+    /// bound.** Of two note-ons' room, the first two of four are admitted, every
+    /// note-off is, and the cut counts exactly the two note-ons refused.
+    #[test]
+    fn a_note_off_is_admitted_after_the_bound_and_the_cut_counts_the_refused_note_ons() {
+        let key = NoteNumber::of(60);
+        let on = ump(Voice2::note_on(key, NoteVelocity::from(U7::of(100))));
+        let off = ump(Voice2::note_off(key, NoteVelocity::from(U7::of(0))));
+        let mut cut = NoteCut::new(2);
+        let admitted: Vec<bool> = [on, off, on, on, off, on]
+            .iter()
+            .map(|u| cut.admits(u))
+            .collect();
+        assert_eq!(admitted, [true, true, true, false, true, false]);
+        assert_eq!(cut.cut(), 2, "the note-ons refused");
+    }
+
+    /// **Every controller is admitted after the bound is spent and none is
+    /// counted.** With no room left, All Notes Off, All Sound Off and the Mod
+    /// Wheel are admitted; the loss path for them is the chunk's list.
+    #[test]
+    fn a_controller_is_admitted_after_the_bound_and_none_is_counted() {
+        let cc = |n: CCNumber| ump(Voice2::control_change(n, ControlValue::MAX));
+        let mut cut = NoteCut::new(0);
+        assert!(cut.admits(&cc(CCNumber::ALL_NOTES_OFF)));
+        assert!(cut.admits(&cc(CCNumber::ALL_SOUND_OFF)));
+        assert!(cut.admits(&cc(CCNumber::MOD_WHEEL)));
+        assert_eq!(cut.cut(), 0);
+    }
+
+    /// **The cut never refuses a SysEx7 packet, so no message is cut by it.**
+    /// With room for one note-on, a Start and a Continue are admitted and the
+    /// second note-on is refused; the cut counts the note-on alone.
+    #[test]
+    fn a_sysex_packet_is_admitted_after_the_bound_and_only_the_note_on_is_counted() {
+        use tutti_ump::{MidiGroup, Sysex7Packets};
+        let on = |k| {
+            ump(Voice2::note_on(
+                NoteNumber::of(k),
+                NoteVelocity::from(U7::of(100)),
+            ))
+        };
+        let payload: Vec<u8> = (0..14).collect();
+        let packets: Vec<tutti_ump::Ump> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
+            .expect("7-bit bytes")
+            .collect();
+        assert!(packets.len() >= 3, "a Start, a Continue and an End");
+        let mut cut = NoteCut::new(1);
+        assert!(cut.admits(&on(60)));
+        assert!(cut.admits(&packets[0]), "Start");
+        assert!(cut.admits(&packets[1]), "Continue");
+        assert!(!cut.admits(&on(61)));
+        assert_eq!(cut.cut(), 1, "the note-on alone");
+    }
+
+    /// **A Start and a Continue the chunk's list refuses mark the group
+    /// skipping**, so the End that follows does not reach the reassembler.
+    #[test]
+    fn a_sysex_group_whose_packets_overflow_the_list_is_skipped_to_its_end() {
+        use tutti_plugin_types::{MIDI_STACK_CAPACITY, MidiEventVec, MidiIntake, WireMidi};
+        use tutti_ump::{MidiGroup, Sysex7Packets};
+        let payload: Vec<u8> = (0..14).collect();
+        let packets: Vec<WireMidi> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
+            .expect("7-bit bytes")
+            .map(|ump| WireMidi { offset: 0, ump })
+            .collect();
+        let (last, rest) = packets.split_last().expect("packets");
+        let mut intake = MidiIntake::default();
+        let mut list = MidiEventVec::new();
+        let note = WireMidi {
+            offset: 0,
+            ump: ump(Voice2::note_on(
+                NoteNumber::of(60),
+                NoteVelocity::from(U7::of(100)),
+            )),
+        };
+        let mut cut = NoteCut::new(u32::MAX);
+        for _ in 0..MIDI_STACK_CAPACITY {
+            assert!(cut.admits(&note.ump));
+            assert_eq!(intake.push_displacing(&mut list, note), 0);
+        }
+        for p in rest {
+            assert!(cut.admits(&p.ump));
+            assert_eq!(intake.push_displacing(&mut list, *p), 1, "refused, counted");
+        }
+        assert_eq!(list.len(), MIDI_STACK_CAPACITY, "no packet of the message");
+        // The next chunk has room, and the End still does not reach it.
+        intake.new_chunk();
+        let mut next = MidiEventVec::new();
+        assert!(cut.admits(&last.ump));
+        assert_eq!(intake.push_displacing(&mut next, *last), 1, "End skipped");
+        assert!(next.is_empty());
     }
 }

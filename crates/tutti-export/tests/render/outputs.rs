@@ -120,27 +120,20 @@ fn wav(path: &std::path::Path, pcm: Pcm) -> FileTarget {
         Pcm::Int(int) => Pcm::Int(int.no_dither()),
         float => float,
     };
-    FileTarget::new(
-        ToFile::new(
-            path,
-            Encoding::new(Format::Wav(pcm))
-                .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        )
-        .replace(),
-    )
+    FileTarget::new(ToFile::new(path).encoding(
+        Encoding::new(Format::Wav(pcm)).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
+    ))
 }
 
 fn flac(path: &std::path::Path, depth: IntDepth) -> FileTarget {
     FileTarget::new(
-        ToFile::new(
-            path,
+        ToFile::new(path).encoding(
             Encoding::new(Format::Flac {
                 pcm: IntPcm::new(depth).no_dither(),
                 level: FlacLevel::default(),
             })
             .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        )
-        .replace(),
+        ),
     )
 }
 
@@ -317,12 +310,13 @@ fn each_output_is_dithered_with_its_own_seed() {
     let dir = tempfile::tempdir().unwrap();
     let paths = ["a.wav", "b.wav", "c.wav"].map(|name| dir.path().join(name));
     let dithered = |path: &std::path::Path, seed: u64| {
-        FileTarget::new(ToFile::new(
-            path,
-            Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
-                .channels(ChannelSet::default_for(ChannelLayout::STEREO))
-                .dither_seed(seed),
-        ))
+        FileTarget::new(
+            ToFile::new(path).encoding(
+                Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
+                    .channels(ChannelSet::default_for(ChannelLayout::STEREO))
+                    .dither_seed(seed),
+            ),
+        )
     };
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::STEREO);
     let silence = g.add(Const::frame(&[0.0, 0.0]));
@@ -555,11 +549,12 @@ fn a_placement_the_target_cannot_take_is_a_target_error_and_leaves_nothing() {
         // Two unassigned feeds onto a mono file: unassigned channels are
         // not downmixed, so there is no place for them.
         ChannelSet::from(ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap()),
-        FileTarget::new(ToFile::new(
-            dir.path().join("t.wav"),
-            Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
-                .channels(ChannelSet::default_for(ChannelLayout::MONO)),
-        )),
+        FileTarget::new(
+            ToFile::new(dir.path().join("t.wav")).encoding(
+                Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
+                    .channels(ChannelSet::default_for(ChannelLayout::MONO)),
+            ),
+        ),
     ));
     let err = render(
         &mut graph,
@@ -607,11 +602,12 @@ fn stems_that_take_the_masters_gain_still_sum_to_it() {
         .map(|n| dir.path().join(n))
         .collect();
     let float = |path: &std::path::Path, gain| {
-        FileTarget::new(ToFile::new(
-            path,
-            Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
-                .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        ))
+        FileTarget::new(
+            ToFile::new(path).encoding(
+                Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
+                    .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
+            ),
+        )
         .normalize(gain)
     };
     let mut outputs = Outputs::new();
@@ -770,6 +766,37 @@ fn a_rename_that_fails_after_another_landed_is_not_committed() {
         ["first.wav", "second.wav"],
         "only the targets remain"
     );
+}
+
+/// A file that states no encoding and whose extension names no format fails when the render
+/// starts, as `RenderError::Encode` of `UnknownExtension`, with no file created, not even the
+/// others' of the same render.
+#[test]
+fn a_file_with_an_unknown_extension_fails_the_render_start_and_creates_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, extension) in [("a.xyz", "xyz"), ("a", "(none)")] {
+        let mut outputs = Outputs::new();
+        outputs.file(Output::main_output(wav(
+            &dir.path().join("fine.wav"),
+            Pcm::Int(IntPcm::new(IntDepth::Int16)),
+        )));
+        outputs.file(Output::main_output(FileTarget::new(ToFile::new(
+            dir.path().join(name),
+        ))));
+        let err = render(
+            &mut two_tones(),
+            &job(2_000),
+            &FrozenClock,
+            outputs,
+            &mut Control::none(),
+        )
+        .expect_err("no format names the extension");
+        assert!(
+            matches!(&err, RenderError::Encode(tutti_codec::EncodeError::UnknownExtension { extension: e }) if e == extension),
+            "{name}: {err:?}"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{name}");
+    }
 }
 
 /// Outputs that contradict each other are named errors before anything is
@@ -936,21 +963,23 @@ fn an_unmeasurable_output_names_its_index() {
 
     let mut outputs = Outputs::new();
     outputs.file(Output::main_output(
-        FileTarget::new(ToFile::new(
-            dir.path().join("m.wav"),
-            Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
-                .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        ))
+        FileTarget::new(
+            ToFile::new(dir.path().join("m.wav")).encoding(
+                Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
+                    .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
+            ),
+        )
         .normalize(Gain::Own(Normalize::peak(Db::new(-6.0)))),
     ));
     outputs.file(Output::tap(
         reader,
         stereo_placement(),
-        FileTarget::new(ToFile::new(
-            dir.path().join("s.wav"),
-            Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
-                .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        ))
+        FileTarget::new(
+            ToFile::new(dir.path().join("s.wav")).encoding(
+                Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
+                    .channels(ChannelSet::default_for(ChannelLayout::STEREO)),
+            ),
+        )
         .normalize(Gain::Own(Normalize::peak(Db::new(-6.0)))),
     ));
     let err = render(
@@ -987,12 +1016,10 @@ fn wide(width: u16) -> RenderGraph {
 
 fn file_of(path: &std::path::Path, width: u16) -> FileTarget {
     FileTarget::new(
-        ToFile::new(
-            path,
+        ToFile::new(path).encoding(
             Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
                 .channels(ChannelSet::default_for(ChannelLayout::from(width))),
-        )
-        .replace(),
+        ),
     )
 }
 
@@ -1003,21 +1030,21 @@ fn file_of(path: &std::path::Path, width: u16) -> FileTarget {
 fn a_file_reports_whether_its_placement_is_the_default_or_stated() {
     let dir = tempfile::tempdir().unwrap();
     let placement = |target: FileTarget| render_file(&mut wide(6), &job(2_000), target).placement;
-    let unstated = FileTarget::new(ToFile::new(
-        dir.path().join("a.wav"),
-        Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32))),
-    ));
+    let unstated = FileTarget::new(
+        ToFile::new(dir.path().join("a.wav"))
+            .encoding(Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))),
+    );
     assert_eq!(placement(unstated), tutti_buffers::Placement::Default);
-    let counted = FileTarget::new(ToFile::new(
-        dir.path().join("c.wav"),
+    let counted = FileTarget::new(ToFile::new(dir.path().join("c.wav")).encoding(
         Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32))).width(ChannelLayout::STEREO),
     ));
     assert_eq!(placement(counted), tutti_buffers::Placement::Default);
-    let stated = FileTarget::new(ToFile::new(
-        dir.path().join("b.wav"),
-        Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
-            .channels(ChannelSet::from(Bed::Surround51.topology())),
-    ));
+    let stated = FileTarget::new(
+        ToFile::new(dir.path().join("b.wav")).encoding(
+            Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))
+                .channels(ChannelSet::from(Bed::Surround51.topology())),
+        ),
+    );
     assert_eq!(placement(stated), tutti_buffers::Placement::Stated);
 }
 
@@ -1100,10 +1127,10 @@ fn a_peak_output_with_no_placement_reaches_its_target_and_reports_no_loudness() 
 fn a_peak_output_with_a_default_layout_reports_its_weighted_loudness() {
     let dir = tempfile::tempdir().unwrap();
     // The encoding names no channels: the file has the graph's, the default 5.1.
-    let target = FileTarget::new(ToFile::new(
-        dir.path().join("p.wav"),
-        Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32))),
-    ))
+    let target = FileTarget::new(
+        ToFile::new(dir.path().join("p.wav"))
+            .encoding(Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F32)))),
+    )
     .normalize(Gain::Own(Normalize::peak(Db::new(-12.0))));
     let written = render_file(&mut tone(6), &job(48_000), target);
     assert_eq!(written.placement, tutti_buffers::Placement::Default);

@@ -16,7 +16,7 @@ use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{
     Float, Interleaved, InterleavedMut, Planes, Sample, Wave, convert, interleave,
 };
-use tutti_codec::ToFile;
+use tutti_codec::Encoding;
 use tutti_dsp::{DitherShape, NoiseShaping};
 use tutti_measure::{
     Loudness, LoudnessConfig, LoudnessMeter, Measure, StreamMeter as _, TruePeakConfig,
@@ -227,8 +227,8 @@ impl Normalize {
     /// ceiling already under it is unchanged, and a format that does not
     /// quantize ([`Pcm::Float(FloatWidth::F32)`](tutti_codec::Pcm::Float(FloatWidth::F32))) has no
     /// limit.
-    pub(crate) fn within(self, to: &ToFile, render_rate: SampleRate) -> Self {
-        let Some(limit) = headroom_ceiling(to, render_rate) else {
+    pub(crate) fn within(self, encoding: &Encoding, render_rate: SampleRate) -> Self {
+        let Some(limit) = headroom_ceiling(encoding, render_rate) else {
             return self;
         };
         let cap = |db: Db| db.min(limit);
@@ -248,8 +248,8 @@ impl Normalize {
 /// ([`Normalize::within`]), or `None` for a format that does not quantize.
 /// `render_rate` is the rate the file's frames are rendered at; the shaping filter
 /// is designed for the file's, after any resample.
-fn headroom_ceiling(to: &ToFile, render_rate: SampleRate) -> Option<Db> {
-    let pcm = to.format().int_pcm()?;
+fn headroom_ceiling(encoding: &Encoding, render_rate: SampleRate) -> Option<Db> {
+    let pcm = encoding.format().int_pcm()?;
     // One LSB in the `[-1, 1]` float domain, as the dither scales it.
     let lsb = pcm.depth().lsb().get();
     let dither_peak = match pcm.dither_shape() {
@@ -261,7 +261,7 @@ fn headroom_ceiling(to: &ToFile, render_rate: SampleRate) -> Option<Db> {
     // recorded error is at most the dither plus half a step of rounding, and the
     // filter passes at most `feedback_gain` times that.
     let feedback_peak = if pcm.is_noise_shaped() {
-        let rate = to.rate(render_rate);
+        let rate = encoding.rate(render_rate);
         NoiseShaping::new(rate).feedback_gain().get() * (dither_peak + 0.5)
     } else {
         0.0

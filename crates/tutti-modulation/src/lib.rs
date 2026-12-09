@@ -34,7 +34,7 @@
 //!
 //! - **A graph runtime.** Nothing here holds a cell or knows the graph. The
 //!   control sources' math is here (`ControlSource`: a value as legs on the play
-//!   clock, `PlayGrid`; the follower's detector `LevelFollower` and the note
+//!   clock; the follower's detector `LevelFollower` and the note
 //!   envelope's `NoteAdsr`), but the node that walks the play clock and sends
 //!   them (`SourceNode<S>`, aliased `EnvelopeFollowerNode` and
 //!   `NoteEnvelopeNode`), the control lane that evaluates a program
@@ -119,7 +119,7 @@ pub use program::{
     PeriodPoint, ProgramError, ProgramTime, RateAnchor, SourceId, Waveform,
 };
 pub use shape::{LfoShape, Polarity, shape};
-pub use source::{CONTROL_GRID, ControlSource, Leg, LevelFollower, NoteAdsr, PlayGrid};
+pub use source::{ControlSource, Leg, LevelFollower, NoteAdsr};
 pub use sources::{Lfo, LfoRate, Macro};
 pub use tutti_curve::{Curvature, Exponent, Law};
 pub use tutti_music::Adsr;

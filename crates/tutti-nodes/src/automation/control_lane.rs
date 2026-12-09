@@ -8,14 +8,15 @@ use atomic_float::AtomicF64;
 use tutti_buffers::Float;
 use tutti_curve::Piece;
 use tutti_graph_node::{
-    Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, Node, NodeParts, Offset,
-    OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader, ParamSegment, PlayReading,
-    Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
+    Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, MAX_TRANSPORT_CHANGES,
+    Node, NodeParts, Offset, OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader,
+    ParamSegment, PlayReading, Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
 };
 use tutti_modulation::{
-    CONTROL_GRID, ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS,
-    ProgramTime, SourceId, Waveform,
+    ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS, Parts, ProgramTime,
+    SourceId, Waveform,
 };
+use tutti_music::CONTROL_GRID;
 use tutti_rt::ParamCell;
 use tutti_rt::{Adopt, Collector, Publisher, Reader};
 use tutti_units::{
@@ -39,12 +40,19 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     type Source: Clone + Send + Sync + 'static;
     /// The target's range as the node reads it, lent once per block.
     type Range: Send + 'static;
-    /// What the node loads of the range each block: the form its walk clamps
-    /// and scales by. Equal views are the same range.
+    /// What the node loads of the range each block: the form its walk scales
+    /// by. Equal views are the same range.
     type View: Copy + PartialEq + Send + 'static;
     /// Whether a program that is automation alone is sent as the curve's
     /// own shaped pieces (exact mode).
     const SHAPED: bool;
+    /// Whether the lane's points off the control grid are bounded: a
+    /// block's transport changes, loop wraps, program corners and input
+    /// arrivals together are at most [`MAX_TRANSPORT_CHANGES`] points, and
+    /// one past that waits for the next grid frame. The bound a plugin's event
+    /// room is sized from
+    /// ([`PARAM_EVENTS_PER_ID`](tutti_graph_node::PARAM_EVENTS_PER_ID)).
+    const BOUNDED_POINTS: bool;
 
     /// The built-in param behind `addr`, which says whether its values
     /// run on a circle ([`UnitParam::is_circular`]): what the program reads
@@ -77,24 +85,34 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     /// then sends the base alone.
     fn span(view: Self::View) -> f64;
 
-    /// `value` as the lane sends it under `view`.
-    fn clamp(view: Self::View, value: f64) -> f64;
+    /// What the lane sends at one time, as `(base, offset)`: `None` with no
+    /// value to send. A kind that sums for its target gives the sum as the
+    /// base and no offset; one that hands the parts apart gives the base
+    /// (the automation, else `knob`) and the offset. `sum` is the program's
+    /// value at the time, `parts` its two parts, each computed on demand.
+    fn levels(
+        knob: Option<f64>,
+        sum: impl FnOnce() -> Option<f64>,
+        parts: impl FnOnce() -> Parts,
+    ) -> Option<(f64, Option<f64>)>;
 
-    /// Where along a piece from `from` to `to` the lane ends it early, as
-    /// a fraction of the piece: the first bound of `view` it crosses.
-    fn cut(view: Self::View, from: f64, to: f64) -> Option<f64>;
+    /// The events that tell the kind's target the range `view`; a port
+    /// sends none because it reads its own range cell.
+    fn range_events(addr: Self::Addr, view: Self::View) -> impl IntoIterator<Item = ParamEvent>;
 }
 
 /// A lane into a param port: a node's declared param, a node's mix, or an
-/// edge's gain. It reads the port's own knob and range cells, the port clamps
-/// what it sends, and a program that is automation alone is sent as the
-/// curve's own shaped pieces.
+/// edge's gain. It reads the port's own knob and range cells, sends the sum
+/// of its base and offsets, the port clamps what it sends, and a program that
+/// is automation alone is sent as the curve's own shaped pieces.
 #[derive(Clone, Copy, Debug)]
 pub struct PortLane;
 
 /// A lane into a parameter addressed by id (a hosted plugin's). It owns its
-/// knob and its range, clamps its own pieces to that range, and sends points
-/// only.
+/// knob and its range and sends points only: the base (the automation, else
+/// the knob), the program's offsets apart from it as [`ParamKind::Offset`]
+/// pieces, and the range as [`ParamKind::Range`], so the delivery sums and
+/// clamps.
 #[derive(Clone, Copy, Debug)]
 pub struct ForeignLane;
 
@@ -114,6 +132,7 @@ impl LaneKind for PortLane {
     type Range = (Option<ParamRangeReader>, RangeView);
     type View = RangeView;
     const SHAPED: bool = true;
+    const BOUNDED_POINTS: bool = false;
 
     fn unit(addr: UnitAddr) -> Option<UnitParam> {
         Some(addr.param)
@@ -149,15 +168,18 @@ impl LaneKind for PortLane {
         view.span()
     }
 
-    /// The port clamps for itself, per frame.
     #[inline]
-    fn clamp(_: RangeView, value: f64) -> f64 {
-        value
+    fn levels(
+        _: Option<f64>,
+        sum: impl FnOnce() -> Option<f64>,
+        _: impl FnOnce() -> Parts,
+    ) -> Option<(f64, Option<f64>)> {
+        sum().map(|v| (v, None))
     }
 
     #[inline]
-    fn cut(_: RangeView, _: f64, _: f64) -> Option<f64> {
-        None
+    fn range_events(_: UnitAddr, _: RangeView) -> impl IntoIterator<Item = ParamEvent> {
+        core::iter::empty()
     }
 }
 
@@ -168,6 +190,7 @@ impl LaneKind for ForeignLane {
     type Range = Reader<LineRange<Normalized>>;
     type View = LineRange<Normalized>;
     const SHAPED: bool = false;
+    const BOUNDED_POINTS: bool = true;
 
     fn unit(_: ParamId) -> Option<UnitParam> {
         None
@@ -200,17 +223,24 @@ impl LaneKind for ForeignLane {
     }
 
     #[inline]
-    fn clamp(view: LineRange<Normalized>, value: f64) -> f64 {
-        value.clamp(view.lo().get(), view.hi().get())
+    fn levels(
+        knob: Option<f64>,
+        _: impl FnOnce() -> Option<f64>,
+        parts: impl FnOnce() -> Parts,
+    ) -> Option<(f64, Option<f64>)> {
+        let parts = parts();
+        parts
+            .automation
+            .or(knob)
+            .map(|base| (base, Some(parts.offset)))
     }
 
     #[inline]
-    fn cut(view: LineRange<Normalized>, from: f64, to: f64) -> Option<f64> {
-        [view.lo().get(), view.hi().get()]
-            .into_iter()
-            .filter(|&x| (from - x) * (to - x) < 0.0)
-            .map(|x| (x - from) / (to - from))
-            .min_by(f64::total_cmp)
+    fn range_events(
+        id: ParamId,
+        view: LineRange<Normalized>,
+    ) -> impl IntoIterator<Item = ParamEvent> {
+        core::iter::once(ParamEvent::range(Offset::ZERO, id, view))
     }
 }
 
@@ -296,16 +326,31 @@ impl LaneControls {
     }
 }
 
-/// The piece the target is on: the segment last sent, the frame it was
-/// sent on, and the lane's next point.
+/// One segment the target is on: the segment last sent, its raw endpoints
+/// and the frame it was sent on.
 #[derive(Clone, Copy)]
-struct Flight {
-    /// `None`: the lane had no value and sent nothing.
-    seg: Option<ParamSegment>,
-    /// The segment's raw endpoints (0 with no segment).
+struct Leg {
+    seg: ParamSegment,
     from: f64,
     to: f64,
     sent: Frame,
+}
+
+impl Leg {
+    /// The leg's raw value at `abs`.
+    fn value_at(&self, abs: Frame) -> f64 {
+        self.seg
+            .raw_value_after(abs.since(self.sent).unwrap_or(Samples::new(0)))
+    }
+}
+
+/// The pieces the target is on, and the lane's next point.
+#[derive(Clone, Copy)]
+struct Flight {
+    /// The base's piece; `None`: the lane had no value and sent nothing.
+    base: Option<Leg>,
+    /// The offset's piece, for a lane that sends one.
+    offset: Option<Leg>,
     /// The next point; `None` while the value is steady (no point is due
     /// until something changes).
     next: Option<Frame>,
@@ -324,6 +369,10 @@ struct Input {
 #[derive(Clone, Copy)]
 struct Walk {
     flight: Option<Flight>,
+    /// The points off the grid this block's walk has made so far: its
+    /// transport changes, and the wraps, corners and input arrivals it chose
+    /// ([`LaneKind::BOUNDED_POINTS`]).
+    off_grid: usize,
     inputs: [Option<Input>; MAX_LANE_INPUTS],
 }
 
@@ -365,11 +414,17 @@ struct Seen<V> {
 /// - **Steady.** When nothing moves (stopped with no seconds-clock layer,
 ///   or no layers but constant ones, and every input arrived) the lane
 ///   sends one held value and no grid.
-/// - **The clamp** is the port's, per frame, for a [`PortLane`]. A
-///   [`ForeignLane`] clamps its own pieces, split where they cross a bound.
+/// - **The clamp** is the target's: the port's, per frame, for a
+///   [`PortLane`]; a [`ForeignLane`] sends its range ([`ParamKind::Range`]) at
+///   frame 0 of every block it runs, and the
+///   delivery clamps the sum; a block with no range event ends the lane's
+///   hold: the delivery drops its offset and range.
+/// - **Two tracks.** A [`ForeignLane`] sends the base (the automation, else
+///   the knob) as a segment and the program's offsets as an
+///   [`ParamKind::Offset`] piece, both from every point, never their sum.
 ///
-/// - **Capacity.** It sends at most [`SOURCE_EVENT_CAPACITY`] segments a
-///   block, as a [`SourceNode`](crate::SourceNode) does. Past it the lane
+/// - **Capacity.** It sends at most [`SOURCE_EVENT_CAPACITY`] events a
+///   block (a segment, an offset or a range each), as a [`SourceNode`](crate::SourceNode) does. Past it the lane
 ///   thins its grid and counts it ([`LaneControls::blocks_thinned`]); past it with
 ///   no grid left to thin, it drops the block's last points and counts that
 ///   ([`LaneControls::blocks_truncated`]).
@@ -378,8 +433,8 @@ struct Seen<V> {
 /// [`ControlSource`](tutti_modulation::ControlSource): a program reads two
 /// clocks (the transport's beat and seconds beside the play count), takes
 /// its signal sources' trajectories rather than MIDI, re-reads a published
-/// program, knob and range each block, and clamps or splits its pieces for
-/// its target, none of which a source states. For the same reason it reads
+/// program, knob and range each block, and sends the parts of its value
+/// the target sums, none of which a source states. For the same reason it reads
 /// the play clock at its own points beside the transport, and finds play
 /// starts as transport changes, rather than walking the play clock frame by
 /// frame as a source node does: a second walk would only repeat what its
@@ -418,6 +473,7 @@ impl<K: LaneKind> std::fmt::Debug for ControlLaneNode<K> {
 fn fresh_walk() -> Walk {
     Walk {
         flight: None,
+        off_grid: 0,
         inputs: [None; MAX_LANE_INPUTS],
     }
 }
@@ -449,8 +505,8 @@ impl ForeignLaneControls {
         &self.lane
     }
 
-    /// Sets the lane's range, the span its offsets scale by and the clamp,
-    /// from the next block. Control thread; the value it replaces is freed
+    /// Sets the lane's range, the span its offsets scale by and the range it
+    /// tells the target, from the next block. Control thread; the value it replaces is freed
     /// by the tick of the collector that adopted the lane ([`Adopt`]).
     pub fn publish_range(&self, range: LineRange<Normalized>) {
         self.range.publish(range);
@@ -548,7 +604,7 @@ impl From<UnitLaneConfig> for ControlLaneNode<PortLane> {
 }
 
 /// What a [`ControlLaneNode`] for a foreign unit's parameter (a hosted plugin's) is made
-/// from: its id, its program, and the range the lane clamps to.
+/// from: its id, its program, and the range its target holds the value to.
 ///
 /// The lane speaks the unit's own normalisation, keeps a knob of its own and a range of its
 /// own, and never uses exact mode.
@@ -561,7 +617,7 @@ pub struct ForeignLaneConfig {
 }
 
 impl ForeignLaneConfig {
-    /// A lane for the foreign parameter `id` running `program`, clamped to `range`, with no
+    /// A lane for the foreign parameter `id` running `program`, held to `range`, with no
     /// knob.
     #[must_use]
     pub fn new(id: ParamId, program: ControlProgram, range: LineRange<Normalized>) -> Self {
@@ -751,7 +807,6 @@ struct Block<'b, K: LaneKind> {
     cx: &'b Cx<'b>,
     program: &'b ControlProgram,
     knob: Option<f64>,
-    range: K::View,
     span: f64,
     addr: K::Addr,
     /// The built-in param behind `addr`: a circular one takes the short arc
@@ -761,6 +816,8 @@ struct Block<'b, K: LaneKind> {
     /// Thinning failed already: drop past the capacity instead.
     truncate: bool,
     seconds: bool,
+    /// Set by a resync: every piece is sent, as a new target has none.
+    resend: bool,
     /// The program's depths, loaded once for the block.
     depths: DepthSnapshot,
 }
@@ -789,16 +846,31 @@ impl<K: LaneKind> Block<'_, K> {
         out
     }
 
-    /// The program's value at `time`, for the lane's param.
-    fn value_at(&self, time: &ProgramTime, ins: &[Option<f64>]) -> Option<f64> {
-        self.program
-            .value_at_in(self.unit, self.knob, time, self.span, ins, &self.depths)
+    /// What the lane sends at `time` (`LaneKind::levels`).
+    fn levels_at(&self, time: &ProgramTime, ins: &[Option<f64>]) -> Option<(f64, Option<f64>)> {
+        let (unit, span, depths) = (self.unit, self.span, &self.depths);
+        K::levels(
+            self.knob,
+            || {
+                self.program
+                    .value_at_in(unit, self.knob, time, span, ins, depths)
+            },
+            || self.program.parts_at_in(unit, time, span, ins, depths),
+        )
     }
 
-    /// The program's left limit at `time`, for the lane's param.
-    fn value_before(&self, time: &ProgramTime, ins: &[Option<f64>]) -> Option<f64> {
-        self.program
-            .value_before_in(self.unit, self.knob, time, self.span, ins, &self.depths)
+    /// What the lane sends just before `time`: the left limit of
+    /// [`levels_at`](Self::levels_at).
+    fn levels_before(&self, time: &ProgramTime, ins: &[Option<f64>]) -> Option<(f64, Option<f64>)> {
+        let (unit, span, depths) = (self.unit, self.span, &self.depths);
+        K::levels(
+            self.knob,
+            || {
+                self.program
+                    .value_before_in(unit, self.knob, time, span, ins, depths)
+            },
+            || self.program.parts_before_in(unit, time, span, ins, depths),
+        )
     }
 
     /// The earliest arrival of an input still moving at `at`, in frames.
@@ -816,13 +888,22 @@ impl<K: LaneKind> Block<'_, K> {
             .min_by(f64::total_cmp)
     }
 
-    /// Sends `seg` at frame `p`.
-    fn send(&self, out: &mut Vec<ParamEvent>, p: usize, seg: ParamSegment) -> Result<(), Overflow> {
-        if out.len() >= SOURCE_EVENT_CAPACITY.get() as usize {
+    /// Sends `base` and `offset` at frame `p`: both, or neither when they do
+    /// not both fit in the block's capacity.
+    fn send(
+        &self,
+        out: &mut Vec<ParamEvent>,
+        p: usize,
+        base: Option<ParamSegment>,
+        offset: Option<ParamSegment>,
+    ) -> Result<(), Overflow> {
+        let sent = usize::from(base.is_some()) + usize::from(offset.is_some());
+        if out.len() + sent > SOURCE_EVENT_CAPACITY.get() as usize {
             return Err(Overflow::Full);
         }
         if let Some(at) = Offset::new(Samples::new(p), self.cx.env.block_len) {
-            out.push(ParamEvent::segment(at, seg));
+            out.extend(base.map(|seg| ParamEvent::segment(at, seg)));
+            out.extend(offset.map(|seg| ParamEvent::offset(at, seg)));
         }
         Ok(())
     }
@@ -867,27 +948,47 @@ impl<K: LaneKind> Block<'_, K> {
         let addr = self.addr;
         let make = |from: f64, to: f64, law: Law| K::segment(addr, from, to, law);
         let next_at = |d: Option<f64>| d.map(|d| abs + Samples::new(d.ceil().max(1.0) as usize));
-        let flight = |seg: Option<(ParamSegment, f64, f64)>, next: Option<f64>| Flight {
-            seg: seg.map(|s| s.0),
-            from: seg.map_or(0.0, |s| s.1),
-            to: seg.map_or(0.0, |s| s.2),
+        let leg = |seg: ParamSegment, from: f64, to: f64| Leg {
+            seg,
+            from,
+            to,
             sent: abs,
+        };
+        let flight = |base: Option<Leg>, offset: Option<Leg>, next: Option<f64>| Flight {
+            base,
+            offset,
             next: next_at(next),
         };
-        // A ramp that would re-send the piece in flight unchanged (same
+        // A ramp that would re-send a piece in flight unchanged (same
         // end, same next point) leaves it alone: a republish that moves
         // nothing changes no frame.
-        let old = walk.flight.filter(|f| ramp && f.seg.is_some());
-        let unchanged = |from: Option<f64>, to: f64, next: Option<f64>, seg: &ParamSegment| {
-            old.is_some_and(|o| {
-                o.to.to_bits() == to.to_bits()
-                    && from.is_none_or(|f| {
-                        f.to_bits() == o.from.to_bits()
-                            && o.seg.is_some_and(|s| {
-                                s.shape() == seg.shape() && s.length() == seg.length()
-                            })
-                    })
-                    && o.next == next_at(next)
+        let old = walk.flight.filter(|f| ramp && f.base.is_some());
+        let (old_base, old_offset) = (old.and_then(|f| f.base), old.and_then(|f| f.offset));
+        // The offset the target holds: a flat one that a point would repeat
+        // is not sent again, whatever the point.
+        let held_offset = walk.flight.and_then(|f| f.offset);
+        let rests = |from: f64, to: f64| {
+            !self.resend
+                && held_offset.is_some_and(|o| {
+                    [o.from, o.to, from]
+                        .into_iter()
+                        .all(|x| x.to_bits() == to.to_bits())
+                })
+        };
+        let unchanged = |leg: Option<Leg>,
+                         from: Option<f64>,
+                         to: f64,
+                         next: Option<f64>,
+                         seg: &ParamSegment| {
+            old.is_some_and(|f| {
+                leg.is_some_and(|o| {
+                    o.to.to_bits() == to.to_bits()
+                        && from.is_none_or(|x| {
+                            x.to_bits() == o.from.to_bits()
+                                && o.seg.shape() == seg.shape()
+                                && o.seg.length() == seg.length()
+                        })
+                }) && f.next == next_at(next)
             })
         };
 
@@ -933,11 +1034,11 @@ impl<K: LaneKind> Block<'_, K> {
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (a, b) => a.or(b),
                     };
-                    if unchanged(Some(from), to, d, &seg) {
+                    if unchanged(old_base, Some(from), to, d, &seg) {
                         return Ok(());
                     }
-                    self.send(out, p, seg)?;
-                    walk.flight = Some(flight(Some((seg, from, to)), d));
+                    self.send(out, p, Some(seg), None)?;
+                    walk.flight = Some(flight(Some(leg(seg, from, to)), None, d));
                     return Ok(());
                 }
             }
@@ -945,48 +1046,60 @@ impl<K: LaneKind> Block<'_, K> {
 
         let ins = self.inputs_at(walk, pf);
         let n_in = self.program.inputs().len();
-        let in_flight = walk.flight.and_then(|f| f.seg.map(|s| (s, f.sent)));
-        let v0 = match (ramp, in_flight) {
-            (true, Some((seg, sent))) => {
-                Some(seg.raw_value_after(abs.since(sent).unwrap_or(Samples::new(0))))
-            }
-            _ => self.value_at(&time, &ins[..n_in]),
+        let at0 = self.levels_at(&time, &ins[..n_in]);
+        let v0 = match (ramp, walk.flight.and_then(|f| f.base)) {
+            (true, Some(base)) => Some((
+                base.value_at(abs),
+                walk.flight
+                    .and_then(|f| f.offset)
+                    .map(|o| o.value_at(abs))
+                    .or(at0.and_then(|l| l.1)),
+            )),
+            _ => at0,
         };
         // What moves with time: a constant layer (a macro) does not.
         let layers = self.program.layers().iter().any(|l| !l.is_constant())
             || self.program.automation().is_some();
         let steady = moving.is_none() && (!layers || (fpb.is_none() && !self.seconds));
         let grid = (self.stride - play.play.get() % self.stride) as f64;
-        let Some(v0) = v0 else {
+        let Some((b0, o0)) = v0 else {
             // No value: nothing sent, the target keeps its own; look again
             // at the next grid point.
-            walk.flight = Some(flight(None, (!steady).then_some(grid)));
+            walk.flight = Some(flight(None, None, (!steady).then_some(grid)));
             return Ok(());
         };
-        if steady {
-            let v = if ramp {
-                self.value_at(&time, &ins[..n_in]).map(|v| self.clamp(v))
-            } else {
-                Some(self.clamp(v0))
-            };
-            let seg = v.map(|v| make(v, v, Law::Linear));
-            if let (Some(v), Some(seg)) = (v, seg) {
-                if unchanged(None, v, None, &seg) {
-                    return Ok(());
-                }
-                if !ramp {
-                    self.send(out, p, seg)?;
-                    walk.flight = Some(flight(Some((seg, v, v)), None));
-                    return Ok(());
-                }
+        if steady && let Some((b, o)) = if ramp { at0 } else { v0 } {
+            let base = make(b, b, Law::Linear);
+            let offset = o.map(|o| make(o, o, Law::Linear));
+            let base_same = unchanged(old_base, None, b, None, &base);
+            let offset_same = o
+                .zip(offset.as_ref())
+                .is_none_or(|(o, seg)| rests(o, o) || unchanged(old_offset, None, o, None, seg));
+            if base_same && offset_same {
+                return Ok(());
+            }
+            if !ramp {
+                self.send(out, p, Some(base), offset.filter(|_| !offset_same))?;
+                walk.flight = Some(flight(
+                    Some(leg(base, b, b)),
+                    if offset_same {
+                        held_offset
+                    } else {
+                        offset.zip(o).map(|(s, o)| leg(s, o, o))
+                    },
+                    None,
+                ));
+                return Ok(());
             }
         }
 
         // The next point: the grid, or a corner before it.
         let mut d = if steady { f64::INFINITY } else { grid };
+        let on_grid = d;
         let corners = self.program.next_corner(&time);
+        let room = !K::BOUNDED_POINTS || walk.off_grid < MAX_TRANSPORT_CHANGES;
         let mut consider = |x: Option<f64>| {
-            if let Some(x) = x.filter(|x| *x > 0.0 && x.is_finite()) {
+            if let Some(x) = x.filter(|x| room && *x > 0.0 && x.is_finite()) {
                 d = d.min(x);
             }
         };
@@ -996,9 +1109,12 @@ impl<K: LaneKind> Block<'_, K> {
         }
         consider(corners.play.map(|c| c.get() - time.play.get()));
         consider(moving);
+        if d < on_grid {
+            walk.off_grid += 1;
+        }
         if !d.is_finite() {
             // Ramping into a steady value: one grid step.
-            d = f64::from(CONTROL_GRID.stride());
+            d = f64::from(CONTROL_GRID.get().get());
         }
         // A corner on a frame computes a hair off it (a beat in frames): it
         // is that frame's, not the next one's.
@@ -1012,44 +1128,55 @@ impl<K: LaneKind> Block<'_, K> {
             ..time
         };
         let ins_end = self.inputs_at(walk, pf + d);
-        let mut v1 = self.value_before(&end, &ins_end[..n_in]).unwrap_or(v0);
-        // A lane that clamps its own pieces ends this one where it crosses
-        // a bound.
-        if let Some(x) = K::cut(self.range, v0, v1) {
-            // The first frame at or past the crossing. A crossing on a frame
-            // can compute a hair past it (the piece's end is a left limit,
-            // a nanobeat early): a position within a thousandth of a frame
-            // of a whole one is that frame's own.
-            let k = (x * d - 1e-3).ceil();
-            if k >= 1.0 && k < d {
-                v1 = v0 + (v1 - v0) * k / d;
-                d = k;
-            }
-        }
-        let (v0, v1) = (self.clamp(v0), self.clamp(v1));
-        // The piece runs to the next point, which is on a whole frame: a
+        let (b1, o1) = self
+            .levels_before(&end, &ins_end[..n_in])
+            .unwrap_or((b0, o0));
+        // The pieces run to the next point, which is on a whole frame: a
         // segment counts whole frames, so a corner between two frames ends
         // the line on the frame after it, extended along the same line. Each
         // frame before the corner is on the line it was, and the next point
         // replaces the piece on the frame that ends it.
         let len = SampleSpan::clamped(d).to_samples_ceil();
-        let v1 = match len.get() as f64 {
-            l if l > d && d > 0.0 => self.clamp(v0 + (v1 - v0) * (l / d)),
-            _ => v1,
+        let along = |from: f64, to: f64| match len.get() as f64 {
+            l if l > d && d > 0.0 => from + (to - from) * (l / d),
+            _ => to,
         };
-        let seg = make(v0, v1, Law::Linear).resumed(Samples::new(0), len);
-        if unchanged(None, v1, Some(d), &seg) {
+        let b1 = along(b0, b1);
+        let offsets = o0.zip(o1).map(|(from, to)| (from, along(from, to)));
+        let base = make(b0, b1, Law::Linear).resumed(Samples::new(0), len);
+        let offset =
+            offsets.map(|(from, to)| make(from, to, Law::Linear).resumed(Samples::new(0), len));
+        let base_same = unchanged(old_base, None, b1, Some(d), &base);
+        let offset_same = offsets
+            .zip(offset.as_ref())
+            .is_none_or(|((from, to), seg)| {
+                rests(from, to) || unchanged(old_offset, None, to, Some(d), seg)
+            });
+        if base_same && offset_same {
             return Ok(());
         }
-        self.send(out, p, seg)?;
-        walk.flight = Some(flight(Some((seg, v0, v1)), Some(d)));
+        self.send(
+            out,
+            p,
+            (!base_same).then_some(base),
+            offset.filter(|_| !offset_same),
+        )?;
+        walk.flight = Some(flight(
+            if base_same {
+                old_base
+            } else {
+                Some(leg(base, b0, b1))
+            },
+            if offset_same {
+                held_offset
+            } else {
+                offsets
+                    .zip(offset)
+                    .map(|((from, to), seg)| leg(seg, from, to))
+            },
+            Some(d),
+        ));
         Ok(())
-    }
-
-    /// `v` as the lane sends it: clamped by a lane that clamps its own
-    /// pieces.
-    fn clamp(&self, v: f64) -> f64 {
-        K::clamp(self.range, v)
     }
 
     /// The block's walk from `walk`: points in frame order into `out`.
@@ -1066,6 +1193,7 @@ impl<K: LaneKind> Block<'_, K> {
         let mut ev = 0usize;
         let mut from = 0usize;
         let mut cur = at_zero.map(|g| (0usize, g));
+        walk.off_grid = changes.len();
         loop {
             if let Some((p, ramp)) = cur {
                 // Input events on this frame land before its point.
@@ -1119,8 +1247,13 @@ impl<K: LaneKind> Block<'_, K> {
                 .iter()
                 .find(|e| self.input_of(e).is_some())
                 .map(|e| e.offset.index())
-                .filter(|&i| i < len);
+                .filter(|&i| {
+                    i < len && (!K::BOUNDED_POINTS || walk.off_grid < MAX_TRANSPORT_CHANGES)
+                });
             let next = [sched, change, input].into_iter().flatten().min();
+            if next.is_some() && next == input && input != sched && input != change {
+                walk.off_grid += 1;
+            }
             match next {
                 Some(p) => cur = Some((p, false)),
                 None => return Ok(()),
@@ -1258,18 +1391,21 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             cx,
             program,
             knob,
-            range,
             span,
             addr: self.addr,
             unit,
-            stride: u64::from(CONTROL_GRID.stride()),
+            stride: u64::from(CONTROL_GRID.get().get()),
             truncate: false,
             seconds: has_seconds(program),
+            resend: resync,
             depths,
         };
         let mut thinned = false;
         loop {
             self.scratch.clear();
+            // The range is a presence level: frame 0 of every block, so a
+            // target holds it only while the lane runs.
+            self.scratch.extend(K::range_events(self.addr, range));
             let mut walk = self.walk;
             match block.run(&mut walk, &mut self.scratch, events, at_zero) {
                 Ok(()) => {

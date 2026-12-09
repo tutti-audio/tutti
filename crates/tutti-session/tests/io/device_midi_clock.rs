@@ -8,7 +8,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
 use tutti_graph_node::UmpAt;
 use tutti_midi_runtime::MidiOut;
-use tutti_session::{LiveSession, Session};
+use tutti_session::{LiveSession, Rerate, Session};
 use tutti_ump::{Message, MidiGroup, System, Ump};
 use tutti_units::{SampleRate, Samples};
 
@@ -103,7 +103,7 @@ fn a_restart_re_rates_the_midi_clock() {
     assert!((ticks(&before) - 918.75).abs() < 0.05, "{}", ticks(&before));
 
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(NEW), driver, None, None)
+    s.restart_on(spec_at(NEW), driver, Rerate::new())
         .expect("restarts");
     let _ = s.update(); // what the old rate left in the tap
     let after = clock(&mut s, &wire, &new, (512, 100));

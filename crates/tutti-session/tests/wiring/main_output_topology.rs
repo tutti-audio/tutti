@@ -303,7 +303,7 @@ fn a_bounced_file_is_stated_only_when_its_speakers_are_named() {
                 tutti_units::Seconds::new(0.0),
                 tutti_units::Seconds::new(0.01),
             ))
-            .main_output(tutti_codec::ToFile::new(dir.path().join(name), encoding))
+            .main_output(tutti_codec::ToFile::new(dir.path().join(name)).encoding(encoding))
             .tail(BounceTail::None);
         bounced(&mut session, bounce)
             .expect("renders")

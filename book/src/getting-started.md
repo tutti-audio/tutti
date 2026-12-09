@@ -121,23 +121,15 @@ Bounce::new().range(Seconds::new(0.0)..Seconds::new(2.0)) // from 0 s to 2 s
 
 Then we tell the [`Bounce`](../api/tutti/struct.Bounce.html) where the file
 goes: the *main output*, the file of the whole mix (also known as the *master*,
-*main mix*, or *stereo mix*). It is a `ToFile`: how the sound is written (here
-in stereo, left and right) and where it lands. A bounce never overwrites a file
-by accident, so we also say that a second run of the program may replace the
-file the first one wrote. Then we hand it to the session:
+*main mix*, or *stereo mix*). It is a `ToFile`: where the file lands, and, from
+its name, how the sound is written (here in stereo, left and right, as the
+session's output is). A second run of the program replaces the file the first
+one wrote. Then we hand it to the session:
 
 ```rust,ignore
 // The file's name picks its format: `.flac` is FLAC.
 let mut session = tone()?;
-let rendering = session.bounce(
-    two_seconds().main_output(
-        ToFile::new(
-            &path, // Left and right.
-            Encoding::new(Format::from_path(&path)?).width(ChannelLayout::STEREO),
-        )
-        .replace(),
-    ),
-)?;
+let rendering = session.bounce(two_seconds().main_output(ToFile::new(&path)))?;
 // The session renders on a thread of its own; we wait for it, then hand
 // what it made back to the session.
 let rendered = block_on(rendering.into_future());

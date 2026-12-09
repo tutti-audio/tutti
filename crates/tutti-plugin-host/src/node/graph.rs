@@ -36,7 +36,8 @@ use tutti_graph_node::{
 use tutti_units::{Latency, Samples, Tail};
 
 use super::client::{
-    InProcessClient, Inputs, PluginNode, Rendered, render_with, take_edits, void_stale_edits,
+    InProcessClient, Inputs, NoteCut, PluginNode, Rendered, render_with, take_edits,
+    void_stale_edits,
 };
 use crate::{NodeControls, param_input};
 use tutti_plugin_types::{BlockStatus, ProcessOutput, Processing};
@@ -93,11 +94,12 @@ where
     /// over); what was delivered to the plugin is kept.
     fn prepare(&mut self, p: &Prepare) {
         let this = &mut self.client;
-        // What the event input is declared to take in a block: the node's own
-        // intake, at most the Processor's input room (`Processor::event_input`;
-        // the last one seen while it is away). A served plugin has a second cut
-        // at its chunk (`Processor::event_input`).
-        this.event_input = this.event_bound();
+        // What the event input is declared to take in a block: the notes the
+        // node delivers (its own intake, at most the Processor's input room,
+        // `Processor::event_input`, the last one seen while it is away) and
+        // the param-event rate's count for the block a parameter above them. A served plugin has a
+        // second cut at its chunk (`Processor::event_input`).
+        this.event_input = this.event_bound(p.max_block());
         // The wait of an out-of-process fork follows the graph's mode on every
         // prepare, whether or not the Processor is in hand: the node's only
         // say over it.
@@ -173,6 +175,7 @@ where
         // Between blocks: take a Processor on offer, or hand this one back
         // (stopped) when the control side recalled it. Taken once, here, so
         // its chunk (`Processor::chunk`) is read from the one the block runs.
+        let note_bound = this.note_bound();
         let mut processor = this.rt.poll(Processor::stop);
         // The write of the table the last piece a Processor ran lent.
         let mut table_taken: Option<tutti_rt::Generation> = None;
@@ -212,6 +215,8 @@ where
             this.causes.begin();
             let mut harmony_dropped = 0u64;
             let mut out_dropped = 0u64;
+            // The block's cut of notes past the bound, across its pieces.
+            let mut cut = NoteCut::new(note_bound);
             // Whether every piece of the block was asleep (`asleep`): one that
             // was not, or did not run, keeps the node called.
             let mut slept = true;
@@ -263,7 +268,9 @@ where
                                 offset: (frame - phase) as u32,
                                 ump,
                             };
-                            midi_dropped += intake.push_displacing(midi, event);
+                            if cut.admits(&ump) {
+                                midi_dropped += intake.push_displacing(midi, event);
+                            }
                         }
                         EventKind::Harmony(h) => {
                             harmony_dropped +=
@@ -417,7 +424,7 @@ where
             }
             drop(block);
             this.transport.advance(size);
-            io.count_lost(lost);
+            io.count_lost(lost + cut.cut());
             let losses = this.params.losses();
             losses.harmony.add(harmony_dropped);
             losses.midi_out.add(out_dropped);
@@ -459,6 +466,7 @@ where
         intake.new_chunk();
         let mut midi_dropped = 0u64;
         let mut harmony_dropped = 0u64;
+        let mut cut = NoteCut::new(note_bound);
         // The controller map, lent for this block's walk.
         let mut table = this.midi_map.lend();
         param_input::take(
@@ -477,7 +485,9 @@ where
                         return;
                     }
                     let event = WireMidi::at(e.offset, ump);
-                    midi_dropped += intake.push_displacing(midi, event);
+                    if cut.admits(&ump) {
+                        midi_dropped += intake.push_displacing(midi, event);
+                    }
                 }
                 // A chord or scale, for a plugin that takes sequencer context
                 // (VST 2.4 has no such event, and declares none).
@@ -492,7 +502,7 @@ where
         let walked = table.finish();
         this.params.count_midi_dropped(midi_dropped);
         this.params.losses().harmony.add(harmony_dropped);
-        io.count_lost(midi_dropped);
+        io.count_lost(midi_dropped + cut.cut());
         // Built before the plugin is entered: the Processor publishes it to the
         // cell `audioMasterGetTime` reads, then calls `process`.
         let (transport, over) = this.transport.block(

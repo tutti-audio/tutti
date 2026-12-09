@@ -19,7 +19,8 @@ use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, PHASES, PhaseCx, Range, Session, SessionEvent,
+    Bounce, BounceLatency, BounceTail, ExportClock, PHASES, PhaseCx, Range, Rerate, Session,
+    SessionEvent,
 };
 use tutti_session::{PluginChange, PluginEvent};
 use tutti_units::{SampleRate, Samples};
@@ -310,7 +311,7 @@ fn a_restart_to_another_callback_size_re_declares_a_plugins_latency() {
     assert_eq!(s.latency(), node_latency(&s));
 
     let (driver, _new) = ManualStreamDriver::new();
-    s.restart_on(spec(256), driver, None, None)
+    s.restart_on(spec(256), driver, Rerate::new())
         .expect("restarts");
     assert_eq!(
         node_latency(&s),

@@ -472,7 +472,7 @@ impl EventInletNode {
     /// so that what ends a sound is the last to be lost:
     ///
     /// - the latest event that may be lost (not a note-off, not a panic
-    ///   controller: [`must_arrive`]) goes, the new one itself when it is the
+    ///   controller: [`Ump::must_arrive`]) goes, the new one itself when it is the
     ///   latest;
     /// - a new event that must arrive takes the place of any event that may be
     ///   lost;
@@ -482,15 +482,15 @@ impl EventInletNode {
     fn keep(&mut self, ump: Ump, frame: Frame) {
         if self.waiting.len() == self.capacity.slots() {
             self.losses.add(Losses::evicted(1));
-            let lost = self.waiting.iter().rposition(|w| !must_arrive(w.ump));
+            let lost = self.waiting.iter().rposition(|w| !w.ump.must_arrive());
             match lost {
-                Some(i) if must_arrive(ump) || self.waiting[i].frame > frame => {
+                Some(i) if ump.must_arrive() || self.waiting[i].frame > frame => {
                     self.waiting.remove(i);
                 }
                 Some(_) => return,
                 // Only a must-arrive event displaces one: a loseable event that
                 // meets a full list of note-offs and panics is the one lost.
-                None if must_arrive(ump)
+                None if ump.must_arrive()
                     && self.waiting.last().is_some_and(|last| last.frame > frame) =>
                 {
                     self.waiting.pop();
@@ -533,12 +533,6 @@ fn rescale(frame: Frame, from: f64, to: f64) -> Frame {
         }
         _ => frame,
     }
-}
-
-/// Whether losing `ump` can leave a sound hanging: a note-off (its note-on has
-/// played), or a channel-mode panic ([`Ump::is_panic_controller`]).
-fn must_arrive(ump: Ump) -> bool {
-    ump.is_note_off() || ump.is_panic_controller()
 }
 
 impl<F: tutti_buffers::Float> Node<F> for EventInletNode {
