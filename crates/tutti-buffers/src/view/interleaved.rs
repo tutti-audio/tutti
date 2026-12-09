@@ -9,12 +9,12 @@ use core::iter::FusedIterator;
 use core::ops::Range;
 use tutti_units::Samples;
 
-/// Checks that `len` samples are whole frames of `layout`.
 /// The layout of one frame of `len` values: a channel per value.
 fn one_frame_layout(len: usize) -> Result<ChannelLayout, BufferError> {
     ChannelLayout::try_from(len).map_err(BufferError::from)
 }
 
+/// Checks that `len` samples are whole frames of `layout`.
 fn check(len: usize, layout: ChannelLayout) -> Result<(), BufferError> {
     if layout.count() == 0 {
         return Err(BufferError::ZeroWidth);
