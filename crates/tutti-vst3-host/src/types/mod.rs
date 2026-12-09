@@ -163,7 +163,7 @@ impl PluginInfo {
         class: &AudioClass,
         factory_vendor: Option<String>,
     ) -> Self {
-        // The class's own vendor wins over the factory's: `ipluginbase.h:357` documents the
+        // The class's own vendor wins over the factory's: `PClassInfo2::vendor` documents the
         // field as "overwrite vendor information from factory info". They differ on
         // distributor-published bundles, where the factory names the distributor and the
         // class names the maker.
