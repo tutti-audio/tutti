@@ -343,6 +343,116 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-derive",
         ],
     ),
+    // The plugin binding and format-host crates name the node vocabulary
+    // (`tutti-graph-node`) and never the executor (`tutti-graph`).
+    (
+        "tutti-clap-ffi",
+        &[
+            "tutti-plugin-types",
+            "tutti-buffers",
+            "tutti-graph-node",
+            "tutti-platform",
+            "tutti-rt",
+            "tutti-music",
+            "tutti-units",
+        ],
+    ),
+    (
+        "tutti-vst3-ffi",
+        &[
+            "tutti-derive",
+            "tutti-plugin-types",
+            "tutti-graph-node",
+            "tutti-units",
+            "tutti-music",
+            "tutti-buffers",
+            "tutti-ump",
+            "tutti-rt",
+            "tutti-plugin-ipc-ffi",
+            "tutti-platform",
+        ],
+    ),
+    (
+        "tutti-vst2-ffi",
+        &[
+            "tutti-buffers",
+            "tutti-graph-node",
+            "tutti-midi-protocol",
+            "tutti-plugin-types",
+            "tutti-rt",
+            "tutti-ump",
+        ],
+    ),
+    (
+        "tutti-au-ffi",
+        &[
+            "tutti-buffers",
+            "tutti-units",
+            "tutti-ump",
+            "tutti-midi-protocol",
+            "tutti-rt",
+            "tutti-plugin-types",
+        ],
+    ),
+    (
+        "tutti-clap-host",
+        &[
+            "tutti-clap-ffi",
+            "tutti-midi-protocol",
+            "tutti-plugin-types",
+            "tutti-plugin-ipc-ffi",
+            "tutti-units",
+            "tutti-music",
+            "tutti-rt",
+            "tutti-ump",
+            "tutti-voicing",
+            "tutti-graph-node",
+            "tutti-buffers",
+            "tutti-platform",
+        ],
+    ),
+    (
+        "tutti-vst3-host",
+        &[
+            "tutti-graph-node",
+            "tutti-midi-protocol",
+            "tutti-plugin-types",
+            "tutti-plugin-ipc-ffi",
+            "tutti-buffers",
+            "tutti-units",
+            "tutti-rt",
+            "tutti-ump",
+            "tutti-voicing",
+            "tutti-vst3-ffi",
+            "tutti-platform",
+        ],
+    ),
+    (
+        "tutti-vst2-host",
+        &[
+            "tutti-buffers",
+            "tutti-graph-node",
+            "tutti-plugin-types",
+            "tutti-rt",
+            "tutti-units",
+            "tutti-music",
+            "tutti-ump",
+            "tutti-vst2-ffi",
+        ],
+    ),
+    (
+        "tutti-au-host",
+        &[
+            "tutti-plugin-types",
+            "tutti-graph-node",
+            "tutti-ump",
+            "tutti-buffers",
+            "tutti-units",
+            "tutti-rt",
+            "tutti-au-ffi",
+            "tutti-midi-protocol",
+        ],
+    ),
 ];
 
 /// The format hosts: each serves one plugin format and names no hosting.
@@ -1228,6 +1338,48 @@ mod tests {
         assert!(r.findings.iter().any(|l| l.contains(
             "tutti-curve may depend on [\"tutti-units\"] only; it depends on {\"tutti-ump\"}"
         )));
+    }
+
+    #[test]
+    fn a_plugin_binding_or_host_names_the_node_vocabulary_and_never_the_executor() {
+        let bound = ONLY.iter().filter(|(name, _)| {
+            ["clap", "vst3", "vst2", "au"].iter().any(|format| {
+                [
+                    format!("tutti-{format}-ffi"),
+                    format!("tutti-{format}-host"),
+                ]
+                .iter()
+                .any(|n| n == name)
+            })
+        });
+        let mut count = 0;
+        for (name, allowed) in bound {
+            count += 1;
+            let dir = format!("crates/{name}");
+            let tree = |dep: &str| {
+                let deps = format!("[dependencies]\n{dep} = {{ path = \"x\" }}\n");
+                let mut v = base();
+                v.retain(|m| m.1 != *name);
+                v.push((&dir, name, &deps));
+                run(&v)
+            };
+            let r = tree("tutti-graph");
+            assert!(
+                r.findings
+                    .iter()
+                    .any(|l| l.contains(&format!("{name} may depend on ["))
+                        && l.contains("it depends on {\"tutti-graph\"}")),
+                "{name}: {:?}",
+                r.findings
+            );
+            let r = tree(allowed[0]);
+            assert!(
+                r.findings.iter().all(|l| !l.contains("may depend on")),
+                "{name}: {:?}",
+                r.findings
+            );
+        }
+        assert_eq!(count, 8);
     }
 
     #[test]
