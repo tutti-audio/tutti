@@ -1761,8 +1761,6 @@ pub struct Plugin<'a> {
     figures: Figures,
     /// The session's deadlines, for a question asked of a plugin in this process.
     timer: &'a tutti_platform::Timer,
-    /// The phase clock's last reading, the `now` a question asked here races on.
-    now: tutti_platform::Instant,
     /// The session's bells: a facet's wait makes its bell here.
     bells: &'a tutti_rt::Bells,
 }
@@ -1773,7 +1771,6 @@ impl<'a> Plugin<'a> {
         hosted: &'a HostedPlugin,
         figures: Figures,
         timer: &'a tutti_platform::Timer,
-        now: tutti_platform::Instant,
         bells: &'a tutti_rt::Bells,
     ) -> Self {
         Self {
@@ -1781,7 +1778,6 @@ impl<'a> Plugin<'a> {
             hosted,
             figures,
             timer,
-            now,
             bells,
         }
     }
@@ -1940,7 +1936,7 @@ impl<'a> Plugin<'a> {
     /// it announces a rescan, and the value of each, kept current from what the
     /// plugin reports and the host sets.
     pub fn params(&self) -> PluginParams<'a> {
-        PluginParams::new(self.node, self.hosted, self.timer, self.now)
+        PluginParams::new(self.node, self.hosted, self.timer)
     }
 
     /// The target of what the host tells the plugin about the track it sits on.
@@ -1984,7 +1980,8 @@ impl<'a> Plugin<'a> {
 /// where in the plugin's order of asks.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ask {
-    /// The instant of the session's phase clock at the ask.
+    /// The instant of the session's phase clock at the ask. A call's limit is
+    /// measured from the call's real instant, not from this date.
     at: Instant,
     /// The ask's place in the order, which decides which state is newer.
     seq: Generation,
@@ -2217,7 +2214,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted,
                     self.graph.plugin_figures(node),
                     &self.plugins.timer,
-                    self.plugins.now,
                     self.background.bells(),
                 )
             })
@@ -2254,7 +2250,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 hosted,
                 self.graph.plugin_figures(node),
                 &self.plugins.timer,
-                self.plugins.now,
                 self.background.bells(),
             )
         })
@@ -3027,7 +3022,12 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted.handle.clone(),
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
-                    Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state),
+                    Race::of(
+                        hosted,
+                        &self.plugins.timer,
+                        Instant::now(),
+                        hosted.timeouts().state,
+                    ),
                     ask,
                 )
             });

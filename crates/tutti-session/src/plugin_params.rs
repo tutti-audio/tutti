@@ -125,22 +125,14 @@ pub struct PluginParams<'a> {
     /// The session's deadlines, which bound a question asked of a plugin in this
     /// process.
     timer: &'a Timer,
-    /// The phase clock's last reading, the `now` a question races on.
-    now: Instant,
 }
 
 impl<'a> PluginParams<'a> {
-    pub(crate) fn new(
-        node: NodeKey,
-        hosted: &'a HostedPlugin,
-        timer: &'a Timer,
-        now: Instant,
-    ) -> Self {
+    pub(crate) fn new(node: NodeKey, hosted: &'a HostedPlugin, timer: &'a Timer) -> Self {
         Self {
             node,
             hosted,
             timer,
-            now,
         }
     }
 
@@ -195,7 +187,7 @@ impl<'a> PluginParams<'a> {
     /// this process the deadline of the question.
     fn race(&self) -> Race {
         let hosted = self.hosted;
-        Race::of(hosted, self.timer, self.now, hosted.timeouts().param)
+        Race::of(hosted, self.timer, Instant::now(), hosted.timeouts().param)
     }
 
     /// The plugin's node.

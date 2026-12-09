@@ -23,6 +23,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tutti_graph_node::NodeKey;
+use tutti_platform::Instant;
 use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
@@ -234,7 +235,12 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         state_use: StateUse,
     ) -> SaveState {
         let ask = hosted.ask(self.plugins.now);
-        let race = Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state);
+        let race = Race::of(
+            hosted,
+            &self.plugins.timer,
+            Instant::now(),
+            hosted.timeouts().state,
+        );
         let feeds = (state_use == StateUse::Project).then(|| SaveFeed {
             post: self.plugins.inbox.post(),
             node,
@@ -263,7 +269,12 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             .state()
             .check_for(&SavedPeer::Plugin(hosted.plugin.clone()))?;
         let ask = hosted.ask(self.plugins.now);
-        let race = Race::of(hosted, &self.plugins.timer, ask.at, hosted.timeouts().state);
+        let race = Race::of(
+            hosted,
+            &self.plugins.timer,
+            Instant::now(),
+            hosted.timeouts().state,
+        );
         let answer = hosted.handle.load_state(saved.state().bytes());
         let (pending, state) = (saved.pending().to_vec(), saved.into_state());
         let answer = self.followed(node, hosted, ask, answer, pending, Some(state));

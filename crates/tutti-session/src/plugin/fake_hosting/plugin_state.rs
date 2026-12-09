@@ -196,14 +196,20 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     assert!(!s.graph.plugins.contains_key(&node.erase()));
 }
 
-/// **A call on a plugin in this process is due at the state timeout after it
-/// was asked, and a plugin in a server has no deadline here** (the bridge's
-/// is its own): the ask is dated with the session's phase clock.
+/// **A call on a plugin in this process is due at the state timeout after the
+/// call is made, measured from the clock at the call and not from the phase
+/// clock's last reading, and a plugin in a server has no deadline here** (the
+/// bridge's is its own).
 #[test]
-fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
-    let (s, node, _fake) = hosted();
+fn a_calls_limit_is_measured_from_the_call_not_from_the_last_phase_reading() {
+    let (mut s, node, fake) = hosted();
+    let state = s.graph.plugins.get(&node.erase()).unwrap().timeouts().state;
+    s.plugins.now = tutti_platform::Instant::now()
+        .checked_sub(state * 2)
+        .expect("the clock holds an instant before the limit");
+
+    let before = tutti_platform::Instant::now();
     let hosted = s.graph.plugins.get(&node.erase()).unwrap();
-    let state = hosted.timeouts().state;
     let save = s.saving(node.erase(), hosted, StateUse::Project);
     let due = save
         .call
@@ -214,7 +220,17 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
         .at
         .instant()
         .expect("a limit the clock holds");
-    assert_eq!(due, s.plugins.now + state);
+    assert!(due >= before + state, "the limit starts at the call");
+    drop(save);
+
+    fake.with_state(vec![3]);
+    let saved = save_and_await(&s, node, StateUse::Project).expect("a healthy plugin answers");
+    assert_eq!(saved.state().bytes(), [3]);
+    let restored = restore(&s, node, saved_of(plugin(), vec![4])).unwrap();
+    tutti_fixtures::block_on_between(restored, || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+    .expect("a healthy plugin restores");
 
     let mut s = session();
     let served = Served::new();
