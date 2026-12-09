@@ -12,7 +12,6 @@
 use std::sync::Arc;
 
 use crate::lanes::{BlockScratch, UNPREPARED_FRAMES, silenced_slices};
-use crate::streamer::{ControlCell, StreamHandle};
 
 use super::clock::{BlockClock, Clock};
 use super::command::GainError;
@@ -20,18 +19,18 @@ use super::disk_voice::{DiskVoice, VoiceHealth};
 use super::home::Seat;
 use super::loop_span::Loop;
 use super::memory_source::VoiceWindow;
-use super::node_config::{Form, Free, VoiceDrive};
-use super::node_controls::{Cells, FreeRunning, Steering, StreamHold, VoiceNodeControls};
+use super::node_config::{Free, VoiceDrive};
+use super::node_controls::{DriveCells, FreeRunning, Steering, StreamHold, VoiceNodeControls};
 use super::slot::{PlaybackSlot, stretch_wanted};
 use super::stretched;
 use super::types::{PlayDirection, Reach, SlotId, Voice, VoiceSource};
 use crate::{PlaceError, SamplerFloat};
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
-    Cx, ForkCause, ForkSource, Forked, HasPublished, Initials, IntoNode, Io, Node, NodeParts,
-    ParamSet, Prepare, PublishedKind, RenderMode, Shape, Status,
+    Cx, ForkCause, ForkSource, Forked, HasPublished, Initials, IntoNode, Io, Node, NodeControls,
+    NodeParts, ParamSet, Prepare, PublishedKind, RenderMode, Shape, Status,
 };
-use tutti_rt::{AtomicCell, Mutex, Param, Publisher, Reader};
+use tutti_rt::{AtomicCell, Param, Publisher, Reader};
 use tutti_units::{Amplitude, PlaybackRate, SampleRate, Tail, UnitParam};
 
 /// Why a [`VoiceNode`] cannot be built over a voice.
@@ -62,23 +61,8 @@ pub(crate) struct Lent<V: Copy + PartialEq> {
 }
 
 impl<V: Copy + PartialEq + Send + Sync + 'static> Lent<V> {
-    /// A reader of a cell nothing publishes to: a node driven by hand keeps
-    /// what it was built with. The publisher drops here, so the node's reader
-    /// is the cell's last owner and the cell dies with the node, which the
-    /// control side drops (`NodeBox`'s `ControlDrop`).
-    pub(crate) fn detached(value: V) -> Self {
-        Self::publishing(value).1
-    }
-
-    /// A new cell at `value` and the node's reader of it.
-    pub(crate) fn publishing(value: V) -> (Publisher<V>, Self) {
-        let cell = Publisher::new(value);
-        let reads = Self::reading(cell.reader(), value);
-        (cell, reads)
-    }
-
-    /// The node's `reader` of a cell that holds `applied`, which someone else
-    /// owns (a stream's cell, which the streamer reads and adopts).
+    /// The node's `reader` of a cell that holds `applied`: the cells' own, or a
+    /// stream's, which the streamer reads and adopts.
     pub(crate) fn reading(reader: Reader<V>, applied: V) -> Self {
         Self { reader, applied }
     }
@@ -99,9 +83,8 @@ impl<V: Copy + PartialEq + Send + Sync + 'static> Lent<V> {
 
 /// What a drive is made of, which no downstream crate can name or implement.
 pub(super) mod sealed {
-    use super::{DiskVoice, Initials, NodeParts, Steering, Voice};
+    use super::{DiskVoice, Initials, Lent, NodeParts, Steering, Voice, VoiceWindow};
     use crate::SamplerFloat;
-    use crate::voice::node_config::Form;
     use tutti_rt::Publisher;
 
     /// How a `VoiceNodeConfig` drives its voice, fixed by the type: `Free`,
@@ -114,11 +97,13 @@ pub(super) mod sealed {
         /// source and the node's published entries share.
         type Head: Clone + std::fmt::Debug + Send + Sync + 'static;
 
-        /// The value a config over `form` starts at: a free voice's `steering`,
-        /// a windowed voice's window.
-        fn value<F: SamplerFloat>(steering: Steering, form: &Form<F>) -> Self::Value;
+        /// The window and the steering `value` asks of a voice: a free voice's
+        /// steering and no window, a windowed voice's window and no steering.
+        fn asks(value: Self::Value) -> (Option<VoiceWindow>, Steering);
         /// The head over a new `cell`.
         fn head(cell: Publisher<Self::Value>) -> Self::Head;
+        /// The node's reader of the head's cell, at the value the head holds.
+        fn lent(head: &Self::Head) -> Lent<Self::Value>;
         /// The value the head holds, read on the control side.
         fn current(head: &Self::Head) -> Self::Value;
         /// Applies `now` to `voice`, which had `was` applied.
@@ -144,12 +129,16 @@ impl sealed::Drive for Free {
     type Value = Steering;
     type Head = FreeRunning;
 
-    fn value<F: SamplerFloat>(steering: Steering, _: &Form<F>) -> Steering {
-        steering
+    fn asks(value: Steering) -> (Option<VoiceWindow>, Steering) {
+        (None, value)
     }
 
     fn head(cell: Publisher<Steering>) -> FreeRunning {
         FreeRunning::new(cell)
+    }
+
+    fn lent(head: &FreeRunning) -> Lent<Steering> {
+        Lent::reading(head.cell().reader(), head.current())
     }
 
     fn current(head: &FreeRunning) -> Steering {
@@ -183,12 +172,16 @@ impl<D: sealed::Windowed> sealed::Drive for D {
     type Value = VoiceWindow;
     type Head = Publisher<VoiceWindow>;
 
-    fn value<F: SamplerFloat>(_: Steering, form: &Form<F>) -> VoiceWindow {
-        form.window()
+    fn asks(value: VoiceWindow) -> (Option<VoiceWindow>, Steering) {
+        (Some(value), Steering::default())
     }
 
     fn head(cell: Publisher<VoiceWindow>) -> Publisher<VoiceWindow> {
         cell
+    }
+
+    fn lent(head: &Publisher<VoiceWindow>) -> Lent<VoiceWindow> {
+        Lent::reading(head.reader(), *head.current())
     }
 
     fn current(head: &Publisher<VoiceWindow>) -> VoiceWindow {
@@ -249,8 +242,9 @@ impl<D: sealed::Windowed> sealed::Drive for D {
 /// The node's fork source keeps a copy of the voice as it was inserted, and a
 /// fork is that copy made to share nothing with the live node
 /// (`Voice::fork_copy`: its own gain cell; a disk voice reading its file
-/// itself), moved to the window, loop and speed the controls last published and
-/// set to the gain last set, with a vocoder of its own. It reads its render's
+/// itself), moved to the window, loop, direction and speed the node's cells
+/// hold now ([`DriveCells::detached`]) and set to the gain last set, with a
+/// vocoder of its own. It reads its render's
 /// transport from its block's `Env`. A disk voice's node
 /// forks only for an offline render.
 ///
@@ -267,6 +261,10 @@ pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
     /// Declared rather than inferred from the voice, so an edge wired against
     /// it cannot be re-arityed under a live graph.
     pub(crate) channels: ChannelLayout,
+    /// The cells the node reads and its controls write, which they share: the
+    /// node's lends below are readers of them. A streamed node's stream waits in
+    /// them until its controls take it, and the node holds none after.
+    cells: DriveCells<F, D>,
     /// How the voice is driven, fixed for the node's life.
     reads: Lent<D::Value>,
     /// The loop the controls publish.
@@ -275,10 +273,6 @@ pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
     direction: Lent<PlayDirection>,
     /// The speed the controls publish.
     speed: Lent<PlaybackRate>,
-    /// The disk stream of a streaming node, until [`controlled`](Self::controlled)
-    /// hands it to the controls: a stream is control-thread only (its drop
-    /// sends on a bounded queue), so the node never keeps one it plays with.
-    pub(crate) stream: Option<Arc<Mutex<StreamHandle<F>>>>,
     /// How a streamed node holds its voice, and where its reader returns when it
     /// drops.
     pub(crate) seat: Seat<F>,
@@ -302,9 +296,8 @@ pub struct VoiceNode<F: SamplerFloat, D: VoiceDrive> {
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
-    /// A `channels`-wide node over `voice`, of either tier, with no stream, and
-    /// with the drive's `value`: what the config's `From`
-    /// and a fork build on.
+    /// A `channels`-wide node over `voice`, of either tier, reading `cells`: what
+    /// the config's `From` and a fork build on.
     ///
     /// Builds the vocoder here when `voice.play` asks for one. This
     /// is a control-thread constructor, so the allocation is free; the
@@ -315,21 +308,23 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
     /// — no stretch, no pitch shift, and no error — because
     /// `PlaybackSlot::new` always leaves the field `None` and nothing
     /// else on this path fills it in.
-    pub(crate) fn of_voice(voice: Voice<F>, channels: ChannelLayout, value: D::Value) -> Self {
+    pub(crate) fn of_voice(
+        voice: Voice<F>,
+        channels: ChannelLayout,
+        cells: DriveCells<F, D>,
+    ) -> Self {
         let stretch = stretch_wanted(&voice.play).then(|| stretched::vocoder::<F>(channels, true));
         let gain = Param::new(voice.play.gain);
-        let play = voice.play;
         let mut slot = PlaybackSlot::new(SlotId(0), Box::new(voice));
         slot.stretch = stretch;
         Self {
             slot,
             channels,
-            // Cells of this node's alone, until `controlled`.
-            reads: Lent::detached(value),
-            looping: Lent::detached(play.loop_),
-            direction: Lent::detached(play.direction),
-            speed: Lent::detached(play.speed),
-            stream: None,
+            reads: D::lent(&cells.head),
+            looping: Lent::reading(cells.looping.reader(), *cells.looping.current()),
+            direction: Lent::reading(cells.direction.reader(), *cells.direction.current()),
+            speed: Lent::reading(cells.speed.reader(), *cells.speed.current()),
+            cells,
             seat: Seat::Detached,
             hold: None,
             render: None,
@@ -338,52 +333,6 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNode<F, D> {
             scratch: BlockScratch::new(UNPREPARED_FRAMES, channels.count() as usize),
             reach: Reach::Live,
         }
-    }
-
-    /// This node with fresh cells, and the controls that drive them: what
-    /// [`into_parts`](IntoNode::into_parts) hands the graph and the caller.
-    /// The cells start at what the voice was built with; a free voice gets a
-    /// steering and no window, a placed one a window and no steering (its drive
-    /// says which). A streaming node's stream moves into the controls.
-    pub(crate) fn controlled(mut self) -> (Self, VoiceNodeControls<F, D>) {
-        let (cell, reads) = Lent::publishing(self.reads.applied());
-        let drive = D::head(cell);
-        self.reads = reads;
-        // A streamed voice's loop and direction are its stream's cells, which
-        // the streamer reads; a memory voice's are the node's alone.
-        let play = self.slot.voice.play;
-        let (looping, direction) = match &self.stream {
-            Some(stream) => {
-                let stream = stream.lock();
-                (
-                    stream.looping_cell().clone(),
-                    stream.direction_cell().clone(),
-                )
-            }
-            None => (
-                ControlCell::new(play.loop_),
-                ControlCell::new(play.direction),
-            ),
-        };
-        self.looping = Lent::reading(looping.reader(), *looping.current());
-        self.direction = Lent::reading(direction.reader(), *direction.current());
-        let (speed, reads) = Lent::publishing(play.speed);
-        self.speed = reads;
-        let cells = Cells {
-            drive,
-            looping,
-            direction,
-        };
-        let params = self.param_set();
-        let controls = VoiceNodeControls::new(
-            cells,
-            speed,
-            self.gain.handle(),
-            params,
-            self.stream.take(),
-            self.hold.clone(),
-        );
-        (self, controls)
     }
 
     /// The node's params by address: its gain, as [`UnitParam::Volume`].
@@ -649,11 +598,8 @@ struct VoiceNodeFork<F: SamplerFloat, D: VoiceDrive> {
     /// with `Voice::fork_copy`, which shares nothing.
     template: Voice<F>,
     channels: ChannelLayout,
-    /// The live node's cells, read with `current` when a fork is taken (an
-    /// owning read on the control side, never a lend).
-    cells: Cells<D::Head>,
-    /// The live node's varispeed cell, read as the cells are.
-    speed: Publisher<PlaybackRate>,
+    /// The live node's cells, read when a fork is taken ([`DriveCells::detached`]).
+    cells: DriveCells<F, D>,
     /// The node's params: a fork starts from the gain cell, which holds the
     /// gain last set (a modulation lane sends its composite to the
     /// port and never writes the cell).
@@ -663,12 +609,12 @@ struct VoiceNodeFork<F: SamplerFloat, D: VoiceDrive> {
 impl<F: SamplerFloat, D: VoiceDrive> ForkSource<F> for VoiceNodeFork<F, D> {
     fn fork(&self, mode: RenderMode) -> Result<Forked<F>, ForkCause> {
         let mut voice = self.template.fork_copy(mode)?;
-        let value = D::current(&self.cells.drive);
+        let cells = self.cells.detached();
         // A fresh copy has applied nothing, so a free voice's plays count.
-        D::apply(&mut voice, D::Value::default(), value);
-        apply_loop(&mut voice, *self.cells.looping.current());
-        voice.play.direction = *self.cells.direction.current();
-        apply_speed(&mut voice, *self.speed.current());
+        D::apply(&mut voice, D::Value::default(), D::current(&cells.head));
+        apply_loop(&mut voice, *cells.looping.current());
+        voice.play.direction = *cells.direction.current();
+        apply_speed(&mut voice, *cells.speed.current());
         let gain = self
             .params
             .get(UnitParam::Volume)
@@ -678,7 +624,7 @@ impl<F: SamplerFloat, D: VoiceDrive> ForkSource<F> for VoiceNodeFork<F, D> {
         let health = voice.fault().map(VoiceHealth);
         // A driven gain that is not finite refuses the fork.
         GainError::check(voice.play.gain).map_err(ForkCause::new)?;
-        let mut node = VoiceNode::<F, D>::of_voice(voice, self.channels, value);
+        let mut node = VoiceNode::<F, D>::of_voice(voice, self.channels, cells);
         node.reach = Reach::Frozen;
         let forked = Forked::new(Box::new(node));
         Ok(match health {
@@ -692,29 +638,37 @@ impl<F: SamplerFloat, D: VoiceDrive> IntoNode<F> for VoiceNode<F, D> {
     type Controls = VoiceNodeControls<F, D>;
 
     fn into_parts(self) -> NodeParts<VoiceNodeControls<F, D>, F> {
-        let (node, controls) = self.controlled();
+        let params = self.param_set();
+        let controls = VoiceNodeControls::from_node(params.clone(), &self);
+        let cells = self.cells.clone();
         let fork = VoiceNodeFork::<F, D> {
-            template: node.slot.voice.as_ref().clone(),
-            channels: node.channels,
-            cells: controls.cells.clone(),
-            speed: controls.speed.clone(),
-            params: controls.params.clone(),
+            template: self.slot.voice.as_ref().clone(),
+            channels: self.channels,
+            cells: cells.clone(),
+            params: params.clone(),
         };
-        let params = controls.params.clone();
-        let Cells {
-            drive,
-            looping,
-            direction,
-        } = controls.cells.clone();
-        let speed = controls.speed.clone();
         let parts =
-            NodeParts::new(Box::new(node), controls, Some(Box::new(fork)), None).params(params);
+            NodeParts::new(Box::new(self), controls, Some(Box::new(fork)), None).params(params);
         // Every cell is a published entry: the node's own are adopted with it,
         // a stream's by the streamer.
-        let parts = D::declare(&drive, parts);
-        let parts = looping.declared_in::<Self, LoopingKind, _, _>(parts);
-        let parts = direction.declared_in::<Self, DirectionKind, _, _>(parts);
-        parts.published::<Self, SpeedKind>(Arc::new(speed))
+        let parts = D::declare(&cells.head, parts);
+        let parts = cells.looping.declared_in::<Self, LoopingKind, _, _>(parts);
+        let parts = cells
+            .direction
+            .declared_in::<Self, DirectionKind, _, _>(parts);
+        parts.published::<Self, SpeedKind>(Arc::new(cells.speed))
+    }
+}
+
+/// The controls of a node: its own cells, which take the node's stream.
+impl<F: SamplerFloat, D: VoiceDrive> NodeControls<VoiceNode<F, D>> for VoiceNodeControls<F, D> {
+    fn from_node(params: ParamSet, node: &VoiceNode<F, D>) -> Self {
+        Self::over(
+            params,
+            node.cells.clone(),
+            node.gain.handle(),
+            node.hold.clone(),
+        )
     }
 }
 
@@ -768,9 +722,12 @@ impl<F: SamplerFloat, D: VoiceDrive> HasPublished<SpeedKind> for VoiceNode<F, D>
 
 #[cfg(test)]
 mod tests {
+    use super::super::node_controls::StreamKeep;
     use super::*;
     use crate::VoiceNodeConfig;
-    use crate::testing::{free_config, free_voice_node, placed_config, placed_voice_node};
+    use crate::testing::{
+        controlled, free_config, free_voice_node, placed_config, placed_voice_node,
+    };
     use crate::{Playback, VoiceWindow};
     use tutti_buffers::Mono;
     use tutti_units::{Beat, SampleRate};
@@ -784,7 +741,7 @@ mod tests {
             Mono::new(&[0.0; 64]),
         ));
         let source = placed_config(wave, VoiceWindow::from(Beat::new(0.0)));
-        let (mut node, controls) = placed_voice_node(source, Playback::default()).controlled();
+        let (mut node, controls) = controlled(placed_voice_node(source, Playback::default()));
         let window = controls.window_cell();
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(window, &mut collector);
@@ -807,7 +764,7 @@ mod tests {
             Mono::new(&[0.0; 64]),
         ));
         let (mut node, controls) =
-            free_voice_node(free_config(wave), Playback::default()).controlled();
+            controlled(free_voice_node(free_config(wave), Playback::default()));
         let speed = controls.speed_cell();
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(speed, &mut collector);
@@ -908,12 +865,14 @@ mod tests {
         }
     }
 
-    /// **A streaming node's controls own its stream.** With every other holder
-    /// gone (the caller moved the stream into the node; nothing keeps it
-    /// apart), the stream stays served for as long as the controls live, and
-    /// ends with the last clone of it.
-    #[test]
-    fn a_streaming_nodes_controls_own_its_stream() {
+    /// A streamed config over a tone's stream, its streamer (stepped by hand), the
+    /// stream's served cell, and the directory the tone lives in.
+    fn streamed_config() -> (
+        tempfile::TempDir,
+        crate::DiskStreamer<crate::Manual<f32>, f32>,
+        Arc<crate::streamer::StatusCell>,
+        VoiceNodeConfig<f32, crate::Streamed>,
+    ) {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("tone.wav");
         let samples = vec![0.25f32; 4_800];
@@ -926,18 +885,25 @@ mod tests {
             crate::testing::wait_for_open(&mut streamer, opening).expect("opens");
         let served = Arc::clone(&reader.status);
         let voice = crate::DiskVoice::from_reader(reader, crate::VoiceWindow::default());
-
-        let (node, controls) = VoiceNode::from(
-            VoiceNodeConfig::streaming(
-                voice,
-                stream,
-                Amplitude::new(1.0),
-                tutti_units::StretchFactor::UNITY,
-                tutti_units::Cents::new(0.0),
-            )
-            .expect("a finite gain and a nonempty width"),
+        let config = VoiceNodeConfig::streaming(
+            voice,
+            stream,
+            Amplitude::new(1.0),
+            tutti_units::StretchFactor::UNITY,
+            tutti_units::Cents::new(0.0),
         )
-        .controlled();
+        .expect("a finite gain and a nonempty width");
+        (dir, streamer, served, config)
+    }
+
+    /// **A streaming node's controls own its stream.** With every other holder
+    /// gone (the caller moved the stream into the node; nothing keeps it
+    /// apart), the stream stays served for as long as the controls live, and
+    /// ends with the last clone of it.
+    #[test]
+    fn a_streaming_nodes_controls_own_its_stream() {
+        let (_dir, mut streamer, served, config) = streamed_config();
+        let (node, controls) = controlled(VoiceNode::from(config));
         let second = controls.clone();
         let _ = streamer.step_until_idle(1_000);
         assert!(!served.closed(), "the controls hold the stream");
@@ -954,5 +920,70 @@ mod tests {
         let _ = streamer.step_until_idle(1_000);
         assert!(served.closed(), "the last clone's drop ended the stream");
         drop(node);
+    }
+
+    /// **The node alone does not keep the stream**: with its controls alive,
+    /// dropping the node leaves the stream served, and it ends with the controls.
+    #[test]
+    fn dropping_the_node_alone_leaves_the_stream_served() {
+        let (_dir, mut streamer, served, config) = streamed_config();
+        let (node, controls) = controlled(VoiceNode::from(config));
+        drop(node);
+        let _ = streamer.step_until_idle(1_000);
+        assert!(!served.closed(), "the controls keep the stream");
+        drop(controls);
+        let _ = streamer.step_until_idle(1_000);
+        assert!(served.closed(), "the controls' drop ended the stream");
+    }
+
+    /// **The controls take the stream from the node's cells once**: the node holds
+    /// none after, a second controls over the same node has none, and the cells of
+    /// a fork never hold one.
+    #[test]
+    fn the_controls_take_the_stream_once() {
+        let (_dir, _streamer, _served, config) = streamed_config();
+        let node = VoiceNode::from(config);
+        assert!(matches!(node.cells.stream, StreamKeep::Held(_)));
+        let first = VoiceNodeControls::from_node(node.param_set(), &node);
+        let second = VoiceNodeControls::from_node(node.param_set(), &node);
+        assert!(first.status().is_some(), "the first controls took it");
+        assert!(second.status().is_none(), "a second take yields nothing");
+        assert!(node.cells.stream.take().is_none(), "the node holds none");
+        assert!(matches!(node.cells.detached().stream, StreamKeep::Fork));
+    }
+
+    /// **A streamed node's loop and direction cells are its stream's** (the
+    /// streamer reads them and adopts them), and a resident node's are its own:
+    /// a write to the stream's is read through the node's, and a resident node's
+    /// share with no other node over the same config.
+    #[test]
+    fn a_streamed_nodes_loop_and_direction_are_the_streams_and_a_resident_nodes_its_own() {
+        let (_dir, _streamer, _served, config) = streamed_config();
+        let node = VoiceNode::from(config);
+        let stream = node.cells.stream.take().expect("the node holds its stream");
+        stream
+            .lock()
+            .looping_cell()
+            .publish(Some(crate::testing::loop_frames(1, 3, 0)));
+        stream
+            .lock()
+            .direction_cell()
+            .publish(PlayDirection::Reverse);
+        assert_eq!(
+            *node.cells.looping.current(),
+            Some(crate::testing::loop_frames(1, 3, 0))
+        );
+        assert_eq!(*node.cells.direction.current(), PlayDirection::Reverse);
+
+        let wave = Arc::new(tutti_buffers::Wave::from_mono(
+            SampleRate::SR_48K,
+            Mono::new(&[0.0; 64]),
+        ));
+        let config = VoiceNodeConfig::free(free_config(wave)).expect("a free source");
+        let (one, other) = (VoiceNode::from(config.clone()), VoiceNode::from(config));
+        one.cells.direction.publish(PlayDirection::Reverse);
+        assert_eq!(*one.cells.direction.current(), PlayDirection::Reverse);
+        assert_eq!(*other.cells.direction.current(), PlayDirection::Forward);
+        assert!(matches!(one.cells.stream, StreamKeep::Resident));
     }
 }
