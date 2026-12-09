@@ -10,36 +10,35 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
 
-use atomic_float::AtomicF64;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{Float, InputOutput, Mono, Planes, PlanesMut};
 use tutti_dsp::{
     BandSettings, BankShape, COEFF_INTERVAL, CompressorControls, CrossoverControls, Lerp,
-    MultibandBands, MultibandBank, MultibandSettings, MultibandSignals, SimdLanes,
+    MAX_SPLITS, MultibandBands, MultibandBank, MultibandSettings, MultibandSignals, SimdLanes,
+    fit_to_rate,
 };
 use tutti_graph_node::{
-    Cost, Cx, HostValues, Initials, IntoNode, Io, MAX_PARAM_PORTS, Node, NodeConfig, NodeParts,
-    ParamNode, ParamSet, Prepare, Shape, Status,
+    Cost, Cx, Io, MAX_PARAM_PORTS, Node, NodeControls, ParamSet, Params, Prepare, Shape, Status,
 };
 use tutti_rt::Param;
 use tutti_units::{CompressionRatio, Db, Hz, SampleRate, Samples};
-use tutti_units::{Seconds, Tail, UnitAddr, UnitParam};
+use tutti_units::{Seconds, Tail, UnitParam};
 
-use crate::filter::Splits;
 use crate::kernel::{
     Grid, first_non_finite, log_non_finite, silence_block, slice_in, slice_out, walk_grid,
 };
 use crate::last_good::LastGood;
 
-/// The crossover frequencies a band count starts with.
-fn default_crossovers(bands: MultibandBands) -> &'static [Hz] {
-    match bands.get() {
-        2 => &const { [Hz::new(1_000.0)] },
-        3 => &const { [Hz::new(200.0), Hz::new(3_000.0)] },
+/// The frequency crossover `index` of `count` starts at: 1 kHz for one, 200 Hz and 3 kHz for
+/// two, 120 Hz, 1 kHz and 6 kHz for three.
+fn default_crossover(index: usize, count: usize) -> Hz {
+    let splits: &[Hz] = match count {
+        1 => &const { [Hz::new(1_000.0)] },
+        2 => &const { [Hz::new(200.0), Hz::new(3_000.0)] },
         _ => &const { [Hz::new(120.0), Hz::new(1_000.0), Hz::new(6_000.0)] },
-    }
+    };
+    splits[index]
 }
 
 /// The threshold a band starts at.
@@ -51,10 +50,33 @@ const DEFAULT_ATTACK: Seconds = Seconds::new(0.010);
 /// The release a band starts at.
 const DEFAULT_RELEASE: Seconds = Seconds::new(0.100);
 
+/// The defaults of a band's rows: each takes the band and the band count, and ignores them.
+fn default_threshold(_: usize, _: usize) -> Db {
+    DEFAULT_THRESHOLD
+}
+fn default_knee(_: usize, _: usize) -> Db {
+    Db::new(0.0)
+}
+fn default_ratio(_: usize, _: usize) -> CompressionRatio {
+    DEFAULT_RATIO
+}
+fn default_attack(_: usize, _: usize) -> Seconds {
+    DEFAULT_ATTACK
+}
+fn default_release(_: usize, _: usize) -> Seconds {
+    DEFAULT_RELEASE
+}
+fn default_makeup(_: usize, _: usize) -> Db {
+    Db::new(0.0)
+}
+fn not_set(_: usize, _: usize) -> bool {
+    false
+}
+
 /// The most crossovers: one fewer than the bands.
 const MAX_CROSSOVERS: usize = BankShape::MAX_BANDS - 1;
 
-/// The params of one band, in port order: the band is the address's index.
+/// The params of one band: the band is the address's index.
 /// The make-up gain is [`UnitParam::GainDb`], as [`CompressorNode`]'s is
 /// (one cell, one address).
 ///
@@ -68,9 +90,9 @@ pub const BAND_PARAMS: [UnitParam; 6] = [
     UnitParam::GainDb,
 ];
 
-/// Param ports per band.
+/// Param ports per band (the crossovers' are one fewer than the bands').
 const PER_BAND: usize = BAND_PARAMS.len();
-/// Param ports at the most bands: the band params, then the crossovers.
+/// Param ports at the most bands: the band params and the crossovers.
 const MAX_PORTS: usize = BankShape::MAX_BANDS * PER_BAND + MAX_CROSSOVERS;
 const _: () = assert!(MAX_PORTS <= MAX_PARAM_PORTS);
 
@@ -81,13 +103,6 @@ const RATIO: usize = 2;
 const ATTACK: usize = 3;
 const RELEASE: usize = 4;
 const MAKEUP: usize = 5;
-
-/// A toggle cell's value: `>= 0.5` is on (so a NaN is off), as
-/// [`UnitParam::Bypass`] encodes it.
-#[inline]
-fn is_on(cell: &AtomicF64) -> bool {
-    cell.load(core::sync::atomic::Ordering::Acquire) >= 0.5
-}
 
 /// The handles on a [`MultibandCompressorNode`] once inserted: its
 /// [`ParamSet`] and the band meters. Clones share the cells.
@@ -126,19 +141,9 @@ impl MultibandControls {
     }
 }
 
-/// One band's cells.
-#[derive(Clone, Debug)]
+/// One band's meter and last finite settings: the non-cell state beside the node's cells.
+#[derive(Debug)]
 struct Band {
-    threshold: Param<Db>,
-    knee: Param<Db>,
-    ratio: Param<CompressionRatio>,
-    attack: Param<Seconds>,
-    release: Param<Seconds>,
-    makeup: Param<Db>,
-    /// `>= 0.5` bypasses the band ([`UnitParam::Bypass`]).
-    bypass: Arc<AtomicF64>,
-    /// `>= 0.5` solos the band ([`UnitParam::Solo`]).
-    solo: Arc<AtomicF64>,
     reduction: Param<Db>,
     /// Last finite threshold, knee, ratio, makeup, attack and release. Every one of
     /// them reaches the envelope follower, a recursive state that a single NaN or ±∞
@@ -146,17 +151,20 @@ struct Band {
     good: [LastGood<f64>; PER_BAND],
 }
 
+/// A clone keeps the last finite settings and starts its own meter, so a fork never moves
+/// or clears the live node's.
+impl Clone for Band {
+    fn clone(&self) -> Self {
+        Self {
+            reduction: Param::new(Db::UNITY),
+            good: self.good,
+        }
+    }
+}
+
 impl Band {
     fn new() -> Self {
         Self {
-            threshold: Param::new(DEFAULT_THRESHOLD),
-            knee: Param::new(Db::new(0.0)),
-            ratio: Param::new(DEFAULT_RATIO),
-            attack: Param::new(DEFAULT_ATTACK),
-            release: Param::new(DEFAULT_RELEASE),
-            makeup: Param::new(Db::new(0.0)),
-            bypass: Arc::new(AtomicF64::new(0.0)),
-            solo: Arc::new(AtomicF64::new(0.0)),
             reduction: Param::new(Db::UNITY),
             good: [
                 LastGood::new(DEFAULT_THRESHOLD.get(), 0.0),
@@ -169,37 +177,26 @@ impl Band {
         }
     }
 
-    /// Stops sharing every cell, keeping the values (and the meter, which starts again).
-    fn detach(&mut self) {
-        self.threshold.detach();
-        self.knee.detach();
-        self.ratio.detach();
-        self.attack.detach();
-        self.release.detach();
-        self.makeup.detach();
-        self.bypass = Arc::new(AtomicF64::new(
-            self.bypass.load(core::sync::atomic::Ordering::Acquire),
-        ));
-        self.solo = Arc::new(AtomicF64::new(
-            self.solo.load(core::sync::atomic::Ordering::Acquire),
-        ));
-        self.reduction = Param::new(Db::UNITY);
-    }
-
-    /// The band's settings at frame `at` of the block: the cells, or the values the
+    /// Band `b`'s settings at frame `at` of the block: the cells, or the values the
     /// graph drives on the band's ports (the threshold is read per frame by the
     /// bank, so its cell is the base it falls back to). A non-finite value reads as
     /// the last finite one.
-    fn read<F: Float>(&mut self, signals: &[Option<&[F]>; PER_BAND], at: usize) -> BandSettings {
+    fn read<F: Float>(
+        &mut self,
+        cells: &MultibandCells,
+        b: usize,
+        signals: &[Option<&[F]>; PER_BAND],
+        at: usize,
+    ) -> BandSettings {
         let driven = |k: usize| signals[k].map(|signal| signal[at].into());
         let mut take = |k: usize, cell: f64| self.good[k].read(driven(k).unwrap_or(cell));
-        let knee = take(KNEE, self.knee.load().get());
-        let ratio = take(RATIO, self.ratio.load().get());
-        let attack = take(ATTACK, self.attack.load().get());
-        let release = take(RELEASE, self.release.load().get());
-        let makeup = take(MAKEUP, self.makeup.load().get());
+        let knee = take(KNEE, cells.knee[b].load().get());
+        let ratio = take(RATIO, cells.ratio[b].load().get());
+        let attack = take(ATTACK, cells.attack[b].load().get());
+        let release = take(RELEASE, cells.release[b].load().get());
+        let makeup = take(MAKEUP, cells.makeup[b].load().get());
         // The threshold's control signal is the bank's own; only the base is read here.
-        let threshold = self.good[THRESHOLD].read(self.threshold.load().get());
+        let threshold = self.good[THRESHOLD].read(cells.threshold[b].load().get());
         BandSettings::new()
             .compressor(CompressorControls {
                 threshold: Db::new(threshold),
@@ -211,8 +208,8 @@ impl Band {
                 // The multiband compressor has no key filter: its bands read the split signal.
                 ..CompressorControls::DEFAULT
             })
-            .bypass(is_on(&self.bypass))
-            .solo(is_on(&self.solo))
+            .bypass(cells.bypass[b].get())
+            .solo(cells.solo[b].get())
     }
 }
 
@@ -249,8 +246,9 @@ struct PortSignals<'a, F: Float> {
 /// | `Solo`, band | toggle | `>= 0.5` solos the band |
 ///
 /// That is `bands * 6 + (bands - 1)` param ports the graph can modulate (27 at 4 bands, under
-/// `MAX_PARAM_PORTS`), in the order of [`BAND_PARAMS`] band by band and then the
-/// crossovers. The threshold is read per frame when driven; every other control is read on
+/// `MAX_PARAM_PORTS`), field by field (every band's threshold, then every band's knee, and so on
+/// through the [`BAND_PARAMS`] kinds, then the crossovers): a node reads a port by its address,
+/// never its index. The threshold is read per frame when driven; every other control is read on
 /// the stream grid, 16 frames from the last reset ([`COEFF_INTERVAL`]), so a cell write or a
 /// driven port reaches the render at the next grid point whatever the blocks. A non-finite
 /// write reads as unchanged (the last finite value stands). A crossover set that is not
@@ -259,7 +257,8 @@ struct PortSignals<'a, F: Float> {
 ///
 /// The toggles are cells with no port, as [`BusStripNode`](crate::BusStripNode)'s mute is:
 /// they are a block-rate on/off a control signal would only flap, and with them the ports would pass
-/// the graph's 32.
+/// the graph's 32. Each is a whole step, so [`ParamSet::set`] of a fraction (0.7) is refused by
+/// name; a cell written with a raw `0.5` or more reads as on.
 ///
 /// A [`reset`](Node::reset) and a clone (a fork) start from silence, and the next retarget lands
 /// whole, as a fresh node's first does. A block whose output holds a NaN or an infinity is
@@ -276,16 +275,19 @@ struct PortSignals<'a, F: Float> {
 /// gains.
 pub struct MultibandCompressorNode<F: Float + SimdLanes + Lerp> {
     rig: Rig,
+    cells: MultibandCells,
     /// What [`prepare`](Node::prepare) builds from the rate it is given: `None` until the
     /// node is prepared.
     tuned: Option<Tuned<F>>,
 }
 
-/// What the node is without a rate: its cells.
+/// What the node is without a rate, beside its cells.
+#[derive(Clone)]
 struct Rig {
     shape: BankShape,
     bands: Vec<Band>,
-    splits: Splits,
+    /// The last finite value of each crossover's cell or port.
+    cutoff_good: Vec<LastGood<f64>>,
     /// The last set of crossover frequencies that was valid.
     crossover: CrossoverControls,
 }
@@ -309,81 +311,82 @@ impl<F: Float + SimdLanes + Lerp> fmt::Debug for MultibandCompressorNode<F> {
     }
 }
 
-/// What a [`MultibandCompressorNode`] is made from: its bus and band count.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a [`MultibandCompressorNode`] is made from: its bus and band count, as
+/// `new(input, bands)`: a compressor of `bands` bands over the bus `input`, as wide as it. The
+/// node's ports name no speaker.
+///
+/// The crossovers start at 1 kHz (2 bands), 200 Hz and 3 kHz (3), or 120 Hz, 1 kHz and 6 kHz
+/// (4). Each band starts at a -18 dB threshold, 2:1, 10 ms attack, 100 ms release, hard knee,
+/// 0 dB makeup, neither bypassed nor soloed. The node has no rate until the graph's `prepare`
+/// gives it one, and renders silence before.
+///
+/// The rows are the band count's own, so the config has no chained option for them: they are
+/// set through the node's params.
+#[derive(Clone, Debug, Params)]
+#[params(
+    node = MultibandCompressorNode<F>,
+    cells = MultibandCells,
+    controls = MultibandControls,
+    node_generics(F: Float + SimdLanes + Lerp)
+)]
 pub struct MultibandCompressorConfig {
+    #[required]
     input: ChannelTopology,
+    #[required]
     bands: MultibandBands,
-}
-
-impl MultibandCompressorConfig {
-    /// A compressor of `bands` bands over the bus `input`, as wide as it. The node's ports
-    /// name no speaker.
-    ///
-    /// The crossovers start at 1 kHz (2 bands), 200 Hz and 3 kHz (3), or
-    /// 120 Hz, 1 kHz and 6 kHz (4). Each band starts at a -18 dB threshold,
-    /// 2:1, 10 ms attack, 100 ms release, hard knee, 0 dB makeup, neither
-    /// bypassed nor soloed. The node has no rate until the graph's `prepare` gives it
-    /// one, and renders silence before.
-    #[must_use]
-    pub fn new(input: ChannelTopology, bands: MultibandBands) -> Self {
-        Self { input, bands }
-    }
+    #[param(Threshold, whole, count = usize::from(bands.get()), default = default_threshold)]
+    threshold: Vec<Db>,
+    #[param(Knee, whole, count = usize::from(bands.get()), default = default_knee)]
+    knee: Vec<Db>,
+    #[param(Ratio, whole, count = usize::from(bands.get()), default = default_ratio)]
+    ratio: Vec<CompressionRatio>,
+    #[param(Attack, whole, count = usize::from(bands.get()), default = default_attack)]
+    attack: Vec<Seconds>,
+    #[param(Release, whole, count = usize::from(bands.get()), default = default_release)]
+    release: Vec<Seconds>,
+    #[param(GainDb, whole, count = usize::from(bands.get()), default = default_makeup)]
+    makeup: Vec<Db>,
+    #[param(Cutoff, count = usize::from(bands.get()) - 1, default = default_crossover)]
+    cutoff: Vec<Hz>,
+    #[param(Bypass, stepped, count = usize::from(bands.get()), default = not_set)]
+    bypass: Vec<bool>,
+    #[param(Solo, stepped, count = usize::from(bands.get()), default = not_set)]
+    solo: Vec<bool>,
 }
 
 impl<F: Float + SimdLanes + Lerp> From<MultibandCompressorConfig> for MultibandCompressorNode<F> {
     fn from(config: MultibandCompressorConfig) -> Self {
-        let MultibandCompressorConfig { input, bands } = config;
-        let defaults = default_crossovers(bands);
-        let crossover = CrossoverControls::try_from(defaults)
+        let crossover = CrossoverControls::try_from(config.cutoff.as_slice())
             .expect("the default splits are positive and strictly increasing");
         Self {
             rig: Rig {
-                shape: BankShape::new(input, bands),
-                bands: (0..bands.get()).map(|_| Band::new()).collect(),
-                splits: Splits::new(defaults),
+                shape: BankShape::new(config.input, config.bands),
+                bands: (0..config.bands.get()).map(|_| Band::new()).collect(),
+                cutoff_good: config
+                    .cutoff
+                    .iter()
+                    .map(|f| LastGood::new(f.get(), 0.0))
+                    .collect(),
                 crossover,
             },
+            cells: MultibandCells::from_config(&config),
             tuned: None,
         }
     }
 }
 
-/// A multiband compressor's config holds its bus and band count, its structure; every band's
-/// controls and the crossovers start at the defaults [`new`](MultibandCompressorConfig::new) lists.
-impl<F: Float + SimdLanes + Lerp> NodeConfig<F> for MultibandCompressorConfig {
-    type Node = MultibandCompressorNode<F>;
-
-    fn build(&self, _: &HostValues) -> MultibandCompressorNode<F> {
-        MultibandCompressorNode::from(*self)
-    }
-
-    fn same_structure(&self, other: &Self) -> bool {
-        self == other
-    }
-
-    fn initials(&self) -> Initials {
-        let band = |kind, value: f64| (kind, value);
-        let per_band = [
-            band(UnitParam::Threshold, DEFAULT_THRESHOLD.get()),
-            band(UnitParam::Knee, 0.0),
-            band(UnitParam::Ratio, DEFAULT_RATIO.get()),
-            band(UnitParam::Attack, DEFAULT_ATTACK.get()),
-            band(UnitParam::Release, DEFAULT_RELEASE.get()),
-            band(UnitParam::GainDb, 0.0),
-            band(UnitParam::Bypass, 0.0),
-            band(UnitParam::Solo, 0.0),
-        ];
-        let mut initials = Initials::new();
-        for b in 0..self.bands.get() {
-            for (kind, value) in per_band {
-                initials = initials.param(UnitAddr::new(kind, b), value);
-            }
+/// The controls the node hands out: its [`ParamSet`] and a handle on each band's meter.
+impl<F: Float + SimdLanes + Lerp> NodeControls<MultibandCompressorNode<F>> for MultibandControls {
+    fn from_node(params: ParamSet, node: &MultibandCompressorNode<F>) -> Self {
+        Self {
+            params,
+            reductions: node
+                .rig
+                .bands
+                .iter()
+                .map(|b| b.reduction.handle())
+                .collect(),
         }
-        for (i, split) in (0u8..).zip(default_crossovers(self.bands)) {
-            initials = initials.param(UnitAddr::new(UnitParam::Cutoff, i), split.get());
-        }
-        initials
     }
 }
 
@@ -423,22 +426,28 @@ impl Rig {
     /// The settings at frame `at` of the block, at `rate`.
     fn read<F: Float>(
         &mut self,
+        cells: &MultibandCells,
         rate: SampleRate,
         signals: &PortSignals<'_, F>,
         at: usize,
     ) -> MultibandSettings {
         let nb = self.bands.len();
-        // `read` fits every entry to the rate, so only a set that is out of order or not
-        // above 0 is refused, and the last good one stands.
-        let targets = self
-            .splits
-            .read(rate, |i| signals.cutoff[i].map(|l| l[at].into()));
+        // Every crossover once: the block's driven value where a port has one, else the cell's,
+        // held to the last finite value and fitted to the rate. `fit_to_rate` fits every entry,
+        // so only a set that is out of order or not above 0 is refused, and the last good one
+        // stands.
+        let mut targets = [Hz::ZERO; MAX_SPLITS];
+        for (i, (target, good)) in targets.iter_mut().zip(&mut self.cutoff_good).enumerate() {
+            let driven = signals.cutoff[i].map(|l| l[at].into());
+            *target = Hz::new(good.read(driven.unwrap_or_else(|| cells.cutoff[i].load().get())));
+        }
+        fit_to_rate(&mut targets[..nb - 1], rate);
         if let Ok(set) = CrossoverControls::try_from((&targets[..nb - 1], rate)) {
             self.crossover = set;
         }
         let mut bands = [BandSettings::new(); BankShape::MAX_BANDS];
         for (b, band) in self.bands.iter_mut().enumerate() {
-            bands[b] = band.read(&signals.band[b], at);
+            bands[b] = band.read(cells, b, &signals.band[b], at);
         }
         MultibandSettings::new()
             .crossover(self.crossover)
@@ -514,6 +523,7 @@ impl<F: Float + SimdLanes + Lerp> Tuned<F> {
     fn render_steps(
         &mut self,
         rig: &mut Rig,
+        cells: &MultibandCells,
         input: &[&[F]],
         output: &mut [&mut [F]],
         signals: &PortSignals<'_, F>,
@@ -529,7 +539,7 @@ impl<F: Float + SimdLanes + Lerp> Tuned<F> {
             },
             |_, _| None,
             |(tuned, rig, _), at, _| {
-                let target = rig.read(rate, signals, at);
+                let target = rig.read(cells, rate, signals, at);
                 (tuned.applied.as_ref() != Some(&target)).then_some(target)
             },
             |(tuned, ..), target| tuned.apply(target),
@@ -537,26 +547,6 @@ impl<F: Float + SimdLanes + Lerp> Tuned<F> {
         );
     }
 }
-
-// The params, band by band in the order of `BAND_PARAMS`, then a toggle pair
-// per band that is no port, then one crossover per split. The render reads
-// them by kind and band (`declared_param_at`), not by port. A band's make-up gain is addressed as
-// `GainDb`.
-tutti_graph_node::declare_params!([F: Float + SimdLanes + Lerp] MultibandCompressorNode<F>, n {
-    [b in 0..n.rig.bands.len()] {
-        Threshold => Db { whole } = &n.rig.bands[b].threshold,
-        Knee => Db { whole } = &n.rig.bands[b].knee,
-        Ratio => CompressionRatio { whole } = &n.rig.bands[b].ratio,
-        Attack => Seconds { whole } = &n.rig.bands[b].attack,
-        Release => Seconds { whole } = &n.rig.bands[b].release,
-        GainDb => Db { whole } = &n.rig.bands[b].makeup;
-        Bypass => bool = &n.rig.bands[b].bypass,
-        Solo => bool = &n.rig.bands[b].solo,
-    },
-    [i in 0..n.rig.bands.len() - 1] {
-        Cutoff => Hz = n.rig.splits.param(i),
-    },
-} config [] MultibandCompressorConfig);
 
 impl<F: Float + SimdLanes + Lerp> Node<F> for MultibandCompressorNode<F> {
     /// `channels` in, `channels` out; zero latency; a param port for each
@@ -623,13 +613,13 @@ impl<F: Float + SimdLanes + Lerp> Node<F> for MultibandCompressorNode<F> {
         let (mut output, written) = slice_out(outputs.iter_mut(), &(0..n));
         let (input, output) = (&input[..width], &mut output[..written]);
 
-        let Self { rig, tuned } = self;
+        let Self { rig, cells, tuned } = self;
         let Some(t) = tuned else {
             return Status::Silent;
         };
         let position = t.position;
         t.position += n as u64;
-        t.render_steps(rig, input, output, &signals, position);
+        t.render_steps(rig, cells, input, output, &signals, position);
 
         // Each band's deepest reduction in the block.
         let reading = t.bank.take_reading();
@@ -657,16 +647,12 @@ impl<F: Float + SimdLanes + Lerp> Node<F> for MultibandCompressorNode<F> {
 }
 
 /// Shares the control cells (the template a fork is taken from); the realization
-/// is a copy with its state empty.
+/// is a copy with its state empty and its own meters.
 impl<F: Float + SimdLanes + Lerp> Clone for MultibandCompressorNode<F> {
     fn clone(&self) -> Self {
         Self {
-            rig: Rig {
-                shape: self.rig.shape,
-                bands: self.rig.bands.clone(),
-                splits: self.rig.splits.clone(),
-                crossover: self.rig.crossover,
-            },
+            rig: self.rig.clone(),
+            cells: self.cells.clone(),
             tuned: self.tuned.as_ref().map(|t| {
                 let mut bank = t.bank.clone();
                 bank.reset();
@@ -677,63 +663,6 @@ impl<F: Float + SimdLanes + Lerp> Clone for MultibandCompressorNode<F> {
                     position: 0,
                 }
             }),
-        }
-    }
-}
-
-impl<F: Float + SimdLanes + Lerp> ParamNode<F> for MultibandCompressorNode<F> {
-    /// Every param declared, the bands' then the crossovers'.
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-
-    /// A clone with every cell detached at its value (the meters too) and
-    /// its state cleared.
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.rig.splits.detach();
-        for b in &mut fork.rig.bands {
-            b.detach();
-        }
-        fork.rig.clear_meters();
-        fork
-    }
-}
-
-/// Inserted with its [`MultibandControls`] as its controls; a fork starts
-/// from the values last set through its params.
-impl<F: Float + SimdLanes + Lerp> IntoNode<F> for MultibandCompressorNode<F> {
-    type Controls = MultibandControls;
-
-    fn into_parts(self) -> NodeParts<MultibandControls, F> {
-        let reductions = self
-            .rig
-            .bands
-            .iter()
-            .map(|b| b.reduction.handle())
-            .collect();
-        let NodeParts {
-            node,
-            controls,
-            fork,
-            params,
-            cells,
-            reclaimer,
-            published,
-            adopted,
-        } = tutti_graph_node::param_parts(self);
-        NodeParts {
-            node,
-            controls: MultibandControls {
-                params: controls,
-                reductions,
-            },
-            fork,
-            params,
-            cells,
-            reclaimer,
-            published,
-            adopted,
         }
     }
 }

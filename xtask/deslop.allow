@@ -251,15 +251,7 @@ field-leak tutti_midi_runtime::outbound::machine_control_out::MachineControlSend
 field-leak tutti_midi_runtime::schedule::clip_node::ClipEvents::events
 field-leak tutti_node_contract::rig::Direct::node
 field-leak tutti_nodes::dynamics::limiter::LimiterKernel::detection
-field-leak tutti_nodes::dynamics::multiband::Band::attack
-field-leak tutti_nodes::dynamics::multiband::Band::bypass
-field-leak tutti_nodes::dynamics::multiband::Band::knee
-field-leak tutti_nodes::dynamics::multiband::Band::makeup
-field-leak tutti_nodes::dynamics::multiband::Band::ratio
 field-leak tutti_nodes::dynamics::multiband::Band::reduction
-field-leak tutti_nodes::dynamics::multiband::Band::release
-field-leak tutti_nodes::dynamics::multiband::Band::solo
-field-leak tutti_nodes::dynamics::multiband::Band::threshold
 field-leak tutti_nodes::dynamics::multiband::MultibandCompressorNode::rig
 field-leak tutti_nodes::oversampled::Oversampled::plan
 field-leak tutti_plugin_db::loadable::Loadable::plugin

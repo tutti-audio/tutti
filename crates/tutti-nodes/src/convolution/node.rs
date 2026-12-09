@@ -10,7 +10,7 @@
 //!
 //! **An IR's FFT partitions are stored once**, in its
 //! [`IrSpectra`](tutti_dsp::IrSpectra) behind an `Arc`: a shared IR is read by every
-//! channel, and a fork of the node ([`ParamNode::fork_fresh`]) reads the live node's, since
+//! channel, and a fork of the node ([`ParamNode::fork_fresh`](tutti_graph_node::ParamNode::fork_fresh)) reads the live node's, since
 //! nothing writes them after they are built. Each channel and each fork keeps only its own
 //! running state.
 
@@ -517,8 +517,8 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`]): inserted, it offers the wet gain as its one param
-/// ([`UnitParam::Volume`]), also set through [`gain`](Self::gain). A fork has the gain as
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, it offers the wet gain as its
+/// one param ([`UnitParam::Volume`]). A fork has the gain as
 /// it is when forked, shares no cell with the live node, and shares its IR
 /// spectra, which are read-only.
 ///

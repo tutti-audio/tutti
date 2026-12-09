@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::{RATE, mean, prepared, render_chunked, render_f64, sine};
 use core::f64::consts::PI;
 use tutti_fixtures::signal::amplitude_at;
+use tutti_graph_node::{IntoNode, ParamNode};
 use tutti_node_contract::{Direct, drive};
 use tutti_units::UnitAddr;
 
@@ -80,6 +81,22 @@ impl Bd<'_> {
     fn set_solo(&self, on: bool) {
         self.put(UnitParam::Solo, f32::from(on));
     }
+}
+
+/// The port the node's shape gives the param of `kind` at `index`: a driven read finds a port by
+/// its address, never by a position.
+fn port_of<F: Float + SimdLanes + Lerp>(
+    n: &MultibandCompressorNode<F>,
+    kind: UnitParam,
+    index: u8,
+) -> usize {
+    let addr = UnitAddr::new(kind, index);
+    n.shape()
+        .params
+        .as_slice()
+        .iter()
+        .position(|&a| a == addr)
+        .unwrap_or_else(|| panic!("a port at {addr:?}"))
 }
 
 fn node(bands: u8) -> (MultibandCompressorNode<f32>, Ctl) {
@@ -652,11 +669,47 @@ fn a_fork_has_its_own_meter() {
     let (n, c) = node(2);
     c.band(0).set_threshold(-20.0);
     c.band(0).set_ratio(4.0);
-    let live = n.clone();
     let mut fork = prepared(n.fork_fresh());
     render_chunked(&mut fork, &[vec![0.5f32; 4_096]], 512);
     assert!(fork.gain_reduction_db(0) > Db::new(5.0));
-    assert_eq!(live.gain_reduction_db(0), Db::UNITY);
+    assert_eq!(n.gain_reduction_db(0), Db::UNITY);
+}
+
+/// A fork of a node that has run clears no meter of the live node: the fork's `reset` clears
+/// its own.
+#[test]
+fn a_fork_leaves_the_live_nodes_meter_where_it_was() {
+    let (n, c) = node(2);
+    c.band(0).set_threshold(-20.0);
+    c.band(0).set_ratio(4.0);
+    let mut live = prepared(n);
+    render_chunked(&mut live, &[vec![0.5f32; 4_096]], 512);
+    let metered = live.gain_reduction_db(0);
+    assert!(metered > Db::new(5.0));
+    let fork = live.fork_fresh();
+    assert_eq!(fork.gain_reduction_db(0), Db::UNITY);
+    assert_eq!(live.gain_reduction_db(0), metered);
+}
+
+/// A toggle is a whole step: a bypass or solo of a fraction is refused by name and writes
+/// nothing, and a whole step lands.
+#[test]
+fn a_toggle_set_takes_a_whole_step_only() {
+    let (_, c) = node(3);
+    for kind in [UnitParam::Bypass, UnitParam::Solo] {
+        let addr = UnitAddr::new(kind, 1);
+        assert_eq!(
+            c.set.set(addr, 0.7),
+            Err(tutti_graph_node::SetError::Refused {
+                param: addr,
+                value: 0.7
+            })
+        );
+        assert_eq!(c.set.get(addr), Some(0.0));
+        assert_eq!(c.set.set(addr, 1.0), Ok(()));
+        assert_eq!(c.set.get(addr), Some(1.0));
+        assert_eq!(c.set.get(UnitAddr::new(kind, 0)), Some(0.0));
+    }
 }
 
 /// The fork the graph takes (`into_parts().fork`) renders from the values
@@ -739,22 +792,20 @@ fn the_shape_declares_the_indexed_ports() {
     assert_eq!(s.cost, Cost::Heavy);
     assert_eq!(s.params.len(), 4 * 6 + 3);
     assert!(s.params.len() <= MAX_PARAM_PORTS);
-    for (b, band) in s.params.as_slice().chunks(6).take(4).enumerate() {
-        let want: Vec<_> = BAND_PARAMS
-            .into_iter()
-            .map(|k| UnitAddr::new(k, b as u8))
-            .collect();
-        assert_eq!(band, &want[..], "band {b}");
-    }
-    let tail: Vec<_> = (0..3)
-        .map(|i| UnitAddr::new(UnitParam::Cutoff, i))
+    // Field-major: each kind across the bands, then the crossovers.
+    let want: Vec<_> = BAND_PARAMS
+        .into_iter()
+        .flat_map(|k| (0..4).map(move |b| UnitAddr::new(k, b)))
+        .chain((0..3).map(|i| UnitAddr::new(UnitParam::Cutoff, i)))
         .collect();
-    assert_eq!(&s.params.as_slice()[24..], &tail[..]);
-    let two = MultibandCompressorNode::<f32>::from(MultibandCompressorConfig::new(
-        ChannelTopology::MONO,
-        MultibandBands::of(2),
-    ));
-    assert_eq!(two.shape().params.len(), 2 * 6 + 1);
+    assert_eq!(s.params.as_slice(), &want[..]);
+    for bands in 2..=4usize {
+        let n = MultibandCompressorNode::<f32>::from(MultibandCompressorConfig::new(
+            ChannelTopology::MONO,
+            MultibandBands::new(bands as u8).unwrap(),
+        ));
+        assert_eq!(n.shape().params.len(), 6 * bands + (bands - 1));
+    }
 }
 
 /// Port `k`'s base is the cell of the address the shape names for it,
@@ -960,8 +1011,8 @@ fn a_driven_makeup_port_moves_its_band() {
     let (n, c) = node(2);
     unity(&c);
     c.band(1).set_solo(true);
+    let port = port_of(&n, UnitParam::GainDb, 1);
     let mut n = prepared(n);
-    let port = PER_BAND + 5;
     let x = sine(10_000.0, FS, SETTLE + WINDOW);
     let signal = [6.0f32; 512];
     let mut params: Vec<Option<&[f32]>> = vec![None; port + 1];
@@ -983,8 +1034,9 @@ fn a_driven_makeup_port_moves_its_band() {
 /// DC 0.5 is all band 0, at 4:1 over -30 dB: `(-6.02 + 30) * 3/4` dB.
 #[test]
 fn a_driven_threshold_port_is_read_per_frame_by_its_band() {
-    let meter_driving = |port: usize| {
+    let meter_driving = |band: u8| {
         let (n, c) = node(2);
+        let port = port_of(&n, UnitParam::Threshold, band);
         for b in 0..2 {
             c.band(b).set_threshold(0.0);
             c.band(b).set_ratio(4.0);
@@ -1008,7 +1060,7 @@ fn a_driven_threshold_port_is_read_per_frame_by_its_band() {
     let reduction = (20.0 * libm::log10(0.5) + 30.0) * 0.75;
     let driven = meter_driving(0).get();
     assert!((driven - reduction).abs() < 0.01, "{driven} vs {reduction}");
-    let other = meter_driving(PER_BAND);
+    let other = meter_driving(1);
     assert!(
         other < Db::new(1e-3),
         "band 1's port reduced band 0: {other:?}"
@@ -1032,7 +1084,7 @@ fn a_driven_control_is_sampled_on_the_grid_not_at_the_blocks_end() {
     let mut n = prepared(n);
     // 24000 frames: the block that follows begins on a grid point.
     render_chunked(&mut n, &[vec![0.5f32; SETTLE]], 512);
-    let port = 2;
+    let port = port_of(&n, UnitParam::Ratio, 0);
     let mut signal = [1.0f32; 256];
     signal[128..].fill(8.0);
     let mut params: Vec<Option<&[f32]>> = vec![None; port + 1];
@@ -1052,16 +1104,15 @@ fn a_driven_control_is_sampled_on_the_grid_not_at_the_blocks_end() {
     assert!(y[255] < 0.3, "not reduced after it: {}", y[255]);
 }
 
-/// A driven crossover port moves its crossover: port `bands * 6` is
-/// crossover 0, and a driven 2 kHz leaves a 2 kHz tone at half amplitude
+/// A driven crossover port moves its crossover: the port at `Cutoff` 0, and a driven 2 kHz leaves a 2 kHz tone at half amplitude
 /// in band 0 (soloed).
 #[test]
 fn a_driven_crossover_port_moves_the_split() {
     let (n, c) = node(2);
     unity(&c);
     c.band(0).set_solo(true);
+    let port = port_of(&n, UnitParam::Cutoff, 0);
     let mut n = prepared(n);
-    let port = 2 * PER_BAND;
     let x = sine(2_000.0, FS, SETTLE + WINDOW);
     let signal = [2_000.0f32; 512];
     let mut params: Vec<Option<&[f32]>> = vec![None; port + 1];
@@ -1156,8 +1207,13 @@ fn any_block_size_gives_the_same_bits() {
             MultibandBands::of(3),
         ));
         let c = Ctl::new(&n);
+        let ports = n.shape().params.len();
+        let (makeup_port, threshold_port, cutoff_port) = (
+            port_of(&n, UnitParam::GainDb, 1),
+            port_of(&n, UnitParam::Threshold, 0),
+            port_of(&n, UnitParam::Cutoff, 0),
+        );
         let mut n = prepared(n);
-        let ports = 3 * PER_BAND + 2;
         let mut out = vec![Vec::new(), Vec::new()];
         // Cell writes at these stream frames, blocks cut there.
         let writes = [1_000usize, 2_500];
@@ -1173,9 +1229,9 @@ fn any_block_size_gives_the_same_bits() {
             let stop = writes.iter().copied().find(|&w| w > at).unwrap_or(len);
             let end = (at + block).min(stop);
             let mut params: Vec<Option<&[f32]>> = vec![None; ports];
-            params[MAKEUP + PER_BAND] = Some(&makeup[at..end]);
-            params[THRESHOLD] = Some(&threshold[at..end]);
-            params[3 * PER_BAND] = Some(&cutoff[at..end]);
+            params[makeup_port] = Some(&makeup[at..end]);
+            params[threshold_port] = Some(&threshold[at..end]);
+            params[cutoff_port] = Some(&cutoff[at..end]);
             let inputs = [&x[0][at..end], &x[1][at..end]];
             for (o, y) in
                 out.iter_mut()

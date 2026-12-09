@@ -133,7 +133,6 @@ fn dynamics::limiter::LimiterConfig::controls
 fn dynamics::limiter::LimiterConfig::detection
 fn dynamics::limiter::LimiterConfig::lookahead
 fn dynamics::limiter::LimiterConfig::new
-fn dynamics::multiband::MultibandCompressorConfig::new
 fn dynamics::multiband::MultibandCompressorNode::bands
 fn dynamics::multiband::MultibandCompressorNode::gain_reduction_db
 fn dynamics::multiband::MultibandCompressorNode::layout
