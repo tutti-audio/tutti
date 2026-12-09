@@ -27,8 +27,8 @@
 //! translated, or `None`. [`Message::to_midi2`](tutti_ump::Message::to_midi2)
 //! translates a whole [`Message`](tutti_ump::Message) and passes every other
 //! kind through, for an edge that forwards what it does not read (a plugin
-//! host's MIDI output). [`Ump::from_midi1_bytes`](tutti_ump::Ump::from_midi1_bytes)
-//! is the same for the wire bytes of one MIDI 1.0 message.
+//! host's MIDI output). [`parse_exact`](tutti_ump::parse_exact) reads the wire
+//! bytes of one MIDI 1.0 message, which `to_midi2` then translates.
 //!
 //! [`read()`](fn@read) parses one whole System Exclusive message as a Universal one
 //! ([`Universal`]: Identity Request and Reply, General MIDI On and Off, Master

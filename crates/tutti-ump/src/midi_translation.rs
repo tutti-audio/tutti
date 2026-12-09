@@ -3,8 +3,7 @@
 //! voice types, and the methods that apply them to a [`Message`] or a packet.
 
 use crate::{
-    Attribute, BendValue, ControlValue, Message, MidiGroup, NoteVelocity, U7, U14, Ump, Voice1,
-    Voice2, parse_exact, scale,
+    Attribute, BendValue, ControlValue, Message, NoteVelocity, U7, U14, Voice1, Voice2, scale,
 };
 
 /// The release velocity a MIDI 1.0 Note On at velocity 0 becomes (M2-104
@@ -265,20 +264,5 @@ impl Message {
             )),
             other => Ok(other),
         }
-    }
-}
-
-impl Ump {
-    /// The packet for the MIDI 1.0 message at the start of `bytes` (a plugin's
-    /// or a file's wire bytes, padding after the message ignored), in `group`:
-    /// read by [`parse_exact`] and made MIDI 2.0 by [`Message::to_midi2`], so a
-    /// channel voice message is MIDI 2.0 and a System one is as it is.
-    ///
-    /// `None` when `parse_exact` reads none: a SysEx or undefined status, a
-    /// message cut short, or a data byte with its top bit set.
-    #[inline]
-    #[must_use]
-    pub fn from_midi1_bytes(group: MidiGroup, bytes: &[u8]) -> Option<Self> {
-        parse_exact(group, bytes).map(|message| Self::from(message.to_midi2()))
     }
 }

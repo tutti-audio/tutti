@@ -13,7 +13,7 @@
 
 use tutti_derive::RawEnum;
 
-use crate::{Attribute, NoteNumber, NoteVelocity, U4, Voice2};
+use crate::{ArticulationAttribute, Attribute, NoteNumber, NoteVelocity, U4, Voice2};
 
 /// The Subclasses of Classification `0x10`, Core Sounds - Sustains and
 /// Strikes (M2-123 §5.2.1, Table 8).
@@ -1008,62 +1008,5 @@ impl TryFrom<Attribute> for NoteOffArticulation {
             variation: U4::masked((data >> 8) as u8),
             string: StringAssignment::from_bits(data),
         })
-    }
-}
-
-/// A Note On or Note Off attribute of an M2-123 articulation type (`0x10` to
-/// `0x1F`), with its data. [`NoteArticulation::to_attribute`] and
-/// [`NoteOffArticulation::to_attribute`] write one for a defined articulation;
-/// the decoder reads one for any type of the range, a reserved Classification
-/// included, which `NoteArticulation`'s `TryFrom<Attribute>` then refuses by name.
-///
-/// ```compile_fail,E0451
-/// use tutti_ump::ArticulationAttribute;
-/// let _ = ArticulationAttribute { kind: 0x18, data: 0 };
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "(u8, u16)", into = "(u8, u16)"))]
-pub struct ArticulationAttribute {
-    kind: u8,
-    data: u16,
-}
-
-// The serde form is the `(kind, data)` pair, read back only for a kind of the
-// articulation range.
-#[cfg(feature = "serde")]
-impl TryFrom<(u8, u16)> for ArticulationAttribute {
-    type Error = &'static str;
-
-    fn try_from((kind, data): (u8, u16)) -> Result<Self, Self::Error> {
-        match kind {
-            0x10..=0x1F => Ok(Self { kind, data }),
-            _ => Err("an articulation attribute type is 0x10 to 0x1F"),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<ArticulationAttribute> for (u8, u16) {
-    fn from(attribute: ArticulationAttribute) -> Self {
-        (attribute.kind, attribute.data)
-    }
-}
-
-impl ArticulationAttribute {
-    pub(crate) const fn wire(kind: u8, data: u16) -> Self {
-        Self { kind, data }
-    }
-
-    /// The attribute type, `0x10..=0x1F`.
-    #[must_use]
-    pub const fn kind(self) -> u8 {
-        self.kind
-    }
-
-    /// The attribute data.
-    #[must_use]
-    pub const fn data(self) -> u16 {
-        self.data
     }
 }

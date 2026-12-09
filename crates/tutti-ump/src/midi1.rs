@@ -9,8 +9,8 @@ use core::iter::FusedIterator;
 use core::slice;
 
 use crate::field::{U7, U14};
-use crate::message::{Address, Bank, Message, Sysex7Packet, SysexStatus, System, Voice1};
-use crate::{CCNumber, MidiChannel, MidiGroup, NoteNumber, Ump};
+use crate::message::{Bank, Message, Sysex7Packet, SysexStatus, System, Voice1};
+use crate::{Address, CCNumber, MidiChannel, MidiGroup, NoteNumber, Ump};
 
 // ---- bytes out ---------------------------------------------------------------
 
