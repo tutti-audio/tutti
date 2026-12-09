@@ -2,8 +2,9 @@
 //! run in process because the shared AU registers in process only (an
 //! in-process registration is visible to this process only, and a served run
 //! would need a system install or a registration in the server's production
-//! code). The refused-pull count's wire is covered by
-//! `tutti-plugin-server`'s `tests` over a real `tutti_au_host` unit.
+//! code). The refused-pull count's wire is covered by `tutti-plugin-server`'s
+//! `render.rs` test `a_real_aus_refused_pull_crosses_the_wire_in_each_blocks_refusals`,
+//! which serves the shared AU through the server's load and render path.
 #![cfg(target_os = "macos")]
 
 tutti_plugin_contract::contract!(
@@ -104,7 +105,8 @@ mod ramped {
 /// host answers per pull.
 ///
 /// A pull on a bus other than 0 is answered with flagged silence; the bus-1 case
-/// below pins that.
+/// below pins that. Staging host audio for input elements beyond 0 is Missing
+/// (work to do, follow-up row `au-input-elements`): tutti hosts one AU input bus.
 mod pulls {
     use tutti_au_host::AuLoaded;
     use tutti_buffers::FloatWidth;
@@ -175,6 +177,7 @@ mod pulls {
     /// A pull for an input bus the host staged nothing for is answered with
     /// silence flagged as silence, and the staged bus is answered as before.
     ///
+    /// Spec: tutti.process.au#3
     #[test]
     fn a_pull_for_a_bus_with_no_input_is_flagged_silence() {
         let mut a = active_pulling(spec::PULLS_AND_SECOND_BUS);
