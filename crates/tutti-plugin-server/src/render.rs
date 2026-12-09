@@ -2387,6 +2387,51 @@ mod tests {
         assert_eq!(losses.refused_blocks, 0);
         assert_eq!(losses.back_refused, 0);
     }
+    /// **A replaced helper pool is never dropped on the render side**: with
+    /// the back queue full, the pool a second `Helpers` or an `Unseat`
+    /// replaces waits on the render side, and no later command is applied
+    /// until the queue has taken it and the main thread has reaped it.
+    #[test]
+    fn a_replaced_helper_pool_waits_for_the_back_queue_and_holds_later_commands() {
+        let pool = || {
+            WorkerPool::builder()
+                .num_threads(2)
+                .build()
+                .expect("a pool")
+        };
+        let replaced = [
+            ToRender::Helpers(Some(pool())),
+            ToRender::Helpers(None),
+            ToRender::Unseat,
+        ];
+        for replacing in replaced {
+            let (mut link, mut side) = link().expect("bells");
+            link.tell(ToRender::Helpers(Some(pool())));
+            side.drain();
+            assert!(side.helpers.is_some() && side.retired.is_none());
+
+            let mut wanted = RenderConfig::new();
+            wanted.max_block = 512;
+            link.tell(replacing);
+            link.tell(ToRender::Config(wanted));
+            // `send` reaps, so the queue is filled after both are told.
+            for _ in 0..COMMANDS {
+                side.give_back(Back::Failure(BlockFault("full")));
+            }
+            side.drain();
+            assert!(side.retired.is_some(), "the pool waits, undropped");
+            assert_eq!(side.config.max_block, 0, "the later command waits");
+            assert_eq!(link.losses().back_refused, 0, "the pool is not dropped");
+
+            link.reap();
+            side.drain();
+            assert!(side.retired.is_none(), "the queue took the pool");
+            assert_eq!(side.config.max_block, 512, "the held command ran");
+            assert_eq!(link.losses().back_refused, 0);
+            link.reap();
+        }
+    }
+
     /// **A command nothing could take is counted** in the losses: with the render
     /// side gone, each command the main thread tells is refused, and none of
     /// them is counted twice.
