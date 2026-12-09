@@ -280,9 +280,10 @@ impl ClapProcessor {
         self.scratch.out_param_points_dropped
     }
 
-    /// Output events the plugin pushed past their room, each refused: the
-    /// plugin's `try_push` returned `false` rather than the host growing its
-    /// list on the audio thread. The rooms are separate: 256 events other
+    /// Output events the plugin pushed that were refused: the plugin's
+    /// `try_push` returned `false` for an event outside the block or earlier
+    /// than one already pushed (a note end is exempt), or past its room
+    /// rather than the host growing its list on the audio thread. The rooms are separate: 256 events other
     /// than parameter values (notes, MIDI, expressions), so a parameter flood
     /// never refuses a note-off, and every parameter's points for a block of
     /// the block size it was activated for. Past the parameter room
@@ -405,7 +406,7 @@ impl ClapProcessor {
         self.scratch.input_events.clamp_times(num_samples);
         self.scratch.input_events.sort_by_time();
 
-        self.scratch.output_events.clear();
+        self.scratch.output_events.begin_block(num_samples);
 
         self.do_process(audio, num_samples, transport, helpers, drained)
     }

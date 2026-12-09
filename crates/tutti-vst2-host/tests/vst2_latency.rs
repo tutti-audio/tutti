@@ -77,6 +77,19 @@ fn set_late_latency(samples: i32) {
     std::mem::forget(lib);
 }
 
+/// Call a `extern "C" fn(i32)` switch of the probe.
+fn set_switch_i32(symbol: &[u8], value: i32) {
+    let path = Path::new(tutti_fixtures::vst2_probe());
+    // SAFETY: the path is the cdylib this crate's dev-dependency built.
+    let lib = unsafe { libloading::Library::new(path) }.expect("re-open reference plugin");
+    // SAFETY: the probe exports the switch as `extern "C" fn(i32)`.
+    let f: libloading::Symbol<extern "C" fn(i32)> =
+        unsafe { lib.get(symbol) }.expect("probe switch");
+    f(value);
+    // Leaked like `set_late_latency`'s: the switch lives in the image.
+    std::mem::forget(lib);
+}
+
 /// Holds the lock and clears the switch on drop, so a failing assertion cannot
 /// leave a latency-declaring probe behind for the next suite in this binary.
 struct Probe {
@@ -103,6 +116,7 @@ impl Probe {
 impl Drop for Probe {
     fn drop(&mut self) {
         set_late_latency(0);
+        set_switch_i32(b"tutti_vst2_probe_set_resume_latency\0", 0);
     }
 }
 
@@ -202,5 +216,47 @@ fn a_sample_rate_change_can_be_followed_by_a_fresh_read() {
         instance.loaded().latency_samples(),
         Samples::new(recomputed as usize),
         "after a rate change the host must re-ask; the load-time figure is stale"
+    );
+}
+
+/// Latency a plugin declares only when it is turned on is read after the turn
+/// on, not before.
+///
+/// The probe writes `initialDelay` at `effMainsChanged(1)`. A loaded plugin
+/// not yet activated reads 0; after the activation (which resumes it) the
+/// accessor and the wiring both show the figure.
+/// Spec: tutti.timing.vst2#1
+#[test]
+fn latency_set_at_resume_shows_after_activation_and_not_before() {
+    let _probe = Probe::acquire();
+    set_switch_i32(b"tutti_vst2_probe_set_resume_latency\0", LATE_LATENCY);
+
+    let loaded = tutti_vst2_host::Vst2Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        tutti_fixtures::vst2_probe(),
+    )
+    .expect("the probe must load");
+    assert_eq!(
+        loaded.latency_samples(),
+        Samples::new(0),
+        "the plugin has not been turned on"
+    );
+
+    let instance = Active::activate(
+        loaded,
+        active::prepare_for(SAMPLE_RATE, BLOCK, tutti_buffers::FloatWidth::F32),
+    )
+    .map_err(|(_, e)| e)
+    .expect("the probe must activate");
+
+    assert_eq!(
+        instance.loaded().latency_samples(),
+        Samples::new(LATE_LATENCY as usize)
+    );
+    assert_eq!(
+        instance.plugin().wiring(main_thread()).latency_samples,
+        Samples::new(LATE_LATENCY as usize),
+        "the wiring read after the activation must show the figure set when turned on"
     );
 }

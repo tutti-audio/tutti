@@ -1924,7 +1924,8 @@ const SYSEX_BUFFER_BYTES: usize = 1024;
 /// The room of an [`OutputEventList`]: what the plugin's `try_push` may add
 /// in one block. A push past a room is refused (`false`, as CLAP lets it) and
 /// counted ([`events_refused`](OutputEventList::events_refused)), so the
-/// plugin's callback never grows the list on the audio thread.
+/// plugin's callback never grows the list on the audio thread. A push outside
+/// the block or out of time order is refused and counted the same way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputRooms {
     /// Events other than `PARAM_VALUE` (notes, MIDI, note expressions, SysEx,
@@ -2013,6 +2014,11 @@ pub struct OutputEventList {
     /// Pushes `try_push` refused since the list was built: see
     /// [`events_refused`](Self::events_refused).
     refused: u64,
+    /// The frame count of the block being processed, `None` for a list that
+    /// has no block (a parameter flush): see [`begin_block`](Self::begin_block).
+    block_end: Option<u32>,
+    /// The time of the latest event kept this block, a note end apart.
+    last_time: u32,
     /// Events the plugin sent from a port no Group has: see
     /// [`ports_dropped`](Self::ports_dropped).
     ports_dropped: u64,
@@ -2059,8 +2065,46 @@ impl OutputEventList {
             latest_ids: param_ids,
             coalesced: 0,
             refused: 0,
+            block_end: None,
+            last_time: 0,
             ports_dropped: 0,
         }
+    }
+
+    /// Empties the list for a block of `frames` frames and holds the pushes
+    /// to it until the next [`clear`](EventList::clear): an event at or past
+    /// `frames`, or earlier than one already kept, is refused. A note end is
+    /// exempt from both checks and does not move the order. A list without a
+    /// block (a flush) takes any time in any order.
+    pub(crate) fn begin_block(&mut self, frames: u32) {
+        self.clear();
+        self.block_end = Some(frames);
+    }
+
+    /// Whether an event at `time` may be kept: inside the block and not
+    /// before the latest one kept. Moves the order mark when it may.
+    fn admits(&mut self, event: &PluginEvent<'_>) -> bool {
+        let Some(block_end) = self.block_end else {
+            return true;
+        };
+        let (time, is_note_end) = match event {
+            PluginEvent::Note(e) => (e.header.time, e.header.type_ == CLAP_EVENT_NOTE_END),
+            PluginEvent::Midi(e) => (e.header.time, false),
+            PluginEvent::NoteExpression(e) => (e.header.time, false),
+            PluginEvent::ParamValue(e) => (e.header.time, false),
+            PluginEvent::ParamMod(e) => (e.header.time, false),
+            PluginEvent::ParamGesture(e) => (e.header.time, false),
+            PluginEvent::Sysex { event, .. } => (event.header.time, false),
+        };
+        if is_note_end {
+            return true;
+        }
+        if time >= block_end || time < self.last_time {
+            self.refused += 1;
+            return false;
+        }
+        self.last_time = time;
+        true
     }
 
     /// How many notes, note expressions, MIDI events and SysEx messages the
@@ -2077,8 +2121,10 @@ impl OutputEventList {
         &self.events
     }
 
-    /// Pushes the plugin's `try_push` made past their room, each refused
-    /// (the plugin was told `false`) rather than grown into: an event other
+    /// Pushes the plugin's `try_push` refused (the plugin was told `false`):
+    /// one at or past the end of the block, or earlier than one already kept
+    /// ([`begin_block`](Self::begin_block); a note end is exempt), and those
+    /// made past their room rather than grown into: an event other
     /// than `PARAM_VALUE` past [`OutputRooms::new`]'s room,
     /// or a `PARAM_VALUE` past the room set with
     /// [`OutputRooms::params`]'s room whose id is not one of the
@@ -2312,6 +2358,8 @@ impl EventList for OutputEventList {
     fn clear(&mut self) {
         self.param_pushed = 0;
         self.coalesced = 0;
+        self.block_end = None;
+        self.last_time = 0;
         for &i in &self.touched {
             self.latest[i as usize] = None;
         }
@@ -2340,6 +2388,9 @@ impl EventSink for OutputEventList {
         reason = "SysEx payloads are bounded well below u32::MAX"
     )]
     fn push(&mut self, event: PluginEvent<'_>) -> bool {
+        if !self.admits(&event) {
+            return false;
+        }
         if let PluginEvent::ParamValue(e) = &event {
             if self.param_pushed >= self.param_room {
                 return self.coalesce_param(e);
@@ -3251,6 +3302,79 @@ mod tests {
         assert_eq!(list.events().len(), 5);
         assert_eq!(list.events_refused(), 1);
         assert_eq!(list.lost(), 1 + 2);
+    }
+
+    /// A note-on pushed at `time`.
+    fn note_at(time: u32) -> PluginEvent<'static> {
+        match ClapEvent::note_on(time, 0, 60, 0.5) {
+            ClapEvent::NoteOn(e) => PluginEvent::Note(e),
+            _ => unreachable!(),
+        }
+    }
+
+    /// **An output event outside the block or earlier than one kept is
+    /// refused at the push and counted.** In a 64-frame block, notes at 5, 3,
+    /// 9 and 64 leave 5 and 9: the 3 is earlier than the 5 and the 64 is at
+    /// the block's end. Each answers `false` and counts once.
+    /// Spec: tutti.notes.amb#4
+    #[test]
+    fn output_outside_the_block_or_out_of_order_is_refused_and_counted() {
+        let mut list = OutputEventList::new(OutputRooms::new(8));
+        list.begin_block(64);
+        let kept: Vec<bool> = [5, 3, 9, 64]
+            .into_iter()
+            .map(|t| list.push(note_at(t)))
+            .collect();
+        assert_eq!(kept, [true, false, true, false]);
+        let times: Vec<u32> = list.events().iter().map(|e| e.header().time).collect();
+        assert_eq!(times, [5, 9]);
+        assert_eq!(list.events_refused(), 2);
+    }
+
+    /// **A note end is exempt from both checks and does not move the order.**
+    /// After a note at 9, a note end at 3 and another at 200 (past a 64-frame
+    /// block) are kept, and a note at 8 is still refused for being earlier
+    /// than the 9, one at 10 is kept.
+    /// Spec: tutti.notes.clap#5
+    #[test]
+    fn a_note_end_is_exempt_and_does_not_move_the_order() {
+        let mut list = OutputEventList::new(OutputRooms::new(8));
+        list.begin_block(64);
+        let note_end = |time| match note_at(time) {
+            PluginEvent::Note(mut e) => {
+                e.header.type_ = CLAP_EVENT_NOTE_END;
+                PluginEvent::Note(e)
+            }
+            _ => unreachable!(),
+        };
+        assert!(list.push(note_at(9)));
+        assert!(list.push(note_end(3)));
+        assert!(list.push(note_end(200)));
+        assert!(!list.push(note_at(8)), "the note ends moved no mark");
+        assert!(list.push(note_at(10)));
+        assert_eq!(list.events().len(), 4);
+        assert_eq!(list.events_refused(), 1);
+    }
+
+    /// **The order restarts with each block, and a list with no block takes
+    /// any time in any order.** After `clear` and a new `begin_block` a note
+    /// at 1 follows a block that ended at 40; a list that never began a block
+    /// (a parameter flush) keeps notes at 900 then 2, and a block's end is
+    /// forgotten by `clear`.
+    /// Spec: tutti.notes.amb#4
+    #[test]
+    fn the_order_restarts_per_block_and_a_flush_list_is_unbounded() {
+        let mut list = OutputEventList::new(OutputRooms::new(8));
+        list.begin_block(64);
+        assert!(list.push(note_at(40)));
+        list.clear();
+        list.begin_block(64);
+        assert!(list.push(note_at(1)), "the earlier block's 40 is forgotten");
+
+        list.clear();
+        assert!(list.push(note_at(900)));
+        assert!(list.push(note_at(2)));
+        assert_eq!(list.events_refused(), 0);
     }
 
     /// **A SysEx message past the pool or past a buffer is refused and

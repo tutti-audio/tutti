@@ -77,9 +77,10 @@ pub use probe::{ClapProbe, ClapSwitch};
 pub mod threading;
 
 pub use threading::{
-    CMD_LOG_ALL_SEVERITIES, CMD_NONE, CMD_REGISTER_FD, CMD_REGISTER_TIMER, CMD_REQUEST_PROCESS,
-    CMD_REQUEST_RESTART, CMD_UNREGISTER_FD, CMD_UNREGISTER_TIMER,
-    CMD_UNREGISTER_TIMER_IN_DEACTIVATE, SITE_COUNT, Site, ThreadAnswer, ThreadCapture,
+    CMD_LOG_ALL_SEVERITIES, CMD_NONE, CMD_REGISTER_FD, CMD_REGISTER_TIMER,
+    CMD_REGISTER_TIMER_IN_ON_TIMER, CMD_REQUEST_PROCESS, CMD_REQUEST_RESTART, CMD_UNREGISTER_FD,
+    CMD_UNREGISTER_TIMER, CMD_UNREGISTER_TIMER_IN_DEACTIVATE, CMD_UNREGISTER_TIMER_IN_ON_TIMER,
+    SITE_COUNT, Site, ThreadAnswer, ThreadCapture,
 };
 
 /// PARAMS + STATE probe: `clap.params`, `clap.state`, `clap.state-context/2`,
@@ -597,8 +598,9 @@ unsafe extern "C" fn plugin_process(
     // whole point.
     unsafe {
         rt_probe::emit_sysex_output(p);
-        rt_probe::emit_param_output(p);
-        echo_notes(p);
+        let echoed_to = echo_notes(p);
+        rt_probe::emit_param_output(p, echoed_to);
+        rt_probe::emit_disordered_output(p);
     }
 
     // RT-HAZARD: log through `clap.log` from inside the host's `process`. CLAP
@@ -1531,24 +1533,27 @@ unsafe fn transport_event(p: &clap_process, index: usize) -> Option<(u32, clap_e
 
 /// [`RenderMode::Notes`]' MIDI thru: push every note event (CLAP note on/off,
 /// MIDI-1) the block received into its output events, unchanged, `time`
-/// included. Only in `Notes` mode, so no other suite sees MIDI-out.
+/// included. Only in `Notes` mode, so no other suite sees MIDI-out. Returns the
+/// latest time it pushed (0 when none), where later output must start to stay
+/// in time order.
 ///
 /// # Safety
 /// `p` must be the live `clap_process` the host passed to `process`.
-unsafe fn echo_notes(p: &clap_process) {
+unsafe fn echo_notes(p: &clap_process) -> u32 {
+    let mut last = 0;
     if RenderMode::from_u32(RENDER_MODE.load(Ordering::SeqCst)) != RenderMode::Notes {
-        return;
+        return last;
     }
     let (list, out) = (p.in_events, p.out_events);
     if list.is_null() || out.is_null() {
-        return;
+        return last;
     }
     let (Some(size_fn), Some(get_fn), Some(try_push)) =
         (unsafe { (*list).size }, unsafe { (*list).get }, unsafe {
             (*out).try_push
         })
     else {
-        return;
+        return last;
     };
     for i in 0..unsafe { size_fn(list) } {
         let hdr = unsafe { get_fn(list, i) };
@@ -1560,8 +1565,10 @@ unsafe fn echo_notes(p: &clap_process) {
             CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF | CLAP_EVENT_MIDI
         ) {
             unsafe { try_push(out, hdr) };
+            last = last.max(unsafe { (*hdr).time });
         }
     }
+    last
 }
 
 /// The most bytes of one input SysEx message the plugin records (see

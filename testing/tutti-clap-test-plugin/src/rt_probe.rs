@@ -13,6 +13,7 @@
 //! | [`crate::rt_probe::tutti_test_plugin_set_audio_thread_log_lines`] | `String` + stderr lock + `Mutex` in `clap.log` |
 //! | [`crate::rt_probe::tutti_test_plugin_set_param_output`] | output parameter queues dropped and regrown per block |
 //! | [`crate::rt_probe::tutti_test_plugin_set_param_output_own`] | a parameter flood starving note events of output room |
+//! | [`crate::rt_probe::tutti_test_plugin_set_disordered_output`] | output outside the block or out of time order |
 //! | [`WideLayout`]                 | a 16-inline pointer vector spilling to the heap |
 //!
 //! These are process-global switches because a `clap_process_status` is a
@@ -28,8 +29,8 @@ use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use clap_sys::events::{
-    CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_midi_sysex,
-    clap_event_param_value,
+    CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX, CLAP_EVENT_PARAM_VALUE, clap_event_header,
+    clap_event_midi, clap_event_midi_sysex, clap_event_param_value,
 };
 use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::host::clap_host;
@@ -431,13 +432,16 @@ pub unsafe extern "C" fn tutti_test_plugin_set_param_output_own(points: u32) {
 }
 
 /// Push the configured parameter output events into the host's output event
-/// list, parameter by parameter, each parameter's points in ascending time
-/// across the block. Point `k` of a parameter carries the value `k / points`,
-/// so a reader can tell which point a queue ended on.
+/// list, parameter by parameter. CLAP wants output in time order, so the
+/// events' times rise with their position in the flood, from `from` (the time
+/// of the last event pushed before it) to the end of the block: event `n` of
+/// `total` is at `from + n * (frames - from) / total`. Point `k` of a
+/// parameter carries the value `k / points`, so a reader can tell which point
+/// a queue ended on.
 ///
 /// # Safety
 /// `p` must be the live `clap_process` the host passed to `process`.
-pub(crate) unsafe fn emit_param_output(p: &clap_process) {
+pub(crate) unsafe fn emit_param_output(p: &clap_process, from: u32) {
     let params = PARAM_OUTPUT_PARAMS.load(Ordering::SeqCst);
     let points = PARAM_OUTPUT_POINTS.load(Ordering::SeqCst);
     if params == 0 || points == 0 || p.out_events.is_null() {
@@ -446,7 +450,8 @@ pub(crate) unsafe fn emit_param_output(p: &clap_process) {
     let Some(try_push) = (unsafe { (*p.out_events).try_push }) else {
         return;
     };
-    let frames = p.frames_count.max(1);
+    let span = u64::from(p.frames_count.saturating_sub(from));
+    let total = u64::from(params) * u64::from(points);
     let own = PARAM_OUTPUT_OWN.load(Ordering::SeqCst) != 0;
     let probe = crate::params_state::probe_params();
     for param in 0..params {
@@ -459,7 +464,9 @@ pub(crate) unsafe fn emit_param_output(p: &clap_process) {
             let ev = clap_event_param_value {
                 header: clap_event_header {
                     size: std::mem::size_of::<clap_event_param_value>() as u32,
-                    time: (u64::from(k) * u64::from(frames) / u64::from(points)) as u32,
+                    time: from
+                        + ((u64::from(param) * u64::from(points) + u64::from(k)) * span / total)
+                            as u32,
                     space_id: clap_sys::events::CLAP_CORE_EVENT_SPACE_ID,
                     type_: CLAP_EVENT_PARAM_VALUE,
                     flags: 0,
@@ -479,6 +486,57 @@ pub(crate) unsafe fn emit_param_output(p: &clap_process) {
                 )
             };
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Output out of the block and out of order
+// ---------------------------------------------------------------------------
+
+/// Nonzero: [`emit_disordered_output`] pushes its events.
+static DISORDERED_OUTPUT: AtomicU32 = AtomicU32::new(0);
+
+/// Push, every block, MIDI events at times 5, 3, 9 and the block's length:
+/// the second is earlier than the first and the last is outside the block,
+/// which CLAP's output rule forbids. 0 stops it. Run it alone: it follows
+/// whatever else the block pushed.
+///
+/// # Safety
+/// Safe to call; `extern "C"` only so the test can reach it across `dlopen`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tutti_test_plugin_set_disordered_output(on: u32) {
+    DISORDERED_OUTPUT.store(on, Ordering::SeqCst);
+}
+
+/// Push the MIDI events [`tutti_test_plugin_set_disordered_output`] asks for.
+///
+/// # Safety
+/// `p` must be the live `clap_process` the host passed to `process`.
+pub(crate) unsafe fn emit_disordered_output(p: &clap_process) {
+    if DISORDERED_OUTPUT.load(Ordering::SeqCst) == 0 || p.out_events.is_null() {
+        return;
+    }
+    let Some(try_push) = (unsafe { (*p.out_events).try_push }) else {
+        return;
+    };
+    for time in [5, 3, 9, p.frames_count] {
+        let ev = clap_event_midi {
+            header: clap_event_header {
+                size: std::mem::size_of::<clap_event_midi>() as u32,
+                time,
+                space_id: clap_sys::events::CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_MIDI,
+                flags: 0,
+            },
+            port_index: 0,
+            data: [0x90, 60, 100],
+        };
+        unsafe {
+            try_push(
+                p.out_events,
+                &ev as *const clap_event_midi as *const clap_event_header,
+            )
+        };
     }
 }
 
@@ -505,4 +563,5 @@ pub unsafe extern "C" fn tutti_test_plugin_reset_rt_probe() {
     PARAM_OUTPUT_PARAMS.store(0, Ordering::SeqCst);
     PARAM_OUTPUT_POINTS.store(0, Ordering::SeqCst);
     PARAM_OUTPUT_OWN.store(0, Ordering::SeqCst);
+    DISORDERED_OUTPUT.store(0, Ordering::SeqCst);
 }

@@ -157,6 +157,24 @@ pub struct ProcessCapture {
     /// What the host answered to `audioMasterGetBlockSize`, asked from inside
     /// `effSetBlockSize`; `0` until asked.
     pub host_block_in_set_block: i64,
+    /// What the host answered to `audioMasterGetSampleRate`, asked from inside
+    /// `effOpen`; `0` until asked.
+    pub host_rate_in_open: i64,
+    /// What the host answered to `audioMasterGetBlockSize`, asked from inside
+    /// `effOpen`; `0` until asked.
+    pub host_block_in_open: i64,
+    /// The rate the plugin had been sent by `effSetSampleRate` when the last
+    /// `effMainsChanged(1)` arrived; `0.0` if none.
+    pub sample_rate_at_resume: f32,
+    /// The block size the plugin had been sent by `effSetBlockSize` when the
+    /// last `effMainsChanged(1)` arrived; `0` if none.
+    pub max_block_size_at_resume: i64,
+    /// How many events of the latest `effProcessEvents` the plugin re-read
+    /// from the host's memory inside `processReplacing`.
+    pub events_reread: u32,
+    /// Whether every event re-read inside `processReplacing` still held what
+    /// `effProcessEvents` saw (`true` while none was re-read).
+    pub events_reread_intact: bool,
 
     /// Count of `audioMasterGetCurrentProcessLevel` queries the probe made.
     /// Separate from the value below for the same reason
@@ -262,6 +280,12 @@ impl ProcessCapture {
             set_precision_value: 0,
             host_rate_in_set_rate: 0,
             host_block_in_set_block: 0,
+            host_rate_in_open: 0,
+            host_block_in_open: 0,
+            sample_rate_at_resume: 0.0,
+            max_block_size_at_resume: 0,
+            events_reread: 0,
+            events_reread_intact: true,
             process_level_queries: 0,
             process_level: 0,
             automation_state: 0,
