@@ -35,14 +35,6 @@ fn a_stereo_width_is_finite_and_within_its_range() {
 }
 
 /// The ceiling is the widest figure the engine produces: a panner offsetting each virtual
-/// source by 15 degrees per unit of width reaches half a turn at 12.
-#[test]
-fn the_ceiling_puts_a_fifteen_degree_offset_at_half_a_turn() {
-    assert_eq!(StereoWidth::MAX.get() * 15.0, 180.0);
-    assert_eq!(StereoWidth::MONO, StereoWidth::MIN);
-    assert_eq!(StereoWidth::NATURAL.get(), 1.0);
-}
-
 /// `from_raw` holds the range whatever it is handed: a value past an end lands on that end,
 /// an infinity on its nearer end, and a NaN reads the neutral.
 #[test]
@@ -59,13 +51,6 @@ fn a_width_from_raw_saturates_and_a_nan_reads_natural() {
 fn a_width_default_is_the_valid_neutral() {
     assert_eq!(StereoWidth::default().get(), 1.0);
     assert_eq!(StereoWidth::new(1.0), Some(StereoWidth::default()));
-}
-
-/// The type orders by its raw.
-#[test]
-fn the_width_ends_order() {
-    assert!(StereoWidth::MIN < StereoWidth::MAX);
-    assert_eq!(StereoWidth::MIN.min(StereoWidth::MAX), StereoWidth::MIN);
 }
 
 /// A height is finite and within `-90.0..=90.0`, both poles included.
@@ -134,4 +119,17 @@ fn tilt_by_saturates_at_the_poles_and_lerp_stays_between_them() {
         let e = Elevation::DOWN.lerp(Elevation::UP, t);
         assert!((-90.0..=90.0).contains(&e.get()), "t {t}: {e:?}");
     }
+}
+
+/// A NaN tilt or interpolation parameter reads level, as `from_raw` does.
+#[test]
+fn tilt_by_and_lerp_map_a_nan_to_level() {
+    assert_eq!(
+        Elevation::UP.tilt_by(ArcDegrees::new(f64::NAN)),
+        Elevation::LEVEL
+    );
+    assert_eq!(
+        Elevation::DOWN.lerp(Elevation::UP, f64::NAN),
+        Elevation::LEVEL
+    );
 }

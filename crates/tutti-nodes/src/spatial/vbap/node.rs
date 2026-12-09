@@ -243,9 +243,9 @@ impl<F: Float> VbapPannerNode<F> {
         driven: &[Option<&[f64]>; 4],
         cells: (Azimuth, Elevation, Spread, StereoWidth),
     ) {
-        // A control signal shorter than the block reads as the cell. A control signal is the unit's `f64`; the
-        // angles are `f64`, so a driven coordinate widens here, once per grid point, and
-        // `Spread` and `StereoWidth` hold an `f32`.
+        // A control signal shorter than the block reads as the cell. A driven coordinate is the
+        // control signal's value at the grid point; `block` resolves it against the cell, and
+        // `Spread`, `StereoWidth` and `Elevation` are clamped and `Azimuth` wrapped from the result.
         let signal = |k: usize| driven[k].and_then(|signal| signal.get(at)).copied();
         let azimuth = self.good.azimuth.block(signal(0), cells.0.get());
         let elevation = self.good.elevation.block(signal(1), cells.1.get());
