@@ -130,10 +130,11 @@ fn a_restored_state_reaches_the_plugin_and_lands_one_read() {
     assert_eq!(refreshes(&s, node), 1, "two notes, one read");
 
     let hosted = s.graph.plugins.get(&node.erase()).unwrap();
-    let saved = tutti_fixtures::block_on_between(s.saving(hosted, StateUse::Project), || {
-        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
-    })
-    .unwrap();
+    let saved =
+        tutti_fixtures::block_on_between(s.saving(node.erase(), hosted, StateUse::Project), || {
+            s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+        })
+        .unwrap();
     assert_eq!(saved.state().bytes(), state.state().bytes());
 }
 
@@ -205,7 +206,7 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     let hosted = s.graph.plugins.get(&node.erase()).unwrap();
     let state = hosted.timeouts().state;
     let before = tutti_platform::Instant::now();
-    let save = s.saving(hosted, StateUse::Project);
+    let save = s.saving(node.erase(), hosted, StateUse::Project);
     let after = tutti_platform::Instant::now();
     let due = save
         .call
@@ -224,7 +225,7 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     let key = host_served(&mut s, node, served.handle.clone(), plugin());
     let hosted = s.graph.plugins.get(&key.erase()).unwrap();
     assert!(
-        s.saving(hosted, StateUse::Project)
+        s.saving(key.erase(), hosted, StateUse::Project)
             .call
             .race
             .limit
@@ -359,4 +360,90 @@ fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
             "the link ended first: {link_ends_first}"
         );
     }
+}
+
+/// Saves the plugin at `node` for `state_use` and awaits the answer.
+fn save_and_await(
+    s: &Session,
+    node: Key<AnyPlugin>,
+    state_use: StateUse,
+) -> Result<Saved, crate::PeerError<tutti_plugin_types::StateError>> {
+    let saving = {
+        let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
+        s.saving(node.erase(), hosted, state_use)
+    };
+    tutti_fixtures::block_on_between(saving, || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+}
+
+/// The bytes of the plugin's last good state, and when it was taken.
+fn last_good(s: &Session, node: Key<AnyPlugin>) -> Option<(Vec<u8>, tutti_platform::Instant)> {
+    let view = s.plugin_view(node).expect("hosted");
+    view.state()
+        .last_good()
+        .map(|good| (good.saved.state().bytes().to_vec(), good.taken))
+}
+
+/// **An app's project save that resolved `Ok` becomes the plugin's last good
+/// state, taken when the save was asked** (state.last#1).
+#[test]
+fn a_project_save_answered_ok_becomes_the_last_good_state() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![7, 7]);
+    assert_eq!(last_good(&s, node), None);
+    let before = tutti_platform::Instant::now();
+    let saved = save_and_await(&s, node, StateUse::Project).unwrap();
+    let after = tutti_platform::Instant::now();
+    land(&mut s);
+    let (bytes, taken) = last_good(&s, node).expect("the save fed the capture");
+    assert_eq!(bytes, saved.state().bytes());
+    assert_eq!(bytes, vec![7, 7]);
+    assert!(before <= taken && taken <= after, "{taken:?}");
+}
+
+/// **A save dropped before it resolves, and a duplicate save that resolved,
+/// change nothing** (state.save#3, state.last#1).
+#[test]
+fn a_dropped_save_and_a_duplicate_save_leave_the_last_good_state_alone() {
+    let (mut s, node, fake) = hosted();
+    fake.with_state(vec![1]);
+    let dropped = {
+        let hosted = s.graph.plugins.get(&node.erase()).expect("hosted");
+        s.saving(node.erase(), hosted, StateUse::Project)
+    };
+    drop(dropped);
+    s.plugins.run_main_work(Some(tutti_fixtures::main_thread()));
+    land(&mut s);
+    assert_eq!(last_good(&s, node), None, "a dropped save");
+
+    save_and_await(&s, node, StateUse::Duplicate).unwrap();
+    land(&mut s);
+    assert_eq!(last_good(&s, node), None, "a duplicate save");
+}
+
+/// **An older save answer never replaces a newer capture.**
+#[test]
+fn an_older_save_answer_does_not_replace_a_newer_capture() {
+    let (mut s, node, _fake) = hosted();
+    let key = node.erase();
+    let gate = s.graph.plugins.get(&key).unwrap().gate.clone();
+    let older = tutti_platform::Instant::now();
+    let newer = older + std::time::Duration::from_secs(1);
+    s.land_saved(key, &gate, saved_of(plugin(), vec![2]), newer);
+    s.land_saved(key, &gate, saved_of(plugin(), vec![1]), older);
+    assert_eq!(last_good(&s, node), Some((vec![2], newer)));
+    let latest = newer + std::time::Duration::from_secs(1);
+    s.land_saved(key, &gate, saved_of(plugin(), vec![3]), latest);
+    assert_eq!(last_good(&s, node), Some((vec![3], latest)));
+}
+
+/// **A save answered by the plugin before a replacement lands nowhere.**
+#[test]
+fn a_save_of_a_replaced_plugin_lands_nowhere() {
+    let (mut s, node, _fake) = hosted();
+    save_and_await(&s, node, StateUse::Project).unwrap();
+    let _new = replace(&mut s, node);
+    land(&mut s);
+    assert_eq!(last_good(&s, node), None);
 }

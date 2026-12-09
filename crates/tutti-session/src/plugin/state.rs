@@ -121,6 +121,9 @@ pub enum StateStartError<K> {
 pub struct SaveState {
     pub(super) call: PluginCall<PluginState, StateError>,
     plugin: Option<PluginRef>,
+    /// Where a [`StateUse::Project`] save's answer goes as the plugin's last
+    /// good state, and when the save was asked for.
+    feeds: Option<(Landing, tutti_platform::Instant)>,
 }
 
 impl Future for SaveState {
@@ -133,7 +136,14 @@ impl Future for SaveState {
                 .plugin
                 .take()
                 .expect("a future is not polled once ready");
-            Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending)
+            let saved =
+                Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending);
+            if let Some((landing, asked)) = this.feeds.take() {
+                landing
+                    .post
+                    .saved(landing.node, landing.gate, saved.clone(), asked);
+            }
+            saved
         })
     }
 }
@@ -167,7 +177,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         let hosted = self
             .hosted_at(&node)
             .map_err(|_| KeyError::Gone(key.clone()))?;
-        Ok(self.saving(hosted, state_use))
+        Ok(self.saving(node.erase(), hosted, state_use))
     }
 
     /// Puts `saved` back into the plugin declared under `key`: its state, then
@@ -207,12 +217,27 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     }
 
     /// The save of the plugin `hosted`, asked now.
-    pub(super) fn saving(&self, hosted: &HostedPlugin, state_use: StateUse) -> SaveState {
+    pub(super) fn saving(
+        &self,
+        node: NodeKey,
+        hosted: &HostedPlugin,
+        state_use: StateUse,
+    ) -> SaveState {
         let asked = tutti_platform::Instant::now();
         let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let feeds = (state_use == StateUse::Project).then(|| {
+            let landing = Landing {
+                post: self.plugins.inbox.post(),
+                node,
+                gate: hosted.gate.clone(),
+                served: !hosted.runs_in_process(),
+            };
+            (landing, asked)
+        });
         SaveState {
             call: PluginCall::new(hosted.handle.save_state(state_use), race),
             plugin: Some(hosted.plugin.clone()),
+            feeds,
         }
     }
 

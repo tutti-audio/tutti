@@ -91,9 +91,10 @@
 //!   on the session's executor: one round trip
 //!   per parameter, landed through the plugin inbox in a later [`Session::update`]. Until then the
 //!   mirror is not ready, and a lane on the plugin waits for it.
-//! - **Snapshots.** A healthy plugin's state is captured every
-//!   `snapshot_interval` (8 s by default, set on the `SessionBuilder`) of
-//!   `now`, by a task on the same executor (a future the plugin's reply wakes), landed through
+//! - **Snapshots.** Unless the app sets a `snapshot_interval` on the
+//!   `SessionBuilder`, a plugin's state is captured only by the app's own
+//!   [`StateUse::Project`] saves. With one, a healthy plugin's state is also
+//!   captured every interval of `now`, by a task on the same executor (a future the plugin's reply wakes), landed through
 //!   the plugin inbox in a later update. One is in flight per plugin at most: the
 //!   task holds the plugin's snapshot token until its end lands, whether it ran,
 //!   panicked or was dropped.
@@ -201,11 +202,6 @@ use crate::{
 use inbox::Arrival;
 pub(crate) use inbox::Inbox;
 
-/// How often a healthy plugin's state is captured, by default: 8 s.
-/// [`SessionBuilder::snapshot_interval`](crate::SessionBuilder::snapshot_interval)
-/// sets another.
-pub(crate) const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(8);
-
 /// A plugin load: what a [`LoadPlugin`]'s `run` runs, and what a recovery reload
 /// runs again on a task. [`run`](Self::run) and
 /// [`run_out_of_process`](Self::run_out_of_process) block (a `plugin-server`
@@ -300,7 +296,7 @@ impl PluginLoad {
         // a plugin may take its mode from the state at activation. A refusal
         // does not abort the load: a plugin at its defaults beats no plugin. But
         // it is not silent.
-        let state = self.state.as_deref().map(|saved| saved.state().bytes());
+        let state = self.state.as_deref().map(|good| good.state().bytes());
         let opened = match (at, state) {
             (Opening::OutOfProcess, None) => self.executor().and_then(|executor| {
                 HostPlugin::open_served(
@@ -1005,9 +1001,9 @@ pub(crate) struct HostedPlugin {
     pub(crate) told: bool,
     /// The plugin's own bypass against the node's mode.
     pub(crate) bypass: crate::bypass::BypassSync,
-    snapshot: Option<Saved>,
-    /// When the snapshot's capture was asked for.
-    snapshot_from: Option<Instant>,
+    /// The state captured while the plugin was healthy, with when its capture
+    /// was asked for ([`StateView::last_good`]).
+    snapshot: Option<Capture>,
     /// A snapshot left out of a reload ([`StateRestore::Withheld`]), kept for
     /// the host ([`StateView::withheld`]); later
     /// snapshots go to `snapshot` and never replace it.
@@ -1262,7 +1258,6 @@ impl HostedPlugin {
             told: false,
             bypass: crate::bypass::BypassSync::default(),
             snapshot: None,
-            snapshot_from: None,
             withheld: None,
             probation_until: None,
             reload: Reload::default(),
@@ -1547,7 +1542,6 @@ impl HostedPlugin {
         // The writes owed or untold were the outgoing plugin's.
         self.writes.end_epoch();
         self.snapshot = None;
-        self.snapshot_from = None;
         self.withheld = None;
         self.probation_until = None;
         self.reload = Reload::default();
@@ -1560,17 +1554,28 @@ impl HostedPlugin {
         outgoing
     }
 
+    /// Keeps `saved`, whose capture was asked for at `asked`, as the plugin's
+    /// last good state. An older ask than the one held is refused (returns
+    /// `false`): the one writer of the capture, for a periodic snapshot and an
+    /// app's save alike.
+    fn capture(&mut self, saved: Saved, asked: Instant) -> bool {
+        if self.snapshot.as_ref().is_some_and(|c| asked < c.taken) {
+            return false;
+        }
+        self.snapshot = Some(Capture {
+            saved,
+            taken: asked,
+        });
+        true
+    }
+
     /// Takes the snapshot for the cause of a failure: the next load goes
     /// without it, and it is not offered again.
     fn withhold_snapshot(&mut self, now: Instant) {
-        if let Some(state) = self.snapshot.take() {
-            self.withheld = Some(state);
-            self.reload.withheld_age = Some(
-                self.snapshot_from
-                    .map_or(Duration::ZERO, |t| now.saturating_duration_since(t)),
-            );
+        if let Some(capture) = self.snapshot.take() {
+            self.reload.withheld_age = Some(now.saturating_duration_since(capture.taken));
+            self.withheld = Some(capture.saved);
         }
-        self.snapshot_from = None;
         self.probation_until = None;
     }
 
@@ -1937,6 +1942,23 @@ impl<'a> Plugin<'a> {
     }
 }
 
+/// A state kept as a plugin's last good one, and when its capture was asked for.
+#[derive(Debug, Clone)]
+struct Capture {
+    saved: Saved,
+    taken: Instant,
+}
+
+/// The state a plugin was last captured in while healthy ([`StateView::last_good`]):
+/// the crash-recovery copy a reload restores.
+#[derive(Debug, Clone, Copy)]
+pub struct LastGood<'a> {
+    /// The captured state.
+    pub saved: &'a Saved,
+    /// The instant the ask for the capture was made.
+    pub taken: Instant,
+}
+
 /// A hosted plugin's states ([`Plugin::state`]): what the session holds of
 /// them. A save now and a restore are [`Session::save_state`] and
 /// [`Session::restore_state`].
@@ -1947,10 +1969,18 @@ pub struct StateView<'a> {
 
 impl<'a> StateView<'a> {
     /// The last state captured while the plugin was healthy: the
-    /// crash-recovery copy a reload restores, up to a snapshot interval
-    /// stale. A project is saved with [`Session::save_state`], not from this.
-    pub fn last_good(&self) -> Option<&'a Saved> {
-        self.hosted.snapshot.as_ref()
+    /// crash-recovery copy a reload restores, with when it was asked for.
+    /// It is set by the periodic capture (off unless
+    /// [`SessionBuilder::snapshot_interval`](crate::SessionBuilder::snapshot_interval)
+    /// is set) and by each [`Session::save_state`] for
+    /// [`StateUse::Project`] whose answer resolved `Ok`; a save dropped
+    /// before it resolves changes nothing, and an older ask never replaces a
+    /// newer capture. `None` until one lands.
+    pub fn last_good(&self) -> Option<LastGood<'a>> {
+        self.hosted.snapshot.as_ref().map(|capture| LastGood {
+            saved: &capture.saved,
+            taken: capture.taken,
+        })
     }
 
     /// The state a reload left out because the plugin died loading it, or
@@ -2013,7 +2043,24 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     pending,
                     mirror,
                 } => self.land_loaded(node, &gate, &pending, mirror),
+                Arrival::Saved {
+                    node,
+                    gate,
+                    saved,
+                    asked,
+                } => self.land_saved(node, &gate, *saved, asked),
             }
+        }
+    }
+
+    /// An app's [`StateUse::Project`] save the plugin answered: it becomes the
+    /// plugin's last good state unless a newer capture is held. A save of a
+    /// plugin the node no longer hosts lands nowhere.
+    fn land_saved(&mut self, node: NodeKey, gate: &Gate, saved: Saved, asked: Instant) {
+        if let Some(hosted) = self.graph.plugins.get_mut(&node)
+            && hosted.gate.is(gate)
+        {
+            hosted.capture(saved, asked);
         }
     }
 
@@ -2182,12 +2229,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
         match state {
             Ok(state) => {
-                hosted.snapshot = Some(Saved::with_pending(
+                let saved = Saved::with_pending(
                     PeerState::of_plugin(hosted.plugin.clone(), state.bytes),
                     state.pending,
-                ));
-                hosted.snapshot_from = Some(asked);
-                true
+                );
+                hosted.capture(saved, asked)
             }
             Err(e) => {
                 tracing::warn!("plugin {node:?}: periodic state snapshot failed: {e}");
@@ -2409,7 +2455,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         // What the replacement carries over from the record, which a swap
         // resets (`HostedPlugin::replace`).
         let snapshot = hosted.snapshot.take();
-        let snapshot_from = hosted.snapshot_from;
         let withheld_bytes = hosted.withheld.take();
         let recovery = hosted.take_recovery();
         let latency_before = hosted.reload.latency_before;
@@ -2467,13 +2512,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         // plugin's ledger: the swap ended the old one's epoch, so nothing owed by
         // the dead instance is sent over them.
         if matches!(restore, StateRestore::Restored { .. })
-            && let Some(saved) = &snapshot
+            && let Some(capture) = &snapshot
         {
-            hosted.writes.send_each(&hosted.handle, saved.pending());
+            hosted
+                .writes
+                .send_each(&hosted.handle, capture.saved.pending());
         }
         hosted.snapshot = snapshot;
         hosted.withheld = withheld_bytes;
-        hosted.snapshot_from = snapshot_from;
         hosted.restore_recovery(recovery);
         if let Some(recovery) = hosted.recovery_mut() {
             recovery.step(RecoveryEvent::Loaded, now);
@@ -2598,11 +2644,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         for (node, why) in gave_up {
             // The last state worth offering a user: what was withheld, else
             // the last snapshot.
-            let state = self
-                .graph
-                .plugins
-                .get(&node)
-                .and_then(|h| h.withheld.clone().or_else(|| h.snapshot.clone()));
+            let state = self.graph.plugins.get(&node).and_then(|h| {
+                h.withheld
+                    .clone()
+                    .or_else(|| h.snapshot.as_ref().map(|c| c.saved.clone()))
+            });
             if let Some(hosted) = self.graph.plugins.get(&node) {
                 hosted.link.gave_up(why.clone());
             }
@@ -2680,14 +2726,15 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             loadable: origin.loadable.retargeted(hosted.plugin.clone()),
             rate,
             config: origin.config,
-            state: hosted.snapshot.clone().map(Arc::new),
+            state: hosted.snapshot.as_ref().map(|c| Arc::new(c.saved.clone())),
             work: self.plugins.work.clone(),
             executor: self.plugins.executor.clone(),
         };
         let token = Arc::clone(&hosted.reload.token);
         let snapshot_age = hosted
-            .snapshot_from
-            .map(|t| now.saturating_duration_since(t));
+            .snapshot
+            .as_ref()
+            .map(|c| now.saturating_duration_since(c.taken));
         let started = Arc::clone(&hosted.reload.started);
         let post = self
             .plugins
@@ -2912,10 +2959,12 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             // the plan and the silence skip to it.
             let declared_tail = hosted.hosting.controls().map(|controls| controls.tail());
             let healthy = matches!(hosted.status, PluginLiveness::Healthy);
-            let due = healthy && Arc::strong_count(&hosted.snapshot_token) == 1 && {
-                let since = *hosted.snapshot_at.get_or_insert(now);
-                now.saturating_duration_since(since) >= interval
-            };
+            let due = healthy
+                && Arc::strong_count(&hosted.snapshot_token) == 1
+                && interval.is_some_and(|interval| {
+                    let since = *hosted.snapshot_at.get_or_insert(now);
+                    now.saturating_duration_since(since) >= interval
+                });
             let snapshot = due.then(|| {
                 hosted.snapshot_at = Some(now);
                 (
@@ -3732,10 +3781,20 @@ mod tests {
                 .unwrap()
                 .state()
                 .last_good()
-                .map(|saved| saved.state().bytes()),
+                .map(|good| good.saved.state().bytes()),
             Some(&[1u8, 2, 3][..])
         );
         assert_eq!(rig.snapshot_holders(), 2, "a landed task frees it");
+        assert_eq!(
+            rig.session
+                .plugin_view(rig.node)
+                .unwrap()
+                .state()
+                .last_good()
+                .map(|good| good.taken),
+            Some(rig.t0 + Duration::from_millis(1_000)),
+            "the capture is dated by its ask"
+        );
 
         // The second ends, and the third waits for the interval from the second's ask.
         rig.release();
@@ -3748,17 +3807,38 @@ mod tests {
         rig.release();
     }
 
+    /// **A session built without `snapshot_interval` asks for no capture, however
+    /// long it runs** (state.last#1): the periodic capture is the app's choice.
+    #[test]
+    fn no_capture_is_asked_unless_the_app_sets_an_interval() {
+        let mut rig = rig(Some(vec![1, 2, 3]));
+        rig.session.plugins.snapshot_interval =
+            crate::session::parts::PluginOptions::default().snapshot_interval;
+        for ms in [0, 1_000, 60_000, 3_600_000] {
+            let _ = rig.events_at(ms);
+        }
+        rig.settle();
+        assert_eq!(rig.saves(), 0);
+        assert!(
+            rig.session
+                .plugin_view(rig.node)
+                .unwrap()
+                .state()
+                .last_good()
+                .is_none()
+        );
+    }
+
     /// **A declined save keeps the previous snapshot.** A refusal (the
     /// plugin declines, or the bridge dropped mid-call) replacing a good
     /// recovery point with nothing is worse than a stale one.
     #[test]
     fn a_declined_save_keeps_the_previous_snapshot() {
         let mut rig = rig(None);
+        let held_since = rig.t0;
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.snapshot = Some(Saved::new(PeerState::of_plugin(
-            hosted.plugin.clone(),
-            vec![4, 2],
-        )));
+        let held = Saved::new(PeerState::of_plugin(hosted.plugin.clone(), vec![4, 2]));
+        assert!(hosted.capture(held, held_since));
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         rig.settle();
@@ -3770,9 +3850,19 @@ mod tests {
                 .unwrap()
                 .state()
                 .last_good()
-                .map(|saved| saved.state().bytes()),
+                .map(|good| good.saved.state().bytes()),
             Some(&[4u8, 2][..]),
             "a declined save must keep the last good snapshot"
+        );
+        assert_eq!(
+            rig.session
+                .plugin_view(rig.node)
+                .unwrap()
+                .state()
+                .last_good()
+                .map(|good| good.taken),
+            Some(held_since),
+            "and the time it was asked for"
         );
     }
 
@@ -4127,7 +4217,7 @@ mod tests {
                 .unwrap()
                 .state()
                 .last_good()
-                .map(|saved| saved.state().bytes()),
+                .map(|good| good.saved.state().bytes()),
             None,
             "the outgoing plugin's snapshot is not the incoming one's"
         );
@@ -4140,7 +4230,7 @@ mod tests {
                 .unwrap()
                 .state()
                 .last_good()
-                .map(|saved| saved.state().bytes()),
+                .map(|good| good.saved.state().bytes()),
             None,
             "the outgoing plugin's task must not land on the incoming plugin"
         );
@@ -4157,7 +4247,7 @@ mod tests {
                 .unwrap()
                 .state()
                 .last_good()
-                .map(|saved| saved.state().bytes()),
+                .map(|good| good.saved.state().bytes()),
             Some(&[9u8][..])
         );
     }
