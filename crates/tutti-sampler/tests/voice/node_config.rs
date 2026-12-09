@@ -9,8 +9,8 @@ use tutti_graph_node::{HostValues, Initials, IntoNode, NodeConfig, PublishedKind
 use tutti_sampler::testing::{free_config, loop_frames, placed_config, wait_for_open};
 use tutti_sampler::{
     DirectionKind, DiskStreamer, DiskVoice, Free, LoopingKind, Manual, MemorySourceConfig, Placed,
-    PlayDirection, SpeedKind, StreamHandle, StreamStart, VoiceNodeConfig, VoiceNodeControls,
-    VoiceWindow, WindowKind,
+    PlayDirection, SpeedKind, StreamHandle, StreamStart, VoiceDrive, VoiceNodeConfig,
+    VoiceNodeControls, VoiceWindow, WindowKind, Windowed,
 };
 use tutti_units::{
     Amplitude, Beat, Cents, PlaybackRate, SampleRate, StretchFactor, UnitAddr, UnitParam,
@@ -116,13 +116,11 @@ fn initial<K: PublishedKind>(initials: &Initials) -> Option<K::Value> {
 }
 
 /// The initials are what the built node starts at: the gain through the controls'
-/// params, and each published value through the controls' cells.
-fn assert_initials_are_the_built_nodes(
+/// params, and the loop, direction and speed through the controls' cells.
+fn assert_shared_initials<D: VoiceDrive>(
     what: &str,
     initials: &Initials,
-    controls: &VoiceNodeControls<f32>,
-    window: Option<VoiceWindow>,
-    playing: Option<bool>,
+    controls: &VoiceNodeControls<f32, D>,
 ) {
     assert_eq!(
         initials.params().len(),
@@ -155,21 +153,41 @@ fn assert_initials_are_the_built_nodes(
         Some(*controls.speed_cell().current()),
         "{what}: speed"
     );
-    assert_eq!(initial::<WindowKind>(initials), window, "{what}: window");
+}
+
+/// [`assert_shared_initials`], and a free voice's steering at `playing`, with no window.
+fn assert_free_initials(
+    what: &str,
+    initials: &Initials,
+    controls: &VoiceNodeControls<f32, Free>,
+    playing: bool,
+) {
+    assert_shared_initials(what, initials, controls);
+    assert_eq!(initial::<WindowKind>(initials), None, "{what}: window");
     assert_eq!(
-        controls.window_cell().map(|cell| *cell.current()),
+        controls.steering().is_playing(),
+        playing,
+        "{what}: steering at its start"
+    );
+}
+
+/// [`assert_shared_initials`], and a window voice's window at `window`.
+fn assert_windowed_initials<D: Windowed>(
+    what: &str,
+    initials: &Initials,
+    controls: &VoiceNodeControls<f32, D>,
+    window: VoiceWindow,
+) {
+    assert_shared_initials(what, initials, controls);
+    assert_eq!(
+        initial::<WindowKind>(initials),
+        Some(window),
+        "{what}: window"
+    );
+    assert_eq!(
+        *controls.window_cell().current(),
         window,
         "{what}: the window cell"
-    );
-    assert_eq!(
-        controls.steering().map(|s| s.is_playing()),
-        playing,
-        "{what}: steering exists exactly for a free voice, at its start"
-    );
-    assert_eq!(
-        window.is_some(),
-        controls.steering().is_none(),
-        "{what}: a voice has a window or a steering, never both or neither"
     );
 }
 
@@ -197,19 +215,17 @@ fn a_free_voice_config_lists_its_values_and_compares_its_structure() {
         .expect("free")
         .stopped();
 
-    assert_initials_are_the_built_nodes(
+    assert_free_initials(
         "base",
         &base.initials(),
         &base.build(&HostValues::new()).into_node().1,
-        None,
-        Some(true),
+        true,
     );
-    assert_initials_are_the_built_nodes(
+    assert_free_initials(
         "values",
         &values.initials(),
         &values.build(&HostValues::new()).into_node().1,
-        None,
-        Some(false),
+        false,
     );
     assert_eq!(base.initials().params()[0].1, 0.5);
     assert_eq!(values.initials().params()[0].1, 1.0);
@@ -271,19 +287,17 @@ fn a_placed_voice_config_lists_its_values_and_compares_its_structure() {
         .expect("placed")
         .window(at(3.0));
 
-    assert_initials_are_the_built_nodes(
+    assert_windowed_initials(
         "base",
         &base.initials(),
         &base.build(&HostValues::new()).into_node().1,
-        Some(at(1.0)),
-        None,
+        at(1.0),
     );
-    assert_initials_are_the_built_nodes(
+    assert_windowed_initials(
         "values",
         &values.initials(),
         &values.build(&HostValues::new()).into_node().1,
-        Some(at(3.0)),
-        None,
+        at(3.0),
     );
 
     // The window is a value: a moved one is the same node.
@@ -341,12 +355,11 @@ fn a_streamed_voice_config_lists_its_values_and_compares_its_structure() {
         .speed(PlaybackRate::UNITY)
         .direction(PlayDirection::Forward);
 
-    assert_initials_are_the_built_nodes(
+    assert_windowed_initials(
         "base",
         &base.initials(),
         &base.build(&HostValues::new()).into_node().1,
-        Some(at(2.0)),
-        None,
+        at(2.0),
     );
     assert_eq!(base.initials().params()[0].1, 0.5);
     assert_ne!(base.initials(), values.initials());
@@ -363,21 +376,7 @@ fn a_streamed_voice_config_lists_its_values_and_compares_its_structure() {
 /// read through its controls.
 #[test]
 fn a_source_configs_values_are_the_built_voices() {
-    for (what, source, placed) in [
-        ("free", moved_source(free_config(wave())), false),
-        ("placed", moved_source(placed_config(wave(), at(1.0))), true),
-    ] {
-        let (_, controls) = if placed {
-            VoiceNodeConfig::placed(source)
-                .expect("placed")
-                .build(&HostValues::new())
-                .into_node()
-        } else {
-            VoiceNodeConfig::free(source)
-                .expect("free")
-                .build(&HostValues::new())
-                .into_node()
-        };
+    fn assert_source_values<D: VoiceDrive>(what: &str, controls: &VoiceNodeControls<f32, D>) {
         assert_eq!(controls.gain(), Amplitude::new(0.5), "{what}: gain");
         assert_eq!(
             *controls.speed_cell().current(),
@@ -390,4 +389,14 @@ fn a_source_configs_values_are_the_built_voices() {
             "{what}: loop"
         );
     }
+    let (_, free) = VoiceNodeConfig::free(moved_source(free_config(wave())))
+        .expect("free")
+        .build(&HostValues::new())
+        .into_node();
+    assert_source_values("free", &free);
+    let (_, placed) = VoiceNodeConfig::placed(moved_source(placed_config(wave(), at(1.0))))
+        .expect("placed")
+        .build(&HostValues::new())
+        .into_node();
+    assert_source_values("placed", &placed);
 }

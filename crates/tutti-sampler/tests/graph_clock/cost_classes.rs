@@ -8,7 +8,7 @@ use tutti_graph::{
     EdgeId, Editor, Executor, OutputPort, PortSource, WorkerPool,
     testing::{WireDeclared, declare_outputs},
 };
-use tutti_sampler::testing::{free_source, placed_config, placed_source, voice_node};
+use tutti_sampler::testing::{free_source, placed_config, placed_source, placed_voice_node};
 
 use tutti_buffers::Interleaved;
 use tutti_sampler::VoiceWindow;
@@ -21,7 +21,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
     Cost, Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_sampler::{Playback, VoiceNode, VoicePool, VoicePoolConfig, Wave};
+use tutti_sampler::{Placed, Playback, VoiceNode, VoicePool, VoicePoolConfig, Wave};
 use tutti_units::{Beat, Bpm, SampleRate, Samples, StretchFactor};
 
 const SR: f64 = 48_000.0;
@@ -48,8 +48,8 @@ fn tone(secs: f64) -> Arc<Wave> {
     Arc::new(w)
 }
 
-fn stretched(wave: &Arc<Wave>) -> VoiceNode<f32> {
-    voice_node(
+fn stretched(wave: &Arc<Wave>) -> VoiceNode<f32, Placed> {
+    placed_voice_node(
         placed_config(Arc::clone(wave), VoiceWindow::from(Beat::new(0.0))),
         Playback {
             stretch: StretchFactor::new(0.5),
@@ -162,7 +162,7 @@ fn render(exec: &mut Executor, channels: usize) -> Vec<Vec<f32>> {
 #[test]
 fn each_node_declares_its_class() {
     let wave = tone(0.1);
-    let plain = voice_node(
+    let plain = placed_voice_node(
         placed_config(Arc::clone(&wave), VoiceWindow::from(Beat::new(0.0))),
         Playback::default(),
     );

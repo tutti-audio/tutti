@@ -9,7 +9,8 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Interleaved, InterleavedMut, Wave};
 use tutti_sampler::testing::{free_config, source_config};
 use tutti_sampler::{
-    Free, Placed, Streamed, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceWindow,
+    Free, Placed, Streamed, VoiceDrive, VoiceNode, VoiceNodeConfig, VoiceNodeControls, VoiceWindow,
+    Windowed,
 };
 use tutti_session::Target;
 use tutti_session::{Session, ValueErrorKind};
@@ -55,8 +56,8 @@ fn first_sound(out: &[f32]) -> Option<usize> {
 }
 
 /// The window cell of a placed voice's controls.
-fn window(handle: &VoiceNodeControls<f32>) -> &tutti_rt::Publisher<VoiceWindow> {
-    handle.window_cell().expect("a placed voice")
+fn window(handle: &VoiceNodeControls<f32, Placed>) -> &tutti_rt::Publisher<VoiceWindow> {
+    handle.window_cell()
 }
 
 /// The placed voice of `wave`, at stereo, from beat `at`.
@@ -73,7 +74,10 @@ fn placed_config(wave: Wave, at: Beat) -> VoiceNodeConfig<f32, tutti_sampler::Pl
 fn placed(
     s: &mut Session,
     at: Beat,
-) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNodeControls<f32>) {
+) -> (
+    tutti_session::Key<VoiceNode<f32, Placed>>,
+    VoiceNodeControls<f32, Placed>,
+) {
     let key = declared(s, placed_config(level(0.5), at), &STEREO, true);
     let handle = controls::<Placed>(s);
     let _ = s.update();
@@ -129,7 +133,12 @@ fn ramp_value(i: usize) -> f32 {
 }
 
 /// A voice of the ramp at beat 0, wired to the output.
-fn placed_ramp(s: &mut Session) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNodeControls<f32>) {
+fn placed_ramp(
+    s: &mut Session,
+) -> (
+    tutti_session::Key<VoiceNode<f32, Placed>>,
+    VoiceNodeControls<f32, Placed>,
+) {
     let mut wave = Wave::new(1, SampleRate::of(RATE));
     for i in 0..RAMP_LEN {
         wave.append(Interleaved::new(&[ramp_value(i)], wave.layout()).unwrap())
@@ -153,7 +162,12 @@ fn free_voice(wave: Wave) -> VoiceNodeConfig<f32, Free> {
 
 /// A free-running voice node of the ramp, wired to the output: no window, and
 /// the steering that plays it on its own cursor.
-fn free_ramp(s: &mut Session) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNodeControls<f32>) {
+fn free_ramp(
+    s: &mut Session,
+) -> (
+    tutti_session::Key<VoiceNode<f32, Free>>,
+    VoiceNodeControls<f32, Free>,
+) {
     let mut wave = Wave::new(1, SampleRate::of(RATE));
     for i in 0..RAMP_LEN {
         wave.append(Interleaved::new(&[ramp_value(i)], wave.layout()).unwrap())
@@ -165,31 +179,22 @@ fn free_ramp(s: &mut Session) -> (tutti_session::Key<VoiceNode<f32>>, VoiceNodeC
     (key, handle)
 }
 
-/// **A placed voice has no steering and a free-running one plays its own
-/// cursor**: a placed ramp clip plays source frame `f` at frame `f` and its
-/// controls have no steering. A free-running voice has no window to write: the
-/// write fails at the call. Its `play` sounds the ramp from its frame 0 (not
+/// **A placed voice plays by its window and a free-running one plays its own
+/// cursor**: a placed ramp clip plays source frame `f` at frame `f`. A free
+/// voice's `play` sounds the ramp from its frame 0 (not
 /// from where the transport is), `stop` silences it, `play` resumes without
 /// rewinding, and it is silent from the ramp's end on.
 #[test]
-fn a_placed_voice_has_no_steering_and_a_free_running_one_plays_its_own_cursor() {
+fn a_placed_voice_plays_by_its_window_and_a_free_running_one_plays_its_own_cursor() {
     let mut s = offline_48k();
-    let (_, handle) = placed_ramp(&mut s);
+    let _ = placed_ramp(&mut s);
     s.play().expect("room");
     let placed: Vec<f32> = left(&mut s, 1_024);
     assert!(placed.iter().enumerate().all(|(f, &x)| x == ramp_value(f)));
-    assert!(
-        handle.steering().is_none(),
-        "a placed voice has no steering"
-    );
 
     let mut s = offline_48k();
-    let (voice, handle) = free_ramp(&mut s);
-    let err = s
-        .set(voice.window().to(VoiceWindow::from(Beat::new(0.0))))
-        .expect_err("a free-running voice has no window");
-    assert_eq!(err.kind, ValueErrorKind::NoSuchTarget);
-    let steering = handle.steering().expect("a free-running voice");
+    let (_, handle) = free_ramp(&mut s);
+    let steering = handle.steering();
     s.play().expect("room");
     steering.play();
     let mut got = left(&mut s, 512);
@@ -282,52 +287,70 @@ fn ramp(i: usize) -> f32 {
 
 /// A clip of the ramp at beat 0 in `tier`, wired to the output, with the
 /// session rolling and, for the streamed tier, the streamer that feeds it.
-struct Rig {
+struct Rig<D: VoiceDrive> {
     s: Session,
-    clip: tutti_session::Key<VoiceNode<f32>>,
-    handle: VoiceNodeControls<f32>,
+    clip: tutti_session::Key<VoiceNode<f32, D>>,
+    handle: VoiceNodeControls<f32, D>,
     streamer: Option<tutti_sampler::DiskStreamer<tutti_sampler::Manual<f32>, f32>>,
     /// Frames rendered so far: the frame the next render starts at.
     at: usize,
     _dir: tempfile::TempDir,
 }
 
-impl Rig {
-    fn new(streamed: bool) -> Self {
+/// A tier a window drives, and the rig over a clip of the ramp in it.
+trait Tier: Windowed {
+    /// Whether the tier is the streamed one.
+    const STREAMED: bool;
+
+    /// A clip of the ramp at beat 0 in the tier, wired to the output.
+    fn rig() -> Rig<Self>;
+}
+
+impl Tier for Placed {
+    const STREAMED: bool = false;
+
+    fn rig() -> Rig<Self> {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let samples: Vec<f32> = (0..LEN).map(ramp).collect();
+        let mut wave = Wave::new(1, SampleRate::of(RATE));
+        for i in 0..LEN {
+            wave.append(Interleaved::new(&[ramp(i)], wave.layout()).unwrap())
+                .unwrap();
+        }
         let mut s = offline_48k();
-        let (key, handle, streamer) = if streamed {
-            let path = dir.path().join("ramp.wav");
-            tutti_fixtures::signal::write_wav_f32(&path, SampleRate::of(RATE), 1, &samples);
-            let mut streamer =
-                tutti_sampler::DiskStreamer::manual(SampleRate::of(RATE), Default::default())
-                    .expect("builds");
-            let opening = streamer.open_stream(&path, tutti_sampler::StreamStart::HEAD);
-            let (stream, reader) = tutti_sampler::testing::wait_for_open(&mut streamer, opening)
-                .expect("the file opens");
-            let config = streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)));
-            let key = declared(&mut s, config, &FIRST_TO_BOTH, true);
-            (key, controls::<Streamed>(&s), Some(streamer))
-        } else {
-            let mut wave = Wave::new(1, SampleRate::of(RATE));
-            for &x in &samples {
-                wave.append(Interleaved::new(&[x], wave.layout()).unwrap())
-                    .unwrap();
-            }
-            let key = declared(
-                &mut s,
-                placed_config(wave, Beat::new(0.0)),
-                &FIRST_TO_BOTH,
-                true,
-            );
-            (key, controls::<Placed>(&s), None)
-        };
-        Rig::over(s, key, handle, streamer, dir)
+        let key = declared(
+            &mut s,
+            placed_config(wave, Beat::new(0.0)),
+            &FIRST_TO_BOTH,
+            true,
+        );
+        let handle = controls::<Placed>(&s);
+        Rig::over(s, key, handle, None, dir)
     }
 }
 
-impl Rig {
+impl Tier for Streamed {
+    const STREAMED: bool = true;
+
+    fn rig() -> Rig<Self> {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let samples: Vec<f32> = (0..LEN).map(ramp).collect();
+        let mut s = offline_48k();
+        let path = dir.path().join("ramp.wav");
+        tutti_fixtures::signal::write_wav_f32(&path, SampleRate::of(RATE), 1, &samples);
+        let mut streamer =
+            tutti_sampler::DiskStreamer::manual(SampleRate::of(RATE), Default::default())
+                .expect("builds");
+        let opening = streamer.open_stream(&path, tutti_sampler::StreamStart::HEAD);
+        let (stream, reader) =
+            tutti_sampler::testing::wait_for_open(&mut streamer, opening).expect("the file opens");
+        let config = streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)));
+        let key = declared(&mut s, config, &FIRST_TO_BOTH, true);
+        let handle = controls::<Streamed>(&s);
+        Rig::over(s, key, handle, Some(streamer), dir)
+    }
+}
+
+impl Rig<Free> {
     /// A free-running voice node of the ramp, in place of a placed one.
     fn free() -> Self {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -341,12 +364,14 @@ impl Rig {
         let handle = controls::<Free>(&s);
         Rig::over(s, key, handle, None, dir)
     }
+}
 
+impl<D: VoiceDrive> Rig<D> {
     /// The node `clip` in `s` (declared wired to the output), with the session rolling.
     fn over(
         mut s: Session,
-        clip: tutti_session::Key<VoiceNode<f32>>,
-        handle: VoiceNodeControls<f32>,
+        clip: tutti_session::Key<VoiceNode<f32, D>>,
+        handle: VoiceNodeControls<f32, D>,
         streamer: Option<tutti_sampler::DiskStreamer<tutti_sampler::Manual<f32>, f32>>,
         dir: tempfile::TempDir,
     ) -> Self {
@@ -400,8 +425,8 @@ fn loop_1000_3000() -> Option<tutti_sampler::Loop> {
 /// (source frame `1000 + (f - 3000) % 2000`). Resident: the node applies it.
 /// Streamed: the streamer reads the same cell and republishes the ring's
 /// layout.
-fn a_loop_set_wraps_the_voice_at_its_end(streamed: bool) {
-    let mut rig = Rig::new(streamed);
+fn a_loop_set_wraps_the_voice_at_its_end<T: Tier>() {
+    let mut rig = T::rig();
     let looped = loop_1000_3000();
     rig.s.set(rig.clip.looping().to(looped)).unwrap();
     assert_eq!(rig.s.get(rig.clip.looping()).unwrap(), looped);
@@ -426,19 +451,19 @@ fn a_loop_set_wraps_the_voice_at_its_end(streamed: bool) {
 
 #[test]
 fn a_loop_set_lands_at_the_update_and_wraps_a_resident_voice_at_its_end() {
-    a_loop_set_wraps_the_voice_at_its_end(false);
+    a_loop_set_wraps_the_voice_at_its_end::<Placed>();
 }
 
 #[test]
 fn a_loop_set_lands_at_the_update_and_wraps_a_streamed_voice_at_its_end() {
-    a_loop_set_wraps_the_voice_at_its_end(true);
+    a_loop_set_wraps_the_voice_at_its_end::<Streamed>();
 }
 
 /// **A direction set is pending until the update, and then the voice plays
 /// the source backwards from its last frame**, in either tier: output frame
 /// `f` is source frame `LEN - 1 - f` (a streamed voice from its second block).
-fn a_direction_set_plays_the_voice_backwards(streamed: bool) {
-    let mut rig = Rig::new(streamed);
+fn a_direction_set_plays_the_voice_backwards<T: Tier>() {
+    let mut rig = T::rig();
     rig.s
         .set(
             rig.clip
@@ -458,7 +483,7 @@ fn a_direction_set_plays_the_voice_backwards(streamed: bool) {
     let _ = rig.s.update();
     rig.settle();
     let out = rig.render(LEN);
-    if streamed {
+    if T::STREAMED {
         // The streamer turns its ring from a switch point a guard past the
         // block the reader is in, crossfaded over the seek crossfade: the
         // voice plays forwards up to the guard, blends the two across the
@@ -502,19 +527,19 @@ fn a_direction_set_plays_the_voice_backwards(streamed: bool) {
 
 #[test]
 fn a_direction_set_lands_at_the_update_and_plays_a_resident_voice_backwards() {
-    a_direction_set_plays_the_voice_backwards(false);
+    a_direction_set_plays_the_voice_backwards::<Placed>();
 }
 
 #[test]
 fn a_direction_set_lands_at_the_update_and_plays_a_streamed_voice_backwards() {
-    a_direction_set_plays_the_voice_backwards(true);
+    a_direction_set_plays_the_voice_backwards::<Streamed>();
 }
 
 /// **Two loops or directions written before an update publish once, and the
 /// second wins**: each cell's `seq` moves by one.
 #[test]
 fn two_loop_and_direction_writes_before_an_update_publish_once_and_the_second_wins() {
-    let mut rig = Rig::new(false);
+    let mut rig = Placed::rig();
     let cells = (
         rig.handle.looping_cell().clone(),
         rig.handle.direction_cell().clone(),
@@ -547,7 +572,7 @@ fn two_loop_and_direction_writes_before_an_update_publish_once_and_the_second_wi
 /// after, and the targets are gone.
 #[test]
 fn a_pending_loop_or_direction_write_to_a_removed_node_never_publishes() {
-    let mut rig = Rig::new(false);
+    let mut rig = Placed::rig();
     let cells = (
         rig.handle.looping_cell().clone(),
         rig.handle.direction_cell().clone(),
@@ -581,8 +606,8 @@ fn a_pending_loop_or_direction_write_to_a_removed_node_never_publishes() {
 
 /// **Blocks that adopt a written loop and direction allocate nothing**, in
 /// either tier (the streamer's work on the streamed one is done outside).
-fn blocks_adopting_a_loop_and_direction_do_not_allocate(streamed: bool) {
-    let mut rig = Rig::new(streamed);
+fn blocks_adopting_a_loop_and_direction_do_not_allocate<T: Tier>() {
+    let mut rig = T::rig();
     let _ = rig.render(1_024);
     rig.s.set(rig.clip.looping().to(loop_1000_3000())).unwrap();
     rig.s
@@ -606,19 +631,19 @@ fn blocks_adopting_a_loop_and_direction_do_not_allocate(streamed: bool) {
 
 #[test]
 fn blocks_adopting_a_loop_and_direction_do_not_allocate_on_a_resident_voice() {
-    blocks_adopting_a_loop_and_direction_do_not_allocate(false);
+    blocks_adopting_a_loop_and_direction_do_not_allocate::<Placed>();
 }
 
 #[test]
 fn blocks_adopting_a_loop_and_direction_do_not_allocate_on_a_streamed_voice() {
-    blocks_adopting_a_loop_and_direction_do_not_allocate(true);
+    blocks_adopting_a_loop_and_direction_do_not_allocate::<Streamed>();
 }
 
 /// Frames after an update by which a change is fully heard: at once on a
 /// resident voice; on a streamed one a block, the guard and the crossfade on
 /// (and a few frames for the fade's tail).
-fn landing(streamed: bool) -> usize {
-    if !streamed {
+fn landing<T: Tier>() -> usize {
+    if !T::STREAMED {
         return 0;
     }
     let fade = tutti_sampler::DiskStreamerConfig::default()
@@ -647,8 +672,8 @@ fn assert_source(out: &[f32], start: usize, from: usize, source: impl Fn(usize) 
 /// **A loop set mid-play wraps the voice at its end**: the voice plays
 /// forwards over 1 024 frames, then a loop over `1000..3000` is written; the
 /// voice plays on to frame 3 000 and wraps there and every 2 000 frames after.
-fn a_loop_set_mid_play_wraps_at_its_end(streamed: bool) {
-    let mut rig = Rig::new(streamed);
+fn a_loop_set_mid_play_wraps_at_its_end<T: Tier>() {
+    let mut rig = T::rig();
     let before = rig.render(1_024);
     assert_source(&before, 0, 0, |f| f);
     rig.s.set(rig.clip.looping().to(loop_1000_3000())).unwrap();
@@ -661,14 +686,14 @@ fn a_loop_set_mid_play_wraps_at_its_end(streamed: bool) {
             1_000 + (f - 3_000) % 2_000
         }
     };
-    assert_source(&after, 1_024, 1_024 + landing(streamed), wrap);
+    assert_source(&after, 1_024, 1_024 + landing::<T>(), wrap);
 }
 
 /// **A loop cleared mid-play plays the file straight on**: inside the second
 /// lap of a loop over `1000..3000`, the loop is cleared; the voice, at
 /// straight position `f`, plays file frame `f` from then on.
-fn a_loop_cleared_mid_play_plays_straight_on(streamed: bool) {
-    let mut rig = Rig::new(streamed);
+fn a_loop_cleared_mid_play_plays_straight_on<T: Tier>() {
+    let mut rig = T::rig();
     rig.s.set(rig.clip.looping().to(loop_1000_3000())).unwrap();
     let _ = rig.s.update();
     rig.settle();
@@ -684,15 +709,15 @@ fn a_loop_cleared_mid_play_plays_straight_on(streamed: bool) {
     rig.s.set(rig.clip.looping().to(None)).unwrap();
     let _ = rig.s.update();
     let after = rig.render(3_072);
-    assert_source(&after, 4_096, 4_096 + landing(streamed), |f| f);
+    assert_source(&after, 4_096, 4_096 + landing::<T>(), |f| f);
 }
 
 /// **A direction reversed mid-play and turned forward again lands each time**:
 /// forwards over 1 024 frames, reversed (frame `f` plays source `LEN - 1 - f`),
 /// then forwards (frame `f` plays source `f`).
-fn a_direction_reversed_then_forward_mid_play(streamed: bool) {
+fn a_direction_reversed_then_forward_mid_play<T: Tier>() {
     use tutti_sampler::PlayDirection;
-    let mut rig = Rig::new(streamed);
+    let mut rig = T::rig();
     let first = rig.render(1_024);
     assert_source(&first, 0, 0, |f| f);
     rig.s
@@ -700,43 +725,43 @@ fn a_direction_reversed_then_forward_mid_play(streamed: bool) {
         .unwrap();
     let _ = rig.s.update();
     let reversed = rig.render(3_072);
-    assert_source(&reversed, 1_024, 1_024 + landing(streamed), |f| LEN - 1 - f);
+    assert_source(&reversed, 1_024, 1_024 + landing::<T>(), |f| LEN - 1 - f);
     rig.s
         .set(rig.clip.direction().to(PlayDirection::Forward))
         .unwrap();
     let _ = rig.s.update();
     let forward = rig.render(3_072);
-    assert_source(&forward, 4_096, 4_096 + landing(streamed), |f| f);
+    assert_source(&forward, 4_096, 4_096 + landing::<T>(), |f| f);
 }
 
 #[test]
 fn a_loop_set_mid_play_wraps_a_resident_voice() {
-    a_loop_set_mid_play_wraps_at_its_end(false);
+    a_loop_set_mid_play_wraps_at_its_end::<Placed>();
 }
 
 #[test]
 fn a_loop_set_mid_play_wraps_a_streamed_voice() {
-    a_loop_set_mid_play_wraps_at_its_end(true);
+    a_loop_set_mid_play_wraps_at_its_end::<Streamed>();
 }
 
 #[test]
 fn a_loop_cleared_mid_play_plays_a_resident_voice_straight_on() {
-    a_loop_cleared_mid_play_plays_straight_on(false);
+    a_loop_cleared_mid_play_plays_straight_on::<Placed>();
 }
 
 #[test]
 fn a_loop_cleared_mid_play_plays_a_streamed_voice_straight_on() {
-    a_loop_cleared_mid_play_plays_straight_on(true);
+    a_loop_cleared_mid_play_plays_straight_on::<Streamed>();
 }
 
 #[test]
 fn a_direction_reversed_then_forward_mid_play_lands_on_a_resident_voice() {
-    a_direction_reversed_then_forward_mid_play(false);
+    a_direction_reversed_then_forward_mid_play::<Placed>();
 }
 
 #[test]
 fn a_direction_reversed_then_forward_mid_play_lands_on_a_streamed_voice() {
-    a_direction_reversed_then_forward_mid_play(true);
+    a_direction_reversed_then_forward_mid_play::<Streamed>();
 }
 
 /// **A direction turned mid-play on a free-running voice jumps to the mirrored
@@ -748,7 +773,7 @@ fn a_direction_reversed_then_forward_mid_play_lands_on_a_streamed_voice() {
 fn a_direction_turned_mid_play_on_a_free_running_voice_jumps_to_the_mirrored_frame() {
     use tutti_sampler::PlayDirection;
     let mut rig = Rig::free();
-    rig.handle.steering().expect("a free-running voice").play();
+    rig.handle.steering().play();
     let forward = rig.render(1_024);
     assert_source(&forward, 0, 0, |f| f);
     rig.s
@@ -770,8 +795,8 @@ fn rate(x: f64) -> tutti_units::PlaybackRate {
 /// first block on (the streamer's ring is read by position, so the streamed
 /// voice's node hands the rate on to the stream's playback cells and the
 /// streamer fetches ahead at it between blocks).
-fn a_speed_set_reads_every_second_frame(streamed: bool) {
-    let mut rig = Rig::new(streamed);
+fn a_speed_set_reads_every_second_frame<T: Tier>() {
+    let mut rig = T::rig();
     rig.s.set(rig.clip.speed().to(rate(2.0))).unwrap();
     assert_eq!(rig.s.get(rig.clip.speed()).unwrap(), rate(2.0));
     assert_eq!(
@@ -790,12 +815,12 @@ fn a_speed_set_reads_every_second_frame(streamed: bool) {
 
 #[test]
 fn a_speed_set_lands_at_the_update_and_a_resident_voice_reads_every_second_frame() {
-    a_speed_set_reads_every_second_frame(false);
+    a_speed_set_reads_every_second_frame::<Placed>();
 }
 
 #[test]
 fn a_speed_set_lands_at_the_update_and_a_streamed_voice_reads_every_second_frame() {
-    a_speed_set_reads_every_second_frame(true);
+    a_speed_set_reads_every_second_frame::<Streamed>();
 }
 
 /// **Two speeds written before an update publish once, and the second wins**:
@@ -803,7 +828,7 @@ fn a_speed_set_lands_at_the_update_and_a_streamed_voice_reads_every_second_frame
 /// the one in force publishes nothing.
 #[test]
 fn two_speed_writes_before_an_update_publish_once_and_the_second_wins() {
-    let mut rig = Rig::new(false);
+    let mut rig = Placed::rig();
     let cell = rig.handle.speed_cell().clone();
     let before = cell.seq();
     rig.s.set(rig.clip.speed().to(rate(2.0))).unwrap();
@@ -827,7 +852,7 @@ fn two_speed_writes_before_an_update_publish_once_and_the_second_wins() {
 /// target is gone.
 #[test]
 fn a_pending_speed_write_to_a_removed_node_never_publishes() {
-    let mut rig = Rig::new(false);
+    let mut rig = Placed::rig();
     let cell = rig.handle.speed_cell().clone();
     let seq = cell.seq();
     rig.s.set(rig.clip.speed().to(rate(2.0))).unwrap();
@@ -851,7 +876,7 @@ fn a_pending_speed_write_to_a_removed_node_never_publishes() {
 /// **A block that adopts a written speed allocates nothing.**
 #[test]
 fn a_block_adopting_a_written_speed_does_not_allocate() {
-    let mut rig = Rig::new(false);
+    let mut rig = Placed::rig();
     let _ = rig.render(1_024);
     rig.s.set(rig.clip.speed().to(rate(2.0))).unwrap();
     let _ = rig.s.update();
@@ -872,16 +897,16 @@ fn a_block_adopting_a_written_speed_does_not_allocate() {
 /// published, and a placed voice reads the source at the transport's position
 /// times the speed, so output frame `f` is source frame `2f`. A resident voice
 /// takes it from the next block; a streamed one from [`landing`] on.
-fn a_speed_set_mid_play_reads_every_second_frame(streamed: bool) {
+fn a_speed_set_mid_play_reads_every_second_frame<T: Tier>() {
     const CHANGE: usize = 2 * BLOCK;
-    let mut rig = Rig::new(streamed);
+    let mut rig = T::rig();
     let before = rig.render(CHANGE);
     assert_source(&before, 0, 0, |f| f);
     rig.s.set(rig.clip.speed().to(rate(2.0))).unwrap();
     let _ = rig.s.update();
     rig.settle();
     let after = rig.render(LEN / 2 - CHANGE);
-    let from = CHANGE + landing(streamed);
+    let from = CHANGE + landing::<T>();
     assert_source(&after, CHANGE, from, |f| 2 * f);
     assert!(
         LEN / 2 - from > 1_000,
@@ -892,12 +917,12 @@ fn a_speed_set_mid_play_reads_every_second_frame(streamed: bool) {
 
 #[test]
 fn a_speed_set_mid_play_reads_a_resident_placed_voice_at_twice_the_position() {
-    a_speed_set_mid_play_reads_every_second_frame(false);
+    a_speed_set_mid_play_reads_every_second_frame::<Placed>();
 }
 
 #[test]
 fn a_speed_set_mid_play_reads_a_streamed_placed_voice_at_twice_the_position() {
-    a_speed_set_mid_play_reads_every_second_frame(true);
+    a_speed_set_mid_play_reads_every_second_frame::<Streamed>();
 }
 
 /// **A speed set mid-play on a free-running voice continues from its cursor**:
@@ -910,7 +935,7 @@ fn a_speed_set_mid_play_continues_a_free_running_voice_from_its_cursor() {
     let mut s = offline_48k();
     let (clip, handle) = free_ramp(&mut s);
     s.play().expect("room");
-    handle.steering().expect("a free-running voice").play();
+    handle.steering().play();
     let mut got = left(&mut s, 512);
     s.set(clip.speed().to(rate(2.0))).unwrap();
     let _ = s.update();

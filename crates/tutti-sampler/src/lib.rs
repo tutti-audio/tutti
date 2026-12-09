@@ -219,7 +219,7 @@ pub use voice::{
     Playback, PoolDrops, Row, SlotId, SpeedKind, StreamHold, Streamed, TableError, Voice,
     VoiceCount, VoiceCountOutOfRange, VoiceDrive, VoiceNode, VoiceNodeConfig, VoiceNodeControls,
     VoiceNodeError, VoicePool, VoicePoolConfig, VoicePoolControls, VoiceSource, VoiceTable,
-    VoiceTableKind, VoiceWindow, WindowKind, memory_voice, voice_width,
+    VoiceTableKind, VoiceWindow, WindowKind, Windowed, memory_voice, voice_width,
 };
 // The async disk-streaming engine (streamer future + the `DiskStreamer` handle).
 pub(crate) mod streamer;

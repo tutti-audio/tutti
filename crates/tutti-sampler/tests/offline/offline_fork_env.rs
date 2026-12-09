@@ -16,7 +16,7 @@
 use tutti_graph::{
     EdgeId, Editor, Executor, ForkTarget, OutputPort, PortSource, testing::WireDeclared,
 };
-use tutti_sampler::testing::{placed_config, placed_source, source_config, voice_node};
+use tutti_sampler::testing::{placed_config, placed_source, placed_voice_node, source_config};
 
 use tutti_buffers::Mono;
 use tutti_sampler::VoiceWindow;
@@ -31,7 +31,7 @@ use tutti_graph_node::{
     TransportPosition,
 };
 use tutti_sampler::{
-    MemorySource, Playback, SlotId, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig,
+    MemorySource, Placed, Playback, SlotId, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig,
 };
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
@@ -53,8 +53,8 @@ fn placed() -> MemorySource<f32> {
 }
 
 /// [`placed`] as a node `channels` wide.
-fn placed_node(channels: ChannelLayout) -> VoiceNode<f32> {
-    voice_node(
+fn placed_node(channels: ChannelLayout) -> VoiceNode<f32, Placed> {
+    placed_voice_node(
         source_config(
             ramp_wave(),
             channels,

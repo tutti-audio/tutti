@@ -73,7 +73,7 @@ pub use memory_source::{MemorySource, MemorySourceCells, MemorySourceConfig, Voi
 /// One voice as a standalone graph node. Documented on `node`.
 pub use node::{DirectionKind, LoopingKind, SpeedKind, VoiceNode, VoiceNodeError, WindowKind};
 /// The per-track multi-voice mixer. Documented on `pool`.
-pub use node_config::{Free, Placed, Streamed, VoiceDrive, VoiceNodeConfig};
+pub use node_config::{Free, Placed, Streamed, VoiceDrive, VoiceNodeConfig, Windowed};
 pub use node_controls::{FreeRunning, StreamHold, VoiceNodeControls};
 pub use pool::{PoolDrops, VoicePool};
 /// The voices a pool holds, as rows. Documented on `table`.

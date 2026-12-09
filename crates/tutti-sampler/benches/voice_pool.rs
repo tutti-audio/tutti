@@ -23,7 +23,7 @@
 use tutti_buffers::Interleaved;
 use tutti_sampler::VoiceWindow;
 
-use tutti_sampler::testing::{loop_frames, placed_config, placed_source, voice_node};
+use tutti_sampler::testing::{loop_frames, placed_config, placed_source, placed_voice_node};
 
 use std::f64::consts::TAU;
 use std::hint::black_box;
@@ -34,9 +34,9 @@ use tutti_buffers::{ChannelLayout, Wave};
 use tutti_node_contract::Direct;
 use tutti_sampler::testing::MockTransport;
 use tutti_sampler::{
-    DiskStreamer, DiskStreamerConfig, DiskVoice, Loop, Manual, MemorySource, Playback, SlotId,
-    StepOutcome, StreamHandle, StreamStart, VoiceDrive, VoiceNode, VoiceNodeConfig, VoicePool,
-    VoicePoolConfig,
+    DiskStreamer, DiskStreamerConfig, DiskVoice, Loop, Manual, MemorySource, Placed, Playback,
+    SlotId, StepOutcome, StreamHandle, StreamStart, VoiceDrive, VoiceNode, VoiceNodeConfig,
+    VoicePool, VoicePoolConfig,
 };
 use tutti_units::{Amplitude, Beat, Bpm, Cents, PlaybackRate, SampleRate, StretchFactor};
 
@@ -491,7 +491,7 @@ fn bench_pool512(c: &mut Criterion) {
 /// `n` clips, each its own `VoiceNode` (one node per clip, each with its own scratch), in `block`-frame blocks on
 /// the moving transport. One block of every node per iteration.
 struct Clips {
-    nodes: Vec<Direct<VoiceNode<f32>>>,
+    nodes: Vec<Direct<VoiceNode<f32, Placed>>>,
     t: Arc<MockTransport>,
     block: usize,
 }
@@ -507,7 +507,7 @@ impl Clips {
         let nodes = (0..n)
             .map(|_| {
                 let source = placed_config(Arc::clone(&wave), VoiceWindow::from(Beat::new(0.0)));
-                let node = voice_node(source, Playback::default());
+                let node = placed_voice_node(source, Playback::default());
                 Direct::new(node, SampleRate::of(SR), block)
             })
             .collect();

@@ -133,7 +133,9 @@ units! {
         tutti_polysynth::PolySynth<f32> { Volume => Amplitude, Detune => tutti_units::CentsSpan, StereoSpread => Spread }
     }
     the_samplers_params_are_in_their_declared_unit #[cfg(feature = "sampler")] {
-        tutti_sampler::VoiceNode<f32> { Volume => Amplitude }
+        tutti_sampler::VoiceNode<f32, tutti_sampler::Free> { Volume => Amplitude }
+        tutti_sampler::VoiceNode<f32, tutti_sampler::Placed> { Volume => Amplitude }
+        tutti_sampler::VoiceNode<f32, tutti_sampler::Streamed> { Volume => Amplitude }
         tutti_sampler::MemorySource<f32> { Volume => Amplitude }
     }
 }

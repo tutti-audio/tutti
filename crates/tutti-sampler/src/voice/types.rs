@@ -175,15 +175,6 @@ impl<F: SamplerFloat> VoiceSource<F> {
         }
     }
 
-    /// The window the source plays on the transport: `None` for a
-    /// free-running memory voice. A streamed voice is always placed.
-    pub(crate) fn window(&self) -> Option<VoiceWindow> {
-        match self {
-            Self::Memory(s) => s.window(),
-            Self::Disk(s) => Some(s.window()),
-        }
-    }
-
     /// Moves the voice's window of the timeline. A voice is placed or free for
     /// its life, so only a placed voice's window is moved.
     #[inline]

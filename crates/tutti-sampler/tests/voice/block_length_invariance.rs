@@ -44,7 +44,9 @@
 use tutti_buffers::Interleaved;
 use tutti_sampler::VoiceWindow;
 
-use tutti_sampler::testing::{free_source, loop_frames, placed_config, placed_source, voice_node};
+use tutti_sampler::testing::{
+    free_source, loop_frames, placed_config, placed_source, placed_voice_node,
+};
 
 use std::f32::consts::TAU;
 use std::path::Path;
@@ -301,7 +303,7 @@ fn memory_voices_render_the_same_frames_at_any_block_length() {
             pool_of(memory_row(&wave, play))
         });
         assert_block_invariant(&format!("voice node, {name}"), || {
-            voice_node(
+            placed_voice_node(
                 placed_config(Arc::clone(&wave), VoiceWindow::from(Beat::new(0.0))),
                 play,
             )

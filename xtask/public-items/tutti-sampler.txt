@@ -80,12 +80,13 @@ fn testing::controlled
 fn testing::controlled_pool
 fn testing::free_config
 fn testing::free_source
+fn testing::free_voice_node
 fn testing::loop_frames
 fn testing::placed_config
 fn testing::placed_source
+fn testing::placed_voice_node
 fn testing::source_config
 fn testing::spare_count
-fn testing::voice_node
 fn testing::wait_for_open
 fn testing::wait_for_open_threaded
 fn voice::build::memory_voice
@@ -220,4 +221,4 @@ struct voice::types::SlotId
 struct voice::types::Voice
 trait SamplerFloat
 trait voice::node_config::VoiceDrive
-trait voice::node_config::sealed::VoiceDrive
+trait voice::node_config::Windowed
