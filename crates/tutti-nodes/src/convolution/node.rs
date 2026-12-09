@@ -19,11 +19,9 @@ use tutti_buffers::{
     Planes, PlanesMut, Sample,
 };
 use tutti_graph_node::{
-    Buses, Cx, HostValues, Initials, Inputs, IntoNode, Io, MAX_PORTS, Node, NodeConfig, NodeParts,
-    Outputs, ParamNode, ParamSet, Prepare, Shape, Shared, Status,
+    Buses, Cx, Inputs, Io, MAX_PORTS, Node, Outputs, Params, Prepare, Shape, Shared, Status,
 };
-use tutti_rt::Param;
-use tutti_units::{Amplitude, Samples, UnitAddr, UnitParam};
+use tutti_units::{Amplitude, Samples, UnitParam};
 use tutti_units::{Latency, Tail};
 
 use super::{ImpulseResponses, IrLayout, MatrixLayout};
@@ -165,24 +163,6 @@ impl<F: FftFloat> Engine<F> {
         }
     }
 
-    fn fresh(&self) -> Self {
-        match self {
-            Self::PerChannel(cs) => {
-                Self::PerChannel(cs.iter().map(Convolver::<F>::fresh).collect())
-            }
-            Self::Folded {
-                convolvers,
-                fold,
-                mono,
-            } => Self::Folded {
-                convolvers: convolvers.iter().map(Convolver::<F>::fresh).collect(),
-                fold: fold.clone(),
-                mono: vec![F::ZERO; mono.len()],
-            },
-            Self::Matrix(m) => Self::Matrix(Box::new(m.fresh())),
-        }
-    }
-
     fn reset(&mut self) {
         match self {
             Self::PerChannel(cs) | Self::Folded { convolvers: cs, .. } => {
@@ -193,45 +173,29 @@ impl<F: FftFloat> Engine<F> {
     }
 }
 
-/// What a [`ConvolverNode`] is made from: the bus it convolves onto, how the impulse responses
-/// lay over the channels ([`IrLayout`]), and the responses.
+/// The impulse responses of a [`ConvolverConfig`], checked against the buses they lie over:
+/// the one fallible step of making a [`ConvolverNode`]. A constructor refuses a bus and
+/// responses that do not fit by name, so the config and the node it makes cannot fail.
 ///
-/// [`new`](Self::new) checks the responses against the layout and the bus, so the node a
-/// config makes ([`From`]) cannot fail. The block is 512 frames unless
-/// [`block_size`](Self::block_size) says otherwise.
+/// How the responses lie over the channels is the constructor: [`new`](Self::new) with an
+/// [`IrLayout`] (one per channel, or one shared by all; or every input folded to mono),
+/// [`matrix`](Self::matrix) for one response per path of a [`MatrixLayout`], and
+/// [`fir`](ConvolverPaths::fir) for a linear-phase [`Fir`] whose delay the node declares as
+/// latency.
 ///
-/// The responses are a [`Shared`] handle the caller owns: two configs are equal when they have
-/// the same buses, block and the same handle (one allocation), and a config over responses
-/// loaded again is a new node. This holds for every layout, the matrix ones included
-/// ([`matrix`](Self::matrix)).
+/// The responses are a [`Shared`] handle the caller owns: two values are equal when they have
+/// the same buses and the same handle (one allocation), and a value over responses loaded
+/// again is a new node. This holds for every layout, the matrix ones and the FIR included.
 ///
 /// An IR carries no rate and nothing resamples it (see [`ConvolverNode`]).
-///
-/// ```
-/// use std::sync::Arc;
-/// use tutti_buffers::{ChannelTopology, Mono};
-/// use tutti_nodes::{ConvolverConfig, ConvolverNode, ImpulseResponses, IrLayout};
-/// use tutti_units::Samples;
-///
-/// let ir = [1.0_f32, 0.5, 0.25];
-/// let responses = Arc::new(ImpulseResponses::new(&[Mono::new(&ir)]));
-/// let node = ConvolverNode::<f32>::from(
-///     ConvolverConfig::new(ChannelTopology::STEREO, IrLayout::PerChannel, responses)
-///         .unwrap()
-///         .block_size(Samples::new(64)),
-/// );
-/// assert_eq!(node.latency_samples().get(), 64);
-/// ```
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConvolverConfig<S: Sample> {
+pub struct ConvolverPaths<S: Sample> {
     output: ChannelTopology,
     input: ChannelTopology,
-    paths: Paths<S>,
-    block_size: Samples,
-    zero_latency: bool,
+    layout: Paths<S>,
 }
 
-/// The checked responses of a [`ConvolverConfig`], by what each layout needs to build its
+/// The checked responses of a [`ConvolverPaths`], by what each layout needs to build its
 /// engine: no check is left for the node to make.
 #[derive(Clone, Debug, PartialEq)]
 enum Paths<S: Sample> {
@@ -245,11 +209,13 @@ enum Paths<S: Sample> {
     },
     /// A [`MatrixLayout`]: one response per path, in the caller's checked set.
     Matrix(Shared<MatrixResponses<S>>),
+    /// A linear-phase filter's taps, one response shared by every channel of the bus.
+    Fir(Shared<Fir>),
 }
 
-impl<S: Sample> ConvolverConfig<S> {
-    /// A convolver onto the bus `output` with the responses `irs` laid over its channels as
-    /// `layout` says: one per channel, or one shared by all ([`IrLayout`]).
+impl<S: Sample> ConvolverPaths<S> {
+    /// The responses `irs` over the bus `output`, laid over its channels as `layout` says:
+    /// one per channel, or one shared by all ([`IrLayout`]).
     ///
     /// # Errors
     ///
@@ -277,7 +243,7 @@ impl<S: Sample> ConvolverConfig<S> {
                 got: irs.len(),
             });
         }
-        let paths = match layout {
+        let layout = match layout {
             IrLayout::PerChannel => Paths::PerChannel(irs),
             IrLayout::Folded => {
                 let fold =
@@ -293,18 +259,16 @@ impl<S: Sample> ConvolverConfig<S> {
         Ok(Self {
             output,
             input: output,
-            paths,
-            block_size: DEFAULT_BLOCK,
-            zero_latency: false,
+            layout,
         })
     }
 
-    /// A convolver onto the bus `output` with one response for each path of `responses`,
-    /// laid over the paths as `layout` says ([`MatrixLayout`]).
+    /// One response for each path of `responses` over the bus `output`, laid over the paths as
+    /// `layout` says ([`MatrixLayout`]).
     ///
     /// The caller owns the checked set (a [`Shared`] of [`MatrixResponses`], whose
     /// [`new`](MatrixResponses::new) checks the response count against the shape), and the
-    /// config keeps that handle: two configs made from one handle are the same structure.
+    /// value keeps that handle: two values made from one handle are the same structure.
     ///
     /// # Errors
     ///
@@ -339,28 +303,109 @@ impl<S: Sample> ConvolverConfig<S> {
         Ok(Self {
             output,
             input,
-            paths: Paths::Matrix(responses),
-            block_size: DEFAULT_BLOCK,
-            zero_latency: false,
+            layout: Paths::Matrix(responses),
         })
     }
 
-    /// The convolver's head partition, rounded up to a power of two: the node's latency.
-    #[must_use]
-    pub fn block_size(self, block_size: Samples) -> Self {
-        Self { block_size, ..self }
-    }
-
-    /// No latency ([`Convolver::zero_latency`]): the first `block_size` taps of every
-    /// response run as a direct-form FIR, which costs `block_size` multiply-adds per frame
-    /// per path, and the node's latency is zero. Off by default.
-    #[must_use]
-    pub fn zero_latency(self) -> Self {
-        Self {
-            zero_latency: true,
-            ..self
+    /// The delay of the response's peak that the node declares as latency: a linear-phase
+    /// filter's `(N - 1) / 2`, zero for any other response.
+    fn delay(&self) -> Samples {
+        match &self.layout {
+            Paths::Fir(fir) => fir.delay(),
+            _ => Samples::ZERO,
         }
     }
+}
+
+impl ConvolverPaths<f64> {
+    /// A linear-phase filter on the bus `input` applying `fir`.
+    ///
+    /// The taps of `fir` (odd and symmetric, so the delay of its peak is `fir.delay()`) are
+    /// applied independently to each channel of the bus, like a shared response of
+    /// [`new`](Self::new), with the delay declared as latency: the node's latency is the block
+    /// plus `fir.delay()` and its tail the response's remaining `fir.delay()` frames, so the
+    /// graph compensates the delay and the response peaks at exactly the declared latency. A
+    /// band that moves is a new [`Fir`] and a new node.
+    ///
+    /// The filter is a [`Shared`]: two values are equal when they share one [`Fir`].
+    ///
+    /// # Errors
+    ///
+    /// [`ConvolverError::NoChannels`] for a bus of no channels: a node has at least one in
+    /// and one out, which no `ChannelTopology` holds.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelTopology;
+    /// use tutti_dsp::{LinearPhaseDesign, MatchedBell, Tilt};
+    /// use tutti_nodes::{ConvolverConfig, ConvolverNode, ConvolverPaths};
+    /// use tutti_units::{Db, Hz, Q, SampleRate, Samples};
+    ///
+    /// let rate = SampleRate::SR_48K;
+    /// let bands = [
+    ///     MatchedBell::new(Q::new(1.0), Db::new(6.0)).design(Hz::new(1_000.0), rate).unwrap(),
+    ///     Tilt::new(Db::new(-3.0)).design(Hz::new(4_000.0), rate).unwrap(),
+    /// ];
+    /// let fir = LinearPhaseDesign::new(Hz::new(100.0)).design(rate, &bands).unwrap();
+    /// let latency = 512 + (fir.len().get() - 1) / 2;
+    /// let node = ConvolverNode::<f32>::from(ConvolverConfig::new(
+    ///     ConvolverPaths::fir(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
+    /// ));
+    /// assert_eq!(node.latency_samples().get(), latency);
+    /// ```
+    pub fn fir(
+        input: ChannelTopology,
+        fir: impl Into<Shared<Fir>>,
+    ) -> Result<Self, ConvolverError> {
+        if input.width().count() == 0 {
+            return Err(ConvolverError::NoChannels);
+        }
+        Ok(Self {
+            output: input,
+            input,
+            layout: Paths::Fir(fir.into()),
+        })
+    }
+}
+
+/// What a [`ConvolverNode`] is made from: its checked [`ConvolverPaths`], the convolver's
+/// block, and the starting wet gain.
+///
+/// The paths are checked against the bus and the layout, so the node a config makes
+/// ([`From`]) cannot fail. The block is 512 frames unless
+/// [`block_size`](Self::block_size) says otherwise, and the gain starts at unity.
+///
+/// ```
+/// use std::sync::Arc;
+/// use tutti_buffers::{ChannelTopology, Mono};
+/// use tutti_nodes::{ConvolverConfig, ConvolverNode, ConvolverPaths, ImpulseResponses, IrLayout};
+/// use tutti_units::Samples;
+///
+/// let ir = [1.0_f32, 0.5, 0.25];
+/// let responses = Arc::new(ImpulseResponses::new(&[Mono::new(&ir)]));
+/// let paths = ConvolverPaths::new(ChannelTopology::STEREO, IrLayout::PerChannel, responses)
+///     .unwrap();
+/// let node = ConvolverNode::<f32>::from(ConvolverConfig::new(paths).block_size(Samples::new(64)));
+/// assert_eq!(node.latency_samples().get(), 64);
+/// ```
+#[derive(Clone, Debug, Params)]
+#[params(node = ConvolverNode<F>, cells = ConvolverCells, node_generics(F: FftFloat + Lerp))]
+pub struct ConvolverConfig<S: Sample> {
+    /// The responses and the buses they lie over.
+    #[required]
+    paths: ConvolverPaths<S>,
+    /// The convolver's head partition, rounded up to a power of two: the node's latency.
+    #[option(default = DEFAULT_BLOCK)]
+    block_size: Samples,
+    /// No latency ([`Convolver::zero_latency`]): the first `block_size` taps of every
+    /// response run as a direct-form FIR, which costs `block_size` multiply-adds per frame
+    /// per path, and the node's latency is zero (a FIR's declared delay remains).
+    #[option(default = false)]
+    zero_latency: bool,
+    /// The wet path's linear gain, shared by every output channel and floored at 0.
+    #[param(Volume, whole, default = Amplitude::UNITY)]
+    gain: Amplitude,
 }
 
 impl<F: FftFloat + Lerp, S: Sample> From<ConvolverConfig<S>> for ConvolverNode<F> {
@@ -370,65 +415,50 @@ impl<F: FftFloat + Lerp, S: Sample> From<ConvolverConfig<S>> for ConvolverNode<F
     }
 }
 
-/// A convolver's wet gain is its only param, and a config has no value for it: the config is
-/// all structure, and the gain starts at unity.
-impl<F: FftFloat + Lerp, S: Sample> NodeConfig<F> for ConvolverConfig<S> {
-    type Node = ConvolverNode<F>;
-
-    fn build(&self, _: &HostValues) -> ConvolverNode<F> {
-        ConvolverNode::over(self)
+/// One convolver per output channel of `width`: a lone response is shared by all of them.
+fn per_channel<F: FftFloat + Lerp, S: Sample>(
+    irs: &ImpulseResponses<S>,
+    width: ChannelLayout,
+    block_size: Samples,
+    zero_latency: bool,
+) -> Vec<Convolver<F>> {
+    let convolver = |ir: Mono<'_, S>| {
+        if zero_latency {
+            Convolver::zero_latency(ir, block_size)
+        } else {
+            Convolver::new(ir, block_size)
+        }
+    };
+    let irs = irs.views();
+    if irs.len() == 1 {
+        let head = convolver(irs[0]);
+        (0..usize::from(width.count()))
+            .map(|_| head.fresh())
+            .collect()
+    } else {
+        irs.iter().map(|ir| convolver(*ir)).collect()
     }
-
-    fn same_structure(&self, other: &Self) -> bool {
-        self == other
-    }
-
-    fn initials(&self) -> Initials {
-        wet_gain_initials()
-    }
-}
-
-/// The initial values of a convolver: its wet gain at unity.
-fn wet_gain_initials() -> Initials {
-    Initials::new().param(UnitAddr::first(UnitParam::Volume), Amplitude::UNITY.get())
 }
 
 impl<F: FftFloat + Lerp> ConvolverNode<F> {
     /// The node of a checked `config`.
     fn over<S: Sample>(config: &ConvolverConfig<S>) -> Self {
         let ConvolverConfig {
-            output,
-            input,
             paths,
             block_size,
             zero_latency,
+            ..
         } = config;
-        let (output, input, block_size, zero_latency) =
-            (*output, *input, *block_size, *zero_latency);
-        let convolver = |ir: Mono<'_, S>| {
-            if zero_latency {
-                Convolver::zero_latency(ir, block_size)
-            } else {
-                Convolver::new(ir, block_size)
+        let (block_size, zero_latency) = (*block_size, *zero_latency);
+        let (output, input) = (paths.output, paths.input);
+        let width = output.width();
+        let engine = match &paths.layout {
+            Paths::PerChannel(irs) => {
+                Engine::PerChannel(per_channel(irs, width, block_size, zero_latency))
             }
-        };
-        // One convolver per output channel: a lone response is shared by all of them.
-        let per_channel = |irs: &ImpulseResponses<S>| -> Vec<Convolver<F>> {
-            let irs = irs.views();
-            if irs.len() == 1 {
-                let head = convolver(irs[0]);
-                (0..usize::from(output.width().count()))
-                    .map(|_| head.fresh())
-                    .collect()
-            } else {
-                irs.iter().map(|ir| convolver(*ir)).collect()
-            }
-        };
-        let engine = match paths {
-            Paths::PerChannel(irs) => Engine::PerChannel(per_channel(irs)),
             Paths::Folded { irs, fold } => Engine::Folded {
                 fold: fold.narrowed(),
-                convolvers: per_channel(irs),
+                convolvers: per_channel(irs, width, block_size, zero_latency),
                 // Sized before `prepare` so an unprepared node renders in pieces rather than
                 // index an empty scratch; `prepare` resizes it to the graph's block.
                 mono: vec![F::ZERO; FOLD_SCRATCH],
@@ -444,118 +474,19 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
                     .build(),
                 ))
             }
+            Paths::Fir(fir) => {
+                let taps: Vec<f64> = fir.taps().collect();
+                let irs = ImpulseResponses::new(&[Mono::new(&taps)]);
+                Engine::PerChannel(per_channel(&irs, width, block_size, zero_latency))
+            }
         };
-        Self::assemble(engine, input, output)
-    }
-}
-
-/// What a linear-phase [`ConvolverNode`] is made from: its bus and the [`Fir`] it applies, and
-/// optionally the convolver's block; [`From`] makes the node.
-///
-/// The taps of `fir` (odd and symmetric, so the delay of its peak is `fir.delay()`) are applied
-/// independently to each channel of the bus, like a shared response of a [`ConvolverConfig`],
-/// with the delay declared as latency: the node's latency is the block plus `fir.delay()` and
-/// its tail the response's remaining `fir.delay()` frames, so the graph compensates the delay
-/// and the response peaks at exactly the declared latency. A band that moves is a new [`Fir`]
-/// and a new node.
-///
-/// The filter is an [`Shared`]: two configs are equal when they share one [`Fir`].
-///
-/// # Example
-///
-/// ```
-/// use tutti_buffers::ChannelTopology;
-/// use tutti_dsp::{LinearPhaseDesign, MatchedBell, Tilt};
-/// use tutti_nodes::{ConvolverNode, FirConvolverConfig};
-/// use tutti_units::{Db, Hz, Q, SampleRate, Samples};
-///
-/// let rate = SampleRate::SR_48K;
-/// let bands = [
-///     MatchedBell::new(Q::new(1.0), Db::new(6.0)).design(Hz::new(1_000.0), rate).unwrap(),
-///     Tilt::new(Db::new(-3.0)).design(Hz::new(4_000.0), rate).unwrap(),
-/// ];
-/// let fir = LinearPhaseDesign::new(Hz::new(100.0)).design(rate, &bands).unwrap();
-/// let latency = 512 + (fir.len().get() - 1) / 2;
-/// let node = ConvolverNode::<f32>::from(
-///     FirConvolverConfig::new(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
-/// );
-/// assert_eq!(node.latency_samples().get(), latency);
-/// ```
-#[derive(Clone, Debug, PartialEq)]
-pub struct FirConvolverConfig {
-    input: ChannelTopology,
-    fir: Shared<Fir>,
-    block_size: Samples,
-}
-
-impl FirConvolverConfig {
-    /// A filter on the bus `input` applying `fir`, with a block of 512 frames.
-    ///
-    /// # Errors
-    ///
-    /// [`ConvolverError::NoChannels`] for a bus of no channels: a node has at least one in
-    /// and one out, which no `ChannelTopology` holds.
-    pub fn new(
-        input: ChannelTopology,
-        fir: impl Into<Shared<Fir>>,
-    ) -> Result<Self, ConvolverError> {
-        if input.width().count() == 0 {
-            return Err(ConvolverError::NoChannels);
-        }
-        Ok(Self {
+        Self::assemble(
+            engine,
             input,
-            fir: fir.into(),
-            block_size: DEFAULT_BLOCK,
-        })
-    }
-
-    /// The convolver's head partition, rounded up to a power of two: the latency the engine
-    /// adds to the filter's own delay.
-    #[must_use]
-    pub fn block_size(self, block_size: Samples) -> Self {
-        Self { block_size, ..self }
-    }
-}
-
-impl<F: FftFloat + Lerp> From<FirConvolverConfig> for ConvolverNode<F> {
-    /// The node, in the float `F` of the graph it runs in.
-    fn from(config: FirConvolverConfig) -> Self {
-        Self::over_fir(&config)
-    }
-}
-
-/// A convolver's wet gain is its only param, and a config has no value for it: the config is
-/// all structure, and the gain starts at unity.
-impl<F: FftFloat + Lerp> NodeConfig<F> for FirConvolverConfig {
-    type Node = ConvolverNode<F>;
-
-    fn build(&self, _: &HostValues) -> ConvolverNode<F> {
-        ConvolverNode::over_fir(self)
-    }
-
-    fn same_structure(&self, other: &Self) -> bool {
-        self == other
-    }
-
-    fn initials(&self) -> Initials {
-        wet_gain_initials()
-    }
-}
-
-impl<F: FftFloat + Lerp> ConvolverNode<F> {
-    /// The node of a checked `config`: its taps as one shared response, and the filter's
-    /// delay declared as latency.
-    fn over_fir(config: &FirConvolverConfig) -> Self {
-        let taps: Vec<f64> = config.fir.taps().collect();
-        let irs = ImpulseResponses::new(&[Mono::new(&taps)]);
-        let layout = ConvolverConfig {
-            output: config.input,
-            input: config.input,
-            paths: Paths::PerChannel(Shared::new(irs)),
-            block_size: config.block_size,
-            zero_latency: false,
-        };
-        Self::over(&layout).with_declared_delay(config.fir.delay())
+            output,
+            paths.delay(),
+            ConvolverCells::from_config(config),
+        )
     }
 }
 
@@ -609,11 +540,11 @@ pub struct ConvolverNode<F: FftFloat + Lerp> {
     /// The output bus, the config's.
     outputs: ChannelTopology,
     /// The wet path's linear gain, floored at 0.
-    gain: Param<Amplitude>,
+    cells: ConvolverCells,
     /// The latency the node declares: the engine's block plus [`declared_delay`](Self::declared_delay).
     latency_samples: Samples,
     /// The delay of the response's peak that the node declares as latency: a linear-phase
-    /// filter's `(N - 1) / 2` ([`FirConvolverConfig`]), zero for any other response.
+    /// filter's `(N - 1) / 2` ([`ConvolverPaths::fir`]), zero for any other response.
     declared_delay: Samples,
     /// The ring-out owed after the last non-silent input frame: the longest IR's, past the
     /// latency. It says when a block is wholly past the tail and the node parks.
@@ -632,7 +563,7 @@ impl<F: FftFloat + Lerp> std::fmt::Debug for ConvolverNode<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConvolverNode")
             .field("engine", &self.engine)
-            .field("gain", &self.gain)
+            .field("cells", &self.cells)
             .field("latency_samples", &self.latency_samples)
             .field("declared_delay", &self.declared_delay)
             .field("last", &self.last)
@@ -642,34 +573,32 @@ impl<F: FftFloat + Lerp> std::fmt::Debug for ConvolverNode<F> {
 }
 
 impl<F: FftFloat + Lerp> ConvolverNode<F> {
-    /// The node over `engine`, which a config has checked.
-    fn assemble(engine: Engine<F>, inputs: ChannelTopology, outputs: ChannelTopology) -> Self {
-        let latency_samples = engine.latency();
+    /// The node over `engine`, which a config has checked, with `delay` of its response's
+    /// peak declared as latency beside the engine's block: the latency is their sum, and the
+    /// tail and the silence clock count from there.
+    fn assemble(
+        engine: Engine<F>,
+        inputs: ChannelTopology,
+        outputs: ChannelTopology,
+        delay: Samples,
+        cells: ConvolverCells,
+    ) -> Self {
+        let latency_samples = engine.latency() + delay;
         let clock = TailClock::new(
-            tail_frames(ring_out(engine.ir_length())),
+            tail_frames(ring_after(engine.ir_length(), delay)),
             latency_samples.get() as u64,
         );
         Self {
             engine,
             inputs,
             outputs,
-            gain: Param::new(Amplitude::UNITY),
+            cells,
             latency_samples,
-            declared_delay: Samples::ZERO,
+            declared_delay: delay,
             clock,
             last: None,
             good: LastGood::fixed(F::ONE),
         }
-    }
-
-    /// This node with `delay` of its response's peak declared as latency: the latency is the
-    /// engine's block plus `delay`, and the tail and the silence clock count from there.
-    fn with_declared_delay(mut self, delay: Samples) -> Self {
-        let ring = ring_after(self.engine.ir_length(), delay);
-        self.declared_delay = delay;
-        self.latency_samples = self.engine.latency() + delay;
-        self.clock = TailClock::new(tail_frames(ring), self.latency_samples.get() as u64);
-        self
     }
 
     /// The channels in.
@@ -682,16 +611,8 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
         self.outputs.width()
     }
 
-    /// A handle on the shared wet-path [`Amplitude`] cell, for every channel.
-    ///
-    /// `1.0` is unity. The cell is read floored at 0, so the wet path never inverts.
-    #[must_use]
-    pub fn gain(&self) -> Param<Amplitude> {
-        self.gain.handle()
-    }
-
     /// The node's latency in [`Samples`] — one FFT block (zero with [`ConvolverConfig::zero_latency`]), plus the declared delay of a
-    /// [`FirConvolverConfig`] node, the same on every output.
+    /// [`ConvolverPaths::fir`] node, the same on every output.
     ///
     /// Partitioned convolution cannot emit a sample until its first block is
     /// full, so this delay is inherent. A graph mixing this against a dry path
@@ -735,7 +656,7 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
         // The cell's gain is floored at 0 and narrows once, and a gain that is not finite
         // reads as the last finite one (`from_unit` would saturate an infinity to a finite
         // value).
-        let cell = self.gain.load();
+        let cell = self.cells.gain.load();
         let floored = Amplitude::new(cell.get().max(0.0));
         let gain = Amplitude::new(
             self.good
@@ -875,11 +796,6 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
     }
 }
 
-// The params a [`ConvolverNode`] lets the graph modulate: the wet gain.
-tutti_graph_node::declare_params!([F: FftFloat + Lerp] ConvolverNode<F>, n {
-    Volume => Amplitude { whole } = &n.gain,
-} config [S: Sample] ConvolverConfig<S>, [] FirConvolverConfig);
-
 impl<F: FftFloat + Lerp> ConvolverNode<F> {
     /// Renders frames `span` of the block, in pieces of the scratch's length (one piece in a
     /// graph, whose blocks fit it; a longer block driven by hand renders in several).
@@ -1013,42 +929,6 @@ impl<F: FftFloat + Lerp> Node<F> for ConvolverNode<F> {
     }
 }
 
-impl<F: FftFloat + Lerp> ParamNode<F> for ConvolverNode<F> {
-    /// The wet gain.
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-
-    /// A node over the same IR spectra (shared: they are read-only) with
-    /// fresh running state — nothing of this node's history is copied — and
-    /// the gain cell detached at its value now.
-    fn fork_fresh(&self) -> Self {
-        let mut gain = self.gain.clone();
-        gain.detach();
-        Self {
-            engine: self.engine.fresh(),
-            inputs: self.inputs,
-            outputs: self.outputs,
-            gain,
-            latency_samples: self.latency_samples,
-            declared_delay: self.declared_delay,
-            clock: TailClock::new(self.clock.ceiling(), self.latency_samples.get() as u64),
-            last: None,
-            good: self.good,
-        }
-    }
-}
-
-/// Inserted with its [`ParamSet`] as its controls and a fork that
-/// detaches the gain ([`tutti_graph_node::param_parts`]).
-impl<F: FftFloat + Lerp> IntoNode<F> for ConvolverNode<F> {
-    type Controls = ParamSet;
-
-    fn into_parts(self) -> NodeParts<ParamSet, F> {
-        tutti_graph_node::param_parts(self)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1056,15 +936,15 @@ mod tests {
     use crate::test_support::{RATE, drive_block, prepared};
     use std::sync::Arc;
     use tutti_fixtures::signal::{decay_ir, room_ir};
+    use tutti_graph_node::{NodeConfig, ParamNode};
     use tutti_node_contract::drive;
-    use tutti_units::SampleRate;
-    use tutti_units::Seconds;
+    use tutti_units::{SampleRate, Seconds, UnitAddr};
 
     /// A node has a channel: a bus of none, or no IR for it, is refused by name.
     #[test]
     fn a_node_of_no_channels_is_refused() {
         let empty = |irs: &[Mono<'_, f32>], layout: IrLayout| {
-            ConvolverConfig::new(
+            ConvolverPaths::new(
                 ChannelTopology::EMPTY,
                 layout,
                 Arc::new(ImpulseResponses::new(irs)),
@@ -1096,7 +976,7 @@ mod tests {
         assert_eq!(build(3), None);
         assert_eq!(build(1), None);
         let config = |n: usize| {
-            ConvolverConfig::new(
+            ConvolverPaths::new(
                 ChannelTopology::STEREO,
                 IrLayout::PerChannel,
                 Arc::new(ImpulseResponses::new(&irs(n))),
@@ -1212,11 +1092,35 @@ mod tests {
         .unwrap();
         assert_eq!(node.param_set().params().count(), 1);
         assert_eq!(node.param_set().set(UnitParam::Volume, 0.7), Ok(()));
-        assert_eq!(node.gain().load(), Amplitude::new(0.7));
-        node.gain().store(Amplitude::new(0.3));
+        assert_eq!(node.cells.gain.load(), Amplitude::new(0.7));
+        node.cells.gain.store(Amplitude::new(0.3));
         let fork = node.fork_fresh();
-        node.gain().store(Amplitude::new(2.0));
-        assert_eq!(fork.gain.load(), Amplitude::new(0.3));
+        node.cells.gain.store(Amplitude::new(2.0));
+        assert_eq!(fork.cells.gain.load(), Amplitude::new(0.3));
+    }
+
+    /// The wet gain starts at unity, or at the config's value.
+    #[test]
+    fn the_wet_gain_starts_at_unity_or_the_configs_value() {
+        let paths = || {
+            ConvolverPaths::new(
+                ChannelTopology::MONO,
+                IrLayout::PerChannel,
+                Arc::new(ImpulseResponses::new(&[Mono::new(&[1.0_f32])])),
+            )
+            .unwrap()
+        };
+        let unity = ConvolverNode::<f32>::from(ConvolverConfig::new(paths()));
+        assert_eq!(unity.cells.gain.load(), Amplitude::UNITY);
+        let set = ConvolverConfig::new(paths()).gain(Amplitude::new(0.5));
+        assert_eq!(
+            NodeConfig::<f32>::initials(&set).params(),
+            [(UnitAddr::first(UnitParam::Volume), 0.5)]
+        );
+        assert_eq!(
+            ConvolverNode::<f32>::from(set).cells.gain.load(),
+            Amplitude::new(0.5)
+        );
     }
 
     /// A gain driven on the `Volume` port replaces the cell, frame by frame: a
@@ -1228,7 +1132,7 @@ mod tests {
             Mono::new(&[1.0]),
             Samples::new(64),
         ));
-        node.gain().store(Amplitude::new(5.0));
+        node.cells.gain.store(Amplitude::new(5.0));
         let latency = node.latency_samples().get();
         let signal: Vec<f32> = (0..256).map(|i| [0.5, 1.0, -2.0, 0.25][i % 4]).collect();
         let out = drive(
@@ -1403,7 +1307,7 @@ mod tests {
                 Mono::new(&[1.0]),
                 Samples::new(64),
             ));
-            node.gain().store(Amplitude::new(gain));
+            node.cells.gain.store(Amplitude::new(gain));
             let latency = node.latency_samples().get();
             let out = drive(
                 &mut node,
@@ -1524,7 +1428,7 @@ mod direct_sum {
             ),
         ];
         for (name, node, outputs) in cases {
-            node.gain().store(Amplitude::new(gain));
+            node.cells.gain.store(Amplitude::new(gain));
             let lat = node.latency_samples().get();
             let x = signal(usize::from(node.inputs().count()), FRAMES);
             let mut mono = vec![0.0f32; FRAMES];
@@ -1673,7 +1577,7 @@ mod direct_sum {
         };
         let run = change_between_node_blocks(
             make,
-            |n| n.gain().store(Amplitude::new(4.0)),
+            |n| n.cells.gain.store(Amplitude::new(4.0)),
             &[hist, hist],
             &[block, block],
         );
@@ -1696,6 +1600,7 @@ mod layouts {
     use crate::test_support::{RATE, noise, prepared};
     use std::sync::Arc;
     use tutti_buffers::{AmbisonicFormat, Bed, ChannelTopology};
+    use tutti_graph_node::ParamNode;
     use tutti_node_contract::drive;
 
     const BLOCK: usize = 64;
@@ -1840,11 +1745,13 @@ mod layouts {
         let make = || {
             prepared(ConvolverNode::<f32>::from(
                 ConvolverConfig::new(
-                    ChannelTopology::STEREO,
-                    IrLayout::PerChannel,
-                    Arc::new(ImpulseResponses::new(&views(&[l.clone(), r.clone()]))),
+                    ConvolverPaths::new(
+                        ChannelTopology::STEREO,
+                        IrLayout::PerChannel,
+                        Arc::new(ImpulseResponses::new(&views(&[l.clone(), r.clone()]))),
+                    )
+                    .unwrap(),
                 )
-                .unwrap()
                 .block_size(Samples::new(BLOCK)),
             ))
         };
@@ -1907,7 +1814,7 @@ mod layouts {
         let irs = |n: usize| vec![Mono::new(&one[..]); n];
         let foa = AmbisonicFormat::ambix(tutti_buffers::AmbisonicOrder::of(1));
         let per_channel = |n: usize| {
-            ConvolverConfig::new(
+            ConvolverPaths::new(
                 ChannelTopology::STEREO,
                 IrLayout::PerChannel,
                 Arc::new(ImpulseResponses::new(&irs(n))),
@@ -1918,7 +1825,7 @@ mod layouts {
             MatrixResponses::new(inputs.into(), outputs.into(), &irs(n))
         };
         let matrix = |output: ChannelTopology, layout: MatrixLayout, set: MatrixResponses<f32>| {
-            ConvolverConfig::matrix(output, layout, Arc::new(set)).err()
+            ConvolverPaths::matrix(output, layout, Arc::new(set)).err()
         };
 
         assert_eq!(
@@ -2184,7 +2091,7 @@ mod in_an_f64_graph {
         let h = [1.0 / 7.0];
         let x = wide_signal(4 * BLOCK);
         let node = test_nodes::mono_node::<f64, _>(Mono::new(&h), Samples::new(BLOCK));
-        node.gain().store(Amplitude::new(1.0 / 3.0));
+        node.cells.gain.store(Amplitude::new(1.0 / 3.0));
         let out = render_f64(node, SampleRate::SR_48K, &[&x], x.len()).remove(0);
         let want: Vec<f64> = (0..x.len())
             .map(|n| n.checked_sub(BLOCK).map_or(0.0, |m| h[0] * x[m] / 3.0))
@@ -2201,7 +2108,7 @@ mod in_an_f64_graph {
         let h = [1.0 / 7.0];
         let x = wide_signal(BLOCK);
         let node = test_nodes::mono_node::<f64, _>(Mono::new(&h), Samples::new(BLOCK));
-        let cell = node.gain();
+        let cell = node.cells.gain.handle();
         cell.store(Amplitude::new(1.0 / 3.0));
         let mut d = Direct::<_, f64>::with_format(node, SampleRate::SR_48K, BLOCK);
         d.inputs_mut()

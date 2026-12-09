@@ -327,7 +327,15 @@ fn the_convolver_holds_off_non_finite_controls() {
     survives_node(
         "convolver",
         || shared_ir_node(ChannelLayout::STEREO, Mono::new(&ir), Samples::new(64)).unwrap(),
-        |n| vec![("gain", n.gain().cell(), 2.0)],
+        |n| {
+            vec![(
+                "gain",
+                ParamNode::<f32>::param_set(n)
+                    .cell(UnitParam::Volume)
+                    .expect("the wet gain"),
+                2.0,
+            )]
+        },
     );
 }
 
@@ -393,10 +401,14 @@ fn shared_ir_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sa
     ir: tutti_buffers::Mono<'_, S>,
     block_size: tutti_units::Samples,
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
-    tutti_nodes::ConvolverConfig::new(
+    tutti_nodes::ConvolverPaths::new(
         unassigned_bus(width),
         tutti_nodes::IrLayout::PerChannel,
         std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
     )
-    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    .map(|paths| {
+        tutti_nodes::ConvolverNode::from(
+            tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+        )
+    })
 }

@@ -898,7 +898,7 @@ fn bus_strip() {
 }
 fn fir_convolver() {
     use tutti_dsp::{LinearPhaseDesign, Tilt};
-    use tutti_nodes::FirConvolverConfig;
+    use tutti_nodes::{ConvolverConfig, ConvolverPaths};
     use tutti_units::{Db, Hz, SampleRate};
 
     let tilt = Tilt::new(Db::new(6.0))
@@ -909,15 +909,20 @@ fn fir_convolver() {
         .unwrap();
     IsolateRow::new("ConvolverNode (FirConvolverConfig)", move || {
         ConvolverNode::<f32>::from(
-            FirConvolverConfig::new(
-                tutti_buffers::ChannelTopology::MONO,
-                std::sync::Arc::new(fir.clone()),
+            ConvolverConfig::new(
+                ConvolverPaths::fir(
+                    tutti_buffers::ChannelTopology::MONO,
+                    std::sync::Arc::new(fir.clone()),
+                )
+                .unwrap(),
             )
-            .unwrap()
             .block_size(Samples::new(64)),
         )
     })
-    .control("gain", |c| c.gain().store(Amplitude::new(0.3)))
+    .control("gain", |c| {
+        let set = ParamNode::<f32>::param_set(c);
+        assert_eq!(set.set(UnitParam::Volume, 0.3), Ok(()));
+    })
     .check();
 }
 fn convolver() {
@@ -932,7 +937,10 @@ fn convolver() {
     IsolateRow::new("ConvolverNode (mono)", move || {
         mono_node(Mono::new(&ir), Samples::new(64))
     })
-    .control("gain", |c| c.gain().store(Amplitude::new(0.3)))
+    .control("gain", |c| {
+        let set = ParamNode::<f32>::param_set(c);
+        assert_eq!(set.set(UnitParam::Volume, 0.3), Ok(()));
+    })
     .check();
 }
 
@@ -943,11 +951,13 @@ fn mono_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sample>
 ) -> tutti_nodes::ConvolverNode<F> {
     tutti_nodes::ConvolverNode::from(
         tutti_nodes::ConvolverConfig::new(
-            tutti_buffers::ChannelTopology::MONO,
-            tutti_nodes::IrLayout::PerChannel,
-            std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+            tutti_nodes::ConvolverPaths::new(
+                tutti_buffers::ChannelTopology::MONO,
+                tutti_nodes::IrLayout::PerChannel,
+                std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+            )
+            .expect("one response on a mono bus"),
         )
-        .expect("one response on a mono bus")
         .block_size(block_size),
     )
 }
