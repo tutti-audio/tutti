@@ -55,7 +55,9 @@
 //! so every admitted render's work is ordered before what the caller does
 //! next). A render lasts at most one block, so it backs off:
 //! a spin, then yields, then sleeps of at most a millisecond, for a fixed
-//! ceiling of steps (about ten seconds).
+//! ceiling of 10,000 backoff steps: at least ten seconds of sleeps, longer where
+//! the OS stretches a one-millisecond sleep. The ceiling counts steps and reads
+//! no clock.
 //!
 //! The render's drop stays one `fetch_sub`: waking a parked waiter would need an
 //! unparker per gate, and a wait is rare and short, so polling costs the audio
@@ -82,12 +84,13 @@ const HELD: u64 = 4;
 const STATE: u64 = 0b111;
 /// One render in the count.
 const ONE: u64 = 1 << 3;
-/// The steps `close` waits for the admitted renders before it panics: with the
-/// spin and yield steps ahead of the one-millisecond sleeps, about ten seconds.
+/// The backoff steps `close` waits for the admitted renders before it panics:
+/// 10,000 here, so at least ten seconds of one-millisecond sleeps (longer where
+/// the OS stretches a sleep), after the spin and yield steps.
 #[cfg(not(loom))]
 const MAX_SNOOZES: u32 = 10_000;
-/// Under `loom` every step is a model-thread yield; a render the model lets
-/// finish does so well inside this.
+/// Under `loom` the ceiling is 100,000 steps, each a model-thread yield; a
+/// render the model lets finish does so well inside this.
 #[cfg(loom)]
 const MAX_SNOOZES: u32 = 100_000;
 
@@ -180,12 +183,18 @@ impl RenderGate {
     /// reopens the gate, so leave the plugin renderable before dropping it.
     ///
     /// # Panics
-    /// When a render is still admitted after its wait ceiling (about ten seconds): a
+    /// When a render is still admitted after its wait ceiling (10,000 backoff
+    /// steps, at least ten seconds of sleeps): a
     /// leaked [`GateGuard`], a render that never returns, or a call from a
     /// render or from a thread that holds a guard. In a debug build, also when
     /// called inside an [`RtScope`], unless the thread is already unwinding
     /// (a first panic is not turned into an abort).
     pub fn close(&self) -> Option<Transition<'_>> {
+        self.close_within(MAX_SNOOZES)
+    }
+
+    /// [`close`](Self::close) with a ceiling of `steps` backoff steps.
+    fn close_within(&self, steps: u32) -> Option<Transition<'_>> {
         if !self.acquire(OPEN, CLOSING) {
             return None;
         }
@@ -193,7 +202,7 @@ impl RenderGate {
         let outside = !RtScope::is_inside() || std::thread::panicking();
         debug_assert!(outside, "RenderGate::close waits: control thread only");
         let mut backoff = Backoff::new();
-        for _ in 0..MAX_SNOOZES {
+        for _ in 0..steps {
             if self.word.load(Ordering::Acquire) >> 3 == 0 {
                 return Some(closing);
             }
@@ -392,14 +401,22 @@ mod tests {
         );
     }
 
-    /// **A leaked guard is a named panic, not a hang**: `close` gives up on a
-    /// render that never drops, and the unwind reopens the gate.
+    /// **A leaked guard is a named panic, not a hang**: `close_within` gives up
+    /// after its step ceiling on a render that never drops, and the unwind's
+    /// dropped transition reopens the gate.
     #[test]
-    #[should_panic(expected = "a render stayed admitted")]
-    fn close_panics_on_a_leaked_guard() {
+    fn close_gives_up_on_a_leaked_guard_and_the_unwind_reopens() {
         let gate = open();
-        std::mem::forget(gate.enter().expect("open"));
-        let _ = gate.close();
+        let leaked = gate.enter().expect("open");
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = gate.close_within(8);
+        }));
+        let message =
+            tutti_platform::panic_message(unwound.expect_err("the ceiling is a panic").as_ref());
+        assert!(message.contains("a render stayed admitted"), "{message}");
+        assert_eq!(gate.state(), GateState::Open);
+        drop(leaked);
+        assert!(gate.enter().is_some(), "the reopened gate admits renders");
     }
 
     /// **A close during an unwind inside a scope is no second panic**: the
