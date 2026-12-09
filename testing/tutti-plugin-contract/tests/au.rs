@@ -1,13 +1,19 @@
-//! The contract against AU, from the shared plugin's Audio Unit shell
-//! (registered in-process; there is no served run, an in-process registration
-//! being visible to this process only).
+//! The contract against AU, from the shared plugin's Audio Unit shell. Its cases
+//! run in process because the shared AU registers in process only (an
+//! in-process registration is visible to this process only, and a served run
+//! would need a system install or a registration in the server's production
+//! code). The refused-pull count's wire is covered by
+//! `tutti-plugin-server`'s `tests` over a real `tutti_au_host` unit.
 #![cfg(target_os = "macos")]
 
 tutti_plugin_contract::contract!(
     tutti_plugin_contract::Au,
     gaps = 4,
     hostings = [InProcess, OutOfProcess],
-    only = [an_output_flag_is_never_trusted_over_the_buffer]
+    only = [
+        an_output_flag_is_never_trusted_over_the_buffer,
+        a_pull_past_the_hosts_answers_is_one_refused_pull_per_block
+    ]
 );
 
 mod ramped {
@@ -100,12 +106,17 @@ mod ramped {
 /// A pull on a bus other than 0 is answered with flagged silence; the bus-1 case
 /// below pins that.
 mod pulls {
+    use tutti_au_host::AuLoaded;
     use tutti_buffers::FloatWidth;
+    use tutti_fixtures::{main_thread, pumped_work, tempo};
+    use tutti_node_contract::Direct;
     use tutti_plugin_contract::spec;
     use tutti_plugin_contract::{
-        Active, Au, BLOCK, Format, Pulled, RATE, Render, prepare, set_pulls, transcript,
+        Active, Au, BLOCK, Format, Pulled, RATE, Render, au_bundle, prepare, set_pulls, transcript,
     };
-    use tutti_plugin_types::{ProcessContext, Wraps};
+    use tutti_plugin_host::load_client_restoring;
+    use tutti_plugin_types::{PluginRef, ProcessContext, Wraps};
+    use tutti_units::{Losses, SampleRate};
 
     /// An activation whose state selected the input pull behaviour `pulls`
     /// (`spec::PULLS_*`) before it was activated, rendering the tag mode.
@@ -186,17 +197,41 @@ mod pulls {
         assert_eq!(other.nonzero, 0, "and is zeros");
     }
 
-    /// A pull the host cannot answer is counted in the block's own `ProcessOutput`,
-    /// which the node reads as its refused input pulls: the unit pulls nine more
-    /// times than the host keeps answers for, so one pull is refused in each block,
-    /// and the second block reads one again, not two.
+    /// The refused pull the unit's block reports reaches the node's own loss
+    /// count, block by block and cumulative: the unit pulls nine more times than
+    /// the host keeps answers for, so one pull is refused in each block, and the
+    /// node's `block_losses` reads one after the first and two after the second.
+    ///
+    /// Spec: tutti.process.au#2
     #[test]
-    fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block() {
-        let mut a = active_pulling(spec::PULLS_PAST_SLOTS);
-        let ins = [ramp(0.25), ramp(0.5)];
-        for block in 1..=2 {
-            let (_, out) = a.render_out(&ins, BLOCK, &ProcessContext::new());
-            assert_eq!(out.input_pulls_refused(), 1, "block {block}");
+    fn a_refused_pull_reaches_the_nodes_block_losses_each_block() {
+        let mut restore = |l: &mut AuLoaded| {
+            set_pulls::<Au, _>(l, spec::PULLS_PAST_SLOTS);
+            Ok(())
+        };
+        let (client, _handle, restored) = load_client_restoring::<AuLoaded, f32>(
+            main_thread(),
+            &pumped_work(),
+            &PluginRef::new(
+                au_bundle(),
+                tutti_shared_plugin::AU_ID
+                    .parse()
+                    .expect("the shared AU's id is an AU id"),
+            ),
+            SampleRate::SR_48K,
+            Some(&mut restore),
+        )
+        .unwrap_or_else(|_| panic!("the shared AU loads as a node"));
+        assert_eq!(restored, Some(Ok(())), "the pull state reached the unit");
+        let controls = client.controls();
+        let mut unit = Direct::new(client.bind(tempo()), SampleRate::SR_48K, BLOCK);
+        for (block, want) in [(1, 1), (2, 2)] {
+            unit.block();
+            assert_eq!(
+                controls.block_losses().input_pulls_refused,
+                Losses::refused(want),
+                "after block {block}"
+            );
         }
     }
 }

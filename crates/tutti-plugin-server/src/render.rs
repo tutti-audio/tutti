@@ -1820,6 +1820,11 @@ mod tests {
     /// A render side with a stereo slab and `plugin` seated, and the host's
     /// end of the slab.
     fn seated(plugin: Faulty) -> (RenderLink, RenderSide, impl Sized) {
+        seated_end(Box::new(plugin))
+    }
+
+    /// [`seated`] for any end, as a load hands it.
+    fn seated_end(plugin: Box<dyn RenderEnd>) -> (RenderLink, RenderSide, impl Sized) {
         let (mut link, mut side) = link().expect("bells");
         let (host, writer) = slab(FRAMES);
         link.attach_slab(writer).unwrap();
@@ -1830,7 +1835,7 @@ mod tests {
             ..RenderConfig::new()
         }))
         .unwrap();
-        link.send(ToRender::Seat(Box::new(plugin))).unwrap();
+        link.send(ToRender::Seat(plugin)).unwrap();
         side.drain();
         (link, side, host)
     }
@@ -1948,6 +1953,50 @@ mod tests {
         assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");
         let (_link, mut side) = link().expect("bells");
         assert_eq!(refusals(&mut side, 1), Refusals::default(), "no seat");
+    }
+
+    /// **The refused input pulls of a real AU cross the wire per block**: the
+    /// shared unit, its state selecting a pull past the answers the host keeps,
+    /// is loaded as the server loads a plugin and seated; each block's reply
+    /// carries the one pull the unit's own render refused, not a running total.
+    ///
+    /// Spec: tutti.process.au#2
+    #[cfg(served_au)]
+    #[test]
+    fn a_real_aus_refused_pull_crosses_the_wire_in_each_blocks_refusals() {
+        use tutti_plugin_contract::{Au, Format, Shell, au_bundle, set_pulls, spec};
+        let plugin = tutti_plugin_types::PluginRef::new(
+            au_bundle(),
+            tutti_shared_plugin::AU_ID
+                .parse()
+                .expect("the shared AU's id is an AU id"),
+        );
+        let mut unit = Au::load();
+        set_pulls::<Au, _>(&mut unit, spec::PULLS_PAST_SLOTS);
+        let state = unit.save_project().expect("the unit saves");
+        let (_served, state_error, seat) = crate::served::load(
+            tutti_fixtures::main_thread(),
+            &tutti_fixtures::detached_work(),
+            &plugin,
+            tutti_plugin_types::PluginFormat::AudioUnit,
+            tutti_plugin_types::SampleRate::SR_48K,
+            FRAMES,
+            tutti_buffers::FloatWidth::F32,
+            Some((&state, tutti_plugin_types::StateUse::Project)),
+            &mut || {},
+            crate::ties::ties().expect("bells").0,
+        )
+        .expect("the shared AU loads as the server loads it");
+        assert!(state_error.is_none(), "the pull state was restored");
+        let (_link, mut side, _host) = seated_end(seat);
+        for seq in 1..=2 {
+            match side.handle(block(seq)).unwrap() {
+                Some(AudioReply::AudioProcessed { refusals, .. }) => {
+                    assert_eq!(refusals.input_pulls, 1, "block {seq}");
+                }
+                other => panic!("not a block's answer: {other:?}"),
+            }
+        }
     }
 
     fn block(seq: u64) -> AudioRequest {

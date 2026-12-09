@@ -2,7 +2,7 @@
 
 use super::{BLOCK, active_in, ramp};
 use crate::spec::{self, Mode};
-use crate::{Active, Format, RATE, Render, prepare, set_ports, transcript};
+use crate::{Active, Format, RATE, Render, prepare, set_ports, set_pulls, transcript};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{ProcessContext, Wraps};
 
@@ -110,5 +110,28 @@ pub fn a_declared_port_pair_shares_one_buffer<F: Format>() {
                 );
             }
         }
+    }
+}
+
+/// A pull the host cannot answer is counted in the block's own `ProcessOutput`,
+/// which the node reads as its refused input pulls: the unit pulls nine more
+/// times than the host keeps answers for, so one pull is refused in each block,
+/// and the second block reads one again, not two. Run for the format whose shell
+/// pulls its input through a callback (AU); the others ignore the pull state.
+///
+/// # Panics
+///
+/// Panics when an assertion of the case fails.
+///
+/// Spec: tutti.process.au#1, tutti.process.au#2
+pub fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block<F: Format>() {
+    let mut loaded = F::load();
+    set_pulls::<F, _>(&mut loaded, spec::PULLS_PAST_SLOTS);
+    let mut a = Active::activate(loaded, prepare(RATE, BLOCK, FloatWidth::F32))
+        .unwrap_or_else(|(_, why)| panic!("activation refused: {why:?}"));
+    let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
+    for block in 1..=2 {
+        let (_, out) = a.render_out(&ins, BLOCK, &ProcessContext::new());
+        assert_eq!(out.input_pulls_refused(), 1, "block {block}");
     }
 }
