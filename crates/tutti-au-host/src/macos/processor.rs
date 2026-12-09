@@ -1,7 +1,7 @@
 //! [`AuProcessor`]: the realtime half of an initialized Audio Unit.
 //!
-//! It owns what only the render path touches: the renderer and the guard that
-//! uninitializes the unit, the SysEx reassembly buffer, the transport the AU
+//! It owns what only the render path touches: the renderer, the notify and the
+//! MIDI-out registration (each freed after the unit is uninitialized), the SysEx reassembly buffer, the transport the AU
 //! pulls from, and a copy of the parameter ranges. The main thread's half,
 //! [`AuController`](crate::AuController), holds the unit's loaded state; both
 //! reach the one unit through AudioToolbox, which documents parameter access
@@ -36,25 +36,87 @@ use tutti_plugin_types::fake::{at_frame, unit_value};
 /// What an initialized unit holds beside its loaded state.
 ///
 /// Field order is drop order. The control-drop mark goes first, so a drop on
-/// the audio thread asserts before the guard waits for a render. The guard goes
-/// next: it uninitializes the unit before the renderer (whose input callback the
-/// unit may still call while initialized) is dropped.
+/// the audio thread asserts before anything waits for a render. `notify`,
+/// `renderer` and `midi_out` are each [`AfterUninitialize`]: a drop without
+/// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) having
+/// uninitialized the unit does it first, and a field the unit may still call
+/// (its input callback, notify or MIDI-out state) is freed only once it is
+/// uninitialized.
 pub(crate) struct Rendering {
     pub(crate) _control: ControlDrop<Rendering>,
-    pub(crate) guard: UninitializeOnDrop,
+    pub(crate) unit: Unit,
     /// The pre-render notify that schedules a block's automation at its frames
     /// ([`crate::automation`]); `None` when the unit refused it, and a block's
-    /// points are then written at its head. Dropped after the guard, before
-    /// the renderer: it removes itself from the unit.
-    pub(crate) notify: Option<RenderNotify>,
-    pub(crate) renderer: Renderer,
+    /// points are then written at its head. Dropped before the renderer: it
+    /// removes itself from the unit.
+    pub(crate) notify: AfterUninitialize<Option<RenderNotify>>,
+    pub(crate) renderer: AfterUninitialize<Renderer>,
     /// The MIDI the unit generates while it renders, for a unit that publishes
-    /// output streams. After the guard, so the unit is uninitialized when it is
-    /// dropped: withdrawn then, which frees its state when the unit is
-    /// uninitialized.
-    pub(crate) midi_out: Option<MidiOut>,
+    /// output streams: withdrawn after the unit is uninitialized, which frees
+    /// its state.
+    pub(crate) midi_out: AfterUninitialize<Option<MidiOut>>,
     /// The unit publishes MIDI output streams and refused the callback.
     pub(crate) midi_out_refusal: Option<String>,
+}
+
+/// A value the unit may still use while it is initialized, dropped only once the
+/// unit is uninitialized.
+///
+/// Dropping it uninitializes the unit ([`Unit::uninitialize`], a no-op when it
+/// already is) and then drops the value. The value leaks, with the unit still
+/// initialized, when the uninitialize is refused, panics at the gate's wait
+/// ceiling (a render stuck inside the unit), or the thread is already
+/// unwinding: a stuck render keeps reading valid memory.
+pub(crate) struct AfterUninitialize<T> {
+    unit: Unit,
+    value: Option<T>,
+}
+
+impl<T> AfterUninitialize<T> {
+    pub(crate) fn new(unit: &Unit, value: T) -> Self {
+        Self {
+            unit: unit.clone(),
+            value: Some(value),
+        }
+    }
+}
+
+impl<T> std::ops::Deref for AfterUninitialize<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.value.as_ref().expect("held until drop")
+    }
+}
+
+impl<T> std::ops::DerefMut for AfterUninitialize<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.value.as_mut().expect("held until drop")
+    }
+}
+
+/// Leaks its value when dropped while unwinding, which is how a panic out of
+/// `uninitialize` leaves the value alone.
+struct LeakOnUnwind<T>(Option<T>);
+
+impl<T> Drop for LeakOnUnwind<T> {
+    fn drop(&mut self) {
+        if let Some(value) = self.0.take()
+            && std::thread::panicking()
+        {
+            std::mem::forget(value);
+        }
+    }
+}
+
+impl<T> Drop for AfterUninitialize<T> {
+    fn drop(&mut self) {
+        let mut held = LeakOnUnwind(self.value.take());
+        // Teardown: the status has nowhere to go; a refusal leaves the unit
+        // initialized, so the value leaks.
+        if !std::thread::panicking() && self.unit.uninitialize().is_err() {
+            std::mem::forget(held.0.take());
+        }
+    }
 }
 
 /// What the unit's output callback pushes inside `AudioUnitRender` and the block
@@ -185,30 +247,6 @@ impl Drop for MidiOut {
             // state on purpose (the unit may still call it).
             let _ = registration.withdraw();
         }
-    }
-}
-
-/// Uninitializes the unit when a [`Rendering`] is dropped without
-/// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) having done so.
-///
-/// Dropping it panics when a render stays admitted past the gate's wait ceiling
-/// ([`Unit::uninitialize`]); a drop while the thread is unwinding skips the
-/// uninitialize.
-pub(crate) struct UninitializeOnDrop {
-    pub(crate) unit: Unit,
-}
-
-impl Drop for UninitializeOnDrop {
-    fn drop(&mut self) {
-        // While unwinding the unit stays initialized and leaks, as
-        // `AuMidiOutput::drop` leaks on refusal: `uninitialize` may wait to its
-        // ceiling for a render during the unwind.
-        if std::thread::panicking() {
-            return;
-        }
-        // Teardown: the status has nowhere to go. An uninitialized unit is
-        // already done; a refusal leaves it initialized.
-        let _ = self.unit.uninitialize();
     }
 }
 

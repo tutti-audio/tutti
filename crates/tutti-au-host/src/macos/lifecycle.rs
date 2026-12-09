@@ -21,7 +21,7 @@ use crate::control::plugin_error;
 use crate::controller::AuController;
 use crate::error::AuError;
 use crate::instance::AuLoaded;
-use crate::processor::{AuProcessor, MidiOut, ProcessorParts, Rendering, UninitializeOnDrop};
+use crate::processor::{AfterUninitialize, AuProcessor, MidiOut, ProcessorParts, Rendering};
 
 /// An AUv2 unit renders 32-bit audio only: what a loaded unit and its
 /// descriptor both report.
@@ -76,13 +76,13 @@ impl Loaded for AuLoaded {
     ///
     /// ORDERING INVARIANT: the uninitialize runs before the renderer is dropped.
     /// Uninitialize is what stops the AU firing the input render callback, and
-    /// the renderer withdraws the callback itself before freeing; the guard's
-    /// own uninitialize is then a no-op.
+    /// the renderer withdraws the callback itself before freeing; the
+    /// rendering's own uninitialize is then a no-op.
     ///
     /// # Errors
     /// [`Stuck`] hands both halves back, as they were, for a pair from two
     /// activations or a unit that refuses to uninitialize (it stays
-    /// initialized, and the guard retries on drop).
+    /// initialized, and the rendering retries on drop).
     fn deactivate(
         _main: MainThreadMarker,
         processor: AuProcessor,
@@ -95,7 +95,7 @@ impl Loaded for AuLoaded {
                 reason: PluginError::Other("the halves are of two activations".into()),
             });
         }
-        if let Err(e) = processor.rendering.guard.unit.uninitialize() {
+        if let Err(e) = processor.rendering.unit.uninitialize() {
             return Err(Stuck {
                 processor,
                 controller,
@@ -193,10 +193,10 @@ impl AuLoaded {
         };
         let mut rendering = Box::new(Rendering {
             _control: ControlDrop::new(),
-            guard: UninitializeOnDrop { unit: unit.clone() },
-            notify,
-            renderer,
-            midi_out,
+            unit: unit.clone(),
+            notify: AfterUninitialize::new(&unit, notify),
+            renderer: AfterUninitialize::new(&unit, renderer),
+            midi_out: AfterUninitialize::new(&unit, midi_out),
             midi_out_refusal,
         });
 
@@ -207,7 +207,7 @@ impl AuLoaded {
             // that too. The reported error is always `e`, the install failure: a
             // follow-on `AudioUnitUninitialize` complaint would only describe the
             // cleanup. If that cleanup also failed there is no `Loaded` unit to
-            // hand back: dropping the guard retries it and disposes.
+            // hand back: dropping the rendering retries it and disposes.
             let error: AuError = e.into();
             return Err(match unit.uninitialize() {
                 Ok(_) => {

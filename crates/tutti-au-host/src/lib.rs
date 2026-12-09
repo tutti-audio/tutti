@@ -141,9 +141,10 @@
 //! consumes the `AuLoaded` and returns a Processor and a Controller, and
 //! `deactivate` takes both back.
 //!
-//! **The Processor owns what only rendering touches**: the renderer and the guard
-//! that uninitializes the unit before the renderer (whose input callback the unit
-//! may still call while initialized) is dropped, the SysEx reassembly buffer, the
+//! **The Processor owns what only rendering touches**: the renderer, the notify and
+//! the MIDI-out registration, each dropped only after the unit is uninitialized
+//! (the unit may still call them while initialized; a refused or stuck
+//! uninitialize leaks them), the SysEx reassembly buffer, the
 //! transport the unit pulls from, and a lent copy of the parameter ranges.
 //! `render_planes` is its call; AUv2 has no native f64 render, so
 //! an f64 block costs a narrowing round trip through the one scratch it owns.
@@ -164,8 +165,8 @@
 //! A rate, block ceiling or render mode is the `Prepare` of an activation
 //! (`AuLoaded::initialize` is the same transition with the typed `AuError`): the
 //! stream is configured, the mode written, and the unit initialized, in that
-//! order, so a change is a deactivate and an activate. The invariant the guard
-//! keeps: `AudioUnitUninitialize` runs before the heap-pinned render scratch is
+//! order, so a change is a deactivate and an activate. The invariant
+//! `AfterUninitialize` keeps: `AudioUnitUninitialize` runs before the heap-pinned render scratch is
 //! freed, since that call is what proves the AU's `ref_con` is dead.
 //!
 //! ## Channel order is keyed on the tag, never on the count
