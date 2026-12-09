@@ -59,7 +59,10 @@ impl Rig {
     }
 
     /// A rig whose Processor goes to a realtime end the test holds.
-    fn threaded() -> (Self, tutti_rt::Rt<<FakeLoaded as Loaded>::Processor>) {
+    fn threaded() -> (
+        Self,
+        tutti_rt::Rt<<FakeLoaded as Loaded>::Processor, Recall>,
+    ) {
         let (hand, rt) = Hand::threaded();
         (
             Self {
@@ -676,14 +679,14 @@ fn a_panic_in_a_transition_is_not_told_twice() {
 }
 
 /// A new realtime end, named as the Processor's way.
-fn install(rig: &mut Rig) -> tutti_rt::Rt<<FakeLoaded as Loaded>::Processor> {
+fn install(rig: &mut Rig) -> tutti_rt::Rt<<FakeLoaded as Loaded>::Processor, Recall> {
     let (successor, rt) = Successor::new();
     rig.hand.install(successor);
     rt
 }
 
 /// The realtime end's poll between blocks, with `stop` as its last step.
-fn poll(rt: &mut tutti_rt::Rt<<FakeLoaded as Loaded>::Processor>) -> bool {
+fn poll(rt: &mut tutti_rt::Rt<<FakeLoaded as Loaded>::Processor, Recall>) -> bool {
     rt.poll(Processor::stop).is_some()
 }
 
@@ -713,6 +716,132 @@ fn a_rate_change_recalls_the_lent_processor_and_lends_the_new_one() {
     assert!(poll(&mut rt), "the new Processor reaches the realtime end");
 }
 
+/// **The realtime end reads why the Processor is away: a plugin's own request
+/// is a restart, a rate change is not, and the lend that gives it back clears
+/// the reason.**
+///
+/// Spec: tutti.life.restart#2
+#[test]
+fn the_realtime_end_reads_why_the_processor_is_away() {
+    let (mut rig, mut rt) = Rig::threaded();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(poll(&mut rt), "the realtime end takes it");
+    assert_eq!(rt.away(), None);
+
+    rig.op(HostOp::Reconfigure(prepare(44_100.0)));
+    assert!(!poll(&mut rt), "returned");
+    assert_eq!(rt.away(), Some(Recall::Rate), "a rate change is no restart");
+    rig.tick();
+    assert_eq!(rt.away(), None, "lent at the new rate");
+    assert!(poll(&mut rt));
+
+    rig.plugin.set_latency(Samples::new(128));
+    Request::LatencyChanged.raise(rig.plugin.request_flags());
+    for request in taken(rig.plugin.request_flags()).collect::<Vec<_>>() {
+        rig.drive(Event::Request(request));
+    }
+    rig.drive(Event::Tick);
+    assert!(rig.state.is_parked());
+    assert!(!poll(&mut rt), "returned");
+    assert_eq!(rt.away(), Some(Recall::Restart), "the plugin's own request");
+    rig.tick();
+    assert_eq!(rt.away(), None, "lent again");
+    assert!(poll(&mut rt));
+}
+
+/// **The reason follows the plan wherever the Processor is**: a restart turned
+/// into a rate change is read as one by the realtime end before it polls, after
+/// it returned the Processor, and a reason told after the lend changes nothing.
+/// A local hand has no realtime end to tell and keeps its Processor.
+///
+/// Spec: tutti.life.restart#1, tutti.life.counter#1
+#[test]
+fn a_restart_turned_into_a_rate_change_is_read_as_one_wherever_the_processor_is() {
+    let latency_restart = |rig: &mut Rig| {
+        rig.plugin.set_latency(Samples::new(128));
+        Request::LatencyChanged.raise(rig.plugin.request_flags());
+        for request in taken(rig.plugin.request_flags()).collect::<Vec<_>>() {
+            rig.drive(Event::Request(request));
+        }
+        rig.drive(Event::Tick);
+    };
+    for returned_first in [false, true] {
+        let (mut rig, mut rt) = Rig::threaded();
+        rig.op(HostOp::Activate(prepare(48_000.0)));
+        assert!(poll(&mut rt));
+        latency_restart(&mut rig);
+        assert!(rig.state.is_parked());
+        if returned_first {
+            assert!(!poll(&mut rt), "returned");
+            assert_eq!(rt.away(), Some(Recall::Restart), "the restart's");
+        }
+        rig.op(HostOp::Reconfigure(prepare(44_100.0)));
+        assert!(!poll(&mut rt), "returned");
+        assert_eq!(
+            rt.away(),
+            Some(Recall::Rate),
+            "a rate change, returned first: {returned_first}"
+        );
+        rig.tick();
+        assert_eq!(rt.away(), None, "lent again");
+        rig.hand.relabel(Recall::Restart);
+        assert_eq!(
+            rt.away(),
+            None,
+            "a reason after the lend marks nothing away"
+        );
+        assert!(poll(&mut rt));
+    }
+
+    let mut rig = Rig::new();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    let reply = rig
+        .lifecycle
+        .apply(Effect::Reason(Recall::Restart), &mut rig.hand, main());
+    assert!(matches!(reply, Reply::Done));
+    assert!(
+        rig.lifecycle.processor().is_some(),
+        "a local hand keeps its Processor"
+    );
+}
+
+/// **An offer the realtime end never took, whose end is gone, is withdrawn on a
+/// tick**: the Processor is held again, and the plugin is not lost.
+#[test]
+fn an_offer_a_gone_end_never_took_is_withdrawn() {
+    let (mut rig, rt) = Rig::threaded();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(rig.lifecycle.processor().is_none(), "lent at activation");
+    drop(rt);
+    rig.tick();
+    assert!(rig.lifecycle.processor().is_some(), "withdrawn");
+    assert!(!rig.lifecycle.is_poisoned());
+    assert!(
+        !rig.take_notices()
+            .iter()
+            .any(|n| matches!(n, Notice::Lost { .. }))
+    );
+}
+
+/// **A restart that loses the plugin leaves its reason standing**: no
+/// Processor is lent again, so the realtime end keeps reading a restart.
+#[test]
+fn a_restart_that_poisons_leaves_the_processor_away_for_a_restart() {
+    let (mut rig, mut rt) = Rig::threaded();
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(poll(&mut rt));
+    rig.plugin.panic_in_deactivate(true);
+    Request::Restart.raise(rig.plugin.request_flags());
+    for request in taken(rig.plugin.request_flags()).collect::<Vec<_>>() {
+        rig.drive(Event::Request(request));
+    }
+    rig.drive(Event::Tick);
+    assert!(!poll(&mut rt), "returned");
+    rig.tick();
+    assert!(rig.lifecycle.is_poisoned());
+    assert_eq!(rt.away(), Some(Recall::Restart));
+}
+
 /// **A recall before the realtime thread took the Processor withdraws it at
 /// once:** the plan runs in the same drive, with no tick and no stop.
 #[test]
@@ -738,12 +867,49 @@ fn a_refused_lend_is_offered_again_on_a_tick() {
     let (mut rig, mut rt) = Rig::threaded();
     // A stale recall: nothing is lent, so the realtime end clears it at its
     // next poll, and until then a lend is refused.
-    assert!(rig.hand.end.as_mut().unwrap().recall().is_none());
+    assert!(
+        rig.hand
+            .end
+            .as_mut()
+            .unwrap()
+            .recall(Recall::Rate)
+            .is_none()
+    );
     rig.op(HostOp::Activate(prepare(48_000.0)));
     assert!(rig.lifecycle.processor().is_some(), "refused, kept here");
     assert!(!poll(&mut rt), "nothing lent; the stale recall is cleared");
     rig.tick();
     assert!(rig.lifecycle.processor().is_none(), "offered again");
+    assert!(poll(&mut rt));
+}
+
+/// **A restart of a Processor already held here tells the realtime end the restart's
+/// reason**, in place of a stale one a refused lend left: it never reads a missing or an
+/// earlier reason while the plugin restarts.
+///
+/// Spec: tutti.life.restart#2, tutti.life.counter#1
+#[test]
+fn a_restart_of_a_held_processor_overwrites_a_stale_reason() {
+    let (mut rig, mut rt) = Rig::threaded();
+    assert!(
+        rig.hand
+            .end
+            .as_mut()
+            .unwrap()
+            .recall(Recall::Rate)
+            .is_none()
+    );
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(rig.lifecycle.processor().is_some(), "refused, kept here");
+    assert_eq!(rt.away(), Some(Recall::Rate), "the stale reason");
+
+    rig.plugin.set_latency(Samples::new(128));
+    Request::LatencyChanged.raise(rig.plugin.request_flags());
+    rig.tick();
+    assert_eq!(rt.away(), Some(Recall::Restart), "the restart's reason");
+    assert!(!poll(&mut rt), "nothing lent; the recall is cleared");
+    rig.tick();
+    assert_eq!(rt.away(), None, "lent after the restart");
     assert!(poll(&mut rt));
 }
 

@@ -93,6 +93,7 @@ enum lifecycle::Effect
 enum lifecycle::Event
 enum lifecycle::HostOp
 enum lifecycle::Notice
+enum lifecycle::Recall
 enum lifecycle::Recovery
 enum lifecycle::Reply
 enum lifecycle::Request

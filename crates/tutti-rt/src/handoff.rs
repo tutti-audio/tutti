@@ -56,14 +56,26 @@
 //! drops with the last end. An audio end that is leaked returns nothing: the
 //! control end must not wait for it.
 //!
+//! # Why the value is away
+//!
+//! A [`Handoff`] over a reason `W` says why it recalls: [`recall`](Handoff::recall)
+//! stores the reason in the *away cell*, one [`AtomicCell`] that holds the reason
+//! or none, also when it withdraws an unlent offer. The cell is the one reading
+//! of whether the value is away and why: a lend clears it after the offer is
+//! published, and [`relabel`](Handoff::relabel) replaces a reason it holds. The
+//! audio end reads it with [`Rt::away`], one load, so it never sees a mark
+//! without its reason. A read that finds the cell clear after a recall finds
+//! the lent value on offer at its next poll. The audio end never writes the
+//! cell (a stale recall cleared at a poll leaves the reason owed until the
+//! next lend), and a reason read is one a recall or a relabel wrote.
+//!
 //! The model in `tests/handoff_loom.rs` runs this code.
 
 use std::mem::MaybeUninit;
 use tutti_derive::OpaqueDebug;
 
-use crate::ControlDrop;
-
 use crate::sync::{Arc, AtomicU32, Ordering, UnsafeCell};
+use crate::{AtomicCell, AtomicWord, ControlDrop};
 
 /// The slot field of the state word.
 const SLOT: u32 = 0b111;
@@ -85,8 +97,35 @@ const GONE: u32 = 0b1_0000;
 /// by that drop, cleared by the control end when it takes the value.
 const ORPHAN: u32 = 0b10_0000;
 
-struct Shared<T> {
+/// Why the value is away, or that it is not: the reason of the last recall until
+/// the next lend. One [`AtomicCell`] word, so a reader sees a reason and the
+/// mark that it is away together.
+#[derive(Clone, Copy)]
+struct Away<W>(Option<W>);
+
+/// `None` is word `0` and a reason is its word plus one.
+impl<W: AtomicWord> AtomicWord for Away<W> {
+    fn to_word(self) -> u64 {
+        self.0.map_or(0, |why| {
+            why.to_word()
+                .checked_add(1)
+                .expect("a reason that encodes to u64::MAX has no word beside none")
+        })
+    }
+
+    fn from_word(word: u64) -> Option<Self> {
+        match word.checked_sub(1) {
+            None => Some(Self(None)),
+            Some(why) => W::from_word(why).map(|why| Self(Some(why))),
+        }
+    }
+}
+
+struct Shared<T, W: AtomicWord> {
     state: AtomicU32,
+    /// Written by the control end alone: by a recall before it raises
+    /// [`RECALL`], cleared by a lend once its offer is published.
+    away: AtomicCell<Away<W>>,
     slot: UnsafeCell<MaybeUninit<T>>,
     /// What the audio end held when it was dropped, while [`ORPHAN`] is set.
     orphan: UnsafeCell<MaybeUninit<T>>,
@@ -98,9 +137,9 @@ struct Shared<T> {
 // Send` is all that needs. The orphan cell is written by the audio end's drop
 // alone, before it sets `ORPHAN`, and read by the control end alone, after it
 // saw the bit.
-unsafe impl<T: Send> Sync for Shared<T> {}
+unsafe impl<T: Send, W: AtomicWord> Sync for Shared<T, W> {}
 
-impl<T> Drop for Shared<T> {
+impl<T, W: AtomicWord> Drop for Shared<T, W> {
     fn drop(&mut self) {
         // `&mut self`: both ends are gone, so nothing else reads the word.
         let held = matches!(
@@ -126,7 +165,7 @@ impl<T> Drop for Shared<T> {
     }
 }
 
-impl<T> Shared<T> {
+impl<T, W: AtomicWord> Shared<T, W> {
     /// Claims an empty slot for writing as `busy`, keeping every other bit.
     /// `false` if the slot is not empty, or, for a `lend`, if a recall is raised
     /// or the audio end is gone. The refusal and the claim are one
@@ -253,8 +292,8 @@ impl<T> Handback<T> {
 /// The control end of a [`handoff`]: lends the value, recalls it and takes it
 /// back.
 #[derive(OpaqueDebug)]
-pub struct Handoff<T> {
-    shared: Arc<Shared<T>>,
+pub struct Handoff<T, W: AtomicWord = ()> {
+    shared: Arc<Shared<T, W>>,
 }
 
 /// The audio end of a [`handoff`]: holds the value it was lent and trades it
@@ -266,18 +305,34 @@ pub struct Handoff<T> {
 /// [`Handoff::take`] yields: this end never destroys what it was lent. The
 /// holder that wants the value destroyed takes it out first
 /// ([`take_held`](Self::take_held)).
-pub struct Rt<T> {
+pub struct Rt<T, W: AtomicWord = ()> {
     _control: ControlDrop<Self>,
-    shared: Arc<Shared<T>>,
+    shared: Arc<Shared<T, W>>,
     held: Option<T>,
 }
 
-/// A new handoff with nothing lent. The one allocation is here, on the control
-/// side; neither end allocates after it.
+/// A new handoff with nothing lent. The one allocation is here, on the control side;
+/// neither end allocates after it. Its recalls say nothing: [`handoff_with_reason`] is
+/// the pair whose recalls give a reason.
 #[must_use]
 pub fn handoff<T: Send>() -> (Handoff<T>, Rt<T>) {
+    ends()
+}
+
+/// A new handoff with nothing lent, over the reason `W` its recalls give
+/// ([`Handoff::recall`], [`Rt::away`]). The one allocation is here, on the control side;
+/// neither end allocates after it.
+#[must_use]
+pub fn handoff_with_reason<T: Send, W: AtomicWord>() -> (Handoff<T, W>, Rt<T, W>) {
+    ends()
+}
+
+/// The two ends over one new shared state; `Send` is the caller's to ask (a
+/// unit test's value stays on its thread).
+fn ends<T, W: AtomicWord>() -> (Handoff<T, W>, Rt<T, W>) {
     let shared = Arc::new(Shared {
         state: AtomicU32::new(EMPTY),
+        away: AtomicCell::new(Away(None)),
         slot: UnsafeCell::new(MaybeUninit::uninit()),
         orphan: UnsafeCell::new(MaybeUninit::uninit()),
     });
@@ -293,7 +348,7 @@ pub fn handoff<T: Send>() -> (Handoff<T>, Rt<T>) {
     )
 }
 
-impl<T> Handoff<T> {
+impl<T, W: AtomicWord> Handoff<T, W> {
     /// Offers `value` to the audio end, which takes it at its next poll.
     ///
     /// # Errors
@@ -313,6 +368,9 @@ impl<T> Handoff<T> {
         }
         self.shared.write(value);
         self.shared.set_slot(OFFERED, false);
+        // After the offer is published: an audio end that reads the cell
+        // clear (`Acquire`) finds the offer at its next poll.
+        self.shared.away.store(Away(None));
         Ok(())
     }
 
@@ -321,7 +379,13 @@ impl<T> Handoff<T> {
     /// [`take`](Self::take) after its next poll. `None` in that case. Once the
     /// audio end is gone a recall with nothing on offer stays raised, which
     /// changes nothing: a lend is refused for the end being gone.
-    pub fn recall(&mut self) -> Option<T> {
+    ///
+    /// `why` is what [`Rt::away`] reads from now until the next lend, whether
+    /// the value is withdrawn here or asked back from the audio end. It is
+    /// stored before the recall is raised, so an audio end that returns the
+    /// value at a poll the recall reached reads it.
+    pub fn recall(&mut self, why: W) -> Option<T> {
+        self.shared.away.store(Away(Some(why)));
         if self.shared.take_offer(MAIN_BUSY) {
             let value = self.shared.read();
             self.shared.set_slot(EMPTY, false);
@@ -329,6 +393,20 @@ impl<T> Handoff<T> {
         }
         self.shared.state.fetch_or(RECALL, Ordering::Release);
         None
+    }
+
+    /// Replaces the reason of a recall, while the value is away (recalled and
+    /// not lent since): the Processor may be on the audio end, in flight or
+    /// here. Nothing is lent or recalled by it, and with no recall to relabel
+    /// (never recalled, or a lend since) it does nothing, so a reason never
+    /// outlives the lend that cleared it.
+    ///
+    /// The control end alone writes the cell, so the read and the store cannot
+    /// interleave with a lend or a recall.
+    pub fn relabel(&mut self, why: W) {
+        if self.shared.away.load().0.is_some() {
+            self.shared.away.store(Away(Some(why)));
+        }
     }
 
     /// The value the audio end returned, if it has, and how: at a poll that
@@ -368,7 +446,7 @@ impl<T> Handoff<T> {
     }
 }
 
-impl<T> Rt<T> {
+impl<T, W: AtomicWord> Rt<T, W> {
     /// Between blocks: takes a value on offer if this end holds none, and
     /// returns the one it holds if a recall is raised, calling `last` on it
     /// first (a Processor's `stop`). Then the value this end holds, if any.
@@ -406,6 +484,23 @@ impl<T> Rt<T> {
         self.held.as_mut()
     }
 
+    /// Why this end has no value: the reason of the last [`Handoff::recall`]
+    /// (or [`relabel`](Handoff::relabel)), until a lend follows it. `None` while
+    /// this end holds a value, and before any recall or after the lend that
+    /// answers it.
+    ///
+    /// One `Acquire` load of the away cell. A lend publishes its offer before it
+    /// clears the cell, so a `None` read after a recall means the lend's value
+    /// is on offer: the next [`poll`](Self::poll) finds it, unless it was
+    /// recalled again.
+    #[must_use]
+    pub fn away(&self) -> Option<W> {
+        if self.held.is_some() {
+            return None;
+        }
+        self.shared.away.load().0
+    }
+
     /// The value this end holds, without trading.
     pub fn held(&mut self) -> Option<&mut T> {
         self.held.as_mut()
@@ -418,7 +513,7 @@ impl<T> Rt<T> {
     }
 }
 
-impl<T> Drop for Rt<T> {
+impl<T, W: AtomicWord> Drop for Rt<T, W> {
     fn drop(&mut self) {
         let mut marks = GONE;
         if let Some(value) = self.held.take() {
@@ -436,7 +531,7 @@ impl<T> Drop for Rt<T> {
     }
 }
 
-impl<T> std::fmt::Debug for Rt<T> {
+impl<T, W: AtomicWord> std::fmt::Debug for Rt<T, W> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Rt")
             .field("holds", &self.held.is_some())

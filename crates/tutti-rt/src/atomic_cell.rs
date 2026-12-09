@@ -178,6 +178,18 @@ macro_rules! word_of_uint {
 }
 word_of_uint!(u8, u16, u32, u64);
 
+/// The one value, as word `0`: a cell with nothing to say (a handoff that
+/// recalls for no stated reason).
+impl AtomicWord for () {
+    fn to_word(self) -> u64 {
+        0
+    }
+
+    fn from_word(word: u64) -> Option<Self> {
+        (word == 0).then_some(())
+    }
+}
+
 /// `0` is `false` and `1` is `true`; any other word decodes to `None`.
 impl AtomicWord for bool {
     fn to_word(self) -> u64 {

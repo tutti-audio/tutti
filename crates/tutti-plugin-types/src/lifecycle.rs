@@ -8,7 +8,8 @@
 //!
 //! Everything here runs on the control (main) thread. The only effects that
 //! touch the realtime thread are [`Effect::Recall`] and [`Effect::Lend`], which
-//! move the Processor between the threads.
+//! move the Processor between the threads, and [`Effect::Reason`], which says
+//! why it is away.
 //!
 //! # Plans
 //!
@@ -407,6 +408,27 @@ pub enum RescanScope {
     All,
 }
 
+/// Why the Processor is away, which the realtime end reads while it has none
+/// ([`tutti_rt::Rt::away`]) to count the blocks it renders silent. The plan
+/// the recall began says it, and tells the realtime end again
+/// ([`Effect::Reason`]) when a later op changes where the plan leads, until the
+/// Processor is lent.
+///
+/// A [`Restart`](Self::Restart) is the same activation deactivated and
+/// activated again (tutti.life.restart#1): the plugin's own request (ports,
+/// latency, reload, rescan) or a render mode only an activation gives. A
+/// change of rate, block size or format is a new activation,
+/// and a deactivation, a relend and a rollback are neither: they recall as
+/// [`Rate`](Self::Rate).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, tutti_rt::AtomicWord)]
+pub enum Recall {
+    /// Not a restart: a new activation, a deactivation, a relend.
+    #[default]
+    Rate,
+    /// The same activation, activated again.
+    Restart,
+}
+
 /// What the shell is asked to do. Each effect but [`Notify`](Self::Notify) is
 /// answered by an [`Event::Replied`]; `Notify` is delivered to the host and
 /// has no reply.
@@ -422,8 +444,16 @@ pub enum Effect {
     /// Rebuild the instance from its load parameters (VST3 reload). Needs the
     /// plugin loaded, so a `Recall` and a `CallDeactivate` precede it.
     Rebuild,
-    /// Ask the realtime thread to hand the Processor back, between blocks.
-    Recall,
+    /// Ask the realtime thread to hand the Processor back, between blocks,
+    /// for the reason the [`Recall`] names. The reason is what the realtime
+    /// end reads while it has no Processor, until [`Lend`](Self::Lend) gives
+    /// one back, or a [`Reason`](Self::Reason) replaces it.
+    Recall(Recall),
+    /// Replaces the [`Recall`] the realtime end reads, when the plan changed
+    /// where it leads after the recall: it is a fact apart from the recall
+    /// (the Processor may already be on the main thread). It does nothing once
+    /// a lend has given the Processor back.
+    Reason(Recall),
     /// Give the Processor to the realtime thread.
     Lend,
     /// Tell the plugin its render mode. Answered by [`Reply::Answered`], or
@@ -645,6 +675,9 @@ struct Refusal {
 struct Plan {
     tasks: ArrayVec<Task, 5>,
     wait: Wait,
+    /// What the realtime end was last told it is away for: the plan's kind
+    /// when it began, and what a later op's [`Effect::Reason`] says.
+    recalled: Recall,
 }
 
 /// What the plugin has asked for and the next tick has not yet acted on.
@@ -1073,20 +1106,25 @@ impl State {
             HostOp::Activate(p) => match self.plan.wait {
                 Wait::Idle => {
                     if !matches!(self.stage, Stage::Active) {
-                        self.begin(&[Task::Activate(p)], out);
+                        self.begin(&[Task::Activate(p)], Recall::Rate, out);
                     }
                 }
                 // An activate leaves an active plugin as it is, and a plan that
                 // ends active already has its `Prepare`.
                 _ if self.leads_active() => {}
-                _ => self.plan.set_activate(p),
+                _ => self.plan_activate(p, out),
             },
             HostOp::Reconfigure(p) => match (self.plan.wait, self.stage) {
                 (Wait::Idle, Stage::Active) => {
-                    self.begin(&[Task::Deactivate, Task::Activate(p)], out)
+                    let kind = if self.reactivates(p) {
+                        Recall::Restart
+                    } else {
+                        Recall::Rate
+                    };
+                    self.begin(&[Task::Deactivate, Task::Activate(p)], kind, out)
                 }
-                (Wait::Idle, _) => self.begin(&[Task::Activate(p)], out),
-                _ => self.plan.set_activate(p),
+                (Wait::Idle, _) => self.begin(&[Task::Activate(p)], Recall::Rate, out),
+                _ => self.plan_activate(p, out),
             },
             HostOp::SetMode(mode) => {
                 // Against what the plugin will run in once the ask out is
@@ -1101,18 +1139,45 @@ impl State {
             }
             HostOp::Relend => {
                 if matches!((self.plan.wait, self.stage), (Wait::Idle, Stage::Active)) {
-                    self.begin(&[Task::Lend], out);
+                    self.begin(&[Task::Lend], Recall::Rate, out);
                 }
             }
             HostOp::Deactivate => match (self.plan.wait, self.stage) {
-                (Wait::Idle, Stage::Active) => self.begin(&[Task::Deactivate], out),
+                (Wait::Idle, Stage::Active) => self.begin(&[Task::Deactivate], Recall::Rate, out),
                 (Wait::Recall | Wait::Parked, _) => {
                     self.plan.tasks.clear();
                     self.plan.tasks.push(Task::Deactivate);
+                    self.reason(Recall::Rate, out);
                 }
-                (Wait::Deactivate | Wait::Rebuild, _) => self.plan.tasks.clear(),
+                (Wait::Deactivate | Wait::Rebuild, _) => {
+                    self.plan.tasks.clear();
+                    self.reason(Recall::Rate, out);
+                }
                 _ => {}
             },
+        }
+    }
+
+    /// Sets the activation the plan in flight ends in, and tells the realtime
+    /// end what that makes the recall: a restart when the plugin runs at `p`
+    /// already, a new activation otherwise.
+    fn plan_activate(&mut self, p: Prepare, out: &mut Effects) {
+        self.plan.set_activate(p);
+        let kind = if self.reactivates(p) {
+            Recall::Restart
+        } else {
+            Recall::Rate
+        };
+        self.reason(kind, out);
+    }
+
+    /// Tells the realtime end `kind` is why the Processor is away, when it was
+    /// told another. The realtime end applies it only while the Processor is
+    /// away, so a plan whose Processor was lent again is untouched.
+    fn reason(&mut self, kind: Recall, out: &mut Effects) {
+        if self.plan.recalled != kind {
+            self.plan.recalled = kind;
+            emit(out, Effect::Reason(kind));
         }
     }
 
@@ -1134,16 +1199,25 @@ impl State {
         }
     }
 
+    /// Whether activating at `p` is a restart: the activation the plugin
+    /// runs, but for the render mode.
+    fn reactivates(&self, p: Prepare) -> bool {
+        self.applied
+            .is_some_and(|applied| p.with_mode(applied.mode) == applied)
+    }
+
     /// Starts a plan: an active plugin is recalled first, a loaded one goes
-    /// straight to the first task.
-    fn begin(&mut self, tasks: &[Task], out: &mut Effects) {
+    /// straight to the first task. `kind` is what the recall tells the
+    /// realtime end; it tracks the plan from here ([`reason`](Self::reason)).
+    fn begin(&mut self, tasks: &[Task], kind: Recall, out: &mut Effects) {
+        self.plan.recalled = kind;
         self.plan.tasks.clear();
         self.plan.tasks.extend(tasks.iter().copied());
         if self.rebuild_pending && !matches!(self.stage, Stage::Active) {
             self.plan.tasks.insert(0, Task::Rebuild);
         }
         if matches!(self.stage, Stage::Active) {
-            emit(out, Effect::Recall);
+            emit(out, Effect::Recall(kind));
             self.plan.wait = Wait::Recall;
         } else {
             self.advance(out);
@@ -1374,7 +1448,8 @@ impl State {
             tasks.push(Task::RebuildMidiMapping);
         }
         self.plan.tasks = tasks;
-        emit(out, Effect::Recall);
+        self.plan.recalled = Recall::Restart;
+        emit(out, Effect::Recall(Recall::Restart));
         self.plan.wait = Wait::Recall;
         true
     }
@@ -1530,6 +1605,7 @@ impl State {
                 self.advance(out);
             }
             Reply::Stuck(reason) if wait == Wait::Deactivate => {
+                self.reason(Recall::Rate, out);
                 self.plan = Plan::default();
                 emit(out, Effect::Notify(Notice::Stuck { reason }));
                 emit(out, Effect::Lend);
@@ -1694,6 +1770,9 @@ impl State {
         self.rebuild_pending |= wait == Wait::Rebuild;
         self.reread_params = false;
         self.wanted = self.applied;
+        // A refusal is no restart: the activation it answers, or the rollback
+        // that follows, is counted as any other.
+        self.reason(Recall::Rate, out);
         self.plan = Plan::default();
         self.pending = Pending::default();
         self.announced_latency = false;

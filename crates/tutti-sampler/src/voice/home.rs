@@ -121,7 +121,7 @@ impl<F: SamplerFloat> Home<F> {
         let mut waiter = self.waiting.remove(at);
         waiter
             .end
-            .recall()
+            .recall(())
             .or_else(|| waiter.end.take().map(Handback::into_inner))
     }
 }

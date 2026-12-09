@@ -303,7 +303,7 @@ impl<T: Send> Lent<T> {
     pub(crate) fn borrow(&self) -> Option<Half<T>> {
         let mut end = self.0.lock();
         let value = end
-            .recall()
+            .recall(())
             .or_else(|| end.take().map(Handback::into_inner))?;
         let (next, rt) = Self::seat(value);
         *end = next;

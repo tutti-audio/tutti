@@ -18,24 +18,28 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::{
     Activation, Control, Controller, Driven, EditPasses, Effect, Event, HostOp, InProcess, Layout,
     Loaded, MainThreadMarker, ModeAnswer, ModeTold, Notice, PluginError, PluginWiring, Prepare,
-    Processor, Rebuilt, Refused, Reply, SampleRate, State, Stuck, Told, Wraps, Writes, step,
+    Processor, Rebuilt, Recall, Refused, Reply, SampleRate, State, Stuck, Told, Wraps, Writes,
+    step,
 };
 
 /// The main thread's end of the Processor's trip to the realtime thread.
 ///
 /// [`local`](Self::local) is the end for a user with no realtime thread:
-/// [`Effect::Lend`] does nothing and [`Effect::Recall`] answers
-/// [`Reply::Returned`] at once. [`threaded`](Self::threaded) pairs it with the
-/// realtime thread's [`tutti_rt::Rt`]: `Lend` moves the
-/// Processor into the handoff, `Recall` asks for it back, and
-/// [`Lifecycle::drive`] collects it on a tick and steps [`Event::Returned`].
+/// [`Effect::Lend`] does nothing, [`Effect::Recall`] answers
+/// [`Reply::Returned`] at once and [`Effect::Reason`] has no reader to tell.
+/// [`threaded`](Self::threaded) pairs it with the realtime thread's
+/// [`tutti_rt::Rt`]: `Lend` moves the Processor into the handoff, `Recall`
+/// asks for it back (the realtime end reads its [`Recall`] with
+/// [`tutti_rt::Rt::away`] until the next lend), `Reason` replaces that
+/// [`Recall`] while the Processor is away, and [`Lifecycle::drive`] collects
+/// the Processor on a tick and steps [`Event::Returned`].
 #[derive(Debug)]
 pub struct Hand<P> {
     /// `None` for a local hand.
-    end: Option<tutti_rt::Handoff<P>>,
+    end: Option<tutti_rt::Handoff<P, Recall>>,
     /// The control end [`install`](Self::install) named: it replaces `end` the
     /// next time the Processor is held here.
-    successor: Option<tutti_rt::Handoff<P>>,
+    successor: Option<tutti_rt::Handoff<P, Recall>>,
     _processor: PhantomData<fn() -> P>,
 }
 
@@ -54,11 +58,11 @@ impl<P> Hand<P> {
     /// thread's end, which polls between blocks ([`tutti_rt::Rt::poll`], with
     /// [`Processor::stop`] as its last step).
     #[must_use]
-    pub fn threaded() -> (Self, tutti_rt::Rt<P>)
+    pub fn threaded() -> (Self, tutti_rt::Rt<P, Recall>)
     where
         P: Send,
     {
-        let (end, rt) = tutti_rt::handoff();
+        let (end, rt) = tutti_rt::handoff_with_reason();
         (
             Self {
                 end: Some(end),
@@ -67,6 +71,16 @@ impl<P> Hand<P> {
             },
             rt,
         )
+    }
+
+    /// Replaces the [`Recall`] the realtime end reads, while the Processor is
+    /// away from it: on the realtime thread, in flight or held here. After a
+    /// lend there is none to replace, and a local hand has no realtime end to
+    /// tell.
+    fn relabel(&mut self, kind: Recall) {
+        if let Some(end) = self.end.as_mut() {
+            end.relabel(kind);
+        }
     }
 
     /// Names `successor` as the realtime end the Processor moves to: the end of
@@ -124,15 +138,15 @@ impl<P> Hand<P> {
 /// Dropping one nobody installed does nothing: the realtime end it was made
 /// with is empty and polls nothing.
 #[derive(Debug)]
-pub struct Successor<P>(tutti_rt::Handoff<P>);
+pub struct Successor<P>(tutti_rt::Handoff<P, Recall>);
 
 impl<P: Send> Successor<P> {
     /// A new realtime end, and the control end that lends to it. The end stays
     /// empty, and lent nothing, until a [`Hand`] it is installed in lends its
     /// Processor to it; a node over it renders silence until then.
     #[must_use]
-    pub fn new() -> (Self, tutti_rt::Rt<P>) {
-        let (end, rt) = tutti_rt::handoff();
+    pub fn new() -> (Self, tutti_rt::Rt<P, Recall>) {
+        let (end, rt) = tutti_rt::handoff_with_reason();
         (Self(end), rt)
     }
 }
@@ -269,7 +283,8 @@ impl<L: Loaded> Lifecycle<L> {
                     effect @ (Effect::CallActivate(_)
                     | Effect::CallDeactivate
                     | Effect::Rebuild
-                    | Effect::Recall
+                    | Effect::Recall(_)
+                    | Effect::Reason(_)
                     | Effect::SetMode(_)
                     | Effect::ReadParams(_)
                     | Effect::RebuildMidiMapping
@@ -348,7 +363,11 @@ impl<L: Loaded> Lifecycle<L> {
             Effect::CallDeactivate => self.deactivate(main),
             Effect::Rebuild => self.rebuild(main),
             Effect::Lend => self.lend(hand),
-            Effect::Recall => self.recall(hand),
+            Effect::Recall(kind) => self.recall(hand, kind),
+            Effect::Reason(kind) => {
+                hand.relabel(kind);
+                Reply::Done
+            }
             other => self
                 .guarded(|this| this.apply_in_place(other, main))
                 .unwrap_or(Reply::NotActive),
@@ -380,7 +399,8 @@ impl<L: Loaded> Lifecycle<L> {
             | Effect::CallDeactivate
             | Effect::Rebuild
             | Effect::Lend
-            | Effect::Recall => {
+            | Effect::Recall(_)
+            | Effect::Reason(_) => {
                 unreachable!("transitions and moves are applied by `apply`")
             }
             Effect::SetMode(mode) => match self.driven() {
@@ -453,21 +473,27 @@ impl<L: Loaded> Lifecycle<L> {
     /// [`Effect::Recall`]: a held Processor is here; a lent one is withdrawn
     /// at once if the realtime thread has not taken it, or asked back
     /// ([`Reply::Lent`]) and collected by a later [`drive`](Self::drive).
-    fn recall(&mut self, hand: &mut Hand<L::Processor>) -> Reply {
+    fn recall(&mut self, hand: &mut Hand<L::Processor>, kind: Recall) -> Reply {
         match self {
             Self::Active {
                 seat: Seat::Held(_),
                 ..
-            } => Reply::Returned,
-            Self::Active { seat, .. } => {
-                match hand.end.as_mut().and_then(tutti_rt::Handoff::recall) {
-                    Some(processor) => {
-                        *seat = Seat::Held(processor);
-                        Reply::Returned
-                    }
-                    None => Reply::Lent,
+            } => {
+                // Here already (a lend refused, or never made): the realtime end
+                // still reads the reason, so it is the plan's and not an earlier one's.
+                if let Some(end) = hand.end.as_mut() {
+                    let held_here = end.recall(kind);
+                    debug_assert!(held_here.is_none(), "the Processor is held here");
                 }
+                Reply::Returned
             }
+            Self::Active { seat, .. } => match hand.end.as_mut().and_then(|end| end.recall(kind)) {
+                Some(processor) => {
+                    *seat = Seat::Held(processor);
+                    Reply::Returned
+                }
+                None => Reply::Lent,
+            },
             _ => Reply::NotActive,
         }
     }
@@ -510,7 +536,7 @@ impl<L: Loaded> Lifecycle<L> {
                     }
                     // An offer the gone end never took is withdrawn, never
                     // started and so nothing to stop.
-                    None if gone => match end.recall() {
+                    None if gone => match end.recall(Recall::Rate) {
                         Some(processor) => {
                             *seat = Seat::Held(processor);
                             Trade::Returned

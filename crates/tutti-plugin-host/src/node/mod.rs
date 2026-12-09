@@ -6,8 +6,10 @@
 //! The plugin's `Lifecycle` runs on the control side; its
 //! realtime `Processor` is lent to the audio thread through a
 //! `tutti_rt::handoff`, which takes no lock. A block with no Processor in hand
-//! (one recalled for a rate change, or refused its rate) renders silence and
-//! is counted ([`BlockLosses::unlent`](crate::BlockLosses::unlent)); one the
+//! (one recalled for a rate change counts in
+//! [`BlockLosses::unlent`](crate::BlockLosses::unlent), one recalled for the plugin's
+//! own restart in [`BlockLosses::restart_silent`](crate::BlockLosses::restart_silent))
+//! renders silence; one the
 //! Processor failed renders silence too
 //! ([`BlockLosses::failed`](crate::BlockLosses::failed)). The handle's control surface is the plugin's
 //! [`Control`](tutti_plugin_types::Control).

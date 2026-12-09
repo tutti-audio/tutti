@@ -99,7 +99,9 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// What the node did not render, or the plugin did not take, over the
-    /// life of the plugin at this node: blocks with no Processor in hand,
+    /// life of the plugin at this node: blocks with no Processor in hand
+    /// (the plugin's own restart's counted apart,
+    /// [`restart_silent`](tutti_plugin_host::BlockLosses::restart_silent)),
     /// blocks the plugin failed, blocks it wrote a NaN or an infinity in, and
     /// the entries and input messages it refused. Cumulative, and carried
     /// across a rebuild of the node and a swap of the plugin, as
