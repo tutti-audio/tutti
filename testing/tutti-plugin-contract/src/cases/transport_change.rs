@@ -52,9 +52,16 @@ fn render_scene<F: Format, H: Hosting<F>>(
         .params(params);
     let out = a.render(&silence(BLOCK), BLOCK, &ctx);
     let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
+    // The plugin's calls that made up the block; what follows them is the silent
+    // frames the Processor's latency took after it.
+    let calls = match F::SURFACE.change_delivery {
+        spec::ChangeDelivery::Event => 1,
+        spec::ChangeDelivery::PerPiece => 2,
+    };
     let told: Vec<Heard> = t
         .transports
         .iter()
+        .filter(|x| x.call < calls)
         .map(|x| (x.call, x.offset, x.playing, x.cycle, x.tempo, x.beat))
         .collect();
     assert!(
@@ -90,7 +97,8 @@ fn render_scene<F: Format, H: Hosting<F>>(
         "the block's transport, then the change's"
     );
     if F::SURFACE.change_delivery == spec::ChangeDelivery::PerPiece {
-        assert_eq!(t.frames, BLOCK as u64, "the pieces tile the block");
+        let given: u64 = a.blocks_given().into_iter().map(u64::from).sum();
+        assert_eq!(t.frames, given, "the pieces tile the frames given");
     }
     (out, t)
 }
@@ -152,7 +160,7 @@ pub fn a_loop_wrap_inside_a_block_is_told_at_its_frame<F: Format, H: Hosting<F>>
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.note_on, tutti.transport.deliver#4
-pub fn events_after_a_transport_change_keep_their_frames<F: Format, H: Hosting<F, L = F::L>>() {
+pub fn events_after_a_transport_change_keep_their_frames<F: Format, H: Hosting<F>>() {
     const ON: usize = 40;
     const OFF: usize = 50;
     const POINT: i32 = 36;

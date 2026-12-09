@@ -10,6 +10,7 @@
 use std::borrow::BorrowMut;
 use std::sync::Arc;
 
+use tutti_buffers::FloatWidth;
 use tutti_fixtures::{
     HANG_GUARD, block_on, detached_work, executor, plugin_server, set_env, wait_until,
 };
@@ -20,10 +21,14 @@ use tutti_plugin_types::{
     AutomationMode, Control, Driven, EditPasses, Editor, Features, IpcError, IpcResult, LoadStage,
     Loaded, MainThreadMarker, MainWorkHandle, OutOfProcess, ParamEdit, PluginDescriptor,
     PluginError, PluginFormat, PluginRef, PluginResult, SampleRate, StateError, StateUse, Wraps,
+    Writes,
 };
+use tutti_units::Normalized;
 
 use crate::spec::Param;
-use crate::{Active, BLOCK, Format, Gap, RATE, Render, Shell, ThroughController, bundle_of};
+use crate::{
+    Active, BLOCK, Format, Gap, MAX_BLOCK, RATE, Render, Shell, ThroughController, plugin_file,
+};
 
 /// How the contract hosts a format's plugin: the loaded type a case drives, and
 /// the shell it reaches that plugin through.
@@ -43,13 +48,16 @@ pub trait Hosting<F: Format>: 'static {
     /// What hears the edits the plugin reports of its own accord.
     type Ear;
 
-    /// A fresh instance of the shared plugin, loaded and not active.
+    /// A fresh instance of the shared plugin, loaded and not active, for
+    /// blocks of 32-bit audio.
     fn load() -> Self::L {
-        Self::load_hearing().0
+        Self::load_hearing(FloatWidth::F32).0
     }
 
-    /// [`load`](Self::load), with the ear that hears the plugin's reported edits.
-    fn load_hearing() -> (Self::L, Self::Ear);
+    /// [`load`](Self::load) for blocks of `format`, with the ear that hears the
+    /// plugin's reported edits. A served plugin renders at the width its load
+    /// settled on.
+    fn load_hearing(format: FloatWidth) -> (Self::L, Self::Ear);
 
     /// Renders silent blocks until `want` edits have been reported (a served
     /// plugin reports on its server's own thread), then returns the edits
@@ -72,6 +80,18 @@ pub trait Hosting<F: Format>: 'static {
     /// Tells the plugin how the host is automating it.
     fn set_automation_state(controller: &mut <Self::L as Loaded>::Controller, mode: AutomationMode);
 
+    /// Writes `param` through an active plugin's controller: applied at the head
+    /// of the next block.
+    ///
+    /// # Panics
+    ///
+    /// When the plugin refuses the write.
+    fn write_parameter(
+        controller: &mut <Self::L as Loaded>::Controller,
+        param: Param,
+        value: Normalized,
+    );
+
     /// The plugin's own value of `param`, as the plugin holds it, not the host's
     /// write the plugin has not taken yet.
     fn own_value(controller: &mut <Self::L as Loaded>::Controller, param: Param) -> f64;
@@ -80,6 +100,19 @@ pub trait Hosting<F: Format>: 'static {
 /// The plugin loaded into the test's process.
 #[derive(Debug)]
 pub struct InProcessRun;
+
+/// A hosting whose plugin renders on the calling thread, so a scan around a
+/// block sees every allocation the render makes.
+pub trait RendersHere<F: Format>: Hosting<F> {}
+
+impl<F: Format> RendersHere<F> for InProcessRun {}
+
+/// A hosting whose plugin is handed the host's own input buffers, so a channel
+/// the caller did not feed reaches it flagged constant. A served plugin is
+/// handed samples off the wire, and the server flags no channel.
+pub trait ForwardsInputFlags<F: Format>: Hosting<F> {}
+
+impl<F: Format> ForwardsInputFlags<F> for InProcessRun {}
 
 /// Forwards the shell of the loaded plugin it borrows.
 struct Held<'a, C: ?Sized>(&'a mut C);
@@ -117,7 +150,7 @@ impl<F: Format> Hosting<F> for InProcessRun {
 
     type Ear = ();
 
-    fn load_hearing() -> (F::L, ()) {
+    fn load_hearing(_format: FloatWidth) -> (F::L, ()) {
         (F::load(), ())
     }
 
@@ -144,6 +177,15 @@ impl<F: Format> Hosting<F> for InProcessRun {
             crate::active::main_thread(),
             mode,
         );
+    }
+
+    fn write_parameter(
+        controller: &mut <F::L as Loaded>::Controller,
+        param: Param,
+        value: Normalized,
+    ) {
+        Writes::set_parameter(controller, crate::active::main_thread(), param.id(), value)
+            .unwrap_or_else(|why| panic!("writing {param:?}: {why}"));
     }
 
     fn own_value(controller: &mut <F::L as Loaded>::Controller, param: Param) -> f64 {
@@ -225,10 +267,11 @@ impl Shell for ServedLoaded<'_> {
     }
 
     fn load_project(&mut self, bytes: &[u8]) -> PluginResult<()> {
-        let Launched { ipc, .. } = self
+        let Launched { mut ipc, .. } = self
             .0
             .reopen_restoring(Some(bytes))
             .map_err(|e| PluginError::Other(e.to_string()))?;
+        await_every_chunk(&mut ipc);
         *self.0 = ipc;
         Ok(())
     }
@@ -236,6 +279,14 @@ impl Shell for ServedLoaded<'_> {
     fn has_editor(&mut self, main: MainThreadMarker) -> bool {
         Served(self.0.controller()).has_editor(main)
     }
+}
+
+/// Makes the pipeline of `ipc`'s next activation wait for each chunk's answer, as
+/// an offline render's does, so a block's audio is the plugin's and never a
+/// dropout.
+fn await_every_chunk(ipc: &mut Ipc) {
+    let (_wait, switch) = ipc.watch();
+    switch.arm(true);
 }
 
 /// No editor in the contract's served runs: the plugin is driven through `Ipc`
@@ -283,16 +334,16 @@ where
         got
     }
 
-    fn load_hearing() -> (Ipc, Self::Ear) {
-        let path = match F::FORMAT {
-            PluginFormat::Vst3 => bundle_of(&F::module()),
-            _ => F::module(),
-        };
+    fn load_hearing(format: FloatWidth) -> (Ipc, Self::Ear) {
         set_env("TUTTI_PLUGIN_SERVER", plugin_server());
-        let Launched { ipc, .. } = Ipc::launch(
-            IpcConfig::new(),
+        let mut config = IpcConfig::new();
+        config.preferred_format = format;
+        // The block the server tells the plugin it renders: the largest a case does.
+        config.max_buffer_size = MAX_BLOCK;
+        let Launched { mut ipc, .. } = Ipc::launch(
+            config,
             &LoadRequest {
-                origin: &PluginRef::file(path),
+                origin: &PluginRef::file(plugin_file::<F>()),
                 format: F::FORMAT,
                 rate: SampleRate::of(RATE),
                 restore: None,
@@ -301,6 +352,7 @@ where
             executor(),
         )
         .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        await_every_chunk(&mut ipc);
         let heard = Arc::new(tutti_rt::Mutex::new(Vec::new()));
         let sink = Arc::clone(&heard);
         ipc.forward_events(Some(Arc::new(move |event| {
@@ -323,6 +375,12 @@ where
         // A plugin with no automation state refuses the mode, as an in-process
         // host drops it: the case reads what the plugin was told.
         let _refused = controller.set_automation_mode(mode);
+    }
+
+    fn write_parameter(controller: &mut IpcController, param: Param, value: Normalized) {
+        controller
+            .set_parameter_value(param.id(), value)
+            .unwrap_or_else(|why| panic!("writing {param:?}: {why}"));
     }
 
     fn own_value(controller: &mut IpcController, param: Param) -> f64 {

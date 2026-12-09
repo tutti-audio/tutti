@@ -5,7 +5,8 @@
 //! A format is a [`Format`] and a test file,
 //! `contract!(Format, gaps = N, hostings = [InProcess, OutOfProcess])`, with
 //! `only = [case, ..]` after it for a case only that format can run (a flag no
-//! other format has), which runs in process only. The
+//! other format has) and `in_process_only = [case, ..]` for one that reads the
+//! plugin through the format's own host. The
 //! expected figures are in [`spec`], not imported from the plugin. A case a
 //! format cannot pass is a [`Gap`]: it must fail with the stated text, and `N`
 //! must equal the number of gaps, so none is added unnoticed. `hostings` lists
@@ -16,9 +17,13 @@
 //! under `in_process::`), and [`OutOfProcessRun`] serves it from a
 //! `plugin-server` process (`out_of_process::`). A case is generic over
 //! [`Hosting`] and drives the plugin through `Loaded`, `Processor` and
-//! [`Shell`]; a case that reads the plugin through the format's own host is
-//! bounded `H: Hosting<F, L = F::L>`, which only [`InProcessRun`] meets, and runs
-//! in process alone.
+//! [`Shell`]; what only one hosting can read is a bound only its arm meets
+//! ([`RendersHere`], [`ForwardsInputFlags`]), and a case that reads the plugin
+//! through the format's own host is bounded `H: Hosting<F, L = F::L>`. Only
+//! [`InProcessRun`] meets either, so those cases run in process alone. A served
+//! plugin renders in chunks and a chunk late: [`Render`] cuts a block at the
+//! chunk edges and hands back the frames that are the block's own, so a case
+//! holds the served audio to the figures of a plugin that renders in place.
 #![allow(
     clippy::disallowed_methods,
     reason = "test support: it starts the threads its tests race"
@@ -33,16 +38,18 @@ mod plugin;
 pub mod spec;
 mod transcript;
 
-pub use active::{Active, BLOCK, RATE, Render, Width, prepare};
+pub use active::{Active, BLOCK, MAX_BLOCK, RATE, Render, Width, prepare};
 pub use cases::*;
 pub use format::{Format, Gap, ParamTiming, run};
 #[cfg(target_os = "macos")]
 pub use formats::Au;
 pub use formats::{Clap, Vst2, Vst3, Vst3Cpp};
-pub use hosting::{Hosting, InProcessRun, OutOfProcessRun};
+pub use hosting::{ForwardsInputFlags, Hosting, InProcessRun, OutOfProcessRun, RendersHere};
 #[cfg(target_os = "macos")]
 pub use plugin::au_bundle;
-pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_module};
+pub use plugin::{
+    bundle_of, clap as clap_path, library, plugin_file, vst3_cpp_module, vst3_module,
+};
 pub use transcript::{
     CLOSED_ON_CREATOR, Kind, Logged, Pulled, Shell, ThroughController, Told, Transcript,
     close_record_path, find_blob, patch_level, patch_lines, patch_mode, replace_blob, select,
@@ -55,14 +62,17 @@ pub use tutti_fixtures::RtAllocCheck;
 /// and `out_of_process::`, the module the conformance report reads the hosting
 /// from), and the names a [`Gap`] may use.
 ///
-/// `only = [..]` names cases only this format has; they run in process. A
-/// case that reads the plugin through the format's own host (the allocation
-/// scan, the parameter surface) is bounded `H: Hosting<F, L = F::L>`, which
-/// only [`InProcessRun`] satisfies, so it is in the list's in-process part.
+/// `only = [..]` names cases only this format has, run in every hosting;
+/// `in_process_only = [..]` names the cases of this format that only the
+/// in-process hosting can run. A case that reads the plugin through the
+/// format's own host (the parameter surface) or reads what only that hosting
+/// can (the allocation scan) is bounded by what only [`InProcessRun`]
+/// satisfies, so it is in the list's in-process part.
 #[macro_export]
 macro_rules! contract {
     ($fmt:ty, gaps = $gaps:expr, hostings = [$($hosting:ident),+ $(,)?]
-     $(, only = [$($only:ident),+ $(,)?])?) => {
+     $(, only = [$($only:ident),+ $(,)?])?
+     $(, in_process_only = [$($in_process_only:ident),+ $(,)?])?) => {
         // One allocator per test binary, for `process_does_not_allocate`.
         #[global_allocator]
         static ALLOCATOR: $crate::RtAllocCheck = $crate::RtAllocCheck;
@@ -80,18 +90,7 @@ macro_rules! contract {
         $crate::contract!(@hostings [$($hosting),+] $fmt,
             [$($($only),+)?],
             [
-                routing_tag_oracle,
-                reconfigure_keeps_rendering,
-                latency_applied,
-                reset_clears_the_delay_line,
-                automation_to_a_read_only_parameter_is_not_applied,
-                automation_to_an_undeclared_parameter_is_not_applied,
-                automation_point_offset,
-                note_at_offset,
-                arrival_is_ordered_and_sized,
-                events_after_a_transport_change_keep_their_frames,
-                f64_carries_same_audio,
-                overflowing_log_fails_the_oracle,
+                $($($in_process_only,)+)?
                 a_host_gesture_reaches_the_plugin_as_the_format_defines,
                 parameters_listed,
                 presets_listed_in_order,
@@ -104,7 +103,6 @@ macro_rules! contract {
                 unlisted_parameter_is_none,
                 undeclared_parameter_write_is_refused,
                 read_only_parameter_write_is_refused,
-                active_write_applied,
                 state_round_trip,
                 loaded_write_reaches_the_audio,
                 loaded_write_survives_a_save,
@@ -115,6 +113,18 @@ macro_rules! contract {
             ],
             [
                 buses_reported,
+                routing_tag_oracle,
+                reconfigure_keeps_rendering,
+                latency_applied,
+                reset_clears_the_delay_line,
+                automation_to_a_read_only_parameter_is_not_applied,
+                automation_to_an_undeclared_parameter_is_not_applied,
+                automation_point_offset,
+                note_at_offset,
+                arrival_is_ordered_and_sized,
+                f64_carries_same_audio,
+                overflowing_log_fails_the_oracle,
+                active_write_applied,
                 latency_reported,
                 tail_reported,
                 tail_markers_reported,
@@ -128,6 +138,7 @@ macro_rules! contract {
                 transport_reaches_the_plugin,
                 the_automation_mode_reaches_the_plugin,
                 transport_change_is_told_at_its_frame,
+                events_after_a_transport_change_keep_their_frames,
                 a_seek_inside_a_block_is_told_at_its_frame,
                 a_loop_wrap_inside_a_block_is_told_at_its_frame,
                 halves_of_two_activations_are_stuck,
@@ -147,7 +158,7 @@ macro_rules! contract {
     };
     (@hosting OutOfProcess, $fmt:ty, $only:tt, $in_process:tt, $shared:tt) => {
         mod out_of_process {
-            $crate::contract!(@cases $crate::OutOfProcessRun, $fmt, [], [], $shared);
+            $crate::contract!(@cases $crate::OutOfProcessRun, $fmt, $only, [], $shared);
         }
     };
     (@cases $arm:ty, $fmt:ty, [$($only:ident),*], [$($in_process:ident),*],
