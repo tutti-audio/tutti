@@ -1293,7 +1293,7 @@ mod tests {
             };
             FileRow::probed(PluginFormat::Vst3, &facts)
                 .plugins(vec![Described {
-                    id: Some(PluginId::Vst3(Uid::new([1; 16]))),
+                    id: PluginId::Vst3(Uid::new([1; 16])),
                     descriptor,
                 }])
                 .build()

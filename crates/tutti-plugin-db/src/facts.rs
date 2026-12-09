@@ -111,7 +111,7 @@ mod tests {
     fn healthy(mtime: Option<Mtime>) -> FileRow {
         FileRow::probed(PluginFormat::Clap, &facts(mtime))
             .plugins(vec![Described {
-                id: Some(PluginId::Clap("id".into())),
+                id: PluginId::Clap("id".into()),
                 descriptor: PluginDescriptor::new("name", PluginClass::Unknown),
             }])
             .build()

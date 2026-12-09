@@ -387,7 +387,7 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
     let foreign = {
         let entry = catalog
             .entries()
-            .find(|entry| entry.id == Some(&second_id()))
+            .find(|entry| entry.id == &second_id())
             .expect("the second plugin is listed");
         PeerState::of_plugin(entry.plugin_ref(), Vec::new())
     };

@@ -77,7 +77,7 @@ pub trait InProcess:
     note = "implement `Describe` only if the file can be read without activating a plugin"
 )]
 pub trait Describe: Loaded {
-    /// Every plugin in the file at `path`, each with its id (never `None`), in the file's own
+    /// Every plugin in the file at `path`, each with its id, in the file's own
     /// order, and whether the file's plugin lets that list be cached.
     /// `main` is the caller's proof that it is on the main thread, which a
     /// format that loads to describe needs and the others ignore.

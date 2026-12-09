@@ -135,7 +135,7 @@ impl FileRow {
         };
         match plugins
             .iter()
-            .filter_map(|p| p.id.as_ref())
+            .map(|p| &p.id)
             .find(|id| id.format() != *format)
         {
             Some(id) => Err(FormatMismatch {
@@ -265,10 +265,8 @@ pub struct PluginEntry<'a> {
     pub path: &'a Path,
     /// Which format's loader opens it.
     pub format: PluginFormat,
-    /// The format's own id for it; `None` for a plugin listed by its file name
-    /// alone (a scan whose probe was unavailable), which names the file's first
-    /// plugin.
-    pub id: Option<&'a PluginId>,
+    /// The format's own id for it.
+    pub id: &'a PluginId,
     /// What the probe reported.
     pub descriptor: &'a PluginDescriptor,
 }
@@ -277,10 +275,7 @@ impl PluginEntry<'_> {
     /// The plugin as a ref: its file and id.
     #[must_use]
     pub fn plugin_ref(&self) -> PluginRef {
-        match self.id {
-            Some(id) => PluginRef::new(self.path, id.clone()),
-            None => PluginRef::first_of(self.path, self.format),
-        }
+        PluginRef::new(self.path, self.id.clone())
     }
 
     /// What the plugin is (instrument, effect, ...), normalized across formats.
@@ -379,7 +374,7 @@ impl PluginDb {
                 plugins.iter().map(move |plugin| PluginEntry {
                     path,
                     format,
-                    id: plugin.id.as_ref(),
+                    id: &plugin.id,
                     descriptor: &plugin.descriptor,
                 })
             })
@@ -477,7 +472,7 @@ mod tests {
     fn row(mtime: u64) -> FileRow {
         FileRow::probed(PluginFormat::Vst3, &facts(mtime))
             .plugins(vec![Described {
-                id: Some(PluginId::Vst3(Uid::new([1; 16]))),
+                id: PluginId::Vst3(Uid::new([1; 16])),
                 descriptor: PluginDescriptor::new("name", PluginClass::Unknown),
             }])
             .build()
@@ -666,25 +661,5 @@ mod tests {
             }
         );
         assert!(refused.to_string().contains("vst3") && refused.to_string().contains("vst2.1"));
-    }
-
-    /// **An id-less listing keeps its row's format in its ref**, whatever its
-    /// path's extension: a link keyed by its target `libfoo.bin` is still CLAP.
-    #[test]
-    fn an_id_less_entry_keeps_its_rows_format() {
-        let listing = Described {
-            id: None,
-            descriptor: PluginDescriptor::new("foo", PluginClass::Unknown),
-        };
-        let db = db_with(
-            "/p/libfoo.bin",
-            FileRow::probed(PluginFormat::Clap, &facts(T))
-                .plugins(vec![listing])
-                .build()
-                .expect("no ids to disagree"),
-        );
-        let entry = db.plugins().next().expect("one entry");
-        assert_eq!(entry.plugin_ref().format(), Ok(PluginFormat::Clap));
-        assert_eq!(entry.plugin_ref().id(), None);
     }
 }

@@ -555,7 +555,6 @@ fn pipeline::ChunkCounters::server_losses
 fn pipeline::ChunkCounters::transport_refused_tally
 fn plugin_ref::PluginRef::at
 fn plugin_ref::PluginRef::file
-fn plugin_ref::PluginRef::first_of
 fn plugin_ref::PluginRef::format
 fn plugin_ref::PluginRef::id
 fn plugin_ref::PluginRef::id_for

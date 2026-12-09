@@ -594,7 +594,7 @@ mod tests {
         let FileState::Probed { plugins, .. } = &mut stray.state else {
             unreachable!("a probed row")
         };
-        plugins[0].id = Some(PluginId::Vst2(7));
+        plugins[0].id = PluginId::Vst2(7);
         let mut db = PluginDb::new();
         db.apply(RowChange::put("/p/a.vst3", stray));
         let written = serde_json::to_string(&db).unwrap();

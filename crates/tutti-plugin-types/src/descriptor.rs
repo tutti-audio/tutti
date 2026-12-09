@@ -75,14 +75,11 @@ pub struct PluginDescriptor {
 /// One plugin a file holds, as a scan read it: the id the format names it by,
 /// and its descriptor.
 ///
-/// The id is `None` for a plugin the scan could not read, one listed by its
-/// file name alone: it names the file's first plugin, as
-/// [`PluginRef::file`](crate::PluginRef::file) does.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Described {
-    /// The format's own id for the plugin; `None` for a file-name listing.
-    pub id: Option<crate::PluginId>,
+    /// The format's own id for the plugin.
+    pub id: crate::PluginId,
     /// What the scan read of it.
     pub descriptor: PluginDescriptor,
 }
@@ -91,10 +88,7 @@ impl Described {
     /// The plugin `id` with its `descriptor`.
     #[must_use]
     pub fn new(id: crate::PluginId, descriptor: PluginDescriptor) -> Self {
-        Self {
-            id: Some(id),
-            descriptor,
-        }
+        Self { id, descriptor }
     }
 }
 

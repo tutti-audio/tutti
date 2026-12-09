@@ -118,13 +118,17 @@ fn main() -> ExitCode {
             // The listing is written before any plugin is loaded for its widths,
             // so a plugin that dies loading costs the widths and not the listing:
             // the host reads the result file whatever the exit.
-            if let Err(code) = write(&result, &ProbeOutcome::Described(read.clone())) {
+            let before = ProbeOutcome::Described(read);
+            if let Err(code) = write(&result, &before) {
                 return code;
             }
-            let ProbeListing {
+            let ProbeOutcome::Described(ProbeListing {
                 listing,
                 unmeasured,
-            } = read;
+            }) = before
+            else {
+                unreachable!("`before` was built as `Described` above");
+            };
             let plugins = read_widths(main, &path, format, listing.plugins().to_vec());
             ProbeOutcome::Described(ProbeListing {
                 listing: listing.replacing_plugins(plugins),
