@@ -81,6 +81,8 @@ impl Editor for AuEditorInstance {
             .map_err(|e| editor_error(format!("AU set_state failed: {e}")))
     }
 
+    /// The host's project save: a unit's own failure is `PluginError::State` and a state past
+    /// the limit `StateFailed(TooLarge)`, both by `saved_class_info`, never an editor error.
     fn save_state(&mut self, _main: MainThreadMarker) -> PluginResult<Vec<u8>> {
         self.inner.saved_class_info(StateUse::Project)
     }
@@ -184,9 +186,8 @@ mod tests {
         assert_eq!(gui.inner.get_parameter(wide.id).unwrap(), wide.range.min);
     }
 
-    /// The editor surface saves a project through `saved_class_info`, which answers a unit's
-    /// own failure as `PluginError::State` and a state past the limit as `StateFailed`, never
-    /// as an editor error; a unit within the limit answers its plist.
+    /// The editor saves AUDelay's project state: non-empty, and the bytes the unit's own
+    /// project save answers.
     ///
     /// Spec: tutti.state.model#4
     #[test]
@@ -195,5 +196,10 @@ mod tests {
         let mut gui = audelay_editor(main);
         let saved = Editor::save_state(&mut gui, main).expect("AUDelay saves a project state");
         assert!(!saved.is_empty());
+        let hosts = gui
+            .inner
+            .saved_class_info(StateUse::Project)
+            .expect("AUDelay saves a project state");
+        assert_eq!(saved, hosts);
     }
 }

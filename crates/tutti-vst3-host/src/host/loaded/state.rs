@@ -1,6 +1,6 @@
 //! Programs and units, the compatibility JSON, and the state container.
 
-use tutti_plugin_types::{BareFrame, MAX_STATE_BYTES, MainThreadMarker, Opened, StateFrameError};
+use tutti_plugin_types::{BareFrame, MainThreadMarker, Opened, StateFrameError, check_state_len};
 
 use super::*;
 
@@ -153,11 +153,7 @@ impl Vst3Loaded {
         let component = self.read_component_state(main)?;
         let controller = self.read_controller_state(main)?;
         let packed = pack_state(&component, &controller)?;
-        if packed.len() > MAX_STATE_BYTES {
-            return Err(Vst3Error::StateTooLarge {
-                bytes: packed.len(),
-            });
-        }
+        check_state_len(packed.len()).map_err(|bytes| Vst3Error::StateTooLarge { bytes })?;
         Ok(packed)
     }
 

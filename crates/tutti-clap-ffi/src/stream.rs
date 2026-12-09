@@ -9,7 +9,7 @@ use crate::guard::ctx_mut;
 use clap_sys::stream::{clap_istream, clap_ostream};
 use std::ffi::c_void;
 use std::ptr;
-use tutti_plugin_types::MAX_STATE_BYTES;
+use tutti_plugin_types::check_state_len;
 use tutti_rt::PanicTally;
 
 /// A writable stream the plugin appends bytes to during state save.
@@ -97,8 +97,8 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
         // A state that would pass the cap is refused whole, whatever the size's
         // width: a plugin that writes without end gets `-1`, not the host's memory.
         let reach = (sink.len() as u64).saturating_add(size);
-        if reach > MAX_STATE_BYTES as u64 {
-            let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+        let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+        if check_state_len(reach).is_err() {
             *refused_at = Some(refused_at.map_or(reach, |earlier| earlier.max(reach)));
             return -1;
         }
@@ -209,6 +209,7 @@ extern "C" fn istream_read(stream: *const clap_istream, buffer: *mut c_void, siz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_plugin_types::MAX_STATE_BYTES;
 
     /// A panic inside a real stream callback answers CLAP's `-1` (error)
     /// instead of aborting, and the stream's guard counts it once. A position

@@ -5,7 +5,7 @@ use crate::guard::Out;
 use std::ffi::c_void;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use tutti_derive::OpaqueDebug;
-use tutti_plugin_types::MAX_STATE_BYTES;
+use tutti_plugin_types::{MAX_STATE_BYTES, check_state_len};
 use tutti_rt::PanicTally;
 
 use tutti_rt::Mutex;
@@ -135,8 +135,8 @@ impl IBStreamTrait for BStream {
             // `Cursor<Vec<u8>>` zero-fills up to a seek position on write, so an
             // unbounded position is an unbounded allocation.
             let reach = cursor.position().saturating_add(len as u64);
-            if reach > MAX_STREAM_BYTES {
-                let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+            let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+            if check_state_len(reach).is_err() {
                 let mut refused = self.refused_at.lock();
                 *refused = Some(refused.map_or(reach, |earlier| earlier.max(reach)));
                 return kInvalidArgument;

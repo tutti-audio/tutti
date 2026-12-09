@@ -617,8 +617,8 @@ fn stage_state(
     config: &IpcConfig,
     state: &[u8],
 ) -> IpcResult<std::result::Result<(), StateError>> {
-    if let Err(refused) = tutti_plugin_types::check_state_len(state.len()) {
-        return Ok(Err(refused));
+    if let Err(bytes) = tutti_plugin_types::check_state_len(state.len()) {
+        return Ok(Err(StateError::too_large(bytes)));
     }
     let blob = match Blob::create(state) {
         Ok(blob) => blob,

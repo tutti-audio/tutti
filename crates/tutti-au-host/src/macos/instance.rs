@@ -26,7 +26,7 @@ use tutti_au_ffi::property::{BypassEffect, ClassInfo, ClassInfoFromDocument, Lat
 use tutti_au_ffi::{AuEditor, Element, HostCallbacks, Scope, TransportState, Unit};
 use tutti_plugin_types::{
     AtomicRequestFlags, ChannelLayout, MainThreadMarker, MainWorkHandle, PluginDescriptor,
-    PluginError, PluginResult, StateUse, TransportInfo, check_state_len,
+    PluginError, PluginResult, StateError, StateUse, TransportInfo, check_state_len,
 };
 use tutti_units::Seconds;
 use tutti_units::{SampleRate, Samples};
@@ -1400,13 +1400,13 @@ fn within_state_limit(read: Result<Vec<u8>>) -> PluginResult<Vec<u8>> {
     let state = read.map_err(|e| PluginError::State(e.to_string()))?;
     check_state_len(state.len())
         .map(|()| state)
-        .map_err(PluginError::StateFailed)
+        .map_err(|bytes| PluginError::StateFailed(StateError::too_large(bytes)))
 }
 
 #[cfg(test)]
 mod state_limit_tests {
     use super::*;
-    use tutti_plugin_types::{MAX_STATE_BYTES, StateError};
+    use tutti_plugin_types::MAX_STATE_BYTES;
 
     /// A class info at the limit is kept, one byte past it is `StateFailed(TooLarge)`
     /// carrying its size: the one answer both the host's and the editor's save give.

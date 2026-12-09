@@ -140,7 +140,7 @@ impl Handle<SaveState> for Session {
         let (bytes, pending) = saved.map_err(StateError::from)?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.
-        check_state_len(bytes.len())?;
+        check_state_len(bytes.len()).map_err(StateError::too_large)?;
         Ok(SavedState { bytes, pending })
     }
 }
