@@ -1646,7 +1646,7 @@ impl Core {
     ///   and then a `Vec` allocation of 16 exbibytes (or a wild read).
     /// * a positive length with a null pointer, from a plugin that computed a
     ///   size but failed to hand back the buffer.
-    /// * a length past [`MAX_STATE_BYTES`], which no state holds.
+    /// * a length past [`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES), which no state holds.
     fn get_chunk(&self, index: i32) -> Result<Vec<u8>, GetChunkError> {
         // Create a pointer that can be updated from the plugin.
         let mut ptr: *mut u8 = ptr::null_mut();
@@ -1674,7 +1674,7 @@ impl Core {
 ///
 /// `len == 0` is `Ok(empty)` — a normal state for an untouched chunk-capable
 /// plugin. The failure shapes (a negative length, a length past
-/// [`MAX_STATE_BYTES`], a null buffer) get an `Err`, so a caller cannot read a failed
+/// [`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES), a null buffer) get an `Err`, so a caller cannot read a failed
 /// save as "nothing saved".
 ///
 /// # Safety
