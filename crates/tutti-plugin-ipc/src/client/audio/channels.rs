@@ -544,8 +544,8 @@ impl Channels {
     }
 
     /// Asks for `setting` to be applied, ordered against the blocks: the blocks
-    /// submitted after this call are held for it. Applied in the order asked, a rate asked again replacing the one waiting; never
-    /// refused. Wakes the audio lane's thread. Not for the audio thread (a lock).
+    /// submitted after this call are held for it. Applied in the order asked,
+    /// a rate asked again replacing the one waiting; never refused. Wakes the audio lane's thread. Not for the audio thread (a lock).
     pub(super) fn request_setting(&self, setting: Setting) {
         let after = self.newest_submitted();
         {
