@@ -203,7 +203,10 @@ impl PluginBridge {
         data: &[u8],
         state_use: tutti_plugin_types::StateUse,
     ) -> std::result::Result<(), StateError> {
-        let audio = waited_state(self.audio.load_state(data, state_use));
+        let audio = self
+            .audio
+            .load_state(data, state_use)
+            .and_then(waited_state);
         // Also load into GUI instance so its display stays in sync.
         self.editor.mirror_state(main, data);
         audio

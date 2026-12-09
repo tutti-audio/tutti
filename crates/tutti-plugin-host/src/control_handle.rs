@@ -751,17 +751,19 @@ impl PluginHandle {
     /// Restores a blob produced by [`save_state`](Self::save_state): a
     /// question answered when the plugin replies, as `save_state` is.
     ///
-    /// The load makes the host's parameter writes before it stale and holds
-    /// the ones made during it, so none straddles it.
+    /// A load that is sent makes the host's parameter writes before it stale
+    /// and holds the ones made during it, so none straddles it.
     ///
     /// # Errors
     ///
-    /// A [`StateError`] if the state was not applied. A plugin declining a
+    /// A [`StateError`] when nothing was sent (a lost plugin, a state too large,
+    /// a full queue): the host's writes are as they were. In the answer, a
+    /// [`StateError`] if the state was not applied. A plugin declining a
     /// chunk ([`StateError::Rejected`]) is routine: it happens when a state
     /// saved by an older build is loaded into a newer one, when a file is
     /// truncated, or when a chunk from a different plugin is fed in. Report it
     /// to the user rather than leaving the plugin silently at defaults.
-    pub fn load_state(&self, data: &[u8]) -> Answer<Result<(), StateError>> {
+    pub fn load_state(&self, data: &[u8]) -> Result<Answer<Result<(), StateError>>, StateError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.load_state(data),
             Hosting::OutOfProcess(served) => served.calls.load_state(data),
@@ -800,13 +802,17 @@ impl PluginHandle {
     /// produced (or, for CLAP, a path id): a
     /// question answered when the plugin replies, as
     /// [`load_state`](Self::load_state) is, with the host's earlier writes made
-    /// stale.
+    /// stale once it is sent.
     ///
     /// # Errors
     ///
-    /// What the plugin answered, or [`PresetError::Lost`] when the plugin is
-    /// gone. On any error leave the UI selection where it was.
-    pub fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>> {
+    /// [`PresetError::Lost`] when the plugin is gone, [`PresetError::Busy`] when
+    /// the queue is full: nothing was sent. In the answer, what the plugin
+    /// answered. On any error leave the UI selection where it was.
+    pub fn load_preset(
+        &self,
+        id: &PresetId,
+    ) -> Result<Answer<Result<(), PresetError>>, PresetError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.load_preset(id),
             Hosting::OutOfProcess(served) => served.calls.load_preset(id),
@@ -1248,7 +1254,7 @@ mod tests {
         ] {
             plugin.answer_preset_load(answer.clone());
             assert_eq!(
-                tutti_fixtures::block_on(handle.load_preset(&id)),
+                tutti_fixtures::block_on(handle.load_preset(&id).expect("sent")),
                 Some(answer.clone()),
                 "the hosting's {answer:?} reaches the caller unchanged"
             );

@@ -112,12 +112,16 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
         .expect("answered")
         .expect("the probe saves for a duplicate")
         .bytes;
-    futures_lite::future::block_on(audio.load_state(&copy, StateUse::Duplicate))
+    futures_lite::future::block_on(audio.load_state(&copy, StateUse::Duplicate).expect("sent"))
         .expect("answered")
         .expect("a duplicate's state loads in the duplicate context");
-    futures_lite::future::block_on(audio.load_state(&copy, tutti_plugin_types::StateUse::Project))
-        .expect("answered")
-        .expect_err("a project load is not the duplicate context the probe accepts");
+    futures_lite::future::block_on(
+        audio
+            .load_state(&copy, tutti_plugin_types::StateUse::Project)
+            .expect("sent"),
+    )
+    .expect("answered")
+    .expect_err("a project load is not the duplicate context the probe accepts");
 }
 
 /// **A client launched with no editor loader asks the real server for its
