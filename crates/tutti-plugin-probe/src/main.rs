@@ -108,16 +108,18 @@ fn main() -> ExitCode {
                 });
             describe_measured(main, &path, format, state, run)
         }
-        None => describe(main, &path, format).map(|plugins| (plugins, Vec::new())),
+        None => describe(main, &path, format)
+            .map(|(plugins, cacheability)| (plugins, cacheability, Vec::new())),
     };
     let outcome = match described {
-        Ok((plugins, _)) if plugins.is_empty() => ProbeOutcome::Failed(ProbeRefusal::Empty),
-        Ok((mut plugins, unmeasured)) => {
+        Ok((plugins, ..)) if plugins.is_empty() => ProbeOutcome::Failed(ProbeRefusal::Empty),
+        Ok((mut plugins, cacheability, unmeasured)) => {
             // The listing is written before any plugin is loaded for its widths,
             // so a plugin that dies loading costs the widths and not the listing:
             // the host reads the result file whatever the exit.
             let listing = ProbeOutcome::Described {
                 plugins: plugins.clone(),
+                cacheability,
                 unmeasured: unmeasured.clone(),
             };
             if let Err(code) = write(&result, &listing) {
@@ -126,6 +128,7 @@ fn main() -> ExitCode {
             read_widths(main, &path, format, &mut plugins);
             ProbeOutcome::Described {
                 plugins,
+                cacheability,
                 unmeasured,
             }
         }

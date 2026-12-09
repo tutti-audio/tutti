@@ -257,6 +257,7 @@ mod tests {
             &prepared,
             &ProbeOutcome::Described {
                 plugins: listed.clone(),
+                cacheability: Default::default(),
                 unmeasured: Vec::new(),
             },
         )
@@ -290,6 +291,7 @@ mod tests {
                         tutti_plugin_types::PluginClass::Unknown,
                     ),
                 )],
+                cacheability: Default::default(),
                 unmeasured: vec![lost.clone()],
             },
         )

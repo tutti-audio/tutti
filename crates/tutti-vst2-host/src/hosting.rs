@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, InProcess, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginFormat,
-    PluginId, PluginRef, PluginResult,
+    Describe, InProcess, Listing, MainThreadMarker, MainWorkHandle, PluginFormat, PluginId,
+    PluginRef, PluginResult,
 };
 
 use crate::control::plugin_error;
@@ -44,10 +44,9 @@ impl InProcess for Vst2Loaded {
 
 impl Describe for Vst2Loaded {
     /// A load of the file (init runs, no resume), and of each sub-plugin of a shell.
-    fn describe(
-        main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
-        Vst2Loaded::describe_all(main, path).map_err(plugin_error)
+    fn describe(main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
+        Vst2Loaded::describe_all(main, path)
+            .map(Listing::new)
+            .map_err(plugin_error)
     }
 }

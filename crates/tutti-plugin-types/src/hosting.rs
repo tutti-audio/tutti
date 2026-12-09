@@ -14,6 +14,9 @@
 use std::path::Path;
 use tutti_platform::Instant;
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 use dpi::Size;
 use tutti_plugin_ipc_ffi::Ready;
 
@@ -75,7 +78,8 @@ pub trait InProcess:
 )]
 pub trait Describe: Loaded {
     /// Every plugin in the file at `path`, with its id, in the file's own
-    /// order. `main` is the caller's proof that it is on the main thread, which a
+    /// order, and whether the file's plugin lets that list be cached.
+    /// `main` is the caller's proof that it is on the main thread, which a
     /// format that loads to describe needs and the others ignore.
     ///
     /// # Errors
@@ -83,10 +87,53 @@ pub trait Describe: Loaded {
     /// [`PluginError::Load`] at the stage the format's loader refused the file
     /// (a path that is no file or bundle for the format included), or another
     /// [`PluginError`] for a refusal with no stage.
-    fn describe(
-        main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>>;
+    fn describe(main: MainThreadMarker, path: &Path) -> PluginResult<Listing>;
+}
+
+/// What [`Describe::describe`] read of one file: its plugins, and whether the
+/// file's plugin allows the list to be cached.
+///
+/// The cacheability is the file's, one per listing, never one per plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listing {
+    /// Every plugin of the file with its id, in the file's own order.
+    pub plugins: Vec<(PluginId, PluginDescriptor)>,
+    /// Whether a scan may answer "what does this file hold?" from this listing
+    /// later.
+    pub cacheability: Cacheability,
+}
+
+impl Listing {
+    /// A cacheable listing of `plugins`.
+    #[must_use]
+    pub fn new(plugins: Vec<(PluginId, PluginDescriptor)>) -> Self {
+        Self {
+            plugins,
+            cacheability: Cacheability::Cacheable,
+        }
+    }
+
+    /// The same listing, which the file's plugin says is not to be cached.
+    #[must_use]
+    pub fn uncacheable(mut self) -> Self {
+        self.cacheability = Cacheability::Uncacheable;
+        self
+    }
+}
+
+/// Whether a file's listing may be kept and answered from later.
+///
+/// A plugin that says its list is not to be cached (a VST3 factory's
+/// `kClassesDiscardable`) makes a scan read the file again each time, whatever
+/// its modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum Cacheability {
+    /// The listing stands until the file changes.
+    #[default]
+    Cacheable,
+    /// The plugin says its list is not to be cached: every scan reads the file.
+    Uncacheable,
 }
 
 /// The format can be served from another process, with its editor elsewhere.

@@ -13,7 +13,7 @@ use crate::mtime::Mtime;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use tutti_plugin_types::{
-    Described, PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginRole,
+    Cacheability, Described, PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginRole,
 };
 
 /// What the database knows about one plugin file.
@@ -35,12 +35,19 @@ pub struct Probed {
     format: PluginFormat,
     mtime: Option<Mtime>,
     plugins: Vec<Described>,
+    cacheability: Cacheability,
 }
 
 impl Probed {
     /// The plugins the file held, in the probe's order.
     pub fn plugins(mut self, plugins: Vec<Described>) -> Self {
         self.plugins = plugins;
+        self
+    }
+
+    /// Whether the file's plugin lets the listing be kept; cacheable unless set.
+    pub fn cacheability(mut self, cacheability: Cacheability) -> Self {
+        self.cacheability = cacheability;
         self
     }
 
@@ -56,6 +63,7 @@ impl Probed {
             state: FileState::Probed {
                 format: self.format,
                 plugins: self.plugins,
+                cacheability: self.cacheability,
             },
         };
         row.check_formats()?;
@@ -89,6 +97,9 @@ pub enum FileState {
         /// of an AU bundle, every sub-plugin of a VST2 shell; one for any other
         /// file.
         plugins: Vec<Described>,
+        /// Whether the file's plugin says this list may be cached: an
+        /// uncacheable file is probed again by every scan.
+        cacheability: Cacheability,
     },
     /// The file brought a scan down and will not be opened.
     Blacklisted {
@@ -106,6 +117,7 @@ impl FileRow {
             format,
             mtime: facts.mtime(),
             plugins: Vec::new(),
+            cacheability: Cacheability::Cacheable,
         }
     }
 
@@ -115,7 +127,10 @@ impl FileRow {
     ///
     /// [`FormatMismatch`] naming the first id that is not.
     pub fn check_formats(&self) -> Result<(), FormatMismatch> {
-        let FileState::Probed { format, plugins } = &self.state else {
+        let FileState::Probed {
+            format, plugins, ..
+        } = &self.state
+        else {
             return Ok(());
         };
         match plugins
@@ -146,7 +161,9 @@ impl FileRow {
     #[must_use]
     pub fn probe_result(&self) -> Option<(PluginFormat, &[Described])> {
         match &self.state {
-            FileState::Probed { format, plugins } => Some((*format, plugins)),
+            FileState::Probed {
+                format, plugins, ..
+            } => Some((*format, plugins)),
             FileState::Blacklisted { .. } => None,
         }
     }
@@ -161,6 +178,16 @@ impl FileRow {
     #[must_use]
     pub fn format(&self) -> Option<PluginFormat> {
         self.probe_result().map(|(format, _)| format)
+    }
+
+    /// Whether the file's plugin lets its listing be cached; `None` when the
+    /// row is blacklisted, which holds no listing.
+    #[must_use]
+    pub fn cacheability(&self) -> Option<Cacheability> {
+        match &self.state {
+            FileState::Probed { cacheability, .. } => Some(*cacheability),
+            FileState::Blacklisted { .. } => None,
+        }
     }
 
     /// Whether this row is a blacklist and its file has not changed since, by

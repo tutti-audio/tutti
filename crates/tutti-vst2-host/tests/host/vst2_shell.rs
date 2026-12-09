@@ -25,7 +25,9 @@ fn id(unique: i32) -> PluginId {
 /// and not as the shell: its own id, name, category and vendor.
 #[test]
 fn describing_a_shell_lists_each_sub_plugin_as_that_plugin() {
-    let plugins = Vst2Loaded::describe(main_thread(), &shell()).expect("describes");
+    let plugins = Vst2Loaded::describe(main_thread(), &shell())
+        .expect("describes")
+        .plugins;
 
     let ids: Vec<_> = plugins.iter().map(|(id, _)| id.clone()).collect();
     assert_eq!(ids, [id(ALPHA_ID), id(BETA_ID)], "{plugins:?}");

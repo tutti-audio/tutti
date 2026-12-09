@@ -19,7 +19,8 @@ use std::sync::Arc;
 use tracing::{debug, info, warn};
 use tutti_platform::WeakExecutor;
 use tutti_plugin_types::{
-    Described, MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeRefusal, Unmeasured,
+    Cacheability, Described, MeasureFailure, PluginFormat, PluginId, ProbeError, ProbeRefusal,
+    Unmeasured,
 };
 use tutti_rt::{Mutex, Tally, TallyWriter};
 
@@ -70,12 +71,16 @@ pub enum ScanProgress {
 /// What a probe's future resolves to: the plugins a file holds, or why it gave none.
 type ProbeResult = Result<ProbeListing, ProbeFailure>;
 
-/// What a probe read from one file: its plugins, and the ones it could not
-/// measure.
+/// What a probe read from one file: its plugins, whether the file's plugin lets
+/// them be cached, and the ones it could not measure.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbeListing {
     /// The plugins the file holds.
     pub plugins: Vec<Described>,
+    /// Whether the file's plugin allows the listing to be cached; an
+    /// [`Uncacheable`](Cacheability::Uncacheable) file is probed again by every
+    /// scan.
+    pub cacheability: Cacheability,
     /// The plugins a measuring probe described and could not measure; empty for
     /// a probe that does not measure.
     pub unmeasured: Vec<Unmeasured>,
@@ -85,6 +90,7 @@ impl From<Vec<Described>> for ProbeListing {
     fn from(plugins: Vec<Described>) -> Self {
         Self {
             plugins,
+            cacheability: Cacheability::Cacheable,
             unmeasured: Vec::new(),
         }
     }
@@ -683,9 +689,13 @@ impl Job {
         Ok(match probed {
             Ok(ProbeListing {
                 plugins,
+                cacheability,
                 unmeasured,
             }) => {
-                match FileRow::probed(format, facts).plugins(plugins).build() {
+                let probed = FileRow::probed(format, facts)
+                    .plugins(plugins)
+                    .cacheability(cacheability);
+                match probed.build() {
                     Ok(row) => (ScanOutcome::New, Some(RowChange::put(key, row)), unmeasured),
                     // A probe that read the file as another format than it was asked
                     // for says nothing worth recording: the file is retried.
@@ -1080,11 +1090,23 @@ mod tests {
         dir: &Path,
         answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
     ) -> (Scanner, Arc<AtomicUsize>) {
+        counting_scanner_as(dir, answer, Cacheability::Cacheable)
+    }
+
+    /// [`counting_scanner`] whose probe says its listing has `cacheability`.
+    fn counting_scanner_as(
+        dir: &Path,
+        answer: fn(&Path) -> Result<Vec<Described>, ProbeFailure>,
+        cacheability: Cacheability,
+    ) -> (Scanner, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&calls);
         let scanner = Scanner::new(dir.join(".scanning"), move |_, path, _| {
             seen.fetch_add(1, Ordering::SeqCst);
-            ready(answer(path).map(Into::into))
+            ready(answer(path).map(|plugins| ProbeListing {
+                cacheability,
+                ..ProbeListing::from(plugins)
+            }))
         });
         (scanner, calls)
     }
@@ -1622,6 +1644,8 @@ mod tests {
     }
 
     /// A second scan of an unchanged file does not probe it again.
+    ///
+    /// Spec: tutti.load.describe#4
     #[test]
     fn rescanning_an_unchanged_file_does_not_reprobe_it() {
         let dir = TempDir::new().unwrap();
@@ -1636,6 +1660,29 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(second.scanned(), 1);
         assert_eq!(second.added(), 0);
+    }
+
+    /// A file whose plugin says its listing is not to be cached is probed again
+    /// by every scan, its time unchanged.
+    ///
+    /// Spec: tutti.load.describe#4
+    #[test]
+    fn rescanning_an_unchanged_uncacheable_file_reprobes_it() {
+        let dir = TempDir::new().unwrap();
+        let plugins_dir = plugins_dir(&dir);
+        let plugin = create_fake_plugin(&plugins_dir, "a.clap");
+        let (scanner, calls) = counting_scanner_as(dir.path(), named, Cacheability::Uncacheable);
+        let mut db = PluginDb::new();
+
+        scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
+        let second = scan_dirs(&scanner, &mut db, [&plugins_dir], no_save).unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(second.added(), 1);
+        assert_eq!(
+            db.row(&plugin).unwrap().cacheability(),
+            Some(Cacheability::Uncacheable)
+        );
     }
 
     /// A changed file is probed again and its row replaced, not added to.
@@ -2557,6 +2604,7 @@ mod tests {
         let listing = ProbeListing {
             plugins: vec![described("a"), described("b")],
             unmeasured: vec![lost.clone()],
+            ..ProbeListing::default()
         };
         let scanner = Scanner::new(dir.path().join(".scanning"), move |_, _, _| {
             ready(Ok(listing.clone()))

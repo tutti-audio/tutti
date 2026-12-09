@@ -309,7 +309,9 @@ pub use host::{
     Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
     Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
 };
-pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
+pub use hosting::{
+    Cacheability, Describe, Editor, EditorWindow, InProcess, Listing, OutOfProcess, Reopen,
+};
 pub use instance_id::InstanceId;
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};

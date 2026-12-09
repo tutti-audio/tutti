@@ -553,8 +553,8 @@ impl FactoryInfo {
 
     /// The plugin declares that its exported class list can change between
     /// loads (`kClassesDiscardable`), so a host must not answer "what does this
-    /// bundle contain?" from a cache. Nothing in tutti acts on it yet: the scan
-    /// cache keys on mtime and holds one descriptor per bundle.
+    /// bundle contain?" from a cache. The host's describe reports it as an
+    /// uncacheable listing.
     pub fn classes_discardable(&self) -> bool {
         self.flags.contains(FactoryFlags::CLASSES_DISCARDABLE)
     }

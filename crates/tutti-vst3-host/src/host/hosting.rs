@@ -5,8 +5,8 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, EditorPresence, InProcess, MainThreadMarker, MainWorkHandle, OutOfProcess,
-    PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginResult,
+    Describe, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle, OutOfProcess,
+    PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::control::{descriptor_of, plugin_error};
@@ -39,14 +39,12 @@ impl InProcess for Vst3Loaded {
 impl Describe for Vst3Loaded {
     /// Every audio class the factory lists, a class that will not instantiate
     /// included, read without creating or initializing one. An editor is a
-    /// property of an instance, so each is [`EditorPresence::Unknown`].
-    fn describe(
-        _main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
+    /// property of an instance, so each is [`EditorPresence::Unknown`]. The
+    /// listing is uncacheable when the factory sets `kClassesDiscardable`.
+    fn describe(_main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
         let module = native_module_path(path, ModuleKind::Vst3)?;
-        let infos = Vst3Loaded::probe_all(&module).map_err(plugin_error)?;
-        Ok(infos
+        let (infos, cacheability) = Vst3Loaded::probe_all(&module).map_err(plugin_error)?;
+        let plugins = infos
             .iter()
             .map(|info| {
                 (
@@ -54,7 +52,11 @@ impl Describe for Vst3Loaded {
                     descriptor_of(info, EditorPresence::Unknown),
                 )
             })
-            .collect())
+            .collect();
+        Ok(Listing {
+            plugins,
+            cacheability,
+        })
     }
 }
 

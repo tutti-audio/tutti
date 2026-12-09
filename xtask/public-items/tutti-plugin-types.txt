@@ -83,6 +83,7 @@ enum format::PluginIdError
 enum format::serde_form::Raw
 enum host::Flushed
 enum host_edits::EditOutcome
+enum hosting::Cacheability
 enum invalidation::PluginInvalidation
 enum invalidation::PluginRefresh
 enum invalidation::ResyncClass
@@ -376,6 +377,8 @@ fn host_edits::HostEdits::holds
 fn host_edits::HostEdits::new
 fn host_edits::HostEdits::post
 fn host_edits::HostEdits::reset
+fn hosting::Listing::new
+fn hosting::Listing::uncacheable
 fn instance_id::InstanceId::next
 fn invalidation::ResyncKind::classify
 fn layout_support::LayoutSupport::has_any
@@ -752,6 +755,7 @@ struct host::Rebuilt
 struct host::Refused
 struct host::Stuck
 struct host_edits::HostEdits
+struct hosting::Listing
 struct instance_id::InstanceId
 struct lifecycle::Prepare
 struct lifecycle::RestartRules

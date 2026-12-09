@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use tutti_plugin_types::{
-    Describe, InProcess, MainThreadMarker, MainWorkHandle, OutOfProcess, PluginDescriptor,
-    PluginId, PluginRef, PluginResult,
+    Describe, InProcess, Listing, MainThreadMarker, MainWorkHandle, OutOfProcess, PluginRef,
+    PluginResult,
 };
 
 use crate::editor_instance::AuEditorInstance;
@@ -33,11 +33,8 @@ impl Describe for AuLoaded {
     /// Each unit the bundle declares, read from the registry's component, none
     /// created: an editor is a property of an instance, so it is
     /// [`EditorPresence::Unknown`](tutti_plugin_types::EditorPresence::Unknown).
-    fn describe(
-        _main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
-        AuLoaded::describe_all(path)
+    fn describe(_main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
+        AuLoaded::describe_all(path).map(Listing::new)
     }
 }
 

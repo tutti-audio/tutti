@@ -284,8 +284,9 @@ fn describing_a_plugin_does_not_resume_it() {
     drop(rejoin(processor, controller));
 
     call("tutti_vst2_probe_reset_capture");
-    let plugins =
-        Vst2Loaded::describe(main_thread(), tutti_fixtures::vst2_probe()).expect("describes");
+    let plugins = Vst2Loaded::describe(main_thread(), tutti_fixtures::vst2_probe())
+        .expect("describes")
+        .plugins;
     let [descriptor] = plugins.as_slice() else {
         panic!("a plugin that is no shell is one plugin: {plugins:?}");
     };

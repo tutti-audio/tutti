@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// The version of the record layout [`PluginDb`] serializes and deserializes.
-pub const DB_VERSION: u64 = 7;
+pub const DB_VERSION: u64 = 8;
 
 /// Why a record is not a database this version can read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -209,9 +209,9 @@ mod tests {
     use crate::facts::FileFacts;
     use crate::table::FileState;
     use tutti_plugin_types::{
-        Described, LatencyVerdict, MaxBlock, Measured, NotChecked, PROBE_FLOOR, PluginClass,
-        PluginDescriptor, PluginFormat, PluginId, ProbeConfig, StateHash, TailVerdict, Uid,
-        Verdict, Widths,
+        Cacheability, Described, LatencyVerdict, MaxBlock, Measured, NotChecked, PROBE_FLOOR,
+        PluginClass, PluginDescriptor, PluginFormat, PluginId, ProbeConfig, StateHash, TailVerdict,
+        Uid, Verdict, Widths,
     };
     use tutti_units::{Db, SampleRate, Samples};
 
@@ -368,6 +368,32 @@ mod tests {
         let back: PluginDb = postcard::from_bytes(&bytes).unwrap();
 
         assert_eq!(back, db);
+    }
+
+    /// **A row keeps which cacheability its plugin said**, in both formats.
+    ///
+    /// Spec: tutti.load.describe#4
+    #[test]
+    fn both_cacheabilities_round_trip() {
+        let mut db = db_of(&["cacheable"]);
+        let mut flagged = row("flagged");
+        let FileState::Probed { cacheability, .. } = &mut flagged.state else {
+            unreachable!("a probed row");
+        };
+        *cacheability = Cacheability::Uncacheable;
+        db.apply(RowChange::put("/plugins/flagged.vst3", flagged));
+
+        let from_text = from_json(&to_json(&db)).unwrap();
+        let from_bytes: PluginDb =
+            postcard::from_bytes(&postcard::to_stdvec(&db).unwrap()).unwrap();
+
+        for back in [from_text, from_bytes] {
+            assert_eq!(back, db);
+            let held: Vec<_> = back.rows().filter_map(|(_, r)| r.cacheability()).collect();
+            assert_eq!(held.len(), 2);
+            assert!(held.contains(&Cacheability::Cacheable));
+            assert!(held.contains(&Cacheability::Uncacheable));
+        }
     }
 
     /// **A plugin's widths survive both formats, each of the three answers**:

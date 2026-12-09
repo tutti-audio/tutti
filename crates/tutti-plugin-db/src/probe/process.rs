@@ -93,9 +93,11 @@ fn settle(
         }
         ProbeOutcome::Described {
             plugins,
+            cacheability,
             unmeasured,
         } => Ok(ProbeListing {
             plugins,
+            cacheability,
             unmeasured,
         }),
         ProbeOutcome::Failed(refusal) => Err(refusal.into()),
@@ -282,6 +284,7 @@ mod tests {
         let written = || {
             Ok(Some(ProbeOutcome::Described {
                 plugins: plugins.clone(),
+                cacheability: Default::default(),
                 unmeasured: Vec::new(),
             }))
         };

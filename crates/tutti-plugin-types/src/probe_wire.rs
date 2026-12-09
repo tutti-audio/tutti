@@ -10,7 +10,7 @@
 //! probe did not finish (a crash or a hang), which the reader tells from the
 //! process, not from the file.
 
-use crate::{Described, ProbeRefusal, ResultError, Unmeasured};
+use crate::{Cacheability, Described, ProbeRefusal, ResultError, Unmeasured};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ const TAG: [u8; 4] = *b"TPRB";
 /// version mismatch is [`ResultError::ProtocolMismatch`] and not a decode
 /// error. Nothing derives the version from the types; a test that pinned the
 /// bytes of a value would pin tutti's own output, which is no spec.
-const VERSION: u8 = 8;
+const VERSION: u8 = 9;
 
 /// Magic, the version, then the payload length as a little-endian `u64`.
 const HEADER: usize = TAG.len() + 1 + 8;
@@ -42,6 +42,8 @@ pub enum ProbeOutcome {
     Described {
         /// The descriptors.
         plugins: Vec<Described>,
+        /// Whether the file's plugin allows this listing to be cached.
+        cacheability: Cacheability,
         /// The plugins a measuring probe could not measure, and why; empty when
         /// it did not measure. Such a plugin's descriptor has no
         /// [`measured`](crate::PluginDescriptor::measured).
@@ -170,7 +172,7 @@ mod tests {
     use super::*;
     use crate::{MeasureFailure, PluginClass, PluginDescriptor, PluginId, Widths};
 
-    fn described() -> ProbeOutcome {
+    fn described_as(cacheability: Cacheability) -> ProbeOutcome {
         let plugin = |id: &str, widths| Described {
             id: Some(PluginId::Clap(id.into())),
             descriptor: PluginDescriptor {
@@ -180,11 +182,16 @@ mod tests {
         };
         ProbeOutcome::Described {
             plugins: vec![plugin("test", Some(Widths::BOTH)), plugin("other", None)],
+            cacheability,
             unmeasured: vec![Unmeasured {
                 plugin: PluginId::Clap("other".into()),
                 failure: MeasureFailure::NoAudioOutput,
             }],
         }
+    }
+
+    fn described() -> ProbeOutcome {
+        described_as(Cacheability::Cacheable)
     }
 
     /// A file already at the staging name is refused, never written through
@@ -202,13 +209,17 @@ mod tests {
         assert_eq!(std::fs::read(&victim).unwrap(), b"mine");
     }
 
-    /// Both outcomes survive the file.
+    /// Both outcomes survive the file, and a listing keeps which of the two
+    /// cacheabilities the plugin said.
+    ///
+    /// Spec: tutti.load.describe#4
     #[test]
     fn an_outcome_round_trips_through_its_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("result");
         for outcome in [
-            described(),
+            described_as(Cacheability::Cacheable),
+            described_as(Cacheability::Uncacheable),
             ProbeOutcome::Failed(ProbeRefusal::Describe("no factory".into())),
         ] {
             write_result(&path, &outcome).unwrap();
@@ -340,6 +351,7 @@ mod tests {
             .collect();
         let outcome = ProbeOutcome::Described {
             plugins,
+            cacheability: Cacheability::Cacheable,
             unmeasured: Vec::new(),
         };
         assert_eq!(decode_result(&encode_result(&outcome)), Ok(outcome));
@@ -409,6 +421,7 @@ mod tests {
                 id: None,
                 descriptor: PluginDescriptor::new("", PluginClass::Unknown),
             }],
+            cacheability: Cacheability::Cacheable,
             unmeasured: failures
                 .into_iter()
                 .map(|failure| Unmeasured {

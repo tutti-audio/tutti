@@ -823,11 +823,13 @@ fn a_spent_budget_loads_no_plugin_and_the_probe_finishes() {
     assert_eq!(status.code(), Some(i32::from(ProbeExit::Written.code())));
     let Some(ProbeOutcome::Described {
         plugins,
+        cacheability,
         unmeasured,
     }) = outcome
     else {
         panic!("a described result: {outcome:?}");
     };
+    assert_eq!(cacheability, tutti_plugin_types::Cacheability::Cacheable);
     let ids: Vec<_> = plugins.iter().map(|p| p.id.clone()).collect();
     assert_eq!(
         ids,

@@ -4,8 +4,8 @@ use super::{MainThreadMarker, Measuring, Read, StateFor, routing};
 use std::path::Path;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
-    Describe, Described, InProcess, MeasureFailure, PluginError, PluginFormat, PluginId, PluginRef,
-    ProbeRefusal, Unmeasured, Widths,
+    Describe, Described, InProcess, Listing, MeasureFailure, PluginError, PluginFormat, PluginId,
+    PluginRef, ProbeRefusal, Unmeasured, Widths,
 };
 
 mod measure;
@@ -121,9 +121,12 @@ fn run<L: InProcess + Describe>(
     path: &Path,
     measuring: Option<Measuring<'_>>,
 ) -> Read {
-    let mut plugins = L::describe(main, path).map_err(|e| refusal(path, e))?;
+    let Listing {
+        mut plugins,
+        cacheability,
+    } = L::describe(main, path).map_err(|e| refusal(path, e))?;
     let Some((state, run)) = measuring else {
-        return Ok((listed(plugins), Vec::new()));
+        return Ok((listed(plugins), cacheability, Vec::new()));
     };
     match state.map(|s| s.plugin) {
         Some(Some(wanted)) if !plugins.iter().any(|(id, _)| id == wanted) => {
@@ -163,7 +166,7 @@ fn run<L: InProcess + Describe>(
             }),
         }
     }
-    Ok((listed(plugins), unmeasured))
+    Ok((listed(plugins), cacheability, unmeasured))
 }
 
 /// The plugins as the result file lists them: each with the id its format named.
