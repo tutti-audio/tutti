@@ -160,9 +160,9 @@ impl LoadInProcess {
     ///
     /// [`LoadError::OtherPeer`] when the initial state was saved from another
     /// peer; [`LoadError::Module`] when its bundle holds no module for this
-    /// target; [`LoadError::Plugin`] when the catalog blacklisted the plugin since the
-    /// load was built or the plugin does not open; [`LoadError::Panicked`] when
-    /// a plugin or the host panicked in the open.
+    /// target; [`LoadError::Plugin`] when the catalog blacklisted the plugin
+    /// since the load was built or the plugin does not open;
+    /// [`LoadError::Panicked`] when a plugin or the host panicked in the open.
     pub fn run(self, main: MainThreadMarker) -> Result<LoadedPlugin, LoadError> {
         caught(|| {
             self.request.open(
@@ -235,8 +235,8 @@ impl IntoFuture for LoadOutOfProcess {
 ///
 /// The output is [`LoadError::OtherPeer`] when the initial state was saved from
 /// another peer, with no server launched; [`LoadError::Module`] when the bundle
-/// holds no module for this target; [`LoadError::Plugin`] when the catalog blacklisted the plugin since
-/// the load was built, the session is gone
+/// holds no module for this target; [`LoadError::Plugin`] when the catalog
+/// blacklisted the plugin since the load was built, the session is gone
 /// ([`IpcError::ShutDown`]), or the plugin does not open;
 /// [`IpcError::ShutDown`] too when the launch task ended without an answer
 /// (the executor dropped it before it ran: the host is shutting down, and the
