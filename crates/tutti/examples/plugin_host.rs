@@ -182,7 +182,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 7. Save its state: now, from the plugin (`last_good` is the session's
-    //    crash-recovery copy, up to a snapshot interval old). `save_state` is a
+    //    crash-recovery copy: the last capture, with when it was asked for). `save_state` is a
     //    future that resolves when the plugin answers, wherever it runs. The
     //    state names the plugin it came from, so a project that keeps it
     //    restores it into that plugin and no other (`restore_state`).

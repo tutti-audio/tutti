@@ -762,7 +762,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// let info = instance.info();
     /// let state = {
     ///     let view = session.plugin_view(node)?;
-    ///     view.state().withheld().or(view.state().last_good()).cloned()
+    ///     view.state().withheld().or(view.state().last_good().map(|good| good.saved)).cloned()
     /// };
     /// let loaded = match session.load_plugin_as(info.id(), catalog, info.hosting())? {
     ///     LoadPlugin::InProcess(mut load) => {
