@@ -18,8 +18,8 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Behind, Event, Hand, HostOp, InProcess, IpcError, Layout, Lifecycle, Loaded, MaxBlock, Notice,
     PluginError, PluginFailure, PluginInvalidation, PluginRef, Prepare, ProcessWake, Processor,
-    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, SampleRate, Samples,
-    State, Successor, Widths, standing,
+    RateRefusal, RateRefusalCause, Recall, Recovery, RenderMode, RenderModeSupport, SampleRate,
+    Samples, State, Successor, Widths, standing,
 };
 use tutti_rt::Mutex;
 use tutti_rt::Rt;
@@ -312,7 +312,7 @@ impl<L: InProcess> Instance<L> {
         restore: Option<&mut dyn FnMut(&mut L) -> Result<(), StateError>>,
     ) -> IpcResult<(
         Self,
-        Rt<L::Processor, tutti_plugin_types::Recall>,
+        Rt<L::Processor, Recall>,
         Option<Result<(), StateError>>,
     )> {
         let mut loaded = L::load_in_process(main, work, plugin).map_err(|e| match e {
@@ -359,7 +359,7 @@ impl<L: Loaded> Instance<L> {
         sample_rate: SampleRate,
         block_size: usize,
         width: FloatWidth,
-    ) -> IpcResult<(Self, Rt<L::Processor, tutti_plugin_types::Recall>)> {
+    ) -> IpcResult<(Self, Rt<L::Processor, Recall>)> {
         let widths = loaded.widths(main);
         let wiring = tutti_plugin_types::Driven::wiring(&loaded, main);
         let prepare = MaxBlock::new(Samples::new(block_size))
@@ -414,7 +414,7 @@ impl<L: Loaded> Instance<L> {
         prepare: Prepare,
         wiring: &tutti_plugin_types::PluginWiring,
         midi_map: MidiTranslation,
-    ) -> (Self, Rt<L::Processor, tutti_plugin_types::Recall>) {
+    ) -> (Self, Rt<L::Processor, Recall>) {
         midi_map.declare(wiring);
         let (mut hand, rt) = Hand::threaded();
         let (lifecycle, state) = Lifecycle::adopt(activation, prepare, wiring, &mut hand);
@@ -798,7 +798,7 @@ impl<L: Loaded> Instance<L> {
         &mut self,
         main: MainThreadMarker,
         mode: RenderMode,
-        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
+        rt: Option<&mut Rt<L::Processor, Recall>>,
     ) -> bool {
         if self.lifecycle.is_poisoned() {
             return false;
@@ -837,7 +837,7 @@ impl<L: Loaded> Instance<L> {
         &mut self,
         main: Option<MainThreadMarker>,
         mode: RenderMode,
-        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
+        rt: Option<&mut Rt<L::Processor, Recall>>,
     ) {
         if self.graph_mode == mode {
             return;
@@ -905,7 +905,7 @@ impl<L: Loaded> Instance<L> {
     pub(super) fn reconcile(
         &mut self,
         main: Option<MainThreadMarker>,
-        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
+        rt: Option<&mut Rt<L::Processor, Recall>>,
     ) -> Result<(), String> {
         if self.lifecycle.is_poisoned() || self.state.is_busy() {
             return Ok(());
@@ -958,7 +958,7 @@ impl<L: Loaded> Instance<L> {
     fn reconfigure(
         &mut self,
         main: MainThreadMarker,
-        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
+        rt: Option<&mut Rt<L::Processor, Recall>>,
     ) -> Result<(), String> {
         let wanted = self.wanted();
         let mut outcome = self.drive(main, Event::Op(HostOp::Reconfigure(wanted)));
@@ -1204,7 +1204,7 @@ mod tests {
         instance: &mut Instance<L>,
         main: MainThreadMarker,
         rate: SampleRate,
-        rt: Option<&mut Rt<L::Processor, tutti_plugin_types::Recall>>,
+        rt: Option<&mut Rt<L::Processor, Recall>>,
     ) -> Result<(), String> {
         instance.want(|w| w.with_rate(rate));
         instance.rate_asked();
@@ -1436,7 +1436,7 @@ mod tests {
         support: RenderModeSupport,
     ) -> (
         Instance<tutti_plugin_types::fake::FakeLoaded>,
-        Rt<tutti_plugin_types::fake::FakeProcessor, tutti_plugin_types::Recall>,
+        Rt<tutti_plugin_types::fake::FakeProcessor, Recall>,
         tutti_plugin_types::fake::FakePlugin,
     ) {
         use tutti_plugin_types::{Driven, Loaded};

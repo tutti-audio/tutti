@@ -1605,6 +1605,7 @@ impl State {
                 self.advance(out);
             }
             Reply::Stuck(reason) if wait == Wait::Deactivate => {
+                self.reason(Recall::Rate, out);
                 self.plan = Plan::default();
                 emit(out, Effect::Notify(Notice::Stuck { reason }));
                 emit(out, Effect::Lend);

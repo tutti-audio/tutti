@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_plugin_types::{
     Features, InProcess, IpcError, IpcResult, Loaded, MainThreadMarker, MainWorkHandle,
-    PluginDescriptor, PluginRef, PluginWiring, StateError, Widths,
+    PluginDescriptor, PluginRef, PluginWiring, Recall, StateError, Widths,
 };
 use tutti_rt::Mutex;
 use tutti_units::ParamId;
@@ -45,7 +45,7 @@ pub(crate) struct Wired<L: Loaded, F: Float> {
 fn wire<L, F>(
     main: MainThreadMarker,
     mut inner: Instance<L>,
-    rt: tutti_rt::Rt<L::Processor, tutti_plugin_types::Recall>,
+    rt: tutti_rt::Rt<L::Processor, Recall>,
     origin: Option<Reload>,
     sample_rate: tutti_units::SampleRate,
     spares: usize,

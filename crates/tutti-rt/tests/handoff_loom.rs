@@ -38,7 +38,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use loom::thread;
-use tutti_rt::{AtomicWord, Handback, Handoff, Rt, handoff};
+use tutti_rt::{AtomicWord, Handback, Rt, handoff, handoff_with_reason};
 
 /// Executions loom ran, to report.
 static RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -77,7 +77,7 @@ fn a_lent_value_is_in_one_place_and_a_recall_is_never_lost() {
     loom::model(|| {
         RUNS.fetch_add(1, Ordering::Relaxed);
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt): (Handoff<Tracked>, Rt<Tracked>) = handoff();
+        let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
 
         let audio = thread::spawn(move || {
@@ -121,7 +121,7 @@ fn a_lent_value_is_in_one_place_and_a_recall_is_never_lost() {
 fn a_lend_racing_a_return_loses_and_duplicates_nothing() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt): (Handoff<Tracked>, Rt<Tracked>) = handoff();
+        let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "taken");
         assert!(hand.recall(()).is_none(), "held by the audio end");
@@ -164,7 +164,7 @@ fn a_lend_racing_a_return_loses_and_duplicates_nothing() {
 fn lends_overlapping_the_polls_are_ordered_with_them() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt): (Handoff<Tracked>, Rt<Tracked>) = handoff();
+        let (mut hand, mut rt) = handoff::<Tracked>();
         let audio = thread::spawn(move || {
             for _ in 0..2 {
                 let _ = rt.poll(stop);
@@ -208,7 +208,7 @@ fn lends_overlapping_the_polls_are_ordered_with_them() {
 fn a_lend_never_erases_a_recall_for_a_held_value() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt): (Handoff<Tracked>, Rt<Tracked>) = handoff();
+        let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "A taken");
         assert!(hand.recall(()).is_none(), "A is held: the bit is raised");
@@ -241,7 +241,7 @@ fn a_lend_never_erases_a_recall_for_a_held_value() {
 fn the_audio_end_goes_after(polls: usize) {
     loom::model(move || {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt): (Handoff<Tracked>, Rt<Tracked>) = handoff();
+        let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         let audio = thread::spawn(move || {
             for _ in 0..polls {
@@ -313,7 +313,7 @@ fn an_audio_end_dropped_after_two_polls_destroys_nothing() {
 fn the_ends_dropped_against_each_other_free_a_held_value_once() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt): (Handoff<Tracked>, Rt<Tracked>) = handoff();
+        let (mut hand, mut rt) = handoff::<Tracked>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "held");
         let audio = thread::spawn(move || drop(rt));
@@ -339,7 +339,7 @@ enum Why {
 fn an_audio_end_that_reads_no_reason_after_a_lend_finds_the_value() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked, Why>();
+        let (mut hand, mut rt) = handoff_with_reason::<Tracked, Why>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "taken");
 
@@ -392,7 +392,7 @@ fn an_audio_end_that_reads_no_reason_after_a_lend_finds_the_value() {
 fn a_relabel_racing_a_lend_never_marks_a_lent_value_away() {
     loom::model(|| {
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
-        let (mut hand, mut rt) = handoff::<Tracked, Why>();
+        let (mut hand, mut rt) = handoff_with_reason::<Tracked, Why>();
         assert!(hand.lend(Tracked::new(1, &drops)).is_ok());
         assert!(rt.poll(stop).is_some(), "taken");
         assert!(hand.recall(Why::Rate).is_none(), "held");

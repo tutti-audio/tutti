@@ -883,6 +883,36 @@ fn a_refused_lend_is_offered_again_on_a_tick() {
     assert!(poll(&mut rt));
 }
 
+/// **A restart of a Processor already held here tells the realtime end the restart's
+/// reason**, in place of a stale one a refused lend left: it never reads a missing or an
+/// earlier reason while the plugin restarts.
+///
+/// Spec: tutti.life.restart#2, tutti.life.counter#1
+#[test]
+fn a_restart_of_a_held_processor_overwrites_a_stale_reason() {
+    let (mut rig, mut rt) = Rig::threaded();
+    assert!(
+        rig.hand
+            .end
+            .as_mut()
+            .unwrap()
+            .recall(Recall::Rate)
+            .is_none()
+    );
+    rig.op(HostOp::Activate(prepare(48_000.0)));
+    assert!(rig.lifecycle.processor().is_some(), "refused, kept here");
+    assert_eq!(rt.away(), Some(Recall::Rate), "the stale reason");
+
+    rig.plugin.set_latency(Samples::new(128));
+    Request::LatencyChanged.raise(rig.plugin.request_flags());
+    rig.tick();
+    assert_eq!(rt.away(), Some(Recall::Restart), "the restart's reason");
+    assert!(!poll(&mut rt), "nothing lent; the recall is cleared");
+    rig.tick();
+    assert_eq!(rt.away(), None, "lent after the restart");
+    assert!(poll(&mut rt));
+}
+
 /// **An `install` moves the Processor to the new realtime end at the restart
 /// that follows, and leaves the old end empty.** The old end stops and returns
 /// it at its poll, the tick restarts the plugin, and the new Processor is lent

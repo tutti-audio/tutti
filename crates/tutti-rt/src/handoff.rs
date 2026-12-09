@@ -311,12 +311,19 @@ pub struct Rt<T, W: AtomicWord = ()> {
     held: Option<T>,
 }
 
-/// A new handoff with nothing lent, over the reason `W` its recalls give
-/// ([`Handoff::recall`], [`Rt::away`]); `()` for a handoff whose recalls say
-/// nothing. The one allocation is here, on the control side; neither end
-/// allocates after it.
+/// A new handoff with nothing lent. The one allocation is here, on the control side;
+/// neither end allocates after it. Its recalls say nothing: [`handoff_with_reason`] is
+/// the pair whose recalls give a reason.
 #[must_use]
-pub fn handoff<T: Send, W: AtomicWord>() -> (Handoff<T, W>, Rt<T, W>) {
+pub fn handoff<T: Send>() -> (Handoff<T>, Rt<T>) {
+    ends()
+}
+
+/// A new handoff with nothing lent, over the reason `W` its recalls give
+/// ([`Handoff::recall`], [`Rt::away`]). The one allocation is here, on the control side;
+/// neither end allocates after it.
+#[must_use]
+pub fn handoff_with_reason<T: Send, W: AtomicWord>() -> (Handoff<T, W>, Rt<T, W>) {
     ends()
 }
 

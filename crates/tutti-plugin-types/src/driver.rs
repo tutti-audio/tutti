@@ -62,7 +62,7 @@ impl<P> Hand<P> {
     where
         P: Send,
     {
-        let (end, rt) = tutti_rt::handoff();
+        let (end, rt) = tutti_rt::handoff_with_reason();
         (
             Self {
                 end: Some(end),
@@ -146,7 +146,7 @@ impl<P: Send> Successor<P> {
     /// Processor to it; a node over it renders silence until then.
     #[must_use]
     pub fn new() -> (Self, tutti_rt::Rt<P, Recall>) {
-        let (end, rt) = tutti_rt::handoff();
+        let (end, rt) = tutti_rt::handoff_with_reason();
         (Self(end), rt)
     }
 }
@@ -478,7 +478,15 @@ impl<L: Loaded> Lifecycle<L> {
             Self::Active {
                 seat: Seat::Held(_),
                 ..
-            } => Reply::Returned,
+            } => {
+                // Here already (a lend refused, or never made): the realtime end
+                // still reads the reason, so it is the plan's and not an earlier one's.
+                if let Some(end) = hand.end.as_mut() {
+                    let held_here = end.recall(kind);
+                    debug_assert!(held_here.is_none(), "the Processor is held here");
+                }
+                Reply::Returned
+            }
             Self::Active { seat, .. } => match hand.end.as_mut().and_then(|end| end.recall(kind)) {
                 Some(processor) => {
                     *seat = Seat::Held(processor);

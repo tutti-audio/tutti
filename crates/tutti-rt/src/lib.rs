@@ -78,9 +78,9 @@
 //! - [`PanicTally`] and [`Fuse`] — the guards a foreign callback's body runs
 //!   in, so a panic never unwinds into C: a tally answers a fallback and
 //!   counts, a fuse stops for good after one panic ([`Fused`]).
-//! - [`handoff()`] — one value that moves between a control thread and the
-//!   audio thread at a block boundary ([`Handoff`] lends and recalls, [`Rt`]
-//!   trades).
+//! - [`handoff()`] and [`handoff_with_reason()`] — one value that moves between a
+//!   control thread and the audio thread at a block boundary ([`Handoff`] lends and
+//!   recalls, [`Rt`] trades; the second pair carries why a recall was made).
 //! - [`parker()`], [`Unparker`] and [`Parker`] — wake one parked thread from
 //!   the audio thread (a futex wake only if the parker is parked), with no
 //!   wake-up lost between the parker's check and its park.
@@ -249,7 +249,7 @@ pub use gauge::{
     Count, Counter, CounterWriter, Gauge, GaugeWord, GaugeWriter, Tally, TallyWriter, Words,
     counter, gauge, tally,
 };
-pub use handoff::{Handback, Handoff, Rt, handoff};
+pub use handoff::{Handback, Handoff, Rt, handoff, handoff_with_reason};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
 pub use main_thread::MainThread;

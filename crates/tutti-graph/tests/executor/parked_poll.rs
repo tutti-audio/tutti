@@ -62,7 +62,7 @@ struct Rig {
 }
 
 fn rig() -> Rig {
-    let (hand, rt): (Handoff<u32>, Rt<u32>) = handoff();
+    let (hand, rt) = handoff::<u32>();
     let (processed, parked, returned) = (Arc::default(), Arc::default(), Arc::default());
     let (mut ed, mut exec) = Editor::new(prepare(BLOCK));
     ed.insert(
@@ -176,7 +176,7 @@ fn four_holders(workers: usize) -> (Vec<Vec<u32>>, Vec<(usize, usize)>) {
     let mut counts = Vec::new();
     let mut outputs = Vec::new();
     for k in 1..=4u64 {
-        let (_hand, rt): (Handoff<u32>, Rt<u32>) = handoff();
+        let (_hand, rt) = handoff::<u32>();
         let (processed, parked) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         ed.insert(
             NodeKey(k),

@@ -1613,6 +1613,21 @@ fn rule_10_a_plugin_that_will_not_stop_stays_active_and_is_lent_again() {
     assert!(go(s, Event::Tick).1.is_empty());
 }
 
+/// **A restart whose plugin will not stop is lent again as the running activation, and
+/// the realtime end is told so**: the reason it reads is `Rate` until the lend, as after
+/// a refusal, and a plan already for a new activation says nothing more. Spec:
+/// tutti.life.restart#1, tutti.life.counter#1
+#[test]
+fn a_restart_that_will_not_stop_tells_the_realtime_end_it_is_no_restart_before_the_lend() {
+    let s = req(active(RESTARTS, prep(1)), Request::Restart);
+    let (s, fx) = go(s, Event::Tick);
+    assert_eq!(fx, [Fx::RecallRestart]);
+    let (s, _) = reply(s, Reply::Returned);
+    let (s, fx) = reply(s, Reply::Stuck(err()));
+    assert_eq!(fx, [Fx::ReasonRate, Fx::StuckNotice, Fx::Lend]);
+    assert!(!s.is_busy());
+}
+
 #[test]
 fn a_reply_that_answers_nothing_is_ignored() {
     let s = active(RESTARTS, prep(1));

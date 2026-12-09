@@ -291,13 +291,12 @@ fn leave_restarting(controls: &PluginControls, blocks: usize) {
     }
 }
 
-/// `blocks` blocks a node over the fake plugin rendered silent because the main
-/// thread recalled its Processor for a new activation, counted in `controls`:
-/// the node took its Processor, a node built for the plugin asked for a larger
-/// block ceiling (an activation the plugin runs at another setting, not the
-/// same one again), the main thread's tick recalled the Processor for it, and no
-/// tick has lent one again. A new rate would silence the node as
-/// not yet prepared, and count nothing, until the activation ends.
+/// `blocks` blocks a node over the fake plugin rendered silent because the main thread
+/// recalled its Processor for a new activation, counted in `controls`: the node took its
+/// Processor, a node built for the plugin asked for a larger block ceiling (an activation
+/// the plugin runs at another setting, not the same one again), the main thread's tick
+/// recalled the Processor for it, and no tick has lent one again. A new rate would silence
+/// the node as not yet prepared, and count nothing, until the activation ends.
 fn leave_rate_changed(controls: &PluginControls, blocks: usize) {
     use tutti_buffers::MaxBlock;
     use tutti_graph_node::{Node as _, Prepare};
