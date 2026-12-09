@@ -2,7 +2,7 @@
 
 tutti_plugin_contract::contract!(
     tutti_plugin_contract::Clap,
-    gaps = 1,
+    gaps = 3,
     hostings = [InProcess, OutOfProcess],
     only = [
         an_output_flag_is_never_trusted_over_the_buffer,

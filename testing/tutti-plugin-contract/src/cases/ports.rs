@@ -2,15 +2,15 @@
 
 use super::{BLOCK, active_in, ramp};
 use crate::spec::{self, Mode};
-use crate::{Active, Format, RATE, Render, prepare, set_ports, set_pulls, transcript};
+use crate::{Active, Format, Hosting, RATE, Render, prepare, set_ports, set_pulls, transcript};
 use tutti_buffers::FloatWidth;
-use tutti_plugin_types::{ProcessContext, Wraps};
+use tutti_plugin_types::ProcessContext;
 
 /// An activation whose state selected the port behaviour `ports` (`spec::PORTS_*`)
 /// before it was activated, rendering the tag mode.
-fn active_with_ports<F: Format>(ports: u32) -> Active<F::L> {
-    let mut loaded = F::load();
-    set_ports::<F, _>(&mut loaded, ports);
+fn active_with_ports<F: Format, H: Hosting<F>>(ports: u32) -> Active<H::L> {
+    let mut loaded = H::load();
+    set_ports::<F, _>(&mut H::loaded_shell(&mut loaded), ports);
     Active::activate(loaded, prepare(RATE, BLOCK, FloatWidth::F32))
         .unwrap_or_else(|(_, why)| panic!("activation refused: {why:?}"))
 }
@@ -26,8 +26,8 @@ fn active_with_ports<F: Format>(ports: u32) -> Active<F::L> {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.ports.silence#1
-pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format>() {
-    let mut a = active_with_ports::<F>(spec::PORTS_RAISE_OUTPUT_FLAG);
+pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format, H: Hosting<F, L = F::L>>() {
+    let mut a = active_with_ports::<F, H>(spec::PORTS_RAISE_OUTPUT_FLAG);
     let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
     for block in 0..2 {
         let out = a.render(&ins, BLOCK, &ProcessContext::new());
@@ -53,11 +53,14 @@ pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.ports.silence#1, tutti.ports.unfed#1
-pub fn an_unfed_input_channel_is_flagged_constant_over_silence<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
+pub fn an_unfed_input_channel_is_flagged_constant_over_silence<
+    F: Format,
+    H: Hosting<F, L = F::L>,
+>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
     let fed = ramp(BLOCK, 0.25);
     let out = a.render(std::slice::from_ref(&fed), BLOCK, &ProcessContext::new());
-    let seen = transcript::<F, _>(a.controller_mut().plugin_mut()).ports();
+    let seen = transcript::<F, _>(&mut H::shell(a.controller_mut())).ports();
     assert_eq!(
         seen.constant_mask, 0b10,
         "only the unfed channel is flagged"
@@ -76,7 +79,7 @@ pub fn an_unfed_input_channel_is_flagged_constant_over_silence<F: Format>() {
     }
     let both = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
     a.render(&both, BLOCK, &ProcessContext::new());
-    let seen = transcript::<F, _>(a.controller_mut().plugin_mut()).ports();
+    let seen = transcript::<F, _>(&mut H::shell(a.controller_mut())).ports();
     assert_eq!(seen.constant_mask, 0, "a fed channel is never flagged");
 }
 
@@ -90,12 +93,12 @@ pub fn an_unfed_input_channel_is_flagged_constant_over_silence<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.ports.inplace#1
-pub fn a_declared_port_pair_shares_one_buffer<F: Format>() {
+pub fn a_declared_port_pair_shares_one_buffer<F: Format, H: Hosting<F, L = F::L>>() {
     for (ports, aliased) in [(0, 0b00), (spec::PORTS_PAIRED, 0b11)] {
-        let mut a = active_with_ports::<F>(ports);
+        let mut a = active_with_ports::<F, H>(ports);
         let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
         let out = a.render(&ins, BLOCK, &ProcessContext::new());
-        let seen = transcript::<F, _>(a.controller_mut().plugin_mut()).ports();
+        let seen = transcript::<F, _>(&mut H::shell(a.controller_mut())).ports();
         assert_eq!(
             seen.aliased, aliased,
             "channels sharing a buffer, ports {ports}"
@@ -124,9 +127,12 @@ pub fn a_declared_port_pair_shares_one_buffer<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.process.au#1, tutti.process.au#2
-pub fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block<F: Format>() {
-    let mut loaded = F::load();
-    set_pulls::<F, _>(&mut loaded, spec::PULLS_PAST_SLOTS);
+pub fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block<
+    F: Format,
+    H: Hosting<F, L = F::L>,
+>() {
+    let mut loaded = H::load();
+    set_pulls::<F, _>(&mut H::loaded_shell(&mut loaded), spec::PULLS_PAST_SLOTS);
     let mut a = Active::activate(loaded, prepare(RATE, BLOCK, FloatWidth::F32))
         .unwrap_or_else(|(_, why)| panic!("activation refused: {why:?}"));
     let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
