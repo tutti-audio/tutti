@@ -1761,6 +1761,8 @@ pub struct Plugin<'a> {
     figures: Figures,
     /// The session's deadlines, for a question asked of a plugin in this process.
     timer: &'a tutti_platform::Timer,
+    /// The phase clock's last reading, the `now` a question asked here races on.
+    now: tutti_platform::Instant,
     /// The session's bells: a facet's wait makes its bell here.
     bells: &'a tutti_rt::Bells,
 }
@@ -1771,6 +1773,7 @@ impl<'a> Plugin<'a> {
         hosted: &'a HostedPlugin,
         figures: Figures,
         timer: &'a tutti_platform::Timer,
+        now: tutti_platform::Instant,
         bells: &'a tutti_rt::Bells,
     ) -> Self {
         Self {
@@ -1778,6 +1781,7 @@ impl<'a> Plugin<'a> {
             hosted,
             figures,
             timer,
+            now,
             bells,
         }
     }
@@ -1936,7 +1940,7 @@ impl<'a> Plugin<'a> {
     /// it announces a rescan, and the value of each, kept current from what the
     /// plugin reports and the host sets.
     pub fn params(&self) -> PluginParams<'a> {
-        PluginParams::new(self.node, self.hosted, self.timer)
+        PluginParams::new(self.node, self.hosted, self.timer, self.now)
     }
 
     /// The target of what the host tells the plugin about the track it sits on.
@@ -2213,6 +2217,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted,
                     self.graph.plugin_figures(node),
                     &self.plugins.timer,
+                    self.plugins.now,
                     self.background.bells(),
                 )
             })
@@ -2249,6 +2254,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 hosted,
                 self.graph.plugin_figures(node),
                 &self.plugins.timer,
+                self.plugins.now,
                 self.background.bells(),
             )
         })
@@ -4553,8 +4559,8 @@ mod tests {
     }
 
     /// **A reload's snapshot age is read on the session's phase clock**
-    /// (state.last#1): a capture dated 90 s before the phase clock's
-    /// reading at the reload's start carries an age of exactly 90 s.
+    /// (state.last#1): a capture dated at the rig's origin, reloaded 90 s
+    /// later on the phase clock, carries an age of exactly 90 s.
     #[cfg(feature = "clap")]
     #[test]
     fn a_reload_carries_the_snapshot_age_on_the_phase_clock() {
@@ -4563,9 +4569,16 @@ mod tests {
         let t0 = rig.t0;
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         let saved = Saved::new(PeerState::of_plugin(hosted.plugin.clone(), vec![1]));
-        let ask = hosted.ask(t0 - Duration::from_secs(90));
+        let ask = hosted.ask(t0);
+        // The attempt's clock starts at the reload's own start, so it does not run out over
+        // the 90 s.
+        hosted
+            .recovery_mut()
+            .unwrap()
+            .start_clock(t0 + Duration::from_secs(90));
+        hosted.reload.due = Some(t0 + Duration::from_secs(90));
         assert!(hosted.capture(saved, ask));
-        let _ = rig.events_at(0);
+        let _ = rig.events_at(90_000);
         rig.settle();
         let ages: Vec<_> = rig
             .session
